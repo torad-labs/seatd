@@ -106,7 +106,7 @@ test("a session asked for on a Gemini model starts on its translator, and its br
   const started = await startChild(store, desktopArgs({ model: FABLE_LAUNCH }));
 
   expect(started.argv).toContain(TRANSLATOR);
-  expect(started.argv).toContain("--acp");
+  expect(started.argv).toContain("--agy");
   expect(modelOf(started.argv)).toBe(NEON);
   expect(started.programs).toBe(1);
   expect(started.read).toBe(`${INITIALIZE}\n${BRIEF}\n`);
@@ -126,7 +126,7 @@ test("a card the user starts minutes after it was proposed comes up on the model
   leaveCard(store, { model: NEON, madeAtMs: NOW_MS - TEN_MINUTES_MS });
   const started = await startChild(store, desktopArgs({ model: FABLE_LAUNCH }));
 
-  expect(started.argv).toContain("--acp");
+  expect(started.argv).toContain("--agy");
   expect(modelOf(started.argv)).toBe(NEON);
   expect(started.programs).toBe(1);
   expect(started.read).toBe(`${INITIALIZE}\n${BRIEF}\n`);

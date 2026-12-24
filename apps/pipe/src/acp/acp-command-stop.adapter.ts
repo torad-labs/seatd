@@ -7,8 +7,10 @@ import { type RecordScope, type WitnessedGroup, witnessedGroupOf } from "./acp-c
 import { isEarlierLaunchWitnessed } from "./acp-command-stop-earlier.adapter.ts";
 import { forgetIntent, markOf, noteIntent, noteSent } from "./acp-command-stop-markers.adapter.ts";
 import {
+  FIRST_LOOK_MS,
   joinedAnswer,
   type LaunchGroup,
+  LONGEST_LOOK_MS,
   processReadsOf,
   type StopPlace,
   type Stops,
@@ -277,17 +279,35 @@ function watchCommandUnder(stops: Stops, target: CommandStopTarget): Promise<boo
   return watch(stops, { token: launch.token, pgid: group.pgid, taskId: target.taskId }).ended;
 }
 
+/**
+ * Watches a launch the hook announced (`watchCommand`), from when its shell has recorded itself: `agy` may tell of a
+ * command it left running before that shell is under way.
+ */
+function commandEndUnder(stops: Stops, target: CommandStopTarget): Promise<boolean> {
+  const seen = Promise.withResolvers<boolean>();
+  const look = (wait: number): void => {
+    if (stops.isClosed) {
+      seen.resolve(false);
+      return;
+    }
+    const launch = recordedLaunchOf(stops.place, target);
+    if ("outcome" in launch && launch.outcome === "unidentified") {
+      setTimeout(look, wait, Math.min(wait * 2, LONGEST_LOOK_MS)).unref();
+      return;
+    }
+    seen.resolve(watchCommandUnder(stops, target) ?? false);
+  };
+  look(FIRST_LOOK_MS);
+  return seen.promise;
+}
+
 /** A connection's command stops, and the end of its watches when the connection ends. */
 interface WitnessLaunches extends ConnectionLaunches {
+  /** `true` once the launch announced with the token ended; `false` when that cannot be seen. */
+  commandEnds(target: CommandStopTarget): Promise<boolean>;
   /** Ends every watch; a stop still `pending` settles with nothing seen. */
   close(): void;
 }
-
-/** The refusal a connection with no witness answers with: no launch of its is ever signalled. */
-const unwitnessedCommandStops: WitnessLaunches = {
-  stopCommand: () => Promise.resolve({ outcome: "unidentified" }),
-  close: (): void => undefined,
-};
 
 /** Command stops through the witness of one connection, and only it. */
 function witnessLaunchesOf(place: StopPlace): WitnessLaunches {
@@ -302,6 +322,7 @@ function witnessLaunchesOf(place: StopPlace): WitnessLaunches {
     stopCommand: (target: CommandStopTarget): Promise<CommandStopResult> => stopCommandUnder(stops, target),
     watchCommand: (target: CommandStopTarget): Promise<boolean> | undefined =>
       watchCommandUnder(stops, target),
+    commandEnds: (target: CommandStopTarget): Promise<boolean> => commandEndUnder(stops, target),
     close: (): void => {
       stops.isClosed = true;
     },
@@ -309,4 +330,4 @@ function witnessLaunchesOf(place: StopPlace): WitnessLaunches {
 }
 
 export type { WitnessLaunches };
-export { unwitnessedCommandStops, witnessLaunchesOf };
+export { witnessLaunchesOf };

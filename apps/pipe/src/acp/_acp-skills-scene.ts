@@ -1,27 +1,17 @@
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  type FakeAgy,
-  findControlReply,
-  ROSTER_RESULT,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, DiscoveredSkills, JsonRecord, JsonValue } from "./acp.types.ts";
+import type { AcpSessionMapping, AgentAnswer, DiscoveredSkills, JsonRecord, JsonValue } from "./acp.types.ts";
 import type { MemoryFileText } from "./acp-context.types.ts";
-import { arrayField, recordField, stringField } from "./acp-json.policy.ts";
+import { arrayField, recordField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
- * The scene the session skills tests share: an `agy` whose `initialize` answer, command roster announcements and
- * resume verdict are scripted, a Desktop session over it with scripted skill discoveries, the discoveries and lines
- * the tests act on, and the readers they use (the open calls' appended system prompt, the prompts `agy` got,
- * control replies).
+ * The scene the session skills tests share: an `agy` that knows a resumed conversation or not, a Desktop session over
+ * it with scripted skill discoveries, the discoveries and lines the tests act on, and the readers they use (the brief
+ * and the prompts `agy` got, control replies).
  */
 
-const SESSION_NOT_FOUND = -32_004;
 const MODEL_ARGV = ["--model=claude-antigravity--gem-4-neon"];
 const EMPTY_DISCOVERY: DiscoveredSkills = { commands: [], skillNames: [] };
 
@@ -32,7 +22,10 @@ const MEMORY: readonly MemoryFileText[] = [
   { path: "/home/user/.claude/CLAUDE.md", type: "User", text: "Remember this." },
 ];
 const RESUME_ARGV = ["--resume=agy-sess-1", "--model=claude-antigravity--gem-4-neon"];
-const GOAL_NATIVE: JsonRecord = { name: "goal", description: "Agy native goal", input: { hint: "<goal>" } };
+/** What the session map says of the conversation `RESUME_ARGV` names: `agy`'s own, holding no servers. */
+const RESUMED: ReadonlyMap<string, AcpSessionMapping> = new Map([
+  ["agy-sess-1", { agySessionId: "agy-sess-1", lastSyncedUuid: null, hasPinnedServers: false }],
+]);
 
 const AUDIT_DISCOVERY: DiscoveredSkills = {
   commands: [
@@ -47,9 +40,9 @@ const AUDIT_DISCOVERY: DiscoveredSkills = {
     { name: "eli", description: "Ask for help", hint: "", body: "Ask." },
     {
       name: "goal",
-      description: "Local shadowed goal",
+      description: "Set a goal",
       hint: "",
-      body: "Local goal for $ARGUMENTS.",
+      body: "Goal: $ARGUMENTS.",
       folder: "/home/user/.claude/skills/goal",
     },
   ],
@@ -73,82 +66,25 @@ function userLine(uuid: string, content: JsonRecord["content"]): JsonRecord {
   return { type: "user", uuid, message: { role: "user", content } };
 }
 
-/** The ACP `initialize` result an `agy` that advertises `append` as its system-prompt capability gives. */
-function helloWithAppend(append: JsonValue, options?: { readonly canTakeImages?: boolean }): JsonRecord {
-  let promptCapabilities: JsonRecord = {};
-  if (options?.canTakeImages === true) {
-    promptCapabilities = { image: true };
-  }
-  return {
-    protocolVersion: 1,
-    agentCapabilities: {
-      promptCapabilities,
-      _meta: { antigravity: { tier: true, systemPrompt: { append } } },
-    },
-  };
-}
-
-function rosterUpdate(roster: JsonValue): JsonRecord {
-  return updateEnvelope({ sessionUpdate: "available_commands_update", availableCommands: roster });
-}
-
-/**
- * An `agy` that answers the handshake from `hello`, announces `rosterOnOpen` as it opens when one is given, and
- * takes a resume unless told to refuse the conversation it is first asked to resume.
- */
 interface SkillsAgyOptions {
-  readonly hello: JsonRecord;
-  readonly rosterOnOpen?: JsonValue;
-  /** The roster announced during each prompt, first prompt first; a prompt with none here announces nothing. */
-  readonly rostersOnPrompts?: readonly (JsonValue | undefined)[];
+  /** False for an `agy` that does not know the conversation it is asked to take up again. */
   readonly isResumeAccepted?: boolean;
   /** When given, the first prompt stays open until this is resolved, so a test can act mid-turn. */
-  readonly firstPrompt?: PromiseWithResolvers<AcpAnswer>;
+  readonly firstPrompt?: PromiseWithResolvers<AgentAnswer>;
 }
 
-/** Opens the session (new or resumed), announcing the scripted roster on the way when one was given. */
-function openAnswerOf(options: SkillsAgyOptions, self: FakeAgy): AcpAnswer {
-  if (options.rosterOnOpen !== undefined) {
-    self.emit(rosterUpdate(options.rosterOnOpen));
-  }
-  return { kind: "result", result: ROSTER_RESULT };
-}
-
-/** Ends the turn at once, or holds it when one was scripted open; a prompt may announce a roster before it. */
-function promptAnswerOf(
-  options: SkillsAgyOptions,
-  scene: { readonly self: FakeAgy; readonly promptCount: number },
-): AcpAnswer | Promise<AcpAnswer> {
-  const roster = options.rostersOnPrompts?.[scene.promptCount - 1];
-  if (roster !== undefined) {
-    scene.self.emit(rosterUpdate(roster));
-  }
-  if (scene.promptCount === 1 && options.firstPrompt !== undefined) {
-    return options.firstPrompt.promise;
-  }
-  return { kind: "result", result: { stopReason: "end_turn" } };
-}
-
-function createSkillsAgy(options: SkillsAgyOptions): FakeAgy {
-  let prompts = 0;
-  let hasNewSession = false;
-  return createFakeAgy((method, _params, self) => {
-    if (method === "initialize") {
-      return { kind: "result", result: options.hello };
+function createSkillsAgy(options: SkillsAgyOptions = {}): FakeAgy {
+  return createFakeAgy((method, _params, self): AgentAnswer | Promise<AgentAnswer> => {
+    if (method === "reopen" && options.isResumeAccepted === false) {
+      return { kind: "refused", message: "conversation not found" };
     }
-    // `agy` refuses a conversation it does not hold, and takes a resume of one it has just made.
-    if (method === "session/resume" && options.isResumeAccepted === false && !hasNewSession) {
-      return { kind: "refused", code: SESSION_NOT_FOUND, message: "session not found" };
+    if (method === "prompt") {
+      if (options.firstPrompt !== undefined && promptCallsOf(self).length === 1) {
+        return options.firstPrompt.promise;
+      }
+      return { kind: "result", result: { stopReason: "end_turn" } };
     }
-    hasNewSession = hasNewSession || method === "session/new";
-    if (method === "session/new" || method === "session/resume") {
-      return openAnswerOf(options, self);
-    }
-    if (method === "session/prompt") {
-      prompts += 1;
-      return promptAnswerOf(options, { self, promptCount: prompts });
-    }
-    return { kind: "result", result: {} };
+    return { kind: "result", result: ROSTER_RESULT };
   });
 }
 
@@ -173,6 +109,7 @@ function startSkillsWorld(options: {
   const harness = createSessionHarness({
     argv: options.argv ?? MODEL_ARGV,
     agy: options.agy,
+    initialMappings: RESUMED,
     ...(options.claudeMemory !== undefined && { claudeMemory: options.claudeMemory }),
   });
   const discoveries = options.discoveries ?? [];
@@ -193,20 +130,12 @@ function callsOf(agy: FakeAgy, method: string): readonly JsonRecord[] {
 }
 
 function promptCallsOf(agy: FakeAgy): readonly JsonRecord[] {
-  return callsOf(agy, "session/prompt");
+  return callsOf(agy, "prompt");
 }
 
-/** The system prompt a `session/new` or `session/resume` call appended, and what its `_meta` was at all. */
-function appendedPromptOf(params: JsonRecord | undefined): string | undefined {
-  const meta = recordField(params, "_meta");
-  return stringField(recordField(recordField(meta, "antigravity"), "systemPrompt"), "append");
-}
-
-/** The brief `agy` holds: the append of the last `session/resume` that carried one. */
+/** The brief `agy` was last given. */
 function briefGivenTo(agy: FakeAgy): string | undefined {
-  return callsOf(agy, "session/resume")
-    .map(appendedPromptOf)
-    .findLast((append) => append !== undefined);
+  return agy.briefs.at(-1);
 }
 
 /** The local skill index in a brief, which closes it; empty when the brief names no skills. */
@@ -258,15 +187,12 @@ async function finishSkills(world: SkillsWorld): Promise<void> {
 export type { SkillsWorld };
 export {
   AUDIT_DISCOVERY,
-  appendedPromptOf,
   blocksOfPrompt,
   briefGivenTo,
   callsOf,
   commandRowsOf,
   createSkillsAgy,
   finishSkills,
-  GOAL_NATIVE,
-  helloWithAppend,
   INDEX_HEADER,
   INDEX_TEXT,
   initializeSkills,

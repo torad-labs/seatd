@@ -2,7 +2,7 @@ import type { AcpMcpServer, JsonRecord, NameValuePair } from "./acp.types.ts";
 import { agyCatalogNameOf } from "./acp-mcp-status.policy.ts";
 
 /*
- * How `seatd-pipe --acp` hands `agy` its MCP servers: as the `mcp_config.json` of a folder `agy` is given, never over
+ * How `seatd-pipe --agy` hands `agy` its MCP servers: as the `mcp_config.json` of a folder `agy` is given, never over
  * ACP. `agy` declares every tool of a server registered over ACP to the model up front and holds all of them, with
  * the person's skills and subagents, to one token budget no setting raises, dropping whole tools past it (measured
  * with agy 1.5.22, December 2026: of Desktop's 160 tools, 27 stayed callable). A server it reads from a config file

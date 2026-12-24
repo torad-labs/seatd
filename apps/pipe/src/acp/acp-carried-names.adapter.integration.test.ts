@@ -56,24 +56,3 @@ test("every name a row has had is an earlier connection's once the row outlives 
     });
   });
 });
-
-test("the names of a row lost with a connection that had no witness are an earlier connection's too, and nothing is stopped by any of them", async () => {
-  await inCarriedWorld(async (world) => {
-    const first = world.translator({ session: SESSION, isOff: true });
-    const { carried } = first.witnesses;
-    const rows = first.witnesses.unwitnessed("generation-1");
-    const shown = { launch: undefined, taskType: "local_bash", isBackgrounded: true, description: SERVE };
-    rows.noteRow({ ...shown, rowId: ROW, toolUseId: "call-a", launchName: "call-a" });
-    rows.noteRow({ ...shown, rowId: ROW, toolUseId: TASK, launchName: TASK });
-    rows.noteRow({ ...shown, rowId: ENDED, toolUseId: "call-b", launchName: "call-b" });
-    rows.noteRowEnded(ENDED);
-    const open = asked(carried);
-    rows.close();
-
-    expect({ open, lost: asked(carried), stop: await carried.stop(ROW) }).toEqual({
-      open: { held: [], ever: [] },
-      lost: { held: [TASK], ever: ["call-a", TASK] },
-      stop: { outcome: "unidentified" },
-    });
-  });
-});

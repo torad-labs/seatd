@@ -27,7 +27,7 @@ import { SCOPE, until } from "./_pipe-scene.ts";
 import { acceptSwitch, replayedLinesMatch } from "./_pipe-switch-scene.ts";
 
 /*
- * A `/clear` typed in a Desktop session that runs on a translator (Gemini through `--acp`, GPT through `--codex`)
+ * A `/clear` typed in a Desktop session that runs on a translator (Gemini through `--agy`, GPT through `--codex`)
  * leaves the person where a clear on Claude Code leaves them (32-pipe-seats.md section 2.1). Claude Code 2.1.336,
  * measured: it moves to a new, empty conversation and tells Desktop in this order: `conversation_reset` under the old
  * conversation (trigger `clear`, the typed message's uuid), `system:init` under the new one, the typed message echoed
@@ -46,7 +46,7 @@ const CLEAR_FRAMES = 4;
 const PAUSE_FOR_LINE_MS = 30;
 
 for (const scene of [
-  { family: "Gemini", model: GEMINI, mode: "--acp" },
+  { family: "Gemini", model: GEMINI, mode: "--agy" },
   { family: "GPT", model: CODEX, mode: "--codex" },
 ] as const) {
   test(`a /clear typed on a ${scene.family} session moves it to a new conversation that a model switch continues`, async () => {

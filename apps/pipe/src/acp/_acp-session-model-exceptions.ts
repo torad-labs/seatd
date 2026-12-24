@@ -1,17 +1,11 @@
 import { closeAndSettle } from "./_acp-model-close.ts";
-import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
 import type { Trace } from "./_acp-model-trace.ts";
 import { settle } from "./_acp-model-world.ts";
 import { CONFIG_EXCEPTIONS, type Exception } from "./_acp-session-config-exceptions.ts";
-import { GIVEN_BACK_EXCEPTIONS } from "./_acp-session-given-back-exceptions.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import { applyOp, startModelRun } from "./_acp-session-model.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
-import {
-  isCreditedWithLostCopy,
-  isSentNowAhead,
-  isSteerHeldPastFailure,
-} from "./_acp-session-model-conditions.ts";
+import { isGivenBackSpent, isSentNowAhead } from "./_acp-session-model-conditions.ts";
 import type { ModelOp } from "./_acp-session-model-ops.ts";
 import type { AcpSessionDeps } from "./acp.types.ts";
 
@@ -24,91 +18,6 @@ import type { AcpSessionDeps } from "./acp.types.ts";
  */
 
 const EXCEPTIONS: readonly Exception[] = [
-  {
-    invariant: "a message agy refused or lost is given to it again, or its turn's result is an error",
-    subject: "a steered message agy refused, in a turn that ended as a success",
-    verdict: "defect",
-    why:
-      "When a steered message's request fails after agy took it (an internal error rather than a refusal at the " +
-      "door) and agy's transcript shows it read the message, the translator does not give it again, since agy has " +
-      "it (retireSteer, withdrawReadSteer), and the turn ends on the answer to the prompt before it, a success: the " +
-      "person is not told the message failed. Found by the model's read operation; reported with the steered-message " +
-      "read change.",
-    cite: "retireSteer, settledPromptAnswer, endPromptTurn",
-    holdsFor: isSteerHeldPastFailure,
-    minimal: [
-      { kind: "user" },
-      { kind: "user" },
-      { kind: "read", isCut: false },
-      { kind: "read", isCut: false },
-      { kind: "finish", end: "failed" },
-    ],
-  },
-  {
-    invariant:
-      "a steered message agy refused in a turn a Stop ended is answered once as stopped and never given to agy again",
-    subject: "a refused steer of a stopped turn, never answered as stopped",
-    verdict: "defect",
-    why:
-      "The same message, failed and read, in a turn the person stopped: the translator takes it as one agy has " +
-      "(retireSteer, withdrawReadSteer), so it gets no answer saying it was stopped.",
-    cite: "retireSteer, settledPromptAnswer, endPromptTurn",
-    holdsFor: isSteerHeldPastFailure,
-    minimal: [
-      { kind: "user", priority: "later" },
-      { kind: "user" },
-      { kind: "interrupt" },
-      { kind: "read", isCut: true },
-      { kind: "read", isCut: false },
-      { kind: "finish", end: "failed" },
-    ],
-  },
-  {
-    invariant:
-      "a person's steered message is echoed to Desktop only after agy's read of it, and before the turn's result",
-    subject: "an echo before agy read the message",
-    verdict: "intended",
-    why:
-      "A read agy cut short can fit both the copy a lost agy kept and the prompt given again to the next agy carrying " +
-      "the same message and one after it. Whether a resumed agy reads such a copy is not known, so the read is taken " +
-      "as the read of every message either carried: where agy reads the copy first, the later message is shown a " +
-      "little before agy reads the prompt it still holds, and reads next. Taken as unread instead, it would be given " +
-      "to agy once more at a Stop where agy read the prompt, and run twice.",
-    cite: "withUnnamedRead, observeInputRead",
-    holdsFor: isCreditedWithLostCopy,
-    minimal: [
-      { kind: "user" },
-      { kind: "read", isCut: false },
-      { kind: "user" },
-      { kind: "user" },
-      { kind: "exit", isPromptFirst: false },
-      { kind: "read", isCut: true },
-    ],
-    flags: { ...DEFAULT_FLAGS, isLostCopyRead: true },
-  },
-  {
-    invariant: "a message agy let go of unread is given to agy again",
-    subject: "a message agy held only as the copy it kept, which it reads and does not act on",
-    verdict: "intended",
-    why:
-      "The cost of taking a read that fits both a lost agy's copy and the prompt given again as the read of every " +
-      "message either carried: where agy read only the copy, and exits too before it reads the prompt it holds, the " +
-      "later message, already shown, is not given to agy a third time. Agy saw it only as history. Taken as unread " +
-      "instead, the same exit after a read of the prompt would give it to agy again, and run it twice.",
-    cite: "withUnnamedRead, noteJoinedRead",
-    holdsFor: isCreditedWithLostCopy,
-    minimal: [
-      { kind: "user" },
-      { kind: "read", isCut: false },
-      { kind: "user" },
-      { kind: "user" },
-      { kind: "exit", isPromptFirst: false },
-      { kind: "read", isCut: true },
-      { kind: "exit", isPromptFirst: false },
-      { kind: "exit", isPromptFirst: false },
-    ],
-    flags: { ...DEFAULT_FLAGS, isLostCopyRead: true },
-  },
   {
     invariant: "messages first reach agy in the order Desktop sent them",
     subject: "a message overtook one sent before it",
@@ -128,7 +37,45 @@ const EXCEPTIONS: readonly Exception[] = [
       { kind: "send_now", pick: 0 },
     ],
   },
-  ...GIVEN_BACK_EXCEPTIONS,
+  {
+    invariant: "each Desktop turn ends with one result, naming the message that opened it",
+    subject: "a result naming a message that opened no turn",
+    verdict: "intended",
+    why:
+      "A message given back to agy, which the same agy lets go of unread again with nothing read since, is not given " +
+      "a third time: it is answered with its own result, where it would otherwise go back to the queue with none. " +
+      "Given at every further Stop or failure, it would run once more each time.",
+    cite: "unreadAtEnd, givenBack",
+    holdsFor: isGivenBackSpent,
+    minimal: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "finish", end: "cancelled" },
+      { kind: "finish", end: "cancelled" },
+    ],
+  },
+  {
+    invariant: "Desktop is told a message could not run only when agy could not start",
+    subject: "an error result for a message agy did not hold, though agy never failed to start",
+    verdict: "intended",
+    why:
+      "A message given back to agy, whose prompt the same agy then fails with nothing read since, is not given a " +
+      "third time: as its turn's own message, the turn ends with the failure's result; given with it, it is " +
+      "answered after that result with an error saying it was not sent a third time. Either would otherwise go " +
+      "back to the queue, and given at every further failure, it would run once more each time.",
+    cite: "unreadAtEnd, givenBack",
+    holdsFor: isGivenBackSpent,
+    minimal: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "finish", end: "cancelled" },
+      { kind: "finish", end: "failed" },
+    ],
+  },
   ...CONFIG_EXCEPTIONS,
 ];
 

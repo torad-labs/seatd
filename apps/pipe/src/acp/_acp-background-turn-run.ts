@@ -20,11 +20,13 @@ import {
   written,
 } from "./_acp-background-turn-scene.ts";
 import { cardRequests, closeTurn, openTurn, quiet } from "./_acp-background-turn-world.ts";
-import { controlLine, updateEnvelope } from "./_acp-fake.ts";
+import { controlLine } from "./_acp-fake.ts";
+import { askOf, updateOf } from "./_acp-fake-connection.ts";
 import { promptCalls, queueFollowUp, type SteerWorld, wasDrawn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
+import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
  * Plays one order of the background-turn model (`_acp-background-turn-model.ts`) through the real `runAcpSession`, a
@@ -32,16 +34,15 @@ import { wireObject } from "./acp-json.policy.ts";
  * it broke (`_acp-background-turn-checks.ts`):
  * - the turn does not end before `agy` replies, however long the clock runs;
  * - once `agy` replied and nothing further arrives, Desktop was told the turn ended, once, within two settle waits,
- *   whatever calls are still open and whatever ACP said after the reply, the session rests, and no turn of `agy`'s
- *   own began; and the person's next message is given to `agy` though `agy` still holds the turn's prompt;
+ *   whatever calls are still open and whatever the driver said after the reply, the session rests, and no turn of
+ *   `agy`'s own began; and the person's next message is given to `agy` though `agy` still holds the turn's prompt;
  * - every call's card is answered once, so none spins: a foreground call `agy` answered before the turn ended with its
  *   own output, and never with `agy`'s words for a command it sent to the background.
  */
 
 const TEXT: string = "Looking first.";
-const ASK_ID = 5000;
 const FIRST_COMMAND = "git status --short";
-/** What ACP says after the reply as ACP lagging the transcript, read before the settle wait passes. */
+/** What the driver says after the reply as the driver lagging the transcript, read before the settle wait passes. */
 const LAGGING_KINDS: ReadonlySet<TurnEvent["kind"]> = new Set(["announce", "thought"]);
 
 /** Long enough that no command a script runs ends on its own while the turn is played. */
@@ -76,7 +77,7 @@ function resultLineOf(lines: TranscriptLines, kind: CallKind, call: number): str
   return lines.detached(commandOf(call));
 }
 
-function announcementOf(kind: CallKind, call: number): JsonRecord {
+function announcementOf(kind: CallKind, call: number): AgyNews {
   if (kind === "schedule") {
     return scheduleAnnouncement(callIdOf(call), promptOf(call));
   }
@@ -92,7 +93,7 @@ function stepTextOf(script: TurnScript): string {
 }
 
 async function say(world: SteerWorld, text: string): Promise<void> {
-  world.agy.emit(updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }));
+  world.agy.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }));
   await waitUntil(() => wasDrawn(world, text), `"${text}" drawn`);
 }
 
@@ -102,7 +103,7 @@ async function reply(play: Play): Promise<void> {
     play.broken.push("the turn ended before agy replied");
   }
   const text = replyTextOf(play.script);
-  if (!play.isAcpLagging && text.length > 0) {
+  if (!play.isDriverLagging && text.length > 0) {
     await say(play.world, text);
   }
   // A step with no text still thinks: `agy` writes why it waits, so the step stands and is no thrown-away attempt.
@@ -119,15 +120,9 @@ async function announce(play: Play, kind: CallKind, call: number): Promise<void>
 }
 
 async function ask(play: Play, call: number): Promise<void> {
-  play.world.agy.emit({
-    jsonrpc: "2.0",
-    id: ASK_ID,
-    method: "session/request_permission",
-    params: {
-      toolCall: { toolCallId: callIdOf(call), kind: "execute", title: commandOf(call), rawInput: {} },
-      options: [{ optionId: "allow", kind: "allow_once", name: "Allow" }],
-    },
-  });
+  play.world.agy.emit(
+    askOf({ toolCallId: callIdOf(call), kind: "execute", title: commandOf(call), rawInput: {} }),
+  );
   await waitUntil(() => cardRequests(play.world.harness.emitted).length === 1, "the permission card");
 }
 
@@ -177,7 +172,7 @@ async function playEvent(play: Play, event: TurnEvent): Promise<void> {
     world.stdin.push(controlLine("wait-1", { subtype: "set_message_waiting", waiting: true }));
   } else if (event.kind === "thought") {
     world.agy.emit(
-      updateEnvelope({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Hm." } }),
+      updateOf({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Hm." } }),
     );
   } else {
     await reply(play);
@@ -204,7 +199,7 @@ async function playFirstStep(play: Play): Promise<void> {
 
 /**
  * Every card is answered once, and the person's next message is given to `agy`. The reply's text was shown once,
- * never when `agy` ended its step in silence, and ACP's copy of it never (`replyShowingsOf`).
+ * never when `agy` ended its step in silence, and the driver's copy of it never (`replyShowingsOf`).
  */
 async function checkNextMessage(play: Play): Promise<void> {
   const { world, script } = play;
@@ -225,9 +220,10 @@ async function playTurn(script: TurnScript): Promise<readonly string[]> {
   const replyAt = order.findIndex((event) => event.kind === "reply");
   const afterReply = order.slice(replyAt + 1);
   const lagging = afterReply.filter((late) => LAGGING_KINDS.has(late.kind));
-  // A reply with no text has none of its own to stream after what ACP still says of its step: ACP says that first.
-  const isAcpLagging = lagging.length > 0 && replyTextOf(script).length > 0;
-  const play: Play = { world, lines, script, isAcpLagging, answeredInTurn: new Set(), broken: [] };
+  // A reply with no text has none of its own to stream after what the driver still says of its step: the driver says
+  // that first.
+  const isDriverLagging = lagging.length > 0 && replyTextOf(script).length > 0;
+  const play: Play = { world, lines, script, isDriverLagging, answeredInTurn: new Set(), broken: [] };
   try {
     if (script.hasFirstStep) {
       await playFirstStep(play);
@@ -235,12 +231,12 @@ async function playTurn(script: TurnScript): Promise<readonly string[]> {
     for (const event of order.slice(0, replyAt)) {
       await playEvent(play, event);
     }
-    const beforeReply = lagging.filter(() => !isAcpLagging);
-    const pastReply = lagging.filter(() => isAcpLagging);
+    const beforeReply = lagging.filter(() => !isDriverLagging);
+    const pastReply = lagging.filter(() => isDriverLagging);
     for (const event of [...beforeReply, ...order.slice(replyAt, replyAt + 1), ...pastReply]) {
       await playEvent(play, event);
     }
-    if (isAcpLagging) {
+    if (isDriverLagging) {
       streamReply(play);
     }
     if (script.isEndAwaited) {

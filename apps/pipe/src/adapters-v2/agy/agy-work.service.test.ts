@@ -88,33 +88,13 @@ test("a visible row never creates a stop target; progress belongs to its own row
   expect((await agy.act("stop_task", { task: "1:task:row-two" })).outcome).toBe("accepted");
 });
 
-test("a plan kept with a tool is told as one that is announced", async () => {
-  const agy = await session();
-  const call = { call: "c1", turn: "t1", tool: "update_steps" };
-  const steps = [{ title: "Look", status: "done" }];
-  await agy.hears(
-    told("turn", "opened", { turn: "t1", opener: null }),
-    told("tool", "started", { ...call, input: { steps } }),
-    told("plan", "set", { steps }),
-  );
-  expect(agy.facts.slice(1).map(({ name }) => name)).toEqual(["toolStarted", "plan"]);
-  expect(agy.facts.at(-1)?.payload).toEqual({
-    steps: [{ title: "Look", status: "completed" }],
-    turn: "1:t1",
-  });
-});
-
-test("a session says its settings, plan and compactions when they change, and only then", async () => {
+test("a session says its settings and compactions when they change, and only then", async () => {
   const agy = await session();
   const settings = { model: "gem", effort: "low" };
-  const steps = [{ title: "Look", status: "pending" }];
   await agy.hears(
     told("settings", "session", { settings }),
     told("settings", "session", { settings: { ...settings, effort: "high" } }),
-    told("settings", "program", { settings: { mode: "plan" } }),
-    told("plan", "set", { steps }),
-    told("plan", "set", { steps }),
-    told("plan", "set", { steps: [] }),
+    told("settings", "session", { settings: { mode: "plan" } }),
     told("compaction", "over"),
     told("compaction", "started"),
     told("compaction", "over"),
@@ -125,9 +105,7 @@ test("a session says its settings, plan and compactions when they change, and on
   expect(agy.lines("from", "model", "effort", "mode", "status", "tokensBefore")).toEqual([
     "settings session gem low",
     "settings session high",
-    "settings program plan",
-    "plan",
-    "plan",
+    "settings session plan",
     "compaction started",
     "compaction abandoned",
     "compaction finished 90",

@@ -30,7 +30,7 @@ test("the shipped Antigravity check reads whole, on by default at install and at
   expect(readCheck(checks.antigravity).agent).toBe("agy");
   expect(readCheck(checks.antigravity).isOnInstall).toBe(true);
   expect(readCheck(checks.antigravity).isOnAgentChange).toBe(true);
-  expect(readCheck(checks.antigravity).launch[0]).toBe("--acp");
+  expect(readCheck(checks.antigravity).launch[0]).toBe("--agy");
 });
 
 test("an override changes only the fields it names", () => {

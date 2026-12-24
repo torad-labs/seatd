@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { pendingHandoffOf } from "./acp-open-handoff.policy.ts";
+import { openHandoffOf } from "./acp-open-handoff.policy.ts";
 
 function turn(uuid: string, role: "user" | "assistant", text: string): string {
   return JSON.stringify({ type: role, uuid, message: { role, content: text } });
@@ -22,7 +22,7 @@ function peerQueued(
 }
 
 /*
- * A conversation `agy` took back by `session/resume` already holds its own turns, so it is handed only what it is
+ * A conversation `agy` goes on with already holds its own turns, so it is handed only what it is
  * missing: a peer message the bridge answered `delivered` and `agy` never showed it read. That holds with no session
  * map cursor at all, and with one written past the message, since the cursor moves whenever a reply is flushed.
  */
@@ -35,9 +35,10 @@ const DEQUEUED = [
   turn("a-1", "assistant", "Build is running."),
 ].join("\n");
 
-function resumed(jsonl: string, lastSyncedUuid: string | null | undefined, acpSessionId = "agy-1"): string {
+function resumed(jsonl: string, lastSyncedUuid: string | null | undefined, agySessionId = "agy-1"): string {
   return (
-    pendingHandoffOf(jsonl, { resumeId: "s-1", isResumed: true, lastSyncedUuid, acpSessionId })?.text ?? ""
+    openHandoffOf(jsonl, { resumeId: "s-1", isResumed: true, lastSyncedUuid, agySessionId }).pendingHandoff
+      ?.text ?? ""
   );
 }
 
@@ -61,13 +62,13 @@ const ANSWERED = [
 ].join("\n");
 
 function refused(jsonl: string): { readonly text: string; readonly peerUuids: readonly string[] } {
-  const handoff = pendingHandoffOf(jsonl, {
+  const { pendingHandoff } = openHandoffOf(jsonl, {
     resumeId: "s-1",
     isResumed: false,
     lastSyncedUuid: undefined,
-    acpSessionId: "agy-replacement",
+    agySessionId: "agy-replacement",
   });
-  return { text: handoff?.text ?? "", peerUuids: handoff?.peerUuids ?? [] };
+  return { text: pendingHandoff?.text ?? "", peerUuids: pendingHandoff?.peerUuids ?? [] };
 }
 
 test("a cursor never settles an unread peer message; a read settles it locally and an answer everywhere", () => {
@@ -99,6 +100,24 @@ test("a cursor never settles an unread peer message; a read settles it locally a
   expect(resumed(ANSWERED, "a-2")).not.toContain("the cache is stale");
 });
 
+for (const { what, jsonl, conversation, held } of [
+  { what: "read and not answered", jsonl: READ, conversation: "agy-1", held: ["p-1"] },
+  { what: "read by another conversation", jsonl: READ, conversation: "agy-replacement", held: [] },
+  { what: "never read", jsonl: DEQUEUED, conversation: "agy-1", held: [] },
+  { what: "answered", jsonl: ANSWERED, conversation: "agy-1", held: [] },
+  {
+    what: "read and shown since",
+    jsonl: [READ, turn("p-1", "user", "the cache is stale")].join("\n"),
+    conversation: "agy-1",
+    held: [],
+  },
+]) {
+  test(`a conversation agy took back still has to answer only what it read: a message ${what}`, () => {
+    const options = { resumeId: "s-1", isResumed: true, lastSyncedUuid: undefined };
+    expect(openHandoffOf(jsonl, { ...options, agySessionId: conversation }).unansweredPeers).toEqual(held);
+  });
+}
+
 const BUDGET_ESCAPE_COUNT = 20_000;
 const BUDGET_MESSAGES = ["peer-1", "peer-2", "peer-3", "peer-4", "peer-5"].map((uuid) => ({
   uuid,
@@ -113,10 +132,10 @@ function budgetTranscriptOf(): string {
 }
 
 test("warm and cold handoffs carry the same complete peer payloads; the next resume takes the overflow", () => {
-  const options = { resumeId: "s-1", isResumed: true, lastSyncedUuid: undefined, acpSessionId: "agy-1" };
+  const options = { resumeId: "s-1", isResumed: true, lastSyncedUuid: undefined, agySessionId: "agy-1" };
   const transcript = budgetTranscriptOf();
-  const first = pendingHandoffOf(transcript, options);
-  expect(pendingHandoffOf(transcript, { ...options, isResumed: false })).toEqual(first);
+  const { pendingHandoff: first } = openHandoffOf(transcript, options);
+  expect(openHandoffOf(transcript, { ...options, isResumed: false }).pendingHandoff).toEqual(first);
   expect(first?.peerUuids).toEqual(["peer-1", "peer-2", "peer-3"]);
   for (const { uuid, text } of BUDGET_MESSAGES) {
     expect(first?.text.includes(text)).toBe(first?.peerUuids.includes(uuid));
@@ -126,7 +145,7 @@ test("warm and cold handoffs carry the same complete peer payloads; the next res
   const confirmations = (first?.peerUuids ?? []).map((uuid) =>
     peerQueued("remove", uuid, undefined, "absorbed_mid_turn"),
   );
-  const next = pendingHandoffOf([transcript, ...confirmations].join("\n"), options);
+  const { pendingHandoff: next } = openHandoffOf([transcript, ...confirmations].join("\n"), options);
   expect(next?.peerUuids).toEqual(["peer-4", "peer-5"]);
   for (const { uuid, text } of BUDGET_MESSAGES) {
     expect(next?.text.includes(text)).toBe(next?.peerUuids.includes(uuid));

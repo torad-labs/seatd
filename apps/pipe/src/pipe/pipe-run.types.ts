@@ -99,8 +99,8 @@ export interface PipeRunDeps {
   /** The running launcher's own translator command, resolved when taking a local plan. */
   self(): SelfCommand;
   /**
-   * This launcher as the host knows it, read once at its start: its pid and the start the host keeps for it, which
-   * it tells each ACP translator it starts (`acp/acp-launcher-identity.policy.ts`). None where the host has no reads.
+   * This launcher as the host knows it, read once at its start: its pid and the start the host keeps for it, which it
+   * tells each `agy` translator it starts (`acp/acp-launcher-identity.policy.ts`). None where the host has no reads.
    */
   readonly launcher?: LauncherIdentity | undefined;
   /** A line for standard error, which the caller logs. Standard output is the program's alone. */

@@ -1,6 +1,6 @@
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { endSuite } from "./_acp-job-probe.adapter.ts";
-import { toldOf } from "./_acp-stop-claims.ts";
+import { toldByReply, toldOf } from "./_acp-stop-claims.ts";
 import { isSuccess, replyTo } from "./_acp-stop-frames.ts";
 import {
   answer,
@@ -9,48 +9,54 @@ import {
   inSession,
   requestStop,
   rowEnded,
-  stop,
   stopReply,
   turn,
 } from "./_acp-stop-scene.ts";
 import {
   bystanderFaults,
-  cancelled,
-  sentTo,
+  endsTold,
   startCrew,
-  tellEnd,
+  takesStep,
   unconfirmedFaults,
 } from "./_acp-stop-subagent-scene.ts";
 
 /*
  * The product check for Stop on a Gemini session in Claude Desktop (`acp-stop-product.integration.test.ts`), here on
- * a subagent's row. A subagent is cancelled by asking `agy`, and only `agy` can tell that it ended. Desktop ends the
- * row the moment Stop is answered with success, so success is true only once `agy` has told that subagent's end.
- * Until then Stop is refused with a plain error, the row stays listed, and the end is told once when it comes,
- * however late and however often `agy` tells it. Another subagent and a running command are left alone throughout,
- * and the parent conversation goes on taking prompts.
- *
- * The `agy` here is the stand-in, which tells a subagent's end as the end of its spawning call, cancelled. What the
- * live `agy` sends for a cancelled subagent has not been observed, so these scenarios prove what seatd-pipe tells
- * Desktop for each thing `agy` might do, not what `agy` does.
+ * a subagent's row. A subagent is told to go no further at its next step, and has ended only then. Desktop ends the
+ * row the moment Stop is answered with success, so success is true only once the subagent has ended. Until then Stop
+ * is refused with a plain error, the row stays listed, and the end is told once when it comes, however late and
+ * however often it is told. Another subagent and a running command are left alone throughout, and the parent
+ * conversation goes on taking prompts.
  */
 
 const TEST_TIMEOUT_MS = 60_000;
-/** A subagent that tells its end the moment it is cancelled, and then tells it again. */
+/** How often a subagent that works on tells its end. */
 const TWICE = 2;
-/** A subagent that tells nothing when it is cancelled, until the test cues it. */
-const SILENT = 0;
+/**
+ * The two true answers to a Stop, each with the ends told by then. Which one a subagent that works on gets is a matter
+ * of how fast this machine runs its hooks, so either will do (`acp-session-stop-subagent.service.test.ts` has the wait).
+ */
+const TRUE_ANSWERS = [
+  { kind: "stopped", told: ["stopped"] },
+  { kind: "requested", told: [] },
+];
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 afterAll(endSuite);
 
-test("Stop of a subagent agy ends at once succeeds, and its end is told once though agy tells it twice", async () => {
+test("Stop of a subagent that works on ends it, says so only once it has ended, and its end is told once though agy has it twice", async () => {
   await inSession(async (session) => {
-    const crew = await startCrew(session, TWICE);
+    const crew = await startCrew(session, true);
+    const requestId = requestStop(session, crew.target.row);
 
-    expect((await stop(session, crew.target.row)).kind).toBe("stopped");
+    const { kind } = await stopReply(session, requestId);
+    const told = toldByReply(session, { requestId, row: crew.target.row });
+    expect(TRUE_ANSWERS).toContainEqual({ kind, told: [...told] });
     await rowEnded(session, crew.target.row);
-    expect((await sentTo(session, crew.target)).confirmations).toBeGreaterThanOrEqual(TWICE);
+    await session.world.until({
+      what: "the reviewer's end told twice",
+      settled: async () => (await endsTold(session, crew.target)) >= TWICE,
+    });
 
     // The parent's turn ends and it takes another: everything agy told before them has been read by then.
     await answer(session, "The reviewer was stopped.");
@@ -63,20 +69,19 @@ test("Stop of a subagent agy ends at once succeeds, and its end is told once tho
 
 test("Stop of a subagent is not answered with success before agy tells its end, and that end is then told once", async () => {
   await inSession(async (session) => {
-    const crew = await startCrew(session, SILENT);
+    const crew = await startCrew(session, false);
     const requestId = requestStop(session, crew.target.row);
-    await cancelled(session, crew.target);
 
-    // `agy` has the cancel and has told nothing: a second control is answered, and the Stop is no success.
+    // The subagent has taken no step since: a second control is answered, and the Stop is no success.
     await control(session, { subtype: "mcp_status" });
     expect(isSuccess(replyTo(session.world.frames, requestId))).toBe(false);
     expect(toldOf(session, crew.target.row)).toEqual([]);
 
     // The end is told while the Stop may still wait for it: answered either way, the row ends once, as stopped.
-    await tellEnd(session, crew.target);
+    await takesStep(session, crew.target);
     expect(["stopped", "requested"]).toContain((await stopReply(session, requestId)).kind);
     await rowEnded(session, crew.target.row);
-    await tellEnd(session, crew.target);
+    await takesStep(session, crew.target);
 
     await answer(session, "The reviewer was stopped.");
     await turn(session, "What is still running?");
@@ -88,7 +93,7 @@ test("Stop of a subagent is not answered with success before agy tells its end, 
 
 test("Stop of a subagent agy has not ended in time is refused, keeps its row, and the late end is told once", async () => {
   await inSession(async (session) => {
-    const crew = await startCrew(session, SILENT);
+    const crew = await startCrew(session, false);
     const requestId = requestStop(session, crew.target.row);
     expect(await unconfirmedFaults(session, { crew, requestId })).toEqual([]);
 
@@ -98,9 +103,9 @@ test("Stop of a subagent agy has not ended in time is refused, keeps its row, an
     expect(toldOf(session, crew.target.row)).toEqual([]);
 
     // `agy` tells the end late, and then again.
-    await tellEnd(session, crew.target);
+    await takesStep(session, crew.target);
     await rowEnded(session, crew.target.row);
-    await tellEnd(session, crew.target);
+    await takesStep(session, crew.target);
     await turn(session, "And now?");
     expect(await bystanderFaults(session, crew)).toEqual([]);
     expect(await closeSession(session)).toBe(0);
@@ -110,7 +115,7 @@ test("Stop of a subagent agy has not ended in time is refused, keeps its row, an
 
 test("Stop of a subagent agy never ends is refused each time it is pressed, and its row is never ended or dropped", async () => {
   await inSession(async (session) => {
-    const crew = await startCrew(session, SILENT);
+    const crew = await startCrew(session, false);
     const first = requestStop(session, crew.target.row);
     expect(await unconfirmedFaults(session, { crew, requestId: first })).toEqual([]);
 

@@ -22,7 +22,7 @@ Layout at a glance:
 apps/
   feature-daemon/    the daemon: the socket, every verb and every feature
   cli/               seat, seatd, seatd-attach and seatd-send
-  pipe/              seatd-pipe: the Claude Desktop launcher and its ACP and Codex translators
+  pipe/              seatd-pipe: the Claude Desktop launcher and its agy and Codex translators
   terminal-holder/   keeps seats' terminals alive across daemon restarts
   web/               the optional browser gateway and frontend
 packages/
@@ -218,7 +218,7 @@ renames, global types, configuration, tooling or no identifiable unit
 tests keep the whole pre-review gate, including the CI shard check.
 No native build, browser or system services are needed.
 
-Selected ACP models use 50 orderings per generated property at a fixed
+Selected session models use 50 orderings per generated property at a fixed
 seed alongside their pinned cases. Linux CI still runs the entire quick
 unit pass and both platforms run the full checks, including the normal
 generated draws. Any required deep sweep runs separately.
@@ -492,7 +492,7 @@ name both: a pass with one named says nothing of the other, and a
 
 ### The session model
 
-`seatd-pipe`'s ACP translator has three generated checks in `apps/pipe/src/acp`.
+`seatd-pipe`'s `agy` translator has three generated checks in `apps/pipe/src/acp`.
 
 - `acp-session-model.service.test.ts` drives the real `runAcpSession`, with
   steering on as in production, through random orderings of what Desktop and
@@ -557,9 +557,9 @@ name both: a pass with one named says nothing of the other, and a
 - `acp-session-model-checks.service.test.ts` tests the checker alone: for each
   invariant, a hand-built trace that breaks it and nothing else, and for the
   exceptions, that each excuses only the request or message it concerns.
-- `acp-agent-surface.service.test.ts` sends each message an ACP agent can send
-  once. Its table (`_acp-agent-surface-table.ts`) says what must happen to that
-  message: forwarded, answered, refused, or dropped with a verdict.
+- `acp-agent-surface.service.test.ts` sends the translator each kind of news its `agy` driver can give
+  once. Its table (`_acp-agent-surface-table.ts`) says what Desktop must be sent
+  for it, and what `agy` must be told when it asked something.
 
 **Replaying a failure.** fast-check shrinks a failing run to its shortest
 sequence, and the failure ends with the command that replays it:
@@ -621,24 +621,12 @@ manual clock fire it with an `advance` operation. Do not use `setTimeout`,
 `Bun.sleep` or `performance.now` for a session wait; process edges such as hook
 command deadlines and owned schedules keep their own clocks.
 
-**Adding a surface row.** Add the method, or the `session/update` kind and an
-example, to `_acp-agent-surface-rows.ts`. Then add its row and disposition to
-`SURFACE` in `_acp-agent-surface-table.ts`. A dropped row is `intended` only
-when the ACP schema or a translator function decides it, which its reason
-says and its cite names; otherwise it is a `gap`. The model draws its agent
+**Adding a surface row.** Add the kind of news and an example to
+`_acp-agent-surface-rows.ts`. Then add its row, with the frames Desktop must be
+sent, to `SURFACE` in `_acp-agent-surface-table.ts`. The model draws its agent
 updates from the same examples.
 
-**Known gaps and defects.** What the checks pin today that nobody has fixed:
-
-| Where | What happens |
-| --- | --- |
-| Sweep, `auth/status_update` | `agy`'s sign-in state never reaches Desktop. |
-| Model, a turn `agy` ends as `cancelled` (#90) | The result is a success with `stop_reason: "cancelled"`, where Claude Code writes an `error_during_execution` error (the recorded session's interrupted turn). |
-
-What the model picker's checks do not cover: a permission mode `agy` refuses
-(every Desktop mode maps to one of `agy`'s own, and no refusal has been
-measured), `agy`'s words for a model it does not offer (not measured; the
-checks need only that they reach Desktop), what `agy` does to its level when
+What the model picker's checks do not cover: what `agy` does to its level when
 its model changes (the model's `agy` keeps it), and a change answered before
 `initialize` that the open then has `agy` refuse, which is answered success as a
 launch flag (an `intended` exception, the owner's call).
@@ -761,7 +749,7 @@ and [`sgconfig.yml`](sgconfig.yml) for the exact rules.
 - Fill in the pull request template and link the issue it closes.
 - Aim for under ten minutes from code written to merge. Count from the
   first candidate, including corrections, not just the last push. Start
-  pre-review and any required ACP sweep as separate jobs while pushing
+  pre-review and any required session model sweep as separate jobs while pushing
   the clean commit and opening the PR. Don't join those jobs: start the
   independent review on the passing pre-review SHA immediately. Request
   blockers together and review corrections as a delta on a checked SHA.

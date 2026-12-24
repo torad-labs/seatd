@@ -6,15 +6,17 @@ import {
   REQUIRED_INIT_CAPABILITIES,
   type RunnerTierSets,
 } from "../acp/_acp-conformance-tiers.ts";
-import { controlLine, createLineStream, type FakeAgy, findControlReply } from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "../acp/acp.types.ts";
+import type { JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { DESKTOP_REQUEST_NAMES } from "../acp/acp-desktop-request-names.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { parseProtocolContract } from "../pipe/pipe-protocol-corpus.policy.ts";
+import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
+import type { CodexAnswer } from "./codex-connection.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { CODEX_DECISION_ROWS } from "./codex-request-decisions.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
@@ -72,9 +74,9 @@ const NOTHING_TO_DO_ON_CODEX: readonly string[] = CODEX_DECISION_ROWS.filter(
   ([, decision]) => decision.kind === "nothing-to-do",
 ).map(([name]) => name);
 
-function createConformanceCodex(turnGate?: Promise<void>): FakeAgy {
+function createConformanceCodex(turnGate?: Promise<void>): FakeRpc {
   let turnCount = 0;
-  return createFakeCodex(async (method, _params, self): Promise<AcpAnswer> => {
+  return createFakeCodex(async (method, _params, self): Promise<CodexAnswer> => {
     if (method === "initialize") {
       return { kind: "result", result: { userAgent: "codex/0.170.0" } };
     }
@@ -139,7 +141,7 @@ function createConformanceCodex(turnGate?: Promise<void>): FakeAgy {
   });
 }
 
-function createCodexConformanceHarness(codex: FakeAgy): {
+function createCodexConformanceHarness(codex: FakeRpc): {
   readonly deps: CodexSessionDeps;
   readonly emitted: JsonRecord[];
   readonly transcriptLines: string[];

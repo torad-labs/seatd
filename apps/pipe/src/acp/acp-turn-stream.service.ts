@@ -185,7 +185,6 @@ function createDrawerState(
     unansweredToolUses: new Set(),
     compactedToolUses: new Set(),
     answeredAtTurnEnd: new Set(),
-    toolResultOverrides: new Map(),
     messageOpenedAt: 0,
     mcpServerNames: [],
     onSubagentDiscoveryTimeout,

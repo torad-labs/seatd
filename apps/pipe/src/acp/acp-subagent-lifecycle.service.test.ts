@@ -1,21 +1,18 @@
 import { expect, test } from "bun:test";
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
-  type FakeAgy,
   findControlReply,
-  ROSTER_RESULT,
   type SessionHarness,
   taskRowId,
-  updateEnvelope,
 } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeSubagentWatch, type FakeSubagentControl } from "./_acp-fake-stores.ts";
 import { STOP_NOT_CONFIRMED, UNCONFIRMED_AT_ONCE_MS } from "./_acp-stop-connection-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type {
-  AcpAnswer,
+  AgentAnswer,
   JsonRecord,
   WakeupTranscriptStep,
   WakeupWatcher,
@@ -23,6 +20,7 @@ import type {
 } from "./acp.types.ts";
 import { stringField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
+import type { AgyNews } from "./agy-connection.types.ts";
 
 const SUB_CONV_A = "11111111-1111-4111-8111-111111111111";
 const SUB_CONV_B = "22222222-2222-4222-8222-222222222222";
@@ -35,8 +33,8 @@ async function drainMicrotasks(): Promise<void> {
   }
 }
 
-function subagentCall(toolCallId: string, prompt: string): JsonRecord {
-  return updateEnvelope({
+function subagentCall(toolCallId: string, prompt: string): AgyNews {
+  return updateOf({
     sessionUpdate: "tool_call",
     toolCallId,
     name: "invoke_subagent",
@@ -55,12 +53,12 @@ function createdSubagent(id: string): string {
   return `Created the following subagent:\n{"conversationId":"${id}"}\nThe subagent will send you a message when it has completed its task or requires guidance. There is no need to poll for its response.`;
 }
 
-function subagentUpdate(toolCallId: string, text: string): JsonRecord {
+function subagentUpdate(toolCallId: string, text: string): AgyNews {
   const content: JsonRecord[] = [];
   if (text.length > 0) {
     content.push({ type: "content", content: { type: "text", text } });
   }
-  return updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId, status: "completed", content });
+  return updateOf({ sessionUpdate: "tool_call_update", toolCallId, status: "completed", content });
 }
 
 function taskNotificationsFor(emitted: readonly JsonRecord[], taskId: string): readonly JsonRecord[] {
@@ -106,15 +104,15 @@ function createDrainableWakeupPort(): DrainableWakeup {
 }
 
 function createMidTurnAgy(
-  turnTwoGate: PromiseWithResolvers<AcpAnswer>,
+  turnTwoGate: PromiseWithResolvers<AgentAnswer>,
   onPrompt: (count: number) => void,
 ): FakeAgy {
   let promptCount = 0;
   return createFakeAgy(async (method, _params, self) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method !== "session/prompt") {
+    if (method !== "prompt") {
       return { kind: "result", result: {} };
     }
     promptCount += 1;
@@ -128,7 +126,7 @@ function createMidTurnAgy(
       return { kind: "result", result: { stopReason: "end_turn" } };
     }
     self.emit(
-      updateEnvelope({
+      updateOf({
         sessionUpdate: "agent_message_chunk",
         content: { type: "text", text: "Turn two done." },
       }),
@@ -145,7 +143,7 @@ async function runMidTurnScenario(): Promise<{
   readonly harness: SessionHarness;
   readonly subWatch: FakeSubagentControl;
 }> {
-  const turnTwoGate = Promise.withResolvers<AcpAnswer>();
+  const turnTwoGate = Promise.withResolvers<AgentAnswer>();
   let promptCount = 0;
   const agy = createMidTurnAgy(turnTwoGate, (count) => {
     promptCount = count;
@@ -197,10 +195,10 @@ test("N1: closes subagent tasks completing mid-turn and during afterUserTurn dra
 
 function createGuardScenarioAgy(): FakeAgy {
   return createFakeAgy(async (method, _params, self) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       self.emit(subagentCall("sub-err", "Broken spawn"));
       self.emit(subagentUpdate("sub-err", "Unknown subagent type: broken"));
       self.emit(subagentCall("sub-timeout", "Ghost spawn"));
@@ -283,7 +281,7 @@ test("N3/N4/N6/N7: requests cancellation only for the bound subagent, overrides 
   expect(findControlReply(harness.emitted, "stop-sub")).toMatchObject({
     response: { subtype: "error", error: STOP_NOT_CONFIRMED },
   });
-  const cancels = agy.calls.filter((call) => call.method === "session/cancel");
+  const cancels = agy.calls.filter((call) => call.method === "stopSubagent");
   expect(cancels.map((call) => call.params.sessionId)).toEqual([SUB_CONV_A]);
   expect(taskNotificationsFor(harness.emitted, "sub-1")).toEqual([]);
   expect(isWatcherStoppedAfterRequest).toBe(false);

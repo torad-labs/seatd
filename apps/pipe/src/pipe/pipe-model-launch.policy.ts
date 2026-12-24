@@ -23,7 +23,7 @@ import { withPermissionMode } from "./pipe-permission-mode.policy.ts";
  * command and routes initial launches whose `--model` belongs to a translator straight onto that translator.
  */
 
-const ACP_MODE_FLAG = "--acp";
+const AGY_MODE_FLAG = "--agy";
 const CODEX_MODE_FLAG = "--codex";
 /** The translator's own hook for `agy`, started by `agy` itself (`acp/acp-launch-witness.adapter.ts`). */
 const ACP_LAUNCH_HOOK_FLAG = "--acp-launch-hook";
@@ -70,15 +70,15 @@ function nativeAdapterOf(
   return "claude-stream";
 }
 
-function usesAcpMode(
+function usesAgyMode(
   command: readonly string[],
   options: { readonly self: SelfCommand; readonly switches: readonly PipeModelSwitch[] },
 ): boolean {
-  return modeAt(ACP_MODE_FLAG, command, options) !== undefined;
+  return modeAt(AGY_MODE_FLAG, command, options) !== undefined;
 }
 
 /**
- * `argv` with what the launcher says to an ACP translator it starts (`acp/acp-launcher-identity.policy.ts`), among
+ * `argv` with what the launcher says to an `agy` translator it starts (`acp/acp-launcher-identity.policy.ts`), among
  * the translator's own flags, right after its mode flag; `argv` as it is for any other program, which is told
  * nothing.
  */
@@ -94,7 +94,7 @@ function withLauncherFlags(
     readonly succeeds?: string | undefined;
   },
 ): readonly string[] {
-  const mode = modeAt(ACP_MODE_FLAG, argv.slice(told.wrapper.length), told);
+  const mode = modeAt(AGY_MODE_FLAG, argv.slice(told.wrapper.length), told);
   const flags = launcherFlagsOf(told);
   if (mode === undefined || flags.length === 0) {
     return argv;
@@ -277,14 +277,14 @@ function rollbackArgvOf(
 export {
   ACP_LAUNCH_HOOK_FLAG,
   ACP_LAUNCH_START_FLAG,
-  ACP_MODE_FLAG,
+  AGY_MODE_FLAG,
   CODEX_MODE_FLAG,
   initialLaunchArgvOf,
   isNativeDesktopProgram,
   nativeAdapterOf,
   replacementArgvOf,
   rollbackArgvOf,
-  usesAcpMode,
+  usesAgyMode,
   withLauncherFlags,
   wrapperOf,
 };

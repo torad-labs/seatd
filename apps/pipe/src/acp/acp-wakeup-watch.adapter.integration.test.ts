@@ -37,7 +37,7 @@ test("tails newly appended wakeup lines after resumeFromEnd and skips lines writ
   await Bun.write(transcriptPath, initialContent);
 
   const steps: WakeupTranscriptStep[] = [];
-  const port = createWakeupWatchPort(createTranslatorAgyState(root, "session"), { pollMs: POLL_MS });
+  const port = createWakeupWatchPort(createTranslatorAgyState(root), { pollMs: POLL_MS });
   const watcher = port.watch({
     agySessionId: sessionId,
     onStep: steps.push.bind(steps),
@@ -76,14 +76,12 @@ test("attaches watcher cleanly when transcript directory appears after initial r
   await Bun.$`mkdir -p ${root}`.quiet();
   const transcriptPath = `${fixtureBrainOf(root)}/conv-late/.system_generated/logs/transcript.jsonl`;
   const steps: WakeupTranscriptStep[] = [];
-  const watcher = createWakeupWatchPort(createTranslatorAgyState(root, "session"), { pollMs: POLL_MS }).watch(
-    {
-      agySessionId: "conv-late",
-      onStep: (step: WakeupTranscriptStep): void => {
-        steps.push(step);
-      },
+  const watcher = createWakeupWatchPort(createTranslatorAgyState(root), { pollMs: POLL_MS }).watch({
+    agySessionId: "conv-late",
+    onStep: (step: WakeupTranscriptStep): void => {
+      steps.push(step);
     },
-  );
+  });
   try {
     await watcher.resumeFromEnd();
     await Bun.write(

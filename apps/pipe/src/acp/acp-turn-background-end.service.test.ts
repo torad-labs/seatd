@@ -22,10 +22,10 @@ import type { JsonRecord } from "./acp.types.ts";
 
 /*
  * A person's turn on `agy` while commands it started run in the background, with no launch witness (the witness's
- * own are in `acp-turn-background-end.service.integration.test.ts`). `agy` keeps the person's `session/prompt` open
+ * own are in `acp-turn-background-end.service.integration.test.ts`). `agy` keeps the person's prompt unanswered
  * until those commands finish, though it has replied. The rule: the Desktop turn ends at `agy`'s reply, since `agy`
  * writes no reply while a call of its runs in the foreground (`agy-reply-law.policy.ts`), and the person's next
- * message is given to `agy` at once. It holds however the transcript and the ACP stream order what they say, whatever
+ * message is given to `agy` at once. It holds however the transcript and the stream order what they say, whatever
  * words `agy` uses for the work it left running, and whether or not the translator can tell which call that work is.
  * What still holds a turn is in `acp-turn-background-hold.service.test.ts`.
  */
@@ -51,7 +51,7 @@ function isEndOf(callId: string): (line: JsonRecord) => boolean {
     JSON.stringify(line).includes(callId);
 }
 
-test("the order seen with agy 1.5.32: the transcript says a command went to the background while only another command of its step is announced, and ACP announces it later; the turn ends at agy's reply, and the other command's card shows its own output", async () => {
+test("the order seen with agy 1.5.32: the transcript says a command went to the background while only another command of its step is announced, and the stream announces it later; the turn ends at agy's reply, and the other command's card shows its own output", async () => {
   const { world, lines } = await openTurn();
   try {
     written(world, lines.plan([SLEEP, STATUS]));

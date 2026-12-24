@@ -2,11 +2,13 @@ import { expect, test } from "bun:test";
 import { findControlReply } from "./_acp-fake.ts";
 import {
   askedOfDesktop,
+  BY_PERSON,
   CWD,
+  callsAllowed,
   commandCall,
   end,
   readCall,
-  selected,
+  refused,
   startSession,
   turn,
   write,
@@ -35,9 +37,32 @@ test("a call agy names nothing of, titled as a read, is asked of Desktop rather 
     await write(world, "w-1", { allow: ["Read"] });
     await turn(world, 1);
     expect(askedOfDesktop(world.emitted).map((ask) => ask.tool_name)).toEqual(["Read"]);
-    expect(
-      world.answers.filter((answer) => recordField(answer.result, "outcome")?.outcome === "selected"),
-    ).toEqual([]);
+    expect(callsAllowed(world)).toEqual([]);
+  } finally {
+    await end(world);
+  }
+});
+
+/** Desktop's answer to the card of `toolUseId`. */
+function answerCard(world: ReturnType<typeof startSession>, toolUseId: string, answer: JsonRecord): void {
+  const card = cardOf(world, toolUseId);
+  world.stdin.push({
+    type: "control_response",
+    response: wireObject([
+      ["subtype", "success"],
+      ["request_id", card?.request_id ?? ""],
+      ["response", answer],
+    ]),
+  });
+}
+
+test("what the person says as they refuse a call is what agy is told of it", async () => {
+  const world = startSession("default", [commandCall("rm -rf build")], { isHeld: true });
+  try {
+    await turn(world, 1);
+    answerCard(world, "call-1", { behavior: "deny", message: "Remove dist instead." });
+    await waitUntil(() => world.answers.length > 0, "agy's answer");
+    expect(world.answers).toEqual([refused(1, "Remove dist instead.")]);
   } finally {
     await end(world);
   }
@@ -48,17 +73,9 @@ test("a deny written while a card is open refuses the call Desktop then approves
   try {
     await turn(world, 1);
     await write(world, "w-1", { deny: ["Bash(rm:*)"] });
-    const card = cardOf(world, "call-1");
-    world.stdin.push({
-      type: "control_response",
-      response: wireObject([
-        ["subtype", "success"],
-        ["request_id", card?.request_id ?? ""],
-        ["response", { behavior: "allow" }],
-      ]),
-    });
+    answerCard(world, "call-1", { behavior: "allow" });
     await waitUntil(() => world.answers.length > 0, "agy's answer");
-    expect(world.answers).toEqual([{ id: 1, result: selected("reject") }]);
+    expect(world.answers).toEqual([refused(1, BY_PERSON)]);
     expect(findControlReply(world.emitted, "w-1")).toBeDefined();
   } finally {
     await end(world);
@@ -88,7 +105,7 @@ test("a launch deny written while a location-free launch card is open refuses th
       ]),
     });
     await waitUntil(() => world.answers.length > 0, "agy's answer");
-    expect(world.answers).toEqual([{ id: 1, result: selected("reject") }]);
+    expect(world.answers).toEqual([refused(1, BY_PERSON)]);
   } finally {
     await end(world);
   }
@@ -111,10 +128,7 @@ test("a launch folder is bound at the first write taken: a later write does not 
     links.set("/work/launched", "/etc");
     await write(world, "w-2", { deny: ["WebSearch"] });
     await turn(world, 2);
-    const decided = world.answers.filter(
-      (answer) => recordField(answer.result, "outcome")?.outcome === "selected",
-    );
-    expect(decided).toEqual([{ id: 1, result: selected("allow") }]);
+    expect(callsAllowed(world)).toEqual(["call-1"]);
     expect(askedOfDesktop(world.emitted).map((ask) => ask.tool_use_id)).toEqual(["call-2"]);
   } finally {
     await end(world);

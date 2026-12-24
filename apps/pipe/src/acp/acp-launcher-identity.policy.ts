@@ -1,8 +1,8 @@
 import type { ProcessIdentity, Read } from "@seatd/host/process-facts.port";
 
 /*
- * Which process started a `seatd-pipe --acp` translator, as the launcher itself says it. A launcher gives the
- * translator it starts its own pid and the start the host keeps for that pid (`--acp-launcher=<pid>.<start>`), on the
+ * Which process started a `seatd-pipe --agy` translator, as the launcher itself says it. A launcher gives the
+ * translator it starts its own pid and the start the host keeps for that pid (`--agy-launcher=<pid>.<start>`), on the
  * translator's arguments and nowhere else: arguments are given to one process, while a variable of the environment is
  * inherited by everything started under it, a translator of another session nested in this one among them.
  *
@@ -14,15 +14,15 @@ import type { ProcessIdentity, Read } from "@seatd/host/process-facts.port";
  * translator's parent is the wrapper and says nothing of the launcher.
  *
  * At a clear the launcher starts a new translator for a new conversation, and tells it which conversation it
- * succeeds (`--acp-succeeds=<session id>`): the commands the earlier conversation left running are then the new
+ * succeeds (`--agy-succeeds=<session id>`): the commands the earlier conversation left running are then the new
  * one's to account for (`acp-carried-launches.policy.ts`).
  */
 
-const ACP_LAUNCHER_FLAG = "--acp-launcher";
-const ACP_SUCCEEDS_FLAG = "--acp-succeeds";
+const AGY_LAUNCHER_FLAG = "--agy-launcher";
+const AGY_SUCCEEDS_FLAG = "--agy-succeeds";
 /** The flags a launcher speaks to its translator by. */
-type LauncherFlag = typeof ACP_LAUNCHER_FLAG | typeof ACP_SUCCEEDS_FLAG;
-const LAUNCHER_FLAGS: readonly LauncherFlag[] = [ACP_LAUNCHER_FLAG, ACP_SUCCEEDS_FLAG];
+type LauncherFlag = typeof AGY_LAUNCHER_FLAG | typeof AGY_SUCCEEDS_FLAG;
+const LAUNCHER_FLAGS: readonly LauncherFlag[] = [AGY_LAUNCHER_FLAG, AGY_SUCCEEDS_FLAG];
 
 /** A pid and a host's own start: positive decimals, the start as `@seatd/host/process-start` writes one. */
 const LAUNCHER_WORD = /^(?<pid>[1-9]\d{0,9})\.(?<start>[1-9]\d{0,31})$/u;
@@ -82,8 +82,8 @@ function toldBy(list: readonly string[] | undefined): Told {
 /** What the launcher said, from the values of the translator's own flags. */
 function launcherSaidOf(values: ReadonlyMap<string, readonly string[]>): LauncherSaid {
   const told = {
-    launcher: toldBy(values.get(ACP_LAUNCHER_FLAG)),
-    succeeds: toldBy(values.get(ACP_SUCCEEDS_FLAG)),
+    launcher: toldBy(values.get(AGY_LAUNCHER_FLAG)),
+    succeeds: toldBy(values.get(AGY_SUCCEEDS_FLAG)),
   };
   const unsettled: LauncherFlag[] = [];
   let launcher: LauncherIdentity | undefined;
@@ -91,13 +91,13 @@ function launcherSaidOf(values: ReadonlyMap<string, readonly string[]>): Launche
     launcher = launcherOfWord(told.launcher.value);
   }
   if (told.launcher.kind !== "unsaid" && launcher === undefined) {
-    unsettled.push(ACP_LAUNCHER_FLAG);
+    unsettled.push(AGY_LAUNCHER_FLAG);
   }
   let succeeds: string | undefined;
   if (told.succeeds.kind === "one") {
     succeeds = told.succeeds.value;
   } else if (told.succeeds.kind === "unsettled") {
-    unsettled.push(ACP_SUCCEEDS_FLAG);
+    unsettled.push(AGY_SUCCEEDS_FLAG);
   }
   return { launcher, succeeds, unsettled };
 }
@@ -118,7 +118,7 @@ function launcherLifeOf(launcher: LauncherIdentity, read: Read<ProcessIdentity>)
   return "alive";
 }
 
-/** The flags a launcher gives an ACP translator it starts: itself, and at a clear the conversation left. */
+/** The flags a launcher gives an `agy` translator it starts: itself, and at a clear the conversation left. */
 function launcherFlagsOf(told: {
   readonly launcher: LauncherIdentity | undefined;
   readonly succeeds?: string | undefined;
@@ -128,9 +128,9 @@ function launcherFlagsOf(told: {
     // A conversation is handed on only by a launcher the translator can check.
     return [];
   }
-  const flags = [`${ACP_LAUNCHER_FLAG}=${launcherWordOf(launcher)}`];
+  const flags = [`${AGY_LAUNCHER_FLAG}=${launcherWordOf(launcher)}`];
   if (succeeds !== undefined && succeeds.length > 0) {
-    flags.push(`${ACP_SUCCEEDS_FLAG}=${succeeds}`);
+    flags.push(`${AGY_SUCCEEDS_FLAG}=${succeeds}`);
   }
   return flags;
 }

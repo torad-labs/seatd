@@ -1,41 +1,30 @@
 import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
-  type FakeAgy,
   findControlReply,
   type LineStream,
-  ROSTER_RESULT,
   type SessionHarness,
-  updateEnvelope,
 } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
-import { createStartGate, type StartGate, type StartHold } from "./_acp-start-hold.ts";
+import { createStartGate, openingAfter, type StartGate, type StartHold } from "./_acp-start-hold.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, AcpSessionDeps, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
+import type { AcpSessionDeps, AgentAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { arrayField, isJsonRecord, stringField } from "./acp-json.policy.ts";
 
 /*
- * The scene the steered-message read tests share, on the real translator with only its edges faked. Each `agy` handles
- * a message given mid-step as agy 1.5.32 was seen to: the prompt it was steered into is answered `end_turn` at once,
- * the new one is read only when the step it is in ends, which its transcript shows as a step of its own (`read`), and a
- * `session/cancel` answers the running prompt `cancelled`. Each start of `agy` gives the next of the list, so an `agy`
- * that exits is followed by another, as a relaunch resuming the conversation is, and may be held (`holdNextStart`).
+ * The scene the steered-message read tests share, on the real translator with only its edges faked. A message given to
+ * an `agy` mid-turn joins that turn: `agy` reads it when the step it is in ends, which its transcript shows as a step
+ * of its own (`read`), and every message of the turn is answered with the turn's end, a stop included. Each start of
+ * `agy` gives the next of the list, so an `agy` that exits is followed by another, as a relaunch resuming the
+ * conversation is, and may open slowly (`holdNextStart`).
  */
 
 const MODEL_ARG = "--model=claude-antigravity--gem-4-neon";
-const END_TURN: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
-const CANCELLED: AcpAnswer = { kind: "result", result: { stopReason: "cancelled" } };
-/** What `agy` answers a prompt it turned away at the door: its own word that it never took it, with an error code. */
-const TURNED_AWAY: AcpAnswer = {
-  kind: "refused",
-  code: -32_603,
-  message:
-    "Can't add this prompt to session agy-sess-1: the running prompt is waiting for a permission or question " +
-    "answer; answer it or send session/cancel, then send this prompt again",
-};
+const END_TURN: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
+const CANCELLED: AgentAnswer = { kind: "result", result: { stopReason: "cancelled" } };
 const READ_NOTE =
   "<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-17T06:49:04-06:00.\n</ADDITIONAL_METADATA>";
 /** Turns of the event loop with nothing new that count as the translator having done all it will. */
@@ -44,16 +33,16 @@ const MAX_TURNS = 5000;
 
 interface SeenAgy {
   readonly agy: FakeAgy;
-  /** `agy` ends its prompt number `nth` (from 1) with `answer`. */
-  finish(nth: number, answer: AcpAnswer): void;
-  /** The next prompt `agy` is given is turned away at the door, and the one it runs goes on. */
-  turnAwayNext(): void;
-  /** `agy` exits: the prompt it runs ends unanswered, and its channel closes. */
+  /** The prompts, by number, whose turn ends before `agy` is given them. */
+  readonly ungiven: Set<number>;
+  /** `agy` ends the turn its prompt number `nth` (from 1) is in with `answer`. */
+  finish(nth: number, answer: AgentAnswer): void;
+  /** `agy` exits: the turn it is in ends unanswered, and nothing more comes of it. */
   exit(): void;
 }
 
 function promptsOf(agy: FakeAgy): readonly JsonRecord[] {
-  return agy.calls.filter((call) => call.method === "session/prompt").map((call) => call.params);
+  return agy.calls.filter((call) => call.method === "prompt").map((call) => call.params);
 }
 
 function promptTextOf(agy: FakeAgy, nth: number): string {
@@ -73,60 +62,55 @@ function readStepOf(agy: FakeAgy, nth: number): WakeupTranscriptStep {
 }
 
 function seenAgy(): SeenAgy {
-  const answers: PromiseWithResolvers<AcpAnswer>[] = [];
-  let running: PromiseWithResolvers<AcpAnswer> | undefined;
-  let isTurningAway = false;
-  const settle = (prompt: PromiseWithResolvers<AcpAnswer> | undefined, answer: AcpAnswer): void => {
-    if (prompt !== undefined && running === prompt) {
+  /** The turn each prompt went in, in the order given. */
+  const turns: PromiseWithResolvers<AgentAnswer>[] = [];
+  let running: PromiseWithResolvers<AgentAnswer> | undefined;
+  const ungiven = new Set<number>();
+  const settle = (turn: PromiseWithResolvers<AgentAnswer> | undefined, answer: AgentAnswer): void => {
+    if (running === turn) {
       running = undefined;
     }
-    prompt?.resolve(answer);
+    turn?.resolve(answer);
   };
   const base = createFakeAgy((method, _params, self) => {
-    if (method === "session/new" || method === "session/resume") {
+    if (method === "open" || method === "reopen") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method !== "session/prompt") {
+    if (method !== "prompt") {
       return { kind: "result", result: {} };
     }
-    const prompt = Promise.withResolvers<AcpAnswer>();
-    answers.push(prompt);
-    if (isTurningAway) {
-      isTurningAway = false;
-      return TURNED_AWAY;
-    }
-    settle(running, END_TURN);
-    running = prompt;
-    if (answers.length === 1) {
+    running ??= Promise.withResolvers<AgentAnswer>();
+    turns.push(running);
+    if (turns.length === 1) {
       self.emit(
-        updateEnvelope({
+        updateOf({
           sessionUpdate: "agent_thought_chunk",
           content: { type: "text", text: "Thinking." },
         }),
       );
     }
-    return prompt.promise;
+    const nth = turns.length;
+    return running.promise.then((answer): AgentAnswer => {
+      if (ungiven.has(nth)) {
+        return { ...answer, isUngiven: true };
+      }
+      return answer;
+    });
   });
   const agy: FakeAgy = {
     ...base,
     connection: {
       ...base.connection,
-      notify: (method: string, params: JsonRecord): boolean => {
-        if (method === "session/cancel") {
-          settle(running, CANCELLED);
-        }
-        return base.connection.notify(method, params);
+      stop: (): void => {
+        base.connection.stop();
+        settle(running, CANCELLED);
       },
-      notifyFlushed: (method: string, params: JsonRecord): Promise<boolean> =>
-        Promise.resolve(agy.connection.notify(method, params)),
     },
   };
   return {
     agy,
-    finish: (nth: number, answer: AcpAnswer): void => settle(answers[nth - 1], answer),
-    turnAwayNext: (): void => {
-      isTurningAway = true;
-    },
+    ungiven,
+    finish: (nth: number, answer: AgentAnswer): void => settle(turns[nth - 1], answer),
     exit: (): void => {
       settle(running, { kind: "ended" });
       agy.closeIncoming();
@@ -151,6 +135,8 @@ interface ReadScene {
   control(id: string, request: JsonRecord): Promise<JsonRecord | undefined>;
   /** The next start of an `agy` after the first waits, once begun, until the hold is released. */
   holdNextStart(): StartHold;
+  /** The next start of an `agy` throws. */
+  failNextStart(): void;
   /** The event loop turns until the translator does nothing more. */
   quiet(): Promise<void>;
   /** When Desktop is next sent a line `isIt` names, `then` runs at that same instant, as `agy` writing a step does. */
@@ -191,7 +177,11 @@ interface AwaitedLine {
 function sceneDeps(
   harness: SessionHarness,
   agys: readonly SeenAgy[],
-  edges: { readonly awaiting: { line: AwaitedLine | undefined }; readonly gate: StartGate },
+  edges: {
+    readonly awaiting: { line: AwaitedLine | undefined };
+    readonly gate: StartGate;
+    readonly failing: { isNext: boolean };
+  },
 ): AcpSessionDeps {
   let starts = 0;
   return {
@@ -204,17 +194,18 @@ function sceneDeps(
         awaited.run();
       }
     },
-    canSteerTurns: true,
-    startAgy: async (
-      ...args: Parameters<AcpSessionDeps["startAgy"]>
-    ): ReturnType<AcpSessionDeps["startAgy"]> => {
+    startAgy: (...args: Parameters<AcpSessionDeps["startAgy"]>): ReturnType<AcpSessionDeps["startAgy"]> => {
+      if (edges.failing.isNext) {
+        edges.failing.isNext = false;
+        throw new Error("agy could not be started");
+      }
       starts += 1;
       const next = agys[starts - 1];
       if (starts === 1 || next === undefined) {
-        return await harness.deps.startAgy(...args);
+        return harness.deps.startAgy(...args);
       }
-      await edges.gate.pass();
-      return { connection: next.agy.connection, reason: "" };
+      const start = openingAfter(() => ({ connection: next.agy.connection, reason: "" }), edges.gate.pass);
+      return start(...args);
     },
   };
 }
@@ -234,7 +225,7 @@ async function startReadScene(
     throw new Error("a scene needs an agy");
   }
   const wakeup = createFakeWakeupWatch();
-  // With no transcript watched, as with `--agy-reads=off` or none found, no read of `agy`'s is seen.
+  // With no transcript found, no read of `agy`'s is seen.
   const harness = createSessionHarness({
     argv: [MODEL_ARG],
     agy: opener.agy,
@@ -242,7 +233,8 @@ async function startReadScene(
   });
   const awaiting: { line: AwaitedLine | undefined } = { line: undefined };
   const gate = createStartGate();
-  const deps = sceneDeps(harness, agys, { awaiting, gate });
+  const failing = { isNext: false };
+  const deps = sceneDeps(harness, agys, { awaiting, gate, failing });
   const stdin = createLineStream();
   const running = runAgyDesktop(deps, stdin.iterable);
   const scene: ReadScene = {
@@ -266,6 +258,9 @@ async function startReadScene(
       return findControlReply(harness.emitted, id);
     },
     holdNextStart: (): StartHold => gate.hold(),
+    failNextStart: (): void => {
+      failing.isNext = true;
+    },
     quiet: (): Promise<void> => quietOf(harness, agys),
     atLine: (isIt: (line: JsonRecord) => boolean, then: () => void): void => {
       awaiting.line = { isIt, run: then };
@@ -284,4 +279,4 @@ async function startReadScene(
 }
 
 export type { ReadScene, SeenAgy };
-export { CANCELLED, END_TURN, promptsOf, promptTextOf, readStepOf, startReadScene, TURNED_AWAY };
+export { CANCELLED, END_TURN, promptsOf, promptTextOf, readStepOf, startReadScene };

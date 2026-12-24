@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
+import { wireObject } from "../acp/acp-json.policy.ts";
 import { scrubbedLine, scrubbedText } from "./check-scrub.policy.ts";
 
 /*
- * A check's records never hold a credential, live or dead. This protects that a `session/new` carrying an MCP
- * server's bearer, headers and environment is kept without any of them, that a credential in plain text or a URL's
+ * A check's records never hold a credential, live or dead. This protects that a line carrying MCP servers' bearers,
+ * headers and environment is kept without any of them, that a credential in plain text or a URL's
  * query is scrubbed too, and that what the questions read (the prompt, the session's folder, token counts) is kept.
  */
 
@@ -11,7 +12,7 @@ import { scrubbedLine, scrubbedText } from "./check-scrub.policy.ts";
 const CREDENTIAL = ["check", "test", "credential", "7f3a"].join("-");
 const SCRUBBED = "[scrubbed]";
 
-function sessionNewLine(): string {
+function serversLine(): string {
   const headers = [
     { name: "Authorization", value: `Bearer ${CREDENTIAL}` },
     { name: "X-Api-Key", value: CREDENTIAL },
@@ -22,10 +23,8 @@ function sessionNewLine(): string {
     { name: "LANG", value: "C" },
   ];
   return JSON.stringify({
-    jsonrpc: "2.0",
-    id: 2,
-    method: "session/new",
-    params: {
+    event: "init",
+    init: {
       cwd: "/tmp/check/work",
       mcpServers: [
         { type: "http", name: "seatd", url: `http://127.0.0.1:1/mcp?token=${CREDENTIAL}`, headers },
@@ -37,13 +36,13 @@ function sessionNewLine(): string {
   });
 }
 
-test("a session/new carrying a bearer, headers, environment and a token field is kept without any of them", () => {
-  const kept = scrubbedLine(sessionNewLine());
+test("a line carrying a bearer, headers, environment and a token field is kept without any of them", () => {
+  const kept = scrubbedLine(serversLine());
 
   expect(kept).not.toContain(CREDENTIAL);
   expect(JSON.parse(kept)).toMatchObject({
-    method: "session/new",
-    params: {
+    event: "init",
+    init: {
       cwd: "/tmp/check/work",
       mcpServers: [
         {
@@ -79,10 +78,17 @@ test("a credential in plain text is scrubbed, and the words around it are kept",
 
 test("what the questions read is kept: the prompt, the reply, and token counts", () => {
   const prompt = JSON.stringify({
-    method: "session/prompt",
-    params: { prompt: [{ type: "text", text: "Seatd check sc-1. Reply with the single word DONE." }] },
+    event: "user",
+    message: {
+      role: "user",
+      content: [{ type: "text", text: "Seatd check sc-1. Reply with the single word DONE." }],
+    },
   });
-  const usage = JSON.stringify({ type: "result", usage: { inputTokens: 1200, outputTokens: 40 } });
+  const counts = wireObject([
+    ["input_tokens", 1],
+    ["output_tokens", 2],
+  ]);
+  const usage = JSON.stringify({ type: "result", usage: counts });
 
   expect(scrubbedLine(prompt)).toBe(prompt);
   expect(scrubbedLine(usage)).toBe(usage);

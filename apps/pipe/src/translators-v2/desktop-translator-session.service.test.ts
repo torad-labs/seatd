@@ -1,20 +1,17 @@
 import { expect, test } from "bun:test";
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
-  type FakeAgy,
   findControlReply,
   findMcpRequestId,
-  ROSTER_RESULT,
   taskRowId,
-  updateEnvelope,
 } from "../acp/_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "../acp/_acp-fake-connection.ts";
 import { createFakeSubagentWatch, createFakeWakeupWatch } from "../acp/_acp-fake-stores.ts";
 import { barrier, END_TURN, update } from "../acp/_acp-interaction-scene.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import type { AcpAnswer, JsonRecord, SdkMessageForwarder } from "../acp/acp.types.ts";
+import type { AgentAnswer, JsonRecord, SdkMessageForwarder } from "../acp/acp.types.ts";
 import { controlOk } from "../acp/acp-control-frames.policy.ts";
 import { arrayField, recordField, wireObject } from "../acp/acp-json.policy.ts";
 import { recordWireOf } from "../acp/acp-record-wire.service.ts";
@@ -34,7 +31,7 @@ async function ask(desktop: Desktop, id: string, request: JsonRecord): Promise<J
 interface Session {
   readonly desktop: Desktop;
   readonly agy: FakeAgy;
-  readonly prompt: PromiseWithResolvers<AcpAnswer>;
+  readonly prompt: PromiseWithResolvers<AgentAnswer>;
   readonly subagents: ReturnType<typeof createFakeSubagentWatch>;
   readonly wakeup: ReturnType<typeof createFakeWakeupWatch>;
   readonly forward: Promise<SdkMessageForwarder>;
@@ -45,12 +42,9 @@ async function withSession(scenario: (session: Session) => Promise<void>): Promi
   const desktop = await translatedDesktop();
   const stdin = createLineStream();
   desktop.stdin = stdin;
-  const prompt = Promise.withResolvers<AcpAnswer>();
+  const prompt = Promise.withResolvers<AgentAnswer>();
   const agy = createFakeAgy((method) => {
-    if (method === "initialize") {
-      return { kind: "result", result: { agentCapabilities: { promptCapabilities: { image: true } } } };
-    }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       return prompt.promise;
     }
     return { kind: "result", result: ROSTER_RESULT };
@@ -80,7 +74,7 @@ async function withSession(scenario: (session: Session) => Promise<void>): Promi
   }
 }
 
-test("an image-only message for an agent without vision arrives as the session's attachment note", async () => {
+test("an image-only message arrives as the session's note of the image, not its data", async () => {
   const { told, fields, gaps } = await compared(async (route) => {
     const content = [{ type: "image", source: { type: "base64", data: "AQID" } }];
     await route.say({ type: "user", uuid: FIRST, message: { role: "user", content } });
@@ -95,7 +89,7 @@ test("an image-only message for an agent without vision arrives as the session's
   expect(gaps).toEqual([]);
 });
 
-test("an agent that takes pictures sees each image, document and text block in order", async () => {
+test("agy is given each text, document and note of an image in order, and the instructions apart from them", async () => {
   await withSession(async ({ desktop, agy }) => {
     await ask(desktop, "init", { subtype: "initialize", systemPrompt: "Desktop instructions" });
     const image = wireObject([
@@ -111,24 +105,22 @@ test("an agent that takes pictures sees each image, document and text block in o
       { type: "image", source: { type: "base64", data: "BAUG" } },
     ];
     await desktop.say({ type: "user", uuid: FIRST, message: { role: "user", content } });
-    const given = (): JsonRecord | undefined =>
-      agy.calls.find(({ method }) => method === "session/prompt")?.params;
+    const given = (): JsonRecord | undefined => agy.calls.find(({ method }) => method === "prompt")?.params;
     await waitUntil(() => given() !== undefined, "the prompt");
-    const blocks = arrayField(given(), "prompt");
-    expect(JSON.stringify(blocks)).toContain("Desktop instructions");
-    expect(blocks.slice(-content.length)).toEqual([
+    expect(arrayField(given(), "prompt")).toEqual([
       { type: "text", text: "Look" },
-      { type: "image", mimeType: "image/jpeg", data: "AQID" },
-      { type: "text", text: '[Attached document "Notes"]\nSome text' },
+      { type: "text", text: expect.stringContaining("/images/1.png") },
+      { type: "text", text: '\n[Attached document "Notes"]\nSome text\n' },
       { type: "text", text: "Compare" },
-      { type: "image", mimeType: "image/png", data: "BAUG" },
+      { type: "text", text: expect.stringContaining("/images/2.png") },
     ]);
+    expect(agy.briefs.at(-1)).toContain("Desktop instructions");
     expect(desktop.shown.find((line) => line.isReplay)).toMatchObject({ uuid: FIRST, message: { content } });
   });
 });
 
 test("initialize, MCP status and SDK traffic belong to the session, not a synthetic server list", async () => {
-  await withSession(async ({ desktop, forward }) => {
+  await withSession(async ({ desktop, agy, forward }) => {
     const opened = await ask(desktop, "open", {
       subtype: "initialize",
       sdkMcpServers: ["desk"],
@@ -138,8 +130,11 @@ test("initialize, MCP status and SDK traffic belong to the session, not a synthe
     expect(recordField(opened, "response")?.mcp_servers_applied).toBe(true);
     expect(desktop.shown.find((line) => line.subtype === "init")?.mcp_servers).toEqual([
       { name: "local", status: "connected" },
-      { name: "desk", status: "connected" },
+      { name: "desk", status: "pending" },
     ]);
+    // agy connects Desktop's own servers with its first message.
+    await desktop.say({ type: "user", uuid: FIRST, message: { role: "user", content: "Go" } });
+    await waitUntil(() => agy.calls.some(({ method }) => method === "prompt"), "the prompt");
     const status = await ask(desktop, "read", { subtype: "mcp_status" });
     expect(recordField(status, "response")?.mcpServers).toMatchObject([
       { name: "local", status: "connected", config: { type: "stdio" } },
@@ -208,7 +203,7 @@ const CHILD = "e4dc6e80-9057-4747-8077-a50771ba0b00";
 
 async function startSubagent(agy: FakeAgy, call: string): Promise<void> {
   agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call",
       toolCallId: call,
       name: "invoke_subagent",
@@ -223,7 +218,7 @@ async function startSubagent(agy: FakeAgy, call: string): Promise<void> {
   );
   const text = `Created the following subagent:\n{"conversationId":"${CHILD}"}`;
   agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call_update",
       toolCallId: call,
       status: "completed",
@@ -237,7 +232,7 @@ test("a subagent's progress and tool calls belong only to its row, even after th
   await withSession(async ({ desktop, agy, prompt, subagents, wakeup }) => {
     await ask(desktop, "open", { subtype: "initialize" });
     await desktop.say(message(FIRST, "Investigate"));
-    await waitUntil(() => agy.calls.some(({ method }) => method === "session/prompt"), "agy prompted");
+    await waitUntil(() => agy.calls.some(({ method }) => method === "prompt"), "agy prompted");
     const call = "child";
     await startSubagent(agy, call);
     prompt.resolve(END_TURN);

@@ -26,10 +26,8 @@ const SITUATIONS = [
   "an agy request while a Desktop control request is unanswered",
   "a message sent while a turn runs",
   "a message steered into a running turn",
-  "an earlier prompt answered cancelled when a steer is taken",
-  "an opening prompt refused after a steer was taken",
-  "a steered message agy refused, given to it again",
-  "an opening message agy refused",
+  "a steered message of a turn agy failed, given to it again",
+  "a turn agy failed",
   "a turn agy stopped after Desktop's interrupt",
   "agy lost holding a turn whose work Desktop was shown",
   "a message Desktop was told could not run, agy failing to start",
@@ -45,7 +43,6 @@ const SITUATIONS = [
   "a turn agy began itself",
   "agy exiting, and a message given to the next agy",
   "a Desktop request id used twice",
-  "an agy request id used twice",
   ...CONFIG_SITUATIONS,
   ...READ_SITUATIONS,
 ] as const;
@@ -56,10 +53,9 @@ interface Walk {
   readonly cards: Set<string>;
   readonly unanswered: Map<string, number>;
   readonly controlIds: Set<string>;
-  readonly askIds: Set<string>;
   readonly launchesOf: Map<string, number[]>;
   readonly exited: Set<number>;
-  /** Steered messages whose prompt `agy` refused. */
+  /** Steered messages of a turn `agy` failed. */
   readonly refusedSteers: Set<string>;
   readonly promptOf: Map<number, string>;
   readonly steeredPrompts: Set<number>;
@@ -71,8 +67,6 @@ interface Walk {
   readonly failuresAtSend: Map<string, number>;
   startFailures: number;
   hasTurnShownWork: boolean;
-  hasSteerInOpenTurn: boolean;
-  lastUpdateKind: string | undefined;
   openTurn: string | undefined;
   /** Messages sent "later" while a turn ran, which wait for its end, until `agy` is given them. */
   readonly unsteered: Set<string>;
@@ -139,14 +133,12 @@ function onFrame(walk: Walk, line: JsonRecord): void {
     walk.reached.add("a turn agy began itself");
   } else if (result !== undefined && result.uuid === walk.openTurn) {
     walk.openTurn = undefined;
-    walk.hasSteerInOpenTurn = false;
   } else if (result?.isError === true && isUnstarted(walk, result.uuid)) {
     walk.reached.add("a message Desktop was told could not run, agy failing to start");
   }
-  if (walk.openTurn !== undefined && isAgentWorkFrame(line, walk.lastUpdateKind)) {
+  if (walk.openTurn !== undefined && isAgentWorkFrame(line)) {
     walk.hasTurnShownWork = true;
   }
-  walk.lastUpdateKind = undefined;
 }
 
 /** Message `uuid` never reached `agy`, which failed to start since it was sent. */
@@ -163,7 +155,7 @@ function onPrompt(walk: Walk, event: Extract<TraceEvent, { readonly kind: "promp
     walk.reached.add("agy exiting, and a message given to the next agy");
   }
   if (walk.refusedSteers.has(message)) {
-    walk.reached.add("a steered message agy refused, given to it again");
+    walk.reached.add("a steered message of a turn agy failed, given to it again");
   }
   walk.launchesOf.set(message, [...launches, event.launch]);
   walk.unsteered.delete(message);
@@ -172,10 +164,8 @@ function onPrompt(walk: Walk, event: Extract<TraceEvent, { readonly kind: "promp
   if (walk.openTurn === undefined) {
     walk.openTurn = message;
     walk.hasTurnShownWork = false;
-    walk.hasSteerInOpenTurn = false;
   } else if (walk.openTurn !== message) {
     walk.reached.add("a message steered into a running turn");
-    walk.hasSteerInOpenTurn = true;
     walk.steeredPrompts.add(event.prompt);
   }
 }
@@ -189,29 +179,15 @@ function onPromptEnd(walk: Walk, event: Extract<TraceEvent, { readonly kind: "pr
   if (event.ending === "refused" && isSteered) {
     walk.refusedSteers.add(walk.promptOf.get(event.prompt) ?? "");
   } else if (event.ending === "refused") {
-    walk.reached.add("an opening message agy refused");
-    if (walk.hasSteerInOpenTurn) {
-      walk.reached.add("an opening prompt refused after a steer was taken");
-    }
+    walk.reached.add("a turn agy failed");
   } else if (event.ending === "cancelled" && walk.interruptedPrompts.has(event.prompt)) {
     walk.reached.add("a turn agy stopped after Desktop's interrupt");
-  } else if (event.ending === "cancelled" && walk.hasSteerInOpenTurn && walk.openPrompts.length > 0) {
-    walk.reached.add("an earlier prompt answered cancelled when a steer is taken");
   } else if (event.ending === "ended" && walk.openTurn !== undefined && walk.hasTurnShownWork) {
     walk.reached.add("agy lost holding a turn whose work Desktop was shown");
   }
 }
 
-function askKeyOf(launch: number, id: number): string {
-  return [launch, id].join(":");
-}
-
-function onAsk(walk: Walk, event: Extract<TraceEvent, { readonly kind: "ask" }>): void {
-  const key = askKeyOf(event.launch, event.id);
-  if (walk.askIds.has(key)) {
-    walk.reached.add("an agy request id used twice");
-  }
-  walk.askIds.add(key);
+function onAsk(walk: Walk): void {
   if ([...walk.unanswered.values()].some((count) => count > 0)) {
     walk.reached.add("an agy request while a Desktop control request is unanswered");
   }
@@ -228,11 +204,6 @@ function onUser(walk: Walk, event: Extract<TraceEvent, { readonly kind: "user" }
 }
 
 function onEvent(walk: Walk, event: TraceEvent): void {
-  if (event.kind === "update") {
-    walk.lastUpdateKind = event.update;
-  } else if (event.kind !== "frame") {
-    walk.lastUpdateKind = undefined;
-  }
   if (event.kind === "control") {
     onControl(walk, event);
   } else if (event.kind === "card_answer") {
@@ -248,7 +219,7 @@ function onEvent(walk: Walk, event: TraceEvent): void {
   } else if (event.kind === "start_failed") {
     walk.startFailures += 1;
   } else if (event.kind === "ask") {
-    onAsk(walk, event);
+    onAsk(walk);
   } else if (event.kind === "user") {
     onUser(walk, event);
   } else if (event.kind === "input_closed" && walk.openTurn !== undefined) {
@@ -263,7 +234,6 @@ function situationsOf(trace: Trace): ReadonlySet<Situation> {
     cards: new Set(),
     unanswered: new Map(),
     controlIds: new Set(),
-    askIds: new Set(),
     launchesOf: new Map(),
     exited: new Set(),
     refusedSteers: new Set(),
@@ -274,8 +244,6 @@ function situationsOf(trace: Trace): ReadonlySet<Situation> {
     failuresAtSend: new Map(),
     startFailures: 0,
     hasTurnShownWork: false,
-    hasSteerInOpenTurn: false,
-    lastUpdateKind: undefined,
     openTurn: undefined,
     unsteered: new Set(),
   };

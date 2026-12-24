@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { controlLine, updateEnvelope } from "./_acp-fake.ts";
+import { controlLine } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import { createFakeSubagentWatch } from "./_acp-fake-stores.ts";
 import {
   BACKGROUND_TASK,
@@ -17,11 +18,11 @@ import {
   wasDrawn,
 } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord, TurnUsage } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord, TurnUsage } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
 
 /*
- * Behavior tests for where a Desktop turn on `agy` ends. `agy` keeps `session/prompt` open while work it started in
+ * Behavior tests for where a Desktop turn on `agy` ends. `agy` keeps the prompt unanswered while work it started in
  * the background runs, though its reply is given; the Desktop turn ends at that reply, as a Claude Code turn ends when
  * Claude stops, so Desktop's next message goes in at once as a turn of its own and what `agy` does later is a turn of
  * its own. The research-lead sequence of November 24, 2026 is the first test.
@@ -38,7 +39,7 @@ const TRANSCRIPT_USAGE: TurnUsage = {
 };
 /** The research-lead sequence's turns: his, the message he sent next, and `agy`'s own when the verifier reports. */
 const SEQUENCE_TURNS = 3;
-const HELD_ANSWER: AcpAnswer = {
+const HELD_ANSWER: AgentAnswer = {
   kind: "result",
   result: { stopReason: "end_turn", usage: HELD_PROMPT_USAGE },
 };
@@ -49,7 +50,7 @@ function resultsOf(world: SteerWorld): readonly JsonRecord[] {
 
 async function startVerifier(world: SteerWorld): Promise<void> {
   world.agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call",
       toolCallId: "call-verifier",
       name: "invoke_subagent",
@@ -62,7 +63,7 @@ async function startVerifier(world: SteerWorld): Promise<void> {
     }),
   );
   world.agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call_update",
       toolCallId: "call-verifier",
       status: "completed",
@@ -78,15 +79,14 @@ async function startVerifier(world: SteerWorld): Promise<void> {
 }
 
 test("the research-lead sequence: a turn ends at agy's reply while its subagent runs, and the next message goes in", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const secondPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
+  const secondPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => {
     firstPrompt.resolve(HELD_ANSWER);
     return secondPrompt.promise;
   });
   const world = await startTurn(agy, {
     firstPrompt,
-    canSteerTurns: true,
     subagentWatch: createFakeSubagentWatch().port,
     agyUsage: TRANSCRIPT_USAGE,
   });
@@ -119,7 +119,7 @@ test("the research-lead sequence: a turn ends at agy's reply while its subagent 
   expect(JSON.stringify(resultsOf(world)[0])).toContain(`"input_tokens":${TRANSCRIPT_USAGE.inputTokens}`);
   expect(JSON.stringify(world.harness.emitted)).not.toContain(String(HELD_PROMPT_USAGE.inputTokens));
   expect(promptCalls(agy)[1]?.sessionId).toBe(promptCalls(agy)[0]?.sessionId);
-  expect(agy.calls.some((call) => call.method === "session/cancel")).toBe(false);
+  expect(agy.calls.some((call) => call.method === "stop")).toBe(false);
   const operations = transcriptRecords(world).filter((line) => line.type === "queue-operation");
   expect(operations).toEqual([]);
   const verifierEnds = world.harness.emitted.filter(
@@ -129,9 +129,9 @@ test("the research-lead sequence: a turn ends at agy's reply while its subagent 
 });
 
 test("a turn with no background work ends on agy's answer, not on its reply step", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => ({ kind: "result", result: { stopReason: "end_turn" } }));
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   await emitReply(world, "Nothing runs in the background.");
   await Bun.sleep(SETTLE_MS);
   const resultsBeforeAnswer = resultsOf(world).length;
@@ -146,13 +146,13 @@ test("a turn with no background work ends on agy's answer, not on its reply step
 });
 
 test("a reply step before agy has read a steered message does not end the turn; its reply to that message does", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const secondPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
+  const secondPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => {
     firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
     return secondPrompt.promise;
   });
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   sendSuiteToBackground(world);
   queueFollowUp(world);
   await waitUntil(() => promptCalls(agy).length === 2);
@@ -174,7 +174,7 @@ test("a reply step before agy has read a steered message does not end the turn; 
 
 function beginCommand(agy: ReturnType<typeof createSteerableAgy>): void {
   agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call",
       toolCallId: "cmd-1",
       title: "run_command",
@@ -184,15 +184,15 @@ function beginCommand(agy: ReturnType<typeof createSteerableAgy>): void {
 }
 
 test("a background command closes only its task; interrupt still reaches the held prompt after the turn ends", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => ({ kind: "result", result: { stopReason: "end_turn" } }));
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   beginCommand(agy);
   await waitUntil(() => wasDrawn(world, "cmd-1"));
   backgroundTheSuite(world);
   await waitUntil(() => resultsOf(world).length === 1);
   agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call_update",
       toolCallId: "cmd-1",
       status: "completed",
@@ -209,7 +209,7 @@ test("a background command closes only its task; interrupt still reaches the hel
   await waitUntil(() => wasDrawn(world, "All tests passed."));
   expect(resultsOf(world)).toHaveLength(1);
   world.stdin.push(controlLine("stop-1", { subtype: "interrupt" }));
-  await waitUntil(() => agy.calls.some((call) => call.method === "session/cancel"));
+  await waitUntil(() => agy.calls.some((call) => call.method === "stop"));
   firstPrompt.resolve({ kind: "result", result: { stopReason: "cancelled" } });
   await Bun.sleep(SETTLE_MS);
   world.stdin.end();

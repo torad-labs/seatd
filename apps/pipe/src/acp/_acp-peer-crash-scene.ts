@@ -1,98 +1,55 @@
+import { EMPTIED, layStore } from "../adapters/agy-state/_agy-pinned-store-scene.ts";
 import { fixtureBrainOf } from "../adapters/agy-state/_agy-state-fixture.ts";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
 import { controlLine } from "./_acp-fake.ts";
-import { ownChild } from "./_acp-owned-processes.ts";
-import { agentOf } from "./_acp-peer-crash-agent.ts";
+import {
+  agyLogIn,
+  agysIn,
+  type FakeAgy,
+  hasAgyDone,
+  layFakeAgy,
+  messagesGivenIn,
+  removeAgyFolder,
+} from "./_acp-fake-agy-control.adapter.ts";
+import type { FakeAgyPlan } from "./_acp-fake-agy-wire.adapter.ts";
+import { ended, said, translator } from "./_acp-peer-crash-bridge.ts";
 import {
   inboxKeyPath,
+  peerFolder,
   peerMessage,
   receivePeerReceipt,
   sendPeerLines,
   validPeerAuth,
 } from "./_acp-peer-scene.ts";
-import { type Ending, endingOf, waitUntil } from "./_acp-wait.ts";
+import { type Ending, waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import {
-  arrayField,
-  isJsonRecord,
-  parseJsonRecordLine,
-  recordField,
-  stringField,
-} from "./acp-json.policy.ts";
-import { bodyOfPrompt } from "./acp-prompt-read-match.policy.ts";
+import { arrayField, parseJsonRecordLine, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
- * The scene the crash-and-reopen cases share: a real `seatd-pipe --acp` steering a peer message into a foreground
- * tool and answering `delivered`, killed before the tool's result so the message's own user line was never written,
- * and a second bridge opening the conversation again whichever way a case asks for.
+ * The scene the crash-and-reopen cases share: a real `seatd-pipe --agy` that took a peer's message while `agy` runs a
+ * foreground tool and answered `delivered`, killed before the message's own user line was written, and a second bridge
+ * opening the conversation again whichever way a case asks for.
  */
 
-const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
-/** The runtime this scene spawns the bridge on, as `_remote-ssh-fixture.ts` reaches it. */
-const RUNTIME: string = Bun.argv[0] ?? "bun";
 const SESSION = "crash-1";
-const AGY = "agy-1";
 const TOOL_ID = "foreground-build";
 const PEER_TEXT = "the cache is stale";
 const INSTRUCTION = "run the build";
-/** Each case spawns two real bridges and a scripted agent, which the default per-test deadline does not cover. */
+/** Each case runs two real bridges, each with its `agy`, which the default per-test deadline does not cover. */
 const CRASH_TEST_MS = 30_000;
 const AFTER_STEER = "a-after-steer";
 
-/**
- * The bridge on its default agent, `agy` (the one that steers a running turn), here the script first on PATH. The
- * script reads no MCP folder, so the bridge is told to keep its servers on ACP and sends no notice to connect them.
- */
-function translator(root: string, args: readonly string[]): Bun.Subprocess<"pipe", "pipe", "pipe"> {
-  const child = Bun.spawn({
-    cmd: [RUNTIME, PIPE, "--acp", "--acp-mcp-folder=off", ...args],
-    cwd: `${root}/project`,
-    env: Object.fromEntries([
-      ["HOME", root],
-      ["XDG_RUNTIME_DIR", root],
-      ["PATH", `${root}/bin:${Bun.env.PATH ?? "/usr/bin:/bin"}`],
-    ]),
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  // Owned in the statement that starts it: a test the runner gives up on still has its bridge ended.
-  ownChild(child);
-  return child;
+/** `agy` reads a file, which needs nobody's leave; the step it is. */
+async function callOf(agy: FakeAgy | undefined, callId: string): Promise<number> {
+  const args = wireObject([["AbsolutePath", "notes.md"]]);
+  const called = await agy?.cue({ cue: "call", callId, name: "view_file", args });
+  return Number(called?.step);
 }
 
-/** What the bridge has written to Desktop, and what ends a wait on it: the bridge having exited, with what it said. */
-function said(child: Bun.Subprocess<"pipe", "pipe", "pipe">): { text(): string; readonly ending: Ending } {
-  const chunks: string[] = [];
-  const reading = (async (): Promise<void> => {
-    for await (const chunk of child.stdout) {
-      chunks.push(new TextDecoder().decode(chunk));
-    }
-  })().catch((error: unknown) => {
-    reportError(error);
-  });
-  // A line the bridge wrote just before it exited is in `text()` before the wait says it never saw it.
-  return { text: (): string => chunks.join(""), ending: endingOf(child, { readers: [reading] }) };
-}
-
-async function ended(child: Bun.Subprocess<"pipe", "pipe", "pipe">): Promise<void> {
-  if (child.exitCode === null && child.signalCode === null) {
-    child.kill("SIGKILL");
-    await child.exited;
-  }
-}
-
-/** Runs the first bridge until a peer message it steered into the open tool is answered, then kills it; the answer. */
-async function answeredThenKilled(
-  root: string,
-  agyLog: string | undefined,
-  peerText: string,
-): Promise<JsonRecord> {
-  const args = [`--session-id=${SESSION}`];
-  if (agyLog === undefined) {
-    args.push("--agy-reads=off");
-  }
-  const first = translator(root, args);
+/** Runs the first bridge until the peer's message, sent while a tool runs, is answered, then kills it; the answer. */
+async function answeredThenKilled(root: string, isRead: boolean, peerText: string): Promise<JsonRecord> {
+  await layFakeAgy(root, {});
+  const first = translator(root, [`--session-id=${SESSION}`]);
   const out = said(first);
   const socket = `${root}/cc-socks/${first.pid}.sock`;
   const key = inboxKeyPath(`${root}/.claude`, first.pid, socket);
@@ -105,16 +62,25 @@ async function answeredThenKilled(
     first.stdin.write(
       `${JSON.stringify({ type: "user", message: { role: "user", content: INSTRUCTION } })}\n`,
     );
+    await waitUntil(async () => (await messagesGivenIn(root)).length === 1, "agy reading the instruction", {
+      ending: out.ending,
+    });
+    const [agy] = await agysIn(root);
+    const step = await callOf(agy, TOOL_ID);
     await waitUntil(() => out.text().includes(TOOL_ID), "the foreground tool", { ending: out.ending });
     await sendPeerLines(socket, [await validPeerAuth(key), peerMessage(root, "peer-1", peerText), ""]);
     const receipt = await sender.receipt;
-    await waitUntil(() => peerPathExists(`${root}/steered`), "the steer reaching the agent", {
-      ending: out.ending,
-    });
-    if (agyLog !== undefined) {
-      await logReadWhileToolOpen(root, agyLog, out.ending);
+    if (isRead) {
+      await agy?.cue({ cue: "result", step, status: "DONE", text: "notes" });
+      await readRecorded(root, out.ending);
+      const before = await cursorOf(root);
+      await agy?.cue({ cue: "say", text: "The build goes on." });
+      await callOf(agy, "next-tool");
+      await waitUntil(async () => (await cursorOf(root)) !== before, "the reply being on record", {
+        ending: out.ending,
+      });
     }
-    // A crash: the tool never ends, so the peer's own user line is never written.
+    // A crash: the turn never ends.
     first.kill("SIGKILL");
     await first.exited;
     return receipt;
@@ -130,17 +96,10 @@ interface CrashedSession {
   readonly receipt: JsonRecord;
 }
 
-async function logReadWhileToolOpen(root: string, agyLog: string, ending: Ending): Promise<void> {
+/** The bridge saw in `agy`'s transcript that it read the peer's message, given with the model call after the tool. */
+async function readRecorded(root: string, ending: Ending): Promise<void> {
   const transcript = await transcriptOf(root);
   const uuid = await peerUuidOf(transcript);
-  // Each read holds its whole prompt's text, as a real `agy` writes it: the instruction's, then the peer message's.
-  const given = (await Bun.file(`${root}/given`).text()).split("\n").filter((line) => line !== "");
-  const steps = given.map((line) => {
-    const prompt = arrayField(recordField(parseJsonRecordLine(line), "params"), "prompt");
-    const content = `<USER_REQUEST>\n${bodyOfPrompt(prompt.filter(isJsonRecord))}\n</USER_REQUEST>`;
-    return JSON.stringify({ type: "USER_INPUT", content });
-  });
-  await Bun.$`printf '%s\n' ${steps} >> ${agyLog}`.quiet();
   await waitUntil(
     async () => {
       const jsonl = await Bun.file(transcript).text();
@@ -149,33 +108,41 @@ async function logReadWhileToolOpen(root: string, agyLog: string, ending: Ending
         return record?.commandUuid === uuid && record.reason === "absorbed_mid_turn";
       });
     },
-    "the bridge recording agy's read while the foreground tool is open",
+    "the bridge recording that agy read the peer's message",
     { ending },
   );
 }
 
 async function crashedSession(options?: {
-  readonly hasNativeRead?: boolean;
+  readonly isRead?: boolean;
   readonly peerText?: string;
 }): Promise<CrashedSession> {
-  const root = (await Bun.$`mktemp -d /tmp/acpp.XXXXXX`.quiet().text()).trim();
-  await Bun.write(`${root}/bin/agy`, agentOf(root, { agy: AGY, toolId: TOOL_ID }));
-  await Bun.$`mkdir -p ${root}/project && chmod 700 ${root}/bin/agy`.quiet();
-  let agyLog: string | undefined;
-  if (options?.hasNativeRead === true) {
-    agyLog = `${fixtureBrainOf(root)}/${AGY}/.system_generated/logs/transcript.jsonl`;
-    await Bun.write(agyLog, "");
-  }
+  const root = await peerFolder();
+  await Bun.$`mkdir -p ${root}/project`.quiet();
   try {
-    return { root, receipt: await answeredThenKilled(root, agyLog, options?.peerText ?? PEER_TEXT) };
+    return {
+      root,
+      receipt: await answeredThenKilled(root, options?.isRead === true, options?.peerText ?? PEER_TEXT),
+    };
   } catch (error) {
-    await Bun.$`rm -rf ${root}`.quiet();
+    await removeAgyFolder(root);
     throw error;
   }
 }
 
+/** The conversation the first bridge's `agy` opened. */
+async function firstConversationOf(root: string): Promise<string> {
+  const opened = (await agyLogIn(root)).find((entry) => entry.event === "opened");
+  return stringField(opened, "conversation") ?? "";
+}
+
 function mapPathOf(root: string): string {
   return `${root}/.claude/sessions/acp-map-${SESSION}.json`;
+}
+
+/** Where the session map says `agy` stands in the transcript. */
+async function cursorOf(root: string): Promise<string | undefined> {
+  return stringField(await Bun.file(mapPathOf(root)).json(), "lastSyncedUuid");
 }
 
 async function transcriptOf(root: string): Promise<string> {
@@ -194,26 +161,55 @@ async function cursorPastTheSteer(root: string): Promise<void> {
     message: { role: "assistant", content: "Still building." },
   };
   await Bun.$`printf '%s\n' ${JSON.stringify(after)} >> ${await transcriptOf(root)}`.quiet();
-  await Bun.write(mapPathOf(root), JSON.stringify({ agySessionId: AGY, lastSyncedUuid: AFTER_STEER }));
+  await Bun.write(
+    mapPathOf(root),
+    JSON.stringify({
+      agySessionId: await firstConversationOf(root),
+      lastSyncedUuid: AFTER_STEER,
+      hasPinnedServers: false,
+    }),
+  );
 }
 
-function ownSessionOf(hasMap: boolean): typeof AGY | typeof SESSION {
-  if (hasMap) {
-    return AGY;
+/**
+ * Which conversation `agy` knows when the second bridge asks for one: that of the map, the bridge's own id when no map
+ * names another, or none.
+ */
+async function keepConversation(root: string, how: Reopening): Promise<void> {
+  const brain = fixtureBrainOf(root);
+  const known = await firstConversationOf(root);
+  if (!how.isResumeTaken) {
+    await Bun.$`rm -rf ${brain}`.quiet();
+  } else if (!how.hasMap) {
+    await Bun.$`mv ${brain}/${known} ${brain}/${SESSION}`.quiet();
+    // With no map, only the store of the conversation says that it holds no servers of a launcher that is gone.
+    await layStore(root, SESSION, [EMPTIED]);
   }
-  return SESSION;
 }
 
-/** What a second bridge sent `agy` after the crash, with the conversation opened again the given way. */
+/**
+ * How the turn of the second bridge ends: answered, failed with its message unread, or killed before `agy` reads it.
+ */
+type TurnEnd = "answered" | "failed" | "killed";
+
+const PLANS: Readonly<Record<TurnEnd, FakeAgyPlan>> = {
+  answered: { reply: "Nothing now." },
+  failed: { failure: "recovery prompt refused" },
+  killed: { isStuck: true },
+};
+
+interface Reopening {
+  readonly isResumeTaken: boolean;
+  readonly hasMap: boolean;
+  readonly hasFlushedCursor?: boolean;
+  /** Without one no message is given. */
+  readonly end?: TurnEnd | "none";
+}
+
+/** What a second bridge gave `agy` after the crash, with the conversation opened again the given way. */
 async function promptsAfterCrash(
   root: string,
-  how: {
-    readonly isResumeTaken: boolean;
-    readonly hasMap: boolean;
-    readonly hasFlushedCursor?: boolean;
-    readonly prompt?: "skip" | "refuse";
-    readonly promptResult?: JsonRecord;
-  },
+  how: Reopening,
 ): Promise<{
   readonly prompts: string;
   readonly hasSavedMap: boolean;
@@ -226,24 +222,18 @@ async function promptsAfterCrash(
   } else if (how.hasFlushedCursor === true) {
     await cursorPastTheSteer(root);
   }
-  if (how.isResumeTaken) {
-    // `agy` answers for a conversation of its own: the one the map names, or the bridge's own id when none does.
-    await Bun.write(`${root}/own-session`, ownSessionOf(how.hasMap));
-  } else {
-    await Bun.$`rm -f ${root}/own-session`.quiet();
+  await keepConversation(root, how);
+  const { end = "answered" } = how;
+  if (end !== "none") {
+    await layFakeAgy(root, PLANS[end]);
   }
-  await Bun.$`rm -f ${root}/newed ${root}/prompts ${root}/prompt-reply`.quiet();
-  if (how.prompt === "refuse") {
-    await Bun.write(`${root}/prompt-reply`, '"error":{"code":-32602,"message":"recovery prompt refused"}');
-  } else if (how.promptResult !== undefined) {
-    await Bun.write(`${root}/prompt-reply`, `"result":${JSON.stringify(how.promptResult)}`);
-  }
-  await Bun.write(`${root}/resumed`, "");
-  const second = translator(root, [`--resume=${SESSION}`, "--agy-reads=off"]);
+  const given = (await messagesGivenIn(root)).length;
+  const logged = (await agyLogIn(root)).length;
+  const second = translator(root, [`--resume=${SESSION}`]);
   const out = said(second);
   try {
     second.stdin.write(`${JSON.stringify(controlLine("init-2", { subtype: "initialize" }))}\n`);
-    if (how.prompt === "skip") {
+    if (end === "none") {
       await waitUntil(() => out.text().includes('"subtype":"init"'), "the reopened session's init", {
         ending: out.ending,
       });
@@ -251,21 +241,29 @@ async function promptsAfterCrash(
       second.stdin.write(
         `${JSON.stringify({ type: "user", message: { role: "user", content: "what now?" } })}\n`,
       );
-      await waitUntil(() => out.text().includes('"state":"idle"'), "the reopened session's completed turn", {
-        ending: out.ending,
-      });
+      if (end === "killed") {
+        await waitUntil(() => hasAgyDone(root, "left unread"), "the message reaching agy", {
+          ending: out.ending,
+        });
+        second.kill("SIGKILL");
+      } else {
+        await waitUntil(
+          () => out.text().includes('"state":"idle"'),
+          "the reopened session's completed turn",
+          {
+            ending: out.ending,
+          },
+        );
+      }
     }
     second.stdin.end();
     await second.exited;
-    const file = Bun.file(`${root}/prompts`);
-    let prompts = "";
-    if (await file.exists()) {
-      prompts = await file.text();
-    }
+    const messages = (await messagesGivenIn(root)).slice(given);
+    const opens = (await agyLogIn(root)).slice(logged).filter((entry) => entry.event === "started");
     return {
-      prompts,
+      prompts: messages.flatMap((message) => [...message.told, message.text]).join("\n"),
       hasSavedMap,
-      hasNewSession: await Bun.file(`${root}/newed`).exists(),
+      hasNewSession: opens.some((open) => !arrayField(open, "args").includes("--conversation")),
       frames: out.text(),
     };
   } finally {

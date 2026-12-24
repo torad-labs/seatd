@@ -14,14 +14,15 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *
  * Once `agy`'s own transcript shows it read such a message, the bridge writes the `remove` Claude Code writes for a
  * queued message a running turn took in, reason `absorbed_mid_turn`, which is what happened; the seat inbox reads that
- * as absorbed, so no reader meets a record it does not already understand. A conversation `agy` took back by
- * `session/resume` holds everything `agy` read, so it is owed only the messages without that mark. A conversation `agy`
+ * as absorbed, so no reader meets a record it does not already understand. A conversation `agy` took up
+ * again holds everything `agy` read, so it is owed only the messages without that mark. A conversation `agy`
  * refused holds nothing at all, however well `agy` read the message before the crash, so it is owed every message that
  * was given. Both answers come from the transcript alone, so a lost session map loses none.
  *
- * A message is owed until it has been answered. When the turn that was handed an owed message ends with its reply, the
- * read mark the bridge writes says `answered`, and from then on the message is history to every conversation: one
- * `agy` refuses reads its words in the place it arrived, and none is told again that it waits for an answer.
+ * A message is owed until it has been answered. When a turn of the conversation that read it ends with `agy`'s reply,
+ * be it the turn that was handed the message or a later one, the read mark the bridge writes says `answered`, and from
+ * then on the message is history to every conversation: one `agy` refuses reads its words in the place it arrived, and
+ * none is told again that it waits for an answer.
  */
 
 const QUEUE_OPERATION = "queue-operation";
@@ -147,6 +148,12 @@ function unreadPeerMessagesOf(
   return messagesOf(marks, (uuid) => !(isDone(marks, uuid) || marks.read.has(uuid)));
 }
 
+/** The peer messages a conversation `agy` took back has read and not answered: it holds them, so is not handed them. */
+function heldPeerUuidsOf(records: readonly JsonRecord[], agySessionId: string): readonly string[] {
+  const marks = peerMarksOf(records, agySessionId);
+  return messagesOf(marks, (uuid) => marks.read.has(uuid) && !isDone(marks, uuid)).map(({ uuid }) => uuid);
+}
+
 /** The records with each of these messages read as the user's turn at its `dequeue`, where `agy` was given it. */
 function withPeerTurns(
   records: readonly JsonRecord[],
@@ -192,6 +199,7 @@ function withAnsweredPeerTurns(records: readonly JsonRecord[]): readonly JsonRec
 
 export type { OwedPeerMessage };
 export {
+  heldPeerUuidsOf,
   owedPeerMessagesOf,
   PEER_READ_REASON,
   unreadPeerMessagesOf,

@@ -13,7 +13,6 @@ import {
   say,
   send,
   think,
-  update,
 } from "./_acp-interaction-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import { createInteractionTrace, type InteractionTrace } from "./acp-interaction.service.ts";
@@ -25,7 +24,6 @@ import type { SessionFact, TurnOutput, WorkFact } from "./acp-interaction-work.t
  */
 
 const A = "5eed0000-0000-4000-8000-0000000000a1";
-const ASK = 7;
 const WINDOW = 1000;
 /** The first message given, its turn's end and use, and the next message given. */
 const UP_TO_NEXT = 4;
@@ -139,34 +137,25 @@ test("a turn's thoughts, words, call and result are told as they come, and what 
   expect([ended < last, last < result]).toEqual([true, true]);
 });
 
-test("a plan, a setting and a mode are told when agy says them, and a mode when the session takes it", async () => {
+test("a mode is told when the session takes it", async () => {
   const scene = await interactionScene();
-  const [agy] = scene.agys;
   try {
     await firstTurn(scene);
-    update(agy, { sessionUpdate: "plan", entries: [{ content: "Look", status: "pending" }] });
-    update(agy, { sessionUpdate: "current_mode_update", currentModeId: "plan" });
-    update(agy, { sessionUpdate: "session_info_update", title: "Looking" });
-    await barrier(agy);
     await control(scene, "mode-1", { subtype: "set_permission_mode", mode: "dontAsk" });
     await answered(scene);
   } finally {
     await closeScene(scene);
   }
-  const notes = work(scene).filter((fact) => fact.kind === "plan" || fact.kind === "settings");
+  const notes = work(scene).filter((fact) => fact.kind === "settings");
   // The first two are what the session runs with, as it starts and as its `agy` is taken in.
-  expect(notes.slice(2)).toMatchObject([
-    { kind: "plan", steps: [{ title: "Look", status: "pending" }] },
-    { kind: "settings", status: "program", settings: { mode: "plan" } },
-    { kind: "settings", status: "session", settings: { mode: "dontAsk" } },
-  ]);
+  expect(notes.slice(2)).toMatchObject([{ status: "session", settings: { mode: "dontAsk" } }]);
 });
 
 test("a permission is told with the call it is about and everything the person is shown of it", async () => {
   const scene = await interactionScene();
   try {
     await firstTurn(scene);
-    askPermission(scene.agys[0], ASK, "call-1");
+    askPermission(scene.agys[0], "call-1");
     await waitUntil(() => facts(scene).some((fact) => fact.kind === "prompt"), "the prompt");
   } finally {
     await closeScene(scene);

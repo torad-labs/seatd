@@ -44,9 +44,8 @@ async function checkQuietModel(request: QuietPropertyRequest): Promise<number> {
   const { hasTranscript, orderings, seed, file } = request;
   const details = await passOf(
     fc.check(
-      // Whether an `agy` reads what one before it was lost holding is not known of a real one: drawn each way.
-      fc.asyncProperty(quietSessionArb(QUIET_MAX_OPS), fc.boolean(), async (ops, isRead) => {
-        const { broken } = await runQuietModel(ops, hasTranscript, isRead);
+      fc.asyncProperty(quietSessionArb(QUIET_MAX_OPS), async (ops) => {
+        const { broken } = await runQuietModel(ops, hasTranscript);
         if (broken.length > 0) {
           throw new Error(broken.join("; "));
         }

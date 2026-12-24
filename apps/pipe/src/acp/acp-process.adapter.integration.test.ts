@@ -29,7 +29,7 @@ async function controlAnswerOf(options: {
     throw new Error("bun is not on PATH");
   }
   const child = Bun.spawn({
-    cmd: [bun, PIPE, "--acp", ...options.flags],
+    cmd: [bun, PIPE, "--agy", ...options.flags],
     cwd: options.cwd ?? process.cwd(),
     env: Object.fromEntries([
       ["HOME", options.home],
@@ -81,17 +81,14 @@ async function connectorNamesOf(home: string, flags: readonly string[]): Promise
     .filter((name) => name !== undefined);
 }
 
-test("readback uses the default Gemini config only in session mode and still runs in off mode", async () => {
+test("readback lists the servers of agy's own config, or of the config the launcher names", async () => {
   const home = `/tmp/seatd-acp-reads-${crypto.randomUUID()}`;
   const override = `${home}/operator-config.json`;
   try {
     await Bun.write(agyFixturePathOf(home, CONFIG), '{"mcpServers":{"implicit":{"command":"unused"}}}');
     await Bun.write(override, '{"mcpServers":{"explicit":{"command":"unused"}}}');
     expect(await connectorNamesOf(home, [])).toEqual(["implicit"]);
-    expect(await connectorNamesOf(home, ["--agy-reads=off"])).toEqual([]);
-    expect(await connectorNamesOf(home, ["--agy-reads", "off", `--acp-own-mcp-config=${override}`])).toEqual([
-      "explicit",
-    ]);
+    expect(await connectorNamesOf(home, [`--agy-own-mcp-config=${override}`])).toEqual(["explicit"]);
   } finally {
     await Bun.$`rm -rf ${home}`.quiet();
   }
@@ -101,13 +98,12 @@ test("readback uses the default Gemini config only in session mode and still run
 async function skillNamesOf(options: {
   readonly home: string;
   readonly project: string;
-  readonly flags: readonly string[];
   readonly env?: readonly (readonly [string, string])[] | undefined;
 }): Promise<readonly string[]> {
   const response = await controlAnswerOf({
     home: options.home,
     cwd: options.project,
-    flags: options.flags,
+    flags: [],
     env: options.env,
     line: controlLine("reload-1", { subtype: "reload_skills" }),
   });
@@ -117,17 +113,16 @@ async function skillNamesOf(options: {
     .filter((name) => name !== undefined);
 }
 
-test("neither read mode follows a skills plugin into a private root, even through a retargeted link", async () => {
+test("no launch follows a skills plugin into a private root, even through a retargeted link", async () => {
   const home = `/tmp/seatd-acp-skills-off-${crypto.randomUUID()}`;
   const project = `${home}/project`;
   const plugin = agyFixturePathOf(home, "desktop-plugin");
   const link = `${home}/plugin-link`;
   const outside = `${home}/outside-plugin`;
-  const skills = (configured: string, flags: readonly string[] = []): Promise<readonly string[]> =>
+  const skills = (configured: string): Promise<readonly string[]> =>
     skillNamesOf({
       home,
       project,
-      flags,
       env: [["CLAUDE_CODE_DESKTOP_SKILLS_PLUGIN_DIR", configured]],
     });
   try {
@@ -144,8 +139,6 @@ test("neither read mode follows a skills plugin into a private root, even throug
     await Bun.$`ln -sfn ${plugin} ${link}`.quiet();
     expect(await skills(plugin)).toEqual(["real-one"]);
     expect(await skills(link)).toEqual(["real-one"]);
-    expect(await skills(plugin, ["--agent-reads=off"])).toEqual(["real-one"]);
-    expect(await skills(link, ["--agent-reads=off"])).toEqual(["real-one"]);
   } finally {
     await Bun.$`rm -rf ${home}`.quiet();
   }

@@ -4,7 +4,7 @@ import { STOP_NOT_CONFIRMED } from "./_acp-stop-connection-scene.ts";
 import {
   acknowledged,
   GENERATION,
-  namedOverAcp,
+  namedByDriver,
   openScene,
   reported,
   SUB_A,
@@ -17,7 +17,7 @@ import { arrayField, isJsonRecord, wireObject } from "./acp-json.policy.ts";
 
 /*
  * Which subagent row a conversation is bound to when `agy` acknowledges it only in the parent's transcript, as it does
- * on a resumed session whose ACP results name none: the acknowledgement carries no call id, so it binds on the whole
+ * on a resumed session whose calls' results name none: the acknowledgement carries no call id, so it binds on the whole
  * key of the join (the conversation and connection it was read for, its step, and the one row that could own it) and
  * never by the order rows or acknowledgements came in. Rows whose conversations cannot be told apart, or whose
  * acknowledgement is missing a part of its key, stay unresolved: no report that names one of those conversations ends
@@ -50,7 +50,7 @@ function listedAfter(emitted: readonly JsonRecord[], requestId: string): readonl
 test("the one subagent without a conversation takes the one acknowledged: its report ends it, no stop cancels on it, and a retired conversation is no later row's", async () => {
   const scene = await openScene({ isResumed: true, spawns: ["sub-a"] });
   try {
-    expect(scene.agy.calls.some((call) => call.method === "session/resume")).toBe(true);
+    expect(scene.agy.calls.some((call) => call.method === "reopen")).toBe(true);
     // The search by prompt gave up: the acknowledgement that comes after is still the row's.
     scene.watch.timeout("sub-a");
     scene.wake.write(acknowledged(SUB_A, STEP));
@@ -124,14 +124,14 @@ for (const [name, order] of ACKNOWLEDGED_ORDERS) {
   });
 }
 
-test("a pending subagent takes the acknowledgement left over once agy names its sibling's conversation over ACP", async () => {
+test("a pending subagent takes the acknowledgement left over once agy names its sibling's conversation on its stream", async () => {
   const scene = await openScene({ isResumed: true, spawns: ["sub-a", "sub-b"] });
   try {
     scene.wake.emit(acknowledged(SUB_A, STEP));
     expect(scene.watch.boundId("sub-a")).toBeUndefined();
     expect(scene.watch.boundId("sub-b")).toBeUndefined();
 
-    scene.agy.emit(namedOverAcp("sub-b", SUB_B));
+    scene.agy.emit(namedByDriver("sub-b", SUB_B));
     await waitUntil(() => scene.watch.boundId("sub-b") === SUB_B);
     expect(scene.watch.boundId("sub-a")).toBe(SUB_A);
 
@@ -162,12 +162,12 @@ test("an early stop of a pending subagent cancels nothing on an acknowledgement 
     expect(scene.cancels()).toEqual([]);
     expect(findControlReply(scene.emitted, "stop-a")).toBeUndefined();
 
-    scene.agy.emit(namedOverAcp("sub-b", SUB_B));
+    scene.agy.emit(namedByDriver("sub-b", SUB_B));
     await waitUntil(() => findControlReply(scene.emitted, "stop-b") !== undefined);
     expect(scene.cancels()).toEqual([SUB_B]);
     expect(findControlReply(scene.emitted, "stop-a")).toBeUndefined();
 
-    scene.agy.emit(namedOverAcp("sub-a", SUB_A));
+    scene.agy.emit(namedByDriver("sub-a", SUB_A));
     await waitUntil(() => findControlReply(scene.emitted, "stop-a") !== undefined);
     expect(findControlReply(scene.emitted, "stop-a")).toMatchObject({
       response: { subtype: "error", error: STOP_NOT_CONFIRMED },

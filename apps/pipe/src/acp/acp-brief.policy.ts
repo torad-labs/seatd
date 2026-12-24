@@ -2,7 +2,7 @@ import type { JsonRecord } from "./acp.types.ts";
 import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 
 /*
- * The session brief of `seatd-pipe --acp`: the one text that tells the agent what a Claude session in Claude Desktop
+ * The brief of a Desktop `agy` session: the one text that tells the agent what a Claude session in Claude Desktop
  * is told, built from Desktop's own material with nothing shortened. Desktop's system prompt is given whole; each MCP
  * server's `instructions` are given whole; a tool Desktop marks as always loaded (`_meta["anthropic/alwaysLoad"]`,
  * the tools a Claude session holds from its first message) is given with its whole description and input schema,
@@ -14,13 +14,6 @@ import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 const ALWAYS_LOAD = "anthropic/alwaysLoad";
 /** Every character Claude Desktop keeps of a server's name in a tool's name; each other one is `_`. */
 const NOT_IN_TOOL_NAME = /[^A-Za-z0-9_-]/gu;
-
-/** How the agent calls a tool of a server the session registered. */
-type BriefCallStyle =
-  /** `agy`: servers come from its MCP config, so each tool is called through `call_mcp_tool`. */
-  | "call_mcp_tool"
-  /** Any other agent: servers were registered over ACP and the agent declares their tools itself. */
-  | "declared";
 
 /** The model ids a session tool takes, or why there are none. */
 type BriefModelIds =
@@ -40,7 +33,6 @@ interface BriefServer {
 }
 
 interface BriefInput {
-  readonly callStyle: BriefCallStyle;
   /** Desktop's `systemPrompt` and `appendSystemPrompt`, whole. */
   readonly desktopPrompt: string | undefined;
   readonly servers: readonly BriefServer[];
@@ -101,20 +93,12 @@ function namedToolsOf(tools: readonly JsonRecord[]): readonly { name: string; to
   return named;
 }
 
-function callingSectionOf(style: BriefCallStyle): readonly string[] {
-  if (style === "declared") {
-    return [
-      "## How Claude Desktop's tools are called here",
-      "Claude Desktop names its tools `mcp__<server>__<tool>`. Here each one is the tool `<tool>` of the MCP server `<server>`, one of the MCP servers registered with this session.",
-      "A tool named below that is not among the tools declared to you cannot be called in this session: say so when one is needed.",
-    ];
-  }
-  return [
-    "## How Claude Desktop's tools are called here",
-    'Claude Desktop names its tools `mcp__<server>__<tool>`. Here each one is the tool `<tool>` of the MCP server `<server>`, called with `call_mcp_tool` (`ServerName: "<server>"`, `ToolName: "<tool>"`, `Arguments: { ... }`). No tool of these servers is declared to you under a name of its own, and none goes through a `call_tool` tool.',
-    "A tool whose description and input schema are written below is called from what is written. Any other tool's whole description and input schema are in its schema file, `<appDataDir>/mcp/<server>/<tool>.json`, the folder your MCP server list describes: read that file before your first call to the tool.",
-  ];
-}
+/** `agy` declares no tool of a server from its MCP config: each is called through `call_mcp_tool`. */
+const CALLING_SECTION = [
+  "## How Claude Desktop's tools are called here",
+  'Claude Desktop names its tools `mcp__<server>__<tool>`. Here each one is the tool `<tool>` of the MCP server `<server>`, called with `call_mcp_tool` (`ServerName: "<server>"`, `ToolName: "<tool>"`, `Arguments: { ... }`). No tool of these servers is declared to you under a name of its own, and none goes through a `call_tool` tool.',
+  "A tool whose description and input schema are written below is called from what is written. Any other tool's whole description and input schema are in its schema file, `<appDataDir>/mcp/<server>/<tool>.json`, the folder your MCP server list describes: read that file before your first call to the tool.",
+];
 
 function modelSectionOf(models: BriefModelIds): readonly string[] {
   const heading = "## Model ids";
@@ -152,21 +136,11 @@ function toolSectionOf(serverName: string, name: string, tool: JsonRecord): stri
 }
 
 /** What is said of a server the session was never shown the instructions and tools of: where the agent reads them. */
-function unseenServerLineOf(server: BriefServer, style: BriefCallStyle): string | undefined {
-  if (style === "declared") {
-    return undefined;
-  }
+function unseenServerLineOf(server: BriefServer): string {
   return `Claude Desktop did not say what this server's instructions and tools are. They are in its folder, \`<appDataDir>/mcp/${server.name}/\` (\`instructions.md\` when it gives any, and one schema file per tool): read them before your first call to it.`;
 }
 
-function otherToolsLineOf(serverName: string, names: readonly string[], style: BriefCallStyle): string {
-  if (style === "declared") {
-    return `Other tools of \`${serverName}\`: ${names.join(", ")}.`;
-  }
-  return `Tools of \`${serverName}\` to read before the first call: ${names.join(", ")}.`;
-}
-
-function serverSectionOf(server: BriefServer, style: BriefCallStyle): readonly string[] {
+function serverSectionOf(server: BriefServer): readonly string[] {
   const sections = [`### Server \`${server.name}\``];
   if (server.isAgentsOwn === true) {
     sections.push(
@@ -177,10 +151,7 @@ function serverSectionOf(server: BriefServer, style: BriefCallStyle): readonly s
     sections.push(server.instructions);
   }
   if (server.tools === undefined) {
-    const unseen = unseenServerLineOf(server, style);
-    if (unseen !== undefined) {
-      sections.push(unseen);
-    }
+    sections.push(unseenServerLineOf(server));
     return sections;
   }
   const named = namedToolsOf(server.tools);
@@ -193,7 +164,7 @@ function serverSectionOf(server: BriefServer, style: BriefCallStyle): readonly s
     }
   }
   if (others.length > 0) {
-    sections.push(otherToolsLineOf(server.name, others, style));
+    sections.push(`Tools of \`${server.name}\` to read before the first call: ${others.join(", ")}.`);
   }
   return sections;
 }
@@ -214,7 +185,7 @@ function sessionBriefOf(input: BriefInput): string | undefined {
     "This part of your instructions comes from Claude Desktop, through Seatd, for the session you are running in. It is rebuilt as the session's servers and tools change and stands in place of any earlier `Claude Desktop MCP Tools` section in your instructions.",
   ];
   if (input.servers.length > 0) {
-    sections.push(...callingSectionOf(input.callStyle));
+    sections.push(...CALLING_SECTION);
   }
   sections.push(...modelSectionOf(input.models));
   if (input.desktopPrompt !== undefined) {
@@ -223,7 +194,7 @@ function sessionBriefOf(input: BriefInput): string | undefined {
   if (input.servers.length > 0) {
     sections.push("## Claude Desktop's MCP servers");
     for (const server of input.servers) {
-      sections.push(...serverSectionOf(server, input.callStyle));
+      sections.push(...serverSectionOf(server));
     }
   }
   if (input.offServerNames.length > 0) {
@@ -241,5 +212,5 @@ function sessionBriefOf(input: BriefInput): string | undefined {
   return sections.join("\n\n");
 }
 
-export type { BriefCallStyle, BriefInput, BriefModelIds, BriefServer };
+export type { BriefInput, BriefModelIds, BriefServer };
 export { desktopPromptOf, isAlwaysLoaded, sessionBriefOf, toolRecordsOf };

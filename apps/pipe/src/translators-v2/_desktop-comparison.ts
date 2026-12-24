@@ -8,8 +8,6 @@ import { fieldGaps, type Shown, shownFrom } from "./_desktop-shown.ts";
  * times no two sessions share are left out, and how live text was cut into pieces.
  */
 
-/** The ids of what a barrier has `agy` ask, which no scenario does. */
-const FIRST_BARRIER = 900;
 function linesOf(route: DesktopRoute): readonly string[] {
   return shownFrom(route.shown).map(({ line }) => line);
 }
@@ -71,11 +69,11 @@ function framesApart(bridge: readonly JsonRecord[], translator: readonly JsonRec
   return differences(shownFrom(bridge), shownFrom(translator));
 }
 
-/** Everything `agy` was asked and told, but for the barriers a test puts between its lines. */
+/** Everything `agy` was asked and told. */
 function toldAgy(route: DesktopRoute): readonly unknown[] {
   return route.scene.agys.flatMap(({ calls, replies }) => [
     ...calls.map(({ method, params }) => ({ method, params })),
-    ...replies.filter(({ id }) => Number(id) < FIRST_BARRIER),
+    ...replies,
   ]);
 }
 

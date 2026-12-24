@@ -1,12 +1,6 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  findControlReply,
-  ROSTER_RESULT,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import type { DiscoveredSkills } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
@@ -19,7 +13,7 @@ import { runAcpSession } from "./acp-session.service.ts";
 
 test("rename, reload skills, rewind files, and commands agy cannot do are each answered as a native session would", async () => {
   const agy = createFakeAgy((method) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
     return { kind: "result", result: {} };

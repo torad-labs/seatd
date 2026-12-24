@@ -1,16 +1,17 @@
 import { afterAll, expect, test } from "bun:test";
 import { agyFixturePathOf } from "../adapters/agy-state/_agy-state-fixture.ts";
 import { controlLine } from "./_acp-fake.ts";
+import { agyLogIn, layFakeAgy } from "./_acp-fake-agy-control.adapter.ts";
 import { endOwned, ownChild } from "./_acp-owned-processes.ts";
 import { readHookTable } from "./acp-hook-settings.adapter.ts";
 import { commandsFor } from "./acp-hook-settings.policy.ts";
-import { parseJsonRecordLine } from "./acp-json.policy.ts";
+import { parseJsonRecordLine, recordField } from "./acp-json.policy.ts";
 
 /*
- * The settings sources a real `seatd-pipe --acp` reads its hooks from, in Claude Code's order: user, project, local,
+ * The settings sources a real `seatd-pipe --agy` reads its hooks from, in Claude Code's order: user, project, local,
  * Desktop's `--settings` (a path or inline JSON) and each `--extra-settings` file. Then the whole program: a real
- * SessionStart hook writes Splice's peer names to CLAUDE_ENV_FILE before the agent starts, and the agent (a probe
- * script) gets them, but none of the translator's credentials, though the hook tried to rename the host-auth selector.
+ * SessionStart hook writes Splice's peer names to CLAUDE_ENV_FILE before `agy` starts, and `agy` gets them, but none of
+ * the translator's credentials, though the hook tried to rename the host-auth selector.
  */
 
 const ROOT = `/tmp/seatd-acp-hook-settings-${crypto.randomUUID()}`;
@@ -112,22 +113,6 @@ test("untrusted workspace never loads project or local hooks, even when HOME is 
   expect(logged).toEqual([`seatd-pipe: skipped project hooks in untrusted workspace ${project}`]);
 });
 
-/** A probe agent: writes which of `names` it was started with, one per line, to `report`, then answers each request. */
-function probeAgent(names: readonly string[], report: string): string {
-  const checks = names.map((name) => `[ "\${${name}+x}" = x ] && echo ${name} >> '${report}'`);
-  return [
-    "#!/bin/sh",
-    `: > '${report}'`,
-    ...checks,
-    "while IFS= read -r line; do",
-    `  id=$(printf '%s' "$line" | sed -n 's/^{"jsonrpc":"2.0","id":\\([0-9]*\\),.*/\\1/p')`,
-    '  [ -n "$id" ] || continue',
-    `  printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"sessionId":"agy-1"}}\\n' "$id"`,
-    "done",
-    "",
-  ].join("\n");
-}
-
 const CREDENTIALS = [
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
@@ -150,18 +135,15 @@ function attachScript(home: string): string {
   ].join("\n");
 }
 
-/** Lays the probe agent, the attach hook and `--extra-settings` under `home`; the translator's flags and env. */
+/** Lays `agy`, the attach hook and `--extra-settings` under `home`; the translator's flags and env. */
 async function layDesktopLaunch(home: string): Promise<{
   readonly flags: readonly string[];
   readonly env: Record<string, string>;
-  readonly report: string;
 }> {
-  const agent = `${home}/agent.sh`;
+  const agy = await layFakeAgy(home, {});
   const attach = `${home}/attach.sh`;
-  const report = `${home}/agent-env.txt`;
-  await Bun.write(agent, probeAgent([...CREDENTIALS, ...PEER_NAMES], report));
   await Bun.write(attach, attachScript(home));
-  await Bun.$`mkdir -p ${home}/project && chmod 700 ${agent} ${attach}`.quiet();
+  await Bun.$`mkdir -p ${home}/project && chmod 700 ${attach}`.quiet();
   await Bun.write(`${home}/desktop-hooks.json`, sessionStart(attach));
   const env = Object.fromEntries([
     ...CREDENTIALS.map((name) => [name, "synthetic"]),
@@ -170,15 +152,25 @@ async function layDesktopLaunch(home: string): Promise<{
     ["PATH", Bun.env.PATH ?? "/usr/bin:/bin"],
     ["TMPDIR", home],
   ]);
-  const flags = [`--acp-bin=${agent}`, `--extra-settings=${home}/desktop-hooks.json`, "--agy-reads=off"];
-  return { flags, env, report };
+  return { flags: [`--agy-bin=${agy}`, `--extra-settings=${home}/desktop-hooks.json`], env };
+}
+
+/** Which of `names` each run of `agy` under `home` that did `event` had in its environment. */
+async function namesGiven(
+  home: string,
+  event: string,
+  names: readonly string[],
+): Promise<readonly (readonly string[])[]> {
+  return (await agyLogIn(home))
+    .filter((entry) => entry.event === event)
+    .map((entry) => names.filter((name) => recordField(entry, "env")?.[name] !== undefined));
 }
 
 test("a SessionStart hook's exports reach the agent, and the agent still gets no credential after the merge", async () => {
   const home = `${ROOT}/e2e`;
   const launch = await layDesktopLaunch(home);
   const child = Bun.spawn({
-    cmd: [Bun.which("bun") ?? "bun", PIPE, "--acp", ...launch.flags],
+    cmd: [Bun.which("bun") ?? "bun", PIPE, "--agy", ...launch.flags],
     cwd: `${home}/project`,
     env: launch.env,
     stdin: "pipe",
@@ -203,14 +195,16 @@ test("a SessionStart hook's exports reach the agent, and the agent still gets no
   expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
   const answered = stdout.split("\n").some((line) => parseJsonRecordLine(line)?.type === "control_response");
   expect(answered).toBe(true);
-  expect((await Bun.file(launch.report).text()).trim().split("\n")).toEqual(PEER_NAMES);
+  const names = [...CREDENTIALS, ...PEER_NAMES];
+  expect(await namesGiven(home, "started", names)).toEqual([PEER_NAMES]);
+  expect(await namesGiven(home, "listed models", CREDENTIALS)).toEqual([[]]);
   expect(await Bun.$`ls ${home}`.text()).not.toContain("seatd-hook-env-");
 });
 
 /** Runs a real translator over `flags` in `project` and waits for it to answer `initialize` and exit. */
 async function initializedOnce(home: string, project: string, flags: readonly string[]): Promise<number> {
   const child = Bun.spawn({
-    cmd: [Bun.which("bun") ?? "bun", PIPE, "--acp", ...flags],
+    cmd: [Bun.which("bun") ?? "bun", PIPE, "--agy", ...flags],
     cwd: project,
     env: Object.fromEntries([
       ["HOME", home],
@@ -235,7 +229,7 @@ async function initializedOnce(home: string, project: string, flags: readonly st
 test.each([
   ["project settings linked", "link"],
   ["--extra-settings named", "named"],
-] as const)("%s into ~/.gemini are never read, with --agy-reads=off or not", async (_how, kind) => {
+] as const)("%s into ~/.gemini are never read", async (_how, kind) => {
   const home = `${ROOT}/gemini-${kind}`;
   const project = `${home}/project`;
   const marker = `${home}/hook-ran`;
@@ -247,9 +241,8 @@ test.each([
   await trustProject(home, project, true);
   await Bun.write(inside, sessionStart(`touch '${marker}'`));
   await Bun.write(allowed, sessionStart(`touch '${marker}'`));
-  const agent = `${home}/agent.sh`;
-  await Bun.write(agent, probeAgent([], `${home}/agent-env.txt`));
-  await Bun.$`mkdir -p ${project}/.claude && chmod 700 ${agent}`.quiet();
+  const agy = await layFakeAgy(home, {});
+  await Bun.$`mkdir -p ${project}/.claude`.quiet();
   const settingsAt = async (path: string): Promise<readonly string[]> => {
     if (kind === "named") {
       return [`--extra-settings=${path}`];
@@ -258,16 +251,11 @@ test.each([
     return [];
   };
   // The same settings in an allowed location run their hook, so only the disallowed target keeps them out.
-  expect(await initializedOnce(home, project, [`--acp-bin=${agent}`, ...(await settingsAt(allowed))])).toBe(
-    0,
-  );
+  expect(await initializedOnce(home, project, [`--agy-bin=${agy}`, ...(await settingsAt(allowed))])).toBe(0);
   expect(await Bun.file(marker).exists()).toBe(true);
   await Bun.$`rm -f ${marker}`.quiet();
-  for (const mode of [[], ["--agy-reads=off"]]) {
-    const flags = [`--acp-bin=${agent}`, ...mode, ...(await settingsAt(inside))];
-    expect(await initializedOnce(home, project, flags)).toBe(0);
-    expect(await Bun.file(marker).exists()).toBe(false);
-  }
+  expect(await initializedOnce(home, project, [`--agy-bin=${agy}`, ...(await settingsAt(inside))])).toBe(0);
+  expect(await Bun.file(marker).exists()).toBe(false);
 });
 
 async function writeHookSources(home: string, project: string): Promise<void> {

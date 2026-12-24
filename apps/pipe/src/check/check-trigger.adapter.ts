@@ -9,15 +9,14 @@ import { loadChecks } from "./check-load.adapter.ts";
 import { dueAt } from "./check-trigger.policy.ts";
 
 /*
- * The session-start hook: when `seatd-pipe --acp` starts for a session, it looks, without waiting on it, whether the
+ * The session-start hook: when `seatd-pipe --agy` starts for a session, it looks, without waiting on it, whether the
  * agent it runs has changed since its latest check (`check-trigger.policy.ts`), and if so starts
  * `seatd-pipe --check <harness> --trigger agentChange` on its own, detached from the session, its output in the
  * records folder. The session never waits for it and nothing it does can fail the session. The check's own
- * translator never starts one, nor does a translator given an agent other than the check's (`--acp-bin`).
+ * translator never starts one.
  */
 
-const ACP_FLAG = "--acp";
-const OTHER_AGENT_FLAG = "--acp-bin";
+const AGY_FLAG = "--agy";
 
 /**
  * Starts the check on its own, its output added to the end of its logs: two sessions starting at once may both
@@ -46,9 +45,9 @@ function startDetached(
   }
 }
 
-async function startIfChanged(argv: readonly string[]): Promise<void> {
+async function startIfChanged(): Promise<void> {
   const env: Readonly<Record<string, string | undefined>> = { ...Bun.env };
-  if (env[CHECK_RUN_VARIABLE] !== undefined || argv.some((arg) => arg.startsWith(OTHER_AGENT_FLAG))) {
+  if (env[CHECK_RUN_VARIABLE] !== undefined) {
     return;
   }
   const placed = await placeRoot({ rootFlag: undefined, env });
@@ -56,7 +55,7 @@ async function startIfChanged(argv: readonly string[]): Promise<void> {
     return;
   }
   const root = placed.value;
-  const checks = Object.values(loadChecks(root).checks).filter((check) => check.launch[0] === ACP_FLAG);
+  const checks = Object.values(loadChecks(root).checks).filter((check) => check.launch[0] === AGY_FLAG);
   for (const check of checks) {
     const agentFile = agentFileOn(check.agent, env.PATH);
     const records = readRecords(root, check.harness);
@@ -71,8 +70,8 @@ async function startIfChanged(argv: readonly string[]): Promise<void> {
 }
 
 /** Starts a check in the background when the agent changed; never waits, never throws. */
-function startCheckOnAgentChange(argv: readonly string[]): void {
-  startIfChanged(argv).then(
+function startCheckOnAgentChange(): void {
+  startIfChanged().then(
     () => undefined,
     (error: unknown) =>
       process.stderr.write(`seatd-pipe: the agent check's session-start hook: ${String(error)}\n`),

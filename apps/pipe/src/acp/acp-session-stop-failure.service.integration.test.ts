@@ -1,9 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
 import { CARRIED_TEST_MS, endsOf, listedNow, recordedRows } from "./_acp-carried-rows-scene.ts";
-import { updateEnvelope } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import { errorOf, openCallShown, turnEnded, witnessOf } from "./_acp-launch-reuse-scene.ts";
 import {
-  announcedCommand,
+  commandAllowedBySession,
   commandCall,
   isProcessRunning,
   recorded,
@@ -47,16 +47,14 @@ async function reportedAfterStop(
     try {
       const row = await openCallShown(scene);
       const witness = witnessOf(scene);
-      const command = await announcedCommand(witness, commandCall(OPEN_CALL, RESISTANT, CONVERSATION));
+      const command = await commandAllowedBySession(witness, commandCall(OPEN_CALL, RESISTANT, CONVERSATION));
       const shell = startedUnder(witness, started, { command });
       await waitReady(shell);
       await recorded(witness, OPEN_CALL);
       const reply = errorOf(await scene.stop(row, "initial"));
 
       const sent = scene.emitted.length;
-      await scene.agentSays(
-        updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId: OPEN_CALL, status }),
-      );
+      scene.agySays(updateOf({ sessionUpdate: "tool_call_update", toolCallId: OPEN_CALL, status }));
       await waitUntil(
         () => scene.emitted.slice(sent).some((line) => line.type === "user"),
         "the tool result",

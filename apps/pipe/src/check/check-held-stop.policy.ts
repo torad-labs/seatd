@@ -3,13 +3,13 @@ import type { JsonRecord } from "../acp/acp-json.types.ts";
 import { firstSeen, isRuleRecord } from "./check-events.policy.ts";
 import { type Judging, sentOf, unanswered } from "./check-measure.policy.ts";
 import type { Measure, Verdict } from "./check-result.types.ts";
+import { stepsOf } from "./check-steps.policy.ts";
 import type { Observation, SentMessage } from "./check-timeline.types.ts";
 
 /*
- * Two messages the person sends while the agent thinks, given to it at once, and a Stop before it reads them. The
- * agent keeps a prompt it took and had not read through a Stop, and reads it with its next prompt without acting on it
- * (agy 1.5.32), so the translator gives both again as one prompt. What is judged is what the person sees come of
- * them, by count and never by time:
+ * Two messages the person sends while the agent thinks, given to it at once, and a Stop before it reads them. A Stop
+ * ends the agent's process, and what it had not read with it, so the translator gives both again as one message. What
+ * is judged is what the person sees come of them, by count and never by time:
  * - each message's command, which holds its marker, was started by the agent exactly once;
  * - Desktop was shown each message as taken in (its echo) exactly once;
  * - the turn they make has one result, naming the first of them, not an error, and Desktop was shown the agent's
@@ -18,9 +18,9 @@ import type { Observation, SentMessage } from "./check-timeline.types.ts";
  * A Stop the agent had read the messages before asks nothing.
  *
  * The same is asked of one message held as the agent ends, killed as a person's kill ends it (`exitHolding`): the
- * translator starts the agent again on the conversation and gives it the message again. Whether that agent also reads
- * the copy the one before kept is not known, so only what the person sees is judged: the message run once and shown
- * once, and one result for it. An agent that read the message before it ended asks nothing.
+ * translator starts the agent again on the conversation and gives it the message again, and what is judged is the same:
+ * the message run once and shown once, and one result for it. An agent that read the message before it ended asks
+ * nothing.
  */
 
 const RESULT = "one result for the held messages";
@@ -40,10 +40,6 @@ function counted(name: string, fields: { readonly verdict: Verdict; readonly not
   };
 }
 
-function seenCount(timeline: readonly Observation[], look: (seen: Observation) => boolean): number {
-  return timeline.filter(look).length;
-}
-
 /** Exactly once passes; never or more than once fails, saying how many. */
 function onceMeasure(name: string, count: number): Measure {
   if (count === 1) {
@@ -56,13 +52,9 @@ function onceMeasure(name: string, count: number): Measure {
 }
 
 function heldMeasures(judging: Judging, message: SentMessage): readonly Measure[] {
-  const { timeline, check } = judging;
-  const commands = seenCount(
-    timeline,
-    (seen) => seen.source === "fromAgent" && isRuleRecord(seen.record, check.commandStarted, message.marker),
-  );
-  const echoes = seenCount(
-    timeline,
+  const { timeline } = judging;
+  const commands = stepsOf(timeline).filter((step) => step.title.includes(message.marker));
+  const echoes = timeline.filter(
     (seen) =>
       seen.source === "desktopOut" &&
       seen.record.type === "user" &&
@@ -70,8 +62,8 @@ function heldMeasures(judging: Judging, message: SentMessage): readonly Measure[
       seen.record.uuid === message.uuid,
   );
   return [
-    onceMeasure(`${message.label}'s command started`, commands),
-    onceMeasure(`${message.label} shown to Desktop as taken in`, echoes),
+    onceMeasure(`${message.label}'s command started`, commands.length),
+    onceMeasure(`${message.label} shown to Desktop as taken in`, echoes.length),
   ];
 }
 
@@ -164,12 +156,12 @@ function isReadBeforeStop(judging: Judging, held: readonly SentMessage[], stopAt
   );
 }
 
-/** When the translator started the agent again after `after`, which it does only once the one before has ended. */
+/** When the agent, started again after `after`, opened its pipe: only once the one before has ended. */
 function restartAt(timeline: readonly Observation[], after: number): number | undefined {
   return firstSeen(timeline, {
-    source: "toAgent",
+    source: "fromAgent",
     after,
-    where: (record: JsonRecord): boolean => record.method === "initialize",
+    where: (record: JsonRecord): boolean => record.event === "init",
   })?.at;
 }
 

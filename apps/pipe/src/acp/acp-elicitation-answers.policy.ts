@@ -8,8 +8,8 @@ import type {
 import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
- * Pure answer parser converting Claude Desktop's `AskUserQuestion` `updatedInput` (`answers`, `annotations`, `response`)
- * into `agy acp` `elicitation/create` `content` (`q1`, `q1_other`, ...) and formatted `tool_result` text.
+ * Reads the person's answers from Claude Desktop's `AskUserQuestion` `updatedInput` (`answers`, `annotations`,
+ * `response`), and words them as the questions' result.
  */
 
 const NOTES_ONLY_SENTINEL = "(notes only)";
@@ -99,41 +99,38 @@ function splitMultiSelectString(
   return { matched, others };
 }
 
+interface GivenAnswer {
+  readonly rawValue: JsonValue | undefined;
+  readonly note: string | undefined;
+}
+
+function summaryOf(
+  question: NormalizedQuestion,
+  parts: readonly (string | undefined)[],
+  separator: string,
+): AnsweredQuestionSummary | undefined {
+  const said = parts.filter((part): part is string => part !== undefined && part.length > 0);
+  if (said.length === 0) {
+    return undefined;
+  }
+  return { question: question.questionText, answer: [...new Set(said)].join(separator) };
+}
+
 function parseSingleAnswer(
   question: NormalizedQuestion,
-  input: { readonly rawValue: JsonValue | undefined; readonly note: string | undefined },
-): { readonly content: Record<string, JsonValue>; readonly summary: AnsweredQuestionSummary | undefined } {
+  { rawValue, note }: GivenAnswer,
+): AnsweredQuestionSummary | undefined {
   let text = "";
-  if (typeof input.rawValue === "string") {
-    text = input.rawValue.trim();
-  } else if (Array.isArray(input.rawValue) && typeof input.rawValue[0] === "string") {
-    text = input.rawValue[0].trim();
+  if (typeof rawValue === "string") {
+    text = rawValue.trim();
+  } else if (Array.isArray(rawValue) && typeof rawValue[0] === "string") {
+    text = rawValue[0].trim();
   }
-  const content: Record<string, JsonValue> = {};
-  const choice = findMatchingChoice(question.allChoices, text);
-  if (choice !== undefined) {
-    content[question.fieldKey] = choice.constValue;
-    if (input.note !== undefined && input.note.length > 0) {
-      content[question.otherKey] = input.note;
-    }
-    return { content, summary: { question: question.questionText, answer: choice.label } };
+  let said = findMatchingChoice(question.allChoices, text)?.label;
+  if (said === undefined && text !== NOTES_ONLY_SENTINEL) {
+    said = text;
   }
-  let otherText = "";
-  if (text.length > 0 && text !== NOTES_ONLY_SENTINEL) {
-    otherText = text;
-  }
-  if (input.note !== undefined && input.note.length > 0 && input.note !== otherText) {
-    if (otherText.length > 0) {
-      otherText = `${otherText}; ${input.note}`;
-    } else {
-      otherText = input.note;
-    }
-  }
-  if (otherText.length > 0) {
-    content[question.otherKey] = otherText;
-    return { content, summary: { question: question.questionText, answer: otherText } };
-  }
-  return { content, summary: undefined };
+  return summaryOf(question, [said, note], "; ");
 }
 
 function collectArrayMultiAnswers(
@@ -157,82 +154,49 @@ function collectArrayMultiAnswers(
 
 function parseMultiAnswer(
   question: NormalizedQuestion,
-  input: { readonly rawValue: JsonValue | undefined; readonly note: string | undefined },
-): { readonly content: Record<string, JsonValue>; readonly summary: AnsweredQuestionSummary | undefined } {
+  { rawValue, note }: GivenAnswer,
+): AnsweredQuestionSummary | undefined {
   const matched: NormalizedChoice[] = [];
   const others: string[] = [];
-  if (Array.isArray(input.rawValue)) {
-    const collected = collectArrayMultiAnswers(input.rawValue, question.allChoices);
+  if (Array.isArray(rawValue)) {
+    const collected = collectArrayMultiAnswers(rawValue, question.allChoices);
     matched.push(...collected.matched);
     others.push(...collected.others);
-  } else if (typeof input.rawValue === "string") {
-    const split = splitMultiSelectString(input.rawValue, question.allChoices);
+  } else if (typeof rawValue === "string") {
+    const split = splitMultiSelectString(rawValue, question.allChoices);
     matched.push(...split.matched);
     others.push(...split.others);
   }
-  if (input.note !== undefined && input.note.length > 0 && !others.includes(input.note)) {
-    others.push(input.note);
-  }
-  const consts = [...new Set(matched.map((choice) => choice.constValue))];
-  const labels = [...new Set(matched.map((choice) => choice.label))];
-  const content: Record<string, JsonValue> = {};
-  if (consts.length > 0) {
-    content[question.fieldKey] = consts;
-  }
-  if (others.length > 0) {
-    content[question.otherKey] = others.join("; ");
-  }
-  const combined = [...labels, ...others];
-  if (combined.length === 0) {
-    return { content, summary: undefined };
-  }
-  return { content, summary: { question: question.questionText, answer: combined.join(", ") } };
+  return summaryOf(question, [...matched.map((choice) => choice.label), ...others, note], SEPARATOR);
 }
 
-/** Parses one `AskUserQuestion` `updatedInput` response into `agy` form fields and human-readable summaries. */
+/** The person's answers to one batch of questions. */
 function parseElicitationBatchAnswer(
   batch: ElicitationBatch,
   updatedInput: JsonRecord | undefined,
-): {
-  readonly content: Record<string, JsonValue>;
-  readonly summaries: readonly AnsweredQuestionSummary[];
-  readonly isComplete: boolean;
-} {
+): { readonly summaries: readonly AnsweredQuestionSummary[]; readonly isComplete: boolean } {
   const answers = recordField(updatedInput, "answers");
   const annotations = recordField(updatedInput, "annotations");
-  const content: Record<string, JsonValue> = {};
   const summaries: AnsweredQuestionSummary[] = [];
   for (const question of batch.questions) {
     const note = stringField(recordField(annotations, question.questionText), "notes")?.trim();
-    const rawValue = answers?.[question.questionText];
-    let parsed: {
-      readonly content: Record<string, JsonValue>;
-      readonly summary: AnsweredQuestionSummary | undefined;
-    };
+    const given = { rawValue: answers?.[question.questionText], note };
+    let summary: AnsweredQuestionSummary | undefined;
     if (question.isMultiSelect) {
-      parsed = parseMultiAnswer(question, { rawValue, note });
+      summary = parseMultiAnswer(question, given);
     } else {
-      parsed = parseSingleAnswer(question, { rawValue, note });
+      summary = parseSingleAnswer(question, given);
     }
-    Object.assign(content, parsed.content);
-    if (parsed.summary !== undefined) {
-      summaries.push(parsed.summary);
+    if (summary !== undefined) {
+      summaries.push(summary);
     }
   }
-  const response = stringField(updatedInput, "response")?.trim();
+  const response = stringField(updatedInput, "response")?.trim() ?? "";
   const [first] = batch.questions;
-  if (
-    Object.keys(content).length === 0 &&
-    response !== undefined &&
-    response.length > 0 &&
-    first !== undefined &&
-    batch.questions.length === 1
-  ) {
-    content[first.otherKey] = response;
+  if (summaries.length === 0 && response.length > 0 && first !== undefined && batch.questions.length === 1) {
     summaries.push({ question: first.questionText, answer: response });
   }
-  const isComplete = batch.questions.length > 0 && summaries.length === batch.questions.length;
-  return { content, summaries, isComplete };
+  return { summaries, isComplete: summaries.length === batch.questions.length };
 }
 
 /** Formats the `AskUserQuestion` `tool_result` text written to Desktop and the Claude JSONL transcript. */

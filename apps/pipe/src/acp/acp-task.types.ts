@@ -1,7 +1,7 @@
 import type { ScheduleKind } from "./acp-task-lifecycle.types.ts";
 
 /*
- * The work Claude Desktop tracks beside a conversation for `seatd-pipe --acp`: a subagent (`local_agent`), a command
+ * The work Claude Desktop tracks beside a conversation for `seatd-pipe --agy`: a subagent (`local_agent`), a command
  * (`local_bash`) or a workflow run (`local_workflow`), and what Desktop shows of it.
  */
 
@@ -17,8 +17,8 @@ interface ActiveTaskSummary {
 interface TrackedTaskMeta {
   readonly taskType: TrackedTaskKind;
   readonly description: string;
-  /** Started by a named invoke_subagent call on this drawer’s ACP connection, not a transcript projection. */
-  readonly isAcpSpawn?: boolean;
+  /** Started by a named invoke_subagent call on this drawer’s connection, not a transcript projection. */
+  readonly isNamedSpawn?: boolean;
   readonly subagentType: string | undefined;
   readonly isBackgrounded: boolean;
   /** The command line `agy` runs, for a `local_bash` task: how a stop finds its process. */

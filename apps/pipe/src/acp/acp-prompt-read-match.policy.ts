@@ -33,7 +33,6 @@ interface SentPrompt {
 
 interface ReadMatchOptions {
   readonly isPlanMode?: boolean | undefined;
-  readonly lost?: readonly SentPrompt[] | undefined;
 }
 
 function ownBodyOf(entry: string | OwnPrompt): string {
@@ -120,31 +119,11 @@ function cutBodyOfRead(step: {
   return content.slice(OPEN.length);
 }
 
-/** True when an unread copy from a prior launch competes with a plan-prefixed match for `body`. */
-function hasCompetingLostPrefix(
-  match: SentPrompt,
-  body: string,
-  options: ReadMatchOptions | undefined,
-): boolean {
-  const lost = options?.lost;
-  if (lost === undefined || lost.length === 0) {
-    return false;
-  }
-  const isPlan = options?.isPlanMode === true;
-  return lost.some(
-    (copy) =>
-      copy.uuid !== match.uuid &&
-      (match.body !== body || copy.body !== body) &&
-      matchesReadBody(copy.body, body, isPlan || copy.isPlanMode === true),
-  );
-}
-
 export type { OwnPrompt, ReadMatchOptions, SentPrompt };
 export {
   bodyOfPrompt,
   bodyOfRead,
   cutBodyOfRead,
-  hasCompetingLostPrefix,
   isPlanPrefixCut,
   matchesCutBody,
   matchesReadBody,

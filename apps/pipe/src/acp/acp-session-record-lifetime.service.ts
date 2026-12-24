@@ -1,7 +1,7 @@
 import type { SessionRecord, SessionRecordStore, SessionWork, UserSessionTitle } from "./acp.types.ts";
 
 /*
- * A `seatd-pipe --acp` session's hold on its record (`<config>/sessions/<pid>.json`): which session it is, and
+ * A `seatd-pipe --agy` session's hold on its record (`<config>/sessions/<pid>.json`): which session it is, and
  * whether it is working. Nothing writes the status itself. Each kind of work says when it begins and ends, and the
  * record is busy while any is under way, so one ending never hides another still running. It takes writes until the
  * session stops, after which it is withdrawn for good.

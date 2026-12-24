@@ -1,13 +1,8 @@
-import {
-  loseAgent,
-  openUse,
-  reopenAgent,
-  restartTranslator,
-  witnessLaunch,
-} from "./_acp-ownership-agent-ops.ts";
+import { loseAgent, openUse, reopenAgent, restartTranslator } from "./_acp-ownership-agent-ops.ts";
 import { restartAmid } from "./_acp-ownership-amid.ts";
 import { answerPrior, answerUse, nextPrompt } from "./_acp-ownership-answers.ts";
 import { launcherBecomes } from "./_acp-ownership-launcher-ops.ts";
+import { announceCall, launchAnnounced, witnessLaunch } from "./_acp-ownership-launches.ts";
 import type { ModelOp } from "./_acp-ownership-model-ops.ts";
 import { claimLaunch, damageRecord, duplicateRow, repairRecord } from "./_acp-ownership-records.ts";
 import { revertRecord, unwrite } from "./_acp-ownership-reverts.ts";
@@ -36,6 +31,10 @@ async function applyOp(run: Run, op: ModelOp): Promise<void> {
     await openUse(run, op.call);
   } else if (op.kind === "witness") {
     await witnessLaunch(run, op);
+  } else if (op.kind === "announce") {
+    await announceCall(run, op);
+  } else if (op.kind === "launch") {
+    await launchAnnounced(run);
   } else if (
     op.kind === "background" ||
     op.kind === "end" ||
@@ -78,6 +77,8 @@ type Transition = Exclude<
   ModelOp["kind"],
   | "open"
   | "witness"
+  | "announce"
+  | "launch"
   | "background"
   | "end"
   | "fail"

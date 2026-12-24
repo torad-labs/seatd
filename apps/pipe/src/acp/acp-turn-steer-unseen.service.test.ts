@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { updateEnvelope } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import {
   END_TURN,
   promptsOf,
@@ -13,10 +13,8 @@ import { shownOf } from "./_acp-steer-read-shown.ts";
 /*
  * A read seen decides; with none, a Stop, an exit or a failure gives a message again, to the same `agy` only once
  * without a read of its seen since. A message steered for the first time to an `agy` whose transcript has shown no
- * read of its own prompts is shown as it is given and not given again, as on main. And a read that could be of a copy a lost `agy` kept or of the prompt given again carrying
- * it is the read of every message either carried: a message taken as read too soon is shown early, and is not given
- * again should this `agy` too exit before it reads the prompt it holds, while one left unread would be given to `agy`
- * once more and run twice.
+ * read of its own prompts is shown as it is sent, and given again only when `agy` was never given it. And a read of the
+ * prompt that gave several messages again is the read of each of them, one `agy` cut short inside the first included.
  */
 
 const ASIDE = "An aside";
@@ -48,11 +46,9 @@ function givenCount(scene: ReadScene, text: string): number {
 /** `agy` number `at` runs a command to its end: a step of its own finishes. */
 function act(scene: ReadScene, at: number, id: string): void {
   const { agy } = agyAt(scene, at);
+  agy.emit(updateOf({ sessionUpdate: "tool_call", toolCallId: id, title: "run_command", kind: "execute" }));
   agy.emit(
-    updateEnvelope({ sessionUpdate: "tool_call", toolCallId: id, title: "run_command", kind: "execute" }),
-  );
-  agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call_update",
       toolCallId: id,
       status: "completed",
@@ -94,7 +90,7 @@ function echoCount(scene: ReadScene, uuid: string): number {
   return shownOf(scene).filter((line) => line === `echo ${uuid}`).length;
 }
 
-test("a relaunched agy whose transcript shows nothing is given a steered message once through three Stops, and shown once, as on main", async () => {
+test("a relaunched agy whose transcript shows nothing is given a steered message once through three Stops, and shown once", async () => {
   const scene = await startReadScene(2, { uuid: "u-1", text: "Count tilings" });
   agyAt(scene, 0).finish(1, END_TURN);
   await scene.quiet();
@@ -112,6 +108,33 @@ test("a relaunched agy whose transcript shows nothing is given a steered message
   expect(shownAfterStops).toContain("result u-3 cancelled");
   expect(echoCount(scene, "u-4")).toBe(1);
 });
+
+test.each(["a Stop", "an exit"])(
+  "a message sent early in a turn that %s ends before agy is given it is the next turn, and shown once",
+  async (end) => {
+    const scene = await startReadScene(THREE_AGYS, { uuid: "u-1", text: "Count tilings" });
+    agyAt(scene, 0).finish(1, END_TURN);
+    await scene.quiet();
+    agyAt(scene, 0).exit();
+    await scene.quiet();
+    await send(scene, "u-3", "Count again");
+    agyAt(scene, 1).ungiven.add(2);
+    await send(scene, "u-4", ASIDE);
+    if (end === "a Stop") {
+      await scene.control("s-1", { subtype: "interrupt" });
+    } else {
+      act(scene, 1, "c-15");
+      agyAt(scene, 1).exit();
+    }
+    await scene.quiet();
+    const given = givenCount(scene, ASIDE);
+    await finishAll(scene);
+
+    expect(given).toBe(2);
+    expect(echoCount(scene, "u-4")).toBe(1);
+    expect(shownOf(scene).filter((line) => line.startsWith("result u-4"))).toHaveLength(1);
+  },
+);
 
 test("a step the agy before wrote late, seen after the relaunch, is not the new agy's: a steered message is still given to it once through three Stops", async () => {
   const scene = await startReadScene(2, { uuid: "u-1", text: "Count tilings" });
@@ -203,8 +226,7 @@ test("a message a watched agy exited holding, given again to a relaunched agy wh
 
 /**
  * `agy` exits holding a long message and a short one unread; the next `agy` is given both in one prompt, and its
- * transcript shows a read cut short inside the long one, which could be of the copy the lost `agy` kept or of that
- * prompt. `agy` acts, and the person presses Stop.
+ * transcript shows it read that prompt, cut short inside the long one.
  */
 async function cutReadAfterExit(scene: ReadScene): Promise<void> {
   await send(scene, "u-2", LONG);
@@ -215,7 +237,7 @@ async function cutReadAfterExit(scene: ReadScene): Promise<void> {
   await scene.quiet();
 }
 
-test("a cut read that could be of a lost agy's copy or of the prompt given again is the read of both messages: neither is given a third time at a Stop", async () => {
+test("a cut read of the prompt that gave two messages again is the read of both: neither is given a third time at a Stop", async () => {
   const scene = await startReadScene(2, { uuid: "u-1", text: "Count tilings" });
   await cutReadAfterExit(scene);
   const shownAtRead = shownOf(scene);
@@ -226,22 +248,6 @@ test("a cut read that could be of a lost agy's copy or of the prompt given again
 
   expect(promptTextOf(agyAt(scene, 1).agy, 1)).toContain("then push");
   expect(shownAtRead).toContain("echo u-3");
-  expect(perStop).toEqual([2]);
-  expect(echoCount(scene, "u-3")).toBe(1);
-});
-
-test("where a resumed agy reads the lost copy first, its later read of the prompt given again changes nothing: the short message, shown at the copy's read, is given no third time", async () => {
-  const scene = await startReadScene(2, { uuid: "u-1", text: "Count tilings" });
-  await cutReadAfterExit(scene);
-  // The cost of crediting both: the short message is shown at the copy's read, before `agy` reads the prompt carrying
-  // it, which it still holds and reads next.
-  const shownBeforeOwnRead = shownOf(scene);
-  scene.read(1, 1);
-  await scene.quiet();
-  const perStop = await stops(scene, ["s-1"], "then push");
-  await finishAll(scene);
-
-  expect(shownBeforeOwnRead).toContain("echo u-3");
   expect(perStop).toEqual([2]);
   expect(echoCount(scene, "u-3")).toBe(1);
 });

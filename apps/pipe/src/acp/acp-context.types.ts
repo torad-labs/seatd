@@ -1,5 +1,5 @@
 /*
- * What `seatd-pipe --acp` knows of `agy`'s context, kept apart from a turn's spend: the size `agy` reports now, the
+ * What `seatd-pipe --agy` knows of `agy`'s context, kept apart from a turn's spend: the size `agy` reports now, the
  * baseline its conversation started from, and the files and catalog the breakdown of `get_context_usage` estimates.
  */
 

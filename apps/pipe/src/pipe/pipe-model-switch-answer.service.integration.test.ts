@@ -4,13 +4,13 @@ import type { FakeProcess } from "./_pipe-host.ts";
 import { until } from "./_pipe-scene.ts";
 import {
   type AnswerScene,
-  ARGON_UPSTREAM,
   answersTo,
   echoOf,
   FORKED_ID,
   modelOf,
   NEXT,
   NEXT_WORDS,
+  NOT_OFFERED,
   onClaudeSession,
   resultFor,
   resultsFor,
@@ -35,8 +35,8 @@ const FOURTH = 4;
 const BRIEF = typed("Run the brief", "", "brief-1");
 /** How the launcher ends the turn a switch stopped, as the turn's one result. */
 const TURN_STOPPED = "This turn was stopped to switch models.";
-/** The translator's answer when `agy` refuses the model it was opened with: it says so and names the model. */
-const REFUSED = new RegExp(`^error .*refused .*${ARGON_UPSTREAM}`, "u");
+/** The translator's answer when `agy` refuses the model it was opened with, in `agy`'s own words. */
+const REFUSED = `error agy could not start: ${NOT_OFFERED}`;
 /** How the launcher ends when neither the switch's program nor the one before it can go on, and what it says. */
 const NEITHER_EXIT = 1;
 const NEITHER = "The session ended because neither the program for";
@@ -77,7 +77,7 @@ async function afterRefusal(scene: AnswerScene, requestId = "to-argon"): Promise
     answers: answersTo(seen(), requestId),
     isReplacementStopped: translator?.signals.includes("SIGTERM") === true,
     model: modelOf(restarted),
-    isTranslator: restarted.argv.includes("--acp"),
+    isTranslator: restarted.argv.includes("--agy"),
     isOwnConversation: resumingArgsOf(restarted).join(" ") === `--resume=${FORKED_ID}`,
     restarted,
   };
@@ -104,7 +104,7 @@ function endWith(scene: AnswerScene, last: FakeProcess | undefined): Promise<num
 
 /** Where a refused switch leaves the session: Desktop told why, the translator stopped, plain Claude Fable resumed. */
 const BACK_ON_FABLE: Readonly<Record<keyof Omit<WhereLeft, "restarted">, unknown>> = {
-  answers: [expect.stringMatching(REFUSED)],
+  answers: [REFUSED],
   isReplacementStopped: true,
   model: FABLE,
   isTranslator: false,
@@ -215,7 +215,7 @@ test("a refused switch whose replaced program cannot start again ends the sessio
       host.send(`${TO_ARGON}\n${NEXT}\n`);
       expect(await running).toBe(NEITHER_EXIT);
       expect(host.started).toHaveLength(THIRD);
-      expect(answersTo(seen(), "to-argon")).toEqual([expect.stringMatching(REFUSED)]);
+      expect(answersTo(seen(), "to-argon")).toEqual([REFUSED]);
       expect(resultsFor(seen()).filter((line) => line.includes(NEITHER))).toHaveLength(1);
       expect(host.started.some((started) => inputOf(started).includes(NEXT_WORDS))).toBe(false);
       expect(resultsFor(seen(), "next-1")).toEqual([expect.stringContaining('"is_error":true')]);

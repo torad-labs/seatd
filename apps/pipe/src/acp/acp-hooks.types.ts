@@ -1,7 +1,7 @@
 import type { JsonRecord, ToolCard } from "./acp.types.ts";
 
 /*
- * What one `seatd-pipe --acp` session keeps of its Claude Code settings hooks between events: whether SessionStart
+ * What one `seatd-pipe --agy` session keeps of its Claude Code settings hooks between events: whether SessionStart
  * ran (SessionEnd pairs with it), the chain the observing hooks run on in order, what SessionStart gave the model,
  * each typed prompt's UserPromptSubmit verdict, and the tool calls whose PostToolUse has not run.
  */

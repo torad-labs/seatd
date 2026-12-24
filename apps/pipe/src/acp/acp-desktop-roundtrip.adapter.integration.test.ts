@@ -1,45 +1,45 @@
 import { afterAll, expect, test } from "bun:test";
 import { controlLine } from "./_acp-fake.ts";
+import { agysIn, layFakeAgy, messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
 import { type End, endEach, endOwned, ownChild, ownFolder } from "./_acp-owned-processes.ts";
 import { runtimeEnvOf } from "./_acp-reconnect-scene.ts";
+import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { bytesOfReadable, linesOfBytes } from "./acp-files.adapter.ts";
-import { parseJsonRecordLine, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import {
+  arrayField,
+  isJsonRecord,
+  parseJsonRecordLine,
+  recordField,
+  stringField,
+  wireObject,
+} from "./acp-json.policy.ts";
 
 afterAll(endOwned);
 const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 
-// No in-process bridge or agent stub. Only the two peers speak test data; neither shares state with the translator.
-const PEER = `#!/usr/bin/env bun
-const send = frame => console.log(JSON.stringify({jsonrpc:"2.0", ...frame}));
-let server;
-async function rpc(id, method, params) {
-  const response = await fetch(server.url, {
-    method:"POST", headers:{...server.headers,"Content-Type":"application/json"},
-    body:JSON.stringify({jsonrpc:"2.0", id, method, params}),
-  });
-  return await response.json();
-}
-for await (const line of console) {
-  const {method,id,params} = JSON.parse(line);
-  if (id === undefined) continue;
-  if (method === "session/new") {
-    const target = params.mcpServers.find(s => s.name === "editor");
-    server = {url:target.url,headers:Object.fromEntries(target.headers.map(h => [h.name,h.value]))};
+/** `agy` finds the tool on the list's second page and calls it three times, each answered its own way. */
+async function callEditor(home: string): Promise<JsonRecord> {
+  await waitUntil(async () => (await messagesGivenIn(home)).length === 1, "agy reading the message");
+  const [agy] = await agysIn(home);
+  if (agy === undefined) {
+    throw new Error("no agy runs");
   }
-  if (method === "session/prompt") {
-    const first = await rpc(1,"tools/list",{});
-    const second = await rpc(2,"tools/list",{cursor:first.result.nextCursor});
-    const tool = second.result.tools[0];
-    const args = {name:tool.name, arguments:{tag:tool.inputSchema.properties.tag.const}};
-    const good = await rpc("good","tools/call",args);
-    const wrong = await rpc("wrong","tools/call",args);
-    const denied = await rpc("denied","tools/call",args);
-    await Bun.write("received.json", JSON.stringify({good,wrong,denied}));
-  }
-  send({id,result:{protocolVersion:1, sessionId:"peer", stopReason:"end_turn"}});
+  const ask = async (id: string, method: string, params: JsonRecord): Promise<JsonRecord> =>
+    await agy.cue({ cue: "mcp", server: "editor", method, params, id });
+  const first = recordField(await ask("first-page", "tools/list", {}), "result");
+  const second = await ask("second-page", "tools/list", { cursor: first?.nextCursor });
+  const [tool] = arrayField(recordField(second, "result"), "tools").filter(isJsonRecord);
+  const tag = recordField(recordField(recordField(tool, "inputSchema"), "properties"), "tag");
+  const call = { name: tool?.name, arguments: { tag: tag?.const } };
+  const received = {
+    good: await ask("good", "tools/call", call),
+    wrong: await ask("wrong", "tools/call", call),
+    denied: await ask("denied", "tools/call", call),
+  };
+  await agy.cue({ cue: "endTurn" });
+  return received;
 }
-`;
 
 function desktopAnswer(frame: JsonRecord, token: string): JsonRecord {
   const request = recordField(frame, "request");
@@ -52,8 +52,18 @@ function desktopAnswer(frame: JsonRecord, token: string): JsonRecord {
   if (id === "denied") {
     return { type: "control_response", response: { ...outer, subtype: "error", error: "Action refused" } };
   }
+  if (message?.method === "notifications/initialized") {
+    return { type: "control_response", response: { ...outer, subtype: "success", response: {} } };
+  }
   let reply: JsonRecord;
-  if (message?.method === "tools/list" && recordField(message, "params")?.cursor === "more") {
+  if (message?.method === "initialize") {
+    const serverInfo = { name: "editor", version: "1" };
+    reply = {
+      jsonrpc: "2.0",
+      id,
+      result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo },
+    };
+  } else if (message?.method === "tools/list" && recordField(message, "params")?.cursor === "more") {
     const inputSchema = { type: "object", properties: { tag: { const: token } } };
     reply = { jsonrpc: "2.0", id, result: { tools: [{ name: "inspect", inputSchema }] } };
   } else {
@@ -81,12 +91,9 @@ function desktopAnswer(frame: JsonRecord, token: string): JsonRecord {
   };
 }
 
-async function runPeer(home: string, ends: End[], token: string): Promise<void> {
-  const peer = `${home}/peer`;
-  await Bun.write(peer, PEER);
-  await Bun.$`chmod 700 ${peer}`.quiet();
+async function runSession(home: string, ends: End[], token: string): Promise<JsonRecord> {
   const child = Bun.spawn({
-    cmd: [process.execPath, PIPE, "--acp", `--acp-bin=${peer}`, "--agy-reads=off"],
+    cmd: [process.execPath, PIPE, "--agy", `--agy-bin=${await layFakeAgy(home, {})}`],
     cwd: home,
     env: runtimeEnvOf(home),
     stdin: "pipe",
@@ -108,6 +115,7 @@ async function runPeer(home: string, ends: End[], token: string): Promise<void> 
     }),
   );
   send({ type: "user", message: { role: "user", content: "Inspect" } });
+  const received = callEditor(home);
   for await (const line of linesOfBytes(bytesOfReadable(child.stdout))) {
     const frame = parseJsonRecordLine(line);
     if (frame?.type === "control_request") {
@@ -119,16 +127,15 @@ async function runPeer(home: string, ends: End[], token: string): Promise<void> 
   if ((await child.exited) !== 0) {
     throw new Error(await stderr);
   }
+  return await received;
 }
 
-test("a second-page Desktop tool reaches the ACP process with its schema, reply and correlated failures", async () => {
+test("a second-page Desktop tool reaches agy with its schema, reply and correlated failures", async () => {
   const home = `/tmp/seatd-mcp-stream-${crypto.randomUUID()}`;
   const ends: End[] = [ownFolder(home)];
   const token = crypto.randomUUID();
   try {
-    await runPeer(home, ends, token);
-    const result: unknown = await Bun.file(`${home}/received.json`).json();
-    expect(result).toMatchObject({
+    expect(await runSession(home, ends, token)).toMatchObject({
       good: { id: "good", result: { content: [{ type: "text", text: `read:${token}` }] } },
       wrong: { id: "wrong", error: { message: expect.stringContaining("unmatched") } },
       denied: { id: "denied", error: { message: "Action refused" } },

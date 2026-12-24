@@ -3,9 +3,9 @@ import { isJsonRecord, recordField } from "./acp-json.policy.ts";
 import type { McpShare, ServerShare } from "./acp-mcp-share.types.ts";
 
 /*
- * The person's MCP share: which of Desktop's MCP servers a `seatd-pipe --acp` session keeps from the agent (`off`)
+ * The person's MCP share: which of Desktop's MCP servers a `seatd-pipe --agy` session keeps from the agent (`off`)
  * and which external Streamable HTTP servers it routes through its bridge (`bridgeHttp`), as the file named by
- * `--acp-mcp-share` says, server by server. Nothing is off and nothing is routed unless that file says so. The share
+ * `--agy-mcp-share` says, server by server. Nothing is off and nothing is routed unless that file says so. The share
  * once also chose which tools the agent was shown and how much of each (`dispatcher`, `toolBytes`, `eager`,
  * `guide`); every tool now reaches the agent whole (`acp-agy-registration.policy.ts`), so those keys do nothing and
  * a file that still has one is told so.

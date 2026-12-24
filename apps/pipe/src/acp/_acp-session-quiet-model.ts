@@ -15,7 +15,7 @@ import {
 } from "./_acp-session-quiet-checks.ts";
 import { exceptionFor } from "./_acp-session-quiet-exceptions.ts";
 import type { QuietOp } from "./_acp-session-quiet-ops.ts";
-import { isAcpCallOpen, isStopAwaited } from "./_acp-session-quiet-owed.ts";
+import { isCallOpen, isStopAwaited } from "./_acp-session-quiet-owed.ts";
 import {
   isNewestPromptAnswered,
   isOwnTurnOpen,
@@ -42,24 +42,27 @@ import {
 /*
  * The session model with `agy`'s transcript, the clock a turn waits on and Desktop's SDK bridge
  * (`_acp-session-quiet-run.ts`), over the operations of `_acp-session-quiet-ops.ts`. After every operation, while
- * Desktop listens, it checks what Desktop is shown (`_acp-session-quiet-checks.ts`): never `idle` while a person's turn
- * is open, `requires_action` exactly while a card is open, no text drawn twice or out of order; and at the end every
- * text drawn and every Desktop request answered; what is excused, by name, is in `_acp-session-quiet-exceptions.ts`.
- * Texts are counted where they fall, not by their words: a few words make every text, so a reply
- * often begins as the one before it began and two turns may say the same. And quiescence: once the transcript's last
- * model step is a reply, `agy` has read every prompt it was given, no card is open, and nothing arrives after the
- * reply but ACP lines (of any kind, number and order) said while the person's turn was still open, ACP's copy of the
- * reply, and cards `agy` asks and Desktop settles, Desktop has been told the turn ended (`idle`) within two settle
- * waits of the last of them. What ACP says once no turn is open begins a turn of `agy`'s own, checked the same way once
- * something has ended it: quiet after its text with no call open, the transcript's next reply, `agy`'s answer to the
- * prompt it held, a person's message, a Stop or an exit. A turn of thoughts or calls alone that none of these followed
- * stays open, as `agy` holds no prompt whose answer would end it (`A_THOUGHT_WITH_NO_PROMPT_HELD`). Run with no
- * transcript watched, the same holds once `agy` holds no prompt: nothing ACP alone says leaves Desktop told `running`.
+ * Desktop listens, it checks what Desktop is shown (`_acp-session-quiet-checks.ts`): never `idle` while a person's
+ * turn is open, `requires_action` exactly while a card is open, no text drawn twice or out of order; and at the end
+ * every text drawn and every Desktop request answered; what is excused, by name, is in
+ * `_acp-session-quiet-exceptions.ts`. Texts are counted where they fall, not by their words: a few words make every
+ * text, so a reply often begins as the one before it began and two turns may say the same. And quiescence: once the
+ * transcript's last model step is a reply, `agy` has read every prompt it was given, no card is open, and nothing
+ * arrives after the reply but driver lines (of any kind, number and order) said while the person's turn was still
+ * open, the driver's copy of the reply, and cards `agy` asks and Desktop settles, Desktop has been told the turn
+ * ended (`idle`) within two settle waits of the last of them. What the driver says once no turn is open begins a turn
+ * of `agy`'s own, checked the same way once something has ended it: quiet after its text with no call open, the
+ * transcript's next reply, `agy`'s answer to the prompt it held, a person's message, a Stop or an exit. A turn of
+ * thoughts or calls alone that none of these followed stays open, as `agy` holds no prompt whose answer would end it
+ * (`A_THOUGHT_WITH_NO_PROMPT_HELD`). Run with no transcript watched, the same holds once `agy` holds no prompt:
+ * nothing the driver alone says leaves Desktop told `running`.
  */
 
-/** The bound in which a reply nothing but ACP follows has ended the turn. */
+/** The bound in which a reply nothing but the driver follows has ended the turn. */
 const QUIET_MS: number = 2 * SETTLE_WAIT_MS;
-/** What may come after a reply without taking it back: ACP lines, a card `agy` asks and Desktop settles, an answer. */
+/**
+ * What may come after a reply without taking it back: driver lines, a card `agy` asks and Desktop settles, an answer.
+ */
 const AFTER_A_REPLY: ReadonlySet<QuietOp["kind"]> = new Set([
   "update",
   "say",
@@ -112,7 +115,7 @@ function isWorkOver(quiet: QuietState): boolean {
     return false;
   }
   if (!quiet.hasTranscript) {
-    return !(isHolding(quiet.run.world) || isAcpCallOpen(quiet.run.world.trace));
+    return !(isHolding(quiet.run.world) || isCallOpen(quiet.run.world.trace));
   }
   const given = givenCount(quiet);
   const isAllRead = given > 0 && quiet.readCount === given && quiet.readLaunch === liveIndex(quiet);
@@ -159,8 +162,8 @@ function isModelOp(op: QuietOp): op is ModelOp {
 }
 
 /**
- * ACP sends a prompt's lines before its answer: once `agy` answered the newest prompt it was given, no late copy of a
- * reply can come, whether its transcript wrote the reply before the answer or after it.
+ * The driver sends a prompt's lines before its answer: once `agy` answered the newest prompt it was given, no late
+ * copy of a reply can come, whether its transcript wrote the reply before the answer or after it.
  */
 function oweNoCopy(quiet: QuietState): void {
   quiet.isEchoable = false;
@@ -203,7 +206,7 @@ function applySessionOp(quiet: QuietState, op: QuietOp): void {
     if (op.update === "agent_message_chunk" && said?.kind === "said") {
       quiet.streamed.push(said.text);
     }
-    // What ACP said before a call is the call's step's: a later step records only what came after it.
+    // What the driver said before a call is the call's step's: a later step records only what came after it.
     if (op.update === "tool_call") {
       quiet.streamed.length = 0;
     }
@@ -219,8 +222,8 @@ async function applyQuietOp(quiet: QuietState, op: QuietOp, at: number): Promise
   if (op.kind === "quiet") {
     await passQuietly(quiet, at);
   } else {
-    // While ACP owes a reply's copy, `agy` says no words and thinks no thoughts: either could be that copy or the
-    // ended turn's, which `agy`'s answer to the prompt it holds closes (`isReplyOwed`).
+    // While the driver owes a reply's copy, `agy` says no words and thinks no thoughts: either could be that copy or
+    // the ended turn's, which `agy`'s answer to the prompt it holds closes (`isReplyOwed`).
     if (!(quiet.isReplyOwed && (isTextOp(op) || isThoughtOp(op)))) {
       quiet.isAfterReply = (quiet.isAfterReply && AFTER_A_REPLY.has(op.kind)) || op.kind === "reply";
       noteOwnTurn(quiet, op);
@@ -229,7 +232,7 @@ async function applyQuietOp(quiet: QuietState, op: QuietOp, at: number): Promise
     await settle(quiet.run.world);
   }
   if (quiet.run.world.promptCount > quiet.promptsSeen) {
-    // What ACP streamed before `agy` was given a prompt was a step before it, never the reply to it.
+    // What the driver streamed before `agy` was given a prompt was a step before it, never the reply to it.
     quiet.promptsSeen = quiet.run.world.promptCount;
     quiet.streamed.length = 0;
   }
@@ -267,17 +270,12 @@ function noteEnd(quiet: QuietState): void {
 }
 
 /**
- * Runs `ops` on a session Desktop has initialized, its transcript watched unless `hasTranscript` is false, its `agy`
- * reading what one before it was lost holding when `isLostCopyRead`: what broke, how often quiescence applied, the known
- * violations shown, and what the run reached.
+ * Runs `ops` on a session Desktop has initialized, its transcript watched unless `hasTranscript` is false: what
+ * broke, how often quiescence applied, the known violations shown, and what the run reached.
  */
-async function runQuietModel(
-  ops: readonly QuietOp[],
-  hasTranscript = true,
-  isLostCopyRead = false,
-): Promise<QuietFindings> {
+async function runQuietModel(ops: readonly QuietOp[], hasTranscript = true): Promise<QuietFindings> {
   const quiet: QuietState = {
-    ...startQuietRun(hasTranscript, isLostCopyRead),
+    ...startQuietRun(hasTranscript),
     found: new Map(),
     excused: new Set(),
     reached: new Set(),

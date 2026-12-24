@@ -71,8 +71,8 @@ function dispatchInputs(state: TraceState, connection: object, inputs: readonly 
 }
 
 /**
- * A steer read after a no-tool step continues the same turn. Keep any follow-up already streamed past
- * that step. If ACP is behind, remember the missing tail in case it arrives after the read.
+ * A steer read after a no-tool step continues the same turn. Keep any follow-up already streamed past that step. If
+ * the driver is behind, remember the missing tail in case it arrives after the read.
  */
 function continueReply(turn: OpenTurn, content: string): void {
   const step = content.trimStart();

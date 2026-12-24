@@ -1,13 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { fixtureBrainOf } from "../adapters/agy-state/_agy-state-fixture.ts";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  type FakeAgy,
-  ROSTER_RESULT,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { AFTER, at, COMPACTED, EARLY, MIDWAY, recordsOf, said } from "./_acp-transcript-lines.ts";
 import type { JsonRecord, TranscriptStore } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
@@ -16,7 +10,7 @@ import { stringField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
- * A warm `--acp` resume of a transcript an earlier bridge left without `agy`'s last compaction, on real files: the
+ * A warm `--agy` resume of a transcript an earlier bridge left without `agy`'s last compaction, on real files: the
  * transcript is mended before the session map is read, so `agy` is never handed its own compaction as another
  * model's turns, while a turn another model wrote after it still is.
  */
@@ -34,13 +28,13 @@ afterAll(async () => {
 
 function warmAgy(prompts: JsonRecord[]): FakeAgy {
   return createFakeAgy((method, params) => {
-    if (method === "session/resume") {
+    if (method === "reopen") {
       return {
         kind: "result",
         result: { ...ROSTER_RESULT, sessionId: stringField(params, "sessionId") ?? "" },
       };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       prompts.push(params);
       return { kind: "result", result: { stopReason: "end_turn" } };
     }
@@ -74,12 +68,12 @@ async function resumeOver(
   await Bun.write(transcriptPath, `${lines.join("\n")}\n`);
   await Bun.write(
     `${sessionsDir}/acp-map-${SESSION}.json`,
-    JSON.stringify({ agySessionId: AGY, lastSyncedUuid }),
+    JSON.stringify({ agySessionId: AGY, lastSyncedUuid, hasPinnedServers: false }),
   );
   const prompts: JsonRecord[] = [];
   const harness = createSessionHarness({ argv: [`--resume=${SESSION}`], agy: warmAgy(prompts) });
   const roots = {
-    agyState: createTranslatorAgyState(root, "session"),
+    agyState: createTranslatorAgyState(root),
     backupRoot: `${root}/state/transcript-backups`,
   };
   const deps = {

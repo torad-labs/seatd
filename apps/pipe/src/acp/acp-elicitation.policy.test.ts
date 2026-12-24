@@ -13,120 +13,35 @@ import { wireObject } from "./acp-json.policy.ts";
  */
 
 const BATCH_CAP = 4;
+const THIRD_INDEX = 2;
 const FOURTH_INDEX = 3;
 
-const Q1_SCHEMA = {
-  type: "string",
-  title: "Which layout leads?",
-  oneOf: [
-    { const: "1", title: "(Recommended) Balanced three-way hero" },
-    { const: "2", title: "Buyer-first landing" },
-  ],
-} as const;
-
-const Q2_SCHEMA = {
-  type: "array",
-  title: "Which qualities matter?",
-  items: {
-    type: "string",
-    anyOf: [
-      { const: "1", title: "Fast, lean, and simple" },
-      { const: "2", title: "Bold, rich, and visual" },
-      { const: "3", title: "Accessible" },
-    ],
-  },
-} as const;
-
-const FIVE_QUESTIONS_SCHEMA = wireObject([
-  ["mode", "form"],
-  [
-    "requestedSchema",
-    wireObject([
-      ["type", "object"],
-      [
-        "properties",
-        wireObject([
-          ["q1", Q1_SCHEMA],
-          ["q1_other", { type: "string", title: "Other" }],
-          ["q2", Q2_SCHEMA],
-          ["q2_other", { type: "string", title: "Other" }],
-          [
-            "q3",
-            {
-              type: "string",
-              title: "Pick one of five",
-              oneOf: [
-                { const: "1", title: "One" },
-                { const: "2", title: "Two" },
-                { const: "3", title: "Three" },
-                { const: "4", title: "Four" },
-                { const: "5", title: "Five" },
-              ],
-            },
-          ],
-          [
-            "q4",
-            {
-              type: "string",
-              title: "Which layout leads?",
-              oneOf: [
-                { const: "1", title: "Yes" },
-                { const: "2", title: "No" },
-              ],
-            },
-          ],
-          [
-            "q5",
-            {
-              type: "string",
-              title: "Pick a number label",
-              oneOf: [
-                { const: "1", title: "Blue" },
-                { const: "2", title: "1" },
-              ],
-            },
-          ],
-        ]),
-      ],
-    ]),
-  ],
+const LAYOUT_QUESTION = wireObject([
+  ["question", "Which layout leads?"],
+  ["options", ["(Recommended) Balanced three-way hero", "Buyer-first landing"]],
+  ["is_multi_select", false],
 ]);
 
-test("normalizes ask_question rawInput and elicitation/create schema into identical AskUserQuestion cards", () => {
-  const card = askQuestionToolCardOf({
-    questions: [
-      wireObject([
-        ["question", "Which layout leads?"],
-        ["options", ["(Recommended) Balanced three-way hero", "Buyer-first landing"]],
-        ["is_multi_select", false],
-      ]),
-      wireObject([
-        ["question", "Which qualities matter?"],
-        ["options", ["Fast, lean, and simple", "Bold, rich, and visual", "Accessible"]],
-        ["is_multi_select", true],
-      ]),
-    ],
-  });
-  const plan = elicitationPlanOf(
-    wireObject([
-      ["mode", "form"],
-      ["toolCallId", "call_1"],
-      [
-        "requestedSchema",
-        wireObject([
-          ["type", "object"],
-          [
-            "properties",
-            wireObject([
-              ["q1", Q1_SCHEMA],
-              ["q2", Q2_SCHEMA],
-            ]),
-          ],
-        ]),
-      ],
-    ]),
-    () => "fallback",
-  );
+const QUALITIES_QUESTION = wireObject([
+  ["question", "Which qualities matter?"],
+  ["options", ["Fast, lean, and simple", "Bold, rich, and visual", "Accessible"]],
+  ["is_multi_select", true],
+]);
+
+const FIVE_QUESTIONS: JsonRecord = {
+  questions: [
+    LAYOUT_QUESTION,
+    QUALITIES_QUESTION,
+    { question: "Pick one of five", options: ["One", "Two", "Three", "Four", "Five"] },
+    { question: "Which layout leads?", options: ["Yes", "No"] },
+    { question: "Pick a number label", options: ["Blue", "1"] },
+  ],
+};
+
+test("a call of ask_question is drawn as the same card its questions are asked with", () => {
+  const raw = { questions: [LAYOUT_QUESTION, QUALITIES_QUESTION] };
+  const card = askQuestionToolCardOf(raw);
+  const plan = elicitationPlanOf("call_1", raw);
 
   expect(card?.name).toBe("AskUserQuestion");
   expect(plan?.toolCallId).toBe("call_1");
@@ -135,8 +50,7 @@ test("normalizes ask_question rawInput and elicitation/create schema into identi
 });
 
 test("chunks >4 questions, deduplicates question texts, caps options at 4, and parses comma-containing multi-selects and Other write-ins", () => {
-  const plan = elicitationPlanOf(FIVE_QUESTIONS_SCHEMA, () => "fallback");
-  expect(plan?.toolCallId).toBe("fallback");
+  const plan = elicitationPlanOf("call_1", FIVE_QUESTIONS);
   expect(plan?.batches).toHaveLength(2);
   const firstBatch = plan?.batches[0];
   const secondBatch = plan?.batches[1];
@@ -146,6 +60,13 @@ test("chunks >4 questions, deduplicates question texts, caps options at 4, and p
   expect(firstBatch.questions).toHaveLength(BATCH_CAP);
   expect(secondBatch.questions).toHaveLength(1);
   expect(firstBatch.questions[FOURTH_INDEX]?.questionText).toBe("Which layout leads? (2)");
+  // The option past the cap is named, so the person can still write it.
+  expect(firstBatch.questions[THIRD_INDEX]?.cardQuestion.options).toEqual([
+    { label: "One", description: "" },
+    { label: "Two", description: "" },
+    { label: "Three", description: "" },
+    { label: "Four", description: "Or enter in Other: Five" },
+  ]);
 
   const parsed = parseElicitationBatchAnswer(firstBatch, {
     answers: {
@@ -159,51 +80,30 @@ test("chunks >4 questions, deduplicates question texts, caps options at 4, and p
     },
   });
 
-  expect<JsonRecord>(parsed.content).toEqual(
-    wireObject([
-      ["q1", "1"],
-      ["q1_other", "Keep hero compact"],
-      ["q2", ["1", "2"]],
-      ["q2_other", "Custom polish"],
-      ["q3", "5"],
-      ["q4_other", "Custom fourth note"],
-    ]),
-  );
+  expect(parsed.isComplete).toBe(true);
+  expect(parsed.summaries).toEqual([
+    {
+      question: "Which layout leads?",
+      answer: "Balanced three-way hero (Recommended); Keep hero compact",
+    },
+    {
+      question: "Which qualities matter?",
+      answer: "Fast, lean, and simple, Bold, rich, and visual, Custom polish",
+    },
+    { question: "Pick one of five", answer: "Five" },
+    { question: "Which layout leads? (2)", answer: "Custom fourth note" },
+  ]);
   expect(formatAskUserQuestionResult(parsed.summaries)).toContain("Balanced three-way hero (Recommended)");
 
   // The visible label "1" belongs to the second choice, not the one whose internal id is "1".
   const last = parseElicitationBatchAnswer(secondBatch, { answers: { "Pick a number label": "1" } });
-  expect(last.isComplete).toBe(true);
-  expect<JsonRecord>(last.content).toEqual({ q5: "2" });
+  expect(last).toEqual({ isComplete: true, summaries: [{ question: "Pick a number label", answer: "1" }] });
   expect(parseElicitationBatchAnswer(secondBatch, undefined).isComplete).toBe(false);
 });
 
-test("rejects questions with fewer than 2 options and mixed free-text schemas", () => {
-  expect(
-    askQuestionToolCardOf({
-      questions: [{ question: "Only one?", options: ["Solo"] }],
-    }),
-  ).toBeUndefined();
-
-  expect(
-    elicitationPlanOf(
-      wireObject([
-        ["mode", "form"],
-        [
-          "requestedSchema",
-          wireObject([
-            ["type", "object"],
-            [
-              "properties",
-              wireObject([
-                ["q1", Q1_SCHEMA],
-                ["reason", { type: "string", title: "Required free-text reason" }],
-              ]),
-            ],
-          ]),
-        ],
-      ]),
-      () => "fallback",
-    ),
-  ).toBeUndefined();
+test("a question with fewer than 2 options cannot be shown, nor can those asked with it", () => {
+  const solo = { question: "Only one?", options: ["Solo"] };
+  expect(askQuestionToolCardOf({ questions: [solo] })).toBeUndefined();
+  expect(elicitationPlanOf("call_1", { questions: [LAYOUT_QUESTION, solo] })).toBeUndefined();
+  expect(elicitationPlanOf("call_1", {})).toBeUndefined();
 });

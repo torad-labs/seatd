@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import fc from "fast-check";
-import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
 import { checkLimitsOf, type Orderings, orderingsOf, passOf, propertyTimeoutOf } from "./_acp-model-runs.ts";
-import { ECHO_REGRESSIONS, EXCUSED_ECHO_REGRESSIONS } from "./_acp-session-echo-regressions.ts";
+import { ECHO_REGRESSIONS } from "./_acp-session-echo-regressions.ts";
 import { GIVE_BACK_REGRESSIONS } from "./_acp-session-give-back-regressions.ts";
 import { JOINED_REGRESSIONS } from "./_acp-session-joined-regressions.ts";
 import { CHANGE_REGRESSIONS } from "./_acp-session-model-change-regressions.ts";
@@ -24,9 +23,10 @@ import { SWEEP_EXCUSED_REGRESSIONS, SWEEP_REGRESSIONS } from "./_acp-session-mod
 import { TWICE_REGRESSIONS } from "./_acp-session-model-twice-regressions.ts";
 import {
   HELD_REGRESSIONS,
-  LOST_COPY_REGRESSIONS,
   READ_REGRESSIONS,
+  REGIVEN_READ_REGRESSIONS,
 } from "./_acp-session-read-regressions.ts";
+import { UNGIVEN_REGRESSIONS } from "./_acp-session-ungiven-regressions.ts";
 
 /*
  * The generated session model: random orderings of what Desktop and `agy` can do, from a drawn launch, driven
@@ -41,7 +41,7 @@ import {
  * output of its own (noConsole, and no `process` or Bun stdio in a unit test).
  *
  * Time passes on the translator's timer port: the run's clock is a manual one (`turnTimer`), and the `advance`
- * operation moves it by a tick or by the model's wait, so an unsolicited reply can end by quiet (`armAcpIdleTimer`,
+ * operation moves it by a tick or by the model's wait, so an unsolicited reply can end by quiet (`armIdleTimer`,
  * `unsolicitedIdleMs`) and any wait that comes due fires in its place. The other waits the translator sets on that
  * port are exercised where their surfaces are generated: a reply step's settle wait, a turn's quiet end and a
  * card's timeout in the quiet model (`acp-session-model-quiet.service.test.ts`), which has a transcript and a manual
@@ -167,14 +167,14 @@ test.each(
     ...SEND_NOW_REGRESSIONS,
     ...SWEEP_EXCUSED_REGRESSIONS,
     ...TWICE_REGRESSIONS,
+    ...UNGIVEN_REGRESSIONS,
     ...PASSED_SEND_NOW_REGRESSIONS,
     ...EXCUSED_RETURNED_SEND_NOW_REGRESSIONS,
     ...EXCUSED_RESENT_REGRESSIONS,
     ...OPENER_REGRESSIONS,
     ...HELD_REGRESSIONS,
-    ...LOST_COPY_REGRESSIONS,
+    ...REGIVEN_READ_REGRESSIONS,
     ...GIVE_BACK_REGRESSIONS,
-    ...EXCUSED_ECHO_REGRESSIONS,
   ].map((regression) => [regression.name, regression] as const),
 )(
   "%s: the sequence that showed it breaks no invariant but those a named exception excuses",
@@ -200,53 +200,4 @@ test(
     expect(SITUATIONS.filter((situation) => !reached.has(situation))).toEqual([]);
   },
   COVERAGE_TIMEOUT_MS,
-);
-
-test("queue variant keeps the earlier prompt open across deliver and handles a refused opener after a steer", async () => {
-  const found = await runModel(
-    [
-      { kind: "user" },
-      { kind: "user" },
-      { kind: "deliver" },
-      { kind: "finish", end: "failed" },
-      { kind: "finish", end: "end_turn" },
-    ],
-    { ...DEFAULT_FLAGS, agentVariant: "queue" },
-  );
-  expect(unexcused(found)).toEqual([]);
-  expect(situationsOf(found.trace).has("an opening prompt refused after a steer was taken")).toBe(true);
-});
-
-test("steer_cancelled variant answers the earlier prompt cancelled when a steer is taken", async () => {
-  const found = await runModel(
-    [{ kind: "user" }, { kind: "user" }, { kind: "deliver" }, { kind: "finish", end: "end_turn" }],
-    { ...DEFAULT_FLAGS, agentVariant: "steer_cancelled" },
-  );
-  expect(unexcused(found)).toEqual([]);
-  expect(situationsOf(found.trace).has("an earlier prompt answered cancelled when a steer is taken")).toBe(
-    true,
-  );
-});
-
-test("a turn whose only visible output is a plan update is not resent after agy exits", async () => {
-  const found = await runModel(
-    [{ kind: "user" }, { kind: "update", update: "plan" }, { kind: "exit", isPromptFirst: false }],
-    DEFAULT_FLAGS,
-  );
-  expect(unexcused(found)).toEqual([]);
-  const prompts = found.trace.filter((event) => event.kind === "prompt");
-  expect(prompts).toHaveLength(1);
-});
-
-test.each(["current_mode_update", "config_option_update"] as const)(
-  "a turn whose only update is %s still revives and resends after agy exits",
-  async (update) => {
-    const found = await runModel(
-      [{ kind: "user" }, { kind: "update", update }, { kind: "exit", isPromptFirst: false }],
-      DEFAULT_FLAGS,
-    );
-    expect(unexcused(found)).toEqual([]);
-    const prompts = found.trace.filter((event) => event.kind === "prompt");
-    expect(prompts).toHaveLength(2);
-  },
 );

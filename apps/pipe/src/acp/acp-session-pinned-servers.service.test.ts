@@ -1,32 +1,22 @@
 import { expect, test } from "bun:test";
-import { callsOf, promptTextOf } from "./_acp-brief-scene.ts";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  type FakeAgy,
-  parsedRecord,
-  ROSTER_RESULT,
-} from "./_acp-fake.ts";
-import type { AcpAnswer, AcpMcpServer, AcpSessionDeps, AcpSessionMapping, JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, stringField } from "./acp-json.policy.ts";
+import { callsOf, contextOf, promptTextOf } from "./_acp-brief-scene.ts";
+import { controlLine, createLineStream, createSessionHarness, parsedRecord } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
+import type { AcpSessionDeps, AcpSessionMapping, AgentAnswer } from "./acp.types.ts";
+import { stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
- * `agy` keeps the MCP servers a conversation was handed at `session/new` for the conversation's whole life, across
- * processes, and a `session/resume` that names none leaves them standing, while a resume that names a server stands in
- * for it in that process (seen in agy 1.5.22's own conversation store, December 2026). A conversation created by a
- * build that sent the servers over ACP holds the loopback address of a launcher long gone; resumed by one that
- * registers them in its MCP folder, and so names none on the resume, its calls go to that dead address. Such a
- * conversation, and one no record says was created without servers, goes on in a new `agy` conversation handed the
- * transcript; the Claude side of the session stays as it was.
+ * `agy` keeps the MCP servers a conversation was handed when it was created for the conversation's whole life, across
+ * processes (seen in agy 1.5.22's own conversation store, December 2026). A conversation created by a seatd that
+ * handed it its servers holds the loopback address of a launcher long gone, and its calls go to that dead address.
+ * Such a conversation, and one no record says was created without servers, goes on in a new `agy` conversation told
+ * what the transcript holds; the Claude side of the session stays as it was.
  */
 
 const DESKTOP_SESSION = "claude-sess-1";
 const OLD_AGY = "agy-old-1";
 const NEW_AGY = "agy-new-1";
-const DEAD_URL = "http://127.0.0.1:44829/mcp/ccd_turn";
 const PRIOR_TRANSCRIPT = [
   JSON.stringify({
     type: "user",
@@ -44,59 +34,42 @@ const PRIOR_TRANSCRIPT = [
   }),
 ].join("\n");
 
-/** What `agy` keeps of each conversation it knows: the servers it was handed when it was created. */
-type AgyConversations = Map<string, readonly JsonRecord[]>;
-
 interface PinnedWorld {
   readonly agy: FakeAgy;
   readonly harness: ReturnType<typeof createSessionHarness>;
   readonly deps: AcpSessionDeps;
-  readonly conversations: AgyConversations;
   readonly logs: string[];
 }
 
-/** An `agy` that knows the conversations in `conversations` and records the servers of each one it creates. */
-function pinningAgy(conversations: AgyConversations): FakeAgy {
-  return createFakeAgy((method, params): AcpAnswer => {
-    if (method === "initialize") {
-      return { kind: "result", result: {} };
-    }
-    const sessionId = stringField(params, "sessionId");
-    if (method === "session/resume") {
-      if (sessionId === undefined || !conversations.has(sessionId)) {
-        return { kind: "refused", code: -32_004, message: "session not found" };
+/** An `agy` that has the conversation `known`, and starts each new one as `NEW_AGY`. */
+function agyKnowing(known: string): FakeAgy {
+  return createFakeAgy((method, params): AgentAnswer => {
+    if (method === "reopen") {
+      if (stringField(params, "sessionId") !== known) {
+        return { kind: "refused", message: "conversation not found" };
       }
-      return { kind: "result", result: { ...ROSTER_RESULT, sessionId } };
+      return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/new") {
-      conversations.set(NEW_AGY, arrayField(params, "mcpServers").filter(isJsonRecord));
+    if (method === "open") {
       return { kind: "result", result: { ...ROSTER_RESULT, sessionId: NEW_AGY } };
     }
-    if (method === "session/prompt") {
-      return { kind: "result", result: { stopReason: "end_turn" } };
-    }
-    return { kind: "result", result: {} };
+    return { kind: "result", result: { stopReason: "end_turn" } };
   });
 }
 
-function pinnedWorld(options: {
-  readonly mapping: AcpSessionMapping | undefined;
-  /** The servers `agy` holds for the old conversation, from when it was created. */
-  readonly pinned: readonly JsonRecord[];
-  /** Whether the session's servers go to `agy`'s MCP folder (`--acp-mcp-folder`, on by default) or over ACP. */
-  readonly hasMcpFolder: boolean;
-}): PinnedWorld {
-  const conversations: AgyConversations = new Map([[OLD_AGY, options.pinned]]);
-  const agy = pinningAgy(conversations);
-  const initialMappings = new Map<string, AcpSessionMapping>();
-  if (options.mapping !== undefined) {
-    initialMappings.set(DESKTOP_SESSION, options.mapping);
-  }
+function pinnedWorld(
+  mapping: AcpSessionMapping,
+  options: { readonly known: string; readonly transcript: string } = {
+    known: OLD_AGY,
+    transcript: PRIOR_TRANSCRIPT,
+  },
+): PinnedWorld {
+  const agy = agyKnowing(options.known);
   const harness = createSessionHarness({
     argv: [`--resume=${DESKTOP_SESSION}`, "--model=claude-antigravity--gem-4-neon"],
     agy,
-    existingTranscript: PRIOR_TRANSCRIPT,
-    initialMappings,
+    existingTranscript: options.transcript,
+    initialMappings: new Map([[DESKTOP_SESSION, mapping]]),
   });
   const logs: string[] = [];
   const deps: AcpSessionDeps = {
@@ -104,12 +77,8 @@ function pinnedWorld(options: {
     log: (line: string): void => {
       logs.push(line);
     },
-    ...(options.hasMcpFolder && {
-      agyRegistration: { write: (_servers: readonly AcpMcpServer[]): void => undefined },
-      mcpGateMs: 1,
-    }),
   };
-  return { agy, harness, deps, conversations, logs };
+  return { agy, harness, deps, logs };
 }
 
 async function runTurn(world: PinnedWorld, text: string): Promise<void> {
@@ -130,24 +99,16 @@ function claudeSessionIdsOf(world: PinnedWorld): readonly (string | undefined)[]
   ];
 }
 
-const PINNED_SERVER: JsonRecord = { name: "ccd_turn", type: "http", url: DEAD_URL, headers: [] };
-
-test("a conversation created holding Desktop's servers goes on in a new agy conversation handed the transcript, the Claude session unchanged", async () => {
-  const world = pinnedWorld({
-    mapping: { agySessionId: OLD_AGY, lastSyncedUuid: "prior-a1", hasPinnedServers: true },
-    pinned: [PINNED_SERVER],
-    hasMcpFolder: true,
-  });
+test("a conversation created holding Desktop's servers goes on in a new agy conversation told the transcript, the Claude session unchanged", async () => {
+  const world = pinnedWorld({ agySessionId: OLD_AGY, lastSyncedUuid: "prior-a1", hasPinnedServers: true });
   await runTurn(world, "Ship it");
 
-  expect(callsOf(world.agy, "session/resume").map((call) => call.sessionId)).not.toContain(OLD_AGY);
-  expect(callsOf(world.agy, "session/new")).toHaveLength(1);
-  // The new conversation holds no server of its own: the folder serves them, at this launcher's address.
-  expect(world.conversations.get(NEW_AGY)).toEqual([]);
-  const typed = callsOf(world.agy, "session/prompt").map(promptTextOf).at(-1) ?? "";
-  expect(typed).toContain("We are shipping seatd.");
-  expect(typed).toContain("Release notes drafted.");
-  expect(typed).toContain("Ship it");
+  expect(callsOf(world.agy, "reopen")).toEqual([]);
+  expect(callsOf(world.agy, "open")).toHaveLength(1);
+  const [given] = callsOf(world.agy, "prompt");
+  expect(contextOf(given)).toContain("We are shipping seatd.");
+  expect(contextOf(given)).toContain("Release notes drafted.");
+  expect(promptTextOf(given)).toBe("Ship it");
   expect(new Set(claudeSessionIdsOf(world))).toEqual(new Set([DESKTOP_SESSION]));
   expect(stringField(parsedRecord(world.harness.transcriptLines[0]), "parentUuid")).toBe("prior-a1");
   expect(world.logs).toContain(
@@ -161,33 +122,25 @@ test("a conversation created holding Desktop's servers goes on in a new agy conv
 });
 
 test("a conversation no record says was created without servers goes on in a new agy conversation too", async () => {
-  const world = pinnedWorld({
-    mapping: { agySessionId: OLD_AGY, lastSyncedUuid: "prior-a1" },
-    pinned: [PINNED_SERVER],
-    hasMcpFolder: true,
-  });
+  const world = pinnedWorld({ agySessionId: OLD_AGY, lastSyncedUuid: "prior-a1" });
   await runTurn(world, "Ship it");
 
-  expect(callsOf(world.agy, "session/resume").map((call) => call.sessionId)).not.toContain(OLD_AGY);
-  expect(callsOf(world.agy, "session/new")).toHaveLength(1);
-  expect(callsOf(world.agy, "session/prompt").map(promptTextOf).at(-1)).toContain("We are shipping seatd.");
+  expect(callsOf(world.agy, "reopen")).toEqual([]);
+  expect(callsOf(world.agy, "open")).toHaveLength(1);
+  expect(contextOf(callsOf(world.agy, "prompt")[0])).toContain("We are shipping seatd.");
   expect(new Set(claudeSessionIdsOf(world))).toEqual(new Set([DESKTOP_SESSION]));
   expect(world.harness.sessionMappings.get(DESKTOP_SESSION)?.agySessionId).toBe(NEW_AGY);
 });
 
 test("a conversation created without servers is resumed as it always was, with only the turns since its last", async () => {
-  const world = pinnedWorld({
-    mapping: { agySessionId: OLD_AGY, lastSyncedUuid: "prior-a1", hasPinnedServers: false },
-    pinned: [],
-    hasMcpFolder: true,
-  });
+  const world = pinnedWorld({ agySessionId: OLD_AGY, lastSyncedUuid: "prior-a1", hasPinnedServers: false });
   await runTurn(world, "Ship it");
 
-  expect(callsOf(world.agy, "session/resume").map((call) => call.sessionId)).toContain(OLD_AGY);
-  expect(callsOf(world.agy, "session/new")).toEqual([]);
-  const typed = callsOf(world.agy, "session/prompt").map(promptTextOf).at(-1) ?? "";
-  expect(typed).toContain("Ship it");
-  expect(typed).not.toContain("We are shipping seatd.");
+  expect(callsOf(world.agy, "reopen").map((call) => call.sessionId)).toEqual([OLD_AGY]);
+  expect(callsOf(world.agy, "open")).toEqual([]);
+  const [given] = callsOf(world.agy, "prompt");
+  expect(promptTextOf(given)).toBe("Ship it");
+  expect(contextOf(given)).toBe("");
   expect(new Set(claudeSessionIdsOf(world))).toEqual(new Set([DESKTOP_SESSION]));
   expect(world.harness.sessionMappings.get(DESKTOP_SESSION)).toEqual({
     agySessionId: OLD_AGY,
@@ -196,60 +149,21 @@ test("a conversation created without servers is resumed as it always was, with o
   });
 });
 
-test("without an MCP folder the servers go on every resume, so even a conversation that holds old ones is resumed", async () => {
-  const world = pinnedWorld({
-    mapping: { agySessionId: OLD_AGY, lastSyncedUuid: "prior-a1", hasPinnedServers: true },
-    pinned: [PINNED_SERVER],
-    hasMcpFolder: false,
-  });
-  await runTurn(world, "Ship it");
-
-  const resumed = callsOf(world.agy, "session/resume").find((call) => call.sessionId === OLD_AGY);
-  expect(
-    arrayField(resumed, "mcpServers")
-      .filter(isJsonRecord)
-      .map((server) => stringField(server, "name")),
-  ).toEqual(["ccd_turn"]);
-  expect(callsOf(world.agy, "session/new")).toEqual([]);
-  expect(world.harness.sessionMappings.get(DESKTOP_SESSION)).toEqual({
-    agySessionId: OLD_AGY,
-    lastSyncedUuid: "u-Ship it",
-    hasPinnedServers: true,
-  });
-});
-
 test("after the handoff the session's next launch resumes the new conversation with no second handoff", async () => {
-  const first = pinnedWorld({
-    mapping: { agySessionId: OLD_AGY, lastSyncedUuid: "prior-a1", hasPinnedServers: true },
-    pinned: [PINNED_SERVER],
-    hasMcpFolder: true,
-  });
+  const first = pinnedWorld({ agySessionId: OLD_AGY, lastSyncedUuid: "prior-a1", hasPinnedServers: true });
   await runTurn(first, "Ship it");
   const handedOver = first.harness.sessionMappings.get(DESKTOP_SESSION);
 
-  const conversations: AgyConversations = new Map(first.conversations);
-  const agy = pinningAgy(conversations);
-  const harness = createSessionHarness({
-    argv: [`--resume=${DESKTOP_SESSION}`, "--model=claude-antigravity--gem-4-neon"],
-    agy,
+  const second = pinnedWorld(handedOver ?? { agySessionId: "", lastSyncedUuid: null }, {
+    known: NEW_AGY,
     // The transcript as the first launch left it, its turn among it.
-    existingTranscript: [PRIOR_TRANSCRIPT, ...first.harness.transcriptLines].join("\n"),
-    initialMappings: new Map([[DESKTOP_SESSION, handedOver ?? { agySessionId: "", lastSyncedUuid: null }]]),
+    transcript: [PRIOR_TRANSCRIPT, ...first.harness.transcriptLines].join("\n"),
   });
-  const second: PinnedWorld = {
-    agy,
-    harness,
-    conversations,
-    logs: [],
-    deps: {
-      ...harness.deps,
-      agyRegistration: { write: (_servers: readonly AcpMcpServer[]): void => undefined },
-      mcpGateMs: 1,
-    },
-  };
   await runTurn(second, "And again");
 
-  expect(callsOf(agy, "session/resume").map((call) => call.sessionId)).toContain(NEW_AGY);
-  expect(callsOf(agy, "session/new")).toEqual([]);
-  expect(callsOf(agy, "session/prompt").map(promptTextOf).at(-1)).not.toContain("We are shipping seatd.");
+  expect(callsOf(second.agy, "reopen").map((call) => call.sessionId)).toEqual([NEW_AGY]);
+  expect(callsOf(second.agy, "open")).toEqual([]);
+  expect(callsOf(second.agy, "prompt")).toEqual([
+    { prompt: [{ type: "text", text: "And again" }], context: [], isPlan: false },
+  ]);
 });

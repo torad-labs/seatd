@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { controlLine, type FakeAgy, findControlReply } from "../acp/_acp-fake.ts";
+import { controlLine, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { stringField, wireObject } from "../acp/acp-json.policy.ts";
+import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import {
   DEFAULT_EDGES,
   endTurn,
@@ -69,7 +70,7 @@ test("launched with --continue, a message is told queued only once system/init h
     ...DEFAULT_EDGES,
     // No --session-id and no --resume: the session's id is Codex's thread, known once Codex opens.
     argv: ["--model=claude-oai--6.2-sol", "--continue"],
-    startCodex: async (_call: number, codex: FakeAgy): Promise<FakeAgy> => {
+    startCodex: async (_call: number, codex: FakeRpc): Promise<FakeRpc> => {
       await start.wait();
       return codex;
     },
@@ -106,7 +107,7 @@ test("launched with --continue, a message withdrawn while Codex starts is never 
     ...DEFAULT_EDGES,
     argv: ["--model=claude-oai--6.2-sol", "--continue"],
     // Codex cannot start for initialize, so it is started again, and held, for the first message.
-    startCodex: async (call: number, codex: FakeAgy): Promise<FakeAgy | undefined> => {
+    startCodex: async (call: number, codex: FakeRpc): Promise<FakeRpc | undefined> => {
       if (call === 1) {
         return undefined;
       }

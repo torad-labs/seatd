@@ -1,4 +1,4 @@
-import type { AcpAnswer } from "./acp.types.ts";
+import type { AgentAnswer } from "./acp.types.ts";
 import { tellCommandLifecycle } from "./acp-command-lifecycle.service.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { isHeldByHooks } from "./acp-hook-admission.policy.ts";
@@ -7,7 +7,7 @@ import type { LiveSession } from "./acp-open.service.ts";
 import { reviseQueued } from "./acp-scheduler.service.ts";
 import { compactsBeforeAnswering } from "./acp-session-context.service.ts";
 import { writeSessionCursor } from "./acp-session-cursor.service.ts";
-import { interruptAcpTurn } from "./acp-session-detach.service.ts";
+import { interruptAgyTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { moveTurn } from "./acp-turn-phase.service.ts";
 import { beginSteerableTurn, steerQueuedUser } from "./acp-turn-steer.service.ts";
@@ -40,24 +40,20 @@ function takeStopOwedAtStart(state: AcpSessionState, uuid: string): boolean {
 function beginPromptTurn(
   state: AcpSessionState,
   live: LiveSession,
-  prompt: { readonly answered: Promise<AcpAnswer>; readonly uuid: string; readonly isResent: boolean },
+  prompt: { readonly answered: Promise<AgentAnswer>; readonly uuid: string; readonly isResent: boolean },
 ): void {
   moveTurn(state, "began");
   // An unread opener given back without a result continues the same Desktop turn.
   const previous = state.promptStop;
-  const isGivenBack = state.dispatching?.entry.isHeldByAgy === true && previous?.uuid === prompt.uuid;
+  const isGivenBack = state.dispatching?.entry.isGivenAgain === true && previous?.uuid === prompt.uuid;
   // What Desktop was shown of that turn stays shown: an `agy` lost now is not silently given the message again.
   if (!isGivenBack) {
     state.hasTurnDrawnOutput = false;
   }
   // A message given again to an `agy` opened in place of a lost one (`reviveAndResendPrompt`) is the same turn: its
-  // Stop and the steers it already had are kept. Any other is a turn of its own.
+  // Stop is kept. Any other is a turn of its own.
   if (!prompt.isResent) {
-    let steersFrom = state.steer.steerCount;
-    if (isGivenBack) {
-      ({ steersFrom } = previous);
-    }
-    state.promptStop = { uuid: prompt.uuid, isStopped: false, steersFrom, steersUntil: undefined };
+    state.promptStop = { uuid: prompt.uuid, isStopped: false };
   }
   tellSessionState(state, live);
   const work = state.dispatching?.entry;
@@ -71,10 +67,10 @@ function beginPromptTurn(
   }
   beginSteerableTurn(state, prompt.answered, prompt.uuid);
   if (!prompt.isResent && takeStopOwedAtStart(state, prompt.uuid)) {
-    interruptAcpTurn(state);
+    interruptAgyTurn(state);
   }
   markWaitingEnqueued(state, live);
-  steerQueuedUser(state, { isFreshOnly: true });
+  steerQueuedUser(state);
   // Save the prompt's place now; output appended after this cursor can still appear in a later delta.
   writeSessionCursor(state, live);
 }

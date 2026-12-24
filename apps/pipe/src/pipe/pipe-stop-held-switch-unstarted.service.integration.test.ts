@@ -66,7 +66,7 @@ test("a Stop while the switch waits for the translator before it, holding a mess
   });
 });
 
-test("a Stop while the translator reported running without echoing the message (as on an isHeldByAgy retry) keeps the held message to run after the switch", async () => {
+test("a Stop while the translator reported running without echoing the message (as on an isGivenAgain retry) keeps the held message to run after the switch", async () => {
   await onSession(launchArgsOn(GEMINI), async (session) => {
     const { first, host, seen } = session;
     first?.say(initOf(OLD_ID, GEMINI));

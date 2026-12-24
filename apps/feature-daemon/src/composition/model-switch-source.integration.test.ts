@@ -27,8 +27,8 @@ test("with no map there, the plan carries the profile's own switches exactly as 
   const source = await home.source();
 
   expect(source.planSwitchesOf(CLAUDE)).toEqual({
-    modelSwitch: seatdPipe(home, { mode: "--acp", prefix: AGY_PREFIX }),
-    modelSwitches: [seatdPipe(home, { mode: "--acp", prefix: AGY_PREFIX })],
+    modelSwitch: seatdPipe(home, { mode: "--agy", prefix: AGY_PREFIX }),
+    modelSwitches: [seatdPipe(home, { mode: "--agy", prefix: AGY_PREFIX })],
   });
   expect(source.refresh()).toEqual([]);
 });
@@ -39,8 +39,8 @@ test("shipped defaults keep GPT on Claude Code and disabling Antigravity changes
   const source = await home.source();
 
   const plan = source.planSwitchesOf(CLAUDE);
-  expect(plan.modelSwitches).toEqual([seatdPipe(home, { mode: "--acp", prefix: AGY_PREFIX })]);
-  expect(plan.modelSwitch).toEqual(seatdPipe(home, { mode: "--acp", prefix: AGY_PREFIX }));
+  expect(plan.modelSwitches).toEqual([seatdPipe(home, { mode: "--agy", prefix: AGY_PREFIX })]);
+  expect(plan.modelSwitch).toEqual(seatdPipe(home, { mode: "--agy", prefix: AGY_PREFIX }));
   expect(source.describe()).toContain(
     "claude: family 'openai' runs on 'codex', which pipeHarnessMap.harnesses has no translator for, so it has no switch",
   );
@@ -57,7 +57,7 @@ test("GPT on Claude Code leaves only the Antigravity switch", async () => {
   const source = await home.source();
 
   expect(source.planSwitchesOf(CLAUDE).modelSwitches).toEqual([
-    seatdPipe(home, { mode: "--acp", prefix: AGY_PREFIX }),
+    seatdPipe(home, { mode: "--agy", prefix: AGY_PREFIX }),
   ]);
 });
 
@@ -82,7 +82,7 @@ test("a reload looks at the map again and says what changed, once", async () => 
     { level: "info", message: `Splice's harness map ${home.mapPath} is read: 1 row(s)` },
   ]);
   expect(source.planSwitchesOf(CLAUDE).modelSwitches).toEqual([
-    seatdPipe(home, { mode: "--acp", prefix: AGY_PREFIX }),
+    seatdPipe(home, { mode: "--agy", prefix: AGY_PREFIX }),
   ]);
 });
 
@@ -101,7 +101,7 @@ test("harness-profiles.json merges an args-only codex patch over inactive defaul
     translator: "/opt/oai-bridge",
     standInFlag: "--stands-in-for",
   };
-  const agyArgs = ["--acp", "--extra-settings=/etc/hooks.json"];
+  const agyArgs = ["--agy", "--extra-settings=/etc/hooks.json"];
   const codexArgs = ["--codex", "--codex-bin=/opt/codex"];
   const home = await newHome({
     profiles: [
@@ -124,7 +124,7 @@ test("harness-profiles.json merges an args-only codex patch over inactive defaul
   expect(checked.kind).toBe("usable");
   expect(checked.kind === "usable" && checked.warnings).toEqual([]);
   expect(source.planSwitchesOf(CLAUDE).modelSwitches).toEqual([
-    { ...seatdPipe(home, { mode: "--acp", prefix: AGY_PREFIX }), translatorArgs: agyArgs },
+    { ...seatdPipe(home, { mode: "--agy", prefix: AGY_PREFIX }), translatorArgs: agyArgs },
     ...["claude-openai--", "claude-codex--"].map((prefix) => ({
       ...seatdPipe(home, { mode: "--codex", prefix }),
       translatorArgs: codexArgs,
@@ -159,7 +159,7 @@ test("harness-profiles.json also accepts a full opt-in codex harness definition"
   const source = await home.source();
 
   expect(source.planSwitchesOf(CLAUDE).modelSwitches).toEqual([
-    seatdPipe(home, { mode: "--acp", prefix: AGY_PREFIX }),
+    seatdPipe(home, { mode: "--agy", prefix: AGY_PREFIX }),
     ...CODEX_PREFIXES.map((prefix) => ({
       prefix,
       translator: customCodex.translator,
@@ -187,7 +187,7 @@ test("seatd doctor's profiles check refreshes the harness map on disk before des
   const { check } = await home.wired();
   const before = await check.check();
   expect(before.kind === "usable" && before.switches).toContain(
-    `claude: ${AGY_PREFIX} starts ${home.path}/.local/bin/seatd-pipe --acp (from splice)`,
+    `claude: ${AGY_PREFIX} starts ${home.path}/.local/bin/seatd-pipe --agy (from splice)`,
   );
 
   await home.writeMap(await fixtureWithFamilies([GPT_ON_CLAUDE, AGY_OFF]));

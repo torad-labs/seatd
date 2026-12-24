@@ -1,124 +1,49 @@
-import { appendTranscript, ask, endPrompts, takeLine } from "./_acp-fake-agy-acp.ts";
-import { announce, startJob } from "./_acp-fake-agy-jobs.ts";
-import { isObject, type JsonObject, objectOf, textOf } from "./_acp-fake-agy-json.ts";
-import { callMcp } from "./_acp-fake-agy-mcp.ts";
-import { runSubagentCue, subagentsOf } from "./_acp-fake-agy-subagents.ts";
-import { exitSoon, type HeldPrompt, send, shell, type World } from "./_acp-fake-agy-wire.adapter.ts";
+import { fixtureBrainOf } from "../adapters/agy-state/_agy-state-fixture.ts";
+import { runCue } from "./_acp-fake-agy-cues.ts";
+import { killJobs } from "./_acp-fake-agy-jobs.ts";
+import {
+  asObject,
+  isObject,
+  type Json,
+  listOf,
+  numberOf,
+  objectOf,
+  parsed,
+  textOf,
+} from "./_acp-fake-agy-json.ts";
+import { openTranscript, takeMessage, transcriptsOf } from "./_acp-fake-agy-turns.ts";
+import { complain, type FakeAgyPlan, note, print, shell, type World } from "./_acp-fake-agy-wire.adapter.ts";
 
 /*
- * A stand-in for Google's `agy acp`, run as a real program named `agy` on a test's PATH
- * (`_acp-product-world.adapter.ts`). It is the provider edge of the product check and nothing of seatd's: it and
- * its parts (`_acp-fake-agy-*.ts`) import no project code. It speaks ACP over its stdio as `agy` does, reads the
- * PreToolUse hooks and the MCP config of the folders it is given with `--add-dir`, runs each hook through a shell
- * before a command, starts the command line the hook answered with, leading its own group, and reaps it. It writes
- * `agy`'s transcript where the test's world says `agy` keeps it. Like `agy`, it has no cancel for a command it
- * started: it never signals one, so a command that ends was ended by the product, by the test's own cleanup, or by
- * itself. A subagent it runs is a conversation it names over ACP; cancelled by that name, the subagent tells its end
- * as the test scripted it: at once, more than once, or only when cued (`_acp-fake-agy-subagents.ts`).
+ * A stand-in for Google's `agy` on its own pipe (`agy --print= --input-format stream-json …`), run as a real program
+ * that a test names with `--agy-bin` or puts on a PATH (`_acp-fake-agy-control.adapter.ts`). It is the provider edge of
+ * the tests and nothing of seatd's: it and its parts (`_acp-fake-agy-*.ts`) import no project code but the tests' own
+ * word for where `agy` keeps its state. It takes the person's messages on stdin and tells its steps on stdout, runs
+ * the hooks and connects the MCP servers of the folders it is given with `--add-dir`, starts real commands, and
+ * writes its transcript in the test's own HOME. The shapes are those `agy` 1.6.2 was recorded writing.
  *
- * A test drives it over a loopback control port it announces in its control folder: one JSON cue a request, one JSON
- * answer. What it was asked over ACP, what it started, how each start ended, which process started it and what each
- * subagent was sent and told are answered to the `state` cue.
+ * What the model does is the test's to say, over a loopback control port the program announces in its control folder:
+ * one JSON cue a request, one JSON answer. Tests that need no more of it than an answer lay a plan beside it instead.
  */
 
-/** The program a test's `agy` runs, by its own path, for the world to write into the launcher script. */
+/** The program a test's `agy` runs, by its own path, for the launcher script that names it. */
 const FAKE_AGY_PROGRAM: string = import.meta.path;
-/** The variables naming the control folder and `agy`'s conversations folder, set by the launcher script alone. */
+/** The variable naming the control folder, set by the launcher script alone. */
 const CONTROL_VARIABLE = "FAKE_AGY_CONTROL";
-const BRAIN_VARIABLE = "FAKE_AGY_BRAIN";
-
-function stateOf(world: World): JsonObject {
-  return {
-    pid: process.pid,
-    ppid: process.ppid,
-    sessionId: world.sessionId ?? null,
-    addDirs: [...world.addDirs],
-    requests: world.requests,
-    prompts: world.prompts.map((prompt) => ({
-      sessionId: prompt.sessionId,
-      text: prompt.text,
-      isNotice: prompt.isNotice,
-      isOpen: prompt.isOpen,
-    })),
-    jobs: world.jobs.map((job) => ({
-      callId: job.callId,
-      pid: job.pid,
-      commandLine: job.commandLine,
-      exit: job.exit ?? null,
-    })),
-    mcpServers: Object.fromEntries([...world.mcp].map(([name, server]) => [name, server.tools])),
-    subagents: subagentsOf(world),
-  };
-}
-
-/** The cues that speak for `agy` in the session: an update, a transcript line, a prompt's end, a question. */
-async function runSessionCue(world: World, cue: JsonObject): Promise<JsonObject | undefined> {
-  const kind = textOf(cue, "cue");
-  if (kind === "emit") {
-    const sessionId = textOf(cue, "sessionId") ?? world.sessionId ?? "";
-    send({ method: "session/update", params: { sessionId, update: objectOf(cue, "update") ?? {} } });
-    return {};
-  }
-  if (kind === "transcript") {
-    appendTranscript(world, { sessionId: textOf(cue, "sessionId"), record: objectOf(cue, "record") ?? {} });
-    return {};
-  }
-  if (kind === "endPrompt") {
-    const stopReason = textOf(cue, "stopReason") ?? "end_turn";
-    endPrompts(world, { stopReason, wanted: (prompt: HeldPrompt): boolean => !prompt.isNotice });
-    return {};
-  }
-  if (kind === "ask") {
-    return await ask(world, { method: textOf(cue, "method") ?? "", params: objectOf(cue, "params") ?? {} });
-  }
-  return undefined;
-}
-
-/** One cue from the test's world (`FakeAgyCue`), read field by field as it arrived, and its answer. */
-async function runCue(world: World, cue: JsonObject): Promise<JsonObject> {
-  const kind = textOf(cue, "cue");
-  if (kind === "state") {
-    return stateOf(world);
-  }
-  if (kind === "hook") {
-    return { ...(await announce(world, objectOf(cue, "call") ?? {})) };
-  }
-  if (kind === "launch") {
-    const callId = textOf(cue, "callId") ?? "";
-    return startJob(world, { callId, isUnmarked: cue.isUnmarked === true, shell: textOf(cue, "shell") });
-  }
-  if (kind === "mcp") {
-    const server = textOf(cue, "server") ?? "";
-    return await callMcp(world, {
-      server,
-      method: textOf(cue, "method") ?? "",
-      params: objectOf(cue, "params") ?? {},
-    });
-  }
-  if (kind === "exit" && typeof cue.code === "number") {
-    exitSoon(cue.code);
-    return {};
-  }
-  return (
-    runSubagentCue(world, cue) ?? (await runSessionCue(world, cue)) ?? { error: `not a cue: ${kind ?? ""}` }
-  );
-}
-
-function addDirsOf(argv: readonly string[]): readonly string[] {
-  const dirs: string[] = [];
-  for (const [index, word] of argv.entries()) {
-    const dir = argv[index + 1];
-    if (word === "--add-dir" && dir !== undefined) {
-      dirs.push(dir);
-    }
-  }
-  return dirs;
-}
+const INTERRUPTED = 1;
+const REFUSED = 2;
+/** How often it looks whether the test's folder is still there: it ends with it. */
+const LOOK_MS = 200;
+const ROSTER = ["gemini-4-neon", "gemini-4-argon"].flatMap((model) =>
+  ["Low", "Medium", "High"].map((effort) => `${model}-${effort.toLowerCase()}\t${model} (${effort})`),
+);
 
 async function serveCues(world: World): Promise<void> {
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
+    // A call waits for its hooks, which may wait on a person.
+    idleTimeout: 0,
     fetch: async (request: Request): Promise<Response> => {
       const cue: unknown = await request.json();
       if (!isObject(cue)) {
@@ -132,58 +57,157 @@ async function serveCues(world: World): Promise<void> {
     },
   });
   const announcement = `${world.control}/agy-${Date.now()}-${process.pid}.json`;
-  await Bun.write(`${announcement}.part`, JSON.stringify({ pid: process.pid, port: server.port }));
+  await Bun.write(
+    `${announcement}.part`,
+    JSON.stringify({ pid: process.pid, ppid: process.ppid, port: server.port }),
+  );
   shell('mv "$1" "$2"', [`${announcement}.part`, announcement]);
 }
 
-/** The run's state, when the program was started inside a test's world: both folders share the world's root. */
-function worldOf(control: string | undefined, brain: string | undefined): World {
-  // The transcript is written under `brain`: only a folder inside the test's own tree is ever written to.
-  if (
-    control === undefined ||
-    brain === undefined ||
-    !brain.startsWith(control.slice(0, control.lastIndexOf("/")))
-  ) {
-    throw new Error(
-      "fake agy runs only inside a test world: its control and brain folders must share the root",
-    );
+function valuesOf(args: readonly string[], flag: string): readonly string[] {
+  return args.flatMap((word, index) => {
+    const value = args[index + 1];
+    if (word !== flag || value === undefined) {
+      return [];
+    }
+    return [value];
+  });
+}
+
+/** Ends as `agy` does when it opens no conversation: with its reason as the result of a turn that never was. */
+function refuse(reason: string): never {
+  print({ event: "result", result: { status: "ERROR", error: reason } });
+  complain(reason);
+  process.exit(REFUSED);
+}
+
+/** The next step of a conversation taken up again. */
+async function stepsIn(transcript: string): Promise<number> {
+  const file = Bun.file(transcript);
+  if (!(await file.exists())) {
+    return 0;
   }
+  const steps = (await file.text())
+    .split("\n")
+    .map((line) => numberOf(parsed(line) ?? {}, "step_index") ?? -1);
+  return Math.max(-1, ...steps) + 1;
+}
+
+/** The run's state. The transcript goes under HOME, so the program runs only where HOME is the test's own. */
+async function worldOf(control: string): Promise<World> {
+  const args = Bun.argv.slice(2);
+  const home = Bun.env.HOME ?? "";
+  if (!`${home}/`.startsWith(control.slice(0, control.lastIndexOf("/") + 1))) {
+    throw new Error("fake agy runs only in a test's own HOME");
+  }
+  const plan: FakeAgyPlan = await Bun.file(`${control}/plan.json`).json();
+  const [conversation = plan.conversation ?? crypto.randomUUID()] = valuesOf(args, "--conversation");
   return {
     control,
-    brain,
-    addDirs: addDirsOf(Bun.argv),
-    requests: [],
-    prompts: [],
+    cwd: process.cwd(),
+    brain: fixtureBrainOf(home),
+    args,
+    addDirs: valuesOf(args, "--add-dir"),
+    plan,
+    conversation,
+    steps: new Map(),
+    messages: [],
+    inbox: [],
+    running: new Set(),
+    awaited: new Set(),
+    untold: [],
     jobs: [],
     announced: new Map(),
     mcp: new Map(),
-    asked: new Map(),
     subagents: new Map(),
-    sessionId: undefined,
-    nextAsk: 0,
+    turn: Promise.resolve(),
+    isWorking: false,
+    isAsleep: false,
     nextMcpId: 0,
   };
 }
 
-async function runFakeAgy(): Promise<void> {
-  const world = worldOf(Bun.env[CONTROL_VARIABLE], Bun.env[BRAIN_VARIABLE]);
+async function openConversation(world: World): Promise<void> {
+  const { args, conversation, plan } = world;
+  if (plan.refusal !== undefined) {
+    refuse(plan.refusal);
+  }
+  const [transcript = ""] = transcriptsOf(world, conversation);
+  if (args.includes("--conversation") && !(await Bun.file(transcript).exists())) {
+    refuse(`conversation "${conversation}" not found`);
+  }
+  world.steps.set(conversation, await stepsIn(transcript));
+  openTranscript(world, conversation);
+  note(world, { event: "opened", conversation });
+  const init: Record<string, Json> = { cwd: world.cwd, permissionMode: "always-proceed" };
+  const [model] = valuesOf(args, "--model");
+  if (model !== undefined) {
+    init.model = model;
+  }
+  print({ event: "init", conversationId: conversation, init });
+}
+
+function takeSignals(world: World): void {
+  process.on("SIGINT", () => {
+    killJobs(world);
+    const result = { status: "ERROR", error: "interrupted", finishedReason: "interrupted" };
+    print({ event: "result", result });
+    process.exit(INTERRUPTED);
+  });
+  process.on("SIGTERM", () => {
+    if (world.plan.isDeaf !== true) {
+      process.exit(0);
+    }
+  });
+}
+
+function messageOf(line: string): string {
+  return listOf(objectOf(parsed(line), "message"), "content")
+    .map((block) => textOf(asObject(block), "text") ?? "")
+    .join("");
+}
+
+async function runFakeAgy(control: string): Promise<void> {
+  const world = await worldOf(control);
+  takeSignals(world);
+  setInterval(() => {
+    Bun.file(`${control}/plan.json`)
+      .exists()
+      .then(
+        (isThere) => isThere || process.exit(0),
+        (error: unknown): void => complain(`could not look for its folder: ${String(error)}`),
+      );
+  }, LOOK_MS);
+  note(world, { event: "started", args: [...world.args], env: { ...Bun.env } });
   await serveCues(world);
+  if (world.plan.isMute !== true) {
+    await openConversation(world);
+  }
   const decoder = new TextDecoder();
   let unread = "";
   for await (const chunk of Bun.stdin.stream()) {
     unread += decoder.decode(chunk, { stream: true });
-    let end = unread.indexOf("\n");
-    while (end >= 0) {
-      await takeLine(world, unread.slice(0, end));
-      unread = unread.slice(end + 1);
-      end = unread.indexOf("\n");
+    let newline = unread.indexOf("\n");
+    while (newline >= 0) {
+      await takeMessage(world, messageOf(unread.slice(0, newline)));
+      unread = unread.slice(newline + 1);
+      newline = unread.indexOf("\n");
     }
   }
-  exitSoon(0);
+  note(world, { event: "input ended" });
+  if (world.plan.isDeaf !== true) {
+    process.exit(0);
+  }
 }
 
 if (Bun.main === import.meta.path) {
-  await runFakeAgy();
+  const control = Bun.env[CONTROL_VARIABLE] ?? "";
+  if (Bun.argv[2] === "models") {
+    note({ control }, { event: "listed models", env: { ...Bun.env } });
+    process.stdout.write(`${ROSTER.join("\n")}\n`);
+  } else {
+    await runFakeAgy(control);
+  }
 }
 
-export { BRAIN_VARIABLE, CONTROL_VARIABLE, FAKE_AGY_PROGRAM };
+export { CONTROL_VARIABLE, FAKE_AGY_PROGRAM };

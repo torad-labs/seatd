@@ -1,21 +1,14 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  findControlReply,
-  ROSTER_RESULT,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * A workflow run of agy's (`run_workflow`). Recorded from agy 1.6.1: its call opens when the run starts and is
- * answered over ACP only when the run ends, which may be long after agy's reply. That it went to the background is
+ * answered only when the run ends, which may be long after agy's reply. That it went to the background is
  * said in agy's transcript alone, under a name of its own. Either way it is one task, and its turn's end ends nothing.
  */
 
@@ -33,12 +26,12 @@ const RUN = {
 async function whileRunning(
   check: (scene: { readonly emitted: readonly JsonRecord[]; ask(line: JsonRecord): void }) => Promise<void>,
 ): Promise<readonly JsonRecord[]> {
-  const prompt = Promise.withResolvers<AcpAnswer>();
+  const prompt = Promise.withResolvers<AgentAnswer>();
   const agy = createFakeAgy((method) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       return prompt.promise;
     }
     return { kind: "result", result: {} };
@@ -49,13 +42,13 @@ async function whileRunning(
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(emitted, "init-1") !== undefined);
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run it" } });
-  await waitUntil(() => agy.calls.some((call) => call.method === "session/prompt"));
-  agy.emit(updateEnvelope({ sessionUpdate: "tool_call", status: "in_progress", ...RUN }));
+  await waitUntil(() => agy.calls.some((call) => call.method === "prompt"));
+  agy.emit(updateOf({ sessionUpdate: "tool_call", status: "in_progress", ...RUN }));
   await waitUntil(() => emitted.some((line) => line.subtype === "task_started"));
   prompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
   await waitUntil(() => emitted.some((line) => line.type === "result"));
   await check({ emitted, ask: (line: JsonRecord): void => stdin.push(line) });
-  agy.emit(updateEnvelope({ sessionUpdate: "tool_call_update", status: "completed", ...RUN }));
+  agy.emit(updateOf({ sessionUpdate: "tool_call_update", status: "completed", ...RUN }));
   await waitUntil(() => emitted.some((line) => line.subtype === "task_notification"));
   stdin.end();
   await running;

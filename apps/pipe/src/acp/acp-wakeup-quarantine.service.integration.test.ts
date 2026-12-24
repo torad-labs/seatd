@@ -14,8 +14,7 @@ import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { CONVERSATION, inReconnectScene, type ReconnectScene } from "./_acp-reconnect-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
-import { isJsonRecord, wireObject } from "./acp-json.policy.ts";
+import type { WakeupTranscriptStep } from "./acp.types.ts";
 
 /*
  * What `agy` writes of a task name two commands bear: one an earlier connection started, whose row is carried, and
@@ -84,27 +83,9 @@ function runs(scene: ReconnectScene): number {
     .length;
 }
 
-/** The replacement `agy` answers the prompt it had left open: the person's turn ends, and the session rests. */
+/** The replacement `agy` ends the turn it had left open, and the session rests. */
 async function endOpenTurn(scene: ReconnectScene): Promise<void> {
-  const asked = (await scene.wire())
-    .split("\n")
-    .filter((line) => line.includes('"session/prompt"'))
-    .at(-1);
-  const request: unknown = JSON.parse(asked ?? "null");
-  if (!isJsonRecord(request)) {
-    throw new Error("the replacement was sent no prompt");
-  }
-  const results = scene.emitted.filter((line) => line.type === "result").length;
-  const answer: JsonRecord = wireObject([
-    ["jsonrpc", "2.0"],
-    ["id", request.id],
-    ["result", wireObject([["stopReason", "end_turn"]])],
-  ]);
-  await scene.agentSays(answer);
-  await waitUntil(
-    () => scene.emitted.filter((line) => line.type === "result").length > results,
-    "the turn's end",
-  );
+  await scene.endTurn();
   await waitUntil(
     () => scene.emitted.findLast((line) => line.subtype === "session_state_changed")?.state === "idle",
     "the session rest",

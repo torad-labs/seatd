@@ -35,7 +35,7 @@ test("discovers real agy SYSTEM_MESSAGE subagent transcripts and reports discove
 
   const steps: SubagentStepEvent[] = [];
   let discoveredId: string | undefined;
-  const port = createSubagentWatchPort(createTranslatorAgyState(fixture.home, "session"), {
+  const port = createSubagentWatchPort(createTranslatorAgyState(fixture.home), {
     pollMs: POLL_MS,
   });
   const watcher = port.watch({
@@ -89,7 +89,7 @@ test("discovery tails the unclaimed match until an authoritative bind replaces i
 
   const discovered: string[] = [];
   const steps: SubagentStepEvent[] = [];
-  const watcher = createSubagentWatchPort(createTranslatorAgyState(fixture.home, "session"), {
+  const watcher = createSubagentWatchPort(createTranslatorAgyState(fixture.home), {
     pollMs: POLL_MS,
   }).watch({
     taskId: "sub-2",
@@ -123,7 +123,7 @@ test("stops polling and signals timeout when no matching subagent transcript app
   const brainRoot = fixtureBrainOf(fixture.home);
   await Bun.write(`${brainRoot}/unrelated/.system_generated/logs/transcript.jsonl`, "");
   let hasTimedOut = false;
-  const watcher = createSubagentWatchPort(createTranslatorAgyState(fixture.home, "session"), {
+  const watcher = createSubagentWatchPort(createTranslatorAgyState(fixture.home), {
     pollMs: POLL_MS,
     discoveryTimeoutMs: DISCOVERY_TIMEOUT_MS,
   }).watch({
@@ -159,18 +159,18 @@ test("a transcript claimed by a sibling no longer draws progress under its tenta
       frames.push(line);
     },
     transcript: { readExisting: () => Promise.resolve(undefined), appendLine: () => Promise.resolve() },
-    subagentWatch: createSubagentWatchPort(createTranslatorAgyState(fixture.home, "session"), {
+    subagentWatch: createSubagentWatchPort(createTranslatorAgyState(fixture.home), {
       pollMs: POLL_MS,
     }),
   });
   try {
     await writeReview(brain, sibling, "Tentative");
     drawer.beginTurn({ model: "test", isSilent: false });
-    drawer.onUpdate(spawnForReview("a"), "acp");
+    drawer.onUpdate(spawnForReview("a"), "driver");
     await waitFor(() => rowsFor("Tentative").length > 0);
     const [first] = rowsFor("Tentative");
     expect(first).toBeString();
-    drawer.onUpdate(spawnForReview("b"), "acp");
+    drawer.onUpdate(spawnForReview("b"), "driver");
     drawer.onUpdate(
       {
         sessionUpdate: "tool_call_update",
@@ -178,7 +178,7 @@ test("a transcript claimed by a sibling no longer draws progress under its tenta
         status: "in_progress",
         rawOutput: { conversationId: sibling },
       },
-      "acp",
+      "driver",
     );
     await waitFor(() => rowsFor("Tentative").length === 2);
     const [, second] = rowsFor("Tentative");
@@ -199,7 +199,7 @@ test("a watcher whose search gave up still follows the conversation named afterw
   const brain = fixtureBrainOf(fixture.home);
   const steps: SubagentStepEvent[] = [];
   let timeouts = 0;
-  const watcher = createSubagentWatchPort(createTranslatorAgyState(fixture.home, "session"), {
+  const watcher = createSubagentWatchPort(createTranslatorAgyState(fixture.home), {
     pollMs: POLL_MS,
     discoveryTimeoutMs: DISCOVERY_TIMEOUT_MS,
   }).watch({

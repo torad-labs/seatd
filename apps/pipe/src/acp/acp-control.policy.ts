@@ -1,9 +1,9 @@
-import type { AcpAnswer, AgyCommand, JsonRecord, JsonValue, TurnEnd, TurnUsage } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord, JsonValue, TurnEnd, TurnUsage } from "./acp.types.ts";
 import { arrayField, isJsonRecord, numberField, recordField, stringField } from "./acp-json.policy.ts";
 
 /*
- * Pure protocol helpers for `seatd-pipe --acp`: permission option picking, ACP `available_commands_update` parsing,
- * `session/prompt` usage/stop-reason extraction, and auth-required error wording.
+ * Pure protocol helpers for an agent's turns: permission option picking, a prompt's usage and stop reason, a call's
+ * result as text, and what the person is told when `agy` does not run.
  */
 
 const AUTH_REQUIRED_CODE = -32_000;
@@ -12,7 +12,7 @@ const CLOSED_BEFORE_ANSWER = "session closed before agy answered";
 /** Said of any Desktop control request still owed an answer when the session closes (`answerPendingControls`). */
 const CLOSED_UNANSWERED = "session closed before the request was answered";
 const AGY_SIGN_IN_HINT =
-  "agy is signed in to no Google account. Run `agy acp --login` in a terminal, then start a new session.";
+  "agy is signed in to no Google account. Run `agy` in a terminal and sign in, then start a new session.";
 
 const EMPTY_USAGE: TurnUsage = {
   inputTokens: 0,
@@ -34,25 +34,6 @@ function permissionOutcomeOf(optionId: string | undefined): JsonRecord {
     return { outcome: { outcome: "cancelled" } };
   }
   return { outcome: { outcome: "selected", optionId } };
-}
-
-/** Reads `available_commands_update` commands into Desktop slash-command entries. */
-function commandsOfUpdate(update: JsonRecord): readonly AgyCommand[] {
-  const commands: AgyCommand[] = [];
-  for (const entry of arrayField(update, "availableCommands")) {
-    if (isJsonRecord(entry)) {
-      const name = stringField(entry, "name");
-      if (name !== undefined && name.length > 0) {
-        const input = recordField(entry, "input");
-        commands.push({
-          name,
-          description: stringField(entry, "description") ?? "",
-          hint: stringField(input, "hint") ?? "",
-        });
-      }
-    }
-  }
-  return commands;
 }
 
 type PromptUsage = Pick<TurnEnd, "usage" | "promptTokens">;
@@ -100,7 +81,7 @@ function splitUsageOf(usage: JsonRecord): { readonly usage: TurnUsage; readonly 
   };
 }
 
-/** A session/prompt answer covers every call in that prompt. Its own total includes any cache or thought tokens. */
+/** The answer to a prompt covers every call it made. Its own total includes any cache or thought tokens. */
 function usageOfPromptResult(result: JsonRecord): PromptUsage {
   const counters = recordField(result, "usage");
   if (counters === undefined) {
@@ -114,7 +95,7 @@ function usageOfPromptResult(result: JsonRecord): PromptUsage {
   };
 }
 
-/** Reads live context usage and window size from an ACP `usage_update` session update. */
+/** Reads live context usage and window size from a `usage_update` session update. */
 function usageOfSessionUpdate(update: JsonRecord): {
   readonly usage: TurnUsage | undefined;
   readonly contextWindow: number | undefined;
@@ -135,39 +116,20 @@ function usageOfSessionUpdate(update: JsonRecord): {
   return { usage: undefined, contextWindow };
 }
 
-/** Reads the stop reason from an ACP `session/prompt` answer. */
+/** Reads the stop reason from the answer to a prompt. */
 function stopReasonOf(result: JsonRecord): string | undefined {
   return stringField(result, "stopReason") ?? stringField(result, "stop_reason");
 }
 
-/** Human-readable reason when an ACP open/resume call fails or requires Google sign-in. */
-function unusableReasonOf(answer: AcpAnswer, lastWords: string): string {
+/** Why `agy` does not run, for the person. */
+function unusableReasonOf(answer: AgentAnswer, lastWords: string): string {
   if (answer.kind === "refused") {
-    if (answer.code === AUTH_REQUIRED_CODE) {
-      return AGY_SIGN_IN_HINT;
-    }
     return `agy refused: ${answer.message}`;
   }
   if (lastWords.trim().length > 0) {
     return `agy exited: ${lastWords.trim()}`;
   }
   return AGY_SIGN_IN_HINT;
-}
-
-/**
- * Why `session/new` or `session/resume` left no session to open. A success whose reply named no session is a
- * malformed reply, not a sign-in, and says so.
- */
-function unopenedReasonOf(answer: AcpAnswer, lastWords: string): string {
-  if (answer.kind === "result") {
-    return "agy answered session/new without a session id, so there is no session to open.";
-  }
-  return unusableReasonOf(answer, lastWords);
-}
-
-/** Whether `answer` indicates `agy` is signed out rather than missing the resumed session id. */
-function isAuthRequired(answer: AcpAnswer): boolean {
-  return answer.kind === "refused" && answer.code === AUTH_REQUIRED_CODE;
 }
 
 function contentEntryTextOf(entry: JsonRecord): string | undefined {
@@ -181,7 +143,7 @@ function contentEntryTextOf(entry: JsonRecord): string | undefined {
   return undefined;
 }
 
-/** Extracts displayable result text from an ACP `tool_call_update`. */
+/** Extracts displayable result text from a `tool_call_update`. */
 function toolResultTextOf(call: JsonRecord): string {
   const parts: string[] = [];
   for (const entry of arrayField(call, "content").filter(isJsonRecord)) {
@@ -209,15 +171,12 @@ export {
   AUTH_REQUIRED_CODE,
   CLOSED_BEFORE_ANSWER,
   CLOSED_UNANSWERED,
-  commandsOfUpdate,
   EMPTY_USAGE,
   hasNonZeroUsage,
-  isAuthRequired,
   permissionOutcomeOf,
   pickPermissionOption,
   stopReasonOf,
   toolResultTextOf,
-  unopenedReasonOf,
   unusableReasonOf,
   usageOfPromptResult,
   usageOfSessionUpdate,

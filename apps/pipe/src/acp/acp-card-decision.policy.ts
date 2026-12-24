@@ -6,7 +6,8 @@ import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
  * Desktop's answer is read once here (`cardOutcomeOf`); the translator's own reasons for closing a card (it expired,
  * the session ended, the person typed instead) are outcomes of their own. Only `approved` runs the call, and only for
  * the exact call the card showed: Desktop approving another call or changed arguments is a refusal, never a grant of
- * what was asked. Each program's settlement encodes the outcome its own way (ACP options, Codex accept/decline).
+ * what was asked. Each program's settlement encodes the outcome its own way (`agy`'s hook decision, Codex
+ * accept/decline).
  */
 
 type CancelledBy = "session-ended" | "typed-over" | "turn-ended" | "dont-ask" | "withdrawn";
@@ -44,7 +45,10 @@ function sortedJsonValue(_key: string, value: unknown): unknown {
   );
 }
 
-/** Exact input equality, independent of the order ACP, MCP or Codex encoded object keys; arrays keep their order. */
+/**
+ * Exact input equality, independent of the order `agy`, MCP or Codex encoded object keys; arrays keep their
+ * order.
+ */
 function permissionInputKey(input: JsonRecord): string {
   return JSON.stringify(input, sortedJsonValue);
 }

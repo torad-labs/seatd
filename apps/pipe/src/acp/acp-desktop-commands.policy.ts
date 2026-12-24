@@ -4,7 +4,7 @@ import { wireObject } from "./acp-json.policy.ts";
 import { type UnservedRequest, unservedAnswerOf } from "./acp-request-decisions.policy.ts";
 
 /*
- * The answers a `seatd-pipe --acp` session gives at once from its decision table (`acp-request-decisions.policy.ts`):
+ * The answers a `seatd-pipe --agy` session gives at once from its decision table (`acp-request-decisions.policy.ts`):
  * a request `agy` offers no way to do is refused as Claude Code refuses one it does not serve, `unsupported_request`
  * with the reason; one with nothing to do on `agy` is answered done; and a line naming no request Desktop sends is
  * refused as the broken input it is.

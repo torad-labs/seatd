@@ -1,8 +1,8 @@
 import type { JsonRpcChild } from "./_jsonrpc-child.ts";
 import { awaiting, waitUntil } from "./acp/_acp-wait.ts";
-import type { AcpAnswer, AcpConnection } from "./acp/acp.types.ts";
 import { numberField, recordField } from "./acp/acp-json.policy.ts";
 import type { JsonRecord } from "./acp/acp-json.types.ts";
+import type { CodexAnswer, CodexRpc } from "./codex/codex-connection.types.ts";
 
 /*
  * The JSON-RPC channel contract's frames and waits. What a child is to say or read is waited for as the event itself,
@@ -46,12 +46,12 @@ async function withinEndedBound<T>(pending: Promise<T>, hung: string): Promise<T
 }
 
 /** The answer an ended channel owes `request`: it settles within `ENDED_SETTLES_WITHIN_MS`. */
-function endsPromptly(answer: Promise<AcpAnswer>, request: string): Promise<AcpAnswer> {
+function endsPromptly(answer: Promise<CodexAnswer>, request: string): Promise<CodexAnswer> {
   return withinEndedBound(answer, `request "${request}" of an ended channel never settled`);
 }
 
 /** The next of an ended channel's incoming stream, which is done: it settles within `ENDED_SETTLES_WITHIN_MS`. */
-function incomingEndsPromptly(connection: AcpConnection): Promise<IteratorResult<JsonRecord>> {
+function incomingEndsPromptly(connection: CodexRpc): Promise<IteratorResult<JsonRecord>> {
   return withinEndedBound(
     connection.incoming()[Symbol.asyncIterator]().next(),
     "the incoming stream of an ended channel never moved",
@@ -59,16 +59,16 @@ function incomingEndsPromptly(connection: AcpConnection): Promise<IteratorResult
 }
 
 /** The answer a child gives `request`; a request left hanging says which on stderr, and the runner's timeout ends the case. */
-function settled(answer: Promise<AcpAnswer>, request: string): Promise<AcpAnswer> {
+function settled(answer: Promise<CodexAnswer>, request: string): Promise<CodexAnswer> {
   return awaiting(answer, `request "${request}" to settle`);
 }
 
-function nextIncoming(connection: AcpConnection): Promise<IteratorResult<JsonRecord>> {
+function nextIncoming(connection: CodexRpc): Promise<IteratorResult<JsonRecord>> {
   return awaiting(connection.incoming()[Symbol.asyncIterator]().next(), "the incoming stream to move");
 }
 
 /** Reads the incoming stream as a session does, until it has seen `count` notifications or the stream ends. */
-async function readNotifications(connection: AcpConnection, count: number): Promise<number[]> {
+async function readNotifications(connection: CodexRpc, count: number): Promise<number[]> {
   const seen: number[] = [];
   while (seen.length < count) {
     const next = await nextIncoming(connection);

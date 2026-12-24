@@ -10,7 +10,7 @@ import {
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
-/** Lines the ACP translator wrote before one function told Desktop its state, each deciding the state itself. */
+/** Lines the agy translator wrote before one function told Desktop its state, each deciding the state itself. */
 const SITE_CASES: readonly SourceLine[] = [
   { code: 'import { sessionStateChangedFrame } from "./acp-frames.policy.ts";', reports: 1 },
   { code: 'import * as frames from "./acp-frames.policy.ts";' },

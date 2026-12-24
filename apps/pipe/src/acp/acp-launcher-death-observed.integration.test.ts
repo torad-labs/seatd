@@ -53,7 +53,7 @@ test.each([
         expect(translators).toHaveLength(1);
         // The launcher that started it is the process it was told of: the one about to be killed.
         const told = translators.map(commandLineOf);
-        expect(told.map((line) => line.includes(` --acp-launcher=${session.world.launcherPid}.`))).toEqual([
+        expect(told.map((line) => line.includes(` --agy-launcher=${session.world.launcherPid}.`))).toEqual([
           true,
         ]);
         // The launcher that publishes its events has made their folder and its socket; the other has none.

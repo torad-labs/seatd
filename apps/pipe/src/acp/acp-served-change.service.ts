@@ -46,8 +46,7 @@ function release(state: AcpSessionState, action: QueuedAction | undefined): void
   if (action.kind === "control") {
     action.serving?.resolve();
   }
-  // Not a step's end: a steer `agy` refused in this turn still waits for one (`steerAtStepEnd`).
-  steerQueuedUser(state, { isFreshOnly: true });
+  steerQueuedUser(state);
   state.kickActions();
 }
 

@@ -1,7 +1,7 @@
 import type { JsonRecord } from "./acp-json.types.ts";
 
 /*
- * The interaction trace of one `seatd-pipe --acp` session (docs/pipe-interaction-identity.md): which input the session
+ * The interaction trace of one `seatd-pipe --agy` session (docs/pipe-interaction-identity.md): which input the session
  * took in, which turn of which `agy` connection it entered or joined, what each turn asked the person and how that
  * closed, and how each turn ended, with the reply assembled from that turn's own output. The bridge records what it
  * did and saw (`acp-interaction.service.ts`); nothing here is inferred from which input was sent last. The work a
@@ -11,7 +11,7 @@ import type { JsonRecord } from "./acp-json.types.ts";
 /**
  * What a fact rests on. `sent` says only that the bridge gave `agy` the input, which never proves it entered a turn;
  * `read` is `agy`'s transcript recording that it read that very input, matched by its text and not by order;
- * `protocol` is `agy`'s own ACP answer (the answer to the input's `session/prompt`, a request it made);
+ * `protocol` is `agy`'s own word on its pipe or through a hook (the end of the input's turn, a call it asked about);
  * `transcript` is a step `agy` wrote to its transcript.
  */
 type InteractionEvidence = "sent" | "read" | "protocol" | "transcript";
@@ -75,14 +75,14 @@ interface Contributor {
 /** A successful turn's final assistant text, exactly as drawn, and what it was assembled from. */
 interface TurnReply {
   readonly text: string;
-  /** `transcript` when `agy`'s transcript recorded the same text as its reply step; `protocol` from ACP alone. */
+  /** `transcript` when `agy`'s transcript recorded the same text as its reply step; `protocol` from its pipe alone. */
   readonly evidence: "protocol" | "transcript";
 }
 
 interface GenerationFact extends FactHead {
   readonly kind: "generation";
   readonly status: "bound" | "retired";
-  /** The connection's own name (`AcpConnection.generation`), when it has one. */
+  /** The connection's own name (`AgyConnection.generation`), when it has one. */
   readonly connection: string | undefined;
 }
 

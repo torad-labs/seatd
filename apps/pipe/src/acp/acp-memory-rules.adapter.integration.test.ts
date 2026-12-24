@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { agyFixturePathOf, agyFixtureRootOf } from "../adapters/agy-state/_agy-state-fixture.ts";
 import { inTempRoot } from "./_acp-memory-fixture.ts";
-import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { readClaudeMemory } from "./acp-memory.adapter.ts";
 
 const SCOPED_RULE = "---\npaths: [src/**]\n---\nNot for global memory.";
@@ -39,27 +38,21 @@ test("a 256 KiB rule with an unclosed opener and many blank lines loads without 
   });
 });
 
-test.each(["session", "off"] as const)(
-  "Claude memory refuses credential aliases under a linked Gemini root (%s)",
-  async (mode) => {
-    await inTempRoot(async (root) => {
-      const home = `${root}/home`;
-      const cwd = `${home}/project/worktree`;
-      const configDir = `${home}/claude`;
-      const target = `${root}/dotfiles/gemini`;
-      const credentials = "oauth_creds.json";
-      const userMemory = `${configDir}/CLAUDE.md`;
-      await Bun.write(`${target}/${credentials}`, '{"synthetic":"test only"}');
-      await Bun.write(userMemory, "Keep this memory.\n@~/creds-alias.md\n");
-      await Bun.$`mkdir -p ${cwd} && ln -s ${target} ${agyFixtureRootOf(home)}`.quiet();
-      const linkedCredentials = agyFixturePathOf(home, credentials);
-      await Bun.$`ln -s ${linkedCredentials} ${cwd}/CLAUDE.md`.quiet();
-      await Bun.$`ln -s ${linkedCredentials} ${home}/creds-alias.md`.quiet();
-      const agy = createTranslatorAgyState(home, mode);
-      const files = await readClaudeMemory({ home, cwd, configDir, agy });
-      expect(files.filter((file) => file.path.startsWith(root)).map((file) => file.path)).toEqual([
-        userMemory,
-      ]);
-    });
-  },
-);
+test("Claude memory refuses credential aliases under a linked Gemini root", async () => {
+  await inTempRoot(async (root) => {
+    const home = `${root}/home`;
+    const cwd = `${home}/project/worktree`;
+    const configDir = `${home}/claude`;
+    const target = `${root}/dotfiles/gemini`;
+    const credentials = "oauth_creds.json";
+    const userMemory = `${configDir}/CLAUDE.md`;
+    await Bun.write(`${target}/${credentials}`, '{"synthetic":"test only"}');
+    await Bun.write(userMemory, "Keep this memory.\n@~/creds-alias.md\n");
+    await Bun.$`mkdir -p ${cwd} && ln -s ${target} ${agyFixtureRootOf(home)}`.quiet();
+    const linkedCredentials = agyFixturePathOf(home, credentials);
+    await Bun.$`ln -s ${linkedCredentials} ${cwd}/CLAUDE.md`.quiet();
+    await Bun.$`ln -s ${linkedCredentials} ${home}/creds-alias.md`.quiet();
+    const files = await readClaudeMemory({ home, cwd, configDir });
+    expect(files.filter((file) => file.path.startsWith(root)).map((file) => file.path)).toEqual([userMemory]);
+  });
+});

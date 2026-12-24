@@ -22,7 +22,7 @@ import { stringField } from "./acp-json.policy.ts";
 
 const QUIET_INVARIANTS = {
   quiet:
-    "a reply nothing but ACP, answers and settled cards follow ends the turn, and any of agy's own, within two settle waits",
+    "a reply nothing but the driver, answers and settled cards follow ends the turn, and any of agy's own, within two settle waits",
   personTurn: "never idle while a person's turn is open",
   cards: "never requires_action with no card open, never idle or running with one open",
   text: "every text agy streams is drawn exactly once, in order",
@@ -121,7 +121,7 @@ interface Drawing {
 
 /**
  * Each text drawn, in the order drawn, as the texts `agy` said: a reply drawn whole from the transcript counts as the
- * chunks ACP streamed of it (`replies`), so a reply drawn from both shows as drawn twice.
+ * chunks the driver streamed of it (`replies`), so a reply drawn from both shows as drawn twice.
  */
 function drawnSaid(
   trace: Trace,

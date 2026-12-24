@@ -145,6 +145,22 @@ test("an edit inside the folders is allowed in acceptEdits mode, and one outside
   expect(verdict({}, edit("/elsewhere/a"), "acceptEdits")).toBeUndefined();
 });
 
+test("an edit of what agy, Claude or git would run unasked is asked about, wherever the folder itself lies", () => {
+  for (const place of [
+    ".agents/hooks.json",
+    "app/.claude/settings.json",
+    ".git/hooks/pre-commit",
+    ".Agents",
+  ]) {
+    expect(verdict({}, edit(`/work/proj/${place}`), "acceptEdits")).toBeUndefined();
+    expect(verdict({}, read(`/work/proj/${place}`), "acceptEdits")).toBe("allow");
+  }
+  const worktree = "/work/proj/.claude/worktrees/one";
+  const granted = { additionalDirectories: [worktree] };
+  expect(verdict(granted, edit(`${worktree}/src/a.ts`), "acceptEdits")).toBe("allow");
+  expect(verdict(granted, edit(`${worktree}/.agents/hooks.json`), "acceptEdits")).toBeUndefined();
+});
+
 test.each([
   // Path rules: absolute (//) and home (~/) forms, gitignore-style.
   ["an absolute read rule", { allow: ["Read(//data/**)"] }, read("/data/a/b"), "allow"],

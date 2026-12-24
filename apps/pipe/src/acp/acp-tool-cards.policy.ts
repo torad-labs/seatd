@@ -5,7 +5,7 @@ import { directMcpCardOf, mcpToolCardOf, unmatchedMcpCardOf } from "./acp-mcp-ca
 import { isTaskToolName, subagentKillTargetOf, taskCardOf } from "./acp-task-cards.policy.ts";
 
 /*
- * Translates ACP `tool_call` / `tool_call_update` payloads into native Claude Desktop tool cards and results:
+ * Translates `tool_call` / `tool_call_update` payloads into native Claude Desktop tool cards and results:
  * - `invoke_subagent` (or rawInput with Prompt + Role) -> `Task` + `local_agent` task tracking;
  * - `call_mcp_tool` (or rawInput with ServerName + ToolName) -> `mcp__<ServerName>__<ToolName>` so Desktop's
  *   facade recognizes `ccd_session__start_session`, `ccd_session__spawn_task`, `ccd_view__show_pane`, etc.;
@@ -26,6 +26,8 @@ const URL_KEYS = ["url", "Url"] as const;
 const DEFAULT_SUBAGENT_TYPE = "general-purpose";
 const FALLBACK_TOOL_NAME = "Tool";
 const WORKFLOW_TOOL_NAME = "run_workflow";
+/** What stands between two edits of one call on its card. */
+const BETWEEN_EDITS = "\n…\n";
 
 function rawTextOf(raw: JsonRecord, keys: readonly string[]): string | undefined {
   for (const key of keys) {
@@ -90,14 +92,27 @@ function delegationCardOf(call: JsonRecord, raw: JsonRecord, title: string): Too
   };
 }
 
+/** One side of the edits of a call that makes several in one file, in order. */
+function editsTextOf(raw: JsonRecord, side: "Target" | "Replacement"): string | undefined {
+  const edits = arrayField(raw, "Edits").filter(isJsonRecord);
+  if (edits.length === 0) {
+    return undefined;
+  }
+  return edits.map((edit) => stringField(edit, side) ?? "").join(BETWEEN_EDITS);
+}
+
 function editCardOf(call: JsonRecord, raw: JsonRecord, title: string): ToolCard {
   const contents = arrayField(call, "content").filter(isJsonRecord);
   const diff = contents.find((entry) => stringField(entry, "type") === "diff");
   const where = firstLocationPath(call) ?? rawTextOf(raw, PATH_KEYS) ?? title;
   const filePath = stringField(diff, "path") ?? where;
   const newText =
-    stringField(diff, "newText") ?? stringField(raw, "Content") ?? stringField(raw, "Replacement") ?? "";
-  const oldText = stringField(diff, "oldText") ?? stringField(raw, "Target");
+    stringField(diff, "newText") ??
+    stringField(raw, "Content") ??
+    stringField(raw, "Replacement") ??
+    editsTextOf(raw, "Replacement") ??
+    "";
+  const oldText = stringField(diff, "oldText") ?? stringField(raw, "Target") ?? editsTextOf(raw, "Target");
   if ((diff !== undefined && oldText === undefined) || stringField(call, "name") === "write_file") {
     return {
       name: "Write",
@@ -254,10 +269,10 @@ function genericCardOf(call: JsonRecord, raw: JsonRecord, title: string): ToolCa
 }
 
 /**
- * Converts an ACP `tool_call` (or permission request's `toolCall`) into a Claude Desktop `ToolCard`; `mcpServerNames`
- * are the session's MCP servers, which tell a direct `mcp_<server>_<tool>` call's server from its tool.
+ * Converts a `tool_call` (or permission request's `toolCall`) into a Claude Desktop `ToolCard`; `mcpServerNames` are
+ * the session's MCP servers, which tell a direct `mcp_<server>_<tool>` call's server from its tool.
  */
-function toolCardOf(call: JsonRecord, mcpServerNames: readonly string[] = [], source?: "acp"): ToolCard {
+function toolCardOf(call: JsonRecord, mcpServerNames: readonly string[] = [], source?: "driver"): ToolCard {
   const title = stringField(call, "title") ?? "";
   const raw = recordField(call, "rawInput") ?? {};
   // The four task tools are decided here alone, by name: their mapped card or agy's own name, never an
@@ -277,12 +292,12 @@ function toolCardOf(call: JsonRecord, mcpServerNames: readonly string[] = [], so
     mcpToolCardOf(call, raw, title) ??
     delegationCardOf(call, raw, title);
   if (
-    source === "acp" &&
+    source === "driver" &&
     typeof call.toolCallId === "string" &&
     call.name === "invoke_subagent" &&
     special?.trackedTask?.taskType === "local_agent"
   ) {
-    return { ...special, trackedTask: { ...special.trackedTask, isAcpSpawn: true } };
+    return { ...special, trackedTask: { ...special.trackedTask, isNamedSpawn: true } };
   }
   if (special !== undefined) {
     return special;

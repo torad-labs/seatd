@@ -99,7 +99,6 @@ const witnessArb: fc.Arbitrary<ModelOp> = fc.record({
   kind: fc.constant("witness" as const),
   call: callArb,
   step: stepArb,
-  isEarly: fc.boolean(),
   isStubborn: fc.boolean(),
 });
 const backgroundArb: fc.Arbitrary<ModelOp> = fc.record({
@@ -115,7 +114,7 @@ const answerPriorArb: fc.Arbitrary<ModelOp> = fc.record({
   step: fc.oneof(stepArb, fc.constant("done" as const)),
 });
 const promptArb: fc.Arbitrary<ModelOp> = fc.constant({ kind: "prompt" });
-const turnEndArb: fc.Arbitrary<ModelOp> = fc.record({
+const turnEndArb: fc.Arbitrary<Extract<ModelOp, { kind: "turnEnd" }>> = fc.record({
   kind: fc.constant("turnEnd" as const),
   by: fc.constantFrom("cancel" as const, "itself" as const),
 });

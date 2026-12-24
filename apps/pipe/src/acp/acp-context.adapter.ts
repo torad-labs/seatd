@@ -16,7 +16,7 @@ import { isInsideFolder } from "./acp-memory.policy.ts";
 import { parseAgyTranscriptHead, parseAgyTranscriptUsage } from "./acp-transcript.policy.ts";
 
 /*
- * Bun-native reads behind `get_context_usage` on `seatd-pipe --acp`: the head of `agy`'s transcript, `agy`'s MCP
+ * Bun-native reads behind `get_context_usage` on `seatd-pipe --agy`: the head of `agy`'s transcript, `agy`'s MCP
  * catalog (`~/.gemini/antigravity-cli/mcp/<server>/<tool>.json`), the rule files `agy` loads itself, and each
  * conversation's measured baseline under `<config>/sessions/acp-context-<agySessionId>.json`.
  */

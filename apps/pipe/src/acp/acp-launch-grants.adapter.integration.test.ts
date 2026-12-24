@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { controlLine, findControlReply, updateEnvelope } from "./_acp-fake.ts";
+import { controlLine, findControlReply } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import {
   APPROVAL_REFUSAL,
   type ApprovalWorld,
@@ -32,11 +33,11 @@ const SETTINGS_SERVER = "ccd_settings";
 const ASKED_AGAIN = { ended: { result: { isError: true } }, forwarded: 0, asked: 1 };
 
 /** The person approves `agy`'s card number `index` for exactly the launch it showed; answers its tool-use id. */
-async function approveAcpCard(world: ApprovalWorld, index: number): Promise<string> {
+async function approveCard(world: ApprovalWorld, index: number): Promise<string> {
   await waitUntil(() => requests(world.emitted, "can_use_tool").length === index + 1);
   const card = requests(world.emitted, "can_use_tool")[index];
   world.stdin.push(reply(card, { behavior: "allow", updatedInput: INPUT }));
-  await waitUntil(() => world.acpAnswerCount() === index + 1);
+  await waitUntil(() => world.driverAnswerCount() === index + 1);
   return toolUseIdOf(card);
 }
 
@@ -72,7 +73,7 @@ async function launchAgain(
 async function failCall(world: ApprovalWorld): Promise<void> {
   const drawn = world.emitted.length;
   world.agy.emit(
-    updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId: "start-place", status: "failed" }),
+    updateOf({ sessionUpdate: "tool_call_update", toolCallId: "start-place", status: "failed" }),
   );
   await waitUntil(() => world.emitted.length > drawn);
 }
@@ -98,7 +99,7 @@ test("a card of the same name from another server funds no Desktop launch", asyn
   const world = await openWorld();
   try {
     askAcpStart(world, { server: "ccd.session" });
-    await approveAcpCard(world, 0);
+    await approveCard(world, 0);
     expect(await launchAgain(world)).toMatchObject(ASKED_AGAIN);
   } finally {
     await world.close();
@@ -109,10 +110,10 @@ test("launches approved one after another each reach Desktop under their own car
   const world = await openWorld();
   try {
     askAcpStart(world, { callId: "launch-1" });
-    const first = await approveAcpCard(world, 0);
+    const first = await approveCard(world, 0);
     const ended = [await launchOnGrant(world, 0)];
     askAcpStart(world, { callId: "launch-2" });
-    const second = await approveAcpCard(world, 1);
+    const second = await approveCard(world, 1);
     ended.push(await launchOnGrant(world, 1));
     expect(ended).toMatchObject([{ result: OK_RESULT }, { result: OK_RESULT }]);
     expect(first).not.toBe(second);
@@ -130,9 +131,9 @@ test("two approvals waiting for the same arguments cannot be told apart, so the 
   const world = await openWorld();
   try {
     askAcpStart(world, { callId: "launch-1" });
-    await approveAcpCard(world, 0);
+    await approveCard(world, 0);
     askAcpStart(world, { callId: "launch-2" });
-    await approveAcpCard(world, 1);
+    await approveCard(world, 1);
     expect(await launchAgain(world)).toMatchObject(ASKED_AGAIN);
   } finally {
     await world.close();
@@ -143,9 +144,9 @@ test("a call approved twice funds one launch", async () => {
   const world = await openWorld();
   try {
     askAcpStart(world);
-    await approveAcpCard(world, 0);
-    askAcpStart(world, { requestId: "acp-start-place-again" });
-    await approveAcpCard(world, 1);
+    await approveCard(world, 0);
+    askAcpStart(world);
+    await approveCard(world, 1);
     expect(await launchOnGrant(world, 0)).toMatchObject({ result: OK_RESULT });
     expect(await launchAgain(world)).toMatchObject(ASKED_AGAIN);
   } finally {
@@ -159,7 +160,7 @@ test("an approval that lands after its call already ended funds no launch", asyn
     askAcpStart(world);
     await waitUntil(() => requests(world.emitted, "can_use_tool").length === 1);
     await failCall(world);
-    await approveAcpCard(world, 0);
+    await approveCard(world, 0);
     expect(await launchAgain(world)).toMatchObject(ASKED_AGAIN);
   } finally {
     await world.close();
@@ -173,7 +174,7 @@ test("a model change does not reopen a call that ended while its card was open",
     await waitUntil(() => requests(world.emitted, "can_use_tool").length === 1);
     await failCall(world);
     expect(await changeModel(world)).toBe("success");
-    await approveAcpCard(world, 0);
+    await approveCard(world, 0);
     expect(await launchAgain(world)).toMatchObject(ASKED_AGAIN);
   } finally {
     await world.close();
@@ -184,10 +185,10 @@ test("a model change does not let a call it took the approval from be approved a
   const world = await openWorld();
   try {
     askAcpStart(world);
-    await approveAcpCard(world, 0);
+    await approveCard(world, 0);
     expect(await changeModel(world)).toBe("success");
-    askAcpStart(world, { requestId: "acp-start-place-again" });
-    await approveAcpCard(world, 1);
+    askAcpStart(world);
+    await approveCard(world, 1);
     expect(await launchAgain(world)).toMatchObject(ASKED_AGAIN);
   } finally {
     await world.close();
@@ -198,7 +199,7 @@ test("an approved launch whose call ended before reaching Desktop leaves no appr
   const world = await openWorld();
   try {
     askAcpStart(world);
-    await approveAcpCard(world, 0);
+    await approveCard(world, 0);
     await failCall(world);
     expect(await launchAgain(world)).toMatchObject(ASKED_AGAIN);
   } finally {
@@ -210,7 +211,7 @@ test("a model change drops the approval the earlier model was given", async () =
   const world = await openWorld();
   try {
     askAcpStart(world);
-    await approveAcpCard(world, 0);
+    await approveCard(world, 0);
     expect(await changeModel(world)).toBe("success");
     expect(await launchAgain(world)).toMatchObject(ASKED_AGAIN);
   } finally {

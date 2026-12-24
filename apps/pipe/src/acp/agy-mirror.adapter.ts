@@ -164,7 +164,7 @@ function writeCursorFile(
 
 async function createBunMirrorDeps(env: Record<string, string | undefined>): Promise<AgyMirrorDeps> {
   const { HOME: home } = env;
-  const agy = createTranslatorAgyState(home, "session");
+  const agy = createTranslatorAgyState(home);
   const configDir = claudeConfigDirOf(env);
   const sessionsDir = claudeSessionsDirOf(configDir);
   const sessionMap = createSessionMapStore(sessionsDir, { log: logWarning });
@@ -253,7 +253,7 @@ async function runSyncAgy(argv: readonly string[], host: { readonly canSeeWrites
     process.stdout.write(`${JSON.stringify(first)}\n`);
     return;
   }
-  const agy = createTranslatorAgyState(Bun.env.HOME, "session");
+  const agy = createTranslatorAgyState(Bun.env.HOME);
   const waker = createWaker();
   // A failed read throws here, so the watch retries soon and prunes nothing, rather than taking it for no sessions.
   const watchedDeps: AgyMirrorDeps = {

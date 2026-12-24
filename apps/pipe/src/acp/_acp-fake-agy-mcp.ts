@@ -11,6 +11,8 @@ interface McpCue {
   readonly server: string;
   readonly method: string;
   readonly params: JsonObject;
+  /** The request's id, when the test tells its requests apart by it. */
+  readonly id?: string | undefined;
 }
 
 async function mcpPost(server: McpServer, body: JsonObject): Promise<JsonObject | undefined> {
@@ -83,7 +85,7 @@ async function callMcp(world: World, cue: McpCue): Promise<JsonObject> {
   world.nextMcpId += 1;
   const answer = await mcpPost(server, {
     jsonrpc: "2.0",
-    id: world.nextMcpId,
+    id: cue.id ?? world.nextMcpId,
     method: cue.method,
     params: cue.params,
   });

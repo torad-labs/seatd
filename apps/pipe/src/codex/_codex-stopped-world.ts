@@ -1,8 +1,9 @@
-import { controlLine, createLineStream, type FakeAgy, type LineStream } from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream, type LineStream } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { AcpSessionMapping, JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { isJsonRecord, stringField } from "../acp/acp-json.policy.ts";
+import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
@@ -35,7 +36,7 @@ interface Stores {
 
 /** A Codex app-server; `given` is the text of each turn it was given, its blocks joined by ` | `. */
 interface StoppedCodex {
-  readonly server: FakeAgy;
+  readonly server: FakeRpc;
   beforeBusy?: { reached: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> };
   readonly given: string[];
   endTurn(turn: number): void;

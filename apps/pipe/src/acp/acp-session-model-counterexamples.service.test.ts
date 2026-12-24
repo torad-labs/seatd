@@ -3,7 +3,6 @@ import { DEFAULT_FLAGS, MODEL_WAIT_MS, UNOFFERED_MODEL } from "./_acp-model-conf
 import { answeredIdOf, resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import { frame, refusal, result } from "./_acp-model-trace-lines.ts";
 import { pickerRepliesOf } from "./_acp-session-config-ledger.ts";
-import { GIVEN_BACK_EXCEPTIONS } from "./_acp-session-given-back-exceptions.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
 import { runModel, unexcused } from "./_acp-session-model-exceptions.ts";
 import type { ModelOp } from "./_acp-session-model-ops.ts";
@@ -27,7 +26,7 @@ test("a refused opener whose agy exited with no later steer lost stays open for 
     { kind: "read", launch: 0, prompt: 1, isCut: false },
     USER_2,
     STEERED,
-    { kind: "prompt_end", prompt: 1, ending: "done" },
+    { kind: "prompt_end", prompt: 1, ending: "cancelled" },
     { kind: "prompt_end", prompt: 2, ending: "cancelled" },
     result("user-1", true),
     { kind: "prompt", launch: 0, prompt: 3, message: "user-2" },
@@ -48,12 +47,7 @@ test("work a turn shows while an earlier utterance streams is its own, so its re
     result("user-1"),
     USER_2,
     STEERED,
-    frame({
-      type: "system",
-      subtype: "informational",
-      level: "notice",
-      content: "[in_progress] Check tests",
-    }),
+    frame({ type: "tool_progress" }),
     frame({ type: "assistant", message: { role: "assistant", content: [] } }),
     { kind: "exited", launch: 0 },
     { kind: "prompt_end", prompt: 2, ending: "ended" },
@@ -64,51 +58,27 @@ test("work a turn shows while an earlier utterance streams is its own, so its re
   ];
   expect(brokenBy(attributed)).toEqual([
     "a message agy was lost holding is given again only if none of its turn's work reached Desktop",
+    "every message Desktop is shown ends before the next begins, and before its turn's result",
   ]);
 });
-test("a retained read after a later turn gives C alone again does not clear the give-back owed for a superseded B", () => {
-  const delayed: Trace = [
-    USER_1,
-    PROMPT_1,
-    { kind: "read", launch: 0, prompt: 1, isCut: false },
-    USER_2,
-    STEERED,
-    { kind: "user", uuid: "user-3" },
-    { kind: "prompt", launch: 0, prompt: 3, message: "user-3" },
-    { kind: "prompt_end", prompt: 1, ending: "done" },
-    { kind: "prompt_end", prompt: 2, ending: "done" },
-    { kind: "prompt_end", prompt: 3, ending: "cancelled" },
-    result("user-1", true),
-    { kind: "prompt", launch: 0, prompt: 4, message: "user-3" },
-    { kind: "read", launch: 0, prompt: 2, isCut: false },
-    { kind: "prompt_end", prompt: 4, ending: "done" },
-    result("user-3"),
-    SETTLED,
-  ];
-  expect(brokenBy(delayed)).toEqual(["a message agy let go of unread is given to agy again"]);
-  expect(unexcused({ violations: violationsOf(delayed, { isEnd: true }), trace: delayed })).toContain(
-    "a message agy let go of unread is given to agy again: a message agy held only as the copy it kept, which it reads and does not act on (user-2)",
-  );
-});
-
-const LATE_STEER_OPS: readonly ModelOp[] = [
+/** A steered message lost with `agy`, given again to the next one, which then fails the turn. */
+const LOST_THEN_FAILED: readonly ModelOp[] = [
   { kind: "user" },
   { kind: "read", isCut: false },
   { kind: "user" },
-  { kind: "exit", isPromptFirst: false },
+  { kind: "exit" },
   { kind: "user" },
-  { kind: "ask", method: "elicitation/create", isIdReused: false, isUnread: false },
-  { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
+  { kind: "ask", ask: "question", isUnread: false },
+  { kind: "ask", ask: "leave", isUnread: true },
   { kind: "mode", mode: "dontAsk" },
   { kind: "withdraw", pick: 0 },
   { kind: "finish", end: "failed" },
 ];
 
-test("a duplicated result of the late-steer turn is not excused", async () => {
-  const run = await runModel(LATE_STEER_OPS, {
+test("a turn's result told twice is not excused", async () => {
+  const run = await runModel(LOST_THEN_FAILED, {
     ...DEFAULT_FLAGS,
     effort: undefined,
-    agentVariant: "steer_cancelled",
   });
   expect(unexcused(run)).toEqual([]);
   const lastResult: TraceEvent | undefined = run.trace.findLast(
@@ -134,7 +104,7 @@ function resultBeforeOpsEnd(trace: Trace): boolean {
   return resultAt >= 0 && resultAt < endAt;
 }
 
-test("time passing for the idle wait ends a turn agy began itself over ACP", async () => {
+test("time passing for the idle wait ends a turn agy began itself through the driver", async () => {
   const withAdvance = await runModel([
     { kind: "initialize" },
     { kind: "update", update: "agent_message_chunk" },
@@ -179,44 +149,20 @@ test("a failed open closing after EOF does not excuse a change the next launch a
   }
 });
 
-test("a separate late-steer turn appended after a lost steer does not excuse the lost message", () => {
-  const delayed: Trace = [
-    USER_1,
-    PROMPT_1,
-    { kind: "read", launch: 0, prompt: 1, isCut: false },
-    USER_2,
-    STEERED,
-    { kind: "user", uuid: "user-3" },
-    { kind: "prompt", launch: 0, prompt: 3, message: "user-3" },
-    { kind: "prompt_end", prompt: 1, ending: "done" },
-    { kind: "prompt_end", prompt: 2, ending: "done" },
-    { kind: "prompt_end", prompt: 3, ending: "cancelled" },
-    result("user-1", true),
-    { kind: "prompt", launch: 0, prompt: 4, message: "user-3" },
-    { kind: "read", launch: 0, prompt: 2, isCut: false },
-    { kind: "prompt_end", prompt: 4, ending: "done" },
-    result("user-3"),
-    { kind: "prompt", launch: 0, prompt: 5, message: "user-4" },
-    { kind: "prompt_end", prompt: 5, ending: "cancelled" },
-    { kind: "prompt", launch: 0, prompt: 6, message: "user-4" },
-    { kind: "prompt_end", prompt: 6, ending: "done" },
-    result("user-4"),
-    SETTLED,
-  ];
-  const violations = violationsOf(delayed, { isEnd: true });
-  expect(unexcused({ violations, trace: delayed })).toContain(
-    "a message agy let go of unread is given to agy again: a message agy held only as the copy it kept, which it reads and does not act on (user-2)",
-  );
-});
+/** Two messages `agy` was stopped holding unread, given again as one prompt. */
+const GIVEN_AS_ONE_PROMPT: readonly ModelOp[] = [
+  { kind: "user" },
+  { kind: "read", isCut: false },
+  { kind: "user" },
+  { kind: "user" },
+  { kind: "interrupt" },
+  { kind: "finish", end: "cancelled" },
+  { kind: "read", isCut: false },
+  { kind: "finish", end: "end_turn" },
+];
 
 test("a result for a joined message beside the opener's result is not excused", async () => {
-  const exception = GIVEN_BACK_EXCEPTIONS.find(
-    (candidate) => candidate.holdsFor.name === "isLateSteerJoinedUnread",
-  );
-  if (exception === undefined) {
-    throw new Error("the joined late-steer exception is missing");
-  }
-  const found = await runModel(exception.minimal, exception.flags);
+  const found = await runModel(GIVEN_AS_ONE_PROMPT);
   expect(unexcused(found)).toEqual([]);
   const carrier = found.trace.find(
     (event): event is Extract<TraceEvent, { readonly kind: "prompt" }> =>
@@ -236,29 +182,21 @@ test("a result for a joined message beside the opener's result is not excused", 
   }
 });
 
-test("a turn after the late-refused-steer turn closes normally and a missing result names that turn", async () => {
-  const joined = GIVEN_BACK_EXCEPTIONS.find(
-    (candidate) => candidate.holdsFor.name === "isLateSteerJoinedUnread",
-  );
-  if (joined === undefined) {
-    throw new Error("the joined late-steer exception is missing");
-  }
+test("a turn after one agy failed closes normally, and a missing result names that turn", async () => {
   const finish: ModelOp = { kind: "finish", end: "end_turn" };
-  for (const minimal of [LATE_STEER_OPS, joined.minimal]) {
-    const run = await runModel([...minimal, finish, { kind: "user" }, finish], joined.flags);
-    expect(unexcused(run)).toEqual([]);
-    const last = run.trace.findLast(
-      (event): event is Extract<TraceEvent, { readonly kind: "user" }> => event.kind === "user",
-    )?.uuid;
-    if (last === undefined) {
-      throw new Error("the run sent no following message");
-    }
-    const withoutResult = run.trace.filter(
-      (event) => event.kind !== "frame" || resultOf(event.line)?.uuid !== last,
-    );
-    const violations = violationsOf(withoutResult, { isEnd: true });
-    expect(unexcused({ trace: withoutResult, violations }).some((name) => name.includes(`(${last})`))).toBe(
-      true,
-    );
+  const run = await runModel([...LOST_THEN_FAILED, finish, { kind: "user" }, finish]);
+  expect(unexcused(run)).toEqual([]);
+  const last = run.trace.findLast(
+    (event): event is Extract<TraceEvent, { readonly kind: "user" }> => event.kind === "user",
+  )?.uuid;
+  if (last === undefined) {
+    throw new Error("the run sent no following message");
   }
+  const withoutResult = run.trace.filter(
+    (event) => event.kind !== "frame" || resultOf(event.line)?.uuid !== last,
+  );
+  const violations = violationsOf(withoutResult, { isEnd: true });
+  expect(unexcused({ trace: withoutResult, violations }).some((name) => name.includes(`(${last})`))).toBe(
+    true,
+  );
 });

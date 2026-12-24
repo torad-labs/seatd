@@ -31,7 +31,8 @@ async function connectForPipe(input: {
 /**
  * What `seatd-pipe` runs with: the launcher's ports (`pipe-launch.port.ts`, `pipe-desktop.port.ts`) filled with this
  * app's own translators, its Desktop frame encoders and the shared daemon connection. The one program holds the
- * launcher, the ACP translator and the Codex translator, and nothing of another app (37-splice-bundled-seatd.md 4.1).
+ * launcher, the `agy` translator and the Codex translator, and nothing of another app (37-splice-bundled-seatd.md
+ * 4.1).
  */
 const pipeBindings: PipeCommandBindings = {
   runAcp: (argv: readonly string[]): Promise<number> =>

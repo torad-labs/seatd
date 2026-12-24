@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
 import { controlLine } from "./_acp-fake.ts";
+import { hasAgyDone, layFakeAgy } from "./_acp-fake-agy-control.adapter.ts";
 import {
   holdingHook,
   isEnded,
@@ -13,7 +14,7 @@ import { type End, endEach, endOwned, ownChild, ownFolder, waitFor } from "./_ac
 import { inboxKeyPath } from "./_acp-peer-scene.ts";
 
 /*
- * A real `seatd-pipe --acp` stopped the way the launcher stops an outgoing translator at a model swap: by the
+ * A real `seatd-pipe --agy` stopped the way the launcher stops an outgoing translator at a model swap: by the
  * launcher's own `stopOutgoingChild` (`apps/pipe/src/pipe/pipe-child-stop.service.ts`), its input closed, SIGTERM at
  * once, and SIGKILL 5 s later if it is still there. SIGKILL leaves no code to run, so a hook the bridge started must
  * be gone by then whatever the settings give SessionEnd: a hook asking for 30 s, which Claude Code would wait out, is
@@ -32,20 +33,6 @@ const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 const HOOK_TIMEOUT_S = 30;
 const TEST_TIMEOUT_MS = 20_000;
 
-/** An agent that answers every ACP request with a session, and marks `opened` when it is asked to open one. */
-function agentOf(opened: string): string {
-  return [
-    "#!/bin/sh",
-    "while IFS= read -r line; do",
-    `  case "$line" in *'"session/new"'*) touch '${opened}' ;; esac`,
-    `  id=$(printf '%s' "$line" | sed -n 's/^{"jsonrpc":"2.0","id":\\([0-9]*\\),.*/\\1/p')`,
-    '  [ -n "$id" ] || continue',
-    `  printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"sessionId":"agy-1"}}\\n' "$id"`,
-    "done",
-    "",
-  ].join("\n");
-}
-
 /** A launched translator (it stands in for a program, as only a launcher starts one) whose SessionEnd hook sleeps. */
 async function launchedTranslator(root: string, ends: End[]): Promise<Translator> {
   const hook = {
@@ -55,16 +42,15 @@ async function launchedTranslator(root: string, ends: End[]): Promise<Translator
   };
   await Bun.$`mkdir -p ${root}/project`.quiet();
   await Bun.write(leaseOf(root), "");
-  await Bun.write(`${root}/agent.sh`, agentOf(`${root}/agy-opened`));
+  const agy = await layFakeAgy(root, {});
   await Bun.write(`${root}/hooks.json`, `{"hooks": {"SessionEnd": [{"hooks": [${JSON.stringify(hook)}]}]}}`);
-  await Bun.$`chmod 700 ${root}/agent.sh`.quiet();
   const flags = [
-    `--acp-bin=${root}/agent.sh`,
+    `--agy-bin=${agy}`,
     `--extra-settings=${root}/hooks.json`,
     "--stands-in-for=/usr/bin/claude",
   ];
   const child = Bun.spawn({
-    cmd: [process.execPath, PIPE, "--acp", ...flags],
+    cmd: [process.execPath, PIPE, "--agy", ...flags],
     cwd: `${root}/project`,
     env: Object.fromEntries([
       ["HOME", root],
@@ -91,8 +77,8 @@ test(
       const socket = `${root}/cc-socks/${child.pid}.sock`;
       const key = inboxKeyPath(`${root}/.claude`, child.pid, socket);
       await waitFor(
-        () => peerPathExists(`${root}/agy-opened`) && peerPathExists(key),
-        "the agent open and the key",
+        async () => peerPathExists(key) && (await hasAgyDone(root, "opened")),
+        "agy open and the key",
         () => isEnded(child),
       );
       // The launcher's own stop runs while the SessionEnd hook it asks for starts and is killed.
@@ -121,7 +107,9 @@ type StalledChild = Translator;
 
 interface StalledTranslator {
   readonly child: StalledChild;
+  /** Written as the stall is reached, by whoever holds the startup there: a hook writes its pid. */
   readonly entered: string;
+  isEntered(): Promise<boolean>;
 }
 
 /** Open a write end, mark the reader's arrival, then hold the pipe open without supplying any bytes. */
@@ -141,20 +129,16 @@ function holdShareRead(root: string, entered: string): StalledChild {
   });
 }
 
-/** The marker is written by the FIFO writer, fake agent, or hook once startup really reaches the stall. */
 async function stalledAt(root: string, stall: StartupStall, ends: End[]): Promise<StalledTranslator> {
   const entered = `${root}/startup-entered`;
   // The translator's own flags first: what follows `--stands-in-for` is the stood-in program's, as the launcher lays it.
-  const flags = [`--acp-bin=${root}/agent.sh`, "--agy-reads=off"];
-  let agent = agentOf(`${root}/agy-opened`);
+  const flags = [`--agy-bin=${await layFakeAgy(root, { isMute: stall === "agy open" })}`];
   await Bun.$`mkdir -p ${root}/project`.quiet();
   await Bun.write(leaseOf(root), "");
   if (stall === "mcp share") {
     await Bun.$`mkfifo ${root}/share.json`.quiet();
-    flags.push(`--acp-mcp-share=${root}/share.json`);
-  } else if (stall === "agy open") {
-    agent = `#!/bin/sh\nwhile IFS= read -r line; do touch '${entered}'; done\n`;
-  } else {
+    flags.push(`--agy-mcp-share=${root}/share.json`);
+  } else if (stall === "SessionStart") {
     const hook = { type: "command", command: holdingHook(root, entered) };
     await Bun.write(
       `${root}/hooks.json`,
@@ -162,11 +146,9 @@ async function stalledAt(root: string, stall: StartupStall, ends: End[]): Promis
     );
     flags.push(`--extra-settings=${root}/hooks.json`);
   }
-  await Bun.write(`${root}/agent.sh`, agent);
-  await Bun.$`chmod 700 ${root}/agent.sh`.quiet();
   flags.push("--stands-in-for=/usr/bin/claude");
   const child = Bun.spawn({
-    cmd: [process.execPath, PIPE, "--acp", ...flags],
+    cmd: [process.execPath, PIPE, "--agy", ...flags],
     cwd: `${root}/project`,
     env: Object.fromEntries([
       ["HOME", root],
@@ -183,7 +165,16 @@ async function stalledAt(root: string, stall: StartupStall, ends: End[]): Promis
   if (stall === "mcp share") {
     ends.push(ownChild(holdShareRead(root, entered)));
   }
-  return { child, entered };
+  return {
+    child,
+    entered,
+    isEntered: async (): Promise<boolean> => {
+      if (stall === "agy open") {
+        return await hasAgyDone(root, "started");
+      }
+      return peerPathExists(entered);
+    },
+  };
 }
 
 test.each(["mcp share", "agy open", "SessionStart"] as const)(
@@ -192,12 +183,8 @@ test.each(["mcp share", "agy open", "SessionStart"] as const)(
     const root = `/tmp/seatd-acp-startup-stop-${crypto.randomUUID()}`;
     const ends: End[] = [ownFolder(root)];
     try {
-      const { child, entered } = await stalledAt(root, stall, ends);
-      await waitFor(
-        () => peerPathExists(entered),
-        `startup at ${stall}`,
-        () => isEnded(child),
-      );
+      const { child, entered, isEntered } = await stalledAt(root, stall, ends);
+      await waitFor(isEntered, `startup at ${stall}`, () => isEnded(child));
       let pid = 0;
       if (stall === "SessionStart") {
         pid = Number.parseInt(await Bun.file(entered).text(), 10);

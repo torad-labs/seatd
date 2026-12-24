@@ -1,18 +1,12 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  type FakeAgy,
-  ROSTER_RESULT,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeSubagentWatch } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
+import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
  * A subagent's progress draws its direct `mcp_<server>_<tool>` calls as the live session draws its own: as
@@ -31,8 +25,8 @@ const DELEGATION_LIKE: readonly (readonly [string, string])[] = [
   ["extra", "k"],
 ];
 
-function unlistedCall(toolCallId: string, args: readonly (readonly [string, string])[]): JsonRecord {
-  return updateEnvelope({
+function unlistedCall(toolCallId: string, args: readonly (readonly [string, string])[]): AgyNews {
+  return updateOf({
     sessionUpdate: "tool_call",
     toolCallId,
     name: UNLISTED,
@@ -44,12 +38,12 @@ function unlistedCall(toolCallId: string, args: readonly (readonly [string, stri
 
 function subagentAgy(): FakeAgy {
   return createFakeAgy((method, _params, self) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       self.emit(
-        updateEnvelope({
+        updateOf({
           sessionUpdate: "tool_call",
           toolCallId: TASK_ID,
           name: "invoke_subagent",

@@ -136,13 +136,12 @@ function sessionFiles(options: {
   readonly cwd: string;
   readonly version: string;
   readonly env: Record<string, string | undefined>;
-  readonly agyReads: ReturnType<typeof parseCodexBridgeConfig>["agyReads"];
 }): Pick<ReturnType<typeof translatorFilesOf>, "transcriptPathOf" | "openTranscript"> & {
   readonly record: SessionRecordStore;
   readonly map: ReturnType<typeof createSessionMapStore>;
 } {
-  const { cwd, version, env, agyReads } = options;
-  const files = translatorFilesOf(cwd, { env, agyState: createTranslatorAgyState(env.HOME, agyReads) });
+  const { cwd, version, env } = options;
+  const files = translatorFilesOf(cwd, { env, agyState: createTranslatorAgyState(env.HOME) });
   const record = ownedRecord(
     createSessionRecordStore({
       path: claudeSessionRecordPathOf(files.sessionsDir, process.pid),
@@ -175,7 +174,7 @@ function sessionDeps(
 ): CodexSessionDeps {
   const { bridge, launch } = config;
   const cwd = process.cwd();
-  const files = sessionFiles({ cwd, version: launch.version, env: Bun.env, agyReads: bridge.agyReads });
+  const files = sessionFiles({ cwd, version: launch.version, env: Bun.env });
   options.resources.record = files.record;
   return {
     cwd,

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
+import { given, stepStarted } from "./_check-agy-records.ts";
 import { answeredTurn, desktopResult, witnessed } from "./_check-interaction-witness.ts";
 import { readAgentChecks } from "./check-data.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
@@ -42,14 +43,6 @@ function sent(at: number, message: SentMessage): Observation {
   return seen(at, "desktopIn", { type: "user", uuid: message.uuid });
 }
 
-function given(at: number, message: SentMessage): Observation {
-  return seen(at, "toAgent", {
-    method: "session/prompt",
-    id: message.uuid,
-    params: { prompt: [{ text: message.marker }] },
-  });
-}
-
 function read(at: number, message: SentMessage): Observation {
   return seen(at, "transcript", { type: "USER_INPUT", content: `Seatd check ${message.marker}.` });
 }
@@ -58,9 +51,9 @@ function replied(at: number, word: string): Observation {
   return seen(at, "desktopOut", { type: "assistant", message: { content: [{ type: "text", text: word }] } });
 }
 
+/** A command sent to the background that has not given agy back its turn. */
 function background(at: number): Observation {
-  const update = { sessionUpdate: "tool_call", toolCallId: "t1", title: "sleep 45", status: "pending" };
-  return seen(at, "fromAgent", { method: "session/update", params: { update } });
+  return stepStarted(at, { index: 2, command: "sleep 45" });
 }
 
 function runOf(run: Partial<ScenarioRun> & Pick<ScenarioRun, "name" | "endAt">): ScenarioRun {
@@ -92,7 +85,7 @@ test("a turn that ends at the reply, and a next message given and read in time, 
     ...witnessed(at.result, (told) => answeredTurn(told, { opener: FIRST.uuid, reply: "DONE" })),
     desktopResult(at.result, { uuid: FIRST.uuid }),
     sent(at.laterSent, LATER),
-    given(at.given, LATER),
+    ...given(at.given, LATER),
     read(at.read, LATER),
   ];
 
@@ -115,7 +108,7 @@ test("a turn Desktop is never told ended fails, naming the background command an
   const at = { given: 5, background: 400, reply: 1000, end: 60_000 };
   const timeline = [
     sent(0, FIRST),
-    given(at.given, FIRST),
+    ...given(at.given, FIRST),
     background(at.background),
     replied(at.reply, "DONE"),
   ];
@@ -128,13 +121,13 @@ test("a turn Desktop is never told ended fails, naming the background command an
   expect(answer.verdict).toBe("failed");
   expect(answer.measures[0]).toMatchObject({ isEndSeen: false, ms: at.end - at.reply, verdict: "failed" });
   expect(answer.measures[0]?.waitingBehind).toEqual([
-    "the prompt for the first message, given to the agent 11.0 s before and not answered",
+    "the first message, given to the agent 11.0 s before and not read",
     'the agent\'s "sleep 45", running for 10.6 s',
     "a turn Desktop has had no result for in 11.0 s",
   ]);
 });
 
-test("Send now answered only after the turn fails, behind the unanswered request and the steered prompt", () => {
+test("Send now answered only after the turn fails, behind the unanswered request and the messages not read", () => {
   const at = {
     given: 4,
     background: 2000,
@@ -148,10 +141,10 @@ test("Send now answered only after the turn fails, behind the unanswered request
   };
   const timeline = [
     sent(0, FIRST),
-    given(at.given, FIRST),
+    ...given(at.given, FIRST),
     background(at.background),
     sent(at.steered, STEERED),
-    given(at.steeredGiven, STEERED),
+    ...given(at.steeredGiven, STEERED),
     seen(
       at.sendNow,
       "desktopIn",
@@ -165,7 +158,7 @@ test("Send now answered only after the turn fails, behind the unanswered request
       type: "control_response",
       response: wireObject([["request_id", SEND_NOW.requestId]]),
     }),
-    given(at.laterGiven, LATER),
+    ...given(at.laterGiven, LATER),
   ];
   const run = runOf({ name: "sendNow", steered: STEERED, later: LATER, sendNow: SEND_NOW, endAt: at.end });
 
@@ -178,13 +171,13 @@ test("Send now answered only after the turn fails, behind the unanswered request
   ]);
   expect(answer.measures[0]?.waitingBehind.slice(0, 2)).toEqual([
     "Desktop's control request, unanswered for 3.0 s",
-    "the prompt for the first message, given to the agent 8.1 s before and not answered",
+    "the first message, given to the agent 8.1 s before and not read",
   ]);
 });
 
 test("a scenario the agent never replied in is unanswered, not passed", () => {
   const at = { given: 4, end: 300_000 };
-  const answer = answerQuestion([sent(0, FIRST), given(at.given, FIRST)], {
+  const answer = answerQuestion([sent(0, FIRST), ...given(at.given, FIRST)], {
     check: CHECK,
     run: runOf({
       name: "parallelCommands",
@@ -203,7 +196,7 @@ test("a mid-turn message sent after the turn already ended asks nothing and is u
     sent(0, FIRST),
     seen(at.result, "desktopOut", { type: "result" }),
     sent(at.laterSent, LATER),
-    given(at.given, LATER),
+    ...given(at.given, LATER),
     read(at.read, LATER),
   ];
 
@@ -222,7 +215,7 @@ test("a measure the check stopped watching before its bound is unanswered, not f
     sent(0, FIRST),
     background(at.background),
     sent(at.laterSent, LATER),
-    given(at.given, LATER),
+    ...given(at.given, LATER),
   ];
 
   const answer = answerQuestion(timeline, {

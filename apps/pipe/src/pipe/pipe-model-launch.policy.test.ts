@@ -3,7 +3,7 @@ import type { PipeModelSwitch } from "@seatd/protocol/verb-pipe-seat-results";
 import { nativeAdapterOf, withLauncherFlags } from "./pipe-model-launch.policy.ts";
 
 /*
- * Where a launcher puts what it says to an ACP translator (`acp/acp-launcher-identity.policy.ts`): among the
+ * Where a launcher puts what it says to an `agy` translator (`acp/acp-launcher-identity.policy.ts`): among the
  * translator's own flags, right after its mode flag, so the translator reads it before the stood-in program's
  * arguments begin. Any other program's arguments are left exactly as they are: a flag it does not know is not its to
  * be given.
@@ -11,7 +11,7 @@ import { nativeAdapterOf, withLauncherFlags } from "./pipe-model-launch.policy.t
 
 const LAUNCHER = { pid: 4141, start: "9000001" };
 const SUCCEEDS = "session-a";
-const FLAGS = ["--acp-launcher=4141.9000001", "--acp-succeeds=session-a"];
+const FLAGS = ["--agy-launcher=4141.9000001", "--agy-succeeds=session-a"];
 const SELF = { path: "/opt/seatd/seatd-pipe", leadingArgs: [] };
 /** A launcher that is one program of a multi-call binary: its translator is that binary with a leading word. */
 const MULTICALL = { path: "/opt/seatd/seatd", leadingArgs: ["pipe"] };
@@ -27,31 +27,31 @@ const SWITCHES = [switchOf(SELF.path)];
 test.each([
   {
     label: "the launcher's own translator",
-    argv: [SELF.path, "--acp", "--acp-prefix=x", STAND_IN, "--model=m"],
+    argv: [SELF.path, "--agy", "--agy-prefix=x", STAND_IN, "--model=m"],
     self: SELF,
     wrapper: [],
-    told: [SELF.path, "--acp", ...FLAGS, "--acp-prefix=x", STAND_IN, "--model=m"],
+    told: [SELF.path, "--agy", ...FLAGS, "--agy-prefix=x", STAND_IN, "--model=m"],
   },
   {
     label: "a translator behind a containment wrapper",
-    argv: [...WRAPPER, SELF.path, "--acp", STAND_IN, "--resume=s"],
+    argv: [...WRAPPER, SELF.path, "--agy", STAND_IN, "--resume=s"],
     self: SELF,
     wrapper: WRAPPER,
-    told: [...WRAPPER, SELF.path, "--acp", ...FLAGS, STAND_IN, "--resume=s"],
+    told: [...WRAPPER, SELF.path, "--agy", ...FLAGS, STAND_IN, "--resume=s"],
   },
   {
     label: "a translator that is one program of a multi-call binary",
-    argv: [MULTICALL.path, "pipe", "--acp", STAND_IN],
+    argv: [MULTICALL.path, "pipe", "--agy", STAND_IN],
     self: MULTICALL,
     wrapper: [],
-    told: [MULTICALL.path, "pipe", "--acp", ...FLAGS, STAND_IN],
+    told: [MULTICALL.path, "pipe", "--agy", ...FLAGS, STAND_IN],
   },
   {
     label: "a translator a profile names by another path",
-    argv: ["/elsewhere/seatd-pipe", "--acp", STAND_IN],
+    argv: ["/elsewhere/seatd-pipe", "--agy", STAND_IN],
     self: SELF,
     wrapper: [],
-    told: ["/elsewhere/seatd-pipe", "--acp", ...FLAGS, STAND_IN],
+    told: ["/elsewhere/seatd-pipe", "--agy", ...FLAGS, STAND_IN],
   },
 ] as const)("$label is told right after its mode flag", (given) => {
   expect(
@@ -70,12 +70,12 @@ test.each([
   // A flag of the same name on a program that is no translator is that program's own.
   {
     label: "a plain program with a flag named as the mode is",
-    argv: ["/usr/bin/claude", "--acp", "--model=m"],
+    argv: ["/usr/bin/claude", "--agy", "--model=m"],
   },
   { label: "a Codex translator", argv: [SELF.path, "--codex", STAND_IN, "--model=m"] },
   {
     label: "a translator whose mode flag is not where its mode is read",
-    argv: [SELF.path, "--verbose", "--acp"],
+    argv: [SELF.path, "--verbose", "--agy"],
   },
   { label: "a wrapper alone", argv: [...WRAPPER] },
 ])("$label is told nothing: its arguments are as they were", ({ argv }) => {
@@ -91,7 +91,7 @@ test.each([
 });
 
 test("a launcher that could not read its own start says nothing, of itself or of what it succeeds", () => {
-  const argv = [SELF.path, "--acp", STAND_IN];
+  const argv = [SELF.path, "--agy", STAND_IN];
   expect(
     withLauncherFlags(argv, {
       wrapper: [],
@@ -105,18 +105,18 @@ test("a launcher that could not read its own start says nothing, of itself or of
 
 test("a launcher that succeeds nothing says only who it is", () => {
   expect(
-    withLauncherFlags([SELF.path, "--acp", STAND_IN], {
+    withLauncherFlags([SELF.path, "--agy", STAND_IN], {
       wrapper: [],
       self: SELF,
       switches: SWITCHES,
       launcher: LAUNCHER,
     }),
-  ).toEqual([SELF.path, "--acp", "--acp-launcher=4141.9000001", STAND_IN]);
+  ).toEqual([SELF.path, "--agy", "--agy-launcher=4141.9000001", STAND_IN]);
 });
 
 test("the Codex wire is selected by a translator mode, not by an argument of the program", () => {
   expect(nativeAdapterOf([SELF.path, "--codex", STAND_IN], SELF, SWITCHES)).toBe("codex");
   expect(nativeAdapterOf([MULTICALL.path, "pipe", "--codex", STAND_IN], MULTICALL, [])).toBe("codex");
   expect(nativeAdapterOf(["/bin/echo", "--codex"], SELF, SWITCHES)).toBe("claude-stream");
-  expect(nativeAdapterOf([SELF.path, "--acp", STAND_IN, "--codex"], SELF, SWITCHES)).toBe("claude-stream");
+  expect(nativeAdapterOf([SELF.path, "--agy", STAND_IN, "--codex"], SELF, SWITCHES)).toBe("claude-stream");
 });

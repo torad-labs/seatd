@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { createFakeAgy, createSessionHarness } from "./_acp-fake.ts";
+import { createSessionHarness } from "./_acp-fake.ts";
+import { createFakeAgy } from "./_acp-fake-connection.ts";
 import { minimalSessionState } from "./_acp-wakeup-detach-harness.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";

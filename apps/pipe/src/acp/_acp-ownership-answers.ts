@@ -1,6 +1,6 @@
-import { updateEnvelope } from "./_acp-fake.ts";
-import { SERVE } from "./_acp-ownership-agent.ts";
-import { adoptAwaited, agentSaid, isClosed } from "./_acp-ownership-agent-ops.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
+import { drawnCall, SERVE } from "./_acp-ownership-agent.ts";
+import { adoptAwaited, agySaid, reachesAgy } from "./_acp-ownership-agent-ops.ts";
 import type { Call, Step } from "./_acp-ownership-model-ops.ts";
 import {
   CALL_IDS,
@@ -11,9 +11,8 @@ import {
   taskOf,
   type Use,
 } from "./_acp-ownership-run.ts";
-import { awaited } from "./_acp-ownership-waits.ts";
 import { OPEN_CALL } from "./_acp-reconnect-scene.ts";
-import type { JsonRecord } from "./acp.types.ts";
+import type { AgyNews } from "./acp.types.ts";
 
 /*
  * What `agy` answers of a call in a run of the ownership model (`_acp-ownership-model.ts`), and Desktop's next prompt
@@ -24,7 +23,7 @@ import type { JsonRecord } from "./acp.types.ts";
 /** How `agy` answers a use: left running as the task of a step, done, or failed. */
 type Outcome = Step | "done" | "failed";
 
-function answerOf(callId: string, as: Outcome): JsonRecord {
+function answerOf(callId: string, as: Outcome): AgyNews {
   let status = "completed";
   let text = "done";
   if (as === "failed") {
@@ -33,7 +32,7 @@ function answerOf(callId: string, as: Outcome): JsonRecord {
   } else if (as !== "done") {
     text = `Tool is running as a background task with task id: ${taskOf(as)}\nTask Description: ${SERVE}`;
   }
-  return updateEnvelope({
+  return updateOf({
     sessionUpdate: "tool_call_update",
     toolCallId: callId,
     status,
@@ -75,10 +74,13 @@ async function answered(run: Run, use: Use, as: Outcome): Promise<void> {
     use.leftAt = as;
     settleLaunch(run, use, as);
   }
-  await agentSaid(run, use.connection, answerOf(use.callId, as));
+  await agySaid(run, use.connection, answerOf(use.callId, as));
 }
 
-/** `agy` answers the call's newest use, which it has not answered yet. */
+/**
+ * `agy` answers the call's newest use, which it has not answered yet. The answer is a record in its transcript, which
+ * may be read after the Stop that ended the `agy` that wrote it.
+ */
 async function answerUse(run: Run, call: Call, as: Outcome): Promise<void> {
   const connection = openConnection(run);
   if (connection === undefined) {
@@ -108,12 +110,9 @@ async function answerPrior(run: Run, call: Call, as: Step | "done"): Promise<voi
   await answered(run, prior, as);
 }
 
-/** Something `agy` says that the translator draws nothing of: once it is taken in, so is all `agy` said before it. */
-const HEARD: JsonRecord = updateEnvelope({ sessionUpdate: "fixture_heard" });
-
 /**
  * Desktop's next prompt on the open connection, once its turn has ended. `agy` leaves it open on call `b`, as it does
- * every prompt: the id's next use, whose row is waited for until the translator has taken that draw in.
+ * every prompt: the id's next use.
  */
 async function nextPrompt(run: Run): Promise<void> {
   const connection = openConnection(run);
@@ -121,22 +120,18 @@ async function nextPrompt(run: Run): Promise<void> {
     skipped(run, "no connection is open with its turn over");
     return;
   }
-  const { desk } = connection;
-  const taken = await run.stage.prompts();
-  const cannot = async (): Promise<boolean> => desk.desk.isOver() || (await isClosed(connection));
-  desk.desk.say("next");
-  const what = "Desktop's next prompt to reach the agent";
-  if (!(await awaited(run, { what, has: async () => (await run.stage.prompts()) > taken, cannot }))) {
-    skipped(run, "the prompt never reached the agent");
+  if (!(await reachesAgy(run, connection, "next"))) {
+    skipped(run, "the prompt never reached agy");
     return;
   }
   connection.isTurnOpen = true;
+  connection.hasAgy = true;
   const drawn = { callId: OPEN_CALL, connection, isAnswered: false, isCutOff: false, leftAt: undefined };
   const use: Use = { n: run.uses.length, ...drawn };
   run.uses.push(use);
   adoptAwaited(run, use);
   run.attributing = use;
-  await agentSaid(run, connection, HEARD);
+  await agySaid(run, connection, drawnCall(OPEN_CALL));
 }
 
 export type { Outcome };

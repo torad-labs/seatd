@@ -3,14 +3,14 @@ import { startJob } from "./_acp-stop-commands.ts";
 import { isPlainError, isSuccess, listsFrom, replyTo, type StopReply } from "./_acp-stop-frames.ts";
 import { notingCommand } from "./_acp-stop-jobs.ts";
 import { agyState, control, type Session, type Started, stopReply } from "./_acp-stop-scene.ts";
-import { cancelsOf, spawnSubagent } from "./_acp-stop-session-scene.ts";
+import { cancelsOf, spawnSubagent, subagentSteps } from "./_acp-stop-session-scene.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, wireObject } from "./acp-json.policy.ts";
+import { arrayField, isJsonRecord } from "./acp-json.policy.ts";
 
 /*
- * Stop of a subagent's row, as a product test drives it (`acp-stop-product-subagent.integration.test.ts`). Only
- * `agy` can tell that a subagent ended, so the stand-in runs each one under a script: it tells the end the moment it
- * is cancelled, tells it more than once, or tells nothing until the test cues it (`_acp-fake-agy-subagents.ts`).
+ * Stop of a subagent's row, as a product test drives it (`acp-stop-product-subagent.integration.test.ts`). A subagent
+ * learns that it is to go no further at its next step, and only then has it ended. The stand-in runs one that goes on
+ * by itself, and tells its end twice, or one that takes no step until the test cues it (`_acp-fake-agy-subagents.ts`).
  * Desktop ends a row the moment its Stop is answered with success, so the answer is held to what `agy` had told by
  * then, and the rest of the session's work, another subagent and a command, to having been left alone.
  */
@@ -21,18 +21,17 @@ const WRITER = "33333333-3333-4333-8333-333333333333";
 /** A subagent the stand-in runs, with Desktop's row for it. */
 interface Subagent {
   readonly name: string;
-  readonly callId: string;
-  readonly conversationId: string;
+  readonly conversation: string;
   readonly row: string;
 }
 
 interface SubagentSpec {
   readonly name: string;
   readonly callId: string;
-  readonly conversationId: string;
+  readonly conversation: string;
   readonly prompt: string;
-  /** How many times it tells its end the moment it is cancelled; none, to tell nothing until it is cued. */
-  readonly confirmsOnCancel: number;
+  /** It goes on by itself; otherwise it takes no step until it is cued. */
+  readonly isBusy: boolean;
 }
 
 /** What runs in the session when Stop is pressed: the subagent it is pressed on, another, and a command. */
@@ -42,8 +41,6 @@ interface Crew {
   readonly job: Started;
   /** Where Desktop's frames stood before any Stop was pressed. */
   readonly from: number;
-  /** How many cancels `agy` had been sent by then: the session cancels its own setup notice as it opens. */
-  readonly cancels: number;
 }
 
 /** A Stop pressed on a subagent while `agy` has told nothing of its end. */
@@ -52,82 +49,54 @@ interface UnconfirmedStop {
   readonly requestId: string;
 }
 
-/** `agy` spawns a subagent, begins its transcript and names its conversation over ACP; it runs under its script. */
+/** `agy` starts a subagent in a conversation of its own. */
 async function runSubagent(session: Session, spec: SubagentSpec): Promise<Subagent> {
-  const { name, callId, conversationId, prompt, confirmsOnCancel } = spec;
-  const row = await spawnSubagent(session, { callId, prompt });
+  const { name, callId, conversation, prompt, isBusy } = spec;
+  const { row, step } = await spawnSubagent(session, { callId, prompt });
   const agy = await session.world.agy();
-  const record = wireObject([
-    ["step_index", 0],
-    ["type", "USER_INPUT"],
-    ["content", prompt],
-  ]);
-  await agy.cue({ cue: "transcript", sessionId: conversationId, record });
-  await agy.cue({ cue: "subagent", callId, conversationId, confirmsOnCancel });
-  return { name, callId, conversationId, row };
+  await agy.cue({ cue: "subagent", step, conversation, prompt, isBusy });
+  return { name, conversation, row };
 }
 
 /**
- * A command that notes any signal it is sent, a subagent that would tell its end if it were cancelled, and the
- * subagent Stop will be pressed on, which tells its end `confirmsOnCancel` times the moment it is cancelled.
+ * A command that notes any signal it is sent, a subagent that works on, and the subagent Stop will be pressed on, which
+ * works on too when it `isBusy`.
  */
-async function startCrew(session: Session, confirmsOnCancel: number): Promise<Crew> {
+async function startCrew(session: Session, isBusy: boolean): Promise<Crew> {
   const job = await startJob(session, { name: "builder", command: notingCommand(session.world) });
   const sibling = await runSubagent(session, {
     name: "the writer",
     callId: "sub-docs",
-    conversationId: WRITER,
+    conversation: WRITER,
     prompt: "Write the docs",
-    confirmsOnCancel: 1,
+    isBusy: true,
   });
   const target = await runSubagent(session, {
     name: "the reviewer",
     callId: "sub-review",
-    conversationId: REVIEWER,
+    conversation: REVIEWER,
     prompt: "Review the changes",
-    confirmsOnCancel,
+    isBusy,
   });
-  const cancels = (await cancelsOf(session)).length;
-  return { target, sibling, job, from: session.world.frames.length, cancels };
+  return { target, sibling, job, from: session.world.frames.length };
 }
 
-function countOf(record: JsonRecord | undefined, key: string): number {
-  const count = record?.[key];
-  if (typeof count === "number") {
-    return count;
-  }
-  return 0;
-}
-
-/** How often `agy` was sent a cancel for the subagent, and how often it has told the subagent's end. */
-async function sentTo(
-  session: Session,
-  subagent: Subagent,
-): Promise<{ readonly cancels: number; readonly confirmations: number }> {
+/** How often the subagent has told its end. */
+async function endsTold(session: Session, subagent: Subagent): Promise<number> {
   const known = arrayField(await agyState(session), "subagents")
     .filter(isJsonRecord)
-    .find((candidate) => candidate.conversationId === subagent.conversationId);
-  return { cancels: countOf(known, "cancels"), confirmations: countOf(known, "confirmations") };
+    .find((candidate) => candidate.conversation === subagent.conversation);
+  return Number(known?.timesEnded);
 }
 
-/** Waits for the subagent's cancel to have reached `agy`. */
-async function cancelled(session: Session, subagent: Subagent): Promise<void> {
-  await session.world.until({
-    what: `agy cancelling ${subagent.name}`,
-    settled: async () => (await sentTo(session, subagent)).cancels > 0,
-  });
-}
-
-/** `agy` tells the subagent's end now: late when nothing was told yet, and over again when it was. */
-async function tellEnd(session: Session, subagent: Subagent): Promise<void> {
-  const agy = await session.world.agy();
-  await agy.cue({ cue: "confirm", conversationId: subagent.conversationId });
+/** The subagent takes its next step: it ends there when it is to go no further, and tells its end again when it had. */
+async function takesStep(session: Session, subagent: Subagent): Promise<void> {
+  await subagentSteps(session, subagent.conversation);
 }
 
 /**
  * Names what the Stop did to the work it was not pressed on. The command was neither ended nor signalled, the other
- * subagent was never cancelled, neither row was told an end or left out of a list Desktop was sent, and since the
- * crew began `agy` was sent no cancel but for the subagent Stop was pressed on.
+ * subagent was not told to go no further, and neither row was told an end or left out of a list Desktop was sent.
  */
 async function bystanderFaults(session: Session, crew: Crew): Promise<readonly string[]> {
   const { target, sibling, job } = crew;
@@ -145,12 +114,8 @@ async function bystanderFaults(session: Session, crew: Crew): Promise<readonly s
       faults.push(`${name}'s row was left out of a list Desktop was sent`);
     }
   }
-  if ((await sentTo(session, sibling)).cancels > 0) {
-    faults.push(`${sibling.name} was cancelled with no Stop pressed on it`);
-  }
-  const sent = (await cancelsOf(session)).slice(crew.cancels);
-  for (const stray of sent.filter((id) => id !== target.conversationId)) {
-    faults.push(`agy was sent a cancel for ${stray}, which Stop was not pressed on`);
+  for (const stray of (await cancelsOf(session)).filter((id) => id !== target.conversation)) {
+    faults.push(`the subagent of ${stray} was told to go no further, and Stop was not pressed on it`);
   }
   return faults;
 }
@@ -199,11 +164,11 @@ async function unconfirmedFaults(session: Session, pressed: UnconfirmedStop): Pr
   ) {
     faults.push(`${target.name}'s row was not listed again after its Stop was refused`);
   }
-  if ((await sentTo(session, target)).confirmations > 0) {
+  if ((await endsTold(session, target)) > 0) {
     faults.push(`${target.name}'s end had been told: this Stop is not one agy left unconfirmed`);
   }
   return faults;
 }
 
 export type { Crew };
-export { bystanderFaults, cancelled, sentTo, startCrew, tellEnd, unconfirmedFaults };
+export { bystanderFaults, endsTold, startCrew, takesStep, unconfirmedFaults };

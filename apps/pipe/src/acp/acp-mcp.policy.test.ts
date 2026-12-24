@@ -2,14 +2,14 @@ import { expect, test } from "bun:test";
 import { parseClaudeArgs } from "./acp-args.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import {
-  acpMcpServersOf,
+  agyMcpServersOf,
   parseDesktopMcpServers,
   parseInitializeMcpRequest,
   sessionCardServerNamesOf,
   withLaunchMcpConfigs,
 } from "./acp-mcp.policy.ts";
 
-test("converts stdio env and http headers to ACP name-value pairs and bridges sdk servers", () => {
+test("converts stdio env and http headers to name-value pairs and bridges sdk servers", () => {
   const parsed = parseDesktopMcpServers(
     wireObject([
       [
@@ -36,11 +36,11 @@ test("converts stdio env and http headers to ACP name-value pairs and bridges sd
   expect(parsed.sdkNames).toEqual(["ccd_session", "ccd_view"]);
   expect(parsed.allNames).toEqual(["localTools", "remoteApi", "ccd_session", "ccd_view"]);
 
-  const acpServers = acpMcpServersOf(parsed, {
+  const agyServers = agyMcpServersOf(parsed, {
     urlPrefix: "http://127.0.0.1:43210/mcp",
     token: "bridge-secret",
   });
-  expect(acpServers).toEqual([
+  expect(agyServers).toEqual([
     {
       name: "localTools",
       command: "/usr/local/bin/mcp-tool",

@@ -8,6 +8,8 @@ import {
   startHooksScene,
   userLine,
 } from "./_acp-hooks-scene.ts";
+import { OFFERED_MODELS } from "./_acp-model-config.ts";
+import { openingAfter } from "./_acp-start-hold.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpSessionDeps, JsonRecord } from "./acp.types.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
@@ -48,12 +50,7 @@ function sceneOf(answers: Readonly<Record<string, HookAnswer>>): Scene {
     },
     wrapDeps: (deps: AcpSessionDeps): AcpSessionDeps => ({
       ...deps,
-      startAgy: async (
-        ...args: Parameters<AcpSessionDeps["startAgy"]>
-      ): ReturnType<AcpSessionDeps["startAgy"]> => {
-        await open.promise;
-        return await deps.startAgy(...args);
-      },
+      startAgy: openingAfter(deps.startAgy, () => open.promise),
     }),
   });
   return { scene, openAgy: open.resolve };
@@ -97,7 +94,7 @@ async function sendNow(scene: HooksScene, requestId: string, uuid: string): Prom
 
 function promptsOf(scene: HooksScene): readonly string[] {
   return scene.agy.calls
-    .filter((call) => call.method === "session/prompt")
+    .filter((call) => call.method === "prompt")
     .map((call) => JSON.stringify(call.params.prompt));
 }
 
@@ -152,5 +149,23 @@ test("Send now on a taken message sent at priority now, after Send now on anothe
   ];
   await finish(found, 2);
   expect(outcomes).toEqual(["applied", "too_late"]);
-  expect(found.scene.agy.calls.filter((call) => call.method === "session/cancel")).toHaveLength(1);
+  expect(found.scene.agy.calls.filter((call) => call.method === "stop")).toHaveLength(1);
+});
+
+test("a message its hooks refused is answered before one sent now behind a model change, to which the taken message yields", async () => {
+  const urgent = "the urgent task";
+  const found = sceneOf({ [OTHER]: BLOCK });
+  const { scene } = found;
+  await sendBoth(scene, { taken: {}, other: {} });
+  scene.stdin.push(controlLine("model-1", { subtype: "set_model", model: OFFERED_MODELS[1]?.desktop ?? "" }));
+  scene.stdin.push(userLine("u-urgent", urgent, NOW));
+  await waitUntil(
+    () => scene.runs.some((run) => run.payload.prompt === urgent),
+    "the urgent message's hook runs",
+  );
+  await Bun.sleep(SETTLE_MS);
+  // The taken message is given in the urgent one's turn.
+  await finish(found, 2);
+  const answered = scene.harness.emitted.filter((line) => line.type === "result");
+  expect(answered.map((line) => line.user_message_uuid)).toEqual(["u-other", "u-urgent"]);
 });

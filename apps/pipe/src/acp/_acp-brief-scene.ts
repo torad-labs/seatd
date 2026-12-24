@@ -1,6 +1,7 @@
-import { controlLine, createFakeAgy, createLineStream, type FakeAgy, ROSTER_RESULT } from "./_acp-fake.ts";
-import type { AcpAnswer, AcpSessionDeps, JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { controlLine, createLineStream } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
+import type { AcpSessionDeps, AgentAnswer, JsonRecord } from "./acp.types.ts";
+import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
@@ -48,9 +49,6 @@ const MANIFESTS = wireObject([
   ["ccd_view", { toolsListResult: { tools: [{ name: "show_pane", description: "Shows a pane." }] } }],
 ]);
 const MODEL_IDS = ["claude-fable-5-2", "claude-opus-5-5"];
-const NATIVE_HELLO: JsonRecord = {
-  agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } },
-};
 
 function initLine(sdkMcpServers: readonly string[] = ["ccd_session"]): JsonRecord {
   return controlLine("init-1", {
@@ -66,11 +64,6 @@ function userLine(uuid: string, content: string): JsonRecord {
   return { type: "user", uuid, message: { role: "user", content } };
 }
 
-function appendOf(params: JsonRecord | undefined): string | undefined {
-  const meta = recordField(params, "_meta");
-  return stringField(recordField(recordField(meta, "antigravity"), "systemPrompt"), "append");
-}
-
 function callsOf(agy: FakeAgy, method: string): readonly JsonRecord[] {
   return agy.calls.filter((call) => call.method === method).map((call) => call.params);
 }
@@ -82,16 +75,18 @@ function promptTextOf(params: JsonRecord | undefined): string {
     .join("");
 }
 
-/** An `agy` that takes every open, ends every turn at once, and says whether it takes an appended system prompt. */
-function plainAgy(hello: JsonRecord = NATIVE_HELLO): FakeAgy {
-  return createFakeAgy((method): AcpAnswer => {
-    if (method === "initialize") {
-      return { kind: "result", result: hello };
-    }
-    if (method === "session/new" || method === "session/resume") {
+/** What a prompt told `agy` beside the person's words. */
+function contextOf(params: JsonRecord | undefined): string {
+  return arrayField(params, "context").join("\n");
+}
+
+/** An `agy` that takes every open and ends every turn at once. */
+function plainAgy(): FakeAgy {
+  return createFakeAgy((method): AgentAnswer => {
+    if (method === "open" || method === "reopen") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       return { kind: "result", result: { stopReason: "end_turn" } };
     }
     return { kind: "result", result: {} };
@@ -126,12 +121,11 @@ function missingFrom(text: string | undefined): readonly string[] {
 export {
   APPEND_PROMPT,
   ARGV,
-  appendOf,
   callsOf,
+  contextOf,
   initLine,
   MODEL_IDS,
   missingFrom,
-  NATIVE_HELLO,
   plainAgy,
   promptTextOf,
   runLines,

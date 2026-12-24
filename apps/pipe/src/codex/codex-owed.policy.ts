@@ -104,7 +104,7 @@ function stoppedSplitOf(jsonl: string | undefined): StoppedSplit {
   return { head, headLastUuid: lastUuidOfTranscript(head), stopped };
 }
 
-/** Codex still uses the transcript itself to carry any unshown peer turns; it has no separate ACP recovery. */
+/** Codex still uses the transcript itself to carry any unshown peer turns; it has no separate recovery as `agy` has. */
 function codexHandoffOf(
   existing: string | undefined,
   options: {

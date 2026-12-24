@@ -20,7 +20,7 @@ import {
  *   `schedule` call's own arguments say (`drawer.scheduleKindOf`); `agy`'s description of the task is read only for a
  *   task no call is known for;
  * - an end read of a subagent a Desktop stop was made of ends nothing. `agy` sends a subagent's report when it has
- *   finished and when it asks for guidance, and nothing tells the two apart, so after a stop only ACP says the
+ *   finished and when it asks for guidance, and nothing tells the two apart, so after a stop only the driver says the
  *   subagent ended (`acp-turn-stop.service.ts`). What it said is drawn as its word, and the row stays;
  * - a report of a name that identifies no one invocation of this connection (`acp-wakeup-quarantine.service.ts`)
  *   is set aside before any of the above: it is drawn on no row, ends none, and is kept for no later task;
@@ -33,7 +33,7 @@ const HELD_LIMIT = 64;
 
 interface TaskReports {
   /**
-   * The live connection the names below belong to, by its own number (`AcpConnection.generation`); none when it
+   * The live connection the names below belong to, by its own number (`AgyConnection.generation`); none when it
    * gives none. Each connection has rows of its own, and reads its ends anew.
    */
   generation: string | undefined;

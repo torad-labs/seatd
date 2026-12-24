@@ -18,7 +18,7 @@ function subjectsOf(trace: Trace): readonly string[] {
   return sendNowViolations(trace).map(({ subject }) => subject);
 }
 
-test("Send now owes no stop to an unread retry lost through its final steer, whether or not the next message is taken", async () => {
+test("Send now owes no stop to an unread retry lost with its agy, and owes it to one agy still has", async () => {
   const run = await runModel(
     [
       { kind: "user", priority: "later" },
@@ -28,16 +28,16 @@ test("Send now owes no stop to an unread retry lost through its final steer, whe
       { kind: "user" },
       { kind: "slow_open", isSlow: true },
       { kind: "user", priority: "later" },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
       { kind: "send_now", pick: 0 },
     ],
-    { ...DEFAULT_FLAGS, effort: "low", isLostCopyRead: false, agentVariant: "steer_done" },
+    { ...DEFAULT_FLAGS, effort: "low" },
   );
   const { trace } = run;
-  expect(trace.findLast((event) => event.kind === "prompt")).toMatchObject({
-    message: "user-4",
-    joined: ["user-2", "user-3"],
-  });
+  // The retry goes behind the moved message; the steer, never given to `agy`, joins them as one just sent does.
+  const [moved, steer] = trace.filter((event) => event.kind === "prompt").slice(-2);
+  expect(moved).toMatchObject({ message: "user-4", joined: ["user-2"] });
+  expect(steer).toMatchObject({ message: "user-3" });
   expect(unexcused(run)).toEqual([]);
 
   const press = trace.findLastIndex((event) => event.kind === "control");
@@ -45,12 +45,14 @@ test("Send now owes no stop to an unread retry lost through its final steer, whe
   if (pressed?.kind !== "control" || pressed.atPress?.taken !== "user-2") {
     throw new Error("Send now was not pressed with user-2 taken");
   }
-  const { queue } = pressed.atPress;
-  const untaken: TraceEvent = {
-    ...pressed,
-    atPress: { ...pressed.atPress, queue: ["user-2", ...queue], taken: undefined },
-  };
-  expect(subjectsOf(trace.with(press, untaken))).toEqual([]);
+  const running: TraceEvent = { ...pressed, atPress: { ...pressed.atPress, taken: undefined } };
+  // With its `agy` lost and nothing given since, the turn before owes none either, but on an `agy` still there it does.
+  const lost = trace.with(press, running);
+  expect(subjectsOf(lost)).toEqual([]);
+  const kept = lost.filter(
+    (event) => !((event.kind === "exited" || event.kind === "closed") && event.launch === 0),
+  );
+  expect(subjectsOf(kept)).toEqual([NOT_STOPPED]);
 });
 
 test("a stop that leaves no sign is owed no more once a second Send now finds the turn over", async () => {
@@ -58,12 +60,12 @@ test("a stop that leaves no sign is owed no more once a second Send now finds th
     { kind: "user" },
     { kind: "read", isCut: false },
     { kind: "user" },
-    { kind: "exit", isPromptFirst: false },
+    { kind: "exit" },
     { kind: "slow_open", isSlow: true },
-    { kind: "exit", isPromptFirst: false },
+    { kind: "exit" },
     { kind: "user", priority: "later" },
     { kind: "send_now", pick: 0 },
-    { kind: "exit", isPromptFirst: false },
+    { kind: "exit" },
     { kind: "send_now", pick: 0 },
   ]);
   expect(run.trace.filter((event) => event.kind === "control")).toMatchObject([
@@ -83,8 +85,6 @@ function sentNow(uuid: string): readonly TraceEvent[] {
   return [{ kind: "control", id: "d-1", request }, answer("d-1", { outcome: "applied" })];
 }
 
-/** `agy` let go of a prompt it had taken. */
-const LET_GO = { ending: "cancelled" } as const;
 /** The `agy` running `user-2`'s turn exits. */
 const LOST: readonly TraceEvent[] = [
   { kind: "exited", launch: 0 },
@@ -92,13 +92,14 @@ const LOST: readonly TraceEvent[] = [
 ];
 
 /**
- * `user-2`, steered into `user-1`'s turn, is given again as a turn of its own. `steered` is how its first prompt ended,
- * `before` what comes before Send now on `user-3`, which is `applied`, and `after` what follows.
+ * `user-2`, steered into `user-1`'s turn, is given again as a turn of its own: `agy` let go of it unread at that turn's
+ * end, or was not given it by then (`isUngiven`). `before` is what comes before Send now on `user-3`, which is
+ * `applied`, and `after` what follows.
  */
 function pressedInTurn(
-  steered: Pick<Extract<TraceEvent, { readonly kind: "prompt_end" }>, "ending" | "isAtDoor">,
   before: readonly TraceEvent[],
   after: readonly TraceEvent[],
+  { isUngiven }: { readonly isUngiven: boolean } = { isUngiven: false },
 ): Trace {
   return [
     { kind: "opened", launch: 0 },
@@ -107,9 +108,9 @@ function pressedInTurn(
     { kind: "read", launch: 0, prompt: 1, isCut: false },
     { kind: "user", uuid: "user-2" },
     { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
-    { kind: "prompt_end", prompt: 1, ending: "done" },
-    { kind: "prompt_end", prompt: 2, ...steered },
-    result("user-1"),
+    { kind: "prompt_end", prompt: 1, ending: "cancelled" },
+    { kind: "prompt_end", prompt: 2, ending: "cancelled", isUngiven },
+    result("user-1", true),
     { kind: "prompt", launch: 0, prompt: 3, message: "user-2" },
     ...before,
     { kind: "user", uuid: "user-3" },
@@ -148,24 +149,23 @@ const ANSWERED_FIRST: readonly TraceEvent[] = [
 
 test("a lost turn whose message agy had let go of before is reported as not stopped only if it goes on", () => {
   const runs = [JOINED_NEXT, RUN_AGAIN, ANSWERED_FIRST].map((after) =>
-    subjectsOf(pressedInTurn(LET_GO, LOST, after)),
+    subjectsOf(pressedInTurn(LOST, after)),
   );
   expect(runs).toEqual([[], [NOT_STOPPED], [NOT_STOPPED]]);
 });
 
 test("a turn agy still ran as Send now was pressed owes the stop, though it then ends with no result by itself", () => {
   const ownEnd: Trace = [
-    { kind: "prompt_end", prompt: 3, ...LET_GO },
+    { kind: "prompt_end", prompt: 3, ending: "cancelled" },
     { kind: "prompt", launch: 0, prompt: 4, message: "user-3", joined: ["user-2"] },
     { kind: "prompt_end", prompt: 4, ending: "done" },
     result("user-3"),
   ];
-  expect(subjectsOf(pressedInTurn(LET_GO, [], ownEnd))).toEqual([NOT_STOPPED]);
+  expect(subjectsOf(pressedInTurn([], ownEnd))).toEqual([NOT_STOPPED]);
 });
 
-test("a lost turn owes the stop though it goes no further, when its message was only turned away at the door before", () => {
-  const turnedAway = { ending: "refused", isAtDoor: true } as const;
-  expect(subjectsOf(pressedInTurn(turnedAway, LOST, JOINED_NEXT))).toEqual([NOT_STOPPED]);
+test("a lost turn owes the stop though it goes no further, when agy was not given its message before", () => {
+  expect(subjectsOf(pressedInTurn(LOST, JOINED_NEXT, { isUngiven: true }))).toEqual([NOT_STOPPED]);
 });
 
 test("a lost turn owes the stop though it goes no further, when its message was given before in that turn alone", () => {

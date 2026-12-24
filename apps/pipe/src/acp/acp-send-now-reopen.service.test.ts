@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { controlLine, findControlReply } from "./_acp-fake.ts";
+import type { FakeAgy } from "./_acp-fake-connection.ts";
 import {
   commandHook,
   type HookAnswer,
@@ -20,7 +21,7 @@ import {
   TURN_END,
 } from "./_acp-stop-reopen-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 
 /*
  * Send now as a message sent at priority "now" while `agy` is opened again to be given a lost turn's prompt again, with
@@ -53,10 +54,9 @@ function sendMode(
   scene.stdin.push(controlLine(id, { subtype: "set_permission_mode", mode }));
 }
 
-function modeIdsOf(
-  calls: readonly { readonly method: string; readonly params: JsonRecord }[],
-): readonly unknown[] {
-  return calls.filter((call) => call.method === "session/set_mode").map((call) => call.params.modeId);
+/** Whether each prompt `agy` was given told it to plan and change nothing. */
+function plansOf(agy: FakeAgy): readonly unknown[] {
+  return agy.calls.filter((call) => call.method === "prompt").map((call) => call.params.isPlan);
 }
 
 test("a priority now message with hooks and a queued mode during a reopen stops the resent turn, and runs under that mode", async () => {
@@ -80,7 +80,7 @@ test("a priority now message with hooks and a queued mode during a reopen stops 
   expect(findControlReply(scene.harness.emitted, "plan")).toMatchObject({
     response: { subtype: "success" },
   });
-  expect(modeIdsOf(next.calls).at(-1)).toBe("plan");
+  expect(plansOf(next)).toEqual([true]);
 });
 
 test("a priority now message without hooks and a queued mode during a reopen stops the resent turn", async () => {
@@ -118,9 +118,7 @@ test("hooks that block a priority now message during a reopen leave the resent t
   await scene.running;
   expect(promptsOf(next)).toEqual([expect.stringContaining("first task")]);
   expect(resultsOf(scene.harness.emitted)).toEqual([done("u-1"), done("u-now")]);
-  expect(methodsOf(next).lastIndexOf("session/set_mode")).toBeGreaterThan(
-    methodsOf(next).indexOf("session/prompt"),
-  );
+  expect(plansOf(next)).toEqual([false]);
 });
 
 test("hooks that allow during a reopen stop the resent turn before it is given again, and the message runs next", async () => {
@@ -158,9 +156,9 @@ test("hooks that allow during a reopen stop the resent turn before it is given a
 test("hooks that allow once the reopened agy has the resent prompt cancel that turn there, and the message runs next", async () => {
   const first = scriptedAgy(() => LOST);
   const opens = Promise.withResolvers<void>();
-  const resent = Promise.withResolvers<AcpAnswer>();
+  const resent = Promise.withResolvers<AgentAnswer>();
   const next = scriptedAgy(
-    async (prompt): Promise<AcpAnswer> => {
+    async (prompt): Promise<AgentAnswer> => {
       if (prompt === 1) {
         return await resent.promise;
       }
@@ -179,7 +177,7 @@ test("hooks that allow once the reopened agy has the resent prompt cancel that t
   opens.resolve();
   await waitUntil(() => promptsOf(next).length === 1, "the resent prompt given");
   gate.resolve();
-  await waitUntil(() => methodsOf(next).includes("session/cancel"), "agy told to cancel the resent turn");
+  await waitUntil(() => methodsOf(next).includes("stop"), "agy told to cancel the resent turn");
   resent.resolve(CANCELLED);
   await waitUntil(() => resultsOf(scene.harness.emitted).length > 1, "both messages' results");
   scene.stdin.end();
@@ -224,7 +222,7 @@ test("hooks that allow during a reopen stop the resent turn with no mode change 
 
 test("hooks begun before agy was lost with a queued mode change still stop the resent turn when they allow during the reopen", async () => {
   const dies = Promise.withResolvers<void>();
-  const first = scriptedAgy(async (): Promise<AcpAnswer> => {
+  const first = scriptedAgy(async (): Promise<AgentAnswer> => {
     await dies.promise;
     return LOST;
   });
@@ -245,7 +243,7 @@ test("hooks begun before agy was lost with a queued mode change still stop the r
     },
   });
   await waitUntil(() => promptsOf(first).length === 1, "the first agy given the prompt");
-  scene.stdin.push(userLine("u-2", "later task"));
+  scene.stdin.push(userLine("u-2", "later task", { priority: "later" }));
   sendMode(scene, "plan", "plan");
   scene.stdin.push(NOW);
   await begun.promise;

@@ -1,5 +1,6 @@
 {
   "sender": "\\[Message\\][^\\n]*?\\bsender=(?<sender>[^\\s]+)",
+  "closing": "\\s*</SYSTEM_MESSAGE>\\s*$",
   "taskName": "^[\\w-]+/task-\\d+$",
   "taskExits": {
     "completed": "^Task id \"(?<taskId>[^\"]+)\" finished(?: with result:|\\.)",
@@ -7,6 +8,10 @@
     "stopped": "^Task id \"(?<taskId>[^\"]+)\" was cancell?ed(?: with result:|\\.)"
   },
   "taskExitCode": "Command exited with code (?<exitCode>\\d+)",
+  "idleSubagent": {
+    "sender": "system",
+    "content": "^Subagent (?<subagent>[\\w-]+) has gone idle\\.(?: This was the subagent's most recent response:)?"
+  },
   "oneShotTimer": "^Timer:[^\\n]*?, Prompt:",
   "failureMarks": {
     "header": "\\[Message\\][^\\n]*?\\bstatus=(?:FAILED|ERROR)\\b",

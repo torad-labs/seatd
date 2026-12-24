@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { createFakeAgy, createLineStream, createSessionHarness, ROSTER_RESULT } from "../acp/_acp-fake.ts";
+import { createLineStream, createSessionHarness } from "../acp/_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT } from "../acp/_acp-fake-connection.ts";
 import type { AcpSessionMapping, JsonRecord } from "../acp/acp.types.ts";
 import type { PeerEnv, PeerInboxOptions, PeerOutcome } from "../acp/acp-peer.types.ts";
 import { createPeerDeliveries } from "../acp/acp-peer-inbox.service.ts";
@@ -28,12 +29,12 @@ function backend(
 } {
   const calls: string[] = [];
   const edge = createFakeAgy(async (method, params) => {
-    if (method === "session/new") {
+    if (method === "open") {
       opening.resolve();
       await allowOpen.promise;
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       calls.push(JSON.stringify(params.prompt));
       return { kind: "result", result: { stopReason: "end_turn" } };
     }

@@ -1,6 +1,7 @@
-import { createFakeAgy, type FakeAgy } from "../acp/_acp-fake.ts";
-import type { AcpAnswer, JsonRecord } from "../acp/acp.types.ts";
+import type { JsonRecord } from "../acp/acp.types.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
+import { createFakeRpc, type FakeRpc } from "./_codex-fake-rpc.ts";
+import type { CodexAnswer } from "./codex-connection.types.ts";
 
 /*
  * Codex's app-server at the test edge, with the turn lifecycle codex-cli 0.170.0 has: a turn `turn/start` names is not
@@ -13,14 +14,14 @@ import { recordField, stringField } from "../acp/acp-json.policy.ts";
 /** Codex 0.170.0's refusal of `turn/interrupt` for a turn it is not running. */
 const NO_ACTIVE_TURN = { code: -32_600, message: "no active turn to interrupt" } as const;
 
-interface FakeCodex extends FakeAgy {
+interface FakeCodex extends FakeRpc {
   /** Sends `turn/started` for `turnId` now, unless it already started or ended. */
   startTurn(turnId: string): void;
   /** Whether Codex has said `turn/started` for `turnId`. */
   hasStarted(turnId: string): boolean;
 }
 
-type Responder = (method: string, params: JsonRecord, codex: FakeCodex) => Promise<AcpAnswer> | AcpAnswer;
+type Responder = (method: string, params: JsonRecord, codex: FakeCodex) => Promise<CodexAnswer> | CodexAnswer;
 
 interface FakeCodexOptions {
   /** `turn/started` is sent only when the test calls `startTurn`; a turn the test ends first never started. */
@@ -48,7 +49,7 @@ function createFakeCodex(respond: Responder, options?: FakeCodexOptions): FakeCo
       setTimeout(() => codex?.startTurn(turnId), 0);
     }
   };
-  const agy = createFakeAgy(async (method, params): Promise<AcpAnswer> => {
+  const agy = createFakeRpc(async (method, params): Promise<CodexAnswer> => {
     const turnId = stringField(params, "turnId") ?? "";
     if (method === "turn/interrupt" && !running.has(turnId)) {
       return { kind: "refused", ...NO_ACTIVE_TURN };

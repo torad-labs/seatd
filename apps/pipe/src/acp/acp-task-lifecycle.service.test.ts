@@ -104,12 +104,12 @@ test("a workflow run agy leaves running is one task of its kind, until agy answe
     name: "run_workflow",
     rawInput: wireObject([["Description", "Audit"]]),
   };
-  scene.drawer.onUpdate({ sessionUpdate: "tool_call", ...call }, "acp");
+  scene.drawer.onUpdate({ sessionUpdate: "tool_call", ...call }, "driver");
   drawTranscriptResult(scene, { id: "run-1", step: STEP_A });
   const [row] = rowsOf(scene, taskName(STEP_A));
   expect(listedRows(scene)).toEqual([row ?? ""]);
   expect(scene.drawer.taskToStop(row ?? "")).toMatchObject({ kind: "workflow" });
-  scene.drawer.onAcpUpdateOutsideTurn({
+  scene.drawer.onUpdateOutsideTurn({
     sessionUpdate: "tool_call_update",
     toolCallId: "run-1",
     status: "completed",

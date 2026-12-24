@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { ELICITATION_PARAMS, PERMISSION_PARAMS } from "./_acp-agent-surface-rows.ts";
+import { choiceQuestion, commandAsk } from "./_acp-agent-surface-rows.ts";
 import { announced, answered, answersTo, replied, resultsOf, written } from "./_acp-background-turn-scene.ts";
 import { cardRequests, closeTurn, openTurn, quiet } from "./_acp-background-turn-world.ts";
-import { updateEnvelope } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import { wasDrawn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
@@ -18,12 +18,10 @@ import { wireObject } from "./acp-json.policy.ts";
 const STATUS = "git status --short";
 const CLEAN = "nothing to commit, working tree clean";
 const LOOKING = "Let me look at the tree first.";
-/** The ids `agy` gives its requests in these tests. */
-const ASK_ID = 4000;
 /** A card of each kind `agy` can ask Desktop to show: leave to run a call, and a question. */
 const CARDS = [
-  { name: "permission", method: "session/request_permission", params: PERMISSION_PARAMS },
-  { name: "question", method: "elicitation/create", params: ELICITATION_PARAMS },
+  { name: "permission", news: commandAsk("ask-1") },
+  { name: "question", news: choiceQuestion("ask-1") },
 ] as const;
 
 function resultCount(emitted: readonly JsonRecord[]): number {
@@ -55,7 +53,7 @@ for (const card of CARDS) {
   test(`a reply does not end the turn while a ${card.name} card is open; answering it does`, async () => {
     const { world, lines } = await openTurn();
     try {
-      world.agy.emit({ jsonrpc: "2.0", id: ASK_ID, method: card.method, params: card.params });
+      world.agy.emit(card.news);
       await waitUntil(() => cardRequests(world.harness.emitted).length === 1, `the ${card.name} card`);
       await replied(world, lines, "Waiting on your answer.");
       await quiet(world);
@@ -85,7 +83,7 @@ test("text agy writes before a call in the same step is not taken for its reply"
   const { world, lines } = await openTurn();
   try {
     world.agy.emit(
-      updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: LOOKING } }),
+      updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: LOOKING } }),
     );
     await waitUntil(() => wasDrawn(world, LOOKING), "the text drawn");
     written(world, lines.plan([STATUS], LOOKING));

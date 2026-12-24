@@ -20,20 +20,12 @@ import { FIRST_STEP, LAST_STEP, LATER_STEP, type ModelOp, type Step } from "./_a
  * records the same row, a record changed under a start at work. Each has an opening here that plays the set-up with
  * its own parts drawn at random; the rest of the run is as random as any other. Rows and commands are numbered as
  * they are in a run that begins with the opening.
- *
- * No opening lays a launch to a use `agy` has already answered: within a session an id is one invocation's, and a
- * launch under an answered id is the next use's (`_acp-ownership-agent-ops.ts`). An id used twice with such a launch
- * between is replayed by the named sequences alone.
  */
 
 type Ops = readonly ModelOp[];
 
-function witness(
-  step: Step,
-  shell: { readonly isStubborn?: boolean; readonly isEarly?: boolean } = {},
-): ModelOp {
-  const { isStubborn = false, isEarly = false } = shell;
-  return { kind: "witness", call: "b", step, isEarly, isStubborn };
+function witness(step: Step, isStubborn = false): ModelOp {
+  return { kind: "witness", call: "b", step, isStubborn };
 }
 
 function background(step: Step): ModelOp {
@@ -60,7 +52,7 @@ const leftRunningArb: fc.Arbitrary<Ops> = fc
   .tuple(callArb, stepArb, fc.boolean())
   .map(([call, step, isStubborn]) => {
     const left: ModelOp[] = [
-      { kind: "witness", call, step, isEarly: false, isStubborn },
+      { kind: "witness", call, step, isStubborn },
       { kind: "background", call, step },
     ];
     if (call === "other") {
@@ -70,16 +62,20 @@ const leftRunningArb: fc.Arbitrary<Ops> = fc
   });
 
 /**
- * A turn ends over the call its prompt was left open on, the hook is asked about the id's next use unseen, and the
- * first use's row is stopped.
+ * A turn ends over the call its prompt was left open on, the hook is asked about the id's next use, and the first
+ * use's row is stopped. After Desktop's interrupt `agy` runs nothing until the next prompt.
  */
-const cutOffArb: fc.Arbitrary<Ops> = fc
-  .tuple(turnEndArb, stepArb)
-  .map(([turnEnd, step]): Ops => [turnEnd, witness(step, { isEarly: true }), stop(OPEN_ROW)]);
+const cutOffArb: fc.Arbitrary<Ops> = fc.tuple(turnEndArb, stepArb).map(([turnEnd, step]): Ops => {
+  const usedAgain: ModelOp[] = [witness(step), stop(OPEN_ROW)];
+  if (turnEnd.by === "cancel") {
+    return [turnEnd, { kind: "prompt" }, ...usedAgain];
+  }
+  return [turnEnd, ...usedAgain];
+});
 
 /** A command that runs on through the stop signal is stopped, and `agy` then answers its call as failed. */
 const stubbornFailedArb: fc.Arbitrary<Ops> = stepArb.map(
-  (step): Ops => [witness(step, { isStubborn: true }), stop(0), { kind: "fail", call: "b" }],
+  (step): Ops => [witness(step, true), stop(0), { kind: "fail", call: "b" }],
 );
 
 /** The same command, carried: stopped once, its stop mark gone, and stopped again in the session resumed. */
@@ -87,7 +83,7 @@ const markGoneArb: fc.Arbitrary<Ops> = fc
   .tuple(stepArb, fc.constantFrom("lost" as const, "hidden" as const))
   .map(
     ([step, how]): Ops => [
-      witness(step, { isStubborn: true }),
+      witness(step, true),
       background(step),
       stop(TASK_ROW),
       LOSE,

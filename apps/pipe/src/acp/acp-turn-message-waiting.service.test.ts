@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { replied, resultsOf } from "./_acp-background-turn-scene.ts";
 import { closeTurn, openTurn, settled } from "./_acp-background-turn-world.ts";
-import { controlLine, findControlReply, updateEnvelope } from "./_acp-fake.ts";
+import { controlLine, findControlReply } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import { END_TURN } from "./_acp-model-answers.ts";
 import {
   agyReads,
@@ -12,7 +13,7 @@ import {
   wasDrawn,
 } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 
 /*
  * A person's message Desktop holds while the turn runs (`set_message_waiting`). Desktop's own code says waiting true
@@ -32,26 +33,28 @@ async function messageWaits(world: SteerWorld, id: string, isWaiting: boolean): 
 }
 
 /** A turn whose first prompt `agy` holds, and a second it is given by a steer and holds too until `second` ends. */
-async function steeredTurn(second: PromiseWithResolvers<AcpAnswer>): Promise<{
+async function steeredTurn(second: PromiseWithResolvers<AgentAnswer>): Promise<{
   readonly world: SteerWorld;
-  readonly first: PromiseWithResolvers<AcpAnswer>;
+  readonly first: PromiseWithResolvers<AgentAnswer>;
 }> {
-  const first = Promise.withResolvers<AcpAnswer>();
+  const first = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(first, () => {
     first.resolve(END_TURN);
     return second.promise;
   });
   const world = await startTurn(agy, {
     firstPrompt: first,
-    canSteerTurns: true,
     replySettleMs: NEVER_SETTLES_MS,
   });
   return { world, first };
 }
 
-/** `agy` streams its reply over ACP, then its transcript records the reply step, and the translator reads both. */
+/**
+ * `agy` streams its reply through the driver, then its transcript records the reply step, and the translator reads
+ * both.
+ */
 async function repliesOverBoth(world: SteerWorld, text: string): Promise<void> {
-  world.agy.emit(updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }));
+  world.agy.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }));
   await waitUntil(() => wasDrawn(world, text), "the reply drawn");
   world.wakeup.emit({ kind: "planner", thinking: "", content: text, toolCalls: [], usage: undefined });
   await settled(world);
@@ -59,7 +62,7 @@ async function repliesOverBoth(world: SteerWorld, text: string): Promise<void> {
 
 async function endSteeredTurn(
   world: SteerWorld,
-  prompts: readonly PromiseWithResolvers<AcpAnswer>[],
+  prompts: readonly PromiseWithResolvers<AgentAnswer>[],
 ): Promise<void> {
   for (const prompt of prompts) {
     prompt.resolve(END_TURN);
@@ -73,7 +76,7 @@ async function endSteeredTurn(
  * Says how many results Desktop was given by the reply.
  */
 async function resultsAtTheReplyAfter(line: JsonRecord, reply: string): Promise<number> {
-  const second = Promise.withResolvers<AcpAnswer>();
+  const second = Promise.withResolvers<AgentAnswer>();
   const { world, first } = await steeredTurn(second);
   try {
     await messageWaits(world, "wait-1", true);

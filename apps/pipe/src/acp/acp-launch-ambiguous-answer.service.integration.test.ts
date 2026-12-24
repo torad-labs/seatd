@@ -11,11 +11,11 @@ const TEST_MS = 30_000;
 const BOTH_USES_AND_OTHER = 3;
 
 test(
-  "a launch first witnessed after cancellation cannot answer the next use of the same call id",
+  "a launch first witnessed after agy ended its turn cannot answer the next use of the same call id",
   async () => {
     const played = await playedOver(
       [
-        turnEnded("cancel"),
+        turnEnded("itself"),
         witnessed("b", FIRST_STEP),
         PROMPT,
         witnessed("b", LATER_STEP),

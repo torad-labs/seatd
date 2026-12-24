@@ -22,7 +22,7 @@ test("an open AGY seat follows a changed GPT route and can opt back in without a
   const agy = {
     prefix: "claude-antigravity--",
     translator: TRANSLATOR,
-    translatorArgs: ["--acp"],
+    translatorArgs: ["--agy"],
     standInFlag: "--stands-in-for",
   };
   const codex = { ...agy, prefix: "claude-oai--", translatorArgs: ["--codex"] };
@@ -39,7 +39,7 @@ test("an open AGY seat follows a changed GPT route and can opt back in without a
     host.send(`${INITIALIZE}\n`);
     const running = runPipe(cliArgv(daemon.root, PROGRAM, args), deps);
     await until(() => daemon.reports().length === 1, "started on AGY");
-    expect(host.started[0]?.argv).toContain("--acp");
+    expect(host.started[0]?.argv).toContain("--agy");
     routes.current = [];
     host.send(`${select}\n${AFTER}\n`);
     await until(() => host.started[1]?.read?.join("").includes(AFTER) === true, "message on Claude");
@@ -81,7 +81,7 @@ test("a standalone pipe with no routes at launch reads a newly enabled translato
     });
     host.send(`${INITIALIZE}\n${select}\n${AFTER}\n`);
     await until(() => host.started[1]?.read?.join("").includes(AFTER) === true, "AGY received message");
-    expect(host.started[1]?.argv).toContain("--acp");
+    expect(host.started[1]?.argv).toContain("--agy");
     host.started[1]?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   } finally {
@@ -161,12 +161,12 @@ test("a route result arriving after relay closure cannot answer an unwritten swi
   expect(answers).toEqual(["unwritten"]);
 });
 
-test("rollback to a removed custom ACP translator still advertises a new cancellation scope", async () => {
+test("rollback to a removed custom `agy` translator still advertises a new cancellation scope", async () => {
   const args = [...PROGRAM_ARGS, "--model", TRANSLATOR_MODEL, `--resume=${SESSION_ID}`];
   const custom = {
     prefix: "claude-antigravity--",
     translator: "/custom/translator",
-    translatorArgs: ["--acp"],
+    translatorArgs: ["--agy"],
     standInFlag: "--stands-in-for",
   };
   const pipeSpawn = switchPlan(PROGRAM, args, { modelSwitches: [custom] });

@@ -50,7 +50,7 @@ function basenameOf(argv0: string): string {
  * 1. Invoked via a symlink/binary name (`seatd-daemon`, `seatd-holder`, `seatd-pipe`, `seatd-web`,
  *    `seatd-workflows`, `seatd-attach`, `seatd-send`, `seat`): dispatches without consuming `args[0]`, so
  *    commands like `seat daemon` or `seatd-pipe daemon` treat `"daemon"` as their own operand.
- * 2. Otherwise (e.g. `seatd daemon`, `/proc/<pid>/exe pipe --acp`, `seatd holder`, `seatd web`):
+ * 2. Otherwise (e.g. `seatd daemon`, `/proc/<pid>/exe pipe --agy`, `seatd holder`, `seatd web`):
  *    checks `args[0]` for a built-in process subcommand (`daemon`, `holder`, `pipe`, `web`, `workflows`),
  *    consuming `args[0]`; everything else runs the `seatd` CLI.
  */

@@ -1,4 +1,4 @@
-import { FIRST_STEP, LAST_STEP, LATER_STEP, type ModelOp, type TurnEnd } from "./_acp-ownership-model-ops.ts";
+import { FIRST_STEP, LATER_STEP, type ModelOp, type TurnEnd } from "./_acp-ownership-model-ops.ts";
 import type { Played } from "./_acp-ownership-played.ts";
 import {
   announced,
@@ -6,9 +6,9 @@ import {
   CARRIED,
   DUPLICATED,
   ended,
+  LAUNCHED,
   LEFT,
   LOSE,
-  launchedLate,
   ON_A_NAMED_MACHINE,
   opened,
   REOPEN,
@@ -16,6 +16,7 @@ import {
   restarted,
   stopped,
   turnEnded,
+  usedAgainAfter,
   witnessed,
 } from "./_acp-ownership-sequences.ts";
 import type { FolderOrigin } from "./acp-carried-records.policy.ts";
@@ -49,13 +50,13 @@ const DONE = { answer: "success", ended: 1 } as const;
 const REFUSED = { answer: "refused", ended: 0 } as const;
 
 /**
- * Command 0 is the first use's own, announced before its turn ended over it; command 1 is the id's next use's,
- * announced before `agy` draws that use. The first use's row is stopped as itself, and the next use's command runs on.
+ * Command 0 is the first use's own, announced before its turn ended over it; command 1 is the id's next use's. The
+ * first use's row is stopped as itself, and the next use's command runs on.
  */
 function ownLaunchCutOff(by: TurnEnd, said: string): Control {
   return {
     name: `a command whose own launch was recorded when its turn ${said} is stopped, and the id's next use runs on`,
-    ops: [witnessed("b", FIRST_STEP), turnEnded(by), announced("b", LAST_STEP), stopped(0)],
+    ops: [witnessed("b", FIRST_STEP), turnEnded(by), ...usedAgainAfter(by), stopped(0)],
     comes: { stops: [DONE], running: 1 },
   };
 }
@@ -78,8 +79,9 @@ const CONTROLS: readonly Control[] = [
     // step of its own, runs as command 1 and is left running as that step's task (row 4).
     name: "a call id used again with its name record readable: a later use's own launch is stopped and the first runs on",
     ops: [
+      announced("b", FIRST_STEP),
       ended("b"),
-      launchedLate("b", FIRST_STEP),
+      LAUNCHED,
       opened("b"),
       backgrounded("b", FIRST_STEP),
       opened("b"),

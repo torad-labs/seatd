@@ -10,8 +10,7 @@ import type { ModelOp } from "./_acp-session-model-ops.ts";
 
 const ASK: ModelOp = {
   kind: "ask",
-  method: "session/request_permission",
-  isIdReused: false,
+  ask: "leave",
   isUnread: false,
 };
 

@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
-import { taskRowId, updateEnvelope } from "./_acp-fake.ts";
+import { taskRowId } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import {
   announced,
   COMMAND,
@@ -131,7 +132,7 @@ test("a stop of a command still in the foreground ends its shell, seen to end, a
     // The call's result is still `agy`'s to give: its row ends when that comes, as the stop it was.
     expect(ends()).toEqual([]);
     world.agy.emit(
-      updateEnvelope({
+      updateOf({
         sessionUpdate: "tool_call_update",
         toolCallId: "call-a",
         status: "failed",
@@ -172,7 +173,7 @@ test("a stop of the task agy's transcript told of a call ends its shell and the 
     expect(world.endsOf("call-a")).toEqual(["completed"]);
     // What `agy` says of the call afterwards is no second end of either row. The call shown after it is read after it.
     world.agy.emit(
-      updateEnvelope({
+      updateOf({
         sessionUpdate: "tool_call_update",
         toolCallId: "call-a",
         status: "failed",

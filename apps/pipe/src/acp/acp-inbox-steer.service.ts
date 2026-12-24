@@ -1,20 +1,14 @@
-import type { AcpAnswer } from "./acp.types.ts";
+import type { AgentAnswer } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { isHeldByHooks, isUndecidedByHooks } from "./acp-hook-admission.policy.ts";
-import {
-  finishInboxPrompt,
-  isInboxEntry,
-  isPromptNotAdmitted,
-  readSettled,
-  stillAdmitted,
-} from "./acp-inbox-cancel.service.ts";
+import { finishInboxPrompt, isInboxEntry, readSettled, stillAdmitted } from "./acp-inbox-cancel.service.ts";
 import { stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { isAwaitingRead } from "./acp-prompt-reads.policy.ts";
-import { putBackInQueue, reviseQueued, withdrawFromQueue } from "./acp-scheduler.service.ts";
+import { isStoppedMessage, requeueUntaken } from "./acp-requeue.service.ts";
+import { putBackInQueue, reorderQueue, reviseQueued, withdrawFromQueue } from "./acp-scheduler.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
-import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
-import { stopRefusedSteer } from "./acp-stop-steers.service.ts";
+import { type AcpSessionState, type QueuedAction, trackImmediate } from "./acp-session-mcp.service.ts";
 import { timerOf, waitOnTimer } from "./acp-timer.service.ts";
 import { isNativeEndTurn, isPromptOfTurn, omitPrompt } from "./acp-turn-end.service.ts";
 import { recordEnqueued, showSteered, takeUnshownSteer } from "./acp-turn-prompt.service.ts";
@@ -23,41 +17,15 @@ import type { ActivePrompt, InboxPrompt, QueuedUserAction } from "./acp-turn-ste
 /*
  * What becomes of a message steered into a running turn once `agy` answers the request that carried it, plus
  * queue-ordering helpers that keep `priority: "now"` prompts ahead of waiting user prompts. Typed and peer messages
- * `agy` turns away go back in send order and come out again if `agy`'s transcript shows it read them; a `seatd` inbox
- * message is settled by its read (`acp-inbox-cancel.service.ts`) or by its request's answer.
+ * a failed turn left unread go back in send order and come out again if `agy`'s transcript shows it read them; a
+ * `seatd` inbox message is settled by its read (`acp-inbox-cancel.service.ts`) or by its request's answer.
  */
 
 const DEFAULT_CANCEL_TIMEOUT_MS = 8000;
 
 /**
- * Puts a steered message `agy` turned away back ahead of waiting non-`now` user messages, behind a control queued
- * before them, keeping send order among refused steers. One to run again stays behind a `priority: "now"` message;
- * one a Stop reached only needs its stopped answer, which belongs to the turn it was shown in, so it goes ahead of a
- * `now` message sent after that turn. It goes nowhere ahead of `from` in the queue.
- */
-function requeueInSendOrder(state: AcpSessionState, entry: QueuedUserAction, from = 0): void {
-  state.interaction.requeue(entry.uuid, "given back");
-  const order = entry.steerOrder ?? 0;
-  const isStopped = state.stoppedMessages?.has(entry.uuid) === true;
-  const at = state.queuedActions.findIndex((queued, index) => {
-    if (index < from || queued.kind !== "user") {
-      return false;
-    }
-    if (stringField(queued.line, "priority") === "now" && !isStopped) {
-      return false;
-    }
-    return queued.steerOrder === undefined || queued.steerOrder > order;
-  });
-  if (at < 0) {
-    putBackInQueue(state, entry, { at: state.queuedActions.length });
-  } else {
-    putBackInQueue(state, entry, { at });
-  }
-}
-
-/**
  * During a self-turn, skip held prompts for other controls, never for a later mode change. While a card is open no
- * message starts a turn, as none is steered (`steerableHead`): `agy` would refuse it, waiting on its own question.
+ * message starts a turn, as none is steered (`steerableHead`): `agy` waits on its own question first.
  * The card holds messages and nothing else: a change sent after a message that waits for it, a mode change included,
  * is made now, as it would be with no message waiting, and the message runs once the card is answered, under what
  * the person chose last. A change sent before a message still goes first (`acp-served-change.service.ts`). No message
@@ -102,7 +70,9 @@ function holdsMessagesBehind(state: AcpSessionState, action: QueuedUserAction): 
 
 /**
  * If an admitted `priority: "now"` prompt arrived while this normal turn was still opening or awaiting hooks, yields
- * to it by placing this entry right behind the waiting `now` prompts so Send now runs first without interrupting.
+ * to it by placing this entry right behind the waiting `now` prompts so Send now runs first without interrupting. The
+ * messages waiting ahead of those would each yield in turn, so they go behind this one, in their order. One a Stop
+ * reached or its hooks refused is only answered, so it stays.
  */
 function yieldToWaitingNow(
   state: AcpSessionState,
@@ -116,7 +86,19 @@ function yieldToWaitingNow(
   if (pending !== undefined) {
     state.steer.inboxPrompts.delete(entry.uuid);
   }
-  putBackInQueue(state, entry, { at: lastNow + 1 });
+  const upToNow = state.queuedActions.slice(0, lastNow + 1);
+  const isYielding = (action: QueuedAction): boolean =>
+    action.kind === "user" &&
+    stringField(action.line, "priority") !== "now" &&
+    !isStoppedMessage(state, action) &&
+    state.hookState.admissions.get(action.line)?.verdict?.kind !== "block";
+  const staying = upToNow.filter((action) => !isYielding(action));
+  reorderQueue(state, [
+    ...staying,
+    ...upToNow.filter(isYielding),
+    ...state.queuedActions.slice(upToNow.length),
+  ]);
+  putBackInQueue(state, entry, { at: staying.length });
   return true;
 }
 
@@ -176,7 +158,7 @@ function observeQueuedPeerDrop(
   });
 }
 
-/** Awaits any held background prompt whose `session/cancel` is still settling before sending a new prompt. */
+/** Awaits any held background prompt whose stop is still settling before sending a new prompt. */
 async function waitForCancellingPrompt(state: AcpSessionState): Promise<void> {
   const cancelling = state.steer.cancellingPrompt;
   if (cancelling === undefined) {
@@ -204,31 +186,6 @@ async function waitForCancellingPrompt(state: AcpSessionState): Promise<void> {
   }
 }
 
-function leaveTurn(state: AcpSessionState, prompt: ActivePrompt, refusal: AcpAnswer): void {
-  omitPrompt(state.steer, prompt);
-  const unreadAt = state.steer.unreadPrompts.lastIndexOf(prompt.uuid);
-  if (isPromptNotAdmitted(refusal) && unreadAt >= 0) {
-    state.steer.unreadPrompts.splice(unreadAt, 1);
-  }
-}
-
-function retireRefusedSteer(
-  state: AcpSessionState,
-  refused: { readonly entry: QueuedUserAction; readonly reason: string; readonly shouldRetry: boolean },
-): void {
-  const isUnshown = takeUnshownSteer(state.steer, refused.entry);
-  if (refused.shouldRetry) {
-    let requeued = refused.entry;
-    if (!isUnshown) {
-      requeued = { ...requeued, isQueued: false, isReplayed: true };
-    }
-    stopRefusedSteer(state, requeued);
-    requeueInSendOrder(state, requeued);
-    state.kickActions();
-  }
-  state.deps.log(`seatd-pipe: agy refused a steered prompt (${refused.reason})`);
-}
-
 interface InboxSteer {
   readonly live: LiveSession;
   readonly prompt: ActivePrompt;
@@ -236,23 +193,19 @@ interface InboxSteer {
   readonly pending: InboxPrompt;
 }
 
-async function settleByRead(state: AcpSessionState, steer: InboxSteer, settled: AcpAnswer): Promise<void> {
+async function settleByRead(state: AcpSessionState, steer: InboxSteer, settled: AgentAnswer): Promise<void> {
   await readSettled(state, settled);
   if (!stillAdmitted(state, steer.pending)) {
     return;
   }
-  finishInboxPrompt(state, steer.pending, { live: steer.live, isRejected: false });
-  if (settled.kind === "refused") {
-    retireRefusedSteer(state, { entry: steer.entry, reason: settled.message, shouldRetry: false });
-  } else {
-    takeUnshownSteer(state.steer, steer.entry);
-  }
+  finishInboxPrompt(state, steer.pending, steer.live);
+  takeUnshownSteer(state.steer, steer.entry);
 }
 
 /** Settles a `seatd` inbox message steered into a running turn from its request answer or transcript read. */
-function settleInboxSteer(state: AcpSessionState, steer: InboxSteer, settled: AcpAnswer): void {
+function settleInboxSteer(state: AcpSessionState, steer: InboxSteer, settled: AgentAnswer): void {
   if (settled.kind === "refused") {
-    leaveTurn(state, steer.prompt, settled);
+    omitPrompt(state.steer, steer.prompt);
   }
   if (!stillAdmitted(state, steer.pending)) {
     return;
@@ -260,40 +213,31 @@ function settleInboxSteer(state: AcpSessionState, steer: InboxSteer, settled: Ac
   if (isNativeEndTurn(settled) && isPromptOfTurn(state.steer, steer.prompt)) {
     return;
   }
-  if (settled.kind === "refused" && isPromptNotAdmitted(settled)) {
-    const isLive = state.live === steer.live && state.pendingDeadConnection === undefined;
-    const canRetry = isLive && !state.isClosed && steer.pending.cancels.length === 0;
-    if (canRetry) {
-      state.steer.inboxPrompts.delete(steer.pending.uuid);
-    } else {
-      finishInboxPrompt(state, steer.pending, { live: steer.live, isRejected: true });
-    }
-    retireRefusedSteer(state, { entry: steer.entry, reason: settled.message, shouldRetry: canRetry });
-    return;
-  }
   const settling = settleByRead(state, steer, settled);
   steer.pending.settling = settling;
   trackImmediate(state, settling);
 }
 
-/** Re-queues a typed or peer steer `agy` refused unless `agy`'s transcript already recorded reading it. */
+/** The turn failed: a typed or peer message steered into it is given again, unless `agy` read it. */
 function retireSteer(
   state: AcpSessionState,
-  refused: {
-    readonly prompt: ActivePrompt;
-    readonly entry: QueuedUserAction;
-    readonly refusal: Extract<AcpAnswer, { readonly kind: "refused" }>;
-  },
+  failed: { readonly prompt: ActivePrompt; readonly entry: QueuedUserAction; readonly reason: string },
 ): void {
-  leaveTurn(state, refused.prompt, refused.refusal);
-  if (!isAwaitingRead(state.steer.reads, refused.entry.uuid)) {
+  omitPrompt(state.steer, failed.prompt);
+  if (!isAwaitingRead(state.steer.reads, failed.entry.uuid)) {
     return;
   }
-  retireRefusedSteer(state, { entry: refused.entry, reason: refused.refusal.message, shouldRetry: true });
+  let requeued = failed.entry;
+  if (!takeUnshownSteer(state.steer, failed.entry)) {
+    requeued = { ...requeued, isQueued: false, isReplayed: true };
+  }
+  requeueUntaken(state, [requeued]);
+  state.kickActions();
+  state.deps.log(`seatd-pipe: agy failed the turn before it read a message (${failed.reason})`);
   state.wakeup
     ?.reconcileNow()
     .catch((error: unknown): void =>
-      state.deps.log(`seatd-pipe: could not look for a refused message's read: ${describeError(error)}`),
+      state.deps.log(`seatd-pipe: could not look for an unread message's read: ${describeError(error)}`),
     );
 }
 
@@ -314,7 +258,6 @@ export {
   markWaitingEnqueued,
   nextRunnableActionIndex,
   observeQueuedPeerDrop,
-  requeueInSendOrder,
   retireSteer,
   settleInboxSteer,
   waitForCancellingPrompt,

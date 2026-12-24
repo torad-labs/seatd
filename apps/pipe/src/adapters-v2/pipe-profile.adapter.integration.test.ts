@@ -55,7 +55,7 @@ test("an agent with a bridge runs behind it, with its own program and its own ar
   const command = bridgedCommand("codex", self, {
     path: "/bin/codex",
     args: ["--model=m", "--codex-bin=/bin/another"],
-    flags: ["--agy-reads=off"],
+    flags: ["--codex-prefix=bridge-"],
   });
   const [path, ...args] = command;
   expect(path).toBe("/bin/seatd-pipe");
@@ -64,14 +64,14 @@ test("an agent with a bridge runs behind it, with its own program and its own ar
   // What the program is given decides nothing about the bridge.
   expect(parseCodexBridgeConfig(command.slice(self.leadingArgs.length + 2))).toMatchObject({
     binary: "/bin/codex",
-    agyReads: "off",
+    prefix: "bridge-",
     restArgv: expect.arrayContaining(["--model=m", "--codex-bin=/bin/another"]),
   });
-  const agy = bridgedCommand("agy", self, { path: "/bin/agy", args: ["--acp-wire=desktop"] });
+  const agy = bridgedCommand("agy", self, { path: "/bin/agy", args: ["--agy-wire=desktop"] });
   // Only its adapter reads this bridge, so it tells its record whatever the program is given.
   expect(parseAcpBridgeConfig(agy.slice(self.leadingArgs.length + 2))).toMatchObject({
     binary: "/bin/agy",
     isRecorded: true,
-    restArgv: expect.arrayContaining(["--acp-wire=desktop"]),
+    restArgv: expect.arrayContaining(["--agy-wire=desktop"]),
   });
 });

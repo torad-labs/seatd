@@ -1,17 +1,12 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createLineStream,
-  type FakeAgy,
-  findControlReply,
-  type LineStream,
-} from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream, findControlReply, type LineStream } from "../acp/_acp-fake.ts";
 import { answerTo as agyAnswerTo } from "../acp/_acp-settings-write.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { JsonValue } from "../acp/acp-json.types.ts";
+import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
@@ -36,7 +31,7 @@ const START_SESSION_RULE = "mcp__ccd_session__start_session";
 const MORE_LEFT_OUT = /and \d+ more/u;
 
 interface CodexWorld {
-  readonly codex: FakeAgy;
+  readonly codex: FakeRpc;
   readonly emitted: JsonRecord[];
   readonly stdin: LineStream;
   readonly running: Promise<void>;
@@ -50,7 +45,7 @@ interface CodexWriteAnswer {
   readonly nextTurnEffort: JsonValue | undefined;
 }
 
-function codexDeps(emitted: JsonRecord[], codex: FakeAgy): CodexSessionDeps {
+function codexDeps(emitted: JsonRecord[], codex: FakeRpc): CodexSessionDeps {
   let seq = 0;
   return {
     cwd: "/workspace/project",
@@ -76,7 +71,7 @@ function codexDeps(emitted: JsonRecord[], codex: FakeAgy): CodexSessionDeps {
   };
 }
 
-function fakeCodex(): FakeAgy {
+function fakeCodex(): FakeRpc {
   let turns = 0;
   return createFakeCodex((method) => {
     if (method === "initialize") {

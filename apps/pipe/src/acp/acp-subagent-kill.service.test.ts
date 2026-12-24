@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { updateEnvelope } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import {
   acknowledged,
   emitManageSubagents,
-  namedOverAcp,
+  namedByDriver,
   openScene,
   SUB_A,
   SUB_B,
@@ -24,8 +24,8 @@ const STEP_B = 12;
 test("manage_subagents kill ends the subagent whose conversation agy named, ignoring failed and repeat kills", async () => {
   const scene = await openScene({ isResumed: false, spawns: ["sub-a", "sub-b"] });
   try {
-    scene.agy.emit(namedOverAcp("sub-a", SUB_A));
-    scene.agy.emit(namedOverAcp("sub-b", SUB_B));
+    scene.agy.emit(namedByDriver("sub-a", SUB_A));
+    scene.agy.emit(namedByDriver("sub-b", SUB_B));
     await waitUntil(() => scene.watch.boundId("sub-b") === SUB_B);
     emitManageSubagents(scene.agy, {
       toolCallId: "kill-fail",
@@ -93,7 +93,7 @@ test("manage_subagents kill_all outside a turn ends every subagent, pending ones
       backgroundDescription: "sleep 60",
     });
     scene.agy.emit(
-      updateEnvelope({
+      updateOf({
         sessionUpdate: "tool_call",
         toolCallId: "kill-all",
         name: "manage_subagents",
@@ -103,7 +103,7 @@ test("manage_subagents kill_all outside a turn ends every subagent, pending ones
     scene.turnGate.resolve({ kind: "result", result: { stopReason: "end_turn" } });
     await waitUntil(() => scene.emitted.some((line) => line.type === "result"));
     scene.agy.emit(
-      updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId: "kill-all", status: "completed" }),
+      updateOf({ sessionUpdate: "tool_call_update", toolCallId: "kill-all", status: "completed" }),
     );
     await waitUntil(() => scene.endsOf("sub-b").length === 1);
     expect(scene.endsOf("sub-a")).toEqual([

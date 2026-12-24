@@ -86,7 +86,7 @@ test("the attempt thrown away is a message of its own, and the reply that stood 
   await agyStreams(world, "agent_message_chunk", ATTEMPT);
   agyWrites(world, [BLOCKED, TRIES_AGAIN]);
 
-  // ACP has streamed the start of the new attempt when its step is read, and the turn ends on the step.
+  // agy has streamed the start of the new attempt when its step is read, and the turn ends on the step.
   await agyStreams(world, "agent_message_chunk", "One\nTwo");
   agyWrites(world, [REPLY_THAT_STOOD]);
   await waitUntil(() => resultsOf(world).length === 1);
@@ -101,7 +101,7 @@ test.each([
   ["with its text whole", BLOCKED, ATTEMPT],
   ["whose long text agy cut short", BLOCKED_AND_CUT, ATTEMPT],
   ["that had no text of its own", TOO_LONG, ""],
-  ["whose text agy cut short and ACP never streamed", BLOCKED_AND_CUT, ""],
+  ["whose text agy cut short and never streamed", BLOCKED_AND_CUT, ""],
 ])(
   "a reply streamed whole before the step of an attempt %s is read is not drawn twice",
   async (_why, attempt, streamed) => {
@@ -122,7 +122,7 @@ test.each([
   ["with its text whole", BLOCKED],
   ["whose long text agy cut short", BLOCKED_AND_CUT],
 ])(
-  "a reply ACP streamed in part before the step of an attempt %s is read is finished from its own step",
+  "a reply agy streamed in part before the step of an attempt %s is read is finished from its own step",
   async (_why, attempt) => {
     const world = await startWorld();
     await agyStreams(world, "agent_message_chunk", ATTEMPT);
@@ -212,6 +212,7 @@ test("an attempt agy threw away just before the person's message reached it does
   agyWrites(world, [BLOCKED, TRIES_AGAIN]);
 
   // The message reaches agy, which reads it and works on it without a word for longer than the wait.
+  world.saveMessage();
   await waitUntil(() => promptCalls(world.agy).length === 1);
   agyReads(world, 1);
   await Bun.sleep(PAST_THE_LONG_WAIT_MS);

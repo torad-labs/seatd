@@ -2,23 +2,22 @@ import { desktopOf } from "./_acp-model-config.ts";
 import { answeredIdOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import type { Invariant, Violation } from "./_acp-session-invariants.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
-import { agyModeOf } from "./acp-permission-mode.policy.ts";
 
 /*
- * A message a person sent after changing the model, the effort or the mode is never given to `agy` before `agy` was
- * given that change, stated from the person's side: the message was written for the change, so it runs with it. A
- * change counts as given once `agy` was asked for it, whether it took it or refused it (`config` and `mode_set`
- * events), or once Desktop was answered that it failed. A later change of the same setting given first stands for
- * the earlier ones: a message written between them then runs with what the person chose last. A mode no `agy` mode
- * goes with is never sent, and holds nothing.
+ * A message a person sent after changing the model or the effort is never given to `agy` before `agy` was
+ * given that change, stated from the person's side: the message was written for the change, so it runs with it. Only a
+ * message that begins a turn is held to it, as `agy` runs a whole turn on the settings it began it with. A
+ * change counts as given once `agy` was asked for it, whether it took it or refused it (`config` events),
+ * or once Desktop was answered that it failed. A later change of the same setting given first stands for
+ * the earlier ones: a message written between them then runs with what the person chose last.
  */
 
 const INVARIANT: Invariant =
-  "a message sent after a change of model, effort or mode reaches agy only once agy was given that change";
+  "a message that begins a turn reaches agy only once agy was given each change of model or effort sent before it";
 
 /** A change Desktop asked for that `agy` was not given yet: the setting, its value as `agy` is asked for it, and id. */
 interface Unsent {
-  readonly setting: "model" | "thought_level" | "mode";
+  readonly setting: "model" | "effort";
   readonly value: string;
   readonly id: string;
   /** Desktop's order among the changes it asked for, for the evidence a later request of a value gives. */
@@ -35,19 +34,16 @@ interface Asked {
 /** The change a Desktop request asks for, if it is one a message can be written for. */
 function changeOf(event: Extract<TraceEvent, { readonly kind: "control" }>): Unsent | undefined {
   const subtype = stringField(event.request, "subtype");
-  let change: Pick<Unsent, "setting"> & { readonly value: string | undefined } = {
-    setting: "mode",
-    value: undefined,
-  };
+  let change: Pick<Unsent, "setting"> & { readonly value: string | undefined };
   if (subtype === "set_model") {
     change = { setting: "model", value: stringField(event.request, "model") };
   } else if (subtype === "apply_flag_settings") {
     change = {
-      setting: "thought_level",
+      setting: "effort",
       value: stringField(recordField(event.request, "settings"), "effortLevel"),
     };
-  } else if (subtype === "set_permission_mode") {
-    change = { setting: "mode", value: agyModeOf(stringField(event.request, "mode")) };
+  } else {
+    return undefined;
   }
   if (change.value === undefined) {
     return undefined;
@@ -60,7 +56,7 @@ function givenOf(event: Extract<TraceEvent, { readonly kind: "config" }>): Pick<
   if (event.option === "model") {
     return { setting: "model", value: desktopOf(event.value) };
   }
-  return { setting: "thought_level", value: event.value };
+  return { setting: "effort", value: event.value };
 }
 
 /**
@@ -113,6 +109,8 @@ interface ChangeWalk {
   readonly unanswered: Map<string, Unanswered>;
   /** For each message Desktop sent, the changes not given yet as it was sent. */
   readonly writtenFor: Map<string, readonly Unsent[]>;
+  /** The prompts `agy` holds: one given while it holds another joins that turn. */
+  readonly open: Set<number>;
   readonly found: Violation[];
 }
 
@@ -171,8 +169,10 @@ function onFrame(walk: ChangeWalk, line: Extract<TraceEvent, { readonly kind: "f
   }
 }
 
-function onPrompt(walk: ChangeWalk, message: string): void {
-  if ((walk.writtenFor.get(message) ?? []).some((change) => walk.unsent.includes(change))) {
+function onPrompt(walk: ChangeWalk, prompt: number, message: string): void {
+  const isOpening = walk.open.size === 0;
+  walk.open.add(prompt);
+  if (isOpening && (walk.writtenFor.get(message) ?? []).some((change) => walk.unsent.includes(change))) {
     walk.found.push({
       invariant: INVARIANT,
       subject: "a message given before a change sent before it",
@@ -189,6 +189,7 @@ function changeOrderViolations(trace: Trace): readonly Violation[] {
     nextSeq: 0,
     unanswered: new Map(),
     writtenFor: new Map(),
+    open: new Set(),
     found: [],
   };
   for (const event of trace) {
@@ -199,12 +200,12 @@ function changeOrderViolations(trace: Trace): readonly Violation[] {
     } else if (event.kind === "config") {
       const given = givenOf(event);
       onGiven(walk, given.setting, given.value);
-    } else if (event.kind === "mode_set") {
-      onGiven(walk, "mode", event.mode);
     } else if (event.kind === "frame") {
       onFrame(walk, event.line);
     } else if (event.kind === "prompt" && event.message !== undefined) {
-      onPrompt(walk, event.message);
+      onPrompt(walk, event.prompt, event.message);
+    } else if (event.kind === "prompt_end") {
+      walk.open.delete(event.prompt);
     }
   }
   return walk.found;

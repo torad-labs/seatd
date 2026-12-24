@@ -1,10 +1,11 @@
 import { afterAll, expect, test } from "bun:test";
 import { CARRIED_TEST_MS, endsOf, listedNow, recordedRows, rowsShownFor } from "./_acp-carried-rows-scene.ts";
-import { findControlReply, taskRowId, updateEnvelope } from "./_acp-fake.ts";
+import { findControlReply, taskRowId } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import { errorOf, openCallShown, witnessOf } from "./_acp-launch-reuse-scene.ts";
 import { commandEnd, commandRun } from "./_acp-launch-session-scene.ts";
 import {
-  announcedCommand,
+  commandAllowedBySession,
   commandCall,
   heard,
   isProcessRunning,
@@ -42,10 +43,10 @@ async function duringStop(check: (waiting: Waiting) => Promise<void>): Promise<v
       const witness = witnessOf(scene);
       const go = `${scene.root}/release`;
       const body = `trap 'echo term' TERM; echo ready; while [ ! -e "${go}" ]; do sleep 0.02; done`;
-      await scene.agentSays(commandRun(CALL, body));
+      scene.agySays(commandRun(CALL, body));
       await waitUntil(() => rowsShownFor(scene, CALL).length === 1, "the foreground row");
       const row = taskRowId(scene.emitted, CALL);
-      const command = await announcedCommand(witness, {
+      const command = await commandAllowedBySession(witness, {
         ...commandCall(CALL, body, CONVERSATION),
         stepIdx: STEP,
       });
@@ -69,7 +70,7 @@ async function duringStop(check: (waiting: Waiting) => Promise<void>): Promise<v
 
 async function reported(scene: ReconnectScene, status: "failed" | "cancelled"): Promise<void> {
   const before = scene.emitted.length;
-  await scene.agentSays(updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId: CALL, status }));
+  scene.agySays(updateOf({ sessionUpdate: "tool_call_update", toolCallId: CALL, status }));
   await waitUntil(() => scene.emitted.slice(before).some((line) => line.type === "user"), "the tool result");
 }
 
@@ -122,7 +123,7 @@ test.each([
   async ({ isDelayed, expected }) => {
     await duringStop(async ({ scene, body, row, reply, release }) => {
       const text = `Tool is running as a background task with task id: ${TASK}\nTask Description: ${body}`;
-      await scene.agentSays(commandEnd(CALL, text));
+      scene.agySays(commandEnd(CALL, text));
       await waitUntil(() => rowsShownFor(scene, TASK).length === 1, "the background row");
       const task = taskRowId(scene.emitted, TASK);
       expect(findControlReply(scene.emitted, "click")).toBeUndefined();
@@ -131,7 +132,7 @@ test.each([
       expect(endsOf(scene, task)).toEqual([]);
       if (isDelayed) {
         await reply;
-        await scene.agentSays(commandRun(CALL, body));
+        scene.agySays(commandRun(CALL, body));
         await waitUntil(() => rowsShownFor(scene, `${CALL}_r2`).length === 1, "the reused id's new row");
       }
       await release();

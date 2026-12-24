@@ -1,12 +1,21 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { testsOn } from "@seatd/host/_platform-tests";
+import { agysIn, type FakeAgy, layFakeAgy, messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
 import { type End, endEach, endOwned, ownChild, ownFolder, waitFor } from "./_acp-owned-processes.ts";
 import { REPOSITORY } from "./_acp-product-build.adapter.ts";
-import { parseJsonRecordLine, recordField, stringField } from "./acp-json.policy.ts";
+import type { JsonRecord } from "./acp.types.ts";
+import {
+  arrayField,
+  isJsonRecord,
+  parseJsonRecordLine,
+  recordField,
+  stringField,
+  wireObject,
+} from "./acp-json.policy.ts";
 
 /*
  * End-to-end Linux regression test for a running `seatd-pipe` launcher whose installed binary is replaced by
- * rename-over before a model switch starts the ACP translator. Even though `/proc/<pid>/exe` reads `<path> (deleted)`
+ * rename-over before a model switch starts the `agy` translator. Even though `/proc/<pid>/exe` reads `<path> (deleted)`
  * inside both launcher and translator, the launcher spawns the translator via `/proc/<launcherPid>/exe`, and the
  * translator writes `hooks.json` and shell shims naming the surviving on-disk install path (stripped of `" (deleted)"`,
  * outside the witness folder and with no `/proc/<pid>/exe` dependency) so both live and post-death invocations record
@@ -24,76 +33,8 @@ const SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 const REQUEST_ID = "request_id";
 const ARRIVAL_TICKS_PATTERN = /^v1 \d+ ticks \d+\n$/u;
 
-const FAKE_AGY_SCRIPT = `
-import { readdirSync } from "node:fs";
-
-const outDir = Bun.env.TEST_OUT_DIR;
-if (outDir === undefined) {
-  throw new Error("missing TEST_OUT_DIR");
-}
-const addDirs = [];
-for (let i = 2; i < Bun.argv.length; i += 1) {
-  if (Bun.argv[i] === "--add-dir" && Bun.argv[i + 1] !== undefined) {
-    addDirs.push(Bun.argv[i + 1]);
-    i += 1;
-  }
-}
-let witnessDir;
-for (const dir of addDirs) {
-  if (await Bun.file(dir + "/.agents/hooks.json").exists()) {
-    witnessDir = dir;
-    break;
-  }
-}
-if (witnessDir === undefined) {
-  await Bun.write(outDir + "/agy-error.txt", "no witness dir in " + JSON.stringify(addDirs));
-  await Bun.write(outDir + "/agy-done", "error");
-  process.exit(1);
-}
-const hooks = await Bun.file(witnessDir + "/.agents/hooks.json").json();
-const command = hooks["seatd-pipe"]?.PreToolUse?.[0]?.hooks?.[0]?.command;
-if (typeof command !== "string") {
-  await Bun.write(outDir + "/agy-error.txt", "missing hook command");
-  await Bun.write(outDir + "/agy-done", "error");
-  process.exit(1);
-}
-await Bun.write(outDir + "/witness-dir.txt", witnessDir);
-await Bun.write(outDir + "/hook-command.txt", command);
-const call = {
-  conversationId: "conv-replaced",
-  stepIdx: 1,
-  toolCall: { id: "call_replaced", name: "run_command", args: { CommandLine: "printf ok" } },
-};
-const hook = Bun.spawn(["sh", "-c", command], {
-  stdin: new Blob([JSON.stringify(call)]),
-  stdout: "pipe",
-  stderr: "pipe",
-});
-const [hookOut, hookErr, hookExit] = await Promise.all([
-  new Response(hook.stdout).text(),
-  new Response(hook.stderr).text(),
-  hook.exited,
-]);
-await Bun.write(outDir + "/hook-result.json", JSON.stringify({ hookExit, hookOut, hookErr }));
-if (hookExit === 0) {
-  const reply = JSON.parse(hookOut);
-  const marked = reply?.overwrite?.CommandLine;
-  if (typeof marked === "string") {
-    const cmd = Bun.spawn(["bash", "-c", marked], {
-      env: { ...Bun.env, PATH: witnessDir + "/bin:" + (Bun.env.PATH ?? "") },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    await cmd.exited;
-    const launches = readdirSync(witnessDir + "/launches");
-    const texts = await Promise.all(
-      launches.map((name) => Bun.file(witnessDir + "/launches/" + name).text()),
-    );
-    await Bun.write(outDir + "/arrivals.json", JSON.stringify(texts));
-  }
-}
-await Bun.write(outDir + "/agy-done", "ok");
-`;
+const CALL_ID = "call_replaced";
+const COMMAND = "printf ok";
 
 interface InstallForm {
   readonly form: "full" | "slim";
@@ -161,12 +102,9 @@ async function prepareScene(root: string, builtSeatd: string, form: InstallForm)
     );
   }
   const claudeStarted = `${root}/out/claude-started`;
-  const agyScript = `${root}/out/fake-agy.ts`;
   await Bun.write(`${root}/bin/claude`, `#!/bin/sh\necho started > '${claudeStarted}'\ncat >/dev/null\n`);
   chmodExecutable(`${root}/bin/claude`);
-  await Bun.write(agyScript, FAKE_AGY_SCRIPT);
-  await Bun.write(`${root}/bin/agy`, `#!/bin/sh\nexec '${process.execPath}' '${agyScript}' "$@"\n`);
-  chmodExecutable(`${root}/bin/agy`);
+  await layFakeAgy(root, {});
   // Stage a fresh copy (new inode) of the compiled binary to simulate a real atomic rename-over upgrade.
   const replacementStaging = `${root}/install/.${form.replacedName}.new`;
   requireOk(
@@ -185,7 +123,6 @@ function spawnLauncher(root: string): Bun.Subprocess<"pipe", "pipe", "pipe"> {
     ["TMPDIR", `${root}/tmp`],
     ["PATH", `${root}/bin:${SYSTEM_PATH}`],
     [HOST_SESSION_VARIABLE, HOST_SESSION],
-    ["TEST_OUT_DIR", `${root}/out`],
   ]);
   return Bun.spawn(
     [
@@ -196,6 +133,7 @@ function spawnLauncher(root: string): Bun.Subprocess<"pipe", "pipe", "pipe"> {
       `${root}/no-daemon`,
       "--",
       `${root}/bin/claude`,
+      "--permission-mode=bypassPermissions",
     ],
     { cwd: `${root}/project`, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" },
   );
@@ -204,46 +142,72 @@ function spawnLauncher(root: string): Bun.Subprocess<"pipe", "pipe", "pipe"> {
 interface ReplacedOutcome {
   readonly launcherExeAfterReplace: string;
   readonly expectedDeletedExe: string;
+  /** How a hook's command begins: the program on disk, by its installed path. */
   readonly expectedHookPrefix: string;
   readonly witnessDir: string;
-  readonly agyDone: string;
+  /** What `agy` is to run before each model call, as the file says it. */
   readonly hookCommand: string;
-  readonly hookExit: number;
+  /** Everything the file has `agy` run. */
+  readonly hooksFile: string;
   readonly hookDecision: string | undefined;
-  readonly hookOverwrite: string | undefined;
+  readonly boundCommand: string | undefined;
   readonly arrivals: readonly string[];
   readonly stderr: string;
 }
 
-async function readReplacedOutcome(
-  paths: ScenePaths,
-  form: InstallForm,
-  launcherExeAfterReplace: string,
-  stderr: string,
-): Promise<ReplacedOutcome> {
-  const hookResult = await Bun.file(`${paths.root}/out/hook-result.json`).json();
-  const reply = parseJsonRecordLine(hookResult.hookOut);
-  const arrivalsFile = Bun.file(`${paths.root}/out/arrivals.json`);
-  let arrivals: readonly string[] = [];
-  if (await arrivalsFile.exists()) {
-    arrivals = await arrivalsFile.json();
+function lineOf(subtype: string, request: JsonRecord = {}): string {
+  return `${JSON.stringify({ type: "control_request", [REQUEST_ID]: subtype, request: { subtype, ...request } })}\n`;
+}
+
+/** The folder `agy` was given that holds its hooks, and what they are. */
+async function hooksOf(agy: FakeAgy): Promise<{ readonly dir: string; readonly text: string }> {
+  for (const dir of arrayField(await agy.cue({ cue: "state" }), "args")) {
+    const file = Bun.file(`${String(dir)}/.agents/hooks.json`);
+    if (await file.exists()) {
+      return { dir: String(dir), text: await file.text() };
+    }
   }
-  let expectedHookPrefix = `'${paths.installedTarget}' '--acp-launch-hook' `;
-  if (form.isSymlink) {
-    expectedHookPrefix = `'${paths.installedTarget}' 'pipe' '--acp-launch-hook' `;
+  throw new Error("agy was given no folder with hooks");
+}
+
+function beforeModelCallOf(hooksFile: string): string {
+  const [hook] = arrayField(recordField(parseJsonRecordLine(hooksFile), "seatd-pipe"), "PreInvocation");
+  if (!isJsonRecord(hook)) {
+    throw new Error(`no hook before a model call in ${hooksFile}`);
   }
+  return stringField(hook, "command") ?? "";
+}
+
+/** `agy` has the person's message, calls for a command through its hook, and runs what the hook made of it. */
+async function commandRunBy(
+  root: string,
+  isOver: () => boolean,
+): Promise<Pick<ReplacedOutcome, "witnessDir" | "hooksFile" | "hookDecision" | "boundCommand" | "arrivals">> {
+  await waitFor(async () => (await messagesGivenIn(root)).length > 0, "agy given the message", isOver);
+  const [agy] = await agysIn(root);
+  if (agy === undefined) {
+    throw new Error("no agy runs");
+  }
+  const { dir, text } = await hooksOf(agy);
+  const args = wireObject([["CommandLine", COMMAND]]);
+  const made = await agy.cue({ cue: "call", callId: CALL_ID, name: "run_command", args });
+  await agy.cue({ cue: "launch", callId: CALL_ID });
+  const arrivals = (): Promise<string[]> =>
+    Promise.all(
+      [...new Bun.Glob("*").scanSync({ cwd: `${dir}/launches`, absolute: true })].map((path) =>
+        Bun.file(path).text(),
+      ),
+    );
+  await waitFor(async () => (await arrivals()).join("") !== "", "the command's arrival recorded", isOver);
+  // The turn is let end, which the session waits for when its input closes.
+  await agy.cue({ cue: "result", step: Number(made.step), status: "DONE", text: "ok" });
+  await agy.cue({ cue: "endTurn" });
   return {
-    launcherExeAfterReplace,
-    expectedDeletedExe: `${paths.installedTarget} (deleted)`,
-    expectedHookPrefix,
-    witnessDir: await Bun.file(`${paths.root}/out/witness-dir.txt`).text(),
-    agyDone: await Bun.file(`${paths.root}/out/agy-done`).text(),
-    hookCommand: await Bun.file(`${paths.root}/out/hook-command.txt`).text(),
-    hookExit: hookResult.hookExit,
-    hookDecision: stringField(reply, "decision"),
-    hookOverwrite: stringField(recordField(reply, "overwrite"), "CommandLine"),
-    arrivals,
-    stderr,
+    witnessDir: dir,
+    hooksFile: text,
+    hookDecision: stringField(made, "decision"),
+    boundCommand: stringField(made, "commandLine"),
+    arrivals: await arrivals(),
   };
 }
 
@@ -254,35 +218,36 @@ async function runReplacedCase(builtSeatd: string, form: InstallForm): Promise<R
     const paths = await prepareScene(root, builtSeatd, form);
     const launcher = spawnLauncher(root);
     ends.push(ownChild(launcher));
+    const isOver = (): boolean => launcher.exitCode !== null;
     const stdoutText = new Response(launcher.stdout).text();
     const stderrText = new Response(launcher.stderr).text();
-    await waitFor(
-      async () => await Bun.file(paths.claudeStarted).exists(),
-      "native claude started",
-      () => launcher.exitCode !== null,
-    );
+    await waitFor(async () => await Bun.file(paths.claudeStarted).exists(), "native claude started", isOver);
     requireOk(
       Bun.spawnSync(["mv", "-f", paths.replacementStaging, paths.installedTarget]).exitCode,
       `could not replace ${paths.installedTarget}`,
     );
     const launcherExeAfterReplace = readlinkOf(`/proc/${launcher.pid}/exe`);
-    const init = { type: "control_request", [REQUEST_ID]: "init", request: { subtype: "initialize" } };
-    const sw = {
-      type: "control_request",
-      [REQUEST_ID]: "switch",
-      request: { subtype: "set_model", model: GEMINI_MODEL },
-    };
-    launcher.stdin.write(`${JSON.stringify(init)}\n${JSON.stringify(sw)}\n`);
+    const message = { role: "user", content: "Run it." };
+    launcher.stdin.write(lineOf("initialize"));
+    launcher.stdin.write(lineOf("set_model", { model: GEMINI_MODEL }));
+    launcher.stdin.write(`${JSON.stringify({ type: "user", uuid: "run-it", message })}\n`);
     await launcher.stdin.flush();
-    await waitFor(
-      async () => await Bun.file(`${root}/out/agy-done`).exists(),
-      "translator launched fake agy and exercised hook and shim",
-      () => launcher.exitCode !== null,
-    );
+    const ran = await commandRunBy(root, isOver);
     await launcher.stdin.end();
     await launcher.exited;
     await stdoutText;
-    return await readReplacedOutcome(paths, form, launcherExeAfterReplace, await stderrText);
+    let expectedHookPrefix = `'${paths.installedTarget}' '--acp-launch-hook' `;
+    if (form.isSymlink) {
+      expectedHookPrefix = `'${paths.installedTarget}' 'pipe' '--acp-launch-hook' `;
+    }
+    return {
+      ...ran,
+      launcherExeAfterReplace,
+      expectedDeletedExe: `${paths.installedTarget} (deleted)`,
+      expectedHookPrefix,
+      hookCommand: beforeModelCallOf(ran.hooksFile),
+      stderr: await stderrText,
+    };
   } finally {
     endEach(ends);
   }
@@ -307,14 +272,12 @@ function registerLinuxTests(): void {
     async (form) => {
       const outcome = await runReplacedCase(builtSeatd, form);
       expect(outcome.launcherExeAfterReplace).toBe(outcome.expectedDeletedExe);
-      expect(outcome.agyDone).toBe("ok");
-      expect(outcome.hookCommand).not.toContain("(deleted)");
-      expect(outcome.hookCommand).not.toContain("/proc/");
+      expect(outcome.hooksFile).not.toContain("(deleted)");
+      expect(outcome.hooksFile).not.toContain("/proc/");
       expect(outcome.hookCommand.startsWith(outcome.expectedHookPrefix)).toBe(true);
       expect(outcome.hookCommand.startsWith(`'${outcome.witnessDir}/`)).toBe(false);
-      expect(outcome.hookExit).toBe(0);
       expect(outcome.hookDecision).toBe("allow");
-      expect(outcome.hookOverwrite).toContain("printf ok");
+      expect(outcome.boundCommand).toContain(COMMAND);
       expect(outcome.arrivals).toHaveLength(1);
       expect(outcome.arrivals[0]).toMatch(ARRIVAL_TICKS_PATTERN);
       expect(outcome.stderr).not.toContain("(deleted)");

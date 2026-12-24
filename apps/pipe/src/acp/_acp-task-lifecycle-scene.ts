@@ -7,7 +7,7 @@ import { createTurnDrawer, type TurnDrawer } from "./acp-turn.service.ts";
 
 /*
  * A turn drawer on its own, for the tests of what Desktop is shown of an invocation
- * (`acp-task-lifecycle.service.test.ts`, `acp-task-release.service.test.ts`): what `agy` says is given to it as ACP
+ * (`acp-task-lifecycle.service.test.ts`, `acp-task-release.service.test.ts`): what `agy` says is given to it as
  * updates, and what Desktop is told is read from the frames it writes. The connection's launch witness is a real
  * folder, written as the hook writes it and read through the connection's own bindings
  * (`_acp-task-lifecycle-witness.ts`), and a launch is watched by the connection's real watch over that folder and the
@@ -138,7 +138,7 @@ function beginCommand(
       kind: "execute",
       rawInput: wireObject([["CommandLine", call.command]]),
     },
-    "acp",
+    "driver",
   );
 }
 
@@ -156,11 +156,11 @@ function beginTool(
       kind: "other",
       rawInput: call.rawInput ?? {},
     },
-    "acp",
+    "driver",
   );
 }
 
-/** `agy` answers a call over ACP. */
+/** `agy` answers a call on its stream. */
 function answerCall(
   scene: Scene,
   result: {
@@ -176,7 +176,7 @@ function answerCall(
       status: result.status ?? "completed",
       content: [{ type: "content", content: { type: "text", text: result.text } }],
     },
-    "acp",
+    "driver",
   );
 }
 

@@ -12,7 +12,7 @@ import { AgyCards } from "./agy-cards.service.ts";
 import { AGY_CATALOG, DESKTOP_CATALOG } from "./agy-catalog.policy.ts";
 import { answerIn, isSessionFact, type RecordAnswer } from "./agy-record.policy.ts";
 import { AgyRequests } from "./agy-requests.service.ts";
-import { endingOf, isUsageDue } from "./agy-turn-ending.policy.ts";
+import { endDetailOf, isUsageDue } from "./agy-turn-ending.policy.ts";
 import { AgyWork } from "./agy-work.service.ts";
 
 /*
@@ -192,7 +192,6 @@ class AgySession implements Protocol {
       case "task":
         this.work.task(fact);
         break;
-      case "plan":
       case "settings":
       case "compaction":
         this.work.note(fact);
@@ -256,8 +255,7 @@ class AgySession implements Protocol {
     }
     this.ended = undefined;
     this.work.turnOver();
-    const { end, detail } = endingOf(ended, { error, said });
-    this.turns.end(end, detail);
+    this.turns.end(ended, endDetailOf({ error, said }));
   }
 
   /** An input given that nothing was heard of since is uncertain. One not given yet will never be. */

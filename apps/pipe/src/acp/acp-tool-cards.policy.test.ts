@@ -66,7 +66,7 @@ test("maps run_command (foreground & daemon) to Bash with local_bash tracking an
   expect(stopCard.input).toEqual(wireObject([["task_id", "task-42"]]));
 });
 
-test("maps file, search, glob, web, and standard ACP tool kinds", () => {
+test("maps file, search, glob, web, and the standard tool kinds", () => {
   expect(
     toolCardOf({ name: "find_by_name", title: "Find", rawInput: wireObject([["Pattern", "*.ts"]]) }).name,
   ).toBe("Glob");
@@ -94,7 +94,7 @@ test("maps file, search, glob, web, and standard ACP tool kinds", () => {
   );
 });
 
-test("extracts text from ACP content blocks, diffs, and rawOutput", () => {
+test("extracts text from content blocks, diffs, and rawOutput", () => {
   expect(
     toolResultTextOf({
       content: [
@@ -104,4 +104,35 @@ test("extracts text from ACP content blocks, diffs, and rawOutput", () => {
     }),
   ).toBe("first\nUpdated /tmp/file.ts");
   expect(toolResultTextOf({ rawOutput: "done" })).toBe("done");
+});
+
+test("a call that makes several edits in one file shows every one of them on its card", () => {
+  const card = toolCardOf({
+    name: "edit_file",
+    title: "Edit a.ts",
+    rawInput: wireObject([
+      ["Path", "/tmp/a.ts"],
+      [
+        "Edits",
+        [
+          wireObject([
+            ["Target", "one"],
+            ["Replacement", "1"],
+          ]),
+          wireObject([
+            ["Target", "two"],
+            ["Replacement", "2"],
+          ]),
+        ],
+      ],
+    ]),
+  });
+  expect(card.name).toBe("Edit");
+  expect(card.input).toEqual(
+    wireObject([
+      ["file_path", "/tmp/a.ts"],
+      ["old_string", "one\n…\ntwo"],
+      ["new_string", "1\n…\n2"],
+    ]),
+  );
 });

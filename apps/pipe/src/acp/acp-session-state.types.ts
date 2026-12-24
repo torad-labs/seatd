@@ -4,7 +4,7 @@ import type { PendingElicitation } from "./acp-elicitation.types.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 
 /*
- * The parts of a `seatd-pipe --acp` session's state (`AcpSessionState` in `acp-session-mcp.service.ts`) that are its
+ * The parts of a `seatd-pipe --agy` session's state (`AcpSessionState` in `acp-session-mcp.service.ts`) that are its
  * own small records: a permission question and an MCP call waiting on Desktop, what `agy` was served of a relayed
  * server, and the wakeup coordinator's hooks.
  */
@@ -19,13 +19,13 @@ interface RelayedListing {
 type PendingPermission =
   | {
       readonly kind: "permission";
-      readonly agyRequestId: JsonValue;
-      readonly options: readonly JsonValue[];
+      /** `agy`'s id for the call the card asks about, by which it is answered. */
+      readonly callId: string;
+      /** The call is a subagent's: the parent's conversation never tells its result. */
+      readonly isSubagents: boolean;
       readonly inputKey: string;
       readonly toolUseId: string;
       readonly placeKey?: string | undefined;
-      /** `agy`'s id for the call the card asks about. */
-      readonly callId?: string | undefined;
       /** The card asks Desktop's own `ccd_session` server to start a session, so its approval may fund that launch. */
       readonly isDesktopLaunch?: boolean | undefined;
       /** Whether Desktop's rules deny the call now, so an approval given after a newer deny is refused. */
@@ -48,8 +48,8 @@ interface PendingMcpCall {
 
 /** What `agy` asked the person while a turn's end was being written, and how it leaves (`acp-waiting-asks.service.ts`). */
 interface WaitingAsk {
-  /** The id `agy` gave its request, by which it may withdraw it. */
-  readonly requestId: JsonValue;
+  /** The call `agy` asks about, by which it may withdraw the question. */
+  readonly callId: string;
   ask(): void;
   /** Tells `agy` that nobody will answer. */
   refuse(): void;
@@ -57,10 +57,12 @@ interface WaitingAsk {
 
 interface WakeupHooks {
   beforeUserTurn(): void;
-  /** A person's turn ended and Desktop was told so: tells unread notice and drains post-turn ACP updates. */
+  /** A person's turn ended and Desktop was told so: tells unread notice and drains post-turn driver updates. */
   onUserTurnEnded(options?: { readonly isAnswered?: boolean }): void;
   /** True while an unsolicited `agy` wakeup turn is actively running between user turns. */
   isSelfTurnActive(): boolean;
+  /** True when the last `agy` did in the person's turn was to say words of its own: its reply. */
+  hasSaidReply(): boolean;
   /** Ends the running Desktop turn immediately if a reply step already arrived and background work now holds it. */
   onTurnReadyToEnd(): void;
   /** Desktop says whether it holds a person's message: one that waits ends a self-turn, or the turn at its reply. */
@@ -75,7 +77,7 @@ interface WakeupHooks {
   /** Reads what `agy` has written of the transcript now; resolves once it has. */
   reconcileNow(): Promise<void>;
   onInterrupt(): void;
-  /** `agy` asks the person something in this session over ACP, which sends it after all `agy` said before. */
+  /** `agy` asks the person something in this session, after all it said before. */
   onAgentAsk(ask?: WaitingAsk): void;
 }
 
@@ -83,9 +85,12 @@ interface WakeupHooks {
 interface WakeupCoordinator extends WakeupHooks {
   attachLive(live: LiveSession): void;
   detachLive?(): void;
-  onTurnAcpUpdate(update: JsonRecord): void;
-  onUnsolicitedAcpUpdate(update: JsonRecord): void;
-  /** The session is about to close: what was withheld as the start of a reply ACP owed is drawn while it still can be. */
+  onTurnUpdate(update: JsonRecord): void;
+  onUnsolicitedUpdate(update: JsonRecord): void;
+  /**
+   * The session is about to close: what was withheld as the start of a reply the driver owed is drawn while it still
+   * can be.
+   */
   drawWithheld(): void;
   close(): void;
 }

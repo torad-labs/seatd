@@ -335,7 +335,7 @@ profile that ships each harness it checks. The bounds
 are `turnEndMs` (the turn's end after the reply), `givenMs` (a message given to the agent after
 Desktop sent it), `readMs` (a message read after a turn, from the send), `afterStepMs` (a message
 sent mid-turn read after the step the agent was in ended), `readAfterUpdateMs` (a message sent while
-the agent thinks read after the last thing it streamed), `echoMs` (Desktop shown that message as taken in
+the agent thinks read after the end of the step it waited behind), `echoMs` (Desktop shown that message as taken in
 after the agent read it) and `answerMs` (Send now answered), each in milliseconds. The waits are `times`: `startMs` (the agent's start), `scenarioMs` (a scenario's
 turn), `quietMs` (rest between scenarios), `stopMs` (a turn the check stopped, to end),
 `forgetMs` (the agent's own delete of the run's conversation) and `sameMomentMs` (a transcript read counted as

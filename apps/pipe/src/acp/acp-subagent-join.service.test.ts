@@ -2,11 +2,11 @@ import { expect, test } from "bun:test";
 import {
   type DrawerScene,
   drawerScene,
-  endOverAcp,
+  endByDriver,
   endsOf,
   GENERATION,
   listed,
-  nameOverAcp,
+  nameByDriver,
   PARENT,
   spawn,
 } from "./_acp-subagent-drawer-scene.ts";
@@ -112,10 +112,10 @@ test("a step read again as acknowledging another conversation is believed for ne
     `seatd-pipe: a subagent acknowledgement bound no row (step=${STEP} generation=${GENERATION} key=disputed)`,
   ]);
 
-  // The row takes no later acknowledgement either: only agy naming its conversation over ACP settles it.
+  // The row takes no later acknowledgement either: only agy naming its conversation on its stream settles it.
   acknowledge(scene, SUB_C, STEP + 1);
   expect(scene.watch.boundId("sub-a")).toBeUndefined();
-  nameOverAcp(scene, { callId: "sub-a", conversationId: SUB_A });
+  nameByDriver(scene, { callId: "sub-a", conversationId: SUB_A });
   expect(stoppable(scene, row)).toBe(SUB_A);
   expect(report(scene, SUB_A)).toBe(true);
   expect(endsOf(scene, "sub-a")).toEqual(["completed"]);
@@ -148,7 +148,7 @@ const WRITTEN_ORDERS: readonly (readonly [name: string, order: readonly string[]
 ];
 
 for (const [name, order] of WRITTEN_ORDERS) {
-  test(`spawns made together and acknowledged ${name} are attributed nothing: no report ends either, and each is settled only by agy naming it over ACP`, () => {
+  test(`spawns made together and acknowledged ${name} are attributed nothing: no report ends either, and each is settled only by agy naming it on its stream`, () => {
     const scene = drawerScene();
     const rowA = spawn(scene, "sub-a");
     const rowB = spawn(scene, "sub-b");
@@ -163,8 +163,8 @@ for (const [name, order] of WRITTEN_ORDERS) {
     expect(stoppable(scene, rowB)).toBeUndefined();
     expect(listed(scene)).toEqual([rowA, rowB]);
 
-    // agy names one over ACP: that row alone is settled, for a report and for a stop.
-    nameOverAcp(scene, { callId: "sub-b", conversationId: SUB_B });
+    // agy names one on its stream: that row alone is settled, for a report and for a stop.
+    nameByDriver(scene, { callId: "sub-b", conversationId: SUB_B });
     expect(stoppable(scene, rowB)).toBe(SUB_B);
     expect(stoppable(scene, rowA)).toBeUndefined();
     expect(report(scene, SUB_A)).toBe(false);
@@ -175,14 +175,14 @@ for (const [name, order] of WRITTEN_ORDERS) {
   });
 }
 
-test("a spawn acknowledged while another waits takes what is left once agy names the other over ACP", () => {
+test("a spawn acknowledged while another waits takes what is left once agy names the other on its stream", () => {
   const scene = drawerScene();
   const rowA = spawn(scene, "sub-a");
   spawn(scene, "sub-b");
   acknowledge(scene, SUB_A, STEP);
   expect(scene.watch.boundId("sub-a")).toBeUndefined();
 
-  nameOverAcp(scene, { callId: "sub-b", conversationId: SUB_B });
+  nameByDriver(scene, { callId: "sub-b", conversationId: SUB_B });
   expect(scene.watch.boundId("sub-b")).toBe(SUB_B);
   expect(scene.watch.boundId("sub-a")).toBe(SUB_A);
   // The acknowledgement left over is the other row's to end on, and still not one to cancel on.
@@ -199,8 +199,9 @@ test("a spawn that failed unnamed while its acknowledgement waited does not leav
   acknowledge(scene, SUB_A, STEP);
   expect(scene.watch.boundId("sub-b")).toBeUndefined();
 
-  // agy ends the first spawn over ACP and names no conversation: its row's end says nothing of the acknowledgement.
-  endOverAcp(scene, "sub-a", "failed");
+  // agy ends the first spawn on its stream and names no conversation: its row's end says nothing of the
+  // acknowledgement.
+  endByDriver(scene, "sub-a", "failed");
   expect(endsOf(scene, "sub-a")).toEqual(["failed"]);
   expect(scene.watch.boundId("sub-b")).toBeUndefined();
 
@@ -209,24 +210,25 @@ test("a spawn that failed unnamed while its acknowledgement waited does not leav
   expect(listed(scene)).toEqual([rowB]);
   expect(stoppable(scene, rowB)).toBeUndefined();
 
-  // The second acknowledgement is one of each, with no one pairing: the row is settled only by ACP's name for it.
+  // The second acknowledgement is one of each, with no one pairing: the row is settled only by the name its own call
+  // gives.
   acknowledge(scene, SUB_B, STEP + 1);
   expect(scene.watch.boundId("sub-b")).toBeUndefined();
   expect(report(scene, SUB_B)).toBe(false);
-  nameOverAcp(scene, { callId: "sub-b", conversationId: SUB_B });
+  nameByDriver(scene, { callId: "sub-b", conversationId: SUB_B });
   expect(report(scene, SUB_B)).toBe(true);
   expect(endsOf(scene, "sub-b")).toEqual(["completed"]);
 });
 
-test("a spawn agy named over ACP before it failed is told from the other: the acknowledgement left over is the other row's", () => {
+test("a spawn agy named on its stream before it failed is told from the other: the acknowledgement left over is the other row's", () => {
   const scene = drawerScene();
   spawn(scene, "sub-a");
   spawn(scene, "sub-b");
   acknowledge(scene, SUB_B, STEP);
   // The distinct name is what tells the two apart; the failure that follows adds nothing.
-  nameOverAcp(scene, { callId: "sub-a", conversationId: SUB_A });
+  nameByDriver(scene, { callId: "sub-a", conversationId: SUB_A });
   expect(scene.watch.boundId("sub-b")).toBe(SUB_B);
-  endOverAcp(scene, "sub-a", "failed");
+  endByDriver(scene, "sub-a", "failed");
   expect(report(scene, SUB_A)).toBe(false);
   expect(report(scene, SUB_B)).toBe(true);
   expect(endsOf(scene, "sub-a")).toEqual(["failed"]);
@@ -237,7 +239,7 @@ test("a spawn that failed unnamed before the acknowledgement was read is still o
   const scene = drawerScene();
   spawn(scene, "sub-a");
   const rowB = spawn(scene, "sub-b");
-  endOverAcp(scene, "sub-a", "failed");
+  endByDriver(scene, "sub-a", "failed");
   // Read only now, as a transcript read after the pipe is: it may be the failed spawn's.
   acknowledge(scene, SUB_A, STEP);
   expect(scene.watch.boundId("sub-b")).toBeUndefined();
@@ -247,8 +249,8 @@ test("a spawn that failed unnamed before the acknowledgement was read is still o
   expect(listed(scene)).toEqual([rowB]);
   expect(stoppable(scene, rowB)).toBeUndefined();
 
-  // Only ACP settles the row: its own name for it, and then its own report.
-  nameOverAcp(scene, { callId: "sub-b", conversationId: SUB_B });
+  // Only its own call settles the row: the name it gives, and then its report.
+  nameByDriver(scene, { callId: "sub-b", conversationId: SUB_B });
   expect(report(scene, SUB_A)).toBe(false);
   expect(report(scene, SUB_B)).toBe(true);
   expect(endsOf(scene, "sub-b")).toEqual(["completed"]);
@@ -257,7 +259,7 @@ test("a spawn that failed unnamed before the acknowledgement was read is still o
 test("a spawn that ended alone and is acknowledged late has had its acknowledgement: the next spawn's is told from it and bound", () => {
   const scene = drawerScene();
   spawn(scene, "sub-a");
-  endOverAcp(scene, "sub-a", "failed");
+  endByDriver(scene, "sub-a", "failed");
   acknowledge(scene, SUB_A, STEP);
 
   spawn(scene, "sub-c");
@@ -268,10 +270,10 @@ test("a spawn that ended alone and is acknowledged late has had its acknowledgem
   expect(endsOf(scene, "sub-c")).toEqual(["completed"]);
 });
 
-test("a spawn that ended unnamed and was never acknowledged leaves a later spawn's acknowledgement ambiguous: it attributes nothing, and the row ends only on ACP's word", () => {
+test("a spawn that ended unnamed and was never acknowledged leaves a later spawn's acknowledgement ambiguous: it attributes nothing, and the row ends only on its own call's word", () => {
   const scene = drawerScene();
   spawn(scene, "sub-a");
-  endOverAcp(scene, "sub-a", "failed");
+  endByDriver(scene, "sub-a", "failed");
 
   const rowC = spawn(scene, "sub-c");
   // It may be the failed spawn's, read late: nothing tells the two apart.
@@ -281,7 +283,7 @@ test("a spawn that ended unnamed and was never acknowledged leaves a later spawn
   expect(endsOf(scene, "sub-c")).toEqual([]);
   expect(listed(scene)).toEqual([rowC]);
 
-  endOverAcp(scene, "sub-c", "failed");
+  endByDriver(scene, "sub-c", "failed");
   expect(endsOf(scene, "sub-c")).toEqual(["failed"]);
   expect(listed(scene)).toEqual([]);
 });

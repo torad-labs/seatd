@@ -16,13 +16,12 @@ import type {
  * The rows of Desktop's Connectors for a session on `agy`, in Claude Code's `mcp_status` shape: Desktop's servers
  * (`scope: "dynamic"`) and `agy`'s own (`scope: "user"`), each with its transport, its tools and a status read back
  * from `agy`'s catalog. `agy` writes a server's catalog folder as it connects it (agy 1.5.15, probed November 24,
- * 2026): `session/new`, and `session/resume` in a new process, answer only once every server they were given
- * connected or failed; a `session/resume` in the same process answers at once and connects a server it adds later;
- * `agy`'s own servers connect from the process's start, some after `session/new` has answered. The catalog is one
- * folder for every `agy` on the machine, so a folder written after a request may be another session's: a server this
- * bridge relays is read back from what this session's `agy` asked of it instead, its `tools/list` on the loopback.
- * Only a server the bridge cannot see (an external one Desktop hands over, or `agy`'s own) is read from the catalog,
- * and another session's `agy` connecting the same server can make it read as connected.
+ * 2026): its own servers from the process's start, and those of the session's MCP folder as a turn starts, neither
+ * waited for. The catalog is one folder for every `agy` on the machine, so a folder written since may be another
+ * session's: a server this bridge relays is read back from what this session's `agy` asked of it instead, its
+ * `tools/list` on the loopback. Only a server the bridge cannot see (an external one Desktop hands over, or `agy`'s
+ * own) is read from the catalog, and another session's `agy` connecting the same server can make it read as
+ * connected.
  */
 
 /** How long a server `agy` connects without being waited for may take: the slowest seen took 1.5 s. */
@@ -106,11 +105,6 @@ function ownMcpServersOf(config: unknown): readonly OwnMcpServer[] {
     }
   }
   return own;
-}
-
-/** The servers a request handed to the running `agy`, each watched from `since` until `settledAt`. */
-function watchesOf(names: readonly string[], watch: McpWatch): Map<string, McpWatch> {
-  return new Map(names.map((name) => [name, watch]));
 }
 
 /** A request that does not wait for the servers it adds: they are watched from `at`, the rest keep their watch. */
@@ -288,5 +282,4 @@ export {
   ownRowsOf,
   unreachedRowsOf,
   unwaitedWatchOf,
-  watchesOf,
 };

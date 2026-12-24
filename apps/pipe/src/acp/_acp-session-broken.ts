@@ -11,8 +11,8 @@ import { wireObject } from "./acp-json.policy.ts";
  * message sent while a turn ran, with nothing holding it, that `agy` was given only after the turn's result, a
  * Send now answered `applied` whose message `agy` was given after one waiting before it, a message sent after a change
  * of effort that `agy` was given before the change, a steered message shown as taken in before `agy` read it, one given
- * a third time to the `agy` that let it go unread twice, and one `agy` was stopped holding unread that was never given
- * to it again.
+ * a third time to the `agy` that let it go unread twice, one `agy` was stopped holding unread that was never given to it
+ * again, and a turn's result with its reply still open.
  */
 
 const HELD_OUT: Trace = [
@@ -50,29 +50,25 @@ const SENT_NOW_LATE: Trace = [
 ];
 
 const AHEAD_OF_CHANGE: Trace = [
-  { kind: "user", uuid: "user-1" },
-  { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
   {
     kind: "control",
     id: "d-2",
     request: wireObject([
       ["subtype", "apply_flag_settings"],
-      ["settings", wireObject([["effortLevel", OFFERED_MODELS[0]?.efforts[0] ?? "low"]])],
+      ["settings", wireObject([["effortLevel", OFFERED_MODELS[0].efforts[0]]])],
     ]),
   },
-  { kind: "user", uuid: "user-3" },
-  { kind: "prompt", launch: 0, prompt: 2, message: "user-3" },
+  { kind: "user", uuid: "user-1" },
+  { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
   {
     kind: "config",
     launch: 0,
-    option: "thought_level",
-    value: OFFERED_MODELS[0]?.efforts[0] ?? "low",
+    option: "effort",
+    value: OFFERED_MODELS[0].efforts[0] ?? "",
     refusal: undefined,
   },
   answer("d-2"),
   { kind: "prompt_end", prompt: 1, ending: "done" },
-  { kind: "prompt_end", prompt: 2, ending: "done" },
-  echo("user-3"),
   result("user-1"),
   { kind: "settled", failure: undefined },
 ];
@@ -92,26 +88,25 @@ const ECHOED_UNREAD: Trace = [
   { kind: "settled", failure: undefined },
 ];
 
-/** `agy` keeps the copy of a message it was stopped holding unread, and reads it later without acting on it. */
-/** A steered message `agy` let go of unread, which it reads only from the copy it kept, with another prompt. */
+/** A steered message `agy` was stopped holding unread. */
 const LET_GO_BASE: Trace = [
   { kind: "user", uuid: "user-1" },
   { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
   { kind: "read", launch: 0, prompt: 1, isCut: false },
   { kind: "user", uuid: "user-2" },
   { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
-  { kind: "prompt_end", prompt: 1, ending: "done" },
   ...stop("d-2"),
+  { kind: "prompt_end", prompt: 1, ending: "cancelled" },
   { kind: "prompt_end", prompt: 2, ending: "cancelled" },
   result("user-1", true),
 ];
 
+/** That message never given again, another running in its place. */
 const LET_GO: Trace = [
   ...LET_GO_BASE,
   { kind: "user", uuid: "user-3" },
   { kind: "prompt", launch: 0, prompt: 3, message: "user-3" },
   { kind: "prompt_end", prompt: 3, ending: "refused" },
-  { kind: "read", launch: 0, prompt: 2, isCut: false },
   result("user-3", true),
   { kind: "settled", failure: undefined },
 ];
@@ -145,12 +140,21 @@ const MID_TURN_END_TURN: Trace = [
   { kind: "settled", failure: undefined },
 ];
 
+const LEFT_OPEN: Trace = [
+  { kind: "user", uuid: "user-1" },
+  { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
+  frame({ type: "stream_event", event: { type: "message_start" } }),
+  { kind: "prompt_end", prompt: 1, ending: "done" },
+  result("user-1"),
+  { kind: "settled", failure: undefined },
+];
+
 const MORE_BROKEN: ReadonlyMap<Invariant, Trace> = new Map<Invariant, Trace>([
   ...CONFIG_BROKEN,
   ["a person's message that can join the running turn is given to agy before that turn ends", HELD_OUT],
   ["a Send now answered applied takes effect in the turn it was pressed in", SENT_NOW_LATE],
   [
-    "a message sent after a change of model, effort or mode reaches agy only once agy was given that change",
+    "a message that begins a turn reaches agy only once agy was given each change of model or effort sent before it",
     AHEAD_OF_CHANGE,
   ],
   [
@@ -163,6 +167,7 @@ const MORE_BROKEN: ReadonlyMap<Invariant, Trace> = new Map<Invariant, Trace>([
     GIVEN_PAST_BOUND,
   ],
   ["Desktop is never given stop_reason end_turn while a turn stays open", MID_TURN_END_TURN],
+  ["every message Desktop is shown ends before the next begins, and before its turn's result", LEFT_OPEN],
 ]);
 
 export { MORE_BROKEN };

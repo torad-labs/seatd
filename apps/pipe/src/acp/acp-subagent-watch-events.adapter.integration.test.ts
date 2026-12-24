@@ -49,7 +49,7 @@ async function stepsDrawn(
   const thoughts = ["first step"];
   await writeReview(fixture.brain, CONVERSATION, ...thoughts);
   const steps: SubagentStepEvent[] = [];
-  const agy = agyOf(createTranslatorAgyState(fixture.home, "session"));
+  const agy = agyOf(createTranslatorAgyState(fixture.home));
   const watcher = createSubagentWatchPort(agy, { ...timing, canSeeWrites: true }).watch({
     taskId: "review-task",
     prompt: REVIEW_PROMPT,
@@ -95,7 +95,7 @@ test("a watch that goes quiet without an error is read past by the backstop", as
 test("a conversation given back after a watch held it is searched for again on the old clock", async () => {
   await using fixture = subagentFixture();
   await writeReview(fixture.brain, CONVERSATION, "first step");
-  const agy = withWatch(createTranslatorAgyState(fixture.home, "session"), () =>
+  const agy = withWatch(createTranslatorAgyState(fixture.home), () =>
     Promise.resolve({ close: (): void => undefined }),
   );
   const port = createSubagentWatchPort(agy, {

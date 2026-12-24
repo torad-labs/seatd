@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
-import { controlLine, type FakeAgy } from "../acp/_acp-fake.ts";
+import { controlLine } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "../acp/acp.types.ts";
+import type { JsonRecord } from "../acp/acp.types.ts";
 import { stringField } from "../acp/acp-json.policy.ts";
 import { notifyFrom, openCodexWorld, resultsOf, userLine } from "./_codex-events-world.ts";
+import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
+import type { CodexAnswer } from "./codex-connection.types.ts";
 
 /*
  * How a Codex turn ends, as Desktop is shown it. Every status Codex 0.170.0 can give a turn has its own answer, and
@@ -17,7 +19,7 @@ import { createFakeCodex } from "./_codex-fake-server.ts";
 const THREAD = "thread-1";
 
 /** Codex's app-server; `onTurnStart` says what it does with each `turn/start` before answering it. */
-function fakeCodex(onTurnStart: (server: FakeAgy) => Promise<AcpAnswer> | AcpAnswer): FakeAgy {
+function fakeCodex(onTurnStart: (server: FakeRpc) => Promise<CodexAnswer> | CodexAnswer): FakeRpc {
   return createFakeCodex((method, _params, self) => {
     if (method === "thread/start") {
       return { kind: "result", result: { thread: { id: THREAD } } };
@@ -29,18 +31,18 @@ function fakeCodex(onTurnStart: (server: FakeAgy) => Promise<AcpAnswer> | AcpAns
   });
 }
 
-function turnAnswer(turnId: string): AcpAnswer {
+function turnAnswer(turnId: string): CodexAnswer {
   return { kind: "result", result: { turn: { id: turnId, status: "inProgress" } } };
 }
 
-function completion(server: FakeAgy, turn: JsonRecord): void {
+function completion(server: FakeRpc, turn: JsonRecord): void {
   notifyFrom(server, "turn/completed", { threadId: THREAD, turn });
 }
 
 /** Runs one message on a Codex that ends its turn with `turn`, and returns the result Desktop is shown. */
 async function resultOfTurnEndedAs(
   turn: JsonRecord,
-  before?: (server: FakeAgy) => void,
+  before?: (server: FakeRpc) => void,
 ): Promise<JsonRecord> {
   const server = fakeCodex((self) => {
     before?.(self);

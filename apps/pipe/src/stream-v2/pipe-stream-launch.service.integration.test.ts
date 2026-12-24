@@ -27,7 +27,6 @@ function askedFor(name: string, script: string, adapter?: string): PipeOptions {
     root: undefined,
     record: undefined,
     harnessMap: undefined,
-    agyReads: undefined,
     extraSettings: [],
     command: SHELL,
     args: ["-c", script],

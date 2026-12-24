@@ -67,7 +67,7 @@ const CONFIG_BROKEN: ReadonlyMap<Invariant, Trace> = new Map<Invariant, Trace>([
     [
       ...OPENED,
       TO_MAX,
-      { kind: "config", launch: 0, option: "thought_level", value: "max", refusal: MAX_REFUSED },
+      { kind: "config", launch: 0, option: "effort", value: "max", refusal: MAX_REFUSED },
       refusal("d-2", "The agent is not available to confirm the configuration."),
       SETTLED,
     ],

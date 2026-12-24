@@ -4,7 +4,7 @@
     "onInstall": true,
     "onAgentChange": true,
     "launch": [
-      "--acp",
+      "--agy",
       "--output-format",
       "stream-json",
       "--verbose",
@@ -26,7 +26,6 @@
     "forget": ["conversations", "clean", "--yes", "{session}"],
     "read": { "match": { "type": "USER_INPUT" }, "textField": "content" },
     "notice": { "match": { "type": "SYSTEM_MESSAGE" } },
-    "commandStarted": { "match": { "method": "session/update", "params.update.sessionUpdate": "tool_call" } },
     "backgroundCommand": "sleep 45",
     "backgroundMs": 45000,
     "times": {
@@ -85,7 +84,7 @@
       "midTurnThinking": {
         "prompt": "Seatd check {marker}. Using your run_command tool, start the shell command `{background}` as a BACKGROUND command (do not wait for it). Then, calling no further tools, think it through carefully on your own: count the domino tilings of a 3-by-10 board and verify the count a second, independent way. Reply with only the number.",
         "reply": "571",
-        "anchor": "backgroundThought",
+        "anchor": "afterBackground",
         "delayMs": 4000
       },
       "sendNow": {
@@ -98,14 +97,14 @@
       "heldAtStop": {
         "prompt": "Seatd check {marker}. Using your run_command tool, start the shell command `{background}` as a BACKGROUND command (do not wait for it). Then, calling no further tools, think it through carefully on your own: count the domino tilings of a 3-by-10 board and verify the count a second, independent way. Reply with only the number.",
         "reply": "571",
-        "anchor": "backgroundThought",
+        "anchor": "afterBackground",
         "delayMs": 4000,
         "holdMs": 2000
       },
       "exitHolding": {
         "prompt": "Seatd check {marker}. Using your run_command tool, start the shell command `{background}` as a BACKGROUND command (do not wait for it). Then, calling no further tools, think it through carefully on your own: count the domino tilings of a 3-by-10 board and verify the count a second, independent way. Reply with only the number.",
         "reply": "571",
-        "anchor": "backgroundThought",
+        "anchor": "afterBackground",
         "delayMs": 4000,
         "holdMs": 2000
       }

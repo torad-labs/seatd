@@ -1,25 +1,26 @@
 import { expect, test } from "bun:test";
+import { controlLine, createLineStream, createSessionHarness } from "./_acp-fake.ts";
 import {
-  controlLine,
+  type AgentReply,
+  askOf,
   createFakeAgy,
-  createLineStream,
-  createSessionHarness,
   type FakeAgy,
+  questionOf,
   ROSTER_RESULT,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+  updateOf,
+} from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, AcpSessionDeps, JsonRecord, TranscriptStore } from "./acp.types.ts";
+import type { AcpSessionDeps, AgentAnswer, TranscriptStore } from "./acp.types.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * What `agy` asks while the session closes, after it let `agy` go and before it closed `agy`'s connection (the
- * transcript is still being written), is answered on that connection, which `agy` still reads: a card is cancelled and
- * a question declined, as nobody will answer them.
+ * transcript is still being written), is answered on that connection, which `agy` still reads: the call and the
+ * question are both refused, as nobody will answer them.
  */
 
-const CARD_ID = 1003;
-const QUESTION_ID = 1004;
+const CARD_ID = "call-1";
+const QUESTION_ID = "question-1";
 const OWN_CALL = "own-1";
 
 interface HeldTranscript {
@@ -56,12 +57,12 @@ function heldTranscript(open: AcpSessionDeps["openTranscript"]): HeldTranscript 
 }
 
 /** An `agy` that ends its turn when told, then goes on with a call of its own. */
-function agyWorkingOn(turn: Promise<AcpAnswer>): FakeAgy {
+function agyWorkingOn(turn: Promise<AgentAnswer>): FakeAgy {
   return createFakeAgy((method) => {
-    if (method === "session/new" || method === "session/resume") {
+    if (method === "open" || method === "reopen") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       return turn;
     }
     return { kind: "result", result: {} };
@@ -69,21 +70,18 @@ function agyWorkingOn(turn: Promise<AcpAnswer>): FakeAgy {
 }
 
 function workOnItsOwn(agy: FakeAgy): void {
-  agy.emit(updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "more" } }));
-  const call = { toolCallId: OWN_CALL, title: "Read", kind: "read", status: "pending" };
-  agy.emit(updateEnvelope({ sessionUpdate: "tool_call", ...call }));
+  agy.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "more" } }));
+  const call = { toolCallId: OWN_CALL, name: "view_file", title: "Read", kind: "read", status: "pending" };
+  agy.emit(updateOf({ sessionUpdate: "tool_call", ...call }));
 }
 
 function askCardAndQuestion(agy: FakeAgy): void {
-  const sessionId = "agy-sess-1";
-  const toolCall = { toolCallId: "call-1" };
-  const card = { method: "session/request_permission", params: { sessionId, toolCall } };
-  agy.emit({ jsonrpc: "2.0", id: CARD_ID, ...card });
-  agy.emit({ jsonrpc: "2.0", id: QUESTION_ID, method: "elicitation/create", params: { sessionId } });
+  agy.emit(askOf({ toolCallId: CARD_ID, name: "run_command", title: "Run tests", kind: "execute" }));
+  agy.emit(questionOf(QUESTION_ID, [{ question: "Which one?", options: ["A", "B"] }]));
 }
 
 test("a card and a question agy asks while the close writes the transcript are answered first", async () => {
-  const turn = Promise.withResolvers<AcpAnswer>();
+  const turn = Promise.withResolvers<AgentAnswer>();
   const agy = agyWorkingOn(turn.promise);
   const harness = createSessionHarness({ argv: ["--session-id=desktop-1"], agy });
   const transcript = heldTranscript(harness.deps.openTranscript);
@@ -93,7 +91,7 @@ test("a card and a question agy asks while the close writes the transcript are a
   const running = runAcpSession(deps, stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   stdin.push({ type: "user", uuid: "user-1", message: { role: "user", content: "go" } });
-  await waitUntil(() => agy.calls.some((call) => call.method === "session/prompt"));
+  await waitUntil(() => agy.calls.some((call) => call.method === "prompt"));
   turn.resolve({ kind: "result", result: { stopReason: "end_turn" } });
   await waitUntil(() => resultCount() > 0);
   transcript.hold();
@@ -104,14 +102,16 @@ test("a card and a question agy asks while the close writes the transcript are a
   await waitUntil(() => transcript.writes() > 0 && resultCount() > 1, "the close to wait for the transcript");
   askCardAndQuestion(agy);
   await waitUntil(() => agy.replies.length > 1, "agy's card and question answered");
-  const answeredWhileWriting: JsonRecord[] = agy.replies.map((reply) => ({ ...reply }));
+  const answeredWhileWriting = [...agy.replies];
   const isRecordRemovedWhileWriting = harness.wasRemoved();
   transcript.release();
   await running;
 
   expect(isRecordRemovedWhileWriting).toBe(false);
-  expect(answeredWhileWriting).toEqual([
-    { id: CARD_ID, result: { outcome: { outcome: "cancelled" } } },
-    { id: QUESTION_ID, result: { action: "cancel" } },
-  ]);
+  const refused = (id: string): AgentReply => ({
+    id,
+    decision: "refuse",
+    text: expect.stringContaining("nobody can answer"),
+  });
+  expect(answeredWhileWriting).toEqual([refused(CARD_ID), refused(QUESTION_ID)]);
 });

@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test";
-import { controlLine, createLineStream, type FakeAgy, findControlReply } from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import type { AcpConnection, JsonRecord, JsonValue } from "../acp/acp.types.ts";
+import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
+import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
+import type { CodexRpc } from "./codex-connection.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 
@@ -17,7 +19,7 @@ import { runCodexSession } from "./codex-session.service.ts";
 const SECOND_TURN = 2;
 
 interface PermissionWorld {
-  readonly codex: FakeAgy;
+  readonly codex: FakeRpc;
   readonly emitted: JsonRecord[];
   readonly answered: { readonly id: JsonValue; readonly result: JsonRecord }[];
   readonly stdin: ReturnType<typeof createLineStream>;
@@ -37,7 +39,7 @@ const USER_CONFIG: JsonRecord = JSON.parse(
   '{"sandbox_workspace_write": {"network_access": true, "writable_roots": ["/data/cache"]}}',
 );
 
-function fakeCodex(): FakeAgy {
+function fakeCodex(): FakeRpc {
   return createFakeCodex((method) => {
     if (method === "thread/start") {
       return { kind: "result", result: { thread: { id: "thread-1" } } };
@@ -49,7 +51,7 @@ function fakeCodex(): FakeAgy {
   });
 }
 
-function depsOf(mode: string, connection: AcpConnection, emitted: JsonRecord[]): CodexSessionDeps {
+function depsOf(mode: string, connection: CodexRpc, emitted: JsonRecord[]): CodexSessionDeps {
   let seq = 0;
   return {
     cwd: "/workspace/project",
@@ -79,7 +81,7 @@ function startCodexIn(mode: string): PermissionWorld {
   const codex = fakeCodex();
   const emitted: JsonRecord[] = [];
   const answered: { readonly id: JsonValue; readonly result: JsonRecord }[] = [];
-  const connection: AcpConnection = {
+  const connection: CodexRpc = {
     ...codex.connection,
     respond: (id: JsonValue, result: JsonRecord): boolean => {
       answered.push({ id, result });

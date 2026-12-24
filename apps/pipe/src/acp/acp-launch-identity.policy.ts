@@ -121,5 +121,18 @@ function earlierArrivalOf(arrivals: string): { readonly pid: number; readonly at
   return { pid, atMs };
 }
 
+/** Whether what a name's launch was recorded as is that launch's own token, and not that none can be told. */
+function isToken(found: string | undefined): found is string {
+  return found !== undefined && found !== "ambiguous" && found !== "unreadable";
+}
+
 export type { ArrivalForm, LaunchIdentity };
-export { ARRIVAL_ANSWERS, ARRIVAL_VERSION, arrivalLineOf, earlierArrivalOf, launchIdentityOf, ownFormOf };
+export {
+  ARRIVAL_ANSWERS,
+  ARRIVAL_VERSION,
+  arrivalLineOf,
+  earlierArrivalOf,
+  isToken,
+  launchIdentityOf,
+  ownFormOf,
+};

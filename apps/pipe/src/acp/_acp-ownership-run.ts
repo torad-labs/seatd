@@ -39,6 +39,8 @@ interface Connection {
   isOpen: boolean;
   /** `agy` holds a turn open on it: Desktop's prompt has not been answered. */
   isTurnOpen: boolean;
+  /** An `agy` runs on it. An interrupt ends that process, and Desktop's next prompt starts another. */
+  hasAgy: boolean;
 }
 
 /** One use of a call id on one connection: an invocation. */
@@ -54,26 +56,30 @@ interface Use {
   leftAt: Step | undefined;
 }
 
-/** A command a real shell runs, and the invocation it was launched for. */
-interface Shell {
-  readonly n: number;
-  readonly child: Launched;
+/** What the hook was asked of a call, and by which use of its id. */
+interface Asked {
   readonly connection: Connection;
   readonly callId: string;
   readonly step: Step;
   /** The launch the witness recorded for it, when it recorded one. */
   readonly token: string | undefined;
-  /** The invocation it is of; none while the hook was asked before `agy` drew its use, or when it never drew it. */
+  /** The invocation it is of; none once `agy` named another launch as that invocation's own. */
   use: Use | undefined;
   /**
-   * The use the hook's word may equally have been of: the call id's newest use, left running at this same step, when
-   * the hook was asked before `agy` drew the next. A real `agy` never gives two uses one step; the generator may, and
-   * then nothing tells a late launch of that use from an early one of the next, so a Stop of either's row may end it.
+   * The use before it, when that one was left running at this same step, as only the generator has it: nothing then
+   * tells the launch of the one from the other's, so a Stop of either's row may end it.
    */
   readonly maybe: Use | undefined;
-  isAwaited: boolean;
-  /** Where it counts the stop signals it takes and runs on through; none for a command a stop signal ends. */
+  /** Where the command counts the stop signals it takes and runs on through; none for one a stop signal ends. */
   readonly counted: string | undefined;
+}
+
+/** A command a real shell runs, and the invocation it was launched for. */
+interface Shell extends Asked {
+  readonly n: number;
+  readonly child: Launched;
+  /** It has lost its invocation, and is the next one's of its call id. */
+  isAwaited: boolean;
   /** How many stop signals it has counted, and how many of those the run has judged. */
   terms: number;
   judged: number;
@@ -99,7 +105,7 @@ interface Row {
   isToldOver: boolean;
 }
 
-/** What a Stop was answered: done, that the command no longer runs, a refusal, or that there is no such task. */
+/** What a Stop was answered; `gone` when the command no longer runs, `absent` when there is no such task. */
 type Answer = "success" | "gone" | "refused" | "absent" | "died";
 
 /** One Stop of a row: Desktop's, or the one a translator died in. */
@@ -136,6 +142,8 @@ interface Run {
   readonly connections: Connection[];
   readonly uses: Use[];
   readonly shells: Shell[];
+  /** What the hook answered last for `agy` to run, until a shell runs it. */
+  announced: (Asked & { readonly line: string }) | undefined;
   readonly rows: Row[];
   /** Row ids more than one folder records. */
   readonly contested: Set<string>;
@@ -158,12 +166,6 @@ interface Run {
   attributing: Use | undefined;
   /** The Stop of the operation now being done. */
   pressing: Press | undefined;
-}
-
-const SESSION_DIGITS = 12;
-
-function sessionIdOf(n: number): string {
-  return `0b6a2f4e-5d1c-4e7a-9a3b-${String(n).padStart(SESSION_DIGITS, "0")}`;
 }
 
 function taskOf(step: Step): string {
@@ -301,7 +303,6 @@ export {
   newestUse,
   openConnection,
   rowRecordOf,
-  sessionIdOf,
   shellsOf,
   skipped,
   spokenOf,

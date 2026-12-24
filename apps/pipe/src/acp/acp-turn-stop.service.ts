@@ -35,8 +35,8 @@ import {
  * subagent, whose end only `agy` can confirm, and the rows listed again after a stop that ended nothing,
  * `acp-session-stop.service.ts`), backgrounding, tasks begun outside a tool call, and closing the subagent watchers.
  *
- * Once a stop is made of a subagent, only ACP ends its row, and no report read from the parent's transcript does
- * (`acp-subagent-cancel.service.ts`).
+ * Once a stop is made of a subagent, only the driver ends its row, and no report read from the parent's transcript
+ * does (`acp-subagent-cancel.service.ts`).
  */
 
 /** What a Desktop `stop_task` names before choosing how to stop it. */
@@ -216,11 +216,11 @@ interface DrawerTaskMethods {
   noteStopPending(taskId: string): void;
   endStoppedTask(taskId: string): void;
   /**
-   * Makes a stop of a subagent: sends its cancel and waits for ACP to confirm the subagent's end, within one
-   * deadline that bounds both. Success is `stopped` alone.
+   * Makes a stop of a subagent and waits, up to a deadline, for the driver to confirm the subagent's end. Success is
+   * `stopped` alone.
    */
   cancelSubagent(taskId: string, cancel: SubagentCancelRequest): Promise<SubagentCancelled>;
-  /** Whether a stop was made of the subagent this name is bound to and ACP has not confirmed its end. */
+  /** Whether a stop was made of the subagent this name is bound to and the driver has not confirmed its end. */
   isStopUnconfirmed(name: string): boolean;
   /**
    * Lists the running rows to Desktop again. Desktop guesses a row stopped the moment its Stop is pressed, and takes
@@ -242,7 +242,7 @@ interface DrawerTaskMethods {
   progressExternalTask(taskId: string, summary: string): boolean;
   /**
    * Ends a task on what `agy`'s transcript says of it, or on the session's own word for a schedule it runs. Never a
-   * subagent a stop was made of: only ACP ends that row.
+   * subagent a stop was made of: only the driver ends that row.
    */
   completeExternalTask(taskId: string, completion: ExternalTaskCompletion): boolean;
   close(): void;
@@ -258,9 +258,8 @@ function taskMethodsOf(state: DrawerState): DrawerTaskMethods {
     endStoppedTask: (taskId: string): void => endStoppedTask(state, taskId),
     cancelSubagent: (taskId: string, cancel: SubagentCancelRequest): Promise<SubagentCancelled> =>
       cancelSubagent(state, taskId, {
-        send: (): Promise<boolean> | undefined => cancel.send(),
-        withinMs: cancel.withinMs,
-        noteDelivered: (): void => markStop(state, taskId, { isStopped: true }),
+        ...cancel,
+        noteTold: (): void => markStop(state, taskId, { isStopped: true }),
         noteUnconfirmed: (): void => noteStopUnconfirmed(state, taskId),
       }),
     isStopUnconfirmed: (name: string): boolean => isStopUnconfirmed(state, name),

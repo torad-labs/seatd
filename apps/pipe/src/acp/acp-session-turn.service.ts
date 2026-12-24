@@ -1,4 +1,4 @@
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { closeOpenCardsForHuman } from "./acp-card-settle.service.ts";
 import { tellCommandLifecycle } from "./acp-command-lifecycle.service.ts";
 import { prepareTurnDelivery } from "./acp-delivery.service.ts";
@@ -22,11 +22,10 @@ import { stringField } from "./acp-json.policy.ts";
 import { enqueueMcpMutation } from "./acp-mcp-refresh.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { PeerDelivery } from "./acp-peer.types.ts";
-import { answerOfRefusedOpener } from "./acp-refused-opener.service.ts";
 import { admitToQueue } from "./acp-scheduler.service.ts";
 import { enqueuePriorityNow } from "./acp-send-now.service.ts";
 import { recoverBackendDrop } from "./acp-session-backend-drop.service.ts";
-import { interruptAcpTurn } from "./acp-session-detach.service.ts";
+import { interruptAgyTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { beginPromptTurn } from "./acp-session-turn-begin.service.ts";
 import {
@@ -47,7 +46,6 @@ import {
   recordEnqueued,
   sendUserPrompt,
   submitPeerPrompt,
-  waitForRosterSettle,
 } from "./acp-turn-prompt.service.ts";
 import { steerQueuedUser } from "./acp-turn-steer.service.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
@@ -88,7 +86,7 @@ async function resolveLiveAfterCancel(
 type TurnPrompt = Parameters<typeof beginPromptTurn>[2];
 
 interface SentTurnPrompt {
-  readonly answered: Promise<AcpAnswer>;
+  readonly answered: Promise<AgentAnswer>;
   /** The messages given in the prompt after the turn's own (`takeHeldBehind`). */
   readonly joined: readonly QueuedUserAction[];
 }
@@ -100,7 +98,10 @@ async function dispatchTurnPrompt(
 ): Promise<SentTurnPrompt | undefined> {
   const { entry, pending } = options;
   // In line with the session's MCP server changes: a brief built while one is applied would name half of it.
-  await enqueueMcpMutation(state, () => prepareTurnDelivery(state, live));
+  await enqueueMcpMutation(state, (): Promise<void> => {
+    prepareTurnDelivery(state, live);
+    return Promise.resolve();
+  });
   state.wakeup?.beforeUserTurn();
   if (entry.peerDelivery !== undefined) {
     const sent = await submitPeerPrompt(state, live, entry, entry.peerDelivery);
@@ -110,8 +111,8 @@ async function dispatchTurnPrompt(
     beginPromptTurn(state, live, { answered: sent.answer, uuid: entry.uuid, isResent: false });
     return { answered: sent.answer, joined: [] };
   }
-  // One `agy` already holds is shown at `agy`'s read of it (`acp-steer-read.service.ts`), when reads can be seen.
-  if (pending === undefined && (entry.isHeldByAgy !== true || !isReadWatchable(state))) {
+  // One given before is shown at `agy`'s read of it (`acp-steer-read.service.ts`), when reads can be seen.
+  if (pending === undefined && (entry.isGivenAgain !== true || !isReadWatchable(state))) {
     await presentUserEntry(state, live, entry);
   } else if (pending !== undefined) {
     pending.onTaken = (): void => recordInboxOutcome(live, entry.uuid, "inbox_entered");
@@ -119,13 +120,11 @@ async function dispatchTurnPrompt(
       state.deps.log(`seatd-pipe: provisional user entry failed: ${describeError(error)}`);
     });
   }
-  await waitForRosterSettle(state, live, entry);
   if (state.isClosed || !stillAdmitted(state, pending) || isAnsweredAsStopped(state, entry)) {
     return undefined;
   }
   // What `agy` began on its own while the message waited ends here: from now on `agy` works on the person's turn.
   state.wakeup?.beforeUserTurn();
-  // `agy` reads the copies it kept of messages it let go of with this prompt and does not act on them (agy 1.5.32).
   const joined = takeHeldBehind(state, pending);
   const answered = sendUserPrompt(state, live, entry, joined);
   if (pending !== undefined) {
@@ -134,10 +133,6 @@ async function dispatchTurnPrompt(
   showAtRead(state, entry, joined);
   // Begin the turn synchronously after sendUserPrompt so updates emitted in the same microtask land in-turn.
   beginPromptTurn(state, live, { answered, uuid: entry.uuid, isResent: false });
-  if (entry.isHeldByAgy === true) {
-    // It goes on the turn `agy` let go of: a message that turn's `agy` refused is given again in it, not after it.
-    steerQueuedUser(state);
-  }
   return { answered, joined };
 }
 
@@ -145,7 +140,7 @@ function interruptBackgroundForNow(state: AcpSessionState, entry: QueuedUserActi
   const isNow = stringField(entry.line, "priority") === "now" && entry.origin?.kind !== "peer";
   const isBackgroundBusy = state.wakeup?.isSelfTurnActive() === true || isPromptHeld(state);
   if (isNow && state.steer.cancellingPrompt === undefined && isBackgroundBusy) {
-    interruptAcpTurn(state);
+    interruptAgyTurn(state);
   }
 }
 
@@ -172,17 +167,18 @@ async function executePromptTurn(
     if (sent === undefined) {
       return;
     }
-    let { answered } = sent;
+    let { answered, joined } = sent;
     hasStartedTurn = true;
-    let answer = await answerOfRefusedOpener(await turnAnswer(state), answered);
+    let answer = await turnAnswer(state);
     // A joined retry can be given again only if the dying agent's final records still leave it unread.
-    if (answer.kind === "ended" && sent.joined.length > 0 && state.live === currentLive) {
+    if (answer.kind === "ended" && joined.length > 0 && state.live === currentLive) {
       await state.wakeup?.reconcileNow();
     }
-    if (canReviveEndedPrompt(state, answer, { entry, pending, joined: sent.joined })) {
+    if (await canReviveEndedPrompt(state, answer, { entry, pending, joined, answered })) {
+      joined = joinUnreadSteers(state, { entry, joined });
       const retried = await reviveAndResendPrompt(state, currentLive, {
         entry,
-        joined: joinUnreadSteers(state, { entry, joined: sent.joined }),
+        joined,
         pending,
         saved,
         answered,
@@ -193,9 +189,10 @@ async function executePromptTurn(
         ({ live: currentLive, answered, answer } = retried);
       }
     }
-    if (state.promptStop?.drop !== undefined) {
-      answer = await recoverBackendDrop(state, currentLive, answer);
-    }
+    ({
+      answer,
+      opener: { answered },
+    } = await recoverBackendDrop(state, currentLive, { answer, opener: { entry, joined, answered } }));
     answer = stoppedAnswerOf(state, currentLive, { answer, entry, pending });
     if (!state.isClosed) {
       hasFinishedTurn = true;
@@ -203,7 +200,7 @@ async function executePromptTurn(
         answer,
         original: answered,
         uuid: entry.uuid,
-        handoff: saved.handoff,
+        joined,
         startedAt,
       });
     }
@@ -287,7 +284,7 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
   admitToQueue(state, entry);
   tellCommandLifecycle(state, { entry, lifecycle: "queued" });
   observeQueuedPeerDrop(state, { entry, live: queuedLive });
-  steerQueuedUser(state, { isFreshOnly: true });
+  steerQueuedUser(state);
   state.kickActions();
 }
 

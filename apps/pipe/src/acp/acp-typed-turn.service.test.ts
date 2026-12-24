@@ -1,13 +1,6 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  findControlReply,
-  ROSTER_RESULT,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { DiscoveredSkills, JsonRecord } from "./acp.types.ts";
 import { runAcpSession } from "./acp-session.service.ts";
@@ -20,10 +13,8 @@ import { runAcpSession } from "./acp-session.service.ts";
 const SKILL_TEXT = "/deep-think the budget";
 
 async function promptsFor(lines: readonly JsonRecord[]): Promise<readonly string[]> {
-  const agy = createFakeAgy((method, _params, self) => {
-    if (method === "session/new") {
-      // agy has announced its roster (an empty one), so a typed local skill may expand.
-      self.emit(updateEnvelope({ sessionUpdate: "available_commands_update", availableCommands: [] }));
+  const agy = createFakeAgy((method) => {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
     return { kind: "result", result: { stopReason: "end_turn" } };
@@ -44,7 +35,7 @@ async function promptsFor(lines: readonly JsonRecord[]): Promise<readonly string
     stdin.push(line);
   }
   const prompts = (): readonly JsonRecord[] =>
-    agy.calls.filter((call) => call.method === "session/prompt").map((call) => call.params);
+    agy.calls.filter((call) => call.method === "prompt").map((call) => call.params);
   await waitUntil(() => prompts().length === lines.length);
   stdin.end();
   await running;

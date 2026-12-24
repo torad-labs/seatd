@@ -1,7 +1,7 @@
 # Managed pipe actions
 
 The launcher opens this receiver with each [v2 stream](../../../../docs/pipe-stream-v2.md).
-The existing wire 1 relay, Desktop startup and ACP scheduler stay in place. The daemon must authenticate its caller before forwarding a request. Neither a stream
+The existing wire 1 relay, Desktop startup and the `agy` session's scheduler stay in place. The daemon must authenticate its caller before forwarding a request. Neither a stream
 subscription nor possession of a seat name is an action grant.
 
 ## Using the v2 launcher

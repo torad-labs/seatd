@@ -10,7 +10,7 @@ import type { Violation } from "./_acp-session-invariants.ts";
 import { joinViolations } from "./_acp-session-join-checks.ts";
 import { readViolations } from "./_acp-session-read-checks.ts";
 import { sendNowViolations } from "./_acp-session-send-now-checks.ts";
-import type { JsonRecord, JsonValue } from "./acp.types.ts";
+import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
@@ -35,7 +35,7 @@ function subtypeOf(request: JsonRecord): string {
 
 interface Ledger {
   readonly sent: Map<string, number>;
-  /** What each request is, for a violation's subject: a Desktop subtype or an agent method. */
+  /** What each request is, for a violation's subject: a Desktop subtype, or what `agy` asked for. */
   readonly names: Map<string, string>;
   readonly answered: Map<string, number>;
 }
@@ -89,36 +89,29 @@ function desktopReplyViolations(trace: Trace, isEnd: boolean): readonly Violatio
   return found;
 }
 
-function agentKeyOf(launch: number, id: JsonValue): string {
+function agentKeyOf(launch: number, id: string): string {
   return JSON.stringify([launch, id]);
 }
 
 /**
- * The requests of `agy`'s still owed an answer at the end, each counted as the model's `agy` counts it
- * (`outstandingAfter`), so one answer ends one request. None is owed on a launch that exited, as nothing can reach
- * it, nor one the session first read after it closed that launch's connection, as no answer to it can reach `agy`.
- * An unread line excuses only the outstanding request of its own launch, id and method: not another under its id.
+ * What `agy` asked that is still owed an answer at the end. None is owed on a launch that exited, as nothing can reach
+ * it, nor to an ask the session first read after it closed that launch's connection.
  */
 function owedAtEnd(trace: Trace): readonly { readonly subject: string; readonly about: string }[] {
   const exited = new Set<number>();
-  const unread: string[] = [];
+  const unread = new Set<string>();
   for (const event of trace) {
     if (event.kind === "exited") {
       exited.add(event.launch);
     } else if (event.kind === "closed") {
-      unread.push(...(event.unread ?? []).map(([id, method]) => JSON.stringify([event.launch, id, method])));
+      for (const id of event.unread ?? []) {
+        unread.add(id);
+      }
     }
   }
-  const found = new Map<string, string>();
-  for (const request of outstandingAfter(trace)) {
-    const at = unread.indexOf(JSON.stringify([request.launch, request.id, request.method]));
-    if (at >= 0) {
-      unread.splice(at, 1);
-    } else if (!exited.has(request.launch)) {
-      found.set(agentKeyOf(request.launch, request.id), request.method);
-    }
-  }
-  return [...found].map(([about, subject]) => ({ subject, about }));
+  return outstandingAfter(trace)
+    .filter((asked) => !(exited.has(asked.launch) || unread.has(asked.id)))
+    .map((asked) => ({ subject: asked.ask, about: agentKeyOf(asked.launch, asked.id) }));
 }
 
 function agentReplyViolations(trace: Trace, isEnd: boolean): readonly Violation[] {
@@ -128,7 +121,7 @@ function agentReplyViolations(trace: Trace, isEnd: boolean): readonly Violation[
     if (event.kind === "ask") {
       const key = agentKeyOf(event.launch, event.id);
       bump(ledger.sent, key);
-      ledger.names.set(key, event.method);
+      ledger.names.set(key, event.ask);
     } else if (event.kind === "reply") {
       const key = agentKeyOf(event.launch, event.id);
       if (ledger.names.has(key) && isAnswerTooMany(ledger, key)) {

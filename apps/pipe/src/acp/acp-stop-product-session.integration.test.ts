@@ -12,14 +12,14 @@ import {
   heldPromptsOf,
   inSession,
   requestStop,
+  rowEnded,
   say,
   stop,
   stopReply,
   turn,
 } from "./_acp-stop-scene.ts";
 import {
-  ALLOW_ONCE,
-  allowOnce,
+  allowedOnce,
   cancelsOf,
   listedSchedules,
   nameSubagent,
@@ -27,6 +27,7 @@ import {
   schedule,
   spawnSubagent,
   stopOnceKnown,
+  subagentSteps,
   toolDone,
   toolInFlight,
 } from "./_acp-stop-session-scene.ts";
@@ -49,33 +50,33 @@ const FAILURE_CODE = 3;
 setDefaultTimeout(TEST_TIMEOUT_MS);
 afterAll(endSuite);
 
-test("Stop of a subagent whose conversation is not known yet waits for it, cancels that one alone, and tells no end", async () => {
+test("Stop of a subagent whose conversation is not known yet waits for it, ends that one alone, and tells no end before it", async () => {
   await inSession(async (session) => {
     const neighbour = await startJob(session, { name: "neighbour", command: plainCommand(session.world) });
-    const row = await spawnSubagent(session, { callId: "sub-1", prompt: REVIEW });
-    const cancelsBefore = await cancelsOf(session);
+    const { row, step } = await spawnSubagent(session, { callId: "sub-1", prompt: REVIEW });
 
     // Stop is pressed before `agy` has named the subagent's conversation; a second control is answered after it.
     const requestId = requestStop(session, row);
     await control(session, { subtype: "mcp_status" });
     expect(isSuccess(replyTo(session.world.frames, requestId))).toBe(false);
     expect(toldOf(session, row)).toEqual([]);
-    expect(await cancelsOf(session)).toEqual(cancelsBefore);
 
-    await nameSubagent(session, { callId: "sub-1", conversationId: SUBAGENT, prompt: REVIEW });
+    await nameSubagent(session, { step, conversation: SUBAGENT, prompt: REVIEW });
     const reply = await stopOnceKnown(session, { row, requestId });
-    // The cancel was asked of `agy`: the subagent's end is `agy`'s to tell, and has not been told.
-    expect(reply.kind).toBe("requested");
-    expect(await cancelsOf(session)).toEqual([...cancelsBefore, SUBAGENT]);
-    expect(toldOf(session, row)).toEqual([]);
+    // Answered with success once it has ended; otherwise its end is its own to tell, at its next step.
+    expect(["stopped", "requested"]).toContain(reply.kind);
+    expect(reply.kind === "requested" && toldOf(session, row).length > 0).toBe(false);
+    await subagentSteps(session, SUBAGENT);
+    await rowEnded(session, row);
+    expect(await cancelsOf(session)).toEqual([SUBAGENT]);
     expect(await heldPromptsOf(session)).toHaveLength(1);
     await beatsAgain(session, neighbour.job);
 
-    await answer(session, "The reviewer was asked to stop.");
+    await answer(session, "The reviewer was stopped.");
     await turn(session, "What is still running?");
     expect(toldOf(session, neighbour.row)).toEqual([]);
     expect(await closeSession(session)).toBe(0);
-    expect(toldOf(session, row).length).toBeLessThanOrEqual(1);
+    expect(toldOf(session, row)).toEqual(["stopped"]);
     expect(falseEnds(session)).toEqual([]);
   });
 });
@@ -115,21 +116,21 @@ test("with a command, a schedule, a subagent and a tool in flight, Stop of the o
     const neighbour = await startJob(session, { name: "neighbour", command: plainCommand(session.world) });
     const wakeup = await schedule(session, { prompt: "Look again tomorrow.", delaySeconds: NEVER_SECONDS });
     const reviewer = await spawnSubagent(session, { callId: "sub-1", prompt: REVIEW });
-    await nameSubagent(session, { callId: "sub-1", conversationId: SUBAGENT, prompt: REVIEW });
-    await toolInFlight(session, "call-read");
-    const cancelsBefore = await cancelsOf(session);
+    await nameSubagent(session, { step: reviewer.step, conversation: SUBAGENT, prompt: REVIEW });
+    const reading = await toolInFlight(session, "call-read");
 
     expect(refusalIn(await stop(session, target.row))).toBe("");
     await gone(session, target.job);
 
     await beatsAgain(session, neighbour.job);
     expect(await listedSchedules(session)).toContain(wakeup);
-    expect(await cancelsOf(session)).toEqual(cancelsBefore);
+    await subagentSteps(session, SUBAGENT);
+    expect(await cancelsOf(session)).toEqual([]);
     expect(await heldPromptsOf(session)).toHaveLength(1);
-    await toolDone(session, "call-read");
+    await toolDone(session, reading);
     await answer(session, "One command was stopped.");
     expect(resultsIn(session.world.frames)).toBe(1);
-    expect([neighbour.row, wakeup, reviewer].flatMap((row) => toldOf(session, row))).toEqual([]);
+    expect([neighbour.row, wakeup, reviewer.row].flatMap((row) => toldOf(session, row))).toEqual([]);
     await turn(session, "What is still running?");
     expect(await closeSession(session)).toBe(0);
     expect(toldOf(session, target.row)).toEqual(["stopped"]);
@@ -156,11 +157,11 @@ test("after a Stop that did not end its command, permissions, a failure's and an
 
     // The session still asks the person's leave and takes the answer.
     await say(session, "Check the tree.");
-    expect(await allowOnce(session, "call-git")).toContain(ALLOW_ONCE);
+    await allowedOnce(session, "call-git");
     await answer(session, "The tree is clean.");
 
     // A command that fails by itself is told as failed, and one that ends well as completed, each once.
-    await endsByItself(session, failing, { result: `Command exited with code ${FAILURE_CODE}.` });
+    await endsByItself(session, failing);
     await endsByItself(session, ending);
     await turn(session, "What is left?");
     expect([toldOf(session, failing.row), toldOf(session, ending.row)]).toEqual([["failed"], ["completed"]]);

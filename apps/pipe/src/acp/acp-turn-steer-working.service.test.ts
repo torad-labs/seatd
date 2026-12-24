@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { updateEnvelope } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import {
   agyReads,
   countOf,
@@ -11,7 +11,7 @@ import {
   transcriptRecords,
 } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer } from "./acp.types.ts";
+import type { AgentAnswer } from "./acp.types.ts";
 
 /*
  * A peer message sent while `agy` is in the middle of a command goes to `agy` at once, and Desktop is shown it after
@@ -19,15 +19,12 @@ import type { AcpAnswer } from "./acp.types.ts";
  */
 
 test("a message sent while a command runs reaches agy at once and is shown after that command's result and agy's read", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const secondPrompt = Promise.withResolvers<AcpAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => {
-    firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
-    return secondPrompt.promise;
-  });
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
+  const end: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
+  const agy = createSteerableAgy(firstPrompt, () => end);
+  const world = await startTurn(agy, { firstPrompt });
   agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call",
       toolCallId: "cmd-1",
       title: "run_command",
@@ -39,7 +36,7 @@ test("a message sent while a command runs reaches agy at once and is shown after
   await waitUntil(() => promptCalls(agy).length === 2);
   const shownWhileRunning = countOf(world.harness.emitted, isReplayOf("u-2"));
   agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call_update",
       toolCallId: "cmd-1",
       status: "completed",
@@ -50,7 +47,7 @@ test("a message sent while a command runs reaches agy at once and is shown after
   const shownBeforeTheRead = countOf(world.harness.emitted, isReplayOf("u-2"));
   agyReads(world, 2);
   await waitUntil(() => countOf(world.harness.emitted, isReplayOf("u-2")) === 1);
-  secondPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+  firstPrompt.resolve(end);
   await waitUntil(() => world.harness.emitted.some((line) => line.type === "result"));
   world.stdin.end();
   await world.running;
@@ -71,5 +68,5 @@ test("a message sent while a command runs reaches agy at once and is shown after
   expect(followUpAt).toBeGreaterThan(resultAt);
   expect(countOf(world.harness.emitted, isReplayOf("u-2"))).toBe(1);
   expect(countOf(world.harness.emitted, (line) => line.type === "result")).toBe(1);
-  expect(agy.calls.some((call) => call.method === "session/cancel")).toBe(false);
+  expect(agy.calls.some((call) => call.method === "stop")).toBe(false);
 });

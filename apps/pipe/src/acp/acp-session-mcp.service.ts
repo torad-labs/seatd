@@ -1,9 +1,8 @@
 import type {
-  AcpConnection,
   AcpMcpServer,
   AcpSessionDeps,
   AcpSessionMapping,
-  AgyCommand,
+  AgyConnection,
   DiscoveredSkills,
   JsonRecord,
   ParsedMcpServers,
@@ -42,7 +41,7 @@ import type { QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts
 
 /*
  * Shared `AcpSessionState` shape, immediate-control tracking, and what the session knows of its MCP servers for
- * `seatd-pipe --acp`: Desktop's manifests, what the loopback served this `agy`, and the evidence Connectors read.
+ * `seatd-pipe --agy`: Desktop's manifests, what the loopback served this `agy`, and the evidence Connectors read.
  */
 
 interface QueuedControlAction {
@@ -84,7 +83,7 @@ interface AcpSessionState {
   readonly relayedListings: Map<string, RelayedListing>;
   /** What each relayed server answered this `agy`'s `initialize` on the loopback, its `instructions` among it. */
   readonly relayedInitializes: Map<string, JsonRecord>;
-  /** Every server the live `agy` was handed, by ACP or its MCP folder, to put back when a change is refused. */
+  /** Every server the live `agy` was handed in its MCP folder, to put back when a change is refused. */
   handedServers: readonly AcpMcpServer[];
   /** Desktop's `systemPrompt` and `appendSystemPrompt` from its `initialize`, whole, for the brief. */
   desktopPrompt: string | undefined;
@@ -120,11 +119,10 @@ interface AcpSessionState {
    * failed. Closing a connection ends the child, so an exit of any kind closes these, and no `agy` outlives the
    * bridge that started it.
    */
-  readonly openingConnections: Set<AcpConnection>;
+  readonly openingConnections: Set<AgyConnection>;
   unusableReason: string | undefined;
   bridge: SdkBridgeHandle | undefined;
   bridgeOpening: Promise<SdkBridgeHandle | undefined> | undefined;
-  commands: readonly AgyCommand[];
   appliedMcp: readonly AppliedMcpServer[];
   ownMcpServers: readonly OwnMcpServer[];
   lastParsedMcp: ParsedMcpServers;
@@ -150,45 +148,25 @@ interface AcpSessionState {
   stoppedMessages?: Set<string>;
   /**
    * The prompt of the last Desktop turn `agy` was given, and whether an interrupt came for it since
-   * (`interruptAcpTurn`): the turn ends as stopped, not given again, if the `agy` holding it is lost
-   * (`stoppedAnswerOf`). Kept when the prompt is given again to an `agy` opened in place of a lost one. The turn's
-   * steers are numbered after `steersFrom`; Desktop's Stop sets `steersUntil` to the last steered before it, and those
-   * `agy` refused are stopped with the turn (`acp-stop-steers.service.ts`).
+   * (`interruptAgyTurn`): the turn ends as stopped, not given again, if the `agy` holding it is lost
+   * (`stoppedAnswerOf`). Kept when the prompt is given again to an `agy` opened in place of a lost one.
    */
   promptStop?:
     | {
         readonly uuid: string;
         isStopped: boolean;
-        /**
-         * `agy`'s notice that its backend dropped a call, kept back while the turn may go on past it. One shown as its
-         * `agy` is let go of (`isShown`) stays here: a turn `agy` finished on it still fails with it, unless the person
-         * stopped the turn.
-         */
-        drop?: { readonly text: string; isShown: boolean } | undefined;
-        /** Ends the wait before `agy` is asked to go on; none while nothing waits. */
-        endBackoff?: (() => void) | undefined;
-        readonly steersFrom: number;
-        steersUntil: number | undefined;
+        /** The wait before `agy` is asked to go on past a call its backend dropped, and what `agy` said of the drop. */
+        backoff?: { readonly reason: string; end(): void } | undefined;
       }
     | undefined;
   resumeSessionId: string | undefined;
   hasEmittedSystemInit: boolean;
-  /**
-   * Whether the commands `agy` owns are known: it announced a roster, or answered a prompt without one. Typed
-   * `/name` expansion waits for it, as `agy` may own the name.
-   */
-  isRosterSettled: boolean;
-  /** Resolves once `agy` announces its roster or the roster is settled, waking turn 1's bounded settle wait. */
-  rosterSettled: PromiseWithResolvers<void>;
   pendingHandoff: Handoff | undefined;
-  /** The session's brief, given once with the first prompt when the agent takes no appended system prompt. */
-  pendingBridgeGuidance: string | undefined;
-  /** One-shot notice prepended to the next prompt after `reload_skills` sees a changed skill set on a live session. */
+  /** One-shot notice told with the next prompt after `reload_skills` sees a changed skill set on a live session. */
   pendingSkillsRefresh: string | undefined;
   lastUsage: TurnUsage;
   readonly context: AcpContextState;
-  contextWindowOverride: number | undefined;
-  wakeup: (WakeupHooks & Pick<WakeupCoordinator, "detachLive" | "onTurnAcpUpdate">) | undefined;
+  wakeup: (WakeupHooks & Pick<WakeupCoordinator, "detachLive">) | undefined;
   /** True while a Desktop turn is open and drawing. Moved only by `moveTurn` (`acp-turn-phase.service.ts`). */
   readonly isTurnRunning: boolean;
   /**
@@ -197,7 +175,7 @@ interface AcpSessionState {
    */
   readonly isFinalizingTurn: boolean;
   /** Dead connection retained until the owning turn has reconciled its transcript and emitted its result. */
-  pendingDeadConnection?: AcpConnection | undefined;
+  pendingDeadConnection?: AgyConnection | undefined;
   /** Controls waiting for the turn's result and any deferred detachment before deciding who owns them. */
   finalizationDone?: PromiseWithResolvers<void> | undefined;
   /** The state Desktop was last told (`acp-desktop-state.service.ts`), so a state is told once per change. */

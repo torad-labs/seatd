@@ -2,7 +2,6 @@ import type { AgyState } from "../adapters/agy-state/agy-state.adapter.ts";
 import type { SubagentWatcher, SubagentWatchPort } from "./acp.types.ts";
 import { describeError, errorCode } from "./acp-error.policy.ts";
 import { type DiscoveryState, discoverTranscript, promptKeyOf } from "./acp-subagent-discovery.adapter.ts";
-import { idleWatcher, type SubagentWatchInput } from "./acp-subagent-idle-watch.adapter.ts";
 import { subagentStepsFromChunk } from "./acp-subagent-transcript.policy.ts";
 import type { WatchState } from "./acp-subagent-watch.types.ts";
 import { closeTranscriptWatch, createWatchClock, watchFollowed } from "./acp-subagent-watch-wake.adapter.ts";
@@ -29,7 +28,7 @@ import { closeTranscriptWatch, createWatchClock, watchFollowed } from "./acp-sub
  * The discovery timeout ends the search and nothing else: it says that no conversation was found, so whatever waits for
  * one (a Desktop stop) is answered instead of waiting forever, but the subagent may still be running and `agy` may
  * name it later. The watcher therefore stays bound to its spawn, follows a name given after the timeout, and never
- * searches again. With reads off nothing can be scanned or tailed, and the timeout is the whole of what it does.
+ * searches again.
  *
  * The search looks every half second. Once a conversation is followed, a host whose watches tell of a write inside a
  * file (`canSeeWrites`, Linux's `inotify`) tails it when `agy` writes, and its clock slows to a five-second backstop;
@@ -37,6 +36,8 @@ import { closeTranscriptWatch, createWatchClock, watchFollowed } from "./acp-sub
  * holds, or one ends, and after any rebind, the half-second clock runs as before. A missed event only delays a read;
  * nothing is ever drawn twice.
  */
+
+type SubagentWatchInput = Parameters<SubagentWatchPort["watch"]>[0];
 
 const POLL_INTERVAL_MS = 500;
 /** While a watch holds, the transcript is still read this often, in case the watch stopped without an error. */
@@ -187,7 +188,7 @@ function watchStateOf(
   };
 }
 
-/** Follow the named conversation, or rediscover when ACP assigned the tentative transcript to a sibling. */
+/** Follow the named conversation, or rediscover when the driver assigned the tentative transcript to a sibling. */
 function bindConversation(state: WatchState, conversationId: string | undefined): void {
   if (
     state.isStopped ||
@@ -273,12 +274,7 @@ function createSubagentWatchPort(
     orphanedPrompts,
   };
   return {
-    watch: (input: SubagentWatchInput): SubagentWatcher => {
-      if (!agy.canRead) {
-        return idleWatcher(input, discoveryTimeoutMs);
-      }
-      return startWatch(input, edges);
-    },
+    watch: (input: SubagentWatchInput): SubagentWatcher => startWatch(input, edges),
   };
 }
 

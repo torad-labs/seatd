@@ -15,7 +15,7 @@ const ONE_THOUGHT_AFTER_THE_REPLY: readonly QuietOp[] = [
   { kind: "quiet" },
 ];
 
-/** A call ACP announces after the reply that the transcript never records, and a chunk of the reply again. */
+/** A call the driver announces after the reply that the transcript never records, and a chunk of the reply again. */
 const AN_UNRECORDED_CALL_AFTER_THE_REPLY: readonly QuietOp[] = [
   { kind: "user" },
   { kind: "read" },
@@ -33,7 +33,7 @@ const A_REPLY_AFTER_A_CARD_AT_REST: readonly QuietOp[] = [
   { kind: "read" },
   { kind: "reply" },
   { kind: "quiet" },
-  { kind: "ask", method: "session/request_permission", isIdReused: false },
+  { kind: "ask", ask: "leave" },
   { kind: "answer", pick: 0, isAllowed: false },
   { kind: "reply" },
   { kind: "quiet" },
@@ -45,14 +45,14 @@ const A_CARD_ANSWERED_AT_REST: readonly QuietOp[] = [
   { kind: "read" },
   { kind: "reply" },
   { kind: "quiet" },
-  { kind: "ask", method: "session/request_permission", isIdReused: false },
+  { kind: "ask", ask: "leave" },
   { kind: "answer", pick: 0, isAllowed: true },
   { kind: "quiet" },
 ];
 
 /**
- * A person's turn whose reply `agy`'s transcript records only well after the turn ended, past any short wait: ACP drew
- * it in the turn, and the step, read with no turn open, is that reply again.
+ * A person's turn whose reply `agy`'s transcript records only well after the turn ended, past any short wait: the
+ * driver drew it in the turn, and the step, read with no turn open, is that reply again.
  */
 const A_REPLY_RECORDED_LONG_AFTER_ITS_TURN: readonly QuietOp[] = [
   { kind: "user" },
@@ -66,8 +66,8 @@ const A_REPLY_RECORDED_LONG_AFTER_ITS_TURN: readonly QuietOp[] = [
 ];
 
 /**
- * `agy`'s own turn, begun over ACP with no step read yet: it says something, writes a step of calls holding it, says
- * its reply and rests; the transcript then records the reply, which is only what came after that step.
+ * `agy`'s own turn, begun through the driver with no step read yet: it says something, writes a step of calls holding
+ * it, says its reply and rests; the transcript then records the reply, which is only what came after that step.
  */
 const A_REPLY_PAST_A_STEP_OF_CALLS: readonly QuietOp[] = [
   { kind: "update", update: "agent_message_chunk" },
@@ -99,7 +99,10 @@ const OWN_TEXT_OVER_TWO_TURNS: readonly QuietOp[] = [
   { kind: "reply" },
 ];
 
-/** The model's find: ACP's own turn, stopped, whose text the transcript records after a late read of the prompt. */
+/**
+ * The model's find: the driver's own turn, stopped, whose text the transcript records after a late read of the
+ * prompt.
+ */
 const A_STOPPED_TURN_RECORDED_AFTER_A_LATE_READ: readonly QuietOp[] = [
   { kind: "user" },
   { kind: "finish", end: "end_turn" },
@@ -111,8 +114,8 @@ const A_STOPPED_TURN_RECORDED_AFTER_A_LATE_READ: readonly QuietOp[] = [
 
 /** `agy` asks with no turn open and exits before the person answers: the card it left is gone. */
 const AN_EXIT_WITH_A_CARD_OPEN: readonly QuietOp[] = [
-  { kind: "ask", method: "session/request_permission", isIdReused: false },
-  { kind: "exit", isPromptFirst: false },
+  { kind: "ask", ask: "leave" },
+  { kind: "exit" },
   { kind: "quiet" },
 ];
 
@@ -127,9 +130,9 @@ const A_THOUGHT_AFTER_A_DRAWN_REPLY: readonly QuietOp[] = [
 ];
 
 /**
- * A person's turn ended at its reply while `agy` holds the prompt, ACP owing the reply's copy; `agy` then runs a call
- * and answers the prompt: the call opened a turn of `agy`'s own, which that answer ends, as ACP sends a prompt's lines
- * before its answer.
+ * A person's turn ended at its reply while `agy` holds the prompt, the driver owing the reply's copy; `agy` then runs
+ * a call and answers the prompt: the call opened a turn of `agy`'s own, which that answer ends, as the driver sends a
+ * prompt's lines before its answer.
  */
 const A_CALL_THEN_THE_HELD_PROMPT_ANSWERED: readonly QuietOp[] = [
   { kind: "user" },
@@ -142,7 +145,10 @@ const A_CALL_THEN_THE_HELD_PROMPT_ANSWERED: readonly QuietOp[] = [
   { kind: "quiet" },
 ];
 
-/** A thought after a reply ACP streamed whole, so nothing is owed: it opens a turn of `agy`'s own the answer ends. */
+/**
+ * A thought after a reply the driver streamed whole, so nothing is owed: it opens a turn of `agy`'s own the answer
+ * ends.
+ */
 const A_THOUGHT_AFTER_A_WHOLE_REPLY_THEN_THE_ANSWER: readonly QuietOp[] = [
   { kind: "user" },
   { kind: "read" },
@@ -157,10 +163,10 @@ const A_THOUGHT_AFTER_A_WHOLE_REPLY_THEN_THE_ANSWER: readonly QuietOp[] = [
 ];
 
 /**
- * The reviewer's seed (`ACP_QUIET_SEED=-49158804`), shrunk: a person's reply the transcript wrote first, so ACP owes
- * it; a second reply step while `agy` holds the prompt, which the translator passes over; words said with no turn open,
- * a Stop, more words, `agy`'s cancelled answer, and a reply. What was withheld as the owed copy's start goes with the
- * answer, and the reply step draws what was said once.
+ * The reviewer's seed (`ACP_QUIET_SEED=-49158804`), shrunk: a person's reply the transcript wrote first, so the
+ * driver owes it; a second reply step while `agy` holds the prompt, which the translator passes over; words said with
+ * no turn open, a Stop, more words, `agy`'s cancelled answer, and a reply. What was withheld as the owed copy's start
+ * goes with the answer, and the reply step draws what was said once.
  */
 const A_STOP_BETWEEN_WORDS_WHILE_A_COPY_IS_OWED: readonly QuietOp[] = [
   { kind: "user" },
@@ -191,8 +197,8 @@ const A_THOUGHT_WITH_NO_PROMPT_HELD: readonly QuietOp[] = [
 
 /**
  * The reviewer's seed `ACP_QUIET_SEED=-1598450967`, as this model shrinks it: two messages, the second steering the
- * first; a reply ACP owes; the first prompt's answer, which closes nothing, as `agy` holds the second; words, then the
- * held prompt's answer. The words may be the owed copy's start, and go with that answer.
+ * first; a reply the driver owes; the first prompt's answer, which closes nothing, as `agy` holds the second; words,
+ * then the held prompt's answer. The words may be the owed copy's start, and go with that answer.
  */
 const AN_OLDER_ANSWER_WHILE_A_COPY_IS_OWED: readonly QuietOp[] = [
   { kind: "user" },
@@ -208,9 +214,9 @@ const AN_OLDER_ANSWER_WHILE_A_COPY_IS_OWED: readonly QuietOp[] = [
 /**
  * The model's find (`ACP_QUIET_SEED=-2071641368`): a person's turn says words and ends at `agy`'s answer, the
  * translator awaiting a record of them (as it does even when a step in the turn recorded them); `agy` then begins a
- * call over ACP it never finishes, says the same words, and the transcript records a reply of them. That reply is read
- * as the record of the ended turn's words and passed over, so the turn of `agy`'s own stays open while its call does:
- * Desktop shows it running until `agy`'s next reply, a person's message, a Stop or an exit.
+ * call through the driver it never finishes, says the same words, and the transcript records a reply of them. That
+ * reply is read as the record of the ended turn's words and passed over, so the turn of `agy`'s own stays open while
+ * its call does: Desktop shows it running until `agy`'s next reply, a person's message, a Stop or an exit.
  */
 const A_REPLY_THAT_REPEATS_UNRECORDED_WORDS: readonly QuietOp[] = [
   { kind: "user" },
@@ -223,7 +229,10 @@ const A_REPLY_THAT_REPEATS_UNRECORDED_WORDS: readonly QuietOp[] = [
   { kind: "quiet" },
 ];
 
-/** The model's find: a reply the transcript drew in the turn, more text ACP said after it, then that text recorded. */
+/**
+ * The model's find: a reply the transcript drew in the turn, more text the driver said after it, then that text
+ * recorded.
+ */
 const MORE_TEXT_AFTER_A_RECORDED_REPLY: readonly QuietOp[] = [
   { kind: "user" },
   { kind: "reply" },
@@ -245,8 +254,11 @@ const THE_REVIEWERS_SEEDS: readonly QuietOp[] = [
   { kind: "reply" },
 ];
 
-/** A person's reply the transcript wrote before ACP said any of it, which ACP then sends whole once the turn ended. */
-const A_REPLY_ACP_SENDS_AFTER_ITS_TURN: readonly QuietOp[] = [
+/**
+ * A person's reply the transcript wrote before the driver said any of it, which the driver then sends whole once the
+ * turn ended.
+ */
+const A_REPLY_THE_DRIVER_SENDS_AFTER_ITS_TURN: readonly QuietOp[] = [
   { kind: "user" },
   { kind: "read" },
   { kind: "reply" },
@@ -256,8 +268,8 @@ const A_REPLY_ACP_SENDS_AFTER_ITS_TURN: readonly QuietOp[] = [
 ];
 
 /**
- * A person's reply the transcript wrote first, so ACP still owes it, then their next message, whose reply begins with
- * the same words: nothing owed outlives the new turn, and the reply is drawn whole.
+ * A person's reply the transcript wrote first, so the driver still owes it, then their next message, whose reply
+ * begins with the same words: nothing owed outlives the new turn, and the reply is drawn whole.
  */
 const A_REPLY_THAT_BEGINS_AS_THE_LAST_BEGAN: readonly QuietOp[] = [
   { kind: "user" },
@@ -318,12 +330,12 @@ const THE_SAME_WORDS_PAST_A_RECORDED_REPLY: readonly QuietOp[] = [
 export {
   A_CALL_THEN_THE_HELD_PROMPT_ANSWERED,
   A_CARD_ANSWERED_AT_REST,
-  A_REPLY_ACP_SENDS_AFTER_ITS_TURN,
   A_REPLY_AFTER_A_CARD_AT_REST,
   A_REPLY_PAST_A_STEP_OF_CALLS,
   A_REPLY_RECORDED_LONG_AFTER_ITS_TURN,
   A_REPLY_THAT_BEGINS_AS_THE_LAST_BEGAN,
   A_REPLY_THAT_REPEATS_UNRECORDED_WORDS,
+  A_REPLY_THE_DRIVER_SENDS_AFTER_ITS_TURN,
   A_STOP_BEFORE_THE_RECORD_OF_OWN_TEXT,
   A_STOP_BETWEEN_WORDS_WHILE_A_COPY_IS_OWED,
   A_STOPPED_TURN_RECORDED_AFTER_A_LATE_READ,

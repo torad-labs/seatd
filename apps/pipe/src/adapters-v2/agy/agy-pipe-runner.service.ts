@@ -1,0 +1,135 @@
+import { describeError } from "../../acp/acp-error.policy.ts";
+import { AgyEndedEarly } from "./agy-ended-early.policy.ts";
+import type { AgyLine, AgyPipeDeps, AgyProgram, AgySettings } from "./agy-pipe.types.ts";
+import { agyLinesOf, isEffortRefusal } from "./agy-pipe-lines.policy.ts";
+
+/*
+ * The process that runs the conversation, and the next one after it: `agy` takes a model and an effort only as it
+ * starts, and an interrupt ends it. The conversation goes on in the next process where it was.
+ */
+
+type RunnerDeps = Pick<AgyPipeDeps, "start" | "onEffortRefused"> & {
+  onLine(line: AgyLine): void;
+  onExit(program: AgyProgram): void;
+};
+
+class AgyRunner {
+  readonly deps: RunnerDeps;
+  conversation: string | undefined;
+  program: AgyProgram | undefined;
+  /** The model the running process uses. */
+  model: string | undefined;
+  settings: AgySettings;
+  started: AgySettings;
+  /** Settled once the newest process takes messages, or ended first; none once it is known which. */
+  starting: PromiseWithResolvers<void> | undefined;
+  /** The end of the process before the running one: two never run one conversation at once. */
+  ending: Promise<void> = Promise.resolve();
+  /** Why the process ends, in `agy`'s own words. */
+  refusal: string | undefined;
+  /** Whether `agy` says that what it ends for may work later. */
+  canRetry = false;
+  isClosed: boolean;
+
+  constructor(deps: RunnerDeps, settings: AgySettings) {
+    this.deps = deps;
+    this.settings = settings;
+    this.started = settings;
+    this.isClosed = false;
+  }
+
+  /** Starts a process on the conversation, or on a new one; rejects with `agy`'s own words when it ends first. */
+  async start(): Promise<void> {
+    try {
+      await this.run();
+    } catch (error: unknown) {
+      const message = describeError(error);
+      const { effort } = this.settings;
+      if (effort === undefined || !isEffortRefusal(message)) {
+        throw error;
+      }
+      this.settings = { ...this.settings, effort: undefined };
+      this.deps.onEffortRefused({ effort, message });
+      await this.run();
+    }
+  }
+
+  run(): Promise<void> {
+    if (this.isClosed) {
+      throw new Error("agy was not started: the session is closed");
+    }
+    const starting = Promise.withResolvers<void>();
+    this.starting = starting;
+    this.refusal = undefined;
+    this.canRetry = false;
+    this.started = this.settings;
+    const program = this.deps.start({
+      conversation: this.conversation,
+      settings: this.settings,
+      onLine: (text: string): void => {
+        if (this.program === program) {
+          for (const line of agyLinesOf(text)) {
+            this.deps.onLine(line);
+          }
+        }
+      },
+    });
+    this.program = program;
+    const seen = (): void => this.deps.onExit(program);
+    program.exited.then(seen, seen);
+    return starting.promise;
+  }
+
+  ready(line: Extract<AgyLine, { readonly kind: "ready" }>): void {
+    this.conversation = line.conversation;
+    this.model = line.model;
+    this.starting?.resolve();
+    this.starting = undefined;
+  }
+
+  /** Whether the running process is lost with this exit: one ended here, or that never started, is not. */
+  exited(program: AgyProgram): boolean {
+    if (program !== this.program) {
+      return false;
+    }
+    this.program = undefined;
+    const { starting } = this;
+    this.starting = undefined;
+    if (this.refusal === undefined) {
+      starting?.reject(new AgyEndedEarly("agy ended before it was ready"));
+    } else {
+      starting?.reject(new Error(this.refusal));
+    }
+    return starting === undefined;
+  }
+
+  /** A process that takes messages under the settings asked for. */
+  async current(): Promise<void> {
+    if (this.program !== undefined && !Bun.deepEquals(this.started, this.settings)) {
+      await this.end();
+    }
+    await this.ending;
+    if (this.program === undefined) {
+      await this.start();
+    }
+  }
+
+  /** Ends the process, which the conversation outlives. */
+  end(): Promise<void> {
+    const { program } = this;
+    if (program !== undefined) {
+      this.program = undefined;
+      program.interrupt();
+      this.ending = program.exited;
+    }
+    return this.ending;
+  }
+
+  /** Ends the process, and starts none after it. */
+  close(): void {
+    this.isClosed = true;
+    this.program?.close();
+  }
+}
+
+export { AgyRunner };

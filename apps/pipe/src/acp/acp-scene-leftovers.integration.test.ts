@@ -11,11 +11,10 @@ import { type Ending, type Shape, sceneThat } from "./_acp-scene-leftovers-fixtu
  * parent that never looks (`_acp-launch-witness-scene.ts`, `_acp-earlier-arrival-scene.ts`).
  *
  * Each case runs a `bun test` of its own over a file written into a folder of its own, as the check runs the suite,
- * whose one scene leaves a loop that ignores TERM running (or an agent that does, behind a real connection). The loop
- * says its pid. Once the run is over the case touches the loop's probe: a loop still running answers on its next round,
- * and one that was ended is gone, as the system says. The case fails by that assertion, and the folder and the loop
- * (which ends with the folder, and with the case's own process) are ended by the owner registry (`_acp-owned-processes.ts`)
- * whatever the case came to.
+ * whose one scene leaves a loop that ignores TERM running. The loop says its pid. Once the run is over the case
+ * touches the loop's probe: a loop still running answers on its next round, and one that was ended is gone, as the
+ * system says. The case fails by that assertion, and the folder and the loop (which ends with the folder, and with
+ * the case's own process) are ended by the owner registry (`_acp-owned-processes.ts`) whatever the case came to.
  */
 
 afterAll(endOwned);
@@ -25,7 +24,6 @@ const SHAPES: readonly (readonly [Shape, string])[] = [
   ["waits", "a shell that waits for the job it left"],
   ["exited", "a shell that ended and left its job"],
   ["unreaped", "a shell its parent never reaps, that left its job"],
-  ["agent", "an agent behind a connection that ignores its signal"],
 ];
 const ENDINGS: readonly Ending[] = ["fails", "times out"];
 const CASES = SHAPES.flatMap(([shape, what]) => ENDINGS.map((ending) => ({ shape, what, ending })));

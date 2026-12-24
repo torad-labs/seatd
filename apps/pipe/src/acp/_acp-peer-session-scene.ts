@@ -1,18 +1,18 @@
 import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import {
-  createFakeAgy,
+  controlLine,
   createLineStream,
   createSessionHarness,
-  type FakeAgy,
+  findControlReply,
   type LineStream,
-  ROSTER_RESULT,
   type SessionHarness,
-  updateEnvelope,
 } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { inboxKeyPath, peerFolder, validPeerAuth } from "./_acp-peer-scene.ts";
+import { waitUntil } from "./_acp-wait.ts";
 import type {
-  AcpAnswer,
   AcpSessionDeps,
+  AgentAnswer,
   DiscoveredSkills,
   SessionRecordStore,
   WakeupWatchPort,
@@ -27,10 +27,8 @@ import { createSessionRecordStore } from "./acp-session-record.adapter.ts";
 import { discoverClaudeSkills } from "./acp-skills.adapter.ts";
 
 interface SceneOptions {
-  readonly open?: Promise<AcpAnswer>;
-  readonly firstPrompt?: Promise<AcpAnswer>;
-  readonly planMode?: Promise<AcpAnswer>;
-  readonly canSteer?: boolean;
+  readonly open?: Promise<AgentAnswer>;
+  readonly firstPrompt?: Promise<AgentAnswer>;
   readonly hasLocalSkills?: boolean;
   discovery?(): Promise<DiscoveredSkills>;
   readonly isUnusable?: boolean;
@@ -57,12 +55,12 @@ interface SessionScene {
   readonly stdin: LineStream;
 }
 
-const TURN_END: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
+const TURN_END: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
 
 function brokenTranscript(root: string): ReturnType<typeof createTranscriptStore> {
   // A directory cannot be appended as a transcript.
   return createTranscriptStore(root, {
-    roots: { agyState: createTranslatorAgyState(undefined, "off"), backupRoot: undefined },
+    roots: { agyState: createTranslatorAgyState(undefined), backupRoot: undefined },
     sessionsDir: undefined,
     log: (): void => undefined,
   });
@@ -70,17 +68,11 @@ function brokenTranscript(root: string): ReturnType<typeof createTranscriptStore
 
 function sceneAgent(options: SceneOptions): FakeAgy {
   let isFirstPrompt = true;
-  return createFakeAgy((method, params, agy) => {
-    if (method === "session/set_mode" && params.modeId === "plan") {
-      return options.planMode ?? TURN_END;
-    }
-    if (method === "session/new") {
-      if (options.hasLocalSkills === true) {
-        agy.emit(updateEnvelope({ sessionUpdate: "available_commands_update", availableCommands: [] }));
-      }
+  return createFakeAgy((method) => {
+    if (method === "open") {
       return options.open ?? { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt" && isFirstPrompt) {
+    if (method === "prompt" && isFirstPrompt) {
       isFirstPrompt = false;
       return options.firstPrompt ?? TURN_END;
     }
@@ -126,9 +118,8 @@ function sceneDeps(
   const { root, record, env } = options;
   return {
     ...harness.deps,
-    ...(options.canSteer !== undefined && { canSteerTurns: options.canSteer }),
     ...(options.isUnusable === true && {
-      startAgy: () => Promise.resolve({ connection: undefined, reason: "agent did not start" }),
+      startAgy: () => ({ connection: undefined, reason: "agent did not start" }),
     }),
     ...(options.isTranscriptBroken === true && { openTranscript: () => brokenTranscript(root) }),
     ...(options.hasLocalSkills === true && {
@@ -214,5 +205,13 @@ async function startPeerSession(
   };
 }
 
+/** Desktop sends a message for later, which waits for the running turn and holds every message sent after it. */
+async function holdNextMessages(scene: SessionScene): Promise<void> {
+  const content = "the task for later";
+  scene.stdin.push({ type: "user", uuid: "held", priority: "later", message: { role: "user", content } });
+  scene.stdin.push(controlLine("read-1", { subtype: "get_binary_version" }));
+  await waitUntil(() => findControlReply(scene.harness.emitted, "read-1") !== undefined, "the message read");
+}
+
 export type { SceneOptions };
-export { startPeerSession, TURN_END };
+export { holdNextMessages, startPeerSession, TURN_END };

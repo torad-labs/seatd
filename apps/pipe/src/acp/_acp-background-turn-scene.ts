@@ -1,17 +1,18 @@
-import { updateEnvelope } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import type { SteerWorld } from "./_acp-steer-scene.ts";
 import { wasDrawn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
+import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
  * `agy` (1.5.32) running commands in the background inside a person's turn, told on its two channels: its
  * transcript, in lines of the shape it writes (`step_index`, `source`, `type`, `status`, and for a command it sent to
- * the background the task id, `Task Description:` and `Task logs are available at:` lines), and its ACP stream. The
- * two come in any order: the transcript may say a command went to the background seconds before the ACP `tool_call`
- * announces it. The commands are made up, and so are the words of a backgrounding result the translator has never seen.
+ * the background the task id, `Task Description:` and `Task logs are available at:` lines), and its stream. The
+ * two come in any order: the transcript may say a command went to the background seconds before the stream announces
+ * it. The commands are made up, and so are the words of a backgrounding result the translator has never seen.
  */
 
 const CONVERSATION = "5b0e9d7a-3c1f-4e62-9a8d-7f2c6b1e4a90";
@@ -172,9 +173,9 @@ function written(world: SteerWorld, line: string): void {
   world.wakeup.emit(stepOf(line));
 }
 
-/** `agy` announces a command over ACP. */
-function announcement(callId: string, command: string): JsonRecord {
-  return updateEnvelope({
+/** `agy` announces a command on its stream. */
+function announcement(callId: string, command: string): AgyNews {
+  return updateOf({
     sessionUpdate: "tool_call",
     toolCallId: callId,
     title: "run_command",
@@ -183,9 +184,9 @@ function announcement(callId: string, command: string): JsonRecord {
   });
 }
 
-/** `agy` answers a command over ACP: it finished, with `output`. */
-function answer(callId: string, output: string): JsonRecord {
-  return updateEnvelope({
+/** `agy` answers a command on its stream: it finished, with `output`. */
+function answer(callId: string, output: string): AgyNews {
+  return updateOf({
     sessionUpdate: "tool_call_update",
     toolCallId: callId,
     status: "completed",
@@ -193,9 +194,9 @@ function answer(callId: string, output: string): JsonRecord {
   });
 }
 
-/** `agy` announces a `schedule` call over ACP whose prompt is `prompt`, recurring when `cron` is given. */
-function scheduleAnnouncement(callId: string, prompt: string, cron?: string): JsonRecord {
-  return updateEnvelope({
+/** `agy` announces a `schedule` call on its stream whose prompt is `prompt`, recurring when `cron` is given. */
+function scheduleAnnouncement(callId: string, prompt: string, cron?: string): AgyNews {
+  return updateOf({
     sessionUpdate: "tool_call",
     toolCallId: callId,
     name: "schedule",
@@ -205,20 +206,20 @@ function scheduleAnnouncement(callId: string, prompt: string, cron?: string): Js
   });
 }
 
-/** `agy` announces a command over ACP, and Desktop is shown its card. */
+/** `agy` announces a command on its stream, and Desktop is shown its card. */
 async function announced(world: SteerWorld, callId: string, command: string): Promise<void> {
   world.agy.emit(announcement(callId, command));
   await waitUntil(() => wasDrawn(world, `"id":"${callId}"`), `the card of ${callId}`);
 }
 
-/** `agy` answers a command over ACP: it finished, with `output`. */
+/** `agy` answers a command on its stream: it finished, with `output`. */
 function answered(world: SteerWorld, callId: string, output: string): void {
   world.agy.emit(answer(callId, output));
 }
 
-/** `agy` streams its reply over ACP and then writes it to its transcript. */
+/** `agy` streams its reply and then writes it to its transcript. */
 async function replied(world: SteerWorld, lines: TranscriptLines, text: string): Promise<void> {
-  world.agy.emit(updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }));
+  world.agy.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }));
   await waitUntil(() => wasDrawn(world, text), "the reply drawn");
   written(world, lines.reply(text));
 }

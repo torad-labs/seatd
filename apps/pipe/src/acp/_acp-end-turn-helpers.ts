@@ -1,20 +1,12 @@
 import { manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  type FakeAgy,
-  findControlReply,
-  ROSTER_RESULT,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { promptsOf, promptTextOf } from "./_acp-steer-read-scene.ts";
 import { BACKGROUND_TASK, readStepOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type {
-  AcpAnswer,
+  AgentAnswer,
   JsonRecord,
   WakeupTranscriptStep,
   WakeupWatcher,
@@ -72,7 +64,7 @@ function replayUuids(frames: readonly JsonRecord[]): readonly (string | undefine
 }
 
 function emitText(agy: FakeAgy, text: string): void {
-  agy.emit(updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }));
+  agy.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }));
 }
 
 function emitPlanRead(wakeup: ReturnType<typeof createFakeWakeupWatch>, agy: FakeAgy, nth: number): void {
@@ -88,7 +80,7 @@ function emitPlannerReply(wakeup: { emit(step: WakeupTranscriptStep): void }, co
 
 interface PlanModeSession {
   readonly agy: FakeAgy;
-  readonly answers: PromiseWithResolvers<AcpAnswer>[];
+  readonly answers: PromiseWithResolvers<AgentAnswer>[];
   readonly wakeup: ReturnType<typeof createFakeWakeupWatch>;
   readonly harness: ReturnType<typeof createSessionHarness>;
   readonly stdin: ReturnType<typeof createLineStream>;
@@ -96,15 +88,15 @@ interface PlanModeSession {
 }
 
 async function startPlanModeSession(): Promise<PlanModeSession> {
-  const answers: PromiseWithResolvers<AcpAnswer>[] = [];
+  const answers: PromiseWithResolvers<AgentAnswer>[] = [];
   const agy = createFakeAgy((method) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method !== "session/prompt") {
+    if (method !== "prompt") {
       return { kind: "result", result: {} };
     }
-    const prompt = Promise.withResolvers<AcpAnswer>();
+    const prompt = Promise.withResolvers<AgentAnswer>();
     answers.push(prompt);
     return prompt.promise;
   });
@@ -115,7 +107,7 @@ async function startPlanModeSession(): Promise<PlanModeSession> {
     wakeupWatch: wakeup.port,
   });
   const stdin = createLineStream();
-  const running = runAcpSession({ ...harness.deps, canSteerTurns: true }, stdin.iterable);
+  const running = runAcpSession(harness.deps, stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined, "init");
   return { agy, answers, wakeup, harness, stdin, running };
@@ -195,7 +187,7 @@ const HELPER_SETTLE_MS = 50;
 const HELPER_IDLE_MS = 15;
 
 interface HeldPollWorld {
-  readonly firstPrompt: PromiseWithResolvers<AcpAnswer>;
+  readonly firstPrompt: PromiseWithResolvers<AgentAnswer>;
   readonly agy: FakeAgy;
   readonly wakeup: HeldPollWakeup;
   readonly turnTimer: ReturnType<typeof manualPipeTimer>;
@@ -205,15 +197,15 @@ interface HeldPollWorld {
 }
 
 async function startHeldPollReply(initialText = "Suite started."): Promise<HeldPollWorld> {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createFakeAgy((method, _params, self) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       if (initialText.length > 0) {
         self.emit(
-          updateEnvelope({
+          updateOf({
             sessionUpdate: "agent_message_chunk",
             content: { type: "text", text: initialText },
           }),
@@ -233,7 +225,7 @@ async function startHeldPollReply(initialText = "Suite started."): Promise<HeldP
   });
   const stdin = createLineStream();
   const running = runAcpSession(
-    { ...harness.deps, canSteerTurns: true, replySettleMs: HELPER_SETTLE_MS, turnTimer },
+    { ...harness.deps, replySettleMs: HELPER_SETTLE_MS, turnTimer },
     stdin.iterable,
   );
   stdin.push(controlLine("init-1", { subtype: "initialize" }));

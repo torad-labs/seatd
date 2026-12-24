@@ -6,6 +6,7 @@ import { hooksOf } from "./acp-hook-runs.service.ts";
 import { POST_TOOL_USE_FAILURE } from "./acp-hook-settings.policy.ts";
 import { observe, payloadBaseOf } from "./acp-hooks.service.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
+import { sessionCardServerNamesOf } from "./acp-mcp.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { toolCardOf } from "./acp-tool-cards.policy.ts";
 
@@ -27,7 +28,7 @@ function observeToolStart(state: AcpSessionState, update: JsonRecord, toolCallId
   if (found === undefined || found.session.openTools.has(toolCallId)) {
     return;
   }
-  const card = toolCardOf(update, state.lastParsedMcp.allNames);
+  const card = toolCardOf(update, sessionCardServerNamesOf(state.lastParsedMcp, state.ownMcpServers));
   found.session.openTools.set(toolCallId, card);
   const base = payloadBaseOf(state, found.hooks);
   observe(state, "PreToolUse", { subject: card.name, stdin: preToolPayload(base, { id: toolCallId, card }) });

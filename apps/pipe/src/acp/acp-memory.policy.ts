@@ -1,7 +1,7 @@
 import type { MemoryFileText, MemoryFileType } from "./acp-context.types.ts";
 
 /*
- * Claude's memory files as `seatd-pipe --acp` hands them to `agy`, by Claude Code's own rules: the `@path` imports
+ * Claude's memory files as `seatd-pipe --agy` hands them to `agy`, by Claude Code's own rules: the `@path` imports
  * a memory file makes (outside code, relative to the importing file, or to the home folder with `~/`), and the
  * section appended to `agy`'s system prompt, each file under its path as Claude Code shows it to Claude.
  */

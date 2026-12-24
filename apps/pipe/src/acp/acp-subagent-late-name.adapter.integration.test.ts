@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { findControlReply, taskRowId, updateEnvelope } from "./_acp-fake.ts";
+import { findControlReply, taskRowId } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import {
   cancelsOf,
   endsOf,
@@ -11,10 +12,11 @@ import {
 } from "./_acp-stop-connection-scene.ts";
 import { POLL_MS, subagentFixture, writeReview } from "./_acp-subagent-watch-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord, SubagentWatchPort } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord, SubagentWatchPort } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { createSubagentWatchPort } from "./acp-subagent-watch.adapter.ts";
+import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
  * A background subagent `agy` answered the spawn of but has not named yet is running, whatever the search for its
@@ -33,8 +35,8 @@ const PAST_SEARCH_MS: number = SEARCH_MS * PAST_SEARCH_FACTOR;
 const NOT_STOPPED =
   "stop_task: the subagent's conversation is not known, so it was not stopped; ask Gemini to stop it";
 
-function spawn(): JsonRecord {
-  return updateEnvelope({
+function spawn(): AgyNews {
+  return updateOf({
     sessionUpdate: "tool_call",
     toolCallId: CALL,
     name: "invoke_subagent",
@@ -49,8 +51,8 @@ function spawn(): JsonRecord {
 }
 
 /** `agy` answers the spawn without naming the conversation the subagent runs in. */
-function answered(): JsonRecord {
-  return updateEnvelope({
+function answered(): AgyNews {
+  return updateOf({
     sessionUpdate: "tool_call_update",
     toolCallId: CALL,
     status: "completed",
@@ -58,8 +60,8 @@ function answered(): JsonRecord {
   });
 }
 
-function named(): JsonRecord {
-  return updateEnvelope({
+function named(): AgyNews {
+  return updateOf({
     sessionUpdate: "tool_call_update",
     toolCallId: CALL,
     status: "in_progress",
@@ -75,8 +77,8 @@ function progressOf(emitted: readonly JsonRecord[], summary: string): readonly J
   return emitted.filter((line) => line.subtype === "task_progress" && line.summary === summary);
 }
 
-function portOver(home: string | undefined, mode: "session" | "off"): SubagentWatchPort {
-  return createSubagentWatchPort(createTranslatorAgyState(home, mode), {
+function portOver(home: string | undefined): SubagentWatchPort {
+  return createSubagentWatchPort(createTranslatorAgyState(home), {
     pollMs: POLL_MS,
     discoveryTimeoutMs: SEARCH_MS,
   });
@@ -84,9 +86,9 @@ function portOver(home: string | undefined, mode: "session" | "off"): SubagentWa
 
 test("a subagent agy answered but never named is not ended when the search gives up, and the name that comes later is followed and stopped", async () => {
   await using fixture = subagentFixture();
-  const turn = Promise.withResolvers<AcpAnswer>();
+  const turn = Promise.withResolvers<AgentAnswer>();
   const agy = openingAgy({ updates: [spawn(), answered()], end: turn.promise });
-  const session = sessionOver([agy], portOver(fixture.home, "session"));
+  const session = sessionOver([agy], portOver(fixture.home));
   const { emitted } = session.harness;
 
   session.say("Review it");
@@ -119,10 +121,10 @@ test("a subagent agy answered but never named is not ended when the search gives
   await session.finish();
 });
 
-test("with reads off, a subagent agy answered but never named stays running past the search, and a name given after the turn ended can be stopped", async () => {
-  const turn = Promise.withResolvers<AcpAnswer>();
+test("where no agy file can be found, a subagent agy answered but never named stays running past the search, and a name given after the turn ended can be stopped", async () => {
+  const turn = Promise.withResolvers<AgentAnswer>();
   const agy = openingAgy({ updates: [spawn(), answered()], end: turn.promise });
-  const session = sessionOver([agy], portOver(undefined, "off"));
+  const session = sessionOver([agy], portOver(undefined));
   const { emitted } = session.harness;
 
   session.say("Review it");

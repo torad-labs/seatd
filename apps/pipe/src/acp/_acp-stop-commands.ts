@@ -1,85 +1,60 @@
 import { groupOf, isGroupAlive, ownGroup } from "./_acp-job-probe.adapter.ts";
 import { rowsOf } from "./_acp-stop-frames.ts";
 import { jobFile } from "./_acp-stop-jobs.ts";
-import {
-  agyState,
-  emit,
-  type Job,
-  type JobSpec,
-  rowEnded,
-  type Session,
-  type Started,
-} from "./_acp-stop-scene.ts";
+import { agyState, type Job, type JobSpec, rowEnded, type Session, type Started } from "./_acp-stop-scene.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, wireObject } from "./acp-json.policy.ts";
 
 /*
- * The commands of a product test's session (`_acp-stop-scene.ts`), each taken the way `agy` takes one: its hooks
- * are asked, the session is told the call began, the shell is started, and the call is answered as a task left
- * running, for which Desktop is shown a row. What `agy` later says of a task it writes in its transcript. Whether
+ * The commands of a product test's session (`_acp-stop-scene.ts`), each taken the way `agy` takes one: the call is
+ * made and its hooks asked, which shows Desktop a row for it, the shell is started, and the call comes to a task left
+ * running, which has a row of its own. What `agy` later says of a task it writes in its transcript. Whether
  * a job runs, was signalled or has gone is read from the operating system and from the job's own files
  * (`_acp-stop-jobs.ts`).
  */
 
 const FINISHED_OK = "Command exited with code 0.";
 
+/** A command `agy` is to run; its step is known once the call is made (`announce`). */
 function jobOf(session: Session, spec: JobSpec): Job {
-  const step = spec.step ?? session.nextCallStep;
-  session.nextCallStep = Math.max(session.nextCallStep, step) + 1;
-  const job: Job = {
-    name: spec.name,
-    callId: spec.callId ?? `call-${spec.name}`,
-    step,
-    command: spec.command,
-    taskId: `${session.conversationId}/task-${step}`,
-    pid: 0,
-    pgid: 0,
-  };
+  const { name, command, callId = `call-${name}`, step = 0 } = spec;
+  const job: Job = { name, callId, command, step, taskId: "", pid: 0, pgid: 0 };
   session.jobs.push(job);
   return job;
 }
 
-async function askHooks(
+/** `agy` makes a call of the job, at a step the test gives or its next; what its hooks answered. */
+async function madeCall(
   session: Session,
-  call: { readonly job: Job; readonly toolName: string },
+  call: { readonly job: Job; readonly toolName: string; readonly step?: number | undefined },
 ): Promise<JsonRecord> {
-  const { job } = call;
+  const { job, toolName, step } = call;
   const agy = await session.world.agy();
-  const toolCall = { id: job.callId, name: call.toolName, args: wireObject([["CommandLine", job.command]]) };
-  return await agy.cue({ cue: "hook", call: { stepIdx: job.step, toolCall } });
+  const args = wireObject([["CommandLine", job.command]]);
+  const made = await agy.cue({ cue: "call", callId: job.callId, name: toolName, args, step });
+  job.step = Number(made.step);
+  job.taskId = `${session.conversationId}/task-${job.step}`;
+  return made;
 }
 
-/** `agy` asks its hooks about the command, as it does before it runs one; the hook's verdict. */
-async function announce(session: Session, job: Job): Promise<JsonRecord> {
-  return await askHooks(session, { job, toolName: "run_command" });
-}
-
-/** `agy` asks its hooks about a schedule of its own making; the hook's verdict. */
-async function announceSchedule(session: Session, job: Job): Promise<JsonRecord> {
-  return await askHooks(session, { job, toolName: "schedule" });
-}
-
-/** `agy` tells the session it began the call, without waiting for what Desktop is shown of it. */
-async function tellCallBegun(session: Session, job: Job): Promise<void> {
-  await emit(session, {
-    sessionUpdate: "tool_call",
-    toolCallId: job.callId,
-    name: "run_command",
-    title: job.command,
-    kind: "execute",
-    status: "in_progress",
-    rawInput: wireObject([["CommandLine", job.command]]),
-  });
-}
-
-/** `agy` tells the session it began the call; Desktop is shown a row for it. */
-async function callBegun(session: Session, job: Job): Promise<void> {
-  const before = rowsOf(session.world.frames, job.callId).length;
-  await tellCallBegun(session, job);
+/** `agy` calls for the command and the person lets it run; Desktop is shown a row for the call. */
+async function announce(session: Session, job: Job, step?: number): Promise<void> {
+  // A call id used again is shown under another name, so the row is known by its coming.
+  const rows = (): number => session.world.frames.filter((frame) => frame.subtype === "task_started").length;
+  const before = rows();
+  const verdict = await madeCall(session, { job, toolName: "run_command", step });
+  if (verdict.decision !== "allow") {
+    throw new Error(`the hook did not allow ${job.name}: ${JSON.stringify(verdict)}`);
+  }
   await session.world.until({
     what: `a row for ${job.callId}`,
-    settled: () => rowsOf(session.world.frames, job.callId).length > before,
+    settled: () => rows() > before,
   });
+}
+
+/** `agy` calls its own schedule tool; the hook's verdict. */
+async function announceSchedule(session: Session, job: Job): Promise<JsonRecord> {
+  return await madeCall(session, { job, toolName: "schedule" });
 }
 
 /** `agy` starts the call's shell; the job is the test's own from the moment it is known. */
@@ -112,18 +87,13 @@ function backgroundText(job: Job): string {
   return `Tool is running as a background task with task id: ${job.taskId}\nTask Description: ${job.command}`;
 }
 
-/** `agy` answers the call as a task it left running, without waiting for what Desktop is shown of it. */
+/** The call comes to a task `agy` leaves running, without waiting for what Desktop is shown of it. */
 async function tellLeftRunning(session: Session, job: Job): Promise<void> {
-  const text = backgroundText(job);
-  await emit(session, {
-    sessionUpdate: "tool_call_update",
-    toolCallId: job.callId,
-    status: "completed",
-    content: [{ type: "content", content: { type: "text", text } }],
-  });
+  const agy = await session.world.agy();
+  await agy.cue({ cue: "result", step: job.step, status: "RUNNING", text: backgroundText(job) });
 }
 
-/** `agy` answers the call as a task it left running; Desktop's row for that task. */
+/** The call comes to a task `agy` leaves running; Desktop's row for that task. */
 async function leftRunning(session: Session, job: Job): Promise<string> {
   await tellLeftRunning(session, job);
   await session.world.until({
@@ -133,58 +103,29 @@ async function leftRunning(session: Session, job: Job): Promise<string> {
   return rowsOf(session.world.frames, job.taskId).at(-1) ?? "";
 }
 
-/** One command from `agy`'s hook to Desktop's row for its task, in the order `agy` does it. */
+/** One command from `agy`'s call to Desktop's row for its task. */
 async function startJob(session: Session, spec: JobSpec): Promise<Started> {
   const job = jobOf(session, spec);
-  const verdict = await announce(session, job);
-  if (verdict.decision !== "allow") {
-    throw new Error(`the hook did not allow ${job.name}: ${JSON.stringify(verdict)}`);
-  }
-  await callBegun(session, job);
+  await announce(session, job, spec.step);
   await launch(session, job);
   return { job, row: await leftRunning(session, job) };
 }
 
-/**
- * `agy` writes in its transcript that it left the call running as a task, as it does whether or not it also says so
- * over ACP. The session reads the transcript from its first turn's end on.
- */
-async function reportRunning(session: Session, job: Job): Promise<void> {
-  session.nextReportStep += 1;
+/** `agy` has word from a task that goes on. */
+async function report(session: Session, word: { readonly job: Job; readonly text: string }): Promise<void> {
   const agy = await session.world.agy();
-  const record = wireObject([
-    ["step_index", session.nextReportStep],
-    ["type", "GENERIC"],
-    ["source", "MODEL"],
-    ["status", "RUNNING"],
-    ["content", backgroundText(job)],
-  ]);
-  await agy.cue({ cue: "transcript", record });
+  await agy.cue({ cue: "word", sender: word.job.taskId, text: word.text });
 }
 
-/** `agy` writes word from a task in its transcript, numbered after every step before it. */
-async function report(
-  session: Session,
-  word: { readonly job: Job; readonly content: string },
-): Promise<void> {
-  session.nextReportStep += 1;
-  const agy = await session.world.agy();
-  const record = wireObject([
-    ["step_index", session.nextReportStep],
-    ["type", "SYSTEM_MESSAGE"],
-    ["content", `[Message] sender=${word.job.taskId} content=${word.content}`],
-  ]);
-  await agy.cue({ cue: "transcript", record });
+/** `agy` says once more that the job's task finished, which it has said when the command ended. */
+async function reportFinishedAgain(session: Session, job: Job): Promise<void> {
+  await report(session, { job, text: `Task id "${job.taskId}" finished with result:\n${FINISHED_OK}` });
 }
 
-/** `agy` writes that the job's task finished, as it does when a command it left running exits. */
-async function reportFinished(
-  session: Session,
-  job: Job,
-  how: { readonly result?: string } = {},
-): Promise<void> {
-  const content = `Task id "${job.taskId}" finished with result:\n${how.result ?? FINISHED_OK}`;
-  await report(session, { job, content });
+/** `agy` sees that the command of a call it still waits for has ended. */
+async function reportFailed(session: Session, job: Job, result: string): Promise<void> {
+  const agy = await session.world.agy();
+  await agy.cue({ cue: "result", step: job.step, status: "ERROR", text: result });
 }
 
 function isRunning(job: Job): boolean {
@@ -232,14 +173,9 @@ async function letGo(session: Session, job: Job): Promise<void> {
 }
 
 /** The job ends by itself and `agy` says so, as it does for a command it left running; Desktop is told the end. */
-async function endsByItself(
-  session: Session,
-  started: Started,
-  how: { readonly result?: string } = {},
-): Promise<void> {
+async function endsByItself(session: Session, started: Started): Promise<void> {
   await letGo(session, started.job);
   await gone(session, started.job);
-  await reportFinished(session, started.job, how);
   await rowEnded(session, started.row);
 }
 
@@ -247,7 +183,6 @@ export {
   announce,
   announceSchedule,
   beatsAgain,
-  callBegun,
   endsByItself,
   gone,
   isRunning,
@@ -256,11 +191,10 @@ export {
   leftRunning,
   letGo,
   report,
-  reportFinished,
-  reportRunning,
+  reportFailed,
+  reportFinishedAgain,
   shellReaped,
   startJob,
-  tellCallBegun,
   tellLeftRunning,
   tookSignal,
 };

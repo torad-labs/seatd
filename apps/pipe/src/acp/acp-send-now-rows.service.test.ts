@@ -77,6 +77,14 @@ const HOLDING = new Map<SendNowPair, Holding>(
   ]),
 );
 
+/**
+ * A wrong decision that acts as the right one. A mode change is made as soon as its turn comes, so a message it alone
+ * holds is admitted as the work is stopped.
+ */
+const ALIKE: ReadonlyMap<SendNowPair, SendNowDecision> = new Map([
+  ["busy:behind-mode", "next-stop-when-admitted"],
+]);
+
 /** A copy of the table with `pair` decided `wrong`, every other row as written. */
 function tableWith(pair: SendNowPair, wrong: SendNowDecision): SendNowRows {
   return SEND_NOW_ROWS.map(([named, decision]): readonly [SendNowPair, SendNowDecision] => {
@@ -130,7 +138,7 @@ async function firstFailing(rows: SendNowRows, at = 0): Promise<string | undefin
  */
 function wrongDecisionsOf(pair: SendNowPair, right: SendNowDecision): readonly SendNowDecision[] {
   if (pair.startsWith("busy:")) {
-    return ALL_DECISIONS.filter((wrong) => wrong !== right);
+    return ALL_DECISIONS.filter((wrong) => wrong !== right && wrong !== ALIKE.get(pair));
   }
   if (right === "too-late") {
     return ["next"];

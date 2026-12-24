@@ -63,8 +63,8 @@ test.each([
   {
     label: "a launcher and the conversation it succeeds",
     values: [
-      ["--acp-launcher", ["4141.9000001"]],
-      ["--acp-succeeds", ["session-a"]],
+      ["--agy-launcher", ["4141.9000001"]],
+      ["--agy-succeeds", ["session-a"]],
     ],
     said: { launcher: LAUNCHER, succeeds: "session-a", unsettled: [] },
   },
@@ -76,8 +76,8 @@ test.each([
   {
     label: "the same thing twice",
     values: [
-      ["--acp-launcher", ["4141.9000001", "4141.9000001"]],
-      ["--acp-succeeds", ["session-a", "session-a"]],
+      ["--agy-launcher", ["4141.9000001", "4141.9000001"]],
+      ["--agy-succeeds", ["session-a", "session-a"]],
     ],
     said: { launcher: LAUNCHER, succeeds: "session-a", unsettled: [] },
   },
@@ -85,34 +85,34 @@ test.each([
     // Two launchers, or two conversations, were said by nobody a translator can believe.
     label: "two different things of each",
     values: [
-      ["--acp-launcher", ["4141.9000001", "5151.9000001"]],
-      ["--acp-succeeds", ["session-a", "session-b"]],
+      ["--agy-launcher", ["4141.9000001", "5151.9000001"]],
+      ["--agy-succeeds", ["session-a", "session-b"]],
     ],
-    said: { launcher: undefined, succeeds: undefined, unsettled: ["--acp-launcher", "--acp-succeeds"] },
+    said: { launcher: undefined, succeeds: undefined, unsettled: ["--agy-launcher", "--agy-succeeds"] },
   },
   {
     label: "one launcher, and two conversations it succeeds",
     values: [
-      ["--acp-launcher", ["4141.9000001"]],
-      ["--acp-succeeds", ["session-a", "session-b"]],
+      ["--agy-launcher", ["4141.9000001"]],
+      ["--agy-succeeds", ["session-a", "session-b"]],
     ],
-    said: { launcher: LAUNCHER, succeeds: undefined, unsettled: ["--acp-succeeds"] },
+    said: { launcher: LAUNCHER, succeeds: undefined, unsettled: ["--agy-succeeds"] },
   },
   {
     label: "a launcher that is no pid and start, and a conversation given empty",
     values: [
-      ["--acp-launcher", ["soon"]],
-      ["--acp-succeeds", [""]],
+      ["--agy-launcher", ["soon"]],
+      ["--agy-succeeds", [""]],
     ],
-    said: { launcher: undefined, succeeds: undefined, unsettled: ["--acp-launcher", "--acp-succeeds"] },
+    said: { launcher: undefined, succeeds: undefined, unsettled: ["--agy-launcher", "--agy-succeeds"] },
   },
   {
     label: "a launcher given blank, and a conversation given empty and then named",
     values: [
-      ["--acp-launcher", ["  "]],
-      ["--acp-succeeds", ["", "session-a"]],
+      ["--agy-launcher", ["  "]],
+      ["--agy-succeeds", ["", "session-a"]],
     ],
-    said: { launcher: undefined, succeeds: undefined, unsettled: ["--acp-launcher", "--acp-succeeds"] },
+    said: { launcher: undefined, succeeds: undefined, unsettled: ["--agy-launcher", "--agy-succeeds"] },
   },
 ] as const)(
   "a translator given $label was told just that, and what it cannot use is told apart from what was never said",
@@ -125,12 +125,12 @@ test.each([
 );
 
 test("a launcher tells a translator itself, and at a clear the conversation left; one that cannot say which process it is says nothing at all", () => {
-  expect(launcherFlagsOf({ launcher: LAUNCHER })).toEqual(["--acp-launcher=4141.9000001"]);
+  expect(launcherFlagsOf({ launcher: LAUNCHER })).toEqual(["--agy-launcher=4141.9000001"]);
   expect(launcherFlagsOf({ launcher: LAUNCHER, succeeds: "session-a" })).toEqual([
-    "--acp-launcher=4141.9000001",
-    "--acp-succeeds=session-a",
+    "--agy-launcher=4141.9000001",
+    "--agy-succeeds=session-a",
   ]);
-  expect(launcherFlagsOf({ launcher: LAUNCHER, succeeds: "" })).toEqual(["--acp-launcher=4141.9000001"]);
+  expect(launcherFlagsOf({ launcher: LAUNCHER, succeeds: "" })).toEqual(["--agy-launcher=4141.9000001"]);
   // A conversation is handed on only by a launcher the translator can check.
   expect(launcherFlagsOf({ launcher: undefined, succeeds: "session-a" })).toEqual([]);
 });

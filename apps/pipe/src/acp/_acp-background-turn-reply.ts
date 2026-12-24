@@ -1,6 +1,6 @@
 import type { Play } from "./_acp-background-turn-checks.ts";
 import type { TurnScript } from "./_acp-background-turn-model.ts";
-import { updateEnvelope } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 
 /*
  * The reply of a played turn of the background-turn model (`_acp-background-turn-run.ts`): its text, or none when
@@ -18,13 +18,11 @@ function replyTextOf(script: TurnScript): ReplyText {
   return REPLY;
 }
 
-/** ACP streams the reply's text, if it has any. */
+/** The driver streams the reply's text, if it has any. */
 function streamReply(play: Play): void {
   const text = replyTextOf(play.script);
   if (text.length > 0) {
-    play.world.agy.emit(
-      updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }),
-    );
+    play.world.agy.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }));
   }
 }
 
@@ -35,7 +33,9 @@ function replyDrawings(play: Play): number {
   ).length;
 }
 
-/** How many times Desktop should show the reply: never when it has no text, else once, ACP's copy of it never. */
+/**
+ * How many times Desktop should show the reply: never when it has no text, else once, the driver's copy of it never.
+ */
 function replyShowingsOf(script: TurnScript): number {
   return Number(replyTextOf(script).length > 0);
 }

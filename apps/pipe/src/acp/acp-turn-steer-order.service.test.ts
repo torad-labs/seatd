@@ -125,47 +125,38 @@ test("with no transcript watched, a turn agy finishes shows a message given in i
   expect(shownOf(scene)).toEqual(["echo u-1", "echo u-2", "result u-1 end_turn"]);
 });
 
-/** `agy` exits holding `u-2` unread; the next `agy` is given it again, and reads that prompt `reads` times. */
-async function exitHoldingUnread(scene: ReadScene, reads: number): Promise<SeenAgy> {
+/** `agy` exits holding `u-2` unread; the next `agy` is given it again, and reads it. */
+async function exitHoldingUnread(scene: ReadScene): Promise<SeenAgy> {
   const next = agyAt(scene, 1);
   await send(scene, { uuid: "u-2", text: ASIDE }, 2);
   agyAt(scene, 0).exit();
   await waitUntil(() => promptsOf(next.agy).length === 1, "the unread message given to the next agy");
   await scene.quiet();
   scene.step(backgroundStep("srv/1"));
-  for (let read = 0; read < reads; read += 1) {
-    scene.read(1, 1);
-  }
+  scene.read(1, 1);
   return next;
 }
 
-const READS: readonly [number, string][] = [
-  [1, "once"],
-  [2, "twice, as if it read the copy the lost one kept too"],
-];
-
-for (const [reads, how] of READS) {
-  test(`after agy exits holding a message unread, the next agy given it again and reading it ${how} ends that turn at its reply`, async () => {
-    const scene = await startReadScene(2, { uuid: "u-1", text: "Count tilings" });
-    const next = await exitHoldingUnread(scene, reads);
-    scene.step({
-      kind: "planner",
-      thinking: "",
-      content: "Started it; here is the aside.",
-      toolCalls: [],
-      usage: undefined,
-    });
-    await waitUntil(() => resultCount(scene) === 2, "the result of the turn given again, at agy's reply");
-    await finishAll(scene);
-
-    expect(promptTextOf(next.agy, 1)).toBe(ASIDE);
-    expect(shownOf(scene)).toEqual(["echo u-1", "result u-1 error", "echo u-2", "result u-2 end_turn"]);
+test("after agy exits holding a message unread, the next agy given it again ends that turn at its reply once it read it", async () => {
+  const scene = await startReadScene(2, { uuid: "u-1", text: "Count tilings" });
+  const next = await exitHoldingUnread(scene);
+  scene.step({
+    kind: "planner",
+    thinking: "",
+    content: "Started it; here is the aside.",
+    toolCalls: [],
+    usage: undefined,
   });
-}
+  await waitUntil(() => resultCount(scene) === 2, "the result of the turn given again, at agy's reply");
+  await finishAll(scene);
+
+  expect(promptTextOf(next.agy, 1)).toBe(ASIDE);
+  expect(shownOf(scene)).toEqual(["echo u-1", "result u-1 error", "echo u-2", "result u-2 end_turn"]);
+});
 
 test("after agy exits holding a message unread, a later message in the same words given to the next agy is read as its own, and not given again at a Stop", async () => {
   const scene = await startReadScene(2, { uuid: "u-1", text: "Count tilings" });
-  const next = await exitHoldingUnread(scene, 1);
+  const next = await exitHoldingUnread(scene);
   next.finish(1, END_TURN);
   await waitUntil(() => resultCount(scene) === 2, "the result of the turn given again");
   scene.send("u-3", "Count again");
@@ -199,9 +190,7 @@ test("three messages agy was stopped holding unread are given again as one promp
   await send(scene, { uuid: "u-4", text: "80 more times" }, THIRD + 1);
   await stop(scene, "stop-1");
   await waitUntil(() => promptsOf(seen.agy).length === LAST_OF_THREE, "the three messages given again");
-  for (let nth = 2; nth <= LAST_OF_THREE; nth += 1) {
-    scene.read(0, nth);
-  }
+  scene.read(0, LAST_OF_THREE);
   seen.finish(LAST_OF_THREE, END_TURN);
   await waitUntil(() => resultCount(scene) === 2, "the result of the turn they make");
   await finishAll(scene);
@@ -221,7 +210,7 @@ test("a read of a message agy was stopped holding, written as the Stop's result 
   const scene = await startReadScene(1, { uuid: "u-1", text: "Count tilings" });
   const seen = agyAt(scene, 0);
   await send(scene, { uuid: "u-2", text: ASIDE }, 2);
-  // `agy` writes a read after it answered the prompt's request (measured, agy 1.5.17): here, as the result is sent.
+  // A read can reach the transcript after the turn it was in was stopped: here, as the result is sent.
   scene.atLine(isResultOf("u-1"), () => scene.read(0, 2));
   await stop(scene, "stop-1");
   await finishAll(scene);

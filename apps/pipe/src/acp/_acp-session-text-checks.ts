@@ -1,11 +1,12 @@
-import { drawnTextOf, framesOf, type Trace } from "./_acp-model-trace.ts";
+import { drawnTextOf, framesOf, resultOf, type Trace } from "./_acp-model-trace.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
  * What `agy` says reaches Desktop: each text chunk `agy` streams is drawn as one `content_block_delta` carrying
- * exactly that text, once, in the order `agy` said them, in a Desktop turn or one `agy` began itself.
+ * exactly that text, once, in the order `agy` said them, in a Desktop turn or one `agy` began itself. Each message it is
+ * drawn in is ended for Desktop, though `agy` be lost before it is done.
  */
 
 /** Every text `agy` streamed, drawn once each, in the order `agy` said them. */
@@ -50,4 +51,22 @@ function utteranceOf(line: JsonRecord): boolean | undefined {
   return undefined;
 }
 
-export { textViolations, utteranceOf };
+/** Each message still open as the next one began, or as a turn's result came. */
+function openMessageViolations(trace: Trace): readonly Violation[] {
+  const found: Violation[] = [];
+  let isOpen = false;
+  for (const line of framesOf(trace)) {
+    const begins = utteranceOf(line);
+    if (isOpen && (begins === true || resultOf(line) !== undefined)) {
+      found.push({
+        invariant: "every message Desktop is shown ends before the next begins, and before its turn's result",
+        subject: "a message with no end",
+      });
+      isOpen = false;
+    }
+    isOpen = begins ?? isOpen;
+  }
+  return found;
+}
+
+export { openMessageViolations, textViolations, utteranceOf };

@@ -1,11 +1,6 @@
-import {
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  ROSTER_RESULT,
-  updateEnvelope,
-} from "../acp/_acp-fake.ts";
-import type { AcpAnswer, JsonRecord } from "../acp/acp.types.ts";
+import { createLineStream, createSessionHarness } from "../acp/_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT, updateOf } from "../acp/_acp-fake-connection.ts";
+import type { AgentAnswer, JsonRecord } from "../acp/acp.types.ts";
 import { parseJsonRecordLine, recordField, stringField } from "../acp/acp-json.policy.ts";
 import { runAcpSession } from "../acp/acp-session.service.ts";
 import { FABLE, GEMINI, initOf, inputOf, launchArgsOn, onSession, typed } from "./_pipe-clear-scene.ts";
@@ -15,16 +10,15 @@ import type { StandIn } from "./_pipe-stand-in.ts";
 
 /*
  * A Desktop session, on plain Claude unless the test says otherwise, whose model the person switches
- * (32-pipe-seats.md section 2.1), driven through the whole launcher with the production ACP translator for every `agy`
- * model and only `agy` scripted. `agy` takes one of its models and refuses the other, as an account without it does,
- * and answers which model it opens on only once the test lets it. Plain Claude is the test's hand: it says what the
- * test has it say.
+ * (32-pipe-seats.md section 2.1), driven through the whole launcher with the production `agy` translator for every
+ * `agy` model and only `agy` scripted. `agy` takes one of its models and refuses the other, as an account without it
+ * does, and answers which model it opens on only once the test lets it. Plain Claude is the test's hand: it says what
+ * the test has it say.
  */
 
 const ARGON = "claude-antigravity--gem-4-argon";
 const ARGON_UPSTREAM = "gemini-4-argon";
 const NOT_OFFERED = `Model ${ARGON_UPSTREAM} is not available to this account`;
-const REFUSED_CODE = -32_602;
 /** The conversation plain Claude forked from the one Desktop resumed, as it says at its start. */
 const FORKED_ID = "cfb182dd-0000-4000-8000-0000000000f1";
 const TO_ARGON = `{"type":"control_request","request_id":"to-argon","request":{"subtype":"set_model","model":"${ARGON}"}}`;
@@ -35,7 +29,7 @@ const NEXT = typed(NEXT_WORDS, "", "next-1");
 const READ_EVERY_MS = 1;
 const MODEL_FLAG = "--model";
 
-/** The production ACP translator, started as `process`: it reads what the launcher wrote and says what it writes. */
+/** The production `agy` translator, started as `process`: it reads what the launcher wrote and says what it writes. */
 interface RunningTranslator {
   readonly process: FakeProcess;
   /** What `agy` was asked to run, each prompt as it was sent. */
@@ -52,22 +46,18 @@ function scriptedAgy(
   gates: { readonly gate: Promise<void>; readonly opens: Promise<void> },
 ): ReturnType<typeof createFakeAgy> {
   const { gate, opens } = gates;
-  return createFakeAgy(async (method, params, self): Promise<AcpAnswer> => {
-    if (method === "session/set_config_option" && params.configId === "model") {
-      await gate;
-      if (params.value === ARGON_UPSTREAM) {
-        return { kind: "refused", code: REFUSED_CODE, message: NOT_OFFERED };
-      }
-    }
-    if (method === "session/new" || method === "session/resume") {
+  return createFakeAgy(async (method, params, self): Promise<AgentAnswer> => {
+    if (method === "open" || method === "reopen") {
       await opens;
+      await gate;
+      if (params.model === ARGON_UPSTREAM) {
+        return { kind: "refused", message: NOT_OFFERED };
+      }
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       prompts.push(JSON.stringify(params.prompt));
-      self.emit(
-        updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } }),
-      );
+      self.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } }));
       return { kind: "result", result: { stopReason: "end_turn" } };
     }
     return { kind: "result", result: {} };
@@ -76,7 +66,7 @@ function scriptedAgy(
 
 /** The translator's own arguments: what follows its mode flag, as the translator's entry hands them on. */
 function translatorArgsOf(argv: readonly string[]): readonly string[] {
-  return argv.slice(argv.indexOf("--acp") + 1);
+  return argv.slice(argv.indexOf("--agy") + 1);
 }
 
 async function readInput(
@@ -206,7 +196,7 @@ async function onClaudeSession(
     [...launchArgsOn(on), "--resume-session-at=checkpoint", "--resume-drops-turn=discarded"],
     async ({ host, daemon, running, first, seen }) => {
       endOnSignal(host, translators);
-      if (first?.argv.includes("--acp") !== true) {
+      if (first?.argv.includes("--agy") !== true) {
         first?.say(initOf(FORKED_ID, on));
       }
       await until(() => seen().length > 0, "the first program said which conversation it is on");
@@ -230,7 +220,7 @@ async function onClaudeSession(
           return;
         }
         process.moveTo(SCOPE);
-        if (process.argv.includes("--acp")) {
+        if (process.argv.includes("--agy")) {
           const opens = options?.opens?.[translators.length] ?? Promise.resolve();
           translators.push(runTranslatorAs(process, { gate, opens }));
         }
@@ -283,13 +273,13 @@ function modelOf(process: FakeProcess | undefined): string | undefined {
 export type { AnswerScene, Fate, RunningTranslator };
 export {
   ARGON,
-  ARGON_UPSTREAM,
   answersTo,
   echoOf,
   FORKED_ID,
   modelOf,
   NEXT,
   NEXT_WORDS,
+  NOT_OFFERED,
   onClaudeSession,
   resultFor,
   resultsFor,

@@ -51,5 +51,5 @@ test("wire switches need a non-empty prefix, absolute translator and flag", () =
 test("a malformed wire entry cannot fall back to a switch with its arguments stripped", () => {
   expect(readWireModelSwitch(null)).toBeUndefined();
   expect(readWireModelSwitch({ ...SWITCH, translatorArgs: null })).toBeUndefined();
-  expect(readWireModelSwitch({ ...SWITCH, translatorArgs: ["--acp", 1] })).toBeUndefined();
+  expect(readWireModelSwitch({ ...SWITCH, translatorArgs: ["--agy", 1] })).toBeUndefined();
 });

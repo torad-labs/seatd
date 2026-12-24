@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test";
-import { controlLine, createLineStream, type FakeAgy } from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import type { AcpConnection, JsonRecord, JsonValue } from "../acp/acp.types.ts";
+import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { recordField, wireObject } from "../acp/acp-json.policy.ts";
+import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
+import type { CodexRpc } from "./codex-connection.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 
@@ -17,7 +19,7 @@ import { runCodexSession } from "./codex-session.service.ts";
 const COMMAND = "rm -rf build";
 
 interface AnswerWorld {
-  readonly codex: FakeAgy;
+  readonly codex: FakeRpc;
   readonly emitted: JsonRecord[];
   readonly answered: { readonly id: JsonValue; readonly result: JsonRecord }[];
   readonly stdin: ReturnType<typeof createLineStream>;
@@ -30,7 +32,7 @@ const TURN_COMPLETED: JsonRecord = {
   params: { turn: { id: "turn-1", status: "completed" } },
 };
 
-function depsOf(connection: AcpConnection, emitted: JsonRecord[]): CodexSessionDeps {
+function depsOf(connection: CodexRpc, emitted: JsonRecord[]): CodexSessionDeps {
   let seq = 0;
   return {
     cwd: "/workspace/project",
@@ -71,7 +73,7 @@ async function askedWorld(
   });
   const emitted: JsonRecord[] = [];
   const answered: { readonly id: JsonValue; readonly result: JsonRecord }[] = [];
-  const connection: AcpConnection = {
+  const connection: CodexRpc = {
     ...codex.connection,
     respond: (id: JsonValue, result: JsonRecord): boolean => {
       answered.push({ id, result });

@@ -1,5 +1,5 @@
 import { type BuildIdentity, starterMismatch } from "@seatd/protocol/build-identity";
-import { ACP_MODE_FLAG, CODEX_MODE_FLAG } from "./pipe-model-launch.policy.ts";
+import { AGY_MODE_FLAG, CODEX_MODE_FLAG } from "./pipe-model-launch.policy.ts";
 
 /*
  * When `seatd-pipe` says that the seatd program that started it is another build (build-identity.ts). It says so once
@@ -7,13 +7,14 @@ import { ACP_MODE_FLAG, CODEX_MODE_FLAG } from "./pipe-model-launch.policy.ts";
  */
 
 /**
- * The modes that say it, each run once for each translator start: `--acp`, the translator a launcher starts for an
- * ACP agent, and `--codex`, the one it starts for Codex. Each is one long-lived process per start, so the line is
- * written once. The hook an agent runs before every tool call (`--acp-launch-hook`) and the start it records from that
- * hook (`--acp-launch-start`) say nothing: they run per call, and right after an install every open session's hook is
- * another build than its launcher, so they would write the line on every call, into the stderr a failed turn shows.
+ * The modes that say it, each run once for each translator start: `--agy`, the translator a launcher starts for
+ * `agy`, and `--codex`, the one it starts for Codex. Each is one long-lived process per start, so the line is
+ * written once. The hook an agent runs before every tool call (`--acp-launch-hook`) and the start it records from
+ * that hook (`--acp-launch-start`) say nothing: they run per call, and right after an install every open session's
+ * hook is another build than its launcher, so they would write the line on every call, into the stderr a failed turn
+ * shows.
  */
-const ONCE_PER_START_MODES: ReadonlySet<string> = new Set([ACP_MODE_FLAG, CODEX_MODE_FLAG]);
+const ONCE_PER_START_MODES: ReadonlySet<string> = new Set([AGY_MODE_FLAG, CODEX_MODE_FLAG]);
 
 /** The line `seatd-pipe`, run as `args` by a program of build `own`, writes to stderr, or undefined for none. */
 function starterMismatchLine(input: {

@@ -15,7 +15,7 @@ import type { LiveSession } from "./acp-open.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 
 /*
- * `agy`'s context as a `seatd-pipe --acp` session keeps it: the size `agy` reports, never a turn's spend; the
+ * `agy`'s context as a `seatd-pipe --agy` session keeps it: the size `agy` reports, never a turn's spend; the
  * conversation's baseline, measured once from the head of `agy`'s transcript and kept by conversation id; the first
  * prompt's length, which the transcript cuts; and Desktop's `get_context_usage`, answered from them.
  */
@@ -23,14 +23,14 @@ import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 const DETAIL_ERROR = "get_context_usage: detail must be 'summary' or 'full'";
 
 function contextWindowOf(state: AcpSessionState): number {
-  return state.contextWindowOverride ?? state.live?.roster.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
+  return state.live?.roster.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
 }
 
 /** The context size `agy` reported, kept as the live conversation's. */
 function noteContextSize(state: AcpSessionState, usage: TurnUsage): void {
   const { live } = state;
   if (live !== undefined) {
-    state.context.contextUsed = { agySessionId: live.acpSessionId, tokens: contextSizeOf(usage) };
+    state.context.contextUsed = { agySessionId: live.agySessionId, tokens: contextSizeOf(usage) };
   }
 }
 
@@ -43,7 +43,7 @@ function noteStepUsage(state: AcpSessionState, usage: TurnUsage): void {
 /** The size kept for the live conversation; with no `agy` live, the last conversation's. */
 function contextUsedOf(state: AcpSessionState): number | undefined {
   const kept = state.context.contextUsed;
-  if (state.live !== undefined && kept?.agySessionId !== state.live.acpSessionId) {
+  if (state.live !== undefined && kept?.agySessionId !== state.live.agySessionId) {
     return undefined;
   }
   return kept?.tokens;
@@ -68,17 +68,17 @@ function forgetContextSize(state: AcpSessionState): void {
 
 /** The first prompt the bridge sends in a conversation it opened, whose length the baseline leaves out. */
 function noteFirstPrompt(state: AcpSessionState, live: LiveSession, blocks: readonly JsonRecord[]): void {
-  if (!live.isFreshAgySession || state.context.firstPrompt?.agySessionId === live.acpSessionId) {
+  if (!live.isFreshAgySession || state.context.firstPrompt?.agySessionId === live.agySessionId) {
     return;
   }
   const chars = blocks.reduce((sum, block) => sum + (stringField(block, "text")?.length ?? 0), 0);
-  state.context.firstPrompt = { agySessionId: live.acpSessionId, chars };
+  state.context.firstPrompt = { agySessionId: live.agySessionId, chars };
 }
 
 /** The baseline kept for this conversation, or one measured now from the head of `agy`'s transcript. */
 async function ensureBaseline(state: AcpSessionState, live: LiveSession): Promise<void> {
   const { context, deps } = state;
-  const agySessionId = live.acpSessionId;
+  const { agySessionId } = live;
   if (context.baseline?.agySessionId === agySessionId) {
     return;
   }
@@ -102,42 +102,21 @@ async function ensureBaseline(state: AcpSessionState, live: LiveSession): Promis
 }
 
 /**
- * The tools of the servers this session handed the agent and it connected that are in its context, by size
- * (`briefedToolsOf`). Only a server sent over ACP that the bridge does not relay is sized from `agy`'s catalog, which
- * every `agy` on the machine shares. `agy`'s own servers stay inside the first row.
+ * The tools of the servers this session handed `agy` and it connected that are in its context, by size
+ * (`briefedToolsOf`): those Desktop gave the session itself. Any other server handed to `agy` is in its context by name
+ * alone, and `agy`'s own servers stay inside the first row.
  */
 async function contextMcpToolsOf(state: AcpSessionState): Promise<readonly ContextMcpTool[]> {
-  const { rows, catalog } = await readSessionMcpStatus(state);
-  const handed = rows.filter((row) => row.scope !== "user" && row.status === "connected");
-  return handed.flatMap((row) => {
-    if (row.transport === "sdk") {
-      const listed =
-        state.sdkManifests.get(row.name)?.toolsListResult ??
-        state.relayedListings.get(row.name)?.toolsListResult;
-      return briefedToolsOf(row.name, listed, { isFolderRead: state.deps.agyRegistration !== undefined });
-    }
-    if (state.deps.agyRegistration !== undefined) {
-      // A server `agy` reads from its MCP folder is in its context by name alone.
-      return [];
-    }
-    const folder = catalog.find((server) => server.name === row.name);
-    return (folder?.tools ?? []).map((tool) => ({
-      serverName: row.name,
-      name: tool.name,
-      bytes: tool.bytes,
-    }));
-  });
-}
-
-/**
- * Claude's memory files as part of what `agy` sent before any message: in its system prompt when `agy` takes an
- * appended one; without that they went with the first prompt, a message, and are counted there.
- */
-function appendedFilesOf(state: AcpSessionState): readonly MemoryFileText[] {
-  if (state.live?.hasNativeSystemPromptAppend !== true) {
-    return [];
-  }
-  return state.context.claudeMemory ?? [];
+  const { rows } = await readSessionMcpStatus(state);
+  const handed = rows.filter(
+    (row) => row.scope !== "user" && row.status === "connected" && row.transport === "sdk",
+  );
+  return handed.flatMap(({ name }) =>
+    briefedToolsOf(
+      name,
+      state.sdkManifests.get(name)?.toolsListResult ?? state.relayedListings.get(name)?.toolsListResult,
+    ),
+  );
 }
 
 async function ruleFilesOf(state: AcpSessionState): Promise<readonly MemoryFileText[]> {
@@ -155,7 +134,7 @@ async function ruleFilesOf(state: AcpSessionState): Promise<readonly MemoryFileT
  * first prompt's length is known, so a bridge that exits before Desktop asks leaves no cut measure behind.
  */
 async function keepFirstTurnBaseline(state: AcpSessionState, live: LiveSession): Promise<void> {
-  if (state.context.firstPrompt?.agySessionId !== live.acpSessionId) {
+  if (state.context.firstPrompt?.agySessionId !== live.agySessionId) {
     return;
   }
   await ensureBaseline(state, live).catch((error: unknown): void => {
@@ -181,7 +160,7 @@ async function refreshContext(state: AcpSessionState, live: LiveSession): Promis
     state.deps.log(`seatd-pipe: could not measure context baseline: ${describeError(error)}`);
   });
   if (contextUsedOf(state) === undefined) {
-    const usage = await state.deps.readAgyUsage?.(live.acpSessionId).catch((error: unknown) => {
+    const usage = await state.deps.readAgyUsage?.(live.agySessionId).catch((error: unknown) => {
       state.deps.log(`seatd-pipe: could not read agy context usage: ${describeError(error)}`);
     });
     if (usage !== undefined) {
@@ -220,7 +199,7 @@ async function writeContextUsage(
     return;
   }
   let baseline: number | undefined;
-  if (live !== undefined && state.context.baseline?.agySessionId === live.acpSessionId) {
+  if (live !== undefined && state.context.baseline?.agySessionId === live.agySessionId) {
     baseline = state.context.baseline.tokens;
   }
   state.deps.writeLine(
@@ -232,8 +211,8 @@ async function writeContextUsage(
       baseline,
       mcpTools,
       ruleFiles,
-      appendedFiles: appendedFilesOf(state),
-      skills: state.commands,
+      appendedFiles: state.context.claudeMemory ?? [],
+      skills: state.discovered?.commands ?? [],
     }),
   );
 }

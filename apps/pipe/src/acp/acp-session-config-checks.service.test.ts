@@ -242,7 +242,7 @@ test("a choice made after the session closed a launch whose open failed counts a
     INITIALIZE,
     { kind: "opened", launch: 0 },
     { kind: "config", launch: 0, option: "model", value: NEON_ID, refusal: undefined },
-    { kind: "config", launch: 0, option: "thought_level", value: "low", refusal: "not offered" },
+    { kind: "config", launch: 0, option: "effort", value: "low", refusal: "not offered" },
     { kind: "closed", launch: 0 },
     refusal("d-1", "agy refused: not offered"),
     setModel("d-2", ARGON_NAME),

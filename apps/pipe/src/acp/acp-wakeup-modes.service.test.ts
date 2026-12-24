@@ -2,25 +2,24 @@ import { expect, test } from "bun:test";
 import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
   findControlReply,
-  ROSTER_RESULT,
   type SessionHarness,
-  updateEnvelope,
 } from "./_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
+import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
  * Where a turn of `agy`'s own begins and ends depends on whether a step of the session's transcript was ever read.
- * Until one is, ACP opens the turn and its quiet ends it, a turn of thoughts alone included, and Desktop is told once,
- * when a person's turn ends, that this is how `agy`'s own work is shown. Once one is, what `agy` says with no turn open
- * still opens its own turn at once, drawn live; a Stop ends that turn as stopped, and a person's message ends it
- * before the person's own turn begins.
+ * Until one is, what `agy` streams opens the turn and its quiet ends it, a turn of thoughts alone included, and
+ * Desktop is told once, when a person's turn ends, that this is how `agy`'s own work is shown. Once one is, what
+ * `agy` says with no turn open still opens its own turn at once, drawn live; a Stop ends that turn as stopped, and a
+ * person's message ends it before the person's own turn begins.
  */
 
 const QUIET_MS = 20;
@@ -38,10 +37,10 @@ interface Scene {
 
 async function startScene(): Promise<Scene> {
   const agy = createFakeAgy((method: string) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       return { kind: "result", result: { stopReason: "end_turn" } };
     }
     return { kind: "result", result: {} };
@@ -60,8 +59,8 @@ async function startScene(): Promise<Scene> {
   return { harness, agy, transcript, stdin, running };
 }
 
-function said(kind: "agent_message_chunk" | "agent_thought_chunk", text: string): JsonRecord {
-  return updateEnvelope({ sessionUpdate: kind, content: { type: "text", text } });
+function said(kind: "agent_message_chunk" | "agent_thought_chunk", text: string): AgyNews {
+  return updateOf({ sessionUpdate: kind, content: { type: "text", text } });
 }
 
 function results(scene: Scene): readonly JsonRecord[] {
@@ -94,7 +93,7 @@ async function personsTurn(scene: Scene, uuid: string): Promise<void> {
   await waitUntil(() => results(scene).length > before && scene.harness.records.at(-1)?.isBusy === false);
 }
 
-test("with no transcript step read, a turn of agy's own thoughts opens over ACP and ends at its quiet, and Desktop is told once why", async () => {
+test("with no transcript step read, a turn of agy's own thoughts opens as they are streamed and ends at its quiet, and Desktop is told once why", async () => {
   const scene = await startScene();
   await personsTurn(scene, "u-1");
   scene.agy.emit(said("agent_thought_chunk", "[thinking alone]"));

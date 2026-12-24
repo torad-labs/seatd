@@ -1,21 +1,15 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  findControlReply,
-  ROSTER_RESULT,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 import { createTurnDrawer } from "./acp-turn.service.ts";
 
 /*
  * Resilience tests for desktop commands, transcript `parentUuid`
- * failure safety, and inbox cancel persistence ordering in `seatd-pipe --acp`.
+ * failure safety, and inbox cancel persistence ordering in `seatd-pipe --agy`.
  */
 
 const CLOCK_START = 1_700_000_000_000;
@@ -94,13 +88,13 @@ test("does not advance drawer parentUuid when transcript appendLine fails", asyn
 });
 
 test("cancel_async_message keeps queued inbox entry when withdrawal persistence fails", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const prompts: JsonRecord[] = [];
   const agy = createFakeAgy((method, params) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       prompts.push(params);
       if (prompts.length === 1) {
         return firstPrompt.promise;
@@ -135,17 +129,11 @@ test("cancel_async_message keeps queued inbox entry when withdrawal persistence 
     type: "user",
     uuid: "u-inbox",
     seatdInbox: true,
+    priority: "later",
     message: { role: "user", content: "Keep me" },
   });
-  stdin.push(
-    controlLine(
-      "cancel-fail",
-      wireObject([
-        ["subtype", "cancel_async_message"],
-        ["message_uuid", "u-inbox"],
-      ]),
-    ),
-  );
+  const cancel = { subtype: "cancel_async_message", ...wireObject([["message_uuid", "u-inbox"]]) };
+  stdin.push(controlLine("cancel-fail", cancel));
   await waitUntil(() => findControlReply(harness.emitted, "cancel-fail") !== undefined);
   firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
   stdin.end();

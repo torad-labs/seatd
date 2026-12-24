@@ -73,7 +73,7 @@ async function createSwitchFixture(): Promise<SwitchFixture> {
         modelSwitch: {
           prefix: "claude-antigravity--",
           translator: badTranslator,
-          translatorArgs: ["--acp"],
+          translatorArgs: ["--agy"],
           standInFlag: "--stands-in-for",
         },
       },

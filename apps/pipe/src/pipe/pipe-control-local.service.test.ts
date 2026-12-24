@@ -59,7 +59,7 @@ test("after a same-program switch the next waits for idle, swaps programs and le
     "set_model reached the swap",
   );
   expect(startedArgvs).toHaveLength(1);
-  expect(startedArgvs[0]).toContain("--acp=/usr/bin/claude");
+  expect(startedArgvs[0]).toContain("--agy=/usr/bin/claude");
   expect(startedArgvs[0]).toContain(`--model=${OTHER_HARNESS_MODEL}`);
 
   second.say(okResponseLine("seatd-pipe-set-model-swap-1"));

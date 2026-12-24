@@ -27,9 +27,9 @@ interface TurnDrawerDeps {
   readonly isResumedConversation?: boolean | undefined;
   now(): number;
   uuid(): string;
-  /** ACP can reuse a call id after reconnect. Desktop acts on the row minted for this invocation instead. */
+  /** The driver can reuse a call id after reconnect. Desktop acts on the row minted for this invocation instead. */
   newTaskRowId?(): string;
-  /** Which `agy` connection the drawer draws (`AcpConnection.generation`), for its log lines. */
+  /** Which `agy` connection the drawer draws (`AgyConnection.generation`), for its log lines. */
   readonly generation?: string | undefined;
   /** The rows Desktop is still shown for commands of earlier connections, listed with this connection's own. */
   carriedRows?(): readonly ActiveTaskSummary[];
@@ -65,7 +65,7 @@ interface DrawerState {
   /** One record for each invocation of this connection, tying a call, its task and their rows (`acp-task-lifecycle.service.ts`). */
   readonly lifecycle: LifecycleLedger;
   readonly subagentWatchers: Map<string, SubagentWatcher>;
-  /** A null owner is a completed ACP-confirmed child, whose transcript is not available for discovery. */
+  /** A null owner is a completed child the driver confirmed, whose transcript is not available for discovery. */
   readonly subagentTaskByConversationId: Map<string, string | null>;
   readonly authoritativeSubagentTasks: Set<string>;
   /** Subagents whose conversation search gave up: running, as far as anything shows, and not named yet. */
@@ -83,8 +83,6 @@ interface DrawerState {
   readonly compactedToolUses: Set<string>;
   /** Calls a turn answered as it ended while `agy` still ran them: what `agy` says of them later is their real end. */
   readonly answeredAtTurnEnd: Set<string>;
-  /** Override texts for tool calls whose ACP completion carries no text (such as `ask_question` elicitations). */
-  readonly toolResultOverrides: Map<string, string>;
   messageOpenedAt: number;
   /** The session's MCP servers, which tell a direct `mcp_<server>_<tool>` call's server from its tool. */
   mcpServerNames: readonly string[];

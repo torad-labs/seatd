@@ -5,32 +5,23 @@ import {
   countOf,
   createSteerableAgy,
   PEER_ORIGIN,
-  PERMISSION_REFUSAL,
   promptCalls,
   type SteerWorld,
   startTurn,
-  UNEXPLAINED_ERROR,
   UNSTEERED_WAIT_MS,
 } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, WakeupTranscriptStep } from "./acp.types.ts";
+import type { AgentAnswer, WakeupTranscriptStep } from "./acp.types.ts";
 
 /*
- * A turn ends at `agy`'s reply once `agy` has read every prompt the turn still waits on. A steered peer message
- * whose request `agy` failed is no longer one of those from that moment, whatever is still to be learned of the
- * message itself. Otherwise the turn keeps spinning at Desktop while `agy` has long replied, and what is queued
- * behind it waits for background work that can run for minutes.
- *
- * And it must not end there sooner: a turn that ends before `agy` read a message of it leaves that message to a
- * request nothing watches any more. So a read counts for the prompt it is the read of, and one that names no prompt
- * counts for the oldest `agy` may still read, a message whose request failed without `agy` saying it never took it
- * among them.
+ * A turn ends at `agy`'s reply once `agy` has read every message the turn still waits on, and not sooner: one that
+ * ended before `agy` read a message of it would leave that message to a turn nothing watches any more. So a read counts
+ * for the message it is the read of, and one that names no message counts for the oldest `agy` has yet to read.
  */
 
-const END: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
+const END: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
 const SECOND = 2;
 const THIRD = 3;
-const FOURTH = 4;
 const REPLY_SETTLE_MS = 5;
 
 function results(world: SteerWorld): number {
@@ -58,147 +49,26 @@ function pushPeer(world: SteerWorld, uuid: string, content: string): void {
   });
 }
 
-test("a peer message given again after its request failed is waited on once: the turn ends at agy's reply once agy read it", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const steered = Promise.withResolvers<AcpAnswer>();
-  const again = Promise.withResolvers<AcpAnswer>();
-  const asked = [steered, again] as const;
-  const agy = createSteerableAgy(firstPrompt, (index) => asked[index - SECOND]?.promise ?? END);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
-  pushPeer(world, "t-1", "First peer");
-  await waitUntil(() => promptCalls(agy).length === SECOND);
-  steered.resolve(UNEXPLAINED_ERROR);
-  await Bun.sleep(UNSTEERED_WAIT_MS);
-  backgroundTheSuite(world);
-  let resultsBeforeItsRead = -1;
-  let resultsAfterItsRead = -1;
-  try {
-    await waitUntil(() => promptCalls(agy).length === THIRD, "the message given again at the reply");
-    await Bun.sleep(UNSTEERED_WAIT_MS);
-    resultsBeforeItsRead = results(world);
-    agyReads(world, THIRD);
-    world.wakeup.emit(reply("Noted."));
-    await waitUntil(() => results(world) === 1, "the turn's end at agy's reply");
-    resultsAfterItsRead = results(world);
-  } finally {
-    again.resolve(END);
-    firstPrompt.resolve(END);
-    world.stdin.end();
-    await world.running;
-  }
-
-  expect(JSON.stringify(promptCalls(agy)[THIRD - 1]?.prompt)).toContain("First peer");
-  expect(resultsBeforeItsRead).toBe(0);
-  expect(resultsAfterItsRead).toBe(1);
-});
-
-test("a read counts for the message it is the read of: one agy turned away, with a later one read first, does not leave the turn unable to end at agy's reply", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const turnedAway = Promise.withResolvers<AcpAnswer>();
-  const held = Promise.withResolvers<AcpAnswer>();
-  const agy = createSteerableAgy(firstPrompt, (index) => {
-    if (index === SECOND) {
-      return turnedAway.promise;
-    }
-    return held.promise;
-  });
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+test("a turn does not end at agy's reply while agy has yet to read a message given in it", async () => {
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
+  const agy = createSteerableAgy(firstPrompt, () => END);
+  const world = await startTurn(agy, { firstPrompt });
   pushPeer(world, "t-1", "First peer");
   await waitUntil(() => promptCalls(agy).length === SECOND);
   pushPeer(world, "t-2", "Second peer");
   await waitUntil(() => promptCalls(agy).length === THIRD);
-  // agy reads the later message; its refusal of the earlier one is still on its way.
-  agyReads(world, THIRD);
-  turnedAway.resolve(PERMISSION_REFUSAL);
-  await Bun.sleep(UNSTEERED_WAIT_MS);
-  // At its reply the earlier message is given again; agy reads it and replies once more.
-  backgroundTheSuite(world);
-  await waitUntil(() => promptCalls(agy).length === FOURTH, "the earlier message given again");
-  agyReads(world, FOURTH);
-  world.wakeup.emit(reply("Both noted."));
-  let resultsAtTheReply = 0;
-  try {
-    await waitUntil(() => results(world) === 1, "the turn's end at agy's reply");
-    resultsAtTheReply = results(world);
-  } finally {
-    held.resolve(END);
-    firstPrompt.resolve(END);
-    world.stdin.end();
-    await world.running;
-  }
-
-  expect(resultsAtTheReply).toBe(1);
-});
-
-test("a read that names no message counts for a later message once agy has said it never took an earlier one, so the turn can end at agy's reply", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const turnedAway = Promise.withResolvers<AcpAnswer>();
-  const held = Promise.withResolvers<AcpAnswer>();
-  const agy = createSteerableAgy(firstPrompt, (index) => {
-    if (index === SECOND) {
-      return turnedAway.promise;
-    }
-    return held.promise;
-  });
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
-  pushPeer(world, "t-1", "First peer");
-  await waitUntil(() => promptCalls(agy).length === SECOND);
-  pushPeer(world, "t-2", "Second peer");
-  await waitUntil(() => promptCalls(agy).length === THIRD);
-  turnedAway.resolve(PERMISSION_REFUSAL);
-  await Bun.sleep(UNSTEERED_WAIT_MS);
-  // agy reads the later message, in a step that names no message.
-  world.wakeup.emit(unnamedReadOf("Second peer"));
-  // At its reply the earlier message is given again; agy reads it and replies once more.
-  backgroundTheSuite(world);
-  let resultsAtTheReply = 0;
-  try {
-    await waitUntil(() => promptCalls(agy).length === FOURTH, "the earlier message given again");
-    agyReads(world, FOURTH);
-    world.wakeup.emit(reply("Both noted."));
-    await waitUntil(() => results(world) === 1, "the turn's end at agy's reply");
-    resultsAtTheReply = results(world);
-  } finally {
-    held.resolve(END);
-    firstPrompt.resolve(END);
-    world.stdin.end();
-    await world.running;
-  }
-
-  expect(resultsAtTheReply).toBe(1);
-});
-
-test("a read that names no message counts for one whose request failed unexplained before a later one, so the turn does not end at agy's reply while agy has yet to read the later one", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const failed = Promise.withResolvers<AcpAnswer>();
-  const later = Promise.withResolvers<AcpAnswer>();
-  const again = Promise.withResolvers<AcpAnswer>();
-  const asked = [failed, later, again] as const;
-  const agy = createSteerableAgy(firstPrompt, (index) => asked[index - SECOND]?.promise ?? END);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
-  pushPeer(world, "t-1", "First peer");
-  await waitUntil(() => promptCalls(agy).length === SECOND);
-  pushPeer(world, "t-2", "Second peer");
-  await waitUntil(() => promptCalls(agy).length === THIRD);
-  failed.resolve(UNEXPLAINED_ERROR);
-  await Bun.sleep(UNSTEERED_WAIT_MS);
-  // agy read the first message after all, in a step that names no message.
+  // agy read the first message, in a step that names no message.
   world.wakeup.emit(unnamedReadOf("First peer"));
   backgroundTheSuite(world);
   await Bun.sleep(UNSTEERED_WAIT_MS);
   const resultsBeforeItsRead = results(world);
-  // agy reads the later peer message and the retry of the first, then replies again.
   agyReads(world, THIRD);
-  await waitUntil(() => promptCalls(agy).length === FOURTH, "the failed peer retried");
-  agyReads(world, FOURTH);
   world.wakeup.emit(reply("Both noted."));
   let resultsAfterItsRead = 0;
   try {
     await waitUntil(() => results(world) === 1, "the turn's end at agy's reply");
     resultsAfterItsRead = results(world);
   } finally {
-    again.resolve(END);
-    later.resolve(END);
     firstPrompt.resolve(END);
     world.stdin.end();
     await world.running;
@@ -208,13 +78,41 @@ test("a read that names no message counts for one whose request failed unexplain
   expect(resultsAfterItsRead).toBe(1);
 });
 
+test("a peer message given again after its turn failed is waited on once: its turn ends at agy's reply once agy read it", async () => {
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
+  const again = Promise.withResolvers<AgentAnswer>();
+  const agy = createSteerableAgy(firstPrompt, () => again.promise);
+  const world = await startTurn(agy, { firstPrompt });
+  pushPeer(world, "t-1", "First peer");
+  await waitUntil(() => promptCalls(agy).length === SECOND);
+  firstPrompt.resolve({ kind: "refused", message: "Internal error" });
+  await waitUntil(() => promptCalls(agy).length === THIRD, "the message given again");
+  backgroundTheSuite(world);
+  await Bun.sleep(UNSTEERED_WAIT_MS);
+  const resultsBeforeItsRead = results(world);
+  agyReads(world, THIRD);
+  world.wakeup.emit(reply("Noted."));
+  let resultsAfterItsRead = 0;
+  try {
+    await waitUntil(() => results(world) === SECOND, "the turn's end at agy's reply");
+    resultsAfterItsRead = results(world);
+  } finally {
+    again.resolve(END);
+    world.stdin.end();
+    await world.running;
+  }
+
+  expect(JSON.stringify(promptCalls(agy)[THIRD - 1]?.prompt)).toContain("First peer");
+  expect(resultsBeforeItsRead).toBe(1);
+  expect(resultsAfterItsRead).toBe(SECOND);
+});
+
 test("a prior turn’s late read cannot end a chat answer’s turn; its own askQuestionInChat A1 can", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const second = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
+  const second = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => second.promise);
   const world = await startTurn(agy, {
     firstPrompt,
-    canSteerTurns: true,
     canSeeReads: false,
     replySettleMs: REPLY_SETTLE_MS,
   });

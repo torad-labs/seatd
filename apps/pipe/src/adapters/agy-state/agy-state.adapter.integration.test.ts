@@ -36,9 +36,9 @@ async function linkFixtureRoot(home: string): Promise<string> {
   return target;
 }
 
-test("session mode reads only its designated transcripts, catalog, config and memory", async () => {
+test("agy's files are read only at the designated transcripts, catalog, config and memory", async () => {
   await withFixture(async (home) => {
-    const agy = createTranslatorAgyState(home, "session");
+    const agy = createTranslatorAgyState(home);
     expect(await agy.listTranscriptIds()).toEqual(["conv"]);
     expect(textOf(await agy.readTranscript("conv", { head: 4 }))).toBe("head");
     expect(textOf(await agy.readTranscript("conv", { tail: 5 }))).toBe("tail\n");
@@ -59,21 +59,18 @@ test("session mode reads only its designated transcripts, catalog, config and me
   });
 });
 
-test("a linked Gemini root respects read mode: only an explicit outside config remains accessible when off", async () => {
+test("a linked Gemini root is read through, and no other file in it: an explicit config outside it is read too", async () => {
   await withFixture(async (home) => {
     const target = await linkFixtureRoot(home);
     const credentials = `${target}/oauth_creds.json`;
     await Bun.write(credentials, '{"synthetic":"test only"}');
-    const agy = createTranslatorAgyState(home, "session");
+    const agy = createTranslatorAgyState(home);
     expect(textOf(await agy.readTranscript("conv", { head: 4 }))).toBe("head");
     expect(await agy.readMcpConfig()).toBe('{"mcpServers":{}}');
     expect(await agy.readMcpConfig(`${target}/config/mcp_config.json`)).toBe('{"mcpServers":{}}');
     expect((await agy.readRule("GEMINI.md"))?.text).toBe("User rules");
     expect(await agy.readMcpConfig(credentials)).toBeUndefined();
-    const off = createTranslatorAgyState(home, "off");
-    expect(off.canRead).toBe(false);
-    expect(await off.readMcpConfig(`${target}/config/mcp_config.json`)).toBeUndefined();
-    expect(await off.readMcpConfig(`${home}/explicit.json`)).toBe('{"mcpServers":{"local":{}}}');
+    expect(await agy.readMcpConfig(`${home}/explicit.json`)).toBe('{"mcpServers":{"local":{}}}');
   });
 });
 
@@ -81,42 +78,14 @@ test("a linked Gemini root at the filesystem root has no outside config paths", 
   await withFixture(async (home) => {
     const root = agyFixtureRootOf(home);
     await Bun.$`mv ${root} ${home}/original && ln -s / ${root}`.quiet();
-    const agy = createTranslatorAgyState(home, "off");
+    const agy = createTranslatorAgyState(home);
     expect(await agy.readMcpConfig(`${home}/explicit.json`)).toBeUndefined();
-  });
-});
-
-test("off does not resolve, read or watch session state even with a linked Gemini root", async () => {
-  await withFixture(async (home) => {
-    await linkFixtureRoot(home);
-    const unexpectedIo = (): never => {
-      throw new Error("off mode consulted the filesystem for a session read");
-    };
-    const agy = createAgyState({
-      home,
-      mode: "off",
-      resolvePath: unexpectedIo,
-      statFile: unexpectedIo,
-      watchFile: unexpectedIo,
-    });
-    expect(await agy.listTranscriptIds()).toEqual([]);
-    expect(await agy.readTranscript("conv", { head: 4 })).toBeUndefined();
-    expect(await agy.statTranscript("conv")).toBeUndefined();
-    expect(
-      await agy.watchTranscript("conv", { onEvent: unexpectedIo, onError: unexpectedIo }),
-    ).toBeUndefined();
-    expect(await agy.readFullTranscriptTail("conv", Number.MAX_SAFE_INTEGER)).toBeUndefined();
-    expect(await agy.listCatalogServers()).toEqual([]);
-    expect(await agy.readCatalog("caps", true)).toBeUndefined();
-    expect(await agy.readMcpConfig()).toBeUndefined();
-    expect(await agy.ruleRealPath("AGENTS.md")).toBeUndefined();
-    expect(await agy.readRule("GEMINI.md")).toBeUndefined();
   });
 });
 
 test("escaping symlinks and aliases to other Gemini entries are refused", async () => {
   await withFixture(async (home) => {
-    const agy = createTranslatorAgyState(home, "session");
+    const agy = createTranslatorAgyState(home);
     const outside = `${home}/explicit.json`;
     const file = agyFixturePathOf(home, "AGENTS.md");
     const config = agyFixturePathOf(home, "config/mcp_config.json");
@@ -149,7 +118,6 @@ test("homeRootTask recovers after a transient rejection and after a transient un
 
     const agy = createAgyState({
       home: linkedHome,
-      mode: "session",
       resolvePath(path: string): Promise<string | undefined> {
         if (path === linkedGeminiRoot || path.startsWith(`${linkedGeminiRoot}/`)) {
           return Promise.resolve(undefined);

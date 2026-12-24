@@ -1,15 +1,7 @@
 import { expect, test } from "bun:test";
-import {
-  antigravitySystemPromptMetaOf,
-  codexDeveloperInstructionsOf,
-  desktopGuidanceOf,
-  supportsNativeSystemPromptAppend,
-} from "./acp-guidance.policy.ts";
+import { codexDeveloperInstructionsOf, desktopGuidanceOf } from "./acp-guidance.policy.ts";
 
-/*
- * Unit tests for `acp-guidance.policy.ts`: Desktop `appendSystemPrompt` parsing for Codex, native `agy acp`
- * systemPrompt.append capability detection, and Codex `developerInstructions` enrichment.
- */
+/* What Codex is given as its instructions (`acp-guidance.policy.ts`). */
 
 test("Codex gets Desktop's append and connected servers, never the replacement prompt", () => {
   const desktopGuidance = desktopGuidanceOf({
@@ -26,17 +18,4 @@ test("Codex gets Desktop's append and connected servers, never the replacement p
   expect(instructions).not.toContain("replacement");
   expect(codexDeveloperInstructionsOf({ desktopGuidance: undefined, sdkServerNames: [] })).toBeUndefined();
   expect(desktopGuidanceOf({ systemPrompt: "Only replacement", appendSystemPrompt: "  " })).toBeUndefined();
-});
-
-test("detects native _meta.antigravity.systemPrompt.append capability and formats _meta payload", () => {
-  expect(
-    supportsNativeSystemPromptAppend({
-      agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } },
-    }),
-  ).toBe(true);
-  expect(supportsNativeSystemPromptAppend({ agentCapabilities: {} })).toBe(false);
-  expect(antigravitySystemPromptMetaOf("Append me")).toEqual({
-    antigravity: { systemPrompt: { append: "Append me" } },
-  });
-  expect(antigravitySystemPromptMetaOf("   ")).toBeUndefined();
 });

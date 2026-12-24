@@ -4,9 +4,9 @@ import { argumentSignatureOf, groupedArgumentsOf } from "./codex-mcp-signature.p
 
 /*
  * Compacts Claude Desktop SDK MCP `tools/list` schemas for the Codex translator, which still serves each tool within
- * `DEFAULT_TOOL_BYTES` as it did while this sat on the bridge it shares with `seatd-pipe --acp`. A tool keeps as
+ * `DEFAULT_TOOL_BYTES` as it did while this sat on the bridge it shares with `seatd-pipe --agy`. A tool keeps as
  * much of what its arguments are as fits: one sent with a bare `{ type: "object" }` was called with wrong shapes
- * (`wrap_up`'s `actions` as strings), since nothing the model is shown says what to send. `seatd-pipe --acp` no
+ * (`wrap_up`'s `actions` as strings), since nothing the model is shown says what to send. `seatd-pipe --agy` no
  * longer shortens anything (`acp/acp-agy-registration.policy.ts`); whether Codex needs this was not measured.
  */
 

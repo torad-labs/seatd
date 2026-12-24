@@ -1,12 +1,6 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  ROSTER_RESULT,
-  updateEnvelope,
-} from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness } from "../acp/_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT, updateOf } from "../acp/_acp-fake-connection.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { runAcpSession } from "../acp/acp-session.service.ts";
@@ -29,12 +23,12 @@ import { BRIEF, INITIALIZE, PLAIN_ARGS, SET_TRANSLATOR } from "./_pipe-turn-scen
 const IDLE_MS = 25;
 const WAIT_MS = 100;
 
-test("an unsolicited ACP turn without a fresh reading cannot bill a directly launched prompt twice", async () => {
+test("an unsolicited `agy` turn without a fresh reading cannot bill a directly launched prompt twice", async () => {
   const agy = createFakeAgy((method) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       return {
         kind: "result",
         result: { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 2 } },
@@ -54,7 +48,7 @@ test("an unsolicited ACP turn without a fresh reading cannot bill a directly lau
   const results = (): readonly JsonRecord[] => harness.emitted.filter((line) => line.type === "result");
   await waitUntil(() => results().length === 1 && harness.records.at(-1)?.isBusy === false);
   agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "agent_message_chunk",
       content: { type: "text", text: "Scheduled reply." },
     }),

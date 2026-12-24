@@ -1,4 +1,4 @@
-import type { AgyModelEntry, AgyRoster, ClaudeLaunchArgs, JsonRecord } from "./acp.types.ts";
+import type { AgyRoster, ClaudeLaunchArgs } from "./acp.types.ts";
 import {
   ADD_DIR_FLAG,
   collectFlagValues,
@@ -7,13 +7,12 @@ import {
   STAND_IN_FLAG,
   selectorsIn,
 } from "./acp-claude-flags.policy.ts";
-import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 
 /*
- * Pure parsing for `seatd-pipe --acp`: Desktop's `claude` CLI flags (their values are collected in
+ * Pure parsing for `seatd-pipe --agy`: Desktop's `claude` CLI flags (their values are collected in
  * `acp-claude-flags.policy.ts`), readable model name mapping between Claude
  * Desktop's picker (`claude-antigravity--gem-4-neon[1m]`) and `agy`'s upstream model ids (`gemini-4-neon`),
- * ACP roster parsing, and Claude Code's project-folder slugging (Desktop 6.28899.2 `sf`).
+ * and Claude Code's project-folder slugging (Desktop 6.28899.2 `sf`).
  */
 
 const DEFAULT_PERMISSION_MODE = "default";
@@ -94,7 +93,7 @@ function standInVersionOf(args: readonly string[]): string | undefined {
   return versionFromStandIn(lastNonBlank(collectFlagValues(args).get(STAND_IN_FLAG)));
 }
 
-/** Parses the flags Desktop gives `claude` into the fields `seatd-pipe --acp` uses. */
+/** Parses the flags Desktop gives `claude` into the fields `seatd-pipe --agy` uses. */
 function parseClaudeArgs(
   args: readonly string[],
   options?: { readonly fallbackVersion?: string | undefined },
@@ -162,45 +161,6 @@ function upstreamModelOf(
   return stripped;
 }
 
-function optionPairsOf(option: JsonRecord | undefined): readonly (readonly [string, string])[] {
-  const pairs: (readonly [string, string])[] = [];
-  for (const entry of arrayField(option, "options")) {
-    if (isJsonRecord(entry)) {
-      const id = stringField(entry, "value");
-      if (id !== undefined) {
-        pairs.push([id, stringField(entry, "name") ?? id]);
-      }
-    }
-  }
-  return pairs;
-}
-
-/** Reads `agy`'s `session/new` answer into the filtered model roster Desktop lists. */
-function rosterOfSession(result: JsonRecord, contextWindow: number = DEFAULT_CONTEXT_WINDOW): AgyRoster {
-  const options = arrayField(result, "configOptions").filter(isJsonRecord);
-  const modelOption = options.find((opt) => stringField(opt, "id") === "model");
-  const thoughtOption = options.find((opt) => stringField(opt, "id") === "thought_level");
-  const levels = optionPairsOf(thoughtOption).map(([level]) => level);
-  const availableIds = new Set(
-    arrayField(recordField(result, "models"), "availableModels")
-      .filter(isJsonRecord)
-      .flatMap((entry) => stringField(entry, "modelId") ?? []),
-  );
-  const startsAt = stringField(thoughtOption, "currentValue");
-  const models: AgyModelEntry[] = [];
-  for (const [id, label] of optionPairsOf(modelOption)) {
-    if (!isKeptClaudeModel(id)) {
-      const efforts = levels.filter((level) => availableIds.has(`${id}-${level}`));
-      let defaultEffort: string | undefined;
-      if (startsAt !== undefined && efforts.includes(startsAt)) {
-        defaultEffort = startsAt;
-      }
-      models.push({ id, label, efforts, defaultEffort });
-    }
-  }
-  return { models, contextWindow, current: stringField(modelOption, "currentValue") };
-}
-
 /** Java 32-bit `String.hashCode()` matching Claude Desktop 6.28899.2's project folder hash. */
 function javaHashCode(text: string): number {
   let hash = 0;
@@ -231,7 +191,6 @@ export {
   isKeptClaudeModel,
   MODEL_PREFIX,
   parseClaudeArgs,
-  rosterOfSession,
   standInVersionOf,
   upstreamModelOf,
 };

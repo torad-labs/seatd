@@ -11,7 +11,7 @@ import {
 
 /*
  * A kept check run, started from source as a person starts it with `--keep`, against a scripted agent whose wire
- * carries credentials: a `session/new` with an MCP server's bearer header, a token field and a token in a URL, and
+ * carries credentials: a line with an MCP server's bearer header, a token field and a token in a URL, and
  * a bearer on its stderr. The scripted agent is the edge; the translator, the recorder and the check are this
  * build's own. This protects that nothing a kept run leaves on disk holds a credential, while the line that carried
  * one is still recorded, and that the run's working folder is one the `--sync-agy` mirror never copies. What a run
@@ -38,11 +38,10 @@ async function inFolder(prefix: string, body: (folder: string) => Promise<void>)
   }
 }
 
-function sessionNewLine(): string {
+function serversLine(): string {
   return JSON.stringify({
-    jsonrpc: "2.0",
-    method: "session/new",
-    params: {
+    event: "status",
+    status: {
       cwd: "/tmp/elsewhere",
       mcpServers: [
         {
@@ -63,7 +62,7 @@ function talkativeAgent(folder: string): string {
   makeFolderSync(bin);
   writeExecutableSync(
     `${bin}/agy`,
-    `#!/bin/sh\nprintf '%s\\n' '${sessionNewLine()}'\necho 'agent: Authorization: Bearer ${CREDENTIAL}' >&2\nexec cat > /dev/null\n`,
+    `#!/bin/sh\nprintf '%s\\n' '${serversLine()}'\necho 'agent: Authorization: Bearer ${CREDENTIAL}' >&2\nexec cat > /dev/null\n`,
   );
   return bin;
 }
@@ -118,7 +117,7 @@ test(
         expect.arrayContaining(["wire.jsonl", "timeline.jsonl", "runs.json"]),
       );
       expect(files.filter((file) => file.text.includes(CREDENTIAL)).map((file) => file.path)).toEqual([]);
-      expect(readTextSync(`${kept}/wire.jsonl`)).toContain("session/new");
+      expect(readTextSync(`${kept}/wire.jsonl`)).toContain("mcpServers");
       expect(readTextSync(`${kept}/wire.jsonl`)).toContain("[scrubbed]");
       expect(await isMirroredWorkspace(`${kept}/work`, () => undefined)).toBe(false);
     }),

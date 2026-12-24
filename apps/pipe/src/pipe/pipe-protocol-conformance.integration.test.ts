@@ -199,7 +199,7 @@ test("corpus satisfies the 62/51/14 contract map and covers required lifecycle, 
     expect(report.seenAppSubtypes).toContain(subtype);
   }
   // What the corpus holds, which the relay passes on as it came: it says nothing of what a translator sends. That
-  // every frame here is sent by `seatd-pipe --acp`, or named with why not, is held in
+  // every frame here is sent by `seatd-pipe --agy`, or named with why not, is held in
   // `acp-protocol-conformance.integration.test.ts`.
   for (const frameKey of [
     "system/init",

@@ -136,7 +136,7 @@ const JOINS: readonly (readonly [
     BOUND_A,
   ],
   [
-    "an acknowledgement two spawns could own waits: for the other's, or for agy to name one over ACP",
+    "an acknowledgement two spawns could own waits: for the other's, or for agy to name one on its stream",
     { scope: SCOPE, held: [heldA(ROW_A, ROW_B)] },
     { kind: "waiting" },
   ],
@@ -157,7 +157,7 @@ const JOINS: readonly (readonly [
     { kind: "waiting" },
   ],
   [
-    "the acknowledgement left to one spawn, once agy named the other over ACP, is bound to it",
+    "the acknowledgement left to one spawn, once agy named the other on its stream, is bound to it",
     { scope: SCOPE, held: [heldA(ROW_A)] },
     BOUND_A,
   ],

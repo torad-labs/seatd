@@ -4,12 +4,12 @@ import { type Orderings, propertyTimeoutOf } from "./_acp-model-runs.ts";
 import {
   A_CALL_THEN_THE_HELD_PROMPT_ANSWERED,
   A_CARD_ANSWERED_AT_REST,
-  A_REPLY_ACP_SENDS_AFTER_ITS_TURN,
   A_REPLY_AFTER_A_CARD_AT_REST,
   A_REPLY_PAST_A_STEP_OF_CALLS,
   A_REPLY_RECORDED_LONG_AFTER_ITS_TURN,
   A_REPLY_THAT_BEGINS_AS_THE_LAST_BEGAN,
   A_REPLY_THAT_REPEATS_UNRECORDED_WORDS,
+  A_REPLY_THE_DRIVER_SENDS_AFTER_ITS_TURN,
   A_STOP_BEFORE_THE_RECORD_OF_OWN_TEXT,
   A_STOP_BETWEEN_WORDS_WHILE_A_COPY_IS_OWED,
   A_STOPPED_TURN_RECORDED_AFTER_A_LATE_READ,
@@ -85,7 +85,7 @@ test.each([
       { kind: "read" },
       { kind: "reply" },
       { kind: "quiet" },
-      { kind: "ask", method: "session/request_permission", isIdReused: false },
+      { kind: "ask", ask: "leave" },
       { kind: "user", priority: "later" },
       { kind: "update", update: "agent_thought_chunk" },
       { kind: "interrupt" },
@@ -138,12 +138,12 @@ test.each([
   ["a reply after a card answered at rest", A_REPLY_AFTER_A_CARD_AT_REST],
   ["a card answered at rest", A_CARD_ANSWERED_AT_REST],
   [
-    "a person's reply the transcript wrote first, which ACP sends whole after the turn",
-    A_REPLY_ACP_SENDS_AFTER_ITS_TURN,
+    "a person's reply the transcript wrote first, which the driver sends whole after the turn",
+    A_REPLY_THE_DRIVER_SENDS_AFTER_ITS_TURN,
   ],
   ["a call of agy's own, then its answer to the prompt it held", A_CALL_THEN_THE_HELD_PROMPT_ANSWERED],
   [
-    "a thought after a reply ACP streamed whole, then agy's answer to the prompt it held",
+    "a thought after a reply the driver streamed whole, then agy's answer to the prompt it held",
     A_THOUGHT_AFTER_A_WHOLE_REPLY_THEN_THE_ANSWER,
   ],
 ])("%s: Desktop is told the turn ended within two settle waits", async (_name, ops) => {
@@ -154,7 +154,7 @@ test.each([
 
 test.each([
   [
-    "a reply that begins as the last one began, after a reply ACP still owed",
+    "a reply that begins as the last one began, after a reply the driver still owed",
     A_REPLY_THAT_BEGINS_AS_THE_LAST_BEGAN,
   ],
   ["the same reply in two turns in a row", THE_SAME_REPLY_TWICE],
@@ -189,7 +189,12 @@ test("a thought of agy's own with no prompt held stays running until agy's next 
   const opsEnd = open.trace.findIndex((event) => event.kind === "ops_end");
   expect(open.broken).toEqual([]);
   expect(desktopViewOf(open.trace.slice(0, opsEnd)).told).toBe("running");
-  const ended = await runQuietModel([...A_THOUGHT_WITH_NO_PROMPT_HELD, { kind: "reply" }, { kind: "quiet" }]);
+  const ended = await runQuietModel([
+    ...A_THOUGHT_WITH_NO_PROMPT_HELD,
+    { kind: "say", word: 0 },
+    { kind: "reply" },
+    { kind: "quiet" },
+  ]);
   const endedOpsEnd = ended.trace.findIndex((event) => event.kind === "ops_end");
   expect(ended.broken).toEqual([]);
   expect(desktopViewOf(ended.trace.slice(0, endedOpsEnd)).told).toBe("idle");
@@ -240,7 +245,7 @@ test(
 );
 
 test(
-  `over any session, Desktop's state, text and answers hold, and a reply nothing but ACP, answers and settled cards follow ends the turn, and any of agy's own, within two settle waits (ACP_QUIET_SEED=${SEED}, ${WATCHED_ORDERINGS.runs} orderings)`,
+  `over any session, Desktop's state, text and answers hold, and a reply nothing but the driver, answers and settled cards follow ends the turn, and any of agy's own, within two settle waits (ACP_QUIET_SEED=${SEED}, ${WATCHED_ORDERINGS.runs} orderings)`,
   async () => {
     const ran = await checkQuietModel({
       hasTranscript: true,

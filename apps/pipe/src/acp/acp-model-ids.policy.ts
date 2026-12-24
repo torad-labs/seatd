@@ -3,7 +3,7 @@ import type { GatewayModels } from "./acp-gateway-models.policy.ts";
 import { arrayField, isJsonRecord } from "./acp-json.policy.ts";
 
 /*
- * The model ids a `seatd-pipe --acp` session puts in front of its agent (`acp-brief.policy.ts`): the ones Claude
+ * The model ids a `seatd-pipe --agy` session puts in front of its agent (`acp-brief.policy.ts`): the ones Claude
  * Desktop itself accepts, which it passes to the program it starts as `availableModels` in `--managed-settings`.
  * Only when Desktop passed none is the gateway on this machine asked for the ids it serves, and when that gives none
  * either the brief says so and why, so an id is never left to be guessed.

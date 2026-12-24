@@ -1,22 +1,19 @@
 import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
-  type FakeAgy,
   findControlReply,
   parsedRecord,
-  ROSTER_RESULT,
-  updateEnvelope,
 } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeWakeupWatch, type FakeContextOptions } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import type { SessionFact } from "./acp-interaction-work.types.ts";
 
 /*
- * A `seatd-pipe --acp` session in a turn `agy` has not answered yet, for the tests of `agy` compacting its own
+ * A `seatd-pipe --agy` session in a turn `agy` has not answered yet, for the tests of `agy` compacting its own
  * context: `agy` runs and finishes commands, speaks, compacts and ends the turn when the test says so.
  */
 
@@ -32,13 +29,13 @@ interface CompactionWorld {
   readonly wakeup: ReturnType<typeof createFakeWakeupWatch>;
   readonly stdin: ReturnType<typeof createLineStream>;
   readonly running: Promise<void>;
-  readonly prompt: PromiseWithResolvers<AcpAnswer>;
+  readonly prompt: PromiseWithResolvers<AgentAnswer>;
   /** What the trace was told. */
   readonly told: SessionFact[];
 }
 
 function promptsOf(agy: FakeAgy): number {
-  return agy.calls.filter((call) => call.method === "session/prompt").length;
+  return agy.calls.filter((call) => call.method === "prompt").length;
 }
 
 function resultsOf(harness: CompactionWorld["harness"]): number {
@@ -61,20 +58,20 @@ async function startTurn(
   contextUsed?: number,
   compacts: "on-its-own" | "never" = "on-its-own",
 ): Promise<CompactionWorld> {
-  const prompt = Promise.withResolvers<AcpAnswer>();
+  const prompt = Promise.withResolvers<AgentAnswer>();
   let earlierTurns = 0;
   if (contextUsed !== undefined) {
     earlierTurns = 1;
   }
   const agy = createFakeAgy((method, _params, self) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt" && promptsOf(agy) <= earlierTurns) {
-      self.emit(updateEnvelope({ sessionUpdate: "usage_update", used: contextUsed, size: WINDOW }));
+    if (method === "prompt" && promptsOf(agy) <= earlierTurns) {
+      self.emit(updateOf({ sessionUpdate: "usage_update", used: contextUsed, size: WINDOW }));
       return { kind: "result", result: { stopReason: "end_turn" } };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       return prompt.promise;
     }
     return { kind: "result", result: {} };
@@ -115,16 +112,14 @@ function isResultOf(line: JsonRecord, toolCallId: string): boolean {
 }
 
 async function runCommand(world: CompactionWorld, toolCallId: string): Promise<void> {
-  world.agy.emit(
-    updateEnvelope({ sessionUpdate: "tool_call", toolCallId, title: "run_command", kind: "execute" }),
-  );
+  world.agy.emit(updateOf({ sessionUpdate: "tool_call", toolCallId, title: "run_command", kind: "execute" }));
   await waitUntil(() => JSON.stringify(world.harness.emitted).includes(toolCallId));
 }
 
 /** `agy` says the command ended, and its result is in the transcript. */
 async function finishCommand(world: CompactionWorld, toolCallId: string): Promise<void> {
   world.agy.emit(
-    updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId, status: "completed", rawOutput: "ok" }),
+    updateOf({ sessionUpdate: "tool_call_update", toolCallId, status: "completed", rawOutput: "ok" }),
   );
   await waitUntil(() => transcriptRecords(world).some((line) => isResultOf(line, toolCallId)));
 }
@@ -142,7 +137,7 @@ function compact(world: CompactionWorld, createdAtMs?: number): void {
 }
 
 async function say(world: CompactionWorld, text: string): Promise<void> {
-  world.agy.emit(updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }));
+  world.agy.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }));
   await waitUntil(() => JSON.stringify(world.harness.emitted).includes(text));
 }
 

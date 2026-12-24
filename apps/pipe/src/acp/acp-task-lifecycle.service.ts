@@ -22,7 +22,7 @@ import type { DrawerState } from "./acp-turn-drawer.types.ts";
  * invocation is said in the log by ids alone.
  */
 
-/** The ledger of one connection, named in the log by that connection's own generation (`AcpConnection.generation`). */
+/** The ledger of one connection, named in the log by that connection's own generation (`AgyConnection.generation`). */
 function createLifecycleLedger(generation: string | undefined): LifecycleLedger {
   return {
     generation,
@@ -58,7 +58,7 @@ function lifecycleOfRow(state: DrawerState, rowId: string): TaskLifecycle | unde
   return state.lifecycle.byRow.get(rowId);
 }
 
-/** The id Desktop knows the newest invocation of an ACP call id by; the call id itself when none began. */
+/** The id Desktop knows the newest invocation of a call id by; the call id itself when none began. */
 function faceOf(state: DrawerState, callId: string): string {
   return state.lifecycle.byCall.get(callId)?.faceId ?? callId;
 }
@@ -117,7 +117,7 @@ function openCall(
 }
 
 /**
- * The ACP call a task name is of, when that is known exactly: by the invocation tied to the name, or by the call the
+ * The call a task name is of, when that is known exactly: by the invocation tied to the name, or by the call the
  * connection's witness recorded it for. Nothing otherwise, whatever calls are open.
  */
 function callOfTask(state: DrawerState, name: string): string | undefined {

@@ -162,8 +162,8 @@ describe("a program another seatd program started", () => {
 
   test("names both builds when an install replaced it while its starter ran", () => {
     expect(variable).toBe(SEATD_VARIABLE.starterBuild.current);
-    expect(starterMismatch({ program: "seatd-pipe --acp", own: BUILT, given })).toBe(
-      "seatd-pipe --acp is 0.2.0 (a054e54, Bun 1.4.5, build one), and the seatd program that started it is " +
+    expect(starterMismatch({ program: "seatd-pipe --agy", own: BUILT, given })).toBe(
+      "seatd-pipe --agy is 0.2.0 (a054e54, Bun 1.4.5, build one), and the seatd program that started it is " +
         "0.1.1 (74dc550, Bun 1.4.5, build old): two builds of seatd run together, as when one was installed while " +
         "the other ran",
     );

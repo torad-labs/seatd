@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { controlLine, type FakeAgy, ROSTER_RESULT } from "./_acp-fake.ts";
+import { controlLine } from "./_acp-fake.ts";
+import { type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { userLine } from "./_acp-hooks-scene.ts";
 import {
   LOST,
   MODEL_ARG,
-  promptsOf,
   resultsOf,
   scriptedAgy,
   startReopenScene,
@@ -13,6 +13,7 @@ import {
 } from "./_acp-stop-reopen-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpSessionMapping, JsonRecord } from "./acp.types.ts";
+import { arrayField } from "./acp-json.policy.ts";
 
 /*
  * A peer message the bridge gave `agy` and never showed, owed to the conversation `agy` takes back after a crash, when
@@ -43,8 +44,15 @@ const INTERRUPTED = [
   }),
 ].join("\n");
 
+/** What `agy` was told with each prompt beside the person's message. */
+function contextsOf(agy: FakeAgy): readonly string[] {
+  return agy.calls
+    .filter((call) => call.method === "prompt")
+    .map((call) => arrayField(call.params, "context").join("\n"));
+}
+
 function timesHandedOver(agys: readonly FakeAgy[]): number {
-  return agys.flatMap(promptsOf).join("\n").split(PEER_WORDS).length - 1;
+  return agys.flatMap(contextsOf).join("\n").split(PEER_WORDS).length - 1;
 }
 
 test.each([
@@ -55,13 +63,14 @@ test.each([
   async (_how, hasNextPrompt) => {
     const opens = Promise.withResolvers<void>();
     const lost = scriptedAgy(() => LOST, { opened: WARM_ROSTER });
+    lost.modelCalls.isReached = false;
     const reopened = scriptedAgy(() => TURN_END, { opens: opens.promise, opened: WARM_ROSTER });
     const crashed = startReopenScene([lost, reopened], {
       first: INITIALIZE,
       argv: RESUME_ARGV,
       existingTranscript: INTERRUPTED,
       initialMappings: new Map<string, AcpSessionMapping>([
-        ["claude-sess-7", { agySessionId: WARM_ID, lastSyncedUuid: "prior-a1" }],
+        ["claude-sess-7", { agySessionId: WARM_ID, lastSyncedUuid: "prior-a1", hasPinnedServers: false }],
       ]),
     });
     crashed.stdin.push(userLine("u-2", "Continue please"));
@@ -87,7 +96,7 @@ test.each([
     resumed.stdin.end();
     await resumed.running;
     expect(resultsOf(crashed.harness.emitted)[0]).toEqual(stopped("u-2"));
-    expect(promptsOf(lost)).toEqual([expect.stringContaining(PEER_WORDS)]);
+    expect(contextsOf(lost)).toEqual([expect.stringContaining(PEER_WORDS)]);
     expect(timesHandedOver([reopened, later])).toBe(1);
   },
 );

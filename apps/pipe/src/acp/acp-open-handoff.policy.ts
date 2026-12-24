@@ -1,5 +1,10 @@
 import { handoffPromptOf, recordsOfJsonl } from "./acp-handoff.policy.ts";
-import { type OwedPeerMessage, owedPeerMessagesOf, unreadPeerMessagesOf } from "./acp-peer-owed.policy.ts";
+import {
+  heldPeerUuidsOf,
+  type OwedPeerMessage,
+  owedPeerMessagesOf,
+  unreadPeerMessagesOf,
+} from "./acp-peer-owed.policy.ts";
 import { PEER_MAX_LINE_BYTES } from "./acp-peer-wire.policy.ts";
 
 /*
@@ -7,7 +12,8 @@ import { PEER_MAX_LINE_BYTES } from "./acp-peer-wire.policy.ts";
  * says of a resume `agy` did not take. The handoff text itself is `acp-handoff.policy.ts`.
  *
  * A fresh conversation receives a transcript summary. A resumed conversation receives unconfirmed peer messages
- * separately from any cursor-based delta, which can also contain output written after the last saved cursor.
+ * separately from any cursor-based delta, which can also contain output written after the last saved cursor. A peer
+ * message the session still has to give comes as a prompt of its own, and is left out here.
  */
 
 const OWED_PEER_HEADER =
@@ -19,6 +25,13 @@ const MAX_OWED_PEER_BYTES: number = PEER_MAX_LINE_BYTES * 2;
 interface Handoff {
   readonly text: string;
   readonly peerUuids: readonly string[];
+}
+
+/** What an opened conversation goes on from: what its first prompt carries, and what it already holds. */
+interface OpenHandoff {
+  readonly pendingHandoff: Handoff | undefined;
+  /** The peer messages it has read and not answered. */
+  readonly unansweredPeers: readonly string[];
 }
 
 /** Fill a bounded batch in delivery order. A UUID goes with the packet only if its entire payload fits. */
@@ -44,43 +57,50 @@ function owedPeerPromptOf(owed: readonly OwedPeerMessage[]): Handoff | undefined
 }
 
 /**
- * The first prompt carries the cold handoff or the warm delta plus owed messages. Keep the IDs with the text so
- * completion can settle only the messages actually included.
+ * The first prompt carries the cold handoff or the warm delta plus owed messages. The IDs stay with the text, so that
+ * only the messages in it are marked once `agy` is told it (`markPeersTold`).
  */
-function pendingHandoffOf(
+function openHandoffOf(
   existingTranscript: string | undefined,
   options: {
     readonly resumeId: string | undefined;
     readonly isResumed: boolean;
     readonly lastSyncedUuid: string | null | undefined;
-    readonly acpSessionId: string;
+    readonly agySessionId: string;
+    /** The messages the session still has to give. */
+    readonly toGive?: ReadonlySet<string> | undefined;
   },
-): Handoff | undefined {
+): OpenHandoff {
   if (!options.isResumed && options.resumeId === undefined) {
-    return undefined;
+    return { pendingHandoff: undefined, unansweredPeers: [] };
   }
   const records = recordsOfJsonl(existingTranscript);
   let messages: readonly OwedPeerMessage[];
+  let unansweredPeers: readonly string[] = [];
   let delta: string | undefined;
   if (options.isResumed) {
-    messages = unreadPeerMessagesOf(records, options.acpSessionId);
+    messages = unreadPeerMessagesOf(records, options.agySessionId);
+    unansweredPeers = heldPeerUuidsOf(records, options.agySessionId);
     if (options.lastSyncedUuid !== undefined) {
       delta = handoffPromptOf(existingTranscript, {
         afterUuid: options.lastSyncedUuid,
         isResumed: true,
-        resumedAgySessionId: options.acpSessionId,
+        resumedAgySessionId: options.agySessionId,
       });
     }
   } else {
     messages = owedPeerMessagesOf(records);
     delta = handoffPromptOf(existingTranscript);
   }
-  const owed = owedPeerPromptOf(messages);
+  const owed = owedPeerPromptOf(messages.filter(({ uuid }) => options.toGive?.has(uuid) !== true));
   const parts = [delta, owed?.text].filter((part): part is string => part !== undefined);
   if (parts.length === 0) {
-    return undefined;
+    return { pendingHandoff: undefined, unansweredPeers };
   }
-  return { text: parts.join("\n\n"), peerUuids: owed?.peerUuids ?? [] };
+  return {
+    pendingHandoff: { text: parts.join("\n\n"), peerUuids: owed?.peerUuids ?? [] },
+    unansweredPeers,
+  };
 }
 
 /**
@@ -100,7 +120,7 @@ function unresumedNoteOf(resume: {
   if (resume.id === undefined || resume.isResumed) {
     return undefined;
   }
-  let why = resume.why ?? "agy refused it";
+  let why = resume.why ?? "agy has no such conversation";
   if (!resume.isMapped && resume.why === undefined) {
     why = "no session map names agy's conversation for it";
   }
@@ -112,4 +132,4 @@ function unresumedNoteOf(resume: {
 }
 
 export type { Handoff };
-export { pendingHandoffOf, unresumedNoteOf };
+export { openHandoffOf, unresumedNoteOf };

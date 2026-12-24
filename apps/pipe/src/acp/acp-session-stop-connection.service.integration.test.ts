@@ -1,7 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
 import { findControlReply, taskRowId } from "./_acp-fake.ts";
+import { commandRun } from "./_acp-launch-session-scene.ts";
 import {
-  announcedCommand,
+  commandAllowedBySession,
   commandCall,
   heard,
   isProcessRunning,
@@ -56,14 +57,14 @@ test(
     await inReconnectScene(async (scene) => {
       const started: End[] = [];
       try {
-        await scene.leaveNextPromptOpen();
-        scene.say("first");
+        await scene.begin("first");
+        scene.agySays(commandRun(OPEN_CALL, COUNTING));
         await waitUntil(() => rowsShownFor(scene, OPEN_CALL).length === 1, "the first connection's call");
         const [old] = scene.witnesses;
         if (old === undefined) {
           throw new Error("the first connection has no witness");
         }
-        const line = await announcedCommand(old, commandCall(OPEN_CALL, COUNTING, CONVERSATION));
+        const line = await commandAllowedBySession(old, commandCall(OPEN_CALL, COUNTING, CONVERSATION));
         const shell = startedUnder(old, started, { command: line });
         started.push(ownGroup(process, shell));
         const said = heard(shell);
@@ -74,7 +75,7 @@ test(
         // The stop is asked and not awaited: it signals the command, which goes on, and waits to see it end.
         const answered = scene.stop(row);
         await said.until("term");
-        scene.crashAgent(0);
+        scene.crashAgy(0);
         expect(await answered).toMatchObject(NOT_YET_STOPPED);
         await waitFor(
           async () => !(await Bun.file(`${old.dir}/.agents/hooks.json`).exists()),
@@ -83,8 +84,8 @@ test(
         );
 
         // The conversation goes on in a new `agy`, which runs a call under the very id the old one stopped.
-        scene.say("second");
-        await waitUntil(() => scene.witnesses.length === 2, "the second connection");
+        await scene.begin("second");
+        scene.agySays(commandRun(OPEN_CALL, COUNTING));
         await waitUntil(
           () => new Set(rowsShownFor(scene, OPEN_CALL)).size === 2,
           "the second connection's call",

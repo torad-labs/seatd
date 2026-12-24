@@ -1,0 +1,85 @@
+import { describeError } from "../../acp/acp-error.policy.ts";
+import type { AgyAnswer, AgyMessage, AgyMessageAnswer } from "./agy-pipe.types.ts";
+import type { AgyIntake } from "./agy-pipe-intake.service.ts";
+import { messageLineOf } from "./agy-pipe-lines.policy.ts";
+import type { AgyRunner } from "./agy-pipe-runner.service.ts";
+
+/*
+ * The turn under way, and the messages that go to `agy` over its pipe. Every message sent in a turn is settled with the
+ * turn's end, whether `agy` was given the message or not.
+ */
+
+class AgyTurn {
+  readonly intake: AgyIntake;
+  readonly runner: AgyRunner;
+  current: PromiseWithResolvers<AgyAnswer> | undefined;
+  /**
+   * `idle` while `agy` waits for a message on its pipe, with nothing under way; `saying` while a message is on its way
+   * there, which may wait for a process to end and another to start; `busy` from then on.
+   */
+  phase: "idle" | "saying" | "busy";
+
+  constructor(intake: AgyIntake, runner: AgyRunner) {
+    this.intake = intake;
+    this.runner = runner;
+    this.phase = "idle";
+  }
+
+  /** The end of the turn the message goes in: the one under way, or a new one. */
+  async endOf(message: AgyMessage): Promise<AgyMessageAnswer> {
+    this.current ??= Promise.withResolvers<AgyAnswer>();
+    const answer = await this.current.promise;
+    if (answer.kind === "done" || this.intake.given.has(message)) {
+      return answer;
+    }
+    return { ...answer, isUngiven: true };
+  }
+
+  /** The turn is over, and its end is told later. What comes from here on is another turn's. */
+  close(): PromiseWithResolvers<AgyAnswer> | undefined {
+    const { current } = this;
+    this.current = undefined;
+    // Whoever gave a message `agy` was not given still has it to give.
+    this.intake.messages = [];
+    return current;
+  }
+
+  finish(answer: AgyAnswer): void {
+    this.close()?.resolve(answer);
+  }
+
+  async say(message: AgyMessage): Promise<void> {
+    const { current } = this;
+    this.phase = "saying";
+    try {
+      await this.runner.current();
+    } catch (error: unknown) {
+      this.phase = "idle";
+      this.finish({ kind: "failed", message: describeError(error), canRetry: this.runner.canRetry });
+      return;
+    }
+    if (this.current !== current) {
+      // Stopped on its way: the message is not given, and what came after the stop is next.
+      await this.sayNext();
+      return;
+    }
+    this.phase = "busy";
+    if (this.runner.program?.say(messageLineOf(message)) === true) {
+      this.intake.given.add(message);
+    } else {
+      this.finish({ kind: "lost" });
+    }
+  }
+
+  /** Gives `agy` the first message no hook took, or leaves it idle. */
+  async sayNext(): Promise<void> {
+    const next = this.intake.messages.shift();
+    if (next === undefined) {
+      this.phase = "idle";
+    } else {
+      await this.say(next);
+    }
+  }
+}
+
+export { AgyTurn };

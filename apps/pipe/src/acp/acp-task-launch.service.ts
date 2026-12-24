@@ -1,4 +1,5 @@
 import type { JsonRecord, ToolCard } from "./acp.types.ts";
+import { isToken } from "./acp-launch-identity.policy.ts";
 import { type LaunchClaim, launchOwnershipOf } from "./acp-launch-owner.policy.ts";
 import { agyTaskOf } from "./acp-launch-witness.policy.ts";
 import { lifecycleOfName, logLifecycle, openCall } from "./acp-task-lifecycle.service.ts";
@@ -47,10 +48,6 @@ import type { DrawerState } from "./acp-turn-drawer.types.ts";
 
 /** What is known of an invocation's launch: its token, that none can be told, or nothing yet. */
 type LaunchBinding = string | "conflict" | "ambiguous" | undefined;
-
-function isToken(found: string | undefined): found is string {
-  return found !== undefined && found !== "ambiguous" && found !== "unreadable";
-}
 
 /**
  * Marks the invocation, and the one that holds its launch when one does, as bound to no launch.

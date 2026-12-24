@@ -1,12 +1,8 @@
-import { START_FAILURE } from "./_acp-model-answers.ts";
-import { desktopOf, isOfferedDesktopModel } from "./_acp-model-config.ts";
+import { BUSY_REFUSAL, START_FAILURE } from "./_acp-model-answers.ts";
+import { desktopOf, effortsOf, isOfferedDesktopModel } from "./_acp-model-config.ts";
 import type { Trace } from "./_acp-model-trace.ts";
-import {
-  isRefusedWhenAsked,
-  type PickerReply,
-  pickerRepliesOf,
-  type Refusal,
-} from "./_acp-session-config-ledger.ts";
+import { type PickerReply, pickerRepliesOf, type Refusal } from "./_acp-session-config-ledger.ts";
+import { isRefusedWhenAsked } from "./_acp-session-config-refused.ts";
 import { heldShownViolations, takenShownViolations } from "./_acp-session-config-shown.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import { CLOSED_BEFORE_ANSWER, CLOSED_UNANSWERED } from "./acp-control.policy.ts";
@@ -17,8 +13,8 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * request or message:
  * - a model `agy`'s roster offers is taken whenever `agy` can be started: its `set_model` is answered success, from
  *   every state of the session (before `initialize`, during an open, a turn running, `agy` exited, an open that
- *   failed), unless `agy` failed to start or exited while opening, or the session closed before it answered, between
- *   the request and its reply;
+ *   failed), unless `agy` failed to start or exited while opening, the session closed before it answered, or `agy` had
+ *   work in the background, between the request and its reply;
  * - what Desktop is shown names the model: the one the running `agy` holds, and once Desktop's choice is taken, that
  *   one until Desktop asks for another (`_acp-session-config-shown.ts`);
  * - no answer claims what `agy` refused or does not hold: a `set_model` or effort change answered success is what
@@ -27,7 +23,8 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *   change answered while no `agy` holds settings (before `initialize`, when it is a launch flag, or while an open is
  *   in flight) is judged by `agy`'s answer the next time it is asked for that value: refused, the success claimed
  *   what `agy` refused (see the exceptions);
- * - a refused change's error carries `agy`'s own reason: the words of `agy`'s last refusal, between the request and
+ * - a refused change's error carries the reason: that the running `agy` does not list the model or the effort, which it
+ *   is then not asked for, or `agy`'s own: the words of `agy`'s last refusal, between the request and
  *   its reply, of the option changed (or of any, when the open the change started failed on another), or why `agy`
  *   could not start, never a fixed sentence that hides it. An `agy` that exited while opening, or one whose session
  *   closed before its answer reached the translator, gave no reason: the error then says the session closed, in the
@@ -60,7 +57,8 @@ function takenViolations(replies: readonly PickerReply[]): readonly Violation[] 
         !reply.isSuccess &&
         !reply.hasStartFailed &&
         !reply.hasDiedOpening &&
-        !reply.hasClosedBeforeAnswer,
+        !reply.hasClosedBeforeAnswer &&
+        !reply.refusals.some((refusal) => refusal.words === BUSY_REFUSAL),
     )
     .map((reply) => ({
       invariant: "a model agy's roster offers is taken whenever agy can be started",
@@ -136,21 +134,20 @@ function refusalStage(refusal: Refusal): "at open" | "while running" {
 
 /**
  * Whether `refusal` failed an open itself (so any change waiting on that open may carry it): a refused initial effort
- * leaves the open standing (`acp-open-handshake.service.ts`), so it accounts only for a change asking for that value.
+ * leaves the open standing (`agy-pipe-runner.service.ts`), so it accounts only for a change asking for that value.
  */
 function failsOpen(refusal: Refusal): boolean {
-  return refusal.isAtOpen && refusal.option !== "thought_level";
+  return refusal.isAtOpen && refusal.option !== "effort";
 }
 
 function reasonsFor(reply: PickerReply): readonly Refusal[] {
-  const delivered = reply.refusals.filter((refusal: Refusal): boolean => refusal.isHeld !== true);
-  const asked = delivered.filter(
+  const asked = reply.refusals.filter(
     (refusal: Refusal): boolean => reply.value === refusal.value || reply.value === desktopOf(refusal.value),
   );
   if (asked.length > 0) {
     return asked;
   }
-  return delivered.filter(failsOpen);
+  return reply.refusals.filter(failsOpen);
 }
 
 /** The refusal a change's error must carry: the last of those that may be its reason. */
@@ -158,12 +155,11 @@ function refusalFor(reply: PickerReply): Refusal | undefined {
   return reasonsFor(reply).at(-1);
 }
 
-/** Every delivered refusal or failed start while `reply`'s change waited that may have been its own reason. */
+/** Every refusal or failed start while `reply`'s change waited that may have been its own reason. */
 function reasonsWhileWaiting(reply: PickerReply): readonly (Refusal | number)[] {
   const refusals = reply.refusals.filter(
     (refusal: Refusal): boolean =>
-      refusal.isHeld !== true &&
-      (failsOpen(refusal) || reply.value === refusal.value || reply.value === desktopOf(refusal.value)),
+      failsOpen(refusal) || reply.value === refusal.value || reply.value === desktopOf(refusal.value),
   );
   return [...refusals, ...reply.startFailures];
 }
@@ -248,10 +244,23 @@ function isClosedBeforeReason(reply: PickerReply, replies: readonly PickerReply[
   return reply.error === CLOSED_UNANSWERED && isEachCarriedOnce([...reasons], others);
 }
 
-/** What a refused change's error leaves out of `agy`'s reason, if anything. */
+/** Whether the running `agy` does not list what the change asks for, and the error says so. */
+function isNamedUnlisted(reply: PickerReply): boolean {
+  const { holding, value = "", error } = reply;
+  if (holding === undefined) {
+    return false;
+  }
+  if (reply.subtype === "set_model") {
+    return !isOfferedDesktopModel(value) && error.includes("does not offer the model");
+  }
+  const efforts = effortsOf(holding.model);
+  return !efforts.includes(value) && error.includes(`"${value}"`) && error.includes(efforts.join(", "));
+}
+
+/** What a refused change's error leaves out of the reason, if anything. */
 function hiddenReasonOf(reply: PickerReply, replies: readonly PickerReply[]): string | undefined {
   const refusal = refusalFor(reply);
-  if (reply.hasDiedOpening || isClosedBeforeReason(reply, replies)) {
+  if (reply.hasDiedOpening || isNamedUnlisted(reply) || isClosedBeforeReason(reply, replies)) {
     return undefined;
   }
   if (reply.hasStartFailed) {

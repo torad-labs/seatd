@@ -194,7 +194,7 @@ function noteToolResult(state: TraceState, held: BoundGeneration, result: Told<"
 }
 
 function isNoted(output: TurnOutput): output is Noted {
-  return output.kind === "plan" || output.kind === "settings" || output.kind === "compaction";
+  return output.kind === "settings" || output.kind === "compaction";
 }
 
 function noteSettings(state: TraceState, settings: SettingsHeld): void {

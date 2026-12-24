@@ -1,14 +1,14 @@
-import type { AgyRoster, JsonRecord, ParsedMcpServers, TranscriptStore } from "../acp/acp.types.ts";
+import type { JsonRecord, ParsedMcpServers, TranscriptStore } from "../acp/acp.types.ts";
 import { bridgeClientInfoOf } from "../acp/acp-client-info.policy.ts";
 import { systemInitFrame } from "../acp/acp-frames.policy.ts";
 import { gatewayModelsNoteForServer } from "../acp/acp-gateway-models.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
-import { acpMcpServersOf } from "../acp/acp-mcp.policy.ts";
+import { agyMcpServersOf } from "../acp/acp-mcp.policy.ts";
 import type { AppliedMcpServer } from "../acp/acp-mcp-status.types.ts";
 import { appendUserSessionTitle, lastUserSessionTitle } from "../acp/acp-session-title.service.ts";
 import { lastUuidOfTranscript } from "../acp/acp-transcript.policy.ts";
 import { createTurnDrawer } from "../acp/acp-turn.service.ts";
-import type { CodexConnection, CodexState, LiveCodex } from "./codex.types.ts";
+import type { CodexConnection, CodexRoster, CodexState, LiveCodex } from "./codex.types.ts";
 import { tellUntoldQueued } from "./codex-command-lifecycle.service.ts";
 import { forwardSdkToDesktop } from "./codex-events.service.ts";
 import { drainCodexIncoming } from "./codex-incoming.service.ts";
@@ -98,7 +98,7 @@ async function finalizeLiveCodex(
     readonly threadId: string;
     readonly isResumed: boolean;
     readonly lastSyncedUuid: string | null | undefined;
-    readonly roster: AgyRoster;
+    readonly roster: CodexRoster;
     readonly appliedMcp: readonly AppliedMcpServer[];
     readonly sandbox: CodexSandboxMode;
   },
@@ -197,7 +197,7 @@ async function prepareCodexMcp(state: CodexState, parsedMcp: ParsedMcpServers): 
   return effectiveMcp;
 }
 
-function resolveCodexModel(state: CodexState, roster: AgyRoster): string | undefined {
+function resolveCodexModel(state: CodexState, roster: CodexRoster): string | undefined {
   const defaultPlaceholder = `${state.deps.prefix}default`;
   if (state.currentModel === defaultPlaceholder && state.deps.launch.model === undefined) {
     const upstream = upstreamCodexModelOf(undefined, roster, state.deps.prefix);
@@ -228,7 +228,7 @@ async function ensureLiveCodex(
   const effectiveMcp = await prepareCodexMcp(state, parsedMcp);
   const started = await state.deps.startCodex({
     launch: state.deps.launch,
-    mcpServers: acpMcpServersOf(effectiveMcp, state.bridge),
+    mcpServers: agyMcpServersOf(effectiveMcp, state.bridge),
   });
   if (started.connection === undefined) {
     state.unusableReason = started.reason;
@@ -276,7 +276,7 @@ async function ensureLiveCodex(
   }
 }
 
-async function codexRosterFrom(connection: CodexConnection): Promise<AgyRoster> {
+async function codexRosterFrom(connection: CodexConnection): Promise<CodexRoster> {
   const listed = await connection.request("model/list", {});
   if (listed.kind === "result") {
     return codexRosterOf(listed.result);

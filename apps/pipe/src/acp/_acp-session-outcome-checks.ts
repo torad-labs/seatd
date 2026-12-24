@@ -10,14 +10,12 @@ import type { Violation } from "./_acp-session-invariants.ts";
  * its turn says it failed. `agy`'s own word on each prompt decides what happened to it:
  * - `done` (`stopReason` other than `cancelled`): `agy` did it;
  * - `cancelled`: `agy` stopped; when that is the turn's last prompt `agy` took, the turn was stopped. A message steered
- *   into the turn that `agy`'s transcript never showed it read was not taken: `agy` keeps it unread and reads it with
- *   the next prompt of its conversation, so it is given again, as a message `agy` never took is, or its turn's result
+ *   into the turn that `agy`'s transcript never showed it read was not taken: it is given again, or its turn's result
  *   is an error;
  * - `refused`: `agy` never took it, whichever refusal it was (`isPromptNotAdmitted` decides only whether the
  *   translator may retry, which the "given again" here covers);
  * - `ended`: `agy` ended before answering, so whether it took the prompt is unknown, and the person must be told
- *   unless it is given again, or a later `agy` on the conversation, which reads first what the one before kept unread,
- *   read it (its transcript shows it, or it finished a turn while it still held it unread).
+ *   unless it is given again.
  * The translator was read only to learn which endings exist. Each turn is judged on the endings it had when its result
  * was written; a message is given again when a later turn gives it to `agy`, or a later prompt of the same turn does.
  * A message Desktop withdrew, or was told by an error result of its own could not run, needs neither.
@@ -40,15 +38,11 @@ interface Turn {
     | undefined;
 }
 
-/**
- * The run's turns, the messages Desktop withdrew or was told could not run, those `agy` was seen to read, and those a
- * later `agy` read from the copy the one before it kept unread.
- */
+/** The run's turns, the messages Desktop withdrew or was told could not run, and those `agy` was seen to read. */
 interface History {
   readonly turns: readonly Turn[];
   readonly told: ReadonlySet<string>;
   readonly read: ReadonlySet<string>;
-  readonly readLater: ReadonlySet<string>;
   /** Messages first given before `agy`'s transcript showed any read, taken as `agy`'s when given. */
   readonly unwatched: ReadonlySet<string>;
 }
@@ -92,9 +86,6 @@ function untaken(
 function isUntaken(history: History, turn: Turn, prompt: TurnPrompt): boolean {
   const ending = turn.closed?.endings.get(prompt.prompt);
   const isSteer = prompt.message !== turn.opener;
-  if (ending === "ended" && history.readLater.has(prompt.message)) {
-    return false;
-  }
   const isHeldForRead = !history.unwatched.has(prompt.message);
   return (
     NOT_TAKEN.has(ending) ||

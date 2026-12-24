@@ -1,0 +1,54 @@
+import { wireObject } from "../acp/acp-json.policy.ts";
+import { witnessed } from "./_check-interaction-witness.ts";
+import type { Observation, SentMessage } from "./check-timeline.types.ts";
+
+/* What a run sees of agy, as agy 1.6.3 and the translator write it, for the check's judging tests. */
+
+/** A step of agy's: the place of its own record in the transcript, and the command it runs. */
+interface Step {
+  readonly index: number;
+  readonly command: string;
+}
+
+/** The planner's record that chose `step`, written as the step starts. */
+function stepStarted(at: number, step: Step): Observation {
+  const call = { name: "run_command", args: wireObject([["CommandLine", JSON.stringify(step.command)]]) };
+  const record = wireObject([
+    ["step_index", step.index - 1],
+    ["type", "PLANNER_RESPONSE"],
+    ["status", "DONE"],
+    ["created_at", new Date(at).toISOString()],
+    ["tool_calls", [call]],
+  ]);
+  return { at, source: "transcript", record };
+}
+
+/** The step's own record, written when it gave agy back its turn. */
+function stepEnded(at: number, step: Step): Observation {
+  const record = wireObject([
+    ["step_index", step.index],
+    ["type", "GENERIC"],
+    ["created_at", new Date(at).toISOString()],
+  ]);
+  return { at, source: "transcript", record };
+}
+
+/** The translator gave agy the message. */
+function given(at: number, message: SentMessage): readonly Observation[] {
+  return witnessed(at, ({ trace, connection }) => {
+    trace.admit(message.uuid, { origin: "desktop", isAnonymous: false });
+    trace.dispatch(connection, [message.uuid]);
+  });
+}
+
+/** agy opened its pipe on the run's conversation. */
+function pipeOpened(at: number): Observation {
+  const record = wireObject([
+    ["event", "init"],
+    ["conversation_id", "c-1"],
+  ]);
+  return { at, source: "fromAgent", record };
+}
+
+export type { Step };
+export { given, pipeOpened, stepEnded, stepStarted };

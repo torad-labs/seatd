@@ -1,15 +1,9 @@
 import { expect, test } from "bun:test";
 import { type Endpoint, endpointOf, requestAt, resultOf } from "./_acp-external-mcp-route.ts";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  findControlReply,
-  ROSTER_RESULT,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 import { startSdkMcpBridge } from "./acp-mcp-bridge.adapter.ts";
 import { EMPTY_SHARE, parseMcpShare } from "./acp-mcp-share.policy.ts";
@@ -25,7 +19,6 @@ const ORIGINAL_TOOL = "tool_0";
 const REPLACEMENT_TOOL = "replacement_tool";
 const HTTP_OK = 200;
 const HTTP_NOT_FOUND = 404;
-const INTERNAL_ERROR = -32_603;
 const FIXTURE_CALL_ID = 3;
 const UPSTREAM_AUTH = "Bearer synthetic-upstream-test";
 const UPSTREAM_SESSION = "synthetic-upstream-session";
@@ -179,41 +172,15 @@ function desktopMcpConfig(url: string): JsonRecord {
   return { mcpServers: { [SERVER]: { type: "http", url, headers: { authorization: UPSTREAM_AUTH } } } };
 }
 
-const REPLACEMENTS = {
-  accepted: {
-    during: "ping",
-    beforeListing: "pending",
-    next: HTTP_OK,
-    old: HTTP_NOT_FOUND,
-    final: REPLACEMENT_TOOL,
-  },
-  refused: {
-    during: "tools/list",
-    beforeListing: "connected",
-    next: HTTP_NOT_FOUND,
-    old: HTTP_OK,
-    final: ORIGINAL_TOOL,
-  },
-} as const;
-
-function routeAgent(
-  outcome: keyof typeof REPLACEMENTS,
-  resume: Promise<void>,
-  reportReplacement: (endpoint: Endpoint) => void,
-): ReturnType<typeof createFakeAgy> {
-  return createFakeAgy(async (method, params): Promise<AcpAnswer> => {
-    if (method === "session/new") {
-      const endpoint = endpointOf(params);
-      await requestAt(endpoint, "initialize");
-      await requestAt(endpoint, "tools/list", UPSTREAM_SESSION);
-    } else if (method === "session/resume") {
-      reportReplacement(endpointOf(params));
-      await resume;
-      if (outcome === "refused") {
-        return { kind: "refused", code: INTERNAL_ERROR, message: "fixture refused the refresh" };
-      }
+/** An `agy` that connects the server registered for it as each of its turns starts. */
+function connectingAgy(registered: () => Endpoint): ReturnType<typeof createFakeAgy> {
+  return createFakeAgy(async (method): Promise<AgentAnswer> => {
+    if (method !== "prompt") {
+      return { kind: "result", result: ROSTER_RESULT };
     }
-    return { kind: "result", result: ROSTER_RESULT };
+    await requestAt(registered(), "initialize");
+    await requestAt(registered(), "tools/list", UPSTREAM_SESSION);
+    return { kind: "result", result: { stopReason: "end_turn" } };
   });
 }
 
@@ -238,57 +205,45 @@ function connectedTo(tool: string): JsonRecord {
   };
 }
 
-test.each(["accepted", "refused"] as const)(
-  "Desktop reads the live HTTP route when replacement is %s",
-  async (outcome) => {
-    const upstream = startUpstream();
-    const replacement = startUpstream(REPLACEMENT_TOOL);
-    const nextRoute = Promise.withResolvers<Endpoint>();
-    const resume = Promise.withResolvers<void>();
-    const expected = REPLACEMENTS[outcome];
-    const agy = routeAgent(outcome, resume.promise, nextRoute.resolve);
-    const catalog = [{ name: SERVER, writtenAtMs: 0, tools: [] }];
-    const harness = createSessionHarness({ agy, argv: [], agyCatalog: catalog });
-    const { share } = parseMcpShare(
-      JSON.stringify({
-        servers: { [SERVER]: { bridgeHttp: true } },
-      }),
-    );
-    const stdin = createLineStream();
-    const running = runAcpSession(
-      { ...harness.deps, mcpShare: share, startSdkBridge: startSdkMcpBridge },
-      stdin.iterable,
-    );
-    const status = (id: string): Promise<unknown> => connector(id, stdin, harness.emitted);
-    try {
-      stdin.push(controlLine("init", { subtype: "initialize", ...desktopMcpConfig(upstream.url.href) }));
-      await waitUntil(() => harness.emitted.some((line) => line.subtype === "init"));
-      const init = harness.emitted.find((line) => line.subtype === "init");
-      expect(arrayField(init, "mcp_servers")).toContainEqual({ name: SERVER, status: "connected" });
-      expect(await status("original")).toMatchObject(connectedTo(ORIGINAL_TOOL));
+test("Desktop reads a replaced HTTP server as pending until agy's next turn lists the new one, and the old route ends", async () => {
+  const upstream = startUpstream();
+  const replacement = startUpstream(REPLACEMENT_TOOL);
+  const registered = (): Endpoint => endpointOf(harness.registrations.at(-1));
+  const agy = connectingAgy(registered);
+  const catalog = [{ name: SERVER, writtenAtMs: 0, tools: [] }];
+  const harness = createSessionHarness({ agy, argv: [], agyCatalog: catalog });
+  const { emitted } = harness;
+  const { share } = parseMcpShare(JSON.stringify({ servers: { [SERVER]: { bridgeHttp: true } } }));
+  const stdin = createLineStream();
+  const running = runAcpSession(
+    { ...harness.deps, mcpShare: share, startSdkBridge: startSdkMcpBridge },
+    stdin.iterable,
+  );
+  const status = (id: string): Promise<unknown> => connector(id, stdin, emitted);
+  const turn = async (uuid: string): Promise<void> => {
+    stdin.push({ type: "user", uuid, message: { role: "user", content: "Go on." } });
+    await waitUntil(() => emitted.some((line) => line.type === "result" && line.user_message_uuid === uuid));
+  };
+  try {
+    stdin.push(controlLine("init", { subtype: "initialize", ...desktopMcpConfig(upstream.url.href) }));
+    expect(await status("opened")).toMatchObject({ status: "pending" });
+    await turn("u-1");
+    expect(await status("original")).toMatchObject(connectedTo(ORIGINAL_TOOL));
 
-      // Even a fresh machine-wide catalog cannot show that this session reached the replacement.
-      catalog[0] = { name: SERVER, writtenAtMs: Number.MAX_SAFE_INTEGER, tools: [] };
-      stdin.push(
-        controlLine("replace", { subtype: "mcp_set_servers", ...desktopMcpConfig(replacement.url.href) }),
-      );
-      const original = endpointOf(agy.calls.find(({ method }) => method === "session/new")?.params ?? {});
-      const next = await nextRoute.promise;
-      expect((await requestAt(next, "initialize")).headers.get("mcp-session-id")).toBe(UPSTREAM_SESSION);
-      expect((await requestAt(next, expected.during, UPSTREAM_SESSION)).status).toBe(HTTP_OK);
-      expect(await status("during")).toMatchObject(connectedTo(ORIGINAL_TOOL));
+    const original = registered();
+    // Even a fresh machine-wide catalog cannot show that this session reached the replacement.
+    catalog[0] = { name: SERVER, writtenAtMs: Number.MAX_SAFE_INTEGER, tools: [] };
+    stdin.push(
+      controlLine("replace", { subtype: "mcp_set_servers", ...desktopMcpConfig(replacement.url.href) }),
+    );
+    expect(await status("replaced")).toMatchObject({ status: "pending" });
+    expect((await requestAt(original, "tools/list", UPSTREAM_SESSION)).status).toBe(HTTP_NOT_FOUND);
 
-      resume.resolve();
-      await waitUntil(() => findControlReply(harness.emitted, "replace") !== undefined);
-      expect(await status("before-proposed-list")).toMatchObject({ status: expected.beforeListing });
-      expect((await requestAt(next, "tools/list", UPSTREAM_SESSION)).status).toBe(expected.next);
-      expect(await status("final")).toMatchObject(connectedTo(expected.final));
-      expect((await requestAt(original, "tools/list", UPSTREAM_SESSION)).status).toBe(expected.old);
-    } finally {
-      resume.resolve();
-      stdin.end();
-      await running;
-      await Promise.all([upstream.stop(true), replacement.stop(true)]);
-    }
-  },
-);
+    await turn("u-2");
+    expect(await status("listed")).toMatchObject(connectedTo(REPLACEMENT_TOOL));
+  } finally {
+    stdin.end();
+    await running;
+    await Promise.all([upstream.stop(true), replacement.stop(true)]);
+  }
+});

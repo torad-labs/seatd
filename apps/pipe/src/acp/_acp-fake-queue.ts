@@ -2,6 +2,8 @@ function createAsyncQueue<T>(): {
   readonly iterable: AsyncIterable<T>;
   push(value: T): void;
   end(): void;
+  /** Whether all that was pushed has been taken, and its reader has come back for more. */
+  isRead(): boolean;
 } {
   const queue: T[] = [];
   let waiter: PromiseWithResolvers<IteratorResult<T>> | undefined;
@@ -24,6 +26,7 @@ function createAsyncQueue<T>(): {
         target.resolve({ value: undefined, done: true });
       }
     },
+    isRead: (): boolean => queue.length === 0 && waiter !== undefined,
     iterable: {
       [Symbol.asyncIterator]: (): AsyncIterator<T> => ({
         next: (): Promise<IteratorResult<T>> => {

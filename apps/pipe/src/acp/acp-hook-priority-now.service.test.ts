@@ -9,7 +9,7 @@ import {
   userLine,
 } from "./_acp-hooks-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
@@ -25,9 +25,7 @@ const CANCEL_SETTLE_MS = 20;
 function promptTexts(
   calls: readonly { readonly method: string; readonly params: JsonRecord }[],
 ): readonly string[] {
-  return calls
-    .filter((call) => call.method === "session/prompt")
-    .map((call) => JSON.stringify(call.params.prompt));
+  return calls.filter((call) => call.method === "prompt").map((call) => JSON.stringify(call.params.prompt));
 }
 
 /** Each result's message uuid and stop reason, in the order Desktop was told. */
@@ -66,7 +64,7 @@ test("a priority now prompt cancels the running turn only once its hook allows i
       return { kind: "result", result: { stopReason: "end_turn" } };
     },
   });
-  const cancels = (): number => scene.agy.calls.filter((call) => call.method === "session/cancel").length;
+  const cancels = (): number => scene.agy.calls.filter((call) => call.method === "stop").length;
   scene.stdin.push(INITIALIZE);
   scene.stdin.push(userLine("u-1", "hi"));
   await waitUntil(() => scene.harness.emitted.some((line) => line.type === "stream_event"));
@@ -129,7 +127,7 @@ test("a priority now prompt Desktop withdraws while its hook reads it never canc
 
   const reply = recordField(findControlReply(scene.harness.emitted, "cancel-1"), "response");
   expect(recordField(reply, "response")?.cancelled).toBe(true);
-  expect(scene.agy.calls.filter((call) => call.method === "session/cancel")).toEqual([]);
+  expect(scene.agy.calls.filter((call) => call.method === "stop")).toEqual([]);
   expect(promptTexts(scene.agy.calls).join()).not.toContain(NOW_PROMPT);
 });
 
@@ -138,7 +136,6 @@ test("Send Now after a held steer and mode interrupts without waiting for the lo
   const hold = Promise.withResolvers<void>();
   const scene = startHooksScene({
     settings: LOGIN_SETTINGS,
-    canSteer: true,
     answers: {
       [LOGIN_HOOK]: (payload: JsonRecord) => {
         if (payload.prompt === "held") {
@@ -166,7 +163,7 @@ test("Send Now after a held steer and mode interrupts without waiting for the lo
     await waitUntil(() => findControlReply(scene.harness.emitted, "ping") !== undefined);
     hold.resolve();
     await waitUntil(() => promptTexts(scene.agy.calls).length === 2);
-    await waitUntil(() => scene.agy.calls.some((call) => call.method === "session/cancel"));
+    await waitUntil(() => scene.agy.calls.some((call) => call.method === "stop"));
     expect(findControlReply(scene.harness.emitted, "restrict")).toMatchObject({
       response: { subtype: "success" },
     });
@@ -179,13 +176,12 @@ test("Send Now after a held steer and mode interrupts without waiting for the lo
   expect(promptTexts(scene.agy.calls).at(-1)).toContain(NOW_PROMPT);
 });
 
-test("Send Now interrupts only the active turn and preserves unsteerable work before its mode", async () => {
+test("Send Now interrupts only the active turn and keeps the messages sent for later before its mode change", async () => {
   const turn = Promise.withResolvers<void>();
   const first = Promise.withResolvers<void>();
   const second = Promise.withResolvers<void>();
   const scene = startHooksScene({
     settings: LOGIN_SETTINGS,
-    canSteer: false,
     answers: { [LOGIN_HOOK]: spliceLoginHook },
     prompt: async (index: number) => {
       await [turn, first, second][index]?.promise;
@@ -196,15 +192,15 @@ test("Send Now interrupts only the active turn and preserves unsteerable work be
     scene.stdin.push(INITIALIZE);
     scene.stdin.push(userLine("long", "long"));
     await waitUntil(() => promptTexts(scene.agy.calls).length === 1);
-    scene.stdin.push(userLine("first", "first waiting"));
-    scene.stdin.push(userLine("second", "second waiting"));
+    scene.stdin.push(userLine("first", "first waiting", { priority: "later" }));
+    scene.stdin.push(userLine("second", "second waiting", { priority: "later" }));
     scene.stdin.push(controlLine("plan", { subtype: "set_permission_mode", mode: "plan" }));
     scene.stdin.push(userLine("ordinary", "also waiting"));
     scene.stdin.push(userLine("peer", "peer note", { origin: { kind: "peer" } }));
     scene.stdin.push(userLine("urgent", NOW_PROMPT, { priority: "now" }));
     scene.stdin.push(controlLine("ping", { subtype: "get_binary_version" }));
     await waitUntil(() => findControlReply(scene.harness.emitted, "ping") !== undefined);
-    await waitUntil(() => scene.agy.calls.some((call) => call.method === "session/cancel"));
+    await waitUntil(() => scene.agy.calls.some((call) => call.method === "stop"));
     expect(promptTexts(scene.agy.calls)).toHaveLength(1);
     expect(scene.runs.find((run) => run.payload.prompt === NOW_PROMPT)?.payload.permission_mode).toBe("plan");
     turn.resolve();
@@ -212,7 +208,7 @@ test("Send Now interrupts only the active turn and preserves unsteerable work be
     expect(findControlReply(scene.harness.emitted, "plan")).toBeUndefined();
     first.resolve();
     await waitUntil(() => findControlReply(scene.harness.emitted, "plan") !== undefined);
-    expect(scene.agy.calls.filter((call) => call.method === "session/cancel")).toHaveLength(1);
+    expect(scene.agy.calls.filter((call) => call.method === "stop")).toHaveLength(1);
   } finally {
     turn.resolve();
     first.resolve();
@@ -231,13 +227,12 @@ test("Send Now interrupts only the active turn and preserves unsteerable work be
 });
 
 test("hooks that allow during a later turn do not interrupt that turn for the mode", async () => {
-  const first = Promise.withResolvers<AcpAnswer>();
-  const second = Promise.withResolvers<AcpAnswer>();
+  const first = Promise.withResolvers<AgentAnswer>();
+  const second = Promise.withResolvers<AgentAnswer>();
   const gate = Promise.withResolvers<void>();
   const begun = Promise.withResolvers<void>();
   const scene = startHooksScene({
     settings: LOGIN_SETTINGS,
-    canSteer: false,
     answers: {
       [LOGIN_HOOK]: (payload: JsonRecord): { readonly until?: Promise<void> } => {
         if (payload.prompt === NOW_PROMPT) {
@@ -247,7 +242,7 @@ test("hooks that allow during a later turn do not interrupt that turn for the mo
         return {};
       },
     },
-    prompt: (index: number): Promise<AcpAnswer> => {
+    prompt: (index: number): Promise<AgentAnswer> => {
       if (index === 0) {
         return first.promise;
       }
@@ -257,12 +252,12 @@ test("hooks that allow during a later turn do not interrupt that turn for the mo
       return Promise.resolve({ kind: "result", result: { stopReason: "end_turn" } });
     },
   });
-  const cancels = (): number => scene.agy.calls.filter((call) => call.method === "session/cancel").length;
+  const cancels = (): number => scene.agy.calls.filter((call) => call.method === "stop").length;
   try {
     scene.stdin.push(INITIALIZE);
     scene.stdin.push(userLine("u-1", "first task"));
     await waitUntil(() => promptTexts(scene.agy.calls).length === 1, "the first prompt given");
-    scene.stdin.push(userLine("u-2", "second task"));
+    scene.stdin.push(userLine("u-2", "second task", { priority: "later" }));
     scene.stdin.push(controlLine("rename-1", { subtype: "rename_session", title: "Renamed" }));
     scene.stdin.push(controlLine("plan", { subtype: "set_permission_mode", mode: "plan" }));
     scene.stdin.push(userLine("u-now", NOW_PROMPT, { priority: "now" }));

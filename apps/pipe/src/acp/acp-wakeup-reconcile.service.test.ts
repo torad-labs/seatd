@@ -1,19 +1,16 @@
 import { expect, test } from "bun:test";
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
-  type FakeAgy,
   findControlReply,
   parsedRecord,
-  ROSTER_RESULT,
   type SessionHarness,
-  updateEnvelope,
 } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { WakeupTranscriptStep, WakeupWatcher, WakeupWatchPort } from "./acp.types.ts";
-import { stringField, wireObject } from "./acp-json.policy.ts";
+import { wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 const FAST_IDLE_MS = 25;
@@ -21,8 +18,6 @@ const THINKING_PAUSE_MS = 250;
 const STEP_PLANNED_TOOLS = 4275;
 const STEP_BG = 4276;
 const STEP_FINAL = 4277;
-const STEP_BACKFILL = 10;
-const STEP_UNARMED = 11;
 
 interface FakeWakeupController {
   readonly port: WakeupWatchPort;
@@ -67,10 +62,10 @@ function createFakeWakeupPort(): FakeWakeupController {
 
 function createIdleAgy(): FakeAgy {
   return createFakeAgy((method) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       return { kind: "result", result: { stopReason: "end_turn" } };
     }
     return { kind: "result", result: {} };
@@ -99,7 +94,7 @@ async function startInitializedSession(): Promise<{
   return { agy, wakeup, harness, stdin, running };
 }
 
-/** agy can record a tool plan before delivering the corresponding ACP event. */
+/** agy can record a tool plan before its stream says the same. */
 function emitPlannedCommand(wakeup: FakeWakeupController): void {
   wakeup.emit({
     kind: "planner",
@@ -117,7 +112,7 @@ async function emitBackgroundedSelfTurn(
   harness: SessionHarness,
 ): Promise<void> {
   agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call",
       toolCallId: "bg-call-1",
       name: "run_command",
@@ -137,7 +132,7 @@ async function emitBackgroundedSelfTurn(
     backgroundDescription: "ctest",
   });
   agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "agent_message_chunk",
       content: { type: "text", text: "Running the 86 CUDA ctests." },
     }),
@@ -162,13 +157,13 @@ function countToolResultsFor(harness: SessionHarness, toolCallId: string): numbe
 }
 
 function emitCompletedTool(agy: FakeAgy, toolCallId: string): void {
-  agy.emit(updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" }));
+  agy.emit(updateOf({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" }));
 }
 
 test("an unsolicited wakeup survives a thinking pause and closes while its tool runs in the background", async () => {
   const { agy, wakeup, harness, stdin, running } = await startInitializedSession();
   agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "agent_thought_chunk",
       content: { type: "text", text: "Checking build results..." },
     }),
@@ -203,9 +198,7 @@ test("a late background completion still notifies without stalling a later text-
   await emitBackgroundedSelfTurn(agy, wakeup, harness);
   await waitUntil(() => harness.emitted.filter((line) => line.type === "result").length === 1);
   const nextReply = "A later wakeup has only this reply.";
-  agy.emit(
-    updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: nextReply } }),
-  );
+  agy.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: nextReply } }));
   emitCompletedTool(agy, "bg-call-1");
   emitCompletedTool(agy, "agy-sess-1/task-4276");
 
@@ -230,46 +223,8 @@ test("a late background completion still notifies without stalling a later text-
   }
 });
 
-test("backfills dropped ACP reply text on final PLANNER_RESPONSE, reconciles unarmed wakeups, and polls on host_sleep_notice", async () => {
-  const { agy, wakeup, harness, stdin, running } = await startInitializedSession();
-  agy.emit(
-    updateEnvelope({
-      sessionUpdate: "agent_thought_chunk",
-      content: { type: "text", text: "Preparing summary." },
-    }),
-  );
-  await waitUntil(() => harness.emitted.some((line) => JSON.stringify(line).includes("Preparing summary.")));
-  wakeup.emit({
-    kind: "planner",
-    stepIndex: STEP_BACKFILL,
-    thinking: "Preparing summary.",
-    content: "Backfilled final reply from transcript.",
-    toolCalls: [],
-    usage: undefined,
-  });
-  await waitUntil(() => harness.emitted.filter((line) => line.type === "result").length === 1);
-  expect(JSON.stringify(harness.emitted)).toContain("Backfilled final reply from transcript.");
-
-  wakeup.emit({
-    kind: "planner",
-    stepIndex: STEP_BACKFILL,
-    thinking: "",
-    content: "Duplicate step_index must be ignored.",
-    toolCalls: [],
-    usage: undefined,
-  });
-  wakeup.emit({
-    kind: "planner",
-    stepIndex: STEP_UNARMED,
-    thinking: "",
-    content: "Unarmed transcript wakeup arrived.",
-    toolCalls: [],
-    usage: undefined,
-  });
-  await waitUntil(() => harness.emitted.filter((line) => line.type === "result").length === 2);
-  expect(JSON.stringify(harness.emitted)).not.toContain("Duplicate step_index must be ignored.");
-  expect(JSON.stringify(harness.emitted)).toContain("Unarmed transcript wakeup arrived.");
-
+test("Desktop's sleep notice and its question of the context's use read the transcript at once", async () => {
+  const { wakeup, harness, stdin, running } = await startInitializedSession();
   stdin.push(controlLine("sleep-1", { subtype: "host_sleep_notice" }));
   stdin.push(controlLine("ctx-1", { subtype: "get_context_usage" }));
   await waitUntil(
@@ -280,9 +235,4 @@ test("backfills dropped ACP reply text on final PLANNER_RESPONSE, reconciles una
   expect(wakeup.polls).toHaveLength(2);
   stdin.end();
   await running;
-
-  const states = harness.emitted
-    .filter((line) => line.type === "system" && line.subtype === "session_state_changed")
-    .map((line) => stringField(line, "state"));
-  expect(states).toEqual(["running", "idle", "running", "idle"]);
 });

@@ -1,20 +1,13 @@
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  type FakeAgy,
-  findControlReply,
-  ROSTER_RESULT,
-  ROSTER_SESSION_ID,
-} from "./_acp-fake.ts";
+import { expect } from "bun:test";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { type AgentReply, askOf, createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { JsonRecord, JsonValue } from "./acp.types.ts";
+import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
- * A `seatd-pipe --acp` session whose `agy` asks leave for one call a turn, for the tests of Desktop's permission rules
+ * A `seatd-pipe --agy` session whose `agy` asks leave for one call a turn, for the tests of Desktop's permission rules
  * (#135). The file system is the edge: `realPlaceOf` is a table of the one link the scene lays out, unless a test lays
  * out its own (`real-place.adapter.integration.test.ts` holds the real one).
  */
@@ -24,29 +17,31 @@ const CWD = "/workspace/project";
 const LINK = "/workspace/project/escape";
 const LINK_TARGET = "/etc";
 
-interface Answer {
-  readonly id: JsonValue;
-  readonly result: JsonRecord;
-}
-
 interface World {
-  readonly answers: Answer[];
+  /** What `agy` was told of each call it waited on. */
+  readonly answers: readonly AgentReply[];
   readonly emitted: JsonRecord[];
   readonly stdin: ReturnType<typeof createLineStream>;
   readonly running: Promise<void>;
 }
 
-const OPTIONS = [
-  { optionId: "allow", kind: "allow_once", name: "Allow" },
-  { optionId: "reject", kind: "reject_once", name: "Reject" },
-];
-
 function commandCall(command: string): JsonRecord {
-  return { kind: "execute", title: command, rawInput: { command } };
+  return { name: "run_command", title: "run_command", rawInput: wireObject([["CommandLine", command]]) };
 }
 
 function readCall(path: string): JsonRecord {
-  return { kind: "read", title: "Read a file", locations: [{ path }], rawInput: { path } };
+  return { name: "read_file", title: "read_file", rawInput: wireObject([["Path", path]]) };
+}
+
+function writeCall(path: string): JsonRecord {
+  return {
+    name: "write_file",
+    title: "write_file",
+    rawInput: wireObject([
+      ["Path", path],
+      ["Content", "x"],
+    ]),
+  };
 }
 
 function startCall(cwd: string): JsonRecord {
@@ -88,44 +83,25 @@ function startSession(
   } = {},
 ): World {
   const { placeOf = realPlaceOf, isHeld = false, args = [] } = options;
-  const answers: Answer[] = [];
   const emitted: JsonRecord[] = [];
   let prompts = 0;
-  const fake = createFakeAgy(async (method, _params, self) => {
-    if (method === "session/new") {
+  const agy = createFakeAgy(async (method, _params, self) => {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       prompts += 1;
       const asked = prompts;
       const asksBefore = askedOfDesktop(emitted).length;
-      self.emit({
-        jsonrpc: "2.0",
-        id: asked,
-        method: "session/request_permission",
-        params: {
-          sessionId: ROSTER_SESSION_ID,
-          toolCall: { toolCallId: `call-${asked}`, ...calls[asked - 1] },
-          options: OPTIONS,
-        },
-      });
+      self.emit(askOf({ toolCallId: `call-${asked}`, ...calls[asked - 1] }));
       await waitUntil(
-        () => answers.length >= asked || (isHeld !== true && askedOfDesktop(emitted).length > asksBefore),
+        () =>
+          self.replies.length >= asked || (isHeld !== true && askedOfDesktop(emitted).length > asksBefore),
       );
       return { kind: "result", result: { stopReason: "end_turn" } };
     }
     return { kind: "result", result: {} };
   });
-  const agy: FakeAgy = {
-    ...fake,
-    connection: {
-      ...fake.connection,
-      respond: (id: JsonValue, result: JsonRecord): boolean => {
-        answers.push({ id, result });
-        return true;
-      },
-    },
-  };
   const harness = createSessionHarness({ argv: [MODEL, `--permission-mode=${mode}`, ...args], agy });
   const stdin = createLineStream();
   const running = runAcpSession(
@@ -141,7 +117,7 @@ function startSession(
     stdin.iterable,
   );
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
-  return { answers, emitted, stdin, running };
+  return { answers: agy.replies, emitted, stdin, running };
 }
 
 async function write(world: World, id: string, permissions: JsonRecord): Promise<void> {
@@ -159,14 +135,30 @@ async function turn(world: World, n: number): Promise<void> {
   world.stdin.push({ type: "user", uuid: `u-${n}`, message: { role: "user", content: `Turn ${n}` } });
   await waitUntil(
     () =>
-      world.answers.some((answer) => answer.id === n) || askedOfDesktop(world.emitted).length > asksBefore,
+      world.answers.some((answer) => answer.id === `call-${n}`) ||
+      askedOfDesktop(world.emitted).length > asksBefore,
     `turn ${n}'s request decided`,
   );
 }
 
-function selected(optionId: string): JsonRecord {
-  return { outcome: { outcome: "selected", optionId } };
+/** The calls `agy` was told may run, in the order it was told. */
+function callsAllowed(world: World): readonly string[] {
+  return world.answers.filter((answer) => answer.decision === "allow").map((answer) => answer.id);
 }
+
+/** The call of turn `n` may run. */
+function allowed(n: number): AgentReply {
+  return { id: `call-${n}`, decision: "allow" };
+}
+
+/** The call of turn `n` may not run, as `why` says. */
+function refused(n: number, why: string): AgentReply {
+  return { id: `call-${n}`, decision: "refuse", text: expect.stringContaining(why) };
+}
+
+/** Why `agy` is told a call may not run: Desktop's rules or its mode forbid it, or the person did. */
+const BY_SETTINGS = "The user's settings do not allow this call";
+const BY_PERSON = "The user did not allow this call";
 
 async function end(world: World): Promise<void> {
   world.stdin.end();
@@ -175,15 +167,20 @@ async function end(world: World): Promise<void> {
 
 export type { World };
 export {
+  allowed,
   askedOfDesktop,
+  BY_PERSON,
+  BY_SETTINGS,
   CWD,
+  callsAllowed,
   commandCall,
   end,
   LINK,
   readCall,
-  selected,
+  refused,
   startCall,
   startSession,
   turn,
   write,
+  writeCall,
 };

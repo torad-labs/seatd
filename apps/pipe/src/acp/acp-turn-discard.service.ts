@@ -2,7 +2,7 @@ import type { WakeupTranscriptStep } from "./acp.types.ts";
 import { timerOf } from "./acp-timer.service.ts";
 import { endTurnAtSettledReply } from "./acp-turn-end.service.ts";
 import { streamedPastAttempt } from "./acp-turn-reply.policy.ts";
-import { clearAcpIdleTimer, closeSelfTurn, type WakeupState } from "./acp-wakeup-state.service.ts";
+import { clearIdleTimer, closeSelfTurn, type WakeupState } from "./acp-wakeup-state.service.ts";
 
 /*
  * `agy` sometimes throws an attempt at a reply away: a content filter blocked it, it ran past the output limit, or it
@@ -23,10 +23,10 @@ type PlannerStep = Extract<WakeupTranscriptStep, { readonly kind: "planner" }>;
 
 /** Waits for `agy` to try again, and ends the turn that is open, its own or the person's, if it does not. */
 function awaitRetry(state: WakeupState): void {
-  clearAcpIdleTimer(state);
+  clearIdleTimer(state);
   const waitMs = state.session.deps.retryWaitMs ?? DEFAULT_RETRY_WAIT_MS;
-  state.acpIdleTimer = timerOf(state.session.deps).after(waitMs, (): void => {
-    state.acpIdleTimer = undefined;
+  state.idleTimer = timerOf(state.session.deps).after(waitMs, (): void => {
+    state.idleTimer = undefined;
     closeSelfTurn(state, "end_turn");
     endTurnAtSettledReply(state.session);
   });
@@ -34,7 +34,7 @@ function awaitRetry(state: WakeupState): void {
 
 /**
  * An attempt thrown away in the running user turn, once its text is closed as a message of its own: of all the turn
- * had `drawn`, only what ACP streamed past the attempt counts toward the reply.
+ * had `drawn`, only what the driver streamed past the attempt counts toward the reply.
  */
 function discardUserTurnAttempt(state: WakeupState, drawn: string, step: PlannerStep): void {
   const streamedSince = streamedPastAttempt(drawn, step.content);
@@ -42,6 +42,7 @@ function discardUserTurnAttempt(state: WakeupState, drawn: string, step: Planner
     state.session.interaction.restartReply(state.session.live.connection, streamedSince);
   }
   state.userTurnText = streamedSince;
+  state.hasSaidReply &&= streamedSince.trim().length > 0;
   state.hasUserTurnTextOutput = streamedSince.length > 0;
   awaitRetry(state);
 }
@@ -56,8 +57,8 @@ function discardSelfTurnAttempt(state: WakeupState): void {
   if (state.session.live !== undefined) {
     state.session.interaction.restartReply(state.session.live.connection, "");
   }
-  state.hasAcpTextOutput = false;
-  state.acpStepText = "";
+  state.hasOwnText = false;
+  state.ownStepText = "";
   awaitRetry(state);
 }
 
@@ -66,8 +67,8 @@ function discardSelfTurnAttempt(state: WakeupState): void {
  * on its own with no tool running starts one: the note may be the last thing `agy` writes.
  */
 function readRetryNote(state: WakeupState): void {
-  const isOwnTurnBetweenTools = state.selfTurnSource !== "none" && state.openAcpTools.size === 0;
-  if (isOwnTurnBetweenTools || state.acpIdleTimer !== undefined) {
+  const isOwnTurnBetweenTools = state.selfTurnSource !== "none" && state.openOwnTools.size === 0;
+  if (isOwnTurnBetweenTools || state.idleTimer !== undefined) {
     awaitRetry(state);
   }
 }

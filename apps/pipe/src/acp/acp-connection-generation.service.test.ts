@@ -1,20 +1,14 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  findControlReply,
-  ROSTER_RESULT,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer } from "./acp.types.ts";
+import type { AgentAnswer } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
- * One value names a connection in every diagnostic of it: the one its channel gave it (`AcpConnection.generation`),
+ * One value names a connection in every diagnostic of it: the one its channel gave it (`AgyConnection.generation`),
  * its translator's own name and which of that translator's connections it is. A stop's line, a task decision's line
  * and the line of an `agy` message that changed no task are written by three parts of the session, and a reader ties
  * them by that value, so none of them may count connections on its own.
@@ -32,12 +26,12 @@ function generationsOf(logs: readonly string[], kind: string): readonly string[]
 }
 
 test("a stop, a task decision and an agy message that changed no task name their connection by the one number it was given", async () => {
-  const turnEnd = Promise.withResolvers<AcpAnswer>();
+  const turnEnd = Promise.withResolvers<AgentAnswer>();
   const agy = createFakeAgy(async (method) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       return await turnEnd.promise;
     }
     return { kind: "result", result: {} };
@@ -56,7 +50,7 @@ test("a stop, a task decision and an agy message that changed no task name their
   const running = runAcpSession({ ...harness.deps, log }, stdin.iterable);
   try {
     stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Go" } });
-    await waitUntil(() => agy.calls.some((call) => call.method === "session/prompt"), "the prompt");
+    await waitUntil(() => agy.calls.some((call) => call.method === "prompt"), "the prompt");
     // A stop of a row that is no task's, and a request to move work to the background when none runs.
     stdin.push(
       controlLine(

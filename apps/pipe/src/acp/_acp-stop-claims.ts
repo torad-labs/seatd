@@ -46,6 +46,16 @@ function toldOf(session: Session, row: string): readonly string[] {
   return endsOf(session.world.frames, row);
 }
 
+/** The ends Desktop had been told for the row when `requestId` was answered, in order. */
+function toldByReply(
+  session: Session,
+  answered: { readonly requestId: string; readonly row: string },
+): readonly string[] {
+  const { frames } = session.world;
+  const reply = frames.findIndex((frame) => replyTo([frame], answered.requestId) !== undefined);
+  return endsOf(frames.slice(0, reply), answered.row);
+}
+
 /** Whether the frame of `claim` says that `job` ended, or that its call was stopped, while its group lived. */
 function isFalseEnd(session: Session, claim: Session["claims"][number], job: Job): boolean {
   // A frame that says the task's state is not known claims no end of it.
@@ -237,4 +247,13 @@ async function accountCarried(session: Session, carried: Carried): Promise<reado
   return await pressCarried(session, { job, row });
 }
 
-export { accountCarried, falseEnds, leaderlessFaults, ranAtReply, runningRowFaults, toldOf, unaskedFaults };
+export {
+  accountCarried,
+  falseEnds,
+  leaderlessFaults,
+  ranAtReply,
+  runningRowFaults,
+  toldByReply,
+  toldOf,
+  unaskedFaults,
+};

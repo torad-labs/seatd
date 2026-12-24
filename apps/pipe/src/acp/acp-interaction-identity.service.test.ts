@@ -25,16 +25,16 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * delivered (A) runs its own turn, in which `agy` asks a permission Desktop allows and gives a final answer split
  * across lines after a tool call, while a later message (B) waits for a turn of its own; `agy` then says something
  * nobody asked for, which is a turn of its own with no input; a message with no id of its own (N) is given one; and
- * when `agy` is lost before it answers a message (C), C runs again on a new `agy`, where an ask that reuses the old
- * one's request id is a new prompt, and nothing the lost one says late reaches it. Desktop is shown the same lines with
- * the trace observed or not.
+ * when `agy` is lost before it answers a message (C), C runs again on a new `agy`, where an ask about a call of the
+ * same id as the old one's is a new prompt, and nothing the lost one says late reaches it. Desktop is shown the same
+ * lines with the trace observed or not.
  */
 
 const A = "5eed0000-0000-4000-8000-0000000000a1";
 const B = "5eed0000-0000-4000-8000-0000000000b2";
 const C = "5eed0000-0000-4000-8000-0000000000c3";
-const ASK = 7;
-const SECOND_ASK = 8;
+const ASK = "call-write";
+const SECOND_ASK = "call-again";
 const PROMPTS_AFTER_B = 2;
 const PROMPTS_AFTER_N = 3;
 const PROMPTS_AFTER_C = 5;
@@ -66,7 +66,7 @@ async function deliveredTurn(scene: InteractionScene): Promise<void> {
   const [agy] = scene.agys;
   send(scene, A, { seatdInbox: true });
   await waitUntil(() => scene.prompts.length === 1, "A given to agy");
-  askPermission(agy, ASK, "call-write");
+  askPermission(agy, ASK);
   await answerAsk(scene, 1);
   await waitUntil(() => agy?.replies.some((reply) => reply.id === ASK) === true, "agy allowed");
   send(scene, B, { priority: "later" });
@@ -99,8 +99,8 @@ async function laterWork(scene: InteractionScene): Promise<void> {
   scene.prompts[PROMPTS_AFTER_N]?.resolve({ kind: "ended" });
   await waitUntil(() => scene.prompts.length === PROMPTS_AFTER_C, "C given to a new agy");
   say(first, "Late words from the lost agy.");
-  askPermission(first, SECOND_ASK, "call-old");
-  askPermission(second, SECOND_ASK, "call-new");
+  askPermission(first, SECOND_ASK);
+  askPermission(second, SECOND_ASK);
   await answerAsk(scene, 2);
   await waitUntil(
     () => second?.replies.some((reply) => reply.id === SECOND_ASK) === true,

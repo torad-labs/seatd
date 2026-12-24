@@ -19,8 +19,8 @@ const USER_2: TraceEvent = { kind: "user", uuid: "user-2" };
 const PROMPT_1: TraceEvent = { kind: "prompt", launch: 0, prompt: 1, message: "user-1" };
 const PROMPT_2: TraceEvent = { kind: "prompt", launch: 0, prompt: 2, message: "user-2" };
 const SETTLED: TraceEvent = { kind: "settled", failure: undefined };
-const ASK: TraceEvent = { kind: "ask", launch: 0, id: 1001, method: "fs/read_text_file" };
-const REPLY: TraceEvent = { kind: "reply", launch: 0, id: 1001, answers: undefined };
+const ASK: TraceEvent = { kind: "ask", launch: 0, id: "ask-1", ask: "leave" };
+const REPLY: TraceEvent = { kind: "reply", launch: 0, id: "ask-1", decision: "refuse" };
 
 /** One message answered, a question asked and answered, a text streamed and drawn, then a clean close. */
 const CLEAN: Trace = [
@@ -93,23 +93,6 @@ const BROKEN: ReadonlyMap<Invariant, Trace> = new Map<Invariant, Trace>([
       { kind: "prompt", launch: 1, prompt: 2, message: "user-1" },
       { kind: "prompt_end", prompt: 2, ending: "done" },
       result("user-1"),
-      SETTLED,
-    ],
-  ],
-  [
-    "a steered message agy refused in a turn a Stop ended is answered once as stopped and never given to agy again",
-    [
-      USER_1,
-      USER_2,
-      PROMPT_1,
-      PROMPT_2,
-      { kind: "prompt_end", prompt: 2, ending: "refused" },
-      ...stop("d-3"),
-      { kind: "prompt_end", prompt: 1, ending: "done" },
-      result("user-1"),
-      { kind: "prompt", launch: 0, prompt: 3, message: "user-2" },
-      { kind: "prompt_end", prompt: 3, ending: "done" },
-      result("user-2"),
       SETTLED,
     ],
   ],

@@ -49,7 +49,7 @@ function externalHttpTargetsOf(
   return targets;
 }
 
-/** A changed destination gets a different ACP URL so agy cannot reuse the prior connection. */
+/** A changed destination gets a different URL so agy cannot reuse the prior connection. */
 function bindExternalHttpTargets(
   targets: ReadonlyMap<string, RemoteMcpServer>,
   current: ExternalHttpRoutes | undefined,

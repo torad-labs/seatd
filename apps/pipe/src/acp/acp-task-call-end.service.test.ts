@@ -31,9 +31,9 @@ afterAll(endOwned);
 
 const GONE = "No longer running; its outcome was not reported.";
 
-/** What `agy` 1.5.32 said over ACP of a command it left running, once that command exited by itself. */
+/** What `agy` 1.5.32 said on its stream of a command it left running, once that command exited by itself. */
 const AGY_EXITED = "Duration: 20s\nCommand exited with code 0.\n\nCommand output:\nprobe-done\n";
-/** What `agy` 1.5.32 said over ACP of a command it left running, at once, when the turn was interrupted. */
+/** What `agy` 1.5.32 said on its stream of a command it left running, at once, when the turn was interrupted. */
 const AGY_KILLED = "Command was terminated by signal or canceled.\n\nNo output from the command.";
 
 type Said = "completed" | "failed" | "cancelled";
@@ -53,7 +53,7 @@ function saidOutsideTurn(
   scene: Scene,
   word: { readonly id: string; readonly status: Said; readonly text?: string },
 ): void {
-  scene.drawer.onAcpUpdateOutsideTurn({
+  scene.drawer.onUpdateOutsideTurn({
     sessionUpdate: "tool_call_update",
     toolCallId: word.id,
     status: word.status,
@@ -238,7 +238,7 @@ test("agy's terminal word on a call is that call's end: a bare completed with no
   const row = released(scene, "call-a", STEP_A);
   scene.drawer.onUpdate(
     { sessionUpdate: "tool_call_update", toolCallId: "call-a", status: "completed" },
-    "acp",
+    "driver",
   );
   expect(endsOf(scene, row)).toEqual(["completed"]);
   expect(listedRows(scene)).toEqual([]);
@@ -246,11 +246,11 @@ test("agy's terminal word on a call is that call's end: a bare completed with no
 
 test("as agy 1.5.32 does: a command left running, then its exit said on its call while the turn runs, ends its row once, as completed", () => {
   const scene = sceneOf();
-  // `agy` says the call runs, and never says over ACP that it left it running: that is drawn from its transcript.
+  // `agy` says the call runs, and never says on its stream that it left it running: that is drawn from its transcript.
   beginCommand(scene, { id: "call_14511", step: STEP_A, command: SLEEP });
   scene.drawer.onUpdate(
     { sessionUpdate: "tool_call_update", toolCallId: "call_14511", status: "in_progress" },
-    "acp",
+    "driver",
   );
   drawTranscriptResult(scene, { id: "call_14511", step: STEP_A });
   const row = rowsOf(scene, taskName(STEP_A))[0] ?? "";

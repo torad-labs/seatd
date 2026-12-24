@@ -35,7 +35,7 @@ async function stopRunningTurn(route: DesktopRoute, id: string): Promise<void> {
   const before = agy?.calls.length;
   await route.say(controlLine(id, { subtype: "interrupt" }));
   await waitUntil(
-    () => agy?.calls.slice(before).some((call) => call.method === "session/cancel") === true,
+    () => agy?.calls.slice(before).some((call) => call.method === "stop") === true,
     "this turn's stop reached agy",
   );
   const previous = results(route.scene).length;
