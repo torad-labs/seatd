@@ -1,6 +1,7 @@
 import type { Membership } from "@seatd/host/containment-membership.port";
 import type { ScopeName } from "#kernel/scope-name.ts";
-import { isCurrent, type SeatGeneration } from "./seat-core.service.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
+import { isCurrent, type SeatCore, type SeatGeneration } from "./seat-core.service.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
 import {
   isLeaderLifeEnded,
@@ -53,11 +54,11 @@ function leaderLeftBy(generation: SeatGeneration, stop: AnsweredStop): Membershi
 }
 
 /**
- * The leaders of this daemon's other seats, by their lives, or by their pids where those were never read. A stop of this
- * seat's program spares each one the program started, as a pipe seat's, since it runs in a scope of its own, which a
- * stop of this seat's scope leaves alone too.
+ * The leaders of this daemon's seats but `seat`, by their lives, or by their pids where those were never read. A stop of
+ * a program spares each one it started, as a pipe seat's, since that one runs in a scope of its own, which a stop of the
+ * program's scope leaves alone too.
  */
-function otherLeadersOf({ core, seat }: SeatGeneration): SparedProcesses {
+function leadersBeside(core: SeatCore, seat?: SeatName): SparedProcesses {
   return () =>
     core.deps.registry.live().flatMap((record) => {
       const pid = liveLeaderOf(record.state);
@@ -151,7 +152,7 @@ async function endedByHandle(generation: SeatGeneration): Promise<ScopeStopOutco
     return "gone";
   }
   if (process.stopTree !== undefined) {
-    return await process.stopTree(otherLeadersOf(generation));
+    return await process.stopTree(leadersBeside(generation.core, generation.seat));
   }
   const isDelivered = await sharedHandleKill(generation, process);
   await leaderEnded(generation, process);
@@ -166,10 +167,10 @@ async function killStuckLeader(generation: SeatGeneration): Promise<void> {
   const { process } = generation.runtime;
   const pid = runningLeaderOf(generation);
   if (process?.stopTree !== undefined) {
-    await process.stopTree(otherLeadersOf(generation));
+    await process.stopTree(leadersBeside(generation.core, generation.seat));
   } else if (pid !== undefined) {
     killLeaderLife(generation, pid);
   }
 }
 
-export { endedByHandle, killStuckLeader, leaderLeftBy, runningLeaderOf };
+export { endedByHandle, killStuckLeader, leaderLeftBy, leadersBeside, runningLeaderOf };

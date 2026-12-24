@@ -32,6 +32,7 @@ type RefusalKind =
   | "shuttingDown"
   | "launchFailed"
   | "adoptInUse"
+  | "adoptKilled"
   | "adoptNoScope";
 
 interface Refusal {

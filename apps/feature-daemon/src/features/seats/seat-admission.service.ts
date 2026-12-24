@@ -38,13 +38,19 @@ interface Approval {
  * A scoped seat whose leader ended with no exit heard would hold its name and its slot forever. A killed one too: its
  * kill waits for an exit that never comes. Checked only where a spawn would be refused
  * (`server/Dispatch.kt:539-547,825-833`; `pty/Lifecycle.kt:1508-1531`). Only a proof that the leader's life ended ends
- * the seat: not a leader that moved to another scope, nor an answer the host cannot give.
+ * the seat: not a leader that moved to another scope, nor an answer the host cannot give. Nor does that proof end a live
+ * seat between two programs, whose next one is still to start; a killed seat gets none, so it frees its name then too.
  */
 function reconcileVanished(core: SeatCore, seat: SeatName): void {
   const runtime = core.runtimes.get(seat);
-  if (runtime !== undefined && placeOfScopedLeader(core, seat) === "ended") {
-    dispatch({ core, seat, runtime }, { kind: "leaderVanished" });
+  if (runtime === undefined || placeOfScopedLeader(core, seat) !== "ended") {
+    return;
   }
+  const isLive = core.deps.registry.get(seat)?.state.kind === "live";
+  if (isLive && runtime.process?.isBeingReplaced?.() === true) {
+    return;
+  }
+  dispatch({ core, seat, runtime }, { kind: "leaderVanished" });
 }
 
 function journalRejection(

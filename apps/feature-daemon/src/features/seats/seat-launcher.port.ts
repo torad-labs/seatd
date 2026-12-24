@@ -62,6 +62,11 @@ export interface SeatProcess extends Disposable {
    */
   stopTree?(spared: SparedProcesses): Promise<ScopeStopOutcome>;
   /**
+   * Whether the seat is between two programs: its caller said it is replacing this one, so this one's end is not the
+   * seat's. Absent for a process nothing replaces.
+   */
+  isBeingReplaced?(): boolean;
+  /**
    * Whether this process's exit would be reported as it happens: false while the holder that holds it does not
    * answer. Absent for a process whose exit is always reported, as one this daemon runs itself.
    */

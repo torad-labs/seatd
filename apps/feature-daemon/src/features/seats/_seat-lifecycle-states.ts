@@ -48,15 +48,12 @@ export const spawning: SeatState = {
   requestedAt: SPAWNED_AT - REQUESTED_BEFORE_SPAWN_MS,
   scopeStops: LIMITS,
 };
-export const liveScoped: SeatState = {
-  kind: "live",
-  seat: SEAT,
-  pid: LEADER_PID,
-  scope: SCOPE,
-  spawnedAt: SPAWNED_AT,
-  scopeStops: LIMITS,
-};
-export const liveBare: SeatState = { ...liveScoped, scope: undefined };
+/** The seat live in `scope`, led by `pid`. */
+export function live(scope: ScopeName | undefined, pid: number = LEADER_PID): SeatState {
+  return { kind: "live", seat: SEAT, pid, scope, spawnedAt: SPAWNED_AT, scopeStops: LIMITS };
+}
+export const liveScoped: SeatState = live(SCOPE);
+export const liveBare: SeatState = live(undefined);
 
 /** The containment ended the scope that was running: a kill's stop landed. */
 export const STOPPED: SeatLifecycleEvent = { kind: "scopeStopped", outcome: "stopped" };
@@ -73,11 +70,13 @@ export function killing(options: {
   attempts: number;
   isConfirmed: boolean;
   isStamped?: boolean;
+  /** The seat's leader, when it is not the one the seat began with. */
+  pid?: number;
 }): SeatState {
   return {
     kind: "killing",
     seat: SEAT,
-    pid: LEADER_PID,
+    pid: options.pid ?? LEADER_PID,
     scope: options.scope,
     scopeStopAttempts: options.attempts,
     isScopeStopConfirmed: options.isConfirmed,

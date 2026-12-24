@@ -52,7 +52,7 @@ interface PipeRegistration extends PipeAdoption {
 /** A registration again that was refused, and why, told to the log. */
 interface PipeAdoptRefusal {
   readonly requester: Principal;
-  readonly kind: "adoptInUse" | "adoptNoScope";
+  readonly kind: "adoptInUse" | "adoptKilled" | "adoptNoScope";
 }
 
 type PipeEvent =

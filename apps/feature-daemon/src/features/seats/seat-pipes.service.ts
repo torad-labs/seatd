@@ -10,6 +10,7 @@ import type { ProcessSpawnFailure, ProcessSpec, SeatLauncher, SeatProcess } from
 import type { PidControl, TreeStop } from "./seat-pipe.port.ts";
 import { createPipeInputs, type PipeInputs } from "./seat-pipe-input.service.ts";
 import type { PipeReplacements } from "./seat-pipe-input.types.ts";
+import type { KilledLaunches } from "./seat-pipe-killed.service.ts";
 import type {
   PipeAdoption,
   PipeAdoptRefusal,
@@ -51,6 +52,7 @@ interface PipeLaunchesDeps extends PipeProfileLookups {
   readonly membership: ContainmentMembership;
   readonly pids: (PidControl & TreeStop) | undefined;
   readonly credentials: Pick<SeatCredentials, "isFree">;
+  readonly killed: KilledLaunches;
   readonly onProcessReplaced?: ((seat: SeatName, pid: number) => void) | undefined;
   onAdoptRefused(refusal: PipeAdoptRefusal): void;
 }
@@ -63,7 +65,8 @@ interface PipeLaunches {
   holds(adoption: PipeAdoption): boolean;
   /**
    * Answers a registration again of a process `holds` names with its plan. A new pid, as after a switch while the
-   * caller had no connection, is the program's once found in the seat's scope; refused otherwise, keeping the pid.
+   * caller had no connection, is the program's once found in the seat's scope; refused otherwise, keeping the pid. A
+   * killed seat takes it wherever it runs, and ends it.
    */
   again(registration: PipeRegistration): Promise<Result<PipePlan, string>>;
   report(seat: SeatName, sent: PipeReport): Result<void, string>;
@@ -99,6 +102,7 @@ function run(
       if (pipes.running.get(leader.seat)?.key === key) {
         pipes.running.delete(leader.seat);
       }
+      pipes.deps.killed.released(leader.seat, token);
       pipes.onEnded?.(leader.seat, token);
     },
   });
@@ -167,6 +171,11 @@ function isRegisteredThere(pipes: Pipes, adoption: PipeAdoption): Promise<boolea
 /** The launch of a process its caller already runs: the spawn takes it at once, in the scope it was started in. */
 async function adopt(pipes: Pipes, adoption: PipeRegistration): Promise<Result<PipeLaunch, string>> {
   const { requester } = adoption;
+  const killed = pipes.deps.killed.refusalOf(adoption);
+  if (killed !== undefined) {
+    pipes.deps.onAdoptRefused({ requester, kind: "adoptKilled" });
+    return err(killed);
+  }
   if (!pipes.deps.credentials.isFree(adoption.seat, adoption.token)) {
     pipes.deps.onAdoptRefused({ requester, kind: "adoptInUse" });
     // A token the host, a role or another seat holds would be rebound to this seat, and its revoke would lock them out.
@@ -224,7 +233,8 @@ async function again(pipes: Pipes, adoption: PipeRegistration): Promise<Result<P
     running.reportConnection = adoption.connectionLost;
   }
   if (running.pid !== pid) {
-    if (!(await isRegisteredThere(pipes, adoption))) {
+    // A kill ends the program wherever it runs, so where a killed seat's runs is not asked.
+    if (!(pipes.deps.killed.isKilled(seat) || (await isRegisteredThere(pipes, adoption)))) {
       pipes.deps.onAdoptRefused({ requester, kind: "adoptNoScope" });
       return err(`process ${pid} does not run in ${adoption.scope ?? "this host"}`);
     }

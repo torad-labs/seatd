@@ -150,6 +150,29 @@ function deferredStampEffects(
   return stampEffects(state.deferredStamp);
 }
 
+/**
+ * A pipe seat's program was replaced after the seat was killed: its caller was between two programs as the kill landed,
+ * or went back to the one before. The kill ends that program too, so the seat ends only once it has. A stop still to
+ * answer answers for the program the seat has by then, and one that answered already is asked again.
+ */
+function replacedInKilling(
+  state: StateOf<"killing">,
+  event: Extract<SeatLifecycleEvent, { readonly kind: "leaderReplaced" }>,
+): SeatTransition {
+  const moved: StateOf<"killing"> = { ...state, pid: event.pid };
+  const move: SeatEffect = { kind: "replaceProcessPid", pid: event.pid };
+  if (state.scope === undefined) {
+    return { state: moved, effects: [move, { kind: "killProcess" }] };
+  }
+  if (!state.isScopeStopConfirmed) {
+    return { state: moved, effects: [move] };
+  }
+  return {
+    state: { ...moved, scopeStopAttempts: 1, isScopeStopConfirmed: false },
+    effects: [move, { kind: "stopScope", scope: state.scope, attempt: 1 }],
+  };
+}
+
 export function rejected(state: SeatState, event: SeatLifecycleEvent): SeatTransition {
   return { state, effects: [{ kind: "rejected", event: event.kind, state: state.kind }] };
 }
@@ -167,6 +190,9 @@ export function settle(
 export function fromKilling(state: StateOf<"killing">, event: SeatLifecycleEvent): SeatTransition {
   if (event.kind === "processExited" || event.kind === "leaderVanished") {
     return exitFromKilling(state, event);
+  }
+  if (event.kind === "leaderReplaced") {
+    return replacedInKilling(state, event);
   }
   if (state.scope === undefined || state.isScopeStopConfirmed) {
     return rejected(state, event);
@@ -215,6 +241,16 @@ export function fromExitedAwaitingScope(
         ],
       };
     }
+    case "leaderReplaced":
+      // The end stands. The program started since is killed wherever it is, as it may still be entering the scope, and
+      // one more stop of the scope ends what it started there.
+      return {
+        state,
+        effects: [
+          { kind: "killProcess" },
+          { kind: "stopScope", scope: state.scope, attempt: state.scopeStopAttempts },
+        ],
+      };
     default:
       return rejected(state, event);
   }

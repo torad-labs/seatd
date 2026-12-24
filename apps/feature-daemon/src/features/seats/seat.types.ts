@@ -187,7 +187,7 @@ export type SeatLifecycleEvent =
   /**
    * A pipe seat's caller replaced the program under the seat, and this is the new process's pid (32-pipe-seats.md
    * section 2.1). The seat, its episode and its name stay; only the pid its transcript is found by and signals go to
-   * changes.
+   * changes. A seat being killed ends that process too.
    */
   | { readonly kind: "leaderReplaced"; readonly pid: number }
   /**
