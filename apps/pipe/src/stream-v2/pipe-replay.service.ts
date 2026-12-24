@@ -2,8 +2,10 @@ import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import { decodeOutputFrameBytes } from "@seatd/protocol/pipe-stream-v2";
 import type { PipeStreamV2Descriptor, PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import { adapterFactFromFrame } from "@seatd/protocol/pipe-stream-v2-facts";
-import type { PipeAdapter } from "../adapters-v2/pipe-adapter.port.ts";
+import type { PipeAdapter, ReadProgram } from "../adapters-v2/pipe-adapter.port.ts";
+import type { DriverResult, ProgramOutput } from "../adapters-v2/pipe-adapter.types.ts";
 import { diffFrameStreams } from "../pipe/pipe-protocol-corpus.policy.ts";
+import { signalExitOf } from "../pipe/pipe-signals.policy.ts";
 import { runUntilDone } from "../pipe/pipe-stream-drain.service.ts";
 import { canJoin, driverAction, targetOf } from "./pipe-driver-action.policy.ts";
 
@@ -38,6 +40,10 @@ type Action = Extract<Frame, { kind: "action" }>;
 class Replay {
   readonly adapter: PipeAdapter;
   readonly owner: string;
+  /** The number of each signal, by its name, on the host the program ran on. */
+  readonly signals: ReadonlyMap<string, number>;
+  /** The program, where the adapter only reads it. */
+  readonly program: ReadProgram | undefined;
   readonly decoders = {
     stdout: new TextDecoder("utf-8", { fatal: true }),
     stderr: new TextDecoder("utf-8", { fatal: true }),
@@ -45,9 +51,11 @@ class Replay {
   readonly actions = new Map<string, Action>();
   readonly facts: AdapterFact[] = [];
   readonly expected: AdapterFact[] = [];
-  constructor(adapter: PipeAdapter, owner: string) {
+  constructor(adapter: PipeAdapter, owner: string, signals: ReadonlyMap<string, number>) {
     this.owner = owner;
     this.adapter = adapter;
+    this.signals = signals;
+    this.program = adapter.reader?.open(1);
   }
   async dispatch(admitted: Action | undefined): Promise<void> {
     if (admitted === undefined) {
@@ -75,7 +83,7 @@ class Replay {
   }
   /** Gives the adapter what an output holds next, or its end. */
   async receive(stream: PipeStreamV2Descriptor, bytes?: Uint8Array): Promise<void> {
-    const { facts } = await this.adapter.driver.receive({
+    const { facts } = await this.hear({
       generation: 1,
       chunk: this.decoders[stream].decode(bytes, { stream: bytes !== undefined }),
       stream,
@@ -83,17 +91,28 @@ class Replay {
     });
     this.facts.push(...facts);
   }
+  async hear(output: ProgramOutput): Promise<DriverResult> {
+    if (this.program === undefined) {
+      return await this.adapter.driver.receive(output);
+    }
+    return this.program.receiveNow(output);
+  }
   async process(frame: Extract<Frame, { kind: "process" }>): Promise<void> {
     if (frame.coverage === "sampled" || frame.coverage === "events") {
       return;
     }
-    const { adapter } = this;
+    const { adapter, program } = this;
     const pid = String(frame.pid);
-    if (frame.event === "exited") {
+    const code = frame.code ?? signalExitOf(this.signals, frame.signal ?? undefined);
+    if (frame.event === "started") {
+      this.facts.push(...(program?.started(pid, frame.at) ?? []));
+    } else {
       if (adapter.reader?.shouldReadStderr === true) {
         await this.receive("stderr");
       }
       await this.receive("stdout");
+      // Only a whole recording is replayed.
+      this.facts.push(...(program?.ended({ at: frame.at, code, isComplete: true }) ?? []));
     }
     if (!("process" in adapter && typeof adapter.process === "function")) {
       return;
@@ -101,7 +120,7 @@ class Replay {
     if (frame.event === "started") {
       this.facts.push(...adapter.process(1, { kind: "start", process: pid, parent: null }));
     } else {
-      this.facts.push(...adapter.process(1, { kind: "exit", process: pid, code: frame.code ?? 1 }));
+      this.facts.push(...adapter.process(1, { kind: "exit", process: pid, code }));
       this.facts.push(...adapter.process(1, { kind: "output", process: pid, isComplete: true }));
       this.facts.push(...adapter.process(1, { kind: "close" }));
     }

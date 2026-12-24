@@ -3,7 +3,8 @@ import { acceptsPayload, isAdapterCatalog } from "@seatd/protocol/pipe-interface
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import { DrawnLines } from "./drawn-lines.policy.ts";
-import type { PipeAdapter, PipeDriver, PipeObserver } from "./pipe-adapter.port.ts";
+import { type AtEnd, LaunchedProgram, type ProgramEnd } from "./launched-program.service.ts";
+import type { PipeAdapter, PipeDriver, PipeObserver, ReadProgram } from "./pipe-adapter.port.ts";
 import type { DriverAction, DriverResult, ProgramOutput } from "./pipe-adapter.types.ts";
 import { Evidence } from "./pipe-evidence.service.ts";
 import { Lines } from "./pipe-lines.policy.ts";
@@ -157,7 +158,10 @@ interface LineAdapter extends PipeAdapter {
 function lineAdapter(
   catalog: AdapterCatalog,
   factory: (source: Evidence) => Protocol,
-  { shouldReadStderr = false }: { readonly shouldReadStderr?: boolean } = {},
+  {
+    shouldReadStderr = false,
+    atEnd = (): [] => [],
+  }: { readonly shouldReadStderr?: boolean; readonly atEnd?: AtEnd } = {},
 ): LineAdapter {
   const driver = new LineDriver(catalog, factory);
   const adapter = {
@@ -172,10 +176,18 @@ function lineAdapter(
   }
   const reader = {
     shouldReadStderr,
-    open(generation: number): LineDriver {
+    open(generation: number): ReadProgram {
       const one = new LineDriver(catalog, factory);
       one.bindNow(generation);
-      return one;
+      if (one.evidence === undefined) {
+        throw new Error(`invalid generation ${generation}`);
+      }
+      const program = new LaunchedProgram(one.evidence, catalog, atEnd);
+      return {
+        started: (process: string, at: number): readonly AdapterFact[] => program.started(process, at),
+        receiveNow: (output: ProgramOutput): DriverResult => one.receiveNow(output),
+        ended: (end: ProgramEnd): readonly AdapterFact[] => program.ended(end),
+      };
     },
   };
   return { ...adapter, reader };

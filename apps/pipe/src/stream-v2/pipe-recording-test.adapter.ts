@@ -123,7 +123,10 @@ function recordedSource(frames: readonly PipeStreamV2Frame[], spec: unknown): So
   return { catalog: catalogOfFrame(header, frames.find((frame) => frame.kind === "fact")?.revision) };
 }
 
-async function testRecording(args: readonly string[]): Promise<0 | 1 | 2> {
+async function testRecording(
+  args: readonly string[],
+  signals: ReadonlyMap<string, number>,
+): Promise<0 | 1 | 2> {
   const [kind, , name, path, flag] = args;
   if (name === undefined || path === undefined || (flag !== undefined && flag !== "--conformance")) {
     process.stderr.write("usage: seatd-pipe adapter|translator test PROFILE RECORDING [--conformance]\n");
@@ -149,7 +152,7 @@ async function testRecording(args: readonly string[]): Promise<0 | 1 | 2> {
       if (kind === "adapter") {
         conformance(
           adapter,
-          await new Replay(adapter, trace.actor).replay(trace.frames),
+          await new Replay(adapter, trace.actor, signals).replay(trace.frames),
           flag === "--conformance",
         );
       } else {

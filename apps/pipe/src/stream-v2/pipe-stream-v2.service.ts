@@ -203,7 +203,6 @@ function streamChildren(
   const run: StreamRun = {
     events: options.events,
     reader,
-    isRead: reader !== undefined,
     signals: options.signals,
     processes: options.processes,
     processEvents: options.processEvents,

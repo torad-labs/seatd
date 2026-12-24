@@ -163,7 +163,9 @@ matching fact after `after` (exclusive sequence, default zero). On a loop the sa
 continues after its last match. Two nodes and two runs each have independent cursors.
 The output contains `source`, `seq`, `child`, `at`, `fact`, `evidence` and `payload`.
 A process exit is evidence of that process exiting, **not** proof that every process
-exited or the build passed. Check the child, PID, code and coverage. An observer never
+exited or the build passed. Check the child, PID, code and coverage. To wait for the end of a program that an adapter
+reads, observe `launcherClosed`, which comes once and last ([adapters](pipe-adapters-v2.md)): the program's own
+`processExited` fact before it has its code. An observer never
 reserves a worker, writes input, answers a prompt, drains, stops or archives the pipe.
 An incomplete capture, wrong binding or closure before a match fails the attempt. The
 normal deadline, retry and intervention rules apply. Cancellation stops only the read.

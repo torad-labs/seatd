@@ -2,12 +2,12 @@ import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types"
 import type { JsonRecord } from "../../acp/acp.types.ts";
 import { parseJsonRecordLine, recordField } from "../../acp/acp-json.policy.ts";
 import { type ActivityEdge, barriers } from "../../actions-v2/drain-barriers.machine.ts";
+import type { Processes } from "../launched-processes.service.ts";
 import { accepted, refused } from "../pipe-adapter.service.ts";
 import type { DriverAction, DriverResult, ProgramOutput } from "../pipe-adapter.types.ts";
 import type { Evidence } from "../pipe-evidence.service.ts";
 import { framed, Lines } from "../pipe-lines.policy.ts";
 import { type ConnectionOptions, Entities } from "./rpc-entities.service.ts";
-import type { Processes } from "./rpc-process.service.ts";
 import { Conversation } from "./rpc-turns.service.ts";
 
 type Reply = (result: JsonRecord | undefined, error: JsonRecord | undefined) => void;

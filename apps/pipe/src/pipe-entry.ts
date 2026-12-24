@@ -50,7 +50,7 @@ function sayStarterMismatch(args: readonly string[]): void {
 const SOURCE_PREFIX = 3;
 async function streamCommand(args: readonly string[]): Promise<number | undefined> {
   if ((args[0] === "adapter" || args[0] === "translator") && args[1] === "test") {
-    return await testRecording(args);
+    return await testRecording(args, pipeHost().signals);
   }
   if (args[0] === "adapter" && args[1] === "build") {
     return await buildAdapterCommand(args.slice(2));

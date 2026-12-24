@@ -299,6 +299,26 @@ the journal records the two. For a declarative or JSONL adapter that only reads,
 so a progress bar that redraws one line is read as it goes. The unfinished last line of an output that was cut is not
 read.
 
+What a program prints doesn't say for certain that it ended, or how. Its launcher knows, and records it for an adapter
+that only reads when the catalog has all four facts of `process@1`: `processStarted`, `processExited`, `outputClosed`
+and `launcherClosed`. They are about the program itself, not about what it starts. A program that a signal ended has the
+exit code a shell gives it, 128 and the signal's number. `launcherClosed` is the last fact and comes once, so a workflow
+can wait for it.
+
+A declarative adapter can add facts of its own there, with `atEnd` beside `rules`: a list of `name`, `evidence` and
+`payload`, filled in from `{process}`, `{code}` and `{elapsedMs}`, the time from the start to the exit. They come right
+before `launcherClosed`, and only when both outputs were read to their end.
+
+```json
+"atEnd": [
+  {"name": "progress", "evidence": "process", "payload": {"metric": "finished", "value": 1}},
+  {"name": "usage", "evidence": "process", "payload": {
+    "quantity": "{elapsedMs}", "unit": "ms", "scope": "{process}",
+    "measurement": "time", "mode": "incremental", "provenance": "elapsed"
+  }}
+]
+```
+
 ## Writing an adapter in TypeScript
 
 `@seatd/pipe-adapter` has the types and a runner for an executable adapter. The runner gives you whole
