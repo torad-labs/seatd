@@ -62,6 +62,14 @@ interface WriteFailure {
   readonly isPersistent: boolean;
 }
 
+/** Whether the disk has to have a frame before anybody reads it: a power cut then takes nothing somebody acted on. */
+function isSyncedFirst({ options }: LiveJournalStore, frame: PipeStreamV2Body): boolean {
+  if (options.isRequired === false || UNSYNCED.has(frame.kind)) {
+    return false;
+  }
+  return frame.kind !== "fact" || !UNSYNCED_FACTS.has(frame.fact);
+}
+
 /** Why the frame is not in the file, or nothing once it is. */
 function writeFrameBytes(
   store: LiveJournalStore,
@@ -76,7 +84,7 @@ function writeFrameBytes(
       filePath: store.paths.journalFile,
       writeChunk: (slice: Uint8Array): number => writeSync(store.fd, slice),
     });
-    if (!(UNSYNCED.has(frame.kind) || (frame.kind === "fact" && UNSYNCED_FACTS.has(frame.fact)))) {
+    if (isSyncedFirst(store, frame)) {
       fsyncSync(store.fd);
     }
     return undefined;
@@ -112,6 +120,7 @@ function rollWhenFull(store: LiveJournalStore): boolean {
     return false;
   }
   try {
+    // Whatever the record is worth: with a hole between two of its files, none of the journal can be read.
     fsyncSync(fd);
     store.fd = frames.roll(APPEND_FLAGS);
   } catch (error: unknown) {

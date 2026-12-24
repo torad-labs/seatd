@@ -1,5 +1,5 @@
 import { chmodSync, lstatSync, mkdirSync, rmdirSync } from "node:fs";
-import { replacePrivateFile } from "@seatd/host/files/private-file";
+import { type PrivateWrite, replacePrivateFile } from "@seatd/host/files/private-file";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { isJournalHealthKind } from "../../stream-v2/pipe-identity.policy.ts";
@@ -11,6 +11,9 @@ import { readPrivateRecordSync } from "./private-record.adapter.ts";
  * for a durable Pipe Stream v2 journal. Whole metadata files are always replaced atomically through
  * `@seatd/host/files/private-file` so a reader sees either the old receipt or the new one, never a half-file.
  */
+
+/** Whether a program's record waits for the disk, so that a power cut takes nothing of it. */
+type RecordWriting = Pick<PrivateWrite, "isSynced">;
 
 const PRIVATE_DIR_MODE = 0o700;
 const PRIVATE_FILE_MODE = 0o600;
@@ -95,27 +98,38 @@ function createPrivateJournalDir(directory: string): JournalPaths {
   }
 }
 
-function writePrivateJsonAtomic(filePath: string, value: object | number): void {
+/** A workflow needs what its program's record says. Any other program matters more than its record. */
+function writingFor(isRequired: boolean): RecordWriting {
+  return { isSynced: isRequired };
+}
+
+function writePrivateJsonAtomic(filePath: string, value: object | number, writing?: RecordWriting): void {
   const bytes = encoder.encode(`${JSON.stringify(value)}\n`);
   const written = replacePrivateFile(filePath, bytes, {
     mode: PRIVATE_FILE_MODE,
     unique: crypto.randomUUID(),
     isHidden: true,
+    ...writing,
   });
   if (!written.ok) {
     throw new Error(`could not atomically persist ${filePath}: ${String(written.error.cause)}`);
   }
 }
 
-function writeIdentityReceiptSync(identityFile: string, identity: PipeIdentityMapping): void {
-  writePrivateJsonAtomic(identityFile, identity);
+function writeIdentityReceiptSync(
+  identityFile: string,
+  identity: PipeIdentityMapping,
+  writing?: RecordWriting,
+): void {
+  writePrivateJsonAtomic(identityFile, identity, writing);
 }
 
 function writeWatermarksReceiptSync(
   watermarksFile: string,
   watermarks: Readonly<Record<string, PipeConsumerWatermark>>,
+  writing?: RecordWriting,
 ): void {
-  writePrivateJsonAtomic(watermarksFile, watermarks);
+  writePrivateJsonAtomic(watermarksFile, watermarks, writing);
 }
 
 function readIdentityReceiptSync(identityFile: string): PipeIdentityMapping | undefined {
@@ -203,7 +217,7 @@ function readWatermarksReceiptSync(watermarksFile: string): Readonly<Record<stri
   }
 }
 
-export type { JournalPaths };
+export type { JournalPaths, RecordWriting };
 export {
   createPrivateJournalDir,
   IDENTITY_FILE_NAME,
@@ -219,4 +233,5 @@ export {
   writeIdentityReceiptSync,
   writePrivateJsonAtomic,
   writeWatermarksReceiptSync,
+  writingFor,
 };

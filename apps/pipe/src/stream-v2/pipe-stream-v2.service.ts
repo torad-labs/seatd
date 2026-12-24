@@ -4,7 +4,7 @@ import type { AdapterCatalog, AdapterFact } from "@seatd/protocol/pipe-interface
 import { DEFAULT_QUIET_FLUSH_MS } from "@seatd/protocol/pipe-line-framer";
 import type { PipeCatalogFrameBody, PipeStreamV2Body } from "@seatd/protocol/pipe-stream-v2.types";
 import { adapterFactFromFrame, factBodyFromAdapterFact } from "@seatd/protocol/pipe-stream-v2-facts";
-import { writePrivateJsonAtomic } from "../adapters/host-files/pipe-journal-dir.adapter.ts";
+import { writePrivateJsonAtomic, writingFor } from "../adapters/host-files/pipe-journal-dir.adapter.ts";
 import { JournalRetention } from "../adapters/host-files/pipe-journal-retention.adapter.ts";
 import { openPipeJournalFiles } from "../adapters/host-files/pipe-journal-store.adapter.ts";
 import { openPipeStreamV2Socket } from "../adapters/host-files/pipe-stream-v2-socket.adapter.ts";
@@ -132,7 +132,11 @@ function openResources(options: PipeStreamV2Options, retention: JournalRetention
   let managedActions: StreamV2ManagedActions;
   try {
     if (options.parentPid !== undefined && options.parentPid !== null) {
-      writePrivateJsonAtomic(`${options.directory}/launcher.pid`, options.parentPid);
+      writePrivateJsonAtomic(
+        `${options.directory}/launcher.pid`,
+        options.parentPid,
+        writingFor(options.isManaged === true),
+      );
     }
     const { source } = opened.journal.identity();
     opened.journal.updateIdentity({
@@ -248,7 +252,11 @@ function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
   if (options.reader !== undefined) {
     const { catalog, reader: programs } = options.reader;
     reader = new AdapterReader(programs, { ...options, ...published });
-    followUsage({ catalog, journal: opened.journal }, options.directory, options.err);
+    followUsage(
+      { catalog, journal: opened.journal },
+      { directory: options.directory, writing: writingFor(options.isManaged === true) },
+      options.err,
+    );
   }
   const { start, drain } = streamChildren(options, managedActions, reader);
   let isClosed = false;

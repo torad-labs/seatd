@@ -18,10 +18,11 @@ import {
 
 /*
  * Durable filesystem journal for Pipe Stream v2: `journal.ndjson` and its later files, `identity.json` and
- * `watermarks.json`. A frame is written before it is published, so it outlives this process at once. What a reader
- * may act on (facts, actions, outcomes, gaps, the end) is also synced first, and that sync covers all output before
- * it. Output waits for the next one, as do the facts that can come with every line (`said`, `progress`), so a program
- * that prints is not slowed to the speed of the disk's syncs.
+ * `watermarks.json`. A frame is written before it is published, so it outlives this process at once. Where a workflow
+ * acts on the record, what it may act on (facts, actions, outcomes, gaps, the end) is also synced first, and that sync
+ * covers all output before it. Output waits for the next one, as do the facts that can come with every line (`said`,
+ * `progress`), so a program that prints is not slowed to the speed of the disk's syncs. Any other program matters more
+ * than its record and is not made to wait for the disk at all.
  */
 
 function frameOf(

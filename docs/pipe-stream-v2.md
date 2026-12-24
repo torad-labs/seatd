@@ -111,13 +111,19 @@ false without complete containment evidence.
 
 ## Loss and recovery
 
-Frames are written to the file before they are published. Actions, their outcomes, facts, gaps and
-the end are synced to the disk first, since somebody decides by them. Output and process frames are
-not, nor are the facts `said` and `progress`, which can come with every line; the next synced frame covers
-all before it. So a power cut can lose the last of those and nothing else. A full disk does not stop a program:
-live readers and its translator still get every frame, and the journal says what it lacks. A managed
-program is the exception and ends with the reason, since a workflow acts only on what is on record. Child exit is distinct from
-`closed`. The reader reports an unsealed or torn stream as incomplete (exit 2); a
+Frames are written to the file before they are published, so they outlive the launcher. A workflow acts
+only on what is on record, so for a managed program its actions, their outcomes, facts, gaps and the end are
+synced to the disk first. Output and process frames are not, nor are the facts `said` and `progress`, which
+can come with every line; the next synced frame covers all before it. So a power cut can lose the last of
+those and nothing else, and a managed program ends with the reason when the disk is full.
+
+Any other program matters more than its record. A sync can take many seconds while other programs keep the
+disk busy, so none is made for it, except of a full file before the next one begins. The system writes the
+rest out within about half a minute. A power cut can lose what came after that, and `--sources-v2` may pass
+over a launch that began or ended in that time. A full disk does not stop such a program: live readers and its
+translator still get every frame, and the journal says what it lacks.
+
+Child exit is distinct from `closed`. The reader reports an unsealed or torn stream as incomplete (exit 2); a
 range alone cannot certify a whole launch. Check health, gaps and the seal before relying on any
 proof. A `gap` says what is missing in its `reason` and `detail`:
 

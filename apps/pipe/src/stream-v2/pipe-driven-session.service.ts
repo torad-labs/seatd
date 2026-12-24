@@ -2,7 +2,7 @@ import { SCOPE_VARIABLES } from "@seatd/host/scope-variables";
 import type { AdapterCatalog } from "@seatd/protocol/pipe-interfaces.types";
 import { envDenylistOf, isDenied, isSeatdOwnKey, isSeatIdentityKey } from "@seatd/protocol/seatd-environment";
 import type { Environment } from "@seatd/protocol/variable-names";
-import { writePrivateJsonAtomic } from "../adapters/host-files/pipe-journal-dir.adapter.ts";
+import { writePrivateJsonAtomic, writingFor } from "../adapters/host-files/pipe-journal-dir.adapter.ts";
 import type { PipeAdapter } from "../adapters-v2/pipe-adapter.port.ts";
 import { createRelay } from "../pipe/pipe-relay.service.ts";
 import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
@@ -116,7 +116,8 @@ async function session(link: Link, options: Configured): Promise<number> {
   if (adapter !== undefined) {
     driver = new LiveDriver(adapter, stream, { input: live.input, pid: live.pid, isManaged, fail });
     stream.actions.driver.protocol = driver;
-    followUsage({ catalog: adapter.catalog, journal: stream.journal, driver }, options.directory, deps.err);
+    const saved = { directory: options.directory, writing: writingFor(isManaged) };
+    followUsage({ catalog: adapter.catalog, journal: stream.journal, driver }, saved, deps.err);
     await driver.initialize();
   }
   if (!isManaged && handlesInput(options) && translation !== undefined) {
@@ -160,7 +161,7 @@ function saveCatalog({ adapter, directory, isManaged }: Configured, err: (line: 
     return;
   }
   try {
-    writePrivateJsonAtomic(`${directory}/catalog.json`, adapter.catalog);
+    writePrivateJsonAtomic(`${directory}/catalog.json`, adapter.catalog, writingFor(isManaged));
   } catch (error) {
     if (isManaged) {
       throw error;

@@ -28,6 +28,9 @@ import { err, ok, type Result } from "../result.ts";
  * saying once that a power cut could still lose it. On macOS fsync reaches the drive, not its media; the upgrade
  * swap, which needs more, asks its composition for F_FULLFSYNC.
  *
+ * A sync waits for the disk, for seconds while others keep it busy. A caller that has something more urgent to do than
+ * to have its file outlast a power cut asks for none (`isSynced`).
+ *
  * Bun's file API takes no creation mode, truncates in place and cannot refuse an existing file, so this is the
  * `node:fs` exception of 11-bun-native-policy.md, in one file rather than a copy in each app.
  */
@@ -45,10 +48,11 @@ type PrivateFileStep = "write" | "check" | "rename";
 
 /**
  * The new content is in place. `confirmed` when its folder was synced too, so the new name survives a power cut;
- * `unconfirmed` with why the folder could not be synced, when only the file itself is known to be on the disk.
+ * `unconfirmed` with why the folder could not be synced, when only the file itself is known to be on the disk;
+ * `unasked` when the caller wanted neither synced.
  */
 type FolderSync =
-  | { readonly folderSync: "confirmed" }
+  | { readonly folderSync: "confirmed" | "unasked" }
   | { readonly folderSync: "unconfirmed"; readonly cause: unknown };
 
 /**
@@ -72,6 +76,11 @@ interface PrivateWrite {
   readonly unique: string;
   /** The temporary file's name starts with a dot, for a folder another program lists by name. */
   readonly isHidden?: boolean;
+  /**
+   * False leaves it to the system when the file and its name reach the disk, which takes it about half a minute. A
+   * power cut before that can leave the old file, none, or an empty one.
+   */
+  readonly isSynced?: boolean;
 }
 
 interface PrivateReplace extends PrivateWrite {
@@ -126,7 +135,7 @@ function removeOwn(path: string): string | undefined {
 }
 
 /** Sets the mode, writes every byte and syncs the file just made at `descriptor`, closing it either way. */
-function fillAndClose(descriptor: number, bytes: Uint8Array, mode: number): void {
+function fillAndClose(descriptor: number, bytes: Uint8Array, { mode, isSynced }: PrivateWrite): void {
   try {
     fchmodSync(descriptor, mode);
     let offset = 0;
@@ -137,7 +146,9 @@ function fillAndClose(descriptor: number, bytes: Uint8Array, mode: number): void
       }
       offset += written;
     }
-    fsyncSync(descriptor);
+    if (isSynced !== false) {
+      fsyncSync(descriptor);
+    }
   } finally {
     closeSync(descriptor);
   }
@@ -175,7 +186,7 @@ function createTemporary(
     return err({ step: "write", cause, leftover: undefined });
   }
   try {
-    fillAndClose(descriptor, bytes, write.mode);
+    fillAndClose(descriptor, bytes, write);
     return ok(temporary);
   } catch (cause: unknown) {
     return err({ step: "write", cause, leftover: removeOwn(temporary) });
@@ -183,7 +194,10 @@ function createTemporary(
 }
 
 /** Syncs the folder of the file just put in place, saying whether that is confirmed. */
-function syncFolder(path: string): FolderSync {
+function syncFolder(path: string, { isSynced }: PrivateWrite): FolderSync {
+  if (isSynced === false) {
+    return { folderSync: "unasked" };
+  }
   try {
     const descriptor = openSync(folderOf(path), OPEN_FOLDER);
     try {
@@ -299,7 +313,7 @@ function writePrivateFile(
     return err({ step: "write", cause, leftover: removeOwn(staged.value) });
   }
   const leftover = removeOwn(staged.value);
-  return ok(writtenWith(syncFolder(path), leftover));
+  return ok(writtenWith(syncFolder(path, write), leftover));
 }
 
 /**
@@ -325,7 +339,7 @@ function replacePrivateFile(
   } catch (cause: unknown) {
     return err({ step: "rename", cause, leftover: removeOwn(staged.value) });
   }
-  return ok(syncFolder(path));
+  return ok(syncFolder(path, replace));
 }
 
 export type {
