@@ -82,12 +82,19 @@ async function agysIn(root: string): Promise<readonly FakeAgy[]> {
   return agys;
 }
 
-/** Ends every `agy` started from the folder, and removes the folder once nothing writes in it any more. */
+/**
+ * Ends every `agy` started from the folder, and removes the folder once nothing writes in it any more. What an `agy`
+ * started may outlive it by a moment: a hook it asked, whose HOME the folder is, or the shell that writes its log. A
+ * folder something writes in while it is removed is not empty when its turn comes, and is then removed again.
+ */
 async function removeAgyFolder(root: string): Promise<void> {
   // Each ends once its plan is gone.
   await Bun.$`rm -f ${controlOf(root)}/plan.json`.quiet();
   await waitUntil(async () => (await agysIn(root)).length === 0, "the folder's agys ending");
-  await Bun.$`rm -rf ${root}`.quiet();
+  await waitUntil(
+    async () => (await Bun.$`rm -rf ${root}`.quiet().nothrow()).exitCode === 0,
+    "the folder being removed",
+  );
 }
 
 /** What every `agy` started from the folder did, in order. */
