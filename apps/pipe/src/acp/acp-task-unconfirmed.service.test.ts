@@ -124,7 +124,7 @@ test("a Stop that found a command gone retires it once; its first late outcome s
   }
 });
 
-test("a stop that finds an interrupted command gone after its drawer closed draws nothing", () => {
+test("a stop that finds a command gone draws nothing once its drawer has closed, before the stop or within the moment agy is left", async () => {
   const scene = sceneOf();
   const row = interrupted(scene, "call-a");
   scene.drawer.close();
@@ -132,6 +132,15 @@ test("a stop that finds an interrupted command gone after its drawer closed draw
   expect(scene.drawer.endUnconfirmedTask("call-a")).toBe(false);
   expect(endsOf(scene, row)).toEqual([]);
   expect(scene.frames).toHaveLength(drawn);
+
+  const settling = sceneOf({ stopSettleMs: SETTLE_MS });
+  const rows = releasedBesideForeground(settling);
+  expect(settling.drawer.endUnconfirmedTask(taskName(STEP_A))).toBe(false);
+  settling.drawer.close();
+  const drawnAtClose = settling.frames.length;
+  await Bun.sleep(SETTLE_MS * 2);
+  expect(settling.frames).toHaveLength(drawnAtClose);
+  expect(toldGone(settling, rows.released)).toBe(0);
 });
 
 /** A command `agy` left running as a task, and one still in the foreground of the open turn: the task's row. */

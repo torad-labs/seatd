@@ -16,6 +16,7 @@ import { runAcpSession } from "./acp-session.service.ts";
  */
 
 const MODEL = "--model=claude-antigravity--gem-4-neon";
+const OWN_BROWSER: OwnMcpServer = { name: "Claude Browser", transport: "stdio", isDisabled: false };
 
 async function captureCanUseTool(options: {
   readonly mode: string;
@@ -129,13 +130,13 @@ test("each permission card carries only its own server's origin; independent SDK
   }
 });
 
-test("permissions use the same Desktop registration as status when agy names the same server", () => {
+test("permissions name the Desktop registration status does, and an exact server name before a rewritten one", () => {
   const appliedMcp: readonly AppliedMcpServer[] = [
     { name: "Claude Browser", status: "connected", scope: "dynamic", transport: "sdk" },
     { name: "off", status: "disabled", scope: "dynamic", transport: "sdk" },
   ];
   const ownMcpServers: readonly OwnMcpServer[] = [
-    { name: "Claude Browser", transport: "stdio", isDisabled: false },
+    OWN_BROWSER,
     { name: "off", transport: "stdio", isDisabled: false },
   ];
   const context = { appliedMcp, ownMcpServers, permissionMode: "default" };
@@ -147,4 +148,13 @@ test("permissions use the same Desktop registration as status when agy names the
     });
   }
   expect(canUseToolMcpMetadataOf("off", context)).toEqual({});
+  // The person's own server bears the very name Desktop's is rewritten to.
+  const beside = { ...context, ownMcpServers: [{ ...OWN_BROWSER, name: "Claude_Browser" }] };
+  expect(canUseToolMcpMetadataOf("Claude_Browser", beside)).toEqual({
+    mcpServer: { name: "Claude_Browser", source: "user" },
+  });
+  expect(canUseToolMcpMetadataOf("Claude Browser", beside)).toMatchObject({
+    mcpServer: { name: "Claude Browser", source: "sdk" },
+  });
+  expect(canUseToolMcpMetadataOf("unlisted", beside)).toEqual({});
 });

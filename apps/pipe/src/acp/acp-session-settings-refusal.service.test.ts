@@ -90,7 +90,7 @@ test("permission refusals distinguish the kind, its contents and adjacent keys w
     expect(answer.text, words).not.toContain("high");
     expect(leaksIn(answer.text), words).toEqual([]);
     expect(
-      answer.agyCalls.filter((call) => call.method === "session/set_config_option"),
+      answer.agyCalls.filter((call) => call.method === "configure"),
       words,
     ).toEqual([]);
   }

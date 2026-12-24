@@ -173,7 +173,7 @@ test("a path allow needs a matching tool family and a matching plain and resolve
   }
 });
 
-test("a deny on any tool or path wins over allows and folder grants", () => {
+test("a deny or an ask on any tool or path wins over allows and folder grants", () => {
   for (const [name, permissions, facts, expected] of [
     // Deny wins over every allow, and over the folder grant.
     [
@@ -209,6 +209,14 @@ test("a deny on any tool or path wins over allows and folder grants", () => {
       { ...edit("/work/proj/a"), tool: "MultiEdit", ownTool: "MultiEdit" },
       "deny",
     ],
+    // Ask wins over allow: Desktop answers.
+    [
+      "an ask over an allow",
+      { allow: ["Read(//data/**)"], ask: ["Read(//data/**)"] },
+      read("/data/a"),
+      "ask",
+    ],
+    ["an ask over the folder grant", { ask: ["Read"] }, read("/work/proj/a"), "ask"],
   ] as const) {
     expect(verdict(permissions, facts), name).toBe(expected);
   }

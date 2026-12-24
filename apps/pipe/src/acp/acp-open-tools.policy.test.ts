@@ -38,8 +38,9 @@ function cronTool(cron: string, prompt: string): OpenTool {
   });
 }
 
-test("schedule markers never pick the remaining command and only a unique schedule can settle", () => {
+test("schedule markers never pick another open tool and only a unique schedule can settle", () => {
   const open: Map<string, OpenTool> = new Map([
+    ["search", SEARCH],
     ["command", COMMAND],
     ["timer", TIMER],
   ]);

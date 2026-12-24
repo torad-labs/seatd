@@ -90,19 +90,21 @@ test("a named launcher on a host with no process reads is never seen gone: nothi
 
 /*
  * What follows a read the host did not answer, as the next read that it does answer says. The unread read ends
- * nothing; the launcher is read again, and only what the host then says of it decides.
+ * nothing; the launcher is read again, and only what the host then says of it decides. The parent's pid is never
+ * asked of a launcher that said which process it is: a wrapper between the two may end while the launcher lives.
  */
-test("unanswered launcher reads warn once and defer the decision to the first conclusive read", async () => {
+test("unanswered launcher reads warn once and defer the decision to the first conclusive read, though the wrapper ends", async () => {
   for (const { label, answered, gone } of [
     { label: "that very life", answered: known(START), gone: 0 },
     { label: "another life of its pid", answered: known(OTHER_START), gone: 1 },
     { label: "no such process", answered: ABSENT, gone: 1 },
   ]) {
     let answer: Read<ProcessIdentity> = UNREADABLE;
+    let parent = WRAPPER;
     const lines: string[] = [];
     const watch = watchParent({
       pollMs: POLL_MS,
-      ppid: (): number => WRAPPER,
+      ppid: (): number => parent,
       launcher: { pid: LAUNCHER, start: START },
       identity: (): Read<ProcessIdentity> => answer,
       log: (line: string): void => {
@@ -110,6 +112,8 @@ test("unanswered launcher reads warn once and defer the decision to the first co
       },
     });
     const seen = await seenBy(watch);
+    parent = SUBREAPER;
+    await Bun.sleep(SETTLE_MS);
     // Many reads went unanswered: the launcher is not gone for that, and it was said once.
     expect(seen.count, label).toBe(0);
     expect(lines, label).toEqual([
@@ -123,6 +127,7 @@ test("unanswered launcher reads warn once and defer the decision to the first co
   }
 });
 
+/** A watch the test ends when it says. */
 function heldWatch(): { readonly parent: ParentWatch; die(): void } {
   let seen: (() => void) | undefined;
   return {
