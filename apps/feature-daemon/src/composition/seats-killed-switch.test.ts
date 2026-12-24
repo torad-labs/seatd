@@ -128,6 +128,7 @@ describe("a killed pipe seat whose name another seat has by the time its launche
     // Another seat takes the slot, so the name itself is free.
     await seat.world.spawned(spawnRequest("eli-2"));
     expect((await seat.registers(NEXT_PID)).ok).toBe(false);
+    expect(seat.world.logger.lines().map(({ fields }) => fields?.kind)).toContain("adoptKilled");
     expect(seat.isRunning(NEXT_PID)).toBe(false);
     expect(seats.summary(SEAT)).toBeUndefined();
   });
