@@ -496,7 +496,7 @@ paths testable without spinning up an operating system service.
 
 | Machine | What it decides |
 | --- | --- |
-| Seat lifecycle | Goes from `absent` through `spawning` to `live`, or directly to `live` when adopting a held terminal. Handles stops (`killing`) and exits awaiting scope cleanup (`exitedAwaitingScope`). A `settled` or `stuck` seat can become `removed`; `stuck` means scope cleanup failed. |
+| Seat lifecycle | Goes from `absent` through `spawning` to `live`, or directly to `live` when adopting a held terminal. Handles stops (`killing`) and exits awaiting scope cleanup (`exitedAwaitingScope`). A `settled` or `stuck` seat can become `removed`; `stuck` means a stop could not end the scope or the leader. |
 | Daemon lifecycle | Takes the lease, binds the socket and recovers state before reporting readiness. Handles quiescing, draining, shutdown and crashes. |
 | Connection | Handles token authentication, requests, observer streaming, limits and closing the socket. |
 | Attach token | Tracks an attach token's validity and one-time redemption for its seat. |
@@ -562,21 +562,33 @@ it. Systemd removes the seat's scope once nothing is left there. The program is 
 
 - **What ends a seat is the end of its program.** A seat's leader is one life of a pid, the pid and the start the
   kernel gave it, and only a proof that this life ended makes the leader gone (`seat-leader-life.service.ts`,
-  `seat-pipe-leader.service.ts`). Where it runs is never that proof. A later process with the same pid has another
-  start, so it never keeps a seat alive. A pipe seat whose program moved therefore runs on, records the exit its
-  launcher reports, and keeps its name and its slot against a spawn that asks for either.
+  `seat-pipe-leader.service.ts`). Where it runs is never that proof, and a later process with the same pid has another
+  start, so it is never taken for the program. A pipe seat whose program moved therefore runs on, records the exit its
+  launcher reports, and keeps its name and its slot against a spawn that asks for either. Where the host would not
+  give the start as the seat began, the leader is known by its pid alone, and lasts until no process has that pid.
 - **The seat says so.** A `list` row, `seatInfo` and `status` carry `changedScope: true` as their last field while the
   program runs outside the seat's scope, and no field at all otherwise. The CLI adds "changed scope" to the seat's
-  state. The host is asked at each read, so nothing is stored. `seatUsage` gives no figures for such a seat, since
-  the other scope may hold other programs, and the seat's caps no longer hold the program.
+  state. The host is asked at each read, so nothing is stored. The seat's session, its transcript and
+  `seatProcessCheck` are then read from the program and the processes below it. `seatUsage` gives no figures for such a
+  seat, since the other scope may hold other programs, and the seat's caps no longer hold the program.
 - **A stop ends the program where it is.** The seat's scope is stopped first, for whatever stayed in it. The leader
-  is then ended through its own handle: a pipe seat's by `TreeStop`, which hangs up on the program and everything it
-  started, waits the scope's stop timeout, and freezes and kills what is left; a terminal seat's by SIGKILL. The
-  scope the program moved to is never stopped, since it may hold processes that are not the seat's.
-- **After a daemon restart** the launcher registers its program again. The next daemon takes a program it finds
-  outside the scope only when that program started no later than the seat's first episode with that pid and scope,
-  since a process the host gave the pid later has a later start. Any other is refused, and so is a program that
-  replaced the seat's first one before it moved.
+  is then ended through its own handle (`seat-leader-stop.service.ts`): a terminal seat's by SIGKILL, a pipe seat's by
+  `TreeStop`, which hangs up on the program and every process below it, waits the scope's stop timeout, and freezes and
+  kills what is left. The scope the program moved to is never stopped, since it may hold processes that are not the
+  seat's. The tree stop has these limits:
+  - A process whose parent has exited is no longer below the program, so it is not found.
+  - It signals no other seat's program, nor anything below one, since each runs in a scope of its own. A `seatd-pipe`
+    it ends passes the hang-up on to its program, as it does when a scope is stopped.
+  - The scope and then the program may each take the whole stop timeout. A daemon that is stopping gives its seats 15
+    seconds in all, and then kills only the program itself.
+- **A program the daemon cannot end keeps its seat.** One that runs as another user, as under `sudo`, takes no signal
+  from the daemon. The stop fails, is tried again as a scope's is, and leaves the seat `stuck`. The seat holds its name
+  and its slot, and tries again every 30 seconds, until the program ends.
+- **After a daemon restart** the launcher registers its program again. An episode stores the start of its process beside
+  the pid (`episodes.leader_start`), so the next daemon takes a program it finds outside the scope when it is that very
+  process, and refuses any other. It also refuses one its launcher switched to while no daemon ran, whose pid no episode
+  has. A program that left nothing in its seat's scope holds no slot until it is registered, so at a full fleet another
+  spawn may take the slot first.
 
 ## Disposable resource generations
 
