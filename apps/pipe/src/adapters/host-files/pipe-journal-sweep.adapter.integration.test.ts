@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { ofThisPlatform } from "@seatd/host/_platform-tests";
 import { createFlockPathLease } from "@seatd/host/darwin/flock-path-lease.adapter";
 import { createAbstractPathLease } from "@seatd/host/linux/abstract-path-lease.adapter";
@@ -7,12 +7,22 @@ import type { PathLease } from "@seatd/host/path-lease.port";
 import { type PipeTimer, SYSTEM_TIMER } from "../../pipe/pipe-timer.service.ts";
 import { openPipeStreamV2 } from "../../stream-v2/pipe-stream-v2.service.ts";
 import { inFolder, TEXT } from "./_journal-scene.ts";
+import { JournalRetention } from "./pipe-journal-retention.adapter.ts";
 import { openPipeJournalFiles } from "./pipe-journal-store.adapter.ts";
 
 const JOURNALS = 300;
+const SWEEPERS = 3;
+const MINUTE_MS = 60_000;
 const EXIT = 3;
+const PRIVATE = 0o700;
 const TIMEOUT_MS = 60_000;
 const PROGRAM = `echo ready; read x; echo relayed; exit ${EXIT}`;
+
+/** The leases of the host this runs on, held as a launcher holds them. */
+const hostLease = ofThisPlatform({
+  darwin: createFlockPathLease,
+  linux: (): PathLease => createAbstractPathLease({ prefix: "sweep-test-" }),
+});
 
 /** Ended journals of other sources, oldest first, each as its launcher left it: leased once, and let go. */
 function endedJournals(root: string, pathLease: PathLease): string[] {
@@ -36,10 +46,7 @@ test(
   "a program's output and exit are relayed while old journals are being removed",
   async () => {
     await inFolder(async (root) => {
-      const pathLease = ofThisPlatform({
-        darwin: createFlockPathLease,
-        linux: (): PathLease => createAbstractPathLease({ prefix: "sweep-test-" }),
-      })();
+      const pathLease = hostLease();
       const old = endedJournals(root, pathLease);
       const newest = old.at(-1) ?? "";
       const sweeps: (() => void)[] = [];
@@ -94,3 +101,99 @@ test(
   },
   TIMEOUT_MS,
 );
+
+/** Bytes that hold half of these journals. */
+function halfOf(journals: readonly string[]): number {
+  const bytes = journals.flatMap((directory) =>
+    readdirSync(directory).map((name) => statSync(`${directory}/${name}`).size),
+  );
+  return Math.floor(bytes.reduce((sum, size) => sum + size, 0) / 2);
+}
+
+/** Launchers of their own, which all start to sweep one folder at once: how each ended, and what is left. */
+async function sweptBy(
+  sweepers: number,
+  journals: readonly string[],
+  budget: number,
+): Promise<{ readonly exits: number[]; readonly left: number }> {
+  const launchers = Array.from({ length: sweepers }, () =>
+    Bun.spawn([process.execPath, `${import.meta.dir}/_sweeper.ts`, journals.at(-1) ?? "", String(budget)], {
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "inherit",
+    }),
+  );
+  await Promise.all(launchers.map((launcher) => launcher.stdout.getReader().read()));
+  for (const launcher of launchers) {
+    launcher.stdin.end();
+  }
+  const exits = await Promise.all(launchers.map((launcher) => launcher.exited));
+  return { exits, left: journals.filter((directory) => existsSync(directory)).length };
+}
+
+test(
+  "launchers that sweep one folder together remove no more than one would",
+  async () => {
+    await inFolder(async (root) => {
+      const [alone, together] = [`${root}/alone`, `${root}/together`];
+      mkdirSync(alone, { mode: PRIVATE });
+      mkdirSync(together, { mode: PRIVATE });
+      const [first, second] = [endedJournals(alone, hostLease()), endedJournals(together, hostLease())];
+      const budget = halfOf(first);
+      const one = await sweptBy(1, first, budget);
+      expect(one.left).toBeLessThan(JOURNALS);
+      expect(await sweptBy(SWEEPERS, second, budget)).toEqual({ exits: [0, 0, 0], left: one.left });
+    });
+  },
+  TIMEOUT_MS,
+);
+
+test(
+  "what one launcher found answers for the others, until it is old",
+  async () => {
+    await inFolder(async (root) => {
+      const pathLease = hostLease();
+      const journals = endedJournals(root, pathLease);
+      const own = journals.at(-1) ?? "";
+      const budget = halfOf(journals);
+      let now = Date.now();
+      const sweep = async (): Promise<number> =>
+        await new JournalRetention({
+          directory: own,
+          folder: "sources",
+          lease: pathLease,
+          budget: String(budget),
+          now: (): number => now,
+        }).sweep();
+      const kept = await sweep();
+      const left = journals.filter((directory) => existsSync(directory));
+      // More than the folder may hold again, all of it younger than what was left.
+      const added = endedJournals(root, pathLease);
+      expect(await sweep()).toBe(kept);
+      expect(left.every((directory) => existsSync(directory))).toBe(true);
+      now += 10 * MINUTE_MS;
+      await sweep();
+      expect(left.filter((directory) => existsSync(directory))).not.toEqual(left);
+      expect(added.every((directory) => existsSync(directory))).toBe(false);
+    });
+  },
+  TIMEOUT_MS,
+);
+
+test("while another launcher looks through the folder, this one removes nothing and has its answer", async () => {
+  await inFolder(async (root) => {
+    const pathLease = hostLease();
+    const journals = endedJournals(root, pathLease);
+    const other = pathLease.begin(`${root}/sweep`);
+    const retention = new JournalRetention({
+      directory: journals.at(-1) ?? "",
+      folder: "sources",
+      lease: pathLease,
+      budget: "1",
+      now: (): number => Date.now(),
+    });
+    expect(await retention.sweep()).toBe(1);
+    expect(journals.every((directory) => existsSync(directory))).toBe(true);
+    expect(other.ok).toBe(true);
+  });
+});

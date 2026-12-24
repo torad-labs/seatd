@@ -150,6 +150,10 @@ managed. A running one is never removed; when the ended ones were
 not enough it gives up its own oldest files. A managed journal is kept for a day after its last
 change, so a workflow can still read it. A reader whose place is gone starts at the oldest frame kept.
 
+The launchers of one folder share this work: one at a time looks through it, under a lease of the folder,
+and records what each journal may keep in its `sweep.json`. For five minutes that answers for the others
+with the same `SEATD_PIPE_JOURNAL_BYTES`, so journals can hold more than their share until the next look.
+
 ```sh
 seatd-pipe --recover-v2 DIR
 ```
