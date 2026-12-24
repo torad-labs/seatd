@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readdirSync, type Stats, statSync } from "node:fs";
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
@@ -6,6 +6,10 @@ import { CATALOG, inFolder, RUNNER } from "./_driven-scene.ts";
 import { ENTRY, env, framesOf } from "./_managed-launch.ts";
 
 /* What a program waits for the disk to have, which other programs can keep busy for seconds on end. */
+
+// Each runs the launcher from its source, and one fills a journal file, which takes long on a busy machine.
+const TEST_TIMEOUT_MS = 60_000;
+setDefaultTimeout(TEST_TIMEOUT_MS);
 
 const EXIT = 7;
 const TOOK_MS = 70;
@@ -137,17 +141,16 @@ test("the disk has a workflow's record before the program starts, each fact befo
   await inFolder(async (root) => {
     const run = `${root}/run`;
     const args = ["--managed-v2", run, "--name", "worker", "--root", root];
-    // First the program notes the files of its record, and then what the disk had by then.
-    const program = `find run -type f -exec ls -i {} + > files; cp synced before; echo "took ${TOOK_MS} ms"`;
+    // First the program notes the files of its record, whose temporary ones are nothing yet, and then what the disk has.
+    const program = `find run -type f ! -name '*.tmp' -exec ls -i {} + > files; cp synced before; echo "took ${TOOK_MS} ms"`;
     const extra = managedBy(JSON.stringify(TIMED));
     const { ran, syncs } = await onNotedDisk(root, [...args, "--", "/bin/sh", "-c", program], extra);
 
     expect(ran).toEqual({ code: 0, signal: null });
     const files = (await Bun.file(`${root}/files`).text()).trimEnd().split("\n");
-    const before = await marksIn(`${root}/before`);
-    expect(before.map(({ ino }) => ino)).toEqual(
-      expect.arrayContaining(files.map((line) => Number.parseInt(line, 10))),
-    );
+    expect(files.length).toBeGreaterThan(1);
+    const before = new Set((await marksIn(`${root}/before`)).map(({ ino }) => ino));
+    expect(files.filter((line) => !before.has(Number.parseInt(line, 10)))).toEqual([]);
 
     const journal = `${run}/journal.ndjson`;
     const facts = await lengthsWithFacts(journal);
