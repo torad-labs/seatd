@@ -1,16 +1,18 @@
 import { afterAll, expect, test } from "bun:test";
+import { ownGroup as ownJob } from "./_acp-job-probe.adapter.ts";
 import { ownGroup } from "./_acp-launch-witness-scene.ts";
 import { startShell } from "./_acp-owned-groups.ts";
 import { type End, endEach, endOwned, type Killer, ownChild, waitFor } from "./_acp-owned-processes.ts";
 import { isExitedUnreaped, isOver, KEEPS_AN_EXITED_CHILD, pidSaidBy } from "./_acp-unreaped-processes.ts";
 
 /*
- * How a test ends a process group it owns (`ownGroup`, `_acp-launch-witness-scene.ts`), asked of real groups the test
- * itself started. The group is sent SIGKILL while its leader is not known to have ended. A system that refuses the
- * signal has ended nothing by it: the refusal is taken for an end only when the system's own process table shows no
- * process of the group that still runs. That is how macOS answers for a group whose processes have all exited and
- * are not yet reaped, where Linux takes the signal. A refusal with a process of the group still running is said,
- * never dropped: a process a test could not end is a leak.
+ * How a test ends a process group it owns (`ownGroup`, `_acp-launch-witness-scene.ts`, and the one that ends a product
+ * test's jobs, `_acp-job-probe.adapter.ts`), asked of real groups the test itself started. The group is sent SIGKILL
+ * while its leader is not known to have ended. A system that refuses the signal has ended nothing by it: the refusal
+ * is taken for an end only when the system's own process table shows no process of the group that still runs. That is
+ * how macOS answers for a group whose processes have all exited and are not yet reaped, where Linux takes the signal.
+ * A refusal with a process of the group still running is said, never dropped: a process a test could not end is a
+ * leak.
  */
 
 afterAll(endOwned);
@@ -48,6 +50,17 @@ test("a group whose every process has exited and is not yet reaped is ended with
   const { group, end } = await exitedGroup();
   try {
     expect(ownGroup(process, unseen(group))).not.toThrow();
+    expect(isExitedUnreaped(group)).toBe(true);
+  } finally {
+    end();
+  }
+});
+
+test("a job whose every process has exited and is not yet reaped is ended with no failure too", async () => {
+  const { group, end } = await exitedGroup();
+  try {
+    // A job is known by what its command line names. One that has exited has none, and is listed by its number alone.
+    expect(ownJob(group, String(group))).not.toThrow();
     expect(isExitedUnreaped(group)).toBe(true);
   } finally {
     end();

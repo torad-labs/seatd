@@ -1,3 +1,4 @@
+import { signalOwnGroup } from "@seatd/host/_own-group";
 import { type End, endOwned, own } from "./_acp-owned-processes.ts";
 
 /*
@@ -125,15 +126,8 @@ function isOwnGroup(pgid: number, mark: string): boolean {
 
 /** Ends a whole group the test started; a group already gone, or no longer the test's, is left alone. */
 function killGroup(pgid: number, mark: string): void {
-  if (!isOwnGroup(pgid, mark)) {
-    return;
-  }
-  try {
-    process.kill(-pgid, "SIGKILL");
-  } catch (error: unknown) {
-    if (errorCodeOf(error) !== NO_SUCH_PROCESS) {
-      throw error;
-    }
+  if (isOwnGroup(pgid, mark)) {
+    signalOwnGroup(process, pgid, "SIGKILL");
   }
 }
 

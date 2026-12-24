@@ -1,3 +1,4 @@
+import { signalOwnGroup } from "@seatd/host/_own-group";
 import { isObject, type Json, type JsonObject, snakeCased } from "./_acp-fake-agy-json.ts";
 
 /*
@@ -214,7 +215,7 @@ function isGroupThere(leader: number): boolean {
 }
 
 function killGroup(leader: number): void {
-  process.kill(-leader, "SIGKILL");
+  signalOwnGroup(process, leader, "SIGKILL");
 }
 
 /** Ends the program as a crash would, once the cue that asked for it has been answered. */

@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { hasNoneRunning } from "@seatd/host/_own-group";
 import type { ProcessFacts, Read } from "@seatd/host/process-facts.port";
 import { hostProcesses } from "../composition/platform.ts";
 import { stopNamed, stopsUnder } from "./_acp-launch-stops-scene.ts";
@@ -14,7 +15,7 @@ import {
   type Scene,
 } from "./_acp-launch-witness-scene.ts";
 import { endOwned, ownChild, ownFolder, waitFor } from "./_acp-owned-processes.ts";
-import { hasNoneRunning, isExitedUnreaped, isOver, pidSaidBy, stateOf } from "./_acp-unreaped-processes.ts";
+import { isExitedUnreaped, isOver, pidSaidBy, stateOf } from "./_acp-unreaped-processes.ts";
 import type { WitnessLaunches } from "./acp-command-stop.adapter.ts";
 
 /*
