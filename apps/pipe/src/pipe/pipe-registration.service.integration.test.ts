@@ -70,6 +70,7 @@ test("takes a full fleet's capacity refusal as final, and asks seatd no more", a
     await Bun.sleep(SEVERAL_RECONNECTS_MS);
     expect(daemon.sent("pipeSpawn")).toHaveLength(2);
     expect(lines.some((line) => line.includes("retrying"))).toBe(false);
+    expect(host.started[0]?.signals).toEqual([]);
 
     host.started[0]?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);

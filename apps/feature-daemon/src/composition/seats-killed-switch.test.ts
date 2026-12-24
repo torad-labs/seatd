@@ -219,6 +219,7 @@ describe("a killed pipe seat whose launcher starts a program before the kill's o
     await stop.answer();
     await killed;
     expect(seat.isRunning(BACK_PID)).toBe(false);
+    expect(await recordedEnd(seat)).toBe("killed");
   });
 });
 
