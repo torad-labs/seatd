@@ -1,3 +1,4 @@
+import { ACP_LAUNCH_HOOK_FLAG } from "../pipe/pipe-model-launch.policy.ts";
 import { CONTROL_VARIABLE, FAKE_AGY_PROGRAM } from "./_acp-fake-agy.adapter.ts";
 import type { FakeAgyCue, FakeAgyPlan } from "./_acp-fake-agy-wire.adapter.ts";
 import { waitUntil } from "./_acp-wait.ts";
@@ -11,6 +12,8 @@ import { arrayField, isJsonRecord, parseJsonRecordLine, stringField } from "./ac
  */
 
 const ANNOUNCED = new Bun.Glob("agy-*.json");
+/** How often the process table is read while a hook ends. */
+const HOOK_POLL_MS = 20;
 
 interface Announcement {
   readonly pid: number;
@@ -82,11 +85,24 @@ async function agysIn(root: string): Promise<readonly FakeAgy[]> {
   return agys;
 }
 
-/** Ends every `agy` started from the folder, and removes the folder once nothing writes in it any more. */
+/** Whether a hook that an `agy` started from the folder asked still runs: its command line names the folder. */
+async function isHookThere(root: string): Promise<boolean> {
+  const commandLines = (await Bun.$`ps -A -ww -o args=`.text()).split("\n");
+  return commandLines.some((line) => line.includes(ACP_LAUNCH_HOOK_FLAG) && line.includes(root));
+}
+
+/**
+ * Ends every `agy` started from the folder, and removes the folder once nothing writes in it any more. A hook outlives
+ * the `agy` that asked it, and the folder is its HOME: Bun, which runs it, keeps a cache there. It ends by itself, with
+ * no translator left to answer it.
+ */
 async function removeAgyFolder(root: string): Promise<void> {
   // Each ends once its plan is gone.
   await Bun.$`rm -f ${controlOf(root)}/plan.json`.quiet();
   await waitUntil(async () => (await agysIn(root)).length === 0, "the folder's agys ending");
+  await waitUntil(async () => !(await isHookThere(root)), "the folder's hooks ending", {
+    pollMs: HOOK_POLL_MS,
+  });
   await Bun.$`rm -rf ${root}`.quiet();
 }
 
