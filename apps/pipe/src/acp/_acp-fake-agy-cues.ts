@@ -20,12 +20,13 @@ function stateOf(world: World): JsonObject {
   };
 }
 
-/** A cue for what the model or a task of it does. */
+/** A cue for what the model or a task of it does. The model speaks or calls once the hooks before it are answered. */
 async function runModelCue(world: World, cue: JsonObject): Promise<JsonObject | undefined> {
   const kind = textOf(cue, "cue");
   const text = textOf(cue, "text") ?? "";
   const step = numberOf(cue, "step");
   if (kind === "say") {
+    await world.turn;
     say(world, text);
     return {};
   }
@@ -35,6 +36,7 @@ async function runModelCue(world: World, cue: JsonObject): Promise<JsonObject | 
     return {};
   }
   if (kind === "call") {
+    await world.turn;
     const call = {
       id: textOf(cue, "callId") ?? "",
       name: textOf(cue, "name") ?? "",
