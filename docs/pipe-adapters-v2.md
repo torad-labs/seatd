@@ -296,8 +296,9 @@ started, and a managed one, keep the launch they have.
 
 Many test runners report on stderr, as `bun test` does. A declarative adapter that only reads can have that output
 too, with `"shouldReadStderr": true` beside `rules`. Each output keeps its own lines, and the facts come in the order
-the journal records the two. For an adapter that only reads, a line also ends at a carriage return, so a progress bar
-that redraws one line is read at each drawing. The unfinished last line of an output that was cut is not read.
+the journal records the two. For a declarative or JSONL adapter that only reads, a line also ends at a carriage return,
+so a progress bar that redraws one line is read as it goes. The unfinished last line of an output that was cut is not
+read.
 
 ## Writing an adapter in TypeScript
 

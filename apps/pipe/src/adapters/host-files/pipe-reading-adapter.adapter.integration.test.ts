@@ -160,6 +160,27 @@ test("a program that redraws one line is read at each drawing, and its replay fi
   });
 });
 
+const BESIDE = `printf '1 done\\r' >&2; read -r word; echo '2 pass'; read -r word; printf '3 done\\r' >&2`;
+test("the facts of a line that is redrawn and of the other output come in the order of the journal", async () => {
+  await inFolder(async (root) => {
+    const program = start(root, BESIDE);
+    const heard = program.stderr.getReader();
+    let words = "";
+    while (!words.includes("done")) {
+      words += new TextDecoder().decode((await heard.read()).value);
+    }
+    // At once, as the journal keeps the start of a line for a moment.
+    program.stdin.write("on\non\n");
+    expect(await program.exited).toBe(0);
+    expect(measured(root)).toEqual([
+      { metric: "done", value: 1 },
+      { metric: "pass", value: 2 },
+      { metric: "done", value: 3 },
+    ]);
+    expect(await replayed(root)).toEqual({ code: 0, said: "" });
+  });
+});
+
 test("an adapter that does not ask for stderr is not given it", async () => {
   await inFolder(async (root) => {
     const { shouldReadStderr: _, ...adapter } = TESTS;
