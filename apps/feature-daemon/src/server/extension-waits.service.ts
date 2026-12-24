@@ -23,7 +23,11 @@ interface SessionState {
 function seatViewOf(features: WaitFeatures, seat: SeatName): SeatView {
   const row = features.seats.summary(seat);
   if (row === undefined || !features.seatChanges.hasCommittedRun(seat)) {
-    return { seat, state: "absent", pid: undefined, episodeLabel: undefined, exit: undefined };
+    const runless = { seat, pid: undefined, episodeLabel: undefined, exit: undefined };
+    if (features.seats.isAttachable(seat)) {
+      return { ...runless, state: "starting" };
+    }
+    return { ...runless, state: "absent" };
   }
   let state: SeatView["state"] = "running";
   if (row.hasExited) {

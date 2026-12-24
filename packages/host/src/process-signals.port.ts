@@ -61,12 +61,13 @@ export interface ProcessSignals {
   presenceOf(target: ExactProcess | PidOnly): Presence;
   /** Sends `signal` to that life, and to nothing else: checked against its start in the same turn as the signal. */
   signal(target: ExactProcess, signal: string): Delivery;
-  /** Whether the system has a process group of this number, asked with a signal that is none. */
+  /** Whether the system has a process group of this number, asked with a signal that is none; 1 is `unknown`. */
   groupPresenceOf(pgid: number): GroupPresence;
   /**
    * Sends `signal` to the group, reached through any live member of it: the leader may have exited, reaped or not, and
    * its children still hold the group. `gone` when the group has no live member, or when another life holds the
-   * leader's number (which no process can be given while the group still has a member); nothing is sent then.
+   * leader's number (which no process can be given while the group still has a member); nothing is sent then. Group 1
+   * is `unknown` and is sent nothing, as kill(2) takes its number for every process (`isGroupNumber`, kill-answers.ts).
    */
   signalGroup(group: ProcessGroup, signal: string): Delivery;
 }

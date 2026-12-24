@@ -278,9 +278,9 @@ test("a pipe seat contributes no text and a waiting reader sees precisely the re
       daemon,
       async () => {
         const { seats } = unwrap(await daemon.host.list());
-        return seats.find((row) => row.seat === SEAT && row.isPipe && row.pid !== undefined);
+        return seats.find((row) => row.seat === SEAT && row.isPipe);
       },
-      { what: "the pipe seat's run" },
+      { what: "the pipe seat" },
     );
     child.stdin.write("private-pipe-text\n");
     const task = await enable(daemon, SEAT);

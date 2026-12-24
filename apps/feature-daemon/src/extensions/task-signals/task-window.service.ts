@@ -24,6 +24,19 @@ const DISABLED = err({
   reason: "task signals are not enabled for this run",
 } as const);
 
+/** An event of the task, with a fresh id and dated now. */
+function eventOf(source: { uuid(): string; now(): number }, task: Task, detail: JsonObject): JsonObject {
+  return {
+    source: "seatd",
+    [TASK_KEYS.event]: source.uuid(),
+    [TASK_KEYS.timestamp]: source.now(),
+    [TASK_KEYS.episode]: task.episode,
+    [TASK_KEYS.task]: task.id,
+    role: task.role,
+    ...detail,
+  };
+}
+
 function publishBatch(task: Task, events: JsonObject[]): Reply {
   const reply = readTaskSignalReply({ events });
   if (!reply.ok || events.length === 0) {
@@ -99,4 +112,4 @@ function unlink(tasks: Map<SeatName, Task>, parent: Task): void {
 }
 
 export type { Task };
-export { DISABLED, eventsAfter, forget, publish, publishBatch, unlink };
+export { DISABLED, eventOf, eventsAfter, forget, publish, publishBatch, unlink };

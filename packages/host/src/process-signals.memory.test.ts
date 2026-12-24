@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { processSignalsContract, type SignalChild, type SignalWorld } from "./process-signals.contract.ts";
 import { createProcessSignalsMemory, type ProcessSignalsMemory } from "./process-signals.memory.ts";
+import type { GroupLeader } from "./process-signals.port.ts";
 
 /** The pid the memory world's first process gets after this one, and the first process, another user's. */
 const FIRST_PID = 1000;
@@ -100,5 +101,24 @@ describe("what only the memory host can stage", () => {
       expect(host.signalGroup(group, "SIGTERM"), label).toBe("sent");
       expect(host.sent, label).toEqual([{ target: "group", id: FIRST_PID, signal: "SIGTERM" }]);
     }
+  });
+
+  // Here and not in the contract, which the running kernel answers too: were the rule ever lost, asking a real host
+  // this would end everything its user runs.
+  test("group 1 is unknown and is sent nothing, whatever is known of its leader", () => {
+    const host = createProcessSignalsMemory();
+    const { start } = host.run(INIT_PID);
+    const leaders: readonly GroupLeader[] = [
+      { kind: "life", start },
+      { kind: "child", isReaped: false },
+      { kind: "child", isReaped: true },
+      { kind: "unread" },
+    ];
+    for (const leader of leaders) {
+      const label = JSON.stringify(leader);
+      expect(host.signalGroup({ pgid: INIT_PID, leader }, "SIGKILL"), label).toBe("unknown");
+    }
+    expect(host.groupPresenceOf(INIT_PID)).toBe("unknown");
+    expect(host.sent).toEqual([]);
   });
 });

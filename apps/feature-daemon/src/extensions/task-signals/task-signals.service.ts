@@ -24,6 +24,7 @@ import { activity, exitStatus, fleetOutcome, observationsAt, prompts } from "./t
 
 import {
   DISABLED,
+  eventOf,
   eventsAfter,
   forget,
   publish,
@@ -34,6 +35,8 @@ import {
 
 type Enable = Extract<TaskSignalRequest, { action: "enable" }>;
 type Reply = ParseResult<JsonObject>;
+
+const NOT_RUNNING = err({ code: "UNKNOWN_SEAT", reason: "task signals require a running seat" } as const);
 
 type Seats = Pick<FeatureServices["seats"], "seatOf" | "liveRun" | "isAlive" | "exitedFacts">;
 
@@ -64,18 +67,6 @@ function target(args: JsonObject | undefined): SeatName | undefined {
   return undefined;
 }
 
-function eventOf(runs: Pick<Runs, "now" | "uuid">, task: Task, detail: JsonObject): JsonObject {
-  return {
-    source: "seatd",
-    [TASK_KEYS.event]: runs.uuid(),
-    [TASK_KEYS.timestamp]: runs.now(),
-    [TASK_KEYS.episode]: task.episode,
-    [TASK_KEYS.task]: task.id,
-    role: task.role,
-    ...detail,
-  };
-}
-
 function finishRun(
   state: State,
   task: Task,
@@ -103,7 +94,7 @@ function enable(state: State, seat: SeatName, request: Enable): Reply {
   const { runs, tasks } = state;
   const generation = runs.liveRun(seat);
   if (generation === undefined) {
-    return err({ code: "UNKNOWN_SEAT", reason: "task signals require a running seat" });
+    return NOT_RUNNING;
   }
   if (tasks.has(seat)) {
     return err({ code: "BACKEND_DENIED", reason: "disable this run before enabling another task" });
@@ -152,11 +143,8 @@ function enable(state: State, seat: SeatName, request: Enable): Reply {
 function change(
   state: State,
   seat: SeatName,
-  request: Exclude<TaskSignalRequest, { action: "events" }>,
+  request: Exclude<TaskSignalRequest, { action: "enable" | "events" }>,
 ): Reply {
-  if (request.action === "enable") {
-    return enable(state, seat, request);
-  }
   const { tasks, runs } = state;
   const task = tasks.get(seat);
   if (request.action === "disable") {
@@ -197,6 +185,19 @@ function extensionOf(state: State): VerbExtension {
       return err("invalid task signal seat");
     }
     const request = parsed.value;
+    if (request.action === "enable") {
+      return ok({
+        wait: async (_caller: Principal, waits: ExtensionWaits): Promise<Reply> => {
+          const seat = runs.seatOf(name);
+          // A starting seat is already listed and alive, so its caller is answered once its launch is.
+          const launch = await waits.seat(seat, (view) => view.state !== "starting");
+          if (launch.kind === "ended") {
+            return NOT_RUNNING;
+          }
+          return enable(state, seat, request);
+        },
+      });
+    }
     if (request.action === "events") {
       return ok({
         wait: async (_caller: Principal, waits: ExtensionWaits): Promise<Reply> => {

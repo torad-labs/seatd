@@ -64,6 +64,14 @@ export function isProcessNumber(pid: number): boolean {
 }
 
 /**
+ * Whether kill(2) can be asked of the group `pgid`. It is given a group as its number negated, and -1 means every
+ * process this user may signal, so it can never be asked of group 1.
+ */
+export function isGroupNumber(pgid: number): boolean {
+  return isProcessNumber(pgid) && pgid > 1;
+}
+
+/**
  * Whether `target` is still there, from the system's answer to the existence test and, when it has a process of the
  * number, one read of that process's start. A target known by its pid alone is never `alive`. A start that differs is
  * another life: `gone`. A process the system has but the host's table shows no live row of is `gone` where the table
