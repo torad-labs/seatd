@@ -1,3 +1,4 @@
+import { isEndedState } from "@seatd/host/_own-group";
 import { owning } from "./_acp-owned-processes.ts";
 import { PREFIX } from "./_acp-product-build-folder.adapter.ts";
 import { type Ending, waitUntil } from "./_acp-wait.ts";
@@ -84,14 +85,14 @@ async function claimer(root?: string, env: Readonly<Record<string, string>> = {}
   return { process: child, folder, helper: await helperOf(child.pid) };
 }
 
-/** Whether `pid` is gone, or ended and only waiting to be reaped. */
+/** Whether `pid` is gone or has ended. */
 function hasEnded(pid: number): boolean {
   const looked = Bun.spawnSync(["ps", "-o", "stat=", "-p", String(pid)], {
     stdout: "pipe",
     stderr: "ignore",
   });
   const state = looked.stdout.toString().trim();
-  return state.length === 0 || state.startsWith("Z");
+  return state.length === 0 || isEndedState(state);
 }
 
 /**

@@ -1,13 +1,14 @@
 import { isGroupNumber } from "./kill-answers.ts";
 
 /*
- * How a test signals a process group it started, on Linux and macOS alike. macOS refuses a signal to a group whose
- * processes have all exited and are not yet reaped (`EPERM`), as a group killed a moment ago is, where Linux takes it.
- * It gives the same answer for a group with a process of somebody else's, so what the refusal means is read from the
- * system's process table.
+ * How a test signals a process group it started, on Linux and macOS alike, and which processes it takes as ended. Once
+ * every process of a group has begun to exit, and until the last is reaped, macOS refuses the group a signal (`EPERM`)
+ * where Linux takes it: a cleanup meets that in a group killed a moment ago. macOS answers the same for a group with a
+ * process of somebody else's, so what the refusal means is read from the system's process table.
  */
 
-const EXITED_STATE = /^Z/u;
+/** Exited and not yet reaped (`Z`), or, as macOS alone says after the first letter, still exiting (`E`). */
+const ENDED_STATE = /^Z|E/u;
 const BLANKS = /\s+/u;
 
 /** What sends a test's signals: its own `process`, or a stand-in that answers as a system would. */
@@ -22,10 +23,14 @@ function codeOf(error: unknown): string | undefined {
   return undefined;
 }
 
+/** Whether `state`, as `ps -o stat=` gives it, is of a process that has ended: it runs nothing more. */
+function isEndedState(state: string): boolean {
+  return ENDED_STATE.test(state);
+}
+
 /**
  * Whether the system's process table, read whole, shows no process of the group that still runs: every process it
- * lists for the group has exited and waits to be reaped, or it lists none. A table that could not be read shows
- * nothing, and is no answer.
+ * lists for the group has ended, or it lists none. A table that could not be read shows nothing, and is no answer.
  */
 function hasNoneRunning(pgid: number): boolean {
   const listed = Bun.spawnSync(["ps", "-A", "-o", "pgid=", "-o", "stat="], {
@@ -40,7 +45,7 @@ function hasNoneRunning(pgid: number): boolean {
     .split("\n")
     .map((line) => line.trim().split(BLANKS))
     .filter(([group]) => group === String(pgid))
-    .every(([, state]) => EXITED_STATE.test(state ?? ""));
+    .every(([, state]) => isEndedState(state ?? ""));
 }
 
 /**
@@ -63,4 +68,4 @@ function signalOwnGroup(host: Killer, pgid: number, signal: string): void {
   }
 }
 
-export { hasNoneRunning, signalOwnGroup };
+export { hasNoneRunning, isEndedState, signalOwnGroup };
