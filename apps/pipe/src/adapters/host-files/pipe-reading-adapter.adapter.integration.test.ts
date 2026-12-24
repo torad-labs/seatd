@@ -167,10 +167,14 @@ test("the facts of a line that is redrawn and of the other output come in the or
     const heard = program.stderr.getReader();
     let words = "";
     while (!words.includes("done")) {
-      words += new TextDecoder().decode((await heard.read()).value);
+      const { done, value } = await heard.read();
+      expect(done).toBe(false);
+      words += new TextDecoder().decode(value);
     }
     // At once, as the journal keeps the start of a line for a moment.
-    program.stdin.write("on\non\n");
+    program.stdin.write("on\n");
+    await said(root, "2 pass");
+    program.stdin.write("on\n");
     expect(await program.exited).toBe(0);
     expect(measured(root)).toEqual([
       { metric: "done", value: 1 },
