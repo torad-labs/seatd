@@ -88,6 +88,18 @@ function measured(root: string): unknown[] {
   });
 }
 
+/** Reads the recording again. It ends well, and in silence, when that gives the facts the recording has. */
+async function replayed(root: string): Promise<{ readonly code: number; readonly said: string }> {
+  const profile = `${root}/profile.json`;
+  await Bun.write(profile, JSON.stringify({ pipeAdapter: TESTS }));
+  const replay = Bun.spawn([process.execPath, ENTRY, "adapter", "test", profile, `${root}/run`], {
+    env,
+    stdout: "ignore",
+    stderr: "pipe",
+  });
+  return { code: await replay.exited, said: await new Response(replay.stderr).text() };
+}
+
 /** Each of its lines waits for a word, so that the order of the two outputs is the script's. */
 const BOTH = `read -r word; echo "got $word"; echo "3 pass"
   read -r word; printf '1 fa' >&2
@@ -122,17 +134,29 @@ test("a program is read on both its outputs while its caller has them and its in
       { metric: "files", value: 6 },
     ]);
 
-    const profile = `${root}/profile.json`;
-    await Bun.write(profile, JSON.stringify({ pipeAdapter: TESTS }));
-    const replay = Bun.spawn([process.execPath, ENTRY, "adapter", "test", profile, `${root}/run`], {
-      env,
-      stdout: "ignore",
-      stderr: "pipe",
-    });
-    expect({ code: await replay.exited, said: await new Response(replay.stderr).text() }).toEqual({
-      code: 0,
-      said: "",
-    });
+    expect(await replayed(root)).toEqual({ code: 0, said: "" });
+  });
+});
+
+const REDRAWN = "for n in 1 2; do printf '%s done\\r' $n; read -r word; done; printf '6 files'";
+test("a program that redraws one line is read at each drawing, and its replay finds the same", async () => {
+  await inFolder(async (root) => {
+    const program = start(root, REDRAWN);
+    const read: unknown[] = [];
+    for (const value of [1, 2]) {
+      await said(root, `${value} done`);
+      read.push({ metric: "done", value });
+      // Read while the line is still being redrawn.
+      await until(() => {
+        if (Bun.deepEquals(measured(root), read)) {
+          return true;
+        }
+      });
+      program.stdin.write("on\n");
+    }
+    expect(await program.exited).toBe(0);
+    expect(measured(root)).toEqual([...read, { metric: "files", value: 6 }]);
+    expect(await replayed(root)).toEqual({ code: 0, said: "" });
   });
 });
 

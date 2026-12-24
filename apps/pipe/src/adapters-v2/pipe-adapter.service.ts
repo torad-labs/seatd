@@ -2,6 +2,7 @@ import type { AdapterCatalog, AdapterFact } from "@seatd/protocol/pipe-interface
 import { acceptsPayload, isAdapterCatalog } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
+import { DrawnLines } from "./drawn-lines.policy.ts";
 import type { PipeAdapter, PipeDriver, PipeObserver } from "./pipe-adapter.port.ts";
 import type { DriverAction, DriverResult, ProgramOutput } from "./pipe-adapter.types.ts";
 import { Evidence } from "./pipe-evidence.service.ts";
@@ -19,15 +20,22 @@ function accepted(input: readonly string[] = [], facts: readonly AdapterFact[] =
 function refused(reason: string): DriverResult {
   return { input: [], facts: [], outcome: "refused", reason };
 }
+/** An adapter that takes no action only reads its program, as whoever watches it does. */
+function isReading({ actions }: AdapterCatalog): boolean {
+  return Object.keys(actions).length === 0;
+}
 /** A line is of one output, whatever the other one says before it ends. */
-function framers(): { readonly stdout: Lines; readonly stderr: Lines } {
+function framers(catalog: AdapterCatalog): { readonly stdout: Lines; readonly stderr: Lines } {
+  if (isReading(catalog)) {
+    return { stdout: new DrawnLines(), stderr: new DrawnLines() };
+  }
   return { stdout: new Lines(), stderr: new Lines() };
 }
 class LineDriver implements PipeDriver, PipeObserver {
   readonly catalog: AdapterCatalog;
   readonly factory: (source: Evidence) => Protocol;
   generation = 0;
-  lines = framers();
+  lines: ReturnType<typeof framers>;
   protocol: Protocol | undefined;
   evidence: Evidence | undefined;
   readonly unread = new UnreadLines();
@@ -38,6 +46,7 @@ class LineDriver implements PipeDriver, PipeObserver {
     }
     this.catalog = catalog;
     this.factory = factory;
+    this.lines = framers(catalog);
   }
   initialize(generation: number): Promise<DriverResult> {
     if (this.generation !== 0) {
@@ -98,7 +107,7 @@ class LineDriver implements PipeDriver, PipeObserver {
   retire(): readonly AdapterFact[] {
     const { protocol } = this;
     this.protocol = undefined;
-    this.lines = framers();
+    this.lines = framers(this.catalog);
     return protocol?.retire?.() ?? [];
   }
   observe(output: ProgramOutput): Promise<readonly AdapterFact[]> {
@@ -158,7 +167,7 @@ function lineAdapter(
       { observe: (output: ProgramOutput): Promise<readonly AdapterFact[]> => driver.observe(output) },
     ],
   };
-  if (Object.keys(catalog.actions).length > 0) {
+  if (!isReading(catalog)) {
     return adapter;
   }
   const reader = {
