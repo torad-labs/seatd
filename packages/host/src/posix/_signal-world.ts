@@ -99,7 +99,7 @@ function watched(signals: ProcessSignals, life: ExactProcess): SignalChild {
 /** What one world started, and what it reads them with. */
 interface Lab {
   readonly signals: ProcessSignals;
-  readonly facts: Pick<ProcessFacts, "fact" | "identity" | "inGroup">;
+  readonly facts: Pick<ProcessFacts, "fact" | "identity" | "inGroup" | "isExitedUnreaped">;
   readonly owned: Bun.Subprocess[];
   readonly members: ExactProcess[];
 }
@@ -115,10 +115,10 @@ function spawnIn(lab: Lab, start: { readonly argv: readonly string[]; readonly i
   return child;
 }
 
-/** Waits until the table shows no live row of `pid`: it has exited, reaped or not. */
-async function settledIn(lab: Lab, pid: number): Promise<void> {
-  if (!(await waitUntil(() => lab.facts.identity(pid).kind === "absent", SETTLE_MS))) {
-    throw new Error(`process ${pid} never exited`);
+/** Waits until `pid` is a zombie. macOS shows no live row of a process from the moment its exit begins, before it is one. */
+async function untilZombie(lab: Lab, pid: number): Promise<void> {
+  if (!(await waitUntil(() => lab.facts.isExitedUnreaped?.(pid) === true, SETTLE_MS))) {
+    throw new Error(`process ${pid} never became a zombie`);
   }
 }
 
@@ -148,7 +148,7 @@ async function reapedIn(lab: Lab): Promise<number> {
 async function zombieIn(lab: Lab): Promise<ExactProcess> {
   const pid = Number(await firstLine(spawnIn(lab, { argv: ["perl", "-e", ZOMBIE], isDetached: false })));
   const life = known(lab.signals.lifeOf(pid));
-  await settledIn(lab, pid);
+  await untilZombie(lab, pid);
   return life;
 }
 
@@ -156,7 +156,7 @@ async function zombieLedIn(lab: Lab): Promise<LeftGroup> {
   const written = await firstLine(spawnIn(lab, { argv: ["perl", "-e", ZOMBIE_LED], isDetached: false }));
   const [pgid = 0, member = 0] = written.split(" ").map(Number);
   const watching = memberIn(lab, member);
-  await settledIn(lab, pgid);
+  await untilZombie(lab, pgid);
   return { pgid, member: watching };
 }
 
@@ -205,7 +205,7 @@ async function endLab(lab: Lab): Promise<void> {
 
 /** The running kernel's world over `facts`; everything it starts is ended by `end`. */
 export function createRealSignalWorld(
-  facts: Pick<ProcessFacts, "fact" | "identity" | "inGroup">,
+  facts: Pick<ProcessFacts, "fact" | "identity" | "inGroup" | "isExitedUnreaped">,
 ): SignalWorld {
   const lab: Lab = { signals: createProcessSignals({ facts }), facts, owned: [], members: [] };
   return {
