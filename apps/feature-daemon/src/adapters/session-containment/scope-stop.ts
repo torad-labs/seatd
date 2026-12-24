@@ -19,7 +19,8 @@ import { type OwnProcesses, sparedOf } from "./own-processes.ts";
  * thousands of processes holds the daemon for one look at a time, never for the whole stop. What a stop freezes is held
  * (frozen-hold.ts) until it is gone, so a daemon that exits between the freeze and the kill kills it as it leaves.
  * The daemon and its terminal holder are never a stop's targets, nor is what they started, even where they carry the
- * scope's id (own-processes.ts).
+ * scope's id (own-processes.ts). A process the system will not let this user signal, as the command `sudo` runs, is left,
+ * and the stop answers `failed` if it goes on running, with everything else ended.
  *
  * A process no scope holds, as a program that moved out of its seat's, is stopped the same way, from its own tree alone.
  */
@@ -55,6 +56,8 @@ interface Stop {
   readonly scope: ScopeName | undefined;
   readonly leader: number | undefined;
   readonly found: Map<number, string>;
+  /** The processes it was refused a signal to, each logged once. */
+  readonly refused: Set<number>;
 }
 
 /** What a log line names the stop by. */
@@ -164,7 +167,22 @@ async function look(stop: Stop): Promise<Read<readonly number[]>> {
   return targetsOf(stop);
 }
 
-/** Sends each signal, in order, to each target, while its pid is still the process found under it. */
+/** Sends `signal` to `pid`, while it is still the process found under it. The stop goes on past a refusal. */
+async function signalFound(
+  { deps, found, refused }: Stop,
+  { pid, signal }: { readonly pid: number; readonly signal: SeatSignal },
+): Promise<void> {
+  try {
+    await deps.pids.signal({ pid, start: found.get(pid) ?? "" }, signal);
+  } catch (refusal) {
+    if (!refused.has(pid)) {
+      refused.add(pid);
+      deps.logger.warn("a stop could not signal a process", { pid, error: String(refusal) });
+    }
+  }
+}
+
+/** Sends each signal, in order, to each target. */
 async function signalAll(
   stop: Stop,
   request: { readonly pids: readonly number[]; readonly signals: readonly SeatSignal[] },
@@ -176,9 +194,7 @@ async function signalAll(
     return;
   }
   await nextTurn();
-  await Promise.all(
-    pids.map((pid) => stop.deps.pids.signal({ pid, start: stop.found.get(pid) ?? "" }, signal)),
-  );
+  await Promise.all(pids.map((pid) => signalFound(stop, { pid, signal })));
   await signalAll(stop, { pids, signals: rest });
 }
 
@@ -299,12 +315,16 @@ function stopScope(
   deps: StopDeps,
   request: { readonly scope: ScopeName; readonly leader: number | undefined },
 ): Promise<ScopeStopOutcome> {
-  return run({ deps, ...request, found: new Map() });
+  return run({ deps, ...request, found: new Map(), refused: new Set() });
 }
 
-/** Ends `root` and everything it started, wherever they run: `gone` when that life had ended already. */
+/**
+ * Ends `root` and everything it started, wherever they run: `gone` when the process table does not show that life, as
+ * once it has ended.
+ */
 function stopTree(deps: StopDeps, root: PidIdentity): Promise<ScopeStopOutcome> {
-  return run({ deps, scope: undefined, leader: root.pid, found: new Map([[root.pid, root.start]]) });
+  const found = new Map([[root.pid, root.start]]);
+  return run({ deps, scope: undefined, leader: root.pid, found, refused: new Set() });
 }
 
 export type { StopDeps };
