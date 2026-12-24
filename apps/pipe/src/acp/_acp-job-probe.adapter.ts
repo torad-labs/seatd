@@ -135,7 +135,7 @@ const started = new Map<number, string>();
 
 /**
  * Registers a group as the test's own, by the tree its command lines name: its end kills the group and waits for
- * the system to take it down, and the suite's last look counts it.
+ * the system to take it down, and the suite's last look counts it unless that end saw it gone.
  */
 function ownGroup(pgid: number, mark: string): End {
   started.set(pgid, mark);

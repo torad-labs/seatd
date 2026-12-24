@@ -23,7 +23,10 @@ function codeOf(error: unknown): string | undefined {
   return undefined;
 }
 
-/** Whether `state`, as `ps -o stat=` gives it, is of a process that has ended: it runs nothing more. */
+/**
+ * Whether `state`, as `ps -o stat=` gives it, is of a process that has ended: it runs nothing more. One still exiting
+ * may hold its files and pipes open, so a wait for those to close waits until the process has exited instead.
+ */
 function isEndedState(state: string): boolean {
   return ENDED_STATE.test(state);
 }

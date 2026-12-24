@@ -1,12 +1,10 @@
-import { isEndedState } from "@seatd/host/_own-group";
-
 const PID_EXIT_DEADLINE_MS = 5000;
 const PID_POLL_MS = 10;
 
 function isPidGone(pid: number): boolean {
   const result = Bun.spawnSync(["ps", "-o", "stat=", "-p", String(pid)]);
   const stat = result.stdout.toString().trim();
-  return stat.length === 0 || isEndedState(stat);
+  return stat.length === 0 || stat.startsWith("Z");
 }
 
 export async function awaitPidGone(pid: number): Promise<void> {
