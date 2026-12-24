@@ -1,4 +1,5 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
+import { ownSurvivingSelfCommand } from "../apps/pipe/src/adapters/host-files/pipe-self.adapter.ts";
 import { withTree } from "./_temp-tree.ts";
 import { reachesOwnershipTests } from "./ci-ownership-tests.ts";
 import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
@@ -43,7 +44,13 @@ test("a pull request runs the ownership tests when it changes what they load, th
   });
 });
 
-test("in this tree the hook they start is still the launcher's main program", async () => {
+test("in this tree they are reached from the program their scenes start as the hook, and across workspaces", async () => {
   const root = Bun.fileURLToPath(new URL("..", import.meta.url));
-  expect(await reachesOwnershipTests(root, ["apps/pipe/src/pipe-entry.ts"])).toBe(true);
+  const [hook = ""] = ownSurvivingSelfCommand().leadingArgs;
+  for (const path of [
+    Bun.resolveSync(hook, root).slice(root.length),
+    "packages/host/src/path-lease.port.ts",
+  ]) {
+    expect(await reachesOwnershipTests(root, [path]), path).toBe(true);
+  }
 });
