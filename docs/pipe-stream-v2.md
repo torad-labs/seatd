@@ -123,8 +123,9 @@ rest out within about half a minute. A power cut can lose what came after that:
 
 - The journal then ends early, even where `identity.json` already tells of more. What `--read-v2` reads is what
   there is.
-- A launch that began in that time may have no readable registration. `--sources-v2` passes over it, and its files
-  stay until you remove them.
+- A launch that began, or switched models, in that time may have no matching registration left. `--sources-v2` then
+  passes over it, `--read-v2 --source` and `--recover-v2` refuse it, and `--read-v2 DIR` still reads what there is. If
+  `identity.json` is empty too, its files stay until you remove them.
 - A workflow that [observes](workflow-sdk.md) such a program fails that step, or waits for what was lost until its
   deadline.
 

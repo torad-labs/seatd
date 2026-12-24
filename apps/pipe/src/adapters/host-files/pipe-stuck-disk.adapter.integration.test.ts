@@ -137,12 +137,14 @@ test("a program is started, sent a message, read and recorded to its end without
   });
 });
 
-test("the disk has a workflow's record before the program starts, each fact before it can be acted on, and all at the end", async () => {
+test("the disk has a workflow's record before the program starts, each fact as it comes, and all at the end", async () => {
   await inFolder(async (root) => {
     const run = `${root}/run`;
     const args = ["--managed-v2", run, "--name", "worker", "--root", root];
-    // First the program notes the files of its record, whose temporary ones are nothing yet, and then what the disk has.
-    const program = `find run -type f ! -name '*.tmp' -exec ls -i {} + > files; cp synced before; echo "took ${TOOK_MS} ms"`;
+    // First the program notes the files of its record, and then what the disk has. Temporary files are nothing yet, and
+    // the locks, which are files on macOS, hold nothing.
+    const listed = "find run -type f ! -name '*.tmp' ! -name '*.lock' -exec ls -i {} +";
+    const program = `${listed} > files; cp synced before; echo "took ${TOOK_MS} ms"`;
     const extra = managedBy(JSON.stringify(TIMED));
     const { ran, syncs } = await onNotedDisk(root, [...args, "--", "/bin/sh", "-c", program], extra);
 
@@ -160,7 +162,9 @@ test("the disk has a workflow's record before the program starts, each fact befo
       expect.arrayContaining([...facts]),
     );
 
-    const names = readdirSync(run).filter((name) => statSync(`${run}/${name}`).isFile());
+    const names = readdirSync(run).filter(
+      (name) => !name.endsWith(".lock") && statSync(`${run}/${name}`).isFile(),
+    );
     expect(syncs).toEqual(expect.arrayContaining(names.map((name) => markOf(`${run}/${name}`))));
   });
 });
