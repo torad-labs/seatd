@@ -719,7 +719,9 @@ On Linux each seat normally runs in its own capped transient systemd scope, made
 | `IOWeight` | systemd's default (100) | `SEATD_SEAT_IO_WEIGHT` |
 
 A spawn's own `limits` may ask for less than these caps, never more. The daemon passes `XDG_RUNTIME_DIR` and
-`DBUS_SESSION_BUS_ADDRESS` to capped seats itself; a caller can't set them.
+`DBUS_SESSION_BUS_ADDRESS` to capped seats itself; a caller can't set them. A program that moves itself to another
+scope, as one started with `systemd-run --user --scope` does, leaves these caps for that scope's own; its seat runs on
+and shows [`changedScope`](cli-reference.md#list).
 
 **Seat groups** are systemd user slices that hold several seats under shared caps. Put a seat in a group with
 `--group` on `seat`, `seatd declare` or `seatd start`, or `group` in a JSON `spawn` or a

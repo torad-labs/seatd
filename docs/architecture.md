@@ -44,6 +44,7 @@ flowchart LR
   launcher up, so when the daemon finds the child gone first, it waits up to 30 seconds for that report, or
   2 seconds while the daemon is stopping. If the launcher's connection was lost, the launcher counts as gone
   too, and the seat ends without that wait, with no exit. An idle connection the daemon closed is not lost.
+  A child that moves to another scope is not gone: see [A program that changes scope](#a-program-that-changes-scope).
   One child capture owns stdin, stdout, stderr and exit. It feeds the journal and any Pipe Events
   subscriber from the same physical reads and completed writes. If the journal is unavailable, an ordinary
   program still runs through the same stream. A managed program needs its journal.
@@ -53,11 +54,11 @@ flowchart LR
   It can re-register a live child after daemon restart.
   A caller may rename the seat while it runs (capability `pipe-seat-rename`). The wrapper still registers and
   reports under the launch name, which stays the seat's key: a re-registration of a process the daemon still holds,
-  under its token and scope, is answered with the plan it runs (`PipeLaunches.again`, which checks a new pid in the
-  seat's scope), so a wrapper whose `identify` hears the new name after a lost connection keeps the seat as it is.
+  under its token and scope, is answered with the plan it runs (`PipeLaunches.again`, which checks that a new pid is
+  the seat's process), so a wrapper whose `identify` hears the new name after a lost connection keeps the seat as it is.
   Such a re-registration launches nothing, so the admission a stopping daemon closes does not refuse it (a verb's
   `launchesSeat` judges each call). The stored rename is marked as a pipe seat's: the next daemon's takeover leaves
-  it waiting while the process still runs where its episode says, and drops it otherwise; the episode a
+  it waiting while the episode's process still runs, and drops it otherwise; the episode a
   re-registration opens takes it up again when it continues the renamed process (`seat-pipe-names.service.ts`); any
   other episode under the launch name drops it.
   For a typed clear on a translator, the wrapper sends a private drain request at the clear's
@@ -553,6 +554,30 @@ reading again.
 | Workspace viewer, pane activity (`apps/cli/src/workspace/workspace-activity.service.ts`) | One `subscribe-events` stream for all seats: `activity`, `spawned`, `output` and `exit` carry each pane seat's word. The pane shows the daemon's assessed word, as `status` and `seatd list` do; the stream's `idle`, `waiting` and `dead` are shown as they come | A pane seat's `status` once when it appears or the stream opens; every pane seat after a `diverged` notice, and on the next tick; a seat the stream calls `working`, once when it says so and then every 5 s while it does | The stream carries no snapshot. It reports an `unknown` assessment as `working` and sends a word only when it changes, so it cannot tell a busy seat from a quiet one: that seat waits for the 5 s read, until the daemon publishes its assessed state on the stream. The daemon assesses a seat when it is read or on its 5 s sweep, so a change reaches the stream up to 7.5 s late. Each viewer holds one of the daemon's scoped observers, which `seatd subscribe` shares; a refused stream is not asked for again until the viewer reconnects. Without `subscribe-events`, or while the stream is down, every pane's status is read each second, as before |
 | Workspace viewer, layout | Nothing: the daemon publishes no workspace change | `workspaceGet` every 5 s while the stream is live, every second without it; a closed connection is reopened on the same tick | Another client's layout edit has no event; the viewer's own edits apply from their reply at once |
 
+## A program that changes scope
+
+On Linux a seat's program starts in the seat's own systemd scope, and it may leave that scope while it runs:
+`seatd-pipe -- systemd-run --user --scope PROGRAM` becomes `PROGRAM`, with the same pid, in a scope systemd made for
+it. Systemd removes the seat's scope once nothing is left there. The program is still the seat's.
+
+- **What ends a seat is the end of its program.** A seat's leader is one life of a pid, the pid and the start the
+  kernel gave it, and only a proof that this life ended makes the leader gone (`seat-leader-life.service.ts`,
+  `seat-pipe-leader.service.ts`). Where it runs is never that proof. A later process with the same pid has another
+  start, so it never keeps a seat alive. A pipe seat whose program moved therefore runs on, records the exit its
+  launcher reports, and keeps its name and its slot against a spawn that asks for either.
+- **The seat says so.** A `list` row, `seatInfo` and `status` carry `changedScope: true` as their last field while the
+  program runs outside the seat's scope, and no field at all otherwise. The CLI adds "changed scope" to the seat's
+  state. The host is asked at each read, so nothing is stored. `seatUsage` gives no figures for such a seat, since
+  the other scope may hold other programs, and the seat's caps no longer hold the program.
+- **A stop ends the program where it is.** The seat's scope is stopped first, for whatever stayed in it. The leader
+  is then ended through its own handle: a pipe seat's by `TreeStop`, which hangs up on the program and everything it
+  started, waits the scope's stop timeout, and freezes and kills what is left; a terminal seat's by SIGKILL. The
+  scope the program moved to is never stopped, since it may hold processes that are not the seat's.
+- **After a daemon restart** the launcher registers its program again. The next daemon takes a program it finds
+  outside the scope only when that program started no later than the seat's first episode with that pid and scope,
+  since a process the host gave the pid later has a later start. Any other is refused, and so is a program that
+  replaced the seat's first one before it moved.
+
 ## Disposable resource generations
 
 Wire 1 advertises `isolated-seats-v1`. Its three verbs are host-only before parsing. A separate launch verb
@@ -761,7 +786,7 @@ owns it: `seat-capacity.service.ts` counts and releases, `seat-capacity-wait.ser
   survivor scan that answers releases them too, since it can make an unknown set known or find that a previous
   run's scope ended. When a change frees a slot but survivors or a stuck seat keep the test shut, the held callers
   ask the host at once, as a spawn refused then would, since the last scan may still list a scope that just ended;
-  so they do when the survivor set is unknown. A survivor scope that ends, or a leader that leaves its scope,
+  so they do when the survivor set is unknown. A survivor scope that ends, or a leader that ends unheard,
   announces itself to no one, so while any caller waits the service also asks every five seconds, and stops once no
   one waits. A caller's deadline answers by the same test, so `full` is never said of an open slot.
 - **The host asked once, however many wait.** One question is out at a time. A change that asks while it is out
@@ -890,7 +915,8 @@ observation identifies the process and signal, not which sender caused the exit.
 roster row alone does not establish how the process ended.
 
 `killEpisode` answers `{killed}`. A `true` means the Stop was delivered and nothing more: for a
-scope it is the scope's acknowledgement, and it says nothing of how the leader ended. When the
+scope it is the scope's acknowledgement, or the confirmed stop of a program that
+[moved out of it](#a-program-that-changes-scope), and it says nothing of how the leader ended. When the
 daemon also saw that episode's own process end before it answered (within a second of the
 delivery), it adds `observedExit: {exitCode?, signal?}`, with the signal as the roster's
 `list` row gives it. That is what was seen, not why: another signal or the process itself may

@@ -648,9 +648,14 @@ and unknown fields from newer daemons pass through untouched in `--json`).
 
 Row fields include `seat`, `pid`, `episodeLabel`, `exited`, `exitCode`, `signal`, `workDir`, `group`, `activity`,
 `assessedActivity`, `work`, `io` (`"pipe"` for pipe seats), `launchedAs`, `inbox`, `hostSession`, `requester`, `id`,
-`kind`, `ephemeral` and `tags`; absent fields were not reported by the daemon. Oversized `list` rosters may omit
-default classification fields (`kind: "interactive"`, `ephemeral: false`, empty `tags`) on the wire to stay within
-`MAX_FRAME_BYTES` (256 KiB).
+`kind`, `ephemeral`, `tags` and `changedScope`; absent fields were not reported by the daemon. Oversized `list`
+rosters may omit default classification fields (`kind: "interactive"`, `ephemeral: false`, empty `tags`) on the wire
+to stay within `MAX_FRAME_BYTES` (256 KiB).
+
+`changedScope` is only ever `true`, and `status` and `seatInfo` carry it too: the seat's program moved out of the
+seat's own scope into another one, as `systemd-run --user --scope` moves the program it becomes. The seat runs on, and
+human output adds "changed scope" to its state. The seat's caps no longer hold the program, and `seatUsage` has no
+figures for it. `seatd stop` still ends the program.
 
 ### top
 
@@ -1837,6 +1842,8 @@ still runs.
   daemon's plan.
 - SIGTERM, SIGINT, SIGHUP and SIGQUIT are forwarded, including one that arrives while the program starts. One that
   arrives earlier ends the launcher, and no program is started.
+- A program that moves to another scope, as `seatd-pipe -- systemd-run --user --scope PROGRAM` does, keeps its seat until
+  it ends. The seat then shows [`changedScope`](#list).
 - After a daemon restart, the launcher tries to re-register a still-running child; a permanent refusal ends those
   attempts. A seat renamed with [`seatd rename`](#rename) keeps its new name through a reconnect and a
   re-registration. A queued message addressed to that
