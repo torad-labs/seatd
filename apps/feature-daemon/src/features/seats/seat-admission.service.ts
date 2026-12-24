@@ -39,7 +39,8 @@ interface Approval {
  * kill waits for an exit that never comes. Checked only where a spawn would be refused
  * (`server/Dispatch.kt:539-547,825-833`; `pty/Lifecycle.kt:1508-1531`). Only a proof that the leader's life ended ends
  * the seat: not a leader that moved to another scope, nor an answer the host cannot give. Nor does that proof end a live
- * seat between two programs, whose next one is still to start; a killed seat gets none, so it frees its name then too.
+ * seat between two programs, whose next one is still to start. A killed seat runs no next one, so it frees its name then
+ * too.
  */
 function reconcileVanished(core: SeatCore, seat: SeatName): void {
   const runtime = core.runtimes.get(seat);

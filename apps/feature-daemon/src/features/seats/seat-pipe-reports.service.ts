@@ -58,8 +58,8 @@ interface ReportDeps {
   readonly logger: Logger;
   readonly onProcessReplaced?: ((seat: SeatName, pid: number) => void) | undefined;
   readonly replacements?: PipeReplacements | undefined;
-  startRunning(leader: RunningLeader): SeatProcess;
   readonly killed: KilledLaunches;
+  startRunning(leader: RunningLeader): SeatProcess;
 }
 
 function reportStart(
@@ -134,11 +134,11 @@ function reportReplaced(
   const { seat, token, event, replacement } = sent;
   const running = state.running.get(seat);
   if (running === undefined || running.token !== token) {
-    let killed: string | undefined;
-    if (event.kind === "replaced") {
-      killed = deps.killed.refusalOf({ seat, token, pid: event.pid });
+    const unknown = `no process of pipe seat ${seat} runs under that token`;
+    if (event.kind === "replacing") {
+      return err(unknown);
     }
-    return err(killed ?? `no process of pipe seat ${seat} runs under that token`);
+    return err(deps.killed.refusalOf({ seat, token, pid: event.pid }) ?? unknown);
   }
   if (event.kind === "replacing") {
     return reportReplacing(running, deps, { seat, token, replacement });
