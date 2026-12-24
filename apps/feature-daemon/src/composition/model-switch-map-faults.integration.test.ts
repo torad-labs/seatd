@@ -32,7 +32,7 @@ test.each([
   const changes = source.refresh();
 
   expect(source.planSwitchesOf(CLAUDE).modelSwitches).toEqual([
-    seatdPipe(home, { mode: "--acp", prefix: AGY_PREFIX }),
+    seatdPipe(home, { mode: "--agy", prefix: AGY_PREFIX }),
   ]);
   expect(changes).toEqual([{ level: "warn", message: expect.stringContaining(reason) }]);
   expect(source.describe().find((line) => line.includes("Splice's harness map"))).toContain(
@@ -46,7 +46,7 @@ test("a map that cannot be read, a folder in its place, changes nothing and says
   const source = await home.source();
 
   expect(source.planSwitchesOf(CLAUDE).modelSwitches).toEqual([
-    seatdPipe(home, { mode: "--acp", prefix: AGY_PREFIX }),
+    seatdPipe(home, { mode: "--agy", prefix: AGY_PREFIX }),
   ]);
   const said = source.describe().find((line) => line.includes("Splice's harness map"));
   expect(said).toContain(`claude: Splice's harness map ${home.mapPath} could not be read`);
@@ -69,7 +69,7 @@ test("a row naming an unknown family, a family a second time, or no enabled flag
   const changes = source.refresh();
 
   expect(source.planSwitchesOf(CLAUDE).modelSwitches).toEqual([
-    seatdPipe(home, { mode: "--acp", prefix: AGY_PREFIX }),
+    seatdPipe(home, { mode: "--agy", prefix: AGY_PREFIX }),
   ]);
   expect(changes.map((change) => change.message)).toEqual([
     `Splice's harness map ${home.mapPath} is read: 3 row(s)`,
@@ -98,7 +98,7 @@ test("a harness removed by null in harness-profiles.json that the map turns on g
   const source = await home.source();
 
   expect(source.planSwitchesOf(CLAUDE).modelSwitches).toEqual([
-    seatdPipe(home, { mode: "--acp", prefix: AGY_PREFIX }),
+    seatdPipe(home, { mode: "--agy", prefix: AGY_PREFIX }),
   ]);
   expect(source.describe()).toContain(
     "claude: family 'openai' runs on 'codex', which pipeHarnessMap.harnesses has no translator for, so it has no switch",

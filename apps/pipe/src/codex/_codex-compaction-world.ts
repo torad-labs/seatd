@@ -1,10 +1,11 @@
 import { controlLine, createLineStream, parsedRecord } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "../acp/acp.types.ts";
+import type { JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
 import { createFakeCodex, type FakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
+import type { CodexAnswer } from "./codex-connection.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 
@@ -83,7 +84,7 @@ async function startTurn(
   rollout: () => string | undefined,
   options?: { readonly isStartHeld: boolean },
 ): Promise<CodexWorld> {
-  const turn = Promise.withResolvers<AcpAnswer>();
+  const turn = Promise.withResolvers<CodexAnswer>();
   const codex = createFakeCodex((method) => {
     if (method === "thread/start" || method === "thread/read") {
       return { kind: "result", result: { thread: { id: "thread-codex-1", path: ROLLOUT_PATH } } };

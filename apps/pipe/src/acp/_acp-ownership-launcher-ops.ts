@@ -17,7 +17,7 @@ const READS_AFTER = 3;
 /** The agents of the run that live now, by the system's own word of the processes they said they are. */
 async function livingAgents(run: Run): Promise<readonly number[]> {
   const living: number[] = [];
-  for (const pid of await run.stage.agentPids()) {
+  for (const pid of await run.stage.agyPids()) {
     if (!(await hasEnded(run, pid))) {
       living.push(pid);
     }

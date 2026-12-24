@@ -1,7 +1,12 @@
+import type { AcpSessionDeps } from "./acp.types.ts";
+import type { AgyOpened, AgyOpening } from "./agy-connection.types.ts";
+
 /*
  * A start of `agy` a test holds open, as a relaunch that opens slowly: the translator begins it and waits until the
  * test releases it, so the test can act while the runner waits for that `agy`.
  */
+
+type StartAgy = AcpSessionDeps["startAgy"];
 
 /** A held start of `agy`: whether the translator has begun it, and the release that lets it open. */
 interface StartHold {
@@ -39,5 +44,25 @@ function createStartGate(): StartGate {
   };
 }
 
+/** `startAgy`, each `agy` it starts opening only once `opens` settles. */
+function openingAfter(startAgy: StartAgy, opens: () => Promise<void>): StartAgy {
+  return (...args: Parameters<StartAgy>): ReturnType<StartAgy> => {
+    const { connection, reason } = startAgy(...args);
+    if (connection === undefined) {
+      return { connection, reason };
+    }
+    return {
+      connection: {
+        ...connection,
+        open: async (opening: AgyOpening): Promise<AgyOpened> => {
+          await opens();
+          return await connection.open(opening);
+        },
+      },
+      reason,
+    };
+  };
+}
+
 export type { StartGate, StartHold };
-export { createStartGate };
+export { createStartGate, openingAfter };

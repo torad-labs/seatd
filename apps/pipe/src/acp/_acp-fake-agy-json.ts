@@ -59,5 +59,23 @@ function parsed(text: string): JsonObject | undefined {
   return undefined;
 }
 
+function numberOf(record: JsonObject | undefined, key: string): number | undefined {
+  const value = record?.[key];
+  if (typeof value === "number") {
+    return value;
+  }
+  return undefined;
+}
+
+/** The record with its own keys in snake case, as `agy` writes those of its pipe and its transcript. */
+function snakeCased(record: JsonObject): JsonObject {
+  return Object.fromEntries(
+    Object.entries(record).map(([key, value]) => [
+      key.replaceAll(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`),
+      value,
+    ]),
+  );
+}
+
 export type { Json, JsonObject };
-export { asObject, isObject, listOf, objectOf, parsed, textOf };
+export { asObject, isObject, listOf, numberOf, objectOf, parsed, snakeCased, textOf };

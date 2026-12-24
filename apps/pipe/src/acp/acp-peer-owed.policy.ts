@@ -14,8 +14,8 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *
  * Once `agy`'s own transcript shows it read such a message, the bridge writes the `remove` Claude Code writes for a
  * queued message a running turn took in, reason `absorbed_mid_turn`, which is what happened; the seat inbox reads that
- * as absorbed, so no reader meets a record it does not already understand. A conversation `agy` took back by
- * `session/resume` holds everything `agy` read, so it is owed only the messages without that mark. A conversation `agy`
+ * as absorbed, so no reader meets a record it does not already understand. A conversation `agy` took up
+ * again holds everything `agy` read, so it is owed only the messages without that mark. A conversation `agy`
  * refused holds nothing at all, however well `agy` read the message before the crash, so it is owed every message that
  * was given. Both answers come from the transcript alone, so a lost session map loses none.
  *

@@ -1,6 +1,4 @@
 import type {
-  AcpAnswer,
-  AcpConnection,
   AcpMcpServer,
   AcpSessionMapStore,
   AgyRoster,
@@ -20,6 +18,7 @@ import type { CardCall } from "../acp/acp-card-decision.policy.ts";
 import type { AppliedMcpServer } from "../acp/acp-mcp-status.types.ts";
 import type { TurnDrawer } from "../acp/acp-turn.service.ts";
 import type { CodexCompactionLog } from "./codex-compaction.types.ts";
+import type { CodexAnswer, CodexRpc } from "./codex-connection.types.ts";
 import type { CodexSandboxMode } from "./codex-permission.policy.ts";
 import type { CodexQueuedRequest } from "./codex-request-decisions.policy.ts";
 import type { NamedTurnId, RunningTurn, StartedTurn, TurnOutcome } from "./codex-running-turn.policy.ts";
@@ -102,11 +101,10 @@ type CodexClientNotice = "initialized";
 type TerminalEnd = "ended" | "refused" | "running" | "unseen";
 
 /** The JSON-RPC connection to `codex app-server`, which sends only what Codex takes (`CodexClientMethod`). */
-interface CodexConnection extends Omit<AcpConnection, "request" | "post" | "notify" | "notifyFlushed"> {
-  request(method: CodexClientMethod, params: JsonRecord): Promise<AcpAnswer>;
+interface CodexConnection extends Omit<CodexRpc, "request" | "post" | "notify"> {
+  request(method: CodexClientMethod, params: JsonRecord): Promise<CodexAnswer>;
   post(method: CodexClientMethod, params: JsonRecord): number | undefined;
   notify(method: CodexClientNotice, params: JsonRecord): boolean;
-  notifyFlushed?(method: CodexClientNotice, params: JsonRecord): Promise<boolean>;
   /** Ends one background command by `terminate`, Codex's own request, and sees its processes gone. */
   endTerminal?(terminate: () => Promise<boolean>): Promise<TerminalEnd>;
 }
@@ -124,6 +122,11 @@ interface CodexCommand {
   end?: { readonly status: "completed" | "failed"; readonly summary: string };
 }
 
+/** The models Codex offers, and the one it runs when none is asked for. */
+interface CodexRoster extends AgyRoster {
+  readonly current: string | undefined;
+}
+
 interface LiveCodex {
   readonly connection: CodexConnection;
   readonly threadId: string;
@@ -131,7 +134,7 @@ interface LiveCodex {
   readonly transcript: TranscriptStore;
   readonly sessionRecord: SessionRecordStore;
   readonly drawer: TurnDrawer;
-  readonly roster: AgyRoster;
+  readonly roster: CodexRoster;
   /** The sandbox the thread's commands run in now: the one it opened with, or the last a turn moved it to. */
   sandbox: CodexSandboxMode;
   /** The methods of notices this Codex sent that the session does not know, each already written to the log. */
@@ -255,6 +258,7 @@ export type {
   CodexClientMethod,
   CodexConnection,
   CodexLineState,
+  CodexRoster,
   CodexSessionDeps,
   CodexStartOptions,
   CodexState,

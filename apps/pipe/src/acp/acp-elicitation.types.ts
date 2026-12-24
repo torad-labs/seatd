@@ -1,7 +1,7 @@
-import type { JsonRecord, JsonValue } from "./acp.types.ts";
+import type { JsonRecord } from "./acp.types.ts";
 
 /*
- * Shapes for bridging `agy acp` `ask_question` / `elicitation/create` forms to Claude Desktop's `AskUserQuestion`
+ * Shapes for bridging `agy`'s `ask_question` to Claude Desktop's `AskUserQuestion`
  * `can_use_tool` interactive cards.
  */
 
@@ -11,8 +11,6 @@ interface RawChoiceSpec {
 }
 
 interface RawQuestionSpec {
-  readonly fieldKey: string;
-  readonly otherKey: string;
   readonly rawQuestion: string;
   readonly isMultiSelect: boolean;
   readonly choices: readonly RawChoiceSpec[];
@@ -25,8 +23,6 @@ interface NormalizedChoice {
 }
 
 interface NormalizedQuestion {
-  readonly fieldKey: string;
-  readonly otherKey: string;
   readonly questionText: string;
   readonly header: string;
   readonly isMultiSelect: boolean;
@@ -42,7 +38,6 @@ interface ElicitationBatch {
 
 interface ElicitationPlan {
   readonly toolCallId: string;
-  readonly isSyntheticToolCall: boolean;
   readonly batches: readonly ElicitationBatch[];
 }
 
@@ -53,13 +48,11 @@ interface AnsweredQuestionSummary {
 
 interface PendingElicitation {
   readonly kind: "elicitation";
-  readonly agyRequestId: JsonValue;
   readonly plan: ElicitationPlan;
   readonly batchIndex: number;
   readonly batchToolUseId: string;
   /** The id its card was drawn with, which Desktop is asked by. */
   readonly toolUseId: string;
-  readonly content: Record<string, JsonValue>;
   readonly summaries: readonly AnsweredQuestionSummary[];
 }
 

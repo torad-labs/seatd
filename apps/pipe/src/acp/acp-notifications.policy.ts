@@ -1,15 +1,6 @@
 import { parsedSeatLine } from "../pipe/pipe-open-turn.policy.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import type { Noted } from "./acp-interaction-work.types.ts";
 import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
-
-/** Session updates that mirror settings state rather than agent work on the prompt. */
-const SETTINGS_NOTICE_UPDATES: ReadonlySet<string> = new Set(["current_mode_update", "config_option_update"]);
-
-/** Whether a `session/update` kind that renders as `system/informational` represents agent work (e.g. `plan`). */
-function isWorkNoticeUpdate(kind: string | undefined): boolean {
-  return kind !== undefined && !SETTINGS_NOTICE_UPDATES.has(kind);
-}
 
 /** Program settings a config option holds, by the option's id. */
 const SETTING_OPTIONS: ReadonlyMap<string, string> = new Map([
@@ -44,44 +35,6 @@ function isToldLine(line: string): boolean {
   return frame?.type === "system" && frame.subtype === TOLD;
 }
 
-/** Session notices are not model output. They never start a turn or complete somebody else's task. */
-function notice(content: string | undefined): JsonRecord | undefined {
-  if (content === undefined || content.trim().length === 0) {
-    return undefined;
-  }
-  return { subtype: "informational", content, level: "notice" };
-}
-
-function planText(update: JsonRecord): string {
-  const lines: string[] = [];
-  for (const entry of arrayField(update, "entries")) {
-    if (isJsonRecord(entry) && typeof entry.content === "string") {
-      const status = stringField(entry, "status");
-      if (status === undefined) {
-        lines.push(entry.content);
-      } else {
-        lines.push(`[${status}] ${entry.content}`);
-      }
-    }
-  }
-  return lines.join("\n");
-}
-
-function configText(update: JsonRecord): string {
-  const lines: string[] = [];
-  for (const option of arrayField(update, "configOptions")) {
-    if (isJsonRecord(option)) {
-      // Never forward arbitrary configuration values, paths or authentication material to the transcript.
-      const key = stringField(option, "id");
-      const value = stringField(option, "currentValue");
-      if ((key === "model" || key === "thought_level") && value !== undefined) {
-        lines.push(`${key}: ${value}`);
-      }
-    }
-  }
-  return lines.join("\n");
-}
-
 function planStepsOf(update: JsonRecord): JsonRecord[] {
   return arrayField(update, "entries")
     .filter(isJsonRecord)
@@ -101,21 +54,6 @@ function configSettingsOf(update: JsonRecord): JsonRecord {
   );
 }
 
-/** A notice with the fields it stands for. Where there is nothing to draw, as of a plan now empty, the fields go alone. */
-function withField(event: JsonRecord | undefined, field: JsonRecord | undefined): JsonRecord | undefined {
-  if (field === undefined) {
-    return event;
-  }
-  return { ...(event ?? { subtype: TOLD }), ...field };
-}
-
-function planOf(update: JsonRecord): JsonRecord | undefined {
-  if (!Array.isArray(update.entries)) {
-    return undefined;
-  }
-  return planField(planStepsOf(update));
-}
-
 function configOf(update: JsonRecord): JsonRecord | undefined {
   const settings = configSettingsOf(update);
   if (Object.keys(settings).length === 0) {
@@ -124,69 +62,22 @@ function configOf(update: JsonRecord): JsonRecord | undefined {
   return settingsField(settings);
 }
 
-/** What an update says of the session itself, for the trace: its plan, or the settings `agy` runs with. */
-function notedIn(update: JsonRecord): Noted | undefined {
-  if (update.sessionUpdate === "plan" && Array.isArray(update.entries)) {
-    return { kind: "plan", status: "set", steps: planStepsOf(update) };
-  }
-  let settings: JsonRecord = {};
-  if (update.sessionUpdate === "current_mode_update") {
-    settings = wireObject([["mode", stringField(update, "currentModeId")]]);
-  } else if (update.sessionUpdate === "config_option_update") {
-    settings = configSettingsOf(update);
-  }
-  if (Object.keys(settings).length === 0) {
-    return undefined;
-  }
-  return { kind: "settings", status: "program", settings };
-}
-
-/** Only display fields cross protocols. A notification cannot grant privileges or introduce a control frame. */
-function sessionNoticeOf(update: JsonRecord): JsonRecord | undefined {
+/** What an update says of the session's plan or settings, in the fields a frame holds them by. */
+function sessionFieldsOf(update: JsonRecord): JsonRecord | undefined {
   switch (update.sessionUpdate) {
-    case "session_info_update": {
-      const title = stringField(update, "title");
-      if (title !== undefined && title.trim().length > 0) {
-        return { subtype: "session_title_changed", title };
-      }
-      return undefined;
-    }
     case "plan":
-      return withField(notice(planText(update)), planOf(update));
-    case "current_mode_update": {
-      const mode = stringField(update, "currentModeId");
-      // Multiple Desktop restrictions use the same upstream mode. A notice cannot change them.
-      if (mode !== undefined) {
-        return withField(notice(`Agent mode: ${mode}`), settingsField({ mode }));
-      }
-      return undefined;
-    }
+      return planField(planStepsOf(update));
+    case "current_mode_update":
+      return settingsField({ mode: update.currentModeId });
     case "config_option_update":
-      return withField(notice(configText(update)), configOf(update));
+      return configOf(update);
     default:
-      return notice(stringField(update, "message") ?? stringField(update, "text"));
+      return undefined;
   }
-}
-
-function processNoticeOf(method: string, params: JsonRecord): JsonRecord | undefined {
-  if (method === "notifications/message") {
-    return notice(stringField(params, "data") ?? stringField(params, "message"));
-  }
-  return notice(stringField(params, "message") ?? stringField(params, "text"));
 }
 
 function notificationFrame(sessionId: string, uuid: string, event: JsonRecord): JsonRecord {
   return { type: "system", ...event, uuid, ...wireObject([["session_id", sessionId]]) };
 }
 
-export {
-  isToldLine,
-  isWorkNoticeUpdate,
-  notedIn,
-  notificationFrame,
-  planField,
-  processNoticeOf,
-  sessionNoticeOf,
-  settingsField,
-  toldFrame,
-};
+export { isToldLine, notificationFrame, planField, sessionFieldsOf, settingsField, toldFrame };

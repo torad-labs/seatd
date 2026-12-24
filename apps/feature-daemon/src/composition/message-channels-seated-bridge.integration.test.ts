@@ -12,7 +12,7 @@ import {
 } from "./_message-channel-bridge-scene.ts";
 
 /*
- * A pipe seat on `seatd-pipe --acp` whose record names the peer socket the bridge serves for other senders. The
+ * A pipe seat on `seatd-pipe --agy` whose record names the peer socket the bridge serves for other senders. The
  * daemon's own message has one way to it, the seat's pipe input, where it carries the origin the daemon verified:
  * the socket the record names is a real one here, listening, and must hear nothing.
  */
@@ -23,7 +23,7 @@ const PEER_TOKEN = "b".repeat(TOKEN_DIGITS);
 const HELLO = { sender: "research", text: "research: hello", session: SESSION } as const;
 
 /**
- * What a seated `seatd-pipe --acp` registers: its record, which names the peer socket it serves for other senders
+ * What a seated `seatd-pipe --agy` registers: its record, which names the peer socket it serves for other senders
  * (Splice's `splice peer`, a Claude Code session's own messaging), and the socket's key beside it.
  */
 function seatedBridgeScene(

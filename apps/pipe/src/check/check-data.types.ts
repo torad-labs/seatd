@@ -13,10 +13,10 @@ interface RecordRule {
 }
 
 /**
- * What a mid-turn message waits for before it is sent: the agent's first command, its background one, or the first
- * thought the agent streams after starting its background one.
+ * What a mid-turn message waits for before it is sent: the agent's first command, its background one, or the moment
+ * the background one gave the agent back its turn.
  */
-type Anchor = "firstCommand" | "background" | "backgroundThought";
+type Anchor = "firstCommand" | "background" | "afterBackground";
 
 /** One scenario's agent-facing words: the prompt, the reply word that ends it, and, mid-turn, when to send. */
 interface ScenarioWords {
@@ -68,7 +68,7 @@ interface CheckBounds {
    * agent was in none) to the agent recording that it read it. The agent's own step length is never judged.
    */
   readonly afterStepMs: number;
-  /** Mid-turn, from the last thing the agent streamed of the step a message waited behind to its read of it. */
+  /** While the agent thinks, from the end of the step a message waited behind to the agent's read of it. */
   readonly readAfterUpdateMs: number;
   /** From the agent's read of a message sent mid-turn to Desktop being shown it as taken in (its echo). */
   readonly echoMs: number;
@@ -95,7 +95,7 @@ interface AgentCheck {
   readonly agent: string;
   readonly isOnInstall: boolean;
   readonly isOnAgentChange: boolean;
-  /** The arguments the translator is started with: the harness's own (`--acp`), then Desktop's. */
+  /** The arguments the translator is started with: the harness's own (`--agy`), then Desktop's. */
   readonly launch: readonly string[];
   /** The agent's transcript of a conversation, `~/`-relative or absolute, with `{session}`. */
   readonly transcript: string;
@@ -111,7 +111,6 @@ interface AgentCheck {
    * command ended. Such a record is no step the agent took. Undefined when the agent's transcript holds none.
    */
   readonly notice: RecordRule | undefined;
-  readonly commandStarted: RecordRule;
   readonly backgroundCommand: string;
   readonly backgroundMs: number;
   readonly times: CheckTimes;

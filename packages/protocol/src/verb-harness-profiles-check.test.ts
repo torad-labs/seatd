@@ -30,7 +30,7 @@ test("a usable file's reply from a daemon that predates model switches reads as 
 });
 
 test("a usable file's reply carries the model switches in force, each naming its source", () => {
-  const line = "claude: claude-antigravity-- starts /home/a/.local/bin/seatd-pipe --acp (from splice)";
+  const line = "claude: claude-antigravity-- starts /home/a/.local/bin/seatd-pipe --agy (from splice)";
   const read = readHarnessProfilesCheckResult({
     file: "/root/harness-profiles.json",
     usable: true,

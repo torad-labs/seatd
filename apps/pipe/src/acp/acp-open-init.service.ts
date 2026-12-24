@@ -1,4 +1,4 @@
-import type { AcpConnection, AcpSessionDeps, JsonRecord, TranscriptStore } from "./acp.types.ts";
+import type { AcpSessionDeps, AgyConnection, JsonRecord, TranscriptStore } from "./acp.types.ts";
 import { systemInitFrame } from "./acp-frames.policy.ts";
 import type { TurnOutput } from "./acp-interaction-work.types.ts";
 import { readMcpStatus } from "./acp-mcp-readback.service.ts";
@@ -17,7 +17,6 @@ async function emitSystemInit(
   deps: AcpSessionDeps,
   options: {
     readonly sessionId: string;
-    readonly acpSessionId: string;
     readonly model: string;
     readonly sessionOptions: OpenSessionOptions;
     readonly mcpWatches: ReadonlyMap<string, McpWatch>;
@@ -35,8 +34,6 @@ async function emitSystemInit(
     manifests: new Map(),
     isDescribed: false,
   });
-  // An `available_commands_update` read in the same chunk as the session/new answer is drained first.
-  await Promise.resolve();
   deps.writeLine(
     systemInitFrame(
       { sessionId: options.sessionId, uuid: () => deps.uuid() },
@@ -44,7 +41,7 @@ async function emitSystemInit(
         cwd: deps.cwd,
         model: options.model,
         permissionMode: sessionOptions.permissionMode,
-        commands: sessionOptions.commands(options.acpSessionId),
+        commands: sessionOptions.commands(),
         version: deps.launch.version,
         mcpServers: mcp.rows,
         skills: sessionOptions.skills?.() ?? [],
@@ -64,7 +61,7 @@ function drawerOf(
      * The connection the drawer draws: its number names it in the log, its launch witness's bindings tie a task to
      * its call, and its launches are watched, never signalled, for a command whose turn was interrupted.
      */
-    readonly connection: Pick<AcpConnection, "generation" | "bindings" | "launches">;
+    readonly connection: Pick<AgyConnection, "generation" | "bindings" | "launches">;
     /** What a drawn turn drew, for the session's interaction trace. */
     onTurnOutput?(output: TurnOutput): void;
   },

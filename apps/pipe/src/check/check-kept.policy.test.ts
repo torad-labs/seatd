@@ -46,14 +46,14 @@ test("a run of no known scenario, or a file naming no harness, is left out rathe
 
 test("a kept timeline reads each whole observation and skips what is not one", () => {
   const lines = [
-    JSON.stringify({ at: 5, source: "toAgent", record: { method: "session/prompt" } }),
+    JSON.stringify({ at: 5, source: "toAgent", record: { event: "user" } }),
     "not json",
     JSON.stringify({ at: 6, source: "elsewhere", record: {} }),
     JSON.stringify({ at: 7, source: "transcript", record: { type: "USER_INPUT" } }),
   ];
 
   expect(observationsOf(lines.join("\n"))).toEqual([
-    { at: 5, source: "toAgent", record: { method: "session/prompt" } },
+    { at: 5, source: "toAgent", record: { event: "user" } },
     { at: 7, source: "transcript", record: { type: "USER_INPUT" } },
   ]);
 });

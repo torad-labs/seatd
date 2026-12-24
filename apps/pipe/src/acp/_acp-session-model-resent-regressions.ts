@@ -65,8 +65,8 @@ const RESENT_REGRESSIONS: readonly Regression[] = [
       { kind: "effort", level: "low" },
       { kind: "finish", end: "end_turn" },
       { kind: "user" },
-      { kind: "ask", method: "session/request_permission", isIdReused: false },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "ask", ask: "leave" },
+      { kind: "exit" },
       // The effort change again, under its own id (the first request Desktop sent).
       { kind: "control_again", pick: 0 },
       { kind: "finish", end: "end_turn" },
@@ -80,7 +80,7 @@ const RESENT_REGRESSIONS: readonly Regression[] = [
       { kind: "user" },
       SLOW_OPEN,
       { kind: "set_model", isOffered: false, pick: 0 },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
       { kind: "user" },
       { kind: "control_again", pick: 0 },
       { kind: "deliver" },
@@ -110,7 +110,7 @@ const RESENT_REGRESSIONS: readonly Regression[] = [
       { kind: "effort", level: "low" },
       { kind: "finish", end: "end_turn" },
       { kind: "initialize" },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
       // The effort change again, under its own id (the first request Desktop sent).
       { kind: "control_again", pick: 1_104_237_628 },
       { kind: "deliver" },
@@ -125,7 +125,7 @@ const RESENT_REGRESSIONS: readonly Regression[] = [
       { kind: "user" },
       SLOW_OPEN,
       { kind: "effort", level: "low" },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
       // The effort change again, under its own id (the first request Desktop sent).
       { kind: "control_again", pick: 0 },
       { kind: "finish", end: "end_turn" },
@@ -143,14 +143,14 @@ const RESENT_REGRESSIONS: readonly Regression[] = [
       { kind: "user" },
       // The model change again, under its own id (the first request Desktop sent), here and twice below.
       { kind: "control_again", pick: 0 },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
       { kind: "user" },
       { kind: "control_again", pick: 0 },
       { kind: "finish", end: "end_turn" },
       { kind: "control_again", pick: 0 },
       { kind: "user" },
     ],
-    flags: { model: UNOFFERED_MODEL, effort: "low", agentVariant: "steer_done" },
+    flags: { model: UNOFFERED_MODEL, effort: "low" },
   },
 ];
 

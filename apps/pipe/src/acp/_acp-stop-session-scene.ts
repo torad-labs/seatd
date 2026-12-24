@@ -1,9 +1,9 @@
 import { isPidAlive, liveMembersOf, outlasting } from "./_acp-job-probe.adapter.ts";
 import type { StopReply } from "./_acp-stop-frames.ts";
 import { isRowShown, questionIn, resultsIn, rowsOf } from "./_acp-stop-frames.ts";
-import { agyState, emit, type Session, stop, stopReply, turnEnd } from "./_acp-stop-scene.ts";
+import { agyState, type Session, stop, stopReply, turnEnd } from "./_acp-stop-scene.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
  * The rest of what a Gemini session does beside its commands, as a product test drives it
@@ -14,12 +14,11 @@ import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "
 
 const SCHEDULES = "seatd_owned_schedules";
 const SCHEDULE_ID = /seatd-schedule-[\da-f-]+/u;
-const ALLOW_ONCE = "allow-once";
 
 /** A subagent's conversation, as `agy` names it a moment after the spawn. */
 interface NamedSubagent {
-  readonly callId: string;
-  readonly conversationId: string;
+  readonly step: number;
+  readonly conversation: string;
   readonly prompt: string;
 }
 
@@ -29,34 +28,43 @@ interface Wakeup {
   readonly delaySeconds: number;
 }
 
-/** Every `session/cancel` `agy` was sent, by the conversation it names. */
+/** The subagents a hook told to go no further, by the conversation of each. */
 async function cancelsOf(session: Session): Promise<readonly string[]> {
-  return arrayField(await agyState(session), "requests")
+  return arrayField(await agyState(session), "subagents")
     .filter(isJsonRecord)
-    .filter((request) => request.method === "session/cancel")
-    .map((request) => stringField(recordField(request, "params"), "sessionId") ?? "");
+    .filter((subagent) => subagent.timesStopped !== 0)
+    .map((subagent) => stringField(subagent, "conversation") ?? "");
 }
 
-/** Every prompt `agy` was ever given, held or ended, but for the session's setup notice. */
+/** Every message `agy` was ever given. */
 async function promptsOf(session: Session): Promise<readonly string[]> {
-  return arrayField(await agyState(session), "prompts")
+  return arrayField(await agyState(session), "messages")
     .filter(isJsonRecord)
-    .filter((prompt) => prompt.isNotice !== true)
-    .flatMap((prompt) => stringField(prompt, "text") ?? []);
+    .flatMap((message) => stringField(message, "text") ?? []);
 }
 
-/** `agy` starts a subagent, as it tells the session over ACP; Desktop's row for it. */
+/** `agy` makes a call and the person lets it; the step it made it at. */
+async function madeCall(
+  session: Session,
+  call: { readonly callId: string; readonly name: string; readonly args: JsonRecord },
+): Promise<number> {
+  const agy = await session.world.agy();
+  const made = await agy.cue({ cue: "call", ...call });
+  if (made.decision !== "allow") {
+    throw new Error(`the hook did not allow ${call.callId}: ${JSON.stringify(made)}`);
+  }
+  return Number(made.step);
+}
+
+/** `agy` calls for a subagent, and has not named its conversation: Desktop's row for it, and the call's step. */
 async function spawnSubagent(
   session: Session,
   spawn: { readonly callId: string; readonly prompt: string },
-): Promise<string> {
-  await emit(session, {
-    sessionUpdate: "tool_call",
-    toolCallId: spawn.callId,
+): Promise<{ readonly row: string; readonly step: number }> {
+  const step = await madeCall(session, {
+    callId: spawn.callId,
     name: "invoke_subagent",
-    title: "Reviewer",
-    kind: "other",
-    rawInput: wireObject([
+    args: wireObject([
       ["Prompt", spawn.prompt],
       ["Role", "Reviewer"],
       ["TypeName", "research"],
@@ -66,24 +74,19 @@ async function spawnSubagent(
     what: `a row for ${spawn.callId}`,
     settled: () => rowsOf(session.world.frames, spawn.callId).length > 0,
   });
-  return rowsOf(session.world.frames, spawn.callId).at(-1) ?? "";
+  return { step, row: rowsOf(session.world.frames, spawn.callId).at(-1) ?? "" };
 }
 
-/** `agy` names the conversation the subagent runs in, with the transcript it has begun for it. */
+/** The subagent runs, in a conversation `agy` names; it takes its next step when `subagentSteps` says so. */
 async function nameSubagent(session: Session, named: NamedSubagent): Promise<void> {
   const agy = await session.world.agy();
-  const record = wireObject([
-    ["step_index", 0],
-    ["type", "USER_INPUT"],
-    ["content", named.prompt],
-  ]);
-  await agy.cue({ cue: "transcript", sessionId: named.conversationId, record });
-  await emit(session, {
-    sessionUpdate: "tool_call_update",
-    toolCallId: named.callId,
-    status: "in_progress",
-    rawOutput: { conversationId: named.conversationId },
-  });
+  await agy.cue({ cue: "subagent", ...named, isBusy: false });
+}
+
+/** The subagent takes its next step, where a hook can tell it to go no further, or says again that it ended. */
+async function subagentSteps(session: Session, conversation: string): Promise<void> {
+  const agy = await session.world.agy();
+  await agy.cue({ cue: "subagentStep", conversation });
 }
 
 /**
@@ -101,27 +104,16 @@ async function stopOnceKnown(
   return reply;
 }
 
-/** `agy` begins a tool that reads a file and has not answered it yet. */
-async function toolInFlight(session: Session, callId: string): Promise<void> {
-  await emit(session, {
-    sessionUpdate: "tool_call",
-    toolCallId: callId,
-    name: "view_file",
-    title: "Read notes.txt",
-    kind: "read",
-    status: "in_progress",
-    rawInput: wireObject([["AbsolutePath", `${session.world.root}/project/notes.txt`]]),
-  });
+/** `agy` begins a tool that reads a file, which has come to nothing yet; the call's step. */
+async function toolInFlight(session: Session, callId: string): Promise<number> {
+  const args = wireObject([["AbsolutePath", `${session.world.root}/project/notes.txt`]]);
+  return await madeCall(session, { callId, name: "view_file", args });
 }
 
-/** `agy` answers the tool it had in flight. */
-async function toolDone(session: Session, callId: string): Promise<void> {
-  await emit(session, {
-    sessionUpdate: "tool_call_update",
-    toolCallId: callId,
-    status: "completed",
-    content: [{ type: "content", content: { type: "text", text: "notes" } }],
-  });
+/** The tool `agy` had in flight at `step` is done. */
+async function toolDone(session: Session, step: number): Promise<void> {
+  const agy = await session.world.agy();
+  await agy.cue({ cue: "result", step, status: "DONE", text: "notes" });
 }
 
 /** What `agy` is answered when it calls one of the session's own schedule tools, as text. */
@@ -150,38 +142,15 @@ async function schedule(session: Session, wakeup: Wakeup): Promise<string> {
   return id;
 }
 
-/** `agy` asks leave for a tool and the person allows it once in Desktop; what `agy` is answered. */
-async function allowOnce(session: Session, callId: string): Promise<string> {
-  const agy = await session.world.agy();
-  const toolCall = {
-    toolCallId: callId,
-    title: "Run git status",
-    kind: "execute",
-    rawInput: { command: "git status" },
-  };
-  const options = [{ optionId: ALLOW_ONCE, name: "Allow", kind: "allow_once" }];
+/** `agy` calls a command, Desktop asks the person about it, and it is done once they allowed it. */
+async function allowedOnce(session: Session, callId: string): Promise<void> {
   const from = session.world.frames.length;
-  const asked = agy.cue({ cue: "ask", method: "session/request_permission", params: { toolCall, options } });
-  const question = await session.world.frame({
-    what: "Desktop's permission question",
-    from,
-    wanted: (frame: JsonRecord): boolean => questionIn([frame], "can_use_tool") !== undefined,
-  });
-  const input = recordField(recordField(question, "request"), "input") ?? {};
-  session.world.send(
-    wireObject([
-      ["type", "control_response"],
-      [
-        "response",
-        wireObject([
-          ["subtype", "success"],
-          ["request_id", stringField(question, "request_id") ?? ""],
-          ["response", { behavior: "allow", updatedInput: input }],
-        ]),
-      ],
-    ]),
-  );
-  return JSON.stringify(await asked);
+  const args = wireObject([["CommandLine", "git status"]]);
+  const step = await madeCall(session, { callId, name: "run_command", args });
+  if (questionIn(session.world.frames.slice(from), "can_use_tool") === undefined) {
+    throw new Error("the command was allowed and the person was never asked");
+  }
+  await toolDone(session, step);
 }
 
 /** `agy` ends, as a crash ends it; the session's next message finds another. */
@@ -225,10 +194,7 @@ async function behindLauncher(session: Session): Promise<ReadonlyMap<number, str
       behind.set(pid, `process ${pid} of the launcher's group`);
     }
   }
-  const { pid, ppid } = await agyState(session);
-  if (typeof pid !== "number" || typeof ppid !== "number") {
-    throw new Error("agy did not say which process it is and which started it");
-  }
+  const { pid, ppid } = await session.world.agy();
   if (ppid !== launcherPid) {
     behind.set(ppid, "the translator");
   }
@@ -243,9 +209,8 @@ async function outliving(behind: ReadonlyMap<number, string>, boundMs: number): 
 }
 
 export {
-  ALLOW_ONCE,
   agyDies,
-  allowOnce,
+  allowedOnce,
   behindLauncher,
   cancelsOf,
   clear,
@@ -256,6 +221,7 @@ export {
   schedule,
   spawnSubagent,
   stopOnceKnown,
+  subagentSteps,
   toolDone,
   toolInFlight,
 };

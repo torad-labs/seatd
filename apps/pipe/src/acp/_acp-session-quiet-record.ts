@@ -23,7 +23,7 @@ interface DedupModel {
   stepText: string;
   /** Whether words came since the last reply step of the person's turn. */
   isTurnTextOn: boolean;
-  /** What a turn of `agy`'s own said since its last call (`acpStepText`). */
+  /** What a turn of `agy`'s own said since its last call (`ownStepText`). */
   ownText: string;
 }
 

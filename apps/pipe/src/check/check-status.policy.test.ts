@@ -184,10 +184,10 @@ test("check data that does not read is a warning saying what is wrong and where 
 
 test("proc-launched seatd-pipe processes are recognized by their exe target without matching unrelated binaries", () => {
   const procMulticall = ["/proc/4100/exe", "pipe", "--check", "antigravity", ""].join("\0");
-  const procStandalone = ["/proc/4100/exe", "--acp", ""].join("\0");
+  const procStandalone = ["/proc/4100/exe", "--agy", ""].join("\0");
   const procDaemon = ["/proc/4100/exe", "daemon", ""].join("\0");
-  const directPipe = ["/opt/seatd/seatd-pipe", "--acp", ""].join("\0");
-  const directMulticall = ["/opt/seatd/seatd", "pipe", "--acp", ""].join("\0");
+  const directPipe = ["/opt/seatd/seatd-pipe", "--agy", ""].join("\0");
+  const directMulticall = ["/opt/seatd/seatd", "pipe", "--agy", ""].join("\0");
   const unrelated = ["/usr/bin/python3", "script.py", ""].join("\0");
 
   expect(isPipeCandidate(procMulticall)).toBe(true);

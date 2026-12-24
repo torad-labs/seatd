@@ -2,8 +2,8 @@
  * The agent conversation a check run created, and how the run asks the agent to delete it. The check never writes
  * the agent's own store: an agent's history is its own files, indexes and caches, which only the agent knows how to
  * change together. A run asks the agent's own delete command (`forget` in the check data, such as `agy conversations
- * clean --yes {session}`) for the one conversation it created, by the id the agent gave its own `session/new`. The
- * id is one argument, never shell source, and only a plain id is ever given; anything else asks nothing. A person's
+ * clean --yes {session}`) for the one conversation it created, by the id the agent opened its pipe with. The id is
+ * one argument, never shell source, and only a plain id is ever given; anything else asks nothing. A person's
  * override is `[]`, or the built-in command with its words renamed at most: argument by argument, each flag and
  * `{session}` where the built-in command has them, and a word, never a flag, where it has a word. An added flag such
  * as `--older-than` or an added word could turn a delete of one conversation into a delete of many, and a dropped

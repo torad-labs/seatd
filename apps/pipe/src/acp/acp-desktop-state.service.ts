@@ -48,7 +48,7 @@ function tellSessionState(
  */
 function tellStateAfterMessage(state: AcpSessionState): void {
   const isOwedAgain = state.queuedActions.some(
-    (action) => action.kind === "user" && action.isHeldByAgy === true,
+    (action) => action.kind === "user" && action.isGivenAgain === true,
   );
   if (state.isClosed || state.toldSessionState === undefined || isOwedAgain) {
     return;

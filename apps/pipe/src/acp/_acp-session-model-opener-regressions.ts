@@ -3,12 +3,9 @@ import type { ModelOp } from "./_acp-session-model-ops.ts";
 import type { Regression } from "./_acp-session-model-regressions.ts";
 
 /*
- * Sequences in which `agy` refused a turn's opening message at the door once another message had been steered over
- * it, which the session used to let go: the message was shown as sent, never given to `agy`, and its turn ended as a
- * success on the steered message's answer (#89). In each, a message sent "later" was given to `agy` while its own
- * permission card was open; now no message starts a turn while a card is open, and the one typed after it answers
- * the card in chat. The first is the sequence the model excused it with; the others are the guest sweep's seeds that
- * showed it, where Send now on the dropped message was then answered `too_late`. Run on every check.
+ * Sequences in which a message sent "later" waits while `agy`'s permission card is open, which the session used to let
+ * go: it was shown as sent, never run, and its turn ended as a success on a later message's answer (#89). No message
+ * starts a turn while a card is open, and one typed after it answers the card in chat. Run on every check.
  */
 
 const NEON: string = OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL;
@@ -17,13 +14,12 @@ const USER: ModelOp = { kind: "user" };
 const LATER: ModelOp = { kind: "user", priority: "later" };
 const DELIVER: ModelOp = { kind: "deliver" };
 const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
-/** `agy` asks for a permission, so it refuses at the door every prompt it is given until the person answers. */
-const ASK: ModelOp = { kind: "ask", method: "session/request_permission", isIdReused: false };
-const ASK_AGAIN: ModelOp = { kind: "ask", method: "session/request_permission", isIdReused: true };
+/** `agy` asks for leave to run a call. */
+const ASK: ModelOp = { kind: "ask", ask: "leave" };
 
 const OPENER_REGRESSIONS: readonly Regression[] = [
   {
-    name: "a message agy would refuse once an effort change was served, with a message steered over it, reaches agy",
+    name: "a message behind an effort change, with another steered over it and a card opened late, reaches agy",
     ops: [
       { kind: "slow_open", isSlow: true },
       USER,
@@ -52,8 +48,8 @@ const OPENER_REGRESSIONS: readonly Regression[] = [
     flags: { model: NEON, effort: undefined },
   },
   {
-    name: "seed -1282484260: the same after Desktop's initialize, agy asking under its earlier request's id",
-    ops: [{ kind: "initialize" }, ASK_AGAIN, LATER, USER, DELIVER, { kind: "send_now", pick: 988_104_299 }],
+    name: "seed -1282484260: the same after Desktop's initialize",
+    ops: [{ kind: "initialize" }, ASK, LATER, USER, DELIVER, { kind: "send_now", pick: 988_104_299 }],
     flags: { model: NEON, effort: "low" },
   },
   {
@@ -76,14 +72,14 @@ const OPENER_REGRESSIONS: readonly Regression[] = [
   },
   {
     name: "seed -1098086430: the same after a message sent later finished its turn",
-    ops: [LATER, END_TURN, ASK_AGAIN, LATER, USER, DELIVER, { kind: "send_now", pick: 327_469_951 }],
+    ops: [LATER, END_TURN, ASK, LATER, USER, DELIVER, { kind: "send_now", pick: 327_469_951 }],
     flags: { model: NEON, effort: "low" },
   },
   {
-    name: "seed 1639332840: the same with Send now pressed before agy's refusal is read, and a request sent again",
+    name: "seed 1639332840: the same with Send now pressed before agy's news is read, and a request sent again",
     ops: [
       { kind: "initialize" },
-      ASK_AGAIN,
+      ASK,
       LATER,
       USER,
       { kind: "send_now", pick: 171_296_481 },
@@ -129,7 +125,7 @@ const OPENER_REGRESSIONS: readonly Regression[] = [
     name: "seed 2009189328: a drain behind a message waiting for a card, withdrawn while agy works, is answered",
     ops: [
       { kind: "initialize" },
-      ASK_AGAIN,
+      ASK,
       LATER,
       { kind: "drain", canInterrupt: false },
       { kind: "update", update: "tool_call" },

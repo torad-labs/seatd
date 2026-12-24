@@ -1,3 +1,4 @@
+import { BUSY_REFUSAL } from "./_acp-model-answers.ts";
 import { isOfferedDesktopModel } from "./_acp-model-config.ts";
 import type { Trace } from "./_acp-model-trace.ts";
 import { type AgentStand, pickerRepliesOf } from "./_acp-session-config-ledger.ts";
@@ -20,9 +21,9 @@ const CONFIG_SITUATIONS = [
   "an effort chosen after agy exited",
   "an effort chosen after an open failed",
   "an effort chosen during an open",
-  "a model agy refused while running",
+  "a change agy refused for its background work",
   "a model agy refused at open",
-  "an effort agy refused while running",
+  "an effort the running agy does not have, said as the next turn begins",
   "an effort agy refused at open, and a message then run on that agy",
   "an effort Desktop launched with, refused at the first open",
   "settings read while agy runs",
@@ -90,9 +91,10 @@ function isRefusedAtOpen(trace: Trace, at: number): boolean {
 /** The situation a refusal reaches, by what was refused, where, and whether `agy` then ran a message. */
 const REFUSAL_SITUATIONS: ReadonlyMap<string, ConfigSituation> = new Map<string, ConfigSituation>([
   ["model at open", "a model agy refused at open"],
-  ["model while running", "a model agy refused while running"],
-  ["thought_level while running", "an effort agy refused while running"],
-  ["thought_level at open, then run", "an effort agy refused at open, and a message then run on that agy"],
+  ["model while running", "a change agy refused for its background work"],
+  ["effort while running", "a change agy refused for its background work"],
+  ["effort at a turn's start", "an effort the running agy does not have, said as the next turn begins"],
+  ["effort at open, then run", "an effort agy refused at open, and a message then run on that agy"],
 ]);
 
 function refusalSituationOf(trace: Trace, at: number): ConfigSituation | undefined {
@@ -103,12 +105,14 @@ function refusalSituationOf(trace: Trace, at: number): ConfigSituation | undefin
   let stage = "while running";
   if (isRefusedAtOpen(trace, at)) {
     stage = "at open";
+  } else if (event.refusal !== BUSY_REFUSAL) {
+    stage = "at a turn's start";
   }
   const isRunAfter = trace
     .slice(at)
     .some((later) => later.kind === "prompt" && later.launch === event.launch);
   let key = `${event.option} ${stage}`;
-  if (isRunAfter && key === "thought_level at open") {
+  if (isRunAfter && key === "effort at open") {
     key = `${key}, then run`;
   }
   return REFUSAL_SITUATIONS.get(key);

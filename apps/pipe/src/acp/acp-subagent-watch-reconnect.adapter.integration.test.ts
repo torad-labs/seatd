@@ -70,13 +70,13 @@ function namedBy(toolCallId: string, conversationId: string): JsonRecord {
 
 test("a spawn on the original connection does not take the transcript of a sibling that already finished", async () => {
   await using fixture = subagentFixture();
-  const port = createSubagentWatchPort(createTranslatorAgyState(fixture.home, "session"), {
+  const port = createSubagentWatchPort(createTranslatorAgyState(fixture.home), {
     pollMs: POLL_MS,
   });
   const connection = connectionOver(port, false);
   try {
     await writeReview(fixture.brain, FINISHED, FINISHED_STEP);
-    connection.drawer.onUpdate(spawnForReview("a"), "acp");
+    connection.drawer.onUpdate(spawnForReview("a"), "driver");
     await waitFor(() => progressOf(connection, FINISHED_STEP).length > 0);
     expect(progressOf(connection, FINISHED_STEP)).toHaveLength(1);
     connection.drawer.completeExternalTask("a", { status: "completed", summary: "Done" });
@@ -85,7 +85,7 @@ test("a spawn on the original connection does not take the transcript of a sibli
     await writeReview(fixture.brain, OWN, OWN_STEP);
     await Bun.sleep(MTIME_GAP_MS);
     await writeReview(fixture.brain, FINISHED, FINISHED_STEP);
-    connection.drawer.onUpdate(spawnForReview("b"), "acp");
+    connection.drawer.onUpdate(spawnForReview("b"), "driver");
     await waitFor(() => progressOf(connection, OWN_STEP).length > 0);
 
     expect(progressOf(connection, FINISHED_STEP)).toHaveLength(1);
@@ -97,7 +97,7 @@ test("a spawn on the original connection does not take the transcript of a sibli
 
 test("a replaced connection's spawn draws nothing of a sibling that finished unseen, and follows the conversation agy names", async () => {
   await using fixture = subagentFixture();
-  const port = createSubagentWatchPort(createTranslatorAgyState(fixture.home, "session"), {
+  const port = createSubagentWatchPort(createTranslatorAgyState(fixture.home), {
     pollMs: POLL_MS,
   });
   // The old connection's child finished before any scan found it: nothing in this process knows its conversation.
@@ -106,7 +106,7 @@ test("a replaced connection's spawn draws nothing of a sibling that finished uns
   await writeReview(fixture.brain, UNSEEN, UNSEEN_STEP);
   const next = connectionOver(port, true);
   try {
-    next.drawer.onUpdate(spawnForReview("a"), "acp");
+    next.drawer.onUpdate(spawnForReview("a"), "driver");
     const row = String(next.frames.find((line) => line.subtype === "task_started")?.task_id);
     // A transcript match is no name: the row cannot be stopped through any conversation yet.
     expect(next.drawer.taskToStop(row)).toEqual({ kind: "subagent", taskId: "a", conversationId: undefined });
@@ -114,7 +114,7 @@ test("a replaced connection's spawn draws nothing of a sibling that finished uns
     expect(progressOf(next, UNSEEN_STEP)).toEqual([]);
     expect(progressOf(next, OWN_STEP)).toEqual([]);
 
-    next.drawer.onUpdate(namedBy("a", OWN), "acp");
+    next.drawer.onUpdate(namedBy("a", OWN), "driver");
     await waitFor(() => progressOf(next, OWN_STEP).length > 0);
 
     expect(progressOf(next, OWN_STEP).map((line) => line.task_id)).toEqual([row]);

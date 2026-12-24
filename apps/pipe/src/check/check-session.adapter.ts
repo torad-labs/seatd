@@ -1,7 +1,13 @@
 import type { Delivery, ExactProcess } from "@seatd/host/process-signals.port";
 import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
 import { expandHomePath } from "@seatd/pipe-plan/model-switch";
-import { parseJsonRecordLine, recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
+import {
+  numberField,
+  parseJsonRecordLine,
+  recordField,
+  stringField,
+  wireObject,
+} from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.ts";
 import {
@@ -24,7 +30,7 @@ import {
 } from "./check-launch.policy.ts";
 import { watchProcesses } from "./check-processes.adapter.ts";
 import type { ProcessRow } from "./check-processes.policy.ts";
-import { REAL_AGENT_VARIABLE, RECORD_FILE_VARIABLE, RECORDER_SOURCE } from "./check-recorder.adapter.ts";
+import { REAL_AGENT_VARIABLE, RECORD_FILE_VARIABLE } from "./check-recorder.adapter.ts";
 import { scrubbedRecord, scrubbedText } from "./check-scrub.policy.ts";
 import type { CheckSession } from "./check-session.port.ts";
 import type { EndedNow } from "./check-table.adapter.ts";
@@ -39,13 +45,13 @@ import { CHECK_WORKSPACE_MARK, CHECK_WORKSPACE_MARK_TEXT } from "./check-workspa
  * the run's `timeline.jsonl`. Requests the translator makes of Desktop (a tool permission, an MCP message) are
  * answered as Desktop answers them in bypass mode. Closing ends the translator, then everything seen under it. The
  * agent can be ended as a person's kill ends it, through the recorder that started it: the life the recorder's pid
- * named when its line was read, and no other process.
+ * named when the agent opened its pipe, and no other process, so never a short command such as `agy models`.
  */
 
 const POLL_MS = 200;
 const CLOSE_GRACE_MS = 3000;
-/** What ending the agent answers when no recorder of it was seen to name its pid. */
-const NO_RECORDER = "not sent: no recorder of the agent was seen";
+/** What ending the agent answers when it was never seen to open its pipe. */
+const NO_RECORDER = "not sent: the agent was never seen to open its pipe";
 
 interface SessionStart {
   readonly self: SelfCommand;
@@ -59,8 +65,6 @@ interface RunningSession extends CheckSession {
   readonly exited: Promise<number>;
   /** The agent's conversation id, once the agent opened one. */
   conversation(): string | undefined;
-  /** What the agent said its version is when the translator opened it. */
-  agentVersion(): string | undefined;
   /** Ends everything the run started; answers what is still running after. */
   close(): Promise<readonly ProcessRow[]>;
   /** Ends every process of the run at once, without waiting on the event loop; answers what it left. */
@@ -74,16 +78,17 @@ interface Timeline {
   readonly listeners: Set<() => void>;
   observe(observation: Observation): void;
   conversation(): string | undefined;
-  agentVersion(): string | undefined;
+}
+
+/** Whether the agent opened its pipe here, naming its conversation: the run's own, as the run resumes none. */
+function isPipeOpened(seen: Observation): boolean {
+  return seen.source === "fromAgent" && seen.record.event === "init";
 }
 
 function timelineIn(file: string): Timeline {
   const seen: Observation[] = [];
   const listeners = new Set<() => void>();
   let conversation: string | undefined;
-  let version: string | undefined;
-  /** The ids of the run's own `session/new` requests, whose answer names the conversation the run created. */
-  const newRequests = new Set<string>();
   return {
     seen,
     listeners,
@@ -92,21 +97,14 @@ function timelineIn(file: string): Timeline {
       const { record } = observation;
       seen.push(observation);
       appendFileTextSync(file, `${JSON.stringify(observation)}\n`);
-      const requestId = JSON.stringify(record.id ?? null);
-      if (observation.source === "toAgent" && record.method === "session/new") {
-        newRequests.add(requestId);
+      if (isPipeOpened(observation)) {
+        conversation ??= stringField(record, "conversation_id");
       }
-      const result = recordField(record, "result");
-      if (observation.source === "fromAgent" && newRequests.has(requestId)) {
-        conversation ??= stringField(result, "sessionId");
-      }
-      version ??= stringField(recordField(result, "agentInfo"), "version");
       for (const listener of listeners) {
         listener();
       }
     },
     conversation: () => conversation,
-    agentVersion: () => version,
   };
 }
 
@@ -172,8 +170,8 @@ function spawnTranslator(
 }
 
 /**
- * Follows the agent's side: the wire record, then the transcript once the conversation is known. Each recorder that
- * starts an agent names its pid (`onRecorder`).
+ * Follows the agent's side: the wire record, then the transcript once the conversation is known. `onRecorder` is told
+ * the pid of the recorder of each agent that opens its pipe.
  */
 function followAgent(
   start: SessionStart,
@@ -182,16 +180,18 @@ function followAgent(
   const { timeline } = input;
   const wire = tailFile(input.folders.wire, (line) => {
     const entry = parseJsonRecordLine(line);
-    if (entry?.source === RECORDER_SOURCE && typeof entry.pid === "number") {
-      input.onRecorder(entry.pid);
-      return;
-    }
     const record = parseJsonRecordLine(stringField(entry, "line") ?? "");
     const source = stringField(entry, "source");
-    const at = entry?.at;
-    if (record !== undefined && (source === "toAgent" || source === "fromAgent") && typeof at === "number") {
-      timeline.observe({ source, record, at });
+    const at = numberField(entry, "at");
+    if (record === undefined || (source !== "toAgent" && source !== "fromAgent") || at === undefined) {
+      return;
     }
+    const seen: Observation = { source, record, at };
+    const recorder = numberField(entry, "pid");
+    if (isPipeOpened(seen) && recorder !== undefined) {
+      input.onRecorder(recorder);
+    }
+    timeline.observe(seen);
   });
   const witness = followWitness(input.folders.witness, timeline.observe);
   let transcript: Tail | undefined;
@@ -216,7 +216,7 @@ function followAgent(
   return { poll };
 }
 
-/** The recorder of the agent running now, by the life its pid named when its line was read, and its agent's end. */
+/** The recorder of the agent running now, by the life its pid named when the agent opened its pipe, and its end. */
 function recorderOf(): { note(pid: number): void; endAgent(): Delivery | typeof NO_RECORDER } {
   let recorder: ExactProcess | undefined;
   return {
@@ -293,7 +293,6 @@ function startSession(start: SessionStart): RunningSession {
     now: () => Date.now(),
     endAgent: recorder.endAgent,
     conversation: timeline.conversation,
-    agentVersion: timeline.agentVersion,
     close,
     endNow: processes.endNow,
     mark,

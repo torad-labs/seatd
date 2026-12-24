@@ -26,7 +26,7 @@ interface BuildMark {
 
 interface AgentMark {
   readonly name: string;
-  /** What the agent said its version is, when it was started. */
+  /** What the agent answered `--version` with. */
   readonly version: string | undefined;
   readonly file: FileMark | undefined;
 }

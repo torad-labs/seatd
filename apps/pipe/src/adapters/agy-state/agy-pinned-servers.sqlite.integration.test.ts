@@ -54,7 +54,6 @@ test("the row's original is handed over byte for byte while the store still hold
     const storeWhenKept: Uint8Array[][] = [];
     const originals: Uint8Array[] = [];
     await unpinAgyConversation(home, CONVERSATION, {
-      reads: "session",
       keepOriginal: (bytesKept: Uint8Array): KeptOriginal => {
         storeWhenKept.push([...rowsOf(path)]);
         originals.push(Uint8Array.from(bytesKept));
@@ -79,7 +78,6 @@ test("what is already where the original is kept, when it is no original of the 
   for (const existing of notOriginals) {
     await withStore([original], async (home, path) => {
       const outcome = await unpinAgyConversation(home, CONVERSATION, {
-        reads: "session",
         keepOriginal: (): KeptOriginal => ({ kind: "found", existing }),
       });
       expect(outcome).toMatchObject({ kind: "kept" });
@@ -95,7 +93,6 @@ test("a first original already kept lets the row be rewritten, though a later la
   );
   await withStore([later], async (home, path) => {
     const outcome = await unpinAgyConversation(home, CONVERSATION, {
-      reads: "session",
       keepOriginal: (): KeptOriginal => ({ kind: "found", existing: first }),
     });
     expect(outcome).toEqual({ kind: "clean", removed: 1 });
@@ -107,24 +104,12 @@ test("when the original cannot be kept, the row is not touched", async () => {
   const original = metadataWith(BRIDGE_SPEC);
   await withStore([original], async (home, path) => {
     const outcome = await unpinAgyConversation(home, CONVERSATION, {
-      reads: "session",
       keepOriginal: (): KeptOriginal => {
         throw new Error("no space left on device");
       },
     });
     expect(outcome).toMatchObject({ kind: "kept" });
     expect(rowsOf(path)).toEqual([original]);
-  });
-});
-
-test("a launcher told not to read agy's files leaves its store as it was", async () => {
-  const original = metadataWith(BRIDGE_SPEC);
-  await withStore([original], async (home, path) => {
-    const originals: Uint8Array[] = [];
-    const outcome = await unpinAgyConversation(home, CONVERSATION, { ...keptBy(originals), reads: "off" });
-    expect(outcome).toMatchObject({ kind: "kept" });
-    expect(rowsOf(path)).toEqual([original]);
-    expect(originals).toEqual([]);
   });
 });
 

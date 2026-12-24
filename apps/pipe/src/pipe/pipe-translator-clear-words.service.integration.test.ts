@@ -184,7 +184,7 @@ test("a model switch whose new program stopped taking input at once goes back to
       await until(() => host.started.length === THIRD, "the program the switch replaced started again");
       const [, stopped, restarted] = host.started;
       expect(stopped?.signals).toContain("SIGTERM");
-      expect(restarted?.argv).toContain("--acp");
+      expect(restarted?.argv).toContain("--agy");
       const answered = wordsOf(seen().find((line) => line.includes('"r-fable"')));
       expect(answered).toContain(`The program for ${FABLE} stopped before it took the switch`);
       expect(answered).toContain("the model was not changed");

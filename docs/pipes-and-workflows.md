@@ -142,7 +142,7 @@ The existing bridges already track much of this: `pipe-open-turn-admission` give
 identity, `pipe-open-turn-ledger` separates identified results from ordering, `acp-wakeup-state` attributes self-started
 turns to no one, `codex-turn-completion` matches early and late completions to their actual turn, and the daemon's
 `pipe-queue-session` tells started, absorbed, dropped and uncertain input apart. A turn's reply is assembled by the
-driver from the turn's own output: ACP and Codex end a normal turn with an empty `result` string, so the result line
+driver from the turn's own output: `agy` and Codex end a normal turn with an empty `result` string, so the result line
 alone is not the reply.
 
 ### Evidence and authority
@@ -529,7 +529,7 @@ and [managed workflow test](../apps/workflows/e2e/managed-workflow.e2e.test.ts) 
    break it.
 6. **Parallelism, joins with scoped outputs, capacity reservation and archiving, fair scheduling and escalation.**
    *Check:* runs competing for the same resources, and recovery during verification and cancellation.
-7. **Adapters and translators generalized**: drivers and observers extracted from the ACP and Codex bridges by
+7. **Adapters and translators generalized**: drivers and observers extracted from the `agy` and Codex bridges by
    responsibility, declarative and executable adapters, interfaces with trace conformance, the `desktop`, `acp`,
    `filter` and `passthrough` translators, fleet metering as its own consumer. The
    [launch contract](pipe-adapters-v2.md) describes where each adapter runs. A native stream keeps its

@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { ROSTER } from "./_acp-fake-connection.ts";
 import {
   claudeProjectFolderOf,
   desktopModelOf,
   highestSemverOf,
   isKeptClaudeModel,
   parseClaudeArgs,
-  rosterOfSession,
   upstreamModelOf,
 } from "./acp-args.policy.ts";
 
@@ -49,45 +49,10 @@ describe("parseClaudeArgs", () => {
   });
 });
 
-describe("model naming and roster parsing", () => {
+describe("model naming", () => {
   test("neutralizes other lab names for Desktop and maps back with tier suffix stripped", () => {
-    const roster = rosterOfSession({
-      configOptions: [
-        {
-          id: "model",
-          currentValue: "gemini-4-neon",
-          options: [
-            { value: "gemini-4-neon", name: "Gemini 4 Neon" },
-            { value: "gemini-4-argon", name: "Gemini 4 Argon" },
-            { value: "claude-sonnet-4-6", name: "Claude Sonnet" },
-          ],
-        },
-        {
-          id: "thought_level",
-          currentValue: "medium",
-          options: [
-            { value: "low", name: "Low" },
-            { value: "medium", name: "Medium" },
-            { value: "high", name: "High" },
-          ],
-        },
-      ],
-      models: {
-        availableModels: [
-          { modelId: "gemini-4-neon-low" },
-          { modelId: "gemini-4-neon-medium" },
-          { modelId: "gemini-4-argon-high" },
-        ],
-      },
-    });
-    expect(isKeptClaudeModel("claude-sonnet-4-6")).toBe(true);
-    expect(isKeptClaudeModel("gemini-4-neon")).toBe(false);
-    expect(roster.models).toEqual([
-      { id: "gemini-4-neon", label: "Gemini 4 Neon", efforts: ["low", "medium"], defaultEffort: "medium" },
-      { id: "gemini-4-argon", label: "Gemini 4 Argon", efforts: ["high"], defaultEffort: undefined },
-    ]);
     expect(desktopModelOf("gemini-4-argon")).toBe("claude-antigravity--gem-4-argon");
-    expect(upstreamModelOf("claude-antigravity--gem-4-argon[1m]", roster)).toBe("gemini-4-argon");
+    expect(upstreamModelOf("claude-antigravity--gem-4-argon[1m]", ROSTER)).toBe("gemini-4-argon");
   });
 });
 

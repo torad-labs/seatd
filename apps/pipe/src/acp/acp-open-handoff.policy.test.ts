@@ -22,7 +22,7 @@ function peerQueued(
 }
 
 /*
- * A conversation `agy` took back by `session/resume` already holds its own turns, so it is handed only what it is
+ * A conversation `agy` goes on with already holds its own turns, so it is handed only what it is
  * missing: a peer message the bridge answered `delivered` and `agy` never showed it read. That holds with no session
  * map cursor at all, and with one written past the message, since the cursor moves whenever a reply is flushed.
  */
@@ -35,9 +35,9 @@ const DEQUEUED = [
   turn("a-1", "assistant", "Build is running."),
 ].join("\n");
 
-function resumed(jsonl: string, lastSyncedUuid: string | null | undefined, acpSessionId = "agy-1"): string {
+function resumed(jsonl: string, lastSyncedUuid: string | null | undefined, agySessionId = "agy-1"): string {
   return (
-    openHandoffOf(jsonl, { resumeId: "s-1", isResumed: true, lastSyncedUuid, acpSessionId }).pendingHandoff
+    openHandoffOf(jsonl, { resumeId: "s-1", isResumed: true, lastSyncedUuid, agySessionId }).pendingHandoff
       ?.text ?? ""
   );
 }
@@ -66,7 +66,7 @@ function refused(jsonl: string): { readonly text: string; readonly peerUuids: re
     resumeId: "s-1",
     isResumed: false,
     lastSyncedUuid: undefined,
-    acpSessionId: "agy-replacement",
+    agySessionId: "agy-replacement",
   });
   return { text: pendingHandoff?.text ?? "", peerUuids: pendingHandoff?.peerUuids ?? [] };
 }
@@ -114,7 +114,7 @@ for (const { what, jsonl, conversation, held } of [
 ]) {
   test(`a conversation agy took back still has to answer only what it read: a message ${what}`, () => {
     const options = { resumeId: "s-1", isResumed: true, lastSyncedUuid: undefined };
-    expect(openHandoffOf(jsonl, { ...options, acpSessionId: conversation }).unansweredPeers).toEqual(held);
+    expect(openHandoffOf(jsonl, { ...options, agySessionId: conversation }).unansweredPeers).toEqual(held);
   });
 }
 
@@ -132,7 +132,7 @@ function budgetTranscriptOf(): string {
 }
 
 test("warm and cold handoffs carry the same complete peer payloads; the next resume takes the overflow", () => {
-  const options = { resumeId: "s-1", isResumed: true, lastSyncedUuid: undefined, acpSessionId: "agy-1" };
+  const options = { resumeId: "s-1", isResumed: true, lastSyncedUuid: undefined, agySessionId: "agy-1" };
   const transcript = budgetTranscriptOf();
   const { pendingHandoff: first } = openHandoffOf(transcript, options);
   expect(openHandoffOf(transcript, { ...options, isResumed: false }).pendingHandoff).toEqual(first);

@@ -6,7 +6,7 @@ import { STOPPED_REASON, stoppedResultFieldsOf } from "./acp-stop-reason.policy.
 import { modelUsageOf, usageCountsOf } from "./acp-usage-fields.policy.ts";
 
 /*
- * Turn and session stream-json frames for `seatd-pipe --acp`: `system init`, `user` replay, `stream_event`,
+ * Turn and session stream-json frames for `seatd-pipe --agy`: `system init`, `user` replay, `stream_event`,
  * `assistant`, `tool_result`, and `result`. Control and subagent task frames live in `acp-control-frames.policy.ts`.
  */
 

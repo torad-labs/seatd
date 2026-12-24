@@ -10,7 +10,7 @@ import type { HookEnvFile, HookRunInput, HookRunner, HookRunOutcome } from "./ac
 import { type ChildEnv, childEnvWith, hookExportsOf } from "./acp-hook-env.policy.ts";
 
 /*
- * Runs one Claude Code command hook for `seatd-pipe --acp`, as Claude Code runs it: the command is shell source from
+ * Runs one Claude Code command hook for `seatd-pipe --agy`, as Claude Code runs it: the command is shell source from
  * the user's own settings, so it runs through `sh -c` in the session's folder (a seat's launch arguments stay argv; a
  * hook was always a shell line), with the event's JSON on stdin. Its environment is the translator's and what the
  * session adds (`CLAUDE_PROJECT_DIR`, SessionStart's exports, `CLAUDE_ENV_FILE`), each stripped of the translator's

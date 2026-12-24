@@ -41,7 +41,6 @@ describe("seatd-pipe's launcher options and program arguments", () => {
       record: undefined,
       harnessMap: undefined,
       extraSettings: [],
-      agyReads: undefined,
       command: CLAUDE,
       args: CLAUDE_ARGS,
     });
@@ -86,8 +85,6 @@ test("value options cannot consume the command through a missing or empty argume
     "/tmp/a",
     "--extra-settings",
     "/tmp/b",
-    "--agy-reads",
-    "off",
   ];
   expect(pipeOptionsOf([...argv, CLAUDE, ...CLAUDE_ARGS])).toEqual({
     name: "desk",
@@ -97,7 +94,6 @@ test("value options cannot consume the command through a missing or empty argume
     record: "/tmp/captures",
     harnessMap: "/tmp/map",
     extraSettings: ["/tmp/a", "/tmp/b"],
-    agyReads: "off",
     command: CLAUDE,
     args: CLAUDE_ARGS,
   });
@@ -107,20 +103,6 @@ test("value options cannot consume the command through a missing or empty argume
     expect(pipeOptionsOf(prefix), prefix.join(" ")).toBe("usage");
     expect(pipeOptionsOf([...prefix, "", CLAUDE]), `empty word after ${prefix.join(" ")}`).toBe("usage");
   }
-});
-
-test("joined and separate agy read modes agree and reject unknown values", () => {
-  const launch = [CLAUDE, ...CLAUDE_ARGS];
-  expect(pipeOptionsOf(["--agy-reads", "session", ...launch])).toMatchObject({
-    agyReads: "session",
-    command: CLAUDE,
-    args: CLAUDE_ARGS,
-  });
-  expect(pipeOptionsOf(["--agy-reads=session", ...launch])).toEqual(
-    pipeOptionsOf(["--agy-reads", "session", ...launch]),
-  );
-  expect(pipeOptionsOf(["--agy-reads=unknown", CLAUDE])).toBe("usage");
-  expect(pipeOptionsOf(["--agy-reads", "unknown", CLAUDE])).toBe("usage");
 });
 
 describe("seatd-pipe classification options", () => {

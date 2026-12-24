@@ -10,7 +10,7 @@ import {
   settled,
 } from "./_jsonrpc-channel-waits.ts";
 import type { JsonRpcChild } from "./_jsonrpc-child.ts";
-import type { AcpAnswer, AcpConnection } from "./acp/acp.types.ts";
+import type { CodexAnswer, CodexRpc } from "./codex/codex-connection.types.ts";
 
 /*
  * What every JSON-RPC stdio channel of seatd-pipe promises the session above it, stated once and run against each:
@@ -35,13 +35,13 @@ const FLOOD = 1000;
 const UNREAD_FLOOD = 10_000;
 
 interface ChannelWorld {
-  readonly connection: AcpConnection;
+  readonly connection: CodexRpc;
   readonly child: JsonRpcChild;
 }
 
 type OpenChannel = (options: { readonly requestTimeoutMs: number }) => ChannelWorld;
 
-const ENDED: AcpAnswer = { kind: "ended" };
+const ENDED: CodexAnswer = { kind: "ended" };
 
 function sequence(length: number): number[] {
   return Array.from({ length }, (_, seq) => seq);

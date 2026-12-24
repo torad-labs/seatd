@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import type { FakeAgy } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
 import { notifyFrom, openCodexWorld, resultsOf, userLine } from "./_codex-events-world.ts";
+import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
 
 /*
@@ -17,7 +17,7 @@ const THREAD = "thread-1";
 const TURN = "turn-1";
 
 /** Codex's app-server, whose turn runs until the test ends it. */
-function fakeCodex(): FakeAgy {
+function fakeCodex(): FakeRpc {
   return createFakeCodex((method) => {
     if (method === "thread/start") {
       return { kind: "result", result: { thread: { id: THREAD } } };
@@ -29,7 +29,7 @@ function fakeCodex(): FakeAgy {
   });
 }
 
-function step(server: FakeAgy, method: "item/started" | "item/completed", entry: JsonRecord): void {
+function step(server: FakeRpc, method: "item/started" | "item/completed", entry: JsonRecord): void {
   notifyFrom(server, method, { threadId: THREAD, turnId: TURN, item: entry });
 }
 

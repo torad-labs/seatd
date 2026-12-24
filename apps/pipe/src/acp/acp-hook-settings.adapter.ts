@@ -12,7 +12,7 @@ import { isInsideFolder } from "./acp-memory.policy.ts";
 import { isWorkspaceTrusted, readBoundedFile } from "./acp-workspace-trust.adapter.ts";
 
 /*
- * Reads Claude Code settings files for `seatd-pipe --acp` hooks in order: managed (`managed-settings.json` and
+ * Reads Claude Code settings files for `seatd-pipe --agy` hooks in order: managed (`managed-settings.json` and
  * `managed-settings.d/*.json`), user (`<config>/settings.json`), project (`<cwd>/.claude/settings.json`), local
  * (`<cwd>/.claude/settings.local.json`), Desktop's `--settings`, and `--extra-settings`. Project/local hooks run only
  * in workspaces trusted in Claude Code's trust store (`hasTrustDialogAccepted: true`) and confined to `cwd`.

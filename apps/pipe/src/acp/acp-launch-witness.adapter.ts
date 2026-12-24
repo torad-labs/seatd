@@ -1,3 +1,4 @@
+import { askSession } from "../adapters/host-files/agy-hook-socket.adapter.ts";
 import {
   announceLaunchSync,
   readLaunchRecordSync,
@@ -8,24 +9,28 @@ import {
   createLaunchWitnessDirSync,
 } from "../adapters/host-files/launch-witness-folder.adapter.ts";
 import { ownSurvivingSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
+import { ASKED_MARK, hooksFileOf } from "../adapters-v2/agy/agy-hooks-file.policy.ts";
 import { hostBootId, hostPidDomain } from "../composition/platform.ts";
 import { ACP_LAUNCH_HOOK_FLAG, ACP_LAUNCH_START_FLAG } from "../pipe/pipe-model-launch.policy.ts";
+import { writeStdoutWithBackpressure } from "../pipe/pipe-output-writer.adapter.ts";
 import { type FolderOrigin, generationOf } from "./acp-carried-records.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { parseJsonRecordLine } from "./acp-json.policy.ts";
+import { parseJsonRecordLine, recordField } from "./acp-json.policy.ts";
+import type { JsonRecord } from "./acp-json.types.ts";
 import { type LaunchIdentity, launchIdentityOf } from "./acp-launch-identity.policy.ts";
 import {
+  type LaunchHookVerdict,
   launchHookReplyOf,
-  launchHooksFileOf,
   launchHookVerdictOf,
   launchNameOfTask,
   launchShimOf,
+  shellWord,
   WITNESSED_SHELLS,
 } from "./acp-launch-witness.policy.ts";
 import type { WitnessedRow } from "./acp-task-lifecycle.types.ts";
 
 /*
- * The launch witness of a `seatd-pipe --acp` process (`acp-launch-witness.policy.ts`): its private folder, and the
+ * The launch witness of a `seatd-pipe --agy` process (`acp-launch-witness.policy.ts`): its private folder, and the
  * hook `agy` runs from it, which is this program started as `seatd-pipe --acp-launch-hook <folder>`. A witness made
  * here alone is removed whole with its connection; the process's witnesses keep the records of a command that
  * outlives the connection (`acp-connection-witnesses.adapter.ts`).
@@ -33,6 +38,7 @@ import type { WitnessedRow } from "./acp-task-lifecycle.types.ts";
 
 const BOUND_LAUNCH_FLAG = "--bound-launch";
 const DENY_SCHEDULE_FLAG = "--deny-schedule";
+const ASK_SESSION_FLAG = "--ask-session";
 const PATH_VARIABLE = "PATH";
 const DEFAULT_TEMP_DIR = "/tmp";
 
@@ -144,7 +150,7 @@ function makeLaunchWitness(
   // Name the surviving on-disk binary directly (with Linux's `" (deleted)"` stripped) rather than `/proc/<pid>/exe`.
   const self = ownSurvivingSelfCommand();
   const commandPrefix = [self.path, ...self.leadingArgs];
-  const hookArgv = [...commandPrefix, ACP_LAUNCH_HOOK_FLAG, dir, BOUND_LAUNCH_FLAG];
+  const hookArgv = [...commandPrefix, ACP_LAUNCH_HOOK_FLAG, dir, BOUND_LAUNCH_FLAG, ASK_SESSION_FLAG];
   if (options.isScheduleDenied) {
     hookArgv.push(DENY_SCHEDULE_FLAG);
   }
@@ -161,7 +167,7 @@ function makeLaunchWitness(
   });
   try {
     createLaunchWitnessDirSync(place.root, place.name, {
-      hooksJson: JSON.stringify(launchHooksFileOf(hookArgv)),
+      hooksJson: JSON.stringify(hooksFileOf(hookArgv.map(shellWord).join(" "))),
       shims,
       ownerJson: options.ownerJson,
     });
@@ -199,35 +205,82 @@ function createLaunchWitness(options: LaunchWitnessOptions): LaunchWitness | und
   return undefined;
 }
 
-/**
- * With --bound-launch, return the annotated command only after its invocation has a binding on disk.
- * Hooks registered by older translators have no such flag and still write their original announcement format.
- */
-async function runAcpLaunchHook(argv: readonly string[]): Promise<number> {
-  const [dir, ...flags] = argv;
-  let reply = launchHookReplyOf({
-    kind: "deny",
-    reason: "Launch hook could not record the call; nothing was started.",
+/** The answer that lets a command run, once its launch is announced in the witness's folder. */
+function announcedReplyOf(verdict: LaunchHookVerdict, dir: string, isBound: boolean): JsonRecord {
+  if (verdict.kind === "deny" || verdict.announcement === undefined) {
+    return launchHookReplyOf(verdict);
+  }
+  if (!isBound) {
+    announceLegacyLaunchSync(dir, verdict.announcement);
+    return launchHookReplyOf(verdict);
+  }
+  return launchHookReplyOf(verdict, {
+    scope: scopeOf(dir),
+    token: announceLaunchSync(dir, verdict.announcement),
   });
+}
+
+/** The answer to a call: the session's, announced when it lets the call run, or a refusal it is not asked about. */
+async function callReplyOf(
+  input: JsonRecord,
+  hook: { readonly dir: string; readonly isScheduleDenied: boolean },
+): Promise<JsonRecord> {
+  const { dir } = hook;
+  const verdict = launchHookVerdictOf(input, hook);
+  if (verdict.kind === "allow") {
+    const decided = await askSession(dir, input);
+    if (decided.decision === "deny") {
+      return decided;
+    }
+    if (decided.decision !== "allow") {
+      throw new Error("the session neither allowed nor denied the call");
+    }
+  }
+  return announcedReplyOf(verdict, dir, true);
+}
+
+/** What the session answers `agy`'s step, as the hook file's shell takes it (`agy-hooks-file.policy.ts`). */
+async function sessionAnswerOf(
+  input: JsonRecord,
+  hook: { readonly dir: string; readonly isScheduleDenied: boolean },
+): Promise<string> {
+  if (recordField(input, "toolCall") === undefined) {
+    return JSON.stringify(await askSession(hook.dir, input));
+  }
+  return `${ASKED_MARK}${JSON.stringify(await callReplyOf(input, hook))}`;
+}
+
+/**
+ * With `--ask-session` the session answers, and a run that could not ask it fails (`agy-hooks-file.policy.ts`). Hooks
+ * registered by an older translator have no such flag and run until its `agy` ends: they announce commands, bound to
+ * their invocation with `--bound-launch` or in the format before that.
+ */
+async function runAcpLaunchHook(argv: readonly string[]): Promise<0 | 1> {
+  const [dir, ...flags] = argv;
+  const isAsking = flags.includes(ASK_SESSION_FLAG);
+  const isScheduleDenied = flags.includes(DENY_SCHEDULE_FLAG);
+  let answer: string;
   try {
     const input = parseJsonRecordLine(await Bun.stdin.text());
-    const verdict = launchHookVerdictOf(input, { isScheduleDenied: flags.includes(DENY_SCHEDULE_FLAG) });
-    let binding: { readonly scope: string; readonly token: string } | undefined;
-    if (verdict.kind === "allow" && verdict.announcement !== undefined) {
-      if (dir === undefined) {
-        throw new Error("missing launch directory");
-      }
-      if (flags.includes(BOUND_LAUNCH_FLAG)) {
-        binding = { scope: scopeOf(dir), token: announceLaunchSync(dir, verdict.announcement) };
-      } else {
-        announceLegacyLaunchSync(dir, verdict.announcement);
-      }
+    if (dir === undefined || input === undefined) {
+      throw new Error("missing launch directory or input");
     }
-    reply = launchHookReplyOf(verdict, binding);
+    if (isAsking) {
+      answer = await sessionAnswerOf(input, { dir, isScheduleDenied });
+    } else {
+      const verdict = launchHookVerdictOf(input, { isScheduleDenied });
+      answer = JSON.stringify(announcedReplyOf(verdict, dir, flags.includes(BOUND_LAUNCH_FLAG)));
+    }
   } catch (error: unknown) {
     process.stderr.write(`seatd-pipe: launch hook: ${describeError(error)}\n`);
+    if (isAsking) {
+      return 1;
+    }
+    const reason = "Launch hook could not record the call; nothing was started.";
+    answer = JSON.stringify(launchHookReplyOf({ kind: "deny", reason }));
   }
-  process.stdout.write(`${JSON.stringify(reply)}\n`);
+  // This process ends with the call, and `agy` reads nothing of an answer that is cut short.
+  await writeStdoutWithBackpressure(new TextEncoder().encode(`${answer}\n`));
   return 0;
 }
 

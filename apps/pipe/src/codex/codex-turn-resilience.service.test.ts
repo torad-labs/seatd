@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
-import { controlLine, createLineStream, type FakeAgy, findControlReply } from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import type { AcpAnswer, AcpConnection, JsonRecord } from "../acp/acp.types.ts";
+import type { JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
+import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
+import type { CodexAnswer, CodexRpc } from "./codex-connection.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 
@@ -36,7 +38,7 @@ function createWorld(options: {
   readonly argv: readonly string[];
   readonly existingTranscript?: string | undefined;
   readonly shouldFailAppend?: boolean | undefined;
-  start(): AcpConnection | undefined;
+  start(): CodexRpc | undefined;
 }): ResilienceWorld {
   const emitted: JsonRecord[] = [];
   const logs: string[] = [];
@@ -84,7 +86,7 @@ function createWorld(options: {
   return { deps, emitted, logs, records };
 }
 
-function codexServer(onTurn: (input: string, self: FakeAgy) => AcpAnswer | Promise<AcpAnswer>): FakeAgy {
+function codexServer(onTurn: (input: string, self: FakeRpc) => CodexAnswer | Promise<CodexAnswer>): FakeRpc {
   return createFakeCodex((method, params, self) => {
     if (method === "thread/start" || method === "thread/resume") {
       return { kind: "result", result: { thread: { id: "thread-1" } } };
@@ -96,7 +98,7 @@ function codexServer(onTurn: (input: string, self: FakeAgy) => AcpAnswer | Promi
   });
 }
 
-function completeTurn(self: FakeAgy, id: string, status = "completed"): AcpAnswer {
+function completeTurn(self: FakeRpc, id: string, status = "completed"): CodexAnswer {
   self.emit({ jsonrpc: "2.0", method: "turn/completed", params: { turn: { id, status } } });
   return { kind: "result", result: { turn: { id } } };
 }

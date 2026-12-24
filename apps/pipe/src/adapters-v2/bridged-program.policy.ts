@@ -8,7 +8,7 @@ import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
 
 /** Each agent's bridge flag, the flag that names the agent's own program, and what else the bridge is told. */
 const BRIDGES = {
-  agy: { bridge: "--acp", program: "--agy-bin", options: ["--acp-wire=record"] },
+  agy: { bridge: "--agy", program: "--agy-bin", options: ["--agy-wire=record"] },
   codex: { bridge: "--codex", program: "--codex-bin", options: [] },
 } as const;
 const WIRE = [

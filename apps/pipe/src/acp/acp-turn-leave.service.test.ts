@@ -38,7 +38,7 @@ function leaveAsked(scene: Scene): string {
     kind: "execute",
     rawInput: wireObject([["CommandLine", SLEEP]]),
   };
-  scene.drawer.presentCallAwaitingLeave(CALL, scene.drawer.cardForCall(call, "acp"));
+  scene.drawer.presentCallAwaitingLeave(CALL, scene.drawer.cardForCall(call, "driver"));
   return rowsOf(scene, CALL)[0] ?? "";
 }
 
@@ -54,7 +54,7 @@ function announced(scene: Scene, status: "pending" | "in_progress"): void {
       status,
       rawInput: wireObject([["CommandLine", SLEEP]]),
     },
-    "acp",
+    "driver",
   );
 }
 
@@ -62,7 +62,7 @@ function announced(scene: Scene, status: "pending" | "in_progress"): void {
 function saidRunning(scene: Scene): void {
   scene.drawer.onUpdate(
     { sessionUpdate: "tool_call_update", toolCallId: CALL, status: "in_progress" },
-    "acp",
+    "driver",
   );
 }
 
@@ -157,7 +157,7 @@ test.each(NEVER_RUN_ENDINGS.flatMap((ending) => NEVER_GRANTED.map((made) => ({ .
     expect(scene.drawer.lifecycleOfRow(row)).toMatchObject({ phase: "ended" });
 
     // A late report cannot turn a silent retirement into a second end.
-    scene.drawer.onAcpUpdateOutsideTurn({
+    scene.drawer.onUpdateOutsideTurn({
       sessionUpdate: "tool_call_update",
       toolCallId: CALL,
       status: "failed",

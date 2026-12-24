@@ -21,12 +21,11 @@ const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
 const CLOSE: ModelOp = { kind: "close_input" };
 const ASK: ModelOp = {
   kind: "ask",
-  method: "session/request_permission",
-  isIdReused: false,
+  ask: "leave",
   isUnread: false,
 };
 const UNREAD_ASK: ModelOp = { ...ASK, isUnread: true };
-const ELICIT: ModelOp = { ...ASK, method: "elicitation/create" };
+const ELICIT: ModelOp = { ...ASK, ask: "question" };
 
 /** `agy` opens slowly; a message, one for later, and a model change wait; a turn ends and a message is typed. */
 function upTo(change: ModelOp): readonly ModelOp[] {
@@ -92,7 +91,7 @@ const CLOSE_REGRESSIONS: readonly Regression[] = [
       CLOSE,
       { kind: "advance", milliseconds: 1000 },
     ],
-    flags: { model: NEON, effort: undefined, agentVariant: "steer_done" },
+    flags: { model: NEON, effort: undefined },
   },
   {
     // Hosted seed 29 (same with two settings changes and two timer advances).
@@ -108,7 +107,7 @@ const CLOSE_REGRESSIONS: readonly Regression[] = [
       { kind: "advance", milliseconds: 1000 },
       { kind: "advance", milliseconds: 1000 },
     ],
-    flags: { model: NEON, effort: "low", agentVariant: "steer_done" },
+    flags: { model: NEON, effort: "low" },
   },
   {
     // Hosted seed -1841811935: a mode change, not a model change, is what held the message.
@@ -152,7 +151,7 @@ const CLOSE_REGRESSIONS: readonly Regression[] = [
       ASK,
       { kind: "advance", milliseconds: 1000 },
     ],
-    flags: { model: NEON, effort: undefined, isLostCopyRead: false, agentVariant: "steer_done" },
+    flags: { model: NEON, effort: undefined },
   },
   {
     name: "a change sent again as the session closes on an agy still being started is answered as cut off",
@@ -161,13 +160,13 @@ const CLOSE_REGRESSIONS: readonly Regression[] = [
       { kind: "slow_open", isSlow: true },
       TO_UNOFFERED,
       TO_UNOFFERED,
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
       { kind: "control_again", pick: 0 },
       CLOSE,
       END_TURN,
       { kind: "advance", milliseconds: 1000 },
     ],
-    flags: { model: NEON, effort: "low", isLostCopyRead: false, agentVariant: "steer_done" },
+    flags: { model: NEON, effort: "low" },
   },
 ];
 

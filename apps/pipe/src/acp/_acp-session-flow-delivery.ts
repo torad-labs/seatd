@@ -1,4 +1,4 @@
-import { isOwnRead, type PromptEnding, type TraceEvent } from "./_acp-model-trace.ts";
+import type { PromptEnding, TraceEvent } from "./_acp-model-trace.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import type { Turn } from "./_acp-session-outcome-checks.ts";
 import type { StopLedger } from "./_acp-session-stop-checks.ts";
@@ -10,6 +10,8 @@ import type { StopLedger } from "./_acp-session-stop-checks.ts";
 
 /** Endings after which a message may be given to `agy` again. */
 const RESENDABLE: ReadonlySet<PromptEnding | undefined> = new Set(["refused", "ended"]);
+/** Endings that leave a prompt with no `agy`: failed, stopped, or lost. */
+const NOT_HELD: ReadonlySet<PromptEnding | undefined> = new Set(["refused", "cancelled", "ended"]);
 
 interface FlowState {
   readonly sent: string[];
@@ -17,8 +19,6 @@ interface FlowState {
   /** Each message's prompts, in order. */
   readonly prompts: Map<string, number[]>;
   readonly endings: Map<number, PromptEnding>;
-  /** Prompts `agy` turned away at the door, saying it never took them. */
-  readonly atDoor: Set<number>;
   /** Messages Desktop was told by an error result of their own could not run, `agy` not holding them. */
   readonly reported: Set<string>;
   /** How many times `agy` had failed to start when each message was sent. */
@@ -39,8 +39,6 @@ interface FlowState {
   readonly read: Set<string>;
   /** The prompts whose read `agy`'s transcript showed, or that it held when it finished a turn. */
   readonly readPrompts: Set<number>;
-  /** Messages a later `agy` on the conversation read, from the copy the one before it kept unread. */
-  readonly readLater: Set<string>;
   /** Messages Desktop was shown as taken in (their echo frame): one is not held for `agy`'s read (`wasPresented`). */
   readonly presented: Set<string>;
   /**
@@ -50,9 +48,11 @@ interface FlowState {
    */
   readonly watched: Set<number>;
   readonly unwatched: Set<string>;
+  /** The prompts whose turn ended before `agy` was given them. */
+  readonly ungiven: Set<number>;
   /**
    * The `agy` each prompt was given to, the ones that exited on their own, and the last prompt each had been given as a
-   * stop reached it, whether or not it still ran one.
+   * stop reached it.
    */
   readonly launchOf: Map<number, number>;
   readonly exited: Set<number>;
@@ -60,7 +60,6 @@ interface FlowState {
   readonly gone: Set<number>;
   readonly lost: Set<number>;
   readonly stoppedUpTo: Map<number, number>;
-  lastUpdateKind: string | undefined;
   open: Turn | undefined;
   /** The turn the open utterance began in, whose completion belongs to it, not to the turn open at it. */
   utteranceTurn: Turn | undefined;
@@ -68,9 +67,15 @@ interface FlowState {
   readonly found: Violation[];
 }
 
+/** `agy` was given `message`, or the turn it opened ended with its result: one never given waits its turn still. */
+function isDelivered(state: FlowState, message: string): boolean {
+  const isGiven = (state.prompts.get(message) ?? []).some((prompt) => !state.ungiven.has(prompt));
+  return isGiven || state.turns.some((turn) => turn.opener === message && turn.closed !== undefined);
+}
+
 function isAccounted(state: FlowState, message: string): boolean {
   return (
-    state.prompts.has(message) ||
+    isDelivered(state, message) ||
     state.withdrawn.has(message) ||
     state.reported.has(message) ||
     state.stops.stopped.has(message)
@@ -89,8 +94,8 @@ function checkFirstDelivery(state: FlowState, message: string): void {
 }
 
 /**
- * `agy` answered `earlier` as a newer prompt came, and was then lost or stopped (the translator's `session/cancel`, or
- * `agy`'s own `cancelled`): it let go of what it had not read, whose copy it keeps and does not act on (agy 1.5.32).
+ * `agy` was lost or stopped holding `earlier` (by the translator, or by its own `cancelled`): it let go of what it had
+ * not read.
  */
 function isDropped(state: FlowState, earlier: number): boolean {
   const launch = state.launchOf.get(earlier) ?? -1;
@@ -104,8 +109,7 @@ function isDropped(state: FlowState, earlier: number): boolean {
 
 /**
  * `agy` let go of `message` unread in `earlier`, its last prompt, or that prompt's turn ended, failed, with it unread:
- * it is given again as the next turn. A read of a copy `agy` kept from before is not acted on, so only that prompt's
- * read, or `agy` finishing with it, takes a message given again.
+ * it is given again as the next turn. Only that prompt's read, or `agy` finishing with it, takes a message given again.
  */
 function isLetGoUnread(state: FlowState, message: string, earlier: number): boolean {
   const isGivenBefore = (state.prompts.get(message) ?? []).some((given) => given < earlier);
@@ -117,10 +121,8 @@ function isLetGoUnread(state: FlowState, message: string, earlier: number): bool
 }
 
 /**
- * Notes each steered message whose last prompt `agy` let go of unread, once `agy` holds no prompt open: a steered prompt
- * is answered as the next comes, and `agy` finishing the newest, Stop or not, has read it. `agy` reads the copy it kept
- * with its next prompt and does not act on it (agy 1.5.32: of two kept at a Stop, it ran only the one given again), so
- * the message is owed to `agy` again.
+ * Notes each steered message whose last prompt `agy` let go of unread, once `agy` holds no prompt open: the message is
+ * owed to `agy` again. One of a turn `agy` finished, Stop or not, was read.
  */
 function noteLetGo(state: FlowState): void {
   if (![...state.launchOf.keys()].every((prompt) => state.endings.has(prompt))) {
@@ -128,10 +130,11 @@ function noteLetGo(state: FlowState): void {
   }
   for (const [message, prompts] of state.prompts) {
     const last = prompts.at(-1) ?? -1;
-    // One whose prompt `agy` refused goes back as a refused steer does (`retireRefusedSteer`), by rules of its own.
+    // One whose prompt `agy` refused goes back as a refused steer does (`retireSteer`), by rules of its own.
     const isTaken = state.endings.get(last) !== "refused";
     const isSteer = state.turnOfPrompt.get(last)?.opener !== message;
-    const isHeldForRead = !state.unwatched.has(message);
+    // One `agy` was never given is owed to it, shown as it was sent or not.
+    const isHeldForRead = !state.unwatched.has(message) || state.ungiven.has(last);
     if (isTaken && isSteer && isHeldForRead && !state.read.has(message) && isDropped(state, last)) {
       state.letGo.add(message);
     }
@@ -237,8 +240,7 @@ function checkResend(state: FlowState, message: string, earlier: number): void {
 
 /**
  * Whether a read of `prompt` is `launch`'s own: a prompt it finished or one it still holds is, while no later prompt on
- * that launch belongs to another turn; one it let go unread is its own only while no prompt it took came after, a
- * prompt turned away at the door excluded.
+ * that launch belongs to another turn; one it let go unread is its own only while no prompt it took came after.
  */
 function isLatestOnLaunch(state: FlowState, prompt: number, launch: number): boolean {
   if (state.launchOf.get(prompt) !== launch) {
@@ -246,7 +248,7 @@ function isLatestOnLaunch(state: FlowState, prompt: number, launch: number): boo
   }
   const turn = state.turnOfPrompt.get(prompt);
   const later = [...state.launchOf].filter(
-    ([other, otherLaunch]) => otherLaunch === launch && other > prompt && !state.atDoor.has(other),
+    ([other, otherLaunch]) => otherLaunch === launch && other > prompt,
   );
   if (later.some(([other]) => state.turnOfPrompt.get(other) !== turn)) {
     return false;
@@ -265,28 +267,41 @@ function isResendable(state: FlowState, message: string): boolean {
 }
 
 /**
- * A prompt ended. `agy` finishing the newest prompt of a turn has read every prompt it took, those kept unread at a
- * Stop or by an `agy` before it on the conversation included, so their messages are read.
+ * The turn of `prompt` ended before `agy` was given it. A message of it sent behind an open tool was not shown as it was
+ * sent: its read is waited for from its next give on.
+ */
+function noteUngiven(state: FlowState, prompt: number): void {
+  state.ungiven.add(prompt);
+  for (const given of state.turnOfPrompt.get(prompt)?.prompts ?? []) {
+    if (given.prompt === prompt && !state.presented.has(given.message)) {
+      state.unwatched.delete(given.message);
+    }
+  }
+}
+
+/**
+ * A prompt ended. `agy` finishing a turn has read every prompt it still held, so their messages are read. One whose turn
+ * ended before `agy` was given it is owed to `agy`, though it was shown as it was sent.
  */
 function onPromptEnd(state: FlowState, event: Extract<TraceEvent, { readonly kind: "prompt_end" }>): void {
   state.endings.set(event.prompt, event.ending);
-  if (event.isAtDoor === true) {
-    state.atDoor.add(event.prompt);
-  }
   const turn = state.turnOfPrompt.get(event.prompt);
-  if (event.ending === "ended" && turn?.hasShownWork === true) {
+  if (event.ending === "ended" && turn?.hasShownWork === true && event.isUngiven !== true) {
     state.lostAfterWork.add(event.prompt);
+  }
+  if (event.isUngiven === true) {
+    noteUngiven(state, event.prompt);
   }
   const taken = turn?.prompts.filter((given) => state.endings.get(given.prompt) !== "refused") ?? [];
   if (event.ending !== "done" || taken.at(-1)?.prompt !== event.prompt) {
     return;
   }
-  const launch = state.launchOf.get(event.prompt);
   for (const [message, prompts] of state.prompts) {
-    const held = prompts.filter((given) => state.endings.get(given) !== "refused" && !state.lost.has(given));
-    if (!state.read.has(message) && held.some((given) => state.launchOf.get(given) !== launch)) {
-      state.readLater.add(message);
-    }
+    const held = prompts.filter(
+      (given) =>
+        state.launchOf.get(given) === state.launchOf.get(event.prompt) &&
+        !(NOT_HELD.has(state.endings.get(given)) || state.lost.has(given) || state.ungiven.has(given)),
+    );
     if (held.length > 0) {
       state.read.add(message);
     }
@@ -296,26 +311,13 @@ function onPromptEnd(state: FlowState, event: Extract<TraceEvent, { readonly kin
   }
 }
 
-/**
- * `agy`'s transcript shows a read, of every message its prompt gave; one by an `agy` after the one given the prompt is
- * of the copy that one kept.
- */
+/** `agy`'s transcript shows a read, of every message its prompt gave. */
 function onRead(state: FlowState, event: Extract<TraceEvent, { readonly kind: "read" }>): void {
-  const carriedOf = (prompt: number): readonly string[] =>
-    state.turnOfPrompt
-      .get(prompt)
-      ?.prompts.filter((given) => given.prompt === prompt)
-      .map((given) => given.message) ?? [];
-  if (isOwnRead(event, state.launchOf, carriedOf)) {
-    state.watched.add(event.launch);
-  }
+  state.watched.add(event.launch);
   state.readPrompts.add(event.prompt);
   const turn = state.turnOfPrompt.get(event.prompt);
   const isOwn = isLatestOnLaunch(state, event.prompt, event.launch);
   for (const { message } of turn?.prompts.filter((given) => given.prompt === event.prompt) ?? []) {
-    if (!(state.read.has(message) || isOwn)) {
-      state.readLater.add(message);
-    }
     state.read.add(message);
     // A read of a prompt by the `agy` that held it is evidence that message was taken account of, however late the
     // read reaches the transcript, so any give-back owed for it ends: the next turn answering it answers both. A read

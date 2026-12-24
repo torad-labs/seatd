@@ -88,11 +88,11 @@ describe("the systemd-run argv", () => {
       unit: "seatd-pipe-1",
       handoffDir: HANDOFF_DIR,
       self: { path: "/home/user/bun$local/bin/bun", leadingArgs: ["/src/$main.ts"] },
-      args: ["--acp", "pay $now"],
+      args: ["--agy", "pay $now"],
     });
     const separator = oddSelf.indexOf("--");
     expect(oddSelf.slice(separator + 1).join(" ")).toBe(
-      "/home/user/bun$local/bin/bun /src/$$main.ts --acp pay $$now",
+      "/home/user/bun$local/bin/bun /src/$$main.ts --agy pay $$now",
     );
   });
 });

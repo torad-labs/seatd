@@ -5,9 +5,9 @@ import type { Observation, ObservationSource, SentMessage } from "./check-timeli
 
 /*
  * The moments a check's questions are measured between, found in a run's timeline. Desktop's side is Claude's
- * stream-JSON (user lines, control requests and responses, assistant text and results); the agent's side is ACP
- * (`session/prompt` and its answer); what counts as the agent having read a message, or having started a command,
- * is the agent check's data (`RecordRule`).
+ * stream-JSON (user lines, control requests and responses, assistant text and results); when the translator gave the
+ * agent a message is the driver witness's, since a message sent mid-turn reaches the agent through its hooks and never
+ * crosses its input; what counts as the agent having read a message is the agent check's data (`RecordRule`).
  */
 
 /** The value at a dotted path of a record, when it is a string or a number, as text. */
@@ -71,12 +71,12 @@ function sentAt(timeline: readonly Observation[], message: SentMessage): number 
   });
 }
 
-/** When the translator gave the agent a prompt holding the message. */
+/** When the translator gave the agent the message. */
 function givenAt(timeline: readonly Observation[], message: SentMessage): number | undefined {
   return firstAt(timeline, {
-    source: "toAgent",
+    source: "driver",
     where: (record: JsonRecord): boolean =>
-      record.method === "session/prompt" && JSON.stringify(record).includes(message.marker),
+      record.kind === "input" && record.status === "dispatched" && record.input === message.uuid,
   });
 }
 
@@ -124,18 +124,6 @@ function answeredAt(timeline: readonly Observation[], requestId: string): number
   });
 }
 
-/** When the agent first said it started a command holding `text` (any command when undefined), from `after` on. */
-function commandAt(
-  timeline: readonly Observation[],
-  input: { readonly rule: RecordRule; readonly after: number; readonly text?: string | undefined },
-): number | undefined {
-  return firstAt(timeline, {
-    source: "fromAgent",
-    after: input.after,
-    where: (record: JsonRecord): boolean => isRuleRecord(record, input.rule, input.text),
-  });
-}
-
 /** When Desktop was shown the message as taken in: its echo, the `isReplay` user line with the message's uuid. */
 function echoAt(timeline: readonly Observation[], message: SentMessage): number | undefined {
   return firstAt(timeline, {
@@ -145,21 +133,9 @@ function echoAt(timeline: readonly Observation[], message: SentMessage): number 
   });
 }
 
-/** When the agent first streamed a thought (ACP `agent_thought_chunk`), from `after` on. */
-function thoughtAt(timeline: readonly Observation[], after: number): number | undefined {
-  return firstAt(timeline, {
-    source: "fromAgent",
-    after,
-    where: (record: JsonRecord): boolean =>
-      stringField(recordField(recordField(record, "params"), "update"), "sessionUpdate") ===
-      "agent_thought_chunk",
-  });
-}
-
 export type { Look };
 export {
   answeredAt,
-  commandAt,
   echoAt,
   firstSeen,
   givenAt,
@@ -169,5 +145,4 @@ export {
   repliedAt,
   resultAt,
   sentAt,
-  thoughtAt,
 };

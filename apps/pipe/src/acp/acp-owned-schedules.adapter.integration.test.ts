@@ -1,14 +1,12 @@
 import { expect, test } from "bun:test";
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
-  type FakeAgy,
   findControlReply,
   type LineStream,
-  ROSTER_RESULT,
 } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord, SdkBridgeHandle, SdkBridgeOptions } from "./acp.types.ts";
 import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
@@ -110,7 +108,7 @@ test("Desktop can send a message and stop one of two Seatd-owned schedules", asy
 
     stdin.push({ type: "user", uuid: "follow-up", message: { role: "user", content: FOLLOW_UP } });
     await waitUntil(() => emitted.some((line) => line.type === "result"));
-    const beforeStop = agy.calls.filter(({ method }) => method === "session/prompt");
+    const beforeStop = agy.calls.filter(({ method }) => method === "prompt");
     expect(beforeStop).toHaveLength(1);
     expect(JSON.stringify(beforeStop)).toContain(FOLLOW_UP);
 
@@ -141,11 +139,11 @@ test("Desktop can send a message and stop one of two Seatd-owned schedules", asy
     for (const wake of [...wakeups]) {
       wake();
     }
-    const prompts = (): FakeAgy["calls"] => agy.calls.filter(({ method }) => method === "session/prompt");
+    const prompts = (): FakeAgy["calls"] => agy.calls.filter(({ method }) => method === "prompt");
     await waitUntil(() => prompts().length === TWO_PROMPTS);
     expect(JSON.stringify(prompts().at(-1))).toContain("Beta wakeup");
     expect(JSON.stringify(prompts())).not.toContain("Alpha wakeup");
-    expect(agy.calls.some(({ method }) => method === "session/cancel")).toBe(false);
+    expect(agy.calls.some(({ method }) => method === "stop")).toBe(false);
   } finally {
     stdin.end();
     await world.running;

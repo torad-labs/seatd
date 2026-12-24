@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { controlLine, createLineStream, type FakeAgy, findControlReply } from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { AcpMcpServer, AcpSessionMapping, JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
+import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps, CodexStartOptions } from "./codex.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
@@ -18,7 +19,7 @@ const CLOCK_START = 1_700_000_000_000;
 const CLOCK_STEP = 50;
 const ERROR_CODE_BUSY = -32_603;
 
-function createResumableFakeCodex(turnId: string): FakeAgy {
+function createResumableFakeCodex(turnId: string): FakeRpc {
   return createFakeCodex((method, _params, self) => {
     if (method === "initialize") {
       return { kind: "result", result: { userAgent: "codex/0.170.0" } };
@@ -63,7 +64,7 @@ function createResumableFakeCodex(turnId: string): FakeAgy {
 }
 
 function createRecoveryDeps(
-  onStart: (start: CodexStartOptions) => FakeAgy | undefined,
+  onStart: (start: CodexStartOptions) => FakeRpc | undefined,
   emitted: JsonRecord[],
   options?: { readonly argv?: readonly string[] | undefined },
 ): CodexSessionDeps {

@@ -36,7 +36,7 @@ test("a permanent append failure doesn't poison the next queued line or its tran
   const store = createTranscriptStore(
     path,
     {
-      roots: { agyState: createTranslatorAgyState(root, "off"), backupRoot: undefined },
+      roots: { agyState: createTranslatorAgyState(root), backupRoot: undefined },
       sessionsDir: undefined,
       log: (line: string): void => {
         logs.push(line);

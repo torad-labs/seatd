@@ -39,7 +39,7 @@ const BARE_FINISH = [
 ] as const;
 
 test("a new card across a bare finish stays open until answered and never sends idle ahead of the result", async () => {
-  const ask = { kind: "ask", method: "session/request_permission", isIdReused: false } as const;
+  const ask = { kind: "ask", ask: "leave" } as const;
   const answer = { kind: "answer", pick: 0, isAllowed: true } as const;
   const before = await runQuietModel([...BARE_FINISH, ask, answer]);
   const after = await runQuietModel([...BARE_FINISH, ask, { kind: "say", word: 0 }, answer]);
@@ -78,7 +78,7 @@ test("a picker after EOF during a steer finish waits for detachment and the repl
   expect(found.trace).toContainEqual({
     kind: "config",
     launch: 1,
-    option: "thought_level",
+    option: "effort",
     value: "medium",
     refusal: undefined,
   });
@@ -111,7 +111,7 @@ test("#87: when both opener and steer were read before exit, the turn errors and
     { kind: "user" },
     { kind: "read", isCut: false },
     { kind: "read", isCut: false },
-    { kind: "exit", isPromptFirst: false },
+    { kind: "exit" },
   ]);
 
   expect(unexcused(found)).toEqual([]);
@@ -120,7 +120,7 @@ test("#87: when both opener and steer were read before exit, the turn errors and
 });
 
 test("#87: when a steer was sent before any read was seen and agy exits, the turn errors and neither is resent", async () => {
-  const found = await runModel([{ kind: "user" }, { kind: "user" }, { kind: "exit", isPromptFirst: false }]);
+  const found = await runModel([{ kind: "user" }, { kind: "user" }, { kind: "exit" }]);
 
   expect(unexcused(found)).toEqual([]);
   expect(promptsOn(found.trace, 1)).toEqual([]);
@@ -128,12 +128,7 @@ test("#87: when a steer was sent before any read was seen and agy exits, the tur
 });
 
 test("#87: when the opener finishes end_turn before agy exits with a steer (no read seen), neither is resent", async () => {
-  const found = await runModel([
-    { kind: "user" },
-    { kind: "user" },
-    { kind: "deliver" },
-    { kind: "exit", isPromptFirst: false },
-  ]);
+  const found = await runModel([{ kind: "user" }, { kind: "user" }, { kind: "deliver" }, { kind: "exit" }]);
 
   expect(unexcused(found)).toEqual([]);
   expect(promptsOn(found.trace, 1)).toEqual([]);
@@ -146,7 +141,7 @@ test("#87: when the opener is read and finishes end_turn before agy exits with a
     { kind: "read", isCut: false },
     { kind: "user" },
     { kind: "deliver" },
-    { kind: "exit", isPromptFirst: false },
+    { kind: "exit" },
   ]);
 
   expect(unexcused(found)).toEqual([]);
@@ -168,7 +163,7 @@ test("#87: when a joined prompt was read before exit, the turn errors and neithe
     { kind: "read", isCut: false },
     { kind: "read", isCut: false },
     { kind: "read", isCut: false },
-    { kind: "exit", isPromptFirst: false },
+    { kind: "exit" },
   ]);
 
   expect(unexcused(found)).toEqual([]);

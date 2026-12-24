@@ -3,7 +3,7 @@ import type { AgyTranscriptHead } from "./acp-context.types.ts";
 import { isJsonRecord, numberField, recordField, stringField } from "./acp-json.policy.ts";
 
 /*
- * Claude-format JSONL transcript helpers for `seatd-pipe --acp`: formats user, assistant, tool_result, and
+ * Claude-format JSONL transcript helpers for `seatd-pipe --agy`: formats user, assistant, tool_result, and
  * queue-operation lines, reads a Desktop message's text, and parses latest token counts from `agy`'s own
  * `transcript.jsonl`. The handoff a model is given when the conversation switches to it is `acp-handoff.policy.ts`.
  */

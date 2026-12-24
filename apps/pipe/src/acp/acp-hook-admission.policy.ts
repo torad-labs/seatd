@@ -1,10 +1,5 @@
 import type { JsonRecord } from "./acp.types.ts";
-import {
-  type HookDecision,
-  hookContextBlockOf,
-  joinedContextOf,
-  UNSAID_BLOCK,
-} from "./acp-hook-output.policy.ts";
+import { type HookDecision, hookContextOf, joinedContextOf, UNSAID_BLOCK } from "./acp-hook-output.policy.ts";
 import type { HookSessionState, PromptVerdict } from "./acp-hooks.types.ts";
 
 /*
@@ -50,10 +45,10 @@ function arrivalStopOf(
 }
 
 /**
- * The text block hooks gave the model for the prompt `line`, sent once ahead of it: SessionStart's, with the first
- * prompt built after it, then the prompt's own UserPromptSubmit context. None when they gave nothing.
+ * What hooks gave the model with the prompt `line`, told once: SessionStart's, with the first prompt built after it,
+ * then the prompt's own UserPromptSubmit context. Empty when they gave nothing.
  */
-function takeHookContextBlocks(hooks: HookSessionState, line: JsonRecord): JsonRecord[] {
+function takeHookContext(hooks: HookSessionState, line: JsonRecord): string[] {
   const verdict = hooks.admissions.get(line)?.verdict;
   const parts: string[] = [];
   if (hooks.pendingContext !== undefined) {
@@ -66,7 +61,7 @@ function takeHookContextBlocks(hooks: HookSessionState, line: JsonRecord): JsonR
   if (parts.length === 0) {
     return [];
   }
-  return [hookContextBlockOf(parts)];
+  return [hookContextOf(parts)];
 }
 
-export { arrivalStopOf, isHeldByHooks, isUndecidedByHooks, promptVerdictOf, takeHookContextBlocks };
+export { arrivalStopOf, isHeldByHooks, isUndecidedByHooks, promptVerdictOf, takeHookContext };

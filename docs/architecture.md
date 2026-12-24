@@ -122,26 +122,17 @@ finished turn a program shows again, an echo the launch has seen before and then
 it leaves no turn open, so replacing that program adds nothing for Desktop. An echo not seen before, or any sign
 of work after it, is a turn that runs, and an earlier result coming by again leaves it open.
 
-The ACP translator routes agent notifications by connection and session, not by the most recent prompt.
-An opening connection can announce a title or commands before its session ID is known. The translator
-holds those announcements until it can match the ID, without replaying historical turns from a load.
-Titles and command lists use Desktop's own frames. Plans and display messages use informational frames;
-an agent notification is never a Desktop control request. Model and effort readback reports the session's
+The `agy` translator takes news from the driver of one connection, never by the most recent prompt.
+What it says beside an answer goes in informational frames and is never a Desktop control request. Model and effort readback reports the session's
 applied values, not host configuration files.
 
-A first inbox message stays accepted until its launcher asks for input. A write is not proof of entry.
-A bare `end_turn` accompanied by a cancelled planner step and the same agent's EOF is shutdown,
-not proof of a read. Those records follow the answer, so a turn that ends on a bare `end_turn`
-waits up to a second for them; EOF or new output ends the wait, and a finish with usage has none.
-A session that closes during that wait can no longer see them, so its turn is lost, not finished.
-That holds for an agent that announces `turnUsage`, as `agy` does. Any other agent's bare `end_turn`
-is its ordinary finish.
-If EOF comes first, the turn keeps its watcher through the final transcript
-poll. A matching read confirms that input, not the success of the cancelled turn. Read evidence
+A first inbox message stays accepted until its launcher asks for input. A write is not proof of entry:
+`agy`'s transcript showing the message is, or `agy` finishing the turn it was given in. A turn that ends any other
+way keeps its watcher through one final transcript poll. A matching read confirms that input, not the
+success of the turn. Read evidence
 for a joined retry is checked before any resend. A connection kept for this poll cannot serve
-an MCP refresh: reconnection waits for its replacement. An unread inbox opener or steer stays
-unconfirmed and is not replayed. A definitive refusal drops the opener in both the transcript
-and the interaction trace even if another prompt is outstanding at launcher shutdown.
+an MCP refresh: reconnection waits for its replacement. An inbox message still unread when a turn is
+stopped, fails or loses `agy` stays unconfirmed and is not given again.
 A pipe line handed over before a daemon restart is restored in the session and judged from the transcript, never
 handed again; one the launcher never confirmed and the transcript never shows is `uncertain`. Each restored line is
 read on its own cursor, from its row's mark, by its uuid alone and record by whole record, until it is judged, so
@@ -155,33 +146,31 @@ uncertain, not permission to switch again on a different connection.
 
 ### Recovering an interrupted agy turn
 
-The default `agy` can end a failed prompt with a normal ACP result after streaming a notice. It sends the
-notice as one piece of text, an empty line, `⚠` and one line (agy 1.6.3), and its transcript records
-nothing of the failed call. A second line, `Output retries exhausted after 4 attempts`, says that `agy` gave
-up trying again by itself. A piece that is exactly the one line, in one of the missing-entity 404, backend 500
-and 503, deadline and stream-reset forms in `acp-agy-recovery.json`, is held back until the prompt answers.
-Validation, authentication, permission, quota and cancellation failures never trigger recovery. All
-other text is drawn as it comes, also a reply that opens with the same sign. Other ACP servers keep their
-own behavior.
+When its backend drops a call, `agy` tries again by itself for some minutes. It then gives the
+turn up: it writes an error result on its pipe, says in an `AGY_ERROR:` line on stderr whether the same
+may work later, and its process exits (agy 1.6.3). The conversation outlives the process, and the next
+message starts another `agy` on it.
 
-`agy` can go on past the failure by itself, with a message that was waiting. The notice is then drawn
-above that message and the reply to it, at the end of what `agy` was saying when the call failed, if it
-was saying anything. If that call is dropped too, the newer notice takes its place. Only what `agy` says
-or calls counts as going on: the transcript can show a read after the call made on it has failed, so a
-message read while a notice is held waits to be shown.
+The translator asks for the turn to go on when `agy` says that it may work later, or when its words are
+one of the missing-entity 404, backend 500 and 503, deadline and stream-reset forms in
+`acp-agy-recovery.json`. Validation, authentication, permission, quota and cancellation failures never
+trigger it, whatever `agy` says of them.
 
-The translator waits 2, 4, 8, 16, 32 and 64 seconds before successive attempts. Each attempt sends a
-short continuation to the same ACP conversation, and is made only with every tool call and permission
-request settled: one still open once the wait is over ends the turn. The wait comes first because the
-transcript can say that a command went to the background after the call made on it has failed.
-The original input, tool results and Desktop turn stay in place. Text `agy` streamed before the
-failure stays a message of its own, and the turn's reply is what it says after going on. A message
-sent during a wait joins the turn with the next attempt. Desktop sees one result and the session stays
-busy until success, Stop or final failure. A turn that cannot go on ends with the backend's error, not
-as a success, and the peer messages it was given stay unanswered. Stop, shutdown and connection loss
-cancel a pending wait. If `agy` goes to work by itself during a wait, as on a background task's report,
-the interrupted turn ends as failed and that work is a turn of its own. A lost process follows the
-separate crash recovery path only before any output.
+The translator waits 2, 4, 8, 16, 32 and 64 seconds before successive attempts. Each attempt gives a short
+continuation to a new `agy` on the same conversation, and is made only with every tool call and permission
+request settled: one still open once the wait is over ends the turn. The wait comes first because what the
+transcript said as `agy` exited, as that a command went to the background, can reach the turn after the
+failure did. The original input, tool results and Desktop turn stay in place. Text `agy` streamed before
+the failure stays a message of its own, and the turn's reply is what it says after going on. A message
+sent during a wait, or not yet read when `agy` gave up, joins the turn with the next attempt. Desktop sees
+one result and the session stays busy until success, Stop or final failure. A turn that cannot go on ends
+with `agy`'s error, not as a success, and the peer messages it was given stay unanswered. Stop, shutdown
+and the loss of `agy` cancel a pending wait. An `agy` that gives up beside background work takes that work
+with it, which is a loss: the turn ends with the error and is not tried again.
+
+An `agy` that is killed is lost, not giving up, though it writes an error as it goes. The turn's message
+goes to the `agy` opened in its place when the lost one was never given it, or, for a person's message,
+when it had shown no output yet. Any other turn it was lost in ends with an error.
 
 ### What a Gemini session is given
 
@@ -193,33 +182,28 @@ schema, and the model ids Desktop accepts. Two channels carry it.
   each server's `instructions` whole, each tool Desktop marks always-loaded with its whole description
   and schema, every other tool by name with where its whole definition is read, the model ids from
   Desktop's `--managed-settings` (or the reason there are none), the person's Claude memory and the
-  skill index. `agy` takes it as an appended system prompt on `session/resume`, at any size, and is
-  given it again whenever it changes; a resume without it clears it, so every resume carries it. An
-  agent that takes no appended system prompt gets it with its first prompt.
-- **The MCP folder** is how `agy` calls tools. `agy` holds servers registered over ACP, with the
-  person's skills and subagents, to one 20,000-token budget and drops whole tools past it (27 of
-  Desktop's 160 stayed callable with agy 1.5.22). A server read from the `.agents/mcp_config.json` of
-  a folder `agy` is given with `--add-dir` is outside that budget: every tool stays callable through
-  `call_mcp_tool`, its whole definition in `agy`'s own schema file. The pipe keeps such a folder,
-  private to the person, for the life of the translator. `agy` connects those servers only as the
-  first prompt of its process starts, so opening sends one short notice as that prompt and ends it once
-  every server has connected; nothing of it is drawn in Desktop. A server is registered under its
-  name as Desktop writes it in a tool's name (`Claude Browser` is `Claude_Browser`): `agy` refuses
-  every call to a server whose name has a space. A server `agy`'s own config already names stays
-  `agy`'s own and is left out of the folder, and the brief says so. A folder that cannot be made stops
-  the session from starting, and one that cannot be written fails the open or the server change, each
-  with its reason; `--acp-mcp-folder=off` sends the servers over ACP instead, as any other agent gets
-  them, where `agy`'s budget applies.
-- **A conversation keeps the servers it was created with.** `agy` holds the servers handed over ACP
-  at `session/new` for the conversation's whole life, across processes; a resume that names a server
-  stands in for it in that process, and one that names none leaves the old one standing. A server
-  handed over ACP is the loopback bridge of the launcher that created the conversation, whose port and
-  bearer die with it. With the MCP folder a resume names no server, so a conversation created holding
-  servers (by a build before the folder, or with `--acp-mcp-folder=off`) would call them at that dead
-  address. The session map records whether a conversation was created with servers
-  (`hasPinnedServers`). With the folder, every resume first reads the conversation's row in `agy`'s
-  own store (`agy-pinned-servers.sqlite.ts`): `agy` keeps the servers there, in
-  `trajectory_metadata_blob`, and declares their tools up front, where its budget drops most of them.
+  skill index. It goes in as system messages that `agy`'s `PreInvocation` hook adds, never as the
+  person's words, in passages each known by a mark (`agy-pipe-context.policy.ts`). A conversation is
+  given only the passages it does not hold, so a resume repeats none, a change gives what changed, and
+  `agy`'s own compaction has them all given again. What a conversation held before a model switch, what
+  hooks add and a refreshed skill index go in the same way.
+- **The MCP folder** is how `agy` calls tools. `agy` reads a server from the `.agents/mcp_config.json`
+  of a folder it is given with `--add-dir`: every tool stays callable through `call_mcp_tool`, its
+  whole definition in `agy`'s own schema file. The pipe keeps such a folder, private to the person, for
+  the life of the translator, and rewrites it when the session's servers change; `agy` connects what is
+  new as its next turn starts. A server is registered under its name as Desktop writes it in a tool's
+  name (`Claude Browser` is `Claude_Browser`): `agy` refuses every call to a server whose name has a
+  space. A server `agy`'s own config already names stays `agy`'s own and is left out of the folder, and
+  the brief says so. A folder that cannot be made stops the session from starting, and one that cannot
+  be written fails the open or the server change, each with its reason.
+- **An older conversation may still hold servers it was created with.** Builds before this one spoke
+  the Agent Client Protocol to `agy` and could hand it servers that way. `agy` keeps those for the
+  conversation's whole life, across processes, and each is the loopback bridge of the launcher that
+  created the conversation, whose port and bearer died with it. The session map records whether a
+  conversation was created with servers (`hasPinnedServers`). Every resume first reads the
+  conversation's row in `agy`'s own store (`agy-pinned-servers.sqlite.ts`): `agy` keeps the servers
+  there, in `trajectory_metadata_blob`, and declares their tools up front, where its budget drops most
+  of them.
   The row is read without a lock and without write access, so a conversation already clean resumes
   even while another `agy` writes to the store, and its database and WAL are not written: no
   checkpoint, and no WAL created where there was none. A store with a WAL is read through it, which
@@ -227,8 +211,8 @@ schema, and the model ids Desktop accepts. Two channels carry it.
   `agy`'s own readers do. One that holds a dead bridge's servers has them taken out under the write lock
   (`agy-pinned-servers.policy.ts`), and the same conversation resumes with its own context and the
   folder's servers, lazily, at the live address. After a resume of a conversation the store showed
-  clean, the map records that it holds none, so a launch with `--agy-reads=off`, which never opens
-  `agy`'s store, resumes it on that record; any other conversation such a launch is handed over.
+  clean, the map records that it holds none, so a launch that cannot open `agy`'s store resumes it on
+  that record; any other conversation such a launch is handed over.
 
   Before the row changes, its original is written whole under a name of its own, owner-only, synced,
   and only then linked to `<sessions>/agy-originals/<agy conversation>.trajectory_metadata_blob`
@@ -246,14 +230,13 @@ schema, and the model ids Desktop accepts. Two channels carry it.
     "UPDATE trajectory_metadata_blob SET data = readfile('$HOME/.claude/sessions/agy-originals/<id>.trajectory_metadata_blob')"
   ```
 
-  A restored conversation is cleaned again at its next open through seatd (with `--agy-reads=off` it
-  would resume holding the dead servers, on the map's record), so a restore is for reading the original
+  A restored conversation is cleaned again at its next open through seatd, so a restore is for reading the original
   or for using the conversation outside seatd. A store the policy does not recognise is left
   untouched, and that conversation is not resumed: a new `agy` conversation is opened and handed the
   Claude transcript as text, and the map names it from then on (`acp-pinned-servers.policy.ts`).
 
 The loopback bridge answers for each Desktop server with what Desktop said of it, unchanged. The
-file passed to `--acp-mcp-share` only keeps a server from the agent (`off`) or routes an external
+file passed to `--agy-mcp-share` only keeps a server from the agent (`off`) or routes an external
 Streamable HTTP server with static authentication headers through the bridge (`bridgeHttp`):
 
 ```json
@@ -265,7 +248,7 @@ the configured upstream headers only to that upstream. Leave the opt-in off for 
 interactive OAuth, raw stdio or legacy SSE. The keys that once rationed tools (`dispatcher`,
 `toolBytes`, `eager`, `guide`) do nothing now, and a file that still has one is told so.
 
-An ACP launcher can supply its own server registrations with `--mcp-config /absolute/plan.json`.
+A launcher of `seatd-pipe --agy` can supply its own server registrations with `--mcp-config /absolute/plan.json`.
 The file contains a standard `{"mcpServers": {...}}` map, must be owner-only and cannot be a symbolic
 link. The pipe reads it once per launch, preserving the existing inline form; credentials do not
 belong on argv. Desktop and native registrations retain precedence. A rotated credential takes
@@ -273,27 +256,30 @@ effect on relaunch.
 
 ### Desktop permissions
 
-`seatd-pipe --acp` applies Desktop mode changes in order. A message, including a peer message,
-waits for its preceding change. If `agy` refuses the mode, the bridge reports the failure instead
-of running that message under the previous mode. A later accepted mode admits new messages.
+`seatd-pipe --agy` applies Desktop mode changes in order. A message, including a peer message,
+waits for its preceding change. `agy` is told nothing of a mode: seatd decides each call by the mode
+it is asked in, except that a plan-mode message says so.
+`agy` changes its model or effort only by starting again, so either change is refused, with the
+reason, while work it started runs in the background; stop that work or let it finish first.
 Approval replies and interrupts are still read while a change is pending.
 
 Stop (Desktop's `interrupt`) during a turn stops that turn, and the messages waiting behind it run
-after it. Each Stop gets its own action ID even when Desktop reuses a request ID. A turn lasts
-from the moment `agy` is given its message until Desktop has its result, and covers a turn
-`agy` began itself and a prompt it still holds. When the `agy` holding a turn's prompt
-is lost before it answers, a Stop that came for the turn still ends it, with one result saying it
-was stopped, and the prompt is not given to the `agy` opened in its place, which stays open, idle,
-for the next message. Once that `agy` has the prompt, a Stop cancels it there, as in any turn. A
-message the person steered into the turn and `agy` refused was shown inside that turn, so it stops
-with it: whether the refusal came before the Stop or after, it gets one result of its own saying it
-was stopped, after the turn's, and `agy` is never given it. A steered message `agy` took ends with the
-turn; a peer's is given again. Stop while no turn runs reaches every message the person sent that
-`agy` has not been given, wherever it waits: behind an open of `agy`, a `UserPromptSubmit` hook, a
-change of mode, or the steps before its prompt. Each gets one result in its place in the queue,
-saying it was stopped as a stopped turn's does (stop reason `cancelled`), and `agy` is never given
-it, even when the open fails after the Stop. A message sent after the Stop runs. A model, effort or
-mode change is not a message: one waiting for the open is made of the `agy` that opens.
+after it. Each Stop gets its own action ID even when Desktop reuses a request ID. A turn lasts from
+the moment `agy` is given its message until Desktop has its result, and covers a turn `agy` began
+itself and a prompt it still holds. When the `agy` holding a turn's prompt is lost before it
+answers, a Stop that came for the turn still ends it, with one result saying it was stopped, and the
+prompt is not given to the `agy` opened in its place, which stays open, idle, for the next message.
+Once that `agy` has the prompt, a Stop cancels it there, as in any turn. A message sent into the
+turn that `agy` read ends with the turn. One it did not read, because the turn was stopped, failed,
+or ended before `agy` was given the message, is the next turn; an `agy` that let the same message go
+unread twice is not given it a third time, and the message gets a result of its own: stopped after a
+Stop, and after a failure an error that says so. Stop while no turn runs reaches every message the
+person sent that `agy` has not been given, wherever it waits: behind an open of `agy`, a
+`UserPromptSubmit` hook, a change of mode, or the steps before its prompt. Each gets one result in
+its place in the queue, saying it was stopped as a stopped turn's does (stop reason `cancelled`),
+and `agy` is never given it, even when the open fails after the Stop. A message sent after the Stop
+runs. A model, effort or mode change is not a message: one waiting for the open is made of the `agy`
+that opens.
 
 The translator's queue of waiting work (`queuedActions`) has one writer, `acp-scheduler.service.ts`.
 Everything else reads it as a read-only list and asks the scheduler to admit an action (at the back or
@@ -349,9 +335,8 @@ mode change still queued behind the running work and then on its hooks, or that 
 answered `too_late`, keeps its place and stops nothing. A steer `agy` refused goes back in the
 queue in the order sent; one refused in an earlier turn joins the running turn as any message
 does, so it never holds a message typed after it out of a turn that message can join. No message
-starts a turn while a card is open, as none is steered: `agy` refuses a prompt while it waits on its
-own question, and a turn's opening message refused at the door, once a message was steered over it,
-would get no result of its own. A card holds messages and nothing else: a change sent after a
+starts a turn while a card is open, as none is steered: `agy` reads nothing until the card is closed.
+A card holds messages and nothing else: a change sent after a
 message waiting for it, a mode change included, is made at once, and the message runs under it once
 the card closes. A message sent "later" waits for the card's answer; one typed in place of an
 answer closes the cards as it comes, even while it waits for a mode change, and Send now on one
@@ -404,7 +389,7 @@ does not run the original call. A cancellation, timeout or failed approval is no
 Desktop's answer to an approval card is read once, by `cardOutcomeOf` in
 `acp-card-decision.policy.ts`, into a typed outcome: approved, denied, unavailable (Desktop could
 not ask), invalid, mismatched (another call or changed input), prohibited, cancelled (and by what)
-or expired. Both translators settle from that outcome. In ACP, `acp-card-settle.service.ts` is
+or expired. Both translators settle from that outcome. For `agy`, `acp-card-settle.service.ts` is
 the one settlement: Desktop's answer (`answerCard`) or the translator's own closure (`withdrawCard`)
 takes the card out through `closeCard` before anything is written, so a late or repeated answer
 settles nothing. The translator's own place and change cards are asked by one helper,
@@ -440,15 +425,14 @@ that is not a permission write is refused whole. A refusal names what it did not
 the permission kinds, and whether a kind or a rule inside an accepted kind was refused. It gives
 names only, sorted, cut and capped; stripping can make two keys print alike, so the list is not a
 count of distinct keys. No rule text, folder or setting value is in the reply, because Desktop logs
-it. The bridge does not turn a suggestion into a saved rule or choose a standing ACP grant for a
-single approval.
+it. The bridge does not turn a suggestion into a saved rule or a standing grant for a single approval.
 
 ## Workspace layout
 
 | Path | Role |
 | --- | --- |
 | `apps/cli/` | Builds `seat` (launch), `seatd` (control), `seatd-attach` and `seatd-send`. |
-| `apps/pipe/` | Builds `seatd-pipe`: the pipe-seat launcher and its ACP and Codex translators. |
+| `apps/pipe/` | Builds `seatd-pipe`: the pipe-seat launcher and its `agy` and Codex translators. |
 | `apps/feature-daemon/` | Builds `seatd-daemon`: the Unix socket endpoint, verb dispatch, and seat features. |
 | `apps/terminal-holder/` | Builds `seatd-holder`: PTY ownership, child lifetimes, and output replay. |
 | `apps/web/` | Builds `seatd-web`: browser gateway and static xterm frontend. |

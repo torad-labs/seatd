@@ -5,11 +5,10 @@ import {
   type ReadScene,
   type SeenAgy,
   startReadScene,
-  TURNED_AWAY,
 } from "./_acp-steer-read-scene.ts";
 import { isEchoOf, queueRecordsOf } from "./_acp-steer-read-shown.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
 
 /*
@@ -22,9 +21,7 @@ import { wireObject } from "./acp-json.policy.ts";
 
 const THIRD_PROMPT = 3;
 const FOURTH_PROMPT = 4;
-const FIFTH_PROMPT = 5;
-const REFUSED: AcpAnswer = { kind: "refused", code: -32_603, message: "Internal error" };
-
+const FAILED: AgentAnswer = { kind: "refused", message: "Internal error" };
 function agyOf(scene: ReadScene): SeenAgy {
   const [seen] = scene.agys;
   if (seen === undefined) {
@@ -100,7 +97,7 @@ test("two messages agy cancelled unread on its own twice are each answered once 
 
 test("two messages agy let go of unread at a Stop and then failed when given back are each answered once and leave the queue, the second as not run", async () => {
   const scene = await givenBackScene((stopped) => stop(stopped, "stop-1"));
-  agyOf(scene).finish(FOURTH_PROMPT, REFUSED);
+  agyOf(scene).finish(FOURTH_PROMPT, FAILED);
   await settled(scene);
 
   expect(promptsOf(agyOf(scene).agy)).toHaveLength(FOURTH_PROMPT);
@@ -123,23 +120,7 @@ test("a message agy let go of unread twice leaves the queue at its turn's end, t
   expect(scene.agys.flatMap((seen) => promptsOf(seen.agy))).toHaveLength(FOURTH_PROMPT);
 });
 
-test("a give-back prompt agy turned away at the door is no give: the message given with it is given again, not spent", async () => {
-  const scene = await givenBackScene((stopped) => stop(stopped, "stop-1"));
-  const seen = agyOf(scene);
-  seen.finish(FOURTH_PROMPT, TURNED_AWAY);
-  await waitUntil(
-    () => promptsOf(seen.agy).length === FIFTH_PROMPT,
-    "the message given again after the door refusal",
-  );
-  seen.finish(FIFTH_PROMPT, CANCELLED);
-  await settled(scene);
-
-  expect(promptsOf(seen.agy)).toHaveLength(FIFTH_PROMPT);
-  expect(unshownAndGone(scene)).toEqual([0, true, true, 1, 1]);
-  expect(endOf(resultsOf(scene, "u-3")[0])).toEqual([true, "cancelled"]);
-});
-
-test("an error agy answers a prompt it took is not a refusal at the door: messages given in it to the agy started after an exit, then let go of unread again, are spent", async () => {
+test("messages given again to the agy started after an exit, in a turn that fails and then in one that is stopped, are spent", async () => {
   const scene = await startReadScene(2, { uuid: "u-1", text: "Run the suite" });
   const [first, second] = scene.agys;
   if (first === undefined || second === undefined) {
@@ -153,7 +134,7 @@ test("an error agy answers a prompt it took is not a refusal at the door: messag
     () => promptsOf(second.agy).length === 1,
     "both given again with the turn's own to the next agy",
   );
-  second.finish(1, REFUSED);
+  second.finish(1, FAILED);
   await waitUntil(() => promptsOf(second.agy).length === 2, "both given back");
   second.finish(2, CANCELLED);
   await settled(scene);

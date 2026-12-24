@@ -2,18 +2,22 @@ import { ownChild } from "./_acp-owned-processes.ts";
 import { claudeProjectFolderOf } from "./acp-args.policy.ts";
 
 /*
- * The held-turn translator of the hook shutdown cases: a real `seatd-pipe --acp` on an agent that never answers a
- * prompt, what it writes to Desktop, and the FIFO that stands in for a transcript on a hung disk.
+ * The held-turn translator of the hook shutdown cases: a real `seatd-pipe --agy` on an `agy` that never answers a
+ * message, what it writes to Desktop, and the FIFO that stands in for a transcript on a hung disk.
  */
 
 const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 /** The runtime this scene spawns the bridge on, as `_acp-peer-crash-scene.ts` reaches it. */
 const RUNTIME: string = Bun.argv[0] ?? "bun";
 
-/** A translator on an agent that never answers a prompt, so a turn stays open while its transcript is written. */
-function heldTurnTranslator(root: string, session: string): Bun.Subprocess<"pipe", "pipe", "ignore"> {
+/** A translator on an `agy` that never answers a message, so a turn stays open while its transcript is written. */
+function heldTurnTranslator(
+  root: string,
+  agy: string,
+  session: string,
+): Bun.Subprocess<"pipe", "pipe", "ignore"> {
   const child = Bun.spawn({
-    cmd: [RUNTIME, PIPE, "--acp", `--acp-bin=${root}/agent.sh`, `--session-id=${session}`],
+    cmd: [RUNTIME, PIPE, "--agy", `--agy-bin=${agy}`, `--session-id=${session}`],
     cwd: `${root}/project`,
     env: Object.fromEntries([
       ["HOME", root],

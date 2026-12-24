@@ -18,12 +18,11 @@ import {
   createSteerableAgy,
   promptCalls,
   readStepOf,
-  STOPPING_REFUSAL,
   type SteerWorld,
   startTurn,
 } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer } from "./acp.types.ts";
+import type { AgentAnswer } from "./acp.types.ts";
 import { openHandoffOf } from "./acp-open-handoff.policy.ts";
 
 /*
@@ -33,15 +32,15 @@ import { openHandoffOf } from "./acp-open-handoff.policy.ts";
  * are in the shape `agy` writes them, its note with the time included.
  */
 
-const STOPPED: AcpAnswer = { kind: "result", result: { stopReason: "cancelled" } };
-const INTERNAL_ERROR: AcpAnswer = { kind: "refused", code: -32_603, message: "Internal error" };
+const STOPPED: AgentAnswer = { kind: "result", result: { stopReason: "cancelled" } };
+const INTERNAL_ERROR: AgentAnswer = { kind: "refused", message: "Internal error" };
 /** Long enough for a test to write a read after the bridge has taken the answer in. */
 const LATE_READ_SETTLE_MS = 400;
 
 /** What a conversation opened afterwards, with nothing of this one, is told of it. */
 function laterHandoff(world: SteerWorld): string {
   const jsonl = world.harness.transcriptLines.join("\n");
-  const fresh = { resumeId: "s-1", acpSessionId: "agy-sess-1", lastSyncedUuid: null, isResumed: false };
+  const fresh = { resumeId: "s-1", agySessionId: "agy-sess-1", lastSyncedUuid: null, isResumed: false };
   return openHandoffOf(jsonl, fresh).pendingHandoff?.text ?? "";
 }
 
@@ -63,16 +62,16 @@ test("the message 1 is not taken on a late read of another message, whose note h
 });
 
 test("a read that could be either of two prompts with the same words takes neither, so a failed turn stays uncertain", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const second = Promise.withResolvers<AcpAnswer>();
-  const third = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
+  const second = Promise.withResolvers<AgentAnswer>();
+  const third = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, (index) => {
     if (index === SECOND) {
       return second.promise;
     }
     return third.promise;
   });
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   firstPrompt.resolve(END);
   await waitUntil(() => desktopResults(world) === 1);
   // First "ok" ends without its read seen yet, leaving its text still outstanding in this conversation.
@@ -99,28 +98,19 @@ test("a read that could be either of two prompts with the same words takes neith
 });
 
 for (const scenario of [
-  { name: "stops", answer: STOPPED, expected: "inbox_unconfirmed" },
+  { name: "is stopped", answer: STOPPED, expected: "inbox_unconfirmed" },
   { name: "finishes", answer: END, expected: "absorbed_mid_turn" },
 ]) {
-  test(`a handoff cannot confirm an unread inbox steer before the running prompt ${scenario.name}`, async () => {
-    const firstPrompt = Promise.withResolvers<AcpAnswer>();
-    const running = Promise.withResolvers<AcpAnswer>();
-    const handedOff = Promise.withResolvers<AcpAnswer>();
-    const agy = createSteerableAgy(firstPrompt, (index) => {
-      if (index === SECOND) {
-        return running.promise;
-      }
-      return handedOff.promise;
-    });
-    const world = await startTurn(agy, { firstPrompt, canSteerTurns: true, readSettleMs: REPLY_SETTLE_MS });
+  test(`messages given in a running turn that agy shows no read of are settled only once that turn ${scenario.name}`, async () => {
+    const firstPrompt = Promise.withResolvers<AgentAnswer>();
+    const agy = createSteerableAgy(firstPrompt, () => END);
+    const world = await startTurn(agy, { firstPrompt, readSettleMs: REPLY_SETTLE_MS });
     submit(world);
     submit(world, { uuid: B, words: "A second note" });
     await waitUntil(() => promptCalls(agy).length === THIRD);
-    firstPrompt.resolve(END);
-    handedOff.resolve(END);
     await settled(world);
-    const before = removals(world, B);
-    running.resolve(scenario.answer);
+    const before = [...removals(world), ...removals(world, B)];
+    firstPrompt.resolve(scenario.answer);
     await waitUntil(() => removals(world).length > 0 && removals(world, B).length > 0);
     await close(world);
 
@@ -130,25 +120,11 @@ for (const scenario of [
   });
 }
 
-test("an inbox opener's handoff to a later prompt is not entry when neither was read before Stop", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const opener = Promise.withResolvers<AcpAnswer>();
-  const steer = Promise.withResolvers<AcpAnswer>();
-  const agy = createSteerableAgy(firstPrompt, (index) => {
-    if (index === SECOND) {
-      return opener.promise;
-    }
-    return steer.promise;
-  });
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true, readSettleMs: REPLY_SETTLE_MS });
-  firstPrompt.resolve(END);
-  await waitUntil(() => desktopResults(world) === 1);
-  submit(world);
-  await waitUntil(() => promptCalls(agy).length === SECOND);
+test("a message that began its own turn and one given in it are both uncertain when that turn is stopped with neither read", async () => {
+  const { world, submitted } = await standaloneInbox({ readSettleMs: REPLY_SETTLE_MS });
   submit(world, { uuid: B, words: "A second note" });
-  await waitUntil(() => promptCalls(agy).length === THIRD);
-  opener.resolve(END);
-  steer.resolve(STOPPED);
+  await waitUntil(() => promptCalls(world.agy).length === THIRD);
+  submitted.resolve(STOPPED);
   await waitUntil(() => removals(world).length > 0 && removals(world, B).length > 0);
   await close(world);
 
@@ -189,20 +165,6 @@ test("a message whose own turn was stopped enters when agy writes its read only 
 
   expect(removals(world)).toEqual(["inbox_entered"]);
   expect(laterHandoff(world)).toContain(WORDS);
-});
-
-test("a message that starts a turn of its own and agy turns away at the door is recorded dropped, not uncertain, and is not handed on as agy's", async () => {
-  const { world, submitted } = await standaloneInbox();
-  submitted.resolve(STOPPING_REFUSAL);
-  try {
-    await waitUntil(() => removals(world).length > 0, "its verdict");
-  } finally {
-    await close(world);
-  }
-
-  expect(removals(world)).toEqual(["inbox_rejected"]);
-  expect(promptCalls(world.agy)).toHaveLength(SECOND);
-  expect(laterHandoff(world)).not.toContain(WORDS);
 });
 
 test("where the bridge cannot see what agy reads, a message whose own turn was stopped is uncertain, and its words are not handed on as agy's", async () => {

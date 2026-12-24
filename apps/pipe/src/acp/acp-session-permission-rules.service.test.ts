@@ -1,17 +1,21 @@
 import { expect, test } from "bun:test";
 import { controlLine, findControlReply } from "./_acp-fake.ts";
 import {
+  allowed,
   askedOfDesktop,
+  BY_SETTINGS,
   CWD,
+  callsAllowed,
   commandCall,
   end,
   LINK,
   readCall,
-  selected,
+  refused,
   startCall,
   startSession,
   turn,
   write,
+  writeCall,
 } from "./_acp-permission-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import { recordField, wireObject } from "./acp-json.policy.ts";
@@ -32,7 +36,7 @@ test("an allowed command runs with no card, and the same command chained to anot
     await write(world, "w-1", { allow: ["Bash(git status:*)"] });
     await turn(world, 1);
     await turn(world, 2);
-    expect(world.answers).toEqual([{ id: 1, result: selected("allow") }]);
+    expect(world.answers).toEqual([allowed(1)]);
     expect(askedOfDesktop(world.emitted).map((ask) => ask.tool_use_id)).toEqual(["call-2"]);
   } finally {
     await end(world);
@@ -45,10 +49,7 @@ test("a denied command is refused with no card, even where the mode allows every
     await write(world, "w-1", { deny: ["Bash(rm:*)"] });
     await turn(world, 1);
     await turn(world, 2);
-    expect(world.answers).toEqual([
-      { id: 1, result: selected("reject") },
-      { id: 2, result: selected("allow") },
-    ]);
+    expect(world.answers).toEqual([refused(1, BY_SETTINGS), allowed(2)]);
     expect(askedOfDesktop(world.emitted)).toEqual([]);
   } finally {
     await end(world);
@@ -86,15 +87,52 @@ test("a read in a granted folder runs with no card; one in a lookalike folder or
     for (const [index] of calls.entries()) {
       await turn(world, index + 1);
     }
-    // A card still open when its turn ends is cancelled to agy; only what was decided without one counts here.
-    const decided = world.answers.filter(
-      (answer) => recordField(answer.result, "outcome")?.outcome !== "cancelled",
-    );
-    expect(decided).toEqual([
-      { id: 1, result: selected("allow") },
-      { id: 4, result: selected("allow") },
-    ]);
+    // A card still open when its turn ends is refused to agy as unanswered; only what ran counts here.
+    expect(callsAllowed(world)).toEqual(["call-1", "call-4"]);
     expect(askedOfDesktop(world.emitted).map((ask) => ask.tool_use_id)).toEqual(["call-2", "call-3"]);
+  } finally {
+    await end(world);
+  }
+});
+
+test("agy reads the pictures the person attached with no card, and nothing beside them", async () => {
+  const world = startSession("default", [readCall("/images/1.png"), readCall("/images/../settings.json")]);
+  try {
+    await turn(world, 1);
+    await turn(world, 2);
+    expect(callsAllowed(world)).toEqual(["call-1"]);
+    expect(askedOfDesktop(world.emitted).map((ask) => ask.tool_use_id)).toEqual(["call-2"]);
+  } finally {
+    await end(world);
+  }
+});
+
+test("a write in a granted folder runs with no card where the mode accepts edits; one outside them is asked", async () => {
+  const calls = [
+    writeCall("/data/granted/notes.md"),
+    writeCall("/home/zq/.bashrc"),
+    writeCall(`${LINK}/a.md`),
+  ];
+  const world = startSession("acceptEdits", calls);
+  try {
+    await write(world, "w-1", { additionalDirectories: ["/data/granted"] });
+    for (const [index] of calls.entries()) {
+      await turn(world, index + 1);
+    }
+    expect(callsAllowed(world)).toEqual(["call-1"]);
+    expect(askedOfDesktop(world.emitted).map((ask) => ask.tool_use_id)).toEqual(["call-2", "call-3"]);
+  } finally {
+    await end(world);
+  }
+});
+
+test("an edit in the working directory runs with no card in auto mode, but for one agy would load a hook from", async () => {
+  const world = startSession("auto", [writeCall(`${CWD}/a.ts`), writeCall(`${CWD}/.agents/hooks.json`)]);
+  try {
+    await turn(world, 1);
+    await turn(world, 2);
+    expect(callsAllowed(world)).toEqual(["call-1"]);
+    expect(askedOfDesktop(world.emitted).map((ask) => ask.tool_use_id)).toEqual(["call-2"]);
   } finally {
     await end(world);
   }
@@ -107,7 +145,7 @@ test("a later write replaces the one before: an allow it leaves out is withdrawn
     await turn(world, 1);
     await write(world, "w-2", { deny: ["WebFetch"] });
     await turn(world, 2);
-    expect(world.answers).toEqual([{ id: 1, result: selected("allow") }]);
+    expect(world.answers).toEqual([allowed(1)]);
     expect(askedOfDesktop(world.emitted).map((ask) => ask.tool_use_id)).toEqual(["call-2"]);
   } finally {
     await end(world);
@@ -139,7 +177,7 @@ test("a write refused whole leaves the rules before it in force", async () => {
     await waitUntil(() => findControlReply(world.emitted, "w-2") !== undefined, "the refused write's answer");
     expect(recordField(findControlReply(world.emitted, "w-2"), "response")?.subtype).toBe("error");
     await turn(world, 1);
-    expect(world.answers).toEqual([{ id: 1, result: selected("allow") }]);
+    expect(world.answers).toEqual([allowed(1)]);
   } finally {
     await end(world);
   }

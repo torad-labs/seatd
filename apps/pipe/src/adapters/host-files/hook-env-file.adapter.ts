@@ -2,7 +2,7 @@ import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, rmSync 
 import { createOwnedSync } from "./append-file.adapter.ts";
 
 /*
- * Confined `node:fs` for a SessionStart hook's `CLAUDE_ENV_FILE` (`seatd-pipe --acp`). What a hook writes there becomes
+ * Confined `node:fs` for a SessionStart hook's `CLAUDE_ENV_FILE` (`seatd-pipe --agy`). What a hook writes there becomes
  * `agy`'s environment, so the file is the owner's alone and is never taken from anywhere else. It lives in a new
  * folder of its own, made 0700 under a random name directly in the user's runtime folder (`XDG_RUNTIME_DIR`, else the
  * temporary folder), where no other user can enter it or, in a sticky shared folder, rename it. The file is created

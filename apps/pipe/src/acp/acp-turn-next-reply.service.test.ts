@@ -2,12 +2,13 @@ import { expect, test } from "bun:test";
 import { manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
 import { announced, replied, transcriptLines, written } from "./_acp-background-turn-scene.ts";
 import { quiet, settled } from "./_acp-background-turn-world.ts";
-import { updateEnvelope } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import { END_TURN } from "./_acp-model-answers.ts";
 import { drawnTextOf } from "./_acp-model-trace.ts";
 import { agyReads, createSteerableAgy, promptCalls, type SteerWorld, startTurn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
  * What `agy` says after a turn ended at its reply while its background work runs, when what it says next begins as that
@@ -22,28 +23,27 @@ const SETTLE_MS = 2000;
 
 interface Scene {
   readonly world: SteerWorld;
-  readonly secondPrompt: PromiseWithResolvers<AcpAnswer>;
+  readonly secondPrompt: PromiseWithResolvers<AgentAnswer>;
   /** The id of the background task `agy` started in the first turn. */
   readonly task: string;
 }
 
-function thought(text: string): JsonRecord {
-  return updateEnvelope({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } });
+function thought(text: string): AgyNews {
+  return updateOf({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } });
 }
 
-function said(text: string): JsonRecord {
-  return updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+function said(text: string): AgyNews {
+  return updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
 }
 
 /** A person's turn in which `agy` sends a command to the background and replies; the turn ends at the reply. */
 async function endFirstTurnAtTheReply(): Promise<Scene> {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const secondPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
+  const secondPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => secondPrompt.promise);
   const turnTimer = manualPipeTimer();
   const world = await startTurn(agy, {
     firstPrompt,
-    canSteerTurns: true,
     replySettleMs: SETTLE_MS,
     turnTimer,
   });

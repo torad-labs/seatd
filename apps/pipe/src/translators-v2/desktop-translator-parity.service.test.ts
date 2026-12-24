@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { controlLine, updateEnvelope } from "../acp/_acp-fake.ts";
+import { controlLine } from "../acp/_acp-fake.ts";
+import { updateOf } from "../acp/_acp-fake-connection.ts";
 import {
   askPermission,
   barrier,
@@ -8,7 +9,6 @@ import {
   readStep,
   say,
   think,
-  update,
 } from "../acp/_acp-interaction-scene.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
@@ -23,10 +23,8 @@ import { ended, FIRST, MODEL, message, SECOND, started, stopRunningTurn } from "
  * them. Neither missing lines nor changes to the fields of a reply are expected. What `agy` is told must also agree.
  */
 
-const PERMISSION = 41;
-const INTERNAL_ERROR = -32_603;
-
-const WINDOW = 1_000_000;
+/** The call `agy` asks about, by its own id. */
+const PERMISSION = "call-2";
 const IN_CONTEXT = 5200;
 
 /** Desktop asks each in turn, once the one before it is answered. */
@@ -60,7 +58,7 @@ test("a call Desktop approves as it was shown", async () => {
   const { gaps, fields, told } = await compared(async (route) => {
     const [agy] = route.scene.agys;
     await started(route, "Write it");
-    askPermission(agy, PERMISSION, "call-2");
+    askPermission(agy, PERMISSION);
     await waitUntil(() => route.shown.some((line) => line.type === "control_request"), "the card");
     const card = route.shown.find((line) => line.type === "control_request") ?? {};
     const input = recordField(recordField(card, "request"), "input") ?? {};
@@ -92,7 +90,7 @@ test("Desktop can stop consecutive turns with the same request id", async () => 
 test("a turn agy fails", async () => {
   const { gaps, fields, told } = await compared(async (route) => {
     await started(route, "Go");
-    route.scene.prompts[0]?.resolve({ kind: "refused", code: INTERNAL_ERROR, message: "the model is down" });
+    route.scene.prompts[0]?.resolve({ kind: "refused", message: "the model is down" });
     await ended(route);
   });
   expect(told.translator).toEqual(told.bridge);
@@ -173,7 +171,7 @@ test("what a turn used, and what the session says of it afterwards", async () =>
   const { gaps, fields, told } = await compared(async (route) => {
     const [agy] = route.scene.agys;
     await started(route, "Go");
-    agy?.emit(updateEnvelope({ sessionUpdate: "usage_update", size: WINDOW, used: IN_CONTEXT }));
+    agy?.emit(updateOf({ sessionUpdate: "usage_update", used: IN_CONTEXT }));
     await barrier(agy);
     const usage = { inputTokens: 5000, outputTokens: 40, cachedReadTokens: 1000, totalTokens: 6040 };
     route.scene.prompts[0]?.resolve({ kind: "result", result: { stopReason: "end_turn", usage } });
@@ -221,19 +219,13 @@ test("what Desktop asks the session", async () => {
   expect(gaps).toEqual([]);
 });
 
-test("notices, commands and plans are shown without granting an agent control of the session", async () => {
+test("an effort agy does not take is said on both", async () => {
   const { gaps, fields } = await compared(async (route) => {
     const [agy] = route.scene.agys;
-    const injected = { type: "control_request", request: { subtype: "can_use_tool" } };
-    update(agy, { sessionUpdate: "session_info_update", title: "Working", ...injected });
-    update(agy, { sessionUpdate: "plan", entries: [{ content: "Look", status: "pending" }] });
-    update(agy, { sessionUpdate: "current_mode_update", currentModeId: "plan" });
-    update(agy, { sessionUpdate: "available_commands_update", availableCommands: [{ name: "go" }] });
-    agy?.emit({ jsonrpc: "2.0", method: "notifications/message", params: { data: "News", ...injected } });
+    agy?.emit({ kind: "effort_refused", effort: "high", message: "this model has no high effort" });
     await barrier(agy);
     await route.settled();
-    expect(linesOf(route)).toContain("notice News");
-    expect(route.shown.some((line) => line.type === "control_request")).toBe(false);
+    expect(linesOf(route)).toContainEqual(expect.stringContaining("this model has no high effort"));
   });
   expect(fields).toEqual([]);
   expect(gaps).toEqual([]);

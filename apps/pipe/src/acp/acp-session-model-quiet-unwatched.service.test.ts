@@ -7,7 +7,7 @@ import { checkQuietModel, quietOrderingsOf, quietSeedOf } from "./_acp-session-q
 
 /*
  * Unwatched-transcript half of the quiet session model (`acp-session-model-quiet.service.test.ts`): once `agy` holds
- * no prompt and no card is open, nothing ACP alone says leaves Desktop told `running`.
+ * no prompt and no card is open, nothing the driver alone says leaves Desktop told `running`.
  */
 
 const SEED: number = quietSeedOf(Bun.env.ACP_QUIET_SEED);
@@ -35,7 +35,7 @@ test.each([
       { kind: "user" },
       { kind: "finish", end: "end_turn" },
       { kind: "update", update: "agent_message_chunk" },
-      { kind: "ask", method: "session/request_permission", isIdReused: false },
+      { kind: "ask", ask: "leave" },
       { kind: "answer", pick: 0, isAllowed: true },
       { kind: "quiet" },
     ],

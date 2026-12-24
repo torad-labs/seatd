@@ -8,10 +8,10 @@ import { agyMcpConfigOf } from "./acp-agy-registration.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 
 /*
- * The MCP folder of a `seatd-pipe --acp` process (`acp-agy-registration.policy.ts`): made once before `agy` starts,
+ * The MCP folder of a `seatd-pipe --agy` process (`acp-agy-registration.policy.ts`): made once before `agy` starts,
  * given to it as an added directory, rewritten whenever the session's servers change (`agy` reads it again as each
- * turn starts) and removed with the translator. It holds what `agy` was once sent over ACP, the loopback bridge's
- * bearer among it, so it is the person's alone (0700, the file 0600) under their runtime folder.
+ * turn starts) and removed with the translator. It holds the loopback bridge's bearer, so it is the person's alone
+ * (0700, the file 0600) under their runtime folder.
  */
 
 const DEFAULT_TEMP_DIR = "/tmp";
@@ -33,8 +33,8 @@ function runtimeRootsOf(env: AgyRegistrationOptions["env"]): readonly string[] {
 }
 
 /**
- * The folder in the first runtime folder that takes it. Throws when none does: over ACP instead, `agy` would drop
- * most of the session's tools without a word, so the session does not start and the reason names the way out.
+ * The folder in the first runtime folder that takes it. Throws when none does: `agy` would have none of the session's
+ * tools, so the session does not start.
  */
 function createAgyRegistration(options: AgyRegistrationOptions): AgyRegistration {
   const name = `seatd-pipe-mcp-${crypto.randomUUID()}`;
@@ -53,9 +53,7 @@ function createAgyRegistration(options: AgyRegistrationOptions): AgyRegistration
       failure = describeError(error);
     }
   }
-  throw new Error(
-    `no folder for agy's MCP servers could be made (${failure}); --acp-mcp-folder=off sends them over ACP instead, where agy's tool budget drops most of their tools`,
-  );
+  throw new Error(`no folder for agy's MCP servers could be made (${failure})`);
 }
 
 export type { AgyRegistration };

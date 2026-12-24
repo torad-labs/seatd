@@ -1,13 +1,12 @@
 import { expect, test } from "bun:test";
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
   findControlReply,
-  ROSTER_RESULT,
   type SessionHarness,
 } from "./_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import type { FakeContextOptions } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
@@ -17,14 +16,17 @@ import { ownMcpServersOf } from "./acp-mcp-status.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
- * Behavior tests for Desktop's Connectors on `seatd-pipe --acp`: each `mcp_status` row carries `scope`, its transport
- * alone and its tools; its status is read back from `agy`'s catalog against when the server was handed to `agy`;
+ * Behavior tests for Desktop's Connectors on `seatd-pipe --agy`: each `mcp_status` row carries `scope`, its transport
+ * alone and its tools; its status is read back from `agy`'s catalog against when the server was handed to `agy`, which
+ * connects what its MCP folder names with its first message;
  * `agy`'s own servers are listed too; and no row carries a command, url, env value or header.
  */
 
 /** The fake clock starts at 1,700,000,000,000 ms and steps 100 ms a read: a folder written after the open. */
 const AFTER_OPEN_MS = 1_700_000_100_000;
 const BEFORE_OPEN_MS = 1_600_000_000_000;
+/** Longer than `agy` is given to connect what its folder names, from its first message on. */
+const PAST_GRACE_MS = 60_000;
 const QUERY_URL = "https://mcp.example.test/q?key=qsecret";
 
 function folder(name: string, writtenAtMs: number, tools: readonly string[] = ["qtool"]): AgyCatalogServer {
@@ -59,25 +61,44 @@ const MANIFESTS = wireObject([
 ]);
 
 interface SceneOptions extends FakeContextOptions {
-  /** `false` when this session's `agy` lists none of the relayed servers' tools as it opens. */
+  /** `false` when this session's `agy` lists none of the relayed servers' tools. */
   readonly isRelayedListedOnOpen?: boolean;
   readonly desktopServers?: JsonRecord;
 }
 
+/** Connectors' rows, as Desktop asks for them under `id`. */
+async function rowsAt(
+  harness: SessionHarness,
+  stdin: ReturnType<typeof createLineStream>,
+  id: string,
+): Promise<readonly JsonRecord[]> {
+  stdin.push(controlLine(id, { subtype: "mcp_status" }));
+  await waitUntil(() => findControlReply(harness.emitted, id) !== undefined, id);
+  const body = recordField(recordField(findControlReply(harness.emitted, id), "response"), "response");
+  return arrayField(body, "mcpServers").filter(isJsonRecord);
+}
+
+/** A session whose first message was answered: `early` as its turn ended, `rows` once `agy` had its time to connect. */
 async function statusScene(
   context: SceneOptions,
   more: (harness: SessionHarness, stdin: ReturnType<typeof createLineStream>) => Promise<void> = () =>
     Promise.resolve(),
-): Promise<{ readonly harness: SessionHarness; readonly rows: readonly JsonRecord[] }> {
+): Promise<{
+  readonly harness: SessionHarness;
+  readonly early: readonly JsonRecord[];
+  readonly rows: readonly JsonRecord[];
+}> {
   const agy = createFakeAgy((method) => {
-    if (method === "session/new" || method === "session/resume") {
+    if (method === "open" || method === "reopen") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    return { kind: "result", result: {} };
+    return { kind: "result", result: { stopReason: "end_turn" } };
   });
   const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy, ...context });
+  const clock = { ahead: 0 };
+  const deps = { ...harness.deps, now: (): number => harness.deps.now() + clock.ahead };
   const stdin = createLineStream();
-  const running = runAcpSession(harness.deps, stdin.iterable);
+  const running = runAcpSession(deps, stdin.iterable);
   stdin.push(
     controlLine("init-1", {
       subtype: "initialize",
@@ -86,17 +107,15 @@ async function statusScene(
       sdkMcpServerManifests: MANIFESTS,
     }),
   );
-  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
+  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Hello" } });
+  await waitUntil(() => harness.emitted.some((line) => line.type === "result"), "the first turn's end");
+  const early = await rowsAt(harness, stdin, "status-early");
   await more(harness, stdin);
-  stdin.push(controlLine("status-1", { subtype: "mcp_status" }));
-  await waitUntil(() => findControlReply(harness.emitted, "status-1") !== undefined);
+  clock.ahead = PAST_GRACE_MS;
+  const rows = await rowsAt(harness, stdin, "status-1");
   stdin.end();
   await running;
-  const body = recordField(
-    recordField(findControlReply(harness.emitted, "status-1"), "response"),
-    "response",
-  );
-  return { harness, rows: arrayField(body, "mcpServers").filter(isJsonRecord) };
+  return { harness, early, rows };
 }
 
 function rowOf(rows: readonly JsonRecord[], name: string): JsonRecord | undefined {
@@ -104,9 +123,10 @@ function rowOf(rows: readonly JsonRecord[], name: string): JsonRecord | undefine
 }
 
 test("an external server agy catalogued after the open is connected; one it did not, or only before, is failed", async () => {
-  const { harness, rows } = await statusScene({
+  const { harness, early, rows } = await statusScene({
     agyCatalog: [folder("qdesk", AFTER_OPEN_MS, ["show_pane"]), folder("qhttp", BEFORE_OPEN_MS)],
   });
+  expect(rowOf(early, "qstdio")).toMatchObject({ status: "pending", config: { type: "stdio" } });
   expect(rowOf(rows, "qdesk")).toMatchObject({
     status: "connected",
     scope: "dynamic",
@@ -122,9 +142,9 @@ test("an external server agy catalogued after the open is connected; one it did 
   expect(rowOf(rows, "qhttp")).toMatchObject({ status: "failed", config: { type: "http" } });
   const init = harness.emitted.find((line) => line.type === "system" && line.subtype === "init");
   expect(init?.mcp_servers).toEqual([
-    { name: "qstdio", status: "failed" },
-    { name: "qhttp", status: "failed" },
-    { name: "qdesk", status: "connected" },
+    { name: "qstdio", status: "pending" },
+    { name: "qhttp", status: "pending" },
+    { name: "qdesk", status: "pending" },
   ]);
 });
 
@@ -155,7 +175,7 @@ test("fresh external catalogs connect under Desktop names without exposing crede
     { name: "qhttp", transport: "http", isDisabled: false },
   ]);
   const browser = "Claude Browser-2.Ün_𐀀x+";
-  const { harness, rows } = await statusScene({
+  const { harness, early, rows } = await statusScene({
     isRelayedListedOnOpen: false,
     ownMcpServers: own,
     desktopServers: { ...DESKTOP_SERVERS, [browser]: { type: "http", url: QUERY_URL } },
@@ -184,7 +204,8 @@ test("fresh external catalogs connect under Desktop names without exposing crede
     scope: "user",
     tools: [{ name: "qtool" }],
   });
-  expect(rowOf(rows, "qcmd")).toMatchObject({ status: "pending", scope: "user", config: { type: "stdio" } });
+  expect(rowOf(early, "qcmd")).toMatchObject({ status: "pending", scope: "user", config: { type: "stdio" } });
+  expect(rowOf(rows, "qcmd")).toMatchObject({ status: "failed", scope: "user" });
   expect(rowOf(rows, "qoff")).toMatchObject({ status: "disabled", scope: "user" });
   expect(rows.filter((row) => stringField(row, "name") === "qhttp")).toEqual([
     expect.objectContaining({ scope: "dynamic" }),
@@ -203,12 +224,7 @@ test("re-adding a listed relay keeps it connected while a new one waits for this
       }),
     );
     await waitUntil(() => findControlReply(harness.emitted, "set-1") !== undefined);
-    stdin.push(controlLine("status-0", { subtype: "mcp_status" }));
-    await waitUntil(() => findControlReply(harness.emitted, "status-0") !== undefined);
-    const before = arrayField(
-      recordField(recordField(findControlReply(harness.emitted, "status-0"), "response"), "response"),
-      "mcpServers",
-    ).filter(isJsonRecord);
+    const before = await rowsAt(harness, stdin, "status-0");
     expect(rowOf(before, "qdesk")?.status).toBe("connected");
     expect(rowOf(before, "qadded")?.status).toBe("pending");
     harness.agyListsTools("qadded");

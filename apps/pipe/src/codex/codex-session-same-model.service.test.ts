@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { controlLine, createLineStream, type FakeAgy, findControlReply } from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
+import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
@@ -26,14 +27,14 @@ const CLOCK_STEP = 50;
 type Timing = "before the turn" | "during the turn" | "after the turn";
 
 interface SwitchRun {
-  readonly codex: FakeAgy;
+  readonly codex: FakeRpc;
   readonly emitted: JsonRecord[];
   readonly reply: JsonRecord | undefined;
   /** Whether the turn's result had been written at the moment `set_model` was answered. */
   readonly isTurnOverAtReply: boolean;
 }
 
-function callsOf(codex: FakeAgy, method: string): JsonRecord[] {
+function callsOf(codex: FakeRpc, method: string): JsonRecord[] {
   return codex.calls.filter((call) => call.method === method).map((call) => call.params);
 }
 
@@ -42,7 +43,7 @@ function turnResults(run: SwitchRun): JsonRecord[] {
 }
 
 /** A `codex app-server` that lists its models and runs a turn to its end when `isTurnHeld` is not set. */
-function createCodex(isTurnHeld: boolean): FakeAgy {
+function createCodex(isTurnHeld: boolean): FakeRpc {
   return createFakeCodex((method, _params, self) => {
     if (method === "initialize") {
       return { kind: "result", result: { userAgent: "codex/0.170.0" } };
@@ -88,7 +89,7 @@ function createCodex(isTurnHeld: boolean): FakeAgy {
   });
 }
 
-function createDeps(codex: FakeAgy, emitted: JsonRecord[]): CodexSessionDeps {
+function createDeps(codex: FakeRpc, emitted: JsonRecord[]): CodexSessionDeps {
   let seq = 0;
   let clock: number = CLOCK_START;
   return {

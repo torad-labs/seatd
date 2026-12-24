@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import { ELICITATION_PARAMS } from "../acp/_acp-agent-surface-rows.ts";
+import { choiceQuestion } from "../acp/_acp-agent-surface-rows.ts";
 import { controlLine, findControlReply } from "../acp/_acp-fake.ts";
+import type { AgentReply } from "../acp/_acp-fake-connection.ts";
 import { askPermission, closeScene, END_TURN, results } from "../acp/_acp-interaction-scene.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
@@ -16,7 +17,8 @@ import { ended, message, SECOND } from "./_desktop-scenario.ts";
  */
 
 const MESSAGE = "5eed0000-0000-4000-8000-0000000000a1";
-const ASKED = 41;
+/** The call `agy` asks about, by its own id. */
+const ASKED = "call-2";
 const ROUTES = [
   { route: "the bridge", open: bridgeRoute },
   { route: "the translator", open: translatorRoute },
@@ -34,7 +36,7 @@ interface Shown {
 
 interface Answer {
   readonly says: string;
-  readonly expected: "allow" | "reject";
+  readonly expected: "allow" | "refuse";
   answer(card: Shown): JsonRecord;
 }
 
@@ -62,18 +64,18 @@ const ANSWERS: readonly Answer[] = [
   },
   {
     says: "allowed with one argument edited",
-    expected: "reject",
+    expected: "refuse",
     answer: ({ input }: Shown): JsonRecord =>
       allowed({ updatedInput: { ...input, ...Object.fromEntries([["file_path", "x.md"]]) } }),
   },
   {
     says: "allowed for another call",
-    expected: "reject",
+    expected: "refuse",
     answer: ({ input }: Shown): JsonRecord => allowed({ updatedInput: input, ...forCall("another-call") }),
   },
   {
     says: "denied",
-    expected: "reject",
+    expected: "refuse",
     answer: (): JsonRecord => ({
       subtype: "success",
       response: { behavior: "deny", message: "Not this one" },
@@ -81,12 +83,12 @@ const ANSWERS: readonly Answer[] = [
   },
   {
     says: "neither allowed nor denied",
-    expected: "reject",
+    expected: "refuse",
     answer: (): JsonRecord => ({ subtype: "success", response: {} }),
   },
   {
     says: "not put to the person, as Desktop had an error",
-    expected: "reject",
+    expected: "refuse",
     answer: (): JsonRecord => ({ subtype: "error", error: "no window", response: { behavior: "allow" } }),
   },
 ];
@@ -95,7 +97,7 @@ async function cardOn(route: DesktopRoute): Promise<{ readonly requestId: string
   const [agy] = route.scene.agys;
   await route.say({ type: "user", uuid: MESSAGE, message: { role: "user", content: "Write it" } });
   await waitUntil(() => route.scene.prompts.length === 1, "agy has the message");
-  askPermission(agy, ASKED, "call-2");
+  askPermission(agy, ASKED);
   await waitUntil(() => route.shown.some((line) => line.type === "control_request"), "the card");
   const card = route.shown.find((line) => line.type === "control_request") ?? {};
   const request = recordField(card, "request") ?? {};
@@ -187,10 +189,10 @@ test("a mixed permissions write is refused whole and an intervening deny beats t
       type: "control_response",
       response: { ...allowed({ updatedInput: shown.input }), ...wireObject([["request_id", requestId]]) },
     });
-    const told = (): JsonRecord | undefined =>
+    const told = (): AgentReply | undefined =>
       route.scene.agys[0]?.replies.find((reply) => reply.id === ASKED);
     await waitUntil(() => told() !== undefined, "agy received the decision");
-    expect(told()?.result).toEqual({ outcome: { outcome: "selected", optionId: "reject" } });
+    expect(told()?.decision).toBe("refuse");
   } finally {
     await closeScene(route.scene);
   }
@@ -204,7 +206,7 @@ for (const { route: name, open } of ROUTES) {
       try {
         await route.say({ type: "user", uuid: MESSAGE, message: { role: "user", content: "Which way?" } });
         await waitUntil(() => route.scene.prompts.length === 1, "agy has the message");
-        agy?.emit({ jsonrpc: "2.0", id: ASKED, method: "elicitation/create", params: ELICITATION_PARAMS });
+        agy?.emit(choiceQuestion(ASKED));
         await waitUntil(() => route.shown.some((line) => line.type === "control_request"), "the question");
         const card = route.shown.find((line) => line.type === "control_request");
         const answers = wireObject([["Which way?", "Left"]]);
@@ -222,8 +224,8 @@ for (const { route: name, open } of ROUTES) {
         };
         await route.say({ type: "control_response", response });
         await waitUntil(() => agy?.replies.some((entry) => entry.id === ASKED) === true, "agy was answered");
-        const reply = agy?.replies.find((entry) => entry.id === ASKED);
-        expect(recordField(reply, "result")?.action === "accept").toBe(behavior === "allow");
+        const said = JSON.stringify(agy?.replies.filter((entry) => entry.id === ASKED));
+        expect(said.includes("Left")).toBe(behavior === "allow");
       } finally {
         await closeScene(route.scene);
       }
@@ -235,12 +237,10 @@ for (const { route: name, open } of ROUTES) {
       const { requestId, shown } = await cardOn(route);
       const response = { ...answer(shown), ...Object.fromEntries([["request_id", requestId]]) };
       await route.say({ type: "control_response", response });
-      const told = (): readonly JsonRecord[] =>
+      const told = (): readonly AgentReply[] =>
         route.scene.agys[0]?.replies.filter((reply) => reply.id === ASKED) ?? [];
       await waitUntil(() => told().length > 0, "agy was answered");
-      expect(told().map((reply) => reply.result)).toEqual([
-        { outcome: { outcome: "selected", optionId: expected } },
-      ]);
+      expect(told().map((reply) => reply.decision)).toEqual([expected]);
       route.scene.prompts[0]?.resolve(END_TURN);
       await waitUntil(() => results(route.scene).length === 1, "the turn ended");
       await closeScene(route.scene);

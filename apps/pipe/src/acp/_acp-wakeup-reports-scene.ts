@@ -1,17 +1,12 @@
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  ROSTER_RESULT,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness } from "./_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { arrayField, isJsonRecord, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
+import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
  * The scene of the task report tests: two commands with the same words left running in the background, the
@@ -77,9 +72,9 @@ function beganStep(
   return step;
 }
 
-function backgroundedCommand(toolCallId: string, taskId: string): readonly JsonRecord[] {
+function backgroundedCommand(toolCallId: string, taskId: string): readonly AgyNews[] {
   return [
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call",
       toolCallId,
       name: "run_command",
@@ -87,7 +82,7 @@ function backgroundedCommand(toolCallId: string, taskId: string): readonly JsonR
       kind: "execute",
       rawInput: wireObject([["CommandLine", COMMAND]]),
     }),
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call_update",
       toolCallId,
       status: "completed",
@@ -107,13 +102,13 @@ interface Scene {
 
 /** Two commands of the same words left running in the background, the turn that began them over. */
 async function twoAlikeTasks(): Promise<Scene> {
-  const held = Promise.withResolvers<AcpAnswer>();
+  const held = Promise.withResolvers<AgentAnswer>();
   let prompts = 0;
   const agy = createFakeAgy(async (method, _params, self) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method !== "session/prompt") {
+    if (method !== "prompt") {
       return { kind: "result", result: {} };
     }
     prompts += 1;

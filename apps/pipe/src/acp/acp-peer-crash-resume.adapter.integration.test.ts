@@ -1,4 +1,5 @@
 import { afterAll, test as bunTest, expect } from "bun:test";
+import { removeAgyFolder } from "./_acp-fake-agy-control.adapter.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
 import {
   CRASH_TEST_MS,
@@ -28,15 +29,15 @@ test(
     const { root, receipt } = await crashedSession();
     try {
       const warm = { isResumeTaken: true, hasMap: true };
-      const idle = await promptsAfterCrash(root, { ...warm, prompt: "skip" });
+      const idle = await promptsAfterCrash(root, { ...warm, end: "none" });
       expect(idle.hasSavedMap).toBe(true);
       expect(idle.hasNewSession).toBe(false);
       expect(idle.prompts).toBe("");
 
-      const refused = await promptsAfterCrash(root, { ...warm, prompt: "refuse" });
+      const refused = await promptsAfterCrash(root, { ...warm, end: "failed" });
       expect(refused.hasNewSession).toBe(false);
       expect(refused.frames).toContain("recovery prompt refused");
-      expect(occurrences(refused.prompts, PEER_TEXT)).toBe(1);
+      expect(refused.prompts).toBe("");
 
       const first = await promptsAfterCrash(root, warm);
       const second = await promptsAfterCrash(root, warm);
@@ -52,34 +53,29 @@ test(
       expect(cold.hasNewSession).toBe(true);
       expect(occurrences(cold.prompts, PEER_TEXT)).toBe(1);
     } finally {
-      await Bun.$`rm -rf ${root}`.quiet();
+      await removeAgyFolder(root);
     }
   },
   CRASH_TEST_MS,
 );
 
 test(
-  "an owed message survives a chain of non-completions until a successful read settles it",
+  "an owed message survives turns that end with it unread, until one that reads it settles it",
   async () => {
     const { root } = await crashedSession();
     try {
       const warm = { isResumeTaken: true, hasMap: true };
-      for (const promptResult of [
-        { stopReason: "refusal" },
-        { stopReason: "cancelled" },
-        {},
-        { stopReason: "vendor-extension" },
-      ]) {
-        const pending = await promptsAfterCrash(root, { ...warm, promptResult });
-        expect(pending.hasNewSession, JSON.stringify(promptResult)).toBe(false);
-        expect(occurrences(pending.prompts, PEER_TEXT), JSON.stringify(promptResult)).toBe(1);
+      for (const end of ["killed", "failed"] as const) {
+        const pending = await promptsAfterCrash(root, { ...warm, end });
+        expect(pending.hasNewSession, end).toBe(false);
+        expect(pending.prompts, end).toBe("");
       }
       const completed = await promptsAfterCrash(root, warm);
       expect(completed.hasNewSession).toBe(false);
       expect(occurrences(completed.prompts, PEER_TEXT)).toBe(1);
       expect((await promptsAfterCrash(root, warm)).prompts).not.toContain(PEER_TEXT);
     } finally {
-      await Bun.$`rm -rf ${root}`.quiet();
+      await removeAgyFolder(root);
     }
   },
   CRASH_TEST_MS,
@@ -111,7 +107,7 @@ test.each([
       expect(second.prompts).not.toContain(LONG_PEER_PREFIX);
       expect(second.prompts).not.toContain(PEER_TEXT);
     } finally {
-      await Bun.$`rm -rf ${root}`.quiet();
+      await removeAgyFolder(root);
     }
   },
   CRASH_TEST_MS,
@@ -142,7 +138,7 @@ test.each([
       // A fresh conversation is handed the whole story; one `agy` took back already acted on the instruction.
       expect(occurrences(after.prompts, INSTRUCTION)).toBe(instructionsExpected(opened.isResumeTaken));
     } finally {
-      await Bun.$`rm -rf ${root}`.quiet();
+      await removeAgyFolder(root);
     }
   },
   CRASH_TEST_MS,
@@ -162,23 +158,23 @@ test(
       expect(occurrences(after.prompts, PEER_TEXT)).toBe(1);
       expect(after.hasNewSession).toBe(false);
     } finally {
-      await Bun.$`rm -rf ${root}`.quiet();
+      await removeAgyFolder(root);
     }
   },
   CRASH_TEST_MS,
 );
 
 test(
-  "a read from agy's native transcript prevents a second handoff even if the peer user line was never written",
+  "a read seen in agy's transcript prevents a second handoff although the turn it was read in never ended",
   async () => {
-    const { root } = await crashedSession({ hasNativeRead: true });
+    const { root } = await crashedSession({ isRead: true });
     try {
       const after = await promptsAfterCrash(root, { isResumeTaken: true, hasMap: true });
 
       expect(after.hasNewSession).toBe(false);
       expect(after.prompts).not.toContain(PEER_TEXT);
     } finally {
-      await Bun.$`rm -rf ${root}`.quiet();
+      await removeAgyFolder(root);
     }
   },
   CRASH_TEST_MS,

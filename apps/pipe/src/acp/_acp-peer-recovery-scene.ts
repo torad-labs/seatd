@@ -1,18 +1,10 @@
-import {
-  AGY_HELLO,
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  type FakeAgy,
-  type LineStream,
-  ROSTER_RESULT,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+import { emitText } from "./_acp-end-turn-helpers.ts";
+import { controlLine, createLineStream, createSessionHarness, type LineStream } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { countedWakeup } from "./_acp-interaction-edges.ts";
 import { promptCalls, readStepOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, AcpSessionMapping, JsonRecord } from "./acp.types.ts";
+import type { AcpSessionMapping, AgentAnswer } from "./acp.types.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
@@ -21,14 +13,11 @@ import { runAcpSession } from "./acp-session.service.ts";
  */
 
 const RESUME_ARGV: readonly string[] = ["--resume=claude-sess-99", "--model=claude-antigravity--gem-4-neon"];
-const NOT_FOUND_CODE = -32_004;
-const REPLIED: AcpAnswer = {
+const FINISHED: AgentAnswer = {
   kind: "result",
   result: { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 2 } },
 };
-/** Longer than a test may run: a killed turn ends because its `agy` is gone, not because this ran out. */
-const UNREACHED_SETTLE_MS = 60_000;
-/** How long a reply waits for `agy` to answer the prompt before it ends the turn itself, or for another try at it. */
+/** How long a reply waits for `agy` to finish the turn before it ends the turn itself, or for another try at it. */
 const REPLY_SETTLE_MS = 5;
 const PEER_WORDS = "the cache is stale";
 const UNANSWERED = "Unanswered messages";
@@ -52,32 +41,27 @@ const INTERRUPTED = [
 
 /** An `agy` that refuses every resume, so each open is a conversation that holds nothing, unless it `canResume`. */
 function createAgy(
-  answer: (agy: FakeAgy) => Promise<AcpAnswer>,
-  options: { readonly canResume?: boolean; readonly hello?: JsonRecord } = {},
+  answer: (agy: FakeAgy) => Promise<AgentAnswer>,
+  options?: { readonly canResume: boolean },
 ): FakeAgy {
   return createFakeAgy(async (method, _params, self) => {
-    if (method === "initialize") {
-      return { kind: "result", result: options.hello ?? AGY_HELLO };
+    if (method === "reopen" && options?.canResume !== true) {
+      return { kind: "refused", message: "session not found" };
     }
-    if (method === "session/resume" && options.canResume !== true) {
-      return { kind: "refused", code: NOT_FOUND_CODE, message: "session not found" };
-    }
-    if (method === "session/new" || method === "session/resume") {
+    if (method === "open" || method === "reopen") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       return await answer(self);
     }
     return { kind: "result", result: {} };
   });
 }
 
-async function replies(agy: FakeAgy): Promise<AcpAnswer> {
-  agy.emit(
-    updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Cleared it." } }),
-  );
+async function replies(agy: FakeAgy): Promise<AgentAnswer> {
+  emitText(agy, "Cleared it.");
   await Promise.resolve();
-  return REPLIED;
+  return FINISHED;
 }
 
 /**
@@ -108,17 +92,13 @@ async function reopened(
   };
 }
 
-/** When `agy`'s transcript shows it read the prompt that handed the message over. */
-type ReadShown = "before the answer" | "after the answer" | "never";
-
 /** A turn `agy` works on, whose prompt handed the message over. */
 interface HandedTurn {
-  readonly read: ReadShown;
   readonly agy: FakeAgy;
   readonly stdin: LineStream;
   readonly wakeup: ReturnType<typeof countedWakeup>["wakeup"];
-  /** The answer each prompt of the turn waits on, in the order given. */
-  readonly answers: readonly PromiseWithResolvers<AcpAnswer>[];
+  /** The turn each prompt went in, in the order given, as `agy` ends it. */
+  readonly turns: readonly PromiseWithResolvers<AgentAnswer>[];
   /** How many times the bridge looked at `agy`'s transcript before a turn's end. */
   looks(): number;
   /** How many turns have their result. */
@@ -129,35 +109,45 @@ interface HandedTurn {
 
 type TurnEnd = (turn: HandedTurn) => Promise<void> | void;
 
-/** Opens the conversation, sends one message, and ends its turn as `end` does. */
+/** An `agy` whose every turn waits for the test to end it; a message given meanwhile goes in the same turn. */
+function turnByTurn(turns: PromiseWithResolvers<AgentAnswer>[]): FakeAgy {
+  let running: PromiseWithResolvers<AgentAnswer> | undefined;
+  return createAgy(async () => {
+    const turn = running ?? Promise.withResolvers<AgentAnswer>();
+    running = turn;
+    turns.push(turn);
+    const answer = await turn.promise;
+    running = undefined;
+    return answer;
+  });
+}
+
+/**
+ * Opens the conversation, sends one message, which `agy` reads, and ends its turn as `end` does. `agy` was told of the
+ * peer message by then unless `isTold` is false: it reads a message before it calls its model.
+ */
 async function unanswered(
   transcript: string,
-  how: { readonly read: ReadShown; readonly end: TurnEnd },
+  how: { readonly isTold?: boolean; readonly end: TurnEnd },
 ): Promise<{
   readonly firstPrompt: string;
   readonly transcript: string;
   readonly map: ReadonlyMap<string, AcpSessionMapping>;
 }> {
-  const answers: PromiseWithResolvers<AcpAnswer>[] = [];
-  const agy = createAgy(async () => {
-    // A message sent into the turn takes it over from the prompt before, whose answer names its usage (agy 1.6.2).
-    answers.at(-1)?.resolve(REPLIED);
-    const answer = Promise.withResolvers<AcpAnswer>();
-    answers.push(answer);
-    return await answer.promise;
-  });
+  const turns: PromiseWithResolvers<AgentAnswer>[] = [];
+  const agy = turnByTurn(turns);
+  agy.modelCalls.isReached = how.isTold !== false;
   const { wakeup, looks } = countedWakeup();
   const harness = createSessionHarness({
     argv: RESUME_ARGV,
     agy,
     existingTranscript: transcript,
     wakeupWatch: wakeup.port,
-    readSettleMs: UNREACHED_SETTLE_MS,
   });
   const stdin = createLineStream();
   const shutdown = Promise.withResolvers<void>();
   const running = runAcpSession(
-    { ...harness.deps, canSteerTurns: true, replySettleMs: REPLY_SETTLE_MS, retryWaitMs: REPLY_SETTLE_MS },
+    { ...harness.deps, replySettleMs: REPLY_SETTLE_MS, retryWaitMs: REPLY_SETTLE_MS },
     stdin.iterable,
     { shutdown: shutdown.promise },
   );
@@ -167,12 +157,10 @@ async function unanswered(
   };
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   stdin.push({ type: "user", uuid: "u-2", message: { role: "user", content: "Continue please" } });
-  await waitUntil(() => answers.length === 1, "the prompt that hands the message over");
-  if (how.read === "before the answer") {
-    wakeup.emit(readStepOf(agy, 1));
-  }
+  await waitUntil(() => turns.length === 1, "the prompt that hands the message over");
+  wakeup.emit(readStepOf(agy, 1));
   const results = (): number => harness.emitted.filter((line) => line.type === "result").length;
-  await how.end({ read: how.read, agy, stdin, wakeup, answers, looks, results, closeBridge });
+  await how.end({ agy, stdin, wakeup, turns, looks, results, closeBridge });
   await waitUntil(() => results() > 0, "the turn's result");
   stdin.end();
   await running;
@@ -183,12 +171,12 @@ async function unanswered(
   };
 }
 
-export type { HandedTurn, ReadShown, TurnEnd };
+export type { HandedTurn, TurnEnd };
 export {
   createAgy,
+  FINISHED,
   INTERRUPTED,
   PEER_WORDS,
-  REPLIED,
   RESUME_ARGV,
   reopened,
   replies,

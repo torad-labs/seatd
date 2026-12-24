@@ -1,15 +1,8 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  findControlReply,
-  ROSTER_RESULT,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, WakeupTranscriptStep, WakeupWatcher, WakeupWatchPort } from "./acp.types.ts";
+import type { AgentAnswer, WakeupTranscriptStep, WakeupWatcher, WakeupWatchPort } from "./acp.types.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
@@ -35,12 +28,12 @@ function watchWithUnread(steps: readonly WakeupTranscriptStep[]): WakeupWatchPor
 }
 
 test("a reply whose own step is still unread when the turn ends is drawn once, and the turn ends once", async () => {
-  const prompt = Promise.withResolvers<AcpAnswer>();
+  const prompt = Promise.withResolvers<AgentAnswer>();
   const agy = createFakeAgy((method) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       return prompt.promise;
     }
     return { kind: "result", result: {} };
@@ -57,10 +50,8 @@ test("a reply whose own step is still unread when the turn ends is drawn once, a
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run the suites" } });
-  await waitUntil(() => agy.calls.some((call) => call.method === "session/prompt"));
-  agy.emit(
-    updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "All green." } }),
-  );
+  await waitUntil(() => agy.calls.some((call) => call.method === "prompt"));
+  agy.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "All green." } }));
   await waitUntil(() => JSON.stringify(harness.emitted).includes("All green."));
   prompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
   await waitUntil(() => harness.emitted.some((line) => line.type === "result"));

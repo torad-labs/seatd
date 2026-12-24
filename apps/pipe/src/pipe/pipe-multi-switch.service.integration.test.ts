@@ -6,7 +6,7 @@ import { replayedLinesMatch } from "./_pipe-switch-scene.ts";
 import { runPipe } from "./pipe-run.service.ts";
 
 /*
- * Integration test for multi-provider live model switching under one pipe seat: Claude -> Gemini (--acp) ->
+ * Integration test for multi-provider live model switching under one pipe seat: Claude -> Gemini (--agy) ->
  * Codex (--codex) -> Claude, preserving seat identity, containment wrapper, and `--resume` session id.
  */
 
@@ -49,7 +49,7 @@ function multiSwitchPlanFor(args: readonly string[] = LAUNCH_ARGS): JsonValue {
         {
           prefix: "claude-antigravity--",
           translator: TRANSLATOR,
-          translatorArgs: ["--acp"],
+          translatorArgs: ["--agy"],
           standInFlag: "--stands-in-for",
         },
         {
@@ -74,7 +74,7 @@ function wireHost(host: Host): void {
   });
 }
 
-test("swaps cleanly across Claude -> Gemini (--acp) -> Codex (--codex) -> Claude under one seat", async () => {
+test("swaps cleanly across Claude -> Gemini (--agy) -> Codex (--codex) -> Claude under one seat", async () => {
   await inScene({ pipeSpawn: multiSwitchPlanFor() }, async ({ daemon, host, deps }) => {
     wireHost(host);
     host.send(`${INITIALIZE}\n`);
@@ -85,7 +85,7 @@ test("swaps cleanly across Claude -> Gemini (--acp) -> Codex (--codex) -> Claude
     await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
     host.send(`${SET_GEMINI}\n`);
     await until(() => host.started.length === SECOND_LAUNCH, "swapped to Gemini");
-    expect(host.started[1]?.argv).toContain("--acp");
+    expect(host.started[1]?.argv).toContain("--agy");
     host.send(`${SET_CODEX}\n`);
     await until(() => host.started.length === THIRD_LAUNCH, "swapped to Codex");
     expect(host.started[2]?.argv).toContain("--codex");

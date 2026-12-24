@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { controlLine, parsedRecord, updateEnvelope } from "./_acp-fake.ts";
+import { parsedRecord } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import {
   END_TURN,
   promptsOf,
@@ -22,6 +23,14 @@ import { recordField, wireObject } from "./acp-json.policy.ts";
 
 const TASK = "mac/task-7";
 const THIRD_PROMPT = 3;
+const FOURTH_PROMPT = 4;
+/** An inbox message that stops the turn and runs next. */
+const INBOX_NOW: JsonRecord = {
+  uuid: "i-1",
+  priority: "now",
+  seatdInbox: true,
+  message: { role: "user", content: "Ship it" },
+};
 
 function answerOf(reply: JsonRecord | undefined): JsonRecord | undefined {
   return recordField(recordField(reply, "response"), "response");
@@ -36,7 +45,7 @@ function agyOf(scene: ReadScene): SeenAgy {
 }
 
 function stopsOf(seen: SeenAgy): number {
-  return seen.agy.calls.filter((call) => call.method === "session/cancel").length;
+  return seen.agy.calls.filter((call) => call.method === "stop").length;
 }
 
 function resultCount(scene: ReadScene): number {
@@ -62,9 +71,8 @@ test("a message typed while agy works is given to agy as it arrives, recorded as
   await scene.end();
 
   expect(promptTextOf(seen.agy, 2)).toContain("Also check linux");
-  expect(promptsOf(seen.agy)[1]?.sessionId).toBe(promptsOf(seen.agy)[0]?.sessionId);
   expect(recordsAtHandover).toContain("enqueue u-2");
-  expect(seen.agy.calls.map((call) => call.method)).not.toContain("session/cancel");
+  expect(seen.agy.calls.map((call) => call.method)).not.toContain("stop");
 });
 
 test("Send now on a message agy was given answers too_late at once and sends agy nothing", async () => {
@@ -108,14 +116,14 @@ test("a withdrawal of a message agy was given is answered at once as not withdra
 
   expect(answerOf(reply)).toEqual({ cancelled: false });
   expect(scene.harness.emitted.filter(isEchoOf("u-2"))).toHaveLength(1);
-  expect(seen.agy.calls.map((call) => call.method)).not.toContain("session/cancel");
+  expect(seen.agy.calls.map((call) => call.method)).not.toContain("stop");
 });
 
 test("a command's result is drawn before a message steered while it ran", async () => {
   const scene = await startReadScene(1, { uuid: "u-1", text: "Run the suite" });
   const seen = agyOf(scene);
   seen.agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call",
       toolCallId: "cmd-1",
       title: "run_command",
@@ -126,7 +134,7 @@ test("a command's result is drawn before a message steered while it ran", async 
   scene.send("u-2", "Also check linux");
   await waitUntil(() => promptsOf(seen.agy).length === 2, "the message given to agy");
   seen.agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call_update",
       toolCallId: "cmd-1",
       status: "completed",
@@ -180,48 +188,36 @@ test("with a command in the background, the turn ends at agy's reply only once a
   expect(scene.harness.emitted.filter(isEchoOf("u-2"))).toHaveLength(1);
 });
 
-test("a message agy was stopped holding unread, waiting behind an inbox message's turn, is shown when agy finishes that turn and not given again", async () => {
+test("a message agy was stopped before it read, waiting behind an inbox message's turn, is given again after that turn and shown at agy's read", async () => {
   const scene = await steeredScene();
   const seen = agyOf(scene);
-  // An inbox message sent now stops the turn with `u-2` unread; it runs first, in a prompt of its own, and `agy`
-  // reads the copy of `u-2` it kept with it (agy 1.5.32).
-  scene.sendLine({
-    uuid: "i-1",
-    priority: "now",
-    seatdInbox: true,
-    message: { role: "user", content: "Ship it" },
-  });
+  // An inbox message sent now stops the turn with `u-2` unread; it runs first, in a prompt of its own.
+  scene.sendLine(INBOX_NOW);
   await waitUntil(() => promptsOf(seen.agy).length === THIRD_PROMPT, "the inbox message given to agy");
   scene.read(0, THIRD_PROMPT);
   seen.finish(THIRD_PROMPT, END_TURN);
-  await waitUntil(() => resultCount(scene) === 2, "the inbox message's result");
+  await waitUntil(() => promptsOf(seen.agy).length === FOURTH_PROMPT, "the unread message given again");
   await scene.quiet();
-  const given = promptsOf(seen.agy).length;
-  for (let nth = THIRD_PROMPT + 1; nth <= given; nth += 1) {
-    seen.finish(nth, END_TURN);
-  }
-  await scene.quiet();
+  const echoesBeforeItsRead = scene.harness.emitted.filter(isEchoOf("u-2")).length;
+  scene.read(0, FOURTH_PROMPT);
+  seen.finish(FOURTH_PROMPT, END_TURN);
+  await waitUntil(() => resultCount(scene) === THIRD_PROMPT, "the message's own turn's result");
   await scene.end();
 
   expect(promptTextOf(seen.agy, THIRD_PROMPT)).not.toContain("Also check linux");
-  expect(given).toBe(THIRD_PROMPT);
+  expect(promptTextOf(seen.agy, FOURTH_PROMPT)).toBe("Also check linux");
+  expect(promptsOf(seen.agy)).toHaveLength(FOURTH_PROMPT);
+  expect(echoesBeforeItsRead).toBe(0);
   expect(scene.harness.emitted.filter(isEchoOf("u-2"))).toHaveLength(1);
 });
 
-test("Send now on a message agy was stopped holding unread, waiting with a mode change queued behind it, answers too_late and stops nothing", async () => {
+test("Send now on a message agy was stopped before it read, waiting behind an inbox message's turn, stops that turn and the message runs next", async () => {
   const scene = await steeredScene();
   const seen = agyOf(scene);
-  // The inbox message stops the turn with `u-2` unread, so `u-2` waits in the queue, held by `agy`, while that
-  // message's turn runs; the person then changes the mode and presses Send now on `u-2`.
-  scene.sendLine({
-    uuid: "i-1",
-    priority: "now",
-    seatdInbox: true,
-    message: { role: "user", content: "Ship it" },
-  });
+  // The inbox message stops the turn with `u-2` unread, so `u-2` waits in the queue while that message's turn runs;
+  // the person then presses Send now on `u-2`.
+  scene.sendLine(INBOX_NOW);
   await waitUntil(() => promptsOf(seen.agy).length === THIRD_PROMPT, "the inbox message given to agy");
-  scene.stdin.push(controlLine("mode-1", { subtype: "set_permission_mode", mode: "plan" }));
-  await scene.quiet();
   const stopsBefore = stopsOf(seen);
   const reply = await scene.control(
     "now-1",
@@ -233,24 +229,21 @@ test("Send now on a message agy was stopped holding unread, waiting with a mode 
   );
   await scene.quiet();
   const stopsAfter = stopsOf(seen);
-  scene.read(0, THIRD_PROMPT);
   seen.finish(THIRD_PROMPT, END_TURN);
-  await waitUntil(() => resultCount(scene) === 2, "the inbox message's result");
-  await scene.quiet();
-  const given = promptsOf(seen.agy).length;
-  for (let nth = THIRD_PROMPT + 1; nth <= given; nth += 1) {
-    seen.finish(nth, END_TURN);
-  }
+  await waitUntil(() => promptsOf(seen.agy).length === FOURTH_PROMPT, "the message sent now given to agy");
+  scene.read(0, FOURTH_PROMPT);
+  seen.finish(FOURTH_PROMPT, END_TURN);
   await scene.quiet();
   await scene.end();
 
-  expect(answerOf(reply)).toEqual({ outcome: "too_late" });
-  expect(stopsAfter).toBe(stopsBefore);
-  expect(given).toBe(THIRD_PROMPT);
+  expect(answerOf(reply)).toEqual({ outcome: "applied" });
+  expect(stopsAfter).toBe(stopsBefore + 1);
+  expect(promptTextOf(seen.agy, FOURTH_PROMPT)).toBe("Also check linux");
+  expect(promptsOf(seen.agy)).toHaveLength(FOURTH_PROMPT);
   expect(scene.harness.emitted.filter(isEchoOf("u-2"))).toHaveLength(1);
 });
 
-test("Send now on a message an exited agy held unread, taken for the agy opening in its place, answers too_late and stops nothing", async () => {
+test("Send now on a message agy exited before it read, taken for the agy opening in its place, is applied and stops nothing", async () => {
   const scene = await startReadScene(2, { uuid: "u-1", text: "Run the suite" });
   const [first, second] = scene.agys;
   if (first === undefined || second === undefined) {
@@ -285,7 +278,7 @@ test("Send now on a message an exited agy held unread, taken for the agy opening
   const carrying = Array.from({ length: given }, (_, at) => promptTextOf(second.agy, at + 1)).filter((text) =>
     text.includes("Also check linux"),
   );
-  expect(answerOf(reply)).toEqual({ outcome: "too_late" });
+  expect(answerOf(reply)).toEqual({ outcome: "applied" });
   expect(stopsOf(first) + stopsOf(second)).toBe(0);
   expect(carrying).toHaveLength(1);
 });

@@ -1,7 +1,7 @@
 import { describeError } from "./acp-error.policy.ts";
 
 /*
- * How termination signals end a `seatd-pipe --acp` process (`acp-process.adapter.ts`), and what a forced end
+ * How termination signals end a `seatd-pipe --agy` process (`acp-process.adapter.ts`), and what a forced end
  * withdraws at once.
  */
 

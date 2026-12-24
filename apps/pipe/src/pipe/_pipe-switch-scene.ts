@@ -9,14 +9,14 @@ import { isPlainRecord } from "./pipe-child-seats.policy.ts";
  */
 
 const TRANSLATOR = "/home/user/.local/bin/seatd-pipe";
-const TRANSLATOR_ARGS = ["--acp"] as const;
+const TRANSLATOR_ARGS = ["--agy"] as const;
 const REPLAY_ID_PREFIX = "seatd-pipe-replay-";
 const REQUEST_ID_FIELD = "request_id";
 
 /** The Desktop payload delivered to the program. Only translators have a private input identification protocol. */
 function desktopInputOf(program: FakeProcess | undefined): string {
   const raw = program?.read?.join("") ?? "";
-  if (program?.argv.includes("--acp") !== true && program?.argv.includes("--codex") !== true) {
+  if (program?.argv.includes("--agy") !== true && program?.argv.includes("--codex") !== true) {
     return raw;
   }
   return raw

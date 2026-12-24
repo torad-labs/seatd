@@ -7,10 +7,10 @@ import type {
   RawChoiceSpec,
   RawQuestionSpec,
 } from "./acp-elicitation.types.ts";
-import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
- * Pure normalization from `agy acp` `ask_question` / `elicitation/create` into Claude Desktop's `AskUserQuestion`
+ * Pure normalization from `agy`'s `ask_question` into Claude Desktop's `AskUserQuestion`
  * schema (`1..4` questions per batch, `2..4` options per question, unique question and option labels, and trailing
  * `(Recommended)` badge).
  */
@@ -76,8 +76,6 @@ function normalizeQuestion(
     ]);
   });
   return {
-    fieldKey: spec.fieldKey,
-    otherKey: spec.otherKey,
     questionText,
     header,
     isMultiSelect: spec.isMultiSelect,
@@ -112,74 +110,19 @@ function buildBatchesFromSpecs(specs: readonly RawQuestionSpec[]): readonly Elic
 }
 
 function specsFromRawInput(raw: JsonRecord): readonly RawQuestionSpec[] {
-  const entries = arrayField(raw, "questions").filter(isJsonRecord);
   const specs: RawQuestionSpec[] = [];
-  for (const [index, entry] of entries.entries()) {
+  for (const entry of arrayField(raw, "questions").filter(isJsonRecord)) {
     const rawOptions = arrayField(entry, "options").filter(
       (option): option is string => typeof option === "string",
     );
     const choices: RawChoiceSpec[] = rawOptions
       .map((title, optionIdx) => ({ constValue: String(optionIdx + 1), rawTitle: title }))
       .filter((choice) => choice.rawTitle.trim().length > 0);
-    const key = `q${index + 1}`;
     specs.push({
-      fieldKey: key,
-      otherKey: `${key}_other`,
       rawQuestion: stringField(entry, "question") ?? "",
       isMultiSelect: entry.is_multi_select === true,
       choices,
     });
-  }
-  return specs;
-}
-
-function choicesFromSchemaProperty(prop: JsonRecord): {
-  readonly isMultiSelect: boolean;
-  readonly choices: readonly RawChoiceSpec[];
-} {
-  const isMultiSelect = stringField(prop, "type") === "array";
-  let rawVariants = arrayField(prop, "oneOf");
-  if (isMultiSelect) {
-    const schemaItems = recordField(prop, "items");
-    rawVariants = arrayField(schemaItems, "anyOf");
-    if (rawVariants.length === 0) {
-      rawVariants = arrayField(schemaItems, "oneOf");
-    }
-  }
-  const choices: RawChoiceSpec[] = [];
-  for (const variant of rawVariants.filter(isJsonRecord)) {
-    const constValue = stringField(variant, "const");
-    const rawTitle = stringField(variant, "title") ?? constValue;
-    if (constValue !== undefined && rawTitle !== undefined && rawTitle.trim().length > 0) {
-      choices.push({ constValue, rawTitle });
-    }
-  }
-  return { isMultiSelect, choices };
-}
-
-function specsFromRequestedSchema(schema: JsonRecord | undefined): readonly RawQuestionSpec[] | undefined {
-  const properties = recordField(schema, "properties");
-  if (properties === undefined) {
-    return undefined;
-  }
-  const specs: RawQuestionSpec[] = [];
-  for (const [key, value] of Object.entries(properties)) {
-    if (!key.endsWith("_other")) {
-      if (!isJsonRecord(value)) {
-        return undefined;
-      }
-      const parsed = choicesFromSchemaProperty(value);
-      if (parsed.choices.length < MIN_OPTIONS_PER_QUESTION) {
-        return undefined;
-      }
-      specs.push({
-        fieldKey: key,
-        otherKey: `${key}_other`,
-        rawQuestion: stringField(value, "title") ?? key,
-        isMultiSelect: parsed.isMultiSelect,
-        choices: parsed.choices,
-      });
-    }
   }
   return specs;
 }
@@ -199,24 +142,13 @@ function askQuestionToolCardOf(raw: JsonRecord): ToolCard | undefined {
   };
 }
 
-/** Builds the sequential `AskUserQuestion` batches for an incoming `agy` `elicitation/create` request. */
-function elicitationPlanOf(params: JsonRecord, fallbackId: () => string): ElicitationPlan | undefined {
-  const mode = stringField(params, "mode");
-  if (mode !== undefined && mode !== "form") {
+/** The batches the questions of the call `toolCallId` are asked in; nothing when one cannot be shown. */
+function elicitationPlanOf(toolCallId: string, raw: JsonRecord): ElicitationPlan | undefined {
+  const batches = buildBatchesFromSpecs(specsFromRawInput(raw));
+  if (batches === undefined) {
     return undefined;
   }
-  const specs = specsFromRequestedSchema(recordField(params, "requestedSchema"));
-  if (specs === undefined) {
-    return undefined;
-  }
-  const batches = buildBatchesFromSpecs(specs);
-  if (batches === undefined || batches.length === 0) {
-    return undefined;
-  }
-  const explicitToolCallId = stringField(params, "toolCallId");
-  const isSyntheticToolCall = explicitToolCallId === undefined;
-  const toolCallId = explicitToolCallId ?? fallbackId();
-  return { toolCallId, isSyntheticToolCall, batches };
+  return { toolCallId, batches };
 }
 
 export { askQuestionToolCardOf, elicitationPlanOf };

@@ -1,9 +1,9 @@
 # Interaction identity on the agy bridge
 
-Step 1 of [pipes and workflows](pipes-and-workflows.md#part-4-build-plan): the ACP bridge (`seatd-pipe --acp`, Claude
-Desktop to `agy acp`) tells, as it runs, which input entered which turn, on which `agy` connection, which permission
+Step 1 of [pipes and workflows](pipes-and-workflows.md#part-4-build-plan): the `agy` bridge (`seatd-pipe --agy`, Claude
+Desktop to `agy`'s own pipe) tells, as it runs, which input entered which turn, on which `agy` connection, which permission
 was asked in it, how it ended and what its reply was. The `agy` [adapter](pipe-adapters-v2.md#running-a-driver)
-reads these records in the session process for Desktop, or over `--acp-wire=record` for a separate consumer.
+reads these records in the session process for Desktop, or over `--agy-wire=record` for a separate consumer.
 The Desktop translator uses `inputShown` for echo order and `messageBoundary` for the transcript's message
 id and last line UUID. Neither record is evidence of entry or permission.
 
@@ -43,9 +43,8 @@ that joined the turn) only on evidence, which the fact names:
   message with no matching read or confirmed finish remains unconfirmed, not delivered twice. After an
   ambiguous error on its own request, only a matching read can confirm it, not another prompt's finish.
   The trace waits for a failed steer's read window before closing the turn. A positional read alone
-  neither proves delivery nor cancels a later native acknowledgment. A cancelled planner step and a
-  closing connection can contradict a bare `end_turn` even if the opener was read. An unread typed steer then
-  runs on the replacement; an unread inbox message stays unconfirmed whether it opened or joined the turn;
+  neither proves delivery nor cancels a later native acknowledgment. When `agy` is lost, an unread typed steer
+  runs on the one opened in its place; an unread inbox message stays unconfirmed whether it opened or joined the turn;
 - `transcript`: for a reply, `agy`'s transcript recorded the same text as its final step.
 
 The adapter reports a turn with a named opener as `incomplete` if the agent reports success but never
@@ -60,7 +59,7 @@ relies on a reply says which contributors it accepts.
 
 A turn's reply is the text `agy` drew after its last tool call, exactly as drawn: never words it said before a tool
 call, never a thought, never an attempt `agy` threw away. When a steer is read after an intermediate answer, only
-what follows that answer counts. ACP can prefix the next message with whitespace the transcript omits; comparison
+what follows that answer counts. The driver can prefix the next message with whitespace the transcript omits; comparison
 ignores leading whitespace but the trace keeps the exact text. A disagreement otherwise ends the turn `incomplete`
 with no reply. The native Desktop session keeps the reply in its transcript and ends a normal turn with
 an empty `result` string. A turn the agent started on its own names `null` as its user message.
@@ -103,7 +102,7 @@ never passed.
 
 ## Limits
 
-- Only the ACP bridge is traced. Claude native and Codex sessions keep their earlier behavior and tell no trace.
+- Only the `agy` bridge is traced. Claude native and Codex sessions keep their earlier behavior and tell no trace.
 - The trace lives in the translator. The daemon's delivery id for an inbox message is not in it; the message's uuid
   is the join, since the inbox gives the translator the delivery's line with that uuid.
 - The record wire carries display notices beside the trace. Subagent progress and a silent wake can change

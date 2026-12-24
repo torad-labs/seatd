@@ -1,4 +1,4 @@
-import { isOwnRead, type PromptEnding, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
+import type { PromptEnding, Trace, TraceEvent } from "./_acp-model-trace.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 
 /*
@@ -22,11 +22,11 @@ function carriedBy(given: Given): readonly (string | undefined)[] {
   return [given.message, ...(given.joined ?? [])];
 }
 
-/** Where each prompt ended in the trace, and how. */
+/** Where each prompt `agy` was given ended in the trace, and how. */
 function endsOf(trace: Trace): ReadonlyMap<number, { readonly at: number; readonly ending: PromptEnding }> {
   const ends = new Map<number, { readonly at: number; readonly ending: PromptEnding }>();
   for (const [at, event] of trace.entries()) {
-    if (event.kind === "prompt_end") {
+    if (event.kind === "prompt_end" && event.isUngiven !== true) {
       ends.set(event.prompt, { at, ending: event.ending });
     }
   }
@@ -58,22 +58,14 @@ function turnSettleAt(trace: Trace, launch: number, endAt: number): number {
   return endAt;
 }
 
-/** Whether `launch` had a read of one of its own prompts in `trace` between `from` and `to`. */
-function hasOwnReadIn(
+/** Whether `launch` had read a prompt in `trace` between `from` and `to`. */
+function hasReadIn(
   trace: Trace,
-  prompts: readonly Given[],
   range: { readonly launch: number; readonly from: number; readonly to: number },
 ): boolean {
-  const launchOf = new Map(prompts.map((given) => [given.prompt, given.launch]));
-  const textOf = new Map(prompts.map((given) => [given.prompt, carriedBy(given)]));
   return trace
     .slice(range.from, range.to)
-    .some(
-      (event) =>
-        event.kind === "read" &&
-        event.launch === range.launch &&
-        isOwnRead(event, launchOf, (prompt) => textOf.get(prompt) ?? []),
-    );
+    .some((event) => event.kind === "read" && event.launch === range.launch);
 }
 
 /** Each `agy` message `uuid` was spent on, at the settlement of the second turn that `agy` let it go unread in. */
@@ -102,7 +94,7 @@ function spendsOf(trace: Trace, prompts: readonly Given[], uuid: string): readon
         return false;
       }
       const earlierSettle = turnSettleAt(trace, earlier.launch, earlierAt);
-      return !hasOwnReadIn(trace, prompts, { launch: later.launch, from: earlierSettle, to: laterSettle });
+      return !hasReadIn(trace, { launch: later.launch, from: earlierSettle, to: laterSettle });
     });
     if (!isSecond) {
       return [];

@@ -32,7 +32,6 @@ const NOT_NOW: readonly StopVerdict[] = [
   { owner: "command", outcome: "ambiguous" },
   { owner: "command", outcome: "unidentified" },
   { owner: "subagent", outcome: "pending" },
-  { owner: "subagent", outcome: "undelivered" },
   { owner: "subagent", outcome: "unnamed" },
   { owner: "subagent", outcome: "unsent" },
   { owner: "subagent", outcome: "gone" },
@@ -72,11 +71,10 @@ test.each(NOT_NOW)("a $owner a later Stop may yet end ($outcome) is refused with
   expect(stringField(response, "error")).toStartWith("stop_task: ");
 });
 
-/** Stops that were made, and not seen to take effect: a signal sent, a cancel `agy` read, a cancel it may yet read. */
+/** Stops that were made, and not seen to take effect: a signal sent, an `agy` told to end its subagent. */
 const MADE: readonly StopVerdict[] = [
   { owner: "command", outcome: "pending" },
   { owner: "subagent", outcome: "pending" },
-  { owner: "subagent", outcome: "undelivered" },
 ];
 
 test.each(MADE)(
@@ -112,17 +110,6 @@ test("a pending Stop of a foreground call does not promise a background listing,
   );
   expect(uncertain).not.toContain("earlier stop");
   expect(uncertain).not.toContain("was begun");
-});
-
-test("a cancel agy had not taken says its delivery failed, never that agy was asked and has not confirmed", () => {
-  const said = (outcome: "pending" | "undelivered"): string | undefined =>
-    stringField(
-      recordField(stopReplyOf("stop-1", { owner: "subagent", outcome }, "task-1").frame, "response"),
-      "error",
-    );
-  expect(said("undelivered")).toContain("could not be delivered to agy in time");
-  expect(said("undelivered")).not.toContain("was requested");
-  expect(said("pending")).toContain("was requested and agy has not confirmed");
 });
 
 test("a refusal names the schedule to ask Gemini about, and the row Desktop named when there is no task", () => {

@@ -1,4 +1,4 @@
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import {
   CLOSED_BEFORE_ANSWER,
   EMPTY_USAGE,
@@ -13,7 +13,6 @@ import { errorResultFrame } from "./acp-frames.policy.ts";
 import {
   confirmInboxPrompt,
   finishInboxPrompt,
-  isPromptNotAdmitted,
   persistInboxDrop,
   readSettled,
   stillAdmitted,
@@ -21,11 +20,10 @@ import {
 import type { TurnEnding } from "./acp-interaction.service.ts";
 import type { TurnOutcome } from "./acp-interaction.types.ts";
 import type { LiveSession } from "./acp-open.service.ts";
-import { type CarriedPeers, settlePeerHandoff } from "./acp-peer-marks.service.ts";
+import { settleAnsweredPeers } from "./acp-peer-marks.service.ts";
 import { contextUsedOf, noteStepUsage } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { settleSteersAtTurnEnd } from "./acp-steer-read.service.ts";
-import { namesUsage } from "./acp-turn-end.service.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /* A Desktop turn's result: its usage, and the result line that ends the turn for Desktop. */
@@ -42,44 +40,36 @@ async function resolveTurnUsage(
   live: LiveSession,
   result: JsonRecord,
 ): Promise<PromptUsage> {
-  const fromAcp = usageOfPromptResult(result);
-  if (fromAcp.promptTokens !== undefined || hasNonZeroUsage(fromAcp.usage)) {
-    state.lastUsage = fromAcp.usage;
-    return fromAcp;
+  const fromDriver = usageOfPromptResult(result);
+  if (fromDriver.promptTokens !== undefined || hasNonZeroUsage(fromDriver.usage)) {
+    state.lastUsage = fromDriver.usage;
+    return fromDriver;
   }
-  const fromTranscript = await state.deps.readAgyUsage?.(live.acpSessionId).catch((error: unknown) => {
+  const fromTranscript = await state.deps.readAgyUsage?.(live.agySessionId).catch((error: unknown) => {
     state.deps.log(`seatd-pipe: could not read agy turn usage: ${describeError(error)}`);
   });
   if (fromTranscript !== undefined && hasNonZeroUsage(fromTranscript)) {
     noteStepUsage(state, fromTranscript);
     return { usage: fromTranscript };
   }
-  return fromAcp;
+  return fromDriver;
 }
 
 /**
  * How a person's turn that `agy` answered with `answer` ended, for the interaction trace. Only `agy`'s own `end_turn`,
- * or the reply its transcript recorded ending the turn (`turnAnswer`), is a success; a stop is an interruption, and
- * any other stop reason leaves the turn's work incomplete.
+ * or the reply its transcript recorded ending the turn (`turnAnswer`), is a success; a stop is an interruption.
  */
-function turnOutcomeOf(answer: AcpAnswer): Pick<TurnEnding, "outcome" | "stopReason" | "isOpenerRefused"> {
+function turnOutcomeOf(answer: AgentAnswer): Pick<TurnEnding, "outcome" | "stopReason"> {
   if (answer.kind === "ended") {
     return { outcome: "lost", stopReason: undefined };
   }
   if (answer.kind === "refused") {
-    return { outcome: "failed", stopReason: undefined, isOpenerRefused: isPromptNotAdmitted(answer) };
+    return { outcome: "failed", stopReason: undefined };
   }
   const stopReason = stopReasonOf(answer.result);
-  if (answer.backendError !== undefined) {
-    return { outcome: "failed", stopReason };
-  }
-  let outcome: TurnOutcome = "incomplete";
+  let outcome: TurnOutcome = "interrupted";
   if (stopReason === "end_turn") {
     outcome = "succeeded";
-  } else if (stopReason === "cancelled") {
-    outcome = "interrupted";
-  } else if (stopReason === "refusal") {
-    outcome = "failed";
   }
   return { outcome, stopReason };
 }
@@ -90,12 +80,12 @@ function turnOutcomeOf(answer: AcpAnswer): Pick<TurnEnding, "outcome" | "stopRea
  * whose prompt `agy` failed waits to be given again: it is the turn's that runs it.
  */
 function confirmReadAtFinish(state: AcpSessionState, live: LiveSession): void {
-  if (state.steer.nativeFinish === undefined) {
+  if (!state.steer.hasFinished) {
     return;
   }
   const isGivenAgain = (uuid: string): boolean =>
     state.queuedActions.some(
-      (action) => action.kind === "user" && action.uuid === uuid && action.isHeldByAgy !== true,
+      (action) => action.kind === "user" && action.uuid === uuid && action.isGivenAgain !== true,
     );
   for (const uuid of state.steer.readAtFinish) {
     if (!isGivenAgain(uuid)) {
@@ -104,60 +94,22 @@ function confirmReadAtFinish(state: AcpSessionState, live: LiveSession): void {
   }
 }
 
-function isStopped(answer: AcpAnswer): boolean {
+function isStopped(answer: AgentAnswer): boolean {
   return answer.kind === "result" && stopReasonOf(answer.result) === "cancelled";
-}
-
-/**
- * On SIGTERM agy 1.6.1 answers the newest prompt with a bare end_turn, then records a cancelled planner step and
- * closes stdout, all within half a second. The answer alone cannot be told from a finished turn's, whatever of the
- * turn was read, so every bare finish gets the usual read-settle window. An ordinary finish carries usage and does
- * not wait, and neither does a turn stopped after its finish, while it waited to go on past a backend drop. Neither
- * missing usage, cancellation nor EOF alone overturns a native acknowledgment. A session that closed by then no longer
- * sees them, so the turn of an agent that says it names usage is lost, as its close already told the interaction trace.
- */
-async function settledAnswer(
-  state: AcpSessionState,
-  live: LiveSession,
-  answer: AcpAnswer,
-): Promise<AcpAnswer> {
-  const { steer } = state;
-  if (steer.nativeFinish === undefined || namesUsage(steer.nativeFinish) || isStopped(answer)) {
-    return answer;
-  }
-  steer.nextOutput = Promise.withResolvers<void>();
-  try {
-    await readSettled(state, answer, steer.nextOutput.promise);
-  } finally {
-    steer.nextOutput = undefined;
-  }
-  // A matching read settles only the input. It cannot make a cancelled turn succeed.
-  // EOF may have detached the connection or left it here for the final transcript poll.
-  const lost = state.live?.connection !== live.connection || state.pendingDeadConnection === live.connection;
-  const isUnseen = state.isClosed && live.hasTurnUsage;
-  if (!(isUnseen || (lost && steer.isPlannerCancelled))) {
-    return answer;
-  }
-  steer.nativeFinish = undefined;
-  steer.readAtFinish = new Set();
-  if (answer.kind === "refused") {
-    return answer;
-  }
-  return { kind: "ended" };
 }
 
 /** A handoff is not a read. Give the transcript its normal late-read window after a Stop or loss. */
 async function settleInboxHandoffs(
   state: AcpSessionState,
   live: LiveSession,
-  answer: AcpAnswer,
+  answer: AgentAnswer,
   opener: string,
 ): Promise<void> {
-  const { inboxAtEnd, inboxByRead, inboxPrompts, nativeFinish, readAtFinish } = state.steer;
+  const { hasFinished, inboxAtEnd, inboxByRead, inboxPrompts, readAtFinish } = state.steer;
   const uncertain: InboxPrompt[] = [];
   for (const pending of inboxAtEnd) {
     if (stillAdmitted(state, pending)) {
-      if (nativeFinish !== undefined && readAtFinish.has(pending.uuid)) {
+      if (hasFinished && readAtFinish.has(pending.uuid)) {
         confirmInboxPrompt(state, pending.uuid);
       } else {
         uncertain.push(pending);
@@ -175,12 +127,12 @@ async function settleInboxHandoffs(
   }
   await Promise.all(reads);
   for (const pending of uncertain) {
-    finishInboxPrompt(state, pending, { live, isRejected: false });
+    finishInboxPrompt(state, pending, live);
   }
 }
 
 /** Why the turn has no result: the session closed first, or what `agy` said as it refused the prompt or exited. */
-function failureOf(state: AcpSessionState, live: LiveSession, answer: AcpAnswer): string {
+function failureOf(state: AcpSessionState, live: LiveSession, answer: AgentAnswer): string {
   if (state.isClosed && answer.kind === "ended") {
     return CLOSED_BEFORE_ANSWER;
   }
@@ -196,15 +148,13 @@ async function endPromptTurn(
   state: AcpSessionState,
   live: LiveSession,
   options: {
-    readonly answer: AcpAnswer;
+    readonly answer: AgentAnswer;
     readonly uuid: string;
-    readonly carried: CarriedPeers;
     readonly durationMs: number;
   },
 ): Promise<boolean> {
-  const { carried, durationMs } = options;
-  const answer = await settledAnswer(state, live, options.answer);
-  await settlePeerHandoff(state, live, { carried, answer });
+  const { answer, durationMs } = options;
+  await settleAnsweredPeers(state, live, answer);
   const opener = state.steer.inboxPrompts.get(options.uuid);
   if (opener !== undefined && opener.settling === undefined) {
     state.steer.inboxAtEnd.add(opener);
@@ -221,16 +171,17 @@ async function endPromptTurn(
       outcome: "requeued",
       stopReason: turnOutcomeOf(answer).stopReason,
     });
+    live.drawer.breakOff({ isLost: answer.kind === "ended" });
     noteAnswered(state, options.uuid);
     return false;
   }
   state.interaction.endTurn(live.connection, { opener: options.uuid, ...turnOutcomeOf(answer) });
-  const window = state.contextWindowOverride ?? live.roster.contextWindow;
+  const window = live.roster.contextWindow;
   if (answer.kind === "result") {
     live.drawer.endTurn({
       userMessageUuid: options.uuid,
       stopReason: stopReasonOf(answer.result),
-      error: answer.backendError,
+      error: undefined,
       durationMs,
       ...(await resolveTurnUsage(state, live, answer.result)),
       contextTokens: contextUsedOf(state),

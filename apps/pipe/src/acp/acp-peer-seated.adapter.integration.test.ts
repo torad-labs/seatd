@@ -1,5 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
+import { removeAgyFolder } from "./_acp-fake-agy-control.adapter.ts";
+import type { FakeAgyPlan } from "./_acp-fake-agy-wire.adapter.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
 import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
 import {
@@ -10,7 +12,7 @@ import {
   replayedTo,
   SEAT_IDENTITY,
   SESSION,
-  SIGNED_OUT_AGENT,
+  SIGNED_OUT,
   startBridge,
   TOKEN_DIGITS,
 } from "./_acp-peer-seated-scene.ts";
@@ -18,7 +20,7 @@ import { waitUntil } from "./_acp-wait.ts";
 import { recordField, wireObject } from "./acp-json.policy.ts";
 
 /*
- * A real `seatd-pipe --acp` that a seatd daemon seat holds, as its environment says, and a peer that knows nothing
+ * A real `seatd-pipe --agy` that a seatd daemon seat holds, as its environment says, and a peer that knows nothing
  * of it but the session record it wrote: what Splice's `splice peer` and a Claude Code session's own messaging read
  * (`<config>/sessions/<pid>.json`, and the key beside it named for the socket). The cases are the receipts Splice's
  * peer inbox tests define (37-splice-bundled-seatd.md section 8), run where the daemon also reaches the session
@@ -32,18 +34,18 @@ const PEER_TEXT = "the cache is stale";
 /** Past the 32,768 bytes a peer's text may hold, inside the 65,536 a line may. */
 const OVERSIZED_CHARS = 40_000;
 const WRONG_TOKEN = "f".repeat(TOKEN_DIGITS);
-/** Each case runs a real bridge and a scripted agent to its end, which the default per-test deadline does not cover. */
+/** Each case runs a real bridge and its `agy` to the end, which the default per-test deadline does not cover. */
 const SEATED_TEST_MS = 30_000;
 
 const roots: string[] = [];
 afterAll(async () => {
   endOwned();
-  await Promise.all(roots.map((root) => Bun.$`rm -rf ${root}`.quiet()));
+  await Promise.all(roots.map(removeAgyFolder));
 });
 
 function start(options: {
   readonly identity: readonly (readonly [string, string])[];
-  readonly agent?: string;
+  readonly plan?: FakeAgyPlan;
   readonly peerSocket?: "on" | "off" | undefined;
 }): Promise<Bridge> {
   return startBridge({
@@ -186,7 +188,7 @@ test(
 test(
   "a seated session whose agy cannot open answers a peer dropped, never delivered",
   async () => {
-    const bridge = await start({ identity: SEAT_IDENTITY, agent: SIGNED_OUT_AGENT, peerSocket: "on" });
+    const bridge = await start({ identity: SEAT_IDENTITY, plan: SIGNED_OUT, peerSocket: "on" });
     try {
       const peer = await peerViewOf(bridge);
       const sender = await receivePeerReceipt(bridge.root, { ending: bridge.ending });

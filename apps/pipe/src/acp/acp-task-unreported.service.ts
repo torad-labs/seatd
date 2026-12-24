@@ -10,15 +10,15 @@ import type { DrawerState } from "./acp-turn-drawer.types.ts";
 import { endFrameOf } from "./acp-turn-tasks.service.ts";
 
 /*
- * A row told that its command no longer runs, with no terminal status (`acp-task-unconfirmed.service.ts`), was told no
- * end: nobody had said how the command ended. When `agy` says so after all, that is the command's own outcome, and it
- * is told as the row's one end, however long after the row left the list it comes. The report owed is the ended
- * command's, whatever the name has been tied to since: that command exited before anything newer bore its name, so the
- * first report of the name after its end is of it. It is asked before any row the name may mean now, so a report
+ * A row told that its command no longer runs, with no terminal status (`acp-task-unconfirmed.service.ts`), was told
+ * no end: nobody had said how the command ended. When `agy` says so after all, that is the command's own outcome, and
+ * it is told as the row's one end, however long after the row left the list it comes. The report owed is the ended
+ * command's, whatever the name has been tied to since: that command exited before anything newer bore its name, so
+ * the first report of the name after its end is of it. It is asked before any row the name may mean now, so a report
  * ends the row of the command it was made for and never a newer one's. Both ways `agy` reports a command are asked:
- * its transcript's report of a task, by the task's name, and its ACP word on a call, by the call's id, which is how a
- * command whose turn was interrupted is known, and by the name of the task `agy` left of that call. A closed drawer
- * is owed nothing: no row of it is drawn again.
+ * its transcript's report of a task, by the task's name, and the driver's word on a call, by the call's id, which
+ * is how a command whose turn was interrupted is known, and by the name of the task `agy` left of that call. A closed
+ * drawer is owed nothing: no row of it is drawn again.
  */
 
 /** A row told that its command no longer runs, with no terminal status: what it was, and whose. */
@@ -94,7 +94,7 @@ function endCallReportedLate(
   }
 }
 
-/** The uses of an ACP call id that are owed an end, each once. */
+/** The uses of a call id that are owed an end, each once. */
 function owedUsesOf(state: DrawerState, callId: string): readonly TaskLifecycle[] {
   const owed = new Set<TaskLifecycle>();
   for (const { record } of endsOf(state).values()) {

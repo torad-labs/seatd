@@ -2,45 +2,23 @@ import type { JsonRecord } from "./acp.types.ts";
 import { controlOk } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { stringField } from "./acp-json.policy.ts";
-import { agyModeOf } from "./acp-permission-mode.policy.ts";
 import { admitToQueue } from "./acp-scheduler.service.ts";
-import { detachDeadAcpSession, dropPendingPermissions } from "./acp-session-detach.service.ts";
+import { dropPendingPermissions } from "./acp-session-detach.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 import { tellSettings } from "./acp-session-settings-told.service.ts";
 
-/**
- * Sets the mode, and the `agy` mode that goes with it (`agyModeOf`); a mode `agy` refuses is not set. An `agy` that
- * ends under the change leaves the session as one that ended before it: the mode is the session's, and the next open,
- * which the next message or change makes in its turn, puts `agy` in it. No `agy` is started here, outside that turn.
- */
-async function handleSetPermissionMode(
-  state: AcpSessionState,
-  requestId: string,
-  request: JsonRecord,
-): Promise<void> {
+/** Sets the mode. `agy` is told nothing: seatd decides each of its calls by the mode it is asked in. */
+function setPermissionMode(state: AcpSessionState, requestId: string, request: JsonRecord): void {
   const mode = stringField(request, "mode");
   if (mode === undefined || mode.length === 0) {
     throw new Error("set_permission_mode: mode must be a string");
-  }
-  const agyMode = agyModeOf(mode);
-  const { live } = state;
-  if (live !== undefined && agyMode !== undefined) {
-    const answer = await live.connection.request("session/set_mode", {
-      sessionId: live.acpSessionId,
-      modeId: agyMode,
-    });
-    if (answer.kind === "ended") {
-      detachDeadAcpSession(state, live.connection);
-    } else if (answer.kind !== "result") {
-      throw new Error(`set_permission_mode: agy did not take mode ${agyMode}`);
-    }
   }
   state.permissionMode = mode;
   tellSettings(state);
   state.approvedSessionPlaces.drop();
   if (mode === "dontAsk" && state.pendingPermissions.size > 0) {
     dropPendingPermissions(state, true);
-    if (state.pendingPermissions.size === 0 && live !== undefined && !state.isClosed) {
+    if (state.pendingPermissions.size === 0 && state.live !== undefined && !state.isClosed) {
       tellSessionState(state);
       state.wakeup?.onTurnReadyToEnd();
     }
@@ -93,8 +71,8 @@ function scheduleMode(state: AcpSessionState, requestId: string, request: JsonRe
     return;
   }
   const previous = state.pendingMode;
-  const apply = (): Promise<void> => handleSetPermissionMode(state, requestId, request);
-  const ordered = (): Promise<void> => previous?.then(apply, apply) ?? apply();
+  const apply = (): void => setPermissionMode(state, requestId, request);
+  const ordered = (): Promise<void> => (previous ?? Promise.resolve()).then(apply, apply);
   let pending: Promise<void>;
   if (
     (state.dispatching !== undefined && !state.isTurnRunning) ||
@@ -109,7 +87,7 @@ function scheduleMode(state: AcpSessionState, requestId: string, request: JsonRe
   }
   state.pendingMode = pending;
   noteUnanswered(state, requestId, request, pending);
-  // A refused restriction holds subsequent prompts until Desktop sets a mode agy accepts.
+  // A mode that cannot be set holds subsequent prompts until Desktop sets one that can.
   const done = pending.then(() => {
     if (state.pendingMode === pending) {
       state.pendingMode = undefined;

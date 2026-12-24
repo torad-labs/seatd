@@ -5,16 +5,15 @@ import type { AgyCommand } from "./acp-skills.types.ts";
 /*
  * A Claude skill or command typed as `/name args` in an `agy` session, expanded the way Claude Code expands one and
  * the way Splice's Kotlin `SkillInvocation` does: the command's name and arguments, the skill's folder (so relative
- * `scripts/` and `references/` paths resolve), then its body with `$ARGUMENTS` filled in. A name `agy` offers
- * itself is left for `agy`, and `/login` and `/splice:login` never expand, whatever a local command of that name
- * says. The body is the one discovery read; `reload_skills` reads them again. What expands is what the user typed
- * (Desktop's content as sent), decided before attachments are rewritten into prompt blocks, so an attached file
- * can never stand in for the typed text.
+ * `scripts/` and `references/` paths resolve), then its body with `$ARGUMENTS` filled in. `/login` and
+ * `/splice:login` never expand, whatever a local command of that name says. The body is the one discovery read;
+ * `reload_skills` reads them again. What expands is what the user typed (Desktop's content as sent), decided before
+ * attachments are rewritten into prompt blocks, so an attached file can never stand in for the typed text.
  *
- * A project's skill whose document lies outside the project carries no body (`unaccountedFile`), and answers with one line saying the document was not sent, so `agy`'s side of the
- * transcript shows why the skill did nothing. The line names no path: where the document is belongs in Desktop's
- * menu, where the person decides, and telling the model would aim its own read at the file the index refuses to
- * name.
+ * A project's skill whose document lies outside the project carries no body (`unaccountedFile`), and answers with one
+ * line saying the document was not sent, so `agy`'s side of the transcript shows why the skill did nothing. The line
+ * names no path: where the document is belongs in Desktop's menu, where the person decides, and telling the model
+ * would aim its own read at the file the index refuses to name.
  */
 
 const INVOCATION = /^\/(?<name>\S+)(?:\s+(?<args>[\s\S]*))?$/u;
@@ -61,22 +60,16 @@ function promptOf(command: AgyCommand, args: string, body: string): string {
 }
 
 /**
- * The prompt text a typed `/name args` becomes, or `undefined` when it names no discovered skill or command
- * that `agy` lacks (one whose name is in `nativeNames`), or its body could not be read at discovery.
+ * The prompt text a typed `/name args` becomes, or `undefined` when it names no discovered skill or command, or its
+ * body could not be read at discovery.
  */
-function skillPromptOf(
-  text: string,
-  options: {
-    readonly commands: readonly AgyCommand[];
-    readonly nativeNames: ReadonlySet<string>;
-  },
-): string | undefined {
+function skillPromptOf(text: string, commands: readonly AgyCommand[]): string | undefined {
   const match = INVOCATION.exec(text.trim());
   const name = match?.groups?.name;
-  if (name === undefined || options.nativeNames.has(name) || RESERVED_NAMES.has(name)) {
+  if (name === undefined || RESERVED_NAMES.has(name)) {
     return undefined;
   }
-  const command = options.commands.find((entry) => entry.name === name);
+  const command = commands.find((entry) => entry.name === name);
   if (command === undefined) {
     return undefined;
   }
@@ -97,13 +90,10 @@ function skillPromptOf(
  */
 function expandedContentOf(
   content: JsonValue | undefined,
-  options: {
-    readonly commands: readonly AgyCommand[];
-    readonly nativeNames: ReadonlySet<string>;
-  },
+  commands: readonly AgyCommand[],
 ): JsonValue | undefined {
   if (typeof content === "string") {
-    return skillPromptOf(content, options) ?? content;
+    return skillPromptOf(content, commands) ?? content;
   }
   if (!Array.isArray(content)) {
     return content;
@@ -113,7 +103,7 @@ function expandedContentOf(
   if (!isJsonRecord(block)) {
     return content;
   }
-  const expanded = skillPromptOf(stringField(block, "text") ?? "", options);
+  const expanded = skillPromptOf(stringField(block, "text") ?? "", commands);
   if (expanded === undefined) {
     return content;
   }
@@ -122,15 +112,4 @@ function expandedContentOf(
   return blocks;
 }
 
-/** Whether `content` contains a typed `/name` matching a discovered local skill or command (ignoring native names). */
-function hasExpandableSkillInvocation(
-  content: JsonValue | undefined,
-  commands: readonly AgyCommand[],
-): boolean {
-  if (commands.length === 0) {
-    return false;
-  }
-  return expandedContentOf(content, { commands, nativeNames: new Set() }) !== content;
-}
-
-export { expandedContentOf, hasExpandableSkillInvocation, skillPromptOf };
+export { expandedContentOf, skillPromptOf };

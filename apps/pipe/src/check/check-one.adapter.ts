@@ -6,6 +6,7 @@ import {
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { writePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { hostLinuxPid } from "../composition/platform.ts";
+import { runChild } from "./check-child.adapter.ts";
 import { SCENARIO_NAMES } from "./check-data.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
 import { type Ended, enderOf, type StopSignals } from "./check-end.adapter.ts";
@@ -30,6 +31,7 @@ import { sweepGoneRuns } from "./check-sweep.adapter.ts";
  */
 
 const RUN_ID_LENGTH = 8;
+const VERSION = /^\d+\.\d+\S*/u;
 
 interface OneRun {
   readonly check: AgentCheck;
@@ -93,12 +95,14 @@ const INTERRUPTED: RunResult = { questions: [], notRun: "a stop signal ended the
 /** What a run's record is written from, besides how it ended. */
 interface RecordInput {
   readonly folder: string;
-  readonly session: Pick<RunningSession, "agentVersion" | "conversation">;
+  readonly session: Pick<RunningSession, "conversation">;
+  /** What the agent says its version is. */
+  readonly version: string | undefined;
   readonly at: Date;
 }
 
 /** What a run that a stop signal ended before its session started knows of the agent: nothing. */
-const NO_SESSION: RecordInput["session"] = { agentVersion: () => undefined, conversation: () => undefined };
+const NO_SESSION: RecordInput["session"] = { conversation: () => undefined };
 const NOTHING_ENDED: Ended = { left: [], conversation: undefined };
 
 /** Writes the run's kept runs and its record, and answers what the report says. */
@@ -113,7 +117,7 @@ function recordRun(
   const { result, ended, session } = input;
   const record = recordOf(run, {
     result,
-    version: session.agentVersion(),
+    version: input.version,
     at: input.at,
     conversation: ended.conversation,
   });
@@ -133,6 +137,22 @@ function recordRun(
     kept,
     isInterrupted: input.isInterrupted,
   };
+}
+
+/** What the agent answers `--version` with, asked until the run's first stop signal. */
+async function versionOf(
+  run: OneRun,
+  input: { readonly realAgent: string; readonly signals: StopSignals },
+): Promise<string | undefined> {
+  const stop = new AbortController();
+  const abort = (): void => stop.abort();
+  input.signals.first.then(abort, abort);
+  const end = await runChild([input.realAgent, "--version"], {
+    env: run.env,
+    limitMs: run.check.times.startMs,
+    stop: stop.signal,
+  });
+  return VERSION.exec(end.said)?.[0];
 }
 
 /**
@@ -157,12 +177,14 @@ async function runOne(
     return recordRun(run, {
       folder,
       session: NO_SESSION,
+      version: undefined,
       at,
       result: INTERRUPTED,
       ended: NOTHING_ENDED,
       isInterrupted: true,
     });
   }
+  const version = await versionOf(run, input);
   const session = startSession({
     self: ownSelfCommand(hostLinuxPid()),
     check: run.check,
@@ -188,7 +210,7 @@ async function runOne(
     signals.first.then((): RunResult => INTERRUPTED),
   ]);
   const ended = await Promise.race([ender.end(), signals.second.then((): Ended => ender.force())]);
-  return recordRun(run, { folder, session, at, result, ended, isInterrupted: signals.isStopped() });
+  return recordRun(run, { folder, session, version, at, result, ended, isInterrupted: signals.isStopped() });
 }
 
 export type { OneRun };

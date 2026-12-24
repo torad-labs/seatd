@@ -1,21 +1,25 @@
+import type { AgyState } from "../adapters/agy-state/agy-state.adapter.ts";
+import { createAgyConnection } from "../adapters-v2/agy/agy-connection.adapter.ts";
 import type { AcpSessionDeps, ClaudeLaunchArgs } from "./acp.types.ts";
+import { processAgyChildren } from "./acp-agy-children.adapter.ts";
 import type { AcpBridgeConfig } from "./acp-bridge-config.policy.ts";
-import type { UnwitnessedRows } from "./acp-carried-unkept.adapter.ts";
-import { createBunAcpConnection } from "./acp-channel.adapter.ts";
 import type { ConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
 import type { HookTable } from "./acp-hook-edge.types.ts";
 import { childEnvWith } from "./acp-hook-env.policy.ts";
 import { createHookRunner } from "./acp-hook-run.adapter.ts";
 import { readHookTable } from "./acp-hook-settings.adapter.ts";
-import { withLaunchBindings } from "./acp-launch-bindings.adapter.ts";
+import { launchBindingsOf } from "./acp-launch-bindings.adapter.ts";
 
 /*
- * The Claude Code settings hooks of a `seatd-pipe --acp` process, and the `agy` it starts with what SessionStart's
+ * The Claude Code settings hooks of a `seatd-pipe --agy` process, and the `agy` it starts with what SessionStart's
  * hooks exported. `agy`'s environment is the translator's and the session's `hookEnv`, each stripped of the
  * translator's credentials before they are merged (`acp-hook-env.policy.ts`), so no hook can bring a credential back.
  */
 
 const DEFAULT_TEMP_DIR = "/tmp";
+/** Why no `agy` is started: what it asks reaches the session through its private folder. */
+const NO_FOLDER =
+  "no private folder could be made for the session's hooks in the runtime folder, TMPDIR or /tmp";
 const TRAILING_SLASHES = /\/+$/u;
 
 /** Candidate folders for a `CLAUDE_ENV_FILE`'s private folder, in order of preference, absolute and deduplicated. */
@@ -37,16 +41,14 @@ interface HookProcessOptions {
   readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly configDir: string | undefined;
-  /**
-   * Makes each `agy` connection its own launch witness (`acp-connection-witnesses.adapter.ts`), and holds the rows of
-   * a connection that got none; with none given, launches are unwitnessed and no row outlives its connection.
-   */
-  readonly witnesses?: Pick<ConnectionWitnesses, "start" | "unwitnessed"> | undefined;
-  /** The folder `agy` reads the session's MCP servers from (`acp-agy-registration.adapter.ts`); none without one. */
-  readonly mcpFolder?: string | undefined;
+  readonly agy: AgyState;
+  /** Makes each `agy` connection its own launch witness (`acp-connection-witnesses.adapter.ts`). */
+  readonly witnesses: Pick<ConnectionWitnesses, "start">;
+  /** The folder `agy` reads the session's MCP servers from (`acp-agy-registration.adapter.ts`). */
+  readonly mcpFolder: string;
   transcriptPathOf(sessionId: string): string | undefined;
   log(line: string): void;
-  /** The real path a settings file is read at, or none when it may not be read (`--agy-reads=off`). */
+  /** The real path a settings file is read at, or none for one in `agy`'s own tree. */
   resolve(path: string): Promise<string | undefined>;
 }
 
@@ -62,23 +64,28 @@ async function hookEdgesOf(options: HookProcessOptions): Promise<Pick<AcpSession
     log: options.log,
     resolve: options.resolve,
   });
-  const startAgy: AcpSessionDeps["startAgy"] = (
+  const startAgy = (
     launch: ClaudeLaunchArgs,
-    started?: { readonly hookEnv: Readonly<Record<string, string>> },
-  ) => {
+    { hookEnv }: { readonly hookEnv: Readonly<Record<string, string>> },
+  ): ReturnType<AcpSessionDeps["startAgy"]> => {
     // One environment for the witness and the `agy` it watches: its shims resolve the shells that `agy`'s PATH finds.
-    const childEnv = childEnvWith(env, started?.hookEnv ?? {});
-    const witness = options.witnesses?.start(childEnv);
-    const opened = createBunAcpConnection(launch, {
-      bridge,
+    const childEnv = childEnvWith(env, hookEnv);
+    const witness = options.witnesses.start(childEnv);
+    if (witness === undefined) {
+      return { connection: undefined, reason: NO_FOLDER };
+    }
+    const connection = createAgyConnection({
+      binary: bridge.binary,
       cwd,
       env: childEnv,
+      folders: [...launch.addDirs, options.mcpFolder],
       witness,
-      mcpFolder: options.mcpFolder,
+      bindings: launchBindingsOf(witness, options.log),
+      children: processAgyChildren,
+      agy: options.agy,
+      log: options.log,
     });
-    const unwitnessed = (generation: string): UnwitnessedRows | undefined =>
-      options.witnesses?.unwitnessed(generation);
-    return Promise.resolve(withLaunchBindings(opened, { witness, unwitnessed, log: options.log }));
+    return { connection, reason: "" };
   };
   if (Object.keys(table).length === 0) {
     return { startAgy, hooks: undefined };

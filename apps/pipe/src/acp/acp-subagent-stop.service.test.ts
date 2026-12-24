@@ -2,23 +2,21 @@ import { expect, test } from "bun:test";
 import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
-  type FakeAgy,
   findControlReply,
-  ROSTER_RESULT,
   type SessionHarness,
   taskRowId,
-  updateEnvelope,
 } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeSubagentWatch, type FakeSubagentControl } from "./_acp-fake-stores.ts";
 import { STOP_NOT_CONFIRMED, UNCONFIRMED_AT_ONCE_MS } from "./_acp-stop-connection-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord, SubagentWatchPort } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord, SubagentWatchPort } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { createSubagentWatchPort } from "./acp-subagent-watch.adapter.ts";
+import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
  * Desktop's `stop_task` of a subagent `agy` has spawned but not yet named the conversation of. Nothing can be
@@ -33,16 +31,16 @@ const NOT_STOPPED =
   "stop_task: the subagent's conversation is not known, so it was not stopped; ask Gemini to stop it";
 
 /** `agy` answers the spawn before it names the conversation the subagent runs in. */
-const SPAWN_ANSWERED = updateEnvelope({
+const SPAWN_ANSWERED = updateOf({
   sessionUpdate: "tool_call_update",
   toolCallId: "sub-early",
   status: "completed",
   content: [],
 });
 
-function subagentSpawn(isAnswered: boolean): readonly JsonRecord[] {
+function subagentSpawn(isAnswered: boolean): readonly AgyNews[] {
   const spawn = [
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call",
       toolCallId: "sub-early",
       name: "invoke_subagent",
@@ -89,12 +87,12 @@ interface EarlyStop {
 
 /** A subagent spawned and stopped before `agy` named its conversation, with the stop known to have been read. */
 async function earlyStop(spawn = { isAnswered: true }, watchPort?: SubagentWatchPort): Promise<EarlyStop> {
-  const gate = Promise.withResolvers<AcpAnswer>();
+  const gate = Promise.withResolvers<AgentAnswer>();
   const agy = createFakeAgy(async (method, _params, self) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       for (const update of subagentSpawn(spawn.isAnswered)) {
         self.emit(update);
       }
@@ -123,7 +121,7 @@ async function earlyStop(spawn = { isAnswered: true }, watchPort?: SubagentWatch
     agy,
     stop: (requestId: string): void => stdin.push(stopLine(requestId, rowId)),
     cancels: (): readonly unknown[] =>
-      agy.calls.filter((call) => call.method === "session/cancel").map((call) => call.params.sessionId),
+      agy.calls.filter((call) => call.method === "stopSubagent").map((call) => call.params.sessionId),
     end: async (): Promise<void> => {
       gate.resolve({ kind: "result", result: { stopReason: "end_turn" } });
       stdin.end();
@@ -142,7 +140,7 @@ test("a transcript match cannot authorize a pending stop; an acknowledgement fro
   expect(cancels()).toEqual([]);
   expect(findControlReply(harness.emitted, "stop-early")).toMatchObject({ response: { subtype: "error" } });
   agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call_update",
       toolCallId: "sub-early",
       rawOutput: { conversationId: SUB_CONVERSATION },
@@ -150,7 +148,7 @@ test("a transcript match cannot authorize a pending stop; an acknowledgement fro
     }),
   );
   agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call",
       toolCallId: "cmd",
       name: "run_command",
@@ -159,7 +157,7 @@ test("a transcript match cannot authorize a pending stop; an acknowledgement fro
     }),
   );
   agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call_update",
       toolCallId: "cmd",
       status: "completed",
@@ -206,7 +204,7 @@ test("a stop is answered as not made when the search for the subagent's conversa
 test("a subagent whose call fails in the update that names its conversation is not cancelled or called stopped", async () => {
   const { harness, agy, cancels, end } = await earlyStop({ isAnswered: false });
   agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call_update",
       toolCallId: "sub-early",
       status: "failed",
@@ -245,7 +243,7 @@ test("a subagent whose conversation search gave up is still running: its watcher
   expect(subWatch.isStopped("sub-early")).toBe(false);
 
   agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call_update",
       toolCallId: "sub-early",
       rawOutput: { conversationId: SUB_CONVERSATION },
@@ -263,12 +261,12 @@ test("a subagent whose conversation search gave up is still running: its watcher
   await end();
 });
 
-const READS_OFF_TIMEOUT_MS = 100;
+const SEARCH_TIMEOUT_MS = 100;
 
-test("with reads off, a stop for a subagent no one names is answered once as not made, though nothing can look for it", async () => {
-  // The real port over an agy whose files are not read: its watcher can find nothing, and no spawn result names one.
-  const reader = createTranslatorAgyState(undefined, "off");
-  const port = createSubagentWatchPort(reader, { discoveryTimeoutMs: READS_OFF_TIMEOUT_MS });
+test("where no agy file can be found, a stop for a subagent no one names is answered once as not made, though nothing can look for it", async () => {
+  // The real port over an agy with no home: its watcher can find nothing, and no spawn result names one.
+  const reader = createTranslatorAgyState(undefined);
+  const port = createSubagentWatchPort(reader, { discoveryTimeoutMs: SEARCH_TIMEOUT_MS });
   const { harness, cancels, end } = await earlyStop({ isAnswered: false }, port);
   await waitUntil(() => findControlReply(harness.emitted, "stop-early") !== undefined, "the stop's answer");
   await end();

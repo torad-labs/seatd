@@ -1,11 +1,11 @@
 import { TRANSLATOR_DRAIN } from "../translator-drain.policy.ts";
-import { updateParams } from "./_acp-agent-surface-rows.ts";
+import { updateRecord } from "./_acp-agent-surface-rows.ts";
 import { requestBodyForSubtype } from "./_acp-conformance-helpers.ts";
 import { controlLine } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import { END_TURN, PROMPT_ANSWERS } from "./_acp-model-answers.ts";
 import { type LaunchFlags, OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
-import type { Launch } from "./_acp-model-launch.types.ts";
-import { questionParams, withdrawQuestion, writeQuestion } from "./_acp-model-questions.ts";
+import { askPerson, withdrawAsk } from "./_acp-model-questions.ts";
 import { readNext } from "./_acp-model-reads.ts";
 import { cardIdOf, framesOf, messageText } from "./_acp-model-trace.ts";
 import {
@@ -26,8 +26,6 @@ import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "
  * before it is sent, so the invariants see each request, message and streamed text in its place.
  */
 
-/** `agy`'s request ids start far from the ones the translator's own requests use. */
-const FIRST_AGENT_ID = 1000;
 /** The updates that stream text, each sent with words of its own so the text can be followed to Desktop. */
 const SAID_UPDATES: ReadonlySet<string> = new Set(["agent_message_chunk", "agent_thought_chunk"]);
 
@@ -37,8 +35,6 @@ interface ModelRun {
   readonly messages: string[];
   /** The control requests Desktop sent, so it can send one again. */
   readonly controls: { readonly id: string; readonly request: JsonRecord }[];
-  /** The id of `agy`'s last request, so it can use it again. */
-  lastAgentId: number | undefined;
   serial: number;
 }
 
@@ -47,7 +43,6 @@ function startModelRun(flags?: LaunchFlags, extras?: Parameters<typeof startMode
     world: startModelSession(flags, extras),
     messages: [],
     controls: [],
-    lastAgentId: undefined,
     serial: 0,
   };
 }
@@ -224,52 +219,51 @@ function applyDesktop(run: ModelRun, op: ModelOp): void {
   }
 }
 
-/** An update's params; a text update carries words no other update in the run carries. */
-function updateOf(run: ModelRun, launch: number, kind: string): JsonRecord {
-  const params = updateParams(kind);
+/** An update; one that streams text carries words no other update in the run carries. */
+function updateSaid(run: ModelRun, launch: number, kind: string): JsonRecord {
+  const update = updateRecord(kind);
   run.world.trace.push({ kind: "update", launch, update: kind });
   if (!SAID_UPDATES.has(kind)) {
-    return params;
+    return update;
   }
   const text = `[said ${nextSerial(run)}]`;
   run.world.trace.push({ kind: "said", launch, text });
-  return { ...params, update: { ...recordField(params, "update"), content: { type: "text", text } } };
+  return { ...update, content: { type: "text", text } };
+}
+
+/** What `agy` tells or asks once it can speak. */
+function speak(run: ModelRun, op: ModelOp): void {
+  const { trace, reads } = run.world;
+  const launch = speakingLaunch(run.world);
+  if (launch === undefined) {
+    return;
+  }
+  if (op.kind === "read") {
+    readNext(reads, trace, { launch: launch.index, isCut: op.isCut });
+  } else if (op.kind === "update") {
+    launch.agent.emit(updateOf(updateSaid(run, launch.index, op.update)));
+  } else if (op.kind === "withdraw") {
+    withdrawAsk(trace, launch, op.pick);
+  } else if (op.kind === "ask") {
+    askPerson(trace, launch, { id: `ask-${nextSerial(run)}`, ask: op.ask, isUnread: op.isUnread });
+  }
 }
 
 function applyAgent(run: ModelRun, op: ModelOp): void {
-  const launch = speakingLaunch(run.world);
   if (op.kind === "finish") {
     finishPrompt(run.world, PROMPT_ANSWERS.get(op.end) ?? END_TURN);
   } else if (op.kind === "exit") {
-    exitAgent(run.world, op.isPromptFirst);
+    exitAgent(run.world);
   } else if (op.kind === "deliver") {
     deliverAnswers(run.world);
-  } else if (launch !== undefined && op.kind === "read") {
-    readNext(run.world.reads, run.world.trace, { launch: launch.index, isCut: op.isCut });
   } else if (op.kind === "start") {
     run.world.canStart = op.canStart;
   } else if (op.kind === "slow_open") {
     run.world.isOpenSlow = op.isSlow;
-  } else if (launch !== undefined && op.kind === "update") {
-    const params = updateOf(run, launch.index, op.update);
-    launch.agent.emit({ jsonrpc: "2.0", method: "session/update", params });
-  } else if (launch !== undefined) {
-    applyQuestion(run, launch, op);
-  }
-}
-
-/** `agy` asks a question, or withdraws one it asked. */
-function applyQuestion(run: ModelRun, launch: Launch, op: ModelOp): void {
-  if (op.kind === "withdraw") {
-    withdrawQuestion(run.world.trace, launch, op.pick);
-  } else if (op.kind === "ask") {
-    let id = FIRST_AGENT_ID + nextSerial(run);
-    if (op.isIdReused && run.lastAgentId !== undefined) {
-      id = run.lastAgentId;
-    }
-    run.lastAgentId = id;
-    const params = questionParams(op.method, id);
-    writeQuestion(run.world.trace, launch, { id, method: op.method, params, isUnread: op.isUnread });
+  } else if (op.kind === "background") {
+    run.world.isBusy = op.isRunning;
+  } else {
+    speak(run, op);
   }
 }
 
@@ -283,6 +277,7 @@ const AGENT_OPS: ReadonlySet<ModelOp["kind"]> = new Set([
   "exit",
   "start",
   "slow_open",
+  "background",
 ]);
 
 /** Desktop can do nothing once its input is closed; `agy` can act as long as it is live. */

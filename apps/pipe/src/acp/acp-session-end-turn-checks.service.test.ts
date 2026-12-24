@@ -11,8 +11,8 @@ const USER_1: TraceEvent = { kind: "user", uuid: "user-1" };
 const USER_2: TraceEvent = { kind: "user", uuid: "user-2" };
 const PROMPT_1: TraceEvent = { kind: "prompt", launch: 0, prompt: 1, message: "user-1" };
 const PROMPT_2: TraceEvent = { kind: "prompt", launch: 0, prompt: 2, message: "user-2" };
-const ASK: TraceEvent = { kind: "ask", launch: 0, id: 1001, method: "fs/read_text_file" };
-const REPLY: TraceEvent = { kind: "reply", launch: 0, id: 1001, answers: undefined };
+const ASK: TraceEvent = { kind: "ask", launch: 0, id: "ask-1", ask: "leave" };
+const REPLY: TraceEvent = { kind: "reply", launch: 0, id: "ask-1", decision: "refuse" };
 const SETTLED: TraceEvent = { kind: "settled", failure: undefined };
 
 const END_TURN_ASSISTANT = frame({

@@ -8,7 +8,7 @@ import type { HookSessionState } from "./acp-hooks.types.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 
 /*
- * Claude Code's settings hooks around an `agy` session, as `seatd-pipe --acp` maps them. SessionStart runs once,
+ * Claude Code's settings hooks around an `agy` session, as `seatd-pipe --agy` maps them. SessionStart runs once,
  * before `agy` starts, with a fresh owner-only `CLAUDE_ENV_FILE`: what its hooks export there is kept as the session's
  * `hookEnv` and goes into `agy`'s environment (and every later hook's), stripped of the translator's credentials and of
  * the seats' denylist, so Splice's `splice peer attach --hook` can name the peer `agy` sends as. Its `session_id` is the

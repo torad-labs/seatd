@@ -19,7 +19,7 @@ test("a watcher holds one directory watch however many looks it makes, and none 
     `${fixtureBrainOf(root)}/${sessionId}/.system_generated/logs/transcript.jsonl`,
     `${JSON.stringify({ type: "PLANNER_RESPONSE", content: "Old" })}\n`,
   );
-  const files = createTranslatorAgyState(root, "session");
+  const files = createTranslatorAgyState(root);
   let open = 0;
   const agy: AgyState = {
     ...files,

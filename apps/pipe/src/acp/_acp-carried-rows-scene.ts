@@ -1,10 +1,17 @@
-import { taskRowId, updateEnvelope } from "./_acp-fake.ts";
-import { announcedCommand, commandCall, recorded, STEP, waitReady } from "./_acp-launch-witness-scene.ts";
+import { taskRowId } from "./_acp-fake.ts";
+import { commandEnd, commandRun } from "./_acp-launch-session-scene.ts";
+import {
+  commandAllowedBySession,
+  commandCall,
+  recorded,
+  STEP,
+  waitReady,
+} from "./_acp-launch-witness-scene.ts";
 import { type End, waitFor } from "./_acp-owned-processes.ts";
 import { COMMAND, CONVERSATION, OPEN_CALL, type ReconnectScene } from "./_acp-reconnect-scene.ts";
 import { type Launched, startedUnder } from "./_acp-reconnect-shells.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { JsonRecord } from "./acp.types.ts";
+import type { AgyNews, JsonRecord } from "./acp.types.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 /*
@@ -17,15 +24,12 @@ import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 const TASK = `${CONVERSATION}/task-${STEP}`;
 const CARRIED_TEST_MS = 30_000;
 
-/** What `agy` says of the call once it has left the command running as the task it names. */
-function backgroundedCall(): JsonRecord {
-  const text = `Tool is running as a background task with task id: ${TASK}\nTask Description: ${COMMAND}`;
-  return updateEnvelope({
-    sessionUpdate: "tool_call_update",
-    toolCallId: OPEN_CALL,
-    status: "completed",
-    content: [{ type: "content", content: { type: "text", text } }],
-  });
+/** The call's result once `agy` has left the command running as the task it names. */
+const LEFT_RUNNING = `Tool is running as a background task with task id: ${TASK}\nTask Description: ${COMMAND}`;
+
+/** The same, as news of the scene's own. */
+function backgroundedCall(): AgyNews {
+  return commandEnd(OPEN_CALL, LEFT_RUNNING);
 }
 
 function rowsShownFor(scene: ReconnectScene, toolUseId: string): readonly unknown[] {
@@ -73,11 +77,11 @@ async function leftRunning(
   },
 ): Promise<{ readonly shell: Launched; readonly row: string }> {
   const call = commandCall(OPEN_CALL, how.command ?? COMMAND, CONVERSATION);
-  const line = await announcedCommand(how.witness, call);
+  const line = await commandAllowedBySession(how.witness, call);
   const shell = startedUnder(how.witness, how.started, { command: line });
   await waitReady(shell);
   await recorded(how.witness, OPEN_CALL);
-  await scene.agentSays(backgroundedCall());
+  await (await scene.agy()).cue({ cue: "result", step: STEP, status: "RUNNING", text: LEFT_RUNNING });
   await waitUntil(() => new Set(rowsShownFor(scene, TASK)).size === how.rows, "the task's row");
   return { shell, row: taskRowId(scene.emitted, TASK) };
 }
@@ -91,9 +95,7 @@ async function lostWithCommand(
   started: End[],
   how: { commandIn?(witness: LaunchWitness): string } = {},
 ): Promise<{ readonly old: LaunchWitness; readonly shell: Launched; readonly row: string }> {
-  await scene.leaveNextPromptOpen();
-  scene.say("first");
-  await waitUntil(() => rowsShownFor(scene, OPEN_CALL).length === 1, "the first connection's call");
+  await scene.begin("first");
   const [old] = scene.witnesses;
   if (old === undefined) {
     throw new Error("the first connection has no witness");
@@ -102,9 +104,9 @@ async function lostWithCommand(
   return { old, ...left };
 }
 
-/** The `agent`th `agy` started dies, the first unless said, and the witness of its connection closes. */
-async function lose(scene: ReconnectScene, old: LaunchWitness, agent = 0): Promise<void> {
-  scene.crashAgent(agent);
+/** The `agy` of a connection, the first unless said, dies, and the connection's witness closes. */
+async function lose(scene: ReconnectScene, old: LaunchWitness, connection = 0): Promise<void> {
+  scene.crashAgy(connection);
   await waitFor(
     async () => !(await Bun.file(`${old.dir}/.agents/hooks.json`).exists()),
     "the dead connection's hook go",
@@ -119,8 +121,8 @@ function shownTimes(scene: ReconnectScene, row: string): number {
 
 /** The conversation goes on in a second `agy`, whose turn is open on a call of the same id. */
 async function reopened(scene: ReconnectScene): Promise<LaunchWitness> {
-  scene.say("second");
-  await waitUntil(() => scene.witnesses.length === 2, "the second connection");
+  await scene.begin("second");
+  scene.agySays(commandRun(OPEN_CALL, COMMAND));
   await waitUntil(() => rowsShownFor(scene, OPEN_CALL).length === 2, "the second connection's call");
   const [, next] = scene.witnesses;
   if (next === undefined) {

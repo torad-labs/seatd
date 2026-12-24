@@ -1,17 +1,12 @@
 import { afterAll, expect, test } from "bun:test";
 import { fixtureBrainOf } from "../adapters/agy-state/_agy-state-fixture.ts";
-import {
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  parsedRecord,
-  ROSTER_RESULT,
-} from "./_acp-fake.ts";
+import { createLineStream, createSessionHarness, parsedRecord } from "./_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { endOwned, ownFolder } from "./_acp-owned-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import { appendTo, drivenWatchOf } from "./_acp-wakeup-watch-scene.ts";
 import type {
-  AcpAnswer,
+  AgentAnswer,
   JsonRecord,
   JsonValue,
   WakeupTranscriptStep,
@@ -26,7 +21,7 @@ import { createWakeupWatchPort } from "./acp-wakeup-watch.adapter.ts";
  * When `agy` reads a long (>4 KiB) prompt, such as the first message sent after a cross-model handoff, it appends a
  * truncated `USER_INPUT` step to `transcript.jsonl` right before flushing the whole step to `transcript_full.jsonl`.
  * Even when the directory watch wakes on `transcript.jsonl` before `transcript_full.jsonl` finishes flushing, the
- * bridge resolves the whole prompt body and records `inbox_entered` while `agy` still holds `session/prompt` open.
+ * bridge resolves the whole prompt body and records `inbox_entered` while `agy` still holds the prompt open.
  */
 
 afterAll(endOwned);
@@ -38,7 +33,7 @@ const LONG_SENTENCES = 320;
 const CUT_CHARS = 4096;
 const LONG_POLL_MS = 60_000;
 const READ_STEP = 1;
-const STOPPED: AcpAnswer = { kind: "result", result: { stopReason: "cancelled" } };
+const STOPPED: AgentAnswer = { kind: "result", result: { stopReason: "cancelled" } };
 const READ_NOTE =
   "<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-22T14:23:01-06:00.\n</ADDITIONAL_METADATA>";
 
@@ -61,7 +56,7 @@ function userInputLine(options: {
 }
 
 function sentPromptBody(calls: readonly { readonly method: string; readonly params: JsonRecord }[]): string {
-  const promptCall = calls.find((call) => call.method === "session/prompt");
+  const promptCall = calls.find((call) => call.method === "prompt");
   return arrayField(promptCall?.params, "prompt")
     .filter(isJsonRecord)
     .filter((block) => block.type === "text")
@@ -145,12 +140,12 @@ test("a truncated >4 KiB seatd inbox prompt records inbox_entered while held ope
   const root = `/tmp/seatd-inbox-cut-${crypto.randomUUID()}`;
   const releaseFolder = ownFolder(root);
   const scene = await createLaggingWatchScene(root);
-  const submitted = Promise.withResolvers<AcpAnswer>();
+  const submitted = Promise.withResolvers<AgentAnswer>();
   const agy = createFakeAgy((method) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       return submitted.promise;
     }
     return { kind: "result", result: {} };
@@ -172,8 +167,8 @@ test("a truncated >4 KiB seatd inbox prompt records inbox_entered while held ope
       message: { role: "user", content: words },
     });
     await waitUntil(
-      () => agy.calls.some((call) => call.method === "session/prompt"),
-      "agy receiving the >4 KiB session/prompt",
+      () => agy.calls.some((call) => call.method === "prompt"),
+      "agy receiving the >4 KiB prompt",
     );
     await scene.emitCutBeforeFull(
       `<USER_REQUEST>\n${sentPromptBody(agy.calls)}\n</USER_REQUEST>\n${READ_NOTE}`,

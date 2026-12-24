@@ -5,15 +5,16 @@ import { playTurn } from "./_acp-background-turn-run.ts";
 import { checkLimitsOf, type Orderings, orderingsOf, propertyTimeoutOf } from "./_acp-model-runs.ts";
 
 /*
- * The generated model of a person's turn on `agy` while commands run in the background (`_acp-background-turn-model.ts`):
- * a step of calls, each run in the foreground, sent to the background, a schedule, or told in words the translator
- * has never seen, maybe after a step of one foreground command, its two channels in any order `agy`'s own loop
- * allows, ACP's announcements and thoughts included after the reply, played through the real `runAcpSession` on a
- * manual clock (`_acp-background-turn-run.ts`). Its invariants: no end before `agy` replies; once it replied and
- * nothing further arrives, one end within two settle waits, whatever calls are still open and whatever ACP said after,
- * the session at rest with no turn of `agy`'s own begun, and the person's next message given to `agy`; every card
- * answered once, a foreground one with its own output; the reply's text shown once, ACP's copy of it never. What this
- * model leaves out is in its header. `ACP_BACKGROUND_MODEL_SEED` replays a seed, which is in the property's name.
+ * The generated model of a person's turn on `agy` while commands run in the background
+ * (`_acp-background-turn-model.ts`): a step of calls, each run in the foreground, sent to the background, a schedule,
+ * or told in words the translator has never seen, maybe after a step of one foreground command, its two channels in
+ * any order `agy`'s own loop allows, the driver's announcements and thoughts included after the reply, played through
+ * the real `runAcpSession` on a manual clock (`_acp-background-turn-run.ts`). Its invariants: no end before `agy`
+ * replies; once it replied and nothing further arrives, one end within two settle waits, whatever calls are still
+ * open and whatever the driver said after, the session at rest with no turn of `agy`'s own begun, and the person's
+ * next message given to `agy`; every card answered once, a foreground one with its own output; the reply's text shown
+ * once, the driver's copy of it never. What this model leaves out is in its header. `ACP_BACKGROUND_MODEL_SEED`
+ * replays a seed, which is in the property's name.
  *
  * The property checks a fixed number of orderings on every runner (`_acp-model-runs.ts`), so a pass covers the count in
  * its name whatever the machine. `ACP_BACKGROUND_MODEL_RUNS` asks for another count, for a long sweep; a failure found
@@ -85,22 +86,24 @@ function isAllAnsweredBeforeReply(script: TurnScript, order: readonly TurnEvent[
 
 /** The interleavings the model exists to reach, each read from a script and its order. */
 const SITUATIONS: Readonly<Record<string, Situation>> = {
-  "a command backgrounded before ACP announced it, another call of its step announced":
+  "a command backgrounded before the driver announced it, another call of its step announced":
     isBackgroundedBeforeAnnounced,
   "two commands sent to the background in one step": (script: TurnScript): boolean =>
     script.calls.filter((kind) => kind === "background").length > 1,
   "a schedule": (script: TurnScript): boolean => script.calls.includes("schedule"),
   "a command still running in words never seen": (script: TurnScript): boolean =>
     script.calls.includes("unspoken"),
-  "a foreground call ACP answers only after the reply": isAnsweredAfterReply,
+  "a foreground call the driver answers only after the reply": isAnsweredAfterReply,
   "a permission card": (_: TurnScript, order: readonly TurnEvent[]): boolean => at(order, "ask") >= 0,
   "Desktop says a message waits before the reply": (_: TurnScript, order: readonly TurnEvent[]): boolean =>
     at(order, "waiting") >= 0 && at(order, "waiting") < at(order, "reply"),
   "text before the calls": (script: TurnScript): boolean => script.hasText,
   "every call answered before the reply": isAllAnsweredBeforeReply,
-  "ACP announces a call only after the reply": (script: TurnScript, order: readonly TurnEvent[]): boolean =>
-    script.calls.some((_, call) => at(order, "announce", call) > at(order, "reply")),
-  "ACP streams a thought after the reply": (_: TurnScript, order: readonly TurnEvent[]): boolean =>
+  "the driver announces a call only after the reply": (
+    script: TurnScript,
+    order: readonly TurnEvent[],
+  ): boolean => script.calls.some((_, call) => at(order, "announce", call) > at(order, "reply")),
+  "the driver streams a thought after the reply": (_: TurnScript, order: readonly TurnEvent[]): boolean =>
     at(order, "thought") > at(order, "reply"),
   "a turn of two steps": (script: TurnScript): boolean => script.hasFirstStep,
   "agy ends its step in silence while its background work runs": (script: TurnScript): boolean =>

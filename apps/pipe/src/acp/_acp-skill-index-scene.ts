@@ -5,7 +5,6 @@ import {
   commandRowsOf,
   createSkillsAgy,
   finishSkills,
-  helloWithAppend,
   initializeSkills,
   promptCallsOf,
   skillIndexIn,
@@ -51,7 +50,7 @@ interface Opened {
 
 /** Opens a new session over the catalog, types each line of `typed`, and says what each side was given. */
 async function openedOver(catalog: SkillCatalog, typed: readonly string[] = []): Promise<Opened> {
-  const agy = createSkillsAgy({ hello: helloWithAppend(true), rosterOnOpen: [] });
+  const agy = createSkillsAgy();
   const world = startSkillsWorld({ agy, discoverSkills: () => catalog.load() });
   const reply = await initializeSkills(world);
   for (const [at, text] of typed.entries()) {

@@ -3,12 +3,12 @@ import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { TranslatorAction } from "@seatd/protocol/pipe-translators.types";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { compactBoundaryFrame, compactingStatusFrame } from "../acp/acp-compaction.policy.ts";
-import { commandListOf, mcpMessageRequest } from "../acp/acp-control-frames.policy.ts";
+import { mcpMessageRequest } from "../acp/acp-control-frames.policy.ts";
 import { UNSUPPORTED_CODE } from "../acp/acp-desktop-commands.policy.ts";
 import { systemInitFrame, userReplayFrame } from "../acp/acp-frames.policy.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
 import type { AppliedMcpServer } from "../acp/acp-mcp-status.types.ts";
-import { notificationFrame, planField, settingsField } from "../acp/acp-notifications.policy.ts";
+import { notificationFrame } from "../acp/acp-notifications.policy.ts";
 import { cancelCardFrame } from "./desktop-translator.policy.ts";
 import type { DesktopHost } from "./desktop-translator.types.ts";
 import { echoOf, messageBoundary } from "./desktop-translator-live.service.ts";
@@ -56,34 +56,14 @@ function opened(host: DesktopHost, notice: JsonRecord): string[] {
 
 /** An agent can describe a change, never supply the frame, set permissions or ask for a control. */
 function eventOf(notice: JsonRecord): JsonRecord | undefined {
-  if (notice.status === "title" && isName(notice.title)) {
-    return { subtype: "session_title_changed", title: notice.title };
-  }
-  if (notice.status === "commands" && Array.isArray(notice.commands)) {
-    const commands = arrayField(notice, "commands")
-      .filter(isJsonRecord)
-      .map((command) => ({
-        name: stringField(command, "name") ?? "",
-        description: stringField(command, "description") ?? "",
-        hint: stringField(command, "argumentHint") ?? "",
-      }));
-    return { subtype: "commands_changed", commands: commandListOf(commands) };
-  }
   if (notice.status !== "message" || !isName(notice.text)) {
     return undefined;
   }
-  const settings = recordField(notice, "settings");
   let level = "notice";
   if (notice.level === "warning") {
     level = "warning";
   }
-  return {
-    subtype: "informational",
-    content: notice.text,
-    level,
-    ...(Array.isArray(notice.plan) && planField(arrayField(notice, "plan").filter(isJsonRecord))),
-    ...(settings !== undefined && settingsField(settings)),
-  };
+  return { subtype: "informational", content: notice.text, level };
 }
 
 /** An SDK reply is associated only with the live call that asked for it, never with a tool permission. */

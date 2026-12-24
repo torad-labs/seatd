@@ -1,47 +1,23 @@
 import { controlLine } from "./_acp-fake.ts";
-import { barrier, CANCELLED, callTool, END_TURN, say } from "./_acp-interaction-scene.ts";
-import { type HandedTurn, REPLIED } from "./_acp-peer-recovery-scene.ts";
+import { barrier, CANCELLED, callTool, say } from "./_acp-interaction-scene.ts";
+import { FINISHED, type HandedTurn } from "./_acp-peer-recovery-scene.ts";
 import { readStepOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer } from "./acp.types.ts";
-import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
+import type { AgentAnswer } from "./acp.types.ts";
 
 /* The ways a turn whose prompt handed a peer message over can end (`acp-peer-recovery.service.test.ts`). */
 
-const REFUSED: AcpAnswer = { kind: "refused", code: -32_602, message: "Invalid params" };
-const FAILED: AcpAnswer = { kind: "refused", code: -32_603, message: "Internal error" };
-/** What agy 1.6.1 records of the step a SIGTERM cut short. */
-const CUT_STEP = JSON.stringify({ type: "PLANNER_RESPONSE", status: "CANCELED", thinking: "Checking it" });
+const REFUSED: AgentAnswer = { kind: "refused", message: "Invalid params" };
+const FAILED: AgentAnswer = { kind: "refused", message: "Internal error" };
 /** What `agy` says, as recorded live, when it has no quota left to go on with. */
-const NOTICE = "\n⚠ Individual quota reached. Resets in 114h.\n";
+const NO_QUOTA: AgentAnswer = { kind: "refused", message: "Individual quota reached. Resets in 114h." };
+const LOST: AgentAnswer = { kind: "ended" };
 
-/** `agy` has recorded that it read the prompt, and the bridge sees it only when it looks next. */
-function recordLateRead(turn: HandedTurn): void {
-  if (turn.read === "after the answer") {
-    turn.wakeup.write(readStepOf(turn.agy, 1));
-  }
-}
-
-/**
- * As recorded live, agy 1.6.1 answers a SIGTERM with a bare end_turn, records the step it was in as cancelled and
- * closes stdout.
- */
+/** Killed in the middle of its words: a turn it said nothing of would be given again. */
 async function killed(turn: HandedTurn): Promise<void> {
-  const before = turn.looks();
-  turn.answers.at(-1)?.resolve(END_TURN);
-  await waitUntil(() => turn.looks() > before, "the turn's last look");
-  recordLateRead(turn);
-  for (const step of parseWakeupStepsFromChunk(CUT_STEP)) {
-    turn.wakeup.write(step);
-  }
-  turn.agy.closeIncoming();
-}
-
-/** Killed in the middle of its words with no step cut short on record: only the usage its answer lacks tells. */
-async function killedUnrecorded(turn: HandedTurn): Promise<void> {
-  say(turn.agy, "Let me");
+  say(turn.agy, "Checking it.");
   await barrier(turn.agy);
-  turn.answers.at(-1)?.resolve(END_TURN);
+  turn.turns.at(-1)?.resolve(LOST);
   turn.agy.closeIncoming();
 }
 
@@ -51,7 +27,7 @@ async function finished(turn: HandedTurn, ...said: readonly string[]): Promise<v
     say(turn.agy, text);
   }
   await barrier(turn.agy);
-  turn.answers.at(-1)?.resolve(REPLIED);
+  turn.turns.at(-1)?.resolve(FINISHED);
 }
 
 function replied(turn: HandedTurn): Promise<void> {
@@ -66,8 +42,10 @@ async function stoppedMidWords(turn: HandedTurn): Promise<void> {
 }
 
 /** `agy` cannot go on in the middle of its words, and says so. */
-function outOfQuota(turn: HandedTurn): Promise<void> {
-  return finished(turn, "Let me", NOTICE, "\n");
+async function outOfQuota(turn: HandedTurn): Promise<void> {
+  say(turn.agy, "Let me");
+  await barrier(turn.agy);
+  turn.turns.at(-1)?.resolve(NO_QUOTA);
 }
 
 interface ShownStep {
@@ -81,15 +59,15 @@ async function showStep(turn: HandedTurn, step: ShownStep): Promise<void> {
   turn.wakeup.emit({ kind: "planner", thinking: "Checking it", toolCalls: [], usage: undefined, ...step });
 }
 
-/** Only `agy`'s transcript shows the step that ends the turn, as its prompt is still open. */
+/** Only `agy`'s transcript shows the step that ends the turn, as background work still holds it open. */
 async function endedAhead(turn: HandedTurn, step: ShownStep): Promise<void> {
   const before = turn.results();
   await showStep(turn, step);
   await waitUntil(() => turn.results() > before, "the turn's end at the step");
-  turn.answers.at(-1)?.resolve(END_TURN);
+  turn.turns.at(-1)?.resolve(FINISHED);
 }
 
-/** The bridge reads ACP and `agy`'s transcript apart, so a reply's last piece, blank here, can come after its step. */
+/** `agy`'s output and its transcript are read apart, so a reply's last piece, blank here, can come after its step. */
 async function repliedWithLateBlank(turn: HandedTurn): Promise<void> {
   say(turn.agy, "Cleared it.");
   await showStep(turn, { content: "Cleared it.\n" });
@@ -117,11 +95,11 @@ async function gaveUp(turn: HandedTurn): Promise<void> {
   await endedAhead(turn, { content: "Cleared it.", isDiscarded: true });
 }
 
-/** `agy` answers, and the bridge closes before it has looked at what `agy` recorded last. */
-async function closedOn(turn: HandedTurn, answer: AcpAnswer): Promise<void> {
+/** The turn ends so, and the bridge closes before it has looked at what `agy` recorded last. */
+async function closedOn(turn: HandedTurn, answer: AgentAnswer): Promise<void> {
   const release = turn.wakeup.holdLooks();
   const before = turn.looks();
-  turn.answers[0]?.resolve(answer);
+  turn.turns[0]?.resolve(answer);
   await waitUntil(() => turn.looks() > before, "the turn's last look");
   await turn.closeBridge();
   release();
@@ -130,13 +108,14 @@ async function closedOn(turn: HandedTurn, answer: AcpAnswer): Promise<void> {
 /** A message sent into the turn, which `agy` reads and goes on with. */
 async function joined(turn: HandedTurn): Promise<void> {
   turn.stdin.push({ type: "user", uuid: "u-3", message: { role: "user", content: "And check lint" } });
-  await waitUntil(() => turn.answers.length === 2, "the message sent into the turn");
+  await waitUntil(() => turn.turns.length === 2, "the message sent into the turn");
   turn.wakeup.emit(readStepOf(turn.agy, 2));
 }
 
-/** The bridge sees the answer a killed `agy` gives, and closes before it can see that it was killed. */
-function killedAsBridgeCloses(turn: HandedTurn): Promise<void> {
-  return closedOn(turn, END_TURN);
+async function killedAsBridgeCloses(turn: HandedTurn): Promise<void> {
+  say(turn.agy, "Checking it.");
+  await barrier(turn.agy);
+  await closedOn(turn, LOST);
 }
 
 async function killedOnLaterMessage(turn: HandedTurn): Promise<void> {
@@ -144,34 +123,31 @@ async function killedOnLaterMessage(turn: HandedTurn): Promise<void> {
   await killed(turn);
 }
 
-/** Only the later message is known to be answered: nothing shows `agy` read the prompt before it. */
 async function repliedOnLaterMessage(turn: HandedTurn): Promise<void> {
   await joined(turn);
   await replied(turn);
 }
 
-/** The answer to the prompt before the later message only passes the turn on to it, so the turn has no reply. */
 async function failedOnLaterMessage(turn: HandedTurn): Promise<void> {
   say(turn.agy, "Let me");
   await barrier(turn.agy);
   await joined(turn);
-  turn.answers.at(-1)?.resolve(FAILED);
+  turn.turns.at(-1)?.resolve(FAILED);
 }
 
 async function stopped(turn: HandedTurn): Promise<void> {
-  const cancels = (): number => turn.agy.calls.filter((call) => call.method === "session/cancel").length;
-  const before = cancels();
+  const stops = (): number => turn.agy.calls.filter((call) => call.method === "stop").length;
+  const before = stops();
   turn.stdin.push(controlLine(`stop-${before}`, { subtype: "interrupt" }));
-  await waitUntil(() => cancels() > before, "the Stop");
-  recordLateRead(turn);
-  turn.answers.at(-1)?.resolve(CANCELLED);
+  await waitUntil(() => stops() > before, "the Stop");
+  turn.turns.at(-1)?.resolve(CANCELLED);
 }
 
 function refused(turn: HandedTurn): void {
-  turn.answers[0]?.resolve(REFUSED);
+  turn.turns[0]?.resolve(REFUSED);
 }
 
-/** `agy` replies while work it left in the background holds the prompt open, having streamed this of its reply. */
+/** `agy` replies while work it left in the background holds the turn open, having streamed this of its reply. */
 function repliedAhead(turn: HandedTurn, streamed: string): Promise<void> {
   say(turn.agy, streamed);
   return endedAhead(turn, { content: "Cleared it." });
@@ -185,8 +161,6 @@ export {
   killed,
   killedAsBridgeCloses,
   killedOnLaterMessage,
-  killedUnrecorded,
-  NOTICE,
   outOfQuota,
   refused,
   replied,

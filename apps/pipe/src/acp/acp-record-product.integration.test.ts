@@ -1,11 +1,10 @@
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { agysIn } from "./_acp-fake-agy-control.adapter.ts";
 import { endSuite } from "./_acp-job-probe.adapter.ts";
 import {
-  agyState,
   answer,
   closeSession,
   control,
-  emit,
   held,
   heldPromptsOf,
   inSession,
@@ -14,7 +13,7 @@ import {
   turnEnd,
 } from "./_acp-stop-scene.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
  * A Gemini session in Claude Desktop served by the `desktop` translator over agy's own adapter: the packaged launcher,
@@ -23,6 +22,8 @@ import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "
  */
 
 const TEST_TIMEOUT_MS = 60_000;
+/** Where `agy` finds a picture the person sent, as its message says. */
+const PICTURE_PATH = /\/\S+\.jpe?g/u;
 const TRANSLATED = { isTranslated: true };
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
@@ -43,11 +44,8 @@ function results(session: Session): readonly JsonRecord[] {
 
 test("a message is streamed, answered and followed by another, and Desktop's Stop ends that one", async () => {
   await inSession(async (session) => {
-    await emit(session, { sessionUpdate: "session_info_update", title: "My conversation" });
     const status = await control(session, { subtype: "mcp_status" });
     await answer(session, "On it.");
-    const title = session.world.frames.find((frame) => frame.subtype === "session_title_changed");
-    expect(title?.title).toBe("My conversation");
     expect(status).toMatchObject({
       response: { subtype: "success", response: { mcpServers: expect.any(Array) } },
     });
@@ -55,10 +53,7 @@ test("a message is streamed, answered and followed by another, and Desktop's Sto
     expect(results(session)).toMatchObject([{ subtype: "success", result: "On it." }]);
 
     await say(session, "Keep going.");
-    await emit(session, {
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: "Still at it" },
-    });
+    await (await session.world.agy()).cue({ cue: "say", text: "Still at it" });
     await session.world.until({
       what: "the text on screen",
       settled: () => streamed(session).endsWith("Still at it"),
@@ -71,7 +66,8 @@ test("a message is streamed, answered and followed by another, and Desktop's Sto
       subtype: "error_during_execution",
       errors: ["interrupted"],
     });
-    expect(await heldPromptsOf(session)).toEqual([]);
+    // Nothing ran in the background, so the message ended with the `agy` it was given to.
+    expect(await agysIn(session.world.root)).toEqual([]);
     expect(await closeSession(session)).toBe(0);
   }, TRANSLATED);
 });
@@ -93,14 +89,9 @@ test("an attached picture reaches agy intact across process boundaries", async (
     ];
     session.world.send({ type: "user", uuid: crypto.randomUUID(), message: { role: "user", content } });
     await held(session, text);
-    const prompts = arrayField(await agyState(session), "requests")
-      .filter(isJsonRecord)
-      .filter((request) => request.method === "session/prompt");
-    expect(arrayField(recordField(prompts.at(-1), "params"), "prompt").at(-1)).toEqual({
-      type: "image",
-      mimeType: "image/jpeg",
-      data: picture,
-    });
+    const [message = ""] = await heldPromptsOf(session);
+    const [saved = ""] = PICTURE_PATH.exec(message) ?? [];
+    expect((await Bun.file(saved).bytes()).toBase64()).toBe(picture);
     await answer(session, "A picture.");
     expect(await closeSession(session)).toBe(0);
   }, TRANSLATED);

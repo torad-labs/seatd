@@ -32,7 +32,6 @@ interface MemorySource {
 interface MemoryOptions {
   readonly cwd: string;
   readonly configDir: string | undefined;
-  readonly agy?: AgyState;
   readonly home: string | undefined;
 }
 
@@ -270,7 +269,7 @@ async function visit(source: MemorySource, depth: number, memory: MemoryRead): P
 }
 
 async function readClaudeMemory(options: MemoryOptions): Promise<readonly MemoryFileText[]> {
-  const agy = options.agy ?? createTranslatorAgyState(options.home, "off");
+  const agy = createTranslatorAgyState(options.home);
   const [a, b, c, d, realCwd] = await Promise.all([
     agy.resolveOutside(`${options.cwd}/AGENTS.md`),
     agy.resolveOutside(`${options.cwd}/GEMINI.md`),

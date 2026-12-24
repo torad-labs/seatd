@@ -3,7 +3,7 @@ import { replacePrivateFile } from "@seatd/host/files/private-file";
 import { noteWritten } from "./replace-file.adapter.ts";
 
 /*
- * Confined `node:fs` for the MCP folder of `seatd-pipe --acp` (`acp/acp-agy-registration.adapter.ts`): one folder of
+ * Confined `node:fs` for the MCP folder of `seatd-pipe --agy` (`acp/acp-agy-registration.adapter.ts`): one folder of
  * the translator's own, made 0700 under a random name in the user's runtime folder, that `agy` is given as an added
  * directory. It holds the one file `agy` reads its MCP servers from, `.agents/mcp_config.json`, written 0600 and
  * replaced by a rename (`@seatd/host/files/private-file`) so `agy`, which reads it again as each turn starts, never

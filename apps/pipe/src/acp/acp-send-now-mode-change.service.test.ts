@@ -9,7 +9,7 @@ import {
   userLine,
 } from "./_acp-hooks-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
@@ -25,8 +25,8 @@ const PROMPT_HOOK = "/state/prompt-hook.sh";
 const SETTINGS: JsonRecord = settingsOf([["UserPromptSubmit", [commandHook(PROMPT_HOOK)]]]);
 const TAKEN = "the task already taken";
 const URGENT = "the urgent task";
-const END: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
-const CANCELLED: AcpAnswer = { kind: "result", result: { stopReason: "cancelled" } };
+const END: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
+const CANCELLED: AgentAnswer = { kind: "result", result: { stopReason: "cancelled" } };
 
 interface Taken {
   readonly scene: HooksScene;
@@ -47,10 +47,9 @@ type Ahead = "nothing" | "rename" | "settings-read" | "mode-then-rename";
 /** A scene whose message taken waits at its hook until `admitTaken`, its turn running until `endTakenTurn`. */
 function sceneOf(): Taken {
   const taken = Promise.withResolvers<void>();
-  const turn = Promise.withResolvers<AcpAnswer>();
+  const turn = Promise.withResolvers<AgentAnswer>();
   const scene = startHooksScene({
     settings: SETTINGS,
-    canSteer: true,
     answers: {
       [PROMPT_HOOK]: (payload: JsonRecord) => {
         if (payload.prompt === TAKEN) {
@@ -59,14 +58,14 @@ function sceneOf(): Taken {
         return {};
       },
     },
-    prompt: (index: number): Promise<AcpAnswer> | AcpAnswer => {
+    prompt: (index: number): Promise<AgentAnswer> | AgentAnswer => {
       if (index > 0) {
         return END;
       }
       return turn.promise;
     },
   });
-  const stops = (): number => scene.agy.calls.filter((call) => call.method === "session/cancel").length;
+  const stops = (): number => scene.agy.calls.filter((call) => call.method === "stop").length;
   const endTakenTurn = (): void => {
     if (stops() > 0) {
       turn.resolve(CANCELLED);
@@ -124,7 +123,7 @@ async function sendNow(scene: HooksScene, requestId: string, uuid: string): Prom
 
 function promptsOf(scene: HooksScene): readonly string[] {
   return scene.agy.calls
-    .filter((call) => call.method === "session/prompt")
+    .filter((call) => call.method === "prompt")
     .map((call) => JSON.stringify(call.params.prompt));
 }
 

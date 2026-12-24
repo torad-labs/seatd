@@ -1,7 +1,6 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { closeCard } from "./acp-card-close.service.ts";
 import { type CancelledBy, type CardOutcome, cardOutcomeOf } from "./acp-card-decision.policy.ts";
-import { permissionOutcomeOf, pickPermissionOption } from "./acp-control.policy.ts";
 import { controlCancelRequest } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { settleElicitationCard, settleElicitationResponse } from "./acp-elicitation.service.ts";
@@ -10,6 +9,7 @@ import { stringField } from "./acp-json.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { PendingPermission } from "./acp-session-state.types.ts";
 import { isTypedTurn, queuedOriginOf } from "./acp-typed-turn.policy.ts";
+import { UNANSWERED } from "./acp-waiting-asks.service.ts";
 
 /*
  * The one way an open card is settled: Desktop answered it (`answerCard`), or the translator closed it first
@@ -18,6 +18,9 @@ import { isTypedTurn, queuedOriginOf } from "./acp-typed-turn.policy.ts";
  * card is settled once: a late, repeated or unknown answer finds no card and settles nothing. What closed it is a typed
  * outcome (`acp-card-decision.policy.ts`); this file alone encodes that outcome for whoever waits on the card.
  */
+
+/** What `agy` reads as the result of a call the person refused. */
+const REFUSED = "The user did not allow this call, so it was not run.";
 
 type PermissionCard = Extract<PendingPermission, { readonly kind: "permission" }>;
 
@@ -29,39 +32,55 @@ type PermissionCard = Extract<PendingPermission, { readonly kind: "permission" }
 function bankLaunchGrant(state: AcpSessionState, pending: PermissionCard): void {
   const { placeKey, callId, toolUseId } = pending;
   const isGranted = state.isTurnRunning && pending.isDesktopLaunch === true;
-  if (!isGranted || placeKey === undefined || callId === undefined) {
+  if (!isGranted || placeKey === undefined) {
     return;
   }
   state.approvedSessionPlaces.bank({ placeKey, toolUseId, callId });
 }
 
+/** A subagent's call is over for the turn it was asked in: what it does next is its own conversation's. */
+function endSubagentCall(state: AcpSessionState, pending: PermissionCard, isAllowed: boolean): void {
+  let status = "completed";
+  let said = "Allowed. The subagent runs it in its own conversation.";
+  if (!isAllowed) {
+    status = "failed";
+    said = REFUSED;
+  }
+  state.live?.drawer.onUpdate(
+    { sessionUpdate: "tool_call_update", toolCallId: pending.callId, status, rawOutput: said },
+    "driver",
+  );
+}
+
 /**
- * Answers `agy`'s permission request: only an approval of the exact call, not forbidden by launch rules or by a deny
- * Desktop wrote while the card was open (`isDeniedNow`), allows it. True when `agy` was told it may run the call.
+ * Lets `agy` run the call or refuses it: only an approval of the exact call, not forbidden by launch rules or by a
+ * deny Desktop wrote while the card was open (`isDeniedNow`), allows it. True when `agy` was told it may run the call.
  */
 function settlePermission(state: AcpSessionState, pending: PermissionCard, outcome: CardOutcome): boolean {
   const isForbidden =
     (pending.placeKey !== undefined && state.launchRules?.isDenied === true) ||
     pending.isDeniedNow?.() === true;
   const isAllowed = outcome.kind === "approved" && !isForbidden;
-  let choice: "allow" | "reject" = "reject";
   if (isAllowed) {
-    choice = "allow";
-  }
-  let picked: string | undefined;
-  // A card withdrawn without the person's word is cancelled; one they answered, typing over it included, is chosen.
-  if (outcome.kind !== "cancelled" || outcome.by === "typed-over") {
-    picked = pickPermissionOption(pending.options, choice);
-  }
-  if (isAllowed && picked !== undefined) {
     bankLaunchGrant(state, pending);
     // `agy` is told it may run the call: from here the command may be running, whatever more is heard of it.
     state.live?.drawer.noteLeaveGiven(pending.toolUseId);
+    state.live?.connection.allow(pending.callId);
   } else {
     state.live?.drawer.noteLeaveRefused(pending.toolUseId);
+    let reason = REFUSED;
+    // A card withdrawn without the person's word is unanswered; one they typed over is refused.
+    if (outcome.kind === "expired" || (outcome.kind === "cancelled" && outcome.by !== "typed-over")) {
+      reason = UNANSWERED;
+    } else if (outcome.kind === "denied" && outcome.reason !== undefined) {
+      reason = `${REFUSED} ${outcome.reason}`;
+    }
+    state.live?.connection.refuse(pending.callId, reason);
   }
-  state.live?.connection.respond(pending.agyRequestId, permissionOutcomeOf(picked));
-  return isAllowed && picked !== undefined;
+  if (pending.isSubagents) {
+    endSubagentCall(state, pending, isAllowed);
+  }
+  return isAllowed;
 }
 
 /** Settles a card the translator closed for `by`, without an answer from Desktop. */
@@ -75,12 +94,12 @@ function settleWithdrawn(
     outcome = { kind: "cancelled", by };
   }
   if (pending.kind === "elicitation") {
-    let note = "Cancelled.";
+    let note = UNANSWERED;
     if (by === "typed-over") {
       note = "Answered in chat.";
     }
     settleElicitationCard(state.live, pending, note);
-    state.live?.connection.respond(pending.agyRequestId, { action: "cancel" });
+    state.live?.connection.reply(pending.plan.toolCallId, note);
   } else if (pending.kind === "permission") {
     settlePermission(state, pending, outcome);
   } else {
@@ -145,7 +164,7 @@ function isTypedByHuman(line: JsonRecord): boolean {
   );
 }
 
-function canHumanAnswerOpenCard(state: AcpSessionState, line: JsonRecord): boolean {
+function canHumanAnswerOpenCard(line: JsonRecord): boolean {
   if (!isTypedByHuman(line)) {
     return false;
   }
@@ -153,7 +172,7 @@ function canHumanAnswerOpenCard(state: AcpSessionState, line: JsonRecord): boole
   if (priority === "now") {
     return true;
   }
-  return (priority === undefined || priority === "next") && state.deps.canSteerTurns === true;
+  return priority === undefined || priority === "next";
 }
 
 /**
@@ -162,7 +181,7 @@ function canHumanAnswerOpenCard(state: AcpSessionState, line: JsonRecord): boole
  * denied, and a place approval is refused. "later" leaves the cards open, and so does a message from an agent here.
  */
 function closeOpenCardsForHuman(state: AcpSessionState, line: JsonRecord): void {
-  if (!canHumanAnswerOpenCard(state, line) || state.pendingPermissions.size === 0) {
+  if (!canHumanAnswerOpenCard(line) || state.pendingPermissions.size === 0) {
     return;
   }
   for (const questionId of [...state.pendingPermissions.keys()]) {

@@ -37,18 +37,23 @@ const DOT_PARTS = /(?:^|\/)\.\.?(?:\/|$)/u;
 const REGEX_SPECIAL = /[.+^$|()]/gu;
 const TRAILING_DOT = /\.$/u;
 const TRIPLE_UNDERSCORE = /_{3}/u;
+/** Where `agy` (the first), Claude and git find hooks and servers to run. */
+const RUN_FROM: ReadonlySet<string> = new Set([".agents", ".claude", ".git"]);
 /** `mcp`, a server and a tool. */
 const MCP_NAME_PARTS = 3;
 
-interface VerdictContext {
-  readonly scope: PermissionScope;
-  /** Desktop's permission mode. */
-  readonly mode: string;
+interface PathContext {
   readonly cwd: string;
-  /** The session's folders, each as spelled and as it really was when Desktop's write was accepted. */
+  /** Folders, each as spelled and as it really was when it was granted. */
   readonly folders: readonly string[];
   /** A path's real form, symbolic links followed; undefined when it cannot be known. */
   readonly realPlaceOf: ((path: string) => string | undefined) | undefined;
+}
+
+interface VerdictContext extends PathContext {
+  readonly scope: PermissionScope;
+  /** Desktop's permission mode. */
+  readonly mode: string;
 }
 
 type RuleVerdict = "deny" | "ask" | "allow";
@@ -161,7 +166,7 @@ interface PathView {
   readonly isPlain: boolean;
 }
 
-function pathViewsOf(facts: CallFacts, context: VerdictContext): readonly PathView[] {
+function pathViewsOf(facts: CallFacts, context: PathContext): readonly PathView[] {
   return facts.paths.map((path) => {
     // A `..` is resolved by the file system after any link before it, not by its spelling, so it proves nothing.
     const isPlain = !(CONTROL_CHARACTER.test(path) || path.startsWith("~") || DOT_PARTS.test(path));
@@ -254,9 +259,20 @@ function folderPlacesOf(
     });
 }
 
-/** Whether every path the call names is inside the session's folders, both as spelled and as it really is. */
-function isInsideGrantedFolders(views: readonly PathView[], folders: readonly string[]): boolean {
-  return everyPathProven(views, (path) => folders.some((folder) => isInside(path, folder)));
+/** Whether the path lies in a folder inside `folder` whose files run commands. */
+function isRunFrom(path: string, folder: string): boolean {
+  const parts = path.slice(folder.length).split("/");
+  return parts.some((part) => RUN_FROM.has(part.toLowerCase()));
+}
+
+/**
+ * Whether the call names a path, and every one is inside the folders, both as spelled and as it really is. An edit of
+ * a file that commands run from is never inside: it would run a command nobody was asked about.
+ */
+function isInsideFolders(facts: CallFacts, context: PathContext, kind: "read" | "edit"): boolean {
+  return everyPathProven(pathViewsOf(facts, context), (path) =>
+    context.folders.some((folder) => isInside(path, folder) && !(kind === "edit" && isRunFrom(path, folder))),
+  );
 }
 
 /** Whether the call runs a command its text does not show while a deny or an ask names commands. */
@@ -292,13 +308,14 @@ function ruleVerdictOf(facts: CallFacts, context: VerdictContext): RuleVerdict |
   if (scope.allow.some((rule) => ruleAllows(rule, facts, views))) {
     return "allow";
   }
-  const isGrantedFolderCall =
-    READ_FAMILY.has(facts.tool) || (EDIT_FAMILY.has(facts.tool) && context.mode === "acceptEdits");
-  if (isGrantedFolderCall && isInsideGrantedFolders(views, context.folders)) {
+  const isRead = READ_FAMILY.has(facts.tool) && isInsideFolders(facts, context, "read");
+  const isAcceptedEdit =
+    context.mode === "acceptEdits" && EDIT_FAMILY.has(facts.tool) && isInsideFolders(facts, context, "edit");
+  if (isRead || isAcceptedEdit) {
     return "allow";
   }
   return undefined;
 }
 
 export type { RuleVerdict, VerdictContext };
-export { folderPlacesOf, ruleVerdictOf };
+export { folderPlacesOf, isInsideFolders, ruleVerdictOf };

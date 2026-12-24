@@ -2,23 +2,34 @@ import { makeFolderSync, writeExecutableSync } from "../adapters/host-files/chec
 
 /*
  * A scripted agy for the tests of what a check run does with the conversation it created
- * (`check-one-forget.adapter.integration.test.ts`): a store of its own, its ACP side, and its own delete.
+ * (`check-one-forget.adapter.integration.test.ts`): a store of its own, its pipe, and its own delete.
  */
 
-/** How the scripted agent's delete behaves, and whether its ACP side refuses to end. */
+/** How the scripted agent's delete behaves, and whether its pipe refuses to end. */
 interface DeleteWay {
   readonly deleteMs: number;
   readonly isHanging: boolean;
-  /** Its ACP side ignores every stop signal and the end of its input, so only a kill ends it. */
+  /** On its pipe it ignores every stop signal and the end of its input, so only a kill ends it. */
   readonly isStubborn?: boolean;
   /** Its delete notes its pid as `["delete", pid]` in `pids`, then what it was asked, and never ends by itself. */
   readonly isHeld?: boolean;
 }
 
-/** The lines of the scripted agent's own delete: it removes only what it wrote for conversation `id`. */
-function deleteLines(): readonly string[] {
+/**
+ * The lines of the scripted agent's short commands: its version, its models, and its own delete, which removes only
+ * what it wrote for conversation `id`.
+ */
+function commandLines(): readonly string[] {
   return [
     "const words = process.argv.slice(2);",
+    'if (words[0] === "--version") {',
+    '  process.stdout.write("1.6.3\\n");',
+    "  process.exit(0);",
+    "}",
+    'if (words[0] === "models") {',
+    '  process.stdout.write("gemini-4-carbon-high\\tGemini Carbon (High)\\n");',
+    "  process.exit(0);",
+    "}",
     'if (words[0] === "conversations") {',
     "  if (way.isHeld === true) {",
     '    appendFileSync(pids, JSON.stringify(["delete", process.pid]) + "\\n");',
@@ -45,34 +56,25 @@ function deleteLines(): readonly string[] {
 }
 
 /**
- * The lines of the scripted agent's ACP side: it notes its pid and its parent's, opens conversation `id` in its store
- * and notes each prompt it is sent in `prompted`, never answering one; a stubborn one goes on running whatever it
- * is asked, until it is killed.
+ * The lines of the scripted agent's pipe: it notes its pid and its parent's, opens conversation `id` in its store,
+ * says so, and notes each message it is sent in `prompted`, never answering one; a stubborn one goes on running
+ * whatever it is asked, until it is killed.
  */
-function acpLines(): readonly string[] {
+function pipeLines(): readonly string[] {
   return [
     'appendFileSync(pids, JSON.stringify([process.pid, process.ppid]) + "\\n");',
     'if (way.isStubborn === true) for (const name of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(name, () => undefined);',
-    "for await (const line of console) {",
-    "  const message = JSON.parse(line);",
-    '  if (message.method === "session/prompt") appendFileSync(prompted, "prompt\\n");',
-    '  if (message.id === undefined || message.method === "session/prompt") continue;',
-    "  let result = {};",
-    '  if (message.method === "initialize") result = { protocolVersion: 1, agentCapabilities: {} };',
-    '  if (message.method === "session/new") {',
-    '    await Bun.write(own, "Seatd check conversation");',
-    "    const ids = JSON.parse(await Bun.file(index).text());",
-    "    await Bun.write(index, JSON.stringify([...ids, id]));",
-    "    result = { sessionId: id };",
-    "  }",
-    '  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }) + "\\n");',
-    "}",
+    'await Bun.write(own, "Seatd check conversation");',
+    "const known = JSON.parse(await Bun.file(index).text());",
+    "await Bun.write(index, JSON.stringify([...known, id]));",
+    'process.stdout.write(JSON.stringify({ event: "init", conversation_id: id, init: { tools: [] } }) + "\\n");',
+    'for await (const _message of console) appendFileSync(prompted, "message\\n");',
     "if (way.isStubborn === true) setInterval(() => undefined, 1_000_000);",
   ];
 }
 
 /**
- * A scripted agy with a store of its own at `store`: a file per conversation and an index of them. Over ACP it opens
+ * A scripted agy with a store of its own at `store`: a file per conversation and an index of them. On its pipe it opens
  * conversation `id`, writing its file and its index entry; asked `conversations clean --yes <id>`, it adds what it
  * was asked as a line of `asked` and the names of its variables as a line of `envs`, deletes that conversation's file
  * and entry, as agy's own delete does, and takes `deleteMs` to end. One that is hanging first starts a process outside
@@ -95,8 +97,8 @@ function conversingAgent(folder: string, input: AgentInput): string {
       `const holder = ${JSON.stringify(input.holder)};`,
       `const index = ${JSON.stringify(`${input.store}/index.json`)};`,
       `const own = ${JSON.stringify(`${input.store}/conversations/${input.id}.db`)};`,
-      ...deleteLines(),
-      ...acpLines(),
+      ...commandLines(),
+      ...pipeLines(),
     ].join("\n"),
   );
   writeExecutableSync(`${bin}/agy`, `#!/bin/sh\nexec "${input.bun}" "${script}" "$@"\n`);
@@ -111,9 +113,9 @@ interface AgentInput {
   readonly asked: string;
   /** Where the delete notes the names of the variables it was started with, a line each time. */
   readonly envs: string;
-  /** Where its ACP side notes its pid and its parent's (the run's recorder) when it starts, a line each time. */
+  /** Where it notes its pid and its parent's (the run's recorder) when it opens its pipe, a line each time. */
   readonly pids: string;
-  /** Where its ACP side notes each prompt it is sent, a line each: the first scenario's message reached it. */
+  /** Where it notes each message it is sent, a line each: the first scenario's message reached it. */
   readonly prompted: string;
   readonly holder: string;
   readonly id: string;

@@ -1,10 +1,11 @@
 import { afterAll, expect, test } from "bun:test";
-import { controlLine, findControlReply, updateEnvelope } from "./_acp-fake.ts";
+import { controlLine, findControlReply } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
 import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
 import { startPeerSession, TURN_END } from "./_acp-peer-session-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer } from "./acp.types.ts";
+import type { AgentAnswer } from "./acp.types.ts";
 import { isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
@@ -28,7 +29,7 @@ async function statusIn(recordPath: string): Promise<string | undefined> {
 }
 
 test("a peer's message that arrives while agy works on its own leaves the record on disk busy while agy answers it", async () => {
-  const answer = Promise.withResolvers<AcpAnswer>();
+  const answer = Promise.withResolvers<AgentAnswer>();
   const world = await startPeerSession(process.pid, {
     firstPrompt: answer.promise,
     trackRoot: (root: string): void => {
@@ -40,7 +41,7 @@ test("a peer's message that arrives while agy works on its own leaves the record
     world.stdin.push(controlLine("init-1", { subtype: "initialize" }));
     await waitUntil(() => findControlReply(world.harness.emitted, "init-1") !== undefined);
     world.agy.emit(
-      updateEnvelope({
+      updateOf({
         sessionUpdate: "agent_thought_chunk",
         content: { type: "text", text: "The build finished; reading its output." },
       }),
@@ -58,7 +59,7 @@ test("a peer's message that arrives while agy works on its own leaves the record
         ["orig_msg_id", "m1"],
       ]),
     );
-    await waitUntil(() => world.agy.calls.some((call) => call.method === "session/prompt"));
+    await waitUntil(() => world.agy.calls.some((call) => call.method === "prompt"));
     // Every record write the message's arrival asked for has landed.
     await Bun.sleep(SETTLE_MS);
     expect(await statusIn(world.recordPath)).toBe("busy");

@@ -11,7 +11,7 @@ import { EMPTY_SHARE, shareOfServer } from "./acp-mcp-share.policy.ts";
 import type { McpShare } from "./acp-mcp-share.types.ts";
 import type { OwnMcpServer } from "./acp-mcp-status.types.ts";
 
-// External config becomes ACP registrations; environment values and headers are never logged.
+// External config becomes `agy`'s registrations; environment values and headers are never logged.
 function pairsFromRecord(record: JsonRecord | undefined): readonly NameValuePair[] {
   if (record === undefined) {
     return [];
@@ -219,7 +219,7 @@ function loopbackRegistration(name: string, bridge: LoopbackAddress, routeId?: s
   };
 }
 
-function acpMcpServersOf(
+function agyMcpServersOf(
   parsed: ParsedMcpServers,
   bridge: LoopbackAddress | undefined,
   share?: McpShare,
@@ -247,29 +247,8 @@ function acpMcpServersOf(
   return [...external, ...sdk];
 }
 
-/** Encodes `AcpMcpServer` entries as plain `JsonRecord` values for ACP JSON-RPC payloads. */
-function acpMcpServerRecordsOf(servers: readonly AcpMcpServer[]): readonly JsonRecord[] {
-  return servers.map((server): JsonRecord => {
-    if ("type" in server) {
-      return {
-        name: server.name,
-        type: server.type,
-        url: server.url,
-        headers: server.headers.map((pair): JsonRecord => ({ name: pair.name, value: pair.value })),
-      };
-    }
-    return {
-      name: server.name,
-      command: server.command,
-      args: [...server.args],
-      env: server.env.map((pair): JsonRecord => ({ name: pair.name, value: pair.value })),
-    };
-  });
-}
-
 export {
-  acpMcpServerRecordsOf,
-  acpMcpServersOf,
+  agyMcpServersOf,
   offServerNamesOf,
   parseDesktopMcpServers,
   parseInitializeMcpRequest,

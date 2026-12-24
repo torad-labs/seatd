@@ -1,7 +1,7 @@
 id: session-state-told-once
 language: TypeScript
 severity: error
-message: In the ACP translator only acp-desktop-state.service.ts tells Desktop the session's state; call tellSessionState.
+message: In the agy translator only acp-desktop-state.service.ts tells Desktop the session's state; call tellSessionState.
 note: >-
   Desktop was left told `running` after a card was answered with no turn open, and `requires_action` after a Stop
   dropped every card, because each card, turn and Stop decided the state it told by itself, from a literal of its own.

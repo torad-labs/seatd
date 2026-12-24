@@ -5,7 +5,7 @@ import {
   nativeAdapterOf,
   replacementArgvOf,
   rollbackArgvOf,
-  usesAcpMode,
+  usesAgyMode,
   withLauncherFlags,
 } from "./pipe-model-launch.policy.ts";
 import { awaitAnswer } from "./pipe-model-switch-answer.service.ts";
@@ -50,7 +50,7 @@ interface StartFailure {
   readonly exit: ChildExit | undefined;
 }
 
-/** `argv` with what an ACP translator is told: which launcher starts it, and at a clear the conversation left. */
+/** `argv` with what an `agy` translator is told: which launcher starts it, and at a clear the conversation left. */
 function toldArgvOf(state: SwitchState, start: ChildStart): readonly string[] {
   const { wrapper, deps } = state;
   const switches = [start.targetSwitch].filter((entry) => entry !== undefined);
@@ -102,7 +102,7 @@ async function tryStartChild(
     const target = options.targetSwitch;
     if (
       target !== undefined &&
-      usesAcpMode(options.argv.slice(state.wrapper.length), { self: state.deps.self(), switches: [target] })
+      usesAgyMode(options.argv.slice(state.wrapper.length), { self: state.deps.self(), switches: [target] })
     ) {
       cancelScope = crypto.randomUUID();
     }

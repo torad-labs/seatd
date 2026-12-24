@@ -1,4 +1,4 @@
-import type { AcpConnection, JsonRecord, JsonValue, ToolCard } from "./acp.types.ts";
+import type { JsonRecord, ToolCard } from "./acp.types.ts";
 import { openCard } from "./acp-card-close.service.ts";
 import { canUseToolRequest } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
@@ -18,17 +18,20 @@ import { promptAskedOf } from "./acp-prompt-asked.policy.ts";
 import { putBackInQueue } from "./acp-scheduler.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
+import { holdAsk, UNANSWERED } from "./acp-waiting-asks.service.ts";
+import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
- * Runtime bridge for `agy acp` `elicitation/create` requests:
+ * The questions `agy` asks the person (`ask_question`):
  * - always prompts Desktop via `AskUserQuestion` `can_use_tool` (never bypassed in `bypassPermissions` mode);
  * - splits `> 4` questions into sequential `<= 4`-question batches;
- * - translates `allow`, `deny`, `interrupt`, and mid-question human chat messages into `accept`, `decline`, and
- *   `cancel` ACP elicitation results, and supplies Desktop's `AskUserQuestion` `tool_result` text;
+ * - answers `agy` with the text Desktop shows as the questions' result, which `agy` reads as the call's;
  * - closes every open card, tool permissions included, when the person types instead of answering.
  */
 
 const DECLINED_TEXT = "The user declined to answer these questions.";
+const UNREADABLE =
+  "These questions could not be shown: each needs a question and at least two options, as plain text.";
 
 function batchToolUseIdOf(plan: ElicitationPlan, batchIndex: number): string {
   if (batchIndex === 0) {
@@ -54,16 +57,14 @@ function emitElicitationBatch(
   state: AcpSessionState,
   live: LiveSession,
   next: {
-    readonly agyRequestId: JsonValue;
     readonly plan: ElicitationPlan;
     readonly batchIndex: number;
-    readonly content: Record<string, JsonValue>;
     readonly summaries: readonly AnsweredQuestionSummary[];
   },
 ): void {
   const card = batchCardOf(next.plan, next.batchIndex);
   if (card === undefined) {
-    live.connection.respond(next.agyRequestId, { action: "cancel" });
+    live.connection.reply(next.plan.toolCallId, UNREADABLE);
     return;
   }
   const batchToolUseId = batchToolUseIdOf(next.plan, next.batchIndex);
@@ -71,12 +72,10 @@ function emitElicitationBatch(
   const questionId = state.deps.uuid();
   const pending: PendingElicitation = {
     kind: "elicitation",
-    agyRequestId: next.agyRequestId,
     plan: next.plan,
     batchIndex: next.batchIndex,
     batchToolUseId,
     toolUseId,
-    content: next.content,
     summaries: next.summaries,
   };
   openCard(state, questionId, pending);
@@ -84,7 +83,7 @@ function emitElicitationBatch(
     live.connection,
     promptAskedOf(card, {
       prompt: questionId,
-      native: JSON.stringify(next.agyRequestId),
+      native: next.plan.toolCallId,
       ask: "question",
       call: toolUseId,
     }),
@@ -93,29 +92,26 @@ function emitElicitationBatch(
   state.deps.writeLine(canUseToolRequest(questionId, { toolUseId, card }));
 }
 
-/** Handles an incoming `elicitation/create` JSON-RPC request from `agy acp`. */
-function handleElicitationRequest(
+/** Asks the person `agy`'s questions, once the turn whose end is being written is over. */
+function askQuestions(
   state: AcpSessionState,
-  connection: AcpConnection,
-  request: { readonly id: JsonValue; readonly params: JsonRecord },
+  live: LiveSession,
+  question: Extract<AgyNews, { readonly kind: "question" }>,
 ): void {
-  const { live } = state;
-  if (live === undefined || live.connection !== connection) {
-    connection.respond(request.id, { action: "cancel" });
-    return;
+  if (state.isTurnRunning) {
+    state.hasTurnDrawnOutput = true;
   }
-  const plan = elicitationPlanOf(request.params, () => `ask_${state.deps.uuid()}`);
+  state.wakeup?.onAgentAsk();
+  const plan = elicitationPlanOf(question.id, recordField(question.call, "rawInput") ?? {});
   if (plan === undefined) {
-    live.connection.respond(request.id, { action: "decline" });
+    live.connection.reply(question.id, UNREADABLE);
     return;
   }
-  emitElicitationBatch(state, live, {
-    agyRequestId: request.id,
-    plan,
-    batchIndex: 0,
-    content: {},
-    summaries: [],
-  });
+  const ask = (): void => emitElicitationBatch(state, live, { plan, batchIndex: 0, summaries: [] });
+  const refuse = (): void => live.connection.reply(question.id, UNANSWERED);
+  if (!holdAsk(state, { callId: question.id, ask, refuse })) {
+    ask();
+  }
 }
 
 function settleElicitationCard(
@@ -123,37 +119,19 @@ function settleElicitationCard(
   pending: PendingElicitation,
   text: string,
 ): void {
-  if (pending.batchIndex > 0 || pending.plan.isSyntheticToolCall) {
+  if (pending.batchIndex > 0) {
     live?.drawer.completeSyntheticToolUse(pending.batchToolUseId, text);
   }
-  if (!pending.plan.isSyntheticToolCall) {
-    live?.drawer.setToolResultOverride(pending.plan.toolCallId, text);
-  }
 }
 
-function declinePendingElicitation(live: LiveSession, pending: PendingElicitation): void {
-  settleElicitationCard(live, pending, DECLINED_TEXT);
-  live.connection.respond(pending.agyRequestId, { action: "decline" });
-}
-
-function finishElicitationAccept(
+/** The questions are over: `agy` reads `text` as their result, and Desktop is shown it. */
+function answerQuestions(
   live: LiveSession,
   pending: PendingElicitation,
-  settled: {
-    readonly finalResult: string;
-    readonly batchResult: string;
-    readonly mergedContent: Record<string, JsonValue>;
-  },
+  said: { readonly text: string; readonly batchText?: string },
 ): void {
-  if (pending.batchIndex > 0) {
-    live.drawer.completeSyntheticToolUse(pending.batchToolUseId, settled.batchResult);
-  }
-  if (pending.plan.isSyntheticToolCall) {
-    live.drawer.completeSyntheticToolUse(pending.plan.toolCallId, settled.finalResult);
-  } else {
-    live.drawer.setToolResultOverride(pending.plan.toolCallId, settled.finalResult);
-  }
-  live.connection.respond(pending.agyRequestId, { action: "accept", content: settled.mergedContent });
+  settleElicitationCard(live, pending, said.batchText ?? said.text);
+  live.connection.reply(pending.plan.toolCallId, said.text);
 }
 
 /** Settles one `AskUserQuestion` `control_response` batch, advancing to the next batch or answering `agy`. */
@@ -176,49 +154,43 @@ function settleElicitationResponse(
     (answeredFor === undefined || answeredFor === pending.toolUseId);
   if (!isAllowed) {
     state.interaction.settlePrompt(questionId, "denied");
-    declinePendingElicitation(live, pending);
+    answerQuestions(live, pending, { text: DECLINED_TEXT });
     return;
   }
   const batch = pending.plan.batches[pending.batchIndex];
   if (batch === undefined) {
-    live.connection.respond(pending.agyRequestId, { action: "cancel" });
+    live.connection.reply(pending.plan.toolCallId, UNREADABLE);
     return;
   }
   const parsed = parseElicitationBatchAnswer(batch, recordField(body, "updatedInput"));
   if (!parsed.isComplete) {
     state.interaction.settlePrompt(questionId, "denied");
-    declinePendingElicitation(live, pending);
+    answerQuestions(live, pending, { text: DECLINED_TEXT });
     return;
   }
-  // Before the next questions are asked: `agy` asked them all in one request.
+  // Before the next questions are asked: `agy` asked them all in one call.
   state.interaction.settlePrompt(questionId, "answered");
-  const mergedContent: Record<string, JsonValue> = { ...pending.content, ...parsed.content };
   const mergedSummaries = [...pending.summaries, ...parsed.summaries];
   const batchResult = formatAskUserQuestionResult(parsed.summaries);
   const nextIndex = pending.batchIndex + 1;
   if (nextIndex < pending.plan.batches.length) {
-    if (pending.batchIndex > 0 || pending.plan.isSyntheticToolCall) {
-      live.drawer.completeSyntheticToolUse(pending.batchToolUseId, batchResult);
-    }
+    settleElicitationCard(live, pending, batchResult);
     emitElicitationBatch(state, live, {
-      agyRequestId: pending.agyRequestId,
       plan: pending.plan,
       batchIndex: nextIndex,
-      content: mergedContent,
       summaries: mergedSummaries,
     });
     return;
   }
-  finishElicitationAccept(live, pending, {
-    finalResult: formatAskUserQuestionResult(mergedSummaries),
-    batchResult,
-    mergedContent,
+  answerQuestions(live, pending, {
+    text: formatAskUserQuestionResult(mergedSummaries),
+    batchText: batchResult,
   });
 }
 
 /**
- * Puts `entry` back first in the queue while a card is open, as `agy` would refuse it at the door: taken while it
- * waited for its hooks or a mode change, it waits for the card's answer as a message still queued does
+ * Puts `entry` back first in the queue while a card is open: taken while it waited for its hooks or a mode change, it
+ * waits for the card's answer as a message still queued does
  * (`nextRunnableActionIndex`).
  */
 function waitsForCard(
@@ -236,4 +208,4 @@ function waitsForCard(
   return true;
 }
 
-export { handleElicitationRequest, settleElicitationCard, settleElicitationResponse, waitsForCard };
+export { askQuestions, settleElicitationCard, settleElicitationResponse, waitsForCard };

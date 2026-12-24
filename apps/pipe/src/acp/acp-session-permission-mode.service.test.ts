@@ -1,158 +1,81 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  findControlReply,
-  ROSTER_RESULT,
-  ROSTER_SESSION_ID,
-} from "./_acp-fake.ts";
+import { turnResults } from "./_acp-config-scene.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { JsonRecord } from "./acp.types.ts";
-import { arrayField, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import type { AgentAnswer, JsonRecord, JsonValue } from "./acp.types.ts";
+import { arrayField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
- * Desktop's permission mode and effort as `agy` honors them: a mode `agy` has is set as `agy`'s own, a refused
- * mode blocks following messages until recovery, and a refused effort is reported to Desktop.
+ * Desktop's permission mode as each message is given in it: `agy` is told to plan a message sent in plan mode, and of
+ * no other mode, since the session decides its calls itself. A message keeps the mode Desktop had when it was sent.
  */
 
-function permissionRequest(id: number, toolCallId: string, kind: string): JsonRecord {
-  return {
-    jsonrpc: "2.0",
-    id,
-    method: "session/request_permission",
-    params: {
-      sessionId: ROSTER_SESSION_ID,
-      toolCall: { toolCallId, kind, title: toolCallId, rawInput: {} },
-      options: [
-        { optionId: "allow", kind: "allow_once", name: "Allow" },
-        { optionId: "reject", kind: "reject_once", name: "Reject" },
-      ],
-    },
-  };
+function userSays(uuid: string, content: JsonValue): JsonRecord {
+  return { type: "user", uuid, message: { role: "user", content } };
 }
 
-function permissionAsks(emitted: readonly JsonRecord[]): readonly string[] {
-  return emitted
-    .map((line) => recordField(line, "request"))
-    .filter((request) => stringField(request, "subtype") === "can_use_tool")
-    .map((request) => stringField(request, "tool_use_id") ?? "");
+/** An `agy` whose first turn ends once `firstEnds` settles; every later one ends at once. */
+function agyWithFirstTurn(firstEnds: Promise<void>): FakeAgy {
+  return createFakeAgy(async (method, _params, self): Promise<AgentAnswer> => {
+    if (method === "prompt" && self.calls.filter((call) => call.method === "prompt").length === 1) {
+      await firstEnds;
+    }
+    return { kind: "result", result: ROSTER_RESULT };
+  });
 }
 
-test("Desktop's permission modes become agy's own modes, at launch and when Desktop changes them", async () => {
-  let harnessEmitted: JsonRecord[] = [];
-  const agy = createFakeAgy(async (method, params, fake) => {
-    if (method === "session/new") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method === "session/set_mode" && params.modeId === "dont-exist") {
-      return { kind: "refused", code: -32_602, message: "no such mode" };
-    }
-    if (method === "session/prompt") {
-      fake.emit(permissionRequest(1, "run-1", "execute"));
-      await waitUntil(() => permissionAsks(harnessEmitted).length > 0);
-      return { kind: "result", result: { stopReason: "end_turn" } };
-    }
-    return { kind: "result", result: {} };
-  });
-  const harness = createSessionHarness({
-    argv: ["--model=claude-antigravity--gem-4-neon", "--permission-mode=acceptEdits"],
-    agy,
-  });
-  harnessEmitted = harness.emitted;
-  const stdin = createLineStream();
-  const running = runAcpSession(harness.deps, stdin.iterable);
-  stdin.push(controlLine("init-1", { subtype: "initialize" }));
-  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
-  stdin.push(controlLine("mode-1", { subtype: "set_permission_mode", mode: "plan" }));
-  await waitUntil(() => findControlReply(harness.emitted, "mode-1") !== undefined);
-  stdin.push(controlLine("mode-2", { subtype: "set_permission_mode", mode: "dontExist" }));
-  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run it" } });
-  stdin.end();
-  await running;
-  const modes = agy.calls
-    .filter((call) => call.method === "session/set_mode")
-    .map((call) => call.params.modeId);
-  expect(modes).toEqual(["accept-edits", "plan", "dont-exist"]);
-  expect(findControlReply(harness.emitted, "mode-1")).toMatchObject({ response: { subtype: "success" } });
-  expect(findControlReply(harness.emitted, "mode-2")).toMatchObject({
-    response: { subtype: "error", error: "set_permission_mode: agy did not take mode dont-exist" },
-  });
-  expect(permissionAsks(harness.emitted)).toEqual([]);
-  expect(harness.emitted).toContainEqual(
-    expect.objectContaining(
-      wireObject([
-        ["type", "result"],
-        ["user_message_uuid", "u-1"],
-        ["is_error", true],
-      ]),
-    ),
-  );
-});
+/** Each message `agy` was given, and whether it was to plan it. */
+function given(agy: FakeAgy): readonly { readonly isPlan: unknown; readonly said: unknown }[] {
+  return agy.calls
+    .filter((call) => call.method === "prompt")
+    .map((call) => ({ isPlan: call.params.isPlan, said: arrayField(call.params, "prompt").at(-1) }));
+}
 
-test("a following Desktop turn waits for its mode, and a turn without a change keeps that mode", async () => {
-  const applyPlan = Promise.withResolvers<void>();
-  let mode = "";
-  const received: { mode: string; text: unknown }[] = [];
-  const agy = createFakeAgy(async (method, params) => {
-    if (method === "session/new") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method === "session/set_mode") {
-      if (params.modeId === "plan") {
-        await applyPlan.promise;
-      }
-      mode = stringField(params, "modeId") ?? "";
-    }
-    if (method === "session/prompt") {
-      received.push({ mode, text: arrayField(params, "prompt").at(-1) });
-      return { kind: "result", result: { stopReason: "end_turn" } };
-    }
-    return { kind: "result", result: {} };
-  });
+test("a following Desktop turn is planned once Desktop says so, and a turn without a change stays so", async () => {
+  const agy = agyWithFirstTurn(Promise.resolve());
   const harness = createSessionHarness({ argv: ["--permission-mode=acceptEdits"], agy });
   const stdin = createLineStream();
   const running = runAcpSession(harness.deps, stdin.iterable);
   stdin.push(controlLine("init", { subtype: "initialize" }));
-  stdin.push({ type: "user", uuid: "first", message: { role: "user", content: "First" } });
-  await waitUntil(() => harness.emitted.some((line) => line.type === "result"));
+  stdin.push(userSays("first", "First"));
+  await waitUntil(() => turnResults(harness.emitted).length === 1);
   stdin.push(controlLine("restrict", { subtype: "set_permission_mode", mode: "plan" }));
   const side = "<side-sessions-event>Child finished</side-sessions-event>";
   const ci = "<ci-monitor-event>Build failed</ci-monitor-event>";
-  stdin.push({ type: "user", uuid: "second", message: { role: "user", content: side } });
-  stdin.push(controlLine("ping", { subtype: "get_binary_version" }));
-  await waitUntil(() => findControlReply(harness.emitted, "ping") !== undefined);
-  applyPlan.resolve();
-  await waitUntil(() => findControlReply(harness.emitted, "restrict") !== undefined);
-  stdin.push({
-    type: "user",
-    uuid: "third",
-    message: { role: "user", content: [{ type: "text", text: ci }] },
-  });
+  stdin.push(userSays("second", side));
+  await waitUntil(() => turnResults(harness.emitted).length === 2);
+  stdin.push(userSays("third", [{ type: "text", text: ci }]));
   stdin.end();
   await running;
-  expect(received).toEqual([
-    { mode: "accept-edits", text: { type: "text", text: "First" } },
-    { mode: "plan", text: { type: "text", text: side } },
-    { mode: "plan", text: { type: "text", text: ci } },
+  expect(findControlReply(harness.emitted, "restrict")).toMatchObject({ response: { subtype: "success" } });
+  expect(given(agy)).toEqual([
+    { isPlan: false, said: { type: "text", text: "First" } },
+    { isPlan: true, said: { type: "text", text: side } },
+    { isPlan: true, said: { type: "text", text: ci } },
   ]);
-  expect(
-    harness.emitted.filter((line) => line.type === "result").map((line) => line.user_message_uuid),
-  ).toEqual(["first", "second", "third"]);
+  expect(turnResults(harness.emitted).map((line) => line.user_message_uuid)).toEqual([
+    "first",
+    "second",
+    "third",
+  ]);
 });
 
-test("an effort level agy refuses is answered to Desktop as refused, not as applied", async () => {
-  const agy = createFakeAgy((method, params) => {
-    if (method === "session/new") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method === "session/set_config_option" && params.configId === "thought_level") {
-      return { kind: "refused", code: -32_602, message: "thought_level max is not offered for this model" };
-    }
-    return { kind: "result", result: { stopReason: "end_turn" } };
-  });
+test("a session launched in plan mode plans its first message", async () => {
+  const agy = agyWithFirstTurn(Promise.resolve());
+  const harness = createSessionHarness({ argv: ["--permission-mode=plan"], agy });
+  const stdin = createLineStream();
+  const running = runAcpSession(harness.deps, stdin.iterable);
+  stdin.push(controlLine("init", { subtype: "initialize" }));
+  stdin.push(userSays("first", "First"));
+  stdin.end();
+  await running;
+  expect(given(agy)).toEqual([{ isPlan: true, said: { type: "text", text: "First" } }]);
+});
+
+test("an effort level agy does not offer is answered to Desktop as refused, not as applied", async () => {
+  const agy = agyWithFirstTurn(Promise.resolve());
   const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy });
   const stdin = createLineStream();
   const running = runAcpSession(harness.deps, stdin.iterable);
@@ -161,77 +84,43 @@ test("an effort level agy refuses is answered to Desktop as refused, not as appl
   stdin.end();
   await running;
   expect(findControlReply(harness.emitted, "effort-1")).toMatchObject({
-    response: { subtype: "error", error: expect.stringContaining("thought_level max is not offered") },
+    response: { subtype: "error", error: expect.stringContaining('has no "max" effort') },
   });
 });
 
-function gatedModeSession(): {
-  agy: ReturnType<typeof createFakeAgy>;
-  gate: PromiseWithResolvers<void>;
-  received: [string, unknown][];
-} {
-  const gate = Promise.withResolvers<void>();
-  const received: [string, unknown][] = [];
-  let mode = "";
-  const agy = createFakeAgy(async (method, params) => {
-    if (method === "session/new") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method === "session/set_mode") {
-      if (params.modeId === "plan") {
-        await gate.promise;
-      }
-      if (params.modeId === "auto") {
-        return { kind: "refused", code: -32_602, message: "unavailable" };
-      }
-      mode = stringField(params, "modeId") ?? "";
-    }
-    if (method === "session/prompt") {
-      received.push([mode, arrayField(params, "prompt").at(-1)]);
-      return { kind: "result", result: { stopReason: "end_turn" } };
-    }
-    return { kind: "result", result: {} };
-  });
-  return { agy, gate, received };
-}
-
-test("interleaved mode controls cannot overtake a turn or reopen a refused one", async () => {
-  const { agy, gate, received } = gatedModeSession();
+test("a mode sent between two waiting messages holds for the second and never for the first", async () => {
+  const firstEnds = Promise.withResolvers<void>();
+  const agy = agyWithFirstTurn(firstEnds.promise);
   const harness = createSessionHarness({ argv: ["--permission-mode=bypassPermissions"], agy });
   const stdin = createLineStream();
   const running = runAcpSession(harness.deps, stdin.iterable);
   stdin.push(controlLine("init", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init") !== undefined);
-  const set = (id: string): void => stdin.push(controlLine(id, { subtype: "set_permission_mode", mode: id }));
-  const send = (uuid: string): void =>
-    stdin.push({ type: "user", uuid, message: { role: "user", content: uuid } });
+  const set = (mode: string): void => stdin.push(controlLine(mode, { subtype: "set_permission_mode", mode }));
   set("plan");
-  send("first");
+  stdin.push(userSays("first", "first"));
+  await waitUntil(() => given(agy).length === 1, "the first message given");
+  stdin.push({ ...userSays("second", "second"), priority: "later" });
   set("default");
-  send("second");
-  set("auto");
-  send("blocked");
+  stdin.push(userSays("third", "third"));
+  stdin.push(controlLine("again", { subtype: "set_permission_mode", mode: "plan" }));
+  stdin.push(userSays("last", "last"));
   stdin.push(controlLine("ping", { subtype: "get_binary_version" }));
   await waitUntil(() => findControlReply(harness.emitted, "ping") !== undefined);
-  gate.resolve();
-  await waitUntil(() => findControlReply(harness.emitted, "auto") !== undefined);
-  send("still-blocked");
-  set("dontAsk");
-  set("acceptEdits");
-  send("last");
+  firstEnds.resolve();
   stdin.end();
   await running;
-  expect(received).toEqual([
-    ["plan", { type: "text", text: "first" }],
-    ["default", { type: "text", text: "second" }],
-    ["accept-edits", { type: "text", text: "last" }],
+  expect(given(agy)).toEqual([
+    { isPlan: true, said: { type: "text", text: "first" } },
+    { isPlan: true, said: { type: "text", text: "second" } },
+    { isPlan: false, said: { type: "text", text: "third" } },
+    { isPlan: true, said: { type: "text", text: "last" } },
   ]);
-  const results = harness.emitted.filter((line) => line.type === "result");
-  expect(results.map((line) => [line.user_message_uuid, line.is_error])).toEqual([
+  const results = turnResults(harness.emitted).map((line) => [line.user_message_uuid, line.is_error]);
+  expect(results).toEqual([
     ["first", false],
     ["second", false],
-    ["blocked", true],
-    ["still-blocked", true],
+    ["third", false],
     ["last", false],
   ]);
 });

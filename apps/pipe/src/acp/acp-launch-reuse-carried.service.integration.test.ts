@@ -18,8 +18,9 @@ import {
   turnCancelled,
   witnessOf,
 } from "./_acp-launch-reuse-scene.ts";
+import { commandRun } from "./_acp-launch-session-scene.ts";
 import {
-  announcedCommand,
+  commandAllowedBySession,
   commandCall,
   isProcessRunning,
   recorded,
@@ -140,8 +141,8 @@ test(
     await inReconnectScene(async (scene) => {
       const started: End[] = [];
       try {
-        await scene.leaveNextPromptOpen();
-        scene.say("first");
+        await scene.begin("first");
+        scene.agySays(commandRun(OPEN_CALL, COMMAND));
         await waitUntil(() => rowsShownFor(scene, OPEN_CALL).length === 1, "the first use's row");
         const witness = witnessOf(scene);
         const earlier = taskRowId(scene.emitted, OPEN_CALL);
@@ -150,12 +151,13 @@ test(
 
         // The turn is interrupted under the call, whose row stays shown; `agy` then uses the id again.
         await turnCancelled(scene);
-        scene.say("second");
+        await scene.begin("second");
+        scene.agySays(commandRun(OPEN_CALL, COMMAND));
         await waitUntil(() => rowsShownFor(scene, SECOND_USE).length === 1, "the second use's row");
         expect(await recordedLaunchOf(witness, earlier)).toBe("unnamed");
 
         // The one launch recorded under the id is now witnessed. It is the second use's, by a real shell.
-        const line = await announcedCommand(witness, commandCall(OPEN_CALL, COMMAND, CONVERSATION));
+        const line = await commandAllowedBySession(witness, commandCall(OPEN_CALL, COMMAND, CONVERSATION));
         const shell = startedUnder(witness, started, { command: line });
         await waitReady(shell);
         await recorded(witness, OPEN_CALL);

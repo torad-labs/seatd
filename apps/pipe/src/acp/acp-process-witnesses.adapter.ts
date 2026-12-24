@@ -7,7 +7,7 @@ import { type ConnectionWitnesses, createConnectionWitnesses } from "./acp-conne
 import { type LauncherLife, launcherLifeOf } from "./acp-launcher-identity.policy.ts";
 
 /*
- * The launch witnesses of a `seatd-pipe --acp` process as it starts (`acp-process.adapter.ts`), and the host's
+ * The launch witnesses of a `seatd-pipe --agy` process as it starts (`acp-process.adapter.ts`), and the host's
  * answer for the launcher it was told of.
  *
  * What a starting translator may take over of the sessions before it is said by its own arguments and by the host
@@ -34,23 +34,13 @@ function launcherLifeNow(bridge: Pick<AcpBridgeConfig, "launcher">): LauncherLif
 
 /**
  * The witnesses of the session this translator runs, having taken over the commands an earlier translator of that
- * session left running: they are this one's to account for. Where launches are not witnessed
- * (`--acp-launch-witness=off`) no folder is made or taken over, and the witnesses only hold each connection's rows,
- * so that a command row its `agy` leaves behind is still shown, as one of a state not known.
+ * session left running: they are this one's to account for.
  */
 function startedWitnessesOf(
   bridge: AcpBridgeConfig,
   started: { readonly launch: ClaudeLaunchArgs; log(line: string): void },
 ): ConnectionWitnesses {
   const { launch } = started;
-  if (bridge.hasLaunchWitness !== true) {
-    return createConnectionWitnesses({
-      env: Bun.env,
-      isScheduleDenied: bridge.isScheduleOwner === true,
-      isOff: true,
-      log: (line: string): void => started.log(line),
-    });
-  }
   const startedWith = {
     resume: launch.resume,
     sessionId: launch.sessionId,

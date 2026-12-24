@@ -1,4 +1,4 @@
-import type { AgyState, TranscriptWatch } from "../adapters/agy-state/agy-state.adapter.ts";
+import type { AgyState, TranscriptSource, TranscriptWatch } from "../adapters/agy-state/agy-state.adapter.ts";
 import type { WakeupTranscriptStep, WakeupWatcher, WakeupWatchPort } from "./acp.types.ts";
 import { describeError, errorCode } from "./acp-error.policy.ts";
 import { isChatQuestionStep, parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
@@ -20,7 +20,7 @@ const NEWLINE_BYTE = 0x0a;
 const decoder = new TextDecoder();
 
 interface WakeupWatchState {
-  readonly agy: AgyState;
+  readonly transcript: TranscriptSource;
   readonly sessionId: string;
   readonly fullReader: FullStepReader;
   onStep(step: WakeupTranscriptStep): void;
@@ -78,7 +78,7 @@ async function ensureFsWatch(state: WakeupWatchState, onTrigger: () => void): Pr
   if (state.isStopped || state.fsWatcher !== undefined) {
     return;
   }
-  const watch = await state.agy.watchTranscript(state.sessionId, {
+  const watch = await state.transcript.watchTranscript(state.sessionId, {
     onEvent: onTrigger,
     onError: (): void => {
       state.fsWatcher = undefined;
@@ -101,7 +101,7 @@ async function readAndEmit(
   }
   try {
     await ensureFsWatch(state, onTrigger);
-    const identity = await state.agy.statTranscript(state.sessionId);
+    const identity = await state.transcript.statTranscript(state.sessionId);
     if (identity === undefined) {
       return;
     }
@@ -113,7 +113,7 @@ async function readAndEmit(
     if (identity.size <= state.byteOffset) {
       return;
     }
-    const slice = await state.agy.readTranscript(state.sessionId, {
+    const slice = await state.transcript.readTranscript(state.sessionId, {
       from: state.byteOffset,
       to: identity.size,
     });
@@ -177,7 +177,7 @@ function schedulePoll(state: WakeupWatchState): void {
 
 async function initializeBaseline(state: WakeupWatchState, onTrigger: () => void): Promise<void> {
   try {
-    const identity = await state.agy.statTranscript(state.sessionId);
+    const identity = await state.transcript.statTranscript(state.sessionId);
     if (identity !== undefined) {
       state.byteOffset = identity.size;
       state.lastIno = identity.ino;
@@ -204,18 +204,24 @@ const NOOP_WATCHER: WakeupWatcher = {
 interface WakeupWatchOptions {
   readonly pollMs?: number;
   readonly fullWaitMs?: number;
+  /** Reads the transcript that shortens nothing. */
+  readonly isWhole?: boolean;
 }
 
 function createWakeupWatchPort(agy: AgyState, options?: WakeupWatchOptions): WakeupWatchPort {
   const pollMs = options?.pollMs ?? FALLBACK_POLL_MS;
   const fullWaitMs = options?.fullWaitMs ?? DEFAULT_FULL_WAIT_MS;
+  let transcript: TranscriptSource = agy;
+  if (options?.isWhole === true) {
+    transcript = agy.whole;
+  }
   return {
     watch: (input: WatchInput): WakeupWatcher => {
-      if (!agy.canRead || input.agySessionId.length === 0) {
+      if (input.agySessionId.length === 0) {
         return NOOP_WATCHER;
       }
       const state: WakeupWatchState = {
-        agy,
+        transcript,
         sessionId: input.agySessionId,
         fullReader: {
           agy,

@@ -6,7 +6,7 @@ import { createGenerations, type LaunchWitness } from "./acp-launch-witness.adap
 import type { WitnessedRow } from "./acp-task-lifecycle.types.ts";
 
 /*
- * Another process of `seatd-pipe --acp`, as far as its launch witnesses go, for the carried-launch tests
+ * Another process of `seatd-pipe --agy`, as far as its launch witnesses go, for the carried-launch tests
  * (`_acp-carried-scene.ts`): a translator with the real witnesses and the host's own lease, which does what it is
  * asked on its standard input, one JSON line each, answers each with one line, and holds what it holds until it is
  * killed. Two of these and the test's own process are three real contenders for one folder.

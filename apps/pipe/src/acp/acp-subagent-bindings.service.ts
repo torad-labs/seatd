@@ -3,7 +3,7 @@ import {
   disputeStep,
   holdAcknowledgement,
   isAttributedTo,
-  noteNamedOverAcp,
+  noteNamedByDriver,
   noteSpawnEnded,
   scopeOf,
   settleAcknowledged,
@@ -14,15 +14,15 @@ import type { DrawerState } from "./acp-turn-drawer.types.ts";
 /*
  * Which `agy` conversation is which subagent row's. A conversation is a row's by one of three findings, and each
  * decides only what it can prove:
- * - `agy` names it in the spawn call's own result over ACP. The call id is the row's, so this is the row's
+ * - `agy` names it in the spawn call's own result through the driver. The call id is the row's, so this is the row's
  *   conversation for everything, a Desktop stop included (`bindSubagentConversationId`);
  * - `agy` acknowledges it in the parent's transcript, which carries no call id. It is a row's only on the whole key
  *   of that join (`acp-subagent-join.policy.ts`): an acknowledgement of this drawer's own conversation and
  *   connection, at a step of that transcript, and the one spawn, known by its call's own id, that could own it
- *   (`acp-subagent-acknowledged.service.ts`). A report from it then ends that row, and it is never cancelled on
- *   this finding. An acknowledgement missing a part of its key, one read for another conversation or connection,
- *   and acknowledgements that cannot be told apart bind nothing: their rows stay as they are, running as far as
- *   anything shows, until `agy` names one over ACP (`bindTranscriptSubagentConversationId`);
+ *   (`acp-subagent-acknowledged.service.ts`). A report from it then ends that row, and it is never cancelled on this
+ *   finding. An acknowledgement missing a part of its key, one read for another conversation or connection, and
+ *   acknowledgements that cannot be told apart bind nothing: their rows stay as they are, running as far as anything
+ *   shows, until `agy` names one through the driver (`bindTranscriptSubagentConversationId`);
  * - a transcript whose head quotes the row's prompt (`acp-subagent-watch.adapter.ts`). It is drawn under the row and
  *   decides nothing else: a prompt is text, and text does not say which row a report ends.
  */
@@ -86,7 +86,7 @@ function bindSubagentConversationId(state: DrawerState, taskId: string, conversa
     return;
   }
   forgetBindings(state, taskId);
-  noteNamedOverAcp(state, { taskId, conversationId });
+  noteNamedByDriver(state, { taskId, conversationId });
   state.authoritativeSubagentTasks.add(taskId);
   state.subagentTaskByConversationId.set(conversationId, taskId);
   if (other !== undefined && other !== taskId) {
@@ -105,7 +105,7 @@ function noteUnbound(state: DrawerState, stepIndex: number | undefined, key: str
 
 /**
  * Takes a subagent conversation `agy` acknowledged in the parent's transcript, as it does on a resumed session whose
- * ACP results name none. The acknowledgement says a spawn made the conversation and not which, so it binds only on
+ * driver results name none. The acknowledgement says a spawn made the conversation and not which, so it binds only on
  * the whole key of the join, as the one spawn's that could own it (`holdAcknowledgement`); the order rows or
  * acknowledgements came in decides nothing. A step is taken once, and so is a conversation: read again, either is a
  * repeat. An acknowledgement that is not this drawer's to read, is missing a part of its key, or disputes what its

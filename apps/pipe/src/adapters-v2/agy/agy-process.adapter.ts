@@ -1,0 +1,104 @@
+import type { AgyChildren } from "../../acp/acp-agy-children.adapter.ts";
+import { describeError } from "../../acp/acp-error.policy.ts";
+import { bytesOfReadable, linesOfBytes } from "../../acp/acp-files.adapter.ts";
+import { stripChildCredentials } from "../../child-credentials.policy.ts";
+import type { AgyPipeDeps, AgyProgram } from "./agy-pipe.types.ts";
+import { isGiveUpLine, isPipeLine, pipeArgsOf } from "./agy-pipe-lines.policy.ts";
+
+/* Starts `agy` on its own pipe, reads what it writes, and ends it. */
+
+/** How long `agy` has to end once it is asked to, before it is killed. */
+const END_GRACE_MS = 3000;
+/** How long its output is read on after it ended: a command it left running may hold the pipe open for good. */
+const EXIT_DRAIN_GRACE_MS = 250;
+/** The session's hook decides every call, and `agy`'s own deny rules still hold (agy 1.6.2). */
+const ASKS_ONLY_THE_HOOK = "--dangerously-skip-permissions";
+const ADD_DIR = "--add-dir";
+
+interface AgyProcessOptions {
+  readonly binary: string;
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly folders: readonly string[];
+  /** Where the process is held until its exit is seen. */
+  readonly children: AgyChildren;
+  /** What `agy` writes that is none of its pipe's lines. */
+  onWords(line: string): void;
+}
+
+interface AgyProcess extends AgyProgram {
+  kill(): void;
+}
+
+function startAgyProcess(
+  options: AgyProcessOptions,
+  started: Parameters<AgyPipeDeps["start"]>[0],
+): AgyProcess {
+  if (!options.children.mayStart()) {
+    throw new Error("agy was not started: the launcher is gone");
+  }
+  const proc = Bun.spawn({
+    cmd: [
+      Bun.which(options.binary) ?? options.binary,
+      ...pipeArgsOf(started.settings, started.conversation),
+      ASKS_ONLY_THE_HOOK,
+      ...options.folders.flatMap((folder) => [ADD_DIR, folder]),
+    ],
+    cwd: options.cwd,
+    env: stripChildCredentials(options.env),
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  options.children.own(proc);
+  const readLines = async (
+    output: typeof proc.stdout,
+    isForDriver: (line: string) => boolean,
+  ): Promise<void> => {
+    for await (const line of linesOfBytes(bytesOfReadable(output))) {
+      if (isForDriver(line)) {
+        started.onLine(line);
+      } else {
+        options.onWords(line);
+      }
+    }
+  };
+  const read = Promise.all([readLines(proc.stdout, isPipeLine), readLines(proc.stderr, isGiveUpLine)]);
+  const end = (signal: "SIGINT" | "SIGTERM"): void => {
+    proc.kill(signal);
+    const outstayed = setTimeout(() => proc.kill("SIGKILL"), END_GRACE_MS);
+    const gone = (): void => clearTimeout(outstayed);
+    proc.exited.then(gone, gone);
+  };
+  // `agy` takes no more messages then, and its end is on its way.
+  const inputClosed = (error: unknown): void =>
+    options.onWords(`agy closed its input: ${describeError(error)}`);
+  return {
+    say: (text: string): boolean => {
+      if (proc.exitCode !== null || proc.signalCode !== null) {
+        return false;
+      }
+      try {
+        proc.stdin.write(text);
+        // What the pipe has no room for yet goes later, and fails later.
+        Promise.resolve(proc.stdin.flush()).catch(inputClosed);
+      } catch (error: unknown) {
+        inputClosed(error);
+        return false;
+      }
+      return true;
+    },
+    interrupt: (): void => end("SIGINT"),
+    close: (): void => {
+      proc.stdin.end();
+      end("SIGTERM");
+    },
+    kill: (): void => proc.kill("SIGKILL"),
+    exited: proc.exited.then(async (): Promise<void> => {
+      await Promise.race([read, Bun.sleep(EXIT_DRAIN_GRACE_MS)]);
+    }),
+  };
+}
+
+export type { AgyProcess };
+export { startAgyProcess };

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { updateEnvelope } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import { commandHook, INITIALIZE, settingsOf, startHooksScene, userLine } from "./_acp-hooks-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
@@ -45,7 +45,7 @@ const TOOL_TURN: readonly JsonRecord[] = [
   },
 ];
 
-test("an ACP session runs SessionStart, the foreground tool hooks, Stop and SessionEnd in order, in-process", async () => {
+test("a session runs SessionStart, the foreground tool hooks, Stop and SessionEnd in order, in-process", async () => {
   const scene = startHooksScene({
     settings: SPLICE_HOOKS,
     argv: ["--model=claude-antigravity--gem-4-neon", "--session-id=s-1"],
@@ -129,7 +129,7 @@ test("SessionStart exports persist without the env file but its context reaches 
   });
   scene.stdin.push(INITIALIZE);
   scene.stdin.push(userLine("u-1", "first"));
-  scene.stdin.push(userLine("u-2", "second"));
+  scene.stdin.push(userLine("u-2", "second", { priority: "later" }));
   await waitUntil(() => scene.harness.emitted.filter((line) => line.type === "result").length === 2);
   scene.stdin.end();
   await scene.running;
@@ -149,11 +149,10 @@ test("SessionStart exports persist without the env file but its context reaches 
     ...Object.fromEntries([["CLAUDE_PROJECT_DIR", "/workspace/project"]]),
   });
   expect(stop?.env.CLAUDE_ENV_FILE).toBeUndefined();
-  const prompts = scene.agy.calls
-    .filter((call) => call.method === "session/prompt")
-    .map((call) => call.params.prompt);
-  expect(JSON.stringify(prompts[0])).toContain("Branch main has 2 unpushed commits.");
-  expect(JSON.stringify(prompts[1])).not.toContain("unpushed");
+  const given = scene.agy.calls.filter((call) => call.method === "prompt").map((call) => call.params);
+  expect(JSON.stringify(given[0]?.context)).toContain("Branch main has 2 unpushed commits.");
+  expect(JSON.stringify(given[0]?.prompt)).not.toContain("unpushed");
+  expect(JSON.stringify(given[1])).not.toContain("unpushed");
 });
 
 test("tool hooks between turns carry the same minted session id as SessionStart and the live record", async () => {
@@ -163,7 +162,7 @@ test("tool hooks between turns carry the same minted session id as SessionStart 
   await waitUntil(() => scene.harness.emitted.some((line) => line.type === "result"));
   const between = TOOL_TURN.map((update) => ({ ...update, toolCallId: "t-bg" }));
   for (const update of between) {
-    scene.agy.emit(updateEnvelope(update));
+    scene.agy.emit(updateOf(update));
   }
   await waitUntil(() => scene.runs.filter((run) => run.command === FOREGROUND).length === 2);
   scene.stdin.end();

@@ -32,7 +32,7 @@ const SWITCHES: readonly JsonObject[] = [
   {
     prefix: "claude-antigravity--",
     translator: TRANSLATOR,
-    translatorArgs: ["--acp"],
+    translatorArgs: ["--agy"],
     standInFlag: "--stands-in-for",
   },
   {

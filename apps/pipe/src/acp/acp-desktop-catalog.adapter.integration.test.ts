@@ -1,78 +1,74 @@
 import { afterAll, expect, test } from "bun:test";
 import { controlLine } from "./_acp-fake.ts";
+import { agysIn, type FakeAgy, layFakeAgy, messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
 import { type End, endEach, endOwned, ownChild, ownFolder } from "./_acp-owned-processes.ts";
 import { runtimeEnvOf } from "./_acp-reconnect-scene.ts";
+import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { bytesOfReadable, linesOfBytes } from "./acp-files.adapter.ts";
-import { parseJsonRecordLine, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import {
+  arrayField,
+  isJsonRecord,
+  parseJsonRecordLine,
+  recordField,
+  stringField,
+  wireObject,
+} from "./acp-json.policy.ts";
 
 afterAll(endOwned);
 const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 const CONTRACT = new URL("../../../../fixtures/desktop-cli-protocol/protocol-contract.json", import.meta.url);
 
-// Use the default agy launch, including its private MCP folder and setup prompt. The agent learns the
-// proof value only from the tool schema. The reply is minted on the Desktop side after the actual call.
-const AGENT = `#!/usr/bin/env bun
-let catalog;
-async function rpc(server,id,method,params) {
-  const response = await fetch(server.url, {
-    method:"POST", headers:{...server.headers,"Content-Type":"application/json"},
-    body:JSON.stringify({jsonrpc:"2.0", id, method, params}),
-  });
-  if (method === "initialize") {
-    const session = response.headers.get("mcp-session-id");
-    if (!session) throw Error("no negotiated session");
-    server.headers["mcp-session-id"] = session;
-  }
-  if (id === undefined) {
-    if (response.status !== 202) throw Error("notification not accepted");
-    return;
-  }
-  const reply = await response.json();
-  if (reply.id !== id) throw Error("incorrect reply id");
-  return reply.result;
+/** One MCP request `agy` makes of a server of its folder, answered with a result. */
+async function resultOf(
+  agy: FakeAgy,
+  request: {
+    readonly server: string;
+    readonly method: string;
+    readonly params: JsonRecord;
+    readonly id: string;
+  },
+): Promise<JsonRecord | undefined> {
+  return recordField(await agy.cue({ cue: "mcp", ...request }), "result");
 }
-async function discover() {
-  for (const [index,arg] of process.argv.entries()) {
-    if (arg !== "--add-dir") continue;
-    const file = Bun.file(process.argv[index+1]+"/.agents/mcp_config.json");
-    if (!(await file.exists())) continue;
-    const entries = [];
-    for (const [name,server] of Object.entries((await file.json()).mcpServers)) {
-      const init = await rpc(server,"init-"+name,"initialize",{
-        protocolVersion:"2025-06-18",capabilities:{},clientInfo:{name:"agent",version:"1"}
-      });
-      await rpc(server,undefined,"notifications/initialized",{});
-      const listing = await rpc(server,"list-"+name,"tools/list",{});
-      for (const tool of listing.tools) {
-        const proof = tool.inputSchema?.properties?.proof?.const;
-        if (proof) {
-          if (init.serverInfo.name !== name || !init.capabilities.tools) throw Error("wrong registered server");
-          entries.push({server, name:tool.name, proof});
-        }
+
+/**
+ * What `agy` does with the catalog: it calls each tool that its server lists with the proof the tool's schema asks
+ * for, which it can know from nowhere else. The text it was answered with, by proof.
+ */
+async function callCatalog(home: string): Promise<readonly (readonly [string, string])[]> {
+  await waitUntil(async () => (await messagesGivenIn(home)).length === 1, "agy reading the message");
+  const [agy] = await agysIn(home);
+  if (agy === undefined) {
+    throw new Error("no agy runs");
+  }
+  const answered: [string, string][] = [];
+  const servers = recordField(await agy.cue({ cue: "state" }), "mcpServers") ?? {};
+  for (const [server, tools] of Object.entries(servers)) {
+    const params = {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "agy", version: "1" },
+    };
+    const said = await resultOf(agy, { server, method: "initialize", params, id: `init-${server}` });
+    const saidName = stringField(recordField(said, "serverInfo"), "name");
+    if (saidName !== server || recordField(recordField(said, "capabilities"), "tools") === undefined) {
+      throw new Error(`the server registered as ${server} says that it is ${saidName}`);
+    }
+    for (const tool of arrayField({ tools }, "tools").filter(isJsonRecord)) {
+      const properties = recordField(recordField(tool, "inputSchema"), "properties");
+      const proof = stringField(recordField(properties, "proof"), "const");
+      if (proof !== undefined) {
+        const call = { name: stringField(tool, "name") ?? "", arguments: { proof } };
+        const result = await resultOf(agy, { server, method: "tools/call", params: call, id: proof });
+        const [content] = arrayField(result, "content").filter(isJsonRecord);
+        answered.push([proof, stringField(content, "text") ?? ""]);
       }
     }
-    return entries;
   }
-  throw Error("no folder");
+  await agy.cue({ cue: "endTurn" });
+  return answered;
 }
-for await (const line of console) {
-  const {id,method} = JSON.parse(line);
-  if (id === undefined) continue;
-  if (method === "session/prompt") {
-    if (!catalog) catalog = await discover();
-    else {
-      const results = [];
-      for (const {server,name,proof} of catalog) {
-        const result = await rpc(server,proof,"tools/call",{name,arguments:{proof}});
-        results.push([proof,result.content[0].text]);
-      }
-      await Bun.write("results", JSON.stringify(results));
-    }
-  }
-  console.log(JSON.stringify({jsonrpc:"2.0",id,result:{protocolVersion:1,sessionId:"agent",stopReason:"end_turn"}}));
-}
-`;
 
 function manifestOf(server: string, names: readonly string[], expected: Map<string, string>): JsonRecord {
   const tools = names.map((name) => {
@@ -138,14 +134,10 @@ test("every tool in the recorded Desktop catalog survives folder registration, d
       name,
       manifestOf(name, tools, expected),
     ]);
-    await Bun.write(`${home}/agy`, AGENT);
-    await Bun.$`chmod 700 ${home}/agy`.quiet();
-    const env = runtimeEnvOf(home);
-    env.PATH = `${home}:${env.PATH}`;
     const child = Bun.spawn({
-      cmd: [process.execPath, PIPE, "--acp", "--agy-reads=off"],
+      cmd: [process.execPath, PIPE, "--agy", `--agy-bin=${await layFakeAgy(home, {})}`],
       cwd: home,
-      env,
+      env: runtimeEnvOf(home),
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
@@ -163,6 +155,7 @@ test("every tool in the recorded Desktop catalog survives folder registration, d
       }),
     );
     send({ type: "user", message: { role: "user", content: "Use the catalog" } });
+    const calling = callCatalog(home);
     for await (const line of linesOfBytes(bytesOfReadable(child.stdout))) {
       const frame = parseJsonRecordLine(line);
       if (frame?.type === "control_request") {
@@ -176,7 +169,7 @@ test("every tool in the recorded Desktop catalog survives folder registration, d
     }
     expect(expected.size).toBeGreaterThan(0);
     expect(sent.size).toBe(expected.size);
-    expect(await Bun.file(`${home}/results`).json()).toEqual([...sent.entries()]);
+    expect(await calling).toEqual([...sent.entries()]);
   } finally {
     endEach(ends);
   }

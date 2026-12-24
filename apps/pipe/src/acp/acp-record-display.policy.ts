@@ -18,8 +18,6 @@ function noticeOf(line: JsonRecord): JsonRecord | undefined {
         status: "message",
         text,
         level: stringField(line, "level"),
-        plan: line.seatd_plan,
-        settings: recordField(line, "seatd_settings"),
       };
     }
     case "session_state_changed":
@@ -28,10 +26,6 @@ function noticeOf(line: JsonRecord): JsonRecord | undefined {
         return { kind: "notice", status: "activity", state: line.state };
       }
       return undefined;
-    case "session_title_changed":
-      return { kind: "notice", status: "title", title: stringField(line, "title") };
-    case "commands_changed":
-      return { kind: "notice", status: "commands", commands: arrayField(line, "commands") };
     case "init":
       return {
         kind: "notice",

@@ -1,5 +1,6 @@
-import type { AgyModelEntry, AgyRoster, JsonRecord } from "../acp/acp.types.ts";
+import type { AgyModelEntry, JsonRecord } from "../acp/acp.types.ts";
 import { arrayField, isJsonRecord, stringField } from "../acp/acp-json.policy.ts";
+import type { CodexRoster } from "./codex.types.ts";
 
 /*
  * Pure protocol translation between Claude Desktop stream-json and `codex app-server` v2: model naming
@@ -21,7 +22,7 @@ function desktopCodexModelOf(upstream: string, prefix: string = CODEX_MODEL_PREF
 /** Resolves a Desktop Codex model id (`claude-oai--6.2-sol[1m]`) to the upstream Codex model name. */
 function upstreamCodexModelOf(
   desktopModel: string | undefined,
-  roster: AgyRoster,
+  roster: CodexRoster,
   prefix: string = CODEX_MODEL_PREFIX,
 ): string | undefined {
   if (desktopModel === undefined || desktopModel.length === 0) {
@@ -67,8 +68,8 @@ function modelEntryOf(entry: JsonRecord): AgyModelEntry | undefined {
   };
 }
 
-/** Parses `codex app-server`'s `model/list` response into the shared `AgyRoster` shape. */
-function codexRosterOf(result: JsonRecord): AgyRoster {
+/** Parses `codex app-server`'s `model/list` response into the shared `CodexRoster` shape. */
+function codexRosterOf(result: JsonRecord): CodexRoster {
   const models: AgyModelEntry[] = [];
   let current: string | undefined;
   for (const entry of arrayField(result, "data").filter(isJsonRecord)) {

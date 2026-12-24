@@ -1,22 +1,14 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  type FakeAgy,
-  findControlReply,
-  ROSTER_RESULT,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, WakeupTranscriptStep, WakeupWatcher, WakeupWatchPort } from "./acp.types.ts";
+import type { AgentAnswer, WakeupTranscriptStep, WakeupWatcher, WakeupWatchPort } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
 
 /*
- * Behavior test for mid-turn transcript flushing when `agy acp` holds `session/prompt` open while a
+ * Behavior test for mid-turn transcript flushing when `agy` holds the prompt unanswered while a
  * background command runs: verifies the watcher stays unpaused, intermediate `PLANNER_RESPONSE` text flushes
  * immediately to Desktop and Claude JSONL without emitting `result` early, and `session_state_changed` wraps
  * the user turn cleanly.
@@ -62,14 +54,14 @@ function createMidTurnWakeupPort(): {
   };
 }
 
-function createLongPromptAgy(promptGate: PromiseWithResolvers<AcpAnswer>): FakeAgy {
+function createLongPromptAgy(promptGate: PromiseWithResolvers<AgentAnswer>): FakeAgy {
   return createFakeAgy((method, _params, self) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       self.emit(
-        updateEnvelope({
+        updateOf({
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text: "Waiting for the remote suite on mac." },
         }),
@@ -112,7 +104,7 @@ async function emitMidTurnCompletionSteps(
     summary: "All tests passed.",
   });
   agy.emit(
-    updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Mac passed." } }),
+    updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Mac passed." } }),
   );
   await waitUntil(() => harness.emitted.some((line) => JSON.stringify(line).includes("Mac passed.")));
   wakeup.emit({
@@ -125,8 +117,8 @@ async function emitMidTurnCompletionSteps(
   });
 }
 
-test("flushes intermediate PLANNER_RESPONSE and background task mid-turn while session/prompt stays open", async () => {
-  const promptGate = Promise.withResolvers<AcpAnswer>();
+test("flushes intermediate PLANNER_RESPONSE and background task mid-turn while the prompt stays unanswered", async () => {
+  const promptGate = Promise.withResolvers<AgentAnswer>();
   const agy = createLongPromptAgy(promptGate);
   const wakeup = createMidTurnWakeupPort();
   const harness = createSessionHarness({
@@ -178,7 +170,7 @@ test("flushes intermediate PLANNER_RESPONSE and background task mid-turn while s
 });
 
 test("Desktop gets the wait match even when the task banner fills the preview and agy clips the status", async () => {
-  const promptGate = Promise.withResolvers<AcpAnswer>();
+  const promptGate = Promise.withResolvers<AgentAnswer>();
   const wakeup = createMidTurnWakeupPort();
   const harness = createSessionHarness({
     argv: [],

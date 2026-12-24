@@ -36,8 +36,8 @@ import type { DiscoveredSkills } from "./acp-skills.types.ts";
  * folder's `.claude/skills` and `.agents/skills` from the session's folder up to the repository root, which belong
  * to the project, and `.claude/commands/*.md` along the same walk. The startup index is computed with the catalog,
  * leaving out the workspace `.agents/skills` that `agy` reads itself. Missing folders contribute nothing, and so
- * does any the catalog's resolver refuses (with `--agy-reads=off`, everything in `agy`'s tree, a configured plugin
- * there included, or one a link leads into).
+ * does any the catalog's resolver refuses (everything in `agy`'s tree, a configured plugin there included, or one a
+ * link leads into).
  */
 
 const MANIFEST_FILE = "manifest.json";

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createFakeAgy } from "../acp/_acp-fake.ts";
+import { createFakeRpc } from "../codex/_codex-fake-rpc.ts";
 import { BRIEF, CODEX, inputOf, launchArgsOn, onSession, SET_FABLE, typed } from "./_pipe-clear-scene.ts";
 import { beforeReset, control, feedThrough, type Scene } from "./_pipe-drain-scene.ts";
 import { attachCodex } from "./_pipe-live-codex.ts";
@@ -10,8 +10,8 @@ const BODY = 160_000;
 const SPLIT = 85_000;
 const TASK = "queued personal message";
 
-function backend(called: string[]): ReturnType<typeof createFakeAgy> {
-  return createFakeAgy((method, params) => {
+function backend(called: string[]): ReturnType<typeof createFakeRpc> {
+  return createFakeRpc((method, params) => {
     if (method.startsWith("thread/")) {
       return { kind: "result", result: { thread: { id: "fixture" } } };
     }

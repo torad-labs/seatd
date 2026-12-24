@@ -1,12 +1,6 @@
 import { hostProcesses } from "../composition/platform.ts";
-import {
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  type FakeAgy,
-  ROSTER_RESULT,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+import { createLineStream, createSessionHarness } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { interruptOver, sayOver, stopOver, type Turns, type Wire } from "./_acp-launch-session-wire.ts";
 import { here } from "./_acp-launch-stops-scene.ts";
@@ -21,11 +15,12 @@ import {
 } from "./_acp-launch-witness-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import { beganStep } from "./_acp-wakeup-reports-scene.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { type WitnessLaunches, witnessLaunchesOf } from "./acp-command-stop.adapter.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { launchBindingsOf } from "./acp-launch-bindings.adapter.ts";
 import { runAcpSession } from "./acp-session.service.ts";
+import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
  * A session over one launch-witness scene (`_acp-launch-witness-scene.ts`), driven as `agy` answers its calls: the
@@ -87,11 +82,11 @@ function servingAgy(
   options: { readonly turns: Turns; readonly witnessDir: string; log(line: string): void },
 ): FakeAgy {
   const agy = createFakeAgy(async (method) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
-      const turn = Promise.withResolvers<AcpAnswer>();
+    if (method === "prompt") {
+      const turn = Promise.withResolvers<AgentAnswer>();
       options.turns.push(turn);
       return await turn.promise;
     }
@@ -177,8 +172,8 @@ async function inSessionScene(
   });
 }
 
-function commandRun(callId: string, command = COMMAND): JsonRecord {
-  return updateEnvelope({
+function commandRun(callId: string, command = COMMAND): AgyNews {
+  return updateOf({
     sessionUpdate: "tool_call",
     toolCallId: callId,
     name: "run_command",
@@ -188,8 +183,8 @@ function commandRun(callId: string, command = COMMAND): JsonRecord {
   });
 }
 
-function commandEnd(callId: string, text: string): JsonRecord {
-  return updateEnvelope({
+function commandEnd(callId: string, text: string): AgyNews {
+  return updateOf({
     sessionUpdate: "tool_call_update",
     toolCallId: callId,
     status: "completed",

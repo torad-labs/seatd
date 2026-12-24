@@ -1,19 +1,16 @@
 import { expect, test } from "bun:test";
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
-  type FakeAgy,
   findControlReply,
-  ROSTER_RESULT,
   type SessionHarness,
-  updateEnvelope,
 } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { backgroundTheSuite, createSteerableAgy, startTurn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -32,16 +29,16 @@ interface Scene {
   readonly stdin: ReturnType<typeof createLineStream>;
   readonly running: Promise<void>;
   /** Ends the prompt `agy` is answering. */
-  readonly answer: PromiseWithResolvers<AcpAnswer>;
+  readonly answer: PromiseWithResolvers<AgentAnswer>;
 }
 
 async function startSession(): Promise<Scene> {
-  const answer = Promise.withResolvers<AcpAnswer>();
+  const answer = Promise.withResolvers<AgentAnswer>();
   const agy = createFakeAgy(async (method) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       return await answer.promise;
     }
     return { kind: "result", result: {} };
@@ -79,7 +76,7 @@ function statusesSinceWorkBegan(harness: SessionHarness): readonly boolean[] {
 /** `agy` starts work nobody asked for just now, as it does when a background task of its own reports back. */
 async function agyStartsWorkOfItsOwn(scene: Scene): Promise<void> {
   scene.agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "agent_thought_chunk",
       content: { type: "text", text: "The build finished; reading its output." },
     }),
@@ -89,7 +86,7 @@ async function agyStartsWorkOfItsOwn(scene: Scene): Promise<void> {
 }
 
 async function promptReachesAgy(scene: Scene): Promise<void> {
-  await waitUntil(() => scene.agy.calls.some((call) => call.method === "session/prompt"));
+  await waitUntil(() => scene.agy.calls.some((call) => call.method === "prompt"));
   await waitUntil(() => toldToDesktop(scene.harness) === "running");
   // Every record write the turn's start asked for has landed.
   await Bun.sleep(0);
@@ -128,34 +125,36 @@ test("a message to a resting session marks the record busy for the turn and idle
 });
 
 test("a prompt answered by an agy started again after the first died keeps the session record busy", async () => {
-  const answer = Promise.withResolvers<AcpAnswer>();
+  const answer = Promise.withResolvers<AgentAnswer>();
   const died = createFakeAgy((method) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       return { kind: "ended" };
     }
     return { kind: "result", result: {} };
   });
   const startedAgain = createFakeAgy(async (method) => {
-    if (method === "session/resume" || method === "session/new") {
+    if (method === "reopen" || method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       return await answer.promise;
     }
     return { kind: "result", result: {} };
   });
   const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy: died });
   const spawned = [died, startedAgain];
-  const startAgy = (): Promise<{ readonly connection: FakeAgy["connection"]; readonly reason: string }> =>
-    Promise.resolve({ connection: (spawned.shift() ?? startedAgain).connection, reason: "" });
+  const startAgy = (): { readonly connection: FakeAgy["connection"]; readonly reason: string } => ({
+    connection: (spawned.shift() ?? startedAgain).connection,
+    reason: "",
+  });
   const stdin = createLineStream();
   const running = runAcpSession({ ...harness.deps, startAgy }, stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Hello" } });
-  await waitUntil(() => startedAgain.calls.some((call) => call.method === "session/prompt"));
+  await waitUntil(() => startedAgain.calls.some((call) => call.method === "prompt"));
   await Bun.sleep(0);
   expect(toldToDesktop(harness)).toBe("running");
   expect(statusesSinceWorkBegan(harness)).not.toContain(false);
@@ -168,15 +167,15 @@ test("a prompt answered by an agy started again after the first died keeps the s
 });
 
 test("work agy starts on its own while a turn that ended at its reply is still closing keeps Desktop told working", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => firstPrompt.promise);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   // The turn's last look at agy's transcript takes time, as a real read does.
   const finishLook = world.wakeup.holdLooks();
   backgroundTheSuite(world);
   await Bun.sleep(SETTLE_MS);
   agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "agent_thought_chunk",
       content: { type: "text", text: "The suite reported; reading it." },
     }),
@@ -189,7 +188,7 @@ test("work agy starts on its own while a turn that ended at its reply is still c
 
   // agy's own turn ends at its reply, and only then does the session rest.
   const reply = "The mac suite passed.";
-  agy.emit(updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } }));
+  agy.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } }));
   world.wakeup.emit({ kind: "planner", thinking: "", content: reply, toolCalls: [], usage: undefined });
   await waitUntil(() => toldToDesktop(world.harness) === "idle");
   await waitUntil(() => recordSaysBusy(world.harness) === false);

@@ -39,9 +39,9 @@ describe("multi-call binary dispatch", () => {
   });
 
   test("dispatches subcommands when invoked as seatd or /proc/<pid>/exe and falls back to seatd CLI", () => {
-    expect(resolveMulticallDispatch({ argv0: "/proc/4210/exe", args: ["pipe", "--acp"] })).toEqual({
+    expect(resolveMulticallDispatch({ argv0: "/proc/4210/exe", args: ["pipe", "--agy"] })).toEqual({
       applet: "pipe",
-      args: ["--acp"],
+      args: ["--agy"],
     });
     expect(resolveMulticallDispatch({ argv0: "seatd", args: ["daemon", "--seat-reader"] })).toEqual({
       applet: "daemon",

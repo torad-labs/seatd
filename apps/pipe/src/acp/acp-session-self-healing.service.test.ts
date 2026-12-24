@@ -1,57 +1,37 @@
 import { expect, test } from "bun:test";
+import { ARGON, loseAgy, NEON } from "./_acp-adopt-helpers.ts";
+import { askedOf } from "./_acp-config-scene.ts";
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
-  type FakeAgy,
   findControlReply,
   findMcpRequestId,
-  ROSTER_RESULT,
-  updateEnvelope,
 } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { countedWakeup } from "./_acp-interaction-edges.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonValue, SdkMessageForwarder } from "./acp.types.ts";
-import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import type { AcpMcpServer, AcpSessionDeps, AgentAnswer, SdkMessageForwarder } from "./acp.types.ts";
+import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
- * Self-healing tests for `seatd-pipe --acp`: unknown incoming ACP requests refused with -32601, bounded SDK MCP
- * forward timeouts, manifest rollback on refused MCP refresh, transparent dead-`agy` auto-revival for prompts,
- * controls (`set_model`, `apply_flag_settings`, `set_permission_mode`), and MCP operations (`mcp_set_servers`,
- * `mcp_reconnect`, re-`initialize`).
+ * Self-healing tests for `seatd-pipe --agy`: bounded SDK MCP forward timeouts, manifest rollback on a server change
+ * that could not be made, and another `agy` started when one is lost, for messages, controls (`set_model`) and MCP
+ * operations (`mcp_set_servers`, `mcp_reconnect`).
  */
 
-const JSON_RPC_METHOD_NOT_FOUND = -32_601;
 const JSON_RPC_INTERNAL_ERROR = -32_603;
+const NEON_ARG = `--model=${NEON}`;
 const SHORT_MCP_TIMEOUT_MS = 25;
-const UNKNOWN_REQ_ID = 77;
 const MCP_RPC_ID = 19;
 
-test("a hung MCP forward does not block ACP refusals and times out with a Desktop cancel", async () => {
-  const refused: { readonly id: JsonValue; readonly code: number; readonly message: string }[] = [];
+test("an MCP call Desktop never answers fails as timed out, and Desktop is told to drop it", async () => {
   let forward: SdkMessageForwarder | undefined;
-  const agy = createFakeAgy((method) => {
-    if (method === "session/new") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    return { kind: "result", result: {} };
-  });
-  const baseConnection = agy.connection;
-  const wrapped: FakeAgy = {
-    ...agy,
-    connection: {
-      ...baseConnection,
-      refuse: (id: JsonValue, options: { readonly code: number; readonly message: string }): boolean => {
-        refused.push({ id, code: options.code, message: options.message });
-        return baseConnection.refuse(id, options);
-      },
-    },
-  };
+  const agy = recoveringAgent("none");
   const harness = createSessionHarness({
-    argv: ["--model=claude-antigravity--gem-4-neon"],
-    agy: wrapped,
+    argv: [NEON_ARG],
+    agy,
     onBridgeForward: (fn: SdkMessageForwarder): void => {
       forward = fn;
     },
@@ -66,20 +46,11 @@ test("a hung MCP forward does not block ACP refusals and times out with a Deskto
     method: "tools/call",
     params: {},
   });
-  agy.emit({ jsonrpc: "2.0", id: UNKNOWN_REQ_ID, method: "future/new_request", params: {} });
-  await waitUntil(() => refused.length === 1);
   const reply = await pending;
   const forwardedId = findMcpRequestId(harness.emitted);
   stdin.end();
   await running;
 
-  expect(refused).toEqual([
-    {
-      id: UNKNOWN_REQ_ID,
-      code: JSON_RPC_METHOD_NOT_FOUND,
-      message: "Unsupported ACP request method: future/new_request",
-    },
-  ]);
   expect(reply).toMatchObject({
     jsonrpc: "2.0",
     id: MCP_RPC_ID,
@@ -93,20 +64,19 @@ test("a hung MCP forward does not block ACP refusals and times out with a Deskto
   );
 });
 
-function recoveringAgent(failure: "prompt" | "model" | "none"): ReturnType<typeof createFakeAgy> {
-  return createFakeAgy((method, params, self) => {
-    if (method === "session/new" || method === "session/resume") {
+/** An `agy` that answers each message, or is lost with the first one it is given. */
+function recoveringAgent(failure: "prompt" | "none"): FakeAgy {
+  return createFakeAgy((method, _params, self) => {
+    if (method === "open" || method === "reopen") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (failure === "model" && method === "session/set_config_option" && params.value === "gemini-4-argon") {
-      return { kind: "ended" };
-    }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       if (failure === "prompt") {
+        self.closeIncoming();
         return { kind: "ended" };
       }
       self.emit(
-        updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "revived" } }),
+        updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "revived" } }),
       );
       return { kind: "result", result: { stopReason: "end_turn" } };
     }
@@ -114,19 +84,19 @@ function recoveringAgent(failure: "prompt" | "model" | "none"): ReturnType<typeo
   });
 }
 
-test("revival retries the unanswered prompt with its guidance, then restores model and effort on a second exit", async () => {
+test("an agy lost with a message has it given again, with the same instructions, to an agy at the settings chosen before and after", async () => {
   const first = recoveringAgent("prompt");
-  const retry = recoveringAgent("model");
+  const retry = recoveringAgent("none");
   const replacement = recoveringAgent("none");
   const connections = [first.connection, retry.connection, replacement.connection];
   const harness = createSessionHarness({
-    argv: ["--model=claude-antigravity--gem-4-neon"],
+    argv: [NEON_ARG],
     agy: first,
     claudeMemory: [{ path: "/home/u/.claude/CLAUDE.md", type: "User", text: "Keep calm." }],
   });
   const deps = {
     ...harness.deps,
-    startAgy: () => Promise.resolve({ connection: connections.shift(), reason: "no more children" }),
+    startAgy: () => ({ connection: connections.shift(), reason: "no more children" }),
   };
   const stdin = createLineStream();
   const running = runAcpSession(deps, stdin.iterable);
@@ -136,105 +106,120 @@ test("revival retries the unanswered prompt with its guidance, then restores mod
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Hello" } });
   await waitUntil(() => harness.emitted.some((line) => line.type === "result"));
-  stdin.push(controlLine("model-1", { subtype: "set_model", model: "claude-antigravity--gem-4-argon" }));
+  await loseAgy(harness, retry);
+  stdin.push(controlLine("model-1", { subtype: "set_model", model: ARGON }));
+  await waitUntil(() => findControlReply(harness.emitted, "model-1") !== undefined, "the model's answer");
+  stdin.push({ type: "user", uuid: "u-2", message: { role: "user", content: "Go on" } });
+  await waitUntil(() => harness.emitted.filter((line) => line.type === "result").length === 2);
   stdin.end();
   await running;
 
   expect(findControlReply(harness.emitted, "effort-pre")).toMatchObject({ response: { subtype: "success" } });
   expect(findControlReply(harness.emitted, "model-1")).toMatchObject({ response: { subtype: "success" } });
-  const prompts = first.calls.filter((call) => call.method === "session/prompt");
-  expect(prompts).toHaveLength(1);
-  const retried = retry.calls.filter((call) => call.method === "session/prompt");
-  expect(retried).toHaveLength(1);
-  expect(JSON.stringify(retried[0]?.params.prompt)).toContain("Keep calm.");
-  expect(JSON.stringify(retried[0]?.params.prompt)).toContain("Hello");
-  expect(replacement.calls.some((call) => call.method === "session/prompt")).toBe(false);
+  expect([first, retry, replacement].map(wordsGiven)).toEqual([["Hello"], ["Hello"], ["Go on"]]);
+  for (const agy of [first, retry, replacement]) {
+    expect(agy.briefs.at(-1)).toContain("Keep calm.");
+    expect(askedOf(agy, "effort").at(-1)).toBe("high");
+  }
+  expect(askedOf(retry, "model").at(-1)).toBe("gemini-4-neon");
+  expect(askedOf(replacement, "model").at(-1)).toBe("gemini-4-argon");
   const results = harness.emitted.filter((line) => line.type === "result");
-  expect(results.map((line) => line.is_error)).toEqual([false]);
-  expect(replacement.calls).toContainEqual({
-    method: "session/set_config_option",
-    params: { sessionId: "agy-sess-1", configId: "thought_level", value: "high" },
-  });
-  expect(replacement.calls).toContainEqual({
-    method: "session/set_config_option",
-    params: { sessionId: "agy-sess-1", configId: "model", value: "gemini-4-argon" },
-  });
+  expect(results.map((line) => line.is_error)).toEqual([false, false]);
 });
 
-for (const subtype of ["mcp_reconnect", "mcp_set_servers"]) {
-  test(`a closed agent cannot acknowledge ${subtype} while its final transcript is held`, async () => {
-    const prompt = Promise.withResolvers<AcpAnswer>();
-    const resume = Promise.withResolvers<AcpAnswer>();
-    const agy = createFakeAgy((method) => {
-      if (method === "session/new") {
-        return { kind: "result", result: ROSTER_RESULT };
-      }
-      if (method === "session/prompt") {
-        return prompt.promise;
-      }
-      if (method === "session/resume") {
-        return resume.promise;
-      }
-      return { kind: "result", result: {} };
-    });
-    const { wakeup, looks } = countedWakeup();
-    const harness = createSessionHarness({ argv: [], agy, wakeupWatch: wakeup.port });
-    let isFirst = true;
-    const stdin = createLineStream();
-    const running = runAcpSession(
-      {
-        ...harness.deps,
-        startAgy: () => {
-          if (isFirst) {
-            isFirst = false;
-            return Promise.resolve({ connection: agy.connection, reason: "" });
-          }
-          return Promise.resolve({ connection: undefined, reason: "replacement unavailable" });
-        },
-      },
-      stdin.iterable,
+/** What the person said, message by message, as `agy` was given it. */
+function wordsGiven(agy: FakeAgy): readonly string[] {
+  return agy.calls
+    .filter((call) => call.method === "prompt")
+    .map((call) =>
+      arrayField(call.params, "prompt")
+        .filter(isJsonRecord)
+        .map((block) => stringField(block, "text") ?? "")
+        .join(""),
     );
-    stdin.push({ type: "user", uuid: "open", seatdInbox: true, message: { role: "user", content: "start" } });
-    await waitUntil(() => agy.calls.some((call) => call.method === "session/prompt"));
+}
+
+test.each(["mcp_reconnect", "mcp_set_servers"])(
+  "with agy lost and none to replace it, %s is answered as an error that says why",
+  async (subtype) => {
+    const agy = recoveringAgent("none");
+    const connections = [agy.connection];
+    const harness = createSessionHarness({ argv: [NEON_ARG], agy });
+    const deps = {
+      ...harness.deps,
+      startAgy: () => ({ connection: connections.shift(), reason: "replacement unavailable" }),
+    };
+    const stdin = createLineStream();
+    const running = runAcpSession(deps, stdin.iterable);
+    stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Hello" } });
+    await waitUntil(() => harness.emitted.some((line) => line.type === "result"));
+    await loseAgy(harness, agy);
     stdin.push(controlLine("refresh", { subtype, sdkMcpServers: ["qnew"], serverName: "qnew" }));
-    await waitUntil(() => agy.calls.some((call) => call.method === "session/resume"));
-    const release = wakeup.holdLooks();
-    const before = looks();
-    agy.closeIncoming();
-    prompt.resolve({ kind: "ended" });
-    resume.resolve({ kind: "ended" });
-    await waitUntil(() => looks() > before, "the dying agent's final poll");
-    release();
     await waitUntil(() => findControlReply(harness.emitted, "refresh") !== undefined);
     stdin.end();
     await running;
     expect(findControlReply(harness.emitted, "refresh")).toMatchObject({
       response: { subtype: "error", error: expect.stringContaining("replacement unavailable") },
     });
-  });
-}
+  },
+);
 
-test("rolls back manifests on refused mcp_set_servers and returns error when revival fails on ended reconnect", async () => {
-  let resumeBehavior: AcpAnswer = { kind: "refused", code: JSON_RPC_INTERNAL_ERROR, message: "nope" };
-  const agy = createFakeAgy((method) => {
-    if (method === "session/new") {
-      return { kind: "result", result: ROSTER_RESULT };
+test("servers changed while a lost agy's transcript is still read to its end are those the next agy starts with", async () => {
+  const prompt = Promise.withResolvers<AgentAnswer>();
+  const lost = createFakeAgy((method) => {
+    if (method === "prompt") {
+      return prompt.promise;
     }
-    if (method === "session/resume") {
-      return resumeBehavior;
-    }
-    return { kind: "result", result: {} };
+    return { kind: "result", result: ROSTER_RESULT };
   });
-  let spawns = 0;
-  const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy });
+  const connections = [lost.connection, recoveringAgent("none").connection];
+  const { wakeup, looks } = countedWakeup();
+  const harness = createSessionHarness({ argv: [NEON_ARG], agy: lost, wakeupWatch: wakeup.port });
+  const registeredAtStart: (readonly string[])[] = [];
   const deps = {
     ...harness.deps,
     startAgy: () => {
-      spawns += 1;
-      if (spawns === 1) {
-        return Promise.resolve({ connection: agy.connection, reason: "" });
-      }
-      return Promise.resolve({ connection: undefined, reason: "agy binary unavailable" });
+      registeredAtStart.push((harness.registrations.at(-1) ?? []).map((server) => server.name));
+      return { connection: connections.shift(), reason: "no more children" };
+    },
+  };
+  const stdin = createLineStream();
+  const running = runAcpSession(deps, stdin.iterable);
+  // A message that is not the person's own is not given again, so its turn ends with the lost agy's last look.
+  stdin.push({ type: "user", uuid: "u-1", seatdInbox: true, message: { role: "user", content: "Hello" } });
+  await waitUntil(() => lost.calls.some((call) => call.method === "prompt"));
+  const release = wakeup.holdLooks();
+  const before = looks();
+  lost.closeIncoming();
+  prompt.resolve({ kind: "ended" });
+  await waitUntil(() => looks() > before, "the lost agy's last look");
+  stdin.push(controlLine("refresh", { subtype: "mcp_set_servers", sdkMcpServers: ["qnew"] }));
+  release();
+  await waitUntil(() => findControlReply(harness.emitted, "refresh") !== undefined);
+  stdin.push({ type: "user", uuid: "u-2", message: { role: "user", content: "Go on" } });
+  await waitUntil(() => harness.emitted.filter((line) => line.type === "result").length === 2);
+  stdin.end();
+  await running;
+
+  expect(findControlReply(harness.emitted, "refresh")).toMatchObject({
+    response: { subtype: "success", response: { added: ["qnew"] } },
+  });
+  expect(registeredAtStart).toEqual([[], ["qnew"]]);
+});
+
+test("a server change that cannot be registered is an error and leaves the servers as they were", async () => {
+  const agy = recoveringAgent("none");
+  const harness = createSessionHarness({ argv: [NEON_ARG], agy });
+  const folder: { isFull: boolean } = { isFull: false };
+  const deps: AcpSessionDeps = {
+    ...harness.deps,
+    agyRegistration: {
+      write: (servers: readonly AcpMcpServer[]): void => {
+        if (folder.isFull) {
+          throw new Error("no space left on device");
+        }
+        harness.deps.agyRegistration.write(servers);
+      },
     },
   };
   const stdin = createLineStream();
@@ -246,22 +231,19 @@ test("rolls back manifests on refused mcp_set_servers and returns error when rev
       sdkMcpServerManifests: wireObject([["qdesk", { toolsListResult: { tools: [{ name: "keep_me" }] } }]]),
     }),
   );
+  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Hello" } });
+  await waitUntil(() => harness.emitted.some((line) => line.type === "result"));
+  folder.isFull = true;
   stdin.push(controlLine("set-refuse", { subtype: "mcp_set_servers", sdkMcpServers: ["qnew"] }));
-  await waitUntil(() => findControlReply(harness.emitted, "set-refuse") !== undefined);
   stdin.push(controlLine("status-after-refuse", { subtype: "mcp_status" }));
   await waitUntil(() => findControlReply(harness.emitted, "status-after-refuse") !== undefined);
-  resumeBehavior = { kind: "ended" };
-  stdin.push(controlLine("rec-dead", { subtype: "mcp_reconnect", serverName: "qdesk" }));
-  await waitUntil(() => findControlReply(harness.emitted, "rec-dead") !== undefined);
   stdin.end();
   await running;
 
-  expect(findControlReply(harness.emitted, "set-refuse")).toMatchObject({ response: { subtype: "error" } });
-  const statusBody = recordField(
-    recordField(findControlReply(harness.emitted, "status-after-refuse"), "response"),
-    "response",
-  );
-  expect(JSON.stringify(statusBody)).toContain("keep_me");
-  const recReply = findControlReply(harness.emitted, "rec-dead");
-  expect(stringField(recordField(recReply, "response"), "subtype")).toBe("error");
+  expect(findControlReply(harness.emitted, "set-refuse")).toMatchObject({
+    response: { subtype: "error", error: expect.stringContaining("no space left on device") },
+  });
+  const status = JSON.stringify(findControlReply(harness.emitted, "status-after-refuse"));
+  expect(status).toContain("keep_me");
+  expect(status).not.toContain("qnew");
 });

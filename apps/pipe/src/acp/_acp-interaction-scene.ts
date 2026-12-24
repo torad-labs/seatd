@@ -2,17 +2,15 @@ import {
   controlLine,
   createLineStream,
   createSessionHarness,
-  type FakeAgy,
   findControlReply,
   type LineStream,
-  ROSTER_SESSION_ID,
   type SessionHarness,
-  updateEnvelope,
 } from "./_acp-fake.ts";
+import { askOf, createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import type { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
-import { countedWakeup, sceneWires, scriptedAgy } from "./_acp-interaction-edges.ts";
+import { countedWakeup, sceneWires } from "./_acp-interaction-edges.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, AcpSessionDeps, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
+import type { AcpSessionDeps, AgentAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import type { InteractionFact, TurnEndedFact } from "./acp-interaction.types.ts";
 import { isInteractionFact } from "./acp-interaction-kinds.policy.ts";
 import type { InteractionObserver, SessionFact, WorkFact } from "./acp-interaction-work.types.ts";
@@ -21,8 +19,8 @@ import { runAcpSession } from "./acp-session.service.ts";
 
 /** The real session, scripted agent edges, and an ordered record of facts and frames. */
 const MODEL = "--model=claude-antigravity--gem-4-neon";
-const END_TURN: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
-const CANCELLED: AcpAnswer = { kind: "result", result: { stopReason: "cancelled" } };
+const END_TURN: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
+const CANCELLED: AgentAnswer = { kind: "result", result: { stopReason: "cancelled" } };
 const IDLE_MS = 5;
 const READ_NOTE =
   "<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-21T10:15:01-06:00.\n</ADDITIONAL_METADATA>";
@@ -47,8 +45,11 @@ interface InteractionScene {
   readonly running: Promise<void>;
   readonly wakeup: ReturnType<typeof createFakeWakeupWatch>;
   readonly seen: Seen[];
-  /** The answer each `session/prompt` waits on, in the order `agy` was given them, across every `agy`. */
-  readonly prompts: PromiseWithResolvers<AcpAnswer>[];
+  /**
+   * The answer each prompt waits on, in the order `agy` was given them, across every `agy`: the turn's, so prompts
+   * given in one turn share it.
+   */
+  readonly prompts: PromiseWithResolvers<AgentAnswer>[];
   /** How many times the bridge looked at the transcript before a turn's end. */
   looks(): number;
 }
@@ -58,7 +59,6 @@ interface SceneOptions {
   readonly isObserved?: boolean;
   /** How many `agy`s the bridge may start, one after another; one unless given. */
   readonly agyCount?: number;
-  readonly canSteerTurns?: boolean;
   /** How many times `agy` can be started before no start of it works any more; always unless given. */
   readonly workingStarts?: number;
   /** A start that does not work throws, rather than saying why. */
@@ -71,14 +71,34 @@ interface SceneOptions {
   readonly readAgyUsage?: AcpSessionDeps["readAgyUsage"];
   /** An adapter runs the session, so what is written to it are actions and what it writes is its record. */
   readonly isRecorded?: boolean;
-  /** What the agent says of itself as it starts; what `agy` does unless given. */
-  readonly hello?: JsonRecord;
+}
+
+/** An `agy` whose every turn waits for the test's answer; a prompt given meanwhile goes in the same turn. */
+function scriptedAgy(prompts: PromiseWithResolvers<AgentAnswer>[]): FakeAgy {
+  let turn: PromiseWithResolvers<AgentAnswer> | undefined;
+  const over = (): void => {
+    turn = undefined;
+  };
+  return createFakeAgy((method: string): Promise<AgentAnswer> | AgentAnswer => {
+    if (method === "open" || method === "reopen") {
+      return { kind: "result", result: ROSTER_RESULT };
+    }
+    if (method !== "prompt") {
+      return { kind: "result", result: {} };
+    }
+    if (turn === undefined) {
+      turn = Promise.withResolvers<AgentAnswer>();
+      void turn.promise.then(over, over);
+    }
+    prompts.push(turn);
+    return turn.promise;
+  });
 }
 
 async function interactionScene(options: SceneOptions = {}): Promise<InteractionScene> {
   const seen: Seen[] = [];
-  const prompts: PromiseWithResolvers<AcpAnswer>[] = [];
-  const agys = Array.from({ length: options.agyCount ?? 1 }, () => scriptedAgy(prompts, options.hello));
+  const prompts: PromiseWithResolvers<AgentAnswer>[] = [];
+  const agys = Array.from({ length: options.agyCount ?? 1 }, () => scriptedAgy(prompts));
   const [first] = agys;
   if (first === undefined) {
     throw new Error("a scene needs an agy");
@@ -94,7 +114,6 @@ async function interactionScene(options: SceneOptions = {}): Promise<Interaction
       ...harness.deps,
       unsolicitedIdleMs: IDLE_MS,
       replySettleMs: IDLE_MS,
-      canSteerTurns: options.canSteerTurns ?? true,
       ...(options.readAgyUsage !== undefined && { readAgyUsage: options.readAgyUsage }),
       writeLine: (line: JsonRecord): void => {
         seen.push({ kind: "frame", line });
@@ -104,13 +123,13 @@ async function interactionScene(options: SceneOptions = {}): Promise<Interaction
       startAgy: () => {
         if (started.count >= (options.workingStarts ?? Number.POSITIVE_INFINITY)) {
           if (options.isFailureThrown === true) {
-            return Promise.reject(new Error("agy binary unavailable"));
+            throw new Error("agy binary unavailable");
           }
-          return Promise.resolve({ connection: undefined, reason: "agy binary unavailable" });
+          return { connection: undefined, reason: "agy binary unavailable" };
         }
         const agy = agys[Math.min(started.count, agys.length - 1)] ?? first;
         started.count += 1;
-        return Promise.resolve({ connection: agy.connection, reason: "" });
+        return { connection: agy.connection, reason: "" };
       },
       ...(options.isObserved !== false && {
         observeInteraction: (fact: SessionFact): void => {
@@ -132,14 +151,9 @@ function send(scene: InteractionScene, uuid: string, more: JsonRecord = {}): voi
   scene.stdin.push({ type: "user", uuid, message: { role: "user", content: `Message ${uuid}` }, ...more });
 }
 
-const barriers = { next: 900 };
-
-/** `agy` asks something the bridge refuses at once: every line `agy` sent before it has been taken in. */
+/** Everything `agy` said so far has been taken in. */
 async function barrier(agy: FakeAgy | undefined): Promise<void> {
-  const id = barriers.next;
-  barriers.next += 1;
-  agy?.emit({ jsonrpc: "2.0", id, method: "future/barrier", params: {} });
-  await waitUntil(() => agy?.replies.some((reply) => reply.id === id) === true, "agy's lines taken in");
+  await waitUntil(() => agy?.isHeard() === true, "agy's words taken in");
 }
 
 /** Desktop asks the bridge something; done once the bridge answered. */
@@ -149,7 +163,7 @@ async function control(scene: InteractionScene, id: string, request: JsonRecord)
 }
 
 function update(agy: FakeAgy | undefined, said: JsonRecord): void {
-  agy?.emit(updateEnvelope(said));
+  agy?.emit(updateOf(said));
 }
 
 function say(agy: FakeAgy | undefined, text: string): void {
@@ -157,12 +171,12 @@ function say(agy: FakeAgy | undefined, text: string): void {
 }
 
 function think(agy: FakeAgy | undefined, text: string): void {
-  agy?.emit(updateEnvelope({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } }));
+  agy?.emit(updateOf({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } }));
 }
 
 function callTool(agy: FakeAgy | undefined, toolCallId: string): void {
   agy?.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call",
       toolCallId,
       title: "List files",
@@ -170,28 +184,16 @@ function callTool(agy: FakeAgy | undefined, toolCallId: string): void {
       status: "pending",
     }),
   );
-  agy?.emit(updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" }));
+  agy?.emit(updateOf({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" }));
 }
 
-function askPermission(agy: FakeAgy | undefined, id: number, toolCallId: string): void {
-  agy?.emit({
-    jsonrpc: "2.0",
-    id,
-    method: "session/request_permission",
-    params: {
-      sessionId: ROSTER_SESSION_ID,
-      toolCall: { toolCallId, title: "Write notes.md", kind: "edit", rawInput: { path: "notes.md" } },
-      options: [
-        { optionId: "allow", kind: "allow_once", name: "Allow" },
-        { optionId: "reject", kind: "reject_once", name: "Reject" },
-      ],
-    },
-  });
+function askPermission(agy: FakeAgy | undefined, toolCallId: string): void {
+  agy?.emit(askOf({ toolCallId, title: "Write notes.md", kind: "edit", rawInput: { path: "notes.md" } }));
 }
 
 /** The step `agy` writes as it reads the `nth` prompt it was given, across every `agy`, in its real shape. */
 function readStep(scene: InteractionScene, nth: number): WakeupTranscriptStep {
-  const calls = scene.agys.flatMap((agy) => agy.calls.filter((call) => call.method === "session/prompt"));
+  const calls = scene.agys.flatMap((agy) => agy.calls.filter((call) => call.method === "prompt"));
   const body = arrayField(calls[nth - 1]?.params, "prompt")
     .filter(isJsonRecord)
     .filter((block) => block.type === "text")

@@ -12,7 +12,7 @@ import {
  */
 
 const PIPE_USAGE =
-  "usage: seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--record DIR] [--events NEW_DIR | --stream-v2 NEW_DIR | --managed-v2 NEW_DIR [--record-program]] [--adapter NAME | --pipe-profile FILE] [--translator NAME] [--harness-map FILE] [--extra-settings PATH]... [--agy-reads=session|off] [--] COMMAND [ARGUMENT ...] | seatd-pipe --terminal [--root PATH] [--group GROUP] -- COMMAND [ARGUMENT ...] | seatd-pipe --subscribe DIR | seatd-pipe --read-v2 DIR [--after SEQ | --range FROM:TO | --snapshot [SEQ]] [--translator NAME] | seatd-pipe --sources-v2 | seatd-pipe --recover-v2 DIR | seatd-pipe adapter test PROFILE RECORDING | seatd-pipe adapter build ADAPTER.ts OUT.js | seatd-pipe translator test PROFILE RECORDING | seatd-pipe --version|-V | seatd-pipe --check [HARNESS|AGENT] [--json] [--keep DIR] [--root DIR] | seatd-pipe --check --status [--json] [--root DIR] | seatd-pipe --check --answer KEPT_RUN [--json] [--root DIR]";
+  "usage: seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--record DIR] [--events NEW_DIR | --stream-v2 NEW_DIR | --managed-v2 NEW_DIR [--record-program]] [--adapter NAME | --pipe-profile FILE] [--translator NAME] [--harness-map FILE] [--extra-settings PATH]... [--] COMMAND [ARGUMENT ...] | seatd-pipe --terminal [--root PATH] [--group GROUP] -- COMMAND [ARGUMENT ...] | seatd-pipe --subscribe DIR | seatd-pipe --read-v2 DIR [--after SEQ | --range FROM:TO | --snapshot [SEQ]] [--translator NAME] | seatd-pipe --sources-v2 | seatd-pipe --recover-v2 DIR | seatd-pipe adapter test PROFILE RECORDING | seatd-pipe adapter build ADAPTER.ts OUT.js | seatd-pipe translator test PROFILE RECORDING | seatd-pipe --version|-V | seatd-pipe --check [HARNESS|AGENT] [--json] [--keep DIR] [--root DIR] | seatd-pipe --check --status [--json] [--root DIR] | seatd-pipe --check --answer KEPT_RUN [--json] [--root DIR]";
 
 interface LauncherOptions {
   name: string | undefined;
@@ -30,7 +30,6 @@ interface LauncherOptions {
   pipeProfile?: string;
   harnessMap: string | undefined;
   extraSettings: string[];
-  agyReads: "session" | "off" | undefined;
   kind?: SeatKind;
   isEphemeral?: boolean;
   tags?: Map<string, string>;
@@ -80,7 +79,6 @@ const DEFAULT_OPTIONS = {
   root: undefined,
   record: undefined,
   harnessMap: undefined,
-  agyReads: undefined,
 };
 
 const TERMINAL_OPTIONS = new Map<string, "help" | "version">([
@@ -165,20 +163,6 @@ function takeOption(
   const classification = takeClassificationOption(taken, { word, value });
   if (classification !== undefined) {
     return classification;
-  }
-  const isJoinedAgyReads = word.startsWith("--agy-reads=");
-  if (word === "--agy-reads" || isJoinedAgyReads) {
-    let mode = value;
-    let words: 1 | typeof OPTION_AND_VALUE = OPTION_AND_VALUE;
-    if (isJoinedAgyReads) {
-      mode = word.slice("--agy-reads=".length);
-      words = 1;
-    }
-    if (mode !== "session" && mode !== "off") {
-      return "usage";
-    }
-    taken.agyReads = mode;
-    return words;
   }
   const key = VALUE_OPTIONS.get(word);
   if (key === undefined && word !== "--extra-settings") {

@@ -12,7 +12,7 @@ import { pipeEscape, pipeHost } from "./composition/platform.ts";
 import {
   ACP_LAUNCH_HOOK_FLAG,
   ACP_LAUNCH_START_FLAG,
-  ACP_MODE_FLAG,
+  AGY_MODE_FLAG,
   CODEX_MODE_FLAG,
 } from "./pipe/pipe-model-launch.policy.ts";
 import { createPipeProcessDeps } from "./pipe/pipe-process.adapter.ts";
@@ -132,8 +132,8 @@ async function runPipeCommand(args: readonly string[]): Promise<number> {
   if (escaped !== undefined) {
     return escaped;
   }
-  if (args[0] === ACP_MODE_FLAG) {
-    startCheckOnAgentChange(args.slice(1));
+  if (args[0] === AGY_MODE_FLAG) {
+    startCheckOnAgentChange();
     return await pipeBindings.runAcp(args.slice(1));
   }
   if (args[0] === CODEX_MODE_FLAG) {

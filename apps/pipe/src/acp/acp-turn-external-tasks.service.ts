@@ -17,7 +17,7 @@ import { emitBackgroundTasksSnapshot } from "./acp-turn-stream.service.ts";
 /** A task started or backgrounded outside its own ToolCard; the card it came from, when one, names the task. */
 interface ExternalTaskRegistration {
   readonly taskId: string;
-  /** A schedule owned by the launcher keeps its row when the ACP connection changes. */
+  /** A schedule owned by the launcher keeps its row when the connection changes. */
   readonly rowId?: string;
   readonly taskType: TrackedTaskKind;
   readonly description: string;

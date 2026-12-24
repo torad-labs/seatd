@@ -5,18 +5,15 @@ import { runModel, unexcused } from "./_acp-session-model-exceptions.ts";
 import type { ModelOp } from "./_acp-session-model-ops.ts";
 
 /*
- * A message typed while `agy` holds a question it has not read and a steer it refused for that reason. The typed
- * message closes the question's card, and closing the last card wakes what waited for it (`closeCard`): the refused
- * steer, tried again once the question is closed, joins the running turn at once, and the typed message after it, as
- * a message typed in place of an answer is meant to. The turn's one result settles all three. Before every card closed
- * through one place, typing over a card woke nothing: both waited for the turn's end and opened the next turn.
+ * A message typed while a question of `agy`'s is open, with a steer already in the turn. The typed message closes the
+ * question's card, and closing the last card wakes what waited for it (`closeCard`): the typed message joins the
+ * running turn at once, as one typed in place of an answer is meant to. The turn's one result settles all three.
  */
 
 const USER: ModelOp = { kind: "user" };
 const UNREAD_ASK: ModelOp = {
   kind: "ask",
-  method: "session/request_permission",
-  isIdReused: false,
+  ask: "leave",
   isUnread: true,
 };
 const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
@@ -47,12 +44,12 @@ function seenIn(trace: Trace): Seen {
   return { given, results };
 }
 
-test("a message typed over the card that refused a steer joins the running turn at once, after that steer", async () => {
-  const found = await runModel([USER, UNREAD_ASK, USER, { kind: "deliver" }, USER, END_TURN, END_TURN], {
+test("a message typed over a card joins the running turn at once, after the steer before it", async () => {
+  const found = await runModel([USER, UNREAD_ASK, USER, { kind: "deliver" }, USER, END_TURN], {
     model: OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL,
     effort: "low",
   });
 
   expect(unexcused(found)).toEqual([]);
-  expect(seenIn(found.trace)).toEqual({ given: [0, 1, 1, 2], results: [0] });
+  expect(seenIn(found.trace)).toEqual({ given: [0, 1, 2], results: [0] });
 });

@@ -31,13 +31,13 @@ import {
 } from "./_acp-fake.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord, SdkMessageForwarder } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord, SdkMessageForwarder } from "./acp.types.ts";
 import { DESKTOP_REQUEST_NAMES } from "./acp-desktop-request-names.policy.ts";
 import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { DECLARED_FEATURE_NAMES, decisionOf, NOTHING_TO_DO } from "./acp-request-decisions.policy.ts";
 
 /*
- * Desktop <-> CLI protocol conformance suite for `seatd-pipe --acp`:
+ * Desktop <-> CLI protocol conformance suite for `seatd-pipe --agy`:
  * - sends every `control_request` the installed Desktop can send (`desktop-requests.json`) and one it never sends, and
  *   checks each is answered in the tier the decision table gives it (`supported`, `rewind_files` partial, `noop`,
  *   `unsupported_request`, and `broken_line` for the name no Desktop sends), verifying response shapes and real side
@@ -129,12 +129,10 @@ function isCommandLifecycle(frame: JsonRecord): boolean {
   return stringField(frame, "type") === "command_lifecycle";
 }
 
-async function replayCorpusThroughAcp(
-  corpus: readonly RecordedProtocolLine[],
-): Promise<readonly JsonRecord[]> {
+async function replayCorpus(corpus: readonly RecordedProtocolLine[]): Promise<readonly JsonRecord[]> {
   let forwardMcp: SdkMessageForwarder | undefined;
   let promptCount = 0;
-  const secondTurnDone = Promise.withResolvers<AcpAnswer>();
+  const secondTurnDone = Promise.withResolvers<AgentAnswer>();
   let harnessRef: SessionHarness | undefined;
   const agy = buildReplayAgy({
     getHarness: (): SessionHarness => {
@@ -187,7 +185,7 @@ async function replayCorpusThroughAcp(
   return harness.emitted;
 }
 
-test("ACP answers every request the installed Desktop can send in the tier its decision gives", async () => {
+test("the session answers every request the installed Desktop can send in the tier its decision gives", async () => {
   const contract = parseProtocolContract(await Bun.file(CONTRACT_PATH).json());
   expect(contract.appToCliControlRequests).toHaveLength(EXPECTED_APP_SUBTYPES);
   expect(contract.appToCliControlRequests.every((name) => INSTALLED_REQUESTS.includes(name))).toBe(true);
@@ -212,11 +210,10 @@ test("ACP answers every request the installed Desktop can send in the tier its d
   expect(actual).toEqual(expected);
   // `stop_task` answered success (its tier above) of this: the task's own shell ended by the stop's signal, alone.
   expect(sweep.stopped).toEqual({ signal: "SIGTERM", isNeighbourRunning: true });
-  expect(sweep.agyMethods).toContain("session/set_config_option:model");
-  expect(sweep.agyMethods).toContain("session/set_config_option:thought_level");
-  expect(sweep.agyMethods).toContain("session/set_mode:");
-  expect(sweep.agyMethods).toContain("session/resume:");
-  expect(sweep.agyMethods).toContain("session/cancel:");
+  const configured = sweep.agyCalls.filter((call) => call.method === "configure").map((call) => call.params);
+  expect(configured).toContainEqual(expect.objectContaining({ model: "gemini-4-argon" }));
+  expect(configured).toContainEqual(expect.objectContaining({ effort: "high" }));
+  expect(sweep.agyCalls.map((call) => call.method)).toContain("stop");
   expect(stringField(recordField(sweep.invalidWaitingReply, "response"), "subtype")).toBe("error");
   expect(sweep.transcriptLines.some((line) => line.includes('"customTitle":"Conformance Check"'))).toBe(true);
 });
@@ -224,7 +221,7 @@ test("ACP answers every request the installed Desktop can send in the tier its d
 test("replays the recorded corpus lifecycle through the AGY adapter and Desktop translator with a clean frame diff", async () => {
   const contract = parseProtocolContract(await Bun.file(CONTRACT_PATH).json());
   const corpus = parseRecordedCorpus(await Bun.file(CORPUS_PATH).text());
-  const emitted = await replayCorpusThroughAcp(corpus);
+  const emitted = await replayCorpus(corpus);
 
   const emittedReport = checkCorpusContract(
     emitted.map((frame) => ({

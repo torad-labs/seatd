@@ -1,17 +1,15 @@
 import { expect, test } from "bun:test";
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
-  type FakeAgy,
   findControlReply,
-  ROSTER_RESULT,
   type SessionHarness,
 } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { INITIALIZE, userLine } from "./_acp-hooks-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -23,7 +21,7 @@ import { runAcpSession } from "./acp-session.service.ts";
  */
 
 const MODEL_ARG = "--model=claude-antigravity--gem-4-neon";
-const TURN_END: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
+const TURN_END: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
 
 /** What Desktop was answered, in order: each request by its id, each message's result by the message's uuid. */
 function answeredOf(emitted: readonly JsonRecord[]): readonly (string | undefined)[] {
@@ -41,7 +39,7 @@ function answeredOf(emitted: readonly JsonRecord[]): readonly (string | undefine
 /** The words of each prompt `agy` was given. */
 function promptsOf(agy: FakeAgy): readonly string[] {
   return agy.calls
-    .filter((call) => call.method === "session/prompt")
+    .filter((call) => call.method === "prompt")
     .map((call) => JSON.stringify(call.params.prompt));
 }
 
@@ -57,11 +55,11 @@ interface HeldOpen {
 async function heldOpenOf(): Promise<HeldOpen> {
   const opens = Promise.withResolvers<void>();
   const agy = createFakeAgy(async (method) => {
-    if (method === "session/new") {
+    if (method === "open") {
       await opens.promise;
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       return TURN_END;
     }
     return { kind: "result", result: {} };
@@ -70,7 +68,7 @@ async function heldOpenOf(): Promise<HeldOpen> {
   const stdin = createLineStream();
   const running = runAcpSession(harness.deps, stdin.iterable);
   stdin.push(INITIALIZE);
-  await waitUntil(() => agy.calls.some((call) => call.method === "session/new"), "agy asked to open");
+  await waitUntil(() => agy.calls.some((call) => call.method === "open"), "agy asked to open");
   return { agy, harness, stdin, running, open: opens.resolve };
 }
 
@@ -84,7 +82,7 @@ test("with nothing running, a message sent now goes ahead of the first message w
   const { agy, harness, stdin, running, open } = await heldOpenOf();
   // A rename is served in its turn from the queue and is neither a change of mode nor of model or effort.
   stdin.push(controlLine("rename-1", { subtype: "rename_session", title: "Renamed first" }));
-  stdin.push(userLine("u-waiting", "the waiting task"));
+  stdin.push(userLine("u-waiting", "the waiting task", { priority: "later" }));
   stdin.push(userLine("u-now", "the urgent task", { priority: "now" }));
   // Answered at once, so every line before it was read while the queue was still held.
   stdin.push(controlLine("version-1", { subtype: "get_binary_version" }));
@@ -102,7 +100,7 @@ test("with nothing running, a message sent now goes ahead of the first message w
 
 test("with nothing running, Send now on a message waiting behind another is applied, and agy is given it first", async () => {
   const { agy, harness, stdin, running, open } = await heldOpenOf();
-  stdin.push(userLine("u-1", "the first task"));
+  stdin.push(userLine("u-1", "the first task", { priority: "later" }));
   stdin.push(userLine("u-2", "the second task"));
   stdin.push(
     controlLine(

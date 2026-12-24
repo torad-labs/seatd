@@ -1,32 +1,27 @@
-import type { AcpConnection, AcpSessionDeps, AcpSessionMapping } from "./acp.types.ts";
-import { DEFAULT_CONTEXT_WINDOW, rosterOfSession } from "./acp-args.policy.ts";
-import { bridgeClientInfoOf } from "./acp-client-info.policy.ts";
-import { agentTraitsOf, unopenedReasonOf, unusableReasonOf } from "./acp-control.policy.ts";
-import { supportsNativeSystemPromptAppend } from "./acp-guidance.policy.ts";
+import type { AcpSessionDeps, AcpSessionMapping, AgyConnection, AgyRoster } from "./acp.types.ts";
+import { desktopModelOf, upstreamModelOf } from "./acp-args.policy.ts";
+import { AGY_SIGN_IN_HINT } from "./acp-control.policy.ts";
+import { describeError } from "./acp-error.policy.ts";
 import type { TurnOutput } from "./acp-interaction-work.types.ts";
-import type { Handshaken, OpenedAcpResult, OpenSessionOptions } from "./acp-open.types.ts";
+import { unwaitedWatchOf } from "./acp-mcp-status.policy.ts";
+import type { McpWatch } from "./acp-mcp-status.types.ts";
+import type { OpenedAcpResult, OpenedAgy, OpenSessionOptions } from "./acp-open.types.ts";
 import { openHandoffOf, unresumedNoteOf } from "./acp-open-handoff.policy.ts";
-import { openOrResumeAcp, resolveInitialModel } from "./acp-open-handshake.service.ts";
 import { drawerOf, emitSystemInit } from "./acp-open-init.service.ts";
-import { configureAndSettle, watchesAtOpen } from "./acp-open-settle.service.ts";
 import { readTranscriptOf, resumedOf } from "./acp-open-transcript.service.ts";
 import { type AgyResume, agyResumeOf } from "./acp-pinned-servers.policy.ts";
 import { lastUserSessionTitle } from "./acp-session-title.service.ts";
 import { lastUuidOfTranscript } from "./acp-transcript.policy.ts";
 
 /*
- * Opens or resumes the underlying `agy acp` session: negotiates capabilities, hands `session/resume` /
- * `session/new` the servers that go over ACP and the session's brief, applies initial model and effort, has `agy`
- * connect the servers of its MCP folder (`acp-open-gate.service.ts`), reads any existing Claude transcript to build
- * a lossy handoff prompt when switching mid-session, and writes Claude's initial `system init` frame and records the
- * session id in `<config>/sessions/<pid>.json`. A failed open closes the agent it started.
+ * Opens the session's `agy`: on the conversation the session map names, or on a new one that is told what the Claude
+ * transcript holds; then writes Claude's `system init` frame and records the session's id in
+ * `<config>/sessions/<pid>.json`. A failed open closes the agent it started.
  */
-
-const ACP_PROTOCOL_VERSION = 1;
 
 /** A failed open stops the agent it started, so no child or stream reader outlives the attempt. */
 function failedOpen(
-  connection: AcpConnection | undefined,
+  connection: AgyConnection | undefined,
   options: { readonly currentModel: string; readonly reason: string },
 ): OpenedAcpResult {
   connection?.close();
@@ -39,113 +34,92 @@ function failedOpen(
 }
 
 /**
- * What the map is told of the servers `agy`'s conversation holds. They are fixed when it is created, so an open that
- * created one says what they are; a resume says it holds none only when the store was read clean just before it, so
- * a later launch that may not read the store (`--agy-reads=off`) resumes it rather than handing it over. Any other
- * resume says nothing, and the map keeps what it knew.
+ * What the map is told of the servers `agy`'s conversation holds. They are fixed when it is created: one made here
+ * holds none, and neither does one whose store was read clean just before it was taken up. Any other says nothing,
+ * and the map keeps what it knew.
  */
-function pinnedServersRecordOf(options: Handshaken): Pick<AcpSessionMapping, "hasPinnedServers"> {
-  if (!options.isResumed) {
-    return { hasPinnedServers: options.sessionOptions.acpServers.length > 0 };
+function pinnedServersRecordOf(opened: OpenedAgy): Pick<AcpSessionMapping, "hasPinnedServers"> {
+  if (opened.isResumed && !opened.hasCleanStore) {
+    return {};
   }
-  if (options.hasCleanStore) {
-    return { hasPinnedServers: false };
-  }
-  return {};
+  return { hasPinnedServers: false };
 }
 
-async function buildLiveSession(deps: AcpSessionDeps, options: Handshaken): Promise<OpenedAcpResult> {
-  const { sessionOptions } = options;
-  const roster = rosterOfSession(options.openResult, DEFAULT_CONTEXT_WINDOW);
-  const { nextModel, chosenModel } = resolveInitialModel(deps, sessionOptions.currentModel, roster);
-  const settled = await configureAndSettle(deps, options, { roster, model: chosenModel });
-  if (settled === undefined || "reason" in settled) {
-    return failedOpen(options.connection, {
-      currentModel: sessionOptions.currentModel,
-      reason: settled?.reason ?? unusableReasonOf({ kind: "ended" }, options.connection.lastWords()),
-    });
-  }
-  const sessionId = options.resumeId ?? sessionOptions.sessionId;
+/**
+ * How each server is watched from this open: `agy` connects those of its MCP folder with its first turn, so they are
+ * pending until then; one `agy`'s own config names is watched as `agy`'s own are, from the process's start.
+ */
+function watchesAtOpen(
+  options: OpenSessionOptions,
+  agyStartedAt: number,
+): { readonly mcpWatches: Map<string, McpWatch>; readonly ownMcpWatch: McpWatch } {
+  const ownMcpWatch = unwaitedWatchOf(agyStartedAt);
+  const inFolder = new Set(options.mcpFolderServers);
+  const pending = { since: agyStartedAt, settledAt: Number.POSITIVE_INFINITY };
+  const mcpWatches = new Map(
+    options.serverNames.map((name): [string, McpWatch] => {
+      if (inFolder.has(name)) {
+        return [name, pending];
+      }
+      return [name, ownMcpWatch];
+    }),
+  );
+  return { mcpWatches, ownMcpWatch };
+}
+
+async function buildLiveSession(deps: AcpSessionDeps, opened: OpenedAgy): Promise<OpenedAcpResult> {
+  const { sessionOptions, connection, agySessionId, currentModel } = opened;
+  const sessionId = opened.resumeId ?? sessionOptions.sessionId;
   const { transcript, text: existingTranscript } =
-    options.existing ?? (await readTranscriptOf(deps, sessionId));
+    opened.existing ?? (await readTranscriptOf(deps, sessionId));
   const lastUuid = lastUuidOfTranscript(existingTranscript);
   const drawer = drawerOf(deps, {
     sessionId,
     transcript,
-    parentSessionId: options.acpSessionId,
+    parentSessionId: agySessionId,
     // A conversation asked for again, by a replacement or a resume, may hold children that finished unseen.
-    isResumedConversation: options.resumeId !== undefined,
-    connection: options.connection,
-    onTurnOutput: (output: TurnOutput): void => sessionOptions.onTurnOutput?.(options.connection, output),
+    isResumedConversation: opened.resumeId !== undefined,
+    connection,
+    onTurnOutput: (output: TurnOutput): void => sessionOptions.onTurnOutput?.(connection, output),
   });
   drawer.setParentUuid(lastUuid);
-  await identifyOpenedSession(deps, options, { sessionId, existingTranscript });
-  const watched = watchesAtOpen(deps, options);
-  const session = { sessionId, acpSessionId: options.acpSessionId, model: nextModel };
-  await emitSystemInit(deps, { ...session, ...watched, sessionOptions });
-  const { pendingHandoff, unansweredPeers } = openHandoffOf(existingTranscript, options);
+  // The title the person gave the session, as the open leaves it for later reads.
+  await sessionOptions.sessionRecord.identify({
+    sessionId,
+    userTitle: lastUserSessionTitle(existingTranscript, deps.now()),
+  });
+  const watched = watchesAtOpen(sessionOptions, opened.agyStartedAt);
+  await emitSystemInit(deps, { sessionId, model: currentModel, ...watched, sessionOptions });
+  const { pendingHandoff, unansweredPeers } = openHandoffOf(existingTranscript, {
+    ...opened,
+    toGive: sessionOptions.toGive(),
+  });
   return {
     live: {
-      connection: options.connection,
-      acpSessionId: options.acpSessionId,
+      connection,
+      agySessionId,
       sessionId,
-      isFreshAgySession: !options.isResumed,
-      hasNativeSystemPromptAppend: options.hasNativeSystemPromptAppend,
+      isFreshAgySession: !opened.isResumed,
       transcript,
       drawer,
-      ...options.traits,
-      roster,
+      roster: opened.roster,
       ...watched,
-      brief: { sent: settled.sentBrief },
-      noticeChars: settled.noticeChars,
       unansweredPeers: new Set(unansweredPeers),
     },
-    currentModel: nextModel,
+    currentModel,
     pendingHandoff,
     // The delivery cursor advances only once the open is adopted; a failed adoption leaves it where it was.
-    sessionMapEntry: {
-      agySessionId: options.acpSessionId,
-      lastSyncedUuid: lastUuid,
-      ...pinnedServersRecordOf(options),
-    },
+    sessionMapEntry: { agySessionId, lastSyncedUuid: lastUuid, ...pinnedServersRecordOf(opened) },
     unusableReason: undefined,
-    effortRefusal: settled.effortRefusal,
   };
 }
 
-/** Records the title the person gave the session, as the open leaves it for later reads. */
-async function identifyOpenedSession(
-  deps: AcpSessionDeps,
-  options: Handshaken,
-  settled: { readonly sessionId: string; readonly existingTranscript: string | undefined },
-): Promise<void> {
-  await options.sessionOptions.sessionRecord.identify({
-    sessionId: settled.sessionId,
-    userTitle: lastUserSessionTitle(settled.existingTranscript, deps.now()),
-  });
-}
-
-/** The brief the handshake gives: none for an agent that takes no appended system prompt, which gets it by prompt. */
-function nativeBriefOf(options: OpenSessionOptions, hasNativeAppend: boolean): string | undefined {
-  if (!hasNativeAppend) {
-    return undefined;
-  }
-  return options.brief();
-}
-
-function logUnresumed(deps: AcpSessionDeps, unresumed: Parameters<typeof unresumedNoteOf>[0]): void {
-  const note = unresumedNoteOf(unresumed);
-  if (note !== undefined) {
-    deps.log(note);
-  }
-}
-
 /**
- * The Claude transcript a resume continues, what the map says of it, and which `agy` conversation is asked for. With
- * the MCP folder, `agy`'s own store is read first, whatever the map says, and a dead launcher's bridge servers are
+ * The Claude transcript a resume continues, what the map says of it, and which `agy` conversation is asked for.
+ * `agy`'s own store is read first, whatever the map says, and a dead launcher's bridge servers are
  * taken out of it; a conversation the store shows clean is resumed, going on with its own context
  * (`hasCleanStore`). When the store cannot be read or made clean, the map decides as before: a conversation it says
- * holds none (such as one an earlier open cleaned, under `--agy-reads=off`) is resumed, and any other is handed over.
+ * holds none is resumed, and any other is handed over.
  */
 async function resumePlanOf(
   deps: AcpSessionDeps,
@@ -159,7 +133,7 @@ async function resumePlanOf(
 > {
   const resumeId = options.resumeSessionId ?? deps.launch.resume;
   const { mapped, existing } = await resumedOf(deps, resumeId);
-  const resume = agyResumeOf(resumeId, { mapped, hasMcpFolder: deps.agyRegistration !== undefined });
+  const resume = agyResumeOf(resumeId, mapped);
   const held = mapped?.agySessionId ?? resumeId;
   if (held === undefined || deps.unpinAgyConversation === undefined) {
     return { resumeId, mapped, existing, resume, hasCleanStore: false };
@@ -183,67 +157,82 @@ async function resumePlanOf(
   };
 }
 
-/** Starts `agy`, runs ACP `initialize` + `session/resume|new`, and prepares the Desktop session state. */
+/** The model the session runs: the one it holds, or the one it was launched with; `agy`'s own when it has neither. */
+function askedModelOf(deps: AcpSessionDeps, currentModel: string): string | undefined {
+  let asked: string | undefined = currentModel;
+  if (currentModel === `${deps.prefix}default`) {
+    asked = deps.launch.model;
+  }
+  if (asked?.startsWith(deps.prefix) !== true) {
+    return undefined;
+  }
+  return asked;
+}
+
+/** Starts `agy` on the session's conversation, and prepares the Desktop session state. */
 async function openLiveAcpSession(
   deps: AcpSessionDeps,
   options: OpenSessionOptions,
 ): Promise<OpenedAcpResult> {
   const agyStartedAt = deps.now();
-  const started = await deps.startAgy(deps.launch, { hookEnv: options.hookEnv });
-  if (started.connection === undefined) {
-    return failedOpen(undefined, { currentModel: options.currentModel, reason: started.reason });
+  let { currentModel } = options;
+  const { connection, reason } = deps.startAgy(deps.launch, { hookEnv: options.hookEnv });
+  if (connection === undefined) {
+    return failedOpen(undefined, { currentModel, reason });
   }
-  const { connection } = started;
   options.onConnection(connection);
-  const hello = await connection.request("initialize", {
-    protocolVersion: ACP_PROTOCOL_VERSION,
-    clientCapabilities: { elicitation: { form: {} } },
-    clientInfo: bridgeClientInfoOf({ hasTitle: false }),
-  });
-  if (hello.kind !== "result") {
-    return failedOpen(connection, {
-      currentModel: options.currentModel,
-      reason: unusableReasonOf(hello, connection.lastWords()),
-    });
+  let roster: AgyRoster;
+  try {
+    roster = await deps.readAgyRoster();
+  } catch (error: unknown) {
+    const failure = `agy could not start: ${describeError(error)}. ${AGY_SIGN_IN_HINT}`;
+    return failedOpen(connection, { currentModel, reason: failure });
   }
-  const hasNativeAppend = supportsNativeSystemPromptAppend(hello.result);
-  const brief = nativeBriefOf(options, hasNativeAppend);
   const { resumeId, mapped, existing, resume, hasCleanStore } = await resumePlanOf(deps, options);
-  const since = deps.now();
-  const opened = await openOrResumeAcp(connection, {
-    cwd: deps.cwd,
-    resume: resume.agySessionId,
-    mcpServers: options.acpServers,
-    brief,
-  });
-  if (opened.answer.kind !== "result" || opened.acpSessionId === undefined) {
-    return failedOpen(connection, {
-      currentModel: options.currentModel,
-      reason: unopenedReasonOf(opened.answer, connection.lastWords()),
-    });
+  connection.instruct(options.brief());
+  const asked = askedModelOf(deps, currentModel);
+  let model: string | undefined;
+  if (asked !== undefined) {
+    model = upstreamModelOf(asked, roster, deps.prefix);
   }
-  logUnresumed(deps, {
+  const opened = await connection.open({
+    conversation: resume.agySessionId,
+    model,
+    effort: options.currentEffort,
+  });
+  if (opened.kind === "failed") {
+    let failure = `agy could not start. ${AGY_SIGN_IN_HINT}`;
+    const words = opened.reason ?? connection.lastWords().trim();
+    if (words.length > 0) {
+      failure = `agy could not start: ${words}`;
+    }
+    return failedOpen(connection, { currentModel, reason: failure });
+  }
+  if (asked === undefined && opened.model !== undefined) {
+    currentModel = desktopModelOf(opened.model, deps.prefix);
+  }
+  const unresumed = unresumedNoteOf({
     id: resumeId,
     isMapped: mapped !== undefined,
     isResumed: opened.isResumed,
     transcript: existing?.text,
     why: resume.why,
   });
+  if (unresumed !== undefined) {
+    deps.log(unresumed);
+  }
   return await buildLiveSession(deps, {
     connection,
-    acpSessionId: opened.acpSessionId,
+    agySessionId: opened.conversation,
     isResumed: opened.isResumed,
-    // An agent that refused the resume carrying the brief is given it with its first prompt instead.
-    hasNativeSystemPromptAppend: hasNativeAppend && opened.isBriefed,
-    sentBrief: brief,
     lastSyncedUuid: resume.lastSyncedUuid,
     existing,
-    openResult: opened.answer.result,
-    traits: agentTraitsOf(hello.result),
+    roster,
+    currentModel,
     resumeId,
     hasCleanStore,
     sessionOptions: options,
-    opened: { agyStartedAt, since },
+    agyStartedAt,
   });
 }
 

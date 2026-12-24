@@ -93,7 +93,7 @@ test.each([
   {
     // Two sessions to succeed are not none: a resume beside the contradiction is not believed on its own.
     label: "resumes its session and was given two different sessions to succeed",
-    started: { ...RESUMES_IT, said: { launcher: LAUNCHER, unsettled: ["--acp-succeeds"] }, life: "alive" },
+    started: { ...RESUMES_IT, said: { launcher: LAUNCHER, unsettled: ["--agy-succeeds"] }, life: "alive" },
     may: false,
   },
   {
@@ -225,8 +225,8 @@ test.each([
   },
   {
     label: "resumes a session and was given two different sessions to succeed",
-    started: { ...RESUMES_IT, said: { launcher: LAUNCHER, unsettled: ["--acp-succeeds"] }, life: "alive" },
-    says: "its launcher gave --acp-succeeds empty, more than one way, or in no words that can be read",
+    started: { ...RESUMES_IT, said: { launcher: LAUNCHER, unsettled: ["--agy-succeeds"] }, life: "alive" },
+    says: "its launcher gave --agy-succeeds empty, more than one way, or in no words that can be read",
   },
   {
     // Said before anything else: nothing the launcher meant by it is known, a fork's own reason included.
@@ -235,15 +235,15 @@ test.each([
       resume: "session-a",
       sessionId: "session-f",
       argv: ["--resume", "session-a", "--fork-session"],
-      said: { unsettled: ["--acp-launcher", "--acp-succeeds"] },
+      said: { unsettled: ["--agy-launcher", "--agy-succeeds"] },
       life: undefined,
     },
-    says: "its launcher gave --acp-launcher and --acp-succeeds empty, more than one way, or in no words that can be read",
+    says: "its launcher gave --agy-launcher and --agy-succeeds empty, more than one way, or in no words that can be read",
   },
   {
     label: "begins a session and was given the session it succeeds unusably",
-    started: { ...BEGINS, said: { launcher: LAUNCHER, unsettled: ["--acp-succeeds"] }, life: "alive" },
-    says: "its launcher gave --acp-succeeds empty, more than one way, or in no words that can be read",
+    started: { ...BEGINS, said: { launcher: LAUNCHER, unsettled: ["--agy-succeeds"] }, life: "alive" },
+    says: "its launcher gave --agy-succeeds empty, more than one way, or in no words that can be read",
   },
 ] as const)("a translator that $label says why it takes nothing over: $says", ({ started, says }) => {
   const reason = refusedSuccessionOf(started);

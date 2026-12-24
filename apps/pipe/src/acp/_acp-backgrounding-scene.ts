@@ -1,13 +1,6 @@
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  type FakeAgy,
-  ROSTER_RESULT,
-  type SessionHarness,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+import { agyAtWork } from "./_acp-driver-tells.ts";
+import { controlLine, createLineStream, createSessionHarness, type SessionHarness } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord, WakeupTranscriptStep, WakeupWatcher, WakeupWatchPort } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
@@ -21,6 +14,7 @@ import { runAcpSession } from "./acp-session.service.ts";
 const WAKEUP_INPUT = 2400;
 const WAKEUP_CACHE_READ = 38_000;
 const WAKEUP_OUTPUT = 220;
+const MERGE_STEP = 1240;
 
 interface FakeWakeupController {
   readonly port: WakeupWatchPort;
@@ -65,12 +59,12 @@ function createBackgroundingAgy(withToolSummary = true): FakeAgy {
     ]);
   }
   return createFakeAgy(async (method, _params, self) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       self.emit(
-        updateEnvelope({
+        updateOf({
           sessionUpdate: "tool_call",
           toolCallId: "push-call",
           name: "run_command",
@@ -80,7 +74,7 @@ function createBackgroundingAgy(withToolSummary = true): FakeAgy {
         }),
       );
       self.emit(
-        updateEnvelope({
+        updateOf({
           sessionUpdate: "tool_call_update",
           toolCallId: "push-call",
           status: "completed",
@@ -89,7 +83,7 @@ function createBackgroundingAgy(withToolSummary = true): FakeAgy {
         }),
       );
       self.emit(
-        updateEnvelope({
+        updateOf({
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text: "Waiting on the Mac check." },
         }),
@@ -101,7 +95,11 @@ function createBackgroundingAgy(withToolSummary = true): FakeAgy {
   });
 }
 
-function emitMergeWakeup(wakeup: FakeWakeupController): void {
+/** `agy` is told its push ended, merges the pull request and says so, on its own. */
+async function mergeOnWakeup(
+  wakeup: FakeWakeupController,
+  works: ReturnType<typeof agyAtWork>,
+): Promise<void> {
   wakeup.emit({
     kind: "wakeup_message",
     sender: "agy-sess-1/task-1235",
@@ -116,32 +114,37 @@ function emitMergeWakeup(wakeup: FakeWakeupController): void {
     status: "completed",
     summary: "Command exited with code 0.",
   });
-  wakeup.emit({
-    kind: "planner",
-    thinking: "Mac check passed, merging now.",
-    content: "",
-    toolCalls: [{ name: "run_command", input: wireObject([["CommandLine", "gh pr merge 75 --merge"]]) }],
-    usage: {
-      inputTokens: WAKEUP_INPUT,
-      cacheReadInputTokens: WAKEUP_CACHE_READ,
-      cacheCreationInputTokens: 0,
-      outputTokens: WAKEUP_OUTPUT,
+  await works(
+    {
+      kind: "planner",
+      stepIndex: MERGE_STEP,
+      thinking: "Mac check passed, merging now.",
+      content: "",
+      toolCalls: [{ name: "run_command", input: wireObject([["CommandLine", "gh pr merge 75 --merge"]]) }],
+      usage: {
+        inputTokens: WAKEUP_INPUT,
+        cacheReadInputTokens: WAKEUP_CACHE_READ,
+        cacheCreationInputTokens: 0,
+        outputTokens: WAKEUP_OUTPUT,
+      },
     },
-  });
-  wakeup.emit({
-    kind: "tool_result",
-    status: "DONE",
-    content: "Merged pull request #75",
-    backgroundTaskId: undefined,
-    backgroundDescription: undefined,
-  });
-  wakeup.emit({
-    kind: "planner",
-    thinking: "",
-    content: "PR #75 is merged to main.",
-    toolCalls: [],
-    usage: undefined,
-  });
+    {
+      kind: "tool_result",
+      stepIndex: MERGE_STEP + 1,
+      status: "DONE",
+      content: "Merged pull request #75",
+      backgroundTaskId: undefined,
+      backgroundDescription: undefined,
+    },
+    {
+      kind: "planner",
+      stepIndex: MERGE_STEP + 2,
+      thinking: "",
+      content: "PR #75 is merged to main.",
+      toolCalls: [],
+      usage: undefined,
+    },
+  );
 }
 
 async function runTranscriptWakeupScenario(agyFactory: () => FakeAgy = createBackgroundingAgy): Promise<{
@@ -149,9 +152,10 @@ async function runTranscriptWakeupScenario(agyFactory: () => FakeAgy = createBac
   readonly resultsAfterStray: number;
 }> {
   const wakeup = createFakeWakeupPort();
+  const agy = agyFactory();
   const harness = createSessionHarness({
     argv: ["--model=claude-antigravity--gem-4-neon"],
-    agy: agyFactory(),
+    agy,
     wakeupWatch: wakeup.port,
   });
   const stdin = createLineStream();
@@ -167,7 +171,7 @@ async function runTranscriptWakeupScenario(agyFactory: () => FakeAgy = createBac
     usage: undefined,
   });
   const resultsAfterStray = harness.emitted.filter((line) => line.type === "result").length;
-  emitMergeWakeup(wakeup);
+  await mergeOnWakeup(wakeup, agyAtWork({ agy, wakeup }, "session"));
   stdin.end();
   await running;
   return { harness, resultsAfterStray };

@@ -1,35 +1,38 @@
-import type { FakeAgy } from "./_acp-fake.ts";
-import type { AgentVariant, Held } from "./_acp-model-config.ts";
-import type { ConfigEvent } from "./_acp-model-config-event.ts";
+import type { FakeAgy } from "./_acp-fake-connection.ts";
 import type { ModelReads } from "./_acp-model-reads.ts";
 import type { TraceEvent } from "./_acp-model-trace.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer } from "./acp.types.ts";
+import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
- * One `agy` the session model launched, the prompts and changes it holds, and the world every launch of a session
+ * One `agy` the session model launched, the prompts and opens it holds, and the world every launch of a session
  * shares (`_acp-model-launch.ts`).
  */
 
 interface OpenPrompt {
   readonly prompt: number;
-  readonly answer: PromiseWithResolvers<AcpAnswer>;
+  readonly answer: PromiseWithResolvers<AgentAnswer>;
+}
+
+interface HeldOpen {
+  readonly done: PromiseWithResolvers<AgentAnswer>;
+  answer(): AgentAnswer;
+}
+
+/** The model and level one launch of `agy` holds. */
+interface Held {
+  model: string;
+  effort: string;
 }
 
 interface Launch {
   readonly index: number;
   readonly agent: FakeAgy;
+  /** The prompts of the turn `agy` is in, which end together. */
   readonly running: OpenPrompt[];
-  readonly written: { readonly open: OpenPrompt; readonly answer: AcpAnswer }[];
-  readonly unread: JsonRecord[];
+  readonly unread: AgyNews[];
   readonly held: Held;
-  readonly opening: PromiseWithResolvers<AcpAnswer>[];
-  hasTakenPrompt: boolean;
-  readonly changing: {
-    readonly done: PromiseWithResolvers<AcpAnswer>;
-    readonly answer: AcpAnswer;
-    readonly asked?: ConfigEvent | undefined;
-  }[];
-  isStopping: boolean;
+  readonly opening: HeldOpen[];
   isClosed: boolean;
   hasExited: boolean;
 }
@@ -40,8 +43,9 @@ interface LaunchWorld {
   promptCount: number;
   canStart: boolean;
   isOpenSlow: boolean;
-  readonly agentVariant: AgentVariant;
+  /** `agy` has work running in the background, which a change of model or effort would end. */
+  isBusy: boolean;
   readonly reads: ModelReads;
 }
 
-export type { Launch, LaunchWorld, OpenPrompt };
+export type { Held, HeldOpen, Launch, LaunchWorld, OpenPrompt };

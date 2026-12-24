@@ -1,12 +1,12 @@
-import { createFakeAgy, createSessionHarness, ROSTER_RESULT } from "./_acp-fake.ts";
+import { createSessionHarness } from "./_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import type { AcpSessionDeps, WakeupWatcher, WakeupWatchPort } from "./acp.types.ts";
-import { createOpenCards } from "./acp-card-close.service.ts";
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
 import { createHookSessionState } from "./acp-hook-runs.service.ts";
 import { sessionInteractionTrace } from "./acp-interaction.service.ts";
 import { openLiveAcpSession } from "./acp-open.service.ts";
-import { createPlaceGrants } from "./acp-place-grants.service.ts";
 import { createQueue } from "./acp-scheduler.service.ts";
+import { createSessionCollections } from "./acp-session-collections.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts";
 import { createTurnSteerState } from "./acp-turn-steer.service.ts";
@@ -28,13 +28,10 @@ const BASE_FIELDS = {
   bridge: undefined,
   bridgeOpening: undefined,
   hasEmittedSystemInit: false,
-  isRosterSettled: false,
   pendingHandoff: undefined,
-  pendingBridgeGuidance: undefined,
   pendingSkillsRefresh: undefined,
   desktopPrompt: undefined,
   modelIds: undefined,
-  contextWindowOverride: undefined,
   wakeup: undefined,
   isTurnRunning: false,
   isFinalizingTurn: false,
@@ -46,14 +43,8 @@ function minimalSessionState(deps: AcpSessionDeps): AcpSessionState {
   const earlySessionId = deps.launch.resume ?? deps.launch.sessionId ?? deps.uuid();
   return {
     ...BASE_FIELDS,
+    ...createSessionCollections(),
     deps,
-    pendingPermissions: createOpenCards(),
-    waitingAsks: new Set(),
-    approvedSessionPlaces: createPlaceGrants(),
-    pendingMcpCalls: new Map(),
-    sdkManifests: new Map(),
-    relayedListings: new Map(),
-    relayedInitializes: new Map(),
     handedServers: [],
     queuedActions: createQueue(),
     pendingImmediate: new Set(),
@@ -62,7 +53,6 @@ function minimalSessionState(deps: AcpSessionDeps): AcpSessionState {
     steer: createTurnSteerState(),
     interaction: sessionInteractionTrace(deps, earlySessionId),
     openingConnections: new Set(),
-    commands: [],
     appliedMcp: [],
     ownMcpServers: [],
     lastParsedMcp: { external: [], sdkNames: [], allNames: [], manifests: new Map() },
@@ -71,7 +61,6 @@ function minimalSessionState(deps: AcpSessionDeps): AcpSessionState {
     currentEffort: deps.launch.effort,
     permissionMode: deps.launch.permissionMode,
     resumeSessionId: deps.launch.resume,
-    rosterSettled: Promise.withResolvers<void>(),
     lastUsage: EMPTY_USAGE,
     context: { contextUsed: undefined, baseline: undefined, firstPrompt: undefined, claudeMemory: undefined },
     pendingTranscriptFlush: Promise.resolve(),
@@ -155,7 +144,7 @@ async function openDetachHarness(options: {
   readonly live: NonNullable<AcpSessionState["live"]>;
 }> {
   const agy = createFakeAgy((method) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
     return { kind: "result", result: {} };
@@ -187,10 +176,10 @@ async function openDetachHarness(options: {
     sessionId: state.earlySessionId,
     ...resumeFields,
     hookEnv: {},
-    acpServers: [],
     mcpFolderServers: [],
     serverNames: [],
     brief: () => undefined,
+    toGive: (): ReadonlySet<string> => new Set(),
     mcp: { applied: [], toolsListedAt: () => undefined },
     currentModel: state.currentModel,
     currentEffort: state.currentEffort,
@@ -204,7 +193,7 @@ async function openDetachHarness(options: {
   }
   state.live = opened.live;
   wakeup.attachLive(opened.live);
-  wakeup.onUnsolicitedAcpUpdate({
+  wakeup.onUnsolicitedUpdate({
     sessionUpdate: "agent_message_chunk",
     content: { type: "text", text: "Unsolicited step from a dying agy." },
   });

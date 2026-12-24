@@ -1,10 +1,11 @@
 import { afterAll, expect, test } from "bun:test";
+import { agysIn, type FakeAgy, removeAgyFolder } from "./_acp-fake-agy-control.adapter.ts";
+import type { FakeAgyPlan } from "./_acp-fake-agy-wire.adapter.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
 import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
 import {
   type Bridge,
   ended,
-  OPEN_TOOL,
   occurrences,
   peerViewOf,
   recordOf,
@@ -18,7 +19,7 @@ import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
- * The two doors into a `seatd-pipe --acp` session a seatd daemon seat holds: the seat's pipe input, which the daemon
+ * The two doors into a `seatd-pipe --agy` session a seatd daemon seat holds: the seat's pipe input, which the daemon
  * fills with a line of its own carrying the identity it verified, and the peer socket, which every other program
  * reaches by the session record. Each message arrives once, through its own door, and only the daemon's door can say
  * who sent it. A daemon from before `pipe-peer-socket` is told nothing by the launcher, so its bridge names no socket
@@ -30,18 +31,18 @@ const DAEMON_TEXT = "operator: ship it";
 const DAEMON_MESSAGE_ID = "daemon-m1";
 /** A process start the daemon stamps on its own line, as the daemon reads it from the host's facts. */
 const VERIFIED_START = "32713329";
-/** Each case runs a real bridge and a scripted agent to its end, which the default per-test deadline does not cover. */
+/** Each case runs a real bridge and its `agy` to the end, which the default per-test deadline does not cover. */
 const SEATED_TEST_MS = 30_000;
 
 const roots: string[] = [];
 afterAll(async () => {
   endOwned();
-  await Promise.all(roots.map((root) => Bun.$`rm -rf ${root}`.quiet()));
+  await Promise.all(roots.map(removeAgyFolder));
 });
 
 function start(options: {
   readonly identity: readonly (readonly [string, string])[];
-  readonly agent?: string;
+  readonly plan?: FakeAgyPlan;
   readonly peerSocket?: "on" | "off" | undefined;
 }): Promise<Bridge> {
   return startBridge({
@@ -80,6 +81,27 @@ function daemonPipeTurnLine(pid: number): string {
   );
 }
 
+/** How many messages the bridge has given to the running turn or queued for it. */
+async function queuedMessages(bridge: Bridge): Promise<number> {
+  const records = await transcriptRecords(bridge);
+  return records.filter((record) => stringField(record, "operation") === "enqueue").length;
+}
+
+/** The person's message opens a turn, which stays open on a file `agy` reads; the step to end the reading by. */
+async function turnOnTool(bridge: Bridge): Promise<{ readonly agy: FakeAgy; readonly step: number }> {
+  bridge.child.stdin.write(
+    `${JSON.stringify({ type: "user", message: { role: "user", content: "run the build" } })}\n`,
+  );
+  await waitUntil(async () => (await bridge.prompts()) !== "", "the turn opening", { ending: bridge.ending });
+  const [agy] = await agysIn(bridge.root);
+  if (agy === undefined) {
+    throw new Error("no agy runs");
+  }
+  const args = wireObject([["AbsolutePath", "notes.md"]]);
+  const called = await agy.cue({ cue: "call", callId: "foreground-build", name: "view_file", args });
+  return { agy, step: Number(called.step) };
+}
+
 test(
   "a seated session whose launcher says nothing names no socket in its record, and the daemon's own line still reaches agy",
   async () => {
@@ -108,24 +130,27 @@ test(
 test(
   "a seated session takes both doors in one agy turn: the daemon's line through its input and a peer's through the socket, each once",
   async () => {
-    const bridge = await start({ identity: SEAT_IDENTITY, agent: "open-turn", peerSocket: "on" });
+    const bridge = await start({ identity: SEAT_IDENTITY, plan: {}, peerSocket: "on" });
     try {
       const peer = await peerViewOf(bridge);
       const sender = await receivePeerReceipt(bridge.root, { ending: bridge.ending });
       try {
-        // A typed turn opens, and stays open on a foreground tool, so both messages arrive while it runs.
-        bridge.child.stdin.write(
-          `${JSON.stringify({ type: "user", message: { role: "user", content: "run the build" } })}\n`,
-        );
-        await waitUntil(() => bridge.said().includes(OPEN_TOOL), "the turn opening on its tool", {
-          ending: bridge.ending,
-        });
+        const { agy, step } = await turnOnTool(bridge);
         bridge.child.stdin.write(`${daemonPipeTurnLine(bridge.child.pid)}\n`);
         await sendPeerLines(peer.socketPath, [
           peer.auth,
           peerMessage(bridge.root, "socket-m1", PEER_TEXT),
           "",
         ]);
+        expect(await sender.receipt).toMatchObject({
+          status: "delivered",
+          ...wireObject([["orig_msg_id", "socket-m1"]]),
+        });
+        await waitUntil(async () => (await queuedMessages(bridge)) === 2, "both messages in the bridge", {
+          ending: bridge.ending,
+        });
+        // The file is read, so the model is called again in the same turn.
+        await agy.cue({ cue: "result", step, status: "DONE", text: "notes" });
         await waitUntil(
           async () => {
             const prompts = await bridge.prompts();
@@ -136,10 +161,6 @@ test(
         );
         const prompts = await bridge.prompts();
         expect([occurrences(prompts, DAEMON_TEXT), occurrences(prompts, PEER_TEXT)]).toEqual([1, 1]);
-        expect(await sender.receipt).toMatchObject({
-          status: "delivered",
-          ...wireObject([["orig_msg_id", "socket-m1"]]),
-        });
       } finally {
         sender.close();
       }

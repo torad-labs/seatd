@@ -9,7 +9,7 @@ import {
   startTurn,
 } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
@@ -60,23 +60,23 @@ function results(world: SteerWorld): number {
 }
 
 function cancels(world: SteerWorld): number {
-  return world.agy.calls.filter((call) => call.method === "session/cancel").length;
+  return world.agy.calls.filter((call) => call.method === "stop").length;
 }
 
 /** `agy` holds every prompt it is given open until the test ends them, as a turn running a long command does. */
-function holdingAgy(firstPrompt: PromiseWithResolvers<AcpAnswer>): {
+function holdingAgy(firstPrompt: PromiseWithResolvers<AgentAnswer>): {
   readonly agy: ReturnType<typeof createSteerableAgy>;
-  endAll(answer: AcpAnswer): void;
+  endAll(answer: AgentAnswer): void;
 } {
-  const held: PromiseWithResolvers<AcpAnswer>[] = [firstPrompt];
+  const held: PromiseWithResolvers<AgentAnswer>[] = [firstPrompt];
   const agy = createSteerableAgy(firstPrompt, () => {
-    const prompt = Promise.withResolvers<AcpAnswer>();
+    const prompt = Promise.withResolvers<AgentAnswer>();
     held.push(prompt);
     return prompt.promise;
   });
   return {
     agy,
-    endAll: (answer: AcpAnswer): void => {
+    endAll: (answer: AgentAnswer): void => {
       for (const prompt of held) {
         prompt.resolve(answer);
       }
@@ -84,7 +84,7 @@ function holdingAgy(firstPrompt: PromiseWithResolvers<AcpAnswer>): {
   };
 }
 
-async function finish(world: SteerWorld, endAll: (answer: AcpAnswer) => void): Promise<void> {
+async function finish(world: SteerWorld, endAll: (answer: AgentAnswer) => void): Promise<void> {
   endAll({ kind: "result", result: { stopReason: "end_turn" } });
   world.stdin.end();
   await world.running;
@@ -93,9 +93,9 @@ async function finish(world: SteerWorld, endAll: (answer: AcpAnswer) => void): P
 test(
   "Send now on a message agy was given is answered at once, and the next message joins the running turn",
   async () => {
-    const firstPrompt = Promise.withResolvers<AcpAnswer>();
+    const firstPrompt = Promise.withResolvers<AgentAnswer>();
     const { agy, endAll } = holdingAgy(firstPrompt);
-    const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+    const world = await startTurn(agy, { firstPrompt });
     sendSuiteToBackground(world);
     world.stdin.push(message("u-2", "Also check linux"));
     await waitUntil(() => promptCalls(agy).length === 2, "the first message steered into the turn");
@@ -125,9 +125,9 @@ interface Dealt {
 
 /** Sends `subtype` while a turn runs, then a message; resolves once both are dealt with (or the wait gives up). */
 async function controlThenMessage(subtype: string): Promise<Dealt> {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const { agy, endAll } = holdingAgy(firstPrompt);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   sendSuiteToBackground(world);
   world.stdin.push(controlLine("asked-1", { subtype }));
   world.stdin.push(message("u-2", "Also check linux"));
@@ -174,9 +174,9 @@ test(
 test(
   "Send now on a message still waiting stops the running turn and the message runs next",
   async () => {
-    const firstPrompt = Promise.withResolvers<AcpAnswer>();
+    const firstPrompt = Promise.withResolvers<AgentAnswer>();
     const { agy, endAll } = holdingAgy(firstPrompt);
-    const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+    const world = await startTurn(agy, { firstPrompt });
     world.stdin.push(message("u-2", "Run this after", "later"));
     sendNow(world, "send-now-1", "u-2");
     await waitUntil(
@@ -200,9 +200,9 @@ test(
 test(
   "Send now on a message this session does not hold is answered too_late at once, with no turn running",
   async () => {
-    const firstPrompt = Promise.withResolvers<AcpAnswer>();
+    const firstPrompt = Promise.withResolvers<AgentAnswer>();
     const { agy, endAll } = holdingAgy(firstPrompt);
-    const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+    const world = await startTurn(agy, { firstPrompt });
     sendNow(world, "unknown-1", "u-404");
     await waitUntil(
       () => outcomeOf(world, "unknown-1") !== undefined,

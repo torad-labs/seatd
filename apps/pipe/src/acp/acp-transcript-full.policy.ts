@@ -1,5 +1,6 @@
 import type { WakeupTranscriptStep } from "./acp.types.ts";
 import { numberField, parseJsonRecordLine, stringField } from "./acp-json.policy.ts";
+import { resultTextOf } from "./acp-result-text.policy.ts";
 
 /*
  * `agy` cuts a long step short in `transcript.jsonl` and keeps the whole of it in `transcript_full.jsonl` beside it,
@@ -46,7 +47,7 @@ function wholeStepFromTail(step: WakeupTranscriptStep, fullTail: string): Wakeup
   } else if (step.kind === "tool_result") {
     const content = fullStepContentOf(fullTail, { kind: "GENERIC", stepIndex: step.stepIndex });
     if (content !== undefined) {
-      return { ...step, content, isTruncated: false };
+      return { ...step, content: resultTextOf(content, step.status === "RUNNING"), isTruncated: false };
     }
   }
   return step;

@@ -36,7 +36,7 @@ test("a stand-in flag must be a long option without a value", () => {
 });
 
 test("a bad translator argument identifies its own index", () => {
-  expect(readPipeModelSwitch({ ...SWITCH, translatorArgs: ["--acp", ""] })).toEqual({
+  expect(readPipeModelSwitch({ ...SWITCH, translatorArgs: ["--agy", ""] })).toEqual({
     ok: false,
     error: "pipeModelSwitch.translatorArgs[1] must be a non-empty string with no control characters",
   });

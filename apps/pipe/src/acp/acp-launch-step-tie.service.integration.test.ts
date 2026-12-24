@@ -3,12 +3,20 @@ import { endOwned } from "./_acp-owned-processes.ts";
 import { nameOf } from "./_acp-ownership-accepted.ts";
 import { FIRST_STEP, LATER_STEP, type ModelOp } from "./_acp-ownership-model-ops.ts";
 import { playedOver } from "./_acp-ownership-played.ts";
-import { backgrounded, LOSE, RESUMED, stopped, witnessed } from "./_acp-ownership-sequences.ts";
+import {
+  announced,
+  backgrounded,
+  LAUNCHED,
+  LOSE,
+  RESUMED,
+  stopped,
+  witnessed,
+} from "./_acp-ownership-sequences.ts";
 
 /*
  * A call's id does not say which use of it a launch is of. `agy` may use an id again, and its hook records the next
- * use's launch under that id before the translator has been told of that use: a use still waiting for its launch
- * would take it by the id, and its Stop would end a command Desktop was never shown. What tells one use's launch
+ * use's launch under that id: a use still waiting for its launch would take it by the id, and its Stop would end
+ * another command. What tells one use's launch
  * from another's is the step the hook was asked at, which is the step `agy` names that use's task by. So a use `agy`
  * has named a task for takes a launch its id finds only when the launch was announced as that task.
  *
@@ -24,8 +32,10 @@ const TEST_MS = 60_000;
 
 /** Call `b`'s first use is answered as left running as the task of its step: row 1, with no launch announced. */
 const WAITING: readonly ModelOp[] = [backgrounded("b", FIRST_STEP)];
-/** The hook is asked under the same id at a later step, before `agy` draws the id's next use: that use's launch. */
-const NEXT_USES_LAUNCH: ModelOp = { kind: "witness", call: "b", step: LATER_STEP, isEarly: true };
+/** The hook is asked under the same id at a later step: the launch of the id's next use. */
+const NEXT_USES_LAUNCH: ModelOp = witnessed("b", LATER_STEP);
+/** The same first use, its hook asked before the answer, and its shell come after it. */
+const LAUNCHED_LATE: readonly ModelOp[] = [announced("b", FIRST_STEP), ...WAITING, LAUNCHED];
 
 /** Where row 1 is when its Stop is pressed. */
 const STATES: readonly { readonly state: string; readonly after: readonly ModelOp[] }[] = [
@@ -49,7 +59,7 @@ async function cameOf(ops: readonly ModelOp[]): Promise<{
 }
 
 test.each(STATES)(
-  "a launch announced under a waiting use's id at another step, for a use not drawn, is not the waiting use's, its row $state: its Stop is refused, nothing is signalled, and the command runs on",
+  "a launch announced under a waiting use's id at another step is not the waiting use's, its row $state: its Stop is refused, nothing is signalled, and the command runs on",
   async ({ after }) => {
     expect(await cameOf([...WAITING, NEXT_USES_LAUNCH, ...after, stopped(1)])).toEqual({
       violations: [],
@@ -61,9 +71,9 @@ test.each(STATES)(
 );
 
 test.each(STATES)(
-  "a waiting use's own launch, announced late as the task agy named it and with its id never used again, is still its, its row $state: its Stop ends that command",
+  "a waiting use's own launch, announced as the task agy named it and come after that word, is still its, its row $state: its Stop ends that command",
   async ({ after }) => {
-    expect(await cameOf([...WAITING, witnessed("b", FIRST_STEP), ...after, stopped(1)])).toEqual({
+    expect(await cameOf([...LAUNCHED_LATE, ...after, stopped(1)])).toEqual({
       violations: [],
       stops: [{ answer: "success", ended: 1 }],
       running: 0,

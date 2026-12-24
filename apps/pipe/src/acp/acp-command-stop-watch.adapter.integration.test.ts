@@ -1,7 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
 import { hostProcesses } from "../composition/platform.ts";
-import { stopNamed, stopsUnder, watchNamed } from "./_acp-launch-stops-scene.ts";
+import { stopNamed, stopsUnder, tokenNamed, watchNamed } from "./_acp-launch-stops-scene.ts";
 import {
+  announcedCommand,
+  commandCall,
   heard,
   inScene,
   isProcessRunning,
@@ -90,6 +92,29 @@ test("a watch signals nothing, and says the command gone only once every process
     } finally {
       endGroup();
     }
+  });
+});
+
+test("an end is told of a command whose shell was not under way yet when it was asked about", async () => {
+  await inScene(PLAIN, async (scene) => {
+    const launches = launchesOf(scene);
+    const command = await announcedCommand(scene.witness, commandCall("call-early", "echo ready"));
+    const token = tokenNamed(launches, "call-early");
+    const ended = launches.commandEnds({ taskId: "call-early", token });
+    expect(await after(ended, SEVERAL_LOOKS_MS)).toBe("watching");
+    scene.launch(command);
+    expect(await ended).toBe(true);
+  });
+});
+
+test("a command that never started is waited for only as long as its connection is open", async () => {
+  await inScene(PLAIN, async (scene) => {
+    const launches = launchesOf(scene);
+    await announcedCommand(scene.witness, commandCall("call-never", "echo ready"));
+    const token = tokenNamed(launches, "call-never");
+    const ended = launches.commandEnds({ taskId: "call-never", token });
+    launches.close();
+    expect(await ended).toBe(false);
   });
 });
 

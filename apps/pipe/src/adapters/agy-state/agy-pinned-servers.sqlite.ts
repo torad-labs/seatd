@@ -1,6 +1,6 @@
 import { constants, Database } from "bun:sqlite";
 import { isOriginalOf } from "./agy-kept-original.policy.ts";
-import { type AgyReadMode, agyRootOf, isSessionId, pathUnderRoot } from "./agy-paths.policy.ts";
+import { agyRootOf, isSessionId, pathUnderRoot } from "./agy-paths.policy.ts";
 import { unpinnedBridgeServersOf } from "./agy-pinned-servers.policy.ts";
 
 /*
@@ -26,8 +26,7 @@ import { unpinnedBridgeServersOf } from "./agy-pinned-servers.policy.ts";
  * under the lock, before the row changes. When they cannot be kept, it throws and the row stays as it was; when
  * something is already where they would be kept, the row changes only if that is an original of this conversation
  * (`isOriginalOf`), so the way back is never an empty, cut off or foreign file. With the original put back, the
- * conversation is as `agy` last wrote it. A launcher told not to read `agy`'s files (`--agy-reads=off`) does not
- * open its store either, so it never writes it.
+ * conversation is as `agy` last wrote it.
  */
 
 const CONVERSATIONS_DIR = "antigravity-cli/conversations";
@@ -46,8 +45,6 @@ type KeptOriginal =
   | { readonly kind: "found"; readonly existing: Uint8Array | undefined };
 
 interface UnpinOptions {
-  /** Whether `agy`'s own files may be opened at all; with `off` the store is never opened. */
-  readonly reads: AgyReadMode;
   /** Keeps the row's original bytes where they can be put back, before it changes; throws when it cannot. */
   keepOriginal(original: Uint8Array): KeptOriginal;
 }
@@ -174,9 +171,6 @@ async function unpinAgyConversation(
   agySessionId: string,
   options: UnpinOptions,
 ): Promise<AgyUnpinOutcome> {
-  if (options.reads === "off") {
-    return { kind: "kept", reason: "agy's own files are not opened here (--agy-reads=off)" };
-  }
   const path = conversationPathOf(home, agySessionId);
   if (path === undefined) {
     return { kind: "kept", reason: "no agy home, or the id cannot name a conversation of agy's" };

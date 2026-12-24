@@ -23,20 +23,15 @@ const CANCELLED: ModelOp = { kind: "finish", end: "cancelled" };
 /** The person's Stop, and `agy`'s answer to it. */
 const STOPPED: readonly ModelOp[] = [{ kind: "interrupt" }, CANCELLED];
 /** `agy` exits before it reads the second message, which is given again as a turn of its own. */
-const GIVEN_AGAIN: readonly ModelOp[] = [
-  USER,
-  { kind: "read", isCut: false },
-  USER,
-  { kind: "exit", isPromptFirst: false },
-];
+const GIVEN_AGAIN: readonly ModelOp[] = [USER, { kind: "read", isCut: false }, USER, { kind: "exit" }];
 const PRESSED: readonly ModelOp[] = [LATER, SEND_NOW, END_TURN, END_TURN];
 
-/** Changes `agy` is slow to take: the session still serves them once the turn they were asked in is over. */
-const SLOW_CHANGES: readonly ModelOp[] = [
+/** The turn, another message steered into it, ends with no result as `agy` exits, and a request opens the next `agy`. */
+const OVER_AS_REQUEST_OPENS: readonly ModelOp[] = [
+  USER,
+  { kind: "initialize" },
   { kind: "slow_open", isSlow: true },
-  { kind: "set_model", isOffered: true, pick: 1 },
-  { kind: "effort", level: "high" },
-  { kind: "set_model", isOffered: true, pick: 0 },
+  { kind: "exit" },
 ];
 
 /** The table with `pair` decided as `decision`. */
@@ -57,10 +52,6 @@ const TOO_LATE_BETWEEN_TURNS = rowsWith("idle:free", "too-late");
 test.each([
   ["joined behind the message that opens it", [...GIVEN_AGAIN, LATER, SEND_NOW, ...STOPPED, ...PRESSED]],
   ["as the message that opens it", [...GIVEN_AGAIN, ...STOPPED, ...PRESSED]],
-  [
-    "though a second Send now finds that turn over, ended by agy itself",
-    [...GIVEN_AGAIN, ...SLOW_CHANGES, LATER, SEND_NOW, CANCELLED, SEND_NOW],
-  ],
 ] as const)(
   "a Send now that stops nothing is reported in a turn that gives a let-go message again, %s",
   async (_place, ops) => {
@@ -72,7 +63,7 @@ test.each([
 );
 
 test("too_late on the message free to go next is reported between a turn over with no result and the next one", async () => {
-  const ops = [...GIVEN_AGAIN, ...SLOW_CHANGES, LATER, CANCELLED, SEND_NOW];
+  const ops = [...GIVEN_AGAIN, ...OVER_AS_REQUEST_OPENS, LATER, SEND_NOW];
   expect(unexcused(await runModel(ops, undefined, TOO_LATE_BETWEEN_TURNS))).toEqual([
     expect.stringContaining("it was answered too late while it was the next message to run"),
   ]);

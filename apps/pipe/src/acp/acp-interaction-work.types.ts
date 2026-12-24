@@ -97,13 +97,6 @@ interface TurnUsedFact extends FactHead {
   readonly error: string | undefined;
 }
 
-/** The steps `agy` says it works by, whole each time they change. */
-interface PlanFact extends FactHead {
-  readonly kind: "plan";
-  readonly status: "set";
-  readonly steps: readonly JsonRecord[];
-}
-
 interface SettingsHeld {
   readonly model?: string | undefined;
   /** Null when the session holds none any more. */
@@ -111,10 +104,10 @@ interface SettingsHeld {
   readonly mode?: string | undefined;
 }
 
-/** What the session was started with or told to use (`session`), or what `agy` says it uses (`program`). */
+/** What the session was started with or told to use. */
 interface SettingsFact extends FactHead {
   readonly kind: "settings";
-  readonly status: "session" | "program";
+  readonly status: "session";
   readonly settings: SettingsHeld;
 }
 
@@ -126,8 +119,8 @@ interface CompactionFact extends FactHead {
 }
 
 /** What a session says of itself rather than of its answer. */
-type NoteFact = PlanFact | SettingsFact | CompactionFact;
-type Noted = Told<PlanFact> | Told<SettingsFact> | Told<CompactionFact>;
+type NoteFact = SettingsFact | CompactionFact;
+type Noted = Told<SettingsFact> | Told<CompactionFact>;
 type Told<Fact> = Omit<Fact, keyof FactHead>;
 
 interface TokenCounts {

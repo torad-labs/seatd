@@ -21,10 +21,10 @@ const TAKEN_TWICE: Trace = [
   { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
   { kind: "user", uuid: "user-3" },
   { kind: "prompt", launch: 0, prompt: 3, message: "user-3" },
-  { kind: "prompt_end", prompt: 1, ending: "done" },
-  { kind: "prompt_end", prompt: 2, ending: "done" },
   ...stop("d-4"),
   { kind: "cancel", launch: 0 },
+  { kind: "prompt_end", prompt: 1, ending: "cancelled" },
+  { kind: "prompt_end", prompt: 2, ending: "cancelled" },
   { kind: "prompt_end", prompt: 3, ending: "cancelled" },
   stoppedResult("user-1"),
   { kind: "prompt", launch: 0, prompt: 4, message: "user-2", joined: ["user-3"] },
@@ -42,9 +42,9 @@ const TAKEN_ONCE: Trace = [
   { kind: "read", launch: 0, prompt: 1, isCut: false },
   { kind: "user", uuid: "user-2" },
   { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
-  { kind: "prompt_end", prompt: 1, ending: "done" },
   ...stop("d-3"),
   { kind: "cancel", launch: 0 },
+  { kind: "prompt_end", prompt: 1, ending: "cancelled" },
   { kind: "prompt_end", prompt: 2, ending: "cancelled" },
   stoppedResult("user-1"),
   stoppedResult("user-2"),
@@ -64,7 +64,7 @@ test("a message agy took once and let go of unread, answered as stopped in place
   expect(subjectsAbout(TAKEN_ONCE, "user-2")).toEqual(
     expect.arrayContaining([
       "a result naming a message that opened no turn",
-      "a message agy held only as the copy it kept, which it reads and does not act on",
+      "a message agy let go of unread, never given to it again",
     ]),
   );
 });
@@ -72,30 +72,13 @@ test("a message agy took once and let go of unread, answered as stopped in place
 const USER: ModelOp = { kind: "user" };
 /** A message sent "later", which waits unsteered for the running turn's end. */
 const LATER: ModelOp = { kind: "user", priority: "later" };
-const EXIT: ModelOp = { kind: "exit", isPromptFirst: false };
+const EXIT: ModelOp = { kind: "exit" };
 const SEND_NOW: ModelOp = { kind: "send_now", pick: 0 };
 /** `agy` exits before it reads the second message, which is given again as a turn of its own. */
 const GIVEN_AGAIN: readonly ModelOp[] = [USER, { kind: "read", isCut: false }, USER, EXIT];
 
-function ask(isUnread: boolean): ModelOp {
-  return { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread };
-}
-
 test.each([
   ["stopped while agy ran it", [...GIVEN_AGAIN, LATER, SEND_NOW, { kind: "finish", end: "cancelled" }]],
-  [
-    "stopped once agy ran nothing of it",
-    [
-      ...GIVEN_AGAIN,
-      USER,
-      LATER,
-      ask(true),
-      { kind: "withdraw", pick: 0 },
-      ask(false),
-      { kind: "finish", end: "failed" },
-      SEND_NOW,
-    ],
-  ],
   ["lost with its agy", [...GIVEN_AGAIN, USER, { kind: "slow_open", isSlow: true }, EXIT, LATER, SEND_NOW]],
 ] as const)(
   "a message whose turn ended with no result, %s, is owed to agy until it is given again",
@@ -108,7 +91,7 @@ test.each([
     }
     expect(subjectsAbout(trace, "user-2")).toEqual([]);
     expect(subjectsAbout(trace.with(next, { ...prompt, joined: [] }), "user-2")).toEqual([
-      "a message agy held only as the copy it kept, which it reads and does not act on",
+      "a message agy let go of unread, never given to it again",
     ]);
   },
 );

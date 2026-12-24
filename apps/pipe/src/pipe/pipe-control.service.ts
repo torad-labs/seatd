@@ -26,7 +26,7 @@ import { type PipeTimer, SYSTEM_TIMER } from "./pipe-timer.service.ts";
  * Executes daemon-delivered `pipeInput` control commands in `seatd-pipe`:
  * - `desktopSetModel` and `desktopSetEffort`: call Claude Desktop's `ccd_session_mgmt` tools over this seat's
  *   upstream MCP channel (`pipe-desktop-control.service.ts`), so Desktop keeps the change; this works whether the
- *   seat runs native Claude, `--acp` Gemini, or Codex.
+ *   seat runs native Claude, `--agy` Gemini, or Codex.
  * - `pipeSetModel` and `pipeSetEffort`: change it in `seatd-pipe` alone (`pipe-control-local.service.ts`).
  * - `answerQuestion`: delegates to `QuestionTracker`.
  */

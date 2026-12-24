@@ -7,9 +7,8 @@ note: >-
   a loop that ignores TERM, a background sleep. Bun does not run a test's finally once it times out, so a scene that
   spawns its own detached shell and ends it there, or by its handle alone, leaves them running for good (on a shared
   machine, for hours). startShell registers the shell and the group it leads in the statement that starts it, ended
-  when the test ends, by the life of the leader, so a number given to a stranger since is never signalled; an agent
-  behind a real connection is started through openOwnedConnection (_acp-owned-connection.ts). The rule holds the shape
-  of a Bun.spawn, Bun.spawnSync, spawn or spawnSync call in the test files and test helpers of apps/pipe/src/acp: the
+  when the test ends, by the life of the leader, so a number given to a stranger since is never signalled. The rule holds
+  the shape of a Bun.spawn, Bun.spawnSync, spawn or spawnSync call in the test files and test helpers of apps/pipe/src/acp: the
   options object of the call, when it is an object literal, may not say detached (but false) in a pair of any spelling,
   as shorthand, or leave its content to a spread; and the options of a Bun.spawn or Bun.spawnSync call are an object
   literal where they are given (an array of words alone, or one object literal, is the only other call). The rule reads

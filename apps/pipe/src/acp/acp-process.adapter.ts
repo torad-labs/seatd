@@ -9,6 +9,7 @@ import {
 } from "../adapters/host-files/first-original-file.adapter.ts";
 import { resolveMcpLaunchInputs } from "../adapters/host-files/mcp-launch-files.adapter.ts";
 import { realPlaceOf } from "../adapters/host-files/real-place.adapter.ts";
+import { agyRosterReader } from "../adapters-v2/agy/agy-roster.adapter.ts";
 import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import type { AcpSessionDeps, ClaudeLaunchArgs, JsonRecord, SessionRecordStore } from "./acp.types.ts";
 import { processAgyChildren } from "./acp-agy-children.adapter.ts";
@@ -47,8 +48,8 @@ import { createSkillCatalog } from "./acp-skills.adapter.ts";
 import { resolveFallbackClaudeVersion } from "./acp-version.adapter.ts";
 
 /*
- * Bun-native process adapter for `seatd-pipe --acp`: wires a configurable ACP subprocess (`agy acp` by default, or
- * any `--acp-bin` agent) to `runAcpSession` from `process.stdin` to `process.stdout`, for Desktop or for an adapter.
+ * Bun-native process adapter for `seatd-pipe --agy`: runs one `agy` session (`runAcpSession`) from `process.stdin` to
+ * `process.stdout`, for Desktop or for an adapter.
  */
 
 /** Where an `agy` conversation's metadata is kept as it was before its dead bridge servers were taken out. */
@@ -60,30 +61,25 @@ interface AcpProcessOptions {
   readonly launch: ClaudeLaunchArgs;
   readonly cwd: string;
   readonly agy: AgyState;
-  /** Ties each command a connection's `agy` launches to its call, in a witness of that connection's own; none when left out. */
-  readonly witnesses?: ConnectionWitnesses | undefined;
-  /** `agy`'s MCP folder (`acp-agy-registration.adapter.ts`); none when its servers go over ACP. */
-  readonly registration?: AgyRegistration | undefined;
+  /** Ties each command a connection's `agy` launches to its call, in a witness of that connection's own. */
+  readonly witnesses: ConnectionWitnesses;
+  /** `agy`'s MCP folder (`acp-agy-registration.adapter.ts`). */
+  readonly registration: AgyRegistration;
   /** Whether the host's watches tell of a write inside a file (`composition/platform.ts`). */
   readonly canSeeWrites?: boolean;
 }
 
 /**
- * Takes a dead launcher's bridge servers out of a default `agy` conversation before it is resumed with the MCP folder,
+ * Takes a dead launcher's bridge servers out of an `agy` conversation before it is resumed with the MCP folder,
  * keeping each conversation's first original metadata beside the session maps so it can be put back by hand.
  */
-function agyUnpinOf(
-  options: AcpProcessOptions,
-  sessionsDir: string | undefined,
-): Pick<AcpSessionDeps, "unpinAgyConversation"> {
-  const { bridge } = options;
-  if (!bridge.isDefaultAgy || options.registration === undefined || sessionsDir === undefined) {
+function agyUnpinOf(sessionsDir: string | undefined): Pick<AcpSessionDeps, "unpinAgyConversation"> {
+  if (sessionsDir === undefined) {
     return {};
   }
   return {
     unpinAgyConversation: (id: string): Promise<AgyUnpinOutcome> =>
       unpinAgyConversation(Bun.env.HOME, id, {
-        reads: bridge.agyReads,
         keepOriginal: (original: Uint8Array): FirstOriginal =>
           keepFirstOriginalSync(
             `${sessionsDir}/${AGY_ORIGINALS_DIR}`,
@@ -100,9 +96,6 @@ function ownMcpServersOfBridge(
 ): Promise<AcpSessionDeps["ownMcpServers"]> {
   const { bridge, cwd } = options;
   const override = bridge.ownMcpConfigPath;
-  if (override === undefined && !bridge.isDefaultAgy) {
-    return Promise.resolve(undefined);
-  }
   let path = override;
   if (override !== undefined && !override.startsWith("/")) {
     path = `${cwd}/${override}`;
@@ -137,8 +130,9 @@ async function ownSetupOf(
       transcriptPathOf,
       log,
       resolve,
+      agy,
       witnesses: options.witnesses,
-      mcpFolder: options.registration?.dir,
+      mcpFolder: options.registration.dir,
     })),
   };
 }
@@ -151,10 +145,6 @@ async function createAcpProcessDeps(options: AcpProcessOptions): Promise<AcpSess
   const { bridge, launch, cwd, agy } = options;
   const files = translatorFilesOf(cwd, { env: Bun.env, agyState: agy });
   const { configDir, sessionsDir, openTranscript } = files;
-  let agySpecific: Partial<AcpSessionDeps> = {};
-  if (bridge.isDefaultAgy) {
-    agySpecific = agyEdgesOf({ cwd, agy, configDir, canSeeWrites: options.canSeeWrites === true });
-  }
   return {
     cwd,
     prefix: bridge.prefix,
@@ -170,7 +160,7 @@ async function createAcpProcessDeps(options: AcpProcessOptions): Promise<AcpSess
     log,
     realPlaceOf,
     home: Bun.env.HOME,
-    carriedLaunches: options.witnesses?.carried,
+    carriedLaunches: options.witnesses.carried,
     ...(await ownSetupOf(options, files)),
     startSdkBridge: startSdkMcpBridge,
     openTranscript,
@@ -194,8 +184,14 @@ async function createAcpProcessDeps(options: AcpProcessOptions): Promise<AcpSess
     desktopModelIds: desktopModelIdsOf(bridge.restArgv),
     readGatewayModels: (): Promise<GatewayModels> => readGatewayModels(Bun.env),
     agyRegistration: options.registration,
-    ...agyUnpinOf(options, sessionsDir),
-    ...agySpecific,
+    ...agyUnpinOf(sessionsDir),
+    readAgyRoster: agyRosterReader({
+      binary: bridge.binary,
+      env: Bun.env,
+      children: processAgyChildren,
+      log,
+    }),
+    ...agyEdgesOf({ cwd, agy, configDir, canSeeWrites: options.canSeeWrites === true }),
   };
 }
 
@@ -223,14 +219,11 @@ async function runAcpProcess(
     fallbackVersion: await resolveFallbackClaudeVersion(bridge.restArgv, Bun.env),
   });
   const cwd = process.cwd();
-  const agy = createTranslatorAgyState(Bun.env.HOME, bridge.agyReads);
+  const agy = createTranslatorAgyState(Bun.env.HOME);
   const witnesses = startedWitnessesOf(bridge, { launch, log });
   signals.cleanup.add((): void => witnesses.closeAll());
-  let registration: AgyRegistration | undefined;
-  if (bridge.hasMcpFolder === true) {
-    registration = createAgyRegistration({ env: Bun.env });
-    signals.cleanup.add((): void => registration?.close());
-  }
+  const registration = createAgyRegistration({ env: Bun.env });
+  signals.cleanup.add((): void => registration.close());
   const deps = await createAcpProcessDeps({ bridge, launch, cwd, agy, witnesses, registration, ...host });
   const edges = edgesBehind({ ...deps, observeInteraction }, launcher);
   const lines = linesOfBytes(process.stdin);
@@ -246,7 +239,7 @@ async function runAcpProcess(
   await runAgyDesktop(edges, lines, options);
 }
 
-/** Runs `seatd-pipe --acp` for a Claude Desktop stream-json session, on a host whose watches may tell of writes. */
+/** Runs `seatd-pipe --agy` for a Claude Desktop stream-json session, on a host whose watches may tell of writes. */
 async function runAcp(argv: readonly string[], host: { readonly canSeeWrites: boolean }): Promise<number> {
   const bridge = parseAcpBridgeConfig(argv, Bun.env.HOME);
   const signals = acpShutdownSignals(shutdownBoundOf(bridge));

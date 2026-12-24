@@ -34,7 +34,12 @@ test.each([
     const open = await runQuietModel(ops);
     expect(open.broken).toEqual([]);
     expect(toldAtTheEnd(open.trace)).toBe("running");
-    const ended = await runQuietModel([...ops, { kind: "reply" }, { kind: "quiet" }]);
+    const ended = await runQuietModel([
+      ...ops,
+      { kind: "say", word: 0 },
+      { kind: "reply" },
+      { kind: "quiet" },
+    ]);
     expect(ended.broken).toEqual([]);
     expect(toldAtTheEnd(ended.trace)).toBe("idle");
   },

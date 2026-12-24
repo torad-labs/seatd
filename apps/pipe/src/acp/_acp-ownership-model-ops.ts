@@ -41,31 +41,22 @@ interface Amid {
 type Kept = "undone" | "kept" | "midway";
 
 type ModelOp =
-  /**
-   * `agy` draws a use of the call id: a first one, or the next once the one before was answered. It takes the
-   * oldest launch announced under its id that still awaits a use.
-   */
+  /** `agy` draws a use of the call id: a first one, or the next once the one before is over. */
   | { readonly kind: "open"; readonly call: Call }
   /**
-   * The hook is asked about the call at a step, and a real shell runs what it answers. The launch is the newest
-   * use's while that use is open. Once the turn has ended over that use it is still its launch, unless the hook was
-   * asked early: then it is the next use's, which `agy` has not drawn. Once `agy` has answered that use it is the
-   * next use's whenever the hook was asked, since `agy` gives an id to one invocation within a session. One call is
-   * one command launch: a use that has its launch takes no other, and a second one under its id is the next use's.
+   * The hook is asked about the call at a step, and a real shell runs what it answers. `agy` draws a call as it asks
+   * its hook: the launch is the newest use's while that one is open and has none, and the id's next use's otherwise.
    */
   | {
       readonly kind: "witness";
       readonly call: Call;
       readonly step: Step;
-      readonly isEarly: boolean;
       /** The command takes the stop signal, counts it and runs on: only the system can say that it has ended. */
       readonly isStubborn?: boolean;
-      /**
-       * The launch is laid to the newest use though `agy` has answered it, as one that came late. A named sequence
-       * says so, to replay an id used twice; the generator does not draw it.
-       */
-      readonly isLate?: boolean;
     }
+  /** The hook is asked the same, and no shell runs what it answers until `launch`. The generator draws neither. */
+  | { readonly kind: "announce"; readonly call: Call; readonly step: Step }
+  | { readonly kind: "launch" }
   /**
    * `agy` answers the call's open use as left running, as the task of a step. Of the launches under its id, the one
    * announced at that step is the use's own.
@@ -84,7 +75,7 @@ type ModelOp =
   | { readonly kind: "prompt" }
   /**
    * The open connection's turn ends over whatever use is still open on it. Such a use is over for `agy`, which may
-   * use its id again: asked early from then on, the hook speaks of the id's next use.
+   * use its id again.
    */
   | { readonly kind: "turnEnd"; readonly by: TurnEnd }
   | { readonly kind: "damage"; readonly target: Target; readonly how: FaultKind }

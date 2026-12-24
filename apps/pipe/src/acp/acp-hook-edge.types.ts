@@ -1,5 +1,5 @@
 /*
- * The edge through which a `seatd-pipe --acp` session runs Claude Code's settings hooks: the hook table read from the
+ * The edge through which a `seatd-pipe --agy` session runs Claude Code's settings hooks: the hook table read from the
  * settings sources (`acp-hook-settings.adapter.ts`) and the runner that starts one hook command in a subprocess
  * (`acp-hook-run.adapter.ts`). Kept free of `acp.types.ts` so `acp-session-deps.types.ts` can name it.
  */

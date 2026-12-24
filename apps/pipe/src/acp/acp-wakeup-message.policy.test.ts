@@ -8,6 +8,9 @@ import { isOneShotTimer, type WakeupReport, wakeupReportOf } from "./acp-wakeup-
  * reports nothing. Wording the bridge does not know is never an end.
  */
 
+/** A subagent that ended with no message of its own. */
+const SILENT = "865e8c5e-0fb4-4da6-80f8-f1f6b772142d";
+
 /** One `[Message]` line of `agy`'s, and what it reports of which name. */
 const REPORTS: readonly (readonly [line: string, report: WakeupReport])[] = [
   [
@@ -49,6 +52,15 @@ const REPORTS: readonly (readonly [line: string, report: WakeupReport])[] = [
     "[Message] sender=11111111-1111-4111-8111-111111111111 status=FAILED content=Timed out",
     { kind: "report", name: "11111111-1111-4111-8111-111111111111", outcome: "failed" },
   ],
+  [
+    `[Message] timestamp=2026-12-23T09:13:34Z sender=system priority=MESSAGE_PRIORITY_HIGH content=Subagent ${SILENT} has gone idle. This was the subagent's most recent response: The build failed: 2 errors.`,
+    { kind: "report", name: SILENT, outcome: "completed" },
+  ],
+  // The same words from anyone but `agy` itself are the sender's own.
+  [
+    `[Message] sender=11111111-1111-4111-8111-111111111111 content=Subagent ${SILENT} has gone idle.`,
+    { kind: "report", name: "11111111-1111-4111-8111-111111111111", outcome: "completed" },
+  ],
   ["[Message] content=Nothing says who sent this", { kind: "unrecognized" }],
 ];
 
@@ -61,6 +73,16 @@ for (const [line, report] of REPORTS) {
     expect(wakeupReportOf(step)).toEqual(report);
   });
 }
+
+test("a silent subagent's row is told what it said last, without the tags agy wraps a message in", () => {
+  const content = [
+    "<SYSTEM_MESSAGE>",
+    `[Message] sender=system content=Subagent ${SILENT} has gone idle. This was the subagent's most recent response: Done.`,
+    "</SYSTEM_MESSAGE>",
+  ].join("\n");
+  const [step] = parseWakeupStepsFromChunk(JSON.stringify({ type: "SYSTEM_MESSAGE", content }));
+  expect(step).toMatchObject({ sender: SILENT, summary: "Done." });
+});
 
 test("a step that claims an end its names do not carry ends nothing", () => {
   const claimed = { kind: "wakeup_message", status: "completed", summary: "done" } as const;

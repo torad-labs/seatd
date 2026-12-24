@@ -38,7 +38,7 @@ async function drawTimes(canSeeWrites: boolean): Promise<readonly (number | unde
   await writeReview(fixture.brain, CONVERSATION, ...thoughts);
   const steps: SubagentStepEvent[] = [];
   // The production timings: no poll interval or discovery bound is given.
-  const port = createSubagentWatchPort(createTranslatorAgyState(fixture.home, "session"), { canSeeWrites });
+  const port = createSubagentWatchPort(createTranslatorAgyState(fixture.home), { canSeeWrites });
   const watcher = port.watch({
     taskId: "review-task",
     prompt: REVIEW_PROMPT,

@@ -1,5 +1,5 @@
 /*
- * One record for each invocation `agy` makes on a connection of `seatd-pipe --acp`: a tool call, and the task `agy`
+ * One record for each invocation `agy` makes on a connection of `seatd-pipe --agy`: a tool call, and the task `agy`
  * may leave of it. Desktop is shown up to two rows for an invocation (the call's, and the task's), and `agy` knows it
  * by up to two names (the call's id, and the `task-N` alias of the task). The record is what ties them, so a row is
  * never bound to its work by a title, an age or an order, and an outcome never reaches another invocation's row.
@@ -37,9 +37,9 @@ type LifecycleEvent = "released" | "interrupted" | "ended";
 type TurnEnding = "interrupted" | "turn_end";
 
 interface TaskLifecycle {
-  /** The connection the invocation was made on (`AcpConnection.generation`); none when the connection gives none. */
+  /** The connection the invocation was made on (`AgyConnection.generation`); none when the connection gives none. */
   readonly generation: string | undefined;
-  /** The ACP call id, which is the id `agy`'s launch hook is given; the task's own name when no call is known. */
+  /** The call id, which is the id `agy`'s launch hook is given; the task's own name when no call is known. */
   readonly callId: string;
   /** Which use of that call id on this connection: an id `agy` uses again begins a new invocation. */
   readonly sequence: number;

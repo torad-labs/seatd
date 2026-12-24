@@ -1,4 +1,4 @@
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { upstreamModelOf } from "./acp-args.policy.ts";
 import { CLOSED_BEFORE_ANSWER, unusableReasonOf } from "./acp-control.policy.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
@@ -11,8 +11,9 @@ import { folderPlacesOf } from "./acp-permission-rules.policy.ts";
 import { launchRulesOf, permissionScopeOf, permissionsRefusalOf } from "./acp-permission-scope.policy.ts";
 import { settingsRefusalOf } from "./acp-refusal-names.policy.ts";
 import { releaseServedChange } from "./acp-served-change.service.ts";
-import { detachDeadAcpSession, waitForFinalization } from "./acp-session-detach.service.ts";
+import { waitForFinalization } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { launchPlacesOf } from "./acp-session-places.service.ts";
 import { tellSettings } from "./acp-session-settings-told.service.ts";
 import {
   applyWithoutAgent,
@@ -26,16 +27,38 @@ const AGENT_NOT_RUNNING =
 
 /** A model or effort change: how a running `agy` is asked for it, and what the session holds once `agy` takes it. */
 interface Change {
-  ask(live: LiveSession): Promise<AcpAnswer>;
+  ask(live: LiveSession): AgentAnswer;
   take(live: LiveSession): void;
   stage(): StagedChange;
+}
+
+/** A model `agy` does not list is refused now; `agy` would say so only as it starts for the next message. */
+function askModel(state: AcpSessionState, live: LiveSession, model: string): AgentAnswer {
+  const upstream = upstreamModelOf(model, live.roster, state.deps.prefix);
+  if (!live.roster.models.some((entry) => entry.id === upstream)) {
+    return { kind: "refused", message: `agy does not offer the model ${upstream}` };
+  }
+  return live.connection.configure({ model: upstream });
+}
+
+/** A level the model is not listed with is refused now; `agy` would say so only as it starts for the next message. */
+function askEffort(state: AcpSessionState, live: LiveSession, effort: string): AgentAnswer {
+  const model = upstreamModelOf(state.currentModel, live.roster, state.deps.prefix);
+  const efforts = live.roster.models.find((entry) => entry.id === model)?.efforts;
+  if (efforts !== undefined && !efforts.includes(effort)) {
+    let available = "it has none";
+    if (efforts.length > 0) {
+      available = `available: ${efforts.join(", ")}`;
+    }
+    return { kind: "refused", message: `${model} has no "${effort}" effort (${available})` };
+  }
+  return live.connection.configure({ effort });
 }
 
 /**
  * Makes `change` of the running `agy`, which answers it itself. A change sent while `agy` opens waits for that open
  * and is made of the `agy` it opened: joining the open would leave it to an `agy` asked for what the session held
- * before. With no `agy` connected, or one that ends under the change, it is kept and `agy` started with it
- * (`applyWithoutAgent`).
+ * before. With no `agy` connected it is kept and `agy` started with it (`applyWithoutAgent`).
  */
 async function makeChange(state: AcpSessionState, requestId: string, change: Change): Promise<void> {
   // A finalizing turn still owns the dead connection. Retrying the same change on it would
@@ -61,23 +84,9 @@ async function makeChange(state: AcpSessionState, requestId: string, change: Cha
     await applyWithoutAgent(state, requestId, change.stage());
     return;
   }
-  const asked = change.ask(live);
+  const answer = change.ask(live);
   releaseServedChange(state, requestId);
-  const answer = await asked;
-  if (answer.kind === "ended") {
-    if (state.isClosed) {
-      state.deps.writeLine(controlError(requestId, CLOSED_BEFORE_ANSWER));
-      return;
-    }
-    detachDeadAcpSession(state, live.connection);
-    await makeChange(state, requestId, change);
-    return;
-  }
   if (answer.kind === "result") {
-    if (state.isClosed) {
-      state.deps.writeLine(controlError(requestId, CLOSED_BEFORE_ANSWER));
-      return;
-    }
     change.take(live);
     tellSettings(state);
     state.deps.writeLine(controlOk(requestId));
@@ -97,16 +106,11 @@ async function handleSetModelControl(
     return;
   }
   if (!model.startsWith(state.deps.prefix)) {
-    state.deps.writeLine(controlError(requestId, `model ${model} is not served by this ACP session`));
+    state.deps.writeLine(controlError(requestId, `model ${model} is not served by this agy session`));
     return;
   }
   await makeChange(state, requestId, {
-    ask: (live: LiveSession): Promise<AcpAnswer> =>
-      live.connection.request("session/set_config_option", {
-        sessionId: live.acpSessionId,
-        configId: "model",
-        value: upstreamModelOf(model, live.roster, state.deps.prefix),
-      }),
+    ask: (live: LiveSession): AgentAnswer => askModel(state, live, model),
     take: (live: LiveSession): void => {
       state.currentModel = model;
       live.drawer.setModel(model);
@@ -129,10 +133,11 @@ async function handleApplyFlagSettings(
     const scope = permissionScopeOf(settings, state.deps.home);
     if (scope !== undefined) {
       state.permissionScope = scope;
-      const { cwd, launch, realPlaceOf } = state.deps;
-      // The session's own folders are bound once, at the first write taken: a later write grants them nothing anew.
-      state.launchPlaces ??= folderPlacesOf([cwd, ...launch.addDirs], realPlaceOf);
-      state.permissionPlaces = [...state.launchPlaces, ...folderPlacesOf(scope.folders, realPlaceOf)];
+      // The session's own folders are bound once: a later write grants them nothing anew.
+      state.permissionPlaces = [
+        ...launchPlacesOf(state),
+        ...folderPlacesOf(scope.folders, state.deps.realPlaceOf),
+      ];
       state.launchRules = launchRulesOf(scope);
       state.approvedSessionPlaces.drop();
       state.deps.writeLine(controlOk(requestId));
@@ -153,12 +158,7 @@ async function handleApplyFlagSettings(
     return;
   }
   await makeChange(state, requestId, {
-    ask: (live: LiveSession): Promise<AcpAnswer> =>
-      live.connection.request("session/set_config_option", {
-        sessionId: live.acpSessionId,
-        configId: "thought_level",
-        value: effort,
-      }),
+    ask: (live: LiveSession): AgentAnswer => askEffort(state, live, effort),
     take: (): void => {
       state.currentEffort = effort;
       state.effortRefusal = undefined;

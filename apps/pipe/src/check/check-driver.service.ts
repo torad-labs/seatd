@@ -1,18 +1,10 @@
 import { wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 import type { AgentCheck, Anchor, CheckMessage, ScenarioName } from "./check-data.types.ts";
-import {
-  commandAt,
-  echoAt,
-  givenAt,
-  readAt,
-  repliedAt,
-  resultAt,
-  sentAt,
-  thoughtAt,
-} from "./check-events.policy.ts";
+import { echoAt, givenAt, readAt, repliedAt, resultAt, sentAt } from "./check-events.policy.ts";
 import type { ScenarioRun } from "./check-result.types.ts";
 import type { CheckSession } from "./check-session.port.ts";
+import { firstStep } from "./check-steps.policy.ts";
 import type { Observation, SentMessage, SentRequest } from "./check-timeline.types.ts";
 import { pause, waitFor } from "./check-waits.service.ts";
 
@@ -27,11 +19,11 @@ const WAITING_LEAD_MS = 300;
 const MS_PER_SECOND = 1000;
 /** What the first message held is called, in each scenario that holds messages. */
 const HELD_LABEL = { heldAtStop: "the first held message", exitHolding: "the held message" } as const;
-/** What each anchor waits for, in the person's words. */
-const AWAITED: Readonly<Record<Anchor, string>> = {
-  firstCommand: "command",
-  background: "background command",
-  backgroundThought: "thought after starting its background command",
+/** What the agent did not do when an anchor never came, in the person's words. */
+const NEVER_CAME: Readonly<Record<Anchor, string>> = {
+  firstCommand: "started no command",
+  background: "started no background command",
+  afterBackground: "sent no command to the background",
 };
 
 interface Driving {
@@ -153,8 +145,8 @@ async function playReplyTurn(driving: Driving, name: ScenarioName): Promise<Scen
 }
 
 /**
- * Waits for the moment a mid-turn message is about: the agent's first command, its background one, or the first thought
- * it streams after starting its background one, the step it then thinks in.
+ * Waits for the moment a mid-turn message is about: the agent's first command, its background one, or the moment that
+ * one gives it back its turn, when it goes on to think.
  */
 async function anchorOf(
   driving: Driving,
@@ -165,17 +157,19 @@ async function anchorOf(
   const after = sentAt(timeline, input.first) ?? session.now();
   const { anchor } = check.scenarios[input.name];
   let text: string | undefined;
-  if (anchor === "background" || anchor === "backgroundThought") {
+  if (anchor === "background" || anchor === "afterBackground") {
     text = check.backgroundCommand;
   }
-  const started = await waitFor(session, {
+  return await waitFor(session, {
     ms: check.times.scenarioMs,
-    find: () => commandAt(timeline, { rule: check.commandStarted, after, text }),
+    find: () => {
+      const step = firstStep(timeline, { after, text });
+      if (anchor === "afterBackground") {
+        return step?.endAt;
+      }
+      return step?.startAt;
+    },
   });
-  if (started === undefined || anchor !== "backgroundThought") {
-    return started;
-  }
-  return await waitFor(session, { ms: check.times.scenarioMs, find: () => thoughtAt(timeline, started) });
 }
 
 /** A message sent while the agent works: after its first command, or its background one, and a pause. */
@@ -185,8 +179,8 @@ async function playMidTurn(driving: Driving, name: ScenarioName): Promise<Scenar
   const first = firstOf(driving, name);
   const anchorAt = await anchorOf(driving, { name, first });
   if (anchorAt === undefined) {
-    const awaited = AWAITED[check.scenarios[name].anchor ?? "firstCommand"];
-    const stopped = `the agent showed no ${awaited} within ${seconds(check.times.scenarioMs)}`;
+    const missed = NEVER_CAME[check.scenarios[name].anchor ?? "firstCommand"];
+    const stopped = `the agent ${missed} within ${seconds(check.times.scenarioMs)}`;
     return runOf(driving, { name, first, stopped });
   }
   await pause(anchorAt + check.scenarios[name].delayMs - session.now());
@@ -249,7 +243,7 @@ async function playHeld(driving: Driving, name: "heldAtStop" | "exitHolding"): P
   const first = firstOf(driving, name);
   const anchorAt = await anchorOf(driving, { name, first });
   if (anchorAt === undefined) {
-    const stopped = `the agent showed no ${AWAITED.backgroundThought} within ${seconds(check.times.scenarioMs)}`;
+    const stopped = `the agent ${NEVER_CAME.afterBackground} within ${seconds(check.times.scenarioMs)}`;
     return runOf(driving, { name, first, stopped });
   }
   await pause(anchorAt + check.scenarios[name].delayMs - session.now());

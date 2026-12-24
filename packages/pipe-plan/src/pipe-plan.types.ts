@@ -9,7 +9,7 @@ interface PipeModelSwitch {
   readonly prefix: string;
   /** The absolute or `~/`-prefixed path of the program that serves those models. */
   readonly translator: string;
-  /** Optional leading arguments passed to `translator` before `standInFlag` (such as `["--acp"]`). */
+  /** Optional leading arguments passed to `translator` before `standInFlag` (such as `["--agy"]`). */
   readonly translatorArgs?: readonly string[] | undefined;
   /** The flag the translator takes the program it stands in for by, such as `--stands-in-for`. */
   readonly standInFlag: string;

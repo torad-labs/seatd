@@ -133,8 +133,8 @@ function placesIn(value: unknown, isPlace: boolean, into: string[]): void {
 }
 
 /**
- * The facts of `call`, the ACP tool call of a permission request whose card names `tool`, and `mcpServer` the server
- * the card says `agy` named.
+ * The facts of `call`, the tool call of a permission request whose card names `tool`, and `mcpServer` the server the
+ * card says `agy` named.
  */
 function callFactsOf(tool: string, call: JsonRecord, mcpServer?: string): CallFacts {
   const raw = recordField(call, "rawInput") ?? {};

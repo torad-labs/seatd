@@ -145,7 +145,7 @@ test("a switch away from a translator that the new program refuses starts the tr
       await until(() => translators[1]?.prompts.length === 1, "the next message ran on the translator again");
       expect(answersTo(seen(), "r-fable")).toEqual(["error Claude Fable is not available"]);
       expect(host.started).toHaveLength(THIRD);
-      expect(host.started[2]?.argv).toContain("--acp");
+      expect(host.started[2]?.argv).toContain("--agy");
       expect(modelOf(host.started[2])).toBe(GEMINI);
       expect(translators[1]?.prompts[0]).toContain(NEXT_WORDS);
       expect(inputOf(native)).not.toContain(NEXT_WORDS);

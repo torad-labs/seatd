@@ -1,4 +1,4 @@
-import type { AcpAnswer, JsonRecord, ParsedMcpServers } from "./acp.types.ts";
+import type { JsonRecord, ParsedMcpServers } from "./acp.types.ts";
 import { holdDrain } from "./acp-action-drain.service.ts";
 import { desktopPromptOf } from "./acp-brief.policy.ts";
 import { answerCard } from "./acp-card-settle.service.ts";
@@ -17,10 +17,9 @@ import {
   handleSetMcpServersControl,
   pruneRemovedManifests,
 } from "./acp-mcp-refresh.service.ts";
-import { refreshMcpOnResume } from "./acp-mcp-resume.service.ts";
+import { refreshMcpServers } from "./acp-mcp-register.service.ts";
 import { appliedListOf } from "./acp-mcp-status.policy.ts";
 import { writeMcpStatus } from "./acp-mcp-status.service.ts";
-import type { LiveSession } from "./acp-open.service.ts";
 import {
   isQueued,
   isServedOn,
@@ -34,7 +33,6 @@ import { settleMcpResponse } from "./acp-session-bridge.service.ts";
 import { renameSession } from "./acp-session-commands.service.ts";
 import { configureSession } from "./acp-session-configuration.service.ts";
 import { writeContextUsage } from "./acp-session-context.service.ts";
-import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import { type Asked, serveAtOnce } from "./acp-session-immediate.service.ts";
 import { slashCommandsOf } from "./acp-session-live.service.ts";
 import {
@@ -53,36 +51,20 @@ function persistParsedMcp(state: AcpSessionState, parsed: ParsedMcpServers): voi
   state.lastParsedMcp = parsed;
 }
 
-async function refreshMcpForReinitialize(
-  state: AcpSessionState,
-  parsed: ParsedMcpServers,
-): Promise<{ readonly live: LiveSession | undefined; readonly hasAppliedMcp: boolean }> {
-  const outcome: AcpAnswer["kind"] = await enqueueMcpMutation(state, async (): Promise<AcpAnswer["kind"]> => {
-    const currentLive = state.live;
-    if (currentLive === undefined) {
+/** Gives the running `agy` the servers of a repeated `initialize`; with none running, they are the next open's. */
+async function refreshMcpForReinitialize(state: AcpSessionState, parsed: ParsedMcpServers): Promise<void> {
+  await enqueueMcpMutation(state, async (): Promise<void> => {
+    const { live } = state;
+    if (live === undefined) {
       persistParsedMcp(state, parsed);
-      return "ended";
+      return;
     }
-    const refreshed = await refreshMcpOnResume(state, currentLive, parsed);
-    if (refreshed === "result") {
-      pruneRemovedManifests(state, parsed.sdkNames);
-      state.appliedMcp = appliedListOf(parsed, state.deps.mcpShare);
-      state.lastParsedMcp = parsed;
-      currentLive.drawer.setMcpServerNames(sessionCardServerNamesOf(parsed, state.ownMcpServers));
-    } else if (refreshed === "ended") {
-      detachDeadAcpSession(state, currentLive.connection);
-      persistParsedMcp(state, parsed);
-    }
-    return refreshed;
+    await refreshMcpServers(state, live, parsed);
+    pruneRemovedManifests(state, parsed.sdkNames);
+    state.appliedMcp = appliedListOf(parsed, state.deps.mcpShare);
+    state.lastParsedMcp = parsed;
+    live.drawer.setMcpServerNames(sessionCardServerNamesOf(parsed, state.ownMcpServers));
   });
-  if (state.isClosed) {
-    return { live: undefined, hasAppliedMcp: false };
-  }
-  if (outcome === "ended") {
-    const revived = await state.ensureLive(parsed);
-    return { live: revived, hasAppliedMcp: revived !== undefined && state.appliedMcp.length > 0 };
-  }
-  return { live: state.live, hasAppliedMcp: outcome === "result" && state.appliedMcp.length > 0 };
 }
 
 async function handleInitializeControl(
@@ -102,7 +84,12 @@ async function handleInitializeControl(
   let hasAppliedMcp = live !== undefined && state.appliedMcp.length > 0;
   const hadServers = state.appliedMcp.length > 0 || state.lastParsedMcp.allNames.length > 0;
   if (wasLiveOrOpening && live !== undefined && (parsed.allNames.length > 0 || hadServers)) {
-    ({ live, hasAppliedMcp } = await refreshMcpForReinitialize(state, parsed));
+    await refreshMcpForReinitialize(state, parsed);
+    if (state.isClosed) {
+      return;
+    }
+    live = await state.ensureLive(parsed);
+    hasAppliedMcp = live !== undefined && state.appliedMcp.length > 0;
   }
   if (state.isClosed) {
     return;

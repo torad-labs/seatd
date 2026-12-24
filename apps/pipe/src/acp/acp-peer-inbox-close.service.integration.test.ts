@@ -1,8 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
 import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
-import { startPeerSession, TURN_END } from "./_acp-peer-session-scene.ts";
+import { holdNextMessages, startPeerSession, TURN_END } from "./_acp-peer-session-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer } from "./acp.types.ts";
+import type { AgentAnswer } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
 
 /*
@@ -17,7 +17,7 @@ afterAll(async () => {
 });
 
 test("a peer message waiting behind a running turn is answered dropped as soon as the session's input ends", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const world = await startPeerSession(process.pid, {
     firstPrompt: firstPrompt.promise,
     trackRoot: (root: string): void => {
@@ -27,7 +27,8 @@ test("a peer message waiting behind a running turn is answered dropped as soon a
   const sender = await receivePeerReceipt(world.root);
   try {
     world.stdin.push({ type: "user", uuid: "local", message: { role: "user", content: "hold" } });
-    await waitUntil(() => world.agy.calls.some((call) => call.method === "session/prompt"));
+    await waitUntil(() => world.agy.calls.some((call) => call.method === "prompt"));
+    await holdNextMessages(world);
     await sendPeerLines(world.socketPath, [
       world.auth,
       peerMessage(world.root, "waiting", "behind the turn"),

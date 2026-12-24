@@ -27,7 +27,7 @@ test("a live route query sees Splice edits without a new seat or a daemon reload
     }
     return readPipeModelSwitches(answer.result);
   }
-  const enabled = { ok: true as const, value: [seatdPipe(home, { mode: "--acp", prefix: AGY_PREFIX })] };
+  const enabled = { ok: true as const, value: [seatdPipe(home, { mode: "--agy", prefix: AGY_PREFIX })] };
   expect(await current()).toEqual(enabled);
   await home.writeMap(await fixtureWithFamilies([{ ...row, enabled: false }]));
   expect(await current()).toEqual({ ok: true, value: [] });

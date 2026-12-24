@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
+import { commandAsk } from "./_acp-agent-surface-rows.ts";
 import { settled } from "./_acp-background-turn-world.ts";
 import {
   assistantStopReasons,
@@ -9,11 +10,12 @@ import {
   startHeldPollReply,
   waitQuiet,
 } from "./_acp-end-turn-helpers.ts";
-import { controlLine, findControlReply, updateEnvelope } from "./_acp-fake.ts";
+import { controlLine, findControlReply } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import { endTurnFrameViolations } from "./_acp-session-end-turn-checks.ts";
 import { createSteerableAgy, startTurn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
 
 /*
@@ -21,8 +23,8 @@ import { stringField } from "./acp-json.policy.ts";
  * and chunk-independent / trailing-whitespace-safe mid-turn reply boundaries.
  */
 
-const END_TURN: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
-const CANCELLED: AcpAnswer = { kind: "result", result: { stopReason: "cancelled" } };
+const END_TURN: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
+const CANCELLED: AgentAnswer = { kind: "result", result: { stopReason: "cancelled" } };
 const SETTLE_WAIT_MS = 50;
 const LONG_IDLE_CHECK_MS = 500_000;
 
@@ -32,7 +34,7 @@ function statesOf(frames: readonly JsonRecord[]): readonly (string | undefined)[
     .map((line) => stringField(line, "state"));
 }
 
-test("Stop during a held final poll preserves pre-Stop ACP text and suppresses post-Stop chunks", async () => {
+test("Stop during a held final poll preserves pre-Stop driver text and suppresses post-Stop chunks", async () => {
   const world = await startHeldPollReply();
   emitPlannerReply(world.wakeup, "Suite started.");
   await world.wakeup.pollStarted;
@@ -64,10 +66,7 @@ test("a question agy asks during a held final poll shows that what it says next 
   emitPlannerReply(world.wakeup, "Suite started.");
   await world.wakeup.pollStarted;
 
-  const toolCall = { toolCallId: "ask-1", title: "run_command", kind: "execute" };
-  const options = [{ optionId: "allow", kind: "allow_once", name: "Allow" }];
-  const method = "session/request_permission";
-  world.agy.emit({ jsonrpc: "2.0", id: 41, method, params: { toolCall, options } });
+  world.agy.emit(commandAsk("ask-1"));
   emitText(world.agy, "Suite ");
   world.firstPrompt.resolve(END_TURN);
   await waitQuiet(world.harness, world.agy);
@@ -116,7 +115,7 @@ test("set_message_waiting true during a held final poll closes a buffered though
   await world.wakeup.pollStarted;
 
   world.agy.emit(
-    updateEnvelope({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Thinking." } }),
+    updateOf({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Thinking." } }),
   );
   world.stdin.push(controlLine("wait-1", { subtype: "set_message_waiting", waiting: true }));
   await waitUntil(() => findControlReply(world.harness.emitted, "wait-1") !== undefined, "waiting ok");
@@ -137,12 +136,11 @@ test("set_message_waiting true during a held final poll closes a buffered though
 });
 
 test("a second reply arriving in two chunks keeps the same end_turn stop_reason as a single chunk", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => END_TURN);
   const turnTimer = manualPipeTimer();
   const world = await startTurn(agy, {
     firstPrompt,
-    canSteerTurns: true,
     replySettleMs: SETTLE_WAIT_MS,
     turnTimer,
   });
@@ -166,12 +164,11 @@ test("a second reply arriving in two chunks keeps the same end_turn stop_reason 
 });
 
 test("trailing whitespace on the first streamed reply still separates a subsequent reply", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => END_TURN);
   const turnTimer = manualPipeTimer();
   const world = await startTurn(agy, {
     firstPrompt,
-    canSteerTurns: true,
     replySettleMs: SETTLE_WAIT_MS,
     turnTimer,
   });

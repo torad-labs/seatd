@@ -1,7 +1,7 @@
 import { arrayField, isJsonRecord, stringField } from "./acp-json.policy.ts";
 
 /*
- * Pure discovery and formatting of live gateway model IDs (`GET ${ANTHROPIC_BASE_URL}/v1/models`) so ACP and
+ * Pure discovery and formatting of live gateway model IDs (`GET ${ANTHROPIC_BASE_URL}/v1/models`) so `agy` and
  * Codex sessions always see the exact canonical IDs served by Splice/Anthropic without hardcoding model names.
  * Desktop's key goes only to a gateway on this machine's loopback: any other base URL is never asked.
  */

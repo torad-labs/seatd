@@ -16,7 +16,9 @@ import type { ConversationMark } from "./check-record.types.ts";
 
 const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 const POLL_MS = 50;
-const SHORT_TIMES = { times: { startMs: 3000, scenarioMs: 3000, quietMs: 100, stopMs: 3000 } };
+const SHORT_TIMES = { startMs: 30_000, scenarioMs: 300, quietMs: 100, stopMs: 10_000 };
+/** The scripted agent runs no command, so no scenario has one to wait for. */
+const BACKGROUND_MS = 0;
 
 /** Runs `body` in a private folder of its own, removed when it ends; integration tests run concurrently. */
 async function inFolder(prefix: string, body: (folder: string) => Promise<void>): Promise<void> {
@@ -81,7 +83,8 @@ async function forgetScene(
   makeFolderSync(scene.root);
   await Bun.write(`${scene.store}/conversations/${crypto.randomUUID()}.db`, "another conversation");
   await Bun.write(`${scene.store}/index.json`, JSON.stringify(["another"]));
-  const check = { times: { ...SHORT_TIMES.times, ...input.bounds, forgetMs: input.forgetMs } };
+  const times = { ...SHORT_TIMES, ...input.bounds, forgetMs: input.forgetMs };
+  const check = { times, backgroundMs: BACKGROUND_MS };
   await Bun.write(
     `${scene.root}/harness-profiles.json`,
     JSON.stringify([{ provider: "claude", pipeHarnessMap: { harnesses: { antigravity: { check } } } }]),

@@ -114,7 +114,7 @@ test.each(TURN_ENDS)(
     expect(endsOf(scene, row)).toEqual([]);
     expect(listedRows(scene)).toEqual([row]);
 
-    scene.drawer.onAcpUpdateOutsideTurn({
+    scene.drawer.onUpdateOutsideTurn({
       sessionUpdate: "tool_call_update",
       toolCallId: REUSED,
       status: "completed",

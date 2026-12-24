@@ -25,7 +25,7 @@ import type { EndedNow } from "./check-table.adapter.ts";
 const CONVERSATION = "conversation-1";
 /** An agent that is never started: nothing here may ask it for a delete. */
 const NO_AGENT = "/nonexistent/agy";
-const OUTLIVER: ProcessRow = { pid: 4242, ppid: 1, args: "agy --acp" };
+const OUTLIVER: ProcessRow = { pid: 4242, ppid: 1, args: "agy --agy" };
 /** A forced end that ended every process of the run. */
 const ALL_ENDED: EndedNow = { left: [], isConfirmed: true, hasReading: true };
 

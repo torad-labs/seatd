@@ -49,15 +49,19 @@ test("a direct loopback session launch waits for Desktop and never forwards a re
   }
 });
 
-test("a malformed replacement input cannot grant a one-time ACP launch", async () => {
+test("a malformed replacement input cannot grant a one-time launch", async () => {
   const world = await openWorld();
   try {
     askAcpStart(world);
     await waitUntil(() => requests(world.emitted, "can_use_tool").length === 1);
     const [approval] = requests(world.emitted, "can_use_tool");
     world.stdin.push(reply(approval, { behavior: "allow", updatedInput: null }));
-    await waitUntil(() => world.acpAnswer() !== undefined);
-    expect(world.acpAnswer()).toEqual({ outcome: { outcome: "cancelled" } });
+    await waitUntil(() => world.driverAnswer() !== undefined);
+    expect(world.driverAnswer()).toEqual({
+      id: "start-place",
+      decision: "refuse",
+      text: "The user did not allow this call, so it was not run.",
+    });
   } finally {
     await world.close();
   }
@@ -68,19 +72,19 @@ test("a matching Desktop approval is consumed once by the corresponding MCP laun
   try {
     askAcpStart(started);
     await waitUntil(() => requests(started.emitted, "can_use_tool").length === 1);
-    const acpRequest = recordField(requests(started.emitted, "can_use_tool")[0], "request");
-    expect(acpRequest).toMatchObject(
+    const agyRequest = recordField(requests(started.emitted, "can_use_tool")[0], "request");
+    expect(agyRequest).toMatchObject(
       wireObject([
         ["tool_name", "mcp__ccd_session__start_session"],
         ["mcp_server", { name: SERVER, source: "sdk" }],
         ["server_policy_ask_only", true],
       ]),
     );
-    expect(acpRequest).not.toHaveProperty("ask_only_false_cause");
+    expect(agyRequest).not.toHaveProperty("ask_only_false_cause");
     started.stdin.push(
       reply(requests(started.emitted, "can_use_tool")[0], { behavior: "allow", updatedInput: INPUT }),
     );
-    await waitUntil(() => started.acpAnswer() !== undefined);
+    await waitUntil(() => started.driverAnswer() !== undefined);
     const first = started.call(INPUT, {
       meta: { [TOOL_USE_ID_META_KEY]: "caller-spoof", "trace/id": "keep-me" },
     });

@@ -12,10 +12,8 @@ import type { JsonRecord } from "./acp.types.ts";
 import { recordField, wireObject } from "./acp-json.policy.ts";
 
 /*
- * A withdrawal of a message `agy` holds unread, waiting in the queue to be given again, from the person's side: it is
- * answered as not withdrawn, and `agy` reads the copy it kept with its next prompt and does not act on it (agy 1.5.32).
- * Nothing takes that copy back, and the translator's read of it would show a withdrawn message: that gap is left for a
- * change of its own, and this keeps the answer as it is until then.
+ * A withdrawal of a message `agy` was stopped before it read, waiting in the queue to be given again: `agy` holds
+ * nothing of it, so it leaves the queue as any waiting message does, and `agy` is not given it.
  */
 
 const THIRD_PROMPT = 3;
@@ -33,20 +31,20 @@ function answerOf(reply: JsonRecord | undefined): JsonRecord | undefined {
 }
 
 function stopsOf(seen: SeenAgy): number {
-  return seen.agy.calls.filter((call) => call.method === "session/cancel").length;
+  return seen.agy.calls.filter((call) => call.method === "stop").length;
 }
 
 function resultCount(scene: ReadScene): number {
   return scene.harness.emitted.filter((line) => line.type === "result").length;
 }
 
-test("a withdrawal of a message agy was stopped holding unread, waiting behind an inbox message's turn, is answered as not withdrawn: agy reads the copy it kept", async () => {
+test("a message agy was stopped before it read, waiting behind an inbox message's turn, is withdrawn and never given again", async () => {
   const scene = await startReadScene(1, { uuid: "u-1", text: "Run the suite" });
   const seen = agyOf(scene);
   scene.send("u-2", "Also check linux");
   await waitUntil(() => promptsOf(seen.agy).length === 2, "u-2 given");
-  // The inbox message stops the turn with `u-2` unread, so `u-2` waits in the queue, held by `agy`, while that
-  // message's turn runs: the withdrawal finds it there.
+  // The inbox message stops the turn with `u-2` unread, so `u-2` waits in the queue while that message's turn runs:
+  // the withdrawal finds it there.
   scene.sendLine({
     uuid: "i-1",
     priority: "now",
@@ -68,10 +66,15 @@ test("a withdrawal of a message agy was stopped holding unread, waiting behind a
   seen.finish(THIRD_PROMPT, END_TURN);
   await waitUntil(() => resultCount(scene) === 2, "the inbox message's result");
   await scene.quiet();
+  const given = promptsOf(seen.agy).length;
+  for (let nth = THIRD_PROMPT + 1; nth <= given; nth += 1) {
+    seen.finish(nth, END_TURN);
+  }
+  await scene.quiet();
   await scene.end();
 
-  expect(answerOf(reply)).toEqual({ cancelled: false });
+  expect(answerOf(reply)).toMatchObject({ cancelled: true });
   expect(stopsAfter).toBe(stopsBefore);
-  expect(promptsOf(seen.agy)).toHaveLength(THIRD_PROMPT);
-  expect(scene.harness.emitted.filter(isEchoOf("u-2"))).toHaveLength(1);
+  expect(given).toBe(THIRD_PROMPT);
+  expect(scene.harness.emitted.filter(isEchoOf("u-2"))).toEqual([]);
 });

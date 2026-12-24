@@ -7,7 +7,7 @@ import {
 } from "@seatd/host/files/private-file";
 
 /*
- * Owner-only whole-file writes for `seatd-pipe --acp` and `--codex`, as their records have always been written:
+ * Owner-only whole-file writes for `seatd-pipe --agy` and `--codex`, as their records have always been written:
  * folders made as needed, and a failure thrown. The write itself is `@seatd/host/files/private-file`'s, the one every
  * app uses: an exclusive temporary beside the file, synced, renamed into place and the folder synced, so session
  * records that peers and the daemon read concurrently, and a damaged Claude transcript mended in place while its

@@ -2,8 +2,8 @@ import type { JsonRecord } from "../acp/acp-json.types.ts";
 
 /*
  * What a check run saw, in one timeline: every line the check (standing in for Desktop) wrote to the translator,
- * every line the translator wrote back, every ACP line between the translator and the agent, and every record of
- * the agent's transcript, each with the time it was written or first seen. A run's questions are answered from this
+ * every line the translator wrote back, every line between the translator and the agent, and every record of the
+ * agent's transcript, each with the time it was written or first seen. A run's questions are answered from this
  * alone (`check-questions.policy.ts`), so a kept record can be answered again later without the agent.
  */
 

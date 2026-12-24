@@ -10,7 +10,8 @@ import {
   TASK,
 } from "./_acp-carried-rows-scene.ts";
 import { inCarriedWorld, SERVE } from "./_acp-carried-scene.ts";
-import { createFakeAgy, createLineStream, createSessionHarness } from "./_acp-fake.ts";
+import { createLineStream, createSessionHarness } from "./_acp-fake.ts";
+import { createFakeAgy } from "./_acp-fake-connection.ts";
 import { intentLeftIn } from "./_acp-launch-stops-scene.ts";
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";

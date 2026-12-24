@@ -28,7 +28,7 @@ interface DrivenWatch {
 
 /** The real transcript files under `root`, with the directory watch and the moment a look reads in the scene's hands. */
 function drivenWatchOf(root: string): DrivenWatch {
-  const files = createTranslatorAgyState(root, "session");
+  const files = createTranslatorAgyState(root);
   let watching: Parameters<AgyState["watchTranscript"]>[1] | undefined;
   let held: { reached(): void; readonly gate: Promise<void> } | undefined;
   const agy: AgyState = {

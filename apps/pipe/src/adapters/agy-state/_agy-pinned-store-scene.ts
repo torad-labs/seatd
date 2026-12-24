@@ -71,25 +71,34 @@ const BRIDGE_SPEC = bytes(
 );
 const EMPTIED = metadataHolding(new Uint8Array());
 
+/** Lays the store of `conversation` under `home`, with those metadata rows. */
+async function layStore(
+  home: string,
+  conversation: string,
+  rows: readonly Uint8Array[],
+  rowId: (index: number) => string | null = (index: number): string => `row-${index}`,
+): Promise<string> {
+  const folder = `${home}/.gemini/antigravity-cli/conversations`;
+  const path = `${folder}/${conversation}.db`;
+  await Bun.$`mkdir -p ${folder}`.quiet();
+  using db = new Database(path, { create: true });
+  // As agy keeps its conversations: in WAL mode, where a reader waits for no writer.
+  db.exec("PRAGMA journal_mode = WAL");
+  db.exec("CREATE TABLE trajectory_metadata_blob (id text DEFAULT 'main', data blob, PRIMARY KEY (id))");
+  rows.forEach((metadata, index) => {
+    db.query("INSERT INTO trajectory_metadata_blob (id, data) VALUES (?, ?)").run(rowId(index), metadata);
+  });
+  return path;
+}
+
 async function withStore(
   rows: readonly Uint8Array[],
   run: (home: string, path: string) => Promise<void>,
-  rowId: (index: number) => string | null = (index: number): string => `row-${index}`,
+  rowId?: (index: number) => string | null,
 ): Promise<void> {
   const home = `/tmp/seatd-agy-unpin-${crypto.randomUUID()}`;
-  const path = `${home}/.gemini/antigravity-cli/conversations/${CONVERSATION}.db`;
-  await Bun.$`mkdir -p ${home}/.gemini/antigravity-cli/conversations`.quiet();
   try {
-    {
-      using db = new Database(path, { create: true });
-      // As agy keeps its conversations: in WAL mode, where a reader waits for no writer.
-      db.exec("PRAGMA journal_mode = WAL");
-      db.exec("CREATE TABLE trajectory_metadata_blob (id text DEFAULT 'main', data blob, PRIMARY KEY (id))");
-      rows.forEach((metadata, index) => {
-        db.query("INSERT INTO trajectory_metadata_blob (id, data) VALUES (?, ?)").run(rowId(index), metadata);
-      });
-    }
-    await run(home, path);
+    await run(home, await layStore(home, CONVERSATION, rows, rowId));
   } finally {
     await Bun.$`rm -rf ${home}`.quiet();
   }
@@ -106,7 +115,6 @@ function rowsOf(path: string): readonly Uint8Array[] {
 /** The originals a run hands over to be kept, in order, as they came. */
 function keptBy(originals: Uint8Array[]): UnpinOptions {
   return {
-    reads: "session",
     keepOriginal: (original: Uint8Array): KeptOriginal => {
       originals.push(Uint8Array.from(original));
       return { kind: "saved" };
@@ -123,6 +131,7 @@ export {
   field,
   keptBy,
   LIST_SPEC,
+  layStore,
   metadataHolding,
   metadataWith,
   rowsOf,

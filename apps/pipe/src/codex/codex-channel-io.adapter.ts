@@ -1,13 +1,16 @@
-import type { AcpAnswer, JsonRecord } from "../acp/acp.types.ts";
-import { EXIT_DRAIN_GRACE_MS } from "../acp/acp-channel-io.adapter.ts";
+import type { JsonRecord } from "../acp/acp.types.ts";
 import { describeError, errorCode } from "../acp/acp-error.policy.ts";
 import { bytesOfReadable, linesOfBytes } from "../acp/acp-files.adapter.ts";
 import { isJsonRecord, numberField, recordField, stringField } from "../acp/acp-json.policy.ts";
+import type { CodexAnswer } from "./codex-connection.types.ts";
 
 /*
  * Subprocess stdio lifecycle for `codex-channel.adapter.ts`: the serialized stdin writes, the stdout and stderr
  * drains, JSON-RPC line dispatch, and how the channel ends.
  */
+
+/** How long the channel still reads its child's stdout after the child exits. */
+const EXIT_DRAIN_GRACE_MS = 250;
 
 interface CodexChannelEdges {
   readonly stdin: Pick<Bun.FileSink, "write" | "flush">;
@@ -24,7 +27,7 @@ interface CodexChannelEdges {
 }
 
 interface PendingRequest {
-  readonly deferred: PromiseWithResolvers<AcpAnswer>;
+  readonly deferred: PromiseWithResolvers<CodexAnswer>;
   readonly timer: ReturnType<typeof setTimeout> | undefined;
 }
 

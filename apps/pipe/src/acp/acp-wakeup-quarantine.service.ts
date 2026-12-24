@@ -21,7 +21,8 @@ import { noteTaskReport, type ReportResult, type TaskReports } from "./acp-wakeu
  *
  * A result that says a task went to the background is set aside only while nothing of this connection is tied to its
  * name: it then opens no row, and is not taken for the one command that happens to be open. Once `agy` has tied the
- * name to a call of this connection over ACP, the result says of that call only what ACP said already.
+ * name to a call of this connection through the driver, the result says of that call only what the driver said
+ * already.
  */
 
 /** Whether a row still held for an earlier connection is known by the name now. */

@@ -1,13 +1,12 @@
 import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
 import {
-  controlLine,
+  type AgentReply,
+  askOf,
   createFakeAgy,
-  createLineStream,
-  createSessionHarness,
   type FakeAgy,
-  findControlReply,
   ROSTER_RESULT,
-} from "./_acp-fake.ts";
+} from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord, JsonValue, SdkBridgeHandle, SdkBridgeOptions } from "./acp.types.ts";
 import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
@@ -45,37 +44,25 @@ interface ApprovalWorld {
   readonly agy: FakeAgy;
   readonly emitted: readonly JsonRecord[];
   readonly stdin: ReturnType<typeof createLineStream>;
-  acpAnswer(): JsonRecord | undefined;
-  /** How many of `agy`'s permission requests have been answered so far. */
-  acpAnswerCount(): number;
+  /** What `agy` was last told of a call it waited on. */
+  driverAnswer(): AgentReply | undefined;
+  /** How many of `agy`'s calls were answered so far. */
+  driverAnswerCount(): number;
   /** Ends the running turn; the next prompt `agy` is given stays open until this is called again. */
   endTurn(): void;
   call(input?: JsonRecord, options?: CallOptions): Promise<JsonRecord>;
   close(): Promise<void>;
 }
 
-/** A scripted `agy` whose `session/prompt` stays open until its turn ends, answering `respond` with `answer`. */
-function agyThatAnswers(
-  turnEnded: () => Promise<void>,
-  onAnswer: (answer: JsonRecord) => void,
-): ReturnType<typeof createFakeAgy> & { connection: { respond(_id: unknown, answer: JsonRecord): boolean } } {
-  const fake = createFakeAgy(async (method) => {
-    if (method === "session/prompt") {
+/** An `agy` whose turn stays open until `turnEnded` settles. */
+function agyWorkingUntil(turnEnded: () => Promise<void>): FakeAgy {
+  return createFakeAgy(async (method) => {
+    if (method === "prompt") {
       await turnEnded();
       return { kind: "result", result: { stopReason: "end_turn" } };
     }
     return { kind: "result", result: ROSTER_RESULT };
   });
-  return {
-    ...fake,
-    connection: {
-      ...fake.connection,
-      respond(_id: unknown, answer: JsonRecord): boolean {
-        onAnswer(answer);
-        return true;
-      },
-    },
-  };
 }
 
 /** The pre-captured manifests Desktop sends at `initialize`, one per SDK server. */
@@ -99,21 +86,14 @@ async function openWorld(
   servers: readonly string[] = [SERVER],
 ): Promise<ApprovalWorld> {
   let bridge: SdkBridgeHandle | undefined;
-  const acpAnswers: JsonRecord[] = [];
   let turn = Promise.withResolvers<void>();
-  const agy = agyThatAnswers(
-    () => turn.promise,
-    (answer) => {
-      acpAnswers.push(answer);
-    },
-  );
+  const agy = agyWorkingUntil(() => turn.promise);
   const harness = createSessionHarness({ agy, argv: ["--permission-mode=bypassPermissions"] });
   const { emitted } = harness;
   const stdin = createLineStream();
   const running = runAgyDesktop(
     {
       ...harness.deps,
-      canSteerTurns: true,
       mcpCallTimeoutMs,
       async startSdkBridge(options: SdkBridgeOptions): Promise<SdkBridgeHandle> {
         bridge = await startSdkMcpBridge(options);
@@ -134,14 +114,14 @@ async function openWorld(
     throw new Error("fixture did not start the bridge");
   }
   stdin.push({ type: "user", uuid: "parent", message: { role: "user", content: "Start a session" } });
-  await waitUntil(() => agy.calls.some((call) => call.method === "session/prompt"));
+  await waitUntil(() => agy.calls.some((call) => call.method === "prompt"));
   const { urlPrefix, token } = bridge;
   return {
     agy,
     emitted,
     stdin,
-    acpAnswer: (): JsonRecord | undefined => acpAnswers.at(-1),
-    acpAnswerCount: (): number => acpAnswers.length,
+    driverAnswer: (): AgentReply | undefined => agy.replies.at(-1),
+    driverAnswerCount: (): number => agy.replies.length,
     endTurn: (): void => {
       const ended = turn;
       turn = Promise.withResolvers<void>();
@@ -222,26 +202,20 @@ function toolUseIdOf(request: JsonRecord | undefined): string {
 /** `agy` asks leave to call `start_session` with `INPUT`, as its call `callId`, on the server it names `server`. */
 function askAcpStart(
   world: ApprovalWorld,
-  ask: { readonly server?: string; readonly callId?: string; readonly requestId?: string } = {},
+  ask: { readonly server?: string; readonly callId?: string } = {},
 ): void {
   const callId = ask.callId ?? "start-place";
-  world.agy.emit({
-    jsonrpc: "2.0",
-    id: ask.requestId ?? `acp-${callId}`,
-    method: "session/request_permission",
-    params: {
-      toolCall: {
-        toolCallId: callId,
-        name: "call_mcp_tool",
-        rawInput: wireObject([
-          ["ServerName", ask.server ?? SERVER],
-          ["ToolName", "start_session"],
-          ["Arguments", INPUT],
-        ]),
-      },
-      options: [{ optionId: "allow", kind: "allow_once", name: "Allow" }],
-    },
-  });
+  world.agy.emit(
+    askOf({
+      toolCallId: callId,
+      name: "call_mcp_tool",
+      rawInput: wireObject([
+        ["ServerName", ask.server ?? SERVER],
+        ["ToolName", "start_session"],
+        ["Arguments", INPUT],
+      ]),
+    }),
+  );
 }
 
 export type { ApprovalWorld };

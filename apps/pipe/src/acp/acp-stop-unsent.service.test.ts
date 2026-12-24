@@ -1,20 +1,19 @@
 import { expect, test } from "bun:test";
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
-  type FakeAgy,
   findControlReply,
-  ROSTER_RESULT,
   type SessionHarness,
 } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { commandHook, INITIALIZE, settingsOf, startHooksScene, userLine } from "./_acp-hooks-scene.ts";
+import { failingAgy } from "./_acp-stop-reopen-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type {
-  AcpAnswer,
   AcpSessionDeps,
   AcpSessionMapping,
+  AgentAnswer,
   JsonRecord,
   SessionRecordStore,
 } from "./acp.types.ts";
@@ -29,11 +28,9 @@ import { runAcpSession } from "./acp-session.service.ts";
  * `cancelled`); a message sent after the Stop runs.
  */
 
-type StartAgy = AcpSessionDeps["startAgy"];
-
 const MODEL_ARG = "--model=claude-antigravity--gem-4-neon";
 const STOP = controlLine("stop-1", { subtype: "interrupt" });
-const TURN_END: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
+const TURN_END: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
 
 interface Outcome {
   readonly uuid: string | undefined;
@@ -58,7 +55,7 @@ function stopped(uuid: string): Outcome {
 /** The words of each prompt `agy` was given. */
 function promptsOf(agy: FakeAgy): readonly string[] {
   return agy.calls
-    .filter((call) => call.method === "session/prompt")
+    .filter((call) => call.method === "prompt")
     .map((call) => JSON.stringify(call.params.prompt));
 }
 
@@ -72,12 +69,12 @@ function openingAgy(
 ): FakeAgy {
   let prompts = 0;
   return createFakeAgy(async (method) => {
-    if (method === "session/new" || method === "session/resume") {
+    if (method === "open" || method === "reopen") {
       options.methods?.push(method);
       await opens;
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       prompts += 1;
       if (prompts === 1) {
         await options.firstEnds;
@@ -167,7 +164,7 @@ test("a Stop after a turn's result, while its end is still kept, stops the messa
   stdin.push(INITIALIZE);
   stdin.push(userLine("u-1", "first task"));
   await waitUntil(() => promptsOf(agy).length > 0, "agy working on the first message");
-  stdin.push(userLine("u-2", "next task"));
+  stdin.push(userLine("u-2", "next task", { priority: "later" }));
   record.arm(false);
   firstEnds.resolve();
   await record.reached;
@@ -210,14 +207,13 @@ test("an open of agy that fails after the Stop answers the message as stopped, a
   let starts = 0;
   const deps: AcpSessionDeps = {
     ...harness.deps,
-    startAgy: async (...args: Parameters<StartAgy>): ReturnType<StartAgy> => {
+    startAgy: (...args) => {
       starts += 1;
       if (starts === 1) {
         starting.resolve();
-        await failing.promise;
-        throw new Error("agy could not be started");
+        return { connection: failingAgy(failing.promise).connection, reason: "" };
       }
-      return await harness.deps.startAgy(...args);
+      return harness.deps.startAgy(...args);
     },
   };
   const stdin = createLineStream();
@@ -255,7 +251,7 @@ test("a message sent while agy resumes its conversation, stopped before agy resu
     agy,
     existingTranscript: `${transcript}\n`,
     initialMappings: new Map<string, AcpSessionMapping>([
-      ["claude-sess-7", { agySessionId: "agy-warm-99", lastSyncedUuid: "a-old" }],
+      ["claude-sess-7", { agySessionId: "agy-warm-99", lastSyncedUuid: "a-old", hasPinnedServers: false }],
     ]),
   });
   const stdin = createLineStream();
@@ -268,7 +264,7 @@ test("a message sent while agy resumes its conversation, stopped before agy resu
   await waitUntil(() => resultsOf(harness.emitted).length > 0, "the stopped message's result");
   stdin.end();
   await running;
-  expect(methods).toEqual(["session/resume"]);
+  expect(methods).toEqual(["reopen"]);
   expect(promptsOf(agy)).toEqual([]);
   expect(resultsOf(harness.emitted)).toEqual([stopped("u-1")]);
 });

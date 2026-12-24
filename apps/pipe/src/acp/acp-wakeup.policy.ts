@@ -1,5 +1,6 @@
 import type { JsonRecord, TurnUsage, WakeupToolCall, WakeupTranscriptStep } from "./acp.types.ts";
 import { arrayField, isJsonRecord, numberField, recordField, stringField } from "./acp-json.policy.ts";
+import { resultTextOf } from "./acp-result-text.policy.ts";
 import { normalizeTranscriptArgs, subagentConversationIdFromText } from "./acp-subagent-transcript.policy.ts";
 import { fullStepContentOf } from "./acp-transcript-full.policy.ts";
 import { parseSystemMessage } from "./acp-wakeup-message.policy.ts";
@@ -88,7 +89,7 @@ function parseGenericResult(record: JsonRecord): WakeupTranscriptStep | undefine
   return {
     kind: "tool_result",
     status,
-    content,
+    content: resultTextOf(content, status === "RUNNING"),
     ...(isTruncated && { isTruncated: true }),
     backgroundTaskId: task?.taskId,
     backgroundDescription: task?.description,
@@ -104,10 +105,9 @@ function parsePlanner(record: JsonRecord): WakeupTranscriptStep {
   const usage = usageFromPlannerRecord(record);
   const isBlank = toolCalls.length === 0 && (content + thinking).trim().length === 0;
   const status = stringField(record, "status")?.toUpperCase();
-  const isCancelled = status === "CANCELED" || status === "CANCELLED";
   const isDiscarded = isBlank || status === "ERROR";
   const step = { kind: "planner", thinking, content, toolCalls, usage } as const;
-  return { ...step, ...(isDiscarded && { isDiscarded }), ...(isCancelled && { isCancelled }) };
+  return { ...step, ...(isDiscarded && { isDiscarded }) };
 }
 
 function timeOf(isoTime: string | undefined): number | undefined {
@@ -227,35 +227,7 @@ const TOOL_RESULT_STATUS: ReadonlyMap<string, "completed" | "failed" | "cancelle
   ["CANCELLED", "cancelled"],
 ]);
 
-/** Projects a transcript `PLANNER_RESPONSE` step into synthetic ACP `session/update` frames. */
-function plannerUpdatesOf(
-  step: Extract<WakeupTranscriptStep, { readonly kind: "planner" }>,
-  nextToolCallId: () => string,
-): { readonly updates: readonly JsonRecord[]; readonly toolCallIds: readonly string[] } {
-  const updates: JsonRecord[] = [];
-  const toolCallIds: string[] = [];
-  if (step.thinking.length > 0) {
-    updates.push({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: step.thinking } });
-  }
-  if (step.content.length > 0) {
-    updates.push({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: step.content } });
-  }
-  for (const call of step.toolCalls) {
-    const toolCallId = nextToolCallId();
-    toolCallIds.push(toolCallId);
-    updates.push({
-      sessionUpdate: "tool_call",
-      toolCallId,
-      name: call.name,
-      title: call.name,
-      kind: "other",
-      rawInput: call.input,
-    });
-  }
-  return { updates, toolCallIds };
-}
-
-/** Projects a transcript `GENERIC` tool result into a synthetic ACP `tool_call_update` frame. */
+/** Projects a transcript `GENERIC` tool result into a synthetic `tool_call_update` frame. */
 function toolResultUpdateOf(
   toolCallId: string,
   step: Extract<WakeupTranscriptStep, { readonly kind: "tool_result" }>,
@@ -299,6 +271,5 @@ export {
   fullCheckpointSummaryOf,
   isChatQuestionStep,
   parseWakeupStepsFromChunk,
-  plannerUpdatesOf,
   toolResultUpdateOf,
 };

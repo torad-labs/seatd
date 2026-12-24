@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
+import { given, type Step, stepEnded, stepStarted } from "./_check-agy-records.ts";
 import { readAgentChecks } from "./check-data.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
 import builtIn from "./check-defaults.json" with { type: "json" };
@@ -19,7 +19,7 @@ import type { Observation, ObservationSource, SentMessage } from "./check-timeli
 const CHECK: AgentCheck = readCheck(readAgentChecks({ builtIn, profiles: undefined }).checks.antigravity);
 const FIRST: SentMessage = { label: "the first message", uuid: "u-first", marker: "m-first", reply: "DONE" };
 const LATER: SentMessage = { label: "the later message", uuid: "u-later", marker: "m-later", reply: "PONG" };
-const SLEEP = { id: "t-sleep", title: "sleep 45" };
+const SLEEP: Step = { index: 2, command: "sleep 45" };
 /** How far past its bound a late read comes. */
 const OVER = { ms: 1000 };
 
@@ -38,36 +38,8 @@ function sent(at: number, message: SentMessage): Observation {
   return seen(at, "desktopIn", { type: "user", uuid: message.uuid });
 }
 
-function given(at: number, message: SentMessage): Observation {
-  return seen(at, "toAgent", {
-    method: "session/prompt",
-    id: message.uuid,
-    params: { prompt: [{ text: message.marker }] },
-  });
-}
-
 function read(at: number, message: SentMessage): Observation {
   return seen(at, "transcript", { type: "USER_INPUT", content: `Seatd check ${message.marker}.` });
-}
-
-interface Step {
-  readonly id: string;
-  readonly title: string;
-}
-
-function stepStarted(at: number, step: Step = SLEEP): Observation {
-  const update = {
-    sessionUpdate: "tool_call",
-    toolCallId: step.id,
-    title: step.title,
-    status: "in_progress",
-  };
-  return seen(at, "fromAgent", { method: "session/update", params: { update } });
-}
-
-function stepEnded(at: number, step: Step = SLEEP): Observation {
-  const update = { sessionUpdate: "tool_call_update", toolCallId: step.id, status: "completed" };
-  return seen(at, "fromAgent", { method: "session/update", params: { update } });
 }
 
 function replied(at: number, word: string): Observation {
@@ -91,56 +63,35 @@ function answerOf(timeline: readonly Observation[], endAt: number): ReturnType<t
   return answerQuestion(timeline, { check: CHECK, run: backgroundRun(endAt) });
 }
 
-/** The background command finishes while the step already choosing its status call is still thinking. */
-function delayedStatus(options: {
-  readonly plannedAt: number;
-  readonly task: string;
-  readonly delay: number;
-}): ReturnType<typeof answerQuestion> {
-  const at = { start: 2000, given: 12_000, backgroundEnd: 47_000, status: 85_000, end: 140_000 };
-  const status = { id: "wait", title: "task status" };
-  const call = { name: "manage_task", args: wireObject([["TaskId", JSON.stringify(options.task)]]) };
-  const update = {
-    sessionUpdate: "tool_call",
-    toolCallId: status.id,
-    title: status.title,
-    name: call.name,
-    rawInput: wireObject([["TaskId", "background"]]),
+test("a background command that still runs is no step the agent is in: the read is judged from the step after it", () => {
+  const wait: Step = { index: 4, command: "sleep 6" };
+  const at = {
+    start: 2000,
+    back: 2500,
+    wait: 5000,
+    laterSent: 12_000,
+    waitEnd: 13_000,
+    read: 13_200,
+    end: 70_000,
   };
-  const planner = wireObject([
-    ["type", "PLANNER_RESPONSE"],
-    ["created_at", new Date(options.plannedAt).toISOString()],
-    ["tool_calls", [call]],
-    ["status", "DONE"],
-  ]);
-  return answerQuestion(
-    [
-      sent(0, FIRST),
-      stepStarted(at.start),
-      sent(at.given, LATER),
-      given(at.given, LATER),
-      stepEnded(at.backgroundEnd),
-      seen(at.status, "fromAgent", { method: "session/update", params: { update } }),
-      seen(at.status + 1, "transcript", planner),
-      stepEnded(at.status + 2, status),
-      read(at.status + 2 + options.delay, LATER),
-    ],
-    { check: CHECK, run: { ...backgroundRun(at.end), name: "midTurnWaiting" } },
-  );
-}
+  const timeline = [
+    sent(0, FIRST),
+    stepStarted(at.start, SLEEP),
+    stepEnded(at.back, SLEEP),
+    stepStarted(at.wait, wait),
+    sent(at.laterSent, LATER),
+    ...given(at.laterSent, LATER),
+    stepEnded(at.waitEnd, wait),
+    read(at.read, LATER),
+  ];
 
-test("a background exit does not end the planner step already choosing the wait, but a late read still fails", () => {
-  const held = { plannedAt: 3000, task: "background", delay: 200 };
-  const later = { ...held, plannedAt: 80_000 };
-  const lateRead = { ...held, delay: CHECK.bounds.afterStepMs + 1 };
-  expect(delayedStatus(held).measures[1]).toMatchObject({
-    verdict: "passed",
-    name: 'read after the agent\'s "task status" ended',
-    ms: held.delay,
+  const answer = answerOf(timeline, at.end);
+
+  expect(answer.verdict).toBe("passed");
+  expect(answer.measures[1]).toMatchObject({
+    name: 'read after the agent\'s "sleep 6" ended',
+    ms: at.read - at.waitEnd,
   });
-  expect(delayedStatus(lateRead).verdict).toBe("failed");
-  expect(delayedStatus(later).verdict).toBe("failed");
-  expect(delayedStatus({ ...held, task: "another" }).verdict).toBe("failed");
 });
 
 test("a message read soon after the agent's long command ended passes, its time from the send shown only", () => {
@@ -154,10 +105,10 @@ test("a message read soon after the agent's long command ended passes, its time 
   };
   const timeline = [
     sent(0, FIRST),
-    stepStarted(at.stepStart),
+    stepStarted(at.stepStart, SLEEP),
     sent(at.laterSent, LATER),
-    given(at.given, LATER),
-    stepEnded(at.stepEnd),
+    ...given(at.given, LATER),
+    stepEnded(at.stepEnd, SLEEP),
     read(at.read, LATER),
   ];
 
@@ -178,10 +129,10 @@ test("a message not read within the bound after the agent's step ended fails", (
   const at = { stepStart: 2000, laterSent: 12_000, given: 12_010, stepEnd: 20_000, end: 120_000 };
   const timeline = [
     sent(0, FIRST),
-    stepStarted(at.stepStart),
+    stepStarted(at.stepStart, SLEEP),
     sent(at.laterSent, LATER),
-    given(at.given, LATER),
-    stepEnded(at.stepEnd),
+    ...given(at.given, LATER),
+    stepEnded(at.stepEnd, SLEEP),
     read(at.stepEnd + late.afterStepMs, LATER),
   ];
 
@@ -197,7 +148,7 @@ test("a message given while the agent was in no step is read against its bound f
   const timeline = [
     sent(0, FIRST),
     sent(at.laterSent, LATER),
-    given(at.given, LATER),
+    ...given(at.given, LATER),
     read(at.given + late.afterGivenMs, LATER),
   ];
 
@@ -212,14 +163,14 @@ test("a message given at once but read only after the agent's next steps, its re
   const at = { laterSent: 9000, given: 9010, reply: 41_000, result: 41_100, read: 41_500, end: 90_000 };
   const commands = Array.from({ length: steps.count }, (_unused, index) => {
     const start = steps.first + index * steps.every;
-    const step = { id: `c${String(index)}`, title: "sleep 6" };
+    const step: Step = { index: 2 + index * 2, command: "sleep 6" };
     return [stepStarted(start, step), stepEnded(start + steps.runs, step)];
   }).flat();
   const timeline = [
     sent(0, FIRST),
     ...commands,
     sent(at.laterSent, LATER),
-    given(at.given, LATER),
+    ...given(at.given, LATER),
     replied(at.reply, "DONE"),
     seen(at.result, "desktopOut", { type: "result" }),
     read(at.read, LATER),
@@ -240,7 +191,7 @@ test("a message given while the agent chose no step, read only after the turn en
   const timeline = [
     sent(0, FIRST),
     sent(at.laterSent, LATER),
-    given(at.given, LATER),
+    ...given(at.given, LATER),
     seen(at.result, "desktopOut", { type: "result" }),
     read(at.read, LATER),
   ];
@@ -267,10 +218,10 @@ function readAtTurnEnd(pong: number): readonly Observation[] {
   const at = TURN_END;
   return [
     sent(0, FIRST),
-    stepStarted(at.stepStart),
+    stepStarted(at.stepStart, SLEEP),
     sent(at.laterSent, LATER),
-    given(at.given, LATER),
-    stepEnded(at.stepEnd),
+    ...given(at.given, LATER),
+    stepEnded(at.stepEnd, SLEEP),
     replied(at.reply, "DONE"),
     seen(at.reply + SHOWN.resultMs, "desktopOut", { type: "result" }),
     read(at.reply + SHOWN.readMs, LATER),

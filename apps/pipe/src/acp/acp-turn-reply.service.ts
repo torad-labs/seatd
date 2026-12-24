@@ -1,25 +1,22 @@
 import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
-import { noticeIn } from "./acp-agy-recovery.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { noteStepUsage } from "./acp-session-context.service.ts";
 import { writeSessionCursor } from "./acp-session-cursor.service.ts";
-import { passDrop } from "./acp-session-notices.service.ts";
 import { timerOf } from "./acp-timer.service.ts";
 import { discardUserTurnAttempt } from "./acp-turn-discard.service.ts";
 import {
   endTurnAtReply,
   endTurnAtSettledReply,
-  isAcpCaughtUp,
+  isDriverCaughtUp,
   isReplyReadyToEnd,
   isReplyTheTurnsEnd,
 } from "./acp-turn-end.service.ts";
 import { replyTailOf, textPastStep } from "./acp-turn-reply.policy.ts";
-import { steerAtStepEnd } from "./acp-turn-steer.service.ts";
 import { isTypedTurn, queuedOriginOf } from "./acp-typed-turn.policy.ts";
 import { oweReplyTail } from "./acp-wakeup-copies.service.ts";
 import {
-  clearAcpIdleTimer,
+  clearIdleTimer,
   clearReplySettleTimer,
   closeSelfTurn,
   continuedTurnText,
@@ -29,28 +26,28 @@ import {
 /*
  * The user turn's reply step, read from `agy`'s transcript. A step with no tool calls is `agy`'s reply: its text is
  * flushed to Desktop, a message `agy` refused earlier is steered again, and when background work holds
- * `session/prompt` open the Desktop turn ends there: at once when the drawer knows that work and ACP has caught up
- * with the transcript, or when a person's message waits; otherwise after a short settle wait.
+ * the prompt open the Desktop turn ends there: at once when the drawer knows that work and the driver has
+ * caught up with the transcript, or when a person's message waits; otherwise after a short settle wait.
  *
  * Only the transcript decides where the turn ends. It takes the reply back with `agy`'s own record of going back to
- * work: a prompt or a task's report read, or a step with calls written. No ACP line takes it back or holds the turn
- * open: any ACP line after the reply, text, thought or call, announced or not, puts the end off by the settle wait,
- * once in all, since it may be ACP lagging the transcript. `agy` does go on past a reply with nothing read (18 of
- * 17,083 replies in recorded conversations); its next step then reaches the transcript inside the wait and takes the
- * reply back, or after it, when the turn has ended and the work is drawn as a turn of `agy`'s own. Either way the
- * person sees what happened and is never kept from sending.
+ * work: a prompt or a task's report read, or a step with calls written. No driver line takes it back or holds the
+ * turn open: any driver line after the reply, text, thought or call, announced or not, puts the end off by the settle
+ * wait, once in all, since it may be the driver lagging the transcript. `agy` does go on past a reply with nothing
+ * read (18 of 17,083 replies in recorded conversations); its next step then reaches the transcript inside the wait
+ * and takes the reply back, or after it, when the turn has ended and the work is drawn as a turn of `agy`'s own.
+ * Either way the person sees what happened and is never kept from sending.
  */
 
 const DEFAULT_REPLY_SETTLE_MS = 2000;
-/** Draws the end of the reply ACP has not streamed yet, which ACP then owes (`acp-wakeup-copies.service.ts`). */
+/**
+ * Draws the end of the reply the driver has not streamed yet, which the driver then owes
+ * (`acp-wakeup-copies.service.ts`).
+ */
 function drawReplyTail(state: WakeupState, live: LiveSession, content: string, drawn: string): void {
   const tail = replyTailOf(drawn, content);
   if (tail.length === 0) {
     return;
   }
-  // The reply starts after a notice kept back, so it is told again that this step is it.
-  passDrop(state.session);
-  state.session.interaction.replyStep(live.connection, content);
   live.drawer.onUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: tail } });
   state.userTurnText = drawn + tail;
   state.hasUserTurnTextOutput = true;
@@ -107,18 +104,18 @@ function scheduleReplySettle(state: WakeupState, _live: LiveSession): void {
 }
 
 /**
- * True when a pending reply ends the turn with no settle wait: background work holds `session/prompt` open, or the
- * person has a message waiting. Either way only once ACP has caught up with the transcript, since an announcement or
- * an answer that lags it would otherwise be drawn as a call the turn left running.
+ * True when a pending reply ends the turn with no settle wait: background work holds the prompt open, or the
+ * person has a message waiting. Either way only once the driver has caught up with the transcript, since an
+ * announcement or an answer that lags it would otherwise be drawn as a call the turn left running.
  */
 function isReplyDueNow(state: WakeupState): boolean {
   if (isReplyTheTurnsEnd(state.session)) {
     return true;
   }
-  return state.isMessageWaiting && isReplyReadyToEnd(state.session) && isAcpCaughtUp(state.session);
+  return state.isMessageWaiting && isReplyReadyToEnd(state.session) && isDriverCaughtUp(state.session);
 }
 
-/** An ACP line after the reply puts its end off by the settle wait, once in all: it may tell of before the reply. */
+/** A driver line after the reply puts its end off by the settle wait, once in all: it may tell of before the reply. */
 function delayPendingReply(state: WakeupState): void {
   const { live } = state.session;
   if (state.replySettleTimer === undefined || state.isReplyDelayed || live === undefined) {
@@ -194,18 +191,15 @@ function handlePendingTextChunk(state: WakeupState, text: string): void {
   }
 }
 
-/** Tracks user-turn ACP updates for reply-tail alignment, and puts off a pending reply's end by the settle wait. */
-function onUserTurnAcpUpdate(state: WakeupState, update: JsonRecord): void {
+/** Tracks user-turn driver updates for reply-tail alignment, and puts off a pending reply's end by the settle wait. */
+function onUserTurnUpdate(state: WakeupState, update: JsonRecord): void {
   // Whatever `agy` sends, it is at work: a wait for it to try again is over.
-  clearAcpIdleTimer(state);
+  clearIdleTimer(state);
   delayPendingReply(state);
   const kind = stringField(update, "sessionUpdate");
   if (kind === "agent_message_chunk") {
     const text = stringField(recordField(update, "content"), "text") ?? "";
-    // `agy`'s own notice is in no step of its transcript, so it is no part of the text lined up with that.
-    if (noticeIn(text) !== undefined) {
-      state.hasSaidReply = false;
-    } else if (text.length > 0) {
+    if (text.length > 0) {
       // A blank piece says nothing, and takes no reply back.
       state.hasSaidReply ||= text.trim().length > 0;
       handlePendingTextChunk(state, text);
@@ -262,7 +256,7 @@ function flushUserTurnPlannerStep(
   if (step.usage !== undefined) {
     noteStepUsage(state.session, step.usage);
   }
-  clearAcpIdleTimer(state);
+  clearIdleTimer(state);
   if (step.isDiscarded === true) {
     // A reply that stood before this attempt no longer ends the turn: `agy` went on past it.
     clearReplySettleTimer(state);
@@ -275,16 +269,15 @@ function flushUserTurnPlannerStep(
   }
   if (step.toolCalls.length > 0) {
     cancelPendingReply(state);
-    // What ACP said of this step is its own; the turn's reply is a later step's.
+    // What the driver said of this step is its own; the turn's reply is a later step's.
     state.userTurnText = textPastStep(state.userTurnText, step.content);
     state.turnStepText = "";
     return;
   }
   cancelPendingReply(state);
-  // The turn's text is this reply's until ACP says more, which then begins the text no step records yet.
+  // The turn's text is this reply's until the driver says more, which then begins the text no step records yet.
   state.turnStepText = step.content;
   state.session.interaction.replyStep(live.connection, step.content);
-  steerAtStepEnd(state.session);
   const drawn = continuedTurnText(state);
   const hasTextOutput = state.hasUserTurnTextOutput;
   state.hasUserTurnTextOutput = false;
@@ -303,5 +296,5 @@ export {
   flushUserTurnPlannerStep,
   handleHostMessage,
   handleHostMessageWaiting,
-  onUserTurnAcpUpdate,
+  onUserTurnUpdate,
 };

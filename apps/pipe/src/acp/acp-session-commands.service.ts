@@ -79,14 +79,11 @@ async function reloadSkills(state: AcpSessionState, requestId: string): Promise<
   if (state.isClosed) {
     return;
   }
-  const nativeNames = new Set(state.commands.map((command) => command.name));
-  const skills = (state.discovered?.commands ?? [])
-    .filter((command) => !nativeNames.has(command.name))
-    .map((command) => ({
-      name: command.name,
-      description: command.description,
-      argumentHint: command.hint,
-    }));
+  const skills = (state.discovered?.commands ?? []).map((command) => ({
+    name: command.name,
+    description: command.description,
+    argumentHint: command.hint,
+  }));
   state.deps.writeLine(controlOk(requestId, { skills }));
 }
 

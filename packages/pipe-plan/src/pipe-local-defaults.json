@@ -5,7 +5,7 @@
   "harnesses": {
     "antigravity": {
       "prefixes": ["claude-antigravity--"],
-      "translatorArgs": ["--acp"],
+      "translatorArgs": ["--agy"],
       "standInFlag": "--stands-in-for"
     }
   }

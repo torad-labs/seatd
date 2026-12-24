@@ -29,7 +29,6 @@ const SESSION_INSTRUCTIONS = `A session you start reports back with a note.\n${"
 
 function input(overrides: Partial<BriefInput> = {}): BriefInput {
   return {
-    callStyle: "call_mcp_tool",
     desktopPrompt: DESKTOP_PROMPT,
     servers: [
       {
@@ -103,26 +102,16 @@ test("a tool's Desktop name is written as Desktop writes it, whatever the server
       tools: [{ name: "navigate", description: "Opens a page.", _meta: { "anthropic/alwaysLoad": true } }],
     },
   ];
-  const brief = sessionBriefOf(input({ callStyle: "declared", servers })) ?? "";
+  const brief = sessionBriefOf(input({ servers })) ?? "";
   expect(brief).toContain(
     "#### `Claude Browser` tool `navigate` (Claude Desktop's `mcp__Claude_Browser__navigate`)",
   );
 });
 
-test("agy is told its tools go through call_mcp_tool; an agent sent the servers over ACP is told they are its own", () => {
-  const folder = sessionBriefOf(input()) ?? "";
-  expect(folder).toContain(
+test("agy is told its tools go through call_mcp_tool", () => {
+  expect(sessionBriefOf(input()) ?? "").toContain(
     '`call_mcp_tool` (`ServerName: "<server>"`, `ToolName: "<tool>"`, `Arguments: { ... }`)',
   );
-
-  const declared = sessionBriefOf(input({ callStyle: "declared" })) ?? "";
-  expect(declared).not.toContain("call_mcp_tool");
-  expect(declared).toContain("one of the MCP servers registered with this session");
-  // Its agent declares the tools itself: no file is named for it to read, and a tool it was not given is said.
-  expect(declared).toContain("Other tools of `ccd_session`: `list_start_targets`.");
-  expect(declared).not.toContain("to read before the first call");
-  expect(declared).not.toContain("schema file");
-  expect(declared).toContain("is not among the tools declared to you cannot be called in this session");
 });
 
 test("the model ids Desktop accepts are listed exactly, and a list that could not be had is said with its reason", () => {
@@ -150,7 +139,6 @@ test("servers the person's share keeps off are named as not callable", () => {
 test("with nothing of Desktop's or the person's to give there is no brief", () => {
   expect(
     sessionBriefOf({
-      callStyle: "declared",
       desktopPrompt: undefined,
       servers: [],
       offServerNames: [],

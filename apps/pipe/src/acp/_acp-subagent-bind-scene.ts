@@ -1,23 +1,16 @@
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  type FakeAgy,
-  ROSTER_RESULT,
-  taskRowId,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness, taskRowId } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeSubagentWatch, createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { UNCONFIRMED_AT_ONCE_MS } from "./_acp-stop-connection-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { arrayField, isJsonRecord, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
+import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
  * The scene of the subagent binding tests: subagents `agy` spawned in a turn it still holds, each answered without a
- * conversation, and the ways `agy` then tells of one (over ACP, in the parent's transcript, in a report).
+ * conversation, and the ways `agy` then tells of one (on its stream, in the parent's transcript, in a report).
  */
 
 const SUB_A = "78f13b4c-28da-4c74-94c4-483b1a7c501c";
@@ -26,8 +19,8 @@ const SUB_C = "9ab35d6e-4afc-4e96-b6e6-6a5d3c9e723e";
 /** The scene's connection by its own name, as a real one always has: an acknowledgement is read for a connection. */
 const GENERATION = "00000000000000000000000000000000.1";
 
-function subagentCall(toolCallId: string): JsonRecord {
-  return updateEnvelope({
+function subagentCall(toolCallId: string): AgyNews {
+  return updateOf({
     sessionUpdate: "tool_call",
     toolCallId,
     name: "invoke_subagent",
@@ -42,13 +35,13 @@ function subagentCall(toolCallId: string): JsonRecord {
 }
 
 /** `agy` answers a spawn without naming its conversation, as it does on a resumed session. */
-function unnamedAnswer(toolCallId: string): JsonRecord {
-  return updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId, status: "completed", content: [] });
+function unnamedAnswer(toolCallId: string): AgyNews {
+  return updateOf({ sessionUpdate: "tool_call_update", toolCallId, status: "completed", content: [] });
 }
 
 /** `agy` names the conversation of a spawn in an update of that spawn's own call. */
-function namedOverAcp(toolCallId: string, conversationId: string): JsonRecord {
-  return updateEnvelope({
+function namedByDriver(toolCallId: string, conversationId: string): AgyNews {
+  return updateOf({
     sessionUpdate: "tool_call_update",
     toolCallId,
     status: "in_progress",
@@ -102,23 +95,23 @@ interface Scene extends SceneQueries {
   /** What the bridge told its log. */
   readonly logs: readonly string[];
   readonly input: ReturnType<typeof createLineStream>;
-  readonly turnGate: PromiseWithResolvers<AcpAnswer>;
+  readonly turnGate: PromiseWithResolvers<AgentAnswer>;
   /** `agy` spawns one more subagent, and answers the spawn without naming its conversation. */
   spawn(toolCallId: string): Promise<void>;
   stop(requestId: string, toolCallId: string): void;
   end(): Promise<void>;
 }
 
-function agyHolding(options: SceneOptions, turnGate: PromiseWithResolvers<AcpAnswer>): FakeAgy {
-  let openMethod = "session/new";
+function agyHolding(options: SceneOptions, turnGate: PromiseWithResolvers<AgentAnswer>): FakeAgy {
+  let openMethod = "open";
   if (options.isResumed) {
-    openMethod = "session/resume";
+    openMethod = "reopen";
   }
   return createFakeAgy((method, _params, self) => {
     if (method === openMethod) {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       for (const toolCallId of options.spawns) {
         self.emit(subagentCall(toolCallId));
         self.emit(unnamedAnswer(toolCallId));
@@ -151,10 +144,12 @@ function harnessOf(
     subagentWatch: edges.watch.port,
     wakeupWatch: edges.wake.port,
     ...(options.isResumed && {
-      sessionMap: {
-        read: () => Promise.resolve({ agySessionId: "agy-resumed-1", lastSyncedUuid: null }),
-        write: () => Promise.resolve(),
-      },
+      initialMappings: new Map([
+        [
+          "claude-session-1",
+          { agySessionId: "agy-resumed-1", lastSyncedUuid: null, hasPinnedServers: false },
+        ],
+      ]),
     }),
   });
 }
@@ -162,7 +157,7 @@ function harnessOf(
 function queriesOf(agy: FakeAgy, emitted: readonly JsonRecord[]): SceneQueries {
   return {
     cancels: (): readonly unknown[] =>
-      agy.calls.filter((call) => call.method === "session/cancel").map((call) => call.params.sessionId),
+      agy.calls.filter((call) => call.method === "stopSubagent").map((call) => call.params.sessionId),
     endsOf: (toolCallId: string): readonly JsonRecord[] =>
       emitted.filter((line) => line.subtype === "task_notification" && line.tool_use_id === toolCallId),
     isRunning: (toolCallId: string): boolean => {
@@ -177,7 +172,7 @@ function queriesOf(agy: FakeAgy, emitted: readonly JsonRecord[]): SceneQueries {
 async function openScene(options: SceneOptions): Promise<Scene> {
   const wake = createFakeWakeupWatch();
   const watch = createFakeSubagentWatch();
-  const turnGate = Promise.withResolvers<AcpAnswer>();
+  const turnGate = Promise.withResolvers<AgentAnswer>();
   const agy = agyHolding(options, turnGate);
   const harness = harnessOf(options, { agy, watch, wake });
   const logs: string[] = [];
@@ -235,7 +230,7 @@ function emitManageSubagents(
   },
 ): void {
   agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call",
       toolCallId: options.toolCallId,
       name: "manage_subagents",
@@ -246,7 +241,7 @@ function emitManageSubagents(
     }),
   );
   agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call_update",
       toolCallId: options.toolCallId,
       status: options.status,
@@ -264,7 +259,7 @@ export {
   acknowledged,
   emitManageSubagents,
   GENERATION,
-  namedOverAcp,
+  namedByDriver,
   openScene,
   reported,
   SUB_A,
