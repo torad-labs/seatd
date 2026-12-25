@@ -758,10 +758,11 @@ Inspection recovers committed launches and assignments even if their replies wer
 does not launch a worker to find out whether it started.
 
 The coordinator sleeps until there may be something to do. A command and the end of anything it began wake it, and
-otherwise the next deadline of an open step does. Only a step that is under way, or a session still to be retired, is
-looked at every 100 ms, since its journal is a file and a daemon that did not answer is asked again. What keeps a step
-from going on is kept with it, but when the database itself takes no more, the coordinator ends the programs it runs
-and exits with that error.
+otherwise the next deadline of an open step does. It never sleeps longer than a minute, because timers do not count
+the time the host itself is asleep: a deadline that passed meanwhile is acted on within a minute of its waking. Only a
+step that is under way, or a session still to be retired, is looked at every 100 ms, since its journal is a file and a
+daemon that did not answer is asked again. What keeps a step from going on is kept with it, but when the database
+itself takes no more, the coordinator ends the programs it runs and exits with that error.
 
 A finished run is kept for 7 days, as the daemon keeps finished turn messages, counted from the end that the
 `endings` table records. An hourly look then removes it, with its events, its plan if no other run was on it, and the

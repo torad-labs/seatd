@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import type { WorkflowNode, WorkflowPlan } from "@seatd/workflow/plan";
@@ -12,10 +12,12 @@ import { Coordinator } from "./coordinator.service.ts";
 import { newRun } from "./graph.machine.ts";
 import type { Graph } from "./graph.types.ts";
 
-/* When a coordinator that was started looks at its runs: on a command, at a deadline, and hardly at all in between. */
+/* When a coordinator that was started looks at its runs: on a command, at a deadline, and once a minute in between. */
 
 const SECOND = 1000;
+const MINUTE = 60_000;
 const HOUR = 3_600_000;
+const HOURS_ASLEEP = 3;
 const SOON = 300;
 const LOOK_MS = 20;
 const CAPABILITIES: readonly string[] = [...new Set(Object.values(MANAGED_CAPABILITY))];
@@ -71,15 +73,32 @@ function started(store: WorkflowStore, root: string): Coordinator {
   return coordinator;
 }
 
-test("a coordinator whose runs only wait for people asks to look again at the next deadline", async () => {
+test("a coordinator whose runs only wait for people looks again at the next deadline, or in a minute", async () => {
   using dir = replayDirectory();
   using store = new WorkflowStore(`${dir.path}/workflows.sqlite`);
   const coordinator = new Coordinator(store, dir.path);
-  expect(coordinator.tick()).toBeGreaterThan(HOUR - SECOND);
-  waiting(store, SECOND * SECOND);
+  expect(coordinator.tick()).toBe(MINUTE);
+  waiting(store, MINUTE / 2);
   const wait = coordinator.tick();
-  expect(wait).toBeGreaterThan(SECOND * SECOND - SECOND);
-  expect(wait).toBeLessThanOrEqual(SECOND * SECOND);
+  expect(wait).toBeGreaterThan(MINUTE / 2 - SECOND);
+  expect(wait).toBeLessThanOrEqual(MINUTE / 2);
+  await coordinator.stop();
+});
+
+test("a deadline that passed while the host slept is acted on within a minute of its waking", async () => {
+  using dir = replayDirectory();
+  using store = new WorkflowStore(`${dir.path}/workflows.sqlite`);
+  waiting(store, HOUR);
+  const coordinator = new Coordinator(store, dir.path);
+  // Its timer stands still with the host, so what is left of this wait is still to come afterwards.
+  expect(coordinator.tick()).toBeLessThanOrEqual(MINUTE);
+  try {
+    setSystemTime(new Date(Date.now() + HOURS_ASLEEP * HOUR));
+    coordinator.tick();
+  } finally {
+    setSystemTime();
+  }
+  expect(store.read("waiting").cases).toMatchObject([{ isExpired: true }]);
   await coordinator.stop();
 });
 

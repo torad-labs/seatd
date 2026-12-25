@@ -15,10 +15,9 @@ import { digest, nodeOf } from "./values.policy.ts";
 const CONCURRENCY = 16;
 /** How soon to look again at a step that is under way: what its session writes is read from a file. */
 const LOOK_MS = 100;
-/**
- * How often to look for finished runs that need not be kept any longer. It is also the longest wait, so a host that
- * slept through a deadline, which its timers may not count, is not much later with it.
- */
+/** The longest wait: timers do not count the time a host sleeps, so it would be late with what came due meanwhile. */
+const LONGEST_WAIT_MS = 60_000;
+/** How often to look for finished runs that need not be kept any longer. */
 const PRUNE_INTERVAL_MS = 3_600_000;
 
 function pending(effect: Effect): boolean {
@@ -97,11 +96,11 @@ class Coordinator {
 
   /**
    * Looks at every run once, and says in how many ms to look again. A command and the end of what was begun here are
-   * to be looked at sooner, so a run that only waits for a person needs no look before its deadline.
+   * to be looked at sooner, so a run that only waits for a person is hardly looked at before its deadline.
    */
   tick(): number {
     if (this.isStopped) {
-      return PRUNE_INTERVAL_MS;
+      return LONGEST_WAIT_MS;
     }
     const wait = this.lookAtRuns();
     // Last, so that a run that just finished has been looked at once more.
@@ -109,7 +108,7 @@ class Coordinator {
     if (now >= this.pruneAt && !prune(this.store, Date.now())) {
       this.pruneAt = now + PRUNE_INTERVAL_MS;
     }
-    return Math.max(LOOK_MS, Math.min(wait, this.pruneAt - now));
+    return Math.max(LOOK_MS, Math.min(wait, this.pruneAt - now, LONGEST_WAIT_MS));
   }
 
   private lookAtRuns(): number {
