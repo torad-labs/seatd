@@ -3,6 +3,7 @@ import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.p
 import { sdkListingOf } from "./acp-mcp-listing.service.ts";
 import { appUriOf } from "./acp-mcp-status.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { isShownRunning } from "./acp-turn-progress.service.ts";
 
 interface AppRoute {
   /** Every page `agy` was served of the server's tools. */
@@ -41,7 +42,7 @@ function observeAppCall(
   state: AcpSessionState,
   { name, rpc, target }: { name: string; rpc: JsonRecord; target: RemoteMcpServer | undefined },
 ): ((reply: JsonRecord) => void) | undefined {
-  if (!state.isTurnRunning || rpc.id === undefined || rpc.id === null || rpc.method !== "tools/call") {
+  if (!isShownRunning(state) || rpc.id === undefined || rpc.id === null || rpc.method !== "tools/call") {
     return undefined;
   }
   const route = appRouteOf(state, name);
