@@ -1,5 +1,4 @@
 import type { Database } from "bun:sqlite";
-import type { WorkflowPlan } from "@seatd/workflow/plan";
 
 /* What the removal of finished runs asks of the workflow store's database, and does there. */
 
@@ -15,15 +14,6 @@ function finishedBy(db: Database, at: number): string[] {
     )
     .all(at)
     .map(({ id }) => id);
-}
-
-/** A plan that some run is on, or was on before it was migrated. */
-function planBy(db: Database, digest: string): WorkflowPlan {
-  const row = db.query<{ plan: string }, [string]>("SELECT plan FROM plans WHERE digest=?").get(digest);
-  if (row === null) {
-    throw new Error("unknown workflow plan");
-  }
-  return JSON.parse(row.plan);
 }
 
 /** Whether a run other than this one says anything of a path. */
@@ -50,4 +40,4 @@ function remove(db: Database, id: string): void {
   }).immediate();
 }
 
-export { finishedBy, isNamedElsewhere, planBy, remove };
+export { finishedBy, isNamedElsewhere, remove };

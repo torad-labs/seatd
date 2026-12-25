@@ -789,17 +789,16 @@ daemon that did not answer is asked again. What keeps a step from going on is ke
 itself takes no more, the coordinator ends the programs it runs and exits with that error.
 
 A finished run is kept for 7 days, as the daemon keeps finished turn messages, counted from the end that the
-`endings` table records. An hourly look then removes it, with its events, its plan if no other run was on it, and the
-`seatd-<id>` folders the daemon made for its isolated sessions. Runs that are due together go one at a time, so the
+`endings` table records. An hourly look then removes it, with its events, and its plan if no other run was on it. Runs that are due together go one at a time, so the
 steps under way are not held up for long. It never removes
 
 - a run that is running, or has a session left to retire;
 - an uncertain one, with a step that may have done something and that no answer or later attempt has settled. That
   includes a member of a join that was given up after its work may have begun, also when the run went on to its end;
-- one whose folder or journal another run names;
-- a folder with anything in it. Nothing here records that somebody took the work, so only an empty folder goes, and its
-  run stays until then, as the record of where the folder is. That goes for a run whose plan was migrated since, and
-  for a folder on a volume that is not mounted now, which counts as there still.
+- one whose journal another run names;
+- one with an isolated session, for which the daemon made a `seatd-<id>` folder. The run is the only record of where the
+  folder is, and nothing records whether somebody took the work in it, so both stay. The coordinator does not look at
+  the folder, which may be on a volume that is gone or that does not answer.
 
 The row in `endings` outlives the run, so its ID is refused to another run. The daemon and other systems may still
 know launch keys and invocation IDs made of it.

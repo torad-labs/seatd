@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import type { WorkflowNode } from "@seatd/workflow/plan";
-import { mountOf, replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
+import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { respond } from "../control/commands.service.ts";
 import { serve } from "../control/socket.adapter.ts";
@@ -213,7 +213,6 @@ test("a step whose input may have reached its session is never run again", async
       state: "uncertain",
       reason: "deadline: managed command outcome unknown",
       workspace: dir.path,
-      mount: mountOf(dir.path),
     },
   ]);
   expect(launchesOf(daemon.asked)).toHaveLength(1);
