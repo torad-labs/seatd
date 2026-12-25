@@ -1,4 +1,5 @@
 import type {
+  OpenFile,
   OpenFiles,
   ProcessCpu,
   ProcessFact,
@@ -8,6 +9,9 @@ import type {
   Read,
 } from "./process-facts.port.ts";
 import { startAsItself } from "./process-start.ts";
+
+/** An open file whose path the host can say, as every scripted one is. */
+type NamedFile = OpenFile & { readonly path: string };
 
 interface Entry {
   readonly fact: ProcessFact;
@@ -76,7 +80,7 @@ function pathsIn(entry: Entry, limit: number): Read<readonly string[]> {
   if (files.kind !== "known") {
     return files;
   }
-  return known(files.value.files.map((file) => file.path));
+  return known((entry.holds.openFiles ?? []).map((file) => file.path));
 }
 
 /** The reads a scripted process can be made to refuse, as a hidden or racing entry on a real host would. */
@@ -95,7 +99,7 @@ export type MemoryRead =
 export interface MemoryProcess {
   /** One thread, its own pid, when none is given, as a single-threaded process on Linux. */
   readonly threads?: readonly string[];
-  readonly openFiles?: OpenFiles["files"];
+  readonly openFiles?: readonly NamedFile[];
   readonly environment?: Readonly<Record<string, string>>;
   /** Whether the host proves it blocked reading its terminal. */
   readonly isReadingTerminal?: boolean;

@@ -3,7 +3,8 @@ import type { SessionInspection } from "@seatd/protocol/verb-session-identity";
 import type { TranscriptLayout } from "#features/harnesses/harness.types.ts";
 import type { SessionBinding } from "#features/sessions/session-binding.repository.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { WritableFile } from "./process-observation.types.ts";
+import type { NamedFile, WritableFile } from "./process-observation.types.ts";
+import { namedFiles } from "./process-reads.policy.ts";
 import { runtimeSharingOf } from "./process-rollout.adapter.ts";
 import { sessionRootsOf, sessionsRootOf } from "./rollout-days.ts";
 import { isExpectedFsError, resolveFolder } from "./transcript-files.ts";
@@ -20,7 +21,7 @@ interface SessionQuery {
   /** A runtime path-template root must still describe the same owned harness process. */
   isCurrent?(): boolean;
 }
-interface CandidateFile extends WritableFile {
+interface CandidateFile extends NamedFile {
   readonly sessionId: string;
 }
 interface InspectedSession {
@@ -33,7 +34,7 @@ function digest(value: unknown): string {
   return new Bun.CryptoHasher("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-function fileStillMatches(file: WritableFile): boolean {
+function fileStillMatches(file: NamedFile): boolean {
   try {
     const current = statSync(file.path, { bigint: true });
     return current.isFile() && current.dev === file.device && current.ino === file.inode;
@@ -45,11 +46,7 @@ function fileStillMatches(file: WritableFile): boolean {
   }
 }
 
-function candidateOf(
-  state: RolloutState,
-  file: WritableFile,
-  query: SessionQuery,
-): CandidateFile | undefined {
+function candidateOf(state: RolloutState, file: NamedFile, query: SessionQuery): CandidateFile | undefined {
   const { layout, lookup } = query;
   let sessionId: string | undefined;
   if (layout.format === "dayFolders") {
@@ -86,7 +83,7 @@ function collectSessionCandidates(
   options: { readonly files: readonly WritableFile[]; readonly query: SessionQuery },
 ): CandidateFile[] {
   const files = new Map<string, CandidateFile>();
-  for (const file of options.files) {
+  for (const file of namedFiles(options.files)) {
     const candidate = candidateOf(state, file, options.query);
     if (candidate !== undefined) {
       files.set(`${candidate.device}:${candidate.inode}`, candidate);
@@ -123,7 +120,7 @@ function ownerOf(
   ]);
 }
 
-function hasBoundContender(state: RolloutState, seat: SeatName, candidate: WritableFile): boolean {
+function hasBoundContender(state: RolloutState, seat: SeatName, candidate: NamedFile): boolean {
   const contenders = (state.deps.listSeatProcesses?.() ?? []).filter(
     (known) => known.seat !== seat && known.isRunning,
   );
@@ -150,7 +147,7 @@ function hasBoundContender(state: RolloutState, seat: SeatName, candidate: Writa
 
 function isExclusive(
   state: RolloutState,
-  query: { readonly seat: SeatName; readonly file: WritableFile; readonly isFresh?: boolean },
+  query: { readonly seat: SeatName; readonly file: NamedFile; readonly isFresh?: boolean },
 ): boolean {
   return (
     runtimeSharingOf(state.deps, query.seat, {

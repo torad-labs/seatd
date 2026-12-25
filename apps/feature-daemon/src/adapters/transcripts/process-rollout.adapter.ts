@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { FileIdentity, WritableFile } from "./process-observation.types.ts";
+import type { FileIdentity, NamedFile } from "./process-observation.types.ts";
+import { namedFiles } from "./process-reads.policy.ts";
 import { sessionRootsOf, sessionsRootOf } from "./rollout-days.ts";
 import { isExpectedFsError, resolveFolder } from "./transcript-files.ts";
 import type { DayFoldersLayout, SeatProcess } from "./transcript-locator.adapter.ts";
@@ -12,7 +13,7 @@ type RuntimeRollout =
   | { readonly kind: "none" }
   | { readonly kind: "unknown" }
   | { readonly kind: "ambiguous" }
-  | { readonly kind: "known"; readonly file: WritableFile; readonly sessionId: string };
+  | { readonly kind: "known"; readonly file: NamedFile; readonly sessionId: string };
 
 type RuntimeSharing = "exclusive" | "shared" | "unknown" | "unavailable";
 
@@ -45,7 +46,7 @@ function runtimeRolloutOf(
     return { kind: "unknown" };
   }
   const roots = new Set(sessionRootsOf(query.homeDir, query.layout).map(resolveFolder));
-  const candidates = scan.files.filter(
+  const candidates = namedFiles(scan.files).filter(
     (opened) => DAY_ROLLOUT.test(opened.path) && roots.has(resolveFolder(sessionsRootOf(opened.path))),
   );
   if (candidates.length === 0) {

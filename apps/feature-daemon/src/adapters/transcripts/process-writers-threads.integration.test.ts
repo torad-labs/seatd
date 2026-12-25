@@ -126,7 +126,7 @@ function writtenSeat(): Seat {
   return { folder, tasks, session: `${folder}/session.jsonl`, observer, facts };
 }
 
-function writtenPaths(writers: ProcessWriters): readonly string[] | "unknown" {
+function writtenPaths(writers: ProcessWriters): readonly (string | undefined)[] | "unknown" {
   if (writers.kind === "unknown") {
     return "unknown";
   }
