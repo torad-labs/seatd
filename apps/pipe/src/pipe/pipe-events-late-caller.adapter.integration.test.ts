@@ -67,6 +67,7 @@ test(
     expect(made.exitCode).toBe(0);
     const env: Record<string, string> = {};
     env.PATH = "/usr/bin:/bin";
+    env.XDG_STATE_HOME = scene.stateHome;
     const launcher = scene.led(
       Bun.spawn(
         [

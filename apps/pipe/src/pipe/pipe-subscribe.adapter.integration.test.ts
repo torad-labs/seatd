@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { PipeEventDecoder } from "@seatd/protocol/pipe-events";
 
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
+import { ownStateHome } from "./_pipe-state-home.ts";
 
 const ENTRY = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 const LINES = 20_000;
@@ -60,6 +61,8 @@ test(
     const path = `${await realPathOf("/tmp")}/pipe-slow-${crypto.randomUUID()}`;
     const env: Record<string, string> = {};
     env.PATH = "/usr/bin:/bin";
+    const state = ownStateHome();
+    env.XDG_STATE_HOME = state.folder;
     const launcher = Bun.spawn(
       [process.execPath, ENTRY, "--root", `${path}-absent`, "--events", path, "--", "/bin/sh", "-c", PROGRAM],
       { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" },
@@ -111,6 +114,7 @@ test(
     } finally {
       launcher.kill();
       removeDir(path);
+      state.remove();
     }
   },
   SLOW_CASE_LIMIT_MS,
@@ -120,6 +124,8 @@ test("a subscriber whose stderr is closed keeps its verdict exit code when it ha
   const path = `${await realPathOf("/tmp")}/pipe-closed-err-${crypto.randomUUID()}`;
   const env: Record<string, string> = {};
   env.PATH = "/usr/bin:/bin";
+  const state = ownStateHome();
+  env.XDG_STATE_HOME = state.folder;
   const launcher = Bun.spawn(
     [
       process.execPath,
@@ -156,5 +162,6 @@ test("a subscriber whose stderr is closed keeps its verdict exit code when it ha
   } finally {
     launcher.kill();
     removeDir(path);
+    state.remove();
   }
 });

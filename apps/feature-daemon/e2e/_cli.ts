@@ -53,7 +53,8 @@ interface CliOptions {
 
 /**
  * The environment a subprocess gets: this process's, minus anything that picks a principal or the CLI's marks,
- * plus a UTF-8 locale, so the CLI marks what it did with ✓ on every machine, and the root.
+ * plus a UTF-8 locale, so the CLI marks what it did with ✓ on every machine, and the root. `defaultRoot`, the test's own
+ * folder, is its state folder too, so the streams `seatd-pipe` keeps go when the test's folder does.
  */
 function childEnvironment(options: CliOptions, defaultRoot: string): Record<string, string> {
   const inherited = Object.entries(Bun.env).filter(
@@ -63,6 +64,7 @@ function childEnvironment(options: CliOptions, defaultRoot: string): Record<stri
     ...inherited,
     ["LANG", "C.UTF-8"],
     ["TORAD_FLEET_ROOT", options.root ?? defaultRoot],
+    ["XDG_STATE_HOME", defaultRoot],
     ...(options.env ?? []),
   ]);
 }

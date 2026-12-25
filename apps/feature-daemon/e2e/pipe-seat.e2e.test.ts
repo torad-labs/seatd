@@ -126,10 +126,10 @@ test(
 test(
   "a program run through seatd-pipe with no seatd to reach runs all the same, on its own pipes",
   async () => {
-    const { workDir } = await world.newScene();
+    const { home, workDir } = await world.newScene();
     const child = Bun.spawn([process.execPath, PIPE_ENTRY, "--", ...PROGRAM], {
       cwd: workDir,
-      env: childEnvironment({ root: "/tmp/seatd-pipe-e2e-no-daemon" }, "/tmp/seatd-pipe-e2e-no-daemon"),
+      env: childEnvironment({ root: "/tmp/seatd-pipe-e2e-no-daemon" }, home.rootDir),
       stdin: new Blob(["hello\n"]),
       stdout: "pipe",
       stderr: "pipe",
