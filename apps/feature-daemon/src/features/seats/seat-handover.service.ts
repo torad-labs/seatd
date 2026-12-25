@@ -151,7 +151,7 @@ function stampPipeSeatsLeft(core: SeatCore): void {
 
 /** Every spawn not yet answered, which a handover waits for so each new seat goes with the rest. */
 function spawnsInFlight(core: SeatCore): readonly Promise<unknown>[] {
-  return [...core.spawnsInFlight.values()].flatMap((pending) => [...pending]);
+  return [...core.spawnsInFlight.values()].flatMap((pending) => [...pending].map(({ answered }) => answered));
 }
 
 /** Settles when every spawn in flight has answered, or the deadline passes. */
@@ -246,6 +246,7 @@ async function handOverSeats(
   const startedAt = core.deps.clock.monotonicMs();
   core.isDraining = true;
   core.isHandingOver = true;
+  core.quiesced.abort();
   cancelStuckHeals(core);
   await awaitAllSpawns(core, options.deadlineMs);
   const leftMs = Math.max(0, options.deadlineMs - (core.deps.clock.monotonicMs() - startedAt));

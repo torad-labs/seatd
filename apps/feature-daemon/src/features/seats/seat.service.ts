@@ -9,7 +9,7 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatGone, SeatRunsDaemon, SeatSignal, SpawnRequest } from "./seat.types.ts";
 import type { AdoptedSeat } from "./seat-adoption.service.ts";
 import { capacityCount } from "./seat-capacity.service.ts";
-import { endCapacityWaits, waitCapacity } from "./seat-capacity-wait.service.ts";
+import { endWaits, waitCapacity } from "./seat-capacity-wait.service.ts";
 import type { CapacityWaitOutcome, CapacityWaitRequest } from "./seat-capacity-wait.types.ts";
 import {
   delegateTerminalReplies,
@@ -40,7 +40,6 @@ import {
   seatKeyOf,
   seatNameOf,
 } from "./seat-names.service.ts";
-import type { ExternalLaunch } from "./seat-pipe.port.ts";
 import { createKilledLaunches } from "./seat-pipe-killed.service.ts";
 import type { PipeAdoption, PipeAdoptRefusal } from "./seat-pipe-launch.port.ts";
 import { createPipeLaunches, type PipeLaunches } from "./seat-pipes.service.ts";
@@ -65,7 +64,7 @@ import type {
   SpawnFailure,
 } from "./seat-service-deps.port.ts";
 import { sessionOfEpisode, sessionSentTo } from "./seat-session.service.ts";
-import { startSpawn } from "./seat-spawn.service.ts";
+import { type LaunchOptions, startSpawn } from "./seat-spawn.service.ts";
 import { reportUnheldDefaults } from "./seat-spawn-scope.service.ts";
 import { scanSurvivors } from "./seat-survivors.service.ts";
 import {
@@ -103,6 +102,7 @@ function pipeLaunchesOf(core: SeatCore): PipeLaunches {
       return latest.leaderStart;
     },
     isDraining: () => core.isDraining,
+    quiesced: core.quiesced.signal,
     clock: deps.clock,
     logger: deps.logger,
     membership: deps.membership,
@@ -147,8 +147,12 @@ export interface SeatService extends SeatWaits {
   readonly isolation?: SeatIsolation | undefined;
   isIsolated?(seat: SeatName): boolean;
   stopIsolated?(seat: SeatName): Promise<boolean> | undefined;
-  /** With `external`, a pipe seat: its caller starts the process with its own input and output (32-pipe-seats.md). */
-  spawn(request: SpawnRequest, external?: ExternalLaunch): Promise<Result<SpawnedSeat, SpawnFailure>>;
+  /**
+   * With `external`, a pipe seat: its caller starts the process with its own input and output (32-pipe-seats.md). A
+   * seat of the name that is ending is waited for, and the spawn takes its place; a stop asked for meanwhile, or the
+   * end of `connectionLost`'s caller, ends the spawn instead.
+   */
+  spawn(request: SpawnRequest, options?: LaunchOptions): Promise<Result<SpawnedSeat, SpawnFailure>>;
   /** Pipe seats' launches, and what their callers report of the processes they started (32-pipe-seats.md). */
   readonly pipes: PipeLaunches;
   /** Whether the seat's current generation is a pipe seat, whose input is its caller's: it takes no typing. */
@@ -278,8 +282,11 @@ export interface SeatService extends SeatWaits {
    * and held in one turn. A hint, not a reservation; a caller whose connection closes is let go.
    */
   waitCapacity(request: CapacityWaitRequest): Promise<CapacityWaitOutcome>;
-  /** The quiesce: answers every caller waiting for a slot `quiesced`, now and from now on. */
-  endCapacityWaits(): void;
+  /**
+   * The quiesce: answers every caller waiting for a slot, for a seat to end or for a pipe seat's launcher, now and from
+   * now on, so none holds it.
+   */
+  endWaits(): void;
   /**
    * The daemon's `EmergencyStop`: stamps every unsettled seat's open episode, first-stamp-wins. With a
    * terminal holder the seats outlive the crash and the next daemon takes them over, so it stamps none.
@@ -327,7 +334,7 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
   reportUnheldDefaults({ scopes: deps.scopes, defaults: deps.limits.scopeLimits, logger: deps.logger });
   const parts = holdingParts(core);
   return {
-    spawn: (request: SpawnRequest, external?: ExternalLaunch) => startSpawn(core, request, { external }),
+    spawn: (request: SpawnRequest, options?: LaunchOptions) => startSpawn(core, request, options),
     isolation: deps.isolation,
     ...isolationControls(core),
     pipes: pipeLaunchesOf(core),
@@ -366,7 +373,7 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
     liveCount: () => capacityCount(core).occupied.length,
     scanForeignScopes: () => scanSurvivors(core),
     waitCapacity: (request: CapacityWaitRequest) => waitCapacity(core, request),
-    endCapacityWaits: () => endCapacityWaits(core),
+    endWaits: () => endWaits(core),
     rename: (seat: SeatName, to: SeatName) => renameLiveSeat(core, { seat, to }),
     seatOf: (name: SeatName) => seatKeyOf(core, name),
     nameOf: (seat: SeatName) => seatNameOf(core, seat),

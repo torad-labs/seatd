@@ -142,6 +142,8 @@ interface PipeReplacements {
 interface PipeInputsDeps {
   /** An adopted launcher keeps its action ledger across daemon incarnations. */
   readonly generation: string;
+  /** Aborted at the quiesce. */
+  readonly quiesced: AbortSignal;
   readonly clock: Pick<Clock, "monotonicMs" | "setTimer" | "clearTimer">;
   /** The seat's running pipe process. */
   runningOf(seat: SeatName): PipeRunning | undefined;
@@ -201,9 +203,12 @@ interface PipeInputs {
   isReady(seat: SeatName): boolean;
   /**
    * Waits until the seat's launcher asks for input, if it is not asking now: a launcher says what it can do only on an
-   * ask, so what `hasCapability` answers before one is not known yet. False when none came in time.
+   * ask, so what `hasCapability` answers before one is not known yet. False when none came in time or `quiesced` came
+   * first.
    */
   untilAsking(seat: SeatName): Promise<boolean>;
+  /** Aborted at the quiesce, once no caller may wait for a launcher any more. */
+  readonly quiesced: AbortSignal;
   /** True until the first input poll by this process, never after a previously active launcher goes stale. */
   isStarting(seat: SeatName): boolean;
   /**

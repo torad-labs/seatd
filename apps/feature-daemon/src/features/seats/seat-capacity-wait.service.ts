@@ -91,7 +91,7 @@ function startAsk(core: SeatCore): Promise<boolean> {
  * may have been asked before the change that calls this, so one more is asked once it is answered.
  */
 function askHostNow(core: SeatCore): void {
-  if (core.capacityWaiters.size === 0 || core.isDraining || core.isCapacityWaitClosed) {
+  if (core.capacityWaiters.size === 0 || core.isDraining || core.quiesced.signal.aborted) {
     return;
   }
   if (core.capacityAsk !== undefined) {
@@ -192,7 +192,7 @@ function endedBeforeTest(core: SeatCore, request: CapacityWaitRequest): Capacity
   if (isLost(request)) {
     return DROPPED;
   }
-  if (core.isCapacityWaitClosed) {
+  if (core.quiesced.signal.aborted) {
     return QUIESCED;
   }
   return undefined;
@@ -233,11 +233,13 @@ export async function waitCapacity(
 }
 
 /**
- * The quiesce: every caller, held or still asking the host, is answered `quiesced` at once, so none holds the drain to
- * its deadline, and every caller after it is too. A quiesced daemon takes no spawn, so no slot it frees is one a caller could take.
+ * The quiesce: every caller waiting for a slot, held or still asking the host, is answered `quiesced` at once, so none
+ * holds the drain to its deadline, and every caller after it is too. A quiesced daemon takes no spawn, so no slot it
+ * frees is one a caller could take. A launch waiting for the seat before it, and a call waiting for a pipe seat's
+ * launcher, end on the same signal.
  */
-export function endCapacityWaits(core: SeatCore): void {
-  core.isCapacityWaitClosed = true;
+export function endWaits(core: SeatCore): void {
+  core.quiesced.abort();
   for (const letGo of [...core.capacityArrivals]) {
     letGo();
   }

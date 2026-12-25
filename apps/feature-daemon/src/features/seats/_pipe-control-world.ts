@@ -83,6 +83,7 @@ function createWorld(entries: readonly FakeSeat[]): TestWorld {
   const clock = createManualClock(START_MS);
   const inputs: PipeInputs = createPipeInputs({
     generation: "control",
+    quiesced: new AbortController().signal,
     clock,
     runningOf: (seat: SeatName) => {
       const entry = bySeat.get(seat);

@@ -9,7 +9,7 @@ import type { SeatCredentials } from "./seat-credentials.port.ts";
 import type { ProcessSpawnFailure, ProcessSpec, SeatLauncher, SeatProcess } from "./seat-launcher.port.ts";
 import type { PidControl, TreeStop } from "./seat-pipe.port.ts";
 import { createPipeInputs, type PipeInputs } from "./seat-pipe-input.service.ts";
-import type { PipeReplacements } from "./seat-pipe-input.types.ts";
+import type { PipeInputsDeps, PipeReplacements } from "./seat-pipe-input.types.ts";
 import type { KilledLaunches } from "./seat-pipe-killed.service.ts";
 import type {
   PipeAdoption,
@@ -39,7 +39,7 @@ import {
 const PIPE_START_TIMEOUT_MS = 30_000;
 const PIPE_LIVENESS_POLL_MS = 2000;
 
-interface PipeLaunchesDeps extends PipeProfileLookups {
+interface PipeLaunchesDeps extends PipeProfileLookups, Pick<PipeInputsDeps, "quiesced"> {
   readonly pipeGeneration: string;
   /** The episode the seat's process began in, which its registrations again continue; undefined before one opens. */
   sessionOf(seat: SeatName): EpisodeId | undefined;
@@ -274,6 +274,7 @@ function createPipeLaunches(deps: PipeLaunchesDeps): PipeLaunches {
   const pipes: Pipes = { deps, waiting: new Map(), running: new Map() };
   const inputs = createPipeInputs({
     generation: deps.pipeGeneration,
+    quiesced: deps.quiesced,
     clock: deps.clock,
     runningOf: (seat: SeatName) => {
       const running = pipes.running.get(seat);

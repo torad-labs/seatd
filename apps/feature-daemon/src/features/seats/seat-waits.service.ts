@@ -1,7 +1,9 @@
+import type { Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatCore } from "./seat-core.service.ts";
-import { seatKeyOf } from "./seat-names.service.ts";
-import { awaitSpawns } from "./seat-spawn.service.ts";
+import { type EndWaitOptions, untilEnded } from "./seat-end-wait.service.ts";
+import { awaitSpawns, stopLaunches, trackLaunch } from "./seat-launches.service.ts";
+import type { SpawnFailure } from "./seat-service-deps.port.ts";
 
 /** What a caller waits on before it stops a seat, or starts one under a name that was in use. */
 interface SeatWaits {
@@ -14,62 +16,35 @@ interface SeatWaits {
    */
   awaitSpawns(seat: SeatName): Promise<boolean>;
   /**
-   * Waits while a seat of this name that was stopped, or whose program ended, is still ending, and says whether it
-   * ended in time, so a spawn asked for right after a stop takes its place. Undefined when none is ending: the spawn
-   * then starts at once, so a stop asked for behind it finds it in flight. A seat that runs is not waited for: its
-   * name is taken.
+   * Ends every launch that waits for the seat's current generation to end, each answered that the seat was stopped. A
+   * stop asks this before it waits on the spawns in flight; a kill without a label ends them itself.
    */
-  untilStopped(seat: SeatName): Promise<boolean> | undefined;
-}
-
-/**
- * How long a respawn or a spawn waits for the seat it follows to settle: a scoped seat's stop may be retried 5 times
- * 2 s apart by default (`SeatLimits.scopeStops`), and this leaves twice that.
- */
-const END_DEADLINE_MS = 20_000;
-
-function hasEnded(core: SeatCore, seat: SeatName): boolean {
-  const kind = core.deps.registry.get(seat)?.state.kind;
-  return kind === undefined || kind === "settled";
-}
-
-/** Resolves true once the seat is gone or settled, false when the deadline passes first (a stuck scope). */
-function waitUntilEnded(core: SeatCore, seat: SeatName): Promise<boolean> {
-  if (hasEnded(core, seat)) {
-    return Promise.resolve(true);
-  }
-  const { clock } = core.deps;
-  const { promise, resolve } = Promise.withResolvers<boolean>();
-  const finish = (isEnded: boolean): void => {
-    core.settleWaiters.delete(check);
-    clock.clearTimer(timer);
-    resolve(isEnded);
-  };
-  const check = (): void => {
-    if (hasEnded(core, seat)) {
-      finish(true);
-    }
-  };
-  const timer = clock.setTimer(END_DEADLINE_MS, (): void => finish(false));
-  core.settleWaiters.add(check);
-  return promise;
-}
-
-function untilStopped(core: SeatCore, name: SeatName): Promise<boolean> | undefined {
-  const seat = seatKeyOf(core, name);
-  const kind = core.deps.registry.get(seat)?.state.kind;
-  if (kind === "killing" || kind === "exitedAwaitingScope") {
-    return waitUntilEnded(core, seat);
-  }
-  return undefined;
+  stopLaunches(seat: SeatName): void;
+  /**
+   * Waits while a seat of this name is ending, for a launch that has to read or plan something once it has. In flight as
+   * a spawn is, so a stop ends it. Ok at once when no seat is ending, one that runs included.
+   */
+  untilEnded(
+    seat: SeatName,
+    options?: Pick<EndWaitOptions, "connectionLost" | "deadline">,
+  ): Promise<Result<void, SpawnFailure>>;
 }
 
 function seatWaits(core: SeatCore): SeatWaits {
   return {
     awaitSpawns: (seat: SeatName): Promise<boolean> => awaitSpawns(core, seat),
-    untilStopped: (seat: SeatName): Promise<boolean> | undefined => untilStopped(core, seat),
+    stopLaunches: (seat: SeatName): void => stopLaunches(core, seat),
+    untilEnded: (
+      seat: SeatName,
+      options?: Pick<EndWaitOptions, "connectionLost" | "deadline">,
+    ): Promise<Result<void, SpawnFailure>> =>
+      trackLaunch(core, {
+        seat,
+        launch: (stopped: AbortSignal) =>
+          untilEnded(core, seat, { ...options, stopped, isStuckAwaited: true }),
+      }),
   };
 }
 
 export type { SeatWaits };
-export { seatWaits, waitUntilEnded };
+export { seatWaits };

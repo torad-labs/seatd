@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { listenerOf, message } from "#features/messaging/_turn-queue-world.ts";
-import { PIPE_WRITE_WINDOW_MS } from "#features/seats/seat-pipe-input.service.ts";
+import { PIPE_WRITE_WINDOW_MS } from "#features/seats/seat-pipe-line.service.ts";
 import type { PipeTarget } from "#kernel/pipe-target.ts";
 import records from "../../../../fixtures/acp-steer-records/records.json" with { type: "json" };
 import {

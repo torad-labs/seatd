@@ -31,7 +31,7 @@ describe("a full fleet", () => {
     if (!adopted.ok) {
       throw new Error(adopted.error);
     }
-    const spawned = await world.seats.spawn(spawnRequest(SEAT), adopted.value.external);
+    const spawned = await world.seats.spawn(spawnRequest(SEAT), { external: adopted.value.external });
     expect(spawned).toMatchObject({ ok: true, value: { seat: SEAT, pid: CALLER_PID, token: KEPT_TOKEN } });
     expect(world.seats.summary(SEAT)).toMatchObject({ scope: PIPE_SCOPE, isPipe: true });
     expect(world.seats.liveCount()).toBe(MAX_SEATS);

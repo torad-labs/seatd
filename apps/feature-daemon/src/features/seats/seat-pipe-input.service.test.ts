@@ -8,9 +8,9 @@ import {
   PIPE_GONE_AFTER_MS,
   PIPE_HOLD_MS,
   PIPE_TAKE_WINDOW_MS,
-  PIPE_WRITE_WINDOW_MS,
 } from "./seat-pipe-input.service.ts";
 import type { SentLineOptions } from "./seat-pipe-input.types.ts";
+import { PIPE_REPLACE_WINDOW_MS, PIPE_WRITE_WINDOW_MS } from "./seat-pipe-line.service.ts";
 
 /** A seat token's length, 32 bytes in hex. */
 const TOKEN_DIGITS = 64;
@@ -48,7 +48,12 @@ interface Lanes {
 function lanes(generation = "first"): Lanes {
   const clock = createManualClock(0);
   let running = { token: TOKEN, session: SESSION };
-  const inputs = createPipeInputs({ clock, generation, runningOf: () => running });
+  const inputs = createPipeInputs({
+    clock,
+    generation,
+    quiesced: new AbortController().signal,
+    runningOf: () => running,
+  });
   return {
     inputs,
     advance: (ms: number): void => clock.advance(ms),
@@ -210,7 +215,7 @@ test("an unwritten line returns its own reason and never blocks the next handoff
   expect(await next).toEqual({ kind: "written" });
 });
 
-test("a line pinned to a program a switch replaced waits for the next one, handed over or not, however long it takes", async () => {
+test("a line pinned to a program a switch replaced waits for the next one, handed over or not", async () => {
   const before = { childId: "child-a" };
   const after = { childId: "child-b" };
   for (const isHanded of [true, false]) {
@@ -245,6 +250,26 @@ test("a line pinned to a program a switch replaced waits for the next one, hande
       reason: expect.stringContaining("replaced"),
     });
   }
+});
+
+test("a line handed over before a replacement that never ends is let go as one that may have gone in", async () => {
+  const world = lanes();
+  const asking = ask(world);
+  const offered = world.inputs.offer(seat, LINE, SENT);
+  await lineOf(asking);
+  world.inputs.beganReplacing(seat, TOKEN, { replacement: 1, keepsConversation: true });
+  let outcome: unknown;
+  const settling = offered.then((settled) => {
+    outcome = settled;
+  });
+  for (let waited = 0; waited < PIPE_REPLACE_WINDOW_MS; waited += PIPE_WRITE_WINDOW_MS) {
+    await Promise.resolve();
+    expect(outcome).toBeUndefined();
+    world.advance(PIPE_WRITE_WINDOW_MS);
+  }
+  world.advance(PIPE_WRITE_WINDOW_MS);
+  await settling;
+  expect(outcome).toEqual({ kind: "takenUnconfirmed" });
 });
 
 test("a word that a line already settled went unwritten is never handed the next line", async () => {

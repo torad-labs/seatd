@@ -16,7 +16,7 @@ import type { SpawnRequest } from "./seat.types.ts";
 import { isRegisteringHeld, launchOf } from "./seat-pipe-launch.handler.ts";
 import type { PipeEvent, PipeLaunch, PipePlan } from "./seat-pipe-launch.port.ts";
 import { parsePlacement } from "./seat-placement.policy.ts";
-import { spawnFailureOf, stillEndingFailure, workDirFailure } from "./seat-refusals.handler.ts";
+import { spawnFailureOf, workDirFailure } from "./seat-refusals.handler.ts";
 
 /*
  * `pipeSpawn`, `pipeReport` and `pipeInput` (32-pipe-seats.md): a seat whose caller starts its process and keeps its input and
@@ -150,10 +150,6 @@ async function runPipeSpawn(context: PipeContext, args: PipeSpawnArguments): Pro
   if (!request.ok) {
     return { kind: "refused", failure: request.error };
   }
-  const stopped = seats.untilStopped(seat.value);
-  if (stopped !== undefined && !(await stopped)) {
-    return { kind: "refused", failure: stillEndingFailure(seat.value) };
-  }
   const launch = await launchOf(seats.pipes, args, {
     seat: seat.value,
     requester: context.principal,
@@ -165,7 +161,10 @@ async function runPipeSpawn(context: PipeContext, args: PipeSpawnArguments): Pro
   if (!("external" in launch.value)) {
     return { kind: "reply", result: planResult(launch.value, NOT_BYPASSED) };
   }
-  const spawning = seats.spawn(request.value, { ...launch.value.external, hostSession: args.hostSession });
+  const spawning = seats.spawn(request.value, {
+    external: { ...launch.value.external, hostSession: args.hostSession },
+    connectionLost: context.connectionLost,
+  });
   if (args.adopt !== undefined) {
     // The process runs already, so the seat is up once the spawn answers.
     const spawned = await spawning;
@@ -255,7 +254,7 @@ async function runPipeInput(context: PipeContext, args: PipeInputArguments): Pro
 
 /** What the pipe verbs run against: the seat service's spawn and its pipe launches, and the sessions' pending bypass. */
 export interface PipeVerbPorts {
-  readonly seats: Pick<SeatService, "spawn" | "pipes" | "awaitSpawns" | "untilStopped" | "isAlive">;
+  readonly seats: Pick<SeatService, "spawn" | "pipes" | "awaitSpawns" | "isAlive">;
   readonly firstLaunchBypass: FirstLaunchBypass;
 }
 

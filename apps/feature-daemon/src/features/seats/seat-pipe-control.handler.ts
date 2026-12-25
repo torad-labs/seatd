@@ -1,3 +1,4 @@
+import { REFUSAL_REASON } from "@seatd/protocol/error-codes";
 import type {
   PipeControlAnswerQuestionAction,
   PipeControlArguments,
@@ -193,7 +194,11 @@ async function runPipeControl(context: PipeControlContext, args: PipeControlArgu
     };
   }
   // What the launcher can do is known only once it asks, as one that is starting or reconnecting soon does.
-  if (!(await context.features.seats.pipes.inputs.untilAsking(seat))) {
+  const { inputs } = context.features.seats.pipes;
+  if (!(await inputs.untilAsking(seat))) {
+    if (inputs.quiesced.aborted) {
+      return { kind: "refused", failure: { code: "BACKEND_DENIED", reason: REFUSAL_REASON.quiesced } };
+    }
     return {
       kind: "refused",
       failure: {

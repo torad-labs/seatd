@@ -49,8 +49,8 @@ import type { CapacityWaitOutcome, CapacityWaitRequest } from "#features/seats/s
 import type { EpisodeStop } from "#features/seats/seat-control.service.ts";
 import type { SeatWriteFailure, WriteOptions } from "#features/seats/seat-input.types.ts";
 import type { SeatIsolation } from "#features/seats/seat-isolation.port.ts";
-import type { ExternalLaunch } from "#features/seats/seat-pipe.port.ts";
 import type { PipeLaunches } from "#features/seats/seat-pipes.service.ts";
+import type { LaunchOptions } from "#features/seats/seat-spawn.service.ts";
 import type { SessionIdentity } from "#features/sessions/session-identity.port.ts";
 import type { SessionResolver } from "#features/sessions/session-resolve.service.ts";
 import type {
@@ -113,8 +113,8 @@ export interface ServerSeats {
   isIsolated?(seat: SeatName): boolean;
   stopIsolated?(seat: SeatName): Promise<boolean> | undefined;
   delegateTerminalReplies(seat: SeatName): (() => void) | undefined;
-  /** With `external`, a pipe seat, whose caller starts its process (32-pipe-seats.md); a seat never depends on this connection, and its launcher re-registers it after a restart. */
-  spawn(request: SpawnRequest, external?: ExternalLaunch): Promise<Result<SpawnedSeat, SpawnFailure>>;
+  /** With `external`, a pipe seat, whose caller starts its process (32-pipe-seats.md); a seat never depends on this connection, and its launcher re-registers it after a restart. One of a name whose seat is ending waits for that end. */
+  spawn(request: SpawnRequest, options?: LaunchOptions): Promise<Result<SpawnedSeat, SpawnFailure>>;
   /** Pipe seats' launches, and what their callers report of the processes they started. */
   readonly pipes: PipeLaunches;
   /** Whether the seat is a pipe seat, whose input is its caller's: write refuses it, and submit hands a turn to its launcher. */
@@ -133,8 +133,8 @@ export interface ServerSeats {
    * there was one. `stop` waits on it, so a seat still waiting for admission is stopped, not missed.
    */
   awaitSpawns(seat: SeatName): Promise<boolean>;
-  /** Waits while a stopped seat of this name is still ending, and says whether it ended in time. */
-  untilStopped(seat: SeatName): Promise<boolean> | undefined;
+  /** Ends every launch that waits for the seat's current generation to end: the stop that asks this wins over it. */
+  stopLaunches(seat: SeatName): void;
   list(): readonly SeatSummary[];
   isAlive(seat: SeatName): boolean;
   /** True while the seat is starting or running, and not being killed: when an attach token may be minted. */
@@ -168,8 +168,8 @@ export interface ServerSeats {
   exitedFacts?(target: string): ExitedSeatFacts | undefined;
   /** Answers once a spawn would be admitted, at its deadline, or as its caller's connection closes (`waitCapacity`). */
   waitCapacity(request: CapacityWaitRequest): Promise<CapacityWaitOutcome>;
-  /** Answers every caller waiting for a slot `quiesced`, now and from now on, so none holds the quiesce. */
-  endCapacityWaits(): void;
+  /** Answers every caller waiting on seats, for a slot, an end or a launcher, now and from now on, so none holds the quiesce. */
+  endWaits(): void;
 }
 
 /**

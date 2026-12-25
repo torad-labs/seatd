@@ -124,6 +124,7 @@ async function runStart(context: DeclarationsContext, args: StartArguments): Pro
     extraArgs: args.extraArgs,
     env: args.env,
     resumeSessionId: args.resumeSessionId,
+    connectionLost: context.connectionLost,
     ...placement.value,
   });
   if (!started.ok) {
@@ -142,7 +143,8 @@ async function runStart(context: DeclarationsContext, args: StartArguments): Pro
  * A seat whose spawn is still in flight is waited for first, as long as that spawn takes, and then
  * killed: answering `killed: false` while it waits for admission would be followed by the seat
  * coming up. When that spawn fails, `killed: false` is the truth, and the name was known, since
- * something was spawning it. `kill` keeps the legacy answer, which never waits.
+ * something was spawning it. A start that waits for the seat before it to end is not waited for: it is
+ * ended, and its caller told the seat was stopped. `kill` keeps the legacy answer, which never waits.
  */
 async function runStop(context: DeclarationsContext, args: SeatArguments): Promise<VerbReply> {
   const { features } = context;
@@ -154,6 +156,7 @@ async function runStop(context: DeclarationsContext, args: SeatArguments): Promi
   if (isolated !== undefined) {
     return { kind: "reply", result: { killed: await isolated } };
   }
+  features.seats.stopLaunches(seat.value);
   const wasSpawning = await features.seats.awaitSpawns(seat.value);
   const stopped = await features.seats.kill(seat.value);
   if (stopped.ok) {
@@ -172,6 +175,7 @@ async function runResume(context: DeclarationsContext, args: ResumeArguments): P
   const resumed = await context.features.declarations.resume({
     seat: args.seat,
     sessionId: args.sessionId,
+    connectionLost: context.connectionLost,
   });
   if (!resumed.ok) {
     return { kind: "refused", failure: declarationsFailureOf(resumed.error) };
@@ -267,6 +271,7 @@ export interface DeclarationsVerbPorts {
   >;
   readonly seats: {
     stopIsolated?(seat: SeatName): Promise<boolean> | undefined;
+    stopLaunches(seat: SeatName): void;
     awaitSpawns(seat: SeatName): Promise<boolean>;
     kill(seat: SeatName): Promise<Result<void, { readonly kind: "seatGone" | "seatRunsDaemon" }>>;
   };

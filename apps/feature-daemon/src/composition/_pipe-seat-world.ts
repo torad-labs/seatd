@@ -58,7 +58,9 @@ async function planned(world: SeatWorld, ask: PipeAsk = {}): Promise<Planned> {
   const { seat = SEAT, hostSession } = ask;
   const launch = world.seats.pipes.launch();
   const env = Object.fromEntries([["ANTHROPIC_AUTH_TOKEN", CALLER_SECRET]]);
-  const spawning = world.seats.spawn(spawnRequest(seat, { env }), { ...launch.external, hostSession });
+  const spawning = world.seats.spawn(spawnRequest(seat, { env }), {
+    external: { ...launch.external, hostSession },
+  });
   const plan = await launch.planned;
   if (plan.scope === undefined) {
     throw new Error("a capped world planned a pipe seat with no scope");
@@ -157,7 +159,7 @@ async function registeredWith(
   if (!adopted.ok) {
     throw new Error(adopted.error);
   }
-  const answer = await next.seats.spawn(spawnRequest(seat.plan.seat), adopted.value.external);
+  const answer = await next.seats.spawn(spawnRequest(seat.plan.seat), { external: adopted.value.external });
   if (!answer.ok) {
     throw new Error("the pipe seat was not registered again");
   }

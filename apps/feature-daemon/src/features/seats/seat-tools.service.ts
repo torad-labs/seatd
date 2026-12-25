@@ -9,14 +9,15 @@ import type { SeatExit, SeatGone, SeatRunsDaemon, SeatState, SpawnRequest } from
 import { isLedByDaemon, type SeatCore, type SeatGeneration } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
 import { closeOutputLog } from "./seat-effects.service.ts";
+import { untilEnded } from "./seat-end-wait.service.ts";
 import type { SeatForegroundProcess } from "./seat-foreground.port.ts";
+import { awaitSpawns, trackLaunch } from "./seat-launches.service.ts";
 import { hasChangedScope } from "./seat-leader-life.service.ts";
 import { seatKeyOf, seatNameOf } from "./seat-names.service.ts";
 import { launchFactsOf } from "./seat-queries.service.ts";
 import type { SeatLaunchFacts, SpawnedSeat, SpawnFailure } from "./seat-service-deps.port.ts";
-import { awaitSpawns, startSpawn } from "./seat-spawn.service.ts";
+import { spawnOnce } from "./seat-spawn.service.ts";
 import { exitOf, pidOf, seatGone, seatRunsDaemon } from "./seat-state-view.policy.ts";
-import { waitUntilEnded } from "./seat-waits.service.ts";
 
 /** The label key the core reads, which a respawned generation does not take over: each episode names its own. */
 const EPISODE_LABEL_KEY = "episodeLabel";
@@ -38,16 +39,22 @@ function infoStateOf(state: SeatState): SeatInfo["state"] | undefined {
   }
 }
 
-/** Ends the seat's current generation, if it runs, and waits for it to settle. */
-async function endGeneration(core: SeatCore, seat: SeatName): Promise<boolean> {
-  await awaitSpawns(core, seat);
-  const record = core.deps.registry.get(seat);
+/** Ends the seat's current generation, if it runs, and starts `request` once it has settled. */
+async function replaceGeneration(
+  core: SeatCore,
+  request: SpawnRequest,
+  options: { readonly seat: SeatName; readonly stopped: AbortSignal },
+): Promise<Result<SpawnedSeat, SpawnFailure>> {
+  const { seat, stopped } = options;
   const runtime = core.runtimes.get(seat);
-  if (record?.state.kind === "live" && runtime !== undefined) {
+  if (core.deps.registry.get(seat)?.state.kind === "live" && runtime !== undefined) {
     dispatch({ core, seat, runtime }, { kind: "killRequested" });
-    await runtime.pendingStop;
   }
-  return waitUntilEnded(core, seat);
+  const ended = await untilEnded(core, seat, { stopped, isStuckAwaited: true });
+  if (!ended.ok) {
+    return ended;
+  }
+  return await spawnOnce(core, request, { stopped });
 }
 
 function withoutEpisodeLabel(labels: LabelMap): LabelMap {
@@ -147,8 +154,6 @@ export type RespawnFailure =
   | SeatRunsDaemon
   /** An adopted seat with no argv: its last spawn was an earlier daemon's, which kept no request. */
   | { readonly kind: "noLastSpawn"; readonly seat: SeatName }
-  /** The seat's process did not settle in time, its scope still stopping or stuck. */
-  | { readonly kind: "stillEnding"; readonly seat: SeatName }
   /** A pipe seat: its caller started its process and owns its input, so the daemon cannot start it again. */
   | { readonly kind: "pipeSeat"; readonly seat: SeatName };
 
@@ -249,8 +254,9 @@ export async function respawnSeat(
   }
   // A seat renamed while it ran starts again under the name it is called by (33-session-names.md section 5).
   const request = respawnRequest(seatNameOf(core, seat), runtime.request, change);
-  if (!(await endGeneration(core, seat))) {
-    return err({ kind: "stillEnding", seat });
-  }
-  return startSpawn(core, request);
+  await awaitSpawns(core, seat);
+  return trackLaunch(core, {
+    seat: request.seat,
+    launch: (stopped: AbortSignal) => replaceGeneration(core, request, { seat, stopped }),
+  });
 }

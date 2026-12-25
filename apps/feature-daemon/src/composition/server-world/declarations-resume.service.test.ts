@@ -23,6 +23,7 @@ import { createMemoryFeatures } from "./feature-ports.memory.ts";
 
 /** How long after the restart's kill the killed seat's process exit is seen. */
 const EXIT_SEEN_AFTER_MS = 300;
+const NOT_ENDED = "seat builder-a has not ended yet; run it again once `seatd list` no longer shows it";
 
 describe("resume refuses a seat it cannot resume", () => {
   test("codex needs both a declaration and a session id before resume launches it", async () => {
@@ -161,7 +162,7 @@ describe("restart waits for the killed seat's process to leave", () => {
 
     const result = await world.drive(world.declarations.restart({ seat: "builder-a" }));
 
-    expect(result).toEqual(err({ kind: "launchFailed", reason: "seat builder-a did not exit after stop" }));
+    expect(result).toEqual(err({ kind: "launchFailed", reason: NOT_ENDED }));
     expect(launchesOf(world, "builder-a")).toHaveLength(1);
     expect(world.clock.monotonicMs() - startedAt).toBeGreaterThanOrEqual(SETTLE_DEADLINE_MS);
   });
@@ -198,7 +199,7 @@ describe("start and resume wait for a seat someone stopped", () => {
 
       const result = await world.drive(world.declarations[verb]({ seat: "builder-a" }));
 
-      expect(result).toEqual(err({ kind: "launchFailed", reason: "seat builder-a did not exit after stop" }));
+      expect(result).toEqual(err({ kind: "launchFailed", reason: NOT_ENDED }));
       expect(launchesOf(world, "builder-a")).toHaveLength(1);
       expect(world.clock.monotonicMs() - startedAt).toBeGreaterThanOrEqual(SETTLE_DEADLINE_MS);
     });

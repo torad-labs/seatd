@@ -94,8 +94,19 @@ export interface SeatControl {
    * until its scope is proven empty after the exit.
    */
   isAlive(seat: SeatName): boolean;
-  /** Whether the seat was told to stop and its process exit is still to be seen. */
-  isEnding(seat: SeatName): boolean;
+  /**
+   * Waits while the seat is ending: told to stop with its exit still to be seen, or exited with its scope still to be
+   * proven empty. Ok at once when it is not, a running seat included. A stop asked for meanwhile ends the wait with a
+   * failure that says so, as do the end of the caller's connection, the quiesce and the deadline, which is monotonic
+   * and the seat service's own when none is given.
+   */
+  untilEnded(
+    seat: SeatName,
+    options?: {
+      readonly connectionLost?: AbortSignal | undefined;
+      readonly deadline?: number | undefined;
+    },
+  ): Promise<Result<void, SeatStartFailure>>;
   /** True while a live seat or a spawn awaiting admission holds this name. */
   isNameHeld(seat: SeatName): boolean;
   /**

@@ -21,6 +21,8 @@ const LIMITS = { maxAttempts: 3, waitMs: 10, pollMs: 1 };
 const WORDS = "ship it";
 const CLAUDE = builtInProfileOf("claude");
 const SETTLE_TURNS = 20;
+/** Far below the 5 s a quiesce waits for the calls that run. */
+const ENDS_WITHIN_MS = 500;
 
 /** Lets the promises able to run take their turn, so a wait sets its timer before the clock moves. */
 async function settle(): Promise<void> {
@@ -130,6 +132,26 @@ const BUSY: Readonly<Record<string, (rig: Rig) => Promise<{ submitting: Promise<
       };
     },
   };
+
+test("a turn that waits for its launcher is refused at the quiesce, saying nothing was sent", async () => {
+  for (const isReplacing of [false, true]) {
+    const rig = await rigged();
+    if (isReplacing) {
+      const asked = rig.asks({ written: undefined });
+      rig.replacing(true);
+      await asked;
+    }
+    const submitting = rig.submit();
+    await settle();
+    rig.world.seats.endWaits();
+    await settle();
+    rig.world.clock.advance(ENDS_WITHIN_MS);
+    const answer = await submitting;
+    expect(answer.kind === "refused" && answer.failure.reason, String(isReplacing)).toContain(
+      "nothing was sent",
+    );
+  }
+});
 
 test("a turn submitted while its launcher is busy is offered again, and goes in once the launcher is free", async () => {
   for (const [why, begin] of Object.entries(BUSY)) {

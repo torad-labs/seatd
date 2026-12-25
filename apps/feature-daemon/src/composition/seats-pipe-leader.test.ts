@@ -86,7 +86,7 @@ describe("an uncapped pipe seat", () => {
     });
     expect(adopted.ok).toBe(false);
     const launch = world.seats.pipes.launch();
-    const spawning = world.seats.spawn(spawnRequest(SEAT), launch.external);
+    const spawning = world.seats.spawn(spawnRequest(SEAT), { external: launch.external });
     const { token } = await launch.planned;
     world.pids.run(CALLER_PID);
     world.seats.pipes.report(SEAT, { token, event: { kind: "started", pid: CALLER_PID } });

@@ -13,14 +13,6 @@ import { pipeInputRefusal } from "./seat-pipe-process.service.ts";
  * signal or initial grid says to its caller.
  */
 
-/** A spawn of a name whose stopped seat has not ended in the time a spawn waits for it. */
-function stillEndingFailure(seat: SeatName): WireFailure {
-  return {
-    code: "SPAWN_FAILED",
-    reason: `seat ${seat} was stopped and has not ended yet; run it again once \`seatd list\` no longer shows it`,
-  };
-}
-
 function spawnFailureOf(failure: SpawnFailure): WireFailure {
   // The port's rules for a new name (19-contracts.md section 5): the legacy took a name of any length,
   // a lone surrogate included.
@@ -118,7 +110,6 @@ export {
   inputRefusedFailure,
   pipeSeatFailure,
   spawnFailureOf,
-  stillEndingFailure,
   unknownSignalFailure,
   workDirFailure,
   writeEncodingFailure,

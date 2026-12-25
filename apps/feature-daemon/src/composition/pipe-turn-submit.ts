@@ -79,20 +79,30 @@ function submitTo(
   return choice.submit.submitInHeldTurn(seat, turn.text, turn.sent);
 }
 
-/** Offers the turn until the launcher takes it, can never take it, or may still take it later once `until` passes. */
+/**
+ * Offers the turn until the launcher takes it, can never take it, or may still take it later once `until` passes. The
+ * quiesce ends it too, so a daemon that restarts is not held up by it.
+ */
 async function submitUntil(
-  clock: Pick<Clock, "monotonicMs" | "setTimer">,
+  waits: { readonly clock: Pick<Clock, "monotonicMs" | "setTimer">; readonly quiesced: AbortSignal },
   until: number,
   offerOnce: () => ReturnType<typeof submitPipeTurn>,
 ): ReturnType<typeof submitPipeTurn> {
+  const { clock, quiesced } = waits;
   const handed = await offerOnce();
   if (handed.ok || handed.error.wait === undefined || clock.monotonicMs() >= until) {
     return handed;
   }
+  if (quiesced.aborted) {
+    return err({
+      kind: "inputNotTaken",
+      reason: "seatd is restarting and nothing was sent; submit it again",
+    });
+  }
   await new Promise<void>((resolve) => {
     clock.setTimer(OFFER_AGAIN_MS, resolve);
   });
-  return await submitUntil(clock, until, offerOnce);
+  return await submitUntil(waits, until, offerOnce);
 }
 
 /**
@@ -119,7 +129,7 @@ function createServerSubmit(
         const until = clock.monotonicMs() + PIPE_FIRST_TARGET_WAIT_MS;
         await inputs.untilAsking(seat);
         const turn = { text, session: inputs.sessionOf(seat) };
-        const handed = await submitUntil(clock, until, () =>
+        const handed = await submitUntil({ clock, quiesced: inputs.quiesced }, until, () =>
           submitPipeTurn({ inputs, harnessOf: choice.harnessOf }, seat, turn),
         );
         if (!handed.ok) {

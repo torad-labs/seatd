@@ -1,5 +1,3 @@
-import type { TimerId } from "#kernel/clock.port.ts";
-import type { PipeTarget } from "#kernel/pipe-target.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { type AskWaiters, createAskWaiters, EMPTY_INPUT } from "./seat-pipe-ask.service.ts";
@@ -20,6 +18,7 @@ import type {
   SentLineOptions,
 } from "./seat-pipe-input.types.ts";
 import { createInputTargets, PIPE_FIRST_TARGET_WAIT_MS } from "./seat-pipe-input-targets.service.ts";
+import { handOver, type PendingLine, settlePending } from "./seat-pipe-line.service.ts";
 import { createNextAsk, type NextAsk } from "./seat-pipe-next-ask.service.ts";
 import { type RecipientLanes, recipientOf } from "./seat-pipe-recipient.service.ts";
 import {
@@ -32,54 +31,18 @@ import {
 
 // See 32-pipe-seats.md: a line remains offered until the launcher acknowledges it, but only in its original scope.
 const PIPE_TAKE_WINDOW_MS = 3000;
-const PIPE_WRITE_WINDOW_MS = 4000;
 const PIPE_HOLD_MS = 4000;
 const PIPE_RECONNECT_SLACK_MS = 2000;
 const PIPE_GONE_AFTER_MS: number = PIPE_HOLD_MS + PIPE_RECONNECT_SLACK_MS;
-interface Pending extends PipeLineOut {
-  readonly token: string;
-  readonly target: PipeTarget | undefined;
-  isHanded: boolean;
-  timer: TimerId;
-  settle(outcome: PipeOffer): void;
-}
-
 interface Lanes {
   readonly deps: PipeInputsDeps;
-  readonly pending: Map<SeatName, Pending>;
+  readonly pending: Map<SeatName, PendingLine>;
   readonly waiters: AskWaiters;
   readonly controls: PipeControlQueue;
   readonly nextAsk: NextAsk;
   readonly recipients: RecipientLanes;
   readonly generation: string;
   lastId: number;
-}
-function settlePending(lanes: Lanes, seat: SeatName, outcome: PipeOffer): void {
-  const pending = lanes.pending.get(seat);
-  if (pending === undefined) {
-    return;
-  }
-  lanes.pending.delete(seat);
-  lanes.deps.clock.clearTimer(pending.timer);
-  pending.settle(outcome);
-}
-/** A launcher that is replacing its program says what became of the line once that is over, however long it takes. */
-function awaitWritten(lanes: Lanes, seat: SeatName, pending: Pending): void {
-  pending.timer = lanes.deps.clock.setTimer(PIPE_WRITE_WINDOW_MS, () => {
-    if (lanes.waiters.isTargetPending(seat, pending.token)) {
-      awaitWritten(lanes, seat, pending);
-    } else {
-      settlePending(lanes, seat, { kind: "takenUnconfirmed" });
-    }
-  });
-}
-function handOver(lanes: Lanes, seat: SeatName, pending: Pending): PipeLineOut {
-  if (!pending.isHanded) {
-    pending.isHanded = true;
-    lanes.deps.clock.clearTimer(pending.timer);
-    awaitWritten(lanes, seat, pending);
-  }
-  return { id: pending.id, line: pending.line, ...(pending.isPinned === true && { isPinned: true }) };
 }
 function offer(lanes: Lanes, seat: SeatName, line: string, sent: SentLineOptions): Promise<PipeOffer> {
   const recipient = recipientOf(lanes.recipients, seat, sent);
@@ -95,7 +58,7 @@ function offer(lanes: Lanes, seat: SeatName, line: string, sent: SentLineOptions
       });
     });
     lanes.lastId += 1;
-    const pending: Pending = {
+    const pending: PendingLine = {
       id: `${lanes.generation}-${lanes.lastId}`,
       line,
       token: recipient.value.token,
@@ -229,7 +192,7 @@ async function takeLineOnly(
   return taken;
 }
 function createLanes(deps: PipeInputsDeps): Lanes {
-  const pending = new Map<SeatName, Pending>();
+  const pending = new Map<SeatName, PendingLine>();
   const waiters = createAskWaiters(deps.clock);
   const hasLine = (seat: SeatName): boolean => pending.has(seat);
   return {
@@ -238,7 +201,7 @@ function createLanes(deps: PipeInputsDeps): Lanes {
     waiters,
     recipients: { runningOf: deps.runningOf, waiters, hasLine, goneAfterMs: PIPE_GONE_AFTER_MS },
     controls: createPipeControlQueue(deps.clock, deps.generation),
-    nextAsk: createNextAsk(deps.clock),
+    nextAsk: createNextAsk(deps.clock, deps.quiesced),
     generation: deps.generation,
     lastId: 0,
   };
@@ -271,6 +234,7 @@ function createPipeInputs(deps: PipeInputsDeps): PipeInputs {
       take: (seat: SeatName, ask: PipeAsk): Promise<Result<PipeLineOut | undefined, string>> =>
         takeLineOnly(lanes, seat, ask),
       isReady: (seat: SeatName): boolean => isReady(lanes, seat),
+      quiesced: deps.quiesced,
       untilAsking: async (seat: SeatName): Promise<boolean> =>
         isReady(lanes, seat) || (await lanes.nextAsk.until(seat, PIPE_FIRST_TARGET_WAIT_MS)),
       isStarting: (seat: SeatName): boolean => {
@@ -296,4 +260,4 @@ function createPipeInputs(deps: PipeInputsDeps): PipeInputs {
 }
 
 export type { PipeInputs } from "./seat-pipe-input.types.ts";
-export { createPipeInputs, PIPE_GONE_AFTER_MS, PIPE_HOLD_MS, PIPE_TAKE_WINDOW_MS, PIPE_WRITE_WINDOW_MS };
+export { createPipeInputs, PIPE_GONE_AFTER_MS, PIPE_HOLD_MS, PIPE_TAKE_WINDOW_MS };

@@ -54,6 +54,7 @@ function rig(): {
   const inputs = createPipeInputs({
     clock,
     generation: "turn",
+    quiesced: new AbortController().signal,
     runningOf: () => ({ token: TOKEN, session: SESSION }),
   });
   const transcript = createTranscriptEdgeMemory();

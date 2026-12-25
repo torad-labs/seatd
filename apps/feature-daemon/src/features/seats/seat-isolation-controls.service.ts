@@ -1,8 +1,8 @@
 import type { SeatName } from "#kernel/seat-name.ts";
 import { killSeat } from "./seat-control.service.ts";
 import type { SeatCore } from "./seat-core.service.ts";
+import { awaitSpawns } from "./seat-launches.service.ts";
 import { seatKeyOf } from "./seat-names.service.ts";
-import { awaitSpawns } from "./seat-spawn.service.ts";
 
 interface Controls {
   isIsolated(seat: SeatName): boolean;

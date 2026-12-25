@@ -26,7 +26,7 @@ function episodeOf(spawned: { readonly episode: EpisodeId | undefined }): Episod
 /** A pipe seat started in no scope, its pid running and matching the one the seat began with. */
 async function startedWithoutScope(world: SeatWorld): Promise<EpisodeId> {
   const launch = world.seats.pipes.launch();
-  const spawning = world.seats.spawn(spawnRequest(SEAT), launch.external);
+  const spawning = world.seats.spawn(spawnRequest(SEAT), { external: launch.external });
   const { token } = await launch.planned;
   world.pids.run(CALLER_PID);
   world.seats.pipes.report(SEAT, { token, event: { kind: "started", pid: CALLER_PID } });
