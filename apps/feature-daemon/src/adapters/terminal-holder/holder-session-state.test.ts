@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { encodeCheckpoint, encodeDetach } from "@seatd/holder-protocol/holder-encoders";
+import {
+  encodeCheckpoint,
+  encodeDetach,
+  encodeRelease,
+  encodeSignal,
+} from "@seatd/holder-protocol/holder-encoders";
 import { EXACT_STOP_CAPABILITY, OUTPUT_GAP_CAPABILITY } from "@seatd/holder-protocol/holder-protocol";
+import { ok } from "#kernel/result.ts";
 import {
   CHECKPOINT_GRID,
   createFakeSocket,
@@ -15,6 +21,9 @@ const encoder = new TextEncoder();
 const DETACH_DRAIN_MS = 500;
 /** The holder watches the killed process for two seconds, and its answer has one more to come. */
 const STOP_ANSWER_MS = 3000;
+/** How long a spawn waits for the holder's answer. */
+const SPAWN_ANSWER_MS = 10_000;
+const LATE_TERMINAL = 7;
 
 describe("holder session socket write failure", () => {
   test("a rejected write ends only that session, with the original socket diagnostic", () => {
@@ -80,6 +89,32 @@ test("an exact Stop a connected holder never answers is unconfirmed at its deadl
   await stopping;
   answerStop(session, { request: 1, id: 1, isDelivered: true });
   expect(answers).toEqual([false]);
+  expect(disconnected).toEqual([]);
+});
+
+test("a spawn a connected holder never answers fails at its deadline, and the terminal of a late answer is ended", async () => {
+  const fake = createFakeSocket();
+  const { session, clock, disconnected } = liveSession(fake);
+  const connection = connectionOf(session, { welcome: WELCOME, held: [] });
+  const answers: unknown[] = [];
+  const spawning = connection.spawn(SPAWN_REQUEST).then((answer) => answers.push(answer));
+  clock.advance(SPAWN_ANSWER_MS - 1);
+  await Promise.resolve();
+  expect(answers).toEqual([]);
+  clock.advance(1);
+  await spawning;
+  expect(answers).toEqual([
+    { ok: false, error: { reason: "the terminal holder did not answer the spawn in time" } },
+  ]);
+
+  fake.written.length = 0;
+  session.spawns.get(1)?.(ok({ id: LATE_TERMINAL, pid: 4242 }));
+  const killed = encodeSignal({ id: LATE_TERMINAL, signal: "SIGKILL" });
+  const released = encodeRelease({ id: LATE_TERMINAL });
+  if (!(killed.ok && released.ok)) {
+    throw new Error("the signal and the release must fit on the wire");
+  }
+  expect(fake.written).toEqual([killed.value, released.value]);
   expect(disconnected).toEqual([]);
 });
 

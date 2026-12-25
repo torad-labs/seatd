@@ -53,6 +53,12 @@ const STOP_ANSWER_MARGIN_MS = 1000;
 /** How long an exact stop waits for the holder's answer: a holder that says nothing by then has confirmed nothing. */
 const STOP_ANSWER_WAIT_MS: number = EXACT_STOP_OBSERVE_MS + STOP_ANSWER_MARGIN_MS;
 
+/**
+ * How long a spawn waits for the holder's answer. A holder that runs answers one within milliseconds, so one that has
+ * said nothing by then is stalled, and whoever waits on the launch, its Stop included, is told it failed.
+ */
+const SPAWN_ANSWER_WAIT_MS = 10_000;
+
 function isSessionEnded(session: Session): boolean {
   return session.phase.kind === "ended";
 }
@@ -105,6 +111,17 @@ function checkpoint(session: Session, id: number, drawn: ScreenCheckpoint): void
   );
 }
 
+/** Ends a terminal the holder started once its spawn had failed here: no seat has it, so nothing else would. */
+function endLateTerminal(session: Session, answer: SpawnAnswer): void {
+  if (!answer.ok) {
+    return;
+  }
+  const { id, pid } = answer.value;
+  session.logger.warn("ending a terminal whose spawn the holder answered too late", { terminal: id, pid });
+  sendControl(session, encodeSignal({ id, signal: "SIGKILL" }));
+  sendControl(session, encodeRelease({ id }));
+}
+
 function spawn(session: Session, request: TerminalSpawn): Promise<SpawnAnswer> {
   if (session.phase.kind === "ended" || session.isDetaching) {
     return Promise.resolve(err({ reason: CONNECTION_ENDED }));
@@ -129,10 +146,19 @@ function spawn(session: Session, request: TerminalSpawn): Promise<SpawnAnswer> {
     );
   }
   const answered = Promise.withResolvers<SpawnAnswer>();
-  session.spawns.set(number, answered.resolve);
+  const timer = session.clock.setTimer(SPAWN_ANSWER_WAIT_MS, () => {
+    session.spawns.set(number, (late: SpawnAnswer): void => endLateTerminal(session, late));
+    session.logger.warn("the terminal holder did not answer a spawn in time", { request: number });
+    answered.resolve(err({ reason: "the terminal holder did not answer the spawn in time" }));
+  });
+  session.spawns.set(number, (answer: SpawnAnswer): void => {
+    session.clock.clearTimer(timer);
+    answered.resolve(answer);
+  });
   const sent = send(session, frame);
   if (!sent.ok) {
     session.spawns.delete(number);
+    session.clock.clearTimer(timer);
     return Promise.resolve(
       err({ reason: `the terminal holder is not taking frames (${sent.error}): the spawn was not sent` }),
     );
