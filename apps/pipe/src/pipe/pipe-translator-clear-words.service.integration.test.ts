@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import {
   answerDrain,
+  answerInitialize,
+  BRIEF,
   CLEAR_UUID,
   clearFramesOf,
   FABLE,
@@ -10,6 +12,9 @@ import {
   launchArgsOn,
   OLD_ID,
   onSession,
+  PERMISSION_ANSWER,
+  PERMISSION_ASK,
+  resultOf,
   SET_FABLE,
   typed,
 } from "./_pipe-clear-scene.ts";
@@ -39,22 +44,33 @@ function wordsOf(line: string | undefined): string {
   return JSON.stringify(JSON.parse(line ?? "{}"));
 }
 
-test("an old translator without a positive drain receipt stays on its conversation and receives later input", async () => {
-  await onSession(launchArgsOn(GEMINI), async ({ host, first, seen, running }) => {
-    const next = typed("keep this conversation", "", "after-clear");
-    host.send(`${typed("/clear")}\n${next}\n`);
-    await answerDrain(first, false);
-    await until(() => inputOf(first).includes(next), "later input released to the unchanged program");
-    expect(host.started).toHaveLength(1);
-    expect(seen().filter((line) => line.includes('"type":"result"'))).toEqual([
-      expect.stringContaining("not cleared"),
-    ]);
-    expect(seen().some((line) => line.includes("drained") || line.includes("conversation_reset"))).toBe(
-      false,
-    );
-    first?.end({ code: 0, signal: undefined });
-    expect(await running).toBe(0);
-  });
+test("a clear on a translator that cannot confirm its queue is empty runs once its turn is over", async () => {
+  await onSession(
+    launchArgsOn(GEMINI),
+    async ({ host, first, seen, running }) => {
+      const next = typed("on the new conversation", "", "after-clear");
+      host.send(`${typed("/clear")}\n${next}\n`);
+      await answerDrain(first, false);
+      first?.say(PERMISSION_ASK);
+      host.send(`${PERMISSION_ANSWER}\n`);
+      await until(() => inputOf(first).includes(PERMISSION_ANSWER), "the running turn goes on");
+      expect(host.started).toHaveLength(1);
+      first?.say(resultOf(OLD_ID));
+      await until(() => host.started.length === SECOND, "a fresh translator once the turn is over");
+      await until(
+        () => inputOf(host.started[1]).includes('"initialize"'),
+        "the fresh translator initialized",
+      );
+      answerInitialize(host.started[1]);
+      await until(() => clearFramesOf(seen()).length === CLEAR_FRAMES, "Desktop was told of the clear");
+      await until(() => inputOf(host.started[1]).includes(next), "the later message on the new conversation");
+      expect(inputOf(first)).not.toContain(next);
+      expect(seen().join("\n")).not.toContain("not cleared");
+      host.started[1]?.end({ code: 0, signal: undefined });
+      expect(await running).toBe(0);
+    },
+    { firstLines: [BRIEF] },
+  );
 });
 
 test("a request of Desktop's the program never answered before a clear is said not done because the conversation was cleared", async () => {

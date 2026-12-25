@@ -79,7 +79,8 @@ interface Request {
 interface Script {
   /** The plan, one by what was asked, or `never` to leave the request unanswered, as a daemon stuck under load does. */
   readonly pipeSpawn: JsonValue | "never" | ((asked: JsonObject) => JsonValue);
-  readonly routes?: { current: JsonObject[] };
+  /** The model routes it answers with, as the test changes them, or `never` to leave the request unanswered. */
+  readonly routes?: { current: JsonObject[] | "never" };
   readonly identify?: JsonValue;
   /** Advertise fleet and answer its meter, or hold it like a stalled daemon. */
   readonly fleetMeter?: JsonValue | "never";
@@ -123,18 +124,13 @@ interface StandIn {
   end(): void;
 }
 
-interface HeldAsk {
-  readonly socket: Bun.Socket<FrameDecoder>;
-  readonly verb: string;
-}
-
 interface StandInState {
   readonly requests: Request[];
   readonly connections: WeakMap<Bun.Socket<FrameDecoder>, number>;
   lastConnection: number;
   script: Script;
   /** The held requests, oldest first: the connection each came on and its verb. */
-  readonly heldAsks: HeldAsk[];
+  readonly heldAsks: { readonly socket: Bun.Socket<FrameDecoder>; readonly verb: string }[];
 }
 
 function answerTo(request: Request, script: Script): JsonValue | "never" {
@@ -152,6 +148,9 @@ function answerTo(request: Request, script: Script): JsonValue | "never" {
       }
       return { ok: true, result: { seats: [...script.seats.rows] } };
     case "pipeModelSwitches":
+      if (script.routes?.current === "never") {
+        return "never";
+      }
       return { ok: true, result: { modelSwitches: script.routes?.current ?? [] } };
     case "pipeSpawn":
       if (typeof script.pipeSpawn === "function") {

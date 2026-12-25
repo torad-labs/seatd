@@ -21,7 +21,7 @@ import type { StartRecordStore } from "./pipe-start-records.port.ts";
  * Which session takes which model (32-pipe-seats.md section 2.1). Sessions are started several at once, often under
  * one title or titles that open alike, so what a call asked is addressed to the session Desktop's answer names and
  * taken by no other: a session never starts on the model a sibling's call asked for, what a call asked is never
- * left for a later session to take, and no session changes model after its first launch.
+ * left for a later session to take.
  */
 
 const SIBLING = "local_9b2e4d10-3c5f-4a77-9e21-6f0d8c1b2a34";
@@ -85,7 +85,7 @@ test("two launchers waiting on the same answer apply it only to the session Desk
   });
 });
 
-test("a first launch that missed Desktop's answer stays on Desktop's model even after the answer arrives", async () => {
+test("a first launch that missed Desktop's answer is left what was asked, and the caller is told it moves later", async () => {
   await inAskerScene({ model: FABLE_LAUNCH }, async ({ program, host, store, seen }) => {
     program.say(startCall("ask-1", { model: NEON }));
     await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
@@ -95,11 +95,25 @@ test("a first launch that missed Desktop's answer stays on Desktop's model even 
 
     expect(launched.join(" ")).toContain(`--model=${FABLE_LAUNCH}`);
     expect(answersRead(program, "ask-1")[0]?.text).toContain(
-      `left on what Desktop chose ("${FABLE}" at high effort), not "${NEON}"`,
+      `started on what Desktop chose ("${FABLE}" at high effort), not "${NEON}"`,
     );
-    expect(kept(store, "a")).toEqual([]);
+    expect(answersRead(program, "ask-1")[0]?.text).toContain(
+      `moves to "${NEON}" by itself once its first turn is over`,
+    );
+    expect(kept(store, "a")).toHaveLength(1);
     const later = await launchChild(store, FABLE_LAUNCH);
     expect(later.join(" ")).toContain(`--model=${FABLE_LAUNCH}`);
+  });
+});
+
+test("outside bypass a first launch that missed Desktop's answer keeps its model, and the caller is told how to ask", async () => {
+  await inAskerScene({ model: FABLE_LAUNCH, mode: "acceptEdits" }, async ({ program, host, store, seen }) => {
+    program.say(startCall("ask-1", { model: NEON }));
+    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
+    await launchChild(store, FABLE_LAUNCH);
+    host.send(`${mcpReplyLine("ask-1", startedText(CHILD))}\n`);
+    await until(() => answersRead(program, "ask-1").length === 1, "the caller was told");
+    expect(answersRead(program, "ask-1")[0]?.text).toContain("set_session_model");
     expect(kept(store, "a")).toEqual([]);
   });
 });

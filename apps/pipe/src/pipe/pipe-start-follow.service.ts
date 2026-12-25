@@ -48,12 +48,14 @@ interface StartFollow {
   stop(): void;
 }
 
+type DesktopForward = (serverName: string, message: JsonObject) => Promise<JsonObject | undefined>;
+
 interface StartFollowOptions {
   /** The Desktop session this launcher runs. */
   readonly hostSession: string;
   readonly store: StartRecordStore | undefined;
   /** Calls one of Desktop's own tools for the launcher itself. */
-  forward(serverName: string, message: JsonObject): Promise<JsonObject | undefined>;
+  readonly forward: DesktopForward;
   onError?(line: string): void;
   sleep?(milliseconds: number): Promise<void>;
   readonly claimWaitMs?: number;
@@ -86,43 +88,47 @@ function onStore<Answer>(
   }
 }
 
+/** Has Desktop set `child`'s model or effort, answering why it did not when it did not. */
+async function setOnDesktop(
+  forward: DesktopForward,
+  child: string,
+  setting: { readonly model: string } | { readonly effort: string },
+): Promise<string | undefined> {
+  let tool = "set_session_effort";
+  if ("model" in setting) {
+    tool = "set_session_model";
+  }
+  const answer = answerOfReply(
+    await forward(MANAGEMENT_SERVER, {
+      jsonrpc: "2.0",
+      id: `seatd-start-${tool}`,
+      method: "tools/call",
+      params: {
+        name: tool,
+        arguments: Object.fromEntries([["session_id", child], ...Object.entries(setting)]),
+      },
+    }),
+  );
+  if (!answer.isError) {
+    return undefined;
+  }
+  return answer.text || `Desktop did not answer ${tool}`;
+}
+
 /** Has Desktop record what `claim`'s session started on, answering why it could not when it could not. */
 async function recordOnDesktop(state: FollowState, claim: StartClaim): Promise<StartOutcome> {
-  let model: string | undefined;
+  const settings: Parameters<typeof setOnDesktop>[2][] = [];
   // Where the launcher put only a context window on the model Desktop launched, Desktop already records that
   // model, and asking it to record it again has Desktop send the session its own form of it, which takes the
   // window asked for off again. So Desktop is asked only where the model itself is another one.
   if (claim.setModel !== undefined && !isSameModel(claim.setModel, claim.insteadOf)) {
-    model = pickerFormOf(claim.setModel);
+    settings.push({ model: pickerFormOf(claim.setModel) });
   }
-  const settings: (readonly [string, string, string | undefined])[] = [
-    ["set_session_model", "model", model],
-    ["set_session_effort", "effort", claim.setEffort],
-  ];
+  if (claim.setEffort !== undefined) {
+    settings.push({ effort: claim.setEffort });
+  }
   const failures = await Promise.all(
-    settings.map(async ([tool, key, value]): Promise<string | undefined> => {
-      if (value === undefined || value === "") {
-        return undefined;
-      }
-      const answer = answerOfReply(
-        await state.options.forward(MANAGEMENT_SERVER, {
-          jsonrpc: "2.0",
-          id: `seatd-start-${tool}`,
-          method: "tools/call",
-          params: {
-            name: tool,
-            arguments: Object.fromEntries([
-              ["session_id", claim.child],
-              [key, value],
-            ]),
-          },
-        }),
-      );
-      if (!answer.isError) {
-        return undefined;
-      }
-      return answer.text || `Desktop did not answer ${tool}`;
-    }),
+    settings.map((setting) => setOnDesktop(state.options.forward, claim.child, setting)),
   );
   return { claim, unrecorded: failures.find((failure) => failure !== undefined) };
 }
@@ -255,5 +261,5 @@ function createStartFollow(options: StartFollowOptions): StartFollow {
   };
 }
 
-export type { StartFollow, StartOutcome };
-export { CLAIM_LOOK_MS, createStartFollow };
+export type { DesktopForward, StartFollow, StartOutcome };
+export { CLAIM_LOOK_MS, createStartFollow, setOnDesktop };

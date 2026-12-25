@@ -62,8 +62,8 @@ async function answerStarted(
   try {
     const outcome = await state.options.follow.outcomeOf(child);
     const hasStarted = outcome === undefined && state.options.follow.hasStarted(child);
-    if (hasStarted) {
-      // Its first launch is over, and only a first launch takes what is addressed to a session.
+    if (hasStarted && !intent.canApply) {
+      // Its first launch is over, and what the app asks the user about first is never put in place after it.
       forget(state.options, "addressed", child);
     }
     const asked = { model: intent.model, effort: intent.effort };
@@ -74,6 +74,7 @@ async function answerStarted(
       hasStarted,
       ranOn,
       isFromCard: intent.isFromCard,
+      canApply: intent.canApply,
     };
     noted = withAnswerNote(line, startNoteOf(asked, said));
   } catch (error: unknown) {

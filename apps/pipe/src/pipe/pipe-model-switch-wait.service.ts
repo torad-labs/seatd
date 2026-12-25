@@ -24,24 +24,13 @@ function behindSwap(state: Pick<WaitState, "waitingSwap">, line: string): Later 
 }
 
 /** A lone active turn may be interrupted. A switch waiting for queued work leaves the relay free for controls. */
-function afterQueuedTurns(state: SwitchState, line: string): Later | "consume" | undefined {
+function afterQueuedTurns(state: SwitchState, line: string): Later | undefined {
   if (state.activeSwitch !== undefined && state.stdoutRelay !== undefined) {
     const drain = state.waitingSwap?.drain;
     if (drain === undefined) {
       return askForDrain(state, line, SWITCH_RUNS_FIRST, true);
     }
-    if (drain.boundary === "unconfirmed") {
-      state.openTurn?.rejectControl(
-        line,
-        "The model was not changed: the running program did not confirm it was safe to stop.",
-      );
-      finishSwapWait(state, line);
-      return "consume";
-    }
-    if (drain.boundary === "drained") {
-      state.openTurn?.confirmDrained();
-    }
-    return undefined;
+    return afterDrain(state, drain.boundary);
   }
   const watch = state.openTurn;
   if (watch === undefined || !watch.isTurnOpen()) {
@@ -52,6 +41,21 @@ function afterQueuedTurns(state: SwitchState, line: string): Later | "consume" |
   }
   state.waitingSwap ??= { line, reason: SWITCH_RUNS_FIRST, done: Promise.withResolvers<void>() };
   return { ...askWhatIsRead(state), later: watch.waitUntilIdle() };
+}
+
+/**
+ * What a replacement still waits for once the translator answered the drain request. One that cannot confirm, such as
+ * an older or external translator, answers the same each time, so it is replaced as plain Claude is: once the launcher
+ * itself has read the end of every turn it was given.
+ */
+function afterDrain(state: Pick<SwitchState, "openTurn">, boundary: Boundary): Later | undefined {
+  const watch = state.openTurn;
+  if (boundary === "drained") {
+    watch?.confirmDrained();
+  } else if (boundary === "unconfirmed" && watch?.isTurnOpen() === true) {
+    return { later: watch.waitUntilIdle() };
+  }
+  return undefined;
 }
 
 /**
@@ -156,4 +160,4 @@ function stopHeldMessages(state: WaitState, line: string): ControlDecision | und
 }
 
 export type { WaitState };
-export { afterQueuedTurns, askForDrain, behindSwap, finishSwapWait, stopHeldMessages };
+export { afterDrain, afterQueuedTurns, askForDrain, behindSwap, finishSwapWait, stopHeldMessages };

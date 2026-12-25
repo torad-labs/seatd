@@ -9,7 +9,7 @@ import {
 import { isInitializeControlLine } from "./pipe-model-switch.policy.ts";
 import { executeModelSwap } from "./pipe-model-switch-swap.service.ts";
 import type { SwitchState } from "./pipe-model-switch-swap.types.ts";
-import { askForDrain, behindSwap, finishSwapWait } from "./pipe-model-switch-wait.service.ts";
+import { afterDrain, askForDrain, behindSwap, finishSwapWait } from "./pipe-model-switch-wait.service.ts";
 import type { ControlDecision, SwapResult } from "./pipe-relay.types.ts";
 import type { PipeChild } from "./pipe-run.types.ts";
 import { prepareSwap } from "./pipe-session-learn.service.ts";
@@ -107,20 +107,7 @@ function decideTypedClear(state: SwitchState, line: string, hooks: ClearHooks): 
   if (drain === undefined) {
     return askForDrain(state, line, CLEAR_RUNS_FIRST, false);
   }
-  if (drain.boundary !== "drained") {
-    state.stdoutRelay.insertLine(
-      notClearedFrame(clear, {
-        oldId: state.sessionId ?? "",
-        uuid: crypto.randomUUID(),
-        reason:
-          "The conversation was not cleared: the running program did not confirm that its queued work finished.",
-      }),
-    );
-    finishSwapWait(state, line);
-    return "consume";
-  }
-  state.openTurn?.confirmDrained();
-  return clearSwapOf(state, clear, hooks);
+  return afterDrain(state, drain.boundary) ?? clearSwapOf(state, clear, hooks);
 }
 
 /** The swap that runs a clear, and how the seat ends if it fails: cleared, if the fresh program took over first. */

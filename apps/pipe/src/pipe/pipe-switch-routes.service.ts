@@ -8,6 +8,7 @@ import {
 import { PIPE_PEER_SOCKET_CAPABILITY } from "@seatd/protocol/verb-pipe-seat";
 import type { PipeModelSwitch } from "@seatd/protocol/verb-pipe-seat-results";
 import { modelSwitchesOf } from "@seatd/protocol/verb-pipe-seat-results";
+import { isTransientDisconnect } from "./pipe-exit-report.service.ts";
 import { readHarnessMap } from "./pipe-harness-map.adapter.ts";
 import type { SwitchState } from "./pipe-model-switch-swap.types.ts";
 import { afterQueuedTurns, behindSwap, finishSwapWait } from "./pipe-model-switch-wait.service.ts";
@@ -17,6 +18,7 @@ import type { PipeRunDeps, Registration } from "./pipe-run.types.ts";
 import { within } from "./pipe-timer.service.ts";
 import { withTranslatorArgs } from "./pipe-translator-args.policy.ts";
 
+/** How long a selection waits for seatd's routes, the launcher finding a seatd it lost again included. */
 const ROUTE_WAIT_MS = 2000;
 const DEFAULT_MAP = "~/.splice/state/desktop-harnesses.json";
 
@@ -38,23 +40,48 @@ async function loadLocalSwitches(
   return switches;
 }
 
+/**
+ * The routes seatd has for the seat now; undefined from an older seatd, which has none to ask for. A launcher that lost
+ * seatd, before the ask or during it, asks again once it has registered the seat again.
+ */
 async function currentRoutes(
-  deps: PipeRunDeps,
-  client: NonNullable<Registration["client"]>,
-  executable: string,
-): Promise<readonly PipeModelSwitch[]> {
-  const request = client.call("pipeModelSwitches", {
-    args: { provider: executable },
-    read: readPipeModelSwitches,
-  });
-  const answer = await within(deps.timer, request, { milliseconds: ROUTE_WAIT_MS });
-  if (answer.kind === "timeout") {
-    throw new Error("seatd route lookup timed out");
+  registration: Registration,
+  untilRegistered: () => Promise<void>,
+): Promise<readonly PipeModelSwitch[] | undefined> {
+  if (registration.isRefused === true) {
+    throw new Error("seatd no longer holds the seat");
   }
-  if (!answer.value.ok) {
-    throw new Error(describeFailure(answer.value.error));
+  const registered = untilRegistered();
+  const { client, executable } = registration;
+  if (client !== undefined) {
+    if (!client.hasCapability(PIPE_MODEL_SWITCHES_CAPABILITY)) {
+      return undefined;
+    }
+    const answer = await client.call("pipeModelSwitches", {
+      args: { provider: executable },
+      read: readPipeModelSwitches,
+    });
+    if (answer.ok) {
+      return answer.value;
+    }
+    if (!isTransientDisconnect(answer.error)) {
+      throw new Error(describeFailure(answer.error));
+    }
   }
-  return answer.value.value;
+  await registered;
+  return await currentRoutes(registration, untilRegistered);
+}
+
+/** Answers a promise of the seat's next registration, which a launcher that lost seatd makes by itself. */
+function registrationsOf(registration: Registration): () => Promise<void> {
+  let next = Promise.withResolvers<void>();
+  const { onRegistered } = registration;
+  registration.onRegistered = (): void => {
+    onRegistered?.();
+    next.resolve();
+    next = Promise.withResolvers<void>();
+  };
+  return () => next.promise;
 }
 
 /** Seated launchers ask the daemon that owns the profile, never a local approximation of its overrides. */
@@ -73,25 +100,26 @@ function switchRefreshOf(
   ) {
     return {};
   }
-  let hadLiveRoutes = registration.client?.hasCapability(PIPE_MODEL_SWITCHES_CAPABILITY) === true;
+  const untilRegistered = registrationsOf(registration);
   return {
     async refreshSwitches(): Promise<readonly PipeModelSwitch[] | undefined> {
-      const { client, plan, executable } = registration;
-      let modelSwitches: readonly PipeModelSwitch[];
+      let modelSwitches: readonly PipeModelSwitch[] | undefined;
       if (isLocal) {
         modelSwitches = (await loadLocalSwitches(deps, options.harnessMap)).map((entry) => entry.modelSwitch);
       } else {
-        if (client === undefined || !client.hasCapability(PIPE_MODEL_SWITCHES_CAPABILITY)) {
-          if (hadLiveRoutes) {
-            throw new Error("seatd is not connected to refresh model routes");
-          }
-          return undefined;
+        const asked = currentRoutes(registration, untilRegistered);
+        const answer = await within(deps.timer, asked, { milliseconds: ROUTE_WAIT_MS });
+        if (answer.kind === "timeout") {
+          throw new Error("seatd did not answer in time");
         }
-        hadLiveRoutes = true;
-        modelSwitches = await currentRoutes(deps, client, executable);
+        modelSwitches = answer.value;
       }
-      const hasPeerSocketCapability = client?.hasCapability(PIPE_PEER_SOCKET_CAPABILITY) === true;
-      return withTranslatorArgs({ ...plan, modelSwitches }, { options, hasPeerSocketCapability })
+      if (modelSwitches === undefined) {
+        return undefined;
+      }
+      const hasPeerSocketCapability =
+        registration.client?.hasCapability(PIPE_PEER_SOCKET_CAPABILITY) === true;
+      return withTranslatorArgs({ ...registration.plan, modelSwitches }, { options, hasPeerSocketCapability })
         .modelSwitches;
     },
   };
@@ -104,6 +132,10 @@ type Replace = (
   next: PipeModelSwitch | undefined,
 ) => ControlDecision;
 
+/**
+ * Decides a model selection on the routes seatd has now. Routes that cannot be had do not stop it: the launcher holds
+ * the last plan and starts programs without seatd, and a program of that plan that will not start is rolled back.
+ */
 function routeModel(
   state: SwitchState,
   line: string,
@@ -135,17 +167,11 @@ function routeModel(
     state.refreshSwitches?.().then(
       (current) => () => decide(current),
       (error: unknown) => (): ControlDecision => {
-        const reason = `The model was not changed: cannot refresh model routes (${String(error)}).`;
-        if (state.openTurn === undefined) {
-          state.deps.err(`seatd-pipe: no Desktop reply channel; keeping the last plan (${String(error)})`);
-          return decide();
-        }
-        finishSwapWait(state, line);
-        state.openTurn.rejectControl(line, reason);
-        return "consume";
+        state.deps.err(`seatd-pipe: cannot refresh model routes; keeping the last plan (${String(error)})`);
+        return decide();
       },
     ) ?? decide()
   );
 }
 
-export { loadLocalSwitches, routeModel, switchRefreshOf };
+export { loadLocalSwitches, ROUTE_WAIT_MS, routeModel, switchRefreshOf };

@@ -28,7 +28,8 @@ import type { PipeChild, PipeRunDeps, Registration } from "./pipe-run.types.ts";
 import { createStartFollow } from "./pipe-start-follow.service.ts";
 import { createStartGate } from "./pipe-start-gate.service.ts";
 import type { StartGate } from "./pipe-start-gate.types.ts";
-import { notesSessionsOf } from "./pipe-start-launch.policy.ts";
+import { createLateStart, type LateStart } from "./pipe-start-late.service.ts";
+import { isFirstLaunch, notesSessionsOf } from "./pipe-start-launch.policy.ts";
 import type { JsonObject } from "./pipe-start-model.policy.ts";
 import { createStdoutRelay, type StdoutRelay, type SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
 
@@ -78,6 +79,7 @@ function buildDesktopFacade(input: {
   readonly openTurn: OpenTurnWatch;
   readonly calls: DesktopCalls;
   readonly gate: StartGate;
+  readonly late: LateStart | undefined;
   readonly questions: QuestionTracker;
   readonly baseChildSeats: ChildSeatWatcher;
   readonly fleet: FleetReport | undefined;
@@ -91,6 +93,7 @@ function buildDesktopFacade(input: {
       stop: (): void => {
         questions.stop();
         gate.stop();
+        input.late?.stop();
         calls.stop();
         baseChildSeats.stop();
       },
@@ -119,11 +122,15 @@ function buildDesktopFacade(input: {
         }
         openTurn.attach(child, options);
       },
-      onInterceptControl: (line: string): boolean =>
-        baseChildSeats.tryInterceptControl(line) ||
-        questions.tryInterceptStdin(line) ||
-        calls.tryTakeAnswer(line) ||
-        gate.tryInterceptStdin(line),
+      onInterceptControl: (line: string): boolean => {
+        input.late?.onControlLine(line);
+        return (
+          baseChildSeats.tryInterceptControl(line) ||
+          questions.tryInterceptStdin(line) ||
+          calls.tryTakeAnswer(line) ||
+          gate.tryInterceptStdin(line)
+        );
+      },
       openTurn,
       stdoutRelay: stdout,
       modes,
@@ -174,6 +181,38 @@ function startGateOf(input: {
   });
 }
 
+/** What puts in place a model or effort asked of this session too late for its launch; none once it had a turn. */
+function lateStartOf(
+  deps: Pick<PipeRunDeps, "err" | "startRecords" | "now">,
+  launch: { readonly hostSession: string; readonly args: readonly string[]; readonly calls: DesktopCalls },
+): LateStart | undefined {
+  const { hostSession, args, calls } = launch;
+  if (deps.startRecords === undefined || !isFirstLaunch(args)) {
+    return undefined;
+  }
+  return createLateStart({
+    hostSession,
+    args,
+    store: deps.startRecords,
+    forward: calls.forward,
+    onError: deps.err,
+    now: deps.now ?? Date.now,
+  });
+}
+
+function modeWatchOn(
+  launched: ReturnType<typeof launchModes>,
+  stdout: StdoutRelay,
+  openTurn: OpenTurnWatch,
+): ModeWatch {
+  return createModeWatch(launched, {
+    takeSaid: (): string | undefined => stdout.takeModeSaid(),
+    endSaid: (): void => stdout.endModeSaid(),
+    onAccepted: (line: string, answer: { accept(): void; refuse(): void }): void =>
+      openTurn.onAccepted(line, answer),
+  });
+}
+
 function createDesktopOutputFacade(
   deps: Pick<PipeRunDeps, "desktop" | "err" | "programFacts" | "startRecords" | "now" | "sleep">,
   registration: Registration,
@@ -196,7 +235,10 @@ function createDesktopOutputFacade(
   });
   const openTurn = createOpenTurnWatch(stdout, {
     frames: desktop.frames,
-    onTurn: fleet?.onTurn,
+    onTurn: (isOpen: boolean): void => {
+      fleet?.onTurn(isOpen);
+      late?.onTurn(isOpen);
+    },
     onCurrentLine: (line: string, decoded?: DecodedChildLine): void => questions.onChildLine(line, decoded),
   });
   const calls = createDesktopCalls({
@@ -205,17 +247,13 @@ function createDesktopOutputFacade(
   });
   const args = programArgsOf(registration);
   // The seat's one permission-mode watch: the switch starts a replacement in what it holds, the gate only reads it.
-  const modes = createModeWatch(launchModes(args, extraSuffix), {
-    takeSaid: (): string | undefined => stdout.takeModeSaid(),
-    endSaid: (): void => stdout.endModeSaid(),
-    onAccepted: (line: string, answer: { accept(): void; refuse(): void }): void =>
-      openTurn.onAccepted(line, answer),
-  });
+  const modes = modeWatchOn(launchModes(args, extraSuffix), stdout, openTurn);
   const settings = createAcceptedSettings(launchSettings(args), {
     onAccepted: openTurn.onAccepted,
     onHeld: (): void => gate.onSettingsHeld(),
   });
   const gate = startGateOf({ deps, hostSession, args, calls, openTurn, modes, settings });
+  const late = lateStartOf(deps, { hostSession, args, calls });
   const questions = createQuestionTracker({
     bridge: desktop.startSession,
     frames: desktop.frames,
@@ -234,6 +272,7 @@ function createDesktopOutputFacade(
     openTurn,
     calls,
     gate,
+    late,
     questions,
     baseChildSeats,
     fleet,

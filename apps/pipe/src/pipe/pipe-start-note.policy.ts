@@ -1,5 +1,5 @@
 import type { StartClaim } from "./pipe-start-intent.policy.ts";
-import { isExactModel, windowTagOf } from "./pipe-start-model.policy.ts";
+import { isExactModel, isSameModel, pickerFormOf, windowTagOf } from "./pipe-start-model.policy.ts";
 
 /*
  * What a session's program is told, with Claude Desktop's answer to its `start_session` call, about the model and
@@ -25,14 +25,35 @@ function askedWordsOf(asked: Asked): string {
   return parts.join(" at ");
 }
 
-/** The note for a session that started before it could be told what was asked, naming what it started on. */
-function leftNoteOf(words: string, ranOn: Asked | undefined): string {
+/**
+ * The note for a session that started before it could be told what was asked, naming what it started on, and what
+ * becomes of what was asked: its launcher has Desktop set it after the first turn (`pipe-start-late.service.ts`),
+ * except a context window, which Desktop picks for a model itself.
+ */
+function leftNoteOf(asked: Asked, ranOn: Asked | undefined, canApply: boolean): string {
+  const words = askedWordsOf(asked);
   const chosen = askedWordsOf(ranOn ?? { model: undefined, effort: undefined });
   let named = "";
   if (chosen !== "") {
     named = ` (${chosen})`;
   }
-  return `[seatd-pipe: the new session was left on what Desktop chose${named}, not ${words}: it had started before this session's launcher could tell its launcher what was asked. Changing its model now would stop its first turn; get_session shows what it runs on.]`;
+  const left = `the new session started on what Desktop chose${named}, not ${words}: it had started before this session's launcher could tell its launcher what was asked`;
+  if (!canApply) {
+    return `[seatd-pipe: ${left}. This session is not in bypass permissions mode, where the app asks the user before one session changes another's model or effort: once its first turn is over, set_session_model or set_session_effort has the app ask.]`;
+  }
+  let { effort } = asked;
+  let model: string | undefined;
+  if (asked.model !== undefined && !isSameModel(asked.model, ranOn?.model)) {
+    model = pickerFormOf(asked.model);
+  }
+  if (effort === ranOn?.effort) {
+    effort = undefined;
+  }
+  const moves = askedWordsOf({ model, effort });
+  if (moves === "") {
+    return `[seatd-pipe: ${left}. It keeps the context window Desktop launched it with.]`;
+  }
+  return `[seatd-pipe: ${left}. It moves to ${moves} by itself once its first turn is over, unless the user picks another first; get_session shows what it runs on.]`;
 }
 
 /** Whether `claim` runs on `askedModel` (same case and requested context window), and the display model name. */
@@ -82,12 +103,14 @@ function startNoteOf(
     readonly ranOn?: Asked;
     /** Whether the start came from a proposal card, which keeps the window Desktop launched it with. */
     readonly isFromCard?: boolean;
+    /** Whether the new session's launcher may put in place what was asked without the app asking the user. */
+    readonly canApply?: boolean;
   },
 ): string {
   const { claim, unrecorded } = outcome;
   const words = askedWordsOf(asked);
   if (claim === undefined && outcome.hasStarted === true) {
-    return leftNoteOf(words, outcome.ranOn);
+    return leftNoteOf(asked, outcome.ranOn, outcome.canApply === true);
   }
   if (claim === undefined) {
     return `[seatd-pipe: the new session's launcher has not said what it started on yet, so it is not confirmed on ${words}. It takes that when it starts on this machine; get_session shows what it runs on.]`;
@@ -117,7 +140,7 @@ function startNoteOf(
  * could not be used: the session starts as Desktop launched it, and Desktop's rule decides on what.
  */
 function unkeptNoteOf(asked: Asked): string {
-  return `[seatd-pipe: ${askedWordsOf(asked)} could not be left for the new session, because this launcher's start records could not be used, so it starts as Desktop launched it: on that only if Desktop kept it, else on this session's own model. get_session shows what it runs on.]`;
+  return `[seatd-pipe: ${askedWordsOf(asked)} could not be left for the new session, because this launcher's start records could not be used, so it starts as Desktop launched it: on that only if Desktop kept it, else on this session's own model. get_session shows what it runs on, and set_session_model changes it.]`;
 }
 
 /**

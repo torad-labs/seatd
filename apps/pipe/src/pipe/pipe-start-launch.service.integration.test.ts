@@ -127,11 +127,11 @@ test("the first launch routes one brief to the requested provider and claims the
       insteadOf: askerModel,
     });
     expect(kept(store, "a"), model).toEqual([]);
-    // A new address cannot redirect a second launch, even to a different provider.
+    // A second launch does not start on a new address: its launcher holds it until the turn that runs is over.
     leaveAddressed(store, { model: SOL });
     const later = await startChild(store, args);
     expect(modelOf(later.argv), model).toBe(picked);
-    expect(kept(store, "a"), model).toHaveLength(1);
+    expect(later.programs, model).toBe(1);
   }
 });
 

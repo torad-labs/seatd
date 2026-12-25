@@ -66,6 +66,34 @@ test("a model switch lets the queued message finish once in the original program
   );
 });
 
+test("a translator that cannot confirm its queue is empty is switched from once every message it was given is over", async () => {
+  await onSession(
+    launchArgsOn(GEMINI),
+    async (scene) => {
+      const { first, host, seen, running } = scene;
+      await queueMessage(scene);
+      await askToSwitch(scene);
+      host.send(`${typed("later task", "", LATER)}\n`);
+      await answerDrain(first, false);
+      first?.say(resultFor("brief-1"));
+      first?.say(echoOf(MESSAGE));
+      first?.say(resultFor("brief-1"));
+      await until(() => seen().includes(echoOf(MESSAGE)), "Desktop saw M start");
+      await oldProgramAnswers(scene, "during-M");
+      expect(host.started).toHaveLength(1);
+      first?.say(resultFor(MESSAGE));
+      await until(() => host.started.length === 2, "the replacement started");
+      await acceptSwitch(host.started[1], "r-fable");
+      await until(() => inputOf(host.started[1]).includes(LATER), "later message reached the replacement");
+      expect(inputOf(first)).not.toContain(LATER);
+      expect(seen().join("\n")).not.toContain("not changed");
+      host.started[1]?.end({ code: 0, signal: undefined });
+      expect(await running).toBe(0);
+    },
+    { firstLines: [BRIEF] },
+  );
+});
+
 test("a confirmed withdrawal lets the switch proceed without a result for the withdrawn message", async () => {
   for (const [source, change, changeId, detail] of [
     [GEMINI, SET_FABLE, "r-fable", '{"cancelled":true,"message_uuid":"queued-M"}'],
