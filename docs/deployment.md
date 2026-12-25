@@ -412,9 +412,29 @@ declare the seats they start.
 
 - **Back up the database first; there is no way back without it.** The 0.3.0 daemon moves `seatd.db` from schema 22 to
   36 when it first starts, and a 0.2.0 daemon refuses it from then on: `seatd upgrade --rollback` and `--to v0.2.0`
-  answer `DATABASE_NEWER` and replace nothing. Stop the daemon and copy `seatd.db`, its `-wal` and `-shm` files, and
-  `seatd.db.fleet` if there is one. Going back means restoring that copy with the 0.2.0 programs, which loses every
-  change since. That first start takes longer than usual: about ten seconds for a database of 120 MB.
+  answer `DATABASE_NEWER` and replace nothing. Stop the daemon and copy every `seatd.db*` file from its
+  [root](#runtime-filesystem-layout). Terminal seats stay in the holder meanwhile:
+
+  ```sh
+  root=~/.local/state/seatd   # or your SEATD_ROOT, or ~/.torad
+  systemctl --user stop seatd                                # Linux
+  launchctl bootout gui/$(id -u)/ai.torad.seatd              # macOS
+  while launchctl print gui/$(id -u)/ai.torad.seatd > /dev/null 2>&1; do sleep 0.2; done   # macOS
+  mkdir -m 0700 ~/seatd-0.2.0-backup && cp -p "$root"/seatd.db* ~/seatd-0.2.0-backup/
+  ```
+
+  Then upgrade. `seatd upgrade` does not start a daemon that was stopped, so start it yourself afterwards:
+
+  ```sh
+  systemctl --user start seatd                                                              # Linux
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai.torad.seatd.plist              # macOS
+  ```
+
+  To go back, stop the daemon, delete every `seatd.db*` file in the root, copy the backup in, run
+  `seatd upgrade --rollback` and start the daemon. That loses every change since the backup.
+- **The first start takes longer**, as it moves the database: about ten seconds for one of 120 MB on a busy disk. The
+  unit allows 45 seconds, so for a much larger one set `TimeoutStartSec=infinity` with `systemctl --user edit seatd`
+  before that start.
 - **`seatd-pipe --acp` is now `seatd-pipe --agy`.** The old flag is taken as a program's name and exits 127. In your own
   scripts, and in any `translatorArgs` of your `harness-profiles.json`, rename the mode and its options together, as an
   option it does not know is ignored without a word:
@@ -425,20 +445,33 @@ declare the seats they start.
   | `--acp-bin`, `--acp-prefix`, `--acp-mcp-share`, `--acp-compact-at`, `--acp-own-mcp-config`, `--acp-schedule-owner` | the same names with `--agy-` in place of `--acp-` |
   | `--acp-arg`, `--acp-add-dir-flag`, `--acp-bypass-flag`, `--acp-launch-witness`, `--acp-mcp-folder`, `--agy-reads` | removed: delete them |
 
-  This mode drives `agy` alone. Another program that speaks ACP runs with
-  `seatd-pipe --adapter acp --translator acp -- PROGRAM` ([pipe-adapters-v2.md](pipe-adapters-v2.md)).
-- **Quit and reopen Claude Desktop after the upgrade.** A session already open keeps the plan its 0.2.0 launcher read,
-  which starts Gemini with `--acp`, so switching it to a Gemini model fails, on Linux and macOS alike. Restart the
-  daemon first: a launcher takes its plan from it.
-- **GPT models stay on Claude Code.** 0.2.0 ran them on Codex when Splice's harness map said so. To have that back, put
-  `[{"provider":"claude","pipeHarnessMap":{"harnesses":{"codex":{"translatorArgs":["--codex"]}}}}]` in
-  `harness-profiles.json` and reload it.
+  `--agy-reads` was also an option of `seatd-pipe` itself. Before a program's name it is now taken as the program and
+  exits 127, so remove it there too, including from Claude Code's `processWrapper` setting.
+
+  This mode drives `agy` alone. Another program that speaks ACP runs with `seatd-pipe --adapter acp -- PROGRAM`, with
+  `--translator desktop` where the caller speaks Claude Desktop's stream, as it did to `--acp`, and `--translator acp`
+  where it speaks ACP ([pipe-adapters-v2.md](pipe-adapters-v2.md)).
+- **Quit and reopen Claude Desktop after the upgrade**, once the new daemon runs, as a launcher takes its plan from it.
+  A session already open keeps the plan its 0.2.0 launcher read, which starts Gemini with `--acp`. Switching it to a
+  Gemini model, or typing `/clear` in one already on Gemini, fails and can end the session, on Linux and macOS alike.
+- **GPT models stay on Claude Code.** 0.2.0 ran them on Codex when Splice's harness map said so. To have that back while
+  the map still says so, add this entry to the list in `harness-profiles.json` and reload the daemon with
+  `systemctl --user reload seatd` (on macOS, `launchctl kill SIGHUP gui/$(id -u)/ai.torad.seatd`). Sessions started
+  afterwards use it:
+
+  ```json
+  [{ "provider": "claude", "pipeHarnessMap": { "harnesses": { "codex": { "translatorArgs": ["--codex"] } } } }]
+  ```
 - **`seatd-pipe` keeps a private journal of what passes through each program it runs**, in `.seatd-pipes` under
-  `$XDG_STATE_HOME`, else your home folder. `SEATD_PIPE_JOURNAL_BYTES` limits what all of them may use
+  `$XDG_STATE_HOME`, else under your home folder, or in `/tmp/seatd-pipes-<uid>` where that folder cannot be used. All
+  of them together may use a tenth of the disk space they could have, or `SEATD_PIPE_JOURNAL_BYTES`
   ([pipe-stream-v2.md](pipe-stream-v2.md)).
-- **The daemon now deletes history over 30 days old** from the database, looking every hour. Your backup still has it.
-- **The unit files changed.** Reinstall `seatd.service` and run `systemctl --user daemon-reload`: with the old one,
-  systemd keeps restarting a daemon that refused its root. `seatd-workflows.service` is new and optional.
+- **The daemon now deletes its own event records, and finished messages sent without an idempotency key, after 30
+  days.** Agent conversations are not touched. Your backup still has what was there.
+- **`seatd.service` changed** (Linux). `seatd upgrade` does not install unit files, so take it from the 0.3.0 archive,
+  put it in `~/.config/systemd/user/` and run `systemctl --user daemon-reload`. With the old one everything works, but
+  systemd keeps restarting a daemon that refused its root, as before. `seatd-workflows.service` is new and optional.
+- **A seat started by a client of your own** may not be carried over: see "One kind of older seat" below.
 
 The holder does not need a restart, and restarting it ends every terminal seat. While it is still the 0.2.0 one, a seat
 that has printed more than the holder replays can come back from a daemon restart with an incomplete screen.
