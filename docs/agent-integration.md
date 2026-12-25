@@ -499,7 +499,8 @@ exit reads as the stop it is, and `result` is where its Done is read.
 
 A launch at the seat ceiling is refused `BACKEND_DENIED` with a reason that begins `SEAT_CAPACITY_EXHAUSTED:`. Rather
 than retrying on a timer, wait for a slot with `waitCapacity` (capability `capacity-wait`). It names no seat and takes
-only `timeoutMs`, from 0 to `MAX_WAIT_MS` (300000, the default); 0 only looks:
+only `timeoutMs`, from 0 to `MAX_WAIT_MS` (300000, the default), counted from when the call arrives; 0 only looks, and
+answers from the count seatd has:
 
 ```json
 {"verb":"waitCapacity","args":{"timeoutMs":60000}}
@@ -507,10 +508,11 @@ only `timeoutMs`, from 0 to `MAX_WAIT_MS` (300000, the default); 0 only looks:
 ```
 
 The daemon answers by its own admission test, at once when a spawn would be admitted now, otherwise when a slot
-opens; `state` is `full` when the deadline came first. `waited` says whether the caller was held, and `waiters` how many
-other callers were held as it answered. It is a hint, not a reservation: one opening answers every caller, and the next
-spawn decides. Ask again on `full`, as `seatd wait --capacity` does in rounds; close the connection to stop waiting, and
-the daemon keeps nothing for the caller. A daemon without the capability does not know the verb, so check `hello`
+opens; `state` is `full` when the deadline came first. A host slow to list an earlier daemon's scopes does not hold the
+answer past the deadline: the count is then the last known, and `survivorsKnown` is `false` when no listing has answered
+yet. `waited` says whether the caller waited, and `waiters` how many other callers were held as it answered. It is a
+hint, not a reservation: one opening answers every caller, and the next spawn decides. Ask again on `full`, as
+`seatd wait --capacity` does in rounds; close the connection to stop waiting, and the daemon keeps nothing for the caller. A daemon without the capability does not know the verb, so check `hello`
 first. At a quiesce for a restart every held caller is refused `BACKEND_DENIED`, `server is quiesced — not accepting
 new frames`, as any verb after it is; ask the next daemon once it serves. See [Waiting for a seat slot](architecture.md#waiting-for-a-seat-slot) for what releases a caller.
 

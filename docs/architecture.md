@@ -821,7 +821,8 @@ owns it: `seat-capacity.service.ts` counts and releases, `seat-capacity-wait.ser
 - **The admission test itself.** A caller first asks the host what a refused spawn asks (`prepareCapacity`, the
   scan and the reconciliation `prepareAdmission` runs at the ceiling), then is judged by `isCapacityOpen` over the
   same count admission uses, on a daemon still taking spawns. An unknown survivor set is never open. There is no
-  second predicate.
+  second predicate. The caller's deadline counts from its arrival, so a host slow to answer does not hold it longer:
+  it is then told the count as last known, and the scan goes on for whoever asks next.
 - **Checked and held in one turn.** The test and the registration of the held caller run with nothing awaited
   between them, so a slot that opens after the test is one the release then sees. Two callers can never both miss
   an opening between their registrations.

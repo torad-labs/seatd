@@ -4,9 +4,9 @@ import { killRows } from "#features/seats/_seat-lifecycle-kill-rows.ts";
 import { tableRows } from "#features/seats/_seat-lifecycle-table-rows.ts";
 import { occupiesCapacity } from "#features/seats/seat-capacity.policy.ts";
 import type { CapacityWaitOutcome } from "#features/seats/seat-capacity-wait.types.ts";
-import { createSeatWorld, spawnRequest } from "./_seat-world.ts";
-import { look, released, startWait, untilHeld, WAIT_MS } from "./_seats-capacity.ts";
-import { NATURAL_EXIT } from "./_seats-fixtures.ts";
+import { createSeatWorld, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
+import { type HeldWait, look, released, startWait, untilHeld, WAIT_MS } from "./_seats-capacity.ts";
+import { NATURAL_EXIT, OLD_SCOPE } from "./_seats-fixtures.ts";
 
 /*
  * A caller waiting for a seat slot (`waitCapacity`, docs/architecture.md "Waiting for a seat slot"), over the real
@@ -17,6 +17,9 @@ import { NATURAL_EXIT } from "./_seats-fixtures.ts";
 
 /** A deadline a test runs out on the clock. */
 const SHORT_WAIT_MS = 1000;
+
+/** Part of `SHORT_WAIT_MS`, which a slow host takes to answer. */
+const SLOW_ANSWER_MS = 600;
 
 /** More promise turns than a caller's arrival takes, from its call to its being held. */
 const ARRIVAL_TURNS = 40;
@@ -83,6 +86,47 @@ describe("a caller at the ceiling", () => {
     expect(world.clock.pendingTimers).toBe(timersBefore);
     world.processOf(seat).exit(NATURAL_EXIT);
     expect(await look(world)).toMatchObject({ kind: "available", reading: { waiters: 0 } });
+  });
+});
+
+/** A caller arriving at a ceiling a survivor holds, whose question to the host is out until `answerScan`. */
+async function arriveAtSlowHost(
+  timeoutMs: number,
+): Promise<{ readonly world: SeatWorld; readonly arriving: HeldWait; answerScan(): void }> {
+  const world = createSeatWorld({ isCapping: true, maxSeats: 1 });
+  world.scopes.seedSurvivor(OLD_SCOPE);
+  await world.seats.scanForeignScopes();
+  const scan = world.scopes.holdNextScan();
+  const arriving = startWait(world, { timeoutMs });
+  await until(() => world.scopes.asked.scans === 2);
+  return { world, arriving, answerScan: (): void => scan.answer() };
+}
+
+const FULL_OF_SURVIVORS = {
+  kind: "full",
+  reading: { occupied: 0, survivors: 1, maxSeats: 1, isSurvivorSetKnown: true, waiters: 0 },
+} as const;
+
+describe("a caller whose host is slow to answer", () => {
+  test("is answered at its own deadline by the last count, and a look at once, while the host is still asked", async () => {
+    const timed = await arriveAtSlowHost(SHORT_WAIT_MS);
+    timed.world.clock.advance(SHORT_WAIT_MS);
+    await until(() => timed.arriving.answer() !== undefined);
+    expect(timed.arriving.answer()).toEqual({ ...FULL_OF_SURVIVORS, hasWaited: true });
+    const looking = await arriveAtSlowHost(0);
+    looking.world.clock.advance(0);
+    await until(() => looking.arriving.answer() !== undefined);
+    expect(looking.arriving.answer()).toEqual({ ...FULL_OF_SURVIVORS, hasWaited: false });
+  });
+
+  test("is held only for what is left of its deadline once the host answers", async () => {
+    const { world, arriving, answerScan } = await arriveAtSlowHost(SHORT_WAIT_MS);
+    world.clock.advance(SLOW_ANSWER_MS);
+    answerScan();
+    await untilHeld(world, 1);
+    world.clock.advance(SHORT_WAIT_MS - SLOW_ANSWER_MS);
+    await until(() => arriving.answer() !== undefined);
+    expect(arriving.answer()).toEqual({ ...FULL_OF_SURVIVORS, hasWaited: true });
   });
 });
 

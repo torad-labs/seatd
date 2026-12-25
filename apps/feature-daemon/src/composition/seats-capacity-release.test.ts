@@ -9,7 +9,7 @@ import {
   spawnRequest,
   until,
 } from "./_seat-world.ts";
-import { CAPACITY_RECHECK_MS, type HeldWait, holdOne, look, released, startWait } from "./_seats-capacity.ts";
+import { CAPACITY_RECHECK_MS, type HeldWait, holdOne, look, released } from "./_seats-capacity.ts";
 import {
   LONG_AFTER_RETRIES_MS,
   NATURAL_EXIT,
@@ -148,8 +148,7 @@ describe("the openings only the host knows of, found by asking again while a cal
   test("a survivor scan that answers turns an unknown set into a known one with room", async () => {
     const world = createSeatWorld({ isCapping: true, maxSeats: 1 });
     world.scopes.failNextScans(1);
-    const held = startWait(world);
-    await until(() => world.clock.pendingTimers > 0);
+    const held = await holdOne(world);
     expect(held.answer()).toBeUndefined();
     await world.seats.scanForeignScopes();
     expect(await answerThenSpawn(world, held)).toEqual(released());

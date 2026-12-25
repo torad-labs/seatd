@@ -1,4 +1,5 @@
 import type { TimerId } from "#kernel/clock.port.ts";
+import { settledWithin } from "#kernel/settled-within.ts";
 import { prepareCapacity } from "./seat-admission.service.ts";
 import {
   capacityCount,
@@ -186,7 +187,9 @@ function endedBeforeTest(core: SeatCore, request: CapacityWaitRequest): Capacity
 /**
  * Answers at once when a spawn would be admitted now, by the admission test itself, after asking the host what a
  * spawn asks first. Otherwise holds the caller: the test and the holding run in one turn with nothing awaited between
- * them, so a slot that opens after the test is one the release then sees. A deadline of 0 only looks.
+ * them, so a slot that opens after the test is one the release then sees. The deadline counts from the caller's
+ * arrival, so a host slow to answer does not hold it longer: past the deadline it is told the count as last known,
+ * and the question goes on for the next caller. A deadline of 0 only looks.
  */
 export async function waitCapacity(
   core: SeatCore,
@@ -196,7 +199,9 @@ export async function waitCapacity(
   if (before !== undefined) {
     return before;
   }
-  await askForArrival(core);
+  const { clock } = core.deps;
+  const deadlineAt = clock.monotonicMs() + request.timeoutMs;
+  await settledWithin(askForArrival(core), { clock, ms: request.timeoutMs });
   const during = endedBeforeTest(core, request);
   if (during !== undefined) {
     return during;
@@ -205,10 +210,12 @@ export async function waitCapacity(
   if (isAdmissibleNow(core, count)) {
     return { kind: "available", reading: readingOf(count, core.capacityWaiters.size), hasWaited: false };
   }
-  if (request.timeoutMs === 0) {
-    return { kind: "full", reading: readingOf(count, core.capacityWaiters.size), hasWaited: false };
+  const leftMs = deadlineAt - clock.monotonicMs();
+  if (leftMs <= 0) {
+    const reading = readingOf(count, core.capacityWaiters.size);
+    return { kind: "full", reading, hasWaited: request.timeoutMs > 0 };
   }
-  return hold(core, request);
+  return hold(core, { ...request, timeoutMs: leftMs });
 }
 
 /**
