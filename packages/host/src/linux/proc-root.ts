@@ -9,7 +9,10 @@ import { MAX_STAT_BYTES } from "./stat-line.ts";
  * remounted) numbers every process otherwise, so a pid kill(2) takes names another process there, or none.
  */
 
-/** Expected /proc read errors when a process exits mid-scan or is restricted by permissions. */
+/**
+ * Expected /proc read errors: a process that exits mid-scan, one this user may not read, and a link to a path longer
+ * than PATH_MAX (ENAMETOOLONG), which any process can make by working in a folder that deep.
+ */
 const IGNORABLE_PROC_CODES: ReadonlySet<string> = new Set([
   "ENOENT",
   "ESRCH",
@@ -17,6 +20,7 @@ const IGNORABLE_PROC_CODES: ReadonlySet<string> = new Set([
   "EPERM",
   "ENOTDIR",
   "ELOOP",
+  "ENAMETOOLONG",
 ]);
 
 const UNREADABLE_FOLDER_CODES: ReadonlySet<string> = new Set([

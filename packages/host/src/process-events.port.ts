@@ -6,7 +6,10 @@
 type ProcessEvent = {
   /** When it was heard, in ms since the epoch, where whoever passed it on says. */
   readonly at?: number;
-} /** `command` and `workDir` are null when it had ended, or changed, before they could be read. */ & (
+} /**
+ * `command` and `workDir` are null when it had ended, or changed, before they could be read, and `workDir` when its path
+ * is longer than the host can say.
+ */ & (
   | {
       readonly kind: "started";
       readonly pid: number;
