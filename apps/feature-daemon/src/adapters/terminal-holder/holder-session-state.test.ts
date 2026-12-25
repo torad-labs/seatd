@@ -1,12 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import { encodeCheckpoint, encodeDetach } from "@seatd/holder-protocol/holder-encoders";
 import { EXACT_STOP_CAPABILITY, OUTPUT_GAP_CAPABILITY } from "@seatd/holder-protocol/holder-protocol";
-import { CHECKPOINT_GRID, createFakeSocket, liveSession, SPAWN_REQUEST } from "./_holder-session-world.ts";
+import {
+  CHECKPOINT_GRID,
+  createFakeSocket,
+  liveSession,
+  SPAWN_REQUEST,
+  WELCOME,
+} from "./_holder-session-world.ts";
 import { connectionOf } from "./holder-connection.ts";
-import { flush, send } from "./holder-session-state.ts";
+import { answerStop, flush, send } from "./holder-session-state.ts";
 
 const encoder = new TextEncoder();
 const DETACH_DRAIN_MS = 500;
+/** The holder watches the killed process for two seconds, and its answer has one more to come. */
+const STOP_ANSWER_MS = 3000;
 
 describe("holder session socket write failure", () => {
   test("a rejected write ends only that session, with the original socket diagnostic", () => {
@@ -57,6 +65,22 @@ describe("holder session socket write failure", () => {
     expect(await stopping).toBe(false);
     expect(disconnected).toMatchObject([{ kind: "lost" }]);
   });
+});
+
+test("an exact Stop a connected holder never answers is unconfirmed at its deadline, and a late answer is dropped", async () => {
+  const fake = createFakeSocket();
+  const { session, clock, disconnected } = liveSession(fake);
+  const connection = connectionOf(session, { welcome: WELCOME, held: [] });
+  const answers: boolean[] = [];
+  const stopping = connection.stopExact?.(1).then((isDelivered) => answers.push(isDelivered));
+  clock.advance(STOP_ANSWER_MS - 1);
+  await Promise.resolve();
+  expect(answers).toEqual([]);
+  clock.advance(1);
+  await stopping;
+  answerStop(session, { request: 1, id: 1, isDelivered: true });
+  expect(answers).toEqual([false]);
+  expect(disconnected).toEqual([]);
 });
 
 describe("holder session detach drain", () => {

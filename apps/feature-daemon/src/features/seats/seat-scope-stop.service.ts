@@ -4,7 +4,7 @@ import type { SeatLifecycleEvent } from "./seat.types.ts";
 import { isCurrent, type SeatGeneration } from "./seat-core.service.ts";
 import { endedByHandle, killStuckLeader, leaderLeftBy, leaderToStop } from "./seat-leader-stop.service.ts";
 import type { ScopeStopOutcome } from "./seat-scopes.port.ts";
-import { endUnreportedKill } from "./seat-unreported-kill.service.ts";
+import { settleAnsweredKill } from "./seat-unreported-kill.service.ts";
 
 /** How often a stuck seat tries again in the background to end what it left, once fast retries give up. */
 const STUCK_SCOPE_HEAL_MS = 30_000;
@@ -90,7 +90,7 @@ export function runScopeStop(
   const { stop } = options;
   const answer = (outcome: ScopeStopOutcome): ScopeStopOutcome => {
     options.onEvent(scopeStopEvent(outcome, stop));
-    endUnreportedKill(generation, options.onEvent);
+    settleAnsweredKill(generation, options.onEvent);
     return outcome;
   };
   const threw = (error: unknown): "failed" => {

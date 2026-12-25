@@ -54,7 +54,10 @@ export interface SeatProcess extends Disposable {
   inputRefusal?(byteLength: number): InputRefusal | undefined;
   resize(size: GridSize): void;
   signal(signal: SeatSignal): void;
-  /** Requests SIGKILL through this invocation's own handle. False means delivery is not confirmed. */
+  /**
+   * Requests SIGKILL through this invocation's own handle, and answers in bounded time. False means delivery is not
+   * confirmed.
+   */
   stopExact?(clock: Clock): Promise<boolean>;
   /**
    * Ends the process, by its own start, and what it started (`TreeStop`): how a seat ends a process no terminal holds

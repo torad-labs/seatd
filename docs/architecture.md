@@ -955,8 +955,8 @@ forgets what the seat was assessed.
 A Desktop child-seat Stop uses the roster episode ID, never a reusable seat name. For a scoped
 seat, `killEpisode` requires a host-managed scope; it refuses PID-scanned session scopes. For a
 scopeless held terminal, the holder must acknowledge the request for that terminal on the same
-connection. An older holder or a lost reply means delivery is unconfirmed: the daemon does not
-queue a signal for reconnect. A later Stop is a new request. Both Bun launchers request SIGKILL
+connection. An older holder, a lost reply, or none within three seconds means delivery is
+unconfirmed: the daemon does not queue a signal for reconnect. A later Stop is a new request. Both Bun launchers request SIGKILL
 through the selected subprocess handle and wait up to two seconds for a SIGKILL exit. That
 observation identifies the process and signal, not which sender caused the exit. Losing the
 roster row alone does not establish how the process ended.
@@ -971,6 +971,12 @@ have ended it first, so a reader reports the exit and does not credit it to its 
 because a seat reaped at once leaves no roster row to carry the exit. A peer built before the
 field ignores it, and a daemon built before it never sends it. A reader treats a missing or
 unreadable `observedExit` as no evidence, never as a failed Stop.
+
+A kill of a scoped seat never waits without limit on a holder that is connected and says nothing. Where the
+scope's stop leaves the leader running and the holder confirms no kill, the daemon sends SIGKILL to the
+leader by its recorded life, its pid and its start. An exit the holder does not report within two
+seconds is settled by that life alone: ended, the seat ends with no exit code or signal claimed; not
+proven ended, the stop has failed, is tried again, and leaves the seat `stuck` once its attempts run out.
 
 ## Bun and the native screen engine
 

@@ -16,6 +16,7 @@ import {
   OUTPUT_GAP_CAPABILITY,
   TERMINAL_WAIT_CAPABILITY,
 } from "@seatd/holder-protocol/holder-protocol";
+import { EXACT_STOP_OBSERVE_MS } from "@seatd/host/exact-stop";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
 import type { WriteOutcome } from "#features/seats/seat-input.types.ts";
 import type {
@@ -46,6 +47,11 @@ import { createHolderWaits } from "./holder-waits.ts";
 
 /** Fallback drain bound when a caller triggers fire-and-forget `detach()` with queued outbound bytes. */
 const DEFAULT_DETACH_DRAIN_MS = 2000;
+
+/** The time an exact stop's answer has to come, past what the holder itself takes to see the process end. */
+const STOP_ANSWER_MARGIN_MS = 1000;
+/** How long an exact stop waits for the holder's answer: a holder that says nothing by then has confirmed nothing. */
+const STOP_ANSWER_WAIT_MS: number = EXACT_STOP_OBSERVE_MS + STOP_ANSWER_MARGIN_MS;
 
 function isSessionEnded(session: Session): boolean {
   return session.phase.kind === "ended";
@@ -154,10 +160,22 @@ function stopExact(session: Session, id: number): Promise<boolean> {
   session.nextRequest += 1;
   const request = session.nextRequest;
   const answer = Promise.withResolvers<boolean>();
-  session.stops.set(request, { id, answer: answer.resolve });
+  const timer = session.clock.setTimer(STOP_ANSWER_WAIT_MS, () => {
+    session.stops.delete(request);
+    session.logger.warn("the terminal holder did not answer a stop in time", { terminal: id });
+    answer.resolve(false);
+  });
+  session.stops.set(request, {
+    id,
+    answer: (isDelivered: boolean): void => {
+      session.clock.clearTimer(timer);
+      answer.resolve(isDelivered);
+    },
+  });
   const sent = sendControl(session, encodeStopExact({ request, id }));
   if (!sent.ok) {
     session.stops.delete(request);
+    session.clock.clearTimer(timer);
     return Promise.resolve(false);
   }
   return answer.promise;
