@@ -299,5 +299,6 @@ export {
   permissionScopeOf,
   permissionsRefusalOf,
   READ_FAMILY,
+  RULE_KIND_NAMES,
   RULE_KINDS,
 };

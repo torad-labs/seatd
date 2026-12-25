@@ -3,7 +3,7 @@ import type { CancelledBy } from "./acp-card-decision.policy.ts";
 import { withdrawCard } from "./acp-card-settle.service.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { notificationFrame } from "./acp-notifications.policy.ts";
+import { warningFrame } from "./acp-notifications.policy.ts";
 import { resetAgyMcp } from "./acp-session-bridge.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 import type { PendingPermission } from "./acp-session-state.types.ts";
@@ -160,11 +160,7 @@ function detachDeadAcpSession(state: AcpSessionState, connection: AgyConnection)
   }
   // Desktop is told immediately. Only teardown waits for the prompt's result.
   state.deps.writeLine(
-    notificationFrame(live.sessionId, state.deps.uuid(), {
-      subtype: "informational",
-      level: "warning",
-      content: "The connection to the agent closed unexpectedly.",
-    }),
+    warningFrame(live.sessionId, state.deps.uuid(), "The connection to the agent closed unexpectedly."),
   );
   if (state.isTurnRunning || state.isFinalizingTurn) {
     state.pendingDeadConnection = connection;

@@ -17,6 +17,8 @@ interface CodexRpc {
   incoming(): AsyncIterable<JsonRecord>;
   lastWords(): string;
   close(): void;
+  /** Settles once the program is gone, which is some time after `close` asked it to go. */
+  readonly exited: Promise<unknown>;
 }
 
 export type { CodexAnswer, CodexRpc };

@@ -37,6 +37,7 @@ function codexDeps(
   return {
     cwd: "/workspace/project",
     prefix: CODEX_MODEL_PREFIX,
+    realFolderOf: (path: string): string => path,
     launch: parseClaudeArgs(["--model=claude-oai--6.2-sol", "--session-id=desktop-codex-events"]),
     now: () => Date.now(),
     uuid: (): string => {

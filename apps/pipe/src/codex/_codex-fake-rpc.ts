@@ -24,12 +24,17 @@ function createFakeRpc(
   const calls: { readonly method: string; readonly params: JsonRecord }[] = [];
   const replies: RpcReply[] = [];
   const channel = createAsyncQueue<JsonRecord>();
+  const exited = Promise.withResolvers<void>();
+  const end = (): void => {
+    channel.end();
+    exited.resolve();
+  };
   let nextId = 1;
   return {
     calls,
     replies,
     emit: channel.push,
-    closeIncoming: channel.end,
+    closeIncoming: end,
     connection: {
       request: async (method: string, params: JsonRecord): Promise<CodexAnswer> => {
         calls.push({ method, params });
@@ -55,7 +60,8 @@ function createFakeRpc(
       },
       incoming: () => channel.iterable,
       lastWords: (): string => "",
-      close: channel.end,
+      close: end,
+      exited: exited.promise,
     },
   };
 }

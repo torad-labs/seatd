@@ -11,7 +11,7 @@ import type { TerminalEnd } from "./codex.types.ts";
  * Codex names no process id, so the command's processes are found by what its request does: every process below Codex
  * is read first, and the one child of Codex that is gone after the request is the command's, with all that was below
  * it. What is left of those is ended here. If two children went at once, whose the rest are cannot be told, and
- * nothing is signalled.
+ * nothing is signalled; so commands asked to end together are ended one after another.
  */
 
 const WAIT_MS = 2000;
@@ -147,4 +147,17 @@ async function endTerminal(
   return "ended";
 }
 
-export { endTerminal };
+/** Ends the commands of the Codex `root`, each once the one asked for before it is done with. */
+function createTerminalEnder(
+  host: Host,
+  root: number,
+): (terminate: () => Promise<boolean>) => Promise<TerminalEnd> {
+  let last: Promise<unknown> = Promise.resolve();
+  return (terminate: () => Promise<boolean>): Promise<TerminalEnd> => {
+    const end = last.then(() => endTerminal(host, root, terminate));
+    last = Promise.allSettled([end]);
+    return end;
+  };
+}
+
+export { createTerminalEnder };
