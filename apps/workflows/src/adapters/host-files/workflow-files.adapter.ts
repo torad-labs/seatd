@@ -1,4 +1,13 @@
-import { chmodSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync, unlinkSync } from "node:fs";
+import {
+  chmodSync,
+  lstatSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmdirSync,
+  rmSync,
+  unlinkSync,
+} from "node:fs";
 import { replacePrivateFile } from "@seatd/host/files/private-file";
 import { journalSegmentsOf, segmentAt } from "@seatd/protocol/pipe-journal-segments";
 import { MAX_PIPE_V2_LINE_BYTES, parsePipeStreamV2Line } from "@seatd/protocol/pipe-stream-v2";
@@ -121,6 +130,19 @@ function framesOf(bytes: Uint8Array, offset: number): Captured[] {
   return frames;
 }
 
+/** Removes a folder that has nothing in it, and says whether there is none any more. Any other is left as it is. */
+function isFolderGone(path: string): boolean {
+  try {
+    rmdirSync(path);
+    return true;
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error)) {
+      throw error;
+    }
+    return error.code === "ENOENT";
+  }
+}
+
 function replayDirectory(): Disposable & { path: string } {
   const path = mkdtempSync(`${realpathSync("/tmp")}/seatd-replay-`);
   return {
@@ -134,6 +156,7 @@ function replayDirectory(): Disposable & { path: string } {
 export type { Captured };
 export {
   framesOf,
+  isFolderGone,
   isPartOfLine,
   journalPlace,
   materialize,

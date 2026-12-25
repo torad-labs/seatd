@@ -203,11 +203,23 @@ async function registrationOf(root: string, effect: Effect): Promise<ManagedLaun
   }
 }
 
-async function cleanAttempt(root: string, effect: Effect): Promise<boolean> {
+/** Ends what is left of an attempt. Says whether nothing is, and where its session was if it was ever launched. */
+async function cleanAttempt(
+  root: string,
+  effect: Effect,
+): Promise<{ readonly isOver: boolean; readonly folder?: string }> {
+  // It was revoked before it was launched.
+  if (effect.state === "revoked") {
+    return { isOver: true };
+  }
   const { id } = effect;
   const registration = await registrationOf(root, effect);
-  if (registration === undefined || registration.status === "failed") {
-    return true;
+  if (registration === undefined) {
+    return { isOver: true };
+  }
+  const folder = registration.cwd;
+  if (registration.status === "failed") {
+    return { isOver: true, folder };
   }
   // Inspection by the original launch key also covers loss of either reply
   // between daemon commit and local persistence. Never launch during cleanup.
@@ -221,7 +233,7 @@ async function cleanAttempt(root: string, effect: Effect): Promise<boolean> {
   const fleetAttempt = effect.fleetAttempt ?? assigned?.attempt;
   const { episode } = registration;
   if (episode === undefined) {
-    return false;
+    return { isOver: false };
   }
   if (fleetAttempt !== undefined) {
     const work = { id, episode, attempt: fleetAttempt };
@@ -233,7 +245,7 @@ async function cleanAttempt(root: string, effect: Effect): Promise<boolean> {
     await command(root, { ...work, op: "archive" });
   }
   const retired = await command(root, { op: "retire", launchKey: id, episode });
-  return retired.status === "settled";
+  return { isOver: retired.status === "settled", folder };
 }
 
 export { actionOf, adopted, brief, cleanAttempt, command, DaemonRefusal, matchesTemplate, ready, templateOf };

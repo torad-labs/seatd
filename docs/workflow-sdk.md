@@ -58,7 +58,8 @@ export default workflow("publish", flow(
   generation starts in that same workspace; prior process memory is not preserved.
   Use declared reads for values that must survive a new process. Declare the
   adapter, executable and argument vector, working directory, `isolated` or
-  explicitly `shared` workspace, versioned interfaces and actions. Input-driven
+  explicitly `shared` workspace (an isolated one is
+  [removed some time after the run](cli-reference.md#workflows), once it is empty), versioned interfaces and actions. Input-driven
   sessions need at least `conversation@1` and `input`. Verification checks the
   declaration; the deployed adapter must actually supply these capabilities.
   The adapter `"profile"` takes the one the program's

@@ -5,6 +5,8 @@ import { MANAGED_UNKNOWN_LAUNCH } from "@seatd/protocol/managed-pipes";
 import { publish } from "../adapters/host-files/workflow-files.adapter.ts";
 
 const TOKEN_LENGTH = 64;
+/** The host's token, as the stand-in publishes it. */
+const HOST_TOKEN: string = "a".repeat(TOKEN_LENGTH);
 
 /** What the stand-in says to a launch; undefined hangs up, so the reply is lost. */
 type OnLaunch = (args: JsonObject) => JsonValue | undefined;
@@ -41,7 +43,7 @@ function standIn(
     inspect: () => ({ ok: false, error: "BACKEND_DENIED", reason: MANAGED_UNKNOWN_LAUNCH }),
     ...overrides,
   };
-  publish(`${root}/host.token`, "a".repeat(TOKEN_LENGTH));
+  publish(`${root}/host.token`, HOST_TOKEN);
   const listener = Bun.listen<FrameDecoder>({
     unix: `${root}/seatd.sock`,
     socket: {
@@ -78,4 +80,4 @@ function standIn(
   };
 }
 
-export { standIn };
+export { HOST_TOKEN, standIn };

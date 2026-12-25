@@ -2220,6 +2220,12 @@ seatd workflow list
 seatd workflow show demo
 ```
 
+A finished run stays in `list` and `show` for 7 days. Then the coordinator removes it, with the `seatd-<id>` folders
+of its isolated sessions. A folder with anything in it is never removed, and its run stays with it: once you have
+taken what you want, empty or remove the folder, and the run goes too. A run also stays while a step's outcome is
+uncertain, as when it was cancelled with an activity under way, or while another run uses its folder or journal. The ID
+of a removed run cannot be used again.
+
 See [Pipes and workflows](pipes-and-workflows.md) for the plan model, gate receipts and replay.
 
 ## Maintenance

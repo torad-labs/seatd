@@ -545,5 +545,6 @@ and [managed workflow test](../apps/workflows/e2e/managed-workflow.e2e.test.ts) 
 
 ## Open questions
 
-- **Run and journal lifetime.** When finished runs and pipe journals are archived, and how long replay keeps them.
+- **Archives for replay.** Finished runs go [after 7 days](architecture.md#workflow-coordinator) and journals
+  [by their share of the disk](pipe-stream-v2.md#files-and-disk). Whether either is archived first, for replay.
 - **Interface governance.** How a community interface becomes a core one, and how a major version retires.

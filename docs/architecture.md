@@ -756,6 +756,23 @@ accepted report's successor in the same commit, independent of sibling completio
 Inspection recovers committed launches and assignments even if their replies were lost. Cancellation
 does not launch a worker to find out whether it started.
 
+The coordinator sleeps until there may be something to do. A command and the end of anything it began wake it, and
+otherwise the next deadline of an open step does. Only a step that is under way, or a session still to be retired, is
+looked at every 100 ms, since its journal is a file and a daemon that did not answer is asked again.
+
+A finished run is kept for 7 days, as the daemon keeps finished turn messages, counted from the end that the
+`endings` table records. An hourly look then removes it, with its events, its plan if no other run was on it, and the
+`seatd-<id>` folders the daemon made for its isolated sessions. It never removes
+
+- a run that is running, or has a session left to retire;
+- an uncertain one, with a step that may have done something and that no answer or later attempt has settled;
+- one whose folder or journal another run names;
+- a folder with anything in it. Nothing here records that somebody took the work, so only an empty folder goes, and its
+  run stays until then, as the record of where the folder is.
+
+The row in `endings` outlives the run, so its ID is refused to another run. The daemon and other systems may still
+know launch keys and invocation IDs made of it.
+
 Keep the daemon root private. `workflows.sqlite` and managed journals may contain project code,
 prompts, responses, resource data and answers. Archiving a task does not erase them.
 

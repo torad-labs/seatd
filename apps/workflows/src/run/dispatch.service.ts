@@ -270,7 +270,8 @@ class ManagedDispatch {
   }
 
   async release(runId: string, effect: Effect): Promise<void> {
-    if (effect.state !== "revoked" && !(await cleanAttempt(this.root, effect))) {
+    const { isOver, folder } = await cleanAttempt(this.root, effect);
+    if (!isOver) {
       return;
     }
     const { bundle } = effect;
@@ -287,7 +288,9 @@ class ManagedDispatch {
       }
     }
     this.store.update(runId, (graph) => {
-      currentEffect(graph, effect.id).cleanup = "settled";
+      const target = currentEffect(graph, effect.id);
+      target.cleanup = "settled";
+      target.folder = folder;
     });
   }
 }

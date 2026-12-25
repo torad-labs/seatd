@@ -35,7 +35,13 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS cursors(
     run TEXT NOT NULL REFERENCES runs(id), source TEXT NOT NULL,
     seq INTEGER NOT NULL, offset INTEGER NOT NULL, PRIMARY KEY(run, source));
+  CREATE TABLE IF NOT EXISTS endings(run TEXT PRIMARY KEY, at INTEGER NOT NULL);
+  INSERT OR IGNORE INTO endings
+    SELECT id, CAST(strftime('%s','now') AS INTEGER) * 1000 FROM runs WHERE status<>'running';
   PRAGMA user_version = 1;`;
+
+/** What is kept of a run beside its graph. */
+const PARTS = ["pipe_facts", "pipe_events", "derived_events", "translator_states", "cursors"];
 
 const LONG_WAIT_MS = 20_000;
 
@@ -109,6 +115,64 @@ class WorkflowStore implements Disposable {
           run.status,
           JSON.stringify(run),
         ]);
+        this.#noteEnd(run);
+      })
+      .immediate();
+  }
+
+  /** When a run finished. It outlives the run, whose steps' keys are made of its ID, so no other run gets that ID. */
+  #noteEnd(run: Graph): void {
+    if (run.status !== "running") {
+      this.db.run("INSERT OR IGNORE INTO endings VALUES (?,?)", [run.id, Date.now()]);
+    }
+  }
+
+  /** The runs that finished at `at` or before and have nothing left to clean up. */
+  finishedBy(at: number): string[] {
+    return this.db
+      .query<{ id: string }, [number]>(
+        `SELECT id FROM runs JOIN endings ON run=id
+         WHERE at<=? AND status<>'running' AND cleanup=0 ORDER BY runs.rowid`,
+      )
+      .all(at)
+      .map(({ id }) => id);
+  }
+
+  /** Whether a run other than this one says anything of a path. */
+  isNamedElsewhere(id: string, path: string): boolean {
+    const text = JSON.stringify(path).slice(1, -1);
+    return (
+      this.db
+        .query<{ id: string }, [string, string]>(
+          "SELECT id FROM runs WHERE id<>? AND instr(graph, ?)>0 LIMIT 1",
+        )
+        .get(id, text) !== null
+    );
+  }
+
+  /** Whether a run had this ID and has been removed. */
+  isRemoved(id: string): boolean {
+    return (
+      this.db
+        .query<{ run: string }, [string]>(
+          "SELECT run FROM endings WHERE run=? AND run NOT IN (SELECT id FROM runs)",
+        )
+        .get(id) !== null
+    );
+  }
+
+  /** Removes a run, what was read for it, and the plans that no run left was ever on. */
+  remove(id: string): void {
+    this.db
+      .transaction(() => {
+        for (const part of PARTS) {
+          this.db.run(`DELETE FROM ${part} WHERE run=?`, [id]);
+        }
+        this.db.run("DELETE FROM runs WHERE id=?", [id]);
+        // A graph names the plan it is on, and every plan it was migrated from.
+        this.db.run(
+          "DELETE FROM plans WHERE NOT EXISTS (SELECT 1 FROM runs WHERE instr(runs.graph, plans.digest)>0)",
+        );
       })
       .immediate();
   }
@@ -151,6 +215,7 @@ class WorkflowStore implements Disposable {
           id,
         ],
       );
+      this.#noteEnd(current);
       return current;
     });
     const result = run.immediate();
