@@ -1,4 +1,5 @@
 import { parseJsonRecordLine, stringField } from "../../acp/acp-json.policy.ts";
+import forms from "../../acp/acp-wakeup-message-forms.json" with { type: "json" };
 
 /** A message to the conversation, as `agy` keeps it in the conversation's folder. */
 interface AgyWord {
@@ -9,14 +10,18 @@ interface AgyWord {
 }
 
 const SYSTEM = "system";
+const STILL_RUNS = new RegExp(forms.taskStillRuns, "u");
 
-/** None for a message with no words, as the person's are kept, and for one that is still being written. */
+/**
+ * None for a message with no words, as the person's are kept, for a note that a command still runs, which asks nothing
+ * of anybody, and for a message that is still being written.
+ */
 function wordOf(text: string): AgyWord | undefined {
   const message = parseJsonRecordLine(text);
   const id = stringField(message, "id");
   const sender = stringField(message, "sender");
   const content = stringField(message, "content");
-  if (id === undefined || sender === undefined || content === undefined) {
+  if (id === undefined || sender === undefined || content === undefined || STILL_RUNS.test(content)) {
     return undefined;
   }
   return { id, sender, content };

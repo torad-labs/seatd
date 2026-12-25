@@ -42,6 +42,10 @@ test.each([
     "the person's message, which has no content",
     JSON.stringify({ id: "word", sender: "user", stepPayload: "" }),
   ],
+  [
+    "a note that a command still runs",
+    messageOf(TASK, "Background command is still running after 600s: make"),
+  ],
   ["a file that is not whole yet", '{"id":"word","sen'],
 ])("%s is none", (_what, text) => {
   expect(wordOf(text)).toBeUndefined();

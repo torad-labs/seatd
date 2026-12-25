@@ -104,12 +104,15 @@ test("the new agy waiting on its own command goes on with the word of the old on
   expect(held.reply?.decision).toBe("continue");
 });
 
-test("a command that says that it still runs wakes nobody", async () => {
+test("the end of a later command is brought up though the pipe holds it back behind an earlier one", async () => {
   const { agy } = await leftRunning();
+  agy.pipe.step(leftInBackground(LATER_STEP, LATER_TASK));
   agy.pipe.configure({ model: CARBON });
-  agy.words = [{ id: "note", sender: TASK, content: "Background command is still running." }];
+  agy.words = [{ id: "later", sender: LATER_TASK, content: `Task id "${LATER_TASK}" finished.` }];
   await agy.look();
-  expect(agy.programs).toHaveLength(1);
+  await settled();
+  expect(programAt(agy, 1).said).toEqual([WORD_CAME]);
+  expect(programAt(agy, 0).isKilled).toBe(false);
 });
 
 test("a new agy that gives up the turn a word began does not take the conversation, or the old one, with it", async () => {

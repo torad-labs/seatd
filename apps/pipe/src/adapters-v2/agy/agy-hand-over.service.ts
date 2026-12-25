@@ -128,7 +128,9 @@ class AgyHandOver {
       return;
     }
     const unread = await unreadWords(runner.conversation);
-    const words = unread.filter((word) => !this.told.has(word.id) && this.isOfParked(word));
+    const words = unread.filter(
+      (word) => !this.told.has(word.id) && [...this.names].some((name) => isWordOf(word, name)),
+    );
     if (words.length > 0 || this.lost.length > 0) {
       if (turn.phase === "idle") {
         this.tell(words);
@@ -140,14 +142,6 @@ class AgyHandOver {
       return;
     }
     this.retire();
-  }
-
-  /** A task that still runs may say so, which wakes nobody; a subagent may report as it goes on. */
-  isOfParked(word: AgyWord): boolean {
-    const tasks = new Set(
-      [...this.parked.values()].flatMap(({ background }) => [...background.running.values()]),
-    );
-    return [...this.names].some((name) => !tasks.has(name) && isWordOf(word, name));
   }
 
   tell(words: readonly AgyWord[]): void {
