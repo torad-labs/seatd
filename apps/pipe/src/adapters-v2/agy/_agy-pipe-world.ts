@@ -56,7 +56,8 @@ class AgyWorld {
   readonly effortsRefused: string[] = [];
   losses = 0;
 
-  constructor(settings: AgySettings = {}) {
+  /** A line logged fails the test, unless the test takes it. */
+  constructor(settings: AgySettings = {}, log?: (line: string) => void) {
     this.pipe = new AgyPipe(
       {
         start: (options: Parameters<AgyPipeDeps["start"]>[0]): AgyProgram => {
@@ -85,9 +86,11 @@ class AgyWorld {
         onLost: (): void => {
           this.losses += 1;
         },
-        log: (line: string): void => {
-          throw new Error(line);
-        },
+        log:
+          log ??
+          ((line: string): void => {
+            throw new Error(line);
+          }),
       },
       settings,
     );
@@ -119,6 +122,12 @@ class AgyWorld {
     });
     await this.pipe.chain;
     return run;
+  }
+
+  /** The newest process writes a line as it is, JSON or not. */
+  async sayRaw(line: string): Promise<void> {
+    this.programs.at(-1)?.onLine(line);
+    await this.pipe.chain;
   }
 
   /** The newest process writes a line. */

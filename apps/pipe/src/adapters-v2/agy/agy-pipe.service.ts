@@ -248,6 +248,9 @@ class AgyPipe {
       this.background.over(line.step);
     } else if (line.kind === "gave_up") {
       this.runner.canRetry = line.canRetry;
+    } else if (line.kind === "broken") {
+      this.output.isGapped = true;
+      this.runner.broken(line);
     } else {
       this.output.line(line);
     }

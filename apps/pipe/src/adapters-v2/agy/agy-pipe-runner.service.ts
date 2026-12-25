@@ -8,7 +8,7 @@ import { agyLinesOf, isEffortRefusal } from "./agy-pipe-lines.policy.ts";
  * starts, and an interrupt ends it. The conversation goes on in the next process where it was.
  */
 
-type RunnerDeps = Pick<AgyPipeDeps, "start" | "onEffortRefused"> & {
+type RunnerDeps = Pick<AgyPipeDeps, "start" | "onEffortRefused" | "log"> & {
   onLine(line: AgyLine): void;
   onExit(program: AgyProgram): void;
 };
@@ -85,6 +85,18 @@ class AgyRunner {
     this.model = line.model;
     this.starting?.resolve();
     this.starting = undefined;
+  }
+
+  /**
+   * Reports the line. What it said of a step, the transcript has too. A start or an end it was to tell is told nowhere
+   * else: `agy` is ended, and what waits on it fails with the reason.
+   */
+  broken(line: Extract<AgyLine, { readonly kind: "broken" }>): void {
+    this.deps.log(`seatd-pipe: agy wrote a line that is no JSON record: ${JSON.stringify(line.text)}`);
+    if (line.isAwaited) {
+      this.refusal = "agy said that it was ready or done in a line that is no JSON record";
+      this.program?.interrupt();
+    }
   }
 
   /** Whether the running process is lost with this exit: one ended here, or that never started, is not. */

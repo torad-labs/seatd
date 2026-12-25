@@ -21,6 +21,9 @@ const PLAN = "/plan ";
 const GAVE_UP = "AGY_ERROR: ";
 const EFFORT_REFUSED = /has no "[^"]*" effort/u;
 const UNKNOWN_CONVERSATION = /conversation "[^"]*" not found/u;
+/** The lines something waits on, and which nothing else tells: in a reply's own words these quotes are escaped. */
+const AWAITED_EVENT = /"event":"(?:init|result)"/u;
+const BROKEN_SHOWN_CHARS = 200;
 const HOOK_EVENTS: ReadonlySet<string> = new Set(["PreToolUse", "PreInvocation", "PostInvocation", "Stop"]);
 
 function isHookEvent(name: string | undefined): name is AgyHookEvent {
@@ -100,14 +103,18 @@ function isGiveUpLine(line: string): boolean {
   return line.startsWith(GAVE_UP);
 }
 
-function agyLinesOf(line: string): readonly AgyLine[] {
+function brokenLineOf(line: string): AgyLine {
+  return { kind: "broken", text: line.slice(0, BROKEN_SHOWN_CHARS), isAwaited: AWAITED_EVENT.test(line) };
+}
+
+function readLine(line: string): readonly AgyLine[] {
   if (line.startsWith(GAVE_UP)) {
     const error: unknown = JSON.parse(line.slice(GAVE_UP.length));
     return [{ kind: "gave_up", canRetry: isJsonRecord(error) && error.retryable === true }];
   }
   const record: unknown = JSON.parse(line);
   if (!isJsonRecord(record)) {
-    throw new Error("agy wrote a line that is no record");
+    return [brokenLineOf(line)];
   }
   const event = stringField(record, "event");
   if (event === "step_update") {
@@ -121,6 +128,18 @@ function agyLinesOf(line: string): readonly AgyLine[] {
     return [{ kind: "ready", conversation, model: stringField(recordField(record, "init"), "model") }];
   }
   return [];
+}
+
+/** What a line says. One that is no JSON record says so, and takes no later line with it. */
+function agyLinesOf(line: string): readonly AgyLine[] {
+  try {
+    return readLine(line);
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return [brokenLineOf(line)];
+    }
+    throw error;
+  }
 }
 
 function callOf(payload: JsonRecord): AgyCall | undefined {
