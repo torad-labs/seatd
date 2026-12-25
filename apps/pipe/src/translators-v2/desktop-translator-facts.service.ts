@@ -27,9 +27,12 @@ import { framedWire } from "./translator-wire.policy.ts";
 /** What a call's result says when its turn ended first, so that nobody takes the silence for an empty result. */
 const CUT_CALL_TEXT = "The turn ended while this call was still running.";
 
-/** What Desktop draws the call's MCP app from, when it opened one: the server's content, and what goes beside it. */
-function appOf({ app }: Fields): JsonRecord | undefined {
-  if (!isJsonRecord(app)) {
+/**
+ * What Desktop draws the call's MCP app from, when it opened one: the server's content, and what goes beside it. A
+ * page cannot tell data cut to fit the journal's line from whole data, so it is given none of a clipped fact's.
+ */
+function appOf({ app, isClipped }: Fields): JsonRecord | undefined {
+  if (!isJsonRecord(app) || isClipped === true) {
     return undefined;
   }
   return { content: arrayField(app, "content"), ...recordField(app, "mcpMeta") };

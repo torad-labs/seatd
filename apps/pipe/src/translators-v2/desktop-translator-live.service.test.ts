@@ -129,6 +129,26 @@ test("a reply after a call counts as unsaid though the turn spoke before the cal
   expect(shown(frames)).toEqual(["Looking.", "{}", "tool_use", ...whole, '"Done."', "result Done."]);
 });
 
+test("a page gets the app's data whole or not at all, and the call always keeps the program's own text", async () => {
+  const content = [{ type: "text", text: "Two files:" }];
+  const structuredContent = { files: 2 };
+  const app = { content, mcpMeta: { structuredContent } };
+  const ended = { result: "ok", output: "Two files: read", app };
+  const session = await live();
+  const frames = await told(session, [
+    OPENED,
+    makeFact("one", "toolStarted", { payload: { call: "c1", tool: "mcp__editor__show", turn: TURN } }),
+    makeFact("whole", "toolEnded", { payload: { call: "c1", ...ended } }),
+    makeFact("two", "toolStarted", { payload: { call: "c2", tool: "mcp__editor__show", turn: TURN } }),
+    makeFact("cut", "toolEnded", { payload: { call: "c2", ...ended, isClipped: true } }),
+  ]);
+  const results = frames.filter((frame) => frame.type === "user");
+  expect(results.map((frame) => frame.tool_use_result)).toEqual([{ content, structuredContent }, undefined]);
+  for (const result of results) {
+    expect(result.message).toMatchObject({ content: [{ type: "tool_result", content: "Two files: read" }] });
+  }
+});
+
 test("a reply to a message read mid-turn is shown unless it was shown as it was written", async () => {
   const read = makeFact("in", "input", { payload: { input: "u-2", status: "absorbed", turn: TURN } });
   const answered = turnEnded({ status: "succeeded", reply: "New answer", contributors: ["u-2"] });
