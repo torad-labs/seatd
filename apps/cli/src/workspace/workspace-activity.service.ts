@@ -9,7 +9,7 @@ import {
 } from "@seatd/protocol/verb-subscribe-events";
 import type { WorkspacePaneView } from "./workspace-pane.service.ts";
 
-/** The clock while the stream is live: the layout, and each pane seat whose word from the stream is unclear. */
+/** The clock while the stream is live: the layout, and each pane seat with no known word or an unclear one. */
 const LAYOUT_REFRESH_MS = 5000;
 /** The clock without the stream: layout and every pane's status, the path a daemon without the stream keeps. */
 const STATUS_REFRESH_MS = 1000;
@@ -51,10 +51,10 @@ interface WorkspaceActivityOptions {
  * A viewer's pane activity, as the daemon publishes it on one `subscribe-events` stream. The pane shows the
  * daemon's assessed word, as `status` and the roster do, and the stream carries that word where the daemon offers
  * `subscribe-events-assessed`. A keyed `status` read fills in a seat the stream has said nothing of, one whose program
- * has just started, and every seat after the stream reports a loss. An older daemon's stream says idle, waiting and
- * dead outright, and each seat it calls working is read once when it says so and then on the clock. A read never
- * overrides a fact heard while it was in flight. A daemon that offers no stream keeps the oldest path: every
- * pane's status on the one-second clock.
+ * has just started, and every seat after the stream reports a loss; one that brings no activity is made again on the
+ * clock. An older daemon's stream says idle, waiting and dead outright, and each seat it calls working is read once
+ * when it says so and then on the clock. A read never overrides a fact heard while it was in flight. A daemon that
+ * offers no stream keeps the oldest path: every pane's status on the one-second clock.
  */
 class WorkspaceActivity implements Disposable {
   private readonly options: WorkspaceActivityOptions;
@@ -284,17 +284,15 @@ class WorkspaceActivity implements Disposable {
     this.answered(seat, known, result);
   }
   private answered(seat: string, known: SeatActivity, result: StatusResult): void {
-    if (!result.ok) {
-      // A failed read shows the seat unknown and leaves it to the next tick.
+    if (!result.ok || result.value.activity === undefined) {
+      // A read that failed, or that the daemon answered before its own reading of the seat was done, shows the seat
+      // unknown and leaves it to the next tick: the stream says nothing when that reading changes nothing.
       this.show(seat, "unknown");
       return;
     }
     const { activity } = result.value;
-    known.activity = "unknown";
-    if (activity !== undefined) {
-      known.activity = assessedActivityState(activity);
-      known.isUnclear = activity.state === AMBIGUOUS && !this.state.isAssessed;
-    }
+    known.activity = assessedActivityState(activity);
+    known.isUnclear = activity.state === AMBIGUOUS && !this.state.isAssessed;
     this.show(seat, known.activity);
   }
   private show(seat: string, activity: string): void {

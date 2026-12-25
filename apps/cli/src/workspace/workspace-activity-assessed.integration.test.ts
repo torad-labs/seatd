@@ -5,9 +5,11 @@ import { assessingDaemon, closeViewer, openViewer, requestsOf, shows } from "./_
 
 /*
  * A viewer of a daemon whose stream carries the state it assessed (`subscribe-events-assessed`): the stream tells a
- * busy seat from a quiet one, so no clock reads a pane's status.
+ * busy seat from a quiet one, so no clock reads the status of a pane whose activity is known.
  */
 
+/** Past the reads the stream's opening makes, and well before the layout clock's first tick. */
+const OPENED_MS = 2500;
 /** These tests wait out ticks of the five-second layout clock. */
 const TIMEOUT_MS = 30_000;
 
@@ -67,6 +69,26 @@ test(
       daemon.publish({ event: "spawned", seat: "left", activity: "working", seq: 2 });
       await until(() => shows(viewer, "left | waiting"), "the new program's state");
       expect(requestsOf(daemon, "status")).toBe(reads + 1);
+    } finally {
+      await closeViewer(viewer);
+    }
+  },
+  TIMEOUT_MS,
+);
+
+test(
+  "a pane whose status came without activity is read again, though the stream has nothing new to say",
+  async () => {
+    using daemon = assessingDaemon(startWorkspaceDaemon());
+    daemon.activities.delete("left");
+    const viewer = await openViewer(daemon);
+    try {
+      await until(() => shows(viewer, "left | unknown") && daemon.scopedStreams === 1, "first reads");
+      await Bun.sleep(OPENED_MS);
+      expect(shows(viewer, "left | unknown")).toBe(true);
+      // The daemon's late reading finds the seat working, as it last said, so it publishes nothing.
+      daemon.activities.set("left", "working");
+      await until(() => shows(viewer, "left | working"), "the layout clock's read");
     } finally {
       await closeViewer(viewer);
     }
