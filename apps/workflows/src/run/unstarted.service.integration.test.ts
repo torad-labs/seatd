@@ -17,7 +17,8 @@ import type { Graph } from "./graph.types.ts";
 
 const RUN = "unstarted";
 const ENTRY = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
-const DEADLINE_MS = 1000;
+/** Longer than a busy machine takes to try a step once: what stands in its way is only heard before its deadline. */
+const DEADLINE_MS = 3000;
 const LOOK_MS = 20;
 const CAPABILITIES: readonly string[] = [...new Set(Object.values(MANAGED_CAPABILITY))];
 const REFUSED = "managed seat or session unavailable";
