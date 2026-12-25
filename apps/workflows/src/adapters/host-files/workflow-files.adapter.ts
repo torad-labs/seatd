@@ -130,16 +130,30 @@ function framesOf(bytes: Uint8Array, offset: number): Captured[] {
   return frames;
 }
 
+/** Whether a folder could not be looked at or removed because there is none. */
+function isMissing(error: unknown): boolean {
+  if (!(error instanceof Error && "code" in error)) {
+    throw error;
+  }
+  return error.code === "ENOENT";
+}
+
+/** Whether a folder has nothing in it, or there is none. */
+function isFolderEmpty(path: string): boolean {
+  try {
+    return readdirSync(path).length === 0;
+  } catch (error) {
+    return isMissing(error);
+  }
+}
+
 /** Removes a folder that has nothing in it, and says whether there is none any more. Any other is left as it is. */
 function isFolderGone(path: string): boolean {
   try {
     rmdirSync(path);
     return true;
   } catch (error) {
-    if (!(error instanceof Error && "code" in error)) {
-      throw error;
-    }
-    return error.code === "ENOENT";
+    return isMissing(error);
   }
 }
 
@@ -156,6 +170,7 @@ function replayDirectory(): Disposable & { path: string } {
 export type { Captured };
 export {
   framesOf,
+  isFolderEmpty,
   isFolderGone,
   isPartOfLine,
   journalPlace,

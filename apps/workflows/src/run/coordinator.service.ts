@@ -51,6 +51,10 @@ function nextDeadline(run: Graph): number {
   );
 }
 
+function rethrow(error: unknown): void {
+  throw error;
+}
+
 class Coordinator {
   readonly store: WorkflowStore;
   readonly root: string;
@@ -62,6 +66,8 @@ class Coordinator {
   readonly sessions: RunningSessions;
   isStopped: boolean;
   private alarm: Alarm | undefined;
+  /** Is told of an error that cannot be kept with a step, as when the database takes no more. */
+  private failed: (error: unknown) => void = rethrow;
   private pruneAt = 0;
   constructor(store: WorkflowStore, root: string, quietMs?: number) {
     this.isStopped = false;
@@ -73,6 +79,7 @@ class Coordinator {
 
   /** From now on looks by itself, whenever there may be something to do for a run. */
   start(failed: (error: unknown) => void): void {
+    this.failed = failed;
     this.alarm = new Alarm(() => {
       try {
         this.lookWithin(this.tick());
@@ -99,9 +106,8 @@ class Coordinator {
     const wait = this.lookAtRuns();
     // Last, so that a run that just finished has been looked at once more.
     const now = performance.now();
-    if (now >= this.pruneAt) {
+    if (now >= this.pruneAt && !prune(this.store, Date.now())) {
       this.pruneAt = now + PRUNE_INTERVAL_MS;
-      prune(this.store, Date.now());
     }
     return Math.max(LOOK_MS, Math.min(wait, this.pruneAt - now));
   }
@@ -169,11 +175,13 @@ class Coordinator {
   schedule(id: string, effect: Effect): void {
     const controller = new AbortController();
     this.inFlight.set(effect.id, controller);
-    const task = this.attempt(id, effect, controller.signal).finally(() => {
-      this.inFlight.delete(effect.id);
-      this.tasks.delete(task);
-      this.lookWithin(LOOK_MS);
-    });
+    const task = this.attempt(id, effect, controller.signal)
+      .catch((error: unknown) => this.failed(error))
+      .finally(() => {
+        this.inFlight.delete(effect.id);
+        this.tasks.delete(task);
+        this.lookWithin(LOOK_MS);
+      });
     this.tasks.add(task);
   }
 

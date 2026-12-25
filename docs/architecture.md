@@ -759,14 +759,18 @@ does not launch a worker to find out whether it started.
 
 The coordinator sleeps until there may be something to do. A command and the end of anything it began wake it, and
 otherwise the next deadline of an open step does. Only a step that is under way, or a session still to be retired, is
-looked at every 100 ms, since its journal is a file and a daemon that did not answer is asked again.
+looked at every 100 ms, since its journal is a file and a daemon that did not answer is asked again. What keeps a step
+from going on is kept with it, but when the database itself takes no more, the coordinator ends the programs it runs
+and exits with that error.
 
 A finished run is kept for 7 days, as the daemon keeps finished turn messages, counted from the end that the
 `endings` table records. An hourly look then removes it, with its events, its plan if no other run was on it, and the
-`seatd-<id>` folders the daemon made for its isolated sessions. It never removes
+`seatd-<id>` folders the daemon made for its isolated sessions. Runs that are due together go one at a time, so the
+steps under way are not held up for long. It never removes
 
 - a run that is running, or has a session left to retire;
-- an uncertain one, with a step that may have done something and that no answer or later attempt has settled;
+- an uncertain one, with a step that may have done something and that no answer or later attempt has settled. That
+  includes a member of a join that was given up after its work may have begun, also when the run went on to its end;
 - one whose folder or journal another run names;
 - a folder with anything in it. Nothing here records that somebody took the work, so only an empty folder goes, and its
   run stays until then, as the record of where the folder is.

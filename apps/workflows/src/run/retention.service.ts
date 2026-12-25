@@ -1,4 +1,4 @@
-import { isFolderGone } from "../adapters/host-files/workflow-files.adapter.ts";
+import { isFolderEmpty, isFolderGone } from "../adapters/host-files/workflow-files.adapter.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import type { Graph } from "./graph.types.ts";
 
@@ -29,19 +29,29 @@ function isUncertain(run: Graph): boolean {
   );
 }
 
-/** Removes the runs that finished long enough ago, but for one that is uncertain, referred to or holds work. */
-function prune(store: WorkflowStore, now: number): void {
+/**
+ * Removes a run that finished long enough ago and is not uncertain, referred to or the record of work, and says whether
+ * there was one. It takes one at a time, since every other run is read for its paths while the steps under way wait.
+ */
+function prune(store: WorkflowStore, now: number): boolean {
   for (const id of store.finishedBy(now - RUN_KEPT_MS)) {
     const run = store.read(id);
     const folders = foldersOf(run);
     const places = [...folders, ...run.effects.flatMap(({ journal }) => journal ?? [])];
-    if (!(isUncertain(run) || places.some((path) => store.isNamedElsewhere(id, path)))) {
+    // The folders first: most runs that stay do so for the work in them, and the other runs take long to read.
+    if (
+      !isUncertain(run) &&
+      folders.every(isFolderEmpty) &&
+      !places.some((path) => store.isNamedElsewhere(id, path))
+    ) {
       const left = folders.filter((path) => !isFolderGone(path));
       if (left.length === 0) {
         store.remove(id);
+        return true;
       }
     }
   }
+  return false;
 }
 
 export { prune };

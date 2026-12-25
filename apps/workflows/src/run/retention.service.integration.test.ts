@@ -28,8 +28,8 @@ function only(run: Graph): Effect {
 }
 
 /** A run whose one session worked in `folder` and has been cleaned up after. */
-function finished(folder: string): Graph {
-  const run = running(RUN);
+function finished(folder: string, id = RUN): Graph {
+  const run = running(id);
   const effect = fence(run, only(run).id);
   effect.workspace = folder;
   settle(run, effect, {
@@ -99,6 +99,21 @@ test("a run that finished lately is kept, also when its database is from before 
   expect(await lookLater(store, dir.path)).toEqual([]);
 });
 
+test("runs that are due together go one at a time, a look soon after the other", async () => {
+  using dir = replayDirectory();
+  using store = new WorkflowStore(`${dir.path}/workflows.sqlite`);
+  store.create(finished(`${dir.path}/${FOLDER}`));
+  store.create(finished(`${dir.path}/none`, "second"));
+  store.db.run("UPDATE endings SET at=0");
+  const coordinator = new Coordinator(store, dir.path);
+  expect(coordinator.tick()).toBeLessThan(DEADLINE_MS);
+  expect(store.list()).toMatchObject([{ id: "second" }]);
+  expect(coordinator.tick()).toBeLessThan(DEADLINE_MS);
+  expect(store.list()).toBeEmpty();
+  expect(coordinator.tick()).toBeGreaterThan(DEADLINE_MS);
+  await coordinator.stop();
+});
+
 function observing(directory: string): WorkflowPlan {
   return planOf({
     work: {
@@ -157,6 +172,18 @@ test.each(Object.keys(KEPT))("a run that finished long ago is kept with its fold
   store.update(RUN, () => undefined);
   expect(await lookLater(store, dir.path)).toContain(RUN);
   expect(isFolder(folder)).toBe(true);
+});
+
+test("a run cancelled before its session was given any input goes like any other", async () => {
+  using dir = replayDirectory();
+  using store = new WorkflowStore(`${dir.path}/workflows.sqlite`);
+  const run = running(RUN);
+  const effect = fence(run, only(run).id);
+  effect.isLaunched = true;
+  stopRun(run, { status: "cancelled" });
+  effect.cleanup = "settled";
+  store.create(run);
+  expect(await lookLater(store, dir.path)).toEqual([]);
 });
 
 test("a folder with work in it is kept, and the run that names it, until the work is collected", async () => {

@@ -93,6 +93,40 @@ test("a deadline that passes while nothing happens is acted on", async () => {
   await coordinator.stop();
 });
 
+test("a result that cannot be stored stops the coordinator in order, and ends the programs of its other runs", async () => {
+  using dir = replayDirectory();
+  using store = new WorkflowStore(`${dir.path}/workflows.sqlite`);
+  const go = `${dir.path}/go`;
+  const begin = (id: string, code: string): void => {
+    const at = Date.now();
+    const run = newRun(doing(code), { id, at });
+    advance(run, at);
+    store.create(run);
+  };
+  begin(
+    "full",
+    `while (!(await Bun.file(${JSON.stringify(go)}).exists())) await Bun.sleep(${LOOK_MS});
+     await Bun.stdout.write(JSON.stringify({ outcome: "accepted", output: {} }));`,
+  );
+  begin("other", "await Bun.sleep(3_600_000);");
+  const coordinator = new Coordinator(store, dir.path);
+  const told = Promise.withResolvers<unknown>();
+  coordinator.start(told.resolve);
+  await until(store, "full", ({ effects }) => effects[0]?.state === "fenced");
+  await until(store, "other", ({ effects }) => effects[0]?.state === "fenced");
+  store.db.run(
+    `CREATE TRIGGER full BEFORE UPDATE ON runs WHEN NEW.id='full'
+     BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`,
+  );
+  await Bun.write(go, "");
+  expect(await told.promise).toMatchObject({ message: "database or disk is full" });
+  await coordinator.stop();
+  expect(coordinator.tasks.size).toBe(0);
+  expect(store.read("other").effects).toMatchObject([
+    { state: "uncertain", reason: "workflow host interrupted" },
+  ]);
+});
+
 test("a command wakes an idle coordinator: a run starts, and a cancelled one's program is ended", async () => {
   using dir = replayDirectory();
   using _daemon = standIn(dir.path, CAPABILITIES, () => undefined);

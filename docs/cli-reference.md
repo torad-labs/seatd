@@ -2223,9 +2223,15 @@ seatd workflow show demo
 
 A finished run stays in `list` and `show` for 7 days. Then the coordinator removes it, with the `seatd-<id>` folders
 of its isolated sessions. A folder with anything in it is never removed, and its run stays with it: once you have
-taken what you want, empty or remove the folder, and the run goes too. A run also stays while a step's outcome is
-uncertain, as when it was cancelled with an activity under way, or while another run uses its folder or journal. The ID
-of a removed run cannot be used again.
+taken what you want, empty or remove the folder, and the run goes too. A run also stays while another run uses its
+folder or journal. The ID of a removed run cannot be used again.
+
+A run with a step whose outcome is uncertain is never removed, and no command removes it either. These are runs that
+ended while a session that may have had its input, or an activity that is not `read`, was still under way:
+
+- a run that was cancelled or aborted;
+- one that took the first answer of an `any()` and gave up the other members, even though it ended well;
+- one whose `all()` or panel gave up its other members because one failed, was replaced or ran out of time.
 
 See [Pipes and workflows](pipes-and-workflows.md) for the plan model, gate receipts and replay.
 
