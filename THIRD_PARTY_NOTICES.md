@@ -13,8 +13,8 @@ if a lockfile changes a version, this file must change with it.
 What a release contains:
 
 - **The multi-call `seatd` executable (and its `seatd-daemon`, `seatd-holder`,
-  `seat`, `seatd-attach`, `seatd-send`, `seatd-pipe` and `seatd-web` entrypoints,
-  plus standalone `seatd-pipe` builds)** contains seatd's own TypeScript
+  `seat`, `seatd-attach`, `seatd-send`, `seatd-pipe`, `seatd-web` and
+  `seatd-workflows` entrypoints, plus standalone `seatd-pipe` builds)** contains seatd's own TypeScript
   workspace packages. No npm package is a server runtime dependency: every
   `dependencies` entry in every workspace `package.json` is an `@seatd/*`
   workspace package (enforced by `no-runtime-npm-packages` in

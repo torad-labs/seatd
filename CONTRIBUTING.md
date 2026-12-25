@@ -807,7 +807,7 @@ by their version alone. So a version names exactly one build:
   programs holding a different build under the same name. The release
   workflow refuses to publish over an existing release for this reason.
 - A fix to a published build is a new version, however small the fix.
-- The version is written in several places (the three apps' `package.json`
+- The version is written in several places (the four apps' `package.json`
   files and their `bun.lock` entries, the screen library's `Cargo.toml` and
   `Cargo.lock`, `README.md` and `SECURITY.md`). `apps/cli/package.json` is
   the source; never edit the others by hand. Move them all at once:
@@ -839,9 +839,7 @@ by their version alone. So a version names exactly one build:
   request, and no workflow checks a Linux archive: run it as
   [Tests](#tests) shows, on each platform you can. An archive is checked
   only on its own platform, so one with no such machine to hand is proven
-  by the workflows alone. So far that is `linux-aarch64`: the release
-  workflow's arm64 runner is the only place the repository's automation
-  checks it, and no other run of it is recorded.
+  by the workflows alone.
 
 ## What is in scope, and what is not
 
