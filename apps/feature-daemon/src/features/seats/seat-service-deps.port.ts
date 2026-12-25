@@ -49,7 +49,7 @@ export interface SeatLimits {
    * a weight, `SEATD_SEAT_CPU_WEIGHT` and `SEATD_SEAT_IO_WEIGHT` or the default of 100 (28-seat-groups.md).
    */
   readonly capCeilings: CapCeilings;
-  /** How long a survivor scan may take: 1,200 ms in the legacy (`pty/Lifecycle.kt:1044-1071`). */
+  /** How long a spawn, a capacity wait or the daemon's start waits for a survivor scan, which goes on past it. */
   readonly survivorScanTimeoutMs: number;
   /** How often a seat whose screen changed sends the terminal holder a checkpoint: 30 s (20-terminal-holder.md section 5). */
   readonly checkpointIntervalMs: number;

@@ -1,8 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import type { EpisodeExtensions, ReplyFields } from "#features/seats/episode-extensions.port.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
+import { settle } from "./_pipe-seat-world.ts";
 import { createSeatWorld, exitsHeard, seatNamed, spawnRequest, until } from "./_seat-world.ts";
-import { episodeId, LABELS, OLD_SCOPE } from "./_seats-fixtures.ts";
+import {
+  episodeId,
+  LABELS,
+  NATURAL_EXIT,
+  OLD_SCOPE,
+  runStopRetries,
+  SCAN_WAIT_MS,
+  STOP_ATTEMPT_LIMIT,
+} from "./_seats-fixtures.ts";
 
 /*
  * What decides whether a spawn is let in, over the real seat service wired as the daemon root wires it
@@ -122,6 +131,47 @@ describe("capacity and the survivor scans", () => {
     const refused = await world.seats.spawn(spawnRequest("eli-2"));
     expect(refused.ok === false && refused.error.kind).toBe("capacityExhausted");
     await world.spawned(spawnRequest("eli-1"));
+  });
+});
+
+describe("a survivor scan slower than its callers wait", () => {
+  test("lets the daemon's start go on and refuses the spawn, and the next spawn joins it and is admitted when it answers", async () => {
+    const world = createSeatWorld({ isCapping: true, maxSeats: 2 });
+    world.scopes.seedSurvivor(OLD_SCOPE);
+    const scan = world.scopes.holdNextScan();
+    const timersBefore = world.clock.pendingTimers;
+    const starting = world.seats.scanForeignScopes();
+    const early = world.seats.spawn(spawnRequest("eli-1"));
+    await until(() => world.clock.pendingTimers === timersBefore + 2);
+    world.clock.advance(SCAN_WAIT_MS);
+    await starting;
+    const refused = await early;
+    expect(refused.ok === false && refused.error.kind).toBe("capacityExhausted");
+    expect(world.launcher.processes).toEqual([]);
+    const timersAfter = world.clock.pendingTimers;
+    const joining = world.seats.spawn(spawnRequest("eli-2"));
+    await until(() => world.clock.pendingTimers === timersAfter + 1);
+    scan.answer();
+    expect((await joining).ok).toBe(true);
+    expect(world.scopes.asked.scans).toBe(1);
+  });
+
+  test("does not free a seat that started and stuck after it began, whose scope it never saw", async () => {
+    const world = createSeatWorld({ isCapping: true });
+    await world.seats.scanForeignScopes();
+    const scan = world.scopes.holdNextScan();
+    const scanning = world.seats.scanForeignScopes();
+    world.scopes.failNextStops(STOP_ATTEMPT_LIMIT);
+    const seat = await world.spawned(spawnRequest("eli-1"));
+    const watched = world.watch(seat.seat);
+    world.processOf(seat).exit(NATURAL_EXIT);
+    await until(() => world.scopes.stops.length === 1);
+    await runStopRetries(world, STOP_ATTEMPT_LIMIT);
+    await until(() => exitsHeard(watched).length === 1);
+    await scanning;
+    scan.answer();
+    await settle();
+    expect(world.seats.liveCount()).toBe(1);
   });
 });
 

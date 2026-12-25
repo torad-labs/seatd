@@ -39,16 +39,15 @@ const SCOPE_DEFAULTS = {
 };
 /** An integer as the legacy's parser spells it: digits and an optional sign, and nothing else. */
 const INTEGER_SPELLING = /^[+-]?\d+$/u;
-/** Scope-stop retries and the survivor scan budget (`pty/Lifecycle.kt` scope-stop loop). */
+/** Scope-stop retries (`pty/Lifecycle.kt` scope-stop loop). */
 const SCOPE_STOP_ATTEMPT_LIMIT = 5;
 const SCOPE_STOP_RETRY_DELAY_MS = 2000;
 /**
- * A scan that misses this budget leaves the survivors unknown, and every spawn is refused until one answers. A spawn
- * waits for the scan, so a slow user manager delays it and only one that does not answer refuses it. systemctl itself
- * gives up on a manager that has not answered in 25 s, so the budget is just past that. It stays inside the unit's
- * TimeoutStartSec of 45 s, since the daemon says it is ready only once the first scan has ended.
+ * How long a spawn waits for a scan before it is refused, and the daemon's start before it says it is ready. The scan
+ * goes on, so a spawn after it joins it. The listing takes about 30 ms and up to 350 ms on a host loaded near 70. The
+ * wait stays under the 15 s the browser gives a reply, and the unit's TimeoutStartSec of 45 s.
  */
-const SURVIVOR_SCAN_TIMEOUT_MS = 30_000;
+const SURVIVOR_SCAN_TIMEOUT_MS = 10_000;
 /** How often a seat whose screen changed sends the terminal holder a checkpoint (20-terminal-holder.md section 5). */
 const CHECKPOINT_INTERVAL_MS = 30_000;
 
