@@ -11,15 +11,16 @@ import {
 } from "./seat-leader-life.service.ts";
 import { liveLeaderOf } from "./seat-scope-stop.policy.ts";
 import type { ScopeStopOutcome, SparedProcesses } from "./seat-scopes.port.ts";
+import { EXIT_REPORT_WAIT_MS } from "./seat-unreported-kill.service.ts";
 
 /*
  * The seat's leader in a stop of its seat (`seat-scope-stop.service.ts`): whether the stop of the seat's scope left it
  * running, and how it is then ended, through its own handle or by its recorded life.
  */
 
-/** What a stop of a seat's scope answered. */
+/** What a stop of a seat's scope answered; for a seat with none, `gone`, as nothing but its leader is there to stop. */
 interface AnsweredStop {
-  readonly scope: ScopeName;
+  readonly scope: ScopeName | undefined;
   readonly outcome: ScopeStopOutcome;
 }
 
@@ -82,42 +83,47 @@ function leadersBeside(core: SeatCore, seat?: SeatName): SparedProcesses {
 }
 
 /**
- * Settles once the leader is proven ended: its handle reports its exit; the seat's state no longer has it running, as
- * when another path read its end first; or its handle can no longer report it, the holder having stopped answering,
- * and its recorded life has ended. Each of those is an event this waits on, the holder's each failed reconnect
- * among them, at which the life is read again; nothing is polled.
+ * Whether the leader is proven ended within `EXIT_REPORT_WAIT_MS`: its handle reports its exit; the seat's state no
+ * longer has it running, as when another path read its end first; or its handle can no longer report it, the holder
+ * having stopped answering, and its recorded life has ended. Each of those is an event this waits on, the holder's each
+ * failed reconnect among them, at which the life is read again; nothing is polled. Once the wait is over, as when a
+ * connected holder says nothing, the life alone decides.
  */
-function leaderEnded(generation: SeatGeneration, process: SeatProcess): Promise<void> {
-  const isProven = (): boolean => {
+function leaderEnded(generation: SeatGeneration, process: SeatProcess): Promise<boolean> {
+  const isGone = (): boolean => {
     const leader = runningLeaderOf(generation);
-    return (
-      leader === undefined || (process.isReportable?.() === false && isLeaderLifeEnded(generation, leader))
-    );
+    return leader === undefined || isLeaderLifeEnded(generation, leader);
   };
+  const isProven = (): boolean =>
+    runningLeaderOf(generation) === undefined || (process.isReportable?.() === false && isGone());
   if (isProven()) {
-    return Promise.resolve();
+    return Promise.resolve(true);
   }
-  const { promise, resolve } = Promise.withResolvers<void>();
-  const { settleWaiters } = generation.core;
+  const { promise, resolve } = Promise.withResolvers<boolean>();
+  const { settleWaiters, deps } = generation.core;
   const check = (): void => {
     if (isProven()) {
-      finish();
+      finish(true);
     }
   };
   const stopHearing = process.onUnreportable?.(check);
-  const finish = (): void => {
+  const timer = deps.clock.setTimer(EXIT_REPORT_WAIT_MS, () => finish(isGone()));
+  const finish = (isEnded: boolean): void => {
+    deps.clock.clearTimer(timer);
     settleWaiters.delete(check);
     stopHearing?.();
-    resolve();
+    resolve(isEnded);
   };
   settleWaiters.add(check);
-  process.exited.then(finish, finish);
+  const exited = (): void => finish(true);
+  process.exited.then(exited, exited);
   return promise;
 }
 
 /**
- * Sends the process on a terminal SIGKILL through its own handle: true where that is confirmed. A handle whose holder
- * stopped answering delivers nothing, so the kill goes to the leader's recorded life itself, and to nothing else.
+ * Sends the process on a terminal SIGKILL through its own handle: true where that is confirmed. Where it is not, the
+ * holder having stopped answering or said nothing in time, the kill goes to the leader's recorded life itself, and to
+ * nothing else: true where the system took it.
  */
 async function killedByHandle(generation: SeatGeneration, process: SeatProcess): Promise<boolean> {
   let isDelivered = false;
@@ -127,7 +133,7 @@ async function killedByHandle(generation: SeatGeneration, process: SeatProcess):
     isDelivered = await process.stopExact(generation.core.deps.clock);
   }
   const leader = runningLeaderOf(generation);
-  if (isDelivered === true || process.isReportable?.() !== false || leader === undefined) {
+  if (isDelivered === true || leader === undefined) {
     return isDelivered;
   }
   return killLeaderLife(generation, leader);
@@ -155,8 +161,8 @@ async function sharedHandleKill(generation: SeatGeneration, process: SeatProcess
 
 /**
  * Ends the leader through its own handle. A process no terminal holds is stopped with what it started, which nothing
- * hangs up on when it dies, and that stop says whether they ended. One on a terminal is killed and waited for until
- * its end is proven.
+ * hangs up on when it dies, and that stop says whether they ended. One on a terminal is killed, and its end waited
+ * for: `failed` where that is not proven in time, so the whole stop is tried again.
  */
 async function endedByHandle(generation: SeatGeneration): Promise<ScopeStopOutcome> {
   const { process } = generation.runtime;
@@ -167,7 +173,9 @@ async function endedByHandle(generation: SeatGeneration): Promise<ScopeStopOutco
     return await process.stopTree(leadersBeside(generation.core, generation.seat));
   }
   const isDelivered = await sharedHandleKill(generation, process);
-  await leaderEnded(generation, process);
+  if (!(await leaderEnded(generation, process))) {
+    return "failed";
+  }
   if (isDelivered) {
     return "stopped";
   }
@@ -185,4 +193,4 @@ async function killStuckLeader(generation: SeatGeneration): Promise<void> {
   }
 }
 
-export { endedByHandle, killStuckLeader, leaderLeftBy, leadersBeside, leaderToStop };
+export { endedByHandle, killedByHandle, killStuckLeader, leaderLeftBy, leadersBeside, leaderToStop };

@@ -1,11 +1,14 @@
+import { err, type Result } from "#kernel/result.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatRecord } from "./seat.types.ts";
 import { releaseAfterChange } from "./seat-capacity.service.ts";
 import { isCurrent, type SeatCore, type SeatGeneration } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
+import { closeOutputLog } from "./seat-effects.service.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
-import type { ScopeStopOutcome } from "./seat-scopes.port.ts";
+import type { ScopeLaunch, ScopeStopOutcome } from "./seat-scopes.port.ts";
+import type { SpawnFailure } from "./seat-service-deps.port.ts";
 import { stamp } from "./seat-stamps.service.ts";
 
 /** What one scope stop's retries keep: whose scope it is, and how many attempts have run. */
@@ -92,8 +95,8 @@ function releaseAttemptProcess(
 }
 
 /**
- * Defensive: no live record exists to drive (the registry write itself failed), so reap only this
- * attempt's child as best effort. The name cannot be held without a record.
+ * No live record exists to drive: the attempt failed before its seat went live, or the registry write itself did. So
+ * only this attempt's child is reaped, as best effort, and the name, the slot and the token are released.
  */
 function reapOrphanAttempt(
   generation: SeatGeneration,
@@ -110,6 +113,7 @@ function reapOrphanAttempt(
       retryScopeStop(core, { scope, seat, context: "spawn cleanup" });
     }
     closeAttemptScreen(generation, scope);
+    closeOutputLog(generation);
     if (record?.episode !== undefined) {
       stamp(core, record, { reason: "spawnFailed", cause: reason });
       // No exit is published for this attempt, so nothing else forgets its end.
@@ -131,6 +135,14 @@ function reapOrphanAttempt(
       releaseAfterChange(core);
     }
   }
+}
+
+/** Stops a scope, again after `retryDelayMs` while an attempt fails, up to the configured limit. */
+function retryScopeStop(
+  core: SeatCore,
+  options: { readonly scope: ScopeName; readonly seat: SeatName; readonly context: string },
+): void {
+  tryScopeStop({ core, seat: options.seat, scope: options.scope, context: options.context, attempt: 1 });
 }
 
 /** Closes the screen a launch attempt opened, if it is still open; a close that throws is only logged. */
@@ -155,12 +167,29 @@ export function errorReasonOf(thrown: unknown): string {
   return String(thrown);
 }
 
-/** Stops a scope, again after `retryDelayMs` while an attempt fails, up to the configured limit. */
-export function retryScopeStop(
-  core: SeatCore,
-  options: { readonly scope: ScopeName; readonly seat: SeatName; readonly context: string },
-): void {
-  tryScopeStop({ core, seat: options.seat, scope: options.scope, context: options.context, attempt: 1 });
+/**
+ * Fails a spawn whose launch gave no process, refused or thrown: the seat's name, slot and token are freed, and the
+ * scope prepared for it is stopped, and stopped again once `lateEnd` settles, since a program its launcher started after
+ * all made the scope only then. An isolated launch's scope is its own controls' to stop.
+ */
+export function failLaunch(
+  generation: SeatGeneration,
+  options: {
+    readonly scope: ScopeLaunch | undefined;
+    readonly reason: string;
+    readonly lateEnd?: Promise<void> | undefined;
+  },
+): Result<never, SpawnFailure> {
+  const { core, seat, runtime } = generation;
+  const { scope, reason, lateEnd } = options;
+  dispatch(generation, { kind: "spawnFailed", reason });
+  if (scope !== undefined && runtime.request?.isolation === undefined) {
+    const stopScope = (): void =>
+      retryScopeStop(core, { scope: scope.scope, seat, context: "spawn cleanup" });
+    stopScope();
+    void lateEnd?.then(stopScope, stopScope);
+  }
+  return err({ kind: "launchFailed", reason });
 }
 
 /**

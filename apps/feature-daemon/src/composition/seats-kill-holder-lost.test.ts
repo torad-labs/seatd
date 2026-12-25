@@ -11,7 +11,8 @@ import { scopeOf } from "./_seats-fixtures.ts";
  * the real seat service wired as the daemon root wires it (`_seat-world.ts`), on a memory host where each process the
  * launcher starts is a life of its pid. A kill is settled without that report only on proof that this very process is
  * dead: its leader's recorded life has ended. Where the leader is placed is never such proof, and a seat nobody is
- * stopping waits for its holder even then. Which exit such an end publishes, and so whether its resources are
+ * stopping waits for its holder even then. The clock stands still here; what a connected holder that says nothing comes
+ * to as it runs is `seats-kill-holder-silent.test.ts`'s. Which exit such an end publishes, and so whether its resources are
  * released, is the lifecycle table's (`_seat-lifecycle-kill-rows.ts`).
  */
 

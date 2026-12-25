@@ -95,6 +95,8 @@ interface DaemonShape {
   readonly maxSeats: number;
   /** Whether the seats run in a terminal holder, which this daemon, run by no service manager, starts itself. */
   readonly isHeld?: boolean;
+  /** Whether the seats may run with no systemd scope where `binaries` holds no `systemd-run`. */
+  readonly isUncapped?: boolean;
 }
 
 /** The holder that answered the daemon last, by the pid its welcome gave. */
@@ -106,6 +108,10 @@ function configAt(rootDir: string, shape: DaemonShape): DaemonConfig {
   let holder = "off";
   if (shape.isHeld === true) {
     holder = "on";
+  }
+  let uncapped = "0";
+  if (shape.isUncapped === true) {
+    uncapped = "1";
   }
   const userBus = USER_BUS_VARIABLES.flatMap((name) => {
     const value = Bun.env[name];
@@ -120,6 +126,7 @@ function configAt(rootDir: string, shape: DaemonShape): DaemonConfig {
       ["HOME", rootDir],
       ["SEATD_TERMINAL_HOLDER", holder],
       ["SEATD_MAX_SEATS", String(shape.maxSeats)],
+      ["SEATD_ALLOW_UNCAPPED", uncapped],
       ...userBus,
     ]),
     pid: process.pid,

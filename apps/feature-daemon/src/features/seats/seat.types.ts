@@ -92,10 +92,11 @@ export type SeatState =
       readonly scopeStops: ScopeStopLimits;
     }
   /**
-   * A kill was issued. `scopeStopAttempts` is 0 when the seat has no scope and was sent SIGKILL. A request to kill is
-   * not a kill that landed, so the episode is stamped only on proof: `isStamped` is whether it already has its end,
-   * because a stop that ended the scope, a SIGKILL exit or a Stop its process's own handle confirmed proved the kill, or
-   * because a hard cap truncated it. `isScopeStopConfirmed` is whether a stop answered `stopped` or `gone`.
+   * A kill was issued. A seat with no scope is stopped as one whose scope is gone: its leader is what the stop ends. A
+   * request to kill is not a kill that landed, so the episode is stamped only on proof: `isStamped` is whether it already
+   * has its end, because a stop that ended the scope or the leader, a SIGKILL exit or a Stop by episode that was
+   * delivered proved the kill, or because a hard cap truncated it. `isScopeStopConfirmed` is whether a stop answered
+   * `stopped` or `gone`.
    */
   | (ScopeStopProgress & {
       readonly kind: "killing";
@@ -106,7 +107,8 @@ export type SeatState =
       readonly isStamped: boolean;
     })
   /**
-   * The process is gone and its scope is being stopped. `deferredStamp` is the stamp that waits for the scope to be
+   * The process is gone and its scope is being stopped, or for a killed seat with none, what its leader started.
+   * `deferredStamp` is the stamp that waits for the scope to be
    * proven empty, or undefined when the episode was already stamped. `isKillUnconfirmed` marks a kill whose delivery no
    * stop has yet confirmed: a stop that ended the scope proves it landed, and the deferred stamp gives way to `killed`.
    * `pid` is the program a pipe seat's caller has started since, which the stop ends too; undefined for none.
@@ -115,7 +117,7 @@ export type SeatState =
       readonly kind: "exitedAwaitingScope";
       readonly seat: SeatName;
       readonly pid: number | undefined;
-      readonly scope: ScopeName;
+      readonly scope: ScopeName | undefined;
       readonly exit: SeatExit;
       readonly deferredStamp: DeferredStamp | undefined;
       readonly isKillUnconfirmed: boolean;
@@ -130,7 +132,7 @@ export type SeatState =
       readonly kind: "stuck";
       readonly seat: SeatName;
       readonly pid: number | undefined;
-      readonly scope: ScopeName;
+      readonly scope: ScopeName | undefined;
       readonly exit: SeatExit;
     }
   | { readonly kind: "removed"; readonly seat: SeatName };
@@ -173,8 +175,8 @@ export type SeatLifecycleEvent =
       readonly isMemoryCapHeld?: boolean;
     }
   /**
-   * The seat is to be killed. `isAlreadyDelivered` says the process's own handle confirmed the Stop before this event,
-   * which is proof the kill landed; without it the request proves nothing, and `killed` waits for proof.
+   * The seat is to be killed. `isAlreadyDelivered` says a Stop by episode was delivered before this event, which is proof
+   * the kill landed; without it the request proves nothing, and `killed` waits for proof.
    */
   | { readonly kind: "killRequested"; readonly isAlreadyDelivered?: boolean }
   /**
@@ -198,6 +200,7 @@ export type SeatLifecycleEvent =
    * since `gone` found nothing to stop.
    */
   | { readonly kind: "scopeStopped"; readonly outcome: "stopped" | "gone" }
+  /** A stop failed, or one that answered left a leader whose end nobody reported and nothing proves. */
   | { readonly kind: "scopeStopFailed"; readonly reason: string }
   | { readonly kind: "reaped" };
 
@@ -214,13 +217,15 @@ export type SeatEffect =
   | { readonly kind: "restoreScreen" }
   /** The running extensions hear of the episode, after its screen opened (17-evaluation-layer.md section 6.3). */
   | { readonly kind: "extendEpisode" }
-  | { readonly kind: "stopScope"; readonly scope: ScopeName; readonly attempt: number }
+  /** Stops the seat's scope, and its leader where that leaves it; a seat with no scope has only its leader to stop. */
+  | { readonly kind: "stopScope"; readonly scope: ScopeName | undefined; readonly attempt: number }
   | {
       readonly kind: "scheduleScopeStop";
-      readonly scope: ScopeName;
+      readonly scope: ScopeName | undefined;
       readonly attempt: number;
       readonly delayMs: number;
     }
+  /** Kills the leader through its own handle while a failed stop waits to be tried again. */
   | { readonly kind: "killProcess" }
   /**
    * The open episode's pid becomes the replacement program's pid, so transcript lookups dated by this episode find the

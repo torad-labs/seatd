@@ -10,7 +10,7 @@ import type {
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
+import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import type { Result } from "#kernel/result.ts";
 import { createSession, type Session, type SessionSocket } from "./holder-session-state.ts";
 
@@ -81,13 +81,15 @@ function liveSession(fake: FakeSocket): {
   readonly session: Session;
   readonly disconnected: HolderDisconnect[];
   readonly logger: MemoryLogger;
+  readonly clock: ManualClock;
 } {
   const disconnected: HolderDisconnect[] = [];
   const logger = createMemoryLogger();
+  const clock = createManualClock();
   const answer = Promise.withResolvers<Result<HolderConnection, HolderRefusal>>();
   const session = createSession({
     logger,
-    clock: createManualClock(),
+    clock,
     events: {
       output: (): void => undefined,
       exited: (): void => undefined,
@@ -101,7 +103,7 @@ function liveSession(fake: FakeSocket): {
     answer,
   });
   session.phase = { kind: "live" };
-  return { session, disconnected, logger };
+  return { session, disconnected, logger, clock };
 }
 
 /** The welcome of a current holder: it takes an exact Stop and an output gap. */

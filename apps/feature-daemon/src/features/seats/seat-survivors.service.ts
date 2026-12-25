@@ -17,7 +17,7 @@ const HUNG_SCAN_MS = 600_000;
 function stuckScopes(core: SeatCore): ReadonlySet<ScopeName> {
   return new Set(
     core.deps.registry.live().flatMap(({ state }) => {
-      if (state.kind === "stuck") {
+      if (state.kind === "stuck" && state.scope !== undefined) {
         return [state.scope];
       }
       return [];
@@ -40,6 +40,7 @@ function reclaimClearedStuckScopes(
     const runtime = core.runtimes.get(seat);
     if (
       state.kind === "stuck" &&
+      state.scope !== undefined &&
       asked.has(state.scope) &&
       !active.has(state.scope) &&
       runtime !== undefined

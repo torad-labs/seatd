@@ -16,6 +16,7 @@ import {
   OUTPUT_GAP_CAPABILITY,
   TERMINAL_WAIT_CAPABILITY,
 } from "@seatd/holder-protocol/holder-protocol";
+import { EXACT_STOP_OBSERVE_MS } from "@seatd/host/exact-stop";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
 import type { WriteOutcome } from "#features/seats/seat-input.types.ts";
 import type {
@@ -46,6 +47,17 @@ import { createHolderWaits } from "./holder-waits.ts";
 
 /** Fallback drain bound when a caller triggers fire-and-forget `detach()` with queued outbound bytes. */
 const DEFAULT_DETACH_DRAIN_MS = 2000;
+
+/** The time an exact stop's answer has to come, past what the holder itself takes to see the process end. */
+const STOP_ANSWER_MARGIN_MS = 1000;
+/** How long an exact stop waits for the holder's answer: a holder that says nothing by then has confirmed nothing. */
+const STOP_ANSWER_WAIT_MS: number = EXACT_STOP_OBSERVE_MS + STOP_ANSWER_MARGIN_MS;
+
+/**
+ * How long a spawn waits for the holder's answer. A holder that runs answers one within milliseconds, so one that has
+ * said nothing by then is stalled, and whoever waits on the launch, its Stop included, is told it failed.
+ */
+const SPAWN_ANSWER_WAIT_MS = 10_000;
 
 function isSessionEnded(session: Session): boolean {
   return session.phase.kind === "ended";
@@ -99,6 +111,22 @@ function checkpoint(session: Session, id: number, drawn: ScreenCheckpoint): void
   );
 }
 
+/**
+ * Ends a terminal the holder started once its spawn had failed here: no seat has it, so nothing else would. The exact
+ * stop answers once the holder saw the process end, or in bounded time. The kill goes first by itself, for a holder too
+ * old to take that stop.
+ */
+async function endLateTerminal(session: Session, answer: SpawnAnswer): Promise<void> {
+  if (!answer.ok) {
+    return;
+  }
+  const { id, pid } = answer.value;
+  session.logger.warn("ending a terminal whose spawn the holder answered too late", { terminal: id, pid });
+  sendControl(session, encodeSignal({ id, signal: "SIGKILL" }));
+  await stopExact(session, id);
+  sendControl(session, encodeRelease({ id }));
+}
+
 function spawn(session: Session, request: TerminalSpawn): Promise<SpawnAnswer> {
   if (session.phase.kind === "ended" || session.isDetaching) {
     return Promise.resolve(err({ reason: CONNECTION_ENDED }));
@@ -123,10 +151,22 @@ function spawn(session: Session, request: TerminalSpawn): Promise<SpawnAnswer> {
     );
   }
   const answered = Promise.withResolvers<SpawnAnswer>();
-  session.spawns.set(number, answered.resolve);
+  const timer = session.clock.setTimer(SPAWN_ANSWER_WAIT_MS, () => {
+    const lateEnd = Promise.withResolvers<void>();
+    session.spawns.set(number, (late: SpawnAnswer): void => lateEnd.resolve(endLateTerminal(session, late)));
+    session.logger.warn("the terminal holder did not answer a spawn in time", { request: number });
+    answered.resolve(
+      err({ reason: "the terminal holder did not answer the spawn in time", lateEnd: lateEnd.promise }),
+    );
+  });
+  session.spawns.set(number, (answer: SpawnAnswer): void => {
+    session.clock.clearTimer(timer);
+    answered.resolve(answer);
+  });
   const sent = send(session, frame);
   if (!sent.ok) {
     session.spawns.delete(number);
+    session.clock.clearTimer(timer);
     return Promise.resolve(
       err({ reason: `the terminal holder is not taking frames (${sent.error}): the spawn was not sent` }),
     );
@@ -154,10 +194,22 @@ function stopExact(session: Session, id: number): Promise<boolean> {
   session.nextRequest += 1;
   const request = session.nextRequest;
   const answer = Promise.withResolvers<boolean>();
-  session.stops.set(request, { id, answer: answer.resolve });
+  const timer = session.clock.setTimer(STOP_ANSWER_WAIT_MS, () => {
+    session.stops.delete(request);
+    session.logger.warn("the terminal holder did not answer a stop in time", { terminal: id });
+    answer.resolve(false);
+  });
+  session.stops.set(request, {
+    id,
+    answer: (isDelivered: boolean): void => {
+      session.clock.clearTimer(timer);
+      answer.resolve(isDelivered);
+    },
+  });
   const sent = sendControl(session, encodeStopExact({ request, id }));
   if (!sent.ok) {
     session.stops.delete(request);
+    session.clock.clearTimer(timer);
     return Promise.resolve(false);
   }
   return answer.promise;

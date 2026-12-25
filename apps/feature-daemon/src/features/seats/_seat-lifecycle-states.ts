@@ -94,8 +94,14 @@ export function awaiting(options: {
   isOutdated?: boolean;
   /** The program the seat's caller started since its own ended. */
   pid?: number;
+  /** The seat has no scope. */
+  isBare?: boolean;
 }): SeatState {
   const { deferredStamp: requested } = options;
+  let scope: ScopeName | undefined = SCOPE;
+  if (options.isBare === true) {
+    scope = undefined;
+  }
   let deferredStamp: DeferredStamp | undefined;
   if (requested === "natural") {
     deferredStamp = { reason: "natural", cause: undefined };
@@ -106,7 +112,7 @@ export function awaiting(options: {
     kind: "exitedAwaitingScope",
     seat: SEAT,
     pid: options.pid,
-    scope: SCOPE,
+    scope,
     exit: options.exit,
     deferredStamp,
     isKillUnconfirmed: options.isKillUnconfirmed ?? false,

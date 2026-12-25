@@ -8,28 +8,22 @@ import { isCurrent, type SeatCore, type SeatGeneration, type SeatRuntime } from 
 import { dispatch } from "./seat-dispatch.service.ts";
 import { stopForDrain } from "./seat-drain.service.ts";
 import { bindIsolatedProcess, isolatedProcess } from "./seat-isolated-launch.service.ts";
+import { type LaunchContext, prepareLaunch } from "./seat-launch-preparation.service.ts";
 import type { ProcessSpec, SeatProcess } from "./seat-launcher.port.ts";
 import { recordLeader } from "./seat-leader-life.service.ts";
 import { nativeProcess } from "./seat-native-launch.service.ts";
 import type { ExternalLaunch } from "./seat-pipe.port.ts";
 import { logRefusal, refusalKindOf } from "./seat-refusal-log.service.ts";
-import type { ScopeLaunch } from "./seat-scopes.port.ts";
 import type { SpawnedSeat, SpawnFailure } from "./seat-service-deps.port.ts";
 import { shownArgvOf } from "./seat-shown-argv.policy.ts";
 import {
   closeAttemptScreen,
   errorReasonOf,
+  failLaunch,
   failSpawnedAttempt,
-  retryScopeStop,
 } from "./seat-spawn-cleanup.service.ts";
-import { listen, openSpawnLog } from "./seat-spawn-output.service.ts";
-import { capRefusalOf, prepareScope, recordRecoveryScope } from "./seat-spawn-scope.service.ts";
-
-/** What a launched process needs beside its generation: the seat's token, and the scope it runs in. */
-interface LaunchContext {
-  readonly token: string;
-  readonly scope: ScopeLaunch | undefined;
-}
+import { listen } from "./seat-spawn-output.service.ts";
+import { capRefusalOf } from "./seat-spawn-scope.service.ts";
 
 function trackSpawn(core: SeatCore, seat: SeatName, attempt: Promise<unknown>): void {
   const pending = core.spawnsInFlight.get(seat) ?? new Set<Promise<unknown>>();
@@ -46,7 +40,8 @@ function trackSpawn(core: SeatCore, seat: SeatName, attempt: Promise<unknown>): 
 
 /**
  * Starts the seat's process in its scope. The seat stays `spawning` until the launcher answers, which a
- * held terminal does in a later turn. A launcher that refuses fails the spawn and stops the scope.
+ * held terminal does in a later turn. A launcher that refuses or throws fails the spawn and stops the scope; the throw,
+ * which nothing here expected, then goes on to the caller.
  */
 async function launchProcess(
   generation: SeatGeneration,
@@ -75,12 +70,11 @@ async function launchProcess(
     }
     launched = await launcher.spawn(spec);
   } catch (error) {
-    if (request.isolation === undefined) {
-      throw error;
+    if (request.isolation !== undefined) {
+      return failLaunch(generation, { scope, reason: "isolated launch failed" });
     }
-    const reason = "isolated launch failed";
-    dispatch(generation, { kind: "spawnFailed", reason });
-    return err({ kind: "launchFailed", reason });
+    failLaunch(generation, { scope, reason: errorReasonOf(error) });
+    throw error;
   }
   if (launched.ok) {
     generation.runtime.launched = {
@@ -89,11 +83,8 @@ async function launchProcess(
     };
     return launched;
   }
-  dispatch(generation, { kind: "spawnFailed", reason: launched.error.reason });
-  if (scope !== undefined && request.isolation === undefined) {
-    retryScopeStop(core, { scope: scope.scope, seat, context: "spawn cleanup" });
-  }
-  return err({ kind: "launchFailed", reason: launched.error.reason });
+  const { reason, lateEnd } = launched.error;
+  return failLaunch(generation, { scope, reason, lateEnd });
 }
 
 /**
@@ -140,14 +131,15 @@ function answerLaunch(
   // The new episode exists only once its process does, so events hears of it here and not at admission: a launch
   // that fails leaves the predecessor's retained exit in place, and a raw attach admitted before that exit still
   // hears it. The notice goes before the process is listened to, so it reaches events before the process's output.
-  core.deps.notices.started(seat);
   runtime.process = seatProcess;
-  recordLeader(generation, seatProcess.pid);
   try {
+    core.deps.notices.started(seat);
+    recordLeader(generation, seatProcess.pid);
     goLive(generation, seatProcess, scope);
   } catch (bookkeepingError) {
-    // A throw from the episode's stamp, the screen or an extension leaves this attempt's child running. Stop and
-    // reap only it before the spawn answers (`server/Dispatch.kt:688-696`); its exit settles the kill it asks for.
+    // A throw from the leader's record, the episode's stamp, the screen or an extension leaves this attempt's child
+    // running. Stop and reap only it before the spawn answers (`server/Dispatch.kt:688-696`); its exit settles the kill
+    // it asks for.
     const reason = errorReasonOf(bookkeepingError);
     const identity = runtime.request?.isolation;
     if (identity !== undefined) {
@@ -193,35 +185,15 @@ async function launch(
     throw new Error(`seat ${seat} was admitted without a token`);
   }
   const generation: SeatGeneration = { core, seat, runtime };
-  if (
-    request.recoveryAttempt !== undefined &&
-    core.deps.isRecoveryPending?.(seat, request.recoveryAttempt) !== true
-  ) {
-    const reason = "automatic restoration is no longer the current pending attempt";
-    dispatch(generation, { kind: "spawnFailed", reason });
-    return err({ kind: "launchFailed", reason });
-  }
-  const logged = openSpawnLog(generation, request);
-  if (!logged.ok) {
-    return logged;
-  }
-  const prepared = prepareScope(generation, request);
+  const prepared = prepareLaunch(generation, request, token);
   if (!prepared.ok) {
     return prepared;
   }
-  const context: LaunchContext = { token, scope: prepared.value };
-  try {
-    recordRecoveryScope(generation, request, { scope: context.scope });
-  } catch (error) {
-    const reason = errorReasonOf(error);
-    dispatch(generation, { kind: "spawnFailed", reason });
-    return err({ kind: "launchFailed", reason });
-  }
-  const launched = await launchProcess(generation, request, context);
+  const launched = await launchProcess(generation, request, prepared.value);
   if (!launched.ok) {
     return launched;
   }
-  return finishLaunch(generation, launched.value, context);
+  return finishLaunch(generation, launched.value, prepared.value);
 }
 
 function hasOwner(core: SeatCore, seat: SeatName): boolean {
