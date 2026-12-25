@@ -112,6 +112,8 @@ function startReopenScene(
     readonly argv?: readonly string[];
     readonly existingTranscript?: string;
     readonly initialMappings?: ReadonlyMap<string, AcpSessionMapping>;
+    /** The session's edges, where the scene changes any of them. */
+    edgesOf?(deps: AcpSessionDeps): Partial<AcpSessionDeps>;
     /** The settings hooks the session runs, through the fake hook edge. */
     readonly hooks?: {
       readonly settings: JsonRecord;
@@ -137,6 +139,7 @@ function startReopenScene(
   let count = 0;
   const deps: AcpSessionDeps = {
     ...harness.deps,
+    ...options.edgesOf?.(harness.deps),
     ...(options.hooks !== undefined && {
       hooks: fakeHooks(hookTableOf(options.hooks.settings), {
         runs: [],
@@ -174,6 +177,7 @@ function startReopenScene(
   };
 }
 
+export type { ReopenScene };
 export {
   CANCELLED,
   done,
