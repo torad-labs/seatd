@@ -312,7 +312,9 @@ Desktop sent it), `readMs` (a message read after a turn, from the send), `afterS
 sent mid-turn read after the call the agent was in ended, or after it was given when the agent was in no step),
 `readAfterUpdateMs` (a message sent while the agent thinks read after that thought, or the step it waited behind,
 ended), `echoMs` (Desktop shown that message as taken in
-after the agent read it) and `answerMs` (Send now answered), each in milliseconds. The waits are `times`: `startMs` (the agent's start), `scenarioMs` (a scenario's
+after the agent read it), `answerMs` (Send now, a change of model or effort, or a task's stop answered), `broughtUpMs`
+(the agent's words on background work after Desktop was told it ended) and `stoppedMs` (no process left of a command
+after its stop), each in milliseconds. The waits are `times`: `startMs` (the agent's start), `scenarioMs` (a scenario's
 turn), `quietMs` (rest between scenarios), `stopMs` (a turn the check stopped, to end),
 `forgetMs` (the agent's own delete of the run's conversation) and `sameMomentMs` (how close a time the
 agent's transcript shows and one the check saw count as one moment). `forget` is the agent's own command that deletes one conversation, as

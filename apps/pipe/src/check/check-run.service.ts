@@ -1,18 +1,20 @@
 import type { AgentCheck, ScenarioName } from "./check-data.types.ts";
-import { type Driving, playScenario, sendRequest } from "./check-driver.service.ts";
+import { playScenario } from "./check-driver.service.ts";
 import { resultAt, sentAt } from "./check-events.policy.ts";
 import { unanswered } from "./check-measure.policy.ts";
 import { answerQuestion, QUESTIONS } from "./check-questions.policy.ts";
 import type { QuestionResult, ScenarioRun } from "./check-result.types.ts";
+import { type Driving, sendRequest } from "./check-send.service.ts";
 import type { CheckSession } from "./check-session.port.ts";
 import { pause, waitFor, waitForQuiet } from "./check-waits.service.ts";
 
 /*
  * One check run over an open translator: open the session as Desktop does, play each scenario in turn in the one
  * agent conversation, and between scenarios let the agent come to rest: its turn ended, every background command it
- * was asked to start has had time to finish, and nothing has moved for a while. A turn that will not end is stopped
- * as Desktop stops one; a session that will not come to rest ends the run, and the scenarios not played are said to
- * be unanswered, never passed.
+ * was asked to start, and that was not stopped, has had time to finish, and nothing has moved for a while. A turn that
+ * will not end is stopped as Desktop stops one; a session that will not come to rest ends the run, and the scenarios
+ * not played are said to be unanswered, never passed. A scenario that does not apply to the agent sent nothing to rest
+ * from.
  */
 
 const MS_PER_SECOND = 1000;
@@ -47,7 +49,11 @@ async function settle(driving: Driving, run: ScenarioRun): Promise<string | unde
   if (run.first !== undefined) {
     firstSent = sentAt(timeline, run.first) ?? firstSent;
   }
-  await pause(firstSent + check.backgroundMs - session.now());
+  const isBackgroundLeft =
+    check.scenarios[run.name].prompt.includes("{background}") && run.stopTask === undefined;
+  if (isBackgroundLeft) {
+    await pause(firstSent + check.backgroundMs - session.now());
+  }
   const isQuiet = await waitForQuiet(session, { quietMs: check.times.quietMs, ms: check.times.scenarioMs });
   if (!isQuiet) {
     return `the agent kept working after ${run.name} for ${check.times.scenarioMs / MS_PER_SECOND} s`;
@@ -65,6 +71,10 @@ async function playFrom(
     return undefined;
   }
   const run = await playScenario(driving, name);
+  if (run.notApplicable !== undefined) {
+    input.runs.push(run);
+    return await playFrom(driving, { ...input, index: input.index + 1 });
+  }
   const problem = await settle(driving, run);
   input.runs.push({ ...run, endAt: driving.session.now() });
   if (problem !== undefined) {

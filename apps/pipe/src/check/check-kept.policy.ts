@@ -8,7 +8,7 @@ import {
 } from "../acp/acp-json.policy.ts";
 import type { JsonRecord, JsonValue } from "../acp/acp-json.types.ts";
 import { SCENARIO_NAMES } from "./check-data.policy.ts";
-import type { ScenarioRun } from "./check-result.types.ts";
+import type { ScenarioRun, SentChange } from "./check-result.types.ts";
 import type { Observation, ObservationSource, SentMessage, SentRequest } from "./check-timeline.types.ts";
 
 /*
@@ -26,6 +26,7 @@ const SOURCES: readonly ObservationSource[] = [
   "fromAgent",
   "transcript",
   "driver",
+  "processes",
 ];
 
 interface KeptRuns {
@@ -47,6 +48,18 @@ function requestJson(request: SentRequest | undefined): JsonValue {
   return { ...request };
 }
 
+function changeJson(change: SentChange | undefined): JsonValue {
+  if (change === undefined) {
+    return null;
+  }
+  return {
+    model: change.model,
+    effort: change.effort ?? null,
+    modelRequest: requestJson(change.modelRequest),
+    effortRequest: requestJson(change.effortRequest),
+  };
+}
+
 function keptRunsText(kept: KeptRuns): string {
   const runs = kept.runs.map(
     (run): JsonRecord => ({
@@ -55,9 +68,12 @@ function keptRunsText(kept: KeptRuns): string {
       steered: messageJson(run.steered),
       later: messageJson(run.later),
       sendNow: requestJson(run.sendNow),
+      change: changeJson(run.change),
+      stopTask: requestJson(run.stopTask),
       anchorAt: run.anchorAt ?? null,
       endAt: run.endAt,
       stopped: run.stopped ?? null,
+      notApplicable: run.notApplicable ?? null,
     }),
   );
   return `${JSON.stringify({ harness: kept.harness, runs })}\n`;
@@ -75,14 +91,25 @@ function messageOf(raw: JsonRecord, key: string): SentMessage | undefined {
   return { label, uuid, marker, reply };
 }
 
-function requestOf(raw: JsonRecord): SentRequest | undefined {
-  const request = recordField(raw, "sendNow");
+function requestOf(raw: JsonRecord | undefined, key: string): SentRequest | undefined {
+  const request = recordField(raw, key);
   const label = stringField(request, "label");
   const requestId = stringField(request, "requestId");
   if (label === undefined || requestId === undefined) {
     return undefined;
   }
   return { label, requestId };
+}
+
+function changeOf(raw: JsonRecord): SentChange | undefined {
+  const change = recordField(raw, "change");
+  const model = stringField(change, "model");
+  const modelRequest = requestOf(change, "modelRequest");
+  if (model === undefined || modelRequest === undefined) {
+    return undefined;
+  }
+  const effortRequest = requestOf(change, "effortRequest");
+  return { model, effort: stringField(change, "effort"), modelRequest, effortRequest };
 }
 
 function runOf(raw: JsonRecord): ScenarioRun | undefined {
@@ -96,10 +123,13 @@ function runOf(raw: JsonRecord): ScenarioRun | undefined {
     first: messageOf(raw, "first"),
     steered: messageOf(raw, "steered"),
     later: messageOf(raw, "later"),
-    sendNow: requestOf(raw),
+    sendNow: requestOf(raw, "sendNow"),
+    change: changeOf(raw),
+    stopTask: requestOf(raw, "stopTask"),
     anchorAt: numberField(raw, "anchorAt"),
     endAt,
     stopped: stringField(raw, "stopped"),
+    notApplicable: stringField(raw, "notApplicable"),
   };
 }
 

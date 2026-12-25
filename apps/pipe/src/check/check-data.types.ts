@@ -75,6 +75,10 @@ interface CheckBounds {
   readonly echoMs: number;
   /** From Desktop's control request to its answer. */
   readonly answerMs: number;
+  /** From Desktop being told that work in the background ended to the agent's words on it. */
+  readonly broughtUpMs: number;
+  /** From Desktop's stop of a command to no process of the run running it. */
+  readonly stoppedMs: number;
 }
 
 /** The scenario names the check plays, in the order it plays them. */
@@ -87,7 +91,11 @@ type ScenarioName =
   | "midTurnThinking"
   | "sendNow"
   | "heldAtStop"
-  | "exitHolding";
+  | "exitHolding"
+  | "changeMidTurn"
+  | "changeBackground"
+  | "changeSubagent"
+  | "changeStopTask";
 
 interface AgentCheck {
   /** The harness id this check belongs to, as the harness map names it. */
@@ -112,6 +120,8 @@ interface AgentCheck {
    * that a background command ended, and an error it met are none.
    */
   readonly step: RecordRule;
+  /** The field of a model step's transcript record that names the model that ran it. */
+  readonly stepModelField: string;
   readonly backgroundCommand: string;
   readonly backgroundMs: number;
   readonly times: CheckTimes;

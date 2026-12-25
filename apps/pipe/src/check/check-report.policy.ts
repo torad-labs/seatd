@@ -11,7 +11,12 @@ import type { Measure, QuestionResult } from "./check-result.types.ts";
 
 const MS_PER_SECOND = 1000;
 const MOST_SAID = 3;
-const VERDICT_WORDS = { passed: "PASS", failed: "FAIL", unanswered: "UNANSWERED" } as const;
+const VERDICT_WORDS = {
+  passed: "PASS",
+  failed: "FAIL",
+  unanswered: "UNANSWERED",
+  notApplicable: "NOT APPLICABLE",
+} as const;
 
 /** What the report says of the run beyond its questions. */
 interface ReportFacts {
@@ -92,9 +97,19 @@ function conversationClause(record: CheckRecord): string {
   return `; its ${name} conversation ${conversation.id} is still in ${name}'s history: ${conversation.reason ?? "no reason recorded"}`;
 }
 
+/** How many of the questions that apply to the agent passed, and how many do not apply. */
+function passedText(questions: readonly QuestionResult[]): string {
+  const asked = questions.filter((question) => question.verdict !== "notApplicable");
+  const passed = asked.filter((question) => question.verdict === "passed").length;
+  let said = `${passed} of ${asked.length} passed`;
+  if (asked.length < questions.length) {
+    said += `, ${questions.length - asked.length} not applicable`;
+  }
+  return said;
+}
+
 function closingLine(facts: ReportFacts): string {
-  const failed = facts.questions.filter((question) => question.verdict !== "passed").length;
-  let said = `${facts.questions.length - failed} of ${facts.questions.length} passed`;
+  let said = passedText(facts.questions);
   if (facts.record.outcome === "notRun") {
     said = `not run: ${facts.record.reason ?? "no reason recorded"}`;
   }
@@ -146,10 +161,9 @@ function answeredAgainLines(input: {
   if (input.isJson) {
     return [JSON.stringify({ answeredAgain: input.folder, questions: input.questions.map(questionJson) })];
   }
-  const passed = input.questions.filter((question) => question.verdict === "passed").length;
   return [
     ...input.questions.map(questionLine),
-    `${passed} of ${input.questions.length} passed; answered again from ${input.folder} with the check data in force now`,
+    `${passedText(input.questions)}; answered again from ${input.folder} with the check data in force now`,
   ];
 }
 

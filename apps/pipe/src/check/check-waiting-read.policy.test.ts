@@ -7,6 +7,7 @@ import type { AgentCheck } from "./check-data.types.ts";
 import builtIn from "./check-defaults.json" with { type: "json" };
 import { answerQuestion } from "./check-questions.policy.ts";
 import type { QuestionResult, ScenarioRun } from "./check-result.types.ts";
+import { NOTHING_SENT } from "./check-send.service.ts";
 import type { Observation, ObservationSource, SentMessage } from "./check-timeline.types.ts";
 
 /*
@@ -104,14 +105,12 @@ function thoughtUntil(end: number): Observation {
 
 function answerOf(timeline: readonly Observation[]): QuestionResult {
   const run: ScenarioRun = {
+    ...NOTHING_SENT,
     name: "midTurnThinking",
     first: FIRST,
-    steered: undefined,
     later: LATER,
-    sendNow: undefined,
     anchorAt: T0 + AT.thinkFrom,
     endAt: T0 + AT.end,
-    stopped: undefined,
   };
   const sorted = timeline.toSorted((one, other) => one.at - other.at);
   return answerQuestion(sorted, { check: CHECK, run });

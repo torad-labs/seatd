@@ -2005,9 +2005,14 @@ them. The questions, for `antigravity` (`agy`):
 | `send-now` | Is Send now on a message already handed over answered at once, and is a later message given without waiting for the turn to end? |
 | `held-at-stop` | When the person presses Stop while the agent holds two messages it has not read, does each run once and show once, with one result for both? |
 | `exit-holding` | When the agent ends while it holds a message it has not read, and is started again, does the message run once and show once, with one result for it? |
+| `model-change-mid-turn` | When the person picks another model while the turn's command runs, is the change taken at once, does the command run once, and does the new model answer the message sent next into that turn? |
+| `model-change-background` | When the person picks another model while a background command runs, is the change taken at once, does the new model answer the next message, and is the command's end still brought up? |
+| `model-change-subagent` | The same while a subagent runs. |
+| `model-change-stop-task` | After the person picks another model and effort while a background command runs, does Desktop's stop end that command, and does the session still answer, as the model and effort picked? |
 
-Each question prints one line: `PASS`, `FAIL` or `UNANSWERED` (the agent did not do what the scenario needed, so the
-question asked nothing), then each measure with its time and bound; a failed measure ends with what the message was
+Each question prints one line: `PASS`, `FAIL`, `UNANSWERED` (the agent did not do what the scenario needed, so the
+question asked nothing) or `NOT APPLICABLE` (the agent has nothing the question is about, which neither passes nor fails
+the run), then each measure with its time and bound; a failed measure ends with what the message was
 waiting behind when its bound ran out. `--json` prints the same as one JSON line.
 
 `turn-ends-at-reply` and `parallel-commands` are also held to *the first message's own turn answered it*, judged from
@@ -2062,6 +2067,18 @@ again on the conversation and gives it the message again. It is judged as `held-
 command started exactly once, Desktop shown it as taken in exactly once, and one result naming it, not an error, with
 the agent's answer shown before it. A run in which the agent read the message before it ended asks nothing. Whether an
 agent started again also reads the copy the one before it kept is not judged.
+
+The four `model-change` questions pick another model with Desktop's own request while the agent has work running, then
+send the next message. The model is the first Desktop was offered when the session opened that is not the one in force
+(the launch's, until a change is answered with success), so no model is named in the check; an agent that offers one
+model is `NOT APPLICABLE`, and is sent nothing. Each request must be answered with success within `answerMs`. A refusal
+fails the question however soon it came, and its words are in the line; the same holds for Send now and for the stop of a
+task. The model that ran the reply after the change is read from the agent's transcript (the check data's
+`stepModelField` names the field of a model step's record), since Desktop being told of the new model does not show which
+one answered; Desktop must be shown the reply under the model picked too. The work must start once, Desktop must be told
+once that it ended as it should, and the agent must speak of the end of background work within `broughtUpMs`.
+`model-change-stop-task` changes the effort with the model, and looks at the run's processes: one runs the command as its
+stop is sent, and none within `stoppedMs` after. Work that had ended before the change asks nothing.
 
 One complete run with agy 1.6.1 took about ten minutes in one conversation, with 19 user messages. Counts and durations vary
 with the agent. The agent

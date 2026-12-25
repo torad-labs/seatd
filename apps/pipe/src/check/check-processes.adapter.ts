@@ -54,6 +54,8 @@ const TERM_GRACE_MS = 7000;
 interface ProcessWatch {
   /** Every process seen under the translator so far. */
   seen(): readonly ProcessRow[];
+  /** Every process of the run that runs now, from a reading of its own. */
+  running(): Promise<readonly ProcessRow[]>;
   /**
    * Ends at once, without the event loop, every process of the run seen so far or under the translator now; answers
    * those still running after, for a forced end that cannot wait.
@@ -277,6 +279,7 @@ function watchProcesses(root: Translator, input: WatchInput): ProcessWatch {
     clearInterval(timer);
     return endEverything({ root, lives, sweep, seen }, exited);
   };
+  const running = async (): Promise<readonly ProcessRow[]> => stillRunning(await sweep(), seen());
   const read = (): readonly ProcessRow[] | undefined => processTableSync(table);
   const endNow = (): EndedNow => {
     clearInterval(timer);
@@ -290,7 +293,7 @@ function watchProcesses(root: Translator, input: WatchInput): ProcessWatch {
     killStillRunning(rows, ours, lives);
     return goneOrLeft(ours, read);
   };
-  return { seen, endNow, endAll };
+  return { seen, running, endNow, endAll };
 }
 
 export type { ProcessWatch };

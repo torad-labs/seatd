@@ -1,7 +1,7 @@
 import { isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 import type { RecordRule } from "./check-data.types.ts";
-import type { Observation, ObservationSource, SentMessage } from "./check-timeline.types.ts";
+import type { Observation, ObservationSource, SentMessage, SentRequest } from "./check-timeline.types.ts";
 
 /*
  * The moments a check's questions are measured between, found in a run's timeline. Desktop's side is Claude's
@@ -122,14 +122,33 @@ function resultAt(timeline: readonly Observation[], after: number): number | und
   });
 }
 
-/** When Desktop's control request was answered. */
-function answeredAt(timeline: readonly Observation[], requestId: string): number | undefined {
+/** When the check, as Desktop, wrote the control request. */
+function requestSentAt(
+  timeline: readonly Observation[],
+  request: SentRequest | undefined,
+): number | undefined {
+  if (request === undefined) {
+    return undefined;
+  }
   return firstAt(timeline, {
+    source: "desktopIn",
+    where: (record: JsonRecord): boolean => record.request_id === request.requestId,
+  });
+}
+
+/** The answer to Desktop's control request. */
+function answerSeen(timeline: readonly Observation[], requestId: string): Observation | undefined {
+  return firstSeen(timeline, {
     source: "desktopOut",
     where: (record: JsonRecord): boolean =>
       record.type === "control_response" &&
       stringField(recordField(record, "response"), "request_id") === requestId,
   });
+}
+
+/** When Desktop's control request was answered. */
+function answeredAt(timeline: readonly Observation[], requestId: string): number | undefined {
+  return answerSeen(timeline, requestId)?.at;
 }
 
 /** When Desktop was shown the message as taken in: its echo, the `isReplay` user line with the message's uuid. */
@@ -144,6 +163,7 @@ function echoAt(timeline: readonly Observation[], message: SentMessage): number 
 export type { Look };
 export {
   answeredAt,
+  answerSeen,
   echoAt,
   firstSeen,
   givenAt,
@@ -152,6 +172,7 @@ export {
   readAt,
   readSeen,
   repliedAt,
+  requestSentAt,
   resultAt,
   sentAt,
 };

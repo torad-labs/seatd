@@ -7,6 +7,7 @@ import type { AgentCheck } from "./check-data.types.ts";
 import builtIn from "./check-defaults.json" with { type: "json" };
 import { answerQuestion } from "./check-questions.policy.ts";
 import type { QuestionResult, ScenarioRun } from "./check-result.types.ts";
+import { NOTHING_SENT } from "./check-send.service.ts";
 import type { Observation, ObservationSource, SentMessage } from "./check-timeline.types.ts";
 
 /*
@@ -126,12 +127,11 @@ function answerOf(timeline: readonly Observation[], isExit = false): QuestionRes
     held = { name: "exitHolding", steered: HELD, later: undefined };
   }
   const run: ScenarioRun = {
+    ...NOTHING_SENT,
     ...held,
     first: FIRST,
-    sendNow: undefined,
     anchorAt: AT.anchor,
     endAt: AT.end,
-    stopped: undefined,
   };
   return answerQuestion(
     timeline.toSorted((one, other) => one.at - other.at),

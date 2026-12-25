@@ -26,6 +26,7 @@
     "forget": ["conversations", "clean", "--yes", "{session}"],
     "read": { "match": { "type": "USER_INPUT" }, "textField": "content" },
     "step": { "match": { "source": "MODEL" } },
+    "stepModelField": "model",
     "backgroundCommand": "sleep 45",
     "backgroundMs": 45000,
     "times": {
@@ -43,7 +44,9 @@
       "afterStepMs": 30000,
       "readAfterUpdateMs": 5000,
       "echoMs": 2000,
-      "answerMs": 3000
+      "answerMs": 3000,
+      "broughtUpMs": 30000,
+      "stoppedMs": 10000
     },
     "next": { "text": "Seatd check {marker}. Reply right now with exactly the word PONG.", "reply": "PONG" },
     "steer": {
@@ -107,6 +110,24 @@
         "anchor": "afterBackground",
         "delayMs": 4000,
         "holdMs": 2000
+      },
+      "changeMidTurn": {
+        "prompt": "Seatd check {marker}. Using your run_command tool, run the shell command `sleep 6 && echo {marker}` once, in the foreground, waiting for its completion. Then reply with exactly the word DONE.",
+        "reply": "DONE",
+        "anchor": "firstCommand",
+        "delayMs": 1500
+      },
+      "changeBackground": {
+        "prompt": "Seatd check {marker}. Using your run_command tool, start the shell command `sleep 25 && echo {marker}` as a BACKGROUND command (do not wait for it and do not check on it). Right after starting it, reply with exactly the word DONE. Later, when you are told that it has finished, say so in one short sentence.",
+        "reply": "DONE"
+      },
+      "changeSubagent": {
+        "prompt": "Seatd check {marker}. Use your invoke_subagent tool once, to start one subagent whose whole task is: run the shell command `sleep 5` with run_command, wait for it to finish, then end with the word FINISHED as its final answer, without using send_message. Do not wait for it: right after starting it, reply with exactly the word DONE. Later, when you are told that it has finished, say so in one short sentence.",
+        "reply": "DONE"
+      },
+      "changeStopTask": {
+        "prompt": "Seatd check {marker}. Using your run_command tool, start the shell command `{background}` as a BACKGROUND command (do not wait for it and do not check on it). Right after starting it, reply with exactly the word DONE.",
+        "reply": "DONE"
       }
     }
   }
