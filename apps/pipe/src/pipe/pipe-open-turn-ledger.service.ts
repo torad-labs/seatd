@@ -28,16 +28,41 @@ import {
  * what a stopped program left open.
  */
 
-/** First-line controls pass through without interception; register their receipts here too. */
-function rememberOnSuccess(ledger: Ledger, line: string, answer: RequestAnswer): void {
+/** Desktop's request `line` goes to the program, which owes it an answer. The same line sent again is one request. */
+function noteAsked(ledger: Ledger, line: string): void {
   const read = seatLineOf(line);
   if (read.kind === "request") {
-    ledger.desktopAsked.set(read.requestId, {
-      ...read,
-      onAccepted: (): void => answer.accept(),
-      onRefused: (): void => answer.refuse?.(),
-    });
+    const open = ledger.desktopAsked.get(read.requestId);
+    const isIdShared = open !== undefined && (open.isIdShared === true || open.line !== line);
+    ledger.desktopAsked.set(read.requestId, { ...read, line, isIdShared });
   }
+}
+
+/**
+ * Tells `answer` what the program makes of `line`, beside whoever asked to be told of it before.
+ * First-line controls pass through without interception; register their receipts here too.
+ */
+function rememberOnSuccess(ledger: Ledger, line: string, answer: RequestAnswer): void {
+  const read = seatLineOf(line);
+  if (read.kind !== "request") {
+    return;
+  }
+  const open = ledger.desktopAsked.get(read.requestId);
+  if (open?.isIdShared === true) {
+    return;
+  }
+  ledger.desktopAsked.set(read.requestId, {
+    ...read,
+    line,
+    onAccepted: (): void => {
+      open?.onAccepted?.();
+      answer.accept();
+    },
+    onRefused: (): void => {
+      open?.onRefused?.();
+      answer.refuse?.();
+    },
+  });
 }
 
 /**
@@ -209,4 +234,4 @@ function readOutput(ledger: Ledger, frame: SeatFrame, read: SeatLine, echoes: Se
   return false;
 }
 
-export { forgetReplayedTurn, readOutput, rememberOnSuccess };
+export { forgetReplayedTurn, noteAsked, readOutput, rememberOnSuccess };

@@ -109,6 +109,10 @@ flowchart LR
   replaced, is not: the replacement starts in the mode before it, unless the request could only
   restrict the session (to plan, or off bypass), which is still asked of the replacement. The mode
   on a replacement's argv is a seed, not a reading of the mode it runs in.
+  The model and effort a replacement runs on follow the answers too: each is the one asked last among those a
+  program accepted, in whatever order the answers came, or the launch's own. One refused, or not answered
+  when the program was replaced, counts for nothing, and the sessions this one starts are told the same
+  (`pipe-accepted-settings.service.ts`).
 
 [Harness profiles](harness-profiles.md) provide program-specific behavior as data, not code.
 See the [CLI reference](cli-reference.md) for the commands that operate on seats.

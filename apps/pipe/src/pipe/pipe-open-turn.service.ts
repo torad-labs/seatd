@@ -19,7 +19,7 @@ import {
   newLedger,
   noteRead,
 } from "./pipe-open-turn-inputs.service.ts";
-import { rememberOnSuccess } from "./pipe-open-turn-ledger.service.ts";
+import { noteAsked, rememberOnSuccess } from "./pipe-open-turn-ledger.service.ts";
 import { type OutputObservers, readChildLine } from "./pipe-open-turn-output.service.ts";
 import {
   endingWords,
@@ -248,10 +248,11 @@ function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTu
     onAccepted: (line: string, answer: RequestAnswer): void => rememberOnSuccess(state.running, line, answer),
     isAsked: (line: string): boolean => isAsked(state.running.desktopAsked, line),
     onControlLine: (line: string, isPassed: boolean): void => {
+      if (isPassed) {
+        noteAsked(state.running, line);
+      }
       const read = seatLineOf(line);
-      if (read.kind === "request" && isPassed) {
-        state.running.desktopAsked.set(read.requestId, read);
-      } else if (read.kind === "response") {
+      if (read.kind === "response") {
         clearRequest(state, read.requestId);
       }
     },

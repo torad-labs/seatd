@@ -1,5 +1,6 @@
 import type { PipeModelSwitch, PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import type { Boundary } from "../translator-drain.policy.ts";
+import type { AcceptedSettings } from "./pipe-accepted-settings.service.ts";
 import type { ModeWatch } from "./pipe-mode-watch.service.ts";
 import type { InitialProgram } from "./pipe-model-switch.policy.ts";
 import type { AttachChildOptions, OpenTurnWatch } from "./pipe-open-turn.service.ts";
@@ -106,7 +107,8 @@ interface SwitchState {
   pendingSignal: string | undefined;
   isAbortedBySignal: boolean;
   activeSwitch: PipeModelSwitch | undefined;
-  activeModel: string | undefined;
+  /** The model and effort the seat's programs accepted, which the start gate reads too. */
+  readonly settings: AcceptedSettings;
   childId: string;
   cancelScope: string | undefined;
   sessionId: string | undefined;
@@ -146,7 +148,6 @@ interface SwapRequest {
 /** The program the seat ran before a swap, and how it ended when stopped. */
 interface PreviousProgram {
   readonly previousSwitch: PipeModelSwitch | undefined;
-  readonly previousModel: string | undefined;
   readonly oldExit: ChildExit;
 }
 

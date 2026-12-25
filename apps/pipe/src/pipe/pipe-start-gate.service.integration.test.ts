@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { mcpReplyLine } from "./_pipe-launch-conformance-helpers.ts";
+import { answerLine, toldOf, untilRead } from "./_pipe-mode-scene.ts";
 import { until } from "./_pipe-scene.ts";
 import {
   desktopControl,
@@ -115,17 +116,37 @@ test("a start that asks for no model and no effort leaves nothing, so no launch 
     expect(leftIn(store)).toEqual([]);
   });
 });
-test("the notice records the asking session's most recent model and effort", async () => {
+test("the notice says the model and effort the program last accepted, not those it refused or has yet to answer", async () => {
   await inAskerScene({ model: FABLE_LAUNCH }, async ({ program, host, store, seen }) => {
-    host.send(`${desktopControl("model-1", { subtype: "set_model", model: OPUS })}\n`);
-    await until(() => program.read?.join("").includes("model-1") === true, "the program read the switch");
-    const flags = { subtype: "apply_flag_settings", settings: { effortLevel: "max" } };
-    host.send(`${desktopControl("effort-1", flags)}\n`);
-    await until(() => program.read?.join("").includes("effort-1") === true, "the program read the effort");
-    program.say(startCall("ask-1", { model: NEON }));
-    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
+    const change = async (id: string, model: string, effort: string): Promise<void> => {
+      const flags = { subtype: "apply_flag_settings", settings: { effortLevel: effort } };
+      host.send(`${desktopControl(`model-${id}`, { subtype: "set_model", model })}\n`);
+      host.send(`${desktopControl(`effort-${id}`, flags)}\n`);
+      await untilRead(program, `effort-${id}`);
+    };
+    const answer = async (id: string, said: "success" | "error"): Promise<void> => {
+      program.say(answerLine(`model-${id}`, said));
+      program.say(answerLine(`effort-${id}`, said));
+      await until(() => toldOf(seen(), `effort-${id}`).length === 1, "Desktop read the answers");
+    };
+    const noticed = async (ask: string): Promise<unknown> => {
+      program.say(startCall(ask, { model: NEON }));
+      await until(() => callsOn(seen(), SESSION_SERVER).at(-1)?.requestId === ask, "Desktop read the call");
+      const notices = kept(store, "n");
+      host.send(`${errorAnswer(ask, "not started")}\n`);
+      await until(() => answersRead(program, ask).length === 1, "Desktop answered the call");
+      return notices;
+    };
+    const launched = [{ askerModel: FABLE_LAUNCH, askerEffort: "high" }];
+    const accepted = [{ askerModel: OPUS, askerEffort: "max" }];
 
-    expect(kept(store, "n")).toMatchObject([{ askerModel: OPUS, askerEffort: "max" }]);
+    await change("1", OPUS, "max");
+    expect(await noticed("ask-1")).toMatchObject(launched);
+    await answer("1", "success");
+    expect(await noticed("ask-2")).toMatchObject(accepted);
+    await change("2", "claude-sonnet-5-5", "low");
+    await answer("2", "error");
+    expect(await noticed("ask-3")).toMatchObject(accepted);
   });
 });
 

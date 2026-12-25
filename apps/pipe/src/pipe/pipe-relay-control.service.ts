@@ -274,7 +274,7 @@ function controlHostOf(state: RelayControlState, actions: RelayControlActions): 
     set initLine(next: Uint8Array | undefined) {
       state.initLine = next;
     },
-    get postInitLines(): Map<string, Uint8Array> {
+    get postInitLines(): ReplayStore["postInitLines"] {
       return state.postInitLines;
     },
     get isFirstLineDone(): boolean {

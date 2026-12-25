@@ -1,5 +1,6 @@
 import { permissionScopeOf } from "../acp/acp-permission-scope.policy.ts";
 import { topLevelStringOf } from "./pipe-json-field.policy.ts";
+import { createLatestAccepted, type LatestAccepted } from "./pipe-latest-accepted.policy.ts";
 import { joined, lineTextOf } from "./pipe-relay-framing.policy.ts";
 
 /*
@@ -28,7 +29,7 @@ const REPLAYED_CONTROL_SUBTYPES: ReadonlySet<string> = new Set([
 interface ReplayStore {
   readonly firstLine: Uint8Array[] | undefined;
   initLine: Uint8Array | undefined;
-  readonly postInitLines: Map<string, Uint8Array>;
+  readonly postInitLines: Map<string, LatestAccepted<Uint8Array>>;
 }
 
 interface ReplayHooks {
@@ -146,10 +147,16 @@ function recordReplayableLine(store: ReplayStore, hooks: ReplayHooks, text: stri
   }
   const stateKey = hooks.replayStateKeyOf?.(text);
   if (stateKey !== undefined) {
+    const kept = store.postInitLines.get(stateKey) ?? createLatestAccepted<Uint8Array>();
+    store.postInitLines.set(stateKey, kept);
+    const hold = kept.ask(line);
     const remember = (): void => {
-      store.postInitLines.delete(stateKey);
-      store.postInitLines.set(stateKey, line);
-      hooks.onRemembered?.(stateKey, text);
+      if (hold()) {
+        // Replayed in the order the kept lines were accepted.
+        store.postInitLines.delete(stateKey);
+        store.postInitLines.set(stateKey, kept);
+        hooks.onRemembered?.(stateKey, text);
+      }
     };
     const afterAcceptance = hooks.afterAcceptance?.();
     if (afterAcceptance === undefined) {
@@ -178,8 +185,11 @@ function collectReplayLines(store: ReplayStore, hooks: ReplayHooks): Uint8Array[
   if (init !== undefined && init.length > 0) {
     replay.push(prepareReplayBytes(hooks, init));
   }
-  for (const stored of store.postInitLines.values()) {
-    replay.push(prepareReplayBytes(hooks, stored));
+  for (const kept of store.postInitLines.values()) {
+    const line = kept.current();
+    if (line !== undefined) {
+      replay.push(prepareReplayBytes(hooks, line));
+    }
   }
   return replay;
 }
