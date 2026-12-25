@@ -157,6 +157,29 @@ describe("a store that fails as the launched program is recorded", () => {
   });
 });
 
+describe("a store that fails before an automatic restoration's program starts", () => {
+  test("fails the launch with nothing started, and releases the name, the slot and the prepared scope", async () => {
+    const unreadable = (): never => {
+      throw new Error("disk I/O error");
+    };
+    const stores = {
+      "whether the restoration is still pending": { isRecoveryPending: unreadable },
+      "the scope it starts in": { isRecoveryPending: () => true, recordRecoveryScope: unreadable },
+    };
+    for (const [asked, recovery] of Object.entries(stores)) {
+      const world = createSeatWorld({ isCapping: true, maxSeats: 1, recovery });
+
+      const failed = await world.seats.spawn(spawnRequest("eli-1", { recoveryAttempt: "attempt-1" }));
+
+      expect(failed, asked).toEqual({ ok: false, error: { kind: "launchFailed", reason: "disk I/O error" } });
+      expect(world.launcher.processes, asked).toEqual([]);
+      expect(world.seats.list(), asked).toEqual([]);
+      expect(world.scopes.running, asked).toEqual([]);
+      await world.spawned(spawnRequest("eli-1"));
+    }
+  });
+});
+
 describe("failed spawn scope cleanup that never succeeds", () => {
   test("a capped launch failure that exhausts retries still frees the name", async () => {
     const world = createSeatWorld({ isCapping: true });
