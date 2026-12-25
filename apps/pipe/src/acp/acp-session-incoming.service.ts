@@ -1,7 +1,7 @@
 import type { AgyConnection } from "./acp.types.ts";
 import { askQuestions } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { notificationFrame } from "./acp-notifications.policy.ts";
+import { warningFrame } from "./acp-notifications.policy.ts";
 import { handlePermissionRequest } from "./acp-permission-request.service.ts";
 import { detachDeadAcpSession, withdrawAgentRequest } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -31,11 +31,7 @@ function takeEffortRefusal(
     // An open says so itself; this one came with a later message, whose change Desktop was told is made.
     tellSettings(state);
     state.deps.writeLine(
-      notificationFrame(state.live.sessionId, state.deps.uuid(), {
-        subtype: "informational",
-        level: "warning",
-        content: `agy did not take effort ${effort}: ${message}`,
-      }),
+      warningFrame(state.live.sessionId, state.deps.uuid(), `agy did not take effort ${effort}: ${message}`),
     );
   }
 }

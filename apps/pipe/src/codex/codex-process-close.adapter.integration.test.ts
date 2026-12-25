@@ -45,10 +45,9 @@ test("closing a wedged codex subprocess escalates from SIGTERM to SIGKILL", asyn
   ]);
   try {
     const started = startCodexProcess(
-      { launch: parseClaudeArgs([]), mcpServers: [] },
+      { cwd: home, launch: parseClaudeArgs([]), mcpServers: [] },
       {
         binary,
-        cwd: home,
         env,
         children,
         closeKillGraceMs: FAST_KILL_GRACE_MS,

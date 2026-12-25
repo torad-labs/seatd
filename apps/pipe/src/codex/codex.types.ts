@@ -27,6 +27,8 @@ import type { NamedTurnId, RunningTurn, StartedTurn, TurnOutcome } from "./codex
  */
 
 interface CodexStartOptions {
+  /** The folder the process runs in: where the session works now, since the one it began in may be gone. */
+  readonly cwd: string;
   readonly launch: ClaudeLaunchArgs;
   readonly mcpServers: readonly AcpMcpServer[];
 }
@@ -130,7 +132,8 @@ interface CodexCommand {
 interface CodexAgent {
   /** What it was last given to do, or its name when Codex gives only that. */
   task: string | undefined;
-  isWorking: boolean;
+  /** The turn it works in, once Codex has said it started; none while it does not work. */
+  turn: StartedTurn | undefined;
 }
 
 /** The models Codex offers, and the one it runs when none is asked for. */
@@ -245,6 +248,8 @@ interface CodexState {
   openedMcp: Map<string, string>;
   /** Changes to be answered once Codex has restarted with them. */
   readonly restartWaiters: RestartWaiter[];
+  /** Codex is being restarted with no message in hand; a message that comes waits until that is over. */
+  isRestarting: boolean;
   restartQuestion: RestartQuestion | undefined;
   restartChoice: RestartChoice | undefined;
   /** The folder Codex works in, which Desktop can move. */
@@ -269,7 +274,7 @@ interface CodexState {
    * person stops one, so it always mirrors the stopped messages at the transcript's end.
    */
   stoppedAhead: JsonRecord[];
-  /** Messages the person stopped while no Codex could be started, so not yet recorded; recorded once one is. */
+  /** Messages the person stopped with no Codex open to record them through; recorded once one is. */
   readonly stoppedUnrecorded: StoppedUnrecorded[];
   /**
    * Desktop's messages taken into the queue before the session had an id of its own to say (`--continue`, whose id

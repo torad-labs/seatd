@@ -18,8 +18,14 @@ import { sendOwedStop } from "./codex-interrupt.service.ts";
 import { itemShownOf } from "./codex-items.policy.ts";
 import type { LiveLine } from "./codex-live-line.service.ts";
 import { loggedNoticeLineOf, type NoticeDecision, noticeDecisionOf } from "./codex-notifications.policy.ts";
+import type { StartedTurn } from "./codex-running-turn.policy.ts";
 import { planToldOf, settingsToldOf } from "./codex-told.policy.ts";
-import { completeNamedTurn, markTurnStarted, noteTurnError } from "./codex-turn-completion.service.ts";
+import {
+  completeNamedTurn,
+  markTurnStarted,
+  noteTurnError,
+  startedAgentTurnOf,
+} from "./codex-turn-completion.service.ts";
 import { turnOutcomeOf } from "./codex-turn-outcomes.policy.ts";
 import { codexUsageOf, contextTokensOf } from "./codex-usage.policy.ts";
 
@@ -100,8 +106,8 @@ function noteError(state: CodexLineState, line: LiveLine): void {
   }
 }
 
-function readAgentTurn(state: CodexLineState, line: LiveLine, isWorking: boolean): void {
-  if (noteAgentTurn(line.live, stringField(line.params, "threadId"), isWorking)) {
+function readAgentTurn(state: CodexLineState, line: LiveLine, turn: StartedTurn | undefined): void {
+  if (noteAgentTurn(line.live, stringField(line.params, "threadId"), turn)) {
     // A restart may wait for the subagent, or have to ask about it (`codex-restart.service.ts`).
     state.wake();
   }
@@ -114,7 +120,7 @@ function startNamedTurn(state: CodexLineState, line: LiveLine): void {
     state.deps.log("seatd-pipe --codex: ignoring a turn start that names no turn");
     return;
   }
-  readAgentTurn(state, line, true);
+  readAgentTurn(state, line, startedAgentTurnOf(turnId));
   markTurnStarted(state, turnId);
   sendOwedStop(state, line.live);
 }
@@ -125,7 +131,7 @@ function endNamedTurn(state: CodexLineState, line: LiveLine): void {
     state.deps.log("seatd-pipe --codex: ignoring a turn completion that names no turn");
     return;
   }
-  readAgentTurn(state, line, false);
+  readAgentTurn(state, line, undefined);
   if (state.activeTurnId?.value === turnId) {
     releaseCommands(line.live);
   }

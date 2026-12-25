@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { waitUntil } from "../acp/_acp-wait.ts";
+import { THREAD_ID } from "./_codex-restart-fake.ts";
 import {
   AGENT_ID,
   answer,
@@ -27,12 +28,12 @@ import {
   lastCodex,
   openRestartWorld,
   runTurn,
-  THREAD_ID,
 } from "./_codex-restart-world.ts";
 
 /*
  * A change to a Codex session's connectors while a command still runs, or a subagent still works, that restarting
- * Codex would end: it is made once that ended, or once the person chose to end it.
+ * Codex would end: it is made once that ended, or once the person chose to end it. How what runs is then ended is
+ * `codex-restart-end.service.test.ts`.
  */
 
 test("with a command still running the person is asked once, and Wait restarts Codex when it ends", async () => {
@@ -72,20 +73,6 @@ test("the question goes when the command ends unanswered, and when the change is
   endCommand(world);
   await waitUntil(() => world.started.length === 2, "Codex restarted once the command ended");
   expect(wasWithdrawn(world, second)).toBe(true);
-  await closeWorld(world);
-});
-
-test("Restart now ends the running command, says so, and makes the change", async () => {
-  const world = await openRestartWorld();
-  await leaveCommandRunning(world);
-  const first = lastCodex(world);
-  await ask(world, { subtype: "mcp_toggle", serverName: "one", enabled: false });
-  answer(world, await questionAfter(world), "Restart now");
-  await waitUntil(() => world.started.length === 2, "Codex restarted");
-  expect(first.calls.some((call) => call.method === "thread/backgroundTerminals/terminate")).toBe(true);
-  expect(world.emitted.filter((line) => line.subtype === "task_notification")).toHaveLength(1);
-  expect((await runTurn(world, "Go on")).threadId).toBe(THREAD_ID);
-  expect(startedWith(world)).toEqual([["desk", "one"], ["desk"]]);
   await closeWorld(world);
 });
 
@@ -153,17 +140,5 @@ test("a subagent still working after its turn is named in the question, and Code
   await waitUntil(() => world.started.length === 2, "Codex restarted once the subagent was done");
   expect(wasWithdrawn(world, question)).toBe(true);
   expect((await runTurn(world, "Go on")).threadId).toBe(THREAD_ID);
-  await closeWorld(world);
-});
-
-test("Restart now ends a working subagent with the command it runs", async () => {
-  const world = await openRestartWorld();
-  await leaveAgentWorking(world, "Rewrite the parser");
-  startCommand(world, { ...BUILD, threadId: AGENT_ID });
-  await ask(world, setServers({ desk: DESK }));
-  const running = world.started[0]?.commands;
-  answer(world, await questionAfter(world), "Restart now");
-  await waitUntil(() => world.started.length === 2, "Codex restarted");
-  expect(running?.size).toBe(0);
   await closeWorld(world);
 });

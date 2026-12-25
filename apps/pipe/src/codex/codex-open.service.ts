@@ -12,7 +12,7 @@ import { tellUntoldQueued } from "./codex-command-lifecycle.service.ts";
 import { forwardSdkToDesktop } from "./codex-events.service.ts";
 import { drainCodexIncoming } from "./codex-incoming.service.ts";
 import { codexBridgeReshapeOf } from "./codex-mcp-reshape.policy.ts";
-import { codexMcpRowsOf, isMcpChangeOwed, mcpToOpenOf, wantedMcpOf } from "./codex-mcp-servers.policy.ts";
+import { codexMcpRowsOf, mcpToOpenOf, wantedMcpOf } from "./codex-mcp-servers.policy.ts";
 import { owedOnOpenOf } from "./codex-owed.policy.ts";
 import type { CodexPlace } from "./codex-permission.policy.ts";
 import {
@@ -21,12 +21,9 @@ import {
   desktopCodexModelOf,
   upstreamCodexModelOf,
 } from "./codex-protocol.policy.ts";
-import {
-  answerRestartWaiters,
-  askToRestart,
-  endCodexToRestart,
-  isRestartDue,
-} from "./codex-restart.service.ts";
+import { answerRestartWaiters, askToRestart, isRestartDue } from "./codex-restart.service.ts";
+import { endCodexToRestart } from "./codex-restart-end.service.ts";
+import { recordUnrecordedStops } from "./codex-stopped.service.ts";
 import { openCodexThread } from "./codex-thread.service.ts";
 
 /*
@@ -178,6 +175,7 @@ async function openCodex(state: CodexState): Promise<LiveCodex | undefined> {
   const openedMcp = mcpToOpenOf(state);
   const mcpServers = await prepareCodexMcp(state);
   const started = await state.deps.startCodex({
+    cwd: state.cwd,
     launch: state.deps.launch,
     mcpServers: agyMcpServersOf(mcpServers, state.bridge),
   });
@@ -239,27 +237,32 @@ async function ensureLiveCodex(state: CodexState): Promise<LiveCodex | undefined
     }
     await endCodexToRestart(state, state.live);
   }
-  const live = await openCodex(state);
-  if (live === undefined || !isMcpChangeOwed(state)) {
-    answerRestartWaiters(state);
-  }
-  return live;
+  return await openCodex(state);
 }
 
 /**
  * With nothing left to run: restarts Codex if a change is due, until it holds the latest one, and otherwise asks about
- * the work a change waits for. With no Codex running, one is started only for a change whose answer waits for it.
+ * the work a change waits for. With no Codex running, one is started only for a change whose answer waits for it. Every
+ * change that waits is answered by the end of it, one Desktop closed its input on included.
  */
 async function settleCodexRestart(state: CodexState): Promise<void> {
   if (state.isDesktopInputClosed) {
+    answerRestartWaiters(state);
     return;
   }
   if (isRestartDue(state) && (state.live !== undefined || state.restartWaiters.length > 0)) {
+    state.isRestarting = true;
+    let live: LiveCodex | undefined;
     try {
-      await ensureLiveCodex(state);
+      live = await ensureLiveCodex(state);
+      if (live !== undefined) {
+        await recordUnrecordedStops(state, live);
+      }
     } catch (error: unknown) {
       state.unusableReason = describeError(error);
       state.deps.log(`seatd-pipe --codex: restarting codex failed: ${state.unusableReason}`);
+    }
+    if (live === undefined) {
       answerRestartWaiters(state);
       return;
     }

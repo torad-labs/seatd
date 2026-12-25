@@ -1,17 +1,8 @@
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
-import {
-  beginTurn,
-  commandNotice,
-  endTurn,
-  lastCodex,
-  lastStarted,
-  notice,
-  type RestartWorld,
-  type RunningCommand,
-  THREAD_ID,
-} from "./_codex-restart-world.ts";
+import { commandNotice, notice, type RunningCommand, runCommand, THREAD_ID } from "./_codex-restart-fake.ts";
+import { beginTurn, endTurn, lastCodex, lastStarted, type RestartWorld } from "./_codex-restart-world.ts";
 
 /*
  * What a Codex leaves running after a turn, a change to its connectors, and the question the person is asked when the
@@ -85,9 +76,7 @@ function wasWithdrawn(world: RestartWorld, question: JsonRecord): boolean {
 }
 
 function startCommand(world: RestartWorld, command: RunningCommand): void {
-  const { codex, commands } = lastStarted(world);
-  commands.set(command.processId, command);
-  codex.emit(commandNotice("item/started", command, { status: "inProgress" }));
+  runCommand(lastStarted(world), command);
 }
 
 /** A turn that leaves `command`, or `npm run dev`, running. */

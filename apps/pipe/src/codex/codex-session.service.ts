@@ -14,6 +14,7 @@ import { stopRunningTurn } from "./codex-interrupt.service.ts";
 import { settleCodexRestart } from "./codex-open.service.ts";
 import { CODEX_DEFAULT_CONTEXT_WINDOW } from "./codex-protocol.policy.ts";
 import { dispatchCodexControl, serveQueuedCodexControl } from "./codex-request-dispatch.service.ts";
+import { withdrawRestartQuestion } from "./codex-restart.service.ts";
 import { sendCodexMessageNowByUuid } from "./codex-send-now.service.ts";
 import { handleCodexControlResponse } from "./codex-session-controls.service.ts";
 import { emitTurnError, runCodexUserTurn } from "./codex-user-turn.service.ts";
@@ -134,6 +135,7 @@ function createCodexState(deps: CodexSessionDeps): CodexState {
     mcpOff: new Set(),
     openedMcp: new Map(),
     restartWaiters: [],
+    isRestarting: false,
     restartQuestion: undefined,
     restartChoice: undefined,
     cwd: deps.cwd,
@@ -175,6 +177,7 @@ function closeDesktop(state: CodexState): void {
   state.isDesktopInputClosed = true;
   dropApprovals(state);
   settlePendingMcp(state);
+  withdrawRestartQuestion(state);
 }
 
 function stopOnSignal(state: CodexState): void {
@@ -217,20 +220,25 @@ async function runCodexSession(deps: CodexSessionDeps, inputLines: AsyncIterable
   let drainTask: Promise<void> | undefined;
   // Asked for while a run was on, which may have been past looking at what changed.
   let isAnotherOwed = false;
+  const drain = async (): Promise<void> => {
+    isAnotherOwed = false;
+    await runNextCodexAction(state);
+    state.isRestarting = false;
+    if (isAnotherOwed || state.queued.length > 0) {
+      await drain();
+      return;
+    }
+    drainTask = undefined;
+    if (state.deps.shutdown?.aborted !== true) {
+      answerDrains(state);
+    }
+  };
   const kick = (): void => {
     if (drainTask !== undefined) {
       isAnotherOwed = true;
       return;
     }
-    isAnotherOwed = false;
-    drainTask = runNextCodexAction(state).finally(() => {
-      drainTask = undefined;
-      if (isAnotherOwed || state.queued.length > 0) {
-        kick();
-      } else if (state.deps.shutdown?.aborted !== true) {
-        answerDrains(state);
-      }
-    });
+    drainTask = drain();
   };
   state.wake = kick;
   try {

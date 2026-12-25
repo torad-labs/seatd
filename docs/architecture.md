@@ -142,7 +142,8 @@ no JSON end no turn and dismiss no question. The launcher decides this on the de
 spelled, for every launch, with `fleet-v1` or without (`pipe-result.policy.ts`); the turn ledger hears first, then
 the open questions. Another message's result leaves the running turn open and its questions too, and a question or
 permission a subagent asked (`agent_id`) outlives the turn, as a background subagent does: only its answer, the
-program's cancellation or the program's replacement closes it.
+program's cancellation or the program's replacement closes it. So does one the program asked with no turn running, as
+the Codex translator asks whether to restart Codex.
 What the session has used is counted from the facts the same lines were read into, by the same
 rule and the same meter as a managed pipe's (`metering-v2`), and reported with the ledger's word on whether a turn
 is open (`pipe-fleet-report.service.ts`). A
@@ -413,7 +414,8 @@ for that turn; a request waits only when it is queued, and then holds the messag
 until it is answered. Send now, and a message sent at priority "now", is decided by
 `codex-send-now.policy.ts` from the phase the session is in (not initialized, Codex starting, the
 moment before the message starts, a turn running, the ended turn being
-recorded, idle with or without waiting work) and where the message stands (being given, next,
+recorded, Codex restarting with a message waiting, idle with or without waiting work) and where the
+message stands (being given, next,
 behind messages only, behind a request, unknown). It is answered `applied` only when the message
 becomes the next one Codex is given; a running turn is stopped for it, and a message still being
 prepared is stopped as soon as Codex names its own turn. A message that would
@@ -422,7 +424,9 @@ decided by the same phases (`codex-stop.policy.ts`): a running turn is stopped, 
 Code ends a stopped turn (`acp-stop-reason.policy.ts`): an `error_during_execution` result with
 `errors` starting `[ede_diagnostic]`, `terminal_reason` `aborted_tools` or `aborted_streaming`, and stop
 reason `cancelled`. A message being prepared (Codex starting, the moment before its
-turn) is answered cancelled at once and is never given to Codex as a turn. Codex receives history and new input in one visible, interruptible turn.
+turn) is answered cancelled at once and is never given to Codex as a turn; while Codex is restarted
+between turns, so is the next message waiting. Codex receives history and new input in one visible,
+interruptible turn.
 After the history, the next turn carries any stopped message, marked `[Request interrupted by
 user]` as Claude Code marks one, so Codex's conversation holds what Desktop shows. With nothing
 running Stop changes nothing. Until the stop a Send now owes is sent, which is once Codex names the
@@ -434,7 +438,8 @@ A Codex session takes changes to its folders and connectors while it runs. Codex
 with a turn, so a moved working folder (`set_cwd`), one more folder (`add_directory`, or
 `--add-dir` at launch) and the folders of a permissions write go out with the next `turn/start`,
 once, as a permission mode's sandbox does (`codex-session-folders.service.ts`). The transcript
-stays where the session began. Codex takes its MCP servers only as launch flags, so
+stays where the session began. Codex itself is started in the folder the session works in then, since
+the one it began in may be gone. Codex takes its MCP servers only as launch flags, so
 `mcp_set_servers`, `mcp_reconnect` and `mcp_toggle` change what the session holds and Codex is
 restarted on the same thread (`codex-restart.service.ts`). What it is owed is the difference
 between the servers held and those the running Codex was opened with
@@ -445,8 +450,14 @@ new Codex is opened only once the old one has gone, and a command left running, 
 still working, would end with it. Then the change waits for them to end, and the person is asked,
 as an `AskUserQuestion` that names them, whether to end them and restart now. "Restart now" ends
 only what the question named: if Codex runs something else by then, the person is asked again.
-"Wait" holds for that change, and a later one asks again. A change that can be made at once is
-answered when the new Codex is open, or with why it could not be.
+"Wait" holds for that change, and a later one asks again. Ending goes in rounds
+(`codex-restart-end.service.ts`): the working subagents are interrupted first, as each could start
+another command, then the commands are ended, and one that started meanwhile takes another round, up
+to a fixed number. A command not seen to end is told to the person, in its task's row or as a
+warning. An approval still open is declined and its card withdrawn, as its Codex is gone. A change
+that can be made at once is answered when the new Codex is open, or with why it could not be; one
+that a message or the end of Desktop's input overtakes is answered then, as held. The open question
+is withdrawn when Desktop closes its input.
 
 For MCP Apps, a Gemini session advertises page reads and UI metadata in both initializations; a
 Codex session does not. Only a tool listed on the session's active SDK or opted-in HTTP route can
@@ -502,7 +513,13 @@ that is not a permission write is refused whole. A refusal names what it did not
 the permission kinds, and whether a kind or a rule inside an accepted kind was refused. It gives
 names only, sorted, cut and capped; stripping can make two keys print alike, so the list is not a
 count of distinct keys. No rule text, folder or setting value is in the reply, because Desktop logs
-it. The bridge does not turn a suggestion into a saved rule or a standing grant for a single approval.
+it. Codex enforces no permission rule, so of a permission write it takes the folders, whatever rules
+come with them (`applyCodexPermissions`). `allow` rules alone are answered as success: without them
+Codex only asks more. A write with a `deny` or `ask` rule is answered with an error that names those
+kinds as not in force and says the folders were applied, because Desktop takes a success as its deny
+rules holding, and on an error leaves a mode that asks nothing.
+
+The bridge does not turn a suggestion into a saved rule or a standing grant for a single approval.
 
 ## Workspace layout
 

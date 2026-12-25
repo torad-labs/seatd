@@ -6,23 +6,15 @@ import {
   controlOk,
 } from "../acp/acp-control-frames.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
-import type {
-  CodexAsked,
-  CodexCommand,
-  CodexState,
-  LiveCodex,
-  RestartChoice,
-  RestartQuestion,
-} from "./codex.types.ts";
-import { endLeftCommand, runningWorkOf, terminateCommand } from "./codex-background.service.ts";
-import { settlePendingMcp } from "./codex-events.service.ts";
+import type { CodexAsked, CodexState, RestartChoice, RestartQuestion } from "./codex.types.ts";
+import { runningWorkOf } from "./codex-background.service.ts";
 import { isMcpChangeOwed, mcpChangeOf } from "./codex-mcp-servers.policy.ts";
 
 /*
  * Restarting Codex for a change it takes only as it starts, which is its MCP servers: the running Codex is ended and
  * the same thread is opened in a new one (`ensureLiveCodex`), never while a turn runs. Codex lets only one process
  * have a thread, so the new one is opened once the old one is gone, and a command or a subagent the old one still runs
- * would end with it. So with such work running the change waits for it to end, and the person is asked whether to end
+ * would end with it (`codex-restart-end.service.ts`). So with such work running the change waits for it to end, and the person is asked whether to end
  * it and restart now. "Restart now" is for the work the question named: with other work running since, they are asked
  * again. "Wait" is for the change they were asked about: a later one asks again. What the session holds meanwhile says
  * so: the server is `pending` in Connectors.
@@ -83,6 +75,11 @@ function withdrawRestartQuestion(state: CodexState): void {
     state.deps.writeLine(controlCancelRequest(state.restartQuestion.requestId));
   }
   state.restartQuestion = undefined;
+}
+
+/** The question and its answer are for what Codex ran and the change it was owed: with either gone, so are they. */
+function forgetRestartQuestion(state: CodexState): void {
+  withdrawRestartQuestion(state);
   state.restartChoice = undefined;
 }
 
@@ -100,14 +97,14 @@ function isAsked(state: CodexState, running: ReadonlyMap<string, string>): boole
 function askToRestart(state: CodexState): void {
   const { live } = state;
   if (live === undefined || !isMcpChangeOwed(state)) {
-    withdrawRestartQuestion(state);
+    forgetRestartQuestion(state);
     return;
   }
   const running = runningWorkOf(live);
   if (running.size > 0 && isAsked(state, running)) {
     return;
   }
-  withdrawRestartQuestion(state);
+  forgetRestartQuestion(state);
   if (running.size === 0) {
     return;
   }
@@ -139,36 +136,12 @@ function settleRestartQuestion(state: CodexState, { named }: RestartQuestion, re
   state.wake();
 }
 
-async function endForRestart(live: LiveCodex, command: CodexCommand): Promise<void> {
-  if (command.task === undefined) {
-    // A subagent started it between the session's turns, so it is no task of Desktop's.
-    await terminateCommand(live, command);
-    return;
-  }
-  await endLeftCommand(live, command, command.task);
-  if ([...live.commands.values()].includes(command)) {
-    const summary = "Codex was restarted while the command ran, and it could not be seen to end";
-    live.drawer.completeExternalTask(command.task, { status: "unreported", summary });
-  }
-}
-
-/** Ends the running Codex so that its thread can be opened in a new one, and waits until it is gone. */
-async function endCodexToRestart(state: CodexState, live: LiveCodex): Promise<void> {
-  withdrawRestartQuestion(state);
-  await Promise.all([...live.commands.values()].map((command) => endForRestart(live, command)));
-  settlePendingMcp(state);
-  await live.drawer.flushTranscript();
-  live.drawer.close();
-  state.live = undefined;
-  live.connection.close();
-  await live.connection.exited;
-}
-
 export {
   answerOnceRestarted,
   answerRestartWaiters,
   askToRestart,
-  endCodexToRestart,
+  forgetRestartQuestion,
   isRestartDue,
   settleRestartQuestion,
+  withdrawRestartQuestion,
 };

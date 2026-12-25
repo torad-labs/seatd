@@ -43,6 +43,9 @@ function codexPhaseOf(state: CodexState): SendNowPhase {
   if (!state.hasAnsweredInitialize) {
     return "not-initialized";
   }
+  if (state.isRestarting && state.queued.some((entry) => entry.kind === "user")) {
+    return "codex-restarting";
+  }
   if (state.queued.length > 0) {
     return "idle-with-queue";
   }

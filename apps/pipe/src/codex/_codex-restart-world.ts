@@ -2,122 +2,42 @@ import { controlLine, createLineStream, findControlReply, type LineStream } from
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { AcpSessionMapping, JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
-import { arrayField, isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
+import { arrayField, isJsonRecord, recordField } from "../acp/acp-json.policy.ts";
 import type { FakeCodex } from "./_codex-fake-server.ts";
-import { createFakeCodex } from "./_codex-fake-server.ts";
+import {
+  type Lock,
+  notice,
+  type RestartFakes,
+  type StartedCodex,
+  startFakeCodex,
+} from "./_codex-restart-fake.ts";
+import type { Gate } from "./_codex-send-now-world.ts";
 import type { CodexSessionDeps, CodexStartOptions } from "./codex.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 
 /*
- * A Codex session whose Codex can be restarted, driven as Desktop drives it. Each start is a new fake app-server, and
- * they share one thread as real ones do: Codex refuses a thread to a process while another still has it (codex-cli
- * 0.170.0, "already has an active writer"), so a Codex opened before the last one has gone gets a new thread instead.
+ * A Codex session whose Codex can be restarted (`_codex-restart-fake.ts`), driven as Desktop drives it.
  */
 
-const THREAD_ID = "thread-1";
-
-/** A command Codex runs, by its step, and the thread that runs it. */
-interface RunningCommand {
-  readonly id: string;
-  readonly command: string;
-  readonly processId: string;
-  readonly threadId: string;
-}
-
-interface StartedCodex {
-  readonly codex: FakeCodex;
-  /** The commands it runs, by their terminal. */
-  readonly commands: Map<string, RunningCommand>;
-  /** The names of the MCP servers it was started with. */
-  readonly servers: readonly string[];
-}
-
-interface RestartWorld {
-  readonly started: StartedCodex[];
+interface RestartWorld extends RestartFakes {
   readonly emitted: JsonRecord[];
   readonly stdin: LineStream;
   readonly running: Promise<void>;
   /** The folders there are; any other path names none. */
   readonly folders: Set<string>;
+  /** The lines of the session's transcript. */
+  readonly transcript: string[];
   /** Codex cannot be started while this is set, for the reason it gives. */
   failure: string | undefined;
-}
-
-interface Lock {
-  holder: FakeCodex | undefined;
-}
-
-function answerThread(lock: Lock, codex: FakeCodex, isResume: boolean): ReturnType<typeof threadNamed> {
-  if (isResume && lock.holder !== undefined) {
-    return { kind: "refused", code: -32_600, message: `thread ${THREAD_ID} already has an active writer` };
-  }
-  if (lock.holder !== undefined) {
-    return threadNamed("thread-of-its-own");
-  }
-  lock.holder = codex;
-  return threadNamed(THREAD_ID);
-}
-
-function threadNamed(
-  id: string,
-):
-  | { readonly kind: "result"; readonly result: JsonRecord }
-  | { readonly kind: "refused"; readonly code: number; readonly message: string } {
-  return { kind: "result", result: { thread: { id } } };
-}
-
-function startFakeCodex(
-  lock: Lock,
-  at: number,
-): Pick<StartedCodex, "codex" | "commands"> & { connection: FakeCodex["connection"] } {
-  let turns = 0;
-  const commands: StartedCodex["commands"] = new Map();
-  const codex = createFakeCodex((method, params, self) => {
-    if (method === "thread/start" || method === "thread/resume") {
-      return answerThread(lock, self, method === "thread/resume");
-    }
-    if (method === "turn/start") {
-      turns += 1;
-      return { kind: "result", result: { turn: { id: `codex-${at}-turn-${turns}` } } };
-    }
-    if (method === "config/read") {
-      return { kind: "result", result: { config: {} } };
-    }
-    if (method === "thread/backgroundTerminals/terminate") {
-      // As Codex does, it ends only a command of the thread it is asked for.
-      const command = commands.get(stringField(params, "processId") ?? "");
-      const isIts = command !== undefined && command.threadId === stringField(params, "threadId");
-      if (isIts) {
-        commands.delete(command.processId);
-        self.emit(commandNotice("item/completed", command, { status: "failed", exitCode: -1 }));
-      }
-      return { kind: "result", result: { terminated: isIts } };
-    }
-    return { kind: "result", result: {} };
-  });
-  // Codex goes some time after it is told to, and holds its thread until then.
-  const exited = codex.connection.exited.then(async () => {
-    await Bun.sleep(1);
-    lock.holder = undefined;
-  });
-  return { codex, commands, connection: { ...codex.connection, exited } };
-}
-
-function notice(method: string, params: JsonRecord): JsonRecord {
-  return { jsonrpc: "2.0", method, params };
-}
-
-function commandNotice(method: string, command: RunningCommand, end: JsonRecord): JsonRecord {
-  const { threadId, ...step } = command;
-  return notice(method, { threadId, item: { ...step, type: "commandExecution", ...end } });
+  /** A Codex being started waits here. */
+  opening: Gate | undefined;
 }
 
 function depsOf(world: Omit<RestartWorld, "running">, args: readonly string[]): CodexSessionDeps {
   let seq = 0;
   const lock: Lock = { holder: undefined };
   const mappings = new Map<string, AcpSessionMapping>();
-  const transcript: string[] = [];
   return {
     cwd: "/work/first",
     home: "/home/person",
@@ -131,20 +51,21 @@ function depsOf(world: Omit<RestartWorld, "running">, args: readonly string[]): 
     writeLine: (line: JsonRecord): unknown => world.emitted.push(line),
     log: (): void => undefined,
     realFolderOf: (path: string): string | undefined => [...world.folders].find((folder) => folder === path),
-    startCodex: ({ mcpServers }: CodexStartOptions): ReturnType<CodexSessionDeps["startCodex"]> => {
+    startCodex: async ({ mcpServers }: CodexStartOptions): ReturnType<CodexSessionDeps["startCodex"]> => {
       if (world.failure !== undefined) {
-        return Promise.resolve({ connection: undefined, reason: world.failure });
+        return { connection: undefined, reason: world.failure };
       }
-      const { codex, commands, connection } = startFakeCodex(lock, world.started.length + 1);
+      const { codex, commands, connection } = startFakeCodex(lock, world);
       world.started.push({ codex, commands, servers: mcpServers.map((server) => server.name) });
-      return Promise.resolve({ connection, reason: "" });
+      await world.opening?.wait();
+      return { connection, reason: "" };
     },
     startSdkBridge: () =>
       Promise.resolve({ urlPrefix: "http://127.0.0.1:1/mcp", token: "t", close: (): void => undefined }),
     openTranscript: () => ({
-      readExisting: () => Promise.resolve(transcript.join("\n")),
+      readExisting: () => Promise.resolve(world.transcript.join("\n")),
       appendLine: (line: string): Promise<void> => {
-        transcript.push(line.trimEnd());
+        world.transcript.push(line.trimEnd());
         return Promise.resolve();
       },
     }),
@@ -163,14 +84,19 @@ const EXTERNAL = { command: "/usr/bin/env", args: ["one"] };
 
 /** A session that answered `initialize` with Desktop's own server `desk` and the external one `one`. */
 async function openRestartWorld(args: readonly string[] = []): Promise<RestartWorld> {
-  const parts = {
+  const world: RestartWorld = {
     started: [],
     emitted: [],
     stdin: createLineStream(),
     folders: new Set<string>(),
+    transcript: [],
     failure: undefined,
+    opening: undefined,
+    ending: undefined,
+    terminalEnd: "ended",
+    next: undefined,
+    running: Promise.resolve(),
   };
-  const world: RestartWorld = { ...parts, running: Promise.resolve() };
   const running = runCodexSession(depsOf(world, args), world.stdin.iterable);
   const opened = Object.assign(world, { running });
   await ask(opened, { subtype: "initialize", sdkMcpServers: ["desk"], mcpServers: { one: EXTERNAL } });
@@ -249,19 +175,16 @@ async function closeWorld(world: RestartWorld): Promise<void> {
   await world.running;
 }
 
-export type { RestartWorld, RunningCommand };
+export type { RestartWorld };
 export {
   ask,
   beginTurn,
   closeWorld,
-  commandNotice,
   connectors,
   EXTERNAL,
   endTurn,
   lastCodex,
   lastStarted,
-  notice,
   openRestartWorld,
   runTurn,
-  THREAD_ID,
 };

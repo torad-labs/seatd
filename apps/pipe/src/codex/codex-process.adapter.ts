@@ -45,7 +45,6 @@ function startCodexProcess(
   start: CodexStartOptions,
   options: {
     readonly binary: string;
-    readonly cwd: string;
     readonly env: Readonly<Record<string, string | undefined>>;
     readonly children: Set<CodexProcess>;
     readonly closeKillGraceMs?: number | undefined;
@@ -59,7 +58,7 @@ function startCodexProcess(
   try {
     proc = Bun.spawn({
       cmd,
-      cwd: options.cwd,
+      cwd: start.cwd,
       env: { ...stripChildCredentials(options.env), ...mcpLaunch.env },
       stdin: "pipe",
       stdout: "pipe",
@@ -199,7 +198,6 @@ function sessionDeps(
       return Promise.resolve(
         startCodexProcess(start, {
           binary: bridge.binary,
-          cwd,
           env: Bun.env,
           children: options.resources.children,
         }),

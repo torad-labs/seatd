@@ -80,4 +80,9 @@ function notificationFrame(sessionId: string, uuid: string, event: JsonRecord): 
   return { type: "system", ...event, uuid, ...wireObject([["session_id", sessionId]]) };
 }
 
-export { isToldLine, notificationFrame, planField, sessionFieldsOf, settingsField, toldFrame };
+/** A warning Desktop shows the person in the conversation. */
+function warningFrame(sessionId: string, uuid: string, content: string): JsonRecord {
+  return notificationFrame(sessionId, uuid, { subtype: "informational", level: "warning", content });
+}
+
+export { isToldLine, notificationFrame, planField, sessionFieldsOf, settingsField, toldFrame, warningFrame };

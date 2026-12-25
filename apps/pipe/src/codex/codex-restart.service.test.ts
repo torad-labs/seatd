@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
+import { THREAD_ID } from "./_codex-restart-fake.ts";
 import { DESK, setServers, startedWith, TWO } from "./_codex-restart-work.ts";
 import {
   ask,
@@ -11,7 +12,6 @@ import {
   endTurn,
   openRestartWorld,
   runTurn,
-  THREAD_ID,
 } from "./_codex-restart-world.ts";
 
 /*

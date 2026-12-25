@@ -2,6 +2,7 @@ import type { JsonRecord } from "../acp/acp.types.ts";
 import { controlError, controlOk } from "../acp/acp-control-frames.policy.ts";
 import { arrayField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexAgent, CodexCommand, CodexState, LiveCodex, TerminalEnd } from "./codex.types.ts";
+import type { StartedTurn } from "./codex-running-turn.policy.ts";
 
 /*
  * What Codex goes on running after the turn that started it: commands and subagents.
@@ -16,9 +17,9 @@ import type { CodexAgent, CodexCommand, CodexState, LiveCodex, TerminalEnd } fro
  */
 
 const NOT_STOPPED: Readonly<Record<Exclude<TerminalEnd, "ended">, string>> = {
-  refused: "stop_task: Codex says the command is no longer running",
-  running: "stop_task: the command was ended by force and is still running",
-  unseen: "stop_task: Codex says it ended the command, but its processes could not be seen to be gone",
+  refused: "Codex says the command is no longer running",
+  running: "the command was ended by force and is still running",
+  unseen: "Codex says it ended the command, but its processes could not be seen to be gone",
 };
 
 const TASK_LIMIT = 120;
@@ -34,7 +35,7 @@ function noteCommandStarted(live: LiveCodex, threadId: string | undefined, step:
 }
 
 function agentOf(live: LiveCodex, threadId: string): CodexAgent {
-  const agent = live.agents.get(threadId) ?? { task: undefined, isWorking: false };
+  const agent = live.agents.get(threadId) ?? { task: undefined, turn: undefined };
   live.agents.set(threadId, agent);
   return agent;
 }
@@ -52,12 +53,16 @@ function noteAgentTask(live: LiveCodex, step: JsonRecord): void {
   }
 }
 
-/** Notes that a turn of `threadId` started or is over. True when it is a subagent's turn. */
-function noteAgentTurn(live: LiveCodex, threadId: string | undefined, isWorking: boolean): boolean {
+/** Notes the `turn` that `threadId` started, or that its turn is over. True when it is a subagent's turn. */
+function noteAgentTurn(
+  live: LiveCodex,
+  threadId: string | undefined,
+  turn: StartedTurn | undefined,
+): boolean {
   if (threadId === undefined || threadId === live.threadId) {
     return false;
   }
-  agentOf(live, threadId).isWorking = isWorking;
+  agentOf(live, threadId).turn = turn;
   return true;
 }
 
@@ -66,7 +71,7 @@ function noteAgentTurn(live: LiveCodex, threadId: string | undefined, isWorking:
  * the commands, those of a working subagent left out as part of its work.
  */
 function runningWorkOf(live: LiveCodex): ReadonlyMap<string, string> {
-  const agents = [...live.agents].filter(([, { isWorking }]) => isWorking);
+  const agents = [...live.agents].filter(([, { turn }]) => turn !== undefined);
   const working = new Set(agents.map(([threadId]) => threadId));
   const commands = [...live.commands].filter(([, { threadId }]) => !working.has(threadId));
   return new Map([
@@ -179,7 +184,7 @@ async function stopCommand(state: CodexState, requestId: string, task: string): 
   if (end === "ended") {
     state.deps.writeLine(controlOk(requestId));
   } else {
-    state.deps.writeLine(controlError(requestId, NOT_STOPPED[end]));
+    state.deps.writeLine(controlError(requestId, `stop_task: ${NOT_STOPPED[end]}`));
     live.drawer.relistBackgroundTasks();
   }
   state.wake();
@@ -189,6 +194,7 @@ async function stopCommand(state: CodexState, requestId: string, task: string): 
 export {
   endCommand,
   endLeftCommand,
+  NOT_STOPPED,
   noteAgentTask,
   noteAgentTurn,
   noteCommandStarted,
