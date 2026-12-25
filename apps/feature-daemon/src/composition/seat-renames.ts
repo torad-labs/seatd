@@ -107,17 +107,19 @@ function savePanes(
 }
 
 /**
- * Every workspace pane that shows `from` shows `to`, each workspace saved at its next revision. A workspace the store
- * will not read or save keeps the old name, and is logged.
+ * Every workspace pane that shows `from`, or `seat`, the name a running seat was launched under, shows `to`, each
+ * workspace saved at its next revision. A workspace the store will not read or save keeps the old name, and is logged.
  */
 function renamePanes(
   parts: Pick<SeatRenamesParts, "workspaces" | "logger">,
-  rename: { readonly from: SeatName; readonly to: SeatName },
+  change: { readonly seat: SeatName; readonly from: SeatName; readonly to: SeatName },
 ): void {
+  const { seat, from, to } = change;
+  const rename = { from, to };
   const workspaces =
     afterRename(parts, { what: "workspaces", rename, run: () => parts.workspaces.list() }) ?? [];
   for (const workspace of workspaces) {
-    const renamed = workspaceWithSeatRenamed(workspace, rename);
+    const renamed = workspaceWithSeatRenamed(workspace, { from: [seat, from], to });
     if (renamed !== undefined) {
       savePanes(parts, { workspace, renamed, rename });
     }
@@ -152,7 +154,7 @@ function renameDeclared(
   if (exited !== undefined) {
     parts.seats.forgetExited(exited);
   }
-  renamePanes(parts, rename);
+  renamePanes(parts, { seat: exited ?? from, from, to });
   return ok({ seat: to, from, to, isSessionNamed: false });
 }
 
@@ -179,7 +181,7 @@ function renameRunning(
     return ok({ seat, from, to, isSessionNamed: false });
   }
   afterRename(parts, { what: "observers", rename: { from, to }, run: () => parts.renamed?.(seat) });
-  renamePanes(parts, { from, to });
+  renamePanes(parts, { seat, from, to });
   // A rename the session asked for keeps the person's own wording in the session (section 4).
   let isSessionNamed = false;
   if (cause === "caller" && !isPipe) {

@@ -1780,6 +1780,9 @@ pane and split ids come from `show`. Workspace options take a separate value (no
 
 For launch actions the seat starts before the workspace is edited, so a refused edit can leave the new seat running.
 
+A seat [renamed](#rename) while it runs can be given by its new name or the one it was launched under. The workspace
+shows and keeps the new one.
+
 Keys inside `workspace attach` (after the prefix):
 
 | Key | Action | Key | Action |

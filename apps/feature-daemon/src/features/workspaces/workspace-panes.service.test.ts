@@ -34,7 +34,7 @@ const WORKSPACE: Workspace = {
 
 test("renaming is idempotent across live and saved panes and leaves the input untouched", () => {
   const before = structuredClone(WORKSPACE);
-  const rename = { from: "eli-1", to: "seatd-dev-composer" };
+  const rename = { from: ["eli-1"], to: "seatd-dev-composer" };
   const updated = workspaceWithSeatRenamed(WORKSPACE, rename);
   if (updated === undefined) {
     throw new Error("a referenced seat was not renamed");
@@ -48,4 +48,10 @@ test("renaming is idempotent across live and saved panes and leaves the input un
   expect(updated.layouts[0]?.windows[0]?.root).toEqual({ kind: "pane", id: "p3", seat: rename.to });
   expect(workspaceWithSeatRenamed(updated, rename)).toBeUndefined();
   expect(WORKSPACE).toEqual(before);
+});
+
+test("a pane still under its seat's launch name follows a later rename, and a rename back moves none", () => {
+  const renamed = workspaceWithSeatRenamed(WORKSPACE, { from: ["eli-1", "composer"], to: "composer-fix" });
+  expect(renamed?.layouts[0]?.windows[0]?.root).toEqual({ kind: "pane", id: "p3", seat: "composer-fix" });
+  expect(workspaceWithSeatRenamed(WORKSPACE, { from: ["eli-1", "composer"], to: "eli-1" })).toBeUndefined();
 });

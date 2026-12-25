@@ -11,8 +11,8 @@ import type { Workspace, WorkspaceSummary } from "@seatd/protocol/workspace.type
 import { editWorkspace } from "@seatd/protocol/workspace-edit";
 import { readWorkspace, workspaceSeats } from "@seatd/protocol/workspace-reader";
 import type { IdSource } from "#kernel/id-source.port.ts";
-import { parseSeatName } from "#kernel/seat-name.ts";
 import type { WorkspaceRepository } from "./workspace.repository.ts";
+import { workspaceWithSeatNames } from "./workspace-panes.service.ts";
 
 interface WorkspacesService {
   list(): readonly WorkspaceSummary[];
@@ -24,8 +24,18 @@ interface WorkspacesService {
 interface WorkspacesServiceDeps {
   readonly repository: WorkspaceRepository;
   readonly ids: Pick<IdSource, "uuid">;
-  /** Known live/exited seats and durable declarations; workspace structure never creates authority. */
-  isKnownSeat(seat: string): boolean;
+  /**
+   * What the seat a name reaches is called now, for a live or exited seat or a durable declaration, and undefined for
+   * a name that reaches none; workspace structure never creates authority.
+   */
+  knownNameOf(seat: string): string | undefined;
+}
+/**
+ * The workspace with each pane's seat called what it is called now. A running renamed seat still answers to the name
+ * it was launched under, but `list` and every event name it by its new one, which a viewer matches its panes by.
+ */
+function withCurrentNames(deps: WorkspacesServiceDeps, workspace: Workspace): Workspace {
+  return workspaceWithSeatNames(workspace, (seat) => deps.knownNameOf(seat) ?? seat);
 }
 function seatRefusal(deps: WorkspacesServiceDeps, workspace: Workspace): ParseResult<Workspace> {
   const seats = [
@@ -33,7 +43,7 @@ function seatRefusal(deps: WorkspacesServiceDeps, workspace: Workspace): ParseRe
     ...workspace.layouts.flatMap((layout) => workspaceSeats(layout.windows)),
   ];
   for (const seat of seats) {
-    if (!(parseSeatName(seat).ok && deps.isKnownSeat(seat))) {
+    if (deps.knownNameOf(seat) === undefined) {
       return malformed("workspace references an unknown or invalid seat");
     }
   }
@@ -43,7 +53,8 @@ function store(
   deps: WorkspacesServiceDeps,
   request: { readonly workspace: Workspace; readonly expectedRevision: number | null },
 ): ParseResult<Workspace> {
-  const { workspace, expectedRevision } = request;
+  const { expectedRevision } = request;
+  const workspace = withCurrentNames(deps, request.workspace);
   const saved = deps.repository.put({ workspace, expectedRevision });
   switch (saved) {
     case "saved":
@@ -66,7 +77,7 @@ function getWorkspace(deps: WorkspacesServiceDeps, id: string): ParseResult<Work
   if (row === undefined) {
     return malformed("workspace does not exist");
   }
-  return ok(row);
+  return ok(withCurrentNames(deps, row));
 }
 function currentWorkspace(
   deps: WorkspacesServiceDeps,
@@ -114,15 +125,12 @@ function checkEditedSeats(
   request: { readonly workspace: Workspace; readonly edit: WorkspaceEditArguments["edit"] },
 ): ParseResult<Workspace> {
   const { workspace, edit } = request;
-  if (
-    (edit.kind === "newWindow" || edit.kind === "splitPane") &&
-    !(parseSeatName(edit.seat).ok && deps.isKnownSeat(edit.seat))
-  ) {
+  if ((edit.kind === "newWindow" || edit.kind === "splitPane") && deps.knownNameOf(edit.seat) === undefined) {
     return malformed("workspace references an unknown or invalid seat");
   }
   if (edit.kind === "restoreLayout") {
     for (const seat of workspaceSeats(workspace.windows)) {
-      if (!(parseSeatName(seat).ok && deps.isKnownSeat(seat))) {
+      if (deps.knownNameOf(seat) === undefined) {
         return malformed("saved layout references an unknown seat; declare or start it explicitly first");
       }
     }
