@@ -32,7 +32,7 @@ function payOwedOf(stdout: StdoutRelay, ledger: Ledger): void {
 
 function settleControls(stdout: StdoutRelay, ledger: Ledger, frames: DesktopTurnFrames, error: string): void {
   for (const { requestId, subtype } of ledger.desktopAsked.values()) {
-    stdout.insertLine(JSON.stringify(answerOf(frames, { requestId, subtype, error })));
+    stdout.insertUnanswered(JSON.stringify(answerOf(frames, { requestId, subtype, error })));
   }
   for (const requestId of ledger.programAsked) {
     stdout.insertLine(JSON.stringify(frames.controlCancelRequest(requestId)));

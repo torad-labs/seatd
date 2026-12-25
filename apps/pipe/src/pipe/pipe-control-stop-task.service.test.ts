@@ -1,16 +1,21 @@
 import { expect, test } from "bun:test";
+import type { PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
+import { makeFakeChild } from "./_pipe-fake-child.ts";
 import {
   createLocalScene,
   hasLineWith,
   initLine,
   MARKER_LINE,
+  OTHER_HARNESS_MODEL,
   okResponseLine,
   refuseSwap,
+  SECOND_PID,
   SHORT_PIPE_TIMEOUT_MS,
   USER_LINE,
   uuidsOf,
 } from "./_pipe-local-control-scene.ts";
 import { until } from "./_pipe-scene.ts";
+import type { PipeChild } from "./pipe-run.types.ts";
 
 /*
  * `stopTask`: the launcher asks its program to stop one background task with Desktop's own `stop_task`, and tells
@@ -20,6 +25,13 @@ import { until } from "./_pipe-scene.ts";
 
 const TASK = "b1d5ag194";
 const REQUEST = "seatd-pipe-stop-task-t1";
+/** What a stop comes to when its program stopped without a word on it: no refusal, since the program made none. */
+const NEVER_ANSWERED: PipeControlOutcome = {
+  id: "ctrl-1",
+  ok: false,
+  errorKind: "uncertain",
+  reason: "the program stopped before it answered stop_task; the task may still stop",
+};
 const TASK_ENDED = JSON.stringify({
   type: "system",
   subtype: "task_notification",
@@ -92,14 +104,34 @@ test("the program's refusal comes back in its own words and never reaches Deskto
   await seat.finish(seat.first);
 });
 
-test("a program that ends before it answers refuses the stop, and Desktop is told nothing of it", async () => {
+test("a stop is unconfirmed when its program ends before it answers, and Desktop is told nothing of it", async () => {
   const seat = await scene();
   const { outcome } = await stopping(seat);
   await seat.finish(seat.first);
   await seat.openTurn.drain();
 
-  expect(await outcome).toMatchObject({ id: "ctrl-1", ok: false, reason: expect.stringContaining("exited") });
+  expect(await outcome).toEqual(NEVER_ANSWERED);
   expect(hasLineWith(seat.toDesktop, REQUEST)).toBe(false);
+});
+
+test("a stop is unconfirmed when a model switch replaces its program before it answers", async () => {
+  const second = makeFakeChild(SECOND_PID);
+  const seat = await createLocalScene({
+    callerLines: [initLine("init-1")],
+    uuid: uuidsOf("t1"),
+    start: (): PipeChild => second.child,
+  });
+  const { outcome } = await stopping(seat);
+  const switching = JSON.stringify({
+    type: "control_request",
+    ...Object.fromEntries([["request_id", "desktop-switch"]]),
+    request: { subtype: "set_model", model: OTHER_HARNESS_MODEL },
+  });
+  seat.callerSays(`${switching}\n`);
+
+  expect(await outcome).toEqual(NEVER_ANSWERED);
+  expect(hasLineWith(seat.toDesktop, REQUEST)).toBe(false);
+  await seat.finish(second);
 });
 
 test("a stop the program leaves unanswered may still happen, and its late answer never reaches Desktop", async () => {

@@ -194,16 +194,19 @@ function judge(
     judgeCancel(state, message);
     return;
   }
-  if (message.queuedSince !== undefined && state.clock.now() - message.queuedSince >= message.queuedAfterMs) {
-    if (hasBegun) {
-      enter(state, message, message.hold === undefined);
-      return;
-    }
+  const now = state.clock.now();
+  const isQueued = message.queuedSince !== undefined && now - message.queuedSince >= message.queuedAfterMs;
+  const isUnconfirmed = message.unconfirmedUntil !== undefined && now >= message.unconfirmedUntil;
+  if (hasBegun && (isQueued || isUnconfirmed)) {
+    enter(state, message, message.hold === undefined);
+    return;
+  }
+  if (isQueued) {
     // Claude Code holds it in its queue while a turn runs: the bridge shows "Queued while it works".
     hold(state, message, { reason: INBOX_HOLD.queuedMidTurn });
     return;
   }
-  if (message.unconfirmedUntil !== undefined && state.clock.now() >= message.unconfirmedUntil) {
+  if (isUnconfirmed) {
     endUnconfirmed(state, message, neverShownDetail(message));
   }
 }

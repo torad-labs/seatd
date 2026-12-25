@@ -20,8 +20,8 @@ import { type PipeTimer, within } from "./pipe-timer.service.ts";
  * for any open turn to end, routes a synthetic `set_model` or `apply_flag_settings` `control_request` through the
  * stdin relay's control-line handler as if Desktop had sent it, and absorbs
  * the `control_response` before Desktop ever sees it. Once the request may have reached the program, its answer stays
- * absorbed however late it comes: the program answers it, or the launcher does when the program is replaced first,
- * and Desktop, which never asked, sees neither. The wait for an open turn takes at most half the budget, so a request
+ * absorbed however late it comes: the program answers it, or the launcher does when the program stops first, which is
+ * reported as no answer. Desktop, which never asked, sees neither. The wait for an open turn takes at most half the budget, so a request
  * that is sent always has the other half for its answer. The whole switch ends by its deadline: a request not yet
  * written by then never is, and one that was sent but not answered is reported as one that may still take effect.
  *
@@ -229,8 +229,10 @@ async function sendRequest(
 ): Promise<PipeControlOutcome> {
   const { write, relay, stdout, deadline } = input;
   const requestId = `seatd-pipe-${write.label.replaceAll("_", "-")}-${state.uuid()}`;
-  const response = Promise.withResolvers<string>();
-  const cancelAbsorb = stdout.absorbResponse(requestId, (line: string): void => response.resolve(line));
+  const response = Promise.withResolvers<{ readonly line: string; readonly isUnanswered: boolean }>();
+  const cancelAbsorb = stdout.absorbResponse(requestId, (line: string, isUnanswered: boolean): void =>
+    response.resolve({ line, isUnanswered }),
+  );
   const request = JSON.stringify({
     type: "control_request",
     ...Object.fromEntries([["request_id", requestId]]),
@@ -259,7 +261,10 @@ async function sendRequest(
     const reason = `${write.label} was sent but the program did not answer within ${state.pipeTimeoutMs} ms${write.may}`;
     return failed(write.id, reason, "uncertain");
   }
-  return parseControlResponseOutcome(write, answered.value);
+  if (answered.value.isUnanswered) {
+    return failed(write.id, `the program stopped before it answered ${write.label}${write.may}`, "uncertain");
+  }
+  return parseControlResponseOutcome(write, answered.value.line);
 }
 
 async function runLocalWrite(

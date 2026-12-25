@@ -797,9 +797,9 @@ before. A refusal has a `reason`, and all but `seat-gone` also a `detail` senten
 | `reason` | Meaning |
 |---|---|
 | `no-task-stop` | The seat has no way to ask its program: a terminal seat, a pipe seat no Claude Desktop session started, or a launcher older than this. |
-| `task-refused` | The program said no; `detail` is its own words. |
+| `task-refused` | The program said no, or seatd did for a task that is one of its seats; `detail` is what was said. |
 | `task-stop-unsent` | The program was never asked. |
-| `task-stop-unconfirmed` | The program was asked and no answer came, so the task may still stop. |
+| `task-stop-unconfirmed` | The program was asked and no answer came, also when it ended or a model switch replaced it first, so the task may still stop. |
 | `seat-gone` | The seat ended before the program answered. |
 
 New reasons may be added, so show the `detail` for one you don't know. A daemon that takes `stopTask` answers

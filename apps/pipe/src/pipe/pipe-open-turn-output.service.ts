@@ -30,8 +30,8 @@ interface OutputState {
   readonly shownEchoes: Set<string>;
   readonly running: Ledger;
   readonly reading: Ledger;
-  /** Told the uuid of each message the running program says it began. */
-  readonly onBegun: ((uuid: string) => void) | undefined;
+  /** Told the uuid of each message the running program says it began or is done with. */
+  readonly onMessageSaid: ((uuid: string, state: "begun" | "over") => void) | undefined;
 }
 
 /** Reads a result against the launch's results so far and remembers a fresh one. */
@@ -77,8 +77,8 @@ function readChildLine(state: OutputState, observers: OutputObservers, line: str
   if (!(read.kind === "result" && state.running.isTurnStarted)) {
     observers.onCurrentLine?.(line, { read, frame });
   }
-  if (read.kind === "message" && read.state === "begun") {
-    state.onBegun?.(read.uuid);
+  if (read.kind === "message" && read.state !== "waiting") {
+    state.onMessageSaid?.(read.uuid, read.state);
   }
   if (isTurnTold) {
     observers.onTurn?.(isLedgerOpen(state.running));

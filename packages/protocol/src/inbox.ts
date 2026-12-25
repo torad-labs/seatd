@@ -197,11 +197,11 @@ const INBOX_ACTION_REFUSAL = {
   noInterrupt: "no-interrupt",
   /** Nothing between seatd and the seat's program can stop one task: a terminal seat, or an older launcher. */
   noTaskStop: "no-task-stop",
-  /** The program answered that it did not stop the task; `detail` holds its words. */
+  /** The program, or seatd for a task that is one of its seats, said no; `detail` holds the words. */
   taskRefused: "task-refused",
   /** The request never reached the program, so the task goes on. */
   taskStopUnsent: "task-stop-unsent",
-  /** The program was asked and gave no answer, so the task may stop yet. */
+  /** The program was asked and gave no answer, also as it ended or was replaced, so the task may stop yet. */
   taskStopUnconfirmed: "task-stop-unconfirmed",
   seatGone: "seat-gone",
 } as const;

@@ -31,6 +31,17 @@ test("a command that runs for minutes is entered as it begins and never held, an
   expect(caller.receiptsOf("m1")).toEqual(entered);
 });
 
+test("a command whose line the launcher never confirmed is entered on the program's word that it began", async () => {
+  const world = pipeQueueWorld();
+  const caller = world.listener();
+  world.session.setLauncher("unconfirmed");
+  world.session.delayNextStart();
+  await world.send(message("m1", "/compact"), caller);
+  await world.tick(2);
+
+  expect(caller.receiptsOf("m1")).toEqual(["accepted", "entering", "entered", "settled"]);
+});
+
 test("a message sent while the command runs is held until its own turn", async () => {
   const { world, caller } = await compacting();
   await world.tick(2);

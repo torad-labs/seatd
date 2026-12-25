@@ -23,6 +23,8 @@ const SESSION = "5e55a0f0-0000-4000-8000-000000000014";
 const DESKTOP_ID = "local_5e55a0f0-0000-4000-8000-000000000014";
 const TASK = "b1d5ag194";
 const END_TURN = '{"type":"stand_in","do":"endTurn"}';
+/** What a stop the session never answered comes to: which of the two depends on what the daemon sees first. */
+const NEVER_ANSWERED = /^(?:seat-gone|task-stop-unconfirmed)$/u;
 
 const world = createFleetWorld();
 afterEach(world.runAll);
@@ -104,10 +106,14 @@ test(
 );
 
 test(
-  "a session that ends before it answers refuses the stop with a reason",
+  "a session that ends before it answers is never said to have refused the stop",
   async () => {
     const { scene, answer } = await stoppedTask("exit");
-    expect(answer).toMatchObject({ stopTask: TASK, receipt: "refused", reason: expect.any(String) });
+    expect(answer).toMatchObject({
+      stopTask: TASK,
+      receipt: "refused",
+      reason: expect.stringMatching(NEVER_ANSWERED),
+    });
     const { stdout } = await scene.desktop.end();
     expect(answersToSeatd(stdout)).toEqual([]);
   },

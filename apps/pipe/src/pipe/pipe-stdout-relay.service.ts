@@ -4,7 +4,7 @@ import {
   sessionIdFromJsonLine,
 } from "./pipe-control-replay.policy.ts";
 import { createModeSaidBuffer, type ModeSaidBuffer } from "./pipe-mode-said.service.ts";
-import type { AttachOptions, SessionIdSaid, StdoutRelay } from "./pipe-relay.types.ts";
+import type { AttachOptions, OnAbsorbed, SessionIdSaid, StdoutRelay } from "./pipe-relay.types.ts";
 import { describeError, joined } from "./pipe-relay-framing.policy.ts";
 import { createStdoutQueue, type StdoutQueue } from "./pipe-stdout-queue.service.ts";
 import { readStreamWithDrain } from "./pipe-stream-drain.service.ts";
@@ -28,7 +28,7 @@ interface RelayBuffer {
   readonly onError: ((line: string) => void) | undefined;
   readonly queued: string[];
   readonly roster: TaskRoster;
-  readonly absorbedResponses: Map<string, ((line: string) => void) | undefined>;
+  readonly absorbedResponses: Map<string, OnAbsorbed | undefined>;
   pendingBytes: Uint8Array[];
   pendingByteCount: number;
   isStreamingOversized: boolean;
@@ -75,12 +75,12 @@ function flushQueued(buffer: RelayBuffer): void {
   }
 }
 
-function tryAbsorbLine(buffer: RelayBuffer, text: string): boolean {
+function tryAbsorbLine(buffer: RelayBuffer, text: string, isUnanswered: boolean): boolean {
   const requestId = buffer.absorbedResponses.size > 0 && controlResponseRequestIdOf(text.trim());
   if (typeof requestId === "string" && buffer.absorbedResponses.has(requestId)) {
     const callback = buffer.absorbedResponses.get(requestId);
     buffer.absorbedResponses.delete(requestId);
-    callback?.(text.trim());
+    callback?.(text.trim(), isUnanswered);
     return true;
   }
   return false;
@@ -88,7 +88,7 @@ function tryAbsorbLine(buffer: RelayBuffer, text: string): boolean {
 
 function emitBufferedLine(buffer: RelayBuffer, bytes: Uint8Array, isAtEof: boolean): void {
   const text = new TextDecoder().decode(bytes);
-  if (!(tryAbsorbLine(buffer, text) || buffer.takeLine?.(text.trim()) === true)) {
+  if (!(tryAbsorbLine(buffer, text, false) || buffer.takeLine?.(text.trim()) === true)) {
     const merged = buffer.roster.mergedLine("program", text);
     if (merged === undefined) {
       buffer.out.write(bytes);
@@ -228,6 +228,17 @@ async function attachStream(
   }
 }
 
+function insert(buffer: RelayBuffer, line: string, isUnanswered: boolean): void {
+  if (tryAbsorbLine(buffer, line, isUnanswered)) {
+    return;
+  }
+  if (buffer.isAtBoundary && buffer.pendingBytes.length === 0) {
+    writeInserted(buffer, line);
+  } else {
+    buffer.queued.push(line);
+  }
+}
+
 /** Creates a stdout relay that writes child output unchanged and inserts synthetic lines at newline boundaries. */
 function createStdoutRelay(
   writeStdout: (bytes: Uint8Array) => void | Promise<void>,
@@ -261,17 +272,9 @@ function createStdoutRelay(
   return {
     attach: (source: AsyncIterable<Uint8Array>, attachOptions?: AttachOptions): Promise<void> =>
       attachStream(buffer, source, attachOptions),
-    insertLine: (line: string): void => {
-      if (tryAbsorbLine(buffer, line)) {
-        return;
-      }
-      if (buffer.isAtBoundary && buffer.pendingBytes.length === 0) {
-        writeInserted(buffer, line);
-      } else {
-        buffer.queued.push(line);
-      }
-    },
-    absorbResponse: (requestId: string, onAbsorbed?: (line: string) => void): (() => void) => {
+    insertLine: (line: string): void => insert(buffer, line, false),
+    insertUnanswered: (line: string): void => insert(buffer, line, true),
+    absorbResponse: (requestId: string, onAbsorbed?: OnAbsorbed): (() => void) => {
       buffer.absorbedResponses.set(requestId, onAbsorbed);
       return (): void => {
         if (buffer.absorbedResponses.get(requestId) === onAbsorbed) {

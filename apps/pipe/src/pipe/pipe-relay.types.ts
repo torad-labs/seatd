@@ -14,10 +14,18 @@ interface SessionIdSaid {
   readonly priorIds: ReadonlySet<string>;
 }
 
+type OnAbsorbed = (line: string, isUnanswered: boolean) => void;
+
 interface StdoutRelay {
   attach(source: AsyncIterable<Uint8Array>, options?: AttachOptions): Promise<void>;
   insertLine(line: string): void;
-  absorbResponse(requestId: string, onAbsorbed?: (line: string) => void): () => void;
+  /** Puts in the launcher's own answer to a request whose program stopped without answering it. */
+  insertUnanswered(line: string): void;
+  /**
+   * Keeps the answer to `requestId` from Desktop and hands it to `onAbsorbed`, with whether it is only the launcher
+   * closing a request the program never answered.
+   */
+  absorbResponse(requestId: string, onAbsorbed?: OnAbsorbed): () => void;
   flush(): Promise<void>;
   sessionId(): string | undefined;
   takeSessionIdSaid(): SessionIdSaid | undefined;
@@ -143,6 +151,7 @@ export type {
   AttachOptions,
   ControlDecision,
   Insertion,
+  OnAbsorbed,
   Relay,
   RelayOptions,
   RelaySink,
