@@ -15,6 +15,7 @@ import {
   DELIVERY_NAMED_KEY_MIGRATION_SQL,
   DELIVERY_SESSION_MIGRATION_SQL,
   NATIVE_TARGET_MIGRATION_SQL,
+  OUTBOX_OVER_MIGRATION_SQL,
 } from "./delivery-schema.sqlite.ts";
 import { SEAT_DONE_KEYS_MIGRATION_SQL, SEAT_DONE_MIGRATION_SQL } from "./done-schema.sqlite.ts";
 import {
@@ -27,6 +28,7 @@ import {
   OPEN_LABELS_MIGRATION_SQL,
   PIPE_ORIGIN_MIGRATION_SQL,
 } from "./episode-schema.sqlite.ts";
+import { JOURNAL_AT_MIGRATION_SQL } from "./journal.sqlite.ts";
 import { RECOVERY_SCOPES_MIGRATION_SQL } from "./recovery-scopes.sqlite.ts";
 import { RESOURCE_HOLDER_MIGRATION_SQL, RESOURCES_MIGRATION_SQL } from "./seat-isolation.sqlite.ts";
 import { SEAT_NAME_PIPE_MIGRATION_SQL, SEAT_NAMES_MIGRATION_SQL } from "./seat-name.sqlite.ts";
@@ -150,4 +152,5 @@ export const SEATD_MIGRATIONS: readonly string[] = [
   EPISODE_LEADER_START_MIGRATION_SQL,
   EPISODES_BY_SEAT_MIGRATION_SQL,
   DECLARATION_MARKS_MIGRATION_SQL,
+  JOURNAL_AT_MIGRATION_SQL + OUTBOX_OVER_MIGRATION_SQL,
 ];

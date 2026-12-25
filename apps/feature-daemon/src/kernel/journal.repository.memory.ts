@@ -28,7 +28,7 @@ export function createJournalRepositoryMemory(
 
   return {
     append(entry: JournalEntry): JournalSeq {
-      const seq = entries.length + 1;
+      const seq = (entries.at(-1)?.seq ?? 0) + 1;
       if (!isJournalSeq(seq)) {
         throw new Error(`${seq} is not a journal sequence`);
       }
@@ -37,6 +37,16 @@ export function createJournalRepositoryMemory(
     },
     since: (seq: JournalSeq, limit: number): readonly StoredJournalEntry[] =>
       entries.filter((stored) => stored.seq > seq).slice(0, limit),
+    prune: (overBy: number, limit: number): number => {
+      const pruned = new Set(
+        entries
+          .slice(0, -1)
+          .filter((stored) => stored.at <= overBy)
+          .slice(0, limit),
+      );
+      entries.splice(0, entries.length, ...entries.filter((stored) => !pruned.has(stored)));
+      return pruned.size;
+    },
     get entries(): readonly StoredJournalEntry[] {
       return entries;
     },

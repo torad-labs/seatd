@@ -86,6 +86,7 @@ function createRefusingJournal(inner: JournalRepository): RefusingJournal {
       return inner.append(entry);
     },
     since: (seq: JournalSeq, limit: number): readonly StoredJournalEntry[] => inner.since(seq, limit),
+    prune: inner.prune,
     lines: (): readonly StoredJournalEntry[] => allLines(inner),
   };
   return journal;

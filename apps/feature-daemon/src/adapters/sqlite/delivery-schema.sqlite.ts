@@ -50,6 +50,16 @@ export const DELIVERY_SESSION_MIGRATION_SQL = `
     AND recipient_episode IS NULL;
 `;
 
+/**
+ * The rows whose message is over and that no idempotency key names, so none is sent again and no retry asks for its
+ * receipt: the only ones that are ever pruned.
+ */
+export const UNKEYED_OVER_SQL =
+  "state IN ('confirmed','unverifiable','failed') AND idempotency_key IS NULL AND episode_key IS NULL AND named_key IS NULL";
+
+/** Finds the oldest of those rows without reading the outbox through, as its hourly pruning does on the main loop. */
+export const OUTBOX_OVER_MIGRATION_SQL = `CREATE INDEX outbox_unkeyed_over ON message_outbox(updated_at) WHERE ${UNKEYED_OVER_SQL};`;
+
 /** Failure kind set where a refusal is made (e.g. `launcher-not-asking`), so callers never parse reason text. */
 export const DELIVERY_FAILURE_KIND_MIGRATION_SQL = `
   ALTER TABLE message_outbox ADD COLUMN failure_kind TEXT CHECK (failure_kind IN

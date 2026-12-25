@@ -4,12 +4,13 @@ import type {
   DeliveryRepository,
   DeliveryTargetOptions,
 } from "#features/messaging/delivery.repository.ts";
-import type { DeliveryStateKind, StoredDelivery } from "#features/messaging/delivery.types.ts";
+import type { DeliveryStateKind, StoredDelivery, WallMs } from "#features/messaging/delivery.types.ts";
 import { CommittedChanges } from "#kernel/committed-changes.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { createChannelPacingQuery } from "./delivery-pacing.sqlite.ts";
 import { type DeliveryRow, toDelivery } from "./delivery-row.policy.ts";
+import { UNKEYED_OVER_SQL } from "./delivery-schema.sqlite.ts";
 
 const FIELDS = [
   ["message_id", "messageId"],
@@ -118,6 +119,7 @@ interface DeliveryStatements {
   readonly selectByState: Statement<DeliveryRow, [string]>;
   readonly selectForRecipient: Statement<DeliveryRow, [string]>;
   readonly selectClaims: Statement<{ readonly ordinal: number }, [string, string]>;
+  readonly deleteOver: Statement<Record<string, never>, [number, number]>;
 }
 
 function prepareStatements(database: Database): DeliveryStatements {
@@ -152,6 +154,9 @@ function prepareStatements(database: Database): DeliveryStatements {
     ),
     selectClaims: database.query<{ readonly ordinal: number }, [string, string]>(
       "SELECT claim_ordinal AS ordinal FROM message_outbox WHERE claim_path = ? AND normalized_hash = ?",
+    ),
+    deleteOver: database.query<Record<string, never>, [number, number]>(
+      `DELETE FROM message_outbox WHERE message_id IN (SELECT message_id FROM message_outbox INDEXED BY outbox_unkeyed_over WHERE ${UNKEYED_OVER_SQL} AND updated_at <= ? AND normalized_hash NOT IN (SELECT normalized_hash FROM message_outbox WHERE state IN ('queued','actuating','actuated')) ORDER BY updated_at LIMIT ?)`,
     ),
   };
 }
@@ -276,6 +281,8 @@ export function createDeliveryRepositorySqlite(options: { readonly database: Dat
 
     claimedOrdinals: (path: string, normalizedHash: string): readonly number[] =>
       sql.selectClaims.all(path, normalizedHash).map((row) => row.ordinal),
+
+    prune: (overBy: WallMs, limit: number): number => sql.deleteOver.run(overBy, limit).changes,
 
     // IMMEDIATE takes the write lock before the first read: dedup, baseline and insert cannot interleave
     // with another enqueue. Nested transactions become savepoints inside that same atomic operation.
