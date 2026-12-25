@@ -107,7 +107,7 @@ function ownMcpServersOfBridge(
 async function ownSetupOf(
   options: AcpProcessOptions,
   files: { readonly configDir: string | undefined; transcriptPathOf(sessionId: string): string | undefined },
-): Promise<Pick<AcpSessionDeps, "discoverSkills" | "mcpShare" | "hooks" | "startAgy">> {
+): Promise<Pick<AcpSessionDeps, "discoverSkills" | "mcpShare" | "hooks" | "hooksListing" | "startAgy">> {
   const { bridge, cwd, agy } = options;
   const { configDir, transcriptPathOf } = files;
   const resolve = (path: string): Promise<string | undefined> => agy.resolveOutside(path);

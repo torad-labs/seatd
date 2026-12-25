@@ -43,6 +43,8 @@ type Specifier =
   | { readonly kind: "domain"; readonly host: string; readonly isWildcard: boolean };
 
 interface PermissionRule {
+  /** The rule as Desktop wrote it. */
+  readonly text: string;
   /** The tool name, or `mcp__<server>` for a whole server. */
   readonly tool: string;
   /** The server a whole-server MCP rule names. */
@@ -142,8 +144,8 @@ function specifierOf(tool: string, text: string, home: string | undefined): Spec
   return undefined;
 }
 
-function wholeToolOf(tool: string): PermissionRule {
-  return { tool, mcpServer: undefined, specifier: undefined };
+function wholeToolOf(text: string, tool: string): PermissionRule {
+  return { text, tool, mcpServer: undefined, specifier: undefined };
 }
 
 /** One rule in Claude Code's syntax, or undefined when this cannot honor it as written. */
@@ -154,16 +156,16 @@ function ruleOf(text: unknown, home: string | undefined): PermissionRule | undef
   const mcp = MCP_RULE.exec(text)?.groups;
   if (mcp?.server !== undefined) {
     if (mcp.tool === undefined || mcp.tool === "*") {
-      return { tool: `mcp__${mcp.server}`, mcpServer: mcp.server, specifier: undefined };
+      return { text, tool: `mcp__${mcp.server}`, mcpServer: mcp.server, specifier: undefined };
     }
-    return wholeToolOf(text);
+    return wholeToolOf(text, text);
   }
   const open = text.indexOf("(");
   if (open < 0) {
     if (!TOOL_NAME.test(text)) {
       return undefined;
     }
-    return wholeToolOf(text);
+    return wholeToolOf(text, text);
   }
   const tool = text.slice(0, open);
   if (!(TOOL_NAME.test(tool) && text.endsWith(")"))) {
@@ -171,13 +173,13 @@ function ruleOf(text: unknown, home: string | undefined): PermissionRule | undef
   }
   const inside = text.slice(open + 1, -1);
   if (inside === "*") {
-    return wholeToolOf(tool);
+    return wholeToolOf(text, tool);
   }
   const specifier = specifierOf(tool, inside, home);
   if (specifier === undefined) {
     return undefined;
   }
-  return { tool, mcpServer: undefined, specifier };
+  return { text, tool, mcpServer: undefined, specifier };
 }
 
 function folderOf(entry: unknown, home: string | undefined): string | undefined {
@@ -297,4 +299,5 @@ export {
   permissionScopeOf,
   permissionsRefusalOf,
   READ_FAMILY,
+  RULE_KINDS,
 };

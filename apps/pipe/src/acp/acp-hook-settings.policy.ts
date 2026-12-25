@@ -118,22 +118,25 @@ function scopeOf(source: SettingsSource): SettingsScope {
   return "user";
 }
 
+/** Whether a managed source turns `setting` on. */
+function hasManagedSetting(
+  sources: readonly SettingsSource[],
+  setting: "disableAllHooks" | "allowManagedHooksOnly",
+): boolean {
+  return sources.some((source) => scopeOf(source) === "managed" && source.settings?.[setting] === true);
+}
+
 /**
- * The hooks every source gives, with managed-only and scoped `disableAllHooks` applied: managed policy always wins,
+ * The sources whose hooks run, with managed-only and scoped `disableAllHooks` applied: managed policy always wins,
  * and `disableAllHooks` in a lower-authority source (such as a project repo) never silences higher-authority hooks
  * (managed, `--extra-settings`, or user).
  */
-function mergeHookSources(sources: readonly SettingsSource[]): HookTable {
-  if (sources.some((source) => scopeOf(source) === "managed" && source.settings?.disableAllHooks === true)) {
-    return {};
+function keptSourcesOf(sources: readonly SettingsSource[]): readonly SettingsSource[] {
+  if (hasManagedSetting(sources, "disableAllHooks")) {
+    return [];
   }
-  const isManagedOnly = sources.some(
-    (source) => scopeOf(source) === "managed" && source.settings?.allowManagedHooksOnly === true,
-  );
-  if (isManagedOnly) {
-    return concatHookTables(
-      sources.filter((source) => scopeOf(source) === "managed").map((source) => hookTableOf(source.settings)),
-    );
+  if (hasManagedSetting(sources, "allowManagedHooksOnly")) {
+    return sources.filter((source) => scopeOf(source) === "managed");
   }
   let highestDisabledRank = -1;
   for (const source of sources) {
@@ -141,8 +144,12 @@ function mergeHookSources(sources: readonly SettingsSource[]): HookTable {
       highestDisabledRank = Math.max(highestDisabledRank, SCOPE_RANK[scopeOf(source)]);
     }
   }
-  const kept = sources.filter((source) => SCOPE_RANK[scopeOf(source)] > highestDisabledRank);
-  return concatHookTables(kept.map((source) => hookTableOf(source.settings)));
+  return sources.filter((source) => SCOPE_RANK[scopeOf(source)] > highestDisabledRank);
+}
+
+/** The hooks the session runs, of every source whose hooks do. */
+function mergeHookSources(sources: readonly SettingsSource[]): HookTable {
+  return concatHookTables(keptSourcesOf(sources).map((source) => hookTableOf(source.settings)));
 }
 
 /** Whether a group's matcher takes `subject` (a tool name, or SessionStart's source). */
@@ -213,10 +220,13 @@ export type { SettingsScope, SettingsSource };
 export {
   commandsFor,
   concatHookTables,
+  hasManagedSetting,
   hookTableOf,
   jsonObjectOf,
+  keptSourcesOf,
   matcherTakes,
   mergeHookSources,
   POST_TOOL_USE_FAILURE,
+  scopeOf,
   settingsFlagValuesOf,
 };

@@ -138,6 +138,42 @@ test("an edit in the working directory runs with no card in auto mode, but for o
   }
 });
 
+test("Desktop asking for the session's permission rules is told those of its last write and the session's folders", async () => {
+  const world = startSession("default", [], { args: ["--add-dir=/launch"] });
+  const listed = async (id: string): Promise<unknown> => {
+    world.stdin.push(controlLine(id, { subtype: "list_permission_rules" }));
+    await waitUntil(() => findControlReply(world.emitted, id) !== undefined, "the rules listed");
+    return recordField(findControlReply(world.emitted, id), "response")?.response;
+  };
+  try {
+    expect(await listed("l-1")).toMatchObject({
+      state: { rules: [], workspaceDirectories: [{ path: "/launch", source: "cliArg" }], originalCwd: CWD },
+    });
+    await write(world, "w-1", { allow: ["Read(//old/**)"] });
+    await write(world, "w-2", {
+      allow: ["Bash(git status:*)", "mcp__files__*"],
+      deny: ["Bash(*)"],
+      additionalDirectories: ["/granted"],
+    });
+    const rule = { source: "flagSettings", editability: "readonly" };
+    expect(await listed("l-2")).toMatchObject({
+      state: {
+        rules: [
+          { ...rule, behavior: "allow", rule: "Bash(git status:*)" },
+          { ...rule, behavior: "allow", rule: "mcp__files__*" },
+          { ...rule, behavior: "deny", rule: "Bash(*)" },
+        ],
+        workspaceDirectories: [
+          { path: "/launch", source: "cliArg" },
+          { path: "/granted", source: "flagSettings" },
+        ],
+      },
+    });
+  } finally {
+    await end(world);
+  }
+});
+
 test("only a successful replacement withdraws an existing command grant", async () => {
   const world = startSession("default", [commandCall("npm test"), commandCall("npm test")]);
   try {

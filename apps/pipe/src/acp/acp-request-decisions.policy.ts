@@ -73,7 +73,6 @@ const NO_CHROME = "agy does not drive Claude in Chrome";
 const NO_BROWSER_HOST = "this session does not use Desktop's Browser";
 const NO_TOOL_HOST = "this session runs no tool host for Desktop";
 const NO_PEER_HOLD = "this session does not serve Desktop's holding of messages between sessions";
-const NO_RULES = "agy does not apply Claude Code's permission rules";
 const NO_PLUGINS = "agy does not load Claude Code's plugins";
 const NO_SPEND_TAGS = "agy does not tag its usage with Claude Code's spend tags";
 const NO_UI_SURFACE = "agy has no UI surface for Desktop to draw or drive";
@@ -89,12 +88,14 @@ const DECISION_ROWS = decisionRows([
   ["mcp_set_servers", served("with-agy", KEEPS_ORDER)],
   ["mcp_reconnect", served("with-agy", KEEPS_ORDER)],
   ["get_settings", served("with-agy", ANY_ORDER)],
+  ["list_permission_rules", served("with-agy", ANY_ORDER)],
   ["set_permission_mode", served("at-once", KEEPS_ORDER)],
   ["interrupt", served("at-once", ANY_ORDER)],
   ["cancel_async_message", served("at-once", ANY_ORDER)],
   ["update_queued_message", served("at-once", ANY_ORDER)],
   ["stop_task", served("at-once", ANY_ORDER)],
   ["background_tasks", served("at-once", ANY_ORDER)],
+  ["get_hooks_listing", served("at-once", ANY_ORDER)],
   ["reload_skills", served("at-once", ANY_ORDER)],
   ["rewind_files", served("at-once", ANY_ORDER)],
   ["get_binary_version", served("at-once", ANY_ORDER)],
@@ -124,10 +125,11 @@ const DECISION_ROWS = decisionRows([
     refuse("agy sets thinking by level, not by a token budget; set the effort instead"),
   ],
   ["update_settings", refuse("agy does not read Claude Code's settings files")],
-  ["list_permission_rules", refuse(NO_RULES)],
-  ["set_mcp_permission_mode_override", refuse(NO_RULES)],
-  ["get_hooks_listing", refuse("agy does not run Claude Code's hooks")],
-  ["set_hook_idle", refuse("agy does not run Claude Code's hooks")],
+  [
+    "set_mcp_permission_mode_override",
+    refuse("the session's permission mode is one for all its MCP servers"),
+  ],
+  ["set_hook_idle", refuse("this session calls no hooks of Desktop's own")],
   ["reload_plugins", refuse(NO_PLUGINS)],
   ["set_account_disabled_plugins", refuse(NO_PLUGINS)],
   ["reload_output_styles", refuse("agy does not apply Claude Code's output styles")],

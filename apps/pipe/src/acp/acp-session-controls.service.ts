@@ -159,6 +159,11 @@ const FROM_QUEUE = readerOf<QueuedRequest, FromQueue>(
         configureSession(state, requestId, request),
     ],
     [
+      "list_permission_rules",
+      (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
+        configureSession(state, requestId, request),
+    ],
+    [
       "mcp_set_servers",
       (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
         handleSetMcpServersControl(state, requestId, request),
