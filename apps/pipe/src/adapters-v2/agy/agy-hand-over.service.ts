@@ -1,45 +1,77 @@
 import type { WakeupTranscriptStep } from "../../acp/acp.types.ts";
 import { AgyBackground, type AgyBackgroundOptions } from "./agy-background.service.ts";
-import { endedWithAgyOf, stillRunningOf, WORD_CAME } from "./agy-hand-over-words.policy.ts";
-import { LETS_END } from "./agy-hook-answers.policy.ts";
-import type { AgyHookRun, AgyLine, AgyProgram } from "./agy-pipe.types.ts";
+import {
+  ENDED_WITH_AGY,
+  endedWithAgyOf,
+  READS_ON,
+  stillRunningOf,
+  WORD_CAME,
+} from "./agy-hand-over-words.policy.ts";
+import type { AgyHookRun, AgyLine, AgyPipeDeps, AgyProgram } from "./agy-pipe.types.ts";
 import type { AgyIntake } from "./agy-pipe-intake.service.ts";
 import type { AgyRunner } from "./agy-pipe-runner.service.ts";
 import type { AgyTurn } from "./agy-pipe-turn.service.ts";
+import type { AgyWord } from "./agy-words.policy.ts";
 
 /*
  * What the conversation runs in the background, and in which of its processes. `agy` takes a model and an effort only
  * as it starts, and what it left running would end with it. So a process with work left when either changes is parked:
- * it stays, waiting in its `Stop` hook, and another takes the conversation up. A task that ends writes its word in the
- * conversation's own folder, where the newest process reads it before its next model call (agy 1.6.4). A parked process
- * whose work is over, and whose word was read, is killed: asked to end, it would write in a conversation that is
- * another's by now.
+ * it stays, waiting in its `Stop` hook, and another takes the conversation up.
+ *
+ * What ends in a parked process leaves its word in the conversation's folder, where the newest process reads it before
+ * its next model call (agy 1.6.4). That folder is looked in for as long as a process is parked, and `agy` is woken for
+ * a word only once it lies there. A parked process with nothing left to run is killed some looks later, when its last
+ * word is written: asked to end, it would write in a conversation that is another's by now.
  */
 
-interface AgyHandOverOptions {
+const QUIET_LOOKS = 10;
+
+interface AgyHandOverOptions extends Pick<AgyPipeDeps, "unreadWords" | "nextLook" | "log"> {
   readonly runner: AgyRunner;
   readonly turn: AgyTurn;
   readonly intake: AgyIntake;
   readonly background: AgyBackgroundOptions;
+  take(next: () => Promise<void>): void;
+}
+
+interface Parked {
+  readonly background: AgyBackground;
+  /** The looks in a row that found nothing running in it. */
+  quietLooks: number;
 }
 
 class AgyHandOver {
   readonly options: AgyHandOverOptions;
-  readonly parked = new Map<AgyProgram, AgyBackground>();
+  readonly parked = new Map<AgyProgram, Parked>();
+  /** What the parked processes started, by the names `agy` gave it. */
+  readonly names = new Set<string>();
+  /** The words `agy` was woken for: one it leaves unread wakes it once. */
+  readonly told = new Set<string>();
+  /** What was running in a parked process that ended by itself, until `agy` is woken for it. */
+  lost: readonly string[] = [];
   /** What the newest process left running. */
   current: AgyBackground;
+  /** Whether no process has the conversation since one was parked. */
+  isLeft: boolean;
+  isLooking: boolean;
 
   constructor(options: AgyHandOverOptions) {
     this.options = options;
     this.current = new AgyBackground(options.background);
+    this.isLeft = false;
+    this.isLooking = false;
   }
 
-  /** Once `agy` only waits on background work, one that started under other settings leaves the conversation. */
-  run(): void {
+  /** Whether a message waits that is for the next process: the running one started under other settings. */
+  isNextAwaited(): boolean {
+    return this.options.runner.isOutdated() && this.options.intake.messages.length > 0;
+  }
+
+  /** The settings changed. An `agy` that only waits on background work leaves the conversation now. */
+  configured(): void {
     if (this.current.isHolding() && this.options.runner.isOutdated()) {
       this.park();
     }
-    this.wake();
   }
 
   /** `agy` would stop with work left: it waits in that hook, and leaves the conversation if its settings are old. */
@@ -49,54 +81,87 @@ class AgyHandOver {
       this.park();
     }
     current.hold(run);
-    this.wake();
   }
 
   park(): void {
-    const { runner, turn, background } = this.options;
+    const { runner, turn, intake } = this.options;
+    const background = this.current;
     const program = runner.leave();
-    if (program !== undefined) {
-      this.parked.set(program, this.current);
-      this.current.park((): void => this.wake());
-      this.current = new AgyBackground(background);
-      turn.phase = "idle";
+    if (program === undefined) {
+      return;
     }
-  }
-
-  hasWord(): boolean {
-    return [...this.parked.values()].some((background) => background.hasWord());
-  }
-
-  /**
-   * `agy` goes on with the word of a parked process, or reads it in what it is doing. A message that waited for the
-   * parked process to stop goes to the next one, which reads the word before it.
-   */
-  wake(): void {
-    const { turn, intake } = this.options;
-    if (turn.phase === "idle" && intake.messages.length > 0) {
-      this.told();
+    for (const name of background.park()) {
+      this.names.add(name);
+    }
+    this.parked.set(program, { background, quietLooks: 0 });
+    const gone = (): void => background.letGo();
+    program.exited.then(gone, gone);
+    this.current = new AgyBackground(this.options.background);
+    this.isLeft = true;
+    turn.phase = "idle";
+    if (intake.messages.length > 0) {
       turn.follow(turn.sayNext());
-    } else if (!this.hasWord()) {
-      this.retire();
-    } else if (turn.phase === "idle") {
-      this.told();
-      turn.follow(turn.say({ text: WORD_CAME }));
-    } else if (this.current.isHolding()) {
-      this.told();
-      this.current.goOn(LETS_END);
+    }
+    this.lookLater();
+  }
+
+  isAnythingToHear(): boolean {
+    return this.parked.size > 0 || this.lost.length > 0;
+  }
+
+  lookLater(): void {
+    if (this.isLooking || !this.isAnythingToHear()) {
+      return;
+    }
+    this.isLooking = true;
+    this.options.nextLook().then(
+      (): void =>
+        this.options.take(async () => {
+          this.isLooking = false;
+          await this.look();
+          this.lookLater();
+        }),
+      this.options.log,
+    );
+  }
+
+  /** Has `agy` read what came, once it is not in the middle of something, and ends what is parked for nothing. */
+  async look(): Promise<void> {
+    const { runner, turn, unreadWords } = this.options;
+    if (!this.isAnythingToHear() || runner.conversation === undefined) {
+      return;
+    }
+    const unread = await unreadWords(runner.conversation);
+    const words = unread.filter(({ id, name }) => this.names.has(name) && !this.told.has(id));
+    if (words.length > 0 || this.lost.length > 0) {
+      if (turn.phase === "idle") {
+        this.tell(words);
+        turn.follow(turn.say({ text: WORD_CAME }));
+      } else if (this.current.isHolding()) {
+        this.tell(words);
+        this.current.goOn(READS_ON);
+      }
+      return;
+    }
+    this.retire();
+  }
+
+  tell(words: readonly AgyWord[]): void {
+    for (const { id } of words) {
+      this.told.add(id);
+    }
+    if (this.lost.length > 0) {
+      this.options.intake.tell({ text: endedWithAgyOf(this.lost) });
+      this.lost = [];
     }
   }
 
-  told(): void {
-    for (const background of this.parked.values()) {
-      background.told();
-    }
-  }
-
-  /** Ends each parked process that has nothing left to run or to tell. */
   retire(): void {
-    for (const [program, background] of this.parked) {
-      if (!(background.isAnythingRunning() || background.hasWord())) {
+    for (const [program, parked] of this.parked) {
+      parked.quietLooks += 1;
+      if (parked.background.isAnythingRunning()) {
+        parked.quietLooks = 0;
+      } else if (parked.quietLooks > QUIET_LOOKS) {
         this.parked.delete(program);
         program.kill();
       }
@@ -105,7 +170,8 @@ class AgyHandOver {
 
   /** `agy` says as it starts that all it ran was stopped, which is not so of what a parked process runs. */
   started(): void {
-    const running = [...this.parked.values()].flatMap((background) => background.names());
+    this.isLeft = false;
+    const running = [...this.parked.values()].flatMap(({ background }) => background.names());
     if (running.length > 0) {
       this.options.intake.tell({ text: stillRunningOf(running) });
     }
@@ -113,22 +179,27 @@ class AgyHandOver {
 
   line(program: AgyProgram, line: AgyLine): void {
     if (line.kind === "ended") {
-      this.parked.get(program)?.over(line.step);
+      this.parked.get(program)?.background.over(line.step);
     }
   }
 
   step(step: WakeupTranscriptStep): void {
     this.current.step(step);
     if (step.kind === "wakeup_message") {
-      for (const background of this.parked.values()) {
+      for (const { background } of this.parked.values()) {
         background.step(step);
       }
-      this.retire();
     }
   }
 
-  isParked(conversation: string): boolean {
-    return [...this.parked.values()].some((background) => background.subagents.running.has(conversation));
+  /** The parked process that runs the subagent. One first heard of before another process runs is the last one's. */
+  parkedOf(conversation: string): AgyBackground | undefined {
+    const all = [...this.parked.values()].map(({ background }) => background);
+    const known = all.find(({ subagents }) => subagents.running.has(conversation));
+    if (known === undefined && this.isLeft && conversation !== this.options.runner.conversation) {
+      return all.at(-1);
+    }
+    return known;
   }
 
   /**
@@ -136,12 +207,11 @@ class AgyHandOver {
    * and for one of a process that ended (`isOver`).
    */
   hook(run: AgyHookRun, isOver: boolean): boolean {
-    for (const background of this.parked.values()) {
-      if (background.subagents.running.has(run.conversation)) {
-        background.hook(run);
-        this.retire();
-        return true;
-      }
+    const background = this.parkedOf(run.conversation);
+    if (background !== undefined) {
+      this.names.add(run.conversation);
+      background.hook(run);
+      return true;
     }
     if (isOver || run.conversation === this.options.runner.conversation) {
       return false;
@@ -151,25 +221,29 @@ class AgyHandOver {
   }
 
   stopSubagent(conversation: string): boolean {
-    return [this.current, ...this.parked.values()].some((background) =>
-      background.subagents.stop(conversation),
-    );
+    return (this.parkedOf(conversation) ?? this.current).subagents.stop(conversation);
   }
 
-  /** A parked process that ended by itself took what it ran with it. */
+  /** A parked process that ended by itself took its subagents with it, and maybe its commands. */
   exited(program: AgyProgram): void {
-    const left = this.parked.get(program)?.names() ?? [];
+    const background = this.parked.get(program)?.background;
     this.parked.delete(program);
-    if (left.length > 0) {
-      this.options.intake.tell({ text: endedWithAgyOf(left) });
+    if (background !== undefined) {
+      this.lost = [...this.lost, ...background.names()];
+      for (const conversation of background.subagents.running) {
+        this.options.background.output.stopped(conversation, ENDED_WITH_AGY);
+      }
+      this.lookLater();
     }
   }
 
+  /** The session is over, and every process with what it runs. */
   close(): void {
     for (const program of this.parked.keys()) {
-      program.kill();
+      program.close();
     }
     this.parked.clear();
+    this.lost = [];
   }
 }
 

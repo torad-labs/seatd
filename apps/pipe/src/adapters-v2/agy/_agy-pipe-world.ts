@@ -12,6 +12,7 @@ import type {
   AgyProgram,
   AgySettings,
 } from "./agy-pipe.types.ts";
+import type { AgyWord } from "./agy-words.policy.ts";
 
 /* An `agy` that is only its lines, its hooks and its transcript, for the driver of its pipe. */
 
@@ -54,6 +55,10 @@ class AgyWorld {
   /** Settled by the test as it ends a command, by the command's call; one with none here cannot be watched. */
   readonly commands = new Map<string, PromiseWithResolvers<boolean>>();
   readonly effortsRefused: string[] = [];
+  /** The words in the conversation's folder that no process has read. */
+  words: readonly AgyWord[] = [];
+  /** Each wait for the time to look in that folder again. */
+  readonly looks: PromiseWithResolvers<void>[] = [];
   losses = 0;
 
   /** A line logged fails the test, unless the test takes it. */
@@ -77,6 +82,12 @@ class AgyWorld {
         },
         commandEnds: (call: string): Promise<boolean> =>
           this.commands.get(call)?.promise ?? Promise.resolve(false),
+        unreadWords: (): Promise<readonly AgyWord[]> => Promise.resolve(this.words),
+        nextLook: (): Promise<void> => {
+          const look = Promise.withResolvers<void>();
+          this.looks.push(look);
+          return look.promise;
+        },
         onEffortRefused: (refusal: { readonly effort: string }): void => {
           this.effortsRefused.push(refusal.effort);
         },
@@ -136,7 +147,16 @@ class AgyWorld {
     await this.pipe.chain;
   }
 
-  words(): string {
+  /** Time goes by for the folder to be looked in `times` times. */
+  async look(times = 1): Promise<void> {
+    for (let left = times; left > 0; left -= 1) {
+      this.looks.shift()?.resolve();
+      await Bun.sleep(0);
+      await this.pipe.chain;
+    }
+  }
+
+  said(): string {
     let words = "";
     for (const event of this.events) {
       if (event.kind === "text") {

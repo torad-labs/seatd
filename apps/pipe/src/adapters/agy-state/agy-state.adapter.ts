@@ -18,6 +18,7 @@ import {
   isWithinRoot,
   logsDirOf,
   MCP_CONFIG,
+  messagesDirOf,
   pathUnderRoot,
   ruleRelativeOf,
   SUMMARIES_DB,
@@ -36,6 +37,8 @@ import type {
   TranscriptWatch,
   WatchTranscriptOptions,
 } from "./agy-state.types.ts";
+
+const READ_LIST = "read.json";
 
 function createHomeRootLookup(
   home: string | undefined,
@@ -231,6 +234,32 @@ function transcriptOf(fileName: string, files: Files, options: StateOptions): Tr
   };
 }
 
+/** The names in `agy`'s list of read messages; none that can be told while it is being written. */
+function readIdsOf(text: string): ReadonlySet<string> | undefined {
+  try {
+    return new Set(Object.keys(JSON.parse(text)));
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+async function unreadMessagesOf(files: Files, id: string): Promise<readonly string[]> {
+  const relative = messagesDirOf(id);
+  const names = await entriesOf(await files.path(relative), "*.json");
+  const ids = readIdsOf((await textOf(await files.path(`${relative}/${READ_LIST}`))) ?? "{}");
+  if (ids === undefined) {
+    return [];
+  }
+  const unread = names.filter((name) => name !== READ_LIST && !ids.has(name.slice(0, -".json".length)));
+  const texts = await Promise.all(
+    unread.map(async (name) => await textOf(await files.path(`${relative}/${name}`))),
+  );
+  return texts.filter((text) => text !== undefined);
+}
+
 function createAgyState(options: StateOptions): AgyState {
   const files = filesOf(options.home, options.resolvePath);
   return {
@@ -239,6 +268,7 @@ function createAgyState(options: StateOptions): AgyState {
     async readFullTranscriptTail(id: string, length: number): Promise<TranscriptSlice | undefined> {
       return sliceOf(await files.path(transcriptRelative(id, FULL_TRANSCRIPT_NAME)), { tail: length });
     },
+    readUnreadMessages: (id: string): Promise<readonly string[]> => unreadMessagesOf(files, id),
     async listTranscriptIds(): Promise<readonly string[]> {
       return (await entriesOf(await files.path(BRAIN_DIR), "*")).filter(isSessionId);
     },

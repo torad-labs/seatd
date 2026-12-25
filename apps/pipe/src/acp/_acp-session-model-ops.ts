@@ -91,9 +91,7 @@ type ModelOp =
   /** From now on, each time the session starts `agy` it starts, or fails to, as with a binary gone missing. */
   | { readonly kind: "start"; readonly canStart: boolean }
   /** From now on, `agy` answers an open at once, or only once the model delivers it. */
-  | { readonly kind: "slow_open"; readonly isSlow: boolean }
-  /** From now on, `agy` has work running in the background, or none. */
-  | { readonly kind: "background"; readonly isRunning: boolean };
+  | { readonly kind: "slow_open"; readonly isSlow: boolean };
 
 /** Messages, answers and agent work make a session's middle, so they come up most. */
 const OFTEN = 4;
@@ -200,7 +198,6 @@ const modelOpArb: fc.Arbitrary<ModelOp> = fc.oneof(
   { weight: 1, arbitrary: plain("exit") },
   { weight: 1, arbitrary: fc.record({ kind: fc.constant("start" as const), canStart: fc.boolean() }) },
   { weight: 1, arbitrary: fc.record({ kind: fc.constant("slow_open" as const), isSlow: fc.boolean() }) },
-  { weight: 1, arbitrary: fc.record({ kind: fc.constant("background" as const), isRunning: fc.boolean() }) },
 );
 
 /** A model the roster does not offer is rare at launch, as one withdrawn since Desktop listed it. */

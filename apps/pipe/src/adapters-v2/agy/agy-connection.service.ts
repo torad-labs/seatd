@@ -21,7 +21,8 @@ import { isUnknownConversation } from "./agy-pipe-lines.policy.ts";
 type EffortRefusal = Parameters<AgyPipeDeps["onEffortRefused"]>[0];
 
 /** What the connection needs of the machine besides the process itself. */
-interface AgyConnectionEdges extends Pick<AgyPipeDeps, "start" | "stopCommands" | "commandEnds" | "log"> {
+interface AgyConnectionEdges
+  extends Pick<AgyPipeDeps, "start" | "stopCommands" | "commandEnds" | "unreadWords" | "nextLook" | "log"> {
   watch(conversation: string, onStep: (step: WakeupTranscriptStep) => void): WakeupWatcher;
   /** The marks of the instructions the conversation holds since `agy` last compacted it. */
   marksHeld(conversation: string): Promise<readonly string[]>;

@@ -20,7 +20,6 @@ const CONFIG_SITUATIONS = [
   "an effort chosen after agy exited",
   "an effort chosen after an open failed",
   "an effort chosen during an open",
-  "a model agy offers, chosen while work runs in the background",
   "a model agy refused at open",
   "an effort the running agy does not have, said as the next turn begins",
   "an effort agy refused at open, and a message then run on that agy",
@@ -43,18 +42,6 @@ const SITUATION_TEXTS: ReadonlySet<string> = new Set(CONFIG_SITUATIONS);
 
 function isSituation(text: string): text is ConfigSituation {
   return SITUATION_TEXTS.has(text);
-}
-
-/** A model `agy` offers was taken by an `agy` with work in the background. */
-function isTakenBesideWork(trace: Trace, reply: PickerReply): boolean {
-  const isWorking = trace.slice(0, reply.at).findLast((event) => event.kind === "background")?.isRunning;
-  return (
-    isWorking === true &&
-    reply.subtype === "set_model" &&
-    reply.isSuccess &&
-    reply.holding !== undefined &&
-    isOfferedDesktopModel(reply.value)
-  );
 }
 
 /** What a picker request was, and the state it came in: a situation's text when that is one. */
@@ -84,9 +71,6 @@ function requestSituations(trace: Trace, reached: Set<ConfigSituation>): void {
     const text = requestTextOf(reply);
     if (isSituation(text)) {
       reached.add(text);
-    }
-    if (isTakenBesideWork(trace, reply)) {
-      reached.add("a model agy offers, chosen while work runs in the background");
     }
   }
 }

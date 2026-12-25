@@ -38,7 +38,7 @@ test("a reply is told as it is written, once, and with none of the pipe's own li
   await agy.say(DONE);
   expect((await turn).kind).toBe("done");
   expect(agy.programs[0]?.said).toEqual(["hello"]);
-  expect(agy.words()).toBe("Hi there.\n\nWhat now?");
+  expect(agy.said()).toBe("Hi there.\n\nWhat now?");
 });
 
 test("a call waits for leave, after the thinking that led to it", async () => {

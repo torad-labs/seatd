@@ -52,11 +52,20 @@ function isSessionId(id: string): boolean {
   return SESSION_ID.test(id) && id !== "." && id !== "..";
 }
 
-function logsDirOf(id: string): string | undefined {
+function generatedDirOf(id: string, name: "logs" | "messages"): string | undefined {
   if (!isSessionId(id)) {
     return undefined;
   }
-  return `${BRAIN_DIR}/${id}/.system_generated/logs`;
+  return `${BRAIN_DIR}/${id}/.system_generated/${name}`;
+}
+
+function logsDirOf(id: string): string | undefined {
+  return generatedDirOf(id, "logs");
+}
+
+/** Where what tasks and subagents tell the conversation lies, a file each, with the list of those it has read. */
+function messagesDirOf(id: string): string | undefined {
+  return generatedDirOf(id, "messages");
 }
 
 function ruleRelativeOf(name: string): AgyRuleName | undefined {
@@ -84,6 +93,7 @@ export {
   isWithinRoot,
   logsDirOf,
   MCP_CONFIG,
+  messagesDirOf,
   OWN_READS,
   pathUnderRoot,
   ruleRelativeOf,

@@ -59,6 +59,22 @@ test("agy's files are read only at the designated transcripts, catalog, config a
   });
 });
 
+test("the messages a conversation has not read are those its list of read ones does not name", async () => {
+  await withFixture(async (home) => {
+    const agy = createTranslatorAgyState(home);
+    expect(await agy.readUnreadMessages("conv")).toEqual([]);
+    const dir = `${fixtureBrainOf(home)}/conv/.system_generated/messages`;
+    await Bun.write(`${dir}/one.json`, '{"id":"one"}');
+    await Bun.write(`${dir}/two.json`, '{"id":"two"}');
+    expect((await agy.readUnreadMessages("conv")).toSorted()).toEqual(['{"id":"one"}', '{"id":"two"}']);
+    await Bun.write(`${dir}/read.json`, '{"one":true}');
+    expect(await agy.readUnreadMessages("conv")).toEqual(['{"id":"two"}']);
+    // Half written: which were read cannot be told until it is whole.
+    await Bun.write(`${dir}/read.json`, '{"one":tr');
+    expect(await agy.readUnreadMessages("conv")).toEqual([]);
+  });
+});
+
 test("a linked Gemini root is read through, and no other file in it: an explicit config outside it is read too", async () => {
   await withFixture(async (home) => {
     const target = await linkFixtureRoot(home);

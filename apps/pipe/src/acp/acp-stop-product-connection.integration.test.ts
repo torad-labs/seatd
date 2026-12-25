@@ -122,7 +122,7 @@ test("after a clear, the old conversation's command is accounted for, and the ne
   });
 });
 
-test("another Gemini model is taken while a command runs in the background: it answers, the command goes on, and its end is told", async () => {
+test("another Gemini model, and another effort, is taken while a command runs in the background: it answers, the command goes on, and its end is told", async () => {
   await inSession(async (session) => {
     const command = notingCommand(session.world);
     const left = await startJob(session, { name: "left", command });
@@ -136,6 +136,12 @@ test("another Gemini model is taken while a command runs in the background: it a
     expect(await conversationOf(session)).toBe(session.conversationId);
     expect(await unaskedFaults(session, left.job)).toEqual([]);
     expect(runningRowFaults(session, left)).toEqual([]);
+
+    const eased = { subtype: "apply_flag_settings", settings: { effortLevel: "low" } };
+    expect(isSuccess(await control(session, eased))).toBe(true);
+    await turn(session, "And now?");
+    expect(session.world.agyCount()).toBe(agys + 2);
+    expect(await unaskedFaults(session, left.job)).toEqual([]);
 
     // The `agy` that took the conversation runs its own, and the person's Stop still reaches the first.
     await say(session, "Run it once more.");

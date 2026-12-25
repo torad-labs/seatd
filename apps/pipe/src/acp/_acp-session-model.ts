@@ -260,8 +260,6 @@ function applyAgent(run: ModelRun, op: ModelOp): void {
     run.world.canStart = op.canStart;
   } else if (op.kind === "slow_open") {
     run.world.isOpenSlow = op.isSlow;
-  } else if (op.kind === "background") {
-    run.world.trace.push({ kind: "background", isRunning: op.isRunning });
   } else {
     speak(run, op);
   }
@@ -277,7 +275,6 @@ const AGENT_OPS: ReadonlySet<ModelOp["kind"]> = new Set([
   "exit",
   "start",
   "slow_open",
-  "background",
 ]);
 
 /** Desktop can do nothing once its input is closed; `agy` can act as long as it is live. */

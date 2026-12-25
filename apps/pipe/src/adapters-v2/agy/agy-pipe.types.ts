@@ -1,6 +1,7 @@
 import type { TurnUsage } from "../../acp/acp.types.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import type { AgyContext } from "../../acp/agy-connection.types.ts";
+import type { AgyWord } from "./agy-words.policy.ts";
 
 /*
  * What passes between seatd and an `agy` driven over its own pipe (`agy-pipe.service.ts`).
@@ -108,6 +109,10 @@ interface AgyPipeDeps {
   stopCommands(calls: readonly string[]): void;
   /** `true` once the command of the call was seen to end; `false` when that cannot be seen. */
   commandEnds(call: string): Promise<boolean>;
+  /** The words that lie in the conversation's folder and that no process has read. */
+  unreadWords(conversation: string): Promise<readonly AgyWord[]>;
+  /** Settled when it is time to look for words again. */
+  nextLook(): Promise<void>;
   tell(event: AgyEvent): void;
   /** The model does not take the effort asked for, in `agy`'s own words; it runs at its usual one. */
   onEffortRefused(refusal: { readonly effort: string; readonly message: string }): void;

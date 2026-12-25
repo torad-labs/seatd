@@ -12,6 +12,8 @@ import type { AgyRunner } from "./agy-pipe-runner.service.ts";
 class AgyTurn {
   readonly intake: AgyIntake;
   readonly runner: AgyRunner;
+  /** Says to the person what no turn of theirs waits for. */
+  readonly tell: (text: string) => void;
   current: PromiseWithResolvers<AgyAnswer> | undefined;
   /**
    * `idle` while `agy` waits for a message on its pipe, with nothing under way; `saying` while a message is on its way
@@ -19,9 +21,10 @@ class AgyTurn {
    */
   phase: "idle" | "saying" | "busy";
 
-  constructor(intake: AgyIntake, runner: AgyRunner) {
+  constructor(intake: AgyIntake, runner: AgyRunner, tell: (text: string) => void) {
     this.intake = intake;
     this.runner = runner;
+    this.tell = tell;
     this.phase = "idle";
   }
 
@@ -60,7 +63,11 @@ class AgyTurn {
       await this.runner.current();
     } catch (error: unknown) {
       this.phase = "idle";
-      this.finish({ kind: "failed", message: describeError(error), canRetry: this.runner.canRetry });
+      const reason = describeError(error);
+      if (current === undefined) {
+        this.tell(reason);
+      }
+      this.finish({ kind: "failed", message: reason, canRetry: this.runner.canRetry });
       return;
     }
     if (this.current !== current) {

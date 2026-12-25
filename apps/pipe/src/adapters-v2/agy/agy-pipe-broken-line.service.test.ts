@@ -29,13 +29,13 @@ test("each broken line is reported once, cut to a bound, and the turn goes on to
   agy.unread.push(planner(1, "Hi there. What now?"));
   await agy.say(DONE);
   expect((await turn).kind).toBe("done");
-  expect(agy.words()).toBe("Hi there. What now?");
+  expect(agy.said()).toBe("Hi there. What now?");
   expect(reports).toEqual([expect.stringContaining("no JSON record"), expect.stringContaining("null")]);
   expect(reports[0]?.length).toBeLessThan(REPORT_LIMIT);
 
   agy.give("again");
   await agy.say(text(2, "Streamed"));
-  expect(agy.words()).toEndWith("Streamed");
+  expect(agy.said()).toEndWith("Streamed");
 });
 
 test("a broken result fails its turn, and the next message goes to another agy on the same conversation", async () => {
@@ -70,7 +70,7 @@ test("a message sent after a broken line in what agy says by itself neither lose
   await agy.say(text(NEXT_REPLY, "EF"));
   agy.unread.push(planner(NEXT_REPLY, "ABCDEF"));
   await agy.hook("Stop");
-  expect(agy.words()).toBe("Started.ABCDEF");
+  expect(agy.said()).toBe("Started.ABCDEF");
 });
 
 const STEP = '{"event":"step_update","step_update":{"step_index"';

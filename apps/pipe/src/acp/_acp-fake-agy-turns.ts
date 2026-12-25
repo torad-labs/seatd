@@ -201,7 +201,7 @@ async function endTurn(world: World): Promise<void> {
     await callModel(world);
   } else if (fullyIdle) {
     print({ event: "result", result: { conversationId: world.conversation, status: "SUCCESS" } });
-  } else if (hasWords(world)) {
+  } else if (await hasWords(world)) {
     await callModel(world);
   } else {
     world.isAsleep = true;

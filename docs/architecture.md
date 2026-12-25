@@ -303,9 +303,10 @@ credential takes effect on relaunch.
 waits for its preceding change. `agy` is told nothing of a mode: seatd decides each call by the mode
 it is asked in, except that a plan-mode message says so.
 `agy` reads its model and effort only as it starts, so either change is taken at once and the next
-message starts a new `agy` on the same conversation. An `agy` with work running in the background
-is kept beside the new one until that work ends, and what it reports goes to the new one
-(`agy-hand-over.service.ts`).
+message starts a new `agy` on the same conversation. A message sent into a turn ends that turn's
+`agy` at its next model call, and the new one answers it. An `agy` with work running in the background
+is kept beside the new one until that work ends. What ends there leaves its message in the
+conversation's folder, and the new `agy` is woken once it lies there (`agy-hand-over.service.ts`).
 Approval replies and interrupts are still read while a change is pending.
 
 Stop (Desktop's `interrupt`) during a turn stops that turn, and the messages waiting behind it run
