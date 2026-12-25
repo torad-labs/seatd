@@ -92,6 +92,9 @@ function createMemoryAccess(doubles: MemoryDoubles): AccessService {
 /** The caps every seat's scope runs under here, which are also the most a spawn may ask of its own. */
 const MEMORY_SCOPE_LIMITS = { memoryHigh: "4G", memoryMax: "6G", memorySwapMax: "1G" };
 
+/** Longer than any test turns its clock, so a scan a test holds is waited for until the test lets it go. */
+const MEMORY_SCAN_WAIT_MS = 3_600_000;
+
 function memorySeatLimits(maxSeats: number | undefined, nameMaxBytes: number | undefined): SeatLimits {
   return {
     maxSeats: maxSeats ?? DEFAULT_MAX_SEATS,
@@ -99,7 +102,7 @@ function memorySeatLimits(maxSeats: number | undefined, nameMaxBytes: number | u
     scopeStops: { attemptLimit: 5, retryDelayMs: 2000 },
     scopeLimits: MEMORY_SCOPE_LIMITS,
     capCeilings: seatCapCeilingsOf({}, { scopeLimits: MEMORY_SCOPE_LIMITS, hostMemoryBytes: undefined }),
-    survivorScanTimeoutMs: 1200,
+    survivorScanTimeoutMs: MEMORY_SCAN_WAIT_MS,
     checkpointIntervalMs: 30_000,
     defaultWorkDir: absolutePathOf("/srv/seatd"),
   };

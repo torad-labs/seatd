@@ -56,6 +56,18 @@ function isWritable(table: string, descriptor: string): boolean {
   return mode === constants.O_WRONLY || mode === constants.O_RDWR;
 }
 
+/** The path a descriptor's link names, or undefined for one longer than PATH_MAX, which the kernel does not say. */
+function pathOf(link: string): string | undefined {
+  try {
+    return readlinkSync(link);
+  } catch (error) {
+    if (codeOf(error) === "ENAMETOOLONG") {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
 /**
  * The regular file one descriptor holds; undefined for anything else, or one closed while it was read; `moved` for
  * one that came to hold another file while it was read; the refusal for one the kernel refused meanwhile.
@@ -68,7 +80,7 @@ function regularFile(table: string, descriptor: string): OpenFile | "moved" | Re
       return undefined;
     }
     const writable = isWritable(table, descriptor);
-    const path = readlinkSync(link);
+    const path = pathOf(link);
     const after = statSync(link, { bigint: true });
     if (before.dev !== after.dev || before.ino !== after.ino) {
       return "moved";

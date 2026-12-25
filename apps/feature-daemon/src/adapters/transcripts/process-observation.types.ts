@@ -118,9 +118,15 @@ export interface FileIdentity {
 }
 
 export interface WritableFile extends FileIdentity {
-  readonly path: string;
+  /** Undefined for a path longer than the host can say. */
+  readonly path: string | undefined;
   /** Every observed process with a writable descriptor for this file. */
   readonly pids?: readonly number[];
+}
+
+/** A writable file whose path the host said. */
+export interface NamedFile extends WritableFile {
+  readonly path: string;
 }
 
 /** The writable regular files of a seat's processes, or unknown: never a partial set. */

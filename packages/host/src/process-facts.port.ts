@@ -53,8 +53,8 @@ export interface OpenFile {
   readonly isWritable: boolean;
   readonly device: bigint;
   readonly inode: bigint;
-  /** The path the host records for it, which may be stale after a rename. */
-  readonly path: string;
+  /** The path the host records for it, which may be stale after a rename; undefined for one longer than it can say. */
+  readonly path: string | undefined;
 }
 
 /** A process's open regular files, read as one consistent table. */
@@ -118,7 +118,7 @@ export interface ProcessFacts {
    * The paths its descriptors name, read without touching the files they name where the host allows (Linux reads the
    * links alone; macOS's libproc reads each vnode), so a mount that no longer answers hangs no read on Linux. Sockets
    * and pipes name none. A descriptor opened or closed while it is read is no reason to refuse: every descriptor held
-   * throughout is named. More than `limit` descriptors is `unreadable`.
+   * throughout is named. More than `limit` descriptors, or a path longer than the host can say, is `unreadable`.
    */
   openPaths(pid: number, limit: number): Read<readonly string[]>;
   /**

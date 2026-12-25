@@ -86,6 +86,19 @@ describe("the quiesce", () => {
     world.processOf(seat).exit(NATURAL_EXIT);
     expect(await look(world)).toEqual({ kind: "quiesced" });
   });
+
+  test("answers a caller still asking a slow host quiesced at once, before the host answers", async () => {
+    const world = createSeatWorld({ isCapping: true, maxSeats: 1 });
+    world.scopes.seedSurvivor(OLD_SCOPE);
+    await world.seats.scanForeignScopes();
+    const scan = world.scopes.holdNextScan();
+    const arriving = startWait(world);
+    await until(() => world.scopes.asked.scans === 2);
+    world.seats.endCapacityWaits();
+    await answered(arriving);
+    expect(arriving.answer()).toEqual({ kind: "quiesced" });
+    scan.answer();
+  });
 });
 
 describe("a question to the host", () => {

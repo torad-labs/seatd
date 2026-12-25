@@ -38,6 +38,9 @@ export const RESIZED_ROWS = 40;
 export const STOP_RETRY_DELAY_MS = 2000;
 export const STOP_ATTEMPT_LIMIT = 5;
 
+/** How long a spawn, a capacity wait and the daemon's start wait for a survivor scan in the seat world (`seatLimitsOf`). */
+export const SCAN_WAIT_MS = 1200;
+
 /** More scope-stop failures than the attempt limit allows, so no stop ever succeeds. */
 export const STOP_FAILURES_WITHOUT_END = 100;
 

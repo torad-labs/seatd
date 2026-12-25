@@ -1,4 +1,5 @@
 import type { TimerId } from "#kernel/clock.port.ts";
+import { settledWithin } from "#kernel/settled-within.ts";
 import { prepareCapacity } from "./seat-admission.service.ts";
 import {
   capacityCount,
@@ -119,6 +120,20 @@ async function askForArrival(core: SeatCore): Promise<void> {
   }
 }
 
+/** Waits for the host's answer until the caller's deadline or the quiesce. The question goes on past both. */
+async function awaitAnswer(core: SeatCore, request: CapacityWaitRequest): Promise<void> {
+  const quiesced = Promise.withResolvers<void>();
+  core.capacityArrivals.add(quiesced.resolve);
+  try {
+    await settledWithin(Promise.race([askForArrival(core), quiesced.promise]), {
+      clock: core.deps.clock,
+      ms: request.timeoutMs,
+    });
+  } finally {
+    core.capacityArrivals.delete(quiesced.resolve);
+  }
+}
+
 function armRecheck(core: SeatCore): void {
   if (core.capacityRecheck !== undefined || core.capacityWaiters.size === 0) {
     return;
@@ -186,7 +201,9 @@ function endedBeforeTest(core: SeatCore, request: CapacityWaitRequest): Capacity
 /**
  * Answers at once when a spawn would be admitted now, by the admission test itself, after asking the host what a
  * spawn asks first. Otherwise holds the caller: the test and the holding run in one turn with nothing awaited between
- * them, so a slot that opens after the test is one the release then sees. A deadline of 0 only looks.
+ * them, so a slot that opens after the test is one the release then sees. The deadline counts from the caller's
+ * arrival, so a host slow to answer does not hold it longer: past the deadline it is told the count as last known,
+ * and the question goes on for the next caller. A deadline of 0 only looks.
  */
 export async function waitCapacity(
   core: SeatCore,
@@ -196,7 +213,9 @@ export async function waitCapacity(
   if (before !== undefined) {
     return before;
   }
-  await askForArrival(core);
+  const { clock } = core.deps;
+  const deadlineAt = clock.monotonicMs() + request.timeoutMs;
+  await awaitAnswer(core, request);
   const during = endedBeforeTest(core, request);
   if (during !== undefined) {
     return during;
@@ -205,18 +224,23 @@ export async function waitCapacity(
   if (isAdmissibleNow(core, count)) {
     return { kind: "available", reading: readingOf(count, core.capacityWaiters.size), hasWaited: false };
   }
-  if (request.timeoutMs === 0) {
-    return { kind: "full", reading: readingOf(count, core.capacityWaiters.size), hasWaited: false };
+  const leftMs = deadlineAt - clock.monotonicMs();
+  if (leftMs <= 0) {
+    const reading = readingOf(count, core.capacityWaiters.size);
+    return { kind: "full", reading, hasWaited: request.timeoutMs > 0 };
   }
-  return hold(core, request);
+  return hold(core, { ...request, timeoutMs: leftMs });
 }
 
 /**
- * The quiesce: every held caller is answered `quiesced` at once, so none holds the drain to its deadline, and every
- * caller after it is too. A quiesced daemon takes no spawn, so no slot it frees is one a caller could take.
+ * The quiesce: every caller, held or still asking the host, is answered `quiesced` at once, so none holds the drain to
+ * its deadline, and every caller after it is too. A quiesced daemon takes no spawn, so no slot it frees is one a caller could take.
  */
 export function endCapacityWaits(core: SeatCore): void {
   core.isCapacityWaitClosed = true;
+  for (const letGo of [...core.capacityArrivals]) {
+    letGo();
+  }
   for (const waiter of [...core.capacityWaiters]) {
     waiter.answer(QUIESCED);
   }

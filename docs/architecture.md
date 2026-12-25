@@ -825,7 +825,8 @@ owns it: `seat-capacity.service.ts` counts and releases, `seat-capacity-wait.ser
 - **The admission test itself.** A caller first asks the host what a refused spawn asks (`prepareCapacity`, the
   scan and the reconciliation `prepareAdmission` runs at the ceiling), then is judged by `isCapacityOpen` over the
   same count admission uses, on a daemon still taking spawns. An unknown survivor set is never open. There is no
-  second predicate.
+  second predicate. The caller's deadline counts from its arrival, so a host slow to answer does not hold it longer:
+  it is then told the count as last known, and the scan goes on for whoever asks next.
 - **Checked and held in one turn.** The test and the registration of the held caller run with nothing awaited
   between them, so a slot that opens after the test is one the release then sees. Two callers can never both miss
   an opening between their registrations.
@@ -855,9 +856,9 @@ owns it: `seat-capacity.service.ts` counts and releases, `seat-capacity-wait.ser
   the recheck stops with the last caller. A draining daemon releases no one; its callers see the connection end.
 - **Ended at the quiesce.** `waitCapacity` is a core verb counted in flight, so a held caller would hold the quiesce
   to its deadline. The dispatcher's `refuseVerbs` calls the seats' `endCapacityWaits`, as it ends extensions'
-  waiting calls: every held caller is answered the quiesce's own refusal (`BACKEND_DENIED`, `server is quiesced —
-  not accepting new frames`) at once, one still asking the host is answered so when the host answers, and none is
-  answered `available` after it. The CLI prints that as `QUIESCED`, exit 4.
+  waiting calls: every caller, held or still asking the host, is answered the quiesce's own refusal
+  (`BACKEND_DENIED`, `server is quiesced — not accepting new frames`) at once, and none is answered `available` after
+  it. The CLI prints that as `QUIESCED`, exit 4.
 
 ## Waiting for memory
 

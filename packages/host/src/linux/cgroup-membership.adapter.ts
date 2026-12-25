@@ -98,6 +98,8 @@ const UNREADABLE_CGROUP_CODES: ReadonlySet<string> = new Set([
   "EACCES",
   "EPERM",
   "ENOTDIR",
+  // An executable's path, or a cgroup's, longer than PATH_MAX.
+  "ENAMETOOLONG",
 ]);
 
 function isMissingFile(error: unknown): boolean {

@@ -1,7 +1,7 @@
 import type { Membership } from "@seatd/host/containment-membership.port";
 import type { ProcessFacts, Read } from "@seatd/host/process-facts.port";
 import { parseProcessStart, type StartForm } from "@seatd/host/process-start";
-import type { ProcessOwner } from "./process-observation.types.ts";
+import type { NamedFile, ProcessOwner, WritableFile } from "./process-observation.types.ts";
 
 /** Entrypoints Claude Code writes for a session another program drives over stream-json: Desktop's and the SDK's. */
 const STREAM_JSON_ENTRYPOINTS: ReadonlySet<unknown> = new Set(["claude-desktop", "sdk-cli"]);
@@ -33,6 +33,11 @@ export function knownValue<Value>(read: Read<Value>): Value {
     throw new ProcessReadUnavailableError("a process ended while it was read");
   }
   throw new ProcessReadUnavailableError(read.reason);
+}
+
+/** The files whose paths can say whose transcript they are. No transcript is opened by a path too long to be said. */
+export function namedFiles(files: readonly WritableFile[]): NamedFile[] {
+  return files.filter((file): file is NamedFile => file.path !== undefined);
 }
 
 /** The seat's unique scope, or undefined for a seat without one. Any other group throws, as it proves nothing. */
