@@ -7,10 +7,9 @@ import { type HolderActivityRig, holderActivityRig, until, unwrap } from "./_hol
 import { childrenWithArgument } from "./_process-reads.ts";
 
 /*
- * Reading what the seats are doing never holds the daemon's main loop (10-hot-path-and-performance.md, Reading the
- * seats). One isolated daemon, with its own terminal holder, runs a dozen seats that each run a small tree of
- * processes, one that prints, and a shell at its prompt. The daemon reads every seat through its seat reader, a
- * child process of its own: these tests hold that reader still to stand for a seat whose files never answer.
+ * Reading what the seats do never holds the daemon's main loop (10-hot-path-and-performance.md, Reading the seats). One
+ * isolated daemon runs a dozen seats with a small tree of processes each, one that prints, and a shell at its prompt. It
+ * reads every seat through its seat reader, a child process: holding that still stands for files that never answer.
  */
 
 const TREE_SEATS = 12;
@@ -57,8 +56,7 @@ async function anotherClient(): Promise<SeatdClient> {
 /** What one whoami takes, once whatever was just let go or held still has settled. */
 async function settledWhoamiMs(client: SeatdClient): Promise<number> {
   await Bun.sleep(WHOAMI_GAP_MS);
-  const { ms, value } = await timed(() => client.whoami());
-  unwrap(value);
+  const { ms } = await timed(async () => unwrap(await client.whoami()));
   return ms;
 }
 
@@ -169,9 +167,10 @@ test(
       const loaded: number[] = [];
       let asked: Awaited<ReturnType<typeof lists.stop>>;
       try {
-        // Timed in turn, a call each way: what else the machine does meanwhile slows both alike.
+        // Timed in turn, so the machine slows both alike. The list first outlasts the one the lister was still owed.
         for (let call = 0; call < WHOAMI_CALLS; call += 1) {
           lists.signal("SIGSTOP");
+          unwrap(await client.list());
           idle.push(await settledWhoamiMs(client));
           lists.signal("SIGCONT");
           loaded.push(await settledWhoamiMs(client));
