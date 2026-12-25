@@ -73,10 +73,14 @@ function flagSettingKeysOf(settings: unknown): readonly string[] {
 
 /**
  * The replay keys of a stateful post-init control request that must be replayed after a model swap, none for any
- * other line. A permissions write is Desktop's whole scope and replaces the one before it. On the translator, `home`
- * is where its `~/` rules land, to tell which writes it took.
+ * other line. A permissions write is Desktop's whole scope and replaces the one before it. Whether a program took a
+ * write is its answer's to say. Where the launcher reads no answers, `unread` says what stands in for a translator's:
+ * whether the write can be read, `home` being where its `~/` rules land.
  */
-function replayedStateKeysOf(line: string, onTranslator = false, home?: string): readonly string[] {
+function replayedStateKeysOf(
+  line: string,
+  unread?: { readonly home: string | undefined },
+): readonly string[] {
   if (topLevelStringOf(line, "type") !== "control_request") {
     return [];
   }
@@ -90,12 +94,12 @@ function replayedStateKeysOf(line: string, onTranslator = false, home?: string):
   }
   if (request.subtype === FLAG_SETTINGS) {
     const keys = flagSettingKeysOf(request.settings);
-    // The translator refuses some writes and keeps the scope before them. A later native child must not inherit a
+    // A translator refuses some writes and keeps the scope before them. A later native child must not inherit a
     // refused grant.
     const isRefused =
-      onTranslator &&
+      unread !== undefined &&
       keys.includes(PERMISSIONS_KEY) &&
-      permissionScopeOf(request.settings, home) === undefined;
+      permissionScopeOf(request.settings, unread.home) === undefined;
     if (isRefused) {
       return [];
     }

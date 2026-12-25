@@ -547,7 +547,10 @@ it. Codex enforces no permission rule, so of a permission write it takes the fol
 come with them (`applyCodexPermissions`). `allow` rules alone are answered as success: without them
 Codex only asks more. A write with a `deny` or `ask` rule is answered with an error that names those
 kinds as not in force and says the folders were applied, because Desktop takes a success as its deny
-rules holding, and on an error leaves a mode that asks nothing.
+rules holding, and on an error leaves a mode that asks nothing. That answer also carries
+`folders_applied`, by which the launcher knows the write was taken: it keeps the write whole, rules
+included, for the program that comes next. The launcher goes by the program's answer to each write, not
+by its own reading of the rules.
 
 The bridge does not turn a suggestion into a saved rule or a standing grant for a single approval.
 

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { JsonRecord } from "../acp/acp.types.ts";
+import { FOLDERS_APPLIED } from "../acp/acp-desktop-commands.policy.ts";
 import { recordField } from "../acp/acp-json.policy.ts";
 import {
   ask,
@@ -76,7 +77,7 @@ test("folders added at launch and later are writable together, from the next tur
 
 test("a permissions write's folders replace the ones before, and a rule Codex does not enforce is never said to hold", async () => {
   const world = await openRestartWorld();
-  const allow = (permissions: Readonly<Record<string, readonly string[]>>): ReturnType<typeof ask> =>
+  const allow = (permissions: JsonRecord): ReturnType<typeof ask> =>
     ask(world, { subtype: "apply_flag_settings", settings: { permissions } });
   expect(await allow({ additionalDirectories: ["/data/a", "~/notes"] })).toMatchObject({
     subtype: "success",
@@ -94,17 +95,24 @@ test("a permissions write's folders replace the ones before, and a rule Codex do
     [{ deny: ["Read(//data/c/key.pem)"] }, "the write's deny rules are not in force"],
     [{ allow: ["Bash"], ask: ["WebFetch"] }, "the write's ask rules are not in force"],
     [{ ask: ["WebFetch"], deny: ["Bash"] }, "the write's ask, deny rules are not in force"],
+    [
+      { deny: ["Bash"], disableBypassPermissionsMode: "disable" },
+      "the write's deny, disableBypassPermissionsMode rules are not in force",
+    ],
   ] as const) {
     const folder = `/data/${Object.keys(rules).join("-")}`;
     const answer = await allow({ additionalDirectories: [folder], ...rules });
     expect(answer.subtype, named).toBe("error");
     expect(answer.error, named).toContain(named);
     expect(answer.error, named).toContain("folders were applied");
+    // The launcher keeps such a write for the next program (`pipe-codex-scope-replay.service.integration.test.ts`).
+    expect(answer[FOLDERS_APPLIED], named).toBe(true);
     expect(JSON.stringify(answer), named).not.toContain("key.pem");
     expect((await runTurn(world, named)).sandboxPolicy, named).toEqual(sandboxWith(folder));
   }
   // A folder that names no absolute place is refused with the whole write.
-  expect(await allow({ additionalDirectories: ["data"] })).toMatchObject({ subtype: "error" });
+  const unread = await allow({ additionalDirectories: ["data"] });
+  expect([unread.subtype, unread[FOLDERS_APPLIED]]).toEqual(["error", undefined]);
   expect((await runTurn(world, "Unchanged")).sandboxPolicy).toBeUndefined();
   await allow({ additionalDirectories: [] });
   expect((await runTurn(world, "None")).sandboxPolicy).toEqual({ type: "workspaceWrite" });
