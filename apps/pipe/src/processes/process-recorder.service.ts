@@ -147,9 +147,12 @@ class ProcessRecorder {
     } else {
       const below = this.#below.get(event.pid);
       if (below !== undefined) {
-        // It is no longer what it was, and what it became had gone before it could be read.
+        // It is no longer what it was. With no command, what it became had gone before it could be read, and its folder
+        // is still the one it had, which a new program does not change. With one, a folder not said has no name to give.
         below.command = event.command ?? "";
-        below.workDir = event.workDir ?? below.workDir;
+        if (event.command !== null) {
+          below.workDir = event.workDir ?? undefined;
+        }
         below.at = event.at ?? this.#run.timer.now();
         below.use?.becameAnother();
         this.#tell(event.pid, below);

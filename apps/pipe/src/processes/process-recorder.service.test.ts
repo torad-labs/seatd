@@ -122,6 +122,14 @@ test("an unread child inherits its parent's program at birth, but an unread repl
   ]);
 });
 
+test("a replacement that was read but whose folder has no name to give is not told in the folder it had", () => {
+  const { frames, hear } = scene();
+  hear(started(HELPER, PROGRAM, "sh"));
+  hear({ kind: "replaced", pid: HELPER, command: "node", workDir: null });
+  hear({ kind: "exited", pid: HELPER, code: 0, signal: null });
+  expect(frames).toEqual([`0 started ${HELPER} node `, `0 exited ${HELPER} node  0`]);
+});
+
 test("the program's end waits for the news before it, but not for news that never comes", async () => {
   const { clock, frames, hear, recorder } = scene();
   const end = recorder.end();
