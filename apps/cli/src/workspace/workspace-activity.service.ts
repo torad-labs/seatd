@@ -2,16 +2,20 @@ import { describeFailure } from "@seatd/client/client-failure";
 import type { ClientEvent, SeatdClient } from "@seatd/client/seatd-client";
 import { isCapabilityAdvertised } from "@seatd/protocol/capabilities";
 import { assessedActivityState } from "@seatd/protocol/status-activity";
-import { SUBSCRIBE_EVENTS_CAPABILITY } from "@seatd/protocol/verb-subscribe-events";
+import { SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY } from "@seatd/protocol/subscribe-events-filter";
+import {
+  SUBSCRIBE_EVENTS_CAPABILITY,
+  type SubscribeEventsArguments,
+} from "@seatd/protocol/verb-subscribe-events";
 import type { WorkspacePaneView } from "./workspace-pane.service.ts";
 
-/** The clock while the stream is live: the layout, and each pane seat the stream calls working. */
+/** The clock while the stream is live: the layout, and each pane seat whose word from the stream is unclear. */
 const LAYOUT_REFRESH_MS = 5000;
 /** The clock without the stream: layout and every pane's status, the path a daemon without the stream keeps. */
 const STATUS_REFRESH_MS = 1000;
 /**
  * The stream's one ambiguous word. The daemon publishes an unknown assessment as working and sends a word only
- * when it changes, so while a seat's word is working only a keyed read tells work from nothing observed.
+ * when it changes, so without what the daemon assessed beside it, only a keyed read tells work from nothing observed.
  */
 const AMBIGUOUS = "working";
 
@@ -20,10 +24,20 @@ type StatusResult = Awaited<ReturnType<SeatdClient["status"]>>;
 interface SeatActivity {
   /** What the pane shows: the daemon's assessed word, undefined until known. */
   activity: string | undefined;
-  /** The word the stream carries for the seat: the last one heard, or the one a read says it carries. */
-  heard: string | undefined;
+  /** The stream's word for the seat is the ambiguous one, and the stream will not say when what it means changes. */
+  isUnclear: boolean;
   /** How many facts and losses have been heard of the seat: a read begun before one is not its answer. */
   epoch: number;
+}
+/**
+ * The stream a viewer asks for: what the daemon assessed and no output events, where the daemon can say what it
+ * assessed, else every event, whose words are all an older daemon says.
+ */
+function requestOf(stream: SeatdClient): SubscribeEventsArguments {
+  if (isCapabilityAdvertised(stream.hello.capabilities, SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY)) {
+    return { scope: "all", filter: { kinds: ["spawned", "activity", "exit"], assessed: true } };
+  }
+  return { scope: "all" };
 }
 interface WorkspaceActivityOptions {
   /** The viewer's panes as they are now. */
@@ -35,18 +49,27 @@ interface WorkspaceActivityOptions {
 }
 /**
  * A viewer's pane activity, as the daemon publishes it on one `subscribe-events` stream. The pane shows the
- * daemon's assessed word, as `status` and the roster do. The stream says idle, waiting, dead and a spawn outright;
- * a keyed `status` read fills in a seat the stream has said nothing of, every seat after the stream reports a
- * loss, and each seat the stream calls working, once when it says so and then on the clock. A read never
- * overrides a fact heard while it was in flight. A daemon that offers no stream keeps the older path: every
+ * daemon's assessed word, as `status` and the roster do, and the stream carries that word where the daemon offers
+ * `subscribe-events-assessed`. A keyed `status` read fills in a seat the stream has said nothing of, one whose program
+ * has just started, and every seat after the stream reports a loss. An older daemon's stream says idle, waiting and
+ * dead outright, and each seat it calls working is read once when it says so and then on the clock. A read never
+ * overrides a fact heard while it was in flight. A daemon that offers no stream keeps the oldest path: every
  * pane's status on the one-second clock.
  */
 class WorkspaceActivity implements Disposable {
   private readonly options: WorkspaceActivityOptions;
   private readonly seats = new Map<string, SeatActivity>();
   private readonly reading = new Set<string>();
-  private readonly state: { isLive: boolean; isDisposed: boolean; hasLoss: boolean; isTicking: boolean } = {
+  private readonly state: {
+    isLive: boolean;
+    /** The live stream carries what the daemon assessed. */
+    isAssessed: boolean;
+    isDisposed: boolean;
+    hasLoss: boolean;
+    isTicking: boolean;
+  } = {
     isLive: false,
+    isAssessed: false,
     isDisposed: false,
     hasLoss: false,
     isTicking: false,
@@ -150,7 +173,7 @@ class WorkspaceActivity implements Disposable {
     if (this.state.isDisposed) {
       return;
     }
-    const accepted = await stream.subscribeEvents({ scope: "all" });
+    const accepted = await stream.subscribeEvents(requestOf(stream));
     if (this.state.isDisposed) {
       return;
     }
@@ -165,6 +188,7 @@ class WorkspaceActivity implements Disposable {
     }
     // What was read before the stream opened is no history of it: every pane seat is read again.
     this.state.isLive = true;
+    this.state.isAssessed = accepted.value.filter?.assessed === true;
     this.invalidate();
     this.adopt();
     for await (const event of stream.events()) {
@@ -192,13 +216,14 @@ class WorkspaceActivity implements Disposable {
       return;
     }
     const known = this.seats.get(event.seat);
-    const word = event.activity;
-    if (known === undefined || word === undefined || (word === AMBIGUOUS && known.heard === AMBIGUOUS)) {
+    const word = event.assessedActivity ?? event.activity;
+    const isAmbiguous = word === AMBIGUOUS && event.assessedActivity === undefined;
+    if (known === undefined || word === undefined || (isAmbiguous && known.isUnclear)) {
       return;
     }
     known.epoch += 1;
-    known.heard = word;
-    if (word === AMBIGUOUS) {
+    known.isUnclear = isAmbiguous && !this.state.isAssessed;
+    if (isAmbiguous) {
       known.activity = undefined;
       this.adopt();
       return;
@@ -212,7 +237,7 @@ class WorkspaceActivity implements Disposable {
       known.epoch += 1;
     }
   }
-  /** Reads each pane seat whose word is unknown and, on a tick, each the stream calls working. */
+  /** Reads each pane seat whose word is unknown and, on a tick, each whose word from the stream is unclear. */
   private async track(client: SeatdClient, options: { readonly isTick: boolean }): Promise<void> {
     const seats = new Set([...this.options.panes()].map((view) => view.rect.seat));
     for (const seat of this.seats.keys()) {
@@ -226,7 +251,7 @@ class WorkspaceActivity implements Disposable {
       if (known?.activity !== undefined) {
         this.show(seat, known.activity);
       }
-      if (known?.activity === undefined || (options.isTick && known.heard === AMBIGUOUS)) {
+      if (known?.activity === undefined || (options.isTick && known.isUnclear)) {
         due.push(seat);
       }
     }
@@ -235,7 +260,7 @@ class WorkspaceActivity implements Disposable {
   private async read(client: SeatdClient, seat: string): Promise<void> {
     let known = this.seats.get(seat);
     if (known === undefined) {
-      known = { activity: undefined, heard: undefined, epoch: 0 };
+      known = { activity: undefined, isUnclear: false, epoch: 0 };
       this.seats.set(seat, known);
     }
     const { epoch } = known;
@@ -268,7 +293,7 @@ class WorkspaceActivity implements Disposable {
     known.activity = "unknown";
     if (activity !== undefined) {
       known.activity = assessedActivityState(activity);
-      known.heard = activity.state;
+      known.isUnclear = activity.state === AMBIGUOUS && !this.state.isAssessed;
     }
     this.show(seat, known.activity);
   }

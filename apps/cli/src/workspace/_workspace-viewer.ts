@@ -6,6 +6,8 @@ import { runWorkspaceSession } from "./workspace-session.service.ts";
 
 /** What the daemon lists when it offers its scoped activity stream. */
 const STREAM = "subscribe-events";
+/** What it lists beside it when that stream can also carry the state it assessed. */
+const ASSESSED = ["subscribe-events-filter", "subscribe-events-assessed"];
 const PREFIX = "\u0001";
 /** How often `within` looks again. */
 const POLL_MS = 10;
@@ -61,6 +63,12 @@ function streamingDaemon(daemon: WorkspaceDaemon, assessed = "idle"): WorkspaceD
   daemon.activities.set("right", assessed);
   return daemon;
 }
+/** A stand-in whose stream also carries what it assessed, as a current daemon's does. */
+function assessingDaemon(daemon: WorkspaceDaemon, assessed = "idle"): WorkspaceDaemon {
+  streamingDaemon(daemon, assessed);
+  daemon.capabilities.push(...ASSESSED);
+  return daemon;
+}
 /** Waits for `isDone` no longer than `ms`: a condition that must come sooner than a slower clock would bring it. */
 async function within(ms: number, isDone: () => boolean, label: string): Promise<void> {
   const deadline = Date.now() + ms;
@@ -72,4 +80,4 @@ async function within(ms: number, isDone: () => boolean, label: string): Promise
   }
 }
 
-export { closeViewer, openViewer, requestsOf, shows, streamingDaemon, type Viewer, within };
+export { assessingDaemon, closeViewer, openViewer, requestsOf, shows, streamingDaemon, type Viewer, within };
