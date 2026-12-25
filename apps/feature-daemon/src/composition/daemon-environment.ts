@@ -43,10 +43,12 @@ const INTEGER_SPELLING = /^[+-]?\d+$/u;
 const SCOPE_STOP_ATTEMPT_LIMIT = 5;
 const SCOPE_STOP_RETRY_DELAY_MS = 2000;
 /**
- * A scan that misses this budget leaves the survivors unknown, and a first spawn is refused until one answers. The
- * listing takes about 30 ms and up to 350 ms on a host loaded near 70, so 5 s keeps a loaded host's spawns admitted.
+ * A scan that misses this budget leaves the survivors unknown, and every spawn is refused until one answers. A spawn
+ * waits for the scan, so a slow user manager delays it and only one that does not answer refuses it. systemctl itself
+ * gives up on a manager that has not answered in 25 s, so the budget is just past that. It stays inside the unit's
+ * TimeoutStartSec of 45 s, since the daemon says it is ready only once the first scan has ended.
  */
-const SURVIVOR_SCAN_TIMEOUT_MS = 5000;
+const SURVIVOR_SCAN_TIMEOUT_MS = 30_000;
 /** How often a seat whose screen changed sends the terminal holder a checkpoint (20-terminal-holder.md section 5). */
 const CHECKPOINT_INTERVAL_MS = 30_000;
 

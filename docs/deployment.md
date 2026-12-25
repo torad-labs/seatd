@@ -958,7 +958,7 @@ both set to different values, the daemon refuses to start (the CLI reports `NAME
 | `SEATD_SEAT_IO_WEIGHT` | unset (systemd's 100) | Each seat's `IOWeight`, 1 to 10000. |
 | `SEATD_SCOPE_STOP_ATTEMPTS` | `5` | Attempts to stop a scope. |
 | `SEATD_SCOPE_STOP_RETRY_MS` | `2000` | Wait between scope-stop attempts. |
-| `SEATD_SURVIVOR_SCAN_TIMEOUT_MS` | `5000` | Time allowed for the scan for seats that outlived a daemon. If it misses, the first spawn is refused until a scan answers. |
+| `SEATD_SURVIVOR_SCAN_TIMEOUT_MS` | `30000` | Time allowed for the scan for seats that outlived a daemon. A spawn waits for the scan; if it misses, every spawn is refused until a scan answers. The daemon reports ready only once its first scan ends, so keep this below the unit's `TimeoutStartSec` (45 s). |
 
 ### Daemon: group ceilings (Linux)
 
