@@ -155,14 +155,15 @@ test("what the app must ask the user about, and what has expired, is left alone"
   }
 });
 
-test("a model Desktop would not set is said", async () => {
-  const { late, store, said } = lateScene({
+test("a model Desktop would not set is said, and the effort asked with it is not set on the model that stays", async () => {
+  const { late, store, said, asked } = lateScene({
     result: { isError: true, content: [{ type: "text", text: "Not now." }] },
   });
   late.onTurn(true);
-  leaveAddressed(store, { model: NEON });
+  leaveAddressed(store, { model: NEON, effort: "low" });
   await settled();
   late.onTurn(false);
   await settled();
   expect(said.join("\n")).toContain("Not now.");
+  expect(asked).toEqual([setting("set_session_model", { model: NEON })]);
 });

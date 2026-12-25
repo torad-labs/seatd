@@ -56,6 +56,19 @@ function leftNoteOf(asked: Asked, ranOn: Asked | undefined, canApply: boolean): 
   return `[seatd-pipe: ${left}. It moves to ${moves} by itself once its first turn is over, unless the user picks another first; get_session shows what it runs on.]`;
 }
 
+/**
+ * The note for a call that wrote to a session already started from a card: what the user picked there, or left as
+ * the card showed it, stays.
+ */
+function keptNoteOf(asked: Asked, ranOn: Asked | undefined): string {
+  const chosen = askedWordsOf(ranOn ?? { model: undefined, effort: undefined });
+  let named = "";
+  if (chosen !== "") {
+    named = ` (${chosen})`;
+  }
+  return `[seatd-pipe: the session had already started from its card and keeps what it started on${named}, not ${askedWordsOf(asked)}. set_session_model and set_session_effort change it.]`;
+}
+
 /** Whether `claim` runs on `askedModel` (same case and requested context window), and the display model name. */
 function modelMatchOf(
   askedModel: string | undefined,
@@ -105,10 +118,15 @@ function startNoteOf(
     readonly isFromCard?: boolean;
     /** Whether the new session's launcher may put in place what was asked without the app asking the user. */
     readonly canApply?: boolean;
+    /** Whether the session ran before the call, and so keeps what it runs on. */
+    readonly isBriefOnly?: boolean;
   },
 ): string {
   const { claim, unrecorded } = outcome;
   const words = askedWordsOf(asked);
+  if (claim === undefined && outcome.isBriefOnly === true) {
+    return keptNoteOf(asked, outcome.ranOn);
+  }
   if (claim === undefined && outcome.hasStarted === true) {
     return leftNoteOf(asked, outcome.ranOn, outcome.canApply === true);
   }

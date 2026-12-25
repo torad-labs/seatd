@@ -55,6 +55,8 @@ async function answerStarted(
     readonly child: string;
     readonly intent: StartIntent;
     readonly generation: number;
+    /** Whether the session ran before this call and keeps what it runs on, whatever the call asked. */
+    readonly isBriefOnly: boolean;
   },
 ): Promise<void> {
   const { line, child, intent } = started;
@@ -75,6 +77,7 @@ async function answerStarted(
       ranOn,
       isFromCard: intent.isFromCard,
       canApply: intent.canApply,
+      isBriefOnly: started.isBriefOnly,
     };
     noted = withAnswerNote(line, startNoteOf(asked, said));
   } catch (error: unknown) {
@@ -160,6 +163,27 @@ function takeStartAnswer(state: GateState, line: string, answer: ToolAnswer): bo
 }
 
 /**
+ * What a call asked of the session `child` Desktop's answer names: what its card holds, for a card's start, else the
+ * call's own. A started session whose card is gone took it as it started, with what the user picked there, and keeps
+ * that.
+ */
+function askedOf(
+  state: GateState,
+  pending: PendingStart,
+  child: string | undefined,
+): { readonly intent: StartIntent; readonly isBriefOnly: boolean } {
+  const { ask, intent } = pending;
+  if (child === undefined || ask.kind !== "proposalStart" || ask.taskId === undefined) {
+    return { intent, isBriefOnly: false };
+  }
+  const card = takeCard(state.options, ask.taskId);
+  if (card !== undefined) {
+    return { intent: card, isBriefOnly: false };
+  }
+  return { intent, isBriefOnly: state.options.follow.hasStarted(child) };
+}
+
+/**
  * Desktop's answer that a session started: what was asked is addressed to the session it names, and the answer is
  * kept to be written with what that session started on. True when the gate keeps it.
  */
@@ -168,19 +192,17 @@ function takeNamed(
   line: string,
   named: { readonly text: string; readonly pending: PendingStart },
 ): boolean {
-  const { ask, notice, generation } = named.pending;
+  const { notice, generation } = named.pending;
   const child = startedSessionOf(named.text);
-  let { intent } = named.pending;
-  if (child !== undefined && ask.kind === "proposalStart" && ask.taskId !== undefined) {
-    intent = takeCard(state.options, ask.taskId) ?? intent;
-  }
+  const { intent, isBriefOnly } = askedOf(state, named.pending, child);
   if (notice === undefined && !hasAsk(intent)) {
     // Nothing was asked and no launch waits for this call: nothing is addressed, and the answer is Desktop's own.
     return false;
   }
   // Addressed before the notice is withdrawn: the new session's launcher never finds neither.
   const isAddressed =
-    child !== undefined && keepUnder(state.options, intent, { kind: "addressed", id: child });
+    child !== undefined &&
+    (isBriefOnly || keepUnder(state.options, intent, { kind: "addressed", id: child }));
   withdraw(state.options, notice);
   if (child !== undefined && !isAddressed && hasAsk(intent) && state.insertToChild !== undefined) {
     // What was asked could not be left for the session: the program is told, not left to think it was.
@@ -202,7 +224,7 @@ function takeNamed(
   if (state.insertToChild === undefined) {
     return false;
   }
-  void answerStarted(state, { line, child, intent, generation }).catch((error: unknown) => {
+  void answerStarted(state, { line, child, intent, generation, isBriefOnly }).catch((error: unknown) => {
     state.options.onError?.(`seatd-pipe: start_session answer was not written: ${describeError(error)}`);
   });
   return true;

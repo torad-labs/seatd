@@ -53,20 +53,23 @@ function createLateStart(options: LateStartOptions): LateStart {
   let held: StartIntent | undefined;
   const putInPlace = async (intent: StartIntent): Promise<void> => {
     const { setModel, setEffort, insteadOf } = launchWith(intent, args).claim;
-    const failures: (string | undefined)[] = [];
-    if (setModel !== undefined && !isSameModel(setModel, insteadOf) && !picked.has("model")) {
-      put.model = pickerFormOf(setModel);
-      failures.push(await setOnDesktop(forward, hostSession, { model: put.model }));
-    }
-    // An effort is asked for the model asked: on one the user picked, theirs stays.
-    if (setEffort !== undefined && picked.size === 0) {
-      put.effort = setEffort;
-      failures.push(await setOnDesktop(forward, hostSession, { effort: setEffort }));
-    }
-    for (const failure of failures) {
+    const say = (failure: string | undefined): void => {
       if (failure !== undefined) {
         onError(`seatd-pipe: what session ${intent.asker} asked for this session was not set: ${failure}`);
       }
+    };
+    if (setModel !== undefined && !isSameModel(setModel, insteadOf) && !picked.has("model")) {
+      put.model = pickerFormOf(setModel);
+      const failure = await setOnDesktop(forward, hostSession, { model: put.model });
+      if (failure !== undefined) {
+        say(failure);
+        return;
+      }
+    }
+    // An effort is asked for the model asked: on one the user picked, or one Desktop refused to leave, theirs stays.
+    if (setEffort !== undefined && picked.size === 0) {
+      put.effort = setEffort;
+      say(await setOnDesktop(forward, hostSession, { effort: setEffort }));
     }
   };
   const putWhenIdle = (): void => {
