@@ -302,8 +302,10 @@ credential takes effect on relaunch.
 `seatd-pipe --agy` applies Desktop mode changes in order. A message, including a peer message,
 waits for its preceding change. `agy` is told nothing of a mode: seatd decides each call by the mode
 it is asked in, except that a plan-mode message says so.
-`agy` changes its model or effort only by starting again, so either change is refused, with the
-reason, while work it started runs in the background; stop that work or let it finish first.
+`agy` reads its model and effort only as it starts, so either change is taken at once and the next
+message starts a new `agy` on the same conversation. An `agy` with work running in the background
+is kept beside the new one until that work ends, and what it reports goes to the new one
+(`agy-hand-over.service.ts`).
 Approval replies and interrupts are still read while a change is pending.
 
 Stop (Desktop's `interrupt`) during a turn stops that turn, and the messages waiting behind it run

@@ -48,6 +48,8 @@ interface AgyProgram {
   say(text: string): boolean;
   interrupt(): void;
   close(): void;
+  /** Ends it as it stands: it writes nothing more, and ends nothing it runs. */
+  kill(): void;
   readonly exited: Promise<void>;
 }
 

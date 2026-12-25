@@ -29,7 +29,6 @@ interface AgyProcessOptions {
 interface AgyProcess extends AgyProgram {
   /** The signal that ended it; none while it runs, or when it ended by itself. */
   endSignal(): NodeJS.Signals | number | null;
-  kill(): void;
 }
 
 /** Asks the process to end with `signal`, and kills it when it outstays its grace. */

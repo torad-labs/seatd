@@ -49,7 +49,7 @@ async function runModelCue(world: World, cue: JsonObject): Promise<JsonObject | 
     return {};
   }
   if (kind === "word") {
-    takeWord(world, { sender: textOf(cue, "sender") ?? "", text });
+    await takeWord(world, { sender: textOf(cue, "sender") ?? "", text });
     return {};
   }
   return undefined;

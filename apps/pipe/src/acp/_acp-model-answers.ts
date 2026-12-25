@@ -13,8 +13,6 @@ const END_TURN: AgentAnswer = {
 };
 const CANCELLED_TURN: AgentAnswer = { kind: "result", result: { stopReason: "cancelled" } };
 const START_FAILURE = "agy could not be started";
-/** Why `agy` takes no change of model or effort while its background work runs. */
-const BUSY_REFUSAL = "agy has work running in the background";
 const PROMPT_ANSWERS: ReadonlyMap<PromptEnd, AgentAnswer> = new Map<PromptEnd, AgentAnswer>([
   ["end_turn", END_TURN],
   ["cancelled", CANCELLED_TURN],
@@ -22,4 +20,4 @@ const PROMPT_ANSWERS: ReadonlyMap<PromptEnd, AgentAnswer> = new Map<PromptEnd, A
 ]);
 
 export type { PromptEnd };
-export { BUSY_REFUSAL, END_TURN, ENDED, PROMPT_ANSWERS, PROMPT_ENDS, START_FAILURE };
+export { END_TURN, ENDED, PROMPT_ANSWERS, PROMPT_ENDS, START_FAILURE };

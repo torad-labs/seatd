@@ -60,7 +60,7 @@ async function tellEnd(world: World, job: StartedJob): Promise<void> {
   end(world, job.step);
   const sender = `${world.conversation}/task-${job.step}`;
   const text = `Task id "${sender}" finished with result:\nCommand exited with code ${job.exit.code}.`;
-  takeWord(world, { sender, text });
+  await takeWord(world, { sender, text });
 }
 
 /** The call at `step` came to something, or was left running in the background. */

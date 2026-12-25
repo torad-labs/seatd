@@ -13,6 +13,7 @@ import {
   heldPromptsOf,
   inSession,
   openSession,
+  rowEnded,
   say,
   stop,
   turn,
@@ -121,29 +122,32 @@ test("after a clear, the old conversation's command is accounted for, and the ne
   });
 });
 
-test("another Gemini model is refused while a command runs in the background, and taken once the person has stopped it", async () => {
+test("another Gemini model is taken while a command runs in the background: it answers, the command goes on, and its end is told", async () => {
   await inSession(async (session) => {
     const command = notingCommand(session.world);
     const left = await startJob(session, { name: "left", command });
     await answer(session, "It is running.");
 
-    // `agy` takes another model only by starting again, which would end the command.
+    const agys = session.world.agyCount();
     const picked = { subtype: "set_model", model: OTHER_MODEL };
-    expect(isSuccess(await control(session, picked))).toBe(false);
+    expect(isSuccess(await control(session, picked))).toBe(true);
     await turn(session, "Is it still running?");
+    expect(session.world.agyCount()).toBe(agys + 1);
+    expect(await conversationOf(session)).toBe(session.conversationId);
     expect(await unaskedFaults(session, left.job)).toEqual([]);
     expect(runningRowFaults(session, left)).toEqual([]);
 
-    expect(unmadeIn(await stop(session, left.row))).toBe("");
-    await gone(session, left.job);
-    await turn(session, "And now?");
-    expect(isSuccess(await control(session, picked))).toBe(true);
+    // The `agy` that took the conversation runs its own, and the person's Stop still reaches the first.
     await say(session, "Run it once more.");
     const after = await startJob(session, { name: "after", command });
     await answer(session, "It is running.");
-    expect(await unaskedFaults(session, after.job)).toEqual([]);
-    expect(await closeSession(session)).toBe(0);
+    expect(unmadeIn(await stop(session, left.row))).toBe("");
+    await gone(session, left.job);
+    await rowEnded(session, left.row);
     expect(toldOf(session, left.row)).toEqual(["stopped"]);
+    expect(await unaskedFaults(session, after.job)).toEqual([]);
+    expect(runningRowFaults(session, after)).toEqual([]);
+    expect(await closeSession(session)).toBe(0);
     expect(falseEnds(session)).toEqual([]);
   });
 });

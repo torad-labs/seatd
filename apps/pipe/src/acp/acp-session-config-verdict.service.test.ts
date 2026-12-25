@@ -20,7 +20,7 @@ import { runAcpSession } from "./acp-session.service.ts";
  * - a change sent while `agy` opens (here an `agy` an MCP reconnect started, after the one before was lost) is
  *   answered with what the `agy` that opens says to it, and a settings read after it names what that `agy` holds;
  *   when that open fails, the change starts the next `agy` with it, and is answered by that one;
- * - a model `agy` refuses is answered with `agy`'s own words, whether `agy` was running or was started for the change;
+ * - a model `agy` refuses as it is started for the change is answered with `agy`'s own words. A running `agy` refuses none;
  * - a model or a level that is not on `agy`'s list is refused at once, naming what is;
  * - a change sent after an `initialize` whose open failed with an error is not kept as a launch flag: `agy` is started
  *   for it, and the answer is what `agy` said;
@@ -59,15 +59,15 @@ function appliedOf(emitted: readonly JsonRecord[], requestId: string): JsonRecor
   );
 }
 
-test("a picker change sent during a reopen reports the new agent's refusal and retains the prior setting", async () => {
+test("a picker change sent during a reopen is made of the agy that opens", async () => {
   const changes = [
-    ["model", TO_ARGON, NO_ARGON, NEON],
-    ["effort", TO_LOW, NO_LOW, undefined],
+    ["model", TO_ARGON, ARGON],
+    ["effort", TO_LOW, "low"],
   ] as const;
-  for (const [field, request, words, held] of changes) {
+  for (const [field, request, taken] of changes) {
     const opened = Promise.withResolvers<void>();
     const first = scriptedAgy();
-    const second = scriptedAgy({ refuse: refusingArgonAndLow, openHeld: opened.promise });
+    const second = scriptedAgy({ openHeld: opened.promise });
     const harness = createSessionHarness({
       argv: [`--model=${NEON}`],
       agy: first,
@@ -94,13 +94,15 @@ test("a picker change sent during a reopen reports the new agent's refusal and r
     stdin.end();
     await running;
 
-    expect(findControlReply(harness.emitted, "change-1"), field).toMatchObject(refusedWith(words));
-    expect(stringField(appliedOf(harness.emitted, "settings-1"), field), field).toBe(held);
+    expect(findControlReply(harness.emitted, "change-1"), field).toMatchObject({
+      response: { subtype: "success" },
+    });
+    expect(stringField(appliedOf(harness.emitted, "settings-1"), field), field).toBe(taken);
   }
 });
 
-test("a model or a level a running agy does not list, or a model it refuses, is answered so, and the session keeps what it had", async () => {
-  const agy = scriptedAgy({ refuse: refusingArgonAndLow });
+test("a model or a level a running agy does not list is answered so, and the session keeps what it had", async () => {
+  const agy = scriptedAgy();
   const harness = createSessionHarness({ argv: [`--model=${NEON}`, "--effort=high"], agy });
   const stdin = createLineStream();
   const running = runAcpSession(harness.deps, stdin.iterable);
@@ -109,7 +111,6 @@ test("a model or a level a running agy does not list, or a model it refuses, is 
   stdin.push(controlLine("model-1", { subtype: "set_model", model: "claude-antigravity--gem-4-xenon" }));
   const toMax = { subtype: "apply_flag_settings", settings: { effortLevel: "max" } };
   stdin.push(controlLine("effort-1", toMax));
-  stdin.push(controlLine("model-2", TO_ARGON));
   stdin.push(controlLine("settings-1", { subtype: "get_settings" }));
   await waitUntil(() => findControlReply(harness.emitted, "settings-1") !== undefined, "the settings read");
   stdin.end();
@@ -119,7 +120,6 @@ test("a model or a level a running agy does not list, or a model it refuses, is 
   expect(findControlReply(harness.emitted, "effort-1")).toMatchObject(
     refusedWith("available: low, medium, high"),
   );
-  expect(findControlReply(harness.emitted, "model-2")).toMatchObject(refusedWith(NO_ARGON));
   expect(appliedOf(harness.emitted, "settings-1")).toMatchObject({ model: NEON, effort: "high" });
 });
 

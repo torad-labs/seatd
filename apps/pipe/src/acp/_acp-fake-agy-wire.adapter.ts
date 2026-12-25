@@ -137,8 +137,6 @@ interface World {
   /** The next step of each conversation. */
   readonly steps: Map<string, number>;
   readonly messages: HeardMessage[];
-  /** Words of tasks and subagents the model has not been given. */
-  readonly inbox: { readonly sender: string; readonly text: string }[];
   /** Calls of the conversation with no end yet. */
   readonly running: Set<number>;
   /** Those of them the model waits for: they came to nothing yet, not even to work in the background. */

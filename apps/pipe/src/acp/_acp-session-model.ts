@@ -261,7 +261,7 @@ function applyAgent(run: ModelRun, op: ModelOp): void {
   } else if (op.kind === "slow_open") {
     run.world.isOpenSlow = op.isSlow;
   } else if (op.kind === "background") {
-    run.world.isBusy = op.isRunning;
+    run.world.trace.push({ kind: "background", isRunning: op.isRunning });
   } else {
     speak(run, op);
   }

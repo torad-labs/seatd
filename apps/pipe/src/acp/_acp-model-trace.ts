@@ -63,6 +63,8 @@ type TraceEvent =
   | { readonly kind: "said"; readonly launch: number; readonly text: string }
   /** `agy` was asked for a model or an effort (`_acp-model-config-event.ts`). */
   | ConfigEvent
+  /** `agy` has work running in the background from here on, or has none. */
+  | { readonly kind: "background"; readonly isRunning: boolean }
   /** `agy` exited on its own. */
   | { readonly kind: "exited"; readonly launch: number }
   /** `agy` holds its answer to the session's open, as a slow open does, and later gives it. */

@@ -18,9 +18,6 @@ import { isUnknownConversation } from "./agy-pipe-lines.policy.ts";
 
 /* One session's `agy`, over the driver of its pipe: opened, spoken to, and heard as the session hears any agent. */
 
-const BUSY_BEHIND =
-  "agy changes its model or effort only by starting again, which would end the work it has running in the background. Stop that work or let it finish first.";
-
 type EffortRefusal = Parameters<AgyPipeDeps["onEffortRefused"]>[0];
 
 /** What the connection needs of the machine besides the process itself. */
@@ -89,13 +86,6 @@ class AgySession {
     return answerOf(await this.pipe.send({ ...prompt, text }));
   }
 
-  configure(settings: AgySettings): AgentAnswer {
-    if (this.pipe.configure(settings)) {
-      return { kind: "result", result: {} };
-    }
-    return { kind: "refused", message: BUSY_BEHIND };
-  }
-
   stop(): void {
     this.pipe.stop().catch((error: unknown): void => {
       this.edges.log(`seatd-pipe: could not stop agy's turn: ${describeError(error)}`);
@@ -124,8 +114,8 @@ function linkAgy(edges: AgyConnectionEdges): AgyLink {
     saveImage: (image: JsonRecord): string => edges.saveImage(image),
     prompt: (prompt: AgyPrompt): Promise<AgentAnswer> => session.prompt(prompt),
     stop: (): void => session.stop(),
-    stopSubagent: (conversation: string): boolean => pipe.background.subagents.stop(conversation),
-    configure: (settings: AgySettings): AgentAnswer => session.configure(settings),
+    stopSubagent: (conversation: string): boolean => pipe.handOver.stopSubagent(conversation),
+    configure: (settings: AgySettings): void => pipe.configure(settings),
     instruct: (brief: string | undefined): void => pipe.intake.instruct(brief),
     allow: (ask: string): void => pipe.decide(ask, { kind: "allow" }),
     refuse: (ask: string, text: string): void => pipe.decide(ask, { kind: "deny", text }),

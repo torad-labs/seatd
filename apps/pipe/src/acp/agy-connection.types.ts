@@ -74,8 +74,8 @@ interface AgyConnection {
   stop(): void;
   /** Whether `agy` runs a subagent in that conversation, which then ends at its next step. */
   stopSubagent(conversation: string): boolean;
-  /** Holds from the next message on. Refused while work in the background would be lost to it. */
-  configure(settings: { readonly model?: string; readonly effort?: string }): AgentAnswer;
+  /** Holds from the next message on, whatever `agy` runs. It answers nothing: a change is never refused here. */
+  configure(settings: { readonly model?: string; readonly effort?: string }): void;
   /** The session's instructions as they are now; `agy` is given what of them it does not hold. */
   instruct(brief: string | undefined): void;
   allow(ask: string): void;

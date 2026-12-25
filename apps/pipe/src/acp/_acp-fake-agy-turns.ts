@@ -10,6 +10,7 @@ import {
   shell,
   type World,
 } from "./_acp-fake-agy-wire.adapter.ts";
+import { hasWords, leaveWord, takeWords, type Word } from "./_acp-fake-agy-words.ts";
 
 /*
  * The turns of the stand-in `agy` (`_acp-fake-agy.adapter.ts`), in the shapes `agy` 1.6.2 was recorded writing: the
@@ -98,9 +99,9 @@ function hear(world: World, source: string, text: string): void {
   tell(world, step, { state: "DONE", stepType: "user_input" });
 }
 
-/** The words of tasks and subagents that came since the last model call. */
-function readInbox(world: World): void {
-  for (const { sender, text } of world.inbox.splice(0)) {
+/** The words of tasks and subagents that no `agy` of the conversation has read. */
+async function readInbox(world: World): Promise<void> {
+  for (const { sender, text } of await takeWords(world)) {
     const at = new Date().toISOString();
     const step = recordSystem(
       world,
@@ -137,7 +138,7 @@ function inject(world: World, reply: JsonObject): { readonly messages: string[];
 async function callModel(world: World, message?: string): Promise<void> {
   world.isWorking = true;
   world.isAsleep = false;
-  readInbox(world);
+  await readInbox(world);
   const reply = await askHooks(world, "PreInvocation", { conversationId: world.conversation });
   const given = inject(world, reply);
   if (message !== undefined) {
@@ -200,7 +201,7 @@ async function endTurn(world: World): Promise<void> {
     await callModel(world);
   } else if (fullyIdle) {
     print({ event: "result", result: { conversationId: world.conversation, status: "SUCCESS" } });
-  } else if (world.inbox.length > 0) {
+  } else if (hasWords(world)) {
     await callModel(world);
   } else {
     world.isAsleep = true;
@@ -208,10 +209,10 @@ async function endTurn(world: World): Promise<void> {
 }
 
 /** A task or a subagent has word for the conversation: read before the next model call, which it may bring about. */
-function takeWord(world: World, word: { readonly sender: string; readonly text: string }): void {
-  world.inbox.push(word);
+async function takeWord(world: World, word: Word): Promise<void> {
+  leaveWord(world, word);
   if (world.isWorking) {
-    readInbox(world);
+    await readInbox(world);
   } else if (world.isAsleep) {
     next(world, () => callModel(world));
   }

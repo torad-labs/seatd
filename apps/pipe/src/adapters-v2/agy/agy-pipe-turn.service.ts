@@ -48,6 +48,11 @@ class AgyTurn {
     this.close()?.resolve(answer);
   }
 
+  /** Not waited for: a process that has to start first says that it is ready through the driver's own chain. */
+  follow(saying: Promise<void>): void {
+    saying.catch((error: unknown): void => this.runner.deps.log(describeError(error)));
+  }
+
   async say(message: AgyMessage): Promise<void> {
     const { current } = this;
     this.phase = "saying";

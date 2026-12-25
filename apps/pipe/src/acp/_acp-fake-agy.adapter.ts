@@ -112,7 +112,6 @@ async function worldOf(control: string): Promise<World> {
     conversation,
     steps: new Map(),
     messages: [],
-    inbox: [],
     running: new Set(),
     awaited: new Set(),
     untold: [],
