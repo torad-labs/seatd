@@ -104,6 +104,7 @@ function settleSend(
   if (written.kind === "written" || written.kind === "unconfirmed") {
     message.phase = "inSession";
     message.write = written.kind;
+    message.hold = undefined;
     message.unconfirmedUntil = undefined;
     message.queuedAfterMs = written.queuedAfterMs;
     if (written.kind === "unconfirmed") {

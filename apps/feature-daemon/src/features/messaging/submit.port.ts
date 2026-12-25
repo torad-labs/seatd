@@ -10,12 +10,17 @@ export interface SeatGone {
   readonly seat: SeatName;
 }
 
-/** A pipe seat's launcher took no line, so nothing reached the program and a resend is safe (32-pipe-seats.md). */
+/**
+ * A pipe seat's launcher took no line (32-pipe-seats.md), or a terminal took no key (20-terminal-holder.md), so nothing
+ * reached the program and a resend is safe.
+ */
 export interface InputNotTaken {
   readonly kind: "inputNotTaken";
   readonly reason: string;
   /** Set when the launcher may take the line later, so the message waits instead of failing. */
   readonly wait?: LauncherWait["wait"] | undefined;
+  /** True when a terminal's holder was out of reach, which passes, so the message waits instead of failing. */
+  readonly isPassing?: boolean | undefined;
 }
 
 /**

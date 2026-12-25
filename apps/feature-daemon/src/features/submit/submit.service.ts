@@ -1,5 +1,5 @@
 import type { Clock } from "#kernel/clock.port.ts";
-import { refusalEffect, type SeatInputRefused } from "#kernel/input-refusal.ts";
+import { isPassingRefusal, refusalEffect, type SeatInputRefused } from "#kernel/input-refusal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
@@ -229,6 +229,7 @@ function heldFailureOf(failure: LoopFailure, attempts: number | undefined): Held
       return {
         kind: "inputNotTaken",
         reason: `the terminal took no key (${failure.reason}), so nothing was typed`,
+        isPassing: isPassingRefusal(failure.reason),
       };
     }
     return { kind: "actuationUncertain", attempts: attempts ?? 0 };

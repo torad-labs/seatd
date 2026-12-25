@@ -41,6 +41,8 @@ export interface SeatClosing {
 export interface InputNotTaken {
   readonly kind: "inputNotTaken";
   readonly reason: string;
+  /** True when a terminal's holder was out of reach, which passes. */
+  readonly isPassing?: boolean | undefined;
 }
 
 export interface SubmitReceiptOutcome extends SubmitOutcome {

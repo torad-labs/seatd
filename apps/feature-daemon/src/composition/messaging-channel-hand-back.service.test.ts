@@ -81,6 +81,29 @@ test("the time a message waited for a busy launcher is not counted by a refusal 
   expect(rig.messaging.deliveryStatus(id)).toMatchObject({ state: "failed", failureReason: "no record yet" });
 });
 
+test("a message held only by pacing no longer says it waits for a launcher, and that wait counts anew", async () => {
+  const silent = {
+    kind: "waits",
+    wait: "launcher-not-asking",
+    reason: "the launcher asks for no input",
+  } as const;
+  const options: { prepareRefusal: typeof silent; isPaced: boolean } = {
+    prepareRefusal: silent,
+    isPaced: false,
+  };
+  const rig = world(options);
+  const id = rig.send("paced once its launcher asked again");
+  await rig.messaging.pump();
+  expect(waitsFor(rig.messaging, id)).toBe("launcher-not-asking");
+  options.isPaced = true;
+  await rig.messaging.pump();
+  expect(waitsFor(rig.messaging, id)).toBeUndefined();
+  rig.advance(INPUT_WAIT_WINDOW_MS);
+  options.isPaced = false;
+  await rig.messaging.pump();
+  expect(rig.messaging.deliveryStatus(id)?.state).toBe("queued");
+});
+
 test("a handed-back native brief is not offered again to a replacement under the same name", async () => {
   const registry = await createMessagingWorld(["recipient"]);
   const { liveRun, seatOf } = registry.features.seats;

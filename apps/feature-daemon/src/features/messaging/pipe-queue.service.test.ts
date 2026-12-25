@@ -138,6 +138,19 @@ test("lines a launcher does not take wait in order, say why once, and go in once
   }
 });
 
+test("a message that waited for its launcher and then opened a turn of its own found the seat idle", async () => {
+  const world = pipeQueueWorld();
+  const caller = world.listener();
+  world.session.setLauncher("handedBack");
+  await world.send(message("m1", "after the clear"), caller);
+  await world.tick();
+  expect(caller.heldOf("m1")).toEqual([expect.objectContaining({ reason: "launcher-busy" })]);
+
+  world.session.setLauncher("written");
+  await world.tick(2);
+  expect(caller.heard).toContainEqual({ id: "m1", receipt: "entered", seatWasIdle: true });
+});
+
 test("a line waiting for its launcher can be cancelled, sent now, or ended by its seat", async () => {
   const world = pipeQueueWorld();
   const caller = world.listener();

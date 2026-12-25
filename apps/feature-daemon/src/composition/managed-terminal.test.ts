@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import { createProcessFactsMemory } from "@seatd/host/process-facts.memory";
+import { failureKindOf } from "#features/messaging/delivery.policy.ts";
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
-import { endingTerminal } from "../extensions/fleet/managed-terminal.service.ts";
+import { endingTerminal, terminalTurn } from "../extensions/fleet/managed-terminal.service.ts";
+import { world as channelWorld } from "./_messaging-channel-world.ts";
 import { createSeatWorld, type SeatWorld, seatNamed, spawnRequest, until } from "./_seat-world.ts";
 
 /* A managed session's terminal ends with its launcher, over the real seat service, at moments no host gives on request. */
@@ -54,6 +56,26 @@ async function sentTo(label: string): Promise<readonly string[]> {
   }
   return launcher.processes.at(-1)?.signals ?? [];
 }
+
+test("a message an earlier daemon failed for a dialog is offered again, and one it may have typed is not", () => {
+  const { messaging, repository, send } = channelWorld();
+  const deps = {
+    failureKindOf,
+    features: { messaging, seats: createSeatWorld().seats },
+    io: { terminalRules: () => undefined, terminalTurn: () => undefined },
+  };
+  const isUnsent = (failureReason: string): boolean => {
+    const id = send(failureReason);
+    const row = repository.get(id);
+    if (row === undefined) {
+      throw new Error("the outbox lost the message");
+    }
+    repository.update({ ...row, state: "failed", failureReason, heldAt: 1, holdReason: "modal-held" });
+    return terminalTurn(deps, id).isUnsent;
+  };
+  expect(isUnsent("modal-held")).toBe(true);
+  expect(isUnsent("submit threw")).toBe(false);
+});
 
 test("launcher exit ends a starting terminal only if its episode belongs to this session", async () => {
   expect(await sentTo(SOURCE)).not.toEqual([]);

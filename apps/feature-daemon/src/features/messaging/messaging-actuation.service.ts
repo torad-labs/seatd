@@ -175,6 +175,7 @@ function passNative(state: MessagingState, row: StoredDelivery): Gated {
     return { kind: "settled" };
   }
   if (prepared.kind === "deferred") {
+    state.waits.delete(row.messageId);
     return { kind: "paused" };
   }
   const targeted = { ...row, nativeSessionId: prepared.target.sessionId };
