@@ -1,7 +1,7 @@
 import type { JsonRecord, JsonValue, SessionLook, TurnEnd, TurnUsage } from "./acp.types.ts";
 import { hasNonZeroUsage } from "./acp-control.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
-import { DECLARED_FEATURE_NAMES } from "./acp-request-decisions.policy.ts";
+import { SHARED_FEATURE_NAMES } from "./acp-request-decisions.policy.ts";
 import { STOPPED_REASON, stoppedResultFieldsOf } from "./acp-stop-reason.policy.ts";
 import { modelUsageOf, usageCountsOf } from "./acp-usage-fields.policy.ts";
 
@@ -33,7 +33,7 @@ function systemInitFrame(context: FrameContext, look: SessionLook): JsonRecord {
     ["plugins", []],
     ["agents", []],
     ["claude_code_version", look.version],
-    ["capabilities", [...DECLARED_FEATURE_NAMES]],
+    ["capabilities", look.capabilities ?? SHARED_FEATURE_NAMES],
     ["apiKeySource", "none"],
     ["uuid", context.uuid()],
     ["session_id", context.sessionId],
@@ -87,7 +87,7 @@ const FAILED_TOOL_TEXT = "Tool failed";
  */
 function toolResultBlockOf(
   toolUseId: string,
-  result: { readonly text: string; readonly isError: boolean },
+  result: { text: string; isError: boolean; content?: readonly JsonRecord[] | undefined },
 ): JsonRecord {
   let { text } = result;
   if (result.isError && text.trim().length === 0) {
@@ -96,7 +96,7 @@ function toolResultBlockOf(
   return wireObject([
     ["type", "tool_result"],
     ["tool_use_id", toolUseId],
-    ["content", text],
+    ["content", result.content ?? text],
     ["is_error", result.isError],
   ]);
 }
@@ -104,10 +104,11 @@ function toolResultBlockOf(
 function toolResultFrame(
   sessionId: string,
   content: readonly JsonValue[],
-  options: { readonly uuid: string },
+  options: { readonly uuid: string; readonly toolResult?: JsonRecord | undefined },
 ): JsonRecord {
   return wireObject([
     ["type", "user"],
+    ["tool_use_result", options.toolResult],
     ["message", { role: "user", content }],
     ["parent_tool_use_id", null],
     ["uuid", options.uuid],

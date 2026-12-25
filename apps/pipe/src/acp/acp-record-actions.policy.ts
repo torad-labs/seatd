@@ -179,6 +179,7 @@ const REQUEST_FIELDS: ReadonlyMap<SessionRequest, readonly string[]> = new Map<
   ["get_usage", []],
   ["get_context_usage", ["detail"]],
   ["mcp_status", []],
+  ["mcp_read_resource", ["serverName", "uri"]],
   ["mcp_set_servers", SERVERS],
   ["mcp_reconnect", ["serverName"]],
   ["apply_flag_settings", ["settings"]],

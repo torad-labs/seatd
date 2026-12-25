@@ -52,6 +52,7 @@ async function refreshMcpServers(
   const previousManifests = new Map(state.sdkManifests);
   const previousTargets = state.externalHttpTargets;
   state.previousExternalHttpTargets = previousTargets;
+  state.previousSdkManifests = previousManifests;
   try {
     const servers = await resolveAgyServers(state, parsed);
     registerMcpServers(state, servers);
@@ -63,6 +64,7 @@ async function refreshMcpServers(
     throw error;
   } finally {
     state.previousExternalHttpTargets = undefined;
+    state.previousSdkManifests = undefined;
     state.bridge?.retainExternalHttp?.(
       new Set(Array.from(state.externalHttpTargets?.values() ?? [], ({ target }) => target)),
     );

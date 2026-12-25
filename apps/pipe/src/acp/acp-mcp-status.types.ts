@@ -10,6 +10,7 @@ type McpServerStatus = "connected" | "failed" | "pending" | "disabled";
 type McpTransport = "sdk" | "stdio" | "http" | "sse";
 
 interface McpToolSummary {
+  readonly resourceUri?: string | undefined;
   readonly name: string;
   readonly description?: string | undefined;
 }

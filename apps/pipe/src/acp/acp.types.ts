@@ -48,6 +48,7 @@ interface ParsedMcpServers {
 }
 
 interface SessionLook {
+  readonly capabilities?: readonly string[];
   readonly cwd: string;
   readonly model: string;
   readonly permissionMode: string;

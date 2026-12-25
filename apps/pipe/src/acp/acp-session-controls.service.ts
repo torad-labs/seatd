@@ -18,9 +18,11 @@ import {
   pruneRemovedManifests,
 } from "./acp-mcp-refresh.service.ts";
 import { refreshMcpServers } from "./acp-mcp-register.service.ts";
+import { writeAppResource } from "./acp-mcp-resource.service.ts";
 import { appliedListOf } from "./acp-mcp-status.policy.ts";
 import { writeMcpStatus } from "./acp-mcp-status.service.ts";
 import {
+  DECLARED_FEATURE_NAMES,
   isQueued,
   isServedOn,
   isServedWhileAgyOpen,
@@ -97,6 +99,7 @@ async function handleInitializeControl(
   state.deps.writeLine(
     initializedResponse(requestId, {
       commands: slashCommandsOf(state),
+      capabilities: DECLARED_FEATURE_NAMES,
       roster: live?.roster,
       prefix: state.deps.prefix,
       hasAppliedMcp,
@@ -138,10 +141,8 @@ const FROM_QUEUE = readerOf<QueuedRequest, FromQueue>(
       (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
         writeContextUsage(state, requestId, request),
     ],
-    [
-      "mcp_status",
-      (state: AcpSessionState, { requestId }: Asked): Promise<void> => writeMcpStatus(state, requestId),
-    ],
+    ["mcp_read_resource", writeAppResource],
+    ["mcp_status", writeMcpStatus],
     [
       "set_model",
       (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>

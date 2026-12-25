@@ -50,6 +50,7 @@ import {
 /* Coordinates turn drawing and task updates (`local_agent`, `local_bash`), in a turn and after its `result`. */
 
 interface TurnDrawer extends DrawerTaskMethods, DrawerRecordMethods, DrawerLeaveMethods {
+  readonly apps: DrawerState["apps"];
   readonly parentUuid: string | null;
   setParentUuid(uuid: string | null): void;
   setMcpServerNames(names: readonly string[]): void;
@@ -194,6 +195,7 @@ function handleActiveUpdate(state: DrawerState, update: JsonRecord, source?: "dr
 function finishTurn(state: DrawerState, end: TurnEnd): void {
   const { isSilent } = state;
   const isToolCut = state.unansweredToolUses.size > 0;
+  state.apps.clear();
   state.isTurnActive = false;
   state.isSilent = false;
   if (isSilent) {
@@ -227,6 +229,7 @@ function createTurnDrawer(deps: TurnDrawerDeps): TurnDrawer {
     subagentDiscoveryTimedOut(state, taskId),
   );
   return {
+    apps: state.apps,
     get parentUuid(): string | null {
       return state.parentUuid;
     },

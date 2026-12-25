@@ -42,6 +42,12 @@ async function refreshOwnMcpServers(state: AcpSessionState): Promise<void> {
 
 function pruneRemovedManifests(state: AcpSessionState, nextSdkNames: readonly string[]): void {
   const retained = new Set(nextSdkNames);
+  // agy retains the connection across removal, not permission to reuse its app list.
+  for (const [name, listing] of state.relayedListings) {
+    if (!retained.has(name)) {
+      state.relayedListings.set(name, { at: listing.at, toolsListResult: {} });
+    }
+  }
   for (const name of [...state.sdkManifests.keys()]) {
     if (!retained.has(name)) {
       state.sdkManifests.delete(name);

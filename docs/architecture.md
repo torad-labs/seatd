@@ -400,6 +400,15 @@ turn, withdrawing the message it was pressed for takes it back. The ast-grep rul
 `codex-requests-by-table` refuses the word `subtype` in code anywhere in `apps/pipe/src/codex/`
 except in `codexRequestNameOf` and the check of Desktop's answers to the session's own questions.
 
+For MCP Apps, a Gemini session advertises page reads and UI metadata in both initializations; a
+Codex session does not. Only a tool listed on the session's active SDK or opted-in HTTP route can
+offer a `ui://` page. Desktop reads it through that same connection, ahead of a message still
+waiting, since the turn that opened the page is running. The bridge observes the original tool
+response before `agy` reduces it to text, and carries structured content and resource links beside
+the message and in the transcript. `agy`'s call ids and MCP request ids are independent. Identical
+concurrent inputs need a distinguishing result; an ambiguous call stays text-only. No tool is
+run again to draw a page.
+
 Desktop owns its SDK servers. An explicit session location requires Desktop's approval even in
 bypass mode. Approval is for the exact arguments shown, once. An edited or mismatched reply
 does not run the original call. A cancellation, timeout or failed approval is not a user denial.

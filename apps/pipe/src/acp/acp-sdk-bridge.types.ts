@@ -19,6 +19,7 @@ interface SdkBridgeHandle {
   resetSessions?(): void;
   retainExternalHttp?(targets: ReadonlySet<RemoteMcpServer>): void;
   /** The tools served to agy by this particular loopback route, not the shared on-disk catalog. */
+  readExternalResource?(target: RemoteMcpServer, message: JsonRecord): Promise<JsonRecord | undefined>;
   listedExternalToolsOf?(target: RemoteMcpServer): JsonRecord | undefined;
   /** What an external server answered `initialize` on this particular loopback route. */
   initializedExternalOf?(target: RemoteMcpServer): JsonRecord | undefined;
@@ -53,6 +54,11 @@ interface SdkBridgeOptions {
     message: JsonRecord,
     options: { signal: AbortSignal },
   ): Promise<CallApproval>;
+  observeAppCall?(
+    name: string,
+    rpc: JsonRecord,
+    options?: { target: RemoteMcpServer },
+  ): ((reply: JsonRecord) => void) | undefined;
   forward(serverName: string, message: JsonRecord): Promise<JsonRecord | undefined>;
   externalHttpOf?(serverName: string, routeId: string): RemoteMcpServer | undefined;
   manifestOf?(serverName: string): SdkMcpManifest | undefined;

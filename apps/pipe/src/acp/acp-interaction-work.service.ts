@@ -8,6 +8,7 @@ import type {
   SaidFact,
   SettingsHeld,
   TaskEnding,
+  ToolEndedFact,
   TurnOutput,
   WorkFact,
 } from "./acp-interaction-work.types.ts";
@@ -62,14 +63,14 @@ function startTool(state: TraceState, held: BoundGeneration, started: Told<"tool
 function endTool(
   state: TraceState,
   call: string,
-  end: { readonly outcome: "ok" | "error" | "lost"; readonly output?: string | undefined },
+  end: Pick<ToolEndedFact, "outcome" | "app"> & { readonly output?: string | undefined },
 ): void {
   const open = state.calls.get(call);
   if (open === undefined) {
     return;
   }
   state.calls.delete(call);
-  const { outcome, output } = end;
+  const { outcome, output, app } = end;
   emit(
     state,
     open.generation,
@@ -81,6 +82,7 @@ function endTool(
       turn: open.turn,
       outcome,
       output,
+      ...(app !== undefined && { app }),
       ...(open.isCompacted && { isCompacted: true }),
     }),
   );
@@ -176,7 +178,7 @@ function noteToolResult(state: TraceState, held: BoundGeneration, result: Told<"
   }
   const call = toldCallOf(held.generation, result.call);
   if (result.isUnpaired !== true || state.calls.has(call)) {
-    endTool(state, call, { outcome, output: result.text });
+    endTool(state, call, { outcome, output: result.text, app: result.app });
     return;
   }
   emit(

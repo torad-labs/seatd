@@ -1,7 +1,9 @@
-import type { CoreFact } from "@seatd/protocol/pipe-interfaces.types";
+import type { CoreFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
 import { resultFrame } from "../acp/acp-frames.policy.ts";
+import { arrayField, isJsonRecord, recordField } from "../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../acp/acp-json.types.ts";
 import { displayedCallOf } from "./desktop-translator.policy.ts";
 import type { DesktopHost } from "./desktop-translator.types.ts";
 import {
@@ -24,6 +26,15 @@ import { framedWire } from "./translator-wire.policy.ts";
 
 /** What a call's result says when its turn ended first, so that nobody takes the silence for an empty result. */
 const CUT_CALL_TEXT = "The turn ended while this call was still running.";
+
+/** What Desktop draws the call's MCP app from, when it opened one: its content, and what goes beside it. */
+function appOf({ app }: Fields): { content?: JsonRecord[]; toolResult?: JsonRecord } {
+  if (!isJsonRecord(app)) {
+    return {};
+  }
+  const content = arrayField(app, "content").filter(isJsonRecord);
+  return { content, toolResult: { content, ...recordField(app, "mcpMeta") } };
+}
 
 function handleToolFact(
   host: DesktopHost,
@@ -58,12 +69,13 @@ function handleToolFact(
     text = fact.payload.output ?? CUT_CALL_TEXT;
   }
   const isError = fact.payload.result === "error";
+  const { content, toolResult } = appOf(fact.payload);
   return [
     ...closeLive(host, "tool_use"),
     toolResultFrame(
       host.sessionId,
-      { call: displayedCallOf(fact.payload), text, isError },
-      { uuid: host.nextUuid() },
+      { call: displayedCallOf(fact.payload), text, isError, content },
+      { uuid: host.nextUuid(), toolResult },
     ),
   ];
 }

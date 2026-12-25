@@ -55,7 +55,7 @@ class AgyWork {
       turns.facts.push(...this.#session.called(tool, input, turns.active?.turn));
       return;
     }
-    const { outcome: result } = fact;
+    const { outcome: result, app } = fact;
     let { output } = fact;
     if (result === "lost" && fact.isCompacted === true) {
       this.#endCall(call, { result, isCompacted: true });
@@ -64,7 +64,11 @@ class AgyWork {
     if (result === "lost") {
       output ??= "The turn ended while agy was still running this call.";
     }
-    this.#endCall(call, { result, ...(output !== undefined && { output }) });
+    this.#endCall(call, {
+      result,
+      ...(output !== undefined && { output }),
+      ...(app !== undefined && { app }),
+    });
   }
 
   #endCall(call: string, end: Fields): void {

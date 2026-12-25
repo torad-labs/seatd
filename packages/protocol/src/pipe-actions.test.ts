@@ -15,8 +15,8 @@ test("wire preserves the full literal and null", () => {
     expect(readActionRequest(request)).toEqual({ ok: true, value: request });
   }
 });
-test("SDK replies and status can pass a held prompt, but an MCP change cannot", () => {
-  for (const kind of ["reply_mcp", "mcp_status"]) {
+test("SDK replies, status and an app's page can pass a held prompt, but an MCP change cannot", () => {
+  for (const kind of ["reply_mcp", "mcp_status", "mcp_read_resource"]) {
     expect(readPipeAction({ ...action, kind, class: "control", payload: {} }).ok).toBe(true);
     expect(readPipeAction({ ...action, kind, payload: {} }).ok).toBe(false);
   }

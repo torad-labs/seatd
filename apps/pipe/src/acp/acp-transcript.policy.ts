@@ -24,6 +24,7 @@ interface TranscriptLineInput {
   readonly timestamp: string;
   readonly origin?: JsonRecord | undefined;
   readonly isMeta?: boolean | undefined;
+  readonly mcpMeta?: JsonRecord | undefined;
 }
 
 function transcriptLineOf(input: TranscriptLineInput): string {
@@ -37,6 +38,7 @@ function transcriptLineOf(input: TranscriptLineInput): string {
     entrypoint: input.owner.entrypoint,
     type: input.type,
     message: input.message,
+    mcpMeta: input.mcpMeta,
     ...(input.isMeta === true && { isMeta: true }),
     ...(input.origin !== undefined && { origin: input.origin }),
     uuid: input.uuid,

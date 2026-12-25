@@ -43,6 +43,7 @@ function opened(host: DesktopHost, notice: JsonRecord): string[] {
           model,
           permissionMode: mode,
           version,
+          capabilities: arrayField(notice, "capabilities").filter(isName),
           commands: arrayField(notice, "commands")
             .filter(isName)
             .map((name) => ({ name, description: "", hint: "" })),

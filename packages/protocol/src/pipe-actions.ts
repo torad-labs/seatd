@@ -9,9 +9,11 @@ const CONTROLS: ReadonlySet<string> = new Set([
   "stop_task",
   "answer_prompt",
   "answer_question",
-  // A prompt may be waiting for a Desktop SDK tool or a connector readback while its entry is still unconfirmed.
+  // A prompt may be waiting for a Desktop SDK tool or a connector readback while its entry is still unconfirmed, and
+  // Desktop reads an app's page while the turn that opened it runs.
   "reply_mcp",
   "mcp_status",
+  "mcp_read_resource",
   "cancel_work",
   "drain",
 ]);
