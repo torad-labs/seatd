@@ -48,15 +48,19 @@ async function report(
   return (await reportFailure(client, plan, event, replacement))?.reason;
 }
 
-/** Whether a failure happened because seatd disconnected or is mid-quiesce/shutdown rather than answering for real. */
+/** The refusals of a seatd that is stopping, or that closes the connection as idle: neither answers what was asked. */
+const DISCONNECT_REASONS: readonly string[] = [
+  REFUSAL_REASON.quiesced,
+  REFUSAL_REASON.idleTimeout,
+  "daemon shutting down",
+];
+
+/** Whether a failure happened because seatd disconnected or is about to, rather than answering for real. */
 function isTransientDisconnect(failure: ClientFailure): boolean {
   if (failure.kind !== "refused") {
     return true;
   }
-  return (
-    failure.error === ERROR_CODE.backendDenied &&
-    (failure.reason === REFUSAL_REASON.quiesced || failure.reason === "daemon shutting down")
-  );
+  return failure.error === ERROR_CODE.backendDenied && DISCONNECT_REASONS.includes(failure.reason);
 }
 
 interface ExitAttempt {

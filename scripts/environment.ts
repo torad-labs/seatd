@@ -16,3 +16,9 @@ export function withVariable(
 ): Record<string, string | undefined> {
   return Object.fromEntries([...Object.entries(env), [name, value]]);
 }
+
+/** `env` with `folder` first on its PATH, so a program there is the one a process it is given to finds by name. */
+export function withFolderFirstOnPath(env: Environment, folder: string): Record<string, string | undefined> {
+  const folders = [folder, env.PATH].filter((entry) => entry !== undefined && entry !== "");
+  return withVariable(env, ["PATH", folders.join(":")]);
+}

@@ -224,12 +224,4 @@ function ruleNeedles(rules: readonly (PipeRecordMatch | PipeRecordRule)[]): stri
   return [...new Set(needles)];
 }
 
-export {
-  isDequeueRecord,
-  isUnnamedQueueRecord,
-  pipeRecordFact,
-  readList,
-  readRecords,
-  readRule,
-  ruleNeedles,
-};
+export { isDequeueRecord, isUnnamedQueueRecord, pipeRecordFact, readRecords, ruleNeedles };

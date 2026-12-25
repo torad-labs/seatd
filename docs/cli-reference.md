@@ -2138,13 +2138,17 @@ processes run the installed file as it was before it was replaced on disk (`/pro
 counts apart those that run an install at another path or whose file cannot be read, such as another user's.
 [`seatd doctor`](#doctor) shows these lines.
 
-Two starts are automatic, each on unless its switch in the check's data is `false`:
+A run can also be started by something other than a person, for as long as its switch in the check's data is not
+`false`:
 
-- `--trigger install` (`onInstall`): an installer runs it after putting a build in place; it runs only when this
-  build was never checked with the agent installed now.
-- `--trigger agentChange` (`onAgentChange`): a translator starting for a session starts it, detached, when the agent's
-  file changed since its latest check and no run was started for that file yet. A root with no record is left to
-  the person or the install, so a session never starts the first check. Its output is appended to
+- `--trigger install` (`onInstall`): for an installer of your own to run after it puts a build in place; it runs only
+  when this build was never checked with the agent installed now. Nothing in seatd runs it: a run plays whole turns on
+  your agent account, so neither `seatd upgrade` nor the install steps start one. Run `seatd-pipe --check` yourself
+  after an install to have the first record.
+- `--trigger agentChange` (`onAgentChange`), which starts by itself: a translator starting for a session starts it,
+  detached, when the agent's file changed since its latest check and no run was started for that file yet. A root
+  with no record is left to the person or their installer, so a session never starts the first check. Its output is
+  appended to
   `<root>/agent-checks/<harness>-agentChange.log` (and `-agentChange-errors.log`), so a second start never cuts
   the first's. Each file is created readable and writable by its owner alone (0600) whatever the umask, so the next
   start can open it. Such a run is unseen, so when its errors log changed after the check's latest run began, the check's

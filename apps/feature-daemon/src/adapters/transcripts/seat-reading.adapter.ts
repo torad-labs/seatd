@@ -1,14 +1,12 @@
 import { statSync } from "node:fs";
 import type { SessionBindingRepository } from "#features/sessions/session-binding.repository.ts";
 import type { ActivityRecord } from "#kernel/activity-record.ts";
-import type { TranscriptModelOutput } from "#kernel/model-output.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { ProcessObservation, ProcessObserver, ProcessOwner } from "./process-observation.types.ts";
 import type { SeatTable, TranscriptAsk, TranscriptEvidence } from "./seat-reader.types.ts";
 import { createTranscriptAdapter } from "./transcript.adapter.ts";
 import { readTranscriptActivity } from "./transcript-activity.adapter.ts";
 import { isExpectedFsError } from "./transcript-files.ts";
-import { readTranscriptModelOutput } from "./transcript-model-output.adapter.ts";
 import type { TranscriptAdapterDeps } from "./transcript-seats.types.ts";
 
 /*
@@ -107,10 +105,9 @@ interface SeatReadingWork {
 interface TranscriptMemory {
   readonly turns: Map<string, RememberedTail<ActivityRecord | undefined>>;
   readonly replies: Map<string, RememberedTail<string | undefined>>;
-  readonly models: Map<string, RememberedTail<TranscriptModelOutput | undefined>>;
 }
 
-/** The transcript's newest assistant text, its newest lifecycle record and its model's output, each as asked. */
+/** The transcript's newest assistant text and its newest lifecycle record, each as asked. */
 function readLocated(
   transcripts: ReturnType<typeof createTranscriptAdapter>,
   memory: TranscriptMemory,
@@ -130,14 +127,7 @@ function readLocated(
       transcripts.readLatestAssistantText(path),
     );
   }
-  let model: TranscriptModelOutput | undefined;
-  if (ask.model !== undefined) {
-    const rules = ask.model;
-    model = rememberedRead(memory.models, { key: JSON.stringify([path, rules]), path }, () =>
-      readTranscriptModelOutput(path, rules),
-    );
-  }
-  return { turn, assistant, model };
+  return { turn, assistant };
 }
 
 function createSeatReadingWork(settings: SeatReadingSettings): SeatReadingWork {
@@ -156,7 +146,7 @@ function createSeatReadingWork(settings: SeatReadingSettings): SeatReadingWork {
     recordRunningSession: settings.recordRunningSession,
   };
   const transcripts = createTranscriptAdapter(deps);
-  const memory: TranscriptMemory = { turns: new Map(), replies: new Map(), models: new Map() };
+  const memory: TranscriptMemory = { turns: new Map(), replies: new Map() };
   return {
     takeTable: (next: SeatTable): void => {
       table = next;
@@ -164,7 +154,7 @@ function createSeatReadingWork(settings: SeatReadingSettings): SeatReadingWork {
     processes: (owner: ProcessOwner, isFresh: boolean): ProcessObservation =>
       observer.observe(owner, { isFresh }),
     transcript: (seat: SeatName, ask: TranscriptAsk): TranscriptEvidence => {
-      const shouldLocate = ask.turn !== undefined || ask.hasAssistant || ask.model !== undefined;
+      const shouldLocate = ask.turn !== undefined || ask.hasAssistant;
       if (!shouldLocate && ask.record === undefined) {
         return { turn: undefined, program: undefined, assistant: undefined };
       }

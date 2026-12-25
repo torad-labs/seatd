@@ -1,6 +1,6 @@
-// The Bun this tree pins, read from .tool-versions as scripts/bun-pin.sh reads it, and the refusal the build gives
-// when another Bun runs it. A compiled seatd carries the Bun that compiled it, so the build runs on the pinned Bun or
-// not at all, and every bun it starts is the one running it; the check runner is not held to it yet. The
+// The Bun this tree pins, read from .tool-versions as scripts/bun-pin.sh reads it, and the refusal the build and the
+// check give when another Bun runs them. A compiled seatd carries the Bun that compiled it, so the build and the check
+// that clears it run on the pinned Bun or not at all, and every bun they start is the one running them. The
 // shell reader serves the scripts that run before a Bun is there; this one serves the scripts a Bun runs, which may
 // have no PATH to find sh's tools on. bun-pin.integration.test.ts holds the two readers to one table.
 

@@ -211,32 +211,6 @@ field name and a `rules` array of `{ "state": "...", "match": { ... } }` objects
 embedded in user content. Both transcript and process-record timestamps can be ISO strings
 or epoch milliseconds. An exited process is always `dead`.
 
-`status.transcript` may also hold `model`, which says what the transcript tells of the model's
-output. Silence is a fact about output, not a verdict: the daemon reads when the model's silence
-began and whether its turn waits on the model or on a tool at work, as evidence for its own
-watchers to judge. A status reply does not carry it.
-`model.since` is an ordered list of `{ "isProgress": true|false, "match": { ... } }` rules, whose
-`match` values may be strings or booleans; the first rule a record matches decides whether the
-record is the turn's progress (the model's output, the turn's opening, a tool's end), which moves
-the silence's start, and a record no rule matches is not. The silence begins at the
-newest such record by its own timestamp, never the file's modification time, so a program that
-keeps appending records of its own while the model says nothing, as Claude Code does while it
-retries a failed request to the model's API, stays silent. When the transcript's bounded tail is
-cut from a longer file and holds no record that moves it, the silence began before the tail, and
-the tail's oldest dated record is reported: a bound, so the silence is at least that long.
-`model.tools` names the records that start and end the program's tool uses, `started` and `ended`
-each a list of rules in the record grammar of `pipeInbox.records` (`match`, optional `each` with
-`where`, and `field` naming the use's id): a tool use started in the tail and not ended there is
-open. Tool uses started together may straddle the cut, so a cut tail with none open says the model
-is waited on only when it holds the newest tool uses whole: a record comes before the first of
-them, and no use ends after them that the tail did not see start. Otherwise who the turn waits on
-is unknown. A last record still
-being written is left for the next read. The transcript grows by whole records, so a model
-streaming one long block shows nothing until the block is written. The default Claude Code profile
-counts assistant records other than API-error messages (`isApiErrorMessage: true`) and user
-records, the turn's opening and a tool's end, and names every `tool_use` in an assistant message
-and every `tool_result` in a user message.
-
 `screenState` classifies a rendered snapshot independently of `status`. It requires a
 `placeholder` pattern and a `rules` array; optional `defaultContext` must account for the full
 frame prefix before a rule's match unless that rule supplies its own `restContext`.
@@ -325,13 +299,14 @@ profile's `pipeHarnessMap` stays as shipped. This whole file changes one bound:
 ]
 ```
 
-`{"check":{"onInstall":false,"onAgentChange":false}}` in the same place turns off both automatic
-starts, and `"check": null` removes the check. An entry with no `provider` and no `executable` is
-refused by the daemon, which then refuses the whole file and does not start; the pipe reads no
-check override from such a file, and `seatd doctor` shows a `check-data` line saying why. So is an
-entry that patches a profile without the harness, such as `"provider": "codex"`, unless it gives the
-map whole (its `file`, and the harness's `prefixes` and `translator`): the check data's `profileNames` names the
-profile that ships each harness it checks. The bounds
+`{"check":{"onInstall":false,"onAgentChange":false}}` in the same place turns off both starts that are
+not a person's own (a session's after the agent changed, and an installer's), and `"check": null`
+removes the check. An entry with no `provider` and no `executable` is refused by the daemon, which
+then refuses the whole file and does not start; the pipe reads no check override from such a file,
+and `seatd doctor` shows a `check-data` line saying why. So is an entry that patches a profile
+without the harness, such as `"provider": "codex"`, unless it gives the map whole (its `file`, and
+the harness's `prefixes` and `translator`): the check data's `profileNames` names the profile that
+ships each harness it checks. The bounds
 are `turnEndMs` (the turn's end after the reply), `givenMs` (a message given to the agent after
 Desktop sent it), `readMs` (a message read after a turn, from the send), `afterStepMs` (a message
 sent mid-turn read after the call the agent was in ended, or after it was given when the agent was in no step),

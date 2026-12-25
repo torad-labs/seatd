@@ -64,7 +64,13 @@ test("a hook whose session is gone is told nothing", async () => {
     const answer = askSession(dir, {});
     await asked.promise;
     listener.close();
-    await expect(answer).rejects.toThrow("the session ended before it answered");
+    // Not through `.rejects`, which can lose the end of a child another test here waits for (oven-sh/bun#45365); remove
+    // when Bun > 1.4.5.
+    const refused = await answer.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(refused).toEqual(new Error("the session ended before it answered"));
   });
 });
 

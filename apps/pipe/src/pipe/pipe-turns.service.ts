@@ -10,6 +10,7 @@ import {
 } from "@seatd/protocol/verb-pipe-input";
 import type { ChildSeatNews } from "./pipe-child-seats.types.ts";
 import type { PipeControlRunner } from "./pipe-control.service.ts";
+import { isTransientDisconnect } from "./pipe-exit-report.service.ts";
 import { RECONNECT_MS } from "./pipe-registration.service.ts";
 import type { Insertion, Relay } from "./pipe-relay.service.ts";
 import type { ModelSwitchController, PipeRunDeps, Registration } from "./pipe-run.types.ts";
@@ -47,18 +48,15 @@ interface PendingAck {
 
 const NO_ACK: PendingAck = { written: undefined, unwritten: undefined };
 
-/** Whether a `pipeInput` failure may clear once seatd finishes restarting or re-adopting the seat. */
+/**
+ * Whether a `pipeInput` failure may clear on a new connection, or once seatd finishes restarting or re-adopting the
+ * seat.
+ */
 function isTransientPipeInputFailure(failure: ClientFailure, registration: Registration): boolean {
   if (registration.isDone || registration.isRefused === true) {
     return false;
   }
-  if (failure.kind !== "refused") {
-    return true;
-  }
-  if (
-    failure.error === ERROR_CODE.backendDenied &&
-    (failure.reason === REFUSAL_REASON.quiesced || failure.reason === "daemon shutting down")
-  ) {
+  if (failure.kind !== "refused" || isTransientDisconnect(failure)) {
     return true;
   }
   if (failure.error === ERROR_CODE.principalDenied && failure.reason === REFUSAL_REASON.invalidToken) {
