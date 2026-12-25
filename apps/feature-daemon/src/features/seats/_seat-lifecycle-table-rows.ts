@@ -128,8 +128,8 @@ export const tableRows: readonly Row[] = [
     ],
   },
   {
-    name: "killing, processExited by SIGKILL, no scope: the exit proves the kill landed, so stamp killed, publish the exit the process reported, close the screen",
-    from: killing({ scope: undefined, attempts: 1, isConfirmed: false }),
+    name: "killing, processExited by SIGKILL, its stop answered gone, no scope: the exit proves the kill landed, so stamp killed, publish the exit the process reported, close the screen",
+    from: killing({ scope: undefined, attempts: 1, isConfirmed: true }),
     event: exited(SIGKILLED_EXIT),
     to: { kind: "settled", seat: SEAT, exit: SIGKILLED_EXIT },
     effects: [KILLED_STAMP, { kind: "publishExit", exit: SIGKILLED_EXIT }, { kind: "closeScreen" }],

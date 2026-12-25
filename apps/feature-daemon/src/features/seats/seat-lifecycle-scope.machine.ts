@@ -86,7 +86,7 @@ function stampEffects(stamp: DeferredStamp | undefined): readonly SeatEffect[] {
 /**
  * The process of a killed seat exited, or its leader is gone with no exit delivered. The seat ends with the exit the
  * process reported, or with none claimed when its leader only vanished. A kill that no stop has proved landed is
- * stamped as the exit shows. A scoped seat whose stop has not answered waits for it, keeping that stamp as a candidate
+ * stamped as the exit shows. A seat whose stop has not answered waits for it, keeping that stamp as a candidate
  * a landed stop turns into `killed`, and keeps its name blocked until it does, as the legacy keeps the handle
  * (`pty/Lifecycle.kt:1098-1102`). A vanished leader ends a killed seat the way an exit does; the legacy reconciles a
  * killed handle the same (`pty/Lifecycle.kt:1508-1531`, `removeKilledHandleIfSafe`). Its end is proven, though no one
@@ -107,7 +107,7 @@ function exitFromKilling(
   if (!state.isStamped) {
     end = endOfKilledSeat(state, event);
   }
-  if (state.scope === undefined || state.isScopeStopConfirmed) {
+  if (state.isScopeStopConfirmed) {
     const settled = settle(state, exit);
     return { state: settled.state, effects: [...stampEffects(end), ...settled.effects] };
   }

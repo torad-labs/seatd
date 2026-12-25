@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
-import { createSeatWorld, exitsHeard, spawnRequest, until } from "./_seat-world.ts";
+import type { PidIdentity } from "#features/seats/seat-pipe.port.ts";
+import type { ScopeStopOutcome, SparedProcesses } from "#features/seats/seat-scopes.port.ts";
+import { settle } from "./_pipe-seat-world.ts";
+import { createSeatWorld, exitsHeard, seatNamed, spawnRequest, until } from "./_seat-world.ts";
 import {
   KILL_EXIT,
   NATURAL_EXIT,
@@ -17,6 +20,9 @@ import {
  * own evidence ends the episode, and a scope that never stops leaves the first stamp to the truncation, since a kill
  * that no stop confirmed is no end anyone observed. The first stamp wins, so what is stamped first decides.
  */
+
+/** The pid a pipe seat's caller started its program under. */
+const PIPE_PID = 7100;
 
 describe("a kill of a scoped seat", () => {
   test("whose scope never stops ends faultTruncated, not killed, because no stamp was written before a stop proved it", async () => {
@@ -85,6 +91,42 @@ describe("a kill of a scoped seat whose scope held nothing", () => {
     expect(exitsHeard(watched)).toEqual([KILL_EXIT]);
     expect(world.stampOf(unread.episode)?.reason).toBe("killed");
   });
+});
+
+test("a pipe seat with no scope, whose program exits on the hang-up its kill begins with, is killed, and keeps its name until the whole stop has answered", async () => {
+  const world = createSeatWorld();
+  const name = seatNamed("desk-1");
+  const launch = world.seats.pipes.launch();
+  const spawning = world.seats.spawn(spawnRequest("desk-1"), launch.external);
+  const { token } = await launch.planned;
+  world.pids.run(PIPE_PID);
+  world.seats.pipes.report(name, { token, event: { kind: "started", pid: PIPE_PID } });
+  const seat = await spawning;
+  if (!seat.ok) {
+    throw new Error("the pipe seat did not come up");
+  }
+  const watched = world.watch(name);
+  const treeEnded = Promise.withResolvers<void>();
+  const { stopTree } = world.pids;
+  world.pids.stopTree = async (root: PidIdentity, spared: SparedProcesses): Promise<ScopeStopOutcome> => {
+    const outcome = await stopTree(root, spared);
+    await treeEnded.promise;
+    return outcome;
+  };
+
+  const killed = world.seats.kill(name);
+  await until(() => world.pids.signals.length === 1);
+  const exit = { code: undefined, signal: "SIGHUP" };
+  world.seats.pipes.report(name, { token, event: { kind: "exited", exit } });
+  await settle();
+  expect(world.stampOf(seat.value.episode)).toBeUndefined();
+  expect(world.seats.list().map((row) => row.seat)).toEqual([name]);
+
+  treeEnded.resolve();
+  await killed;
+  expect(world.stampOf(seat.value.episode)?.reason).toBe("killed");
+  expect(world.seats.list()).toEqual([]);
+  expect(exitsHeard(watched)).toEqual([exit]);
 });
 
 test("the same natural exit is stamped killed only if a scope stop already proved delivery", async () => {

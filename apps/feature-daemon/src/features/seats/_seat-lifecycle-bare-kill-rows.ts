@@ -1,4 +1,5 @@
 import {
+  awaiting,
   CLEAN_EXIT,
   exited,
   HUNG_UP_EXIT,
@@ -17,12 +18,13 @@ import { UNOBSERVED_EXIT } from "./seat.types.ts";
 
 /**
  * What a kill of a seat with no scope does and may stamp: its leader is all there is to stop, and the stop of it answers,
- * fails and is tried again as the stop of a scope does. An exit ends the seat at once, since no scope is left to wait for.
+ * fails and is tried again as the stop of a scope does. An exit before that answer waits for it: the stop of a program no
+ * terminal holds hangs up on it first, and may still be ending what it started.
  */
 export const bareKillRows: readonly Row[] = [
   {
-    name: "killing, processExited by a signal other than SIGKILL, no scope: the exit is the evidence, so stamp signaled, not killed",
-    from: killing({ scope: undefined, attempts: 1, isConfirmed: false }),
+    name: "killing, processExited by a signal other than SIGKILL, its stop answered gone, no scope: the exit is the evidence, so stamp signaled, not killed",
+    from: killing({ scope: undefined, attempts: 1, isConfirmed: true }),
     event: exited(HUNG_UP_EXIT),
     to: { kind: "settled", seat: SEAT, exit: HUNG_UP_EXIT },
     effects: [
@@ -32,8 +34,8 @@ export const bareKillRows: readonly Row[] = [
     ],
   },
   {
-    name: "killing, processExited naturally before the kill landed, no scope: stamp natural, never killed",
-    from: killing({ scope: undefined, attempts: 1, isConfirmed: false }),
+    name: "killing, processExited naturally, its stop answered gone, no scope: stamp natural, never killed",
+    from: killing({ scope: undefined, attempts: 1, isConfirmed: true }),
     event: exited(CLEAN_EXIT),
     to: { kind: "settled", seat: SEAT, exit: CLEAN_EXIT },
     effects: [
@@ -43,15 +45,15 @@ export const bareKillRows: readonly Row[] = [
     ],
   },
   {
-    name: "killing, processExited by SIG9, no scope: the number's spelling of SIGKILL proves the kill landed too",
-    from: killing({ scope: undefined, attempts: 1, isConfirmed: false }),
+    name: "killing, processExited by SIG9, its stop answered gone, no scope: the number's spelling of SIGKILL proves the kill landed too",
+    from: killing({ scope: undefined, attempts: 1, isConfirmed: true }),
     event: exited(SIG9_EXIT),
     to: { kind: "settled", seat: SEAT, exit: SIG9_EXIT },
     effects: [KILLED_STAMP, { kind: "publishExit", exit: SIG9_EXIT }, { kind: "closeScreen" }],
   },
   {
-    name: "killing, processExited by exit code 137, no scope: a wrapper's report is no proof our kill landed, so stamp it as the classifier does",
-    from: killing({ scope: undefined, attempts: 1, isConfirmed: false }),
+    name: "killing, processExited by exit code 137, its stop answered gone, no scope: a wrapper's report is no proof our kill landed, so stamp it as the classifier does",
+    from: killing({ scope: undefined, attempts: 1, isConfirmed: true }),
     event: exited({ code: 137, signal: undefined }),
     to: { kind: "settled", seat: SEAT, exit: { code: 137, signal: undefined } },
     effects: [
@@ -67,14 +69,14 @@ export const bareKillRows: readonly Row[] = [
   },
   {
     name: "killing, processExited after a delivered Stop already stamped it, no scope: no second stamp",
-    from: killing({ scope: undefined, attempts: 1, isConfirmed: false, isStamped: true }),
+    from: killing({ scope: undefined, attempts: 1, isConfirmed: true, isStamped: true }),
     event: exited(SIGKILLED_EXIT),
     to: { kind: "settled", seat: SEAT, exit: SIGKILLED_EXIT },
     effects: [{ kind: "publishExit", exit: SIGKILLED_EXIT }, { kind: "closeScreen" }],
   },
   {
-    name: "killing, leaderVanished, no scope, nothing proved: stamp faultTruncated, publish no exit code or signal",
-    from: killing({ scope: undefined, attempts: 1, isConfirmed: false }),
+    name: "killing, leaderVanished, its stop answered gone, no scope: stamp faultTruncated, publish no exit code or signal",
+    from: killing({ scope: undefined, attempts: 1, isConfirmed: true }),
     event: { kind: "leaderVanished" },
     to: { kind: "settled", seat: SEAT, exit: UNOBSERVED_EXIT },
     effects: [
@@ -82,6 +84,45 @@ export const bareKillRows: readonly Row[] = [
       { kind: "publishExit", exit: UNOBSERVED_EXIT },
       { kind: "closeScreen" },
     ],
+  },
+  {
+    name: "killing, processExited before the stop answers, no scope: wait for it, deferring the exit's stamp as a candidate a landed stop turns into killed",
+    from: killing({ scope: undefined, attempts: 1, isConfirmed: false }),
+    event: exited(HUNG_UP_EXIT),
+    to: awaiting({
+      exit: HUNG_UP_EXIT,
+      deferredStamp: { reason: "signaled", cause: undefined },
+      attempts: 1,
+      isKillUnconfirmed: true,
+      isBare: true,
+    }),
+    effects: [],
+  },
+  {
+    name: "killing, processExited by SIGKILL before the stop answers, no scope: the candidate is killed already, as the exit proves",
+    from: killing({ scope: undefined, attempts: 1, isConfirmed: false }),
+    event: exited(SIGKILLED_EXIT),
+    to: awaiting({
+      exit: SIGKILLED_EXIT,
+      deferredStamp: { reason: "killed", cause: undefined },
+      attempts: 1,
+      isKillUnconfirmed: true,
+      isBare: true,
+    }),
+    effects: [],
+  },
+  {
+    name: "exitedAwaitingScope after a kill, scopeStopped as landed, no scope: the kill is proved, so stamp killed, publish the exit",
+    from: awaiting({
+      exit: HUNG_UP_EXIT,
+      deferredStamp: { reason: "signaled", cause: undefined },
+      attempts: 1,
+      isKillUnconfirmed: true,
+      isBare: true,
+    }),
+    event: STOPPED,
+    to: { kind: "settled", seat: SEAT, exit: HUNG_UP_EXIT },
+    effects: [KILLED_STAMP, { kind: "publishExit", exit: HUNG_UP_EXIT }, { kind: "closeScreen" }],
   },
   {
     name: "live, killRequested, a Stop by episode already delivered, no scope: that Stop was the seat's first stop, so stamp killed at once and send nothing",

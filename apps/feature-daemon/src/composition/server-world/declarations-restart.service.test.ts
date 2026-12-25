@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { SeatEvent } from "#features/events/event.types.ts";
 import { ok } from "#kernel/result.ts";
 import {
   answeredAtOnce,
@@ -10,6 +11,7 @@ import {
   launchesOf,
   runningAdHoc,
   STOP_RETRY_MS,
+  seatNamed,
   type WorldProcess,
   wasKilled,
 } from "./_declarations-world.ts";
@@ -124,18 +126,23 @@ describe("restart refuses a seat someone else started meanwhile", () => {
   test("a seat someone else started meanwhile is refused as already live, without waiting", async () => {
     const world = createMemoryFeatures();
     world.declarations.declare({ seat: "builder-a", provider: "claude", workDir: "/x" });
-    const running = await runningAdHoc(world, "builder-a");
-    // Restart kills the seat, and another caller spawns it as soon as its exit is seen, before
+    await runningAdHoc(world, "builder-a");
+    // Restart kills the seat, and another caller spawns it as soon as it hears the exit, before
     // restart's own start reaches the seat service.
-    let other: Promise<unknown> | undefined;
-    void running.exited.then(
-      () => {
-        other = world.spawnSeat("builder-a");
+    const exitHeard = Promise.withResolvers<void>();
+    const other = exitHeard.promise.then(() => world.spawnSeat("builder-a"));
+    world.events.subscribe(seatNamed("builder-a"), {
+      replay: "none",
+      observer: {
+        shouldReceiveOutput: false,
+        deliver: (event: SeatEvent): "queued" => {
+          if (event.kind === "exit") {
+            exitHeard.resolve();
+          }
+          return "queued";
+        },
       },
-      (error: unknown) => {
-        other = Promise.reject(error);
-      },
-    );
+    });
 
     const result = await answeredAtOnce(world.declarations.restart({ seat: "builder-a" }));
     await other;
