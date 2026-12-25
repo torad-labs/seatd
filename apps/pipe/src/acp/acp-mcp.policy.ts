@@ -3,6 +3,7 @@ import type {
   JsonRecord,
   NameValuePair,
   ParsedMcpServers,
+  RequestedMcpServers,
   SdkMcpManifest,
 } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
@@ -35,19 +36,20 @@ function stringListOf(record: JsonRecord, key: string): readonly string[] {
   return out;
 }
 
-function parseExternalServer(name: string, spec: JsonRecord): AcpMcpServer | undefined {
+/** The server `spec` describes, or why it describes none. The reason repeats nothing of `spec`: it can hold tokens. */
+function parseExternalServer(name: string, spec: JsonRecord): AcpMcpServer | string {
   const kind = stringField(spec, "type");
   if (kind === "http" || kind === "sse") {
     const url = stringField(spec, "url");
     if (url === undefined || url.length === 0) {
-      return undefined;
+      return `Invalid MCP server config: "url" must be a non-empty string for type "${kind}"`;
     }
     return { name, type: kind, url, headers: pairsFromRecord(recordField(spec, "headers")) };
   }
   if (kind === undefined || kind === "stdio") {
     const command = stringField(spec, "command");
     if (command === undefined || command.length === 0) {
-      return undefined;
+      return 'Invalid MCP server config: "command" must be a non-empty string for type "stdio"';
     }
     return {
       name,
@@ -56,7 +58,7 @@ function parseExternalServer(name: string, spec: JsonRecord): AcpMcpServer | und
       env: pairsFromRecord(recordField(spec, "env")),
     };
   }
-  return undefined;
+  return 'Invalid MCP server config: "type" must be "stdio", "http", "sse" or "sdk"';
 }
 
 function parseManifests(rawManifests: JsonRecord | undefined): ReadonlyMap<string, SdkMcpManifest> {
@@ -76,36 +78,41 @@ function parseManifests(rawManifests: JsonRecord | undefined): ReadonlyMap<strin
   return manifests;
 }
 
-/** Reads a `mcpServers`/`servers` object map, separating external servers and `{ type: "sdk" }` entries. */
-function parseDesktopMcpServers(rawServers: JsonRecord | undefined): ParsedMcpServers {
-  if (rawServers === undefined) {
-    return { external: [], sdkNames: [], allNames: [], manifests: new Map() };
-  }
+/**
+ * Reads a `mcpServers`/`servers` object map, separating external servers, `{ type: "sdk" }` entries and the entries
+ * that are no server, each with why.
+ */
+function parseDesktopMcpServers(rawServers: JsonRecord | undefined): RequestedMcpServers {
   const external: AcpMcpServer[] = [];
   const sdkNames: string[] = [];
   const allNames: string[] = [];
-  for (const [name, entry] of Object.entries(rawServers)) {
-    if (name.length > 0 && isJsonRecord(entry)) {
-      if (stringField(entry, "type") === "sdk") {
-        sdkNames.push(name);
-        allNames.push(name);
+  const errors: [name: string, reason: string][] = [];
+  for (const [name, entry] of Object.entries(rawServers ?? {})) {
+    if (name.length === 0) {
+      errors.push([name, "Invalid MCP server config: the server has no name"]);
+    } else if (!isJsonRecord(entry)) {
+      errors.push([name, "Invalid MCP server config: it must be an object"]);
+    } else if (stringField(entry, "type") === "sdk") {
+      sdkNames.push(name);
+      allNames.push(name);
+    } else {
+      const parsed = parseExternalServer(name, entry);
+      if (typeof parsed === "string") {
+        errors.push([name, parsed]);
       } else {
-        const parsed = parseExternalServer(name, entry);
-        if (parsed !== undefined) {
-          external.push(parsed);
-          allNames.push(name);
-        }
+        external.push(parsed);
+        allNames.push(name);
       }
     }
   }
-  return { external, sdkNames, allNames, manifests: new Map() };
+  return { external, sdkNames, allNames, manifests: new Map(), errors: Object.fromEntries(errors) };
 }
 
 /**
  * Reads an `initialize` or `mcp_set_servers` control request, combining external `mcpServers`/`servers`,
  * top-level `sdkMcpServers` string arrays, and pre-captured `sdkMcpServerManifests`.
  */
-function parseInitializeMcpRequest(request: JsonRecord): ParsedMcpServers {
+function parseInitializeMcpRequest(request: JsonRecord): RequestedMcpServers {
   const base = parseDesktopMcpServers(recordField(request, "mcpServers") ?? recordField(request, "servers"));
   const sdkSet = new Set<string>(base.sdkNames);
   const allNames = [...base.allNames];
@@ -124,6 +131,7 @@ function parseInitializeMcpRequest(request: JsonRecord): ParsedMcpServers {
     sdkNames: [...sdkSet],
     allNames,
     manifests: parseManifests(recordField(request, "sdkMcpServerManifests")),
+    errors: base.errors,
   };
 }
 

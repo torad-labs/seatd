@@ -74,11 +74,12 @@ async function handleInitializeControl(
   requestId: string,
   request: JsonRecord,
 ): Promise<void> {
-  const parsed = withLaunchMcpConfigs(
-    parseInitializeMcpRequest(request),
-    state.deps.launch.mcpConfigs,
-    state.ownMcpServers,
-  );
+  const requested = parseInitializeMcpRequest(request);
+  // An `initialize` answer has no place for these, as an `mcp_set_servers` answer does.
+  for (const [name, reason] of Object.entries(requested.errors)) {
+    state.deps.log(`seatd-pipe: left out Desktop's MCP server "${name}": ${reason}`);
+  }
+  const parsed = withLaunchMcpConfigs(requested, state.deps.launch.mcpConfigs, state.ownMcpServers);
   // Desktop's own system prompt, whole, for the brief; an `initialize` that carries none leaves the one before.
   state.desktopPrompt = desktopPromptOf(request) ?? state.desktopPrompt;
   const wasLiveOrOpening = state.live !== undefined || state.liveOpening !== undefined;

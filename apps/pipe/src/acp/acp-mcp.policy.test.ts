@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { JsonValue } from "./acp.types.ts";
 import { parseClaudeArgs } from "./acp-args.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import {
@@ -120,4 +121,29 @@ test("merges inline --mcp-config servers such as splice-peers unless already in 
 
   const variadic = parseClaudeArgs(["--mcp-config", inline, '{"mcpServers":{}}', "--verbose"]);
   expect(variadic.mcpConfigs).toEqual([inline, '{"mcpServers":{}}']);
+});
+
+const TOKEN = "test-token-never-said";
+
+test.each<readonly [name: string, entry: JsonValue, reason: string]>([
+  ["no object", TOKEN, "it must be an object"],
+  ["null", null, "it must be an object"],
+  ["unknown type", { type: TOKEN, url: TOKEN }, '"type" must be "stdio", "http", "sse" or "sdk"'],
+  ["no url", { type: "http", headers: { a: TOKEN } }, '"url" must be a non-empty string for type "http"'],
+  ["empty url", { type: "sse", url: "" }, '"url" must be a non-empty string for type "sse"'],
+  ["no command", { env: { a: TOKEN } }, '"command" must be a non-empty string for type "stdio"'],
+  [
+    "odd command",
+    { type: "stdio", command: [TOKEN] },
+    '"command" must be a non-empty string for type "stdio"',
+  ],
+  ["", { type: "stdio", command: "/bin/mcp" }, "the server has no name"],
+])("an entry that is no server is left out under its name with a reason: %p", (name, entry, reason) => {
+  const parsed = parseInitializeMcpRequest({
+    subtype: "mcp_set_servers",
+    servers: { good: { type: "stdio", command: "/bin/mcp" }, [name]: entry },
+  });
+  expect(parsed.allNames).toEqual(["good"]);
+  expect(parsed.errors).toEqual({ [name]: `Invalid MCP server config: ${reason}` });
+  expect(JSON.stringify(parsed.errors)).not.toContain(TOKEN);
 });

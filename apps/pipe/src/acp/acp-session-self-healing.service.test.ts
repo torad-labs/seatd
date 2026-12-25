@@ -151,6 +151,7 @@ test.each(["mcp_reconnect", "mcp_set_servers"])(
     };
     const stdin = createLineStream();
     const running = runAcpSession(deps, stdin.iterable);
+    stdin.push(controlLine("init-1", { subtype: "initialize", sdkMcpServers: ["qnew"] }));
     stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Hello" } });
     await waitUntil(() => harness.emitted.some((line) => line.type === "result"));
     await loseAgy(harness, agy);
