@@ -37,6 +37,7 @@ function foreignServices(): Promise<string> {
     "seatd.service",
     "seatd-holder.service",
     "seatd-web.service",
+    "seatd-workflows.service",
     "--property=Id,MainPID,ActiveState,InvocationID",
   ]);
 }
