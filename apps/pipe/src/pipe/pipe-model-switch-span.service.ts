@@ -65,6 +65,13 @@ async function abortIfSignalled(state: SwitchState, spawned?: PipeChild): Promis
   throw new Error(`model switch aborted by ${signal}`);
 }
 
+/** Releases the scope a stopped program ran in, for the next one. */
+async function releaseStoppedScope(state: SwitchState): Promise<void> {
+  if (state.wrapper.length > 0 && state.plan.scope !== undefined) {
+    await state.deps.releaseScope?.(state.plan.scope, state.env);
+  }
+}
+
 /** Whether a program started for `targetSwitch` begins a conversation of its own: native, on a session never saved. */
 async function isFreshSessionFor(
   state: SwitchState,
@@ -124,6 +131,7 @@ export {
   inSwap,
   isFreshSessionFor,
   nextLaunchOf,
+  releaseStoppedScope,
   settleFailedSwap,
   tellDaemon,
   whileNotSwitching,

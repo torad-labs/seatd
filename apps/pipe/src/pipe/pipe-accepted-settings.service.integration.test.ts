@@ -26,6 +26,8 @@ const OPUS = "claude-opus-5-5";
 const REPLACEMENT_FAIL_EXIT = 4;
 const SECOND_LAUNCH = 2;
 const THIRD_LAUNCH = 3;
+const BARRIER = '{"type":"system","subtype":"output-barrier"}';
+const UNREAD_MS = 100;
 
 type Asked = readonly [id: string, value: string];
 type Said = readonly [id: string, answer: "success" | "error"];
@@ -34,8 +36,12 @@ function modelLine([id, model]: Asked): string {
   return `{"type":"control_request","request_id":"${id}","request":{"subtype":"set_model","model":"${model}"}}`;
 }
 
+function flagLine(id: string, settings: Readonly<Record<string, string | boolean>>): string {
+  return `{"type":"control_request","request_id":"${id}","request":{"subtype":"apply_flag_settings","settings":${JSON.stringify(settings)}}}`;
+}
+
 function effortLine([id, effort]: Asked): string {
-  return `{"type":"control_request","request_id":"${id}","request":{"subtype":"apply_flag_settings","settings":{"effortLevel":"${effort}"}}}`;
+  return flagLine(id, { effortLevel: effort });
 }
 
 /** Has Desktop write `lines`, the program answer `said`, and gives the program a /clear then starts. */
@@ -66,6 +72,15 @@ async function endAll(host: Host, running: Promise<number>): Promise<void> {
   host.close();
   host.started.at(-1)?.end({ code: 0, signal: undefined });
   await running;
+}
+
+/** The switch's replacement ends as it starts; every other program runs. */
+function failSecondStart(started: FakeProcess, index: number): void {
+  if (index === 1) {
+    started.end({ code: REPLACEMENT_FAIL_EXIT, signal: undefined });
+    return;
+  }
+  started.moveTo(SCOPE);
 }
 
 const BOTH: readonly Asked[] = [
@@ -155,6 +170,63 @@ test.each([
   expect(inputOf(fresh)).not.toContain('"effortLevel":"high"');
 });
 
+test.each([
+  {
+    name: "Ultracode turned off alone keeps the effort set before it",
+    writes: [{ effortLevel: "high" }, { ultracode: false }],
+    given: [{ effortLevel: "high" }, { ultracode: false }],
+  },
+  {
+    name: "an effort set alone keeps the Ultracode set beside the one before it",
+    writes: [{ effortLevel: "low", ultracode: true }, { effortLevel: "high" }],
+    given: [{ ultracode: true }, { effortLevel: "high" }],
+  },
+])("a /clear gives the fresh program each setting accepted last: $name", async ({ writes, given }) => {
+  const fresh = await clearedAfter(
+    writes.map((settings, index) => flagLine(`w${index}`, settings)),
+    writes.map((_, index): Said => [`w${index}`, "success"]),
+  );
+  const last = JSON.stringify(given.at(-1));
+  await until(() => inputOf(fresh).includes(last), "the fresh program was given the last write");
+  const replayed = inputOf(fresh)
+    .split("\n")
+    .filter((line) => line.includes("apply_flag_settings"))
+    .map((line): unknown => JSON.parse(line).request.settings);
+  expect(replayed).toEqual([...given]);
+});
+
+test("a switch that cannot start goes back to what the program accepted as it was stopped, its answer still unread", async () => {
+  const release = Promise.withResolvers<void>();
+  await onSession(
+    launchArgsOn(FABLE),
+    async ({ host, first, running }) => {
+      host.send(`${modelLine(["m1", OPUS])}\n${effortLine(["e1", "high"])}\n`);
+      await untilRead(first, '"e1"');
+      first?.say(BARRIER);
+      first?.say(answerLine("m1", "success"));
+      first?.say(answerLine("e1", "success"));
+      host.send(`${modelLine(["m2", GEMINI])}\n`);
+      await until(() => first?.signals.includes("SIGTERM") === true, "the program was stopped");
+      // Long enough for a launcher that does not wait for the answers to start the programs after it.
+      await Bun.sleep(UNREAD_MS);
+      release.resolve();
+      await until(() => host.started.length === THIRD_LAUNCH, "the program before it started again");
+      expect(modelOfArgs(host.started[2]?.argv ?? [])).toBe(OPUS);
+      await untilRead(host.started[2], '"effortLevel":"high"');
+      await endAll(host, running);
+    },
+    {
+      beforeOutput: (bytes: Uint8Array): Promise<void> | undefined => {
+        if (new TextDecoder().decode(bytes).includes(BARRIER)) {
+          return release.promise;
+        }
+        return undefined;
+      },
+      onStart: failSecondStart,
+    },
+  );
+});
+
 test("a switch that cannot start goes back to the model accepted, not one the program never answered", async () => {
   await onSession(
     launchArgsOn(FABLE),
@@ -167,14 +239,6 @@ test("a switch that cannot start goes back to the model accepted, not one the pr
       expect(modelOfArgs(host.started[2]?.argv ?? [])).toBe(FABLE);
       await endAll(host, running);
     },
-    {
-      onStart: (started: FakeProcess, index: number): void => {
-        if (index === 1) {
-          started.end({ code: REPLACEMENT_FAIL_EXIT, signal: undefined });
-          return;
-        }
-        started.moveTo(SCOPE);
-      },
-    },
+    { onStart: failSecondStart },
   );
 });

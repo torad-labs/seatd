@@ -5,7 +5,7 @@ import {
   createAcceptedSettings,
   launchSettings,
 } from "./pipe-accepted-settings.service.ts";
-import { replayedControlSubtypeOf } from "./pipe-control-replay.policy.ts";
+import { PERMISSIONS_KEY, replayedStateKeysOf } from "./pipe-control-replay.policy.ts";
 import { fixedChildController } from "./pipe-intercept-only.service.ts";
 import { launchModes, type ModeWatch, modeWatchOf } from "./pipe-mode-watch.service.ts";
 import { usesAgyMode, wrapperOf } from "./pipe-model-launch.policy.ts";
@@ -195,10 +195,14 @@ function relayOptionsOf(state: SwitchState): RelayOptions {
       decideAnswered(state, line) ?? decideControl(state, line),
     onError: state.deps.err,
     isInitLine: isInitializeControlLine,
-    replayStateKeyOf: (line: string) =>
-      replayedControlSubtypeOf(line, state.activeSwitch !== undefined, state.deps.env.HOME),
+    replayStateKeysOf: (line: string) =>
+      replayedStateKeysOf(line, state.activeSwitch !== undefined, state.deps.env.HOME),
     prepareReplayLine: (line: string): string => prepareReplayLine(state, line),
-    onRemembered: (_key: string, line: string): void => rememberFolders(state, line),
+    onRemembered: (key: string, line: string): void => {
+      if (key === PERMISSIONS_KEY) {
+        rememberFolders(state, line);
+      }
+    },
     afterAcceptance: () => state.openTurn?.onAccepted,
     userPrefix: USER_LINE_PREFIX,
     onUserLine: (text?: string) => state.openTurn?.onUserLine(text, state.activeSwitch !== undefined),

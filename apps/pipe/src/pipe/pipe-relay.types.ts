@@ -84,9 +84,9 @@ interface RelayOptions {
   onWriteFailed?(error: unknown): boolean;
   onError?(line: string): void;
   isInitLine?(line: string): boolean;
-  /** Returns the replay key for stateful post-init control requests replayed across swaps. */
-  replayStateKeyOf?(line: string): string | undefined;
-  /** A stateful control line was kept for replay under `stateKey`, at the moment it was taken. */
+  /** The replay keys of a stateful post-init control request, replayed across swaps; none for any other line. */
+  replayStateKeysOf?(line: string): readonly string[];
+  /** A stateful control line was kept for replay under `stateKey`, once for each key it holds, as it was taken. */
   onRemembered?(stateKey: string, line: string): void;
   afterAcceptance?(): ((line: string, answer: { accept(): void }) => void) | undefined;
   /** Rewrites a replayed control line (e.g. with a synthetic request_id) before sending to a replacement. */

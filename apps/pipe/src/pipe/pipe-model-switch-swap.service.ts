@@ -14,6 +14,7 @@ import {
   inSwap,
   isFreshSessionFor,
   nextLaunchOf,
+  releaseStoppedScope,
   tellDaemon,
 } from "./pipe-model-switch-span.service.ts";
 import type {
@@ -232,9 +233,9 @@ async function rollBack(
   const { model, line, watch } = request;
   const { previous, failed } = outcome;
   await abortIfSignalled(state);
-  if (state.wrapper.length > 0 && state.plan.scope !== undefined) {
-    await state.deps.releaseScope?.(state.plan.scope, state.env);
-  }
+  await releaseStoppedScope(state);
+  // The program before may have accepted a model whose answer is still on its way, and is started again on that one.
+  await state.openTurn?.untilOutputRead();
   const prevFresh = await isFreshSessionFor(state, previous.previousSwitch);
   const previousModel = state.settings.model();
   const prevArgv = rollbackArgvOf(nextLaunchOf(state), {
@@ -300,9 +301,7 @@ async function executeModelSwap(state: SwitchState, request: SwapRequest): Promi
     await tellDaemon(state, { kind: "replacing" });
     const oldExit = await stopOutgoingChild(state.deps, old);
     await abortIfSignalled(state);
-    if (state.wrapper.length > 0 && state.plan.scope !== undefined) {
-      await state.deps.releaseScope?.(state.plan.scope, state.env);
-    }
+    await releaseStoppedScope(state);
     await abortIfSignalled(state);
     return await replaceOrRollback(state, request, { previousSwitch, oldExit });
   });

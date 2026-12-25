@@ -1,6 +1,6 @@
 import { permissionScopeOf } from "../acp/acp-permission-scope.policy.ts";
 import { topLevelStringOf } from "./pipe-json-field.policy.ts";
-import { createLatestAccepted, type LatestAccepted } from "./pipe-latest-accepted.policy.ts";
+import type { KeptLines } from "./pipe-kept-lines.policy.ts";
 import { joined, lineTextOf } from "./pipe-relay-framing.policy.ts";
 
 /*
@@ -20,24 +20,26 @@ const CONTROL_TYPES: ReadonlySet<string> = new Set([
 ]);
 const encoder = new TextEncoder();
 const REPLAYED_CONTROL_SUBTYPES: ReadonlySet<string> = new Set([
-  "apply_flag_settings",
   "mcp_set_servers",
   "set_max_thinking_tokens",
   "set_cwd",
 ]);
+const FLAG_SETTINGS = "apply_flag_settings";
+/** The key of Desktop's permission scope, which each permissions write replaces whole. */
+const PERMISSIONS_KEY = `${FLAG_SETTINGS}.permissions`;
 
 interface ReplayStore {
   readonly firstLine: Uint8Array[] | undefined;
   initLine: Uint8Array | undefined;
-  readonly postInitLines: Map<string, LatestAccepted<Uint8Array>>;
+  readonly postInitLines: KeptLines;
 }
 
 interface ReplayHooks {
   isInitLine?(line: string): boolean;
-  replayStateKeyOf?(line: string): string | undefined;
+  replayStateKeysOf?(line: string): readonly string[];
   afterAcceptance?(): ((line: string, answer: { accept(): void }) => void) | undefined;
   prepareReplayLine?(line: string): string;
-  /** A stateful control line was kept for replay under `stateKey`, at the moment it was taken. */
+  /** A stateful control line was kept for replay under `stateKey`, once for each key it holds, as it was taken. */
   onRemembered?(stateKey: string, line: string): void;
 }
 
@@ -61,40 +63,63 @@ function parseJsonRecord(line: string): Readonly<Record<string, unknown>> | unde
   return parsed;
 }
 
+/** The replay key of each setting in a flag write: a write sets the settings it names and leaves the others. */
+function flagSettingKeysOf(settings: unknown): readonly string[] {
+  if (!isRecord(settings)) {
+    return [];
+  }
+  return Object.keys(settings).map((name) => `${FLAG_SETTINGS}.${name}`);
+}
+
 /**
- * Returns the replay key for stateful post-init control requests that must be replayed after a model swap. A
- * permissions write is Desktop's whole scope and replaces the one before it, so the last one taken is the one kept.
- * On the translator, `home` is where its `~/` rules land, to tell which writes it took.
+ * The replay keys of a stateful post-init control request that must be replayed after a model swap, none for any
+ * other line. A permissions write is Desktop's whole scope and replaces the one before it. On the translator, `home`
+ * is where its `~/` rules land, to tell which writes it took.
  */
-function replayedControlSubtypeOf(line: string, onTranslator = false, home?: string): string | undefined {
+function replayedStateKeysOf(line: string, onTranslator = false, home?: string): readonly string[] {
   if (topLevelStringOf(line, "type") !== "control_request") {
-    return undefined;
+    return [];
   }
   const parsed = parseJsonRecord(line);
   if (parsed === undefined || parsed.type !== "control_request") {
-    return undefined;
+    return [];
   }
   const { request } = parsed;
   if (!isRecord(request) || typeof request.subtype !== "string") {
-    return undefined;
+    return [];
   }
-  // An effort change cannot replace the session's permission scope on a model switch.
-  if (
-    request.subtype === "apply_flag_settings" &&
-    isRecord(request.settings) &&
-    request.settings.permissions !== undefined
-  ) {
+  if (request.subtype === FLAG_SETTINGS) {
+    const keys = flagSettingKeysOf(request.settings);
     // The translator refuses some writes and keeps the scope before them. A later native child must not inherit a
     // refused grant.
-    if (onTranslator && permissionScopeOf(request.settings, home) === undefined) {
-      return undefined;
+    const isRefused =
+      onTranslator &&
+      keys.includes(PERMISSIONS_KEY) &&
+      permissionScopeOf(request.settings, home) === undefined;
+    if (isRefused) {
+      return [];
     }
-    return "apply_flag_settings.permissions";
+    return keys;
   }
   if (REPLAYED_CONTROL_SUBTYPES.has(request.subtype)) {
-    return request.subtype;
+    return [request.subtype];
   }
-  return undefined;
+  return [];
+}
+
+/** A flag write without the settings a later write took over; any other line as it is. */
+function withHeldSettings(line: string, keys: ReadonlySet<string>): string {
+  const parsed = parseJsonRecord(line);
+  const request = parsed?.request;
+  if (!isRecord(request) || request.subtype !== FLAG_SETTINGS || !isRecord(request.settings)) {
+    return line;
+  }
+  const settings = Object.entries(request.settings);
+  const held = settings.filter(([name]) => keys.has(`${FLAG_SETTINGS}.${name}`));
+  if (held.length === settings.length) {
+    return line;
+  }
+  return JSON.stringify({ ...parsed, request: { ...request, settings: Object.fromEntries(held) } });
 }
 
 /** Rewrites a JSON control line's `request_id` to `syntheticId`; returns undefined if the line has no `request_id`. */
@@ -145,16 +170,11 @@ function recordReplayableLine(store: ReplayStore, hooks: ReplayHooks, text: stri
     store.initLine = line;
     return;
   }
-  const stateKey = hooks.replayStateKeyOf?.(text);
-  if (stateKey !== undefined) {
-    const kept = store.postInitLines.get(stateKey) ?? createLatestAccepted<Uint8Array>();
-    store.postInitLines.set(stateKey, kept);
-    const hold = kept.ask(line);
+  const stateKeys = hooks.replayStateKeysOf?.(text) ?? [];
+  if (stateKeys.length > 0) {
+    const hold = store.postInitLines.ask(line, stateKeys);
     const remember = (): void => {
-      if (hold()) {
-        // Replayed in the order the kept lines were accepted.
-        store.postInitLines.delete(stateKey);
-        store.postInitLines.set(stateKey, kept);
+      for (const stateKey of hold()) {
         hooks.onRemembered?.(stateKey, text);
       }
     };
@@ -179,17 +199,15 @@ function collectReplayLines(store: ReplayStore, hooks: ReplayHooks): Uint8Array[
   const replay: Uint8Array[] = [];
   // Desktop identifies its own setup frames. Its first line can be a rejected control or a user prompt.
   let init = store.initLine;
-  if (init === undefined && hooks.replayStateKeyOf === undefined) {
+  if (init === undefined && hooks.replayStateKeysOf === undefined) {
     init = joined(store.firstLine ?? []);
   }
   if (init !== undefined && init.length > 0) {
     replay.push(prepareReplayBytes(hooks, init));
   }
-  for (const kept of store.postInitLines.values()) {
-    const line = kept.current();
-    if (line !== undefined) {
-      replay.push(prepareReplayBytes(hooks, line));
-    }
+  for (const { line, keys } of store.postInitLines.held()) {
+    const held = withHeldSettings(lineTextOf(prepareReplayBytes(hooks, line)), keys);
+    replay.push(encoder.encode(`${held}\n`));
   }
   return replay;
 }
@@ -243,9 +261,9 @@ export {
   controlResponseRequestIdOf,
   isControlFrameLine,
   isUserFrameLine,
-  REPLAYED_CONTROL_SUBTYPES,
+  PERMISSIONS_KEY,
   recordReplayableLine,
-  replayedControlSubtypeOf,
+  replayedStateKeysOf,
   sessionIdFromJsonLine,
   withSyntheticRequestId,
 };

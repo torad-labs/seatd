@@ -1,4 +1,5 @@
 import { isUserFrameLine, type ReplayStore } from "./pipe-control-replay.policy.ts";
+import { createKeptLines } from "./pipe-kept-lines.policy.ts";
 import type { Insertion, Relay, RelayOptions, RelaySink } from "./pipe-relay.types.ts";
 import {
   applyBufferedStep,
@@ -266,7 +267,7 @@ function createRelay(sink: RelaySink, options?: RelayOptions, onError?: (line: s
     sniffLength: 0,
     firstLine,
     initLine: undefined,
-    postInitLines: new Map(),
+    postInitLines: createKeptLines(),
     isFirstLineDone: false,
   };
   return {
