@@ -18,8 +18,9 @@ import { type PipeTimer, SYSTEM_TIMER, within } from "./pipe-timer.service.ts";
  * was replaced is never written to the one that took its place. A subagent's prompt, which names it (`agent_id`),
  * is not the turn's: one in the background goes on past the turn's `result` and waits for its answer there, and the
  * program cancels the prompt of one that is stopped. Nor is one the program asks while no turn runs, as the Codex
- * translator asks whether to restart Codex: the turns that come and go meanwhile leave it open. Whether an answer is still wanted is decided at the
- * moment it would be written, and an answer that cannot be written in time is never written later.
+ * translator asks whether to restart Codex: the turns that come and go meanwhile leave it open. Whether an answer is
+ * still wanted is decided at the moment it would be written, and an answer that cannot be written in time is never
+ * written later.
  */
 
 const ASK_USER_QUESTION_TOOL = "AskUserQuestion";
