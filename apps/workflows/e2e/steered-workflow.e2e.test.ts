@@ -8,6 +8,7 @@ import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { respond, verified } from "../src/control/commands.service.ts";
 import { Coordinator } from "../src/run/coordinator.service.ts";
 import type { Effect, Graph } from "../src/run/graph.types.ts";
+import { troubleOf } from "./_faults.ts";
 
 const LIMIT_MS = 30_000;
 const TICK_MS = 25;
@@ -70,7 +71,7 @@ async function pass(place: Place, change?: (coordinator: Coordinator) => Promise
   await Promise.all(coordinator.tasks);
   await coordinator.stop();
   const run = store.read(RUN);
-  const fault = run.effects.find((effect) => effect.fault !== undefined)?.fault;
+  const fault = troubleOf(run);
   if (fault !== undefined) {
     throw new Error(fault);
   }

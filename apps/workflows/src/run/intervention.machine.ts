@@ -2,6 +2,7 @@ import { reservedSlot } from "./capacity.policy.ts";
 import { leaveFork, stopRun } from "./graph.machine.ts";
 import type { Activation, Effect, Graph, Intervention } from "./graph.types.ts";
 import { retryRefusal } from "./resolver.policy.ts";
+import { withdrawCases } from "./revocation.machine.ts";
 import { digest, effectKind, nodeOf } from "./values.policy.ts";
 
 const ID_LENGTH = 40;
@@ -43,7 +44,9 @@ function intend(run: Graph, step: Activation, session?: string, recovery?: Effec
   });
 }
 
+/** Asks about a step. Each attempt of it may ask anew, and only the last question stays open. */
 function intervene(run: Graph, step: Activation, reason: string): Intervention {
+  withdrawCases(run, step);
   const node = nodeOf(run, step.node);
   const entry: Intervention = {
     id: `${step.id}:${run.cases.length}`,
@@ -78,12 +81,6 @@ function recover(run: Graph, step: Activation, effect: Effect, at: number): void
     throw new Error("no resolver policy");
   }
   const reason = effect.reason ?? "failed attempt";
-  const prior = run.cases.find(
-    (candidate) => candidate.activation === step.id && !candidate.answer && !candidate.isWithdrawn,
-  );
-  if (prior) {
-    prior.isWithdrawn = true;
-  }
   if (spec.kind === "decide") {
     let { pool, attempts: limit } = policy;
     if (spec.pool.length > 0) {

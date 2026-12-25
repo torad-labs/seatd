@@ -21,6 +21,7 @@ import { Coordinator } from "../src/run/coordinator.service.ts";
 import { newRun } from "../src/run/graph.machine.ts";
 import type { Effect, Graph } from "../src/run/graph.types.ts";
 import { answerPrompt } from "../src/run/prompt.policy.ts";
+import { troubleOf } from "./_faults.ts";
 import { interruptDispatch } from "./_managed-reply-gap.ts";
 
 /*
@@ -73,7 +74,7 @@ async function pass(root: string, database: string): Promise<Graph> {
   await Promise.all(coordinator.tasks);
   await coordinator.stop();
   const run = store.read(RUN);
-  const fault = run.effects.find((effect) => effect.fault !== undefined)?.fault;
+  const fault = troubleOf(run);
   if (fault !== undefined) {
     throw new Error(fault);
   }

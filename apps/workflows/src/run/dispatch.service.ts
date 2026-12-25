@@ -98,8 +98,9 @@ class ManagedDispatch {
             isUncertain: effect.fleetAttempt !== undefined,
           }),
         );
+        return;
       }
-      return;
+      throw new Error(`session is still ${receipt.status}, not ready`);
     }
     if (effect.fleetAttempt === undefined) {
       if (!(await matchesTemplate(run, effect, receipt))) {
@@ -270,10 +271,7 @@ class ManagedDispatch {
   }
 
   async release(runId: string, effect: Effect): Promise<void> {
-    const { isOver, folder } = await cleanAttempt(this.root, effect);
-    if (!isOver) {
-      return;
-    }
+    const folder = await cleanAttempt(this.root, effect);
     const { bundle } = effect;
     if (bundle !== undefined) {
       const members = this.store.read(runId).effects.filter((e) => e.bundle === bundle);

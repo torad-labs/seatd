@@ -2200,7 +2200,8 @@ print the result as JSON, not the general CLI envelope. The workflow client exit
 
 Each of `show`'s `effects` carries its `state`, the `reason` it failed for and, while something keeps the coordinator
 from going on with it, that as its `fault`: `managed seat or session unavailable`, say, for a step whose session cannot
-start. The coordinator keeps trying, and the `fault` goes once that works. With `--json` the output is the same.
+start, or `session is still registered, not ready` for one that was launched and is not there yet. The coordinator
+keeps trying, and the `fault` goes once that works. With `--json` the output is the same.
 
 A host inspecting a managed run also sees open permission and question requests in each effect's
 `prompts`. Use the exact `prompt:…` ID as the case in `resolve`. A permission takes

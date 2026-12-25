@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { WorkflowNode } from "@seatd/workflow/plan";
 import { planOf, running, STEP, WAIT, worker } from "./_fixtures.ts";
 import { advance, expire, fail, fence, resolveCase, settle } from "./advance.machine.ts";
 import { newRun, stopRun } from "./graph.machine.ts";
@@ -42,6 +43,72 @@ test("a session that was never given its input has its step tried again at the d
   expect(effect).toMatchObject({ state: "settled", cleanup: "required" });
   expect(run.effects).toMatchObject([{}, { state: "intended", attempt: 2 }]);
   expect(run.cases).toBeEmpty();
+});
+
+test("a decision tried again at its deadline leaves one open question, which expires in its turn", () => {
+  const run = running(
+    "asked-again",
+    planOf({
+      work: {
+        ...WAIT,
+        kind: "decide",
+        pool: ["worker"],
+        outcomes: ["go"],
+        edges: [{ outcome: "go", target: "done" }],
+      },
+    }),
+  );
+  const openOnes = (): Graph["cases"] => run.cases.filter((entry) => !(entry.isWithdrawn || entry.answer));
+  const first = act(run);
+  expire(run, first.deadline);
+  expect(openOnes()).toMatchObject([{ id: "0:1", deadline: first.deadline + WAIT.deadlineMs }]);
+  expire(run, act(run, 1).deadline);
+  expect(openOnes()).toMatchObject([{ id: "0:1", isExpired: true }]);
+  expect(run.caseEvents).toEqual([
+    { kind: "opened", id: "0:0" },
+    { kind: "expired", id: "0:0" },
+    { kind: "opened", id: "0:1" },
+    { kind: "expired", id: "0:1" },
+  ]);
+  const answer = { at: 1, actor: { kind: "host" }, result: { outcome: "go", output: {} } } as const;
+  expect(() => resolveCase(run, "0:0", answer)).toThrow("not open");
+  resolveCase(run, "0:1", answer);
+  expect(run.status).toBe("end");
+  expect(openOnes()).toBeEmpty();
+});
+
+const READ: WorkflowNode = {
+  ...WAIT,
+  kind: "activity",
+  effect: "read",
+  outcomes: ["accepted"],
+  artifact: { code: "", sha256: "" },
+  edges: [{ outcome: "accepted", target: "done" }],
+};
+
+const GIVEN_UP: readonly {
+  readonly step: string;
+  readonly node: WorkflowNode;
+  readonly fleetAttempt?: number;
+  readonly state: Effect["state"];
+}[] = [
+  { step: "a session that was given no input", node: worker("done"), state: "settled" },
+  { step: "a session that may have its input", node: worker("done"), fleetAttempt: 1, state: "uncertain" },
+  { step: "a program that only reads", node: READ, state: "revoked" },
+  { step: "a program that may change things", node: { ...READ, effect: "reconcile" }, state: "uncertain" },
+];
+
+test.each(GIVEN_UP)("a run cancelled during $step leaves it $state", ({ node, fleetAttempt, state }) => {
+  const run = running("cancelled", planOf({ work: node }));
+  const effect = act(run);
+  effect.bundle = "bundle";
+  if (fleetAttempt !== undefined) {
+    effect.fleetAttempt = fleetAttempt;
+  }
+  stopRun(run, { status: "cancelled" });
+  expect(effect.state).toBe(state);
+  // Whatever the step did, a session that may have been launched is retired.
+  expect(effect.cleanup === "required").toBe(node.kind === "agent");
 });
 
 test("a read-only wait retries on deadline, revokes on cancel and cannot accept a late event", () => {

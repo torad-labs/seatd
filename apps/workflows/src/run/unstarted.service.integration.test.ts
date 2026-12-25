@@ -100,6 +100,34 @@ test("a second attempt that only waits for the first one's cleanup says what hol
   expect(effects.map((effect) => effect.reason)).toEqual([reason, reason]);
 });
 
+test("a session that is launched and never gets ready is what the run says its step waits for", async () => {
+  using dir = replayDirectory();
+  const registered = ({ launchKey = "" }: JsonObject): JsonObject => ({
+    ok: true,
+    result: {
+      launchKey,
+      session: `${RUN}:worker`,
+      seat: "seat",
+      declaration: "worker",
+      cwd: dir.path,
+      directory: dir.path,
+      status: "registered",
+    },
+  });
+  using _daemon = standIn(dir.path, CAPABILITIES, { launch: registered, inspect: registered });
+  const coordinator = begun(dir.path, BUILD);
+  using _store = coordinator.store;
+  await look(coordinator);
+  const [effect] = (await look(coordinator)).effects;
+  expect(effect).toMatchObject({ isLaunched: true, fault: "session is still registered, not ready" });
+  const { effects } = await untilAsked(coordinator);
+  expect(effects).toMatchObject([
+    { state: "settled", reason: "deadline: session is still registered, not ready" },
+    // It never got its turn, since the session before it could not be retired either.
+    { state: "settled", reason: "deadline: session is still registered, not over" },
+  ]);
+});
+
 test("a step goes on as soon as what stood in its way is gone, and says no more of it", async () => {
   using dir = replayDirectory();
   const coordinator = begun(dir.path, { ...BUILD, deadlineMs: DEADLINE_MS * DEADLINE_MS });

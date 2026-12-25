@@ -728,7 +728,8 @@ be started did nothing. Result evidence remains available in the graph when the 
 | Actuated | Quiet journal, and the daemon says the session is over | Read the journal once more; without a reply there, fail the step as uncertain |
 | Actuated | Prompt, answer or settlement | Keep the request open until its exact native call settles |
 | Executing | Something keeps the coordinator from going on | Keep the reason with the effect as its `fault`, try again, and clear it once that works |
-| Fenced | Deadline or failure before the step's work could have begun | Fail as certain, so the step uses its remaining attempts |
+| Fenced | Deadline or failure before the step's work could have begun | Fail as certain, so the step uses its remaining attempts. A `decide` step asks anew and withdraws its last case |
+| Fenced or actuated | Cancelled, or given up by its join | Uncertain if its work may have begun and is not repeatable, else settled or revoked |
 | Executing | Verified result on the current attempt | Accept once, create successors and schedule cleanup |
 | Executing | Recoverable failure with budget | New attempt; repeat a keyed operation only under the same invocation ID |
 | Executing | Uncertain non-repeatable effect or exhausted budget | Frozen case, or the declared failure edge for a known failed member |

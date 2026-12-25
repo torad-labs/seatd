@@ -1,16 +1,9 @@
 import type { CallResult } from "@seatd/workflow/plan";
-import {
-  aggregate,
-  commitResult,
-  forkMembers,
-  leaveFork,
-  revoke,
-  singleOutcome,
-  stopRun,
-} from "./graph.machine.ts";
+import { aggregate, commitResult, forkMembers, leaveFork, singleOutcome, stopRun } from "./graph.machine.ts";
 import type { Activation, Effect, Graph, Principal } from "./graph.types.ts";
 import { exhaust, expireCase, intend, intervene, recover, routeFailure } from "./intervention.machine.ts";
 import { faultOf, givenUp, retiringOwner, type Settlement } from "./resolver.policy.ts";
+import { revoke, withdrawCases } from "./revocation.machine.ts";
 import { answerOf, authorize, digest, mayHaveBegun, nodeOf, repeatable } from "./values.policy.ts";
 
 function advanceOne(run: Graph, step: Activation, at: number): void {
@@ -153,11 +146,7 @@ function settle(run: Graph, effect: Effect, options: Settlement): void {
   if (effect.session !== undefined) {
     effect.cleanup = "required";
   }
-  for (const entry of run.cases) {
-    if (entry.activation === step.id && entry.answer === undefined) {
-      entry.isWithdrawn = true;
-    }
-  }
+  withdrawCases(run, step);
   advance(run, options.at);
 }
 
