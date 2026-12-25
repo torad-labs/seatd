@@ -1189,7 +1189,8 @@ seatd fleet assign integration worker "integration" "build" --depends-on parser
   Raise an exhausted limit with `approve-budget`. This does not stop a running process, police direct
   terminal input, estimate missing spend or impose a provider billing limit.
 - Work and blocked times measure reported state durations, not CPU time. Human wait measures elapsed
-  open question or permission time, not the sum of overlapping prompts. Only supported Desktop pipe
+  open question or permission time, not the sum of overlapping prompts. A turn that begins while an earlier
+  turn's subagent still waits for an answer is charged none: the seat shows that wait, no task does. Only supported Desktop pipe
   frames supply usage. Question counts, tokens, context size and observed
   dollar deltas are unknown when not measured. A registration baseline, missing turn boundaries,
   translator changes, helper work and time offline can leave totals partial. When several results arrive
