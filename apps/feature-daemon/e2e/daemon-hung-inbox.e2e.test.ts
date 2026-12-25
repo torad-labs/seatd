@@ -57,5 +57,5 @@ test("a daemon whose inbox socket never finishes closing exits at its deadline a
   expect(code).toBe(0);
   expect(lines).toHaveLength(1);
   expect(lines[0]).toContain("not reached:");
-  expect(lines[0]).toContain("the daemon blocks (messaging pump, turn inbox)");
+  expect(lines[0]).toContain("the daemon blocks (messaging pump, turn inbox, history retention)");
 });
