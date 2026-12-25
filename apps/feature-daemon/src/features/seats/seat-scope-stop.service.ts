@@ -9,27 +9,36 @@ import { settleAnsweredKill } from "./seat-unreported-kill.service.ts";
 /** How often a stuck seat tries again in the background to end what it left, once fast retries give up. */
 const STUCK_SCOPE_HEAL_MS = 30_000;
 
-/** A scope stop the machine asked for: which scope, and which attempt it is. */
+/** A stop the machine asked for: which scope, undefined for a seat with none, and which attempt it is. */
 interface ScopeStop {
-  readonly scope: ScopeName;
+  readonly scope: ScopeName | undefined;
   readonly attempt: number;
+}
+
+/** What a stop is of, as its failure names it. */
+function targetOf(stop: ScopeStop): string {
+  return stop.scope ?? "the seat's leader";
 }
 
 function scopeStopEvent(outcome: ScopeStopOutcome, stop: ScopeStop): SeatLifecycleEvent {
   if (outcome === "failed") {
     return {
       kind: "scopeStopFailed",
-      reason: `the stop of ${stop.scope} failed, attempt ${stop.attempt}`,
+      reason: `the stop of ${targetOf(stop)} failed, attempt ${stop.attempt}`,
     };
   }
   return { kind: "scopeStopped", outcome };
 }
 
+/** Stops the seat's scope. A seat with none answers `gone`, as one whose scope was collected: its leader is what is left. */
 function invokeScopeStop(
   generation: SeatGeneration,
-  scope: ScopeName,
+  scope: ScopeName | undefined,
   leader: number | undefined,
 ): Promise<ScopeStopOutcome> {
+  if (scope === undefined) {
+    return Promise.resolve("gone");
+  }
   try {
     return generation.core.deps.scopes.stop(scope, leader);
   } catch (error) {
@@ -46,7 +55,7 @@ function invokeScopeStop(
  */
 async function endLeaderLeft(
   generation: SeatGeneration,
-  scope: ScopeName,
+  scope: ScopeName | undefined,
   placed: Membership,
 ): Promise<ScopeStopOutcome> {
   if (placed === "inside") {
@@ -71,7 +80,10 @@ async function endLeaderLeft(
  * The scope's stop names no leader: the seat let its process go, so nothing told it of the leader's end, and the pid may
  * be another process's by now. The leader is ended by its own life.
  */
-async function endedStuck(generation: SeatGeneration, scope: ScopeName): Promise<ScopeStopOutcome> {
+async function endedStuck(
+  generation: SeatGeneration,
+  scope: ScopeName | undefined,
+): Promise<ScopeStopOutcome> {
   const outcome = await invokeScopeStop(generation, scope, undefined);
   if (leaderLeftBy(generation, { scope, outcome }) === undefined) {
     return outcome;
@@ -102,7 +114,7 @@ export function runScopeStop(
     });
     options.onEvent({
       kind: "scopeStopFailed",
-      reason: `the stop of ${stop.scope} threw, attempt ${stop.attempt}: ${String(error)}`,
+      reason: `the stop of ${targetOf(stop)} threw, attempt ${stop.attempt}: ${String(error)}`,
     });
     return "failed";
   };
@@ -124,7 +136,7 @@ export function runScopeStop(
 export function scheduleScopeStop(
   generation: SeatGeneration,
   options: {
-    readonly scope: ScopeName;
+    readonly scope: ScopeName | undefined;
     readonly attempt: number;
     readonly delayMs: number;
     onEvent(event: SeatLifecycleEvent): void;
@@ -153,7 +165,7 @@ export function scheduleScopeStop(
  */
 export function scheduleStuckHeal(
   generation: SeatGeneration,
-  options: { readonly scope: ScopeName; onEvent(event: SeatLifecycleEvent): void },
+  options: { readonly scope: ScopeName | undefined; onEvent(event: SeatLifecycleEvent): void },
 ): void {
   const { core, runtime, seat } = generation;
   if (core.isDraining) {

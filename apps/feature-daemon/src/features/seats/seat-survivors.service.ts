@@ -13,7 +13,12 @@ function reclaimClearedStuckScopes(core: SeatCore, liveScopes: readonly ScopeNam
   const active = new Set<ScopeName>(liveScopes);
   for (const { seat, state } of [...core.deps.registry.live()]) {
     const runtime = core.runtimes.get(seat);
-    if (state.kind === "stuck" && !active.has(state.scope) && runtime !== undefined) {
+    if (
+      state.kind === "stuck" &&
+      state.scope !== undefined &&
+      !active.has(state.scope) &&
+      runtime !== undefined
+    ) {
       const generation = { core, seat, runtime };
       if (leaderLeftBy(generation, { scope: state.scope, outcome: "gone" }) === undefined) {
         dispatch(generation, { kind: "scopeStopped", outcome: "gone" });

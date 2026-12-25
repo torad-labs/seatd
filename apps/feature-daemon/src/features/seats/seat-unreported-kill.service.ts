@@ -41,9 +41,10 @@ function endUnreportedKill(generation: SeatGeneration, onEvent: (event: SeatLife
 }
 
 /**
- * Settles a killed seat whose stop has just answered: at once where its exit can no longer be reported, or else, where a
- * connected holder has not reported it within `EXIT_REPORT_WAIT_MS`, on the same proof. The seat's end clears the timer,
- * which no scope stop needs once one has answered. A process no holder reports, as a pipe seat's, has none.
+ * Settles a killed seat whose stop has just answered: at once where its exit can no longer be reported, or else, where
+ * its holder has not reported it within `EXIT_REPORT_WAIT_MS`, on the same proof. Without that proof by then the stop has
+ * failed whatever it answered, so it is tried again and the seat is stuck once every try is spent. The seat's end clears
+ * the timer. A process no holder reports, as a pipe seat's, has none: its own exit is watched for.
  */
 function settleAnsweredKill(generation: SeatGeneration, onEvent: (event: SeatLifecycleEvent) => void): void {
   endUnreportedKill(generation, onEvent);
@@ -59,6 +60,11 @@ function settleAnsweredKill(generation: SeatGeneration, onEvent: (event: SeatLif
     runtime.stopTimer = undefined;
     if (isKillProven(generation)) {
       onEvent({ kind: "leaderVanished", isLifeEnded: true });
+    } else {
+      onEvent({
+        kind: "scopeStopFailed",
+        reason: "the leader's end was not reported in time and is not proven",
+      });
     }
   });
 }

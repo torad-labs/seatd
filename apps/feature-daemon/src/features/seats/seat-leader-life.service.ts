@@ -22,9 +22,9 @@ interface LeaderOwner {
   readonly runtime: SeatRuntime;
 }
 
-/** The seat's leader as a question names it: its scope, and the pid it has. */
+/** The seat's leader as a question names it: its scope, where the seat has one, and the pid it has. */
 interface AskedLeader {
-  readonly scope: ScopeName;
+  readonly scope: ScopeName | undefined;
   readonly pid: number;
 }
 
@@ -70,7 +70,8 @@ function leaderLifeOf(runtime: SeatRuntime | undefined, pid: number | undefined)
  * Where the seat's leader is. A recorded life that has ended is `ended`, whatever holds its pid now. One still
  * running is placed by the host. One whose presence the host will not say proves nothing, and is `unknown`. A leader
  * whose life was never read is `ended` once no process has its pid, and is placed by that pid until then, but for one
- * outside the scope, which may be another process and is `unknown`.
+ * outside the scope, which may be another process and is `unknown`. One of a seat with no scope is nowhere to be placed,
+ * so it is `unknown` until it has ended.
  */
 function placeOfLeader(owner: LeaderOwner, leader: AskedLeader): LeaderPlace {
   const { deps } = owner.core;
@@ -79,7 +80,7 @@ function placeOfLeader(owner: LeaderOwner, leader: AskedLeader): LeaderPlace {
   if (presence === "gone") {
     return "ended";
   }
-  if (life !== undefined && presence === "unknown") {
+  if (leader.scope === undefined || (life !== undefined && presence === "unknown")) {
     return "unknown";
   }
   const place = deps.membership.membership({ id: leader.scope, leader: leader.pid }, leader.pid);

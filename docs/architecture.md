@@ -610,8 +610,8 @@ it. Systemd removes the seat's scope once nothing is left there. The program is 
 - **A pipe seat's program the daemon cannot end keeps the seat.** One that has become another user's, as a program
   `pkexec` starts, takes no signal from the daemon. The stop fails, is tried again as a scope's is, and leaves the seat
   `stuck`. The seat holds its name and its slot, and tries again every 30 seconds, until the program ends. `sudo` is no
-  such program: it takes the daemon's signals, and passes the hang-up on to its command. A terminal seat's stop waits for
-  its program's end.
+  such program: it takes the daemon's signals, and passes the hang-up on to its command. A terminal seat's stop fails, is
+  tried again and leaves the seat `stuck` the same way when its program is not proven ended in time.
 - **After a daemon restart** the launcher registers its program again. An episode stores the start of its process beside
   the pid (`episodes.leader_start`), so the next daemon takes a program it finds outside the scope when it is that very
   process, and refuses any other. It also refuses one its launcher switched to while it had no connection to a daemon,
@@ -955,8 +955,11 @@ forgets what the seat was assessed.
 A Desktop child-seat Stop uses the roster episode ID, never a reusable seat name. For a scoped
 seat, `killEpisode` requires a host-managed scope; it refuses PID-scanned session scopes. For a
 scopeless held terminal, the holder must acknowledge the request for that terminal on the same
-connection. An older holder, a lost reply, or none within three seconds means delivery is
-unconfirmed: the daemon does not queue a signal for reconnect. A later Stop is a new request. Both Bun launchers request SIGKILL
+connection. With an older holder, a lost reply, or none within three seconds, the daemon sends SIGKILL to
+the process itself, by its recorded pid and start, and the Stop is delivered if the system takes it.
+Where the host cannot name that process, delivery is unconfirmed: the daemon does not queue a signal for
+reconnect, though a holder that was only stalled may still act on the request it was sent. A later Stop
+is a new request. Both Bun launchers request SIGKILL
 through the selected subprocess handle and wait up to two seconds for a SIGKILL exit. That
 observation identifies the process and signal, not which sender caused the exit. Losing the
 roster row alone does not establish how the process ended.
@@ -972,11 +975,16 @@ because a seat reaped at once leaves no roster row to carry the exit. A peer bui
 field ignores it, and a daemon built before it never sends it. A reader treats a missing or
 unreadable `observedExit` as no evidence, never as a failed Stop.
 
-A kill of a scoped seat never waits without limit on a holder that is connected and says nothing. Where the
-scope's stop leaves the leader running and the holder confirms no kill, the daemon sends SIGKILL to the
-leader by its recorded life, its pid and its start. An exit the holder does not report within two
-seconds is settled by that life alone: ended, the seat ends with no exit code or signal claimed; not
-proven ended, the stop has failed, is tried again, and leaves the seat `stuck` once its attempts run out.
+A kill never waits without limit on a holder that is connected and says nothing. Where the scope's stop
+leaves the leader running, or the seat has no scope, and the holder confirms no kill, the daemon sends
+SIGKILL to the leader by its recorded life, its pid and its start. An exit the holder does not report
+within two seconds is settled by that life alone: ended, the seat ends with no exit code or signal
+claimed; not proven ended, the stop has failed, even one the scope answered, so it is tried again, and
+leaves the seat `stuck` once its attempts run out.
+
+A launch waits ten seconds for such a holder and then fails, which releases the seat's name and slot and
+answers a Stop that was waiting for the launch. If the holder answers later, the daemon ends the terminal
+it started.
 
 ## Bun and the native screen engine
 

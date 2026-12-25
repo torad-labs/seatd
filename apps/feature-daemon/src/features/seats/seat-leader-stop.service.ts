@@ -18,9 +18,9 @@ import { EXIT_REPORT_WAIT_MS } from "./seat-unreported-kill.service.ts";
  * running, and how it is then ended, through its own handle or by its recorded life.
  */
 
-/** What a stop of a seat's scope answered. */
+/** What a stop of a seat's scope answered; for a seat with none, `gone`, as nothing but its leader is there to stop. */
 interface AnsweredStop {
-  readonly scope: ScopeName;
+  readonly scope: ScopeName | undefined;
   readonly outcome: ScopeStopOutcome;
 }
 
@@ -123,7 +123,7 @@ function leaderEnded(generation: SeatGeneration, process: SeatProcess): Promise<
 /**
  * Sends the process on a terminal SIGKILL through its own handle: true where that is confirmed. Where it is not, the
  * holder having stopped answering or said nothing in time, the kill goes to the leader's recorded life itself, and to
- * nothing else.
+ * nothing else: true where the system took it.
  */
 async function killedByHandle(generation: SeatGeneration, process: SeatProcess): Promise<boolean> {
   let isDelivered = false;
@@ -193,4 +193,4 @@ async function killStuckLeader(generation: SeatGeneration): Promise<void> {
   }
 }
 
-export { endedByHandle, killStuckLeader, leaderLeftBy, leadersBeside, leaderToStop };
+export { endedByHandle, killedByHandle, killStuckLeader, leaderLeftBy, leadersBeside, leaderToStop };

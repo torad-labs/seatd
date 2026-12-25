@@ -97,12 +97,12 @@ test("the same natural exit is stamped killed only if a scope stop already prove
     const watched = world.watch(seat.seat);
     const held = world.processOf(seat);
     if (!isCapping) {
-      held.signal = (): void => undefined;
+      held.stopExact = (): Promise<boolean> => Promise.resolve(false);
     }
-    await world.seats.kill(seat.seat);
-    expect(world.stampOf(seat.episode)?.reason, reason).toBe(stamp);
-    expect(world.stampOf(seat.episode) === undefined, reason).toBe(!isCapping);
+    const killed = world.seats.kill(seat.seat);
+    await until(() => world.stampOf(seat.episode)?.reason === stamp);
     held.exit(NATURAL_EXIT);
+    await killed;
     await until(() => exitsHeard(watched).length === 1);
     expect(world.stampOf(seat.episode)?.reason, reason).toBe(reason);
     expect(exitsHeard(watched), reason).toEqual([NATURAL_EXIT]);
