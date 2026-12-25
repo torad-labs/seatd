@@ -575,6 +575,7 @@ reading again.
 | --- | --- | --- | --- |
 | Workspace viewer, pane activity (`apps/cli/src/workspace/workspace-activity.service.ts`) | One `subscribe-events` stream for all seats: `activity`, `spawned`, `output` and `exit` carry each pane seat's word. The pane shows the daemon's assessed word, as `status` and `seatd list` do; the stream's `idle`, `waiting` and `dead` are shown as they come | A pane seat's `status` once when it appears or the stream opens; every pane seat after a `diverged` notice, and on the next tick; a seat the stream calls `working`, once when it says so and then every 5 s while it does | The stream carries no snapshot. It reports an `unknown` assessment as `working` and sends a word only when it changes, so it cannot tell a busy seat from a quiet one: that seat waits for the 5 s read, until the daemon publishes its assessed state on the stream. The daemon assesses a seat when it is read or on its 5 s sweep, so a change reaches the stream up to 7.5 s late. Each viewer holds one of the daemon's scoped observers, which `seatd subscribe` shares; a refused stream is not asked for again until the viewer reconnects. Without `subscribe-events`, or while the stream is down, every pane's status is read each second, as before |
 | Workspace viewer, layout | Nothing: the daemon publishes no workspace change | `workspaceGet` every 5 s while the stream is live, every second without it; a closed connection is reopened on the same tick | Another client's layout edit has no event; the viewer's own edits apply from their reply at once |
+| Browser page (`apps/web/src/browser/browser-session.service.ts`) | Nothing but the attach streams of the panes it shows | `list`, the workspaces, and the `status` of each pane shown, every 5 s and when it connects | A program that [changed scope](#a-program-that-changes-scope) has no event: the daemon stores nothing of it and learns it by asking the host when a seat is read. Nor has a renamed or removed seat, or an edited workspace. `subscribe-events` would tell the page only of a seat's start, activity and exit, and the page would still need this clock for the rest |
 
 ## A program that changes scope
 
@@ -589,8 +590,8 @@ it. Systemd removes the seat's scope once nothing is left there. The program is 
   launcher reports, and keeps its name and its slot against a spawn that asks for either. Where the host would not
   give the start as the seat began, the leader is known by its pid alone, and lasts until no process has that pid.
 - **The seat says so.** A `list` row, `seatInfo` and `status` carry `changedScope: true` as their last field while the
-  program runs outside the seat's scope, and no field at all otherwise. The CLI adds "changed scope" to the seat's
-  state. The host is asked where the program runs, and nothing is stored: `seatInfo` and `status` ask at each call, and
+  program runs outside the seat's scope, and no field at all otherwise. The CLI and the browser page add "changed scope"
+  to the seat's state. The host is asked where the program runs, and nothing is stored: `seatInfo` and `status` ask at each call, and
   `list` answers from the daemon's last reading of the seat, as it does for the seat's activity. A list that finds that
   reading over a second old has a new one taken, for the lists after it, so the first `list` after a quiet time may be up
   to 7.5 seconds behind. The seat's session, its transcript and `seatProcessCheck` are then read from the program and the

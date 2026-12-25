@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { readListResult } from "@seatd/protocol/verb-results-roster";
 import type { StatusResult } from "@seatd/protocol/verb-results-status";
-import { activityLabel } from "./browser-labels.policy.ts";
+import { activityDetails, activityLabel, rosterLabel } from "./browser-labels.policy.ts";
 
 const status: StatusResult = {
   seat: "a",
@@ -49,5 +50,29 @@ describe("browser activity evidence", () => {
     ).toBe("waiting");
     expect(activityLabel(status)).toBe("running");
     expect(activityLabel({ ...status, process: { ...status.process, hasExited: true } })).toBe("dead");
+  });
+});
+
+describe("a seat whose program left the seat's limits", () => {
+  const moved: StatusResult = { ...status, hasChangedScope: true };
+
+  test("says so beside its activity and in its details, and no other seat does", () => {
+    expect(activityLabel(moved)).toBe("running, changed scope");
+    expect(activityDetails(moved)).toContain("its limits no longer hold the program");
+    expect(activityLabel(status)).toBe("running");
+    expect(activityDetails(status)).not.toContain("limits");
+  });
+
+  test("says so in the seat list, as the daemon lists it", () => {
+    const list = readListResult({
+      seats: [
+        { seat: "moved", pid: 1, changedScope: true },
+        { seat: "kept", pid: 2 },
+      ],
+    });
+    if (!list.ok) {
+      throw new Error(list.error.reason);
+    }
+    expect(list.value.seats.map(rosterLabel)).toEqual(["moved, changed scope", "kept"]);
   });
 });
