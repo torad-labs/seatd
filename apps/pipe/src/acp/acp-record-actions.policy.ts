@@ -176,6 +176,8 @@ const REQUEST_FIELDS: ReadonlyMap<SessionRequest, readonly string[]> = new Map<
   ["initialize", [...SERVERS, "systemPrompt", "appendSystemPrompt"]],
   ["rename_session", ["title"]],
   ["get_settings", []],
+  ["list_permission_rules", []],
+  ["get_hooks_listing", []],
   ["get_usage", []],
   ["get_context_usage", ["detail"]],
   ["mcp_status", []],

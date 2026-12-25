@@ -23,6 +23,7 @@ import type {
 } from "./acp-hook-edge.types.ts";
 import { envFileExportsOf } from "./acp-hook-env.policy.ts";
 import { hookTableOf } from "./acp-hook-settings.policy.ts";
+import { hooksListingOf } from "./acp-hooks-listing.policy.ts";
 import { stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
@@ -163,6 +164,9 @@ function startHooksScene(options: SceneOptions): HooksScene {
   const deps: AcpSessionDeps = {
     ...harness.deps,
     hooks: fakeHooks(hookTableOf(options.settings), { runs, removed, answers: options.answers }),
+    hooksListing: hooksListingOf([
+      { origin: "user", isManaged: false, scope: "user", settings: options.settings },
+    ]),
     startAgy: (launch: ClaudeLaunchArgs, started: { readonly hookEnv: Readonly<Record<string, string>> }) => {
       agyEnvs.push(started.hookEnv);
       return harness.deps.startAgy(launch, started);

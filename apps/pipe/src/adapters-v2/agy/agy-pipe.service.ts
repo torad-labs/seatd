@@ -143,16 +143,21 @@ class AgyPipe {
     this.isStopping = false;
     this.asks.waiting.clear();
     this.background.lost();
+    this.output.isGapped = false;
   }
 
   close(): void {
     this.runner.close();
   }
 
-  /** Takes in what the transcript holds by now; false when the process it was read for ended meanwhile. */
+  /**
+   * Takes in what the transcript holds by now; false when the process it was read for ended meanwhile. `agy` is
+   * between two replies then, so what a lost line said of one is told.
+   */
   async readOn(): Promise<boolean> {
     const { program } = this.runner;
     await this.deps.readTranscript();
+    this.output.isGapped = false;
     return program === this.runner.program;
   }
 
@@ -248,6 +253,9 @@ class AgyPipe {
       this.background.over(line.step);
     } else if (line.kind === "gave_up") {
       this.runner.canRetry = line.canRetry;
+    } else if (line.kind === "broken") {
+      this.output.isGapped = true;
+      this.runner.broken(line);
     } else {
       this.output.line(line);
     }

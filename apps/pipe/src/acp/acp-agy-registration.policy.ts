@@ -1,4 +1,14 @@
+import type { ProcessIdentity, Read } from "@seatd/host/process-facts.port";
 import type { AcpMcpServer, JsonRecord, NameValuePair } from "./acp.types.ts";
+import { originScopeOf } from "./acp-carried-launches.policy.ts";
+import type { FolderOrigin } from "./acp-carried-records.policy.ts";
+import { parseJsonRecordLine, stringField } from "./acp-json.policy.ts";
+import {
+  type LauncherIdentity,
+  launcherLifeOf,
+  launcherOfWord,
+  launcherWordOf,
+} from "./acp-launcher-identity.policy.ts";
 import { agyCatalogNameOf } from "./acp-mcp-status.policy.ts";
 
 /*
@@ -42,4 +52,33 @@ function agyMcpConfigOf(servers: readonly AcpMcpServer[]): JsonRecord {
   };
 }
 
-export { agyMcpConfigOf, agyServerNameOf };
+/** Whose the folder is: the translator that made it, as the host at `origin` knows that life of its pid. */
+function folderOwnerJsonOf(translator: LauncherIdentity, origin: FolderOrigin): string {
+  return JSON.stringify({ translator: launcherWordOf(translator), ...origin });
+}
+
+/**
+ * Whether the translator an owner record names is proven dead: the host answers that this life of its pid is over, or
+ * the machine has started again since. A record that names no process, one of another pid space, and a host that does
+ * not answer prove nothing. Nor does another boot on macOS, where nothing says which Mac made a folder
+ * (`originScopeOf`): it may be of another one, in use there.
+ */
+function isFolderOwnerDead(
+  ownerJson: string,
+  host: FolderOrigin,
+  read: (pid: number) => Read<ProcessIdentity>,
+): boolean {
+  const record = parseJsonRecordLine(ownerJson);
+  const translator = launcherOfWord(stringField(record, "translator"));
+  if (translator === undefined) {
+    return false;
+  }
+  const origin = { pidDomain: stringField(record, "pidDomain"), bootId: stringField(record, "bootId") };
+  const scope = originScopeOf(origin, host);
+  if (scope === "same") {
+    return launcherLifeOf(translator, read(translator.pid)) === "gone";
+  }
+  return scope === "rebooted";
+}
+
+export { agyMcpConfigOf, agyServerNameOf, folderOwnerJsonOf, isFolderOwnerDead };

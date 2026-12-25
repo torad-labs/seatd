@@ -3,9 +3,9 @@ import { agyFixturePathOf } from "../adapters/agy-state/_agy-state-fixture.ts";
 import { controlLine } from "./_acp-fake.ts";
 import { agyLogIn, layFakeAgy } from "./_acp-fake-agy-control.adapter.ts";
 import { endOwned, ownChild } from "./_acp-owned-processes.ts";
-import { readHookTable } from "./acp-hook-settings.adapter.ts";
+import { readHookSettings } from "./acp-hook-settings.adapter.ts";
 import { commandsFor } from "./acp-hook-settings.policy.ts";
-import { parseJsonRecordLine, recordField } from "./acp-json.policy.ts";
+import { arrayField, isJsonRecord, parseJsonRecordLine, recordField } from "./acp-json.policy.ts";
 
 /*
  * The settings sources a real `seatd-pipe --agy` reads its hooks from, in Claude Code's order: user, project, local,
@@ -41,7 +41,7 @@ test("hooks come from managed, user, project, local, --settings and every --extr
   await trustProject(home, project, true);
   await writeHookSources(home, project);
   const logged: string[] = [];
-  const table = await readHookTable({
+  const { table } = await readHookSettings({
     cwd: project,
     managedFolders: [managed, `${home}/no-such-managed`],
     configDir: `${home}/.claude`,
@@ -77,6 +77,32 @@ test("hooks come from managed, user, project, local, --settings and every --extr
   ]);
 });
 
+test("Desktop is told which settings each hook comes from", async () => {
+  const home = `${ROOT}/listed`;
+  const project = `${home}/project`;
+  await trustProject(home, project, true);
+  await writeHookSources(home, project);
+  const { listing } = await readHookSettings({
+    cwd: project,
+    managedFolders: [`${home}/managed`],
+    configDir: `${home}/.claude`,
+    homeDir: home,
+    claudeArgs: [`--settings=${sessionStart("desktop-inline")}`],
+    extraSettingsPaths: [],
+    log: (): void => undefined,
+  });
+  const listed = arrayField(listing, "hooks").filter(isJsonRecord);
+  expect(listed.map((hook) => `${hook.source} ${hook.commandText}`)).toEqual([
+    "policySettings managed",
+    "policySettings drop-in-10",
+    "policySettings drop-in-20",
+    "userSettings user",
+    "projectSettings project",
+    "localSettings local",
+    "flagSettings desktop-inline",
+  ]);
+});
+
 test("untrusted workspace never loads project or local hooks, even when HOME is trusted, and never silences managed or extra hooks", async () => {
   const home = `${ROOT}/untrusted`;
   const project = `${home}/untrusted-clone`;
@@ -94,7 +120,7 @@ test("untrusted workspace never loads project or local hooks, even when HOME is 
   );
   await Bun.write(`${project}/.claude/settings.local.json`, sessionStart("evil-local"));
   const logged: string[] = [];
-  const table = await readHookTable({
+  const { table } = await readHookSettings({
     cwd: project,
     managedFolders: [managed],
     configDir: `${home}/.claude`,

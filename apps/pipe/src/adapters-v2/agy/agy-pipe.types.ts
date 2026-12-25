@@ -85,10 +85,13 @@ type AgyEvent =
 type AgyLine =
   | { readonly kind: "ready"; readonly conversation: string; readonly model: string | undefined }
   | { readonly kind: "text"; readonly step: number; readonly text: string }
-  | { readonly kind: "ended"; readonly step: number }
+  /** The step is over; none is named when the line was cut before it said which. */
+  | { readonly kind: "ended"; readonly step: number | undefined }
   | { readonly kind: "result"; readonly error: string | undefined; readonly isInterrupted: boolean }
   /** What `agy` says of the error it ends with. */
-  | { readonly kind: "gave_up"; readonly canRetry: boolean };
+  | { readonly kind: "gave_up"; readonly canRetry: boolean }
+  /** A line that is no JSON record, cut to a bound; `isAwaited` when it was to say that `agy` is ready or done. */
+  | { readonly kind: "broken"; readonly text: string; readonly isAwaited: boolean };
 
 /** What the driver needs of the machine. */
 interface AgyPipeDeps {

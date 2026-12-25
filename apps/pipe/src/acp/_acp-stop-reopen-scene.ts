@@ -112,6 +112,8 @@ function startReopenScene(
     readonly argv?: readonly string[];
     readonly existingTranscript?: string;
     readonly initialMappings?: ReadonlyMap<string, AcpSessionMapping>;
+    /** The session's edges, where the scene changes any of them. */
+    edgesOf?(deps: AcpSessionDeps): Partial<AcpSessionDeps>;
     /** The settings hooks the session runs, through the fake hook edge. */
     readonly hooks?: {
       readonly settings: JsonRecord;
@@ -120,16 +122,24 @@ function startReopenScene(
   },
 ): ReopenScene {
   const [opener] = starts;
-  const harness = createSessionHarness({
+  const harness: SessionHarness = createSessionHarness({
     argv: options.argv ?? [MODEL_ARG],
     agy: opener,
-    ...(options.existingTranscript !== undefined && { existingTranscript: options.existingTranscript }),
+    // Read again at each open, with what the session wrote since, as the file on disk is.
+    existingTranscriptRef: {
+      get current(): string | undefined {
+        return [options.existingTranscript, ...harness.transcriptLines]
+          .filter((line) => line !== undefined)
+          .join("\n");
+      },
+    },
     ...(options.initialMappings !== undefined && { initialMappings: options.initialMappings }),
   });
   const reopening = Promise.withResolvers<void>();
   let count = 0;
   const deps: AcpSessionDeps = {
     ...harness.deps,
+    ...options.edgesOf?.(harness.deps),
     ...(options.hooks !== undefined && {
       hooks: fakeHooks(hookTableOf(options.hooks.settings), {
         runs: [],
@@ -167,6 +177,7 @@ function startReopenScene(
   };
 }
 
+export type { ReopenScene };
 export {
   CANCELLED,
   done,

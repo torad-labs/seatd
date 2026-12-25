@@ -114,7 +114,6 @@ async function finishPromptTurn(
 }
 
 function restorePromptContext(state: AcpSessionState, saved: SavedPromptContext): void {
-  state.pendingHandoff ??= saved.handoff;
   state.pendingSkillsRefresh ??= saved.skillsRefresh;
   state.hookState.pendingContext ??= saved.hookPendingContext;
 }
@@ -180,6 +179,8 @@ async function reviveAndResendPrompt(
   state.hookState.lastAssistantText = "";
   detachDeadAcpSession(state, deadLive.connection);
   flushPendingDeadAcpSession(state);
+  // Untold again: the open that follows adds what it finds to it (`handoffAfterReopen`).
+  state.pendingHandoff = options.saved.handoff;
   const revived = await reopenForTurn(state);
   restorePromptContext(state, options.saved);
   if (revived === undefined || state.isClosed) {

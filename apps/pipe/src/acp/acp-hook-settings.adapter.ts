@@ -1,4 +1,5 @@
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
+import type { JsonRecord } from "./acp.types.ts";
 import { describeError, errorCode } from "./acp-error.policy.ts";
 import type { HookTable } from "./acp-hook-edge.types.ts";
 import {
@@ -8,6 +9,7 @@ import {
   type SettingsSource,
   settingsFlagValuesOf,
 } from "./acp-hook-settings.policy.ts";
+import { hooksListingOf } from "./acp-hooks-listing.policy.ts";
 import { isInsideFolder } from "./acp-memory.policy.ts";
 import { isWorkspaceTrusted, readBoundedFile } from "./acp-workspace-trust.adapter.ts";
 
@@ -204,10 +206,13 @@ async function readSettingsSources(places: HookSettingsPlaces): Promise<readonly
   ]);
 }
 
-/** The session's hook table, every source's hooks merged as Claude Code merges them. */
-async function readHookTable(places: HookSettingsPlaces): Promise<HookTable> {
-  return mergeHookSources(await readSettingsSources(places));
+/** The session's hook table, every source's hooks merged as Claude Code merges them, and what Desktop is told of it. */
+async function readHookSettings(
+  places: HookSettingsPlaces,
+): Promise<{ readonly table: HookTable; readonly listing: JsonRecord }> {
+  const sources = await readSettingsSources(places);
+  return { table: mergeHookSources(sources), listing: hooksListingOf(sources) };
 }
 
 export type { HookSettingsPlaces };
-export { readHookTable };
+export { readHookSettings };

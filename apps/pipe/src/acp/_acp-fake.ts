@@ -21,6 +21,7 @@ import type {
   WakeupWatchPort,
 } from "./acp.types.ts";
 import { MODEL_PREFIX, parseClaudeArgs } from "./acp-args.policy.ts";
+import { hooksListingOf } from "./acp-hooks-listing.policy.ts";
 import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 // In-memory edge harness: fakes `agy`, the Desktop line stream, transcript storage, session records, and the clock.
@@ -126,6 +127,7 @@ function createSessionHarness(options: HarnessOptions): SessionHarness {
       }),
       reason: "",
     }),
+    hooksListing: hooksListingOf([]),
     agyRegistration: {
       write: (servers: readonly AcpMcpServer[]): void => {
         registrations.push(servers);

@@ -83,6 +83,7 @@ interface AgyConnection {
   reply(question: string, text: string): void;
   /** Ends once `agy` is lost or the connection is closed. */
   incoming(): AsyncIterable<AgyNews>;
+  /** Why the newest process of `agy` ended, as far as is known: the signal that killed it, or else what it wrote. */
   lastWords(): string;
   /** Stops the commands this connection's `agy` ran, through its own launch witness and no other's. */
   readonly launches?: ConnectionLaunches | undefined;

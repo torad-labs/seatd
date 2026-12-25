@@ -1,8 +1,8 @@
 import { describeError } from "./acp-error.policy.ts";
 
 /*
- * How termination signals end a `seatd-pipe --agy` process (`acp-process.adapter.ts`), and what a forced end
- * withdraws at once.
+ * How termination signals end a `seatd-pipe --agy` process (`acp-process.adapter.ts`), and what a forced end, or a
+ * crash, withdraws at once.
  */
 
 const SHUTDOWN_SIGNALS = ["SIGTERM", "SIGHUP", "SIGINT"] as const;
@@ -83,6 +83,8 @@ function acpShutdownSignals(boundMs: number | undefined): AcpShutdownSignals {
   for (const signal of SHUTDOWN_SIGNALS) {
     process.on(signal, onSignal);
   }
+  // An error nobody caught ends the process too, past every `finally`.
+  process.on("exit", cleanup.runSync);
   return {
     requested: shutdown.promise,
     cleanup,
@@ -96,6 +98,7 @@ function acpShutdownSignals(boundMs: number | undefined): AcpShutdownSignals {
       for (const signal of SHUTDOWN_SIGNALS) {
         process.off(signal, onSignal);
       }
+      process.off("exit", cleanup.runSync);
     },
   };
 }
