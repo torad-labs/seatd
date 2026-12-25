@@ -40,9 +40,6 @@ const SCHEMA = `
     SELECT id, CAST(strftime('%s','now') AS INTEGER) * 1000 FROM runs WHERE status<>'running';
   PRAGMA user_version = 1;`;
 
-/** What is kept of a run beside its graph. */
-const PARTS = ["pipe_facts", "pipe_events", "derived_events", "translator_states", "cursors"];
-
 const LONG_WAIT_MS = 20_000;
 
 class WorkflowStore implements Disposable {
@@ -127,29 +124,6 @@ class WorkflowStore implements Disposable {
     }
   }
 
-  /** The runs that finished at `at` or before and have nothing left to clean up. */
-  finishedBy(at: number): string[] {
-    return this.db
-      .query<{ id: string }, [number]>(
-        `SELECT id FROM runs JOIN endings ON run=id
-         WHERE at<=? AND status<>'running' AND cleanup=0 ORDER BY runs.rowid`,
-      )
-      .all(at)
-      .map(({ id }) => id);
-  }
-
-  /** Whether a run other than this one says anything of a path. */
-  isNamedElsewhere(id: string, path: string): boolean {
-    const text = JSON.stringify(path).slice(1, -1);
-    return (
-      this.db
-        .query<{ id: string }, [string, string]>(
-          "SELECT id FROM runs WHERE id<>? AND instr(graph, ?)>0 LIMIT 1",
-        )
-        .get(id, text) !== null
-    );
-  }
-
   /** Whether a run had this ID and has been removed. */
   isRemoved(id: string): boolean {
     return (
@@ -159,22 +133,6 @@ class WorkflowStore implements Disposable {
         )
         .get(id) !== null
     );
-  }
-
-  /** Removes a run, what was read for it, and the plans that no run left was ever on. */
-  remove(id: string): void {
-    this.db
-      .transaction(() => {
-        for (const part of PARTS) {
-          this.db.run(`DELETE FROM ${part} WHERE run=?`, [id]);
-        }
-        this.db.run("DELETE FROM runs WHERE id=?", [id]);
-        // A graph names the plan it is on, and every plan it was migrated from.
-        this.db.run(
-          "DELETE FROM plans WHERE NOT EXISTS (SELECT 1 FROM runs WHERE instr(runs.graph, plans.digest)>0)",
-        );
-      })
-      .immediate();
   }
 
   scheduled(): string[] {

@@ -132,6 +132,8 @@ interface Effect {
   journal?: string;
   binding?: string;
   workspace?: string;
+  /** Where the volume its workspace is on was mounted. */
+  mount?: string | undefined;
   /** Where the daemon put its session, even one that never ran, as it said when the session was over. */
   folder?: string | undefined;
   cleanup?: "required" | "settled";

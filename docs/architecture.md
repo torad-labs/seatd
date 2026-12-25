@@ -774,7 +774,8 @@ steps under way are not held up for long. It never removes
   includes a member of a join that was given up after its work may have begun, also when the run went on to its end;
 - one whose folder or journal another run names;
 - a folder with anything in it. Nothing here records that somebody took the work, so only an empty folder goes, and its
-  run stays until then, as the record of where the folder is.
+  run stays until then, as the record of where the folder is. That goes for a run whose plan was migrated since, and
+  for a folder on a volume that is not mounted now, which counts as there still.
 
 The row in `endings` outlives the run, so its ID is refused to another run. The daemon and other systems may still
 know launch keys and invocation IDs made of it.

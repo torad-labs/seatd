@@ -9,6 +9,7 @@ import {
   PROFILE_ADAPTER,
 } from "@seatd/protocol/managed-pipes";
 import { isAdapterCatalog } from "@seatd/protocol/pipe-interfaces-catalog";
+import { mountOf } from "../adapters/host-files/workflow-files.adapter.ts";
 import type { Effect, Graph } from "./graph.types.ts";
 import { recoveryBrief } from "./resolver.policy.ts";
 import { nodeOf } from "./values.policy.ts";
@@ -167,6 +168,7 @@ function ready(effect: Effect, receipt: ManagedLaunch): void {
   effect.seat = receipt.seat;
   effect.journal = receipt.directory;
   effect.workspace = receipt.cwd;
+  effect.mount = mountOf(receipt.cwd);
 }
 
 function adopted(effect: Effect, receipt: ManagedLaunch): string {

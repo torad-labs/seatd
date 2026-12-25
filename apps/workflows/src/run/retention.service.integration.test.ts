@@ -2,15 +2,16 @@ import { expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import type { WorkflowPlan } from "@seatd/workflow/plan";
-import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
+import { mountOf, replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { respond } from "../control/commands.service.ts";
 import { HOST_TOKEN, standIn } from "./_daemon-stand-in.ts";
-import { planOf, running, worker } from "./_fixtures.ts";
+import { planOf, running, WAIT, worker } from "./_fixtures.ts";
 import { advance, fence, settle } from "./advance.machine.ts";
 import { Coordinator } from "./coordinator.service.ts";
 import { newRun, stopRun } from "./graph.machine.ts";
 import type { Effect, Graph } from "./graph.types.ts";
+import { migrate } from "./migration.policy.ts";
 
 /* Which finished runs go, and with them the folders of their sessions. */
 
@@ -28,8 +29,8 @@ function only(run: Graph): Effect {
 }
 
 /** A run whose one session worked in `folder` and has been cleaned up after. */
-function finished(folder: string, id = RUN): Graph {
-  const run = running(id);
+function finished(folder: string, id = RUN, plan?: WorkflowPlan): Graph {
+  const run = running(id, plan);
   const effect = fence(run, only(run).id);
   effect.workspace = folder;
   settle(run, effect, {
@@ -197,6 +198,57 @@ test("a folder with work in it is kept, and the run that names it, until the wor
   await Bun.$`mv ${folder}/report.md ${dir.path}/collected.md`.quiet();
   expect(await lookLater(store, dir.path)).toEqual([]);
   expect(isFolder(folder)).toBe(false);
+});
+
+const MIGRATIONS: Readonly<Record<string, (plan: WorkflowPlan) => Partial<WorkflowPlan>>> = {
+  "gives its session another name": ({ nodes, sessions }: WorkflowPlan): Partial<WorkflowPlan> => ({
+    nodes: { ...nodes, work: worker("hold", "writer") },
+    sessions: Object.fromEntries(
+      Object.entries(sessions).map(([name, session]) => [name.replace("worker", "writer"), session]),
+    ),
+  }),
+  "makes its session a shared one": ({ sessions }: WorkflowPlan): Partial<WorkflowPlan> => ({
+    sessions: Object.fromEntries(
+      Object.entries(sessions).map(([name, session]) => [name, { ...session, workspace: "shared" as const }]),
+    ),
+  }),
+};
+
+test.each(Object.keys(MIGRATIONS))(
+  "a run is still the record of the work in its folder after a migration that %s",
+  async (how) => {
+    using dir = replayDirectory();
+    const folder = `${dir.path}/${FOLDER}`;
+    await Bun.write(`${folder}/report.md`, "found it");
+    using store = new WorkflowStore(`${dir.path}/workflows.sqlite`);
+    const edges = [{ outcome: "accepted", target: "done" }];
+    const hold = { ...WAIT, kind: "human", role: "lead", protects: [], edges } as const;
+    const plan = planOf({ work: worker("hold"), hold });
+    store.create(finished(folder, RUN, plan));
+    const next = { ...plan, ...MIGRATIONS[how]?.(plan) };
+    store.update(RUN, (run) => migrate(run, next, { at: 2, digest: run.digest }));
+    store.update(RUN, (run) => stopRun(run, { status: "cancelled" }));
+    expect(await lookLater(store, dir.path)).toEqual([RUN]);
+    await Bun.$`rm ${folder}/report.md`.quiet();
+    expect(await lookLater(store, dir.path)).toEqual([]);
+    expect(isFolder(folder)).toBe(false);
+  },
+);
+
+test("a run whose folder is on a volume that is not mounted is kept until the volume is back", async () => {
+  using dir = replayDirectory();
+  // What is left of the volume is the folder it was mounted at, with nothing in it.
+  const volume = `${dir.path}/volume`;
+  await Bun.$`mkdir ${volume}`.quiet();
+  using store = new WorkflowStore(`${dir.path}/workflows.sqlite`);
+  const run = finished(`${volume}/${FOLDER}`);
+  only(run).mount = volume;
+  store.create(run);
+  expect(await lookLater(store, dir.path)).toEqual([RUN]);
+  store.update(RUN, (graph) => {
+    only(graph).mount = mountOf(volume);
+  });
+  expect(await lookLater(store, dir.path)).toEqual([]);
 });
 
 test("a step an answer settled after all does not keep its run", async () => {

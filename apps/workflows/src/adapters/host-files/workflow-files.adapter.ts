@@ -6,6 +6,7 @@ import {
   realpathSync,
   rmdirSync,
   rmSync,
+  statSync,
   unlinkSync,
 } from "node:fs";
 import { replacePrivateFile } from "@seatd/host/files/private-file";
@@ -138,6 +139,24 @@ function isMissing(error: unknown): boolean {
   return error.code === "ENOENT";
 }
 
+/** Whether a volume is mounted at a path. A folder where one could be, or was, is on the volume of the folder above. */
+function isMountPoint(path: string): boolean {
+  const dev = lstatSync(path, { throwIfNoEntry: false })?.dev;
+  return dev !== undefined && (path === "/" || dev !== lstatSync(`${path}/..`).dev);
+}
+
+/** Where the volume that a folder is on is mounted, if there is such a folder. */
+function mountOf(folder: string): string | undefined {
+  if (statSync(folder, { throwIfNoEntry: false }) === undefined) {
+    return undefined;
+  }
+  let path = realpathSync(folder);
+  while (!isMountPoint(path)) {
+    path = realpathSync(`${path}/..`);
+  }
+  return path;
+}
+
 /** Whether a folder has nothing in it, or there is none. */
 function isFolderEmpty(path: string): boolean {
   try {
@@ -172,10 +191,12 @@ export {
   framesOf,
   isFolderEmpty,
   isFolderGone,
+  isMountPoint,
   isPartOfLine,
   journalPlace,
   materialize,
   materializeOnce,
+  mountOf,
   publish,
   readFrames,
   removeSocket,

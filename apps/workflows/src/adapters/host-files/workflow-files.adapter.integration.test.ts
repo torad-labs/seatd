@@ -3,7 +3,14 @@ import { unlinkSync } from "node:fs";
 import { nextSegment } from "@seatd/protocol/pipe-journal-segments";
 import { encodePipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
-import { type Captured, readFrames, replayDirectory, WINDOW } from "./workflow-files.adapter.ts";
+import {
+  type Captured,
+  isMountPoint,
+  mountOf,
+  readFrames,
+  replayDirectory,
+  WINDOW,
+} from "./workflow-files.adapter.ts";
 
 const LAST = 3;
 function output(seq: number, text: string): PipeStreamV2Frame {
@@ -45,4 +52,16 @@ test("a cursor goes on through every file of a journal, and past a line longer t
   unlinkSync(`${folder.path}/journal.ndjson`);
   expect(seqs(await readFrames(folder.path, cursor))).toEqual([LAST]);
   await expect(readFrames(folder.path, 0)).rejects.toThrow("no longer has what follows");
+});
+
+test("a folder is on the volume mounted nearest above it, and a plain folder is no mount point", () => {
+  using folder = replayDirectory();
+  const mount = mountOf(folder.path) ?? "";
+  expect(folder.path.startsWith(mount)).toBe(true);
+  expect(isMountPoint(mount)).toBe(true);
+  expect(isMountPoint(folder.path)).toBe(false);
+  expect(mountOf("/dev")).toBe("/dev");
+  expect(mountOf("/")).toBe("/");
+  expect(mountOf(`${folder.path}/none`)).toBeUndefined();
+  expect(isMountPoint(`${folder.path}/none`)).toBe(false);
 });

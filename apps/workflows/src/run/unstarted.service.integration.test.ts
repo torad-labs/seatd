@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import type { WorkflowNode } from "@seatd/workflow/plan";
-import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
+import { mountOf, replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { respond } from "../control/commands.service.ts";
 import { serve } from "../control/socket.adapter.ts";
@@ -154,17 +154,18 @@ test("a step goes on as soon as what stood in its way is gone, and says no more 
   expect(effect?.fault).toBeUndefined();
 });
 
+const CATALOG = {
+  adapter: "acp",
+  revision: "v1",
+  interfaces: ["conversation@1"],
+  facts: {},
+  actions: { input: { type: "object" } },
+  evidenceKinds: ["protocol"],
+};
+
 test("a step whose input may have reached its session is never run again", async () => {
   using dir = replayDirectory();
-  const catalog = {
-    adapter: "acp",
-    revision: "v1",
-    interfaces: ["conversation@1"],
-    facts: {},
-    actions: { input: { type: "object" } },
-    evidenceKinds: ["protocol"],
-  };
-  await Bun.write(`${dir.path}/catalog.json`, JSON.stringify(catalog));
+  await Bun.write(`${dir.path}/catalog.json`, JSON.stringify(CATALOG));
   const coordinator = begun(dir.path, BUILD);
   using _store = coordinator.store;
   const key = coordinator.store.read(RUN).effects[0]?.id ?? "";
@@ -208,7 +209,12 @@ test("a step whose input may have reached its session is never run again", async
   const run = await untilAsked(coordinator);
   expect(daemon.asked.some(({ op }) => op === "action")).toBe(true);
   expect(run.effects).toMatchObject([
-    { state: "uncertain", reason: "deadline: managed command outcome unknown" },
+    {
+      state: "uncertain",
+      reason: "deadline: managed command outcome unknown",
+      workspace: dir.path,
+      mount: mountOf(dir.path),
+    },
   ]);
   expect(launchesOf(daemon.asked)).toHaveLength(1);
 });
