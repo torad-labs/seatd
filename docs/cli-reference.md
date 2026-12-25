@@ -1941,8 +1941,8 @@ one sent but not confirmed returns `"status":"uncertain"`.
 `--tool-use-id`) picks one prompt when more than one is open, by a unique tool use id or request id.
 An ambiguous id answers nothing. `--answers` maps question text to answer text;
 `--annotations` maps question text to `{"notes":"…"}`. A prompt is pending until it is answered, here or in Desktop,
-the program cancels it, its turn ends, or the program is replaced; an answer is written only if its prompt is still
-pending at that moment. An answer that cannot be written within a few seconds is never written later and its prompt
+the program cancels it, its turn ends, or the program is replaced; a prompt a subagent asked does not end with the
+turn. An answer is written only if its prompt is still pending at that moment. An answer that cannot be written within a few seconds is never written later and its prompt
 stays pending, unless it fails with `"status":"uncertain"` and `"error":"UNCERTAIN"`: it was already being written and
 may still land, so a caller does not answer again blindly.
 

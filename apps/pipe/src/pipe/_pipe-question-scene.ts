@@ -1,6 +1,7 @@
 import { pipeBindings } from "../composition/pipe-bindings.ts";
 import type { DesktopRecord } from "./pipe-desktop.port.ts";
 import { createOpenTurnWatch, type OpenTurnWatch } from "./pipe-open-turn.service.ts";
+import type { DecodedChildLine } from "./pipe-open-turn-output.service.ts";
 import { createQuestionTracker, type QuestionTracker } from "./pipe-questions.service.ts";
 import { createStdoutRelay } from "./pipe-stdout-relay.service.ts";
 import type { PipeTimer } from "./pipe-timer.service.ts";
@@ -31,6 +32,8 @@ function askUserQuestionLine(input: {
   readonly requestId: string;
   readonly toolUseId: string;
   readonly questions: readonly { readonly question: string }[];
+  /** The subagent that asks, when it is not the conversation itself. */
+  readonly agentId?: string;
 }): string {
   return JSON.stringify({
     type: "control_request",
@@ -40,6 +43,7 @@ function askUserQuestionLine(input: {
       ...wireOf([
         ["tool_name", "AskUserQuestion"],
         ["tool_use_id", input.toolUseId],
+        ["agent_id", input.agentId],
       ]),
       input: { questions: input.questions },
     },
@@ -72,7 +76,11 @@ function createScene(timer?: PipeTimer): QuestionScene {
       }
     }
   });
-  const openTurn = createOpenTurnWatch(stdout, { frames: pipeBindings.process.desktop.frames });
+  const openTurn = createOpenTurnWatch(stdout, {
+    frames: pipeBindings.process.desktop.frames,
+    // As the launcher does: each line of the running program the watch took goes on to the tracker.
+    onCurrentLine: (line: string, decoded?: DecodedChildLine): void => tracker.onChildLine(line, decoded),
+  });
   const tracker = createQuestionTracker({
     bridge: pipeBindings.process.desktop.startSession,
     frames: pipeBindings.process.desktop.frames,

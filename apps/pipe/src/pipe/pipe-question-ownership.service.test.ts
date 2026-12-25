@@ -76,3 +76,58 @@ test("a late answer for a reused request id cannot dismiss the replacement's que
   expect(scene.tracker.tryInterceptStdin(approval)).toBe(false);
   expect(scene.tracker.tryInterceptStdin(desktopReplyLine("again", "deny"))).toBe(true);
 });
+
+const DENY = { id: "control", kind: "answerQuestion", deny: true } as const;
+const SENT = '{"type":"user","uuid":"mine","message":{"role":"user","content":"hello"}}';
+const ECHO = '{"type":"user","uuid":"mine","isReplay":true,"message":{"role":"user","content":"hello"}}';
+
+function resultFor(uuid: string): string {
+  return JSON.stringify({ type: "result", subtype: "success", ...wireOf([["user_message_uuid", uuid]]) });
+}
+
+test("a turn's result ends its own question and leaves a subagent's, until the program withdraws it", async () => {
+  const scene = createScene();
+  const ask = { toolUseId: "tool", questions: [{ question: "Color?" }] };
+  scene.openTurn.onChildLine(askUserQuestionLine({ ...ask, requestId: "main" }));
+  scene.openTurn.onChildLine(askUserQuestionLine({ ...ask, requestId: "first", agentId: "agent-1" }));
+  scene.openTurn.onChildLine(askUserQuestionLine({ ...ask, requestId: "second", agentId: "agent-2" }));
+  scene.openTurn.onChildLine('{"type":"result","subtype":"success"}');
+
+  expect(await scene.tracker.answer({ ...DENY, toolUseId: "main" })).toMatchObject({
+    errorKind: "not-pending",
+  });
+  expect(await scene.tracker.answer({ ...DENY, toolUseId: "first" })).toMatchObject({
+    ok: true,
+    requestId: "first",
+  });
+  scene.openTurn.onChildLine('{"type":"control_cancel_request","request_id":"second"}');
+  expect(await scene.tracker.answer(DENY)).toMatchObject({ errorKind: "not-pending" });
+  expect(scene.toChild).toHaveLength(1);
+});
+
+test("a permission a subagent waits for past the turn still takes Desktop's answer under a reused id", async () => {
+  const scene = createScene();
+  scene.openTurn.onChildLine(prompt("same"));
+  await scene.tracker.answer(DENY);
+  scene.tracker.onChildReplaced();
+  scene.openTurn.onChildLine(
+    '{"type":"control_request","request_id":"same","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"fresh","agent_id":"agent-1","input":{}}}',
+  );
+  scene.openTurn.onChildLine('{"type":"result","subtype":"success"}');
+  const allowed =
+    '{"type":"control_response","response":{"request_id":"same","subtype":"success","response":{"toolUseID":"fresh","behavior":"allow"}}}';
+  expect(scene.tracker.tryInterceptStdin(allowed)).toBe(false);
+});
+
+test("a result for another message leaves the running turn's question open; its own ends it", async () => {
+  const scene = createScene();
+  scene.openTurn.onUserLine(SENT);
+  scene.openTurn.onChildLine(ECHO);
+  scene.openTurn.onChildLine(prompt("first"));
+  scene.openTurn.onChildLine(resultFor("other"));
+  expect(await scene.tracker.answer(DENY)).toMatchObject({ ok: true, requestId: "first" });
+
+  scene.openTurn.onChildLine(prompt("second"));
+  scene.openTurn.onChildLine(resultFor("mine"));
+  expect(await scene.tracker.answer(DENY)).toMatchObject({ errorKind: "not-pending" });
+});

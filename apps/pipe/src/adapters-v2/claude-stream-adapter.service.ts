@@ -171,7 +171,7 @@ class ClaudeStream implements Protocol {
       }
       return this.usage.of(read, spent);
     }
-    facts.push(...this.requests.clear("withdrawn"), ...this.tools.lost(), ...this.session.over(active.turn));
+    facts.push(...this.requests.endTurn(), ...this.tools.lost(), ...this.session.over(active.turn));
     const end = this.finish(active, endingOf(frame, active));
     return [...facts, end, ...this.usage.of(read, { turn: active.turn, id: end.id })];
   }
@@ -253,11 +253,7 @@ class ClaudeStream implements Protocol {
     }
   }
   retire(): AdapterFact[] {
-    const facts = [
-      ...this.requests.clear("lost"),
-      ...this.tools.lost(),
-      ...this.session.over(this.active?.turn),
-    ];
+    const facts = [...this.requests.lost(), ...this.tools.lost(), ...this.session.over(this.active?.turn)];
     for (const [input, id] of this.pending) {
       facts.push(this.source.fact("input", { input, status: "uncertain" }, { parents: [id] }));
     }
