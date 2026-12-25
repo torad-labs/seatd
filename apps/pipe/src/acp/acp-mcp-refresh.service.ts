@@ -42,10 +42,11 @@ async function refreshOwnMcpServers(state: AcpSessionState): Promise<void> {
 
 function pruneRemovedManifests(state: AcpSessionState, nextSdkNames: readonly string[]): void {
   const retained = new Set(nextSdkNames);
-  // agy retains the connection across removal, not permission to reuse its app list.
+  // `agy` keeps its connection to a removed server and does not list its tools again when the server comes back, so
+  // the listing is kept. It begins anew: a call from before the removal is not one of the server that came back.
   for (const [name, listing] of state.relayedListings) {
     if (!retained.has(name)) {
-      state.relayedListings.set(name, { at: listing.at, firstPage: {}, toolsListResult: {} });
+      state.relayedListings.set(name, { ...listing, firstPage: { ...listing.firstPage } });
     }
   }
   for (const name of [...state.sdkManifests.keys()]) {

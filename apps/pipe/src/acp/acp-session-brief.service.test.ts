@@ -58,6 +58,28 @@ test("the brief is no part of what the person says, nor of what the transcript k
   expect(JSON.stringify(harness.transcriptLines)).not.toContain("Desktop system law alpha.");
 });
 
+test("a server Desktop turns off and on again is still in the brief with its tools", async () => {
+  const agy = plainAgy();
+  const harness = createSessionHarness({ argv: ARGV, agy });
+  const stdin = createLineStream();
+  const running = runAcpSession({ ...harness.deps, desktopModelIds: MODEL_IDS }, stdin.iterable);
+  stdin.push(initLine());
+  // `agy` lists the server's tools with its first message, and only then.
+  stdin.push(userLine("u-1", "Hello"));
+  await waitUntil(() => harness.emitted.some((line) => line.type === "result"));
+  stdin.push(controlLine("off", { subtype: "mcp_set_servers", servers: {} }));
+  // As Desktop adds a server back: by name, saying nothing ahead of its tools.
+  const back = Object.fromEntries([["ccd_session", { type: "sdk", name: "ccd_session" }]]);
+  stdin.push(controlLine("on", { subtype: "mcp_set_servers", servers: back }));
+  await waitUntil(() => findControlReply(harness.emitted, "on") !== undefined);
+  stdin.push(userLine("u-2", "Start a session"));
+  stdin.end();
+  await running;
+
+  const [_atOpen, _withFirst, withSecond] = agy.briefs;
+  expect(withSecond).toContain("Tools of `ccd_session` to read before the first call: `list_start_targets`.");
+});
+
 test("when Desktop's servers change, the next message goes with the brief as it now is", async () => {
   const agy = plainAgy();
   const harness = createSessionHarness({ argv: ARGV, agy });

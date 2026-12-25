@@ -136,23 +136,36 @@ test("an ambiguous app pair stays text-only and cannot supply the next invocatio
   }
 });
 
-test("a removed app cannot supply a stale result to the same name on its next route", async () => {
+test("a server turned off and on again keeps its apps, and a call from before cannot supply one", async () => {
   const world = await scene();
   try {
     await world.begin();
     await world.open("old");
     await world.call("old");
     await world.ask("remove", { subtype: "mcp_set_servers", servers: {} });
+    // As Desktop adds a server back: by name, saying nothing ahead of its tools.
     await world.ask("add", {
       subtype: "mcp_set_servers",
-      sdkMcpServers: ["editor"],
-      sdkMcpServerManifests: { editor: { toolsListResult: FIRST_OF_TWO } },
+      servers: { editor: { type: "sdk", name: "editor" } },
     });
     world.close("old", "ordinary");
     await waitUntil(() => world.emitted.some(isResult));
     const old = world.emitted.find(isResult);
     expect(old?.tool_use_result).toBeUndefined();
     expect(blockOf(old)?.content).toBe("ordinary");
+
+    const status = await world.ask("status", { subtype: "mcp_status" });
+    expect(status?.response).toMatchObject({
+      mcpServers: [{ tools: [wireObject([["_meta", { ui: { resourceUri: URI } }]])] }],
+    });
+    expect((await world.ask("page", READ))?.response).toEqual(pageAt(URI));
+    await world.open("new");
+    await world.call("new");
+    world.close("new", "file:///agent-output");
+    await waitUntil(() => world.emitted.filter(isResult).length === 2);
+    expect(world.emitted.findLast(isResult)?.tool_use_result).toMatchObject({
+      structuredContent: { value: "new" },
+    });
   } finally {
     await world.end();
   }
