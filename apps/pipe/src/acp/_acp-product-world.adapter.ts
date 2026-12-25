@@ -63,6 +63,9 @@ interface ProductWorld {
   killLauncher(): void;
 }
 
+/** Of a UUID in a folder name: the path must stay short enough for `seatd-pipe` to keep its streams under it. */
+const NAME_LENGTH = 8;
+
 interface WorldOptions extends LaunchOptions {
   /** A tree an earlier world of the same test left, to start a second launcher in (a restart). */
   readonly root?: string;
@@ -74,7 +77,7 @@ function standInScript(root: string): string {
 }
 
 async function layTree(root: string): Promise<void> {
-  const folders = ["home", "run", "config", "tmp", "bin", "project", "jobs"];
+  const folders = ["home", "run", "config", "state", "tmp", "bin", "project", "jobs"];
   const made = Bun.spawnSync([
     "/bin/mkdir",
     "-p",
@@ -96,7 +99,7 @@ function envOf(root: string): Record<string, string> {
     ["HOME", `${root}/home`],
     ["XDG_RUNTIME_DIR", `${root}/run`],
     ["XDG_CONFIG_HOME", `${root}/config`],
-    ["XDG_STATE_HOME", `${root}/home/.local/state`],
+    ["XDG_STATE_HOME", `${root}/state`],
     ["XDG_DATA_HOME", `${root}/home/.local/share`],
     ["XDG_CACHE_HOME", `${root}/home/.cache`],
     ["TMPDIR", `${root}/tmp`],
@@ -155,7 +158,7 @@ function startLauncher(ends: End[], argv: string[], root: string): Bun.Subproces
 /** Starts the packaged launcher as Desktop does and reads it; the caller's `ends` end it and remove its tree. */
 async function openWorld(ends: End[], options: WorldOptions = {}): Promise<ProductWorld> {
   const pipe = await packagedPipe();
-  const root = options.root ?? `/tmp/seatd-acp-product-${crypto.randomUUID()}`;
+  const root = options.root ?? `/tmp/seatd-ap-${crypto.randomUUID().slice(0, NAME_LENGTH)}`;
   if (options.root === undefined) {
     ends.push(ownFolder(root));
     await layTree(root);

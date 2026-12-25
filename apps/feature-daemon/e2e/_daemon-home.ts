@@ -7,6 +7,9 @@ interface HomeFolders {
   readonly providerBinDir: AbsolutePath;
 }
 
+/** Of a UUID in a folder name: the path must stay short enough for `seatd-pipe` to keep its streams under it. */
+const NAME_LENGTH = 8;
+
 function absolute(raw: string): AbsolutePath {
   const parsed = parseAbsolutePath(raw);
   if (!parsed.ok) {
@@ -17,7 +20,7 @@ function absolute(raw: string): AbsolutePath {
 
 /** The folders of a fresh home under /tmp, made through the host-files adapter. */
 export function prepareHomeFolders(): HomeFolders {
-  const dir = `/tmp/seatd-e2e-${crypto.randomUUID()}`;
+  const dir = `/tmp/seatd-e2e-${crypto.randomUUID().slice(0, NAME_LENGTH)}`;
   const rootDir = absolute(`${dir}/root`);
   const providerBinDir = absolute(`${dir}/bin`);
   prepareRootFolder(rootDir);

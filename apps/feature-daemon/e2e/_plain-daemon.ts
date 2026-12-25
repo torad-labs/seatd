@@ -12,6 +12,9 @@ const FOREIGN = /^(?:SEATD_|TORAD_|NOTIFY_SOCKET$|WATCHDOG_|INVOCATION_ID$|CODEX
 const WAIT_MS = 15_000;
 const POLL_MS = 100;
 
+/** Of a UUID in a folder name: the path must stay short enough for `seatd-pipe` to keep its streams under it. */
+const NAME_LENGTH = 8;
+
 /** Where a daemon runs: its HOME, and its root, named or the default one under that HOME. */
 interface PlainPlace {
   readonly dir: string;
@@ -51,7 +54,7 @@ async function made(command: readonly string[]): Promise<void> {
 
 /** A fresh place: `private` names a root of its own; `default` leaves the daemon to find $HOME/.local/state/seatd. */
 async function plainPlace(kind: "private" | "default"): Promise<PlainPlace> {
-  const dir = `/tmp/seatd-plain-${crypto.randomUUID()}`;
+  const dir = `/tmp/seatd-plain-${crypto.randomUUID().slice(0, NAME_LENGTH)}`;
   const home = `${dir}/home`;
   let root = `${dir}/root`;
   if (kind === "default") {

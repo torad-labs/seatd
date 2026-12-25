@@ -1,6 +1,7 @@
 import { rmSync } from "node:fs";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { AdapterCatalog, Fields } from "@seatd/protocol/pipe-interfaces.types";
+import { ownStateHome } from "../../pipe/_pipe-state-home.ts";
 import { ENTRY, env, parent } from "./_managed-launch.ts";
 
 /* A program run through `seatd-pipe` by somebody who writes to it and reads what comes back. */
@@ -57,22 +58,27 @@ async function pipe(
   input: string | ReadableStream<Uint8Array> = "",
   home?: string,
 ): Promise<Ran> {
-  const proc = Bun.spawn([process.execPath, ENTRY, ...args], {
-    env: { ...env, ...(home !== undefined && Object.fromEntries([["HOME", home]])) },
-    stdin: sentBy(input),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [code, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-  const said = stdout
-    .split("\n")
-    .filter((line) => line.length > 0)
-    .map((line) => JSON.parse(line));
-  return { code, said, stderr };
+  const state = ownStateHome();
+  try {
+    const proc = Bun.spawn([process.execPath, ENTRY, ...args], {
+      env: { ...env, ...Object.fromEntries([["HOME", home ?? state.folder]]) },
+      stdin: sentBy(input),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [code, stdout, stderr] = await Promise.all([
+      proc.exited,
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
+    const said = stdout
+      .split("\n")
+      .filter((line) => line.length > 0)
+      .map((line) => JSON.parse(line));
+    return { code, said, stderr };
+  } finally {
+    state.remove();
+  }
 }
 
 async function inFolder<Outcome>(run: (root: string) => Promise<Outcome>): Promise<Outcome> {

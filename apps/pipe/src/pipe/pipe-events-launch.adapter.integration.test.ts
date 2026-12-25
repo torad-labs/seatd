@@ -8,6 +8,7 @@ import {
   launcherScene,
   untilSeenToEnd,
 } from "./_pipe-launcher-scene.adapter.ts";
+import { ownStateHome } from "./_pipe-state-home.ts";
 
 afterAll(endOwned);
 
@@ -39,6 +40,8 @@ test("a plain child retains its bytes, stderr and exit status without a daemon",
   const path = `${await realPathOf("/tmp")}/pipe-test-${crypto.randomUUID()}`;
   const env: Record<string, string> = {};
   env.PATH = "/usr/bin:/bin";
+  const state = ownStateHome();
+  env.XDG_STATE_HOME = state.folder;
   const launcher = Bun.spawn(
     [process.execPath, ENTRY, "--root", `${path}-absent`, "--events", path, "--", "/bin/sh", "-c", PROGRAM],
     { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" },
@@ -78,6 +81,7 @@ test("a plain child retains its bytes, stderr and exit status without a daemon",
     }
   } finally {
     launcher.kill();
+    state.remove();
   }
 });
 
@@ -87,6 +91,7 @@ test(
     const scene = await launcherScene("late-input");
     const env: Record<string, string> = {};
     env.PATH = "/usr/bin:/bin";
+    env.XDG_STATE_HOME = scene.stateHome;
     // A descendant holds the output open, so the launcher is still there when the caller goes on typing.
     const program = "echo ready; read -r go; echo $$; (sleep 1; echo last) & exit 0";
     const argv = [process.execPath, ENTRY, "--root", `${scene.folder}/absent`, "--events", scene.events];
@@ -142,6 +147,7 @@ exit 0
 function launch(scene: LauncherScene, program: string): Bun.Subprocess<"ignore", "pipe", "pipe"> {
   const env: Record<string, string> = {};
   env.PATH = "/usr/bin:/bin";
+  env.XDG_STATE_HOME = scene.stateHome;
   const argv = [
     process.execPath,
     ENTRY,
@@ -243,6 +249,8 @@ test("a caller that is slow to read stderr still receives stdout, and then exact
   const mark = `${path}-mark`;
   const env: Record<string, string> = {};
   env.PATH = "/usr/bin:/bin";
+  const state = ownStateHome();
+  env.XDG_STATE_HOME = state.folder;
   env.MARK = mark;
   const launcher = Bun.spawn(
     [
@@ -278,5 +286,6 @@ test("a caller that is slow to read stderr still receives stdout, and then exact
     if (await Bun.file(`${mark}.count`).exists()) {
       await Bun.file(`${mark}.count`).delete();
     }
+    state.remove();
   }
 });

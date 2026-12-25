@@ -22,6 +22,8 @@ import {
  * `v1` arrivals cleanly.
  */
 
+/** Of a UUID in a folder name: the path must stay short enough for `seatd-pipe` to keep its streams under it. */
+const NAME_LENGTH = 8;
 const TEST_TIMEOUT_MS = 60_000;
 const BUILD_TIMEOUT_MS = 120_000;
 const BUILD_SCRIPT = `${REPOSITORY}scripts/build.ts`;
@@ -84,7 +86,7 @@ async function buildMulticallSeatd(buildRoot: string): Promise<void> {
 }
 
 async function prepareScene(root: string, builtSeatd: string, form: InstallForm): Promise<ScenePaths> {
-  const dirs = ["install", "bin", "home", "run", "config", "tmp", "project", "out"];
+  const dirs = ["install", "bin", "home", "run", "config", "state", "tmp", "project", "out"];
   requireOk(
     Bun.spawnSync(["mkdir", "-p", "-m", "700", ...dirs.map((d) => `${root}/${d}`)]).exitCode,
     `could not create test directories under ${root}`,
@@ -120,6 +122,7 @@ function spawnLauncher(root: string): Bun.Subprocess<"pipe", "pipe", "pipe"> {
     ["HOME", `${root}/home`],
     ["XDG_RUNTIME_DIR", `${root}/run`],
     ["XDG_CONFIG_HOME", `${root}/config`],
+    ["XDG_STATE_HOME", `${root}/state`],
     ["TMPDIR", `${root}/tmp`],
     ["PATH", `${root}/bin:${SYSTEM_PATH}`],
     [HOST_SESSION_VARIABLE, HOST_SESSION],
@@ -212,7 +215,7 @@ async function commandRunBy(
 }
 
 async function runReplacedCase(builtSeatd: string, form: InstallForm): Promise<ReplacedOutcome> {
-  const root = `/tmp/seatd-pipe-replaced-${crypto.randomUUID()}`;
+  const root = `/tmp/seatd-rp-${crypto.randomUUID().slice(0, NAME_LENGTH)}`;
   const ends: End[] = [ownFolder(root)];
   try {
     const paths = await prepareScene(root, builtSeatd, form);

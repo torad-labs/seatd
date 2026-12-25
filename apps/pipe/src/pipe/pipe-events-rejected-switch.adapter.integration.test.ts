@@ -9,6 +9,7 @@ import { asDesktop } from "./_pipe-desktop.ts";
 import { hostDeps } from "./_pipe-host.ts";
 import { CALLER_ENV, GROUP, SCOPE, SEAT, SEAT_TOKEN, until } from "./_pipe-scene.ts";
 import { type StandIn, standIn } from "./_pipe-stand-in.ts";
+import { ownStateHome, type StateHome } from "./_pipe-state-home.ts";
 import { DESKTOP_SESSION, INITIALIZE, PLAIN_ARGS, SET_TRANSLATOR } from "./_pipe-turn-scene.ts";
 import { runPipe } from "./pipe-run.service.ts";
 
@@ -45,6 +46,7 @@ interface SwitchFixture {
   readonly plain: string;
   readonly stopFile: string;
   readonly daemon: StandIn;
+  readonly state: StateHome;
 }
 
 async function createSwitchFixture(): Promise<SwitchFixture> {
@@ -79,7 +81,7 @@ async function createSwitchFixture(): Promise<SwitchFixture> {
       },
     },
   });
-  return { folder, eventsDir, plain, stopFile, daemon };
+  return { folder, eventsDir, plain, stopFile, daemon, state: ownStateHome() };
 }
 
 async function decodeAll(first: Uint8Array, stream: ReadableStream<Uint8Array>): Promise<PipeEvent[]> {
@@ -92,7 +94,7 @@ async function decodeAll(first: Uint8Array, stream: ReadableStream<Uint8Array>):
 }
 
 function makeRunDeps(
-  cwd: string,
+  fixture: SwitchFixture,
   shouldReject = true,
 ): {
   readonly seen: ReturnType<typeof asDesktop>["seen"];
@@ -100,13 +102,19 @@ function makeRunDeps(
   readonly seenPids: number[];
   readonly runDeps: ReturnType<typeof hostDeps>["deps"];
 } {
-  const env = { ...CALLER_ENV, ...Object.fromEntries([["PATH", "/usr/bin:/bin"]]) };
+  const env = {
+    ...CALLER_ENV,
+    ...Object.fromEntries([
+      ["PATH", "/usr/bin:/bin"],
+      ["XDG_STATE_HOME", fixture.state.folder],
+    ]),
+  };
   const { host, deps } = hostDeps(env);
   const seenPids: number[] = [];
   const scopedDeps = {
     ...deps,
     pathLease: pipeHost().pathLease,
-    cwd,
+    cwd: fixture.folder,
     resolve: (command: string): string | undefined => command,
     membershipOf: (_scope: string, pid: number): "inside" | "outside" => {
       if (!seenPids.includes(pid)) {
@@ -139,11 +147,12 @@ async function stopAndClean(
   await Promise.allSettled([state.running, state.subscriber?.exited ?? Promise.resolve(0)]);
   fixture.daemon.end();
   runShell('rm -rf "$1"', fixture.folder);
+  fixture.state.remove();
 }
 
 test("failed owner publication at acceptance ends the session and settles queued input", async () => {
   const fixture = await createSwitchFixture();
-  const { host, seenPids, runDeps, seen } = makeRunDeps(fixture.folder, false);
+  const { host, seenPids, runDeps, seen } = makeRunDeps(fixture, false);
   const success = '{"type":"control_response","response":{"subtype":"success","request_id":"r1"}}';
   await writeScript(
     `${fixture.folder}/bad.sh`,
@@ -188,7 +197,7 @@ test("failed owner publication at acceptance ends the session and settles queued
 
 test("a replacement rejected before entering its scope marks its unread stdout incomplete and rolls back", async () => {
   const fixture = await createSwitchFixture();
-  const { host, seenPids, runDeps } = makeRunDeps(fixture.folder);
+  const { host, seenPids, runDeps } = makeRunDeps(fixture);
   const argv = [
     "--events",
     fixture.eventsDir,

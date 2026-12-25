@@ -1,6 +1,7 @@
 import { ownGroup } from "../acp/_acp-launch-witness-scene.ts";
 import { type End, endEach, ownFolder } from "../acp/_acp-owned-processes.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
+import { ownStateHome } from "./_pipe-state-home.ts";
 import { DEFAULT_DRAIN_GRACE_MS } from "./pipe-open-turn.service.ts";
 
 /*
@@ -24,6 +25,8 @@ interface LauncherScene {
   readonly folder: string;
   /** A new directory under the scene's folder, for `--events`. */
   readonly events: string;
+  /** The launcher's `XDG_STATE_HOME`, removed with the scene. */
+  readonly stateHome: string;
   /** Registers the group `child` leads (started `detached`) to be ended with the scene, and returns it. */
   led<Child extends Leader>(child: Child): Child;
   end(): void;
@@ -31,10 +34,12 @@ interface LauncherScene {
 
 async function launcherScene(name: string): Promise<LauncherScene> {
   const folder = `${await realPathOf("/tmp")}/pipe-${name}-${crypto.randomUUID()}`;
-  const ends: End[] = [ownFolder(folder)];
+  const state = ownStateHome();
+  const ends: End[] = [state.remove, ownFolder(folder)];
   return {
     folder,
     events: `${folder}/events`,
+    stateHome: state.folder,
     led: <Child extends Leader>(child: Child): Child => {
       ends.push(ownGroup(process, child));
       return child;
