@@ -2080,7 +2080,7 @@ once that it ended as it should, and the agent must speak of the end of backgrou
 `model-change-stop-task` changes the effort with the model, and looks at the run's processes: one runs the command as its
 stop is sent, and none within `stoppedMs` after. Work that had ended before the change asks nothing.
 
-One complete run with agy 1.6.1 took about ten minutes in one conversation, with 19 user messages. Counts and durations vary
+One complete run with agy 1.6.4 took about twelve minutes in one conversation, with 27 user messages. Counts and durations vary
 with the agent. The agent
 runs only `sleep` and `echo` commands. It runs in a private folder of its own, with its own Claude config folder. When it ends, its lock is given back and every
 process it started is ended, and that folder is removed unless `--keep DIR` keeps it or a process of the run outlived its
