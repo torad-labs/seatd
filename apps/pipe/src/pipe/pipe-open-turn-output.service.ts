@@ -71,7 +71,10 @@ function readChildLine(state: OutputState, observers: OutputObservers, line: str
   if (state.reading !== state.running) {
     return;
   }
-  observers.onCurrentLine?.(line, { read, frame });
+  // Another message's result leaves the running turn open, and what was asked in it.
+  if (!(read.kind === "result" && state.running.isTurnStarted)) {
+    observers.onCurrentLine?.(line, { read, frame });
+  }
   if (isTurnTold) {
     observers.onTurn?.(isLedgerOpen(state.running));
   }

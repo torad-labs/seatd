@@ -1,4 +1,5 @@
 import { type ManualPipeTimer, manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
+import { OWN_SERVER } from "./_acp-conformance-helpers.ts";
 import {
   controlLine,
   createLineStream,
@@ -120,6 +121,7 @@ function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionEx
     argv: argvOf(flags),
     agy: createFakeAgy((): AgentAnswer => ENDED),
     roster: MODEL_ROSTER,
+    ownMcpServers: [OWN_SERVER],
     unsolicitedIdleMs: MODEL_WAIT_MS,
     readSettleMs: MODEL_WAIT_MS,
     wakeupWatch: core.reads.port,

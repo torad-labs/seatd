@@ -5,7 +5,7 @@ import { initializedResponse, mcpStatusResponse } from "../acp/acp-control-frame
 import { gatewayModelsNoteOf } from "../acp/acp-gateway-models.policy.ts";
 import { codexDeveloperInstructionsOf, desktopGuidanceOf } from "../acp/acp-guidance.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
-import { parseInitializeMcpRequest } from "../acp/acp-mcp.policy.ts";
+import { leftOutServerLines, parseInitializeMcpRequest } from "../acp/acp-mcp.policy.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
 import { JSON_RPC_INTERNAL_ERROR, settleApproval } from "./codex-events.service.ts";
 import { ensureLiveCodex } from "./codex-open.service.ts";
@@ -75,6 +75,10 @@ function describeError(error: unknown): string {
 
 async function handleInitializeCodex(state: CodexState, { requestId, request }: CodexAsked): Promise<void> {
   const parsed = parseInitializeMcpRequest(request);
+  // An `initialize` answer has no place for these.
+  for (const line of leftOutServerLines("Desktop", parsed)) {
+    state.deps.log(line);
+  }
   if (state.gatewayModelsNote === undefined && state.deps.listGatewayModels !== undefined) {
     const ids = await state.deps.listGatewayModels().catch((error: unknown) => {
       state.deps.log(`seatd-pipe --codex: failed to list gateway models: ${describeError(error)}`);

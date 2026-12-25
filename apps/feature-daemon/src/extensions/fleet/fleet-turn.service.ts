@@ -28,8 +28,11 @@ function accountResult({ owner, start }: Charge, { input, account }: MeterOption
   // supported, are present even at zero. Never charge a missing wait baseline.
   const tokens = (input.tokens ?? 0) - (start.tokens ?? 0);
   const costUsd = (input.costUsd ?? 0) - (start.costUsd ?? 0);
+  // A prompt open as the turn began was asked before it, by a subagent of an earlier turn, and the one wait clock
+  // cannot tell its time from this turn's own.
+  const isEarlierOpen = start.questions + (start.approvals ?? 0) > 0;
   let humanWaitMs: number | undefined;
-  if (input.humanWaitMs !== undefined && start.humanWaitMs !== undefined) {
+  if (input.humanWaitMs !== undefined && start.humanWaitMs !== undefined && !isEarlierOpen) {
     humanWaitMs = input.humanWaitMs - start.humanWaitMs;
   }
   if (tokens > 0 || costUsd > 0 || humanWaitMs !== undefined) {

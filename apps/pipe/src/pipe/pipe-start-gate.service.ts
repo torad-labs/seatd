@@ -1,9 +1,7 @@
-import { modelOfControlLine } from "./pipe-model-switch.policy.ts";
 import type { Insertion } from "./pipe-relay.service.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
 import { askerNow, hasAsk, takeAnswerLine, writeToProgram } from "./pipe-start-answers.service.ts";
 import {
-  effortOfControlLine,
   type StartAsk,
   startAskOf,
   type ToolCall,
@@ -120,22 +118,6 @@ function takeChildLine(state: GateState, line: string): boolean {
   return call.tool === START_TOOL && takeStartCall(state, call);
 }
 
-/**
- * Desktop's control lines to the program: the model and effort it sets are this session's from then on, and a mode
- * it asks for is this session's once the program takes it.
- */
-function tryInterceptStdin(state: GateState, line: string): boolean {
-  const model = modelOfControlLine(line);
-  const effort = effortOfControlLine(line);
-  state.model = model ?? state.model;
-  state.effort = effort ?? state.effort;
-  if (model !== undefined || effort !== undefined) {
-    // The sessions this one's waiting cards start are launched on what it runs on at the click.
-    saySelf(state.options, askerNow(state));
-  }
-  return !state.isStopped && takeAnswerLine(state, line);
-}
-
 /** Runs `step`, answering false and saying so when it fails: a failure here must never stop a line. */
 function guarded(options: StartGateOptions, step: () => boolean): boolean {
   try {
@@ -146,17 +128,12 @@ function guarded(options: StartGateOptions, step: () => boolean): boolean {
   }
 }
 
-function createStartGate(
-  options: StartGateOptions,
-  launched: { readonly model: string | undefined; readonly effort: string | undefined },
-): StartGate {
+function createStartGate(options: StartGateOptions): StartGate {
   const state: GateState = {
     options,
     pending: new Map(),
     dismissals: new Map(),
     insertToChild: undefined,
-    model: launched.model,
-    effort: launched.effort,
     generation: 0,
     isStopped: false,
   };
@@ -178,10 +155,13 @@ function createStartGate(
   };
   return {
     takeChildLine: (line: string): boolean => guarded(options, () => takeChildLine(state, line)),
-    tryInterceptStdin: (line: string): boolean => guarded(options, () => tryInterceptStdin(state, line)),
+    tryInterceptStdin: (line: string): boolean =>
+      guarded(options, () => !state.isStopped && takeAnswerLine(state, line)),
     bindInsert: (insert: (line: string, isCurrent?: () => boolean) => Promise<Insertion>): void => {
       state.insertToChild = insert;
     },
+    // The sessions this one's waiting cards start are launched on what it runs on at the click.
+    onSettingsHeld: (): void => saySelf(options, askerNow(state)),
     onChildReplaced: (): void => {
       state.generation += 1;
       forgetPending();

@@ -1,6 +1,7 @@
 import type { PipeReportEvent } from "@seatd/protocol/verb-pipe-seat";
 import type { PipeModelSwitch } from "@seatd/protocol/verb-pipe-seat-results";
 import { stopOutgoingChild } from "./pipe-child-stop.service.ts";
+import { replayedStateKeysOf } from "./pipe-control-replay.policy.ts";
 import { EXIT_REPORT_MS, report } from "./pipe-exit-report.service.ts";
 import type { SwitchState } from "./pipe-model-switch-swap.types.ts";
 import type { UnstartedEnding } from "./pipe-open-turn-words.policy.ts";
@@ -65,6 +66,21 @@ async function abortIfSignalled(state: SwitchState, spawned?: PipeChild): Promis
   throw new Error(`model switch aborted by ${signal}`);
 }
 
+/** Releases the scope a stopped program ran in, for the next one. */
+async function releaseStoppedScope(state: SwitchState): Promise<void> {
+  if (state.wrapper.length > 0 && state.plan.scope !== undefined) {
+    await state.deps.releaseScope?.(state.plan.scope, state.env);
+  }
+}
+
+/**
+ * Waits until the stopped program's answers to the changes a replacement is given again are read, asked while it is
+ * still the program the watch follows. The replacement runs meanwhile: only what it is given waits.
+ */
+function untilReplayable(state: SwitchState): Promise<void> | undefined {
+  return state.openTurn?.untilAnswersRead((line) => replayedStateKeysOf(line).length > 0);
+}
+
 /** Whether a program started for `targetSwitch` begins a conversation of its own: native, on a session never saved. */
 async function isFreshSessionFor(
   state: SwitchState,
@@ -124,7 +140,9 @@ export {
   inSwap,
   isFreshSessionFor,
   nextLaunchOf,
+  releaseStoppedScope,
   settleFailedSwap,
   tellDaemon,
+  untilReplayable,
   whileNotSwitching,
 };

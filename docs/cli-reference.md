@@ -1195,7 +1195,8 @@ seatd fleet assign integration worker "integration" "build" --depends-on parser
   Raise an exhausted limit with `approve-budget`. This does not stop a running process, police direct
   terminal input, estimate missing spend or impose a provider billing limit.
 - Work and blocked times measure reported state durations, not CPU time. Human wait measures elapsed
-  open question or permission time, not the sum of overlapping prompts. Only supported Desktop pipe
+  open question or permission time, not the sum of overlapping prompts. A turn that begins while an earlier
+  turn's subagent still waits for an answer is charged none: the seat shows that wait, no task does. Only supported Desktop pipe
   frames supply usage. Question counts, tokens, context size and observed
   dollar deltas are unknown when not measured. A registration baseline, missing turn boundaries,
   translator changes, helper work and time offline can leave totals partial. When several results arrive
@@ -1951,8 +1952,8 @@ one sent but not confirmed returns `"status":"uncertain"`.
 `--tool-use-id`) picks one prompt when more than one is open, by a unique tool use id or request id.
 An ambiguous id answers nothing. `--answers` maps question text to answer text;
 `--annotations` maps question text to `{"notes":"…"}`. A prompt is pending until it is answered, here or in Desktop,
-the program cancels it, its turn ends, or the program is replaced; an answer is written only if its prompt is still
-pending at that moment. An answer that cannot be written within a few seconds is never written later and its prompt
+the program cancels it, its turn ends, or the program is replaced; a prompt a subagent asked does not end with the
+turn. An answer is written only if its prompt is still pending at that moment. An answer that cannot be written within a few seconds is never written later and its prompt
 stays pending, unless it fails with `"status":"uncertain"` and `"error":"UNCERTAIN"`: it was already being written and
 may still land, so a caller does not answer again blindly.
 

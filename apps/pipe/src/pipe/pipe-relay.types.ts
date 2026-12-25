@@ -48,7 +48,15 @@ interface HandedBack {
  */
 type Insertion = "written" | "unwritten" | "uncertain" | "replaced" | HandedBack;
 
-type SwapResult = RelaySink | { readonly sink: RelaySink; readonly isRolledBack?: boolean } | undefined;
+/** The program a swap ends on: its input, and whether it is the one the seat ran before, started again. */
+interface SwappedProgram {
+  readonly sink: RelaySink;
+  readonly isRolledBack?: boolean;
+  /** Settles once the program it replaced has answered every change that is replayed: the replay waits for it. */
+  readonly replayable?: Promise<void> | undefined;
+}
+
+type SwapResult = RelaySink | SwappedProgram | undefined;
 
 /**
  * A held line goes on, is taken, waits, or swaps the program. A line that waits is kept from the program until `later`
@@ -84,9 +92,9 @@ interface RelayOptions {
   onWriteFailed?(error: unknown): boolean;
   onError?(line: string): void;
   isInitLine?(line: string): boolean;
-  /** Returns the replay key for stateful post-init control requests replayed across swaps. */
-  replayStateKeyOf?(line: string): string | undefined;
-  /** A stateful control line was kept for replay under `stateKey`, at the moment it was taken. */
+  /** The replay keys of a stateful post-init control request, replayed across swaps; none for any other line. */
+  replayStateKeysOf?(line: string): readonly string[];
+  /** A stateful control line was kept for replay under `stateKey`, once for each key it holds, as it was taken. */
   onRemembered?(stateKey: string, line: string): void;
   afterAcceptance?(): ((line: string, answer: { accept(): void }) => void) | undefined;
   /** Rewrites a replayed control line (e.g. with a synthetic request_id) before sending to a replacement. */

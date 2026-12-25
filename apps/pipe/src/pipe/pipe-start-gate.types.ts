@@ -1,3 +1,4 @@
+import type { AcceptedSettings } from "./pipe-accepted-settings.service.ts";
 import type { ModeWatch } from "./pipe-mode-watch.service.ts";
 import type { Insertion } from "./pipe-relay.service.ts";
 import type { StartAsk } from "./pipe-start-call.policy.ts";
@@ -13,6 +14,8 @@ interface StartGate {
   /** Asked of each control line Desktop writes: true when the gate keeps it from the program for now. */
   tryInterceptStdin(line: string): boolean;
   bindInsert(insert: (line: string, isCurrent?: () => boolean) => Promise<Insertion>): void;
+  /** The session runs on another model or effort now. */
+  onSettingsHeld(): void;
   /** A replacement program took over: the calls of the one before it are answered to no one. */
   onChildReplaced(): void;
   stop(): void;
@@ -24,6 +27,8 @@ interface StartGateOptions extends IntentWriter {
   onAnsweredHere(requestId: string): void;
   /** The seat's one permission-mode watch, which the gate only reads (`pipe-mode-watch.service.ts`). */
   readonly modes: Pick<ModeWatch, "isBypassSettled">;
+  /** What this session runs on now: the seat's one record of what its programs accepted, which the gate only reads. */
+  readonly settings: Pick<AcceptedSettings, "model" | "effort">;
 }
 
 /** A call Desktop has not answered yet, what it asked, and the notice left for it. */
@@ -42,9 +47,6 @@ interface GateState {
   /** The card each `dismiss_task` call names, by request id. */
   readonly dismissals: Map<string, string>;
   insertToChild: ((line: string, isCurrent?: () => boolean) => Promise<Insertion>) | undefined;
-  /** What this session runs on now: its launch's, then whatever Desktop set since. */
-  model: string | undefined;
-  effort: string | undefined;
   generation: number;
   isStopped: boolean;
 }

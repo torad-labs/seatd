@@ -1,6 +1,6 @@
 import { hostProcesses } from "../composition/platform.ts";
 import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
-import { requestBodyForSubtype } from "./_acp-conformance-helpers.ts";
+import { OWN_SERVER, requestBodyForSubtype } from "./_acp-conformance-helpers.ts";
 import {
   controlLine,
   createLineStream,
@@ -75,6 +75,7 @@ function createSweepSession(launches: ConnectionLaunches, witnessDir: string): S
   const harness = createSessionHarness({
     argv: ["--model", "claude-antigravity--gem-4-neon", "--output-format", "stream-json"],
     agy,
+    ownMcpServers: [OWN_SERVER],
   });
   const stdin = createLineStream();
   const session = runAgyDesktop({ ...harness.deps, pid: SYNTHETIC_PID }, stdin.iterable);

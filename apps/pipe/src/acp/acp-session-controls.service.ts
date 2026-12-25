@@ -7,6 +7,7 @@ import { brokenLineReplyOf, unservedReplyOf } from "./acp-desktop-commands.polic
 import { namingEvery, readerOf } from "./acp-every-name.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import {
+  leftOutServerLines,
   parseInitializeMcpRequest,
   sessionCardServerNamesOf,
   withLaunchMcpConfigs,
@@ -74,11 +75,12 @@ async function handleInitializeControl(
   requestId: string,
   request: JsonRecord,
 ): Promise<void> {
-  const parsed = withLaunchMcpConfigs(
-    parseInitializeMcpRequest(request),
-    state.deps.launch.mcpConfigs,
-    state.ownMcpServers,
-  );
+  const requested = parseInitializeMcpRequest(request);
+  // An `initialize` answer has no place for these, as an `mcp_set_servers` answer does.
+  for (const line of leftOutServerLines("Desktop", requested)) {
+    state.deps.log(line);
+  }
+  const parsed = withLaunchMcpConfigs(requested, state.deps.launch.mcpConfigs, state.ownMcpServers);
   // Desktop's own system prompt, whole, for the brief; an `initialize` that carries none leaves the one before.
   state.desktopPrompt = desktopPromptOf(request) ?? state.desktopPrompt;
   const wasLiveOrOpening = state.live !== undefined || state.liveOpening !== undefined;

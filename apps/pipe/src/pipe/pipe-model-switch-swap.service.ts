@@ -14,7 +14,9 @@ import {
   inSwap,
   isFreshSessionFor,
   nextLaunchOf,
+  releaseStoppedScope,
   tellDaemon,
+  untilReplayable,
 } from "./pipe-model-switch-span.service.ts";
 import type {
   AnswerWait,
@@ -123,7 +125,6 @@ async function commitChild(
   committed: {
     readonly started: StartSuccess;
     readonly targetSwitch: PipeModelSwitch | undefined;
-    readonly model: string | undefined;
     readonly line: string;
     readonly isRolledBack: boolean;
     readonly failedModel?: string;
@@ -138,10 +139,10 @@ async function commitChild(
 ): Promise<SwapResult> {
   await abortIfSignalled(state, committed.started.child);
   const { child, input, cancelScope } = committed.started;
+  const replayable = untilReplayable(state);
   state.current = child;
   state.childId = crypto.randomUUID();
   state.activeSwitch = committed.targetSwitch;
-  state.activeModel = committed.model;
   state.cancelScope = cancelScope;
   state.registration.pid = child.pid;
   state.registration.hasReplaced = true;
@@ -160,15 +161,21 @@ async function commitChild(
   if (committed.isRolledBack) {
     child.commitDriver?.();
   } else {
-    if (committed.answering === undefined || !awaitAnswer(state, committed.line, committed.answering)) {
+    const { answering, line } = committed;
+    if (answering !== undefined && awaitAnswer(state, line, answering)) {
+      state.settings.noteAsked(line);
+    } else {
       child.commitDriver?.();
-      state.openTurn?.onControlLine(committed.line, true);
+      state.openTurn?.onControlLine(line, true);
+      if (answering !== undefined) {
+        state.settings.startedOn(answering.model);
+      }
     }
     committed.onTakenOver?.();
   }
   committed.watch(child);
   await tellDaemon(state, { kind: "replaced", pid: child.pid });
-  return { sink: input, isRolledBack: committed.isRolledBack };
+  return { sink: input, isRolledBack: committed.isRolledBack, replayable };
 }
 
 async function replaceOrRollback(
@@ -196,7 +203,6 @@ async function replaceOrRollback(
     return await commitChild(state, {
       started: launched.value,
       targetSwitch: nextSwitch,
-      model,
       line,
       isRolledBack: false,
       replacedBy: request.cause,
@@ -229,26 +235,26 @@ async function rollBack(
   const { model, line, watch } = request;
   const { previous, failed } = outcome;
   await abortIfSignalled(state);
-  if (state.wrapper.length > 0 && state.plan.scope !== undefined) {
-    await state.deps.releaseScope?.(state.plan.scope, state.env);
-  }
+  await releaseStoppedScope(state);
+  // The program before may have accepted a model whose answer is still on its way, and is started again on that one.
+  await state.openTurn?.untilOutputRead();
   const prevFresh = await isFreshSessionFor(state, previous.previousSwitch);
+  const previousModel = state.settings.model();
   const prevArgv = rollbackArgvOf(nextLaunchOf(state), {
-    model: previous.previousModel,
+    model: previousModel,
     previousSwitch: previous.previousSwitch,
     isFreshSession: prevFresh,
   });
   await abortIfSignalled(state);
   const rolledBack = await tryStartChild(state, {
     argv: prevArgv,
-    label: previous.previousModel ?? state.initial.plainExecutable,
+    label: previousModel ?? state.initial.plainExecutable,
     targetSwitch: previous.previousSwitch,
   });
   if (rolledBack.ok) {
     return await commitChild(state, {
       started: rolledBack.value,
       targetSwitch: previous.previousSwitch,
-      model: previous.previousModel,
       line,
       isRolledBack: true,
       ...(outcome.isAnswered !== true && { failedModel: model }),
@@ -290,19 +296,15 @@ async function goBack(
 
 /** Executes a model swap with mid-switch stop preservation and automatic rollback on replacement failure. */
 async function executeModelSwap(state: SwitchState, request: SwapRequest): Promise<SwapResult> {
-  const old = state.current;
   const previousSwitch = state.activeSwitch;
-  const previousModel = state.activeModel;
   return await inSwap(state, async () => {
     await abortIfSignalled(state);
     await tellDaemon(state, { kind: "replacing" });
-    const oldExit = await stopOutgoingChild(state.deps, old);
+    const oldExit = await stopOutgoingChild(state.deps, state.current);
     await abortIfSignalled(state);
-    if (state.wrapper.length > 0 && state.plan.scope !== undefined) {
-      await state.deps.releaseScope?.(state.plan.scope, state.env);
-    }
+    await releaseStoppedScope(state);
     await abortIfSignalled(state);
-    return await replaceOrRollback(state, request, { previousSwitch, previousModel, oldExit });
+    return await replaceOrRollback(state, request, { previousSwitch, oldExit });
   });
 }
 

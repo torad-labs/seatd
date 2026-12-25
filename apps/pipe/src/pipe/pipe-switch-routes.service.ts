@@ -125,8 +125,8 @@ function routeModel(
       JSON.stringify(next?.translatorArgs ?? []) === JSON.stringify(active?.translatorArgs ?? [])
     ) {
       finishSwapWait(state, line);
-      state.activeModel = model;
       state.openTurn?.onControlLine(line, true);
+      state.settings.noteAsked(line);
       return "pass";
     }
     return afterQueuedTurns(state, line) ?? replace(state, line, model, next);

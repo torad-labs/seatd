@@ -1,3 +1,4 @@
+import type { AcceptedSettings } from "./pipe-accepted-settings.service.ts";
 import type { ModeWatch } from "./pipe-mode-watch.service.ts";
 import { CONTROL_PREFIXES } from "./pipe-model-switch.policy.ts";
 import type { OpenTurnWatch } from "./pipe-open-turn.service.ts";
@@ -17,6 +18,8 @@ function interceptOnlyOptions(
     readonly openTurn?: Pick<OpenTurnWatch, "onControlLine" | "onUserLine" | "isAsked"> | undefined;
     /** The seat's permission-mode watch, told what Desktop asks the one program this seat ever runs. */
     readonly modes?: Pick<ModeWatch, "noteAsked"> | undefined;
+    /** The seat's record of the model and effort its program accepted, told the same. */
+    readonly settings?: Pick<AcceptedSettings, "noteAsked"> | undefined;
   },
 ): RelayOptions | undefined {
   if (intercept === undefined) {
@@ -32,6 +35,7 @@ function interceptOnlyOptions(
       const isAskedAgain = options?.openTurn?.isAsked(line) === true;
       options?.openTurn?.onControlLine(line, true);
       options?.modes?.noteAsked(line, isAskedAgain);
+      options?.settings?.noteAsked(line);
       return "pass";
     },
     ...(options?.onError !== undefined && { onError: options.onError }),
@@ -51,12 +55,13 @@ function fixedChildController(
     readonly onInterceptControl?: ((line: string) => boolean) | undefined;
     readonly openTurn?: Pick<OpenTurnWatch, "onControlLine" | "onUserLine" | "isAsked"> | undefined;
     readonly modes?: Pick<ModeWatch, "noteAsked"> | undefined;
+    readonly settings?: Pick<AcceptedSettings, "noteAsked"> | undefined;
   },
   target: { readonly childId: string; readonly cancelScope: string | undefined },
 ): ModelSwitchController {
-  const { deps, firstChild, modes, onInterceptControl, openTurn } = input;
+  const { deps, firstChild, modes, onInterceptControl, openTurn, settings } = input;
   return {
-    relayOptions: interceptOnlyOptions(onInterceptControl, { onError: deps?.err, openTurn, modes }),
+    relayOptions: interceptOnlyOptions(onInterceptControl, { onError: deps?.err, openTurn, modes, settings }),
     exited: firstChild.exited,
     pid: () => firstChild.pid,
     childId: (): string => target.childId,

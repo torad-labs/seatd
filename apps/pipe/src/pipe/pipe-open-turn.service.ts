@@ -19,7 +19,7 @@ import {
   newLedger,
   noteRead,
 } from "./pipe-open-turn-inputs.service.ts";
-import { rememberOnSuccess } from "./pipe-open-turn-ledger.service.ts";
+import { noteAsked, rememberOnSuccess } from "./pipe-open-turn-ledger.service.ts";
 import { type OutputObservers, readChildLine } from "./pipe-open-turn-output.service.ts";
 import {
   endingWords,
@@ -77,6 +77,8 @@ interface OpenTurnWatch {
   drain(): Promise<void>;
   /** Waits until the running program's output is read, bounded once it has ended. */
   untilOutputRead(): Promise<void>;
+  /** The same, but at once unless it still owes an answer to a request of Desktop's whose line `isAwaited` names. */
+  untilAnswersRead(isAwaited: (line: string) => boolean): Promise<void>;
 }
 
 function outputOf(stdout: StdoutRelay, child: PipeChild, drain: DrainTrigger): Promise<void> {
@@ -148,6 +150,14 @@ function payerOfOwed(state: WatchState): (() => void) | undefined {
 function untilOutputReadIn(state: WatchState): Promise<void> {
   state.activeDrain?.trigger(state.drainGraceMs);
   return state.drained ?? Promise.resolve();
+}
+
+function untilAnswersReadIn(state: WatchState, isAwaited: (line: string) => boolean): Promise<void> {
+  const owed = [...state.running.desktopAsked.values()];
+  if (owed.some(({ line }) => line !== undefined && isAwaited(line))) {
+    return untilOutputReadIn(state);
+  }
+  return Promise.resolve();
 }
 
 async function endUnstartedIn(state: WatchState, line: string, ending: UnstartedEnding): Promise<void> {
@@ -248,10 +258,11 @@ function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTu
     onAccepted: (line: string, answer: RequestAnswer): void => rememberOnSuccess(state.running, line, answer),
     isAsked: (line: string): boolean => isAsked(state.running.desktopAsked, line),
     onControlLine: (line: string, isPassed: boolean): void => {
+      if (isPassed) {
+        noteAsked(state.running, line);
+      }
       const read = seatLineOf(line);
-      if (read.kind === "request" && isPassed) {
-        state.running.desktopAsked.set(read.requestId, read);
-      } else if (read.kind === "response") {
+      if (read.kind === "response") {
         clearRequest(state, read.requestId);
       }
     },
@@ -260,6 +271,8 @@ function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTu
     endUnstarted: (line: string, end: UnstartedEnding): Promise<void> => endUnstartedIn(state, line, end),
     drain: (): Promise<void> => drainOnExit(state),
     untilOutputRead: (): Promise<void> => untilOutputReadIn(state),
+    untilAnswersRead: (isAwaited: (line: string) => boolean): Promise<void> =>
+      untilAnswersReadIn(state, isAwaited),
   };
 }
 

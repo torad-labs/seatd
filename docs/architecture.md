@@ -109,6 +109,14 @@ flowchart LR
   replaced, is not: the replacement starts in the mode before it, unless the request could only
   restrict the session (to plan, or off bypass), which is still asked of the replacement. The mode
   on a replacement's argv is a seed, not a reading of the mode it runs in.
+  The model and effort a replacement runs on follow the answers too: each is the one asked last among those a
+  program accepted, in whatever order the answers came, or the launch's own. One refused, or not answered
+  when the program was replaced, counts for nothing, and the sessions this one starts are told the same
+  (`pipe-accepted-settings.service.ts`). An answer still on its way as the program is stopped counts: when the
+  program owes one to a setting that is replayed, its replacement starts at once but is given its first line only
+  after the rest of that program's output is read, and a seat that goes back because a replacement could not start
+  reads it before the start, which names the model. Every setting of a flag write is followed by itself: a write
+  that names only Ultracode leaves the effort as it was (`pipe-kept-lines.policy.ts`).
 
 [Harness profiles](harness-profiles.md) provide program-specific behavior as data, not code.
 See the [CLI reference](cli-reference.md) for the commands that operate on seats.
@@ -132,7 +140,10 @@ A result ends a turn once. A result marked a replay, a copy of one already seen 
 any case, from the running program or the one it replaced), a subagent's or sidechain's result and a line that is
 no JSON end no turn and dismiss no question. The launcher decides this on the decoded line, however the line is
 spelled, for every launch, with `fleet-v1` or without (`pipe-result.policy.ts`); the turn ledger hears first, then
-the open questions. What the session has used is counted from the facts the same lines were read into, by the same
+the open questions. Another message's result leaves the running turn open and its questions too, and a question or
+permission a subagent asked (`agent_id`) outlives the turn, as a background subagent does: only its answer, the
+program's cancellation or the program's replacement closes it.
+What the session has used is counted from the facts the same lines were read into, by the same
 rule and the same meter as a managed pipe's (`metering-v2`), and reported with the ledger's word on whether a turn
 is open (`pipe-fleet-report.service.ts`). A
 finished turn a program shows again, an echo the launch has seen before and then its earlier result, is history:
@@ -268,8 +279,10 @@ interactive OAuth, raw stdio or legacy SSE. The keys that once rationed tools (`
 A launcher of `seatd-pipe --agy` can supply its own server registrations with `--mcp-config /absolute/plan.json`.
 The file contains a standard `{"mcpServers": {...}}` map, must be owner-only and cannot be a symbolic
 link. The pipe reads it once per launch, preserving the existing inline form; credentials do not
-belong on argv. Desktop and native registrations retain precedence. A rotated credential takes
-effect on relaunch.
+belong on argv. An entry that is no server, or whose `args`, `env` or `headers` hold anything but text, is
+left out and named on stderr with why, never with what it holds; a value that is neither a JSON object nor
+an absolute path is said to be left out too. Desktop and native registrations retain precedence. A rotated
+credential takes effect on relaunch.
 
 ### Desktop permissions
 

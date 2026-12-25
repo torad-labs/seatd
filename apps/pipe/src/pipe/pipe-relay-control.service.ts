@@ -73,14 +73,11 @@ async function passHeldLine(
   await host.sendCaller(line);
 }
 
-function unwrapSwap(swapped: Exclude<SwapResult, undefined>): {
-  readonly sink: RelaySink;
-  readonly isRolledBack: boolean;
-} {
+function unwrapSwap(swapped: Exclude<SwapResult, undefined>): Extract<SwapResult, { sink: RelaySink }> {
   if ("sink" in swapped) {
-    return { sink: swapped.sink, isRolledBack: swapped.isRolledBack === true };
+    return swapped;
   }
-  return { sink: swapped, isRolledBack: false };
+  return { sink: swapped };
 }
 
 /** Sends a swap's line on to the replacement, held to be decided again once its answer comes, when one is awaited. */
@@ -122,10 +119,11 @@ async function runSwapDecision(
       await host.sendCaller(line);
       return;
     }
-    const { sink, isRolledBack } = unwrapSwap(swapped);
+    const { sink, isRolledBack, replayable } = unwrapSwap(swapped);
     host.sink = sink;
+    await replayable;
     await sendEach(host, collectReplayLines(host, options), 0);
-    if (!(host.isClosed() || isRolledBack) && decision.shouldSendLine !== false) {
+    if (!(host.isClosed() || isRolledBack === true) && decision.shouldSendLine !== false) {
       await sendSwapLine(host, decision, line);
     }
   } catch (error) {
@@ -274,7 +272,7 @@ function controlHostOf(state: RelayControlState, actions: RelayControlActions): 
     set initLine(next: Uint8Array | undefined) {
       state.initLine = next;
     },
-    get postInitLines(): Map<string, Uint8Array> {
+    get postInitLines(): ReplayStore["postInitLines"] {
       return state.postInitLines;
     },
     get isFirstLineDone(): boolean {

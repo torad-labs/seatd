@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { mcpReplyLine } from "./_pipe-launch-conformance-helpers.ts";
+import { answerLine, untilRead } from "./_pipe-mode-scene.ts";
 import { until } from "./_pipe-scene.ts";
 import {
   type AskerScene,
@@ -98,6 +99,8 @@ test("a card's session is matched against the model its proposer runs on at the 
   await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
     await propose(scene, "ask-1", { model: NEON });
     scene.host.send(`${desktopControl("model-1", { subtype: "set_model", model: OPUS })}\n`);
+    await untilRead(scene.program, "model-1");
+    scene.program.say(answerLine("model-1", "success"));
     await until(() => kept(scene.store, "m")[0]?.askerModel === OPUS, "the proposer said its new model");
 
     expect((await launchChild(scene.store, OPUS)).join(" ")).toContain(`--model=${NEON}`);
