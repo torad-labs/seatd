@@ -2314,7 +2314,7 @@ source or one older than build identities. `seat`, `seatd-daemon`, `seatd-holder
 and their build on the second; `seatd` itself has no `--version` and answers `seatd version`. Always exit 0.
 
 ```json
-{"ok":true,"command":"version","result":{"version":"...","commit":"...","build":{"kind":"built","version":"...","commit":"...","dirty":false,"bun":"...","id":"..."},"platform":"linux","arch":"x64","bun":"...","protocol":1,"capabilities":["attach-event-diverged","attach-stream","..."],"schema":21,"screenLibrary":{"loads":true,"path":"/home/me/.local/lib/seatd/libseatd_screen.so"},"daemon":{"reachable":true,"protocolVersion":1,"capabilities":["attach-event-diverged","attach-stream","..."],"version":"...","protocol":1,"build":{"kind":"built","...":"..."},"holderBuild":{"kind":"built","...":"..."}}}}
+{"ok":true,"command":"version","result":{"version":"...","commit":"...","build":{"kind":"built","version":"...","commit":"...","dirty":false,"bun":"...","id":"..."},"platform":"linux","arch":"x64","bun":"...","protocol":1,"capabilities":["attach-event-diverged","attach-stream","..."],"schema":36,"screenLibrary":{"loads":true,"path":"/home/me/.local/lib/seatd/libseatd_screen.so"},"daemon":{"reachable":true,"protocolVersion":1,"capabilities":["attach-event-diverged","attach-stream","..."],"version":"...","protocol":1,"build":{"kind":"built","...":"..."},"holderBuild":{"kind":"built","...":"..."}}}}
 ```
 
 **Checking compatibility from another program.** A program that runs seatd (Splice, a script, a service manager)

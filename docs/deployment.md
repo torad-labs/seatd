@@ -408,14 +408,43 @@ declare the seats they start.
 
 ## Upgrading or restarting the daemon without losing seats
 
-**Before the first upgrade to schema 22**, keep a consistent backup of the existing database and any
-matching fleet ledger. The migration pins managed deliveries to episodes and links reconnected pipes
-to their original episode. Do not reuse disposable databases from earlier development builds of 22;
-their layout predates the pipe identity link. A schema-21 daemon cannot reopen schema 22. Rolling
-back requires a compatible build or a coordinated restore of the pre-upgrade databases, losing
-changes since that backup. Do not restart the independent holder as part of this upgrade.
+**From 0.2.0 to 0.3.0** a few things need you, before or right after the upgrade:
 
-A pipe that reconnected **before** the upgrade may have several historical `seat_N` IDs. Schema 21
+- **Back up the database first; there is no way back without it.** The 0.3.0 daemon moves `seatd.db` from schema 22 to
+  36 when it first starts, and a 0.2.0 daemon refuses it from then on: `seatd upgrade --rollback` and `--to v0.2.0`
+  answer `DATABASE_NEWER` and replace nothing. Stop the daemon and copy `seatd.db`, its `-wal` and `-shm` files, and
+  `seatd.db.fleet` if there is one. Going back means restoring that copy with the 0.2.0 programs, which loses every
+  change since. That first start takes longer than usual: about ten seconds for a database of 120 MB.
+- **`seatd-pipe --acp` is now `seatd-pipe --agy`.** The old flag is taken as a program's name and exits 127. In your own
+  scripts, and in any `translatorArgs` of your `harness-profiles.json`, rename the mode and its options together, as an
+  option it does not know is ignored without a word:
+
+  | 0.2.0 | 0.3.0 |
+  |---|---|
+  | `--acp` | `--agy` |
+  | `--acp-bin`, `--acp-prefix`, `--acp-mcp-share`, `--acp-compact-at`, `--acp-own-mcp-config`, `--acp-schedule-owner` | the same names with `--agy-` in place of `--acp-` |
+  | `--acp-arg`, `--acp-add-dir-flag`, `--acp-bypass-flag`, `--acp-launch-witness`, `--acp-mcp-folder`, `--agy-reads` | removed: delete them |
+
+  This mode drives `agy` alone. Another program that speaks ACP runs with
+  `seatd-pipe --adapter acp --translator acp -- PROGRAM` ([pipe-adapters-v2.md](pipe-adapters-v2.md)).
+- **Quit and reopen Claude Desktop after the upgrade.** A session already open keeps the plan its 0.2.0 launcher read,
+  which starts Gemini with `--acp`, so switching it to a Gemini model fails, on Linux and macOS alike. Restart the
+  daemon first: a launcher takes its plan from it.
+- **GPT models stay on Claude Code.** 0.2.0 ran them on Codex when Splice's harness map said so. To have that back, put
+  `[{"provider":"claude","pipeHarnessMap":{"harnesses":{"codex":{"translatorArgs":["--codex"]}}}}]` in
+  `harness-profiles.json` and reload it.
+- **`seatd-pipe` keeps a private journal of what passes through each program it runs**, in `.seatd-pipes` under
+  `$XDG_STATE_HOME`, else your home folder. `SEATD_PIPE_JOURNAL_BYTES` limits what all of them may use
+  ([pipe-stream-v2.md](pipe-stream-v2.md)).
+- **The daemon now deletes history over 30 days old** from the database, looking every hour. Your backup still has it.
+- **The unit files changed.** Reinstall `seatd.service` and run `systemctl --user daemon-reload`: with the old one,
+  systemd keeps restarting a daemon that refused its root. `seatd-workflows.service` is new and optional.
+
+The holder does not need a restart, and restarting it ends every terminal seat. While it is still the 0.2.0 one, a seat
+that has printed more than the holder replays can come back from a daemon restart with an incomplete screen.
+
+**From a release before 0.2.0**, one more thing holds.
+A pipe that reconnected **before** the upgrade may have several historical `seat_N` IDs. Those releases
 did not record which of those episodes were the same continuous session. After upgrading, use the
 current ID from `seatd list` and confirm the worker's identity before directing more input to it.
 The daemon does not guess continuity from a reusable name or a matching timestamp.
@@ -493,12 +522,12 @@ environment. Verify that the CLI and daemon both offer `fleet-v1` before using `
 A daemon restart does not upgrade a running pipe launcher. Existing seats can keep running, but only
 launchers started with the new build can supply the new usage and prompt counters.
 
-**A known limit on macOS with pipe seats running.** On macOS a pipe seat's launcher runs its translator again, on a
-model switch, from the path its `seatd` is installed at (on Linux it uses the launcher's own executable, which an
-upgrade does not change). After an upgrade, that path names the new build while the launcher is still the old one, so
-the switch starts the new translator under the old launcher. If the two builds disagree on how they talk, the switch
-fails and the session it was serving can be lost. On macOS, end or let finish the pipe seats whose model you will
-switch before you upgrade, or start them again after it.
+**A known limit with pipe seats running.** On a model switch, a pipe seat's launcher starts its translator from the path
+the profile names, by default the `seatd-pipe` you installed. (One started while no daemon answered uses its own
+executable on Linux, which an upgrade does not change.) After an upgrade, that path names the new build while the
+launcher is still the old one, so the switch starts the new translator under the old launcher. If the two builds
+disagree on how they talk, the switch fails and the session it was serving can be lost. End or let finish the pipe
+seats whose model you will switch before you upgrade, or start them again after it.
 
 **Rollout and rollback of per-task Stop in Desktop Gemini sessions.** The build in which Stop on a background task
 answers only for an end it has seen
@@ -623,7 +652,8 @@ So:
   of its process says its command has ended, after a reboot either: Stop for such a command is refused as
   "unknown, record from an older build".
 - Rolling back is installing the previous build (in the repository, reverting the one pull request). Running
-  sessions keep working in both directions. The previous build does not read a `v1` record, so it refuses Stop for
+  sessions keep working in both directions, except across 0.2.0 and 0.3.0, where the Gemini mode's name changed
+  (above). The previous build does not read a `v1` record, so it refuses Stop for
   a command the newer build launched, and it neither carries nor removes the folders the newer build kept. Leave
   them where they are. Installing the newer build again makes their later cleanup possible and does not promise
   it: a session resumed under it takes up the folders that are its own, and any other is removed only when the

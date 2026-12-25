@@ -98,8 +98,9 @@ Everything lands in `dist/`, which git ignores:
 | `seatd-send` | types a line into a seat |
 | `seatd-pipe` | runs a program as a *pipe seat*, which keeps its caller's stdin and stdout and has no PTY |
 | `seatd-web` | the optional loopback browser gateway |
+| `seatd-workflows` | the optional workflow coordinator |
 | `libseatd_screen.so` (Linux) or `libseatd_screen.dylib` (macOS) | the Rust screen library. The compiled daemon looks for it in its own folder |
-| `seatd.service`, `seatd-holder.service`, `seatd-web.service`, `seatd-agy-mirror.service` (Linux) or `ai.torad.seatd.plist`, `ai.torad.seatd-holder.plist`, `ai.torad.seatd-web.plist` (macOS) | the service definitions; see [deployment.md](deployment.md) |
+| `seatd.service`, `seatd-holder.service`, `seatd-web.service`, `seatd-agy-mirror.service`, `seatd-workflows.service` (Linux) or `ai.torad.seatd.plist`, `ai.torad.seatd-holder.plist`, `ai.torad.seatd-web.plist`, `ai.torad.seatd-workflows.plist` (macOS) | the service definitions; see [deployment.md](deployment.md) |
 
 The compiled `seatd` binary is roughly 110 MB because it carries the Bun runtime; the other program names in `dist/` are relative symlinks to `seatd`.
 
