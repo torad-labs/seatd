@@ -147,6 +147,9 @@ jobs:
               exit 1
             fi
           done
+          # Rosetta 2 translates a whole program at its first start, which took 38 s on this runner for the full one. The
+          # slim one started above; this one starts here, so that no scenario below spends its time on that.
+          env -i "$@" "$proof/${full}/seatd-pipe" --help >/dev/null
           # The launcher that ships must stop exactly one background task of a Desktop Gemini session. It ships in
           # two forms, and an install may name either: the slim archive's seatd-pipe, a file of its own, and the full
           # archive's seatd-pipe, the symlink to the multi-call seatd checked just above, which runs its translator

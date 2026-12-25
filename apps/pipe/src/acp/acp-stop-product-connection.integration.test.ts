@@ -28,7 +28,7 @@ import { agyDies, behindLauncher, clear, outliving } from "./_acp-stop-session-s
  * known. What the new connection starts in its place is never signalled for it.
  */
 
-const TEST_TIMEOUT_MS = 60_000;
+const TEST_TIMEOUT_MS = 180_000;
 const OTHER_MODEL = "claude-antigravity--gem-4-argon";
 /**
  * How long the translator and its `agy` may outlive a launcher that was killed: twice the five seconds the

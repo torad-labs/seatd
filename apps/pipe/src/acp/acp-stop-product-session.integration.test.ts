@@ -39,7 +39,7 @@ import { stringField } from "./acp-json.policy.ts";
  * commands that end and fail by themselves. A Stop reaches the one thing it names, and the rest goes on.
  */
 
-const TEST_TIMEOUT_MS = 60_000;
+const TEST_TIMEOUT_MS = 180_000;
 const SUBAGENT = "22222222-2222-4222-8222-222222222222";
 const REVIEW = "Review the changes";
 /** Long enough that a schedule made with it never fires within a test. */

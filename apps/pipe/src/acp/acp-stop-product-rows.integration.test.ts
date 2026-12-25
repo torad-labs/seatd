@@ -36,7 +36,7 @@ import {
  * late, twice or vaguely, whatever id it uses again, and whether the turn is open, ended or interrupted.
  */
 
-const TEST_TIMEOUT_MS = 60_000;
+const TEST_TIMEOUT_MS = 180_000;
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 afterAll(endSuite);
