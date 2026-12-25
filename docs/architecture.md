@@ -405,8 +405,10 @@ Codex session does not. Only a tool listed on the session's active SDK or opted-
 offer a `ui://` page. Desktop reads it through that same connection, ahead of a message still
 waiting, since the turn that opened the page is running. The bridge observes the original tool
 response before `agy` reduces it to text, in the person's turn and in one `agy` begins on its own, and carries
-the server's own content, structured content and resource links beside the message and in the
-transcript, for the page alone. The message itself stays the text `agy` gave the model. `agy`'s call ids and MCP request ids are independent. Identical
+the server's own content, structured content, `_meta` and resource links beside the message and in the
+transcript, for the page alone. The message itself stays the text `agy` gave the model. `_meta` keys that
+begin with `claude/` are left out: they are orders to Claude Code that `agy` does not follow, and Desktop
+draws a turn as ended on `claude/endTurn`. `agy`'s call ids and MCP request ids are independent. Identical
 concurrent inputs need a distinguishing result; an ambiguous call stays text-only. No tool is
 run again to draw a page.
 

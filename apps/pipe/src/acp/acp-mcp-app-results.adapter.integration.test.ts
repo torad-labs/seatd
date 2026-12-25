@@ -3,6 +3,7 @@ import { parsedRecord } from "./_acp-fake.ts";
 import { blockOf, isResult, scene } from "./_acp-mcp-app-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
+import { wireObject } from "./acp-json.policy.ts";
 
 /*
  * What a page is given of the call that opened it, and what the conversation keeps of that call: the page gets the
@@ -46,6 +47,20 @@ test("a page gets every part the server answered, and the conversation keeps the
   expect(blockOf(kept)?.content).toBe(TOLD);
   expect(live?.tool_use_result).toEqual({ content, structuredContent });
   expect(kept).toMatchObject({ toolUseResult: content, mcpMeta: { structuredContent } });
+});
+
+test("a page gets the server's own data, without the orders meant for Claude Code", async () => {
+  const content = [{ type: "text", text: "Two files:" }];
+  const rows = wireObject([["_meta", { rows: [1, 2] }]]);
+  const both = await shownFor({
+    content,
+    ...wireObject([["_meta", { rows: [1, 2], "claude/endTurn": true }]]),
+  });
+  expect(both.live?.tool_use_result).toEqual({ content, ...rows });
+  expect(both.kept?.mcpMeta).toEqual(rows);
+  const order = await shownFor({ content, ...wireObject([["_meta", { "claude/endTurn": true }]]) });
+  expect(order.live?.tool_use_result).toEqual({ content });
+  expect(order.kept?.mcpMeta).toBeUndefined();
 });
 
 test("an app opened in a turn agy begins on its own gets its result", async () => {

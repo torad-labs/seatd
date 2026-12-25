@@ -25,6 +25,23 @@ interface Pending {
   result?: AppResult | undefined;
 }
 
+/** The keys a server gives Claude Code its orders by. */
+const CLAUDE_CODE_KEYS = "claude/";
+
+/**
+ * The server's `_meta` for the page, without its orders to Claude Code. `agy` follows none of them, and Desktop takes
+ * each as followed: on `claude/endTurn` it draws a turn as ended that `agy` works on in.
+ */
+function pageMetaOf(result: JsonRecord): JsonRecord | undefined {
+  const kept = Object.entries(recordField(result, "_meta") ?? {}).filter(
+    ([key]) => !key.startsWith(CLAUDE_CODE_KEYS),
+  );
+  if (kept.length === 0) {
+    return undefined;
+  }
+  return Object.fromEntries(kept);
+}
+
 /** The links to the call's own page, as Claude Code lists a result's links. */
 function pageLinksOf(content: readonly JsonRecord[], uri: string): JsonRecord[] | undefined {
   const links = content
@@ -51,6 +68,7 @@ function appResultOf(call: AppCall, reply: JsonRecord): AppResult | undefined {
   const content = arrayField(result, "content").filter(isJsonRecord);
   const mcpMeta = wireObject([
     ["structuredContent", recordField(result, "structuredContent")],
+    ["_meta", pageMetaOf(result)],
     ["resourceLinks", pageLinksOf(content, call.uri)],
   ]);
   if (Object.keys(mcpMeta).length === 0) {
