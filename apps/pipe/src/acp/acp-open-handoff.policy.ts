@@ -22,8 +22,17 @@ const OWED_PEER_HEADER =
 /** Room for a full accepted peer frame plus its added envelope and JSON escaping; not a new transport limit. */
 const MAX_OWED_PEER_BYTES: number = PEER_MAX_LINE_BYTES * 2;
 
-interface Handoff {
+interface OwedPeers {
   readonly text: string;
+  readonly peerUuids: readonly string[];
+}
+
+interface Handoff {
+  /** All of it, as `agy` is told it. */
+  readonly text: string;
+  /** The conversation before, or what was said since `agy`'s last turn. */
+  readonly history: string | undefined;
+  readonly owed: string | undefined;
   readonly peerUuids: readonly string[];
 }
 
@@ -35,7 +44,7 @@ interface OpenHandoff {
 }
 
 /** Fill a bounded batch in delivery order. A UUID goes with the packet only if its entire payload fits. */
-function owedPeerPromptOf(owed: readonly OwedPeerMessage[]): Handoff | undefined {
+function owedPeerPromptOf(owed: readonly OwedPeerMessage[]): OwedPeers | undefined {
   const encoder = new TextEncoder();
   let used = encoder.encode(JSON.stringify(OWED_PEER_HEADER)).byteLength;
   const parts = [OWED_PEER_HEADER];
@@ -54,6 +63,38 @@ function owedPeerPromptOf(owed: readonly OwedPeerMessage[]): Handoff | undefined
     return undefined;
   }
   return { text: parts.join(""), peerUuids };
+}
+
+function handoffOf(
+  history: string | undefined,
+  owed: string | undefined,
+  peerUuids: readonly string[],
+): Handoff | undefined {
+  const parts = [history, owed].filter((part) => part !== undefined);
+  if (parts.length === 0) {
+    return undefined;
+  }
+  return { text: parts.join("\n\n"), history, owed, peerUuids };
+}
+
+/**
+ * What the next prompt carries once `agy` was opened again before it was told `untold`. A conversation it goes on with
+ * is handed only what was added since the open before, so the history that one held goes ahead of it; the owed peer
+ * messages are read anew at each open. A new conversation is handed everything anew.
+ */
+function handoffAfterReopen(
+  untold: Handoff | undefined,
+  reopened: { readonly pendingHandoff: Handoff | undefined; readonly isResumed: boolean },
+): Handoff | undefined {
+  const { pendingHandoff, isResumed } = reopened;
+  if (pendingHandoff === undefined) {
+    return untold;
+  }
+  if (!isResumed || untold?.history === undefined) {
+    return pendingHandoff;
+  }
+  const history = [untold.history, pendingHandoff.history].filter((part) => part !== undefined).join("\n\n");
+  return handoffOf(history, pendingHandoff.owed, pendingHandoff.peerUuids);
 }
 
 /**
@@ -93,14 +134,7 @@ function openHandoffOf(
     delta = handoffPromptOf(existingTranscript);
   }
   const owed = owedPeerPromptOf(messages.filter(({ uuid }) => options.toGive?.has(uuid) !== true));
-  const parts = [delta, owed?.text].filter((part): part is string => part !== undefined);
-  if (parts.length === 0) {
-    return { pendingHandoff: undefined, unansweredPeers };
-  }
-  return {
-    pendingHandoff: { text: parts.join("\n\n"), peerUuids: owed?.peerUuids ?? [] },
-    unansweredPeers,
-  };
+  return { pendingHandoff: handoffOf(delta, owed?.text, owed?.peerUuids ?? []), unansweredPeers };
 }
 
 /**
@@ -132,4 +166,4 @@ function unresumedNoteOf(resume: {
 }
 
 export type { Handoff };
-export { openHandoffOf, unresumedNoteOf };
+export { handoffAfterReopen, openHandoffOf, unresumedNoteOf };

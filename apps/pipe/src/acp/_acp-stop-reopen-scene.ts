@@ -120,10 +120,17 @@ function startReopenScene(
   },
 ): ReopenScene {
   const [opener] = starts;
-  const harness = createSessionHarness({
+  const harness: SessionHarness = createSessionHarness({
     argv: options.argv ?? [MODEL_ARG],
     agy: opener,
-    ...(options.existingTranscript !== undefined && { existingTranscript: options.existingTranscript }),
+    // Read again at each open, with what the session wrote since, as the file on disk is.
+    existingTranscriptRef: {
+      get current(): string | undefined {
+        return [options.existingTranscript, ...harness.transcriptLines]
+          .filter((line) => line !== undefined)
+          .join("\n");
+      },
+    },
     ...(options.initialMappings !== undefined && { initialMappings: options.initialMappings }),
   });
   const reopening = Promise.withResolvers<void>();
