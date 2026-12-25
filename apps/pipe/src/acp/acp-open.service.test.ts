@@ -117,8 +117,8 @@ const FAILED_OPENS = [
   },
   {
     fate: "is killed as it lists its models",
-    opened: { rosterFailure: "agy listed no models: Fetching available models..." },
-    reason: "listed no models",
+    opened: { rosterFailure: "agy listed no models: agy was killed (SIGKILL)" },
+    reason: "killed",
     isAskedToSignIn: false,
   },
 ] as const;
