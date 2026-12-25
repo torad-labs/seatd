@@ -74,6 +74,7 @@ describe("output the screen engine rejects", () => {
     const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
     const watched = world.watch(seat.seat);
     const seatProcess = world.processOf(seat);
+    seatProcess.emit(bytes("before"));
     world.engines.breakFeeds();
     world.engines.failNextCreate("out of memory");
 
@@ -87,6 +88,10 @@ describe("output the screen engine rejects", () => {
       "the screen parser rejected a chunk; resetting the screen",
       "the screen could not be reset after a parser error; stopping screen feed",
     ]);
+    // The old screen stays readable, and says it missed what came after.
+    expect(frameOf(world, seat.seat)?.split("\n")[0]).toBe("before");
+    expect(world.screens.capture(seat.seat)).toMatchObject({ ok: true, value: { isTruncated: true } });
+    expect(world.screens.isIncomplete(seat.seat)).toBe(true);
   });
 });
 

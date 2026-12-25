@@ -178,8 +178,8 @@ export function restoreScreen(
       seat,
       error: String(error),
     });
-    replaceWithFreshEngine(runtime, entry, replayEndSize(replay));
     entry.isTruncated = true;
+    replaceWithFreshEngine(runtime, entry, replayEndSize(replay));
   }
   armSyncDeadline(runtime, entry);
   markRevisionDirty(runtime, seat);
@@ -195,8 +195,9 @@ export function resetScreen(runtime: ScreenRuntime, seat: SeatName): void {
   if (entry === undefined) {
     return;
   }
-  replaceWithFreshEngine(runtime, entry, entry.size);
+  // Marked first: when no new engine can be made, the old one stays, and what it holds is incomplete too.
   entry.isTruncated = true;
+  replaceWithFreshEngine(runtime, entry, entry.size);
   markRevisionDirty(runtime, seat);
   markDirty(runtime, seat);
 }

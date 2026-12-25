@@ -705,9 +705,12 @@ source (`process`, `profile` or `output`) and, when available, `evidence`. An un
 the epoch. `lastAssistant` is the latest assistant text from the transcript, the last non-blank screen line, or a
 placeholder; its `source` is `transcript`, `screen` or `none`. Program profiles improve activity detection; see [harness-profiles.md](harness-profiles.md).
 `screen` gains `"isIncomplete":true` while output the terminal produced is missing from the screen (a flood the holder
-dropped, a replay that was cut or failed, or a screen reset because its parser rejected a chunk): the hash, `readScreen` and the last screen line may not match what the program drew until
-a whole replay rebuilds it, as a daemon restart does when the holder still holds the missed output. `capture` sets its `isTruncated` for this
-condition too, as well as when it clips the requested output.
+dropped, a replay that was cut or failed, or a screen reset because its parser rejected a chunk): the hash,
+`readScreen` and the last screen line may not match what the program drew until a whole replay rebuilds it. A daemon
+restart does that when the holder still holds the missed output. After a rejected chunk it usually does not: the
+holder's replay still holds that chunk, the parser rejects it again, and the screen comes back blank and incomplete
+until the program redraws, and stays marked incomplete after that. `capture` sets its `isTruncated` for this condition
+too, as well as when it clips the requested output.
 
 `pressure` follows `launch` only when something in it is set, so a quiet seat's reply is unchanged. It says whether
 the seat is under pressure now and whether its run lost input or output, without reading the terminal or the log:
