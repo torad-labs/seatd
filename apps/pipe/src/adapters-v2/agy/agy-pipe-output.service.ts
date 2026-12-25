@@ -30,7 +30,7 @@ class AgyOutput {
   readonly spawns = new Map<string, string>();
   /** What the turn's model calls used so far. */
   spent: TurnUsage = NOTHING_SPENT;
-  /** Whether a line of the turn was lost: its words are then told from the transcript alone, which has them all. */
+  /** Whether a line was lost: until the transcript is read on, a reply is told from there alone, which has it all. */
   isGapped: boolean;
   tell: (event: AgyEvent) => void;
 
@@ -39,9 +39,8 @@ class AgyOutput {
     this.tell = tell;
   }
 
-  /** What the turn that ends used. The next one starts with nothing lost. */
+  /** What the turn that ends used. */
   takeSpent(): TurnUsage {
-    this.isGapped = false;
     const { spent } = this;
     this.spent = NOTHING_SPENT;
     return spent;

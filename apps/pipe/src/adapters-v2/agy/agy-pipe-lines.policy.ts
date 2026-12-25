@@ -24,6 +24,11 @@ const UNKNOWN_CONVERSATION = /conversation "[^"]*" not found/u;
 /** The lines something waits on, and which nothing else tells: in a reply's own words these quotes are escaped. */
 const AWAITED_EVENT = /"event":"(?:init|result)"/u;
 const BROKEN_SHOWN_CHARS = 200;
+/** Where each line begins of those run together, and what one that says a step is over still shows of it. */
+const LINE_START = /(?=\{"event":)/u;
+const STEP_UPDATE = '"event":"step_update"';
+const STEP_GOES_ON = '"state":"ACTIVE"';
+const STEP_NAMED = /"step_index":(?<step>\d+)[,}]/u;
 const HOOK_EVENTS: ReadonlySet<string> = new Set(["PreToolUse", "PreInvocation", "PostInvocation", "Stop"]);
 
 function isHookEvent(name: string | undefined): name is AgyHookEvent {
@@ -103,8 +108,27 @@ function isGiveUpLine(line: string): boolean {
   return line.startsWith(GAVE_UP);
 }
 
-function brokenLineOf(line: string): AgyLine {
-  return { kind: "broken", text: line.slice(0, BROKEN_SHOWN_CHARS), isAwaited: AWAITED_EVENT.test(line) };
+/** The steps a broken line still says are over: each it tells of without saying that the step goes on. */
+function endedStepsOf(line: string): readonly AgyLine[] {
+  return line
+    .split(LINE_START)
+    .filter((part) => part.includes(STEP_UPDATE) && !part.includes(STEP_GOES_ON))
+    .map((part): AgyLine => {
+      const named = STEP_NAMED.exec(part)?.groups?.step;
+      if (named === undefined) {
+        return { kind: "ended", step: undefined };
+      }
+      return { kind: "ended", step: Number(named) };
+    });
+}
+
+/**
+ * What is left of a line that is no JSON record. The end of a step is told nowhere else to a session that waits on it:
+ * `agy`, held in its `Stop` hook, writes nothing in the transcript.
+ */
+function brokenLinesOf(line: string): readonly AgyLine[] {
+  const text = line.slice(0, BROKEN_SHOWN_CHARS);
+  return [{ kind: "broken", text, isAwaited: AWAITED_EVENT.test(line) }, ...endedStepsOf(line)];
 }
 
 function readLine(line: string): readonly AgyLine[] {
@@ -114,7 +138,7 @@ function readLine(line: string): readonly AgyLine[] {
   }
   const record: unknown = JSON.parse(line);
   if (!isJsonRecord(record)) {
-    return [brokenLineOf(line)];
+    return brokenLinesOf(line);
   }
   const event = stringField(record, "event");
   if (event === "step_update") {
@@ -136,7 +160,7 @@ function agyLinesOf(line: string): readonly AgyLine[] {
     return readLine(line);
   } catch (error: unknown) {
     if (error instanceof SyntaxError) {
-      return [brokenLineOf(line)];
+      return brokenLinesOf(line);
     }
     throw error;
   }

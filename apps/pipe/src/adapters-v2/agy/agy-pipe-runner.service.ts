@@ -88,8 +88,9 @@ class AgyRunner {
   }
 
   /**
-   * Reports the line. What it said of a step, the transcript has too. A start or an end it was to tell is told nowhere
-   * else: `agy` is ended, and what waits on it fails with the reason.
+   * Reports the line. What it said of a reply, the transcript has too, and the end of a step is read from what is left
+   * of it (`agyLinesOf`). A start or an end it was to tell is told nowhere else: `agy` is ended, and what waits on it
+   * fails with the reason.
    */
   broken(line: Extract<AgyLine, { readonly kind: "broken" }>): void {
     this.deps.log(`seatd-pipe: agy wrote a line that is no JSON record: ${JSON.stringify(line.text)}`);

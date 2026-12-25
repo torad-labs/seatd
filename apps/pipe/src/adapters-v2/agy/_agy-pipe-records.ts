@@ -69,13 +69,13 @@ const COMPACTED: WakeupTranscriptStep = {
   stepIndex: 9,
 };
 
-/** A turn that left a command running in the background and is over but for it. */
-async function leftRunning(): Promise<{
+/** A turn that left a command running in the background and is over but for it; `log` as `AgyWorld` takes it. */
+async function leftRunning(log?: (line: string) => void): Promise<{
   readonly agy: AgyWorld;
   readonly held: { reply: JsonRecord | undefined };
   readonly answer: AgyAnswer;
 }> {
-  const agy = new AgyWorld();
+  const agy = new AgyWorld({}, log);
   await agy.pipe.open(undefined);
   const turn = agy.pipe.send({ text: "start the server" });
   await agy.hook("PreInvocation");
