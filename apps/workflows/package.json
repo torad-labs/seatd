@@ -2,7 +2,7 @@
   "name": "@seatd/workflows",
   "private": true,
   "type": "module",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "bin": {
     "seatd-workflows": "./src/main.ts"
   },
