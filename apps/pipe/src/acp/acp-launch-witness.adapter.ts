@@ -1,3 +1,4 @@
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { askSession } from "../adapters/host-files/agy-hook-socket.adapter.ts";
 import {
   announceLaunchSync,
@@ -15,7 +16,7 @@ import { ACP_LAUNCH_HOOK_FLAG, ACP_LAUNCH_START_FLAG } from "../pipe/pipe-model-
 import { writeStdoutWithBackpressure } from "../pipe/pipe-output-writer.adapter.ts";
 import { type FolderOrigin, generationOf } from "./acp-carried-records.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { parseJsonRecordLine, recordField } from "./acp-json.policy.ts";
+import { parseJsonRecordLine, recordField, wireObject } from "./acp-json.policy.ts";
 import type { JsonRecord } from "./acp-json.types.ts";
 import { type LaunchIdentity, launchIdentityOf } from "./acp-launch-identity.policy.ts";
 import {
@@ -220,6 +221,14 @@ function announcedReplyOf(verdict: LaunchHookVerdict, dir: string, isBound: bool
   });
 }
 
+/** Asks the session about the step, and says which of its processes takes it. */
+function askOf(dir: string, input: JsonRecord): Promise<JsonRecord> {
+  return askSession(dir, {
+    ...input,
+    ...wireObject([["agyProcess", Bun.env[SEATD_VARIABLE.agyProcess.current]]]),
+  });
+}
+
 /** The answer to a call: the session's, announced when it lets the call run, or a refusal it is not asked about. */
 async function callReplyOf(
   input: JsonRecord,
@@ -228,7 +237,7 @@ async function callReplyOf(
   const { dir } = hook;
   const verdict = launchHookVerdictOf(input, hook);
   if (verdict.kind === "allow") {
-    const decided = await askSession(dir, input);
+    const decided = await askOf(dir, input);
     if (decided.decision === "deny") {
       return decided;
     }
@@ -245,7 +254,7 @@ async function sessionAnswerOf(
   hook: { readonly dir: string; readonly isScheduleDenied: boolean },
 ): Promise<string> {
   if (recordField(input, "toolCall") === undefined) {
-    return JSON.stringify(await askSession(hook.dir, input));
+    return JSON.stringify(await askOf(hook.dir, input));
   }
   return `${ASKED_MARK}${JSON.stringify(await callReplyOf(input, hook))}`;
 }

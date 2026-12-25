@@ -25,6 +25,8 @@ interface HookOptions {
   readonly call?: AgyCall;
   readonly step?: number;
   readonly isIdle?: boolean;
+  /** The process that runs it, by the order they were started in; not named when left out. */
+  readonly from?: number;
   /** Settled once `agy` waits for the hook no more. */
   readonly gone?: Promise<void>;
 }
@@ -123,6 +125,7 @@ class AgyWorld {
       event,
       conversation: options.conversation ?? ROOT,
       root: ROOT,
+      process: this.programs[options.from ?? -1]?.id,
       call: options.call,
       step: options.step,
       isIdle: options.isIdle === true,

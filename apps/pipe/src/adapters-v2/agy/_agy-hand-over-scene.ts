@@ -30,7 +30,7 @@ async function sayFrom(agy: AgyWorld, index: number, record: ReturnType<typeof o
 /** The process at `index` says that the command of `step` ended, and its word is in the conversation's folder. */
 async function ends(agy: AgyWorld, index: number, step: number, task: string): Promise<void> {
   await sayFrom(agy, index, over(step));
-  agy.words = [...agy.words, { id: `word of ${task}`, name: task }];
+  agy.words = [...agy.words, { id: `word of ${task}`, sender: task, content: "It finished." }];
 }
 
 /** Long enough for a parked process with nothing left to run to be ended. */

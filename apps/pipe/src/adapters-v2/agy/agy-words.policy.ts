@@ -1,35 +1,34 @@
 import { parseJsonRecordLine, stringField } from "../../acp/acp-json.policy.ts";
-import { parseSystemMessage, wakeupReportOf } from "../../acp/acp-wakeup-message.policy.ts";
 
-/** A message that a task or a subagent ended with, as `agy` keeps it in the conversation's folder until it is read. */
+/** A message to the conversation, as `agy` keeps it in the conversation's folder. */
 interface AgyWord {
   readonly id: string;
-  /** Whose it is: a task's name, or a subagent's conversation. */
-  readonly name: string;
+  /** A task's name, a subagent's conversation, or `system` for what `agy` itself says of one. */
+  readonly sender: string;
+  readonly content: string;
 }
 
-/**
- * What the message ends or reports, read as the line `agy` writes of it once it reads it; none for any other, and for
- * one that is still being written.
- */
+const SYSTEM = "system";
+
+/** None for a message with no words, as the person's are kept, and for one that is still being written. */
 function wordOf(text: string): AgyWord | undefined {
   const message = parseJsonRecordLine(text);
   const id = stringField(message, "id");
   const sender = stringField(message, "sender");
-  const said = stringField(message, "content");
-  if (id === undefined || sender === undefined || said === undefined) {
+  const content = stringField(message, "content");
+  if (id === undefined || sender === undefined || content === undefined) {
     return undefined;
   }
-  const step = parseSystemMessage({ content: `[Message] sender=${sender} content=${said}` });
-  if (step?.kind !== "wakeup_message") {
-    return undefined;
-  }
-  const report = wakeupReportOf(step);
-  if (report.kind === "exit" || report.kind === "report") {
-    return { id, name: report.name };
-  }
-  return undefined;
+  return { id, sender, content };
+}
+
+/**
+ * Whether the message is of that task or subagent, whatever it says: a task's end, the prompt of a timer that fired, a
+ * subagent's report, and what `agy` says of a subagent that failed or ended without one, which it names.
+ */
+function isWordOf(word: AgyWord, name: string): boolean {
+  return word.sender === name || (word.sender === SYSTEM && word.content.includes(name));
 }
 
 export type { AgyWord };
-export { wordOf };
+export { isWordOf, wordOf };

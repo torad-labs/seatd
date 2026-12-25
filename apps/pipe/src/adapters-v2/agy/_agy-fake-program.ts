@@ -4,6 +4,7 @@ import type { AgyPipeDeps, AgyProgram, AgySettings } from "./agy-pipe.types.ts";
 
 /** One process the driver started. */
 class FakeProgram implements AgyProgram {
+  readonly id: string = crypto.randomUUID();
   readonly conversation: string | undefined;
   readonly settings: AgySettings;
   readonly said: string[] = [];

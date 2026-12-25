@@ -21,6 +21,8 @@ interface AgyHookRun {
   readonly conversation: string;
   /** The conversation the person speaks to; a subagent's names its own. */
   readonly root: string;
+  /** The process that ran it (`AgyProgram.id`); a hook of an older build names none. */
+  readonly process: string | undefined;
   readonly call: AgyCall | undefined;
   readonly step: number | undefined;
   /** At a `Stop`: nothing the conversation started is still running. */
@@ -45,6 +47,7 @@ interface AgyMessage {
 
 /** One `agy` process. A conversation outlives it: the next one is started on the same conversation. */
 interface AgyProgram {
+  readonly id: string;
   /** False once the program reads no more. */
   say(text: string): boolean;
   interrupt(): void;

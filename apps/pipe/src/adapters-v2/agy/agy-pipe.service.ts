@@ -185,7 +185,8 @@ class AgyPipe {
   hook(run: AgyHookRun): void {
     const { program } = this.runner;
     this.take(async () => {
-      const isOver = program === undefined || program !== this.runner.program;
+      const isOthers = run.process !== undefined && run.process !== program?.id;
+      const isOver = program === undefined || program !== this.runner.program || isOthers;
       if (this.handOver.hook(run, isOver)) {
         return;
       }
@@ -297,8 +298,7 @@ class AgyPipe {
     if (!this.runner.exited(program)) {
       return;
     }
-    const isKept = this.turn.current !== undefined || this.handOver.parked.size > 0;
-    const isOver = refusal !== undefined && isKept && !this.background.isAnythingLeft();
+    const isOver = refusal !== undefined && this.handOver.isKept();
     await this.deps.readTranscript();
     this.processOver();
     if (refusal === undefined) {
@@ -310,6 +310,7 @@ class AgyPipe {
       this.turn.finish({ kind: "failed", message: refusal, canRetry });
     }
     if (!isOver) {
+      this.handOver.abandon();
       this.deps.onLost();
     }
   }

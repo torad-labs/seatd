@@ -200,6 +200,7 @@ function hookRunOf(
     event,
     conversation,
     root: stringField(payload, "rootConversationId") ?? conversation,
+    process: stringField(payload, "agyProcess"),
     call: callOf(payload),
     step: numberField(payload, "stepIdx"),
     isIdle: payload.fullyIdle === true,

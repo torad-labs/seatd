@@ -94,6 +94,8 @@ const SEATD_VARIABLE = {
   // The pipe launcher's mark that it already left a restricted parent.
   pipeEscaped: { current: "SEATD_PIPE_ESCAPED", former: [] },
   pipeParentSource: { current: "SEATD_PIPE_PARENT_SOURCE", former: [] },
+  // Set on each `agy` the pipe starts, so that a hook it runs says which of a conversation's processes ran it.
+  agyProcess: { current: "SEATD_AGY_PROCESS", former: [] },
   // The bytes every pipe journal of a user may hold together, in place of a tenth of the disk.
   pipeJournalBytes: { current: "SEATD_PIPE_JOURNAL_BYTES", former: [] },
   managedLauncher: { current: "SEATD_MANAGED_LAUNCHER", former: [] },

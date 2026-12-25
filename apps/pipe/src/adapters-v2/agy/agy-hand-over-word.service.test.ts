@@ -39,7 +39,7 @@ test("the new agy goes on by itself once the command's word is there, and the ol
   await agy.look();
   // The command is over, and its word is still being written.
   expect(agy.programs).toHaveLength(1);
-  agy.words = [{ id: "word", name: TASK }];
+  agy.words = [{ id: "word", sender: TASK, content: "Check the build." }];
   await agy.look();
   await settled();
   expect(programAt(agy, 1).said).toEqual([WORD_CAME]);
@@ -104,10 +104,19 @@ test("the new agy waiting on its own command goes on with the word of the old on
   expect(held.reply?.decision).toBe("continue");
 });
 
+test("a command that says that it still runs wakes nobody", async () => {
+  const { agy } = await leftRunning();
+  agy.pipe.configure({ model: CARBON });
+  agy.words = [{ id: "note", sender: TASK, content: "Background command is still running." }];
+  await agy.look();
+  expect(agy.programs).toHaveLength(1);
+});
+
 test("a new agy that gives up the turn a word began does not take the conversation, or the old one, with it", async () => {
   const { agy } = await leftRunning();
   agy.pipe.configure({ model: CARBON });
-  agy.words = [{ id: "word", name: TASK }];
+  await sayFrom(agy, 0, over(COMMAND_STEP));
+  agy.words = [{ id: "word", sender: TASK, content: "Check the build." }];
   await agy.look();
   await settled();
   await agy.say({ event: "result", result: { status: "ERROR", error: "over quota" } });
@@ -124,7 +133,8 @@ test("a new agy that does not start for a word says why, once", async () => {
     throw new Error("not signed in");
   };
   agy.pipe.configure({ model: CARBON });
-  agy.words = [{ id: "word", name: TASK }];
+  await sayFrom(agy, 0, over(COMMAND_STEP));
+  agy.words = [{ id: "word", sender: TASK, content: "Check the build." }];
   await agy.look(QUIET);
   expect(agy.said().split("not signed in")).toHaveLength(2);
 });
@@ -163,7 +173,7 @@ test("a subagent that ends with no report is heard of by the message agy writes 
   await agy.hook("Stop", { conversation: CHILD, isIdle: true });
   await agy.look();
   expect(programAt(agy, 0).isKilled).toBe(false);
-  agy.words = [{ id: "idle", name: CHILD }];
+  agy.words = [{ id: "idle", sender: "system", content: `Subagent ${CHILD} has gone idle.` }];
   await agy.look();
   await settled();
   expect(programAt(agy, 1).said).toEqual([WORD_CAME]);

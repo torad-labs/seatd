@@ -180,19 +180,32 @@ test("a subagent goes on across the change: its calls are asked about, and its r
   await agy.hook("PreToolUse", { conversation: CHILD, call: report, step: 2 });
   await agy.look();
   expect(givenTo(agy)).toEqual(["ask a helper", "write a poem"]);
-  agy.words = [{ id: "report", name: CHILD }];
+  agy.words = [{ id: "report", sender: CHILD, content: "The parser is fixed." }];
   await agy.look();
   await settled();
   expect(agy.programs.at(-1)?.said).toEqual([WORD_CAME]);
 });
 
-test("a subagent first heard of after the change goes on, though no other agy runs yet", async () => {
-  const { agy } = await leftRunning();
-  agy.pipe.configure({ model: CARBON });
-  expect((await agy.hook("PreInvocation", { conversation: CHILD })).reply).toEqual({});
+test("what a subagent of the old agy starts after the change goes on, though the new agy was stopped", async () => {
+  const agy = await handedOver("write a poem");
+  await agy.pipe.stop();
+  const later = { conversation: CHILD, from: 0 };
+  expect((await agy.hook("PreInvocation", later)).reply).toEqual({});
   await sayFrom(agy, 0, over(COMMAND_STEP));
   await agy.look(QUIET);
   expect(programAt(agy, 0).isKilled).toBe(false);
+  // The new one's own, which ended with it, goes no further.
+  const own = await agy.hook("PreInvocation", { conversation: "conversation-3", from: 1 });
+  expect(own.reply).toEqual({ terminationBehavior: "terminate" });
+});
+
+test("a new agy that is lost does not end the commands of the old one, which are the next connection's", async () => {
+  const agy = await handedOver("write a poem");
+  programAt(agy, 1).close();
+  await settled();
+  expect(agy.losses).toBe(1);
+  // Killed, it ends nothing it runs; asked to end, it would.
+  expect(programAt(agy, 0).isKilled).toBe(true);
 });
 
 test("a subagent of the old agy can still be stopped", async () => {

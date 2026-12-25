@@ -11,7 +11,7 @@ import type { AgyHookRun, AgyLine, AgyPipeDeps, AgyProgram } from "./agy-pipe.ty
 import type { AgyIntake } from "./agy-pipe-intake.service.ts";
 import type { AgyRunner } from "./agy-pipe-runner.service.ts";
 import type { AgyTurn } from "./agy-pipe-turn.service.ts";
-import type { AgyWord } from "./agy-words.policy.ts";
+import { type AgyWord, isWordOf } from "./agy-words.policy.ts";
 
 /*
  * What the conversation runs in the background, and in which of its processes. `agy` takes a model and an effort only
@@ -51,14 +51,11 @@ class AgyHandOver {
   lost: readonly string[] = [];
   /** What the newest process left running. */
   current: AgyBackground;
-  /** Whether no process has the conversation since one was parked. */
-  isLeft: boolean;
   isLooking: boolean;
 
   constructor(options: AgyHandOverOptions) {
     this.options = options;
     this.current = new AgyBackground(options.background);
-    this.isLeft = false;
     this.isLooking = false;
   }
 
@@ -97,7 +94,6 @@ class AgyHandOver {
     const gone = (): void => background.letGo();
     program.exited.then(gone, gone);
     this.current = new AgyBackground(this.options.background);
-    this.isLeft = true;
     turn.phase = "idle";
     if (intake.messages.length > 0) {
       turn.follow(turn.sayNext());
@@ -132,7 +128,7 @@ class AgyHandOver {
       return;
     }
     const unread = await unreadWords(runner.conversation);
-    const words = unread.filter(({ id, name }) => this.names.has(name) && !this.told.has(id));
+    const words = unread.filter((word) => !this.told.has(word.id) && this.isOfParked(word));
     if (words.length > 0 || this.lost.length > 0) {
       if (turn.phase === "idle") {
         this.tell(words);
@@ -144,6 +140,14 @@ class AgyHandOver {
       return;
     }
     this.retire();
+  }
+
+  /** A task that still runs may say so, which wakes nobody; a subagent may report as it goes on. */
+  isOfParked(word: AgyWord): boolean {
+    const tasks = new Set(
+      [...this.parked.values()].flatMap(({ background }) => [...background.running.values()]),
+    );
+    return [...this.names].some((name) => !tasks.has(name) && isWordOf(word, name));
   }
 
   tell(words: readonly AgyWord[]): void {
@@ -170,7 +174,6 @@ class AgyHandOver {
 
   /** `agy` says as it starts that all it ran was stopped, which is not so of what a parked process runs. */
   started(): void {
-    this.isLeft = false;
     const running = [...this.parked.values()].flatMap(({ background }) => background.names());
     if (running.length > 0) {
       this.options.intake.tell({ text: stillRunningOf(running) });
@@ -192,14 +195,18 @@ class AgyHandOver {
     }
   }
 
-  /** The parked process that runs the subagent. One first heard of before another process runs is the last one's. */
+  /** What the parked process left running that runs the subagent. */
   parkedOf(conversation: string): AgyBackground | undefined {
     const all = [...this.parked.values()].map(({ background }) => background);
-    const known = all.find(({ subagents }) => subagents.running.has(conversation));
-    if (known === undefined && this.isLeft && conversation !== this.options.runner.conversation) {
-      return all.at(-1);
+    return all.find(({ subagents }) => subagents.running.has(conversation));
+  }
+
+  /** The parked process that ran the hook, by its own name or, where the hook gives none, by the subagent's. */
+  ownerOf(run: AgyHookRun): AgyBackground | undefined {
+    if (run.process === undefined) {
+      return this.parkedOf(run.conversation);
     }
-    return known;
+    return [...this.parked].find(([program]) => program.id === run.process)?.[1].background;
   }
 
   /**
@@ -207,7 +214,7 @@ class AgyHandOver {
    * and for one of a process that ended (`isOver`).
    */
   hook(run: AgyHookRun, isOver: boolean): boolean {
-    const background = this.parkedOf(run.conversation);
+    const background = this.ownerOf(run);
     if (background !== undefined) {
       this.names.add(run.conversation);
       background.hook(run);
@@ -235,6 +242,22 @@ class AgyHandOver {
       }
       this.lookLater();
     }
+  }
+
+  /** Whether the conversation outlives a turn that its newest process gave up, and that process. */
+  isKept(): boolean {
+    return (
+      (this.options.turn.current !== undefined || this.parked.size > 0) && !this.current.isAnythingLeft()
+    );
+  }
+
+  /** The connection is lost with its newest process. The commands of the others go on, as that one's do. */
+  abandon(): void {
+    for (const program of this.parked.keys()) {
+      program.kill();
+    }
+    this.parked.clear();
+    this.lost = [];
   }
 
   /** The session is over, and every process with what it runs. */

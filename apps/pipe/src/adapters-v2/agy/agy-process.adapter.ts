@@ -1,3 +1,4 @@
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { AgyChildren } from "../../acp/acp-agy-children.adapter.ts";
 import { describeError } from "../../acp/acp-error.policy.ts";
 import { bytesOfReadable, linesOfBytes } from "../../acp/acp-files.adapter.ts";
@@ -46,6 +47,7 @@ function startAgyProcess(
   if (!options.children.mayStart()) {
     throw new Error("agy was not started: the launcher is gone");
   }
+  const id = crypto.randomUUID();
   const proc = Bun.spawn({
     cmd: [
       Bun.which(options.binary) ?? options.binary,
@@ -54,7 +56,7 @@ function startAgyProcess(
       ...options.folders.flatMap((folder) => [ADD_DIR, folder]),
     ],
     cwd: options.cwd,
-    env: stripChildCredentials(options.env),
+    env: { ...stripChildCredentials(options.env), [SEATD_VARIABLE.agyProcess.current]: id },
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
@@ -77,6 +79,7 @@ function startAgyProcess(
   const inputClosed = (error: unknown): void =>
     options.onWords(`agy closed its input: ${describeError(error)}`);
   return {
+    id,
     say: (text: string): boolean => {
       if (proc.exitCode !== null || proc.signalCode !== null) {
         return false;
