@@ -1120,6 +1120,9 @@ With `--json`, `result` is exactly these eleven fields, in this order, and nothi
 | `failedCount` | Of `pendingCount`, how many are failed or cancelled on their latest attempt. A retry removes that failure, not the prerequisite. Both counts are nonnegative integers. |
 | `budgetExhausted` | Whether the task's token budget is used up, where `work`, `retry` and `dispatch` refuse. The budget and spend are not shown. |
 
+In a session its launcher manages ([`managedPipe`](managed-pipes.md)), the launcher reports the work. The seat can read
+its assignment there, but its own `work`, `block`, `report` and `fail` are refused with `PRINCIPAL_DENIED`.
+
 Only an **active claim** held by the seat generation that is live now is shown, judged as for the seat's own `work`
 and `report`. Everything else gets one refusal, `BACKEND_DENIED` ("no active fleet assignment for this seat"), and
 reveals nothing: no assignment, another seat's assignment, an attempt that was reported, verified, failed or

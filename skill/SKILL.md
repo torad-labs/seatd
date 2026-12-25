@@ -43,6 +43,8 @@ when you need it. `BACKEND_DENIED` ("no active fleet assignment") means this run
 older run of this name had. Only the seat itself can ask: a manager's shell, with no `$SEATD_SEAT_TOKEN`, is refused.
 Treat the two labels as short notes, not a full brief or authorization. Compare `revision`, not `updatedAt`, within
 the same task, attempt and seat generation. On refusal, don't try another identity.
+In a session its launcher manages (`managedPipe`), the launcher reports the work: `work`, `block`, `report` and `fail`
+from the seat are refused with `PRINCIPAL_DENIED`. Do the work and leave the reporting to it.
 
 ## Check what was accomplished
 
