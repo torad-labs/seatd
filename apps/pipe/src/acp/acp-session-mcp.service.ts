@@ -286,14 +286,6 @@ function externalHttpReadbackOf(
   return undefined;
 }
 
-/** The accepted SDK catalog, including live discovery when Desktop supplied no cached tools. */
-function sdkListingOf(state: AcpSessionState, name: string): JsonRecord | undefined {
-  return (
-    (state.previousSdkManifests ?? state.sdkManifests).get(name)?.toolsListResult ??
-    state.relayedListings.get(name)?.toolsListResult
-  );
-}
-
 function mcpViewOf(state: AcpSessionState): McpEvidence {
   return {
     applied: state.appliedMcp,
@@ -304,4 +296,4 @@ function mcpViewOf(state: AcpSessionState): McpEvidence {
 }
 
 export type { AcpSessionState, QueuedAction, QueuedControlAction };
-export { mcpViewOf, noteServing, queuedControlOf, sdkListingOf, storeManifests, trackImmediate };
+export { mcpViewOf, noteServing, queuedControlOf, storeManifests, trackImmediate };

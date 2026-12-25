@@ -45,7 +45,7 @@ function pruneRemovedManifests(state: AcpSessionState, nextSdkNames: readonly st
   // agy retains the connection across removal, not permission to reuse its app list.
   for (const [name, listing] of state.relayedListings) {
     if (!retained.has(name)) {
-      state.relayedListings.set(name, { at: listing.at, toolsListResult: {} });
+      state.relayedListings.set(name, { at: listing.at, firstPage: {}, toolsListResult: {} });
     }
   }
   for (const name of [...state.sdkManifests.keys()]) {

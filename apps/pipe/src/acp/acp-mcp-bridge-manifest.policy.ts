@@ -16,6 +16,10 @@ function shouldShortCircuitResources(manifest: SdkMcpManifest): boolean {
   return resources === undefined || resources === null || resources === false;
 }
 
+function hasCursor(rpc: JsonRecord): boolean {
+  return recordField(rpc, "params")?.cursor !== undefined;
+}
+
 /**
  * Serves pre-captured Desktop manifest replies locally when available. Only short-circuits `resources/list` and
  * `resources/templates/list` when `initializeResult.capabilities.resources` is absent, forwarding capable servers.
@@ -34,11 +38,7 @@ function cachedManifestReply(
     return { jsonrpc: "2.0", id: parsed.id, result: manifest.initializeResult };
   }
   // A Desktop manifest is the first page. A cursor belongs to the live server, not that cached page.
-  if (
-    method === "tools/list" &&
-    manifest.toolsListResult !== undefined &&
-    recordField(parsed, "params")?.cursor === undefined
-  ) {
+  if (method === "tools/list" && manifest.toolsListResult !== undefined && !hasCursor(parsed)) {
     return { jsonrpc: "2.0", id: parsed.id, result: manifest.toolsListResult };
   }
   if (method === "resources/list" && shouldShortCircuitResources(manifest)) {
@@ -56,9 +56,10 @@ function cachedManifestReply(
  */
 function servedReplyOf(
   bridge: SdkBridgeOptions,
-  served: { readonly serverName: string; readonly method: string | undefined; readonly reply: JsonRecord },
+  served: { readonly serverName: string; readonly rpc: JsonRecord; readonly reply: JsonRecord },
 ): JsonRecord {
-  const { serverName, method, reply } = served;
+  const { serverName, rpc, reply } = served;
+  const method = stringField(rpc, "method");
   const result = recordField(reply, "result");
   if (result === undefined) {
     return reply;
@@ -70,7 +71,7 @@ function servedReplyOf(
   }
   if (method === "tools/list") {
     const answered = bridge.reshape?.toolsList(serverName, result) ?? result;
-    bridge.onToolsListed?.(serverName, answered);
+    bridge.onToolsListed?.(serverName, { page: answered, hasCursor: hasCursor(rpc) });
     return { ...reply, result: answered };
   }
   return reply;

@@ -23,7 +23,7 @@ async function readPage(state: AcpSessionState, name: string, uri: string): Prom
   }
   const current = appRouteOf(state, name);
   if (
-    current?.listing !== route.listing ||
+    current?.firstPage !== route.firstPage ||
     current.target !== route.target ||
     reply?.id !== rpc.id ||
     reply.error !== undefined

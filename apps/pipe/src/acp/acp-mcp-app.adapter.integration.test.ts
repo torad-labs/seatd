@@ -1,165 +1,18 @@
 import { expect, test } from "bun:test";
-import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
-import { type Endpoint, endpointOf, requestAt } from "./_acp-external-mcp-route.ts";
+import { parsedRecord } from "./_acp-fake.ts";
 import {
-  controlLine,
-  createLineStream,
-  createSessionHarness,
-  findControlReply,
-  parsedRecord,
-} from "./_acp-fake.ts";
-import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
+  blockOf,
+  FIRST_OF_TWO,
+  isResult,
+  LATE_URI,
+  LINK,
+  pageAt,
+  READ,
+  scene,
+  URI,
+} from "./_acp-mcp-app-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { JsonRecord } from "./acp.types.ts";
 import { recordField, wireObject } from "./acp-json.policy.ts";
-import { startSdkMcpBridge } from "./acp-mcp-bridge.adapter.ts";
-import { parseMcpShare } from "./acp-mcp-share.policy.ts";
-
-const URI = "ui://editor/view";
-const TOOL: JsonRecord = {
-  name: "show",
-  ...wireObject([["_meta", { ui: { resourceUri: URI }, private: "not for status" }]]),
-};
-const MANIFEST: JsonRecord = { toolsListResult: { tools: [TOOL] } };
-const LINK: JsonRecord = { uri: URI, name: "Preview", mimeType: "text/html;profile=mcp-app" };
-const PAGE: JsonRecord = { contents: [{ uri: URI, mimeType: LINK.mimeType, text: "<main>Preview</main>" }] };
-const READ: JsonRecord = { subtype: "mcp_read_resource", serverName: "editor", uri: URI };
-
-function isResult(frame: JsonRecord): boolean {
-  return (
-    frame.type === "user" && frame.isReplay !== true && Array.isArray(recordField(frame, "message")?.content)
-  );
-}
-
-function answer(frame: JsonRecord): JsonRecord {
-  const rpc = recordField(recordField(frame, "request"), "message");
-  let result: JsonRecord = PAGE;
-  if (rpc?.method !== "resources/read") {
-    result = {
-      content: [
-        { type: "resource_link", ...LINK },
-        { type: "text", text: rpc?.id },
-      ],
-      structuredContent: { value: rpc?.id },
-    };
-  }
-  const reply = { jsonrpc: "2.0", id: rpc?.id, result };
-  return {
-    type: "control_response",
-    response: wireObject([
-      ["subtype", "success"],
-      ["request_id", frame.request_id],
-      ["response", wireObject([["mcp_response", reply]])],
-    ]),
-  };
-}
-
-async function call(endpoint: Endpoint, id: string): Promise<void> {
-  const response = await fetch(endpoint.url, {
-    method: "POST",
-    headers: { authorization: endpoint.authorization, "content-type": "application/json" },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id,
-      method: "tools/call",
-      params: { name: "show", arguments: { page: 1 } },
-    }),
-  });
-  await response.json();
-}
-
-interface Scene {
-  ask(id: string, request: JsonRecord): Promise<JsonRecord | undefined>;
-  emitted: readonly JsonRecord[];
-  lines: readonly string[];
-  begin(): Promise<void>;
-  open(id: string): void;
-  close(id: string, text: string): void;
-  call(id: string): Promise<void>;
-  end(): Promise<void>;
-}
-
-function actions(agy: ReturnType<typeof createFakeAgy>): Pick<Scene, "open" | "close"> {
-  return {
-    open: (toolCallId: string): void =>
-      agy.emit(
-        updateOf({
-          sessionUpdate: "tool_call",
-          toolCallId,
-          name: "call_mcp_tool",
-          rawInput: wireObject([
-            ["ServerName", "editor"],
-            ["ToolName", "show"],
-            ["Arguments", '{"page":1}'],
-          ]),
-        }),
-      ),
-    close: (toolCallId: string, rawOutput: string): void =>
-      agy.emit(updateOf({ sessionUpdate: "tool_call_update", toolCallId, status: "completed", rawOutput })),
-  };
-}
-
-async function scene(isOff = false): Promise<Scene> {
-  const listed = Promise.withResolvers<void>();
-  const turn = Promise.withResolvers<void>();
-  const registered = (): Endpoint => endpointOf(harness.registrations.at(-1));
-  // As the real `agy`: it connects the servers registered for it as its turn starts.
-  const agy = createFakeAgy(async (method) => {
-    if (method !== "prompt") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (!isOff) {
-      await (await requestAt(registered(), "tools/list")).json();
-    }
-    listed.resolve();
-    await turn.promise;
-    return { kind: "result", result: { stopReason: "end_turn" } };
-  });
-  const harness = createSessionHarness({ argv: [], agy });
-  const { emitted } = harness;
-  const stdin = createLineStream();
-  const { share } = parseMcpShare(JSON.stringify({ servers: { editor: { off: isOff } } }));
-  const running = runAgyDesktop(
-    {
-      ...harness.deps,
-      mcpShare: share,
-      startSdkBridge: startSdkMcpBridge,
-      writeLine: (frame: JsonRecord): void => {
-        emitted.push(frame);
-        if (recordField(frame, "request")?.subtype === "mcp_message") {
-          stdin.push(answer(frame));
-        }
-      },
-    },
-    stdin.iterable,
-  );
-  async function ask(id: string, request: JsonRecord): Promise<JsonRecord | undefined> {
-    stdin.push(controlLine(id, request));
-    await waitUntil(() => findControlReply(emitted, id) !== undefined);
-    return recordField(findControlReply(emitted, id), "response");
-  }
-  await ask("init", {
-    subtype: "initialize",
-    sdkMcpServers: ["editor"],
-    sdkMcpServerManifests: { editor: MANIFEST },
-  });
-  return {
-    ask,
-    emitted,
-    lines: harness.transcriptLines,
-    begin: async (): Promise<void> => {
-      stdin.push({ type: "user", message: { role: "user", content: "Show" } });
-      await listed.promise;
-    },
-    ...actions(agy),
-    call: (id: string): Promise<void> => call(registered(), id),
-    end: async (): Promise<void> => {
-      turn.resolve();
-      stdin.end();
-      await running;
-    },
-  };
-}
 
 test("Desktop discovers only UI metadata, reads the declared view, and receives the original result live and on replay", async () => {
   const world = await scene();
@@ -179,8 +32,8 @@ test("Desktop discovers only UI metadata, reads the declared view, and receives 
       ],
     });
     expect(JSON.stringify(status)).not.toContain("not for status");
-    expect((await world.ask("page", READ))?.response).toEqual(PAGE);
-    world.open("one");
+    expect((await world.ask("page", READ))?.response).toEqual(pageAt(URI));
+    await world.open("one");
     await world.call("first");
     world.close("one", "file:///agent-output");
     await waitUntil(() => world.emitted.some(isResult));
@@ -194,23 +47,54 @@ test("Desktop discovers only UI metadata, reads the declared view, and receives 
   ];
   const live = world.emitted.find(isResult);
   expect(live?.tool_use_result).toEqual({ content, ...meta });
-  expect(live?.message).toMatchObject({
-    content: [
-      wireObject([
-        ["tool_use_id", "one"],
-        ["content", content],
-      ]),
-    ],
-  });
+  expect(blockOf(live)).toMatchObject(
+    wireObject([
+      ["tool_use_id", "one"],
+      ["content", content],
+    ]),
+  );
   expect(world.lines.map(parsedRecord).find((line) => line?.mcpMeta)?.mcpMeta).toEqual(meta);
+});
+
+test.each([
+  ["ahead of the first page", { toolsListResult: FIRST_OF_TWO }],
+  ["nothing ahead", null],
+])("an app on a later page of the server's tools is offered: Desktop says %s", async (_said, manifest) => {
+  const world = await scene({ manifest });
+  try {
+    await world.begin();
+    const status = await world.ask("status", { subtype: "mcp_status" });
+    expect(status?.response).toMatchObject({
+      mcpServers: [
+        {
+          tools: [
+            { name: "show", ...wireObject([["_meta", { ui: { resourceUri: URI } }]]) },
+            { name: "late", ...wireObject([["_meta", { ui: { resourceUri: LATE_URI } }]]) },
+          ],
+        },
+      ],
+    });
+    for (const uri of [URI, LATE_URI]) {
+      expect((await world.ask(uri, { ...READ, uri }))?.response).toEqual(pageAt(uri));
+    }
+    await world.open("one", "late");
+    await world.call("one", "late");
+    world.close("one", "file:///agent-output");
+    await waitUntil(() => world.emitted.some(isResult));
+    expect(world.emitted.find(isResult)?.tool_use_result).toMatchObject({
+      structuredContent: { value: "one" },
+    });
+  } finally {
+    await world.end();
+  }
 });
 
 test("identical overlapping calls follow the matching result, not the order of arrival", async () => {
   const world = await scene();
   try {
     await world.begin();
-    world.open("one");
-    world.open("two");
+    await world.open("one");
+    await world.open("two");
     await world.call("first");
     await world.call("second");
     world.close("two", "second");
@@ -229,8 +113,8 @@ test("an ambiguous app pair stays text-only and cannot supply the next invocatio
   const world = await scene();
   try {
     await world.begin();
-    world.open("one");
-    world.open("two");
+    await world.open("one");
+    await world.open("two");
     await world.call("first");
     await world.call("second");
     world.close("two", "file:///unknown");
@@ -240,7 +124,7 @@ test("an ambiguous app pair stays text-only and cannot supply the next invocatio
       undefined,
       undefined,
     ]);
-    world.open("three");
+    await world.open("three");
     await world.call("next");
     world.close("three", "file:///next");
     await waitUntil(() => world.emitted.some((frame) => frame.tool_use_result !== undefined));
@@ -256,26 +140,26 @@ test("a removed app cannot supply a stale result to the same name on its next ro
   const world = await scene();
   try {
     await world.begin();
-    world.open("old");
+    await world.open("old");
     await world.call("old");
     await world.ask("remove", { subtype: "mcp_set_servers", servers: {} });
     await world.ask("add", {
       subtype: "mcp_set_servers",
       sdkMcpServers: ["editor"],
-      sdkMcpServerManifests: { editor: MANIFEST },
+      sdkMcpServerManifests: { editor: { toolsListResult: FIRST_OF_TWO } },
     });
     world.close("old", "ordinary");
     await waitUntil(() => world.emitted.some(isResult));
-    const frame = world.emitted.find(isResult);
-    expect(frame?.tool_use_result).toBeUndefined();
-    expect(frame?.message).toMatchObject({ content: [{ content: "ordinary" }] });
+    const old = world.emitted.find(isResult);
+    expect(old?.tool_use_result).toBeUndefined();
+    expect(blockOf(old)?.content).toBe("ordinary");
   } finally {
     await world.end();
   }
 });
 
 test.each([true, false])("an unavailable page is not forwarded (disabled: %s)", async (isOff) => {
-  const world = await scene(isOff);
+  const world = await scene({ isOff });
   try {
     await world.begin();
     expect((await world.ask("other", { ...READ, uri: "file:///private" }))?.subtype).toBe("error");

@@ -84,7 +84,8 @@ interface HarnessOptions extends FakeContextOptions {
 
 /** `agy` lists a relayed server's tools; the loopback answers from Desktop's manifest. */
 function listedByAgy(bridged: SdkBridgeOptions | undefined, serverName: string): void {
-  bridged?.onToolsListed?.(serverName, bridged.manifestOf?.(serverName)?.toolsListResult ?? { tools: [] });
+  const page = bridged?.manifestOf?.(serverName)?.toolsListResult ?? { tools: [] };
+  bridged?.onToolsListed?.(serverName, { page, hasCursor: false });
 }
 
 /** A clock that moves with each look at it, and ids in the order they are asked for. */
