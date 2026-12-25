@@ -97,7 +97,7 @@ const wholeTree = (name: string): Step => ({ name, command: toolCommand("biome",
  * cannot be drawn is a broken script, so Biome lints the whole tree and the step fails, saying why.
  */
 async function biomeStep(): Promise<Step> {
-  const scope = await drawnScope(root);
+  const scope = await drawnScope(root, { env: STEP_ENV });
   if (scope.kind === "undrawn") {
     return {
       ...wholeTree("biome, the whole tree, since the lint scope could not be drawn"),
@@ -282,7 +282,7 @@ const installFailure: string | undefined = await runStep(install);
 if (installFailure === undefined) {
   let plan: Awaited<ReturnType<typeof affectedPlan>>;
   if (isPreReview) {
-    plan = await affectedPlan(root);
+    plan = await affectedPlan(root, STEP_ENV);
   }
   const findings = await runPlans(plan?.independent ?? independent, staticStepsAtOnce());
   failed.push(...findings.filter((name) => name !== undefined));
