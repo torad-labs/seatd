@@ -6,36 +6,53 @@ import {
   controlOk,
 } from "../acp/acp-control-frames.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
-import type { CodexAsked, CodexCommand, CodexState, LiveCodex } from "./codex.types.ts";
-import { endLeftCommand } from "./codex-background.service.ts";
+import type {
+  CodexAsked,
+  CodexCommand,
+  CodexState,
+  LiveCodex,
+  RestartChoice,
+  RestartQuestion,
+} from "./codex.types.ts";
+import { endLeftCommand, runningWorkOf, terminateCommand } from "./codex-background.service.ts";
 import { settlePendingMcp } from "./codex-events.service.ts";
-import { isMcpChangeOwed } from "./codex-mcp-servers.policy.ts";
+import { isMcpChangeOwed, mcpChangeOf } from "./codex-mcp-servers.policy.ts";
 
 /*
  * Restarting Codex for a change it takes only as it starts, which is its MCP servers: the running Codex is ended and
  * the same thread is opened in a new one (`ensureLiveCodex`), never while a turn runs. Codex lets only one process
- * have a thread, so the new one is opened once the old one is gone, and a command the old one still runs would end
- * with it. So with such a command running the change waits for it to end, and the person is asked once whether to end
- * it and restart now. What the session holds meanwhile says so: the server is `pending` in Connectors.
+ * have a thread, so the new one is opened once the old one is gone, and a command or a subagent the old one still runs
+ * would end with it. So with such work running the change waits for it to end, and the person is asked whether to end
+ * it and restart now. "Restart now" is for the work the question named: with other work running since, they are asked
+ * again. "Wait" is for the change they were asked about: a later one asks again. What the session holds meanwhile says
+ * so: the server is `pending` in Connectors.
  */
 
 const RESTART_NOW = "Restart now";
 
-function questionOf(live: LiveCodex): string {
-  const running = [...live.commands.values()].map(({ command }) => command).join(", ");
-  return `Codex has to restart to change its connectors, which ends what it still runs: ${running}. Restart it now?`;
+function questionOf(running: ReadonlyMap<string, string>): string {
+  const names = [...running.values()].join(", ");
+  return `Codex has to restart to change its connectors, which ends what it still runs: ${names}. Restart it now?`;
+}
+
+function isAllNamed(running: ReadonlyMap<string, string>, named: ReadonlySet<string>): boolean {
+  return [...running.keys()].every((work) => named.has(work));
 }
 
 /** Whether Codex can be restarted, once no turn runs, for a change it is owed. */
 function isRestartDue(state: CodexState): boolean {
-  const { live } = state;
+  const { live, restartChoice } = state;
   if (!isMcpChangeOwed(state)) {
     return false;
   }
   if (live === undefined) {
     return true;
   }
-  return live.stopping.size === 0 && (live.commands.size === 0 || state.restartChoice === "restart");
+  let agreed: ReadonlySet<string> = new Set();
+  if (restartChoice?.answer === "restart") {
+    agreed = restartChoice.named;
+  }
+  return live.stopping.size === 0 && isAllNamed(runningWorkOf(live), agreed);
 }
 
 /**
@@ -63,29 +80,44 @@ function answerRestartWaiters(state: CodexState): void {
 
 function withdrawRestartQuestion(state: CodexState): void {
   if (state.restartQuestion !== undefined) {
-    state.deps.writeLine(controlCancelRequest(state.restartQuestion));
+    state.deps.writeLine(controlCancelRequest(state.restartQuestion.requestId));
   }
   state.restartQuestion = undefined;
   state.restartChoice = undefined;
 }
 
-/** Asks whether to end what Codex runs and restart it, once for a change; the question goes when nothing is left to ask. */
+/** Whether the person was asked about all of `running`, or chose to wait with the change as it is now. */
+function isAsked(state: CodexState, running: ReadonlyMap<string, string>): boolean {
+  const { restartQuestion, restartChoice } = state;
+  if (restartChoice?.answer === "wait") {
+    return restartChoice.change === mcpChangeOf(state);
+  }
+  const asked = restartQuestion ?? restartChoice;
+  return asked !== undefined && isAllNamed(running, asked.named);
+}
+
+/** Asks whether to end what Codex runs and restart it; the question goes when nothing is left to ask. */
 function askToRestart(state: CodexState): void {
   const { live } = state;
-  if (live === undefined || live.commands.size === 0 || !isMcpChangeOwed(state)) {
+  if (live === undefined || !isMcpChangeOwed(state)) {
     withdrawRestartQuestion(state);
     return;
   }
-  if (state.restartQuestion !== undefined || state.restartChoice !== undefined) {
+  const running = runningWorkOf(live);
+  if (running.size > 0 && isAsked(state, running)) {
+    return;
+  }
+  withdrawRestartQuestion(state);
+  if (running.size === 0) {
     return;
   }
   const requestId = state.deps.uuid();
-  state.restartQuestion = requestId;
+  state.restartQuestion = { requestId, named: new Set(running.keys()) };
   const options = [
     { label: "Wait", description: "Codex restarts by itself once what it runs has ended." },
     { label: RESTART_NOW, description: "What Codex runs is ended, and the change is made now." },
   ];
-  const question = { question: questionOf(live), header: "Restart", options, multiSelect: false };
+  const question = { question: questionOf(running), header: "Restart", options, multiSelect: false };
   const card = {
     name: "AskUserQuestion",
     input: { questions: [question] },
@@ -96,18 +128,21 @@ function askToRestart(state: CodexState): void {
 }
 
 /** Takes Desktop's answer to the open question. Only "Restart now" ends anything: any other answer leaves Codex be. */
-function settleRestartQuestion(state: CodexState, response: JsonRecord): void {
+function settleRestartQuestion(state: CodexState, { named }: RestartQuestion, response: JsonRecord): void {
   const answers = recordField(recordField(recordField(response, "response"), "updatedInput"), "answers");
-  state.restartQuestion = undefined;
-  state.restartChoice = "wait";
+  let answer: RestartChoice["answer"] = "wait";
   if (Object.keys(answers ?? {}).some((question) => stringField(answers, question) === RESTART_NOW)) {
-    state.restartChoice = "restart";
+    answer = "restart";
   }
+  state.restartChoice = { answer, named, change: mcpChangeOf(state) };
+  state.restartQuestion = undefined;
   state.wake();
 }
 
 async function endForRestart(live: LiveCodex, command: CodexCommand): Promise<void> {
   if (command.task === undefined) {
+    // A subagent started it between the session's turns, so it is no task of Desktop's.
+    await terminateCommand(live, command);
     return;
   }
   await endLeftCommand(live, command, command.task);

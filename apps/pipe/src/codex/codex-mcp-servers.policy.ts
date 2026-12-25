@@ -44,6 +44,11 @@ function isMcpChangeOwed(state: McpState): boolean {
   );
 }
 
+/** What Codex would be restarted with, to tell one change from another. */
+function mcpChangeOf(state: McpState): string {
+  return JSON.stringify([...mcpToOpenOf(state)].toSorted(([one], [other]) => one.localeCompare(other)));
+}
+
 /** Desktop's Connectors rows: a server Codex has yet to be restarted with is pending. */
 function codexMcpRowsOf(state: McpState): readonly AppliedMcpServer[] {
   const wanted = mcpToOpenOf(state);
@@ -59,4 +64,4 @@ function codexMcpRowsOf(state: McpState): readonly AppliedMcpServer[] {
   });
 }
 
-export { codexMcpRowsOf, isMcpChangeOwed, mcpToOpenOf, wantedMcpOf };
+export { codexMcpRowsOf, isMcpChangeOwed, mcpChangeOf, mcpToOpenOf, wantedMcpOf };

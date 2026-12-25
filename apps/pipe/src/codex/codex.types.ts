@@ -115,6 +115,8 @@ interface CodexConnection extends Omit<CodexRpc, "request" | "post" | "notify"> 
 
 /** A command Codex started and has not said is over. */
 interface CodexCommand {
+  /** The thread that runs it: the session's, or a subagent's. */
+  readonly threadId: string;
   /** Codex's own number for the terminal it runs in, which is no process id. */
   readonly terminal: string;
   readonly command: string;
@@ -122,6 +124,13 @@ interface CodexCommand {
   task: string | undefined;
   /** How Codex said it ended while it was being stopped: its word counts if the stop turns out not to have ended it. */
   end?: { readonly status: "completed" | "failed"; readonly summary: string };
+}
+
+/** A subagent: a thread of its own in the same Codex, which goes on after the turn that started it. */
+interface CodexAgent {
+  /** What it was last given to do, or its name when Codex gives only that. */
+  task: string | undefined;
+  isWorking: boolean;
 }
 
 /** The models Codex offers, and the one it runs when none is asked for. */
@@ -143,6 +152,8 @@ interface LiveCodex {
   readonly unknownNoticesLogged: Set<string>;
   /** Commands Codex started and has not said are over, by the id of their step (`codex-background.service.ts`). */
   readonly commands: Map<string, CodexCommand>;
+  /** The subagents Codex has spoken of, by their thread. */
+  readonly agents: Map<string, CodexAgent>;
   /** Commands being stopped: what Codex says of one meanwhile is the stop's doing. */
   readonly stopping: Set<CodexCommand>;
 }
@@ -196,6 +207,19 @@ interface RestartWaiter {
   readonly answer: JsonRecord;
 }
 
+/** The open question whether to end what Codex runs to restart it now, and the running work it named. */
+interface RestartQuestion {
+  readonly requestId: string;
+  readonly named: ReadonlySet<string>;
+}
+
+/** The person's answer, and what they answered about: "restart" ends only the work named, "wait" holds one change. */
+interface RestartChoice {
+  readonly answer: "restart" | "wait";
+  readonly named: ReadonlySet<string>;
+  readonly change: string;
+}
+
 interface CodexState {
   readonly deps: CodexSessionDeps;
   readonly pendingApprovals: Map<string, PendingCodexApproval>;
@@ -221,9 +245,8 @@ interface CodexState {
   openedMcp: Map<string, string>;
   /** Changes to be answered once Codex has restarted with them. */
   readonly restartWaiters: RestartWaiter[];
-  /** The open question whether to end what Codex runs to restart it now, by its request id, and its answer. */
-  restartQuestion: string | undefined;
-  restartChoice: "restart" | "wait" | undefined;
+  restartQuestion: RestartQuestion | undefined;
+  restartChoice: RestartChoice | undefined;
   /** The folder Codex works in, which Desktop can move. */
   cwd: string;
   /** The folders the session was started with or Desktop added, and those of its last `permissions` write. */
@@ -281,6 +304,7 @@ interface CodexState {
 type CodexLineState = Omit<CodexState, "live">;
 
 export type {
+  CodexAgent,
   CodexAsked,
   CodexClientMethod,
   CodexCommand,
@@ -294,6 +318,8 @@ export type {
   PendingCodexApproval,
   PendingMcp,
   QueuedCodexAction,
+  RestartChoice,
+  RestartQuestion,
   StoppedUnrecorded,
   TerminalEnd,
 };

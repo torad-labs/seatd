@@ -32,8 +32,9 @@ function handleCodexControlResponse(state: CodexState, line: JsonRecord): void {
     settleApproval(state, requestId, cardOutcomeOf(response, approval));
     return;
   }
-  if (requestId === state.restartQuestion) {
-    settleRestartQuestion(state, response);
+  const { restartQuestion } = state;
+  if (requestId === restartQuestion?.requestId) {
+    settleRestartQuestion(state, restartQuestion, response);
     return;
   }
   const mcp = state.pendingMcp.get(requestId);

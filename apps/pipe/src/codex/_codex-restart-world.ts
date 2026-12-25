@@ -16,10 +16,19 @@ import { runCodexSession } from "./codex-session.service.ts";
  */
 
 const THREAD_ID = "thread-1";
-const COMMAND = { id: "cmd-1", type: "commandExecution", command: "npm run dev", processId: "4242" };
+
+/** A command Codex runs, by its step, and the thread that runs it. */
+interface RunningCommand {
+  readonly id: string;
+  readonly command: string;
+  readonly processId: string;
+  readonly threadId: string;
+}
 
 interface StartedCodex {
   readonly codex: FakeCodex;
+  /** The commands it runs, by their terminal. */
+  readonly commands: Map<string, RunningCommand>;
   /** The names of the MCP servers it was started with. */
   readonly servers: readonly string[];
 }
@@ -58,8 +67,12 @@ function threadNamed(
   return { kind: "result", result: { thread: { id } } };
 }
 
-function startFakeCodex(lock: Lock, at: number): { codex: FakeCodex; connection: FakeCodex["connection"] } {
+function startFakeCodex(
+  lock: Lock,
+  at: number,
+): Pick<StartedCodex, "codex" | "commands"> & { connection: FakeCodex["connection"] } {
   let turns = 0;
+  const commands: StartedCodex["commands"] = new Map();
   const codex = createFakeCodex((method, params, self) => {
     if (method === "thread/start" || method === "thread/resume") {
       return answerThread(lock, self, method === "thread/resume");
@@ -72,11 +85,14 @@ function startFakeCodex(lock: Lock, at: number): { codex: FakeCodex; connection:
       return { kind: "result", result: { config: {} } };
     }
     if (method === "thread/backgroundTerminals/terminate") {
-      self.emit(notice("item/completed", { item: { ...COMMAND, status: "failed", exitCode: -1 } }));
-      return {
-        kind: "result",
-        result: { terminated: stringField(params, "processId") === COMMAND.processId },
-      };
+      // As Codex does, it ends only a command of the thread it is asked for.
+      const command = commands.get(stringField(params, "processId") ?? "");
+      const isIts = command !== undefined && command.threadId === stringField(params, "threadId");
+      if (isIts) {
+        commands.delete(command.processId);
+        self.emit(commandNotice("item/completed", command, { status: "failed", exitCode: -1 }));
+      }
+      return { kind: "result", result: { terminated: isIts } };
     }
     return { kind: "result", result: {} };
   });
@@ -85,11 +101,16 @@ function startFakeCodex(lock: Lock, at: number): { codex: FakeCodex; connection:
     await Bun.sleep(1);
     lock.holder = undefined;
   });
-  return { codex, connection: { ...codex.connection, exited } };
+  return { codex, commands, connection: { ...codex.connection, exited } };
 }
 
 function notice(method: string, params: JsonRecord): JsonRecord {
   return { jsonrpc: "2.0", method, params };
+}
+
+function commandNotice(method: string, command: RunningCommand, end: JsonRecord): JsonRecord {
+  const { threadId, ...step } = command;
+  return notice(method, { threadId, item: { ...step, type: "commandExecution", ...end } });
 }
 
 function depsOf(world: Omit<RestartWorld, "running">, args: readonly string[]): CodexSessionDeps {
@@ -114,8 +135,8 @@ function depsOf(world: Omit<RestartWorld, "running">, args: readonly string[]): 
       if (world.failure !== undefined) {
         return Promise.resolve({ connection: undefined, reason: world.failure });
       }
-      const { codex, connection } = startFakeCodex(lock, world.started.length + 1);
-      world.started.push({ codex, servers: mcpServers.map((server) => server.name) });
+      const { codex, commands, connection } = startFakeCodex(lock, world.started.length + 1);
+      world.started.push({ codex, commands, servers: mcpServers.map((server) => server.name) });
       return Promise.resolve({ connection, reason: "" });
     },
     startSdkBridge: () =>
@@ -177,12 +198,16 @@ async function connectors(world: RestartWorld): Promise<Record<string, unknown>>
   return Object.fromEntries(rows.map((row) => [row.name, row.status]));
 }
 
-function lastCodex(world: RestartWorld): FakeCodex {
+function lastStarted(world: RestartWorld): StartedCodex {
   const last = world.started.at(-1);
   if (last === undefined) {
     throw new Error("no Codex was started");
   }
-  return last.codex;
+  return last;
+}
+
+function lastCodex(world: RestartWorld): FakeCodex {
+  return lastStarted(world).codex;
 }
 
 function turnsOf(codex: FakeCodex): readonly JsonRecord[] {
@@ -219,35 +244,23 @@ async function runTurn(world: RestartWorld, text: string): Promise<JsonRecord> {
   return started;
 }
 
-/** A turn that leaves `npm run dev` running. */
-async function leaveCommandRunning(world: RestartWorld): Promise<void> {
-  await beginTurn(world, "Start the server");
-  lastCodex(world).emit(notice("item/started", { item: { ...COMMAND, status: "inProgress" } }));
-  await endTurn(world);
-}
-
-function endCommand(codex: FakeCodex): void {
-  codex.emit(
-    notice("item/completed", { item: { ...COMMAND, status: "completed", aggregatedOutput: "bye" } }),
-  );
-}
-
 async function closeWorld(world: RestartWorld): Promise<void> {
   world.stdin.end();
   await world.running;
 }
 
-export type { RestartWorld };
+export type { RestartWorld, RunningCommand };
 export {
   ask,
   beginTurn,
   closeWorld,
+  commandNotice,
   connectors,
   EXTERNAL,
-  endCommand,
   endTurn,
   lastCodex,
-  leaveCommandRunning,
+  lastStarted,
+  notice,
   openRestartWorld,
   runTurn,
   THREAD_ID,

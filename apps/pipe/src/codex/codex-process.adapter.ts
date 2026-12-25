@@ -29,7 +29,7 @@ import {
 import { readCodexRolloutTail } from "./codex-rollout.adapter.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 import { createCodexShutdown } from "./codex-shutdown.policy.ts";
-import { endTerminal } from "./codex-terminal-stop.adapter.ts";
+import { createTerminalEnder } from "./codex-terminal-stop.adapter.ts";
 
 /*
  * Bun-native process adapter for `seatd-pipe --codex`: spawns `codex app-server` over stdio JSON-RPC with
@@ -92,7 +92,7 @@ function startCodexProcess(
   const host = { facts, signals: signalsOver(facts) };
   const connection: CodexConnection = {
     ...channel,
-    endTerminal: (terminate: () => Promise<boolean>) => endTerminal(host, proc.pid, terminate),
+    endTerminal: createTerminalEnder(host, proc.pid),
   };
   return { connection, reason: "" };
 }

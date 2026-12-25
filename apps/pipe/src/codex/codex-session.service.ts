@@ -215,13 +215,17 @@ async function runCodexSession(deps: CodexSessionDeps, inputLines: AsyncIterable
   const onSignal = (): void => stopOnSignal(state);
   deps.shutdown?.addEventListener("abort", onSignal, { once: true });
   let drainTask: Promise<void> | undefined;
+  // Asked for while a run was on, which may have been past looking at what changed.
+  let isAnotherOwed = false;
   const kick = (): void => {
     if (drainTask !== undefined) {
+      isAnotherOwed = true;
       return;
     }
+    isAnotherOwed = false;
     drainTask = runNextCodexAction(state).finally(() => {
       drainTask = undefined;
-      if (state.queued.length > 0) {
+      if (isAnotherOwed || state.queued.length > 0) {
         kick();
       } else if (state.deps.shutdown?.aborted !== true) {
         answerDrains(state);

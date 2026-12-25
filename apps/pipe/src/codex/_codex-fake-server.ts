@@ -38,6 +38,8 @@ function createFakeCodex(respond: Responder, options?: FakeCodexOptions): FakeCo
   const named = new Map<string, string>();
   const running = new Set<string>();
   const over = new Set<string>();
+  /** The thread the last turn was asked for in, for one Codex speaks of before it has named it. */
+  let askedIn = "";
   let codex: FakeCodex | undefined;
   const nameTurn = (turnId: string | undefined, threadId: string): void => {
     if (turnId === undefined) {
@@ -57,9 +59,12 @@ function createFakeCodex(respond: Responder, options?: FakeCodexOptions): FakeCo
     if (codex === undefined) {
       return { kind: "ended" };
     }
+    if (method === "turn/start") {
+      askedIn = stringField(params, "threadId") ?? "";
+    }
     const answer = await respond(method, params, codex);
     if (method === "turn/start" && answer.kind === "result") {
-      nameTurn(stringField(recordField(answer.result, "turn"), "id"), stringField(params, "threadId") ?? "");
+      nameTurn(stringField(recordField(answer.result, "turn"), "id"), askedIn);
     }
     return answer;
   });
@@ -72,7 +77,7 @@ function createFakeCodex(respond: Responder, options?: FakeCodexOptions): FakeCo
       jsonrpc: "2.0",
       method: "turn/started",
       params: {
-        threadId: named.get(turnId) ?? threadId ?? "",
+        threadId: named.get(turnId) ?? threadId ?? askedIn,
         turn: { id: turnId, status: "inProgress", items: [] },
       },
     });

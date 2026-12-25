@@ -441,9 +441,11 @@ between the servers held and those the running Codex was opened with
 (`codex-mcp-servers.policy.ts`), so the same list sent again restarts nothing. It is never
 restarted during a turn: the change is answered at once, `mcp_status` shows the server
 `pending`, and Codex restarts when the turn ends. Codex lets one process have a thread, so the
-new Codex is opened only once the old one has gone, and a command left running would end with
-it. Then the change waits for the command to end, and the person is asked once, as an
-`AskUserQuestion`, whether to end it and restart now. A change that can be made at once is
+new Codex is opened only once the old one has gone, and a command left running, or a subagent
+still working, would end with it. Then the change waits for them to end, and the person is asked,
+as an `AskUserQuestion` that names them, whether to end them and restart now. "Restart now" ends
+only what the question named: if Codex runs something else by then, the person is asked again.
+"Wait" holds for that change, and a later one asks again. A change that can be made at once is
 answered when the new Codex is open, or with why it could not be.
 
 For MCP Apps, a Gemini session advertises page reads and UI metadata in both initializations; a

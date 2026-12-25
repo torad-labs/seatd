@@ -57,6 +57,10 @@ function reconnectCodexMcpServer(state: CodexState, asked: CodexAsked): void {
   }
   state.mcpOff.delete(server);
   state.openedMcp.delete(server);
+  if (state.restartChoice?.answer === "wait") {
+    // Pressed again after "Wait", which it takes back.
+    state.restartChoice = undefined;
+  }
   answerOnceRestarted(state, asked);
 }
 

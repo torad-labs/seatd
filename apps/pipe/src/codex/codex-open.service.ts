@@ -106,6 +106,7 @@ async function finalizeLiveCodex(
     place: options.place,
     unknownNoticesLogged: new Set(),
     commands: new Map(),
+    agents: new Map(),
     stopping: new Set(),
   };
   state.live = live;
@@ -247,7 +248,7 @@ async function ensureLiveCodex(state: CodexState): Promise<LiveCodex | undefined
 
 /**
  * With nothing left to run: restarts Codex if a change is due, until it holds the latest one, and otherwise asks about
- * the commands a change waits for. With no Codex running, one is started only for a change whose answer waits for it.
+ * the work a change waits for. With no Codex running, one is started only for a change whose answer waits for it.
  */
 async function settleCodexRestart(state: CodexState): Promise<void> {
   if (state.isDesktopInputClosed) {
