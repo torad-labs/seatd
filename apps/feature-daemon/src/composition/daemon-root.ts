@@ -1,15 +1,11 @@
 import { createHarnessProfilesFile } from "#adapters/host-files/harness-profiles-file.adapter.ts";
 import type { ProcessObserver } from "#adapters/transcripts/process-observation.adapter.ts";
 import type { DaemonExitCode, DaemonService } from "#features/daemon/daemon.service.ts";
-import {
-  createDaemonLifecycle,
-  type DaemonLifecycle,
-} from "#features/daemon/daemon-lifecycle-blocks.service.ts";
+import type { DaemonLifecycle } from "#features/daemon/daemon-lifecycle-blocks.service.ts";
 import type { ShutdownSignals } from "#features/daemon/shutdown-signals.port.ts";
 import type { InboxFolder } from "#features/messaging/inbox-folder.port.ts";
 import type { InboxListener } from "#features/messaging/inbox-listener.port.ts";
 import type { InboxRuntime } from "#features/messaging/inbox-runtime.service.ts";
-import { createMessagingPump, type MessagingPump } from "#features/messaging/messaging-pump.service.ts";
 import type { ScreenEngineFactory } from "#features/screen/screen-engine-factory.port.ts";
 import type { SeatLauncher } from "#features/seats/seat-launcher.port.ts";
 import type { TerminalHolder } from "#features/seats/terminal-holder.port.ts";
@@ -22,14 +18,8 @@ import {
   containmentOf,
   resolveContainmentHost,
 } from "./containment.ts";
-import {
-  buildBase,
-  createDaemonSlot,
-  type DaemonSlot,
-  isDaemonReady,
-  type RootBase,
-  type RootHost,
-} from "./daemon-base.ts";
+import { daemonLifecycleOf } from "./daemon-background.ts";
+import { buildBase, createDaemonSlot, type DaemonSlot, type RootBase, type RootHost } from "./daemon-base.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
 import { buildFleet, type FleetGraph } from "./daemon-fleet.ts";
 import { buildGroups } from "./daemon-groups.ts";
@@ -38,8 +28,7 @@ import { buildSeats, type SeatsGraph } from "./daemon-seats.ts";
 import { type AttemptLimits, type DaemonExtensions, supervisionOf } from "./daemon-supervision.ts";
 import { buildUsage } from "./daemon-usage.ts";
 import { buildDaemon, buildServer, signalsOf } from "./daemon-wiring.ts";
-import { deferStep, type UnfinishedSteps, unfinishedSteps } from "./disposal-steps.ts";
-import type { ResumeDrained } from "./drained-seats.ts";
+import { type UnfinishedSteps, unfinishedSteps } from "./disposal-steps.ts";
 import {
   type LiveHarnesses,
   loadLiveHarnesses,
@@ -106,48 +95,6 @@ function inboxForRoot(options: {
     inboxListener: parts.inboxListener,
     inboxFolder: parts.inboxFolder,
   });
-}
-
-function daemonLifecycleOf(options: {
-  readonly base: RootBase;
-  readonly fleet: FleetGraph;
-  readonly daemon: DaemonSlot;
-  readonly inbox: InboxRuntime;
-  readonly resumeDrained: ResumeDrained;
-  readonly stack: AsyncDisposableStack;
-}): DaemonLifecycle {
-  const { base, fleet, daemon, inbox, resumeDrained, stack } = options;
-  const pump: MessagingPump = createMessagingPump({
-    messaging: fleet.messaging,
-    clock: base.clock,
-    logger: base.logger,
-    isReady: (): boolean => isDaemonReady(daemon),
-  });
-  const lifecycle = createDaemonLifecycle([
-    {
-      name: "messaging-pump",
-      arm: (): void => pump.arm(),
-      settled: (): Promise<void> => pump.settled(),
-      stop: (): void => pump.stop(),
-    },
-    {
-      name: "turn-inbox",
-      arm: (): void => inbox.arm(),
-      settled: (): Promise<void> => inbox.settled(),
-      stop: (): Promise<void> => inbox.stop(),
-    },
-    {
-      name: "drained-recovery",
-      settled: (): Promise<void> => resumeDrained.settled?.() ?? Promise.resolve(),
-      stop: (): void => resumeDrained.stop?.(),
-    },
-  ]);
-  deferStep(
-    stack,
-    "the daemon blocks (messaging pump, turn inbox)",
-    (): Promise<void> => lifecycle.stopAll(),
-  );
-  return lifecycle;
 }
 
 /** The seats graph, its pipe seats' model switches the source's. */

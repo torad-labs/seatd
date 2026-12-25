@@ -34,7 +34,9 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "--provider": "what runs in the seat: a program on PATH, a path, or a harness profile such as claude",
   "--work-dir": "the folder the seat runs in (default: your current folder)",
   "--model": "the model to run, when the profile takes one",
-  "--effort": "effort label for display and scheduling; never passed to the program",
+  "--effort":
+    "the thinking effort, passed to a program whose profile takes one, such as claude " +
+    "(default: the stored effort, otherwise high)",
   "--group": "the seat group whose resource slice the seat runs in",
   "--work": "label the work this seat is part of (the stored label is kept when left out)",
   "--kind": "seat classification: interactive (default) or worker",
@@ -208,6 +210,10 @@ const EXTRA_OPERANDS: Partial<Record<CommandName, readonly HelpOperand[]>> = {
     { label: "[<channel>]", description: "the channel to signal; omit it for a JSON request on stdin" },
   ],
   fleet: [
+    {
+      label: "current",
+      description: "your own active assignment, read-only; seat credentials only; takes no arguments",
+    },
     { label: "list", description: "show seats, tasks and recent decision history (default)" },
     { label: "show ID ATTEMPT", description: "inspect a current or archived attempt" },
     { label: "attention", description: "show decisions with direct seat inspection and recovery commands" },

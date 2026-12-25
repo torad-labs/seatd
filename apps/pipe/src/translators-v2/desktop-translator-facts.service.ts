@@ -1,7 +1,9 @@
-import type { CoreFact } from "@seatd/protocol/pipe-interfaces.types";
+import type { CoreFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
 import { resultFrame } from "../acp/acp-frames.policy.ts";
+import { arrayField, isJsonRecord, recordField } from "../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../acp/acp-json.types.ts";
 import { displayedCallOf } from "./desktop-translator.policy.ts";
 import type { DesktopHost } from "./desktop-translator.types.ts";
 import {
@@ -24,6 +26,17 @@ import { framedWire } from "./translator-wire.policy.ts";
 
 /** What a call's result says when its turn ended first, so that nobody takes the silence for an empty result. */
 const CUT_CALL_TEXT = "The turn ended while this call was still running.";
+
+/**
+ * What Desktop draws the call's MCP app from, when it opened one: the server's content, and what goes beside it. A
+ * page cannot tell data cut to fit the journal's line from whole data, so it is given none of a clipped fact's.
+ */
+function appOf({ app, isClipped }: Fields): JsonRecord | undefined {
+  if (!isJsonRecord(app) || isClipped === true) {
+    return undefined;
+  }
+  return { content: arrayField(app, "content"), ...recordField(app, "mcpMeta") };
+}
 
 function handleToolFact(
   host: DesktopHost,
@@ -63,7 +76,7 @@ function handleToolFact(
     toolResultFrame(
       host.sessionId,
       { call: displayedCallOf(fact.payload), text, isError },
-      { uuid: host.nextUuid() },
+      { uuid: host.nextUuid(), toolResult: appOf(fact.payload) },
     ),
   ];
 }

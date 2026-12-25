@@ -34,6 +34,7 @@ function noticeOf(line: JsonRecord): JsonRecord | undefined {
         mode: stringField(line, "permissionMode"),
         cwd: stringField(line, "cwd"),
         version: stringField(line, "claude_code_version"),
+        capabilities: arrayField(line, "capabilities"),
         commands: arrayField(line, "slash_commands"),
         skills: arrayField(line, "skills"),
         servers: arrayField(line, "mcp_servers"),

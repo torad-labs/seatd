@@ -197,7 +197,7 @@ test(
         launcher: () =>
           createReplayBackend({
             castFor: () => ({ cast: parsedCast.value, markers: [] }),
-            firstPid: 900_000,
+            firstPid: 900_000_000,
           }),
       },
     });

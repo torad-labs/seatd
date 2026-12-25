@@ -34,7 +34,7 @@ import { CLEAR_SCREEN } from "./_terminal-codes.ts";
 const INPUT_BOX_WIDTH = 40;
 const RULE = "─".repeat(INPUT_BOX_WIDTH);
 const PLACEHOLDER = 'Try "edit <filepath> to..."';
-const FIRST_SIM_PID = 940_000;
+const FIRST_SIM_PID = 940_000_000;
 const TERMINAL_STATES = ["confirmed", "unverifiable", "failed"];
 const DELIVERY_TEST_TIMEOUT_MS = 60_000;
 

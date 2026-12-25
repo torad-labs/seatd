@@ -42,6 +42,13 @@ async function refreshOwnMcpServers(state: AcpSessionState): Promise<void> {
 
 function pruneRemovedManifests(state: AcpSessionState, nextSdkNames: readonly string[]): void {
   const retained = new Set(nextSdkNames);
+  // `agy` keeps its connection to a removed server and does not list its tools again when the server comes back, so
+  // the listing is kept. It begins anew: a call from before the removal is not one of the server that came back.
+  for (const [name, listing] of state.relayedListings) {
+    if (!retained.has(name)) {
+      state.relayedListings.set(name, { ...listing, firstPage: { ...listing.firstPage } });
+    }
+  }
   for (const name of [...state.sdkManifests.keys()]) {
     if (!retained.has(name)) {
       state.sdkManifests.delete(name);
@@ -60,6 +67,7 @@ interface PendingMcpRevival {
   readonly parsed: ParsedMcpServers;
   readonly added: readonly string[];
   readonly removed: readonly string[];
+  readonly errors: Readonly<Record<string, string>>;
 }
 
 async function finishSetMcpRevival(
@@ -75,7 +83,8 @@ async function finishSetMcpRevival(
     state.deps.writeLine(controlError(requestId, state.unusableReason ?? "agy is unavailable"));
     return;
   }
-  state.deps.writeLine(controlOk(requestId, { added: revival.added, removed: revival.removed, errors: {} }));
+  const { added, removed, errors } = revival;
+  state.deps.writeLine(controlOk(requestId, { added, removed, errors }));
 }
 
 async function handleSetMcpServersControl(
@@ -89,11 +98,9 @@ async function handleSetMcpServersControl(
     if (state.isClosed) {
       return;
     }
-    const parsed = withLaunchMcpConfigs(
-      parseInitializeMcpRequest(request),
-      state.deps.launch.mcpConfigs,
-      state.ownMcpServers,
-    );
+    const requested = parseInitializeMcpRequest(request);
+    const { errors } = requested;
+    const parsed = withLaunchMcpConfigs(requested, state.deps.launch.mcpConfigs, state.ownMcpServers);
     const previous = new Set(state.appliedMcp.map((entry) => entry.name));
     const nextNames = new Set(parsed.allNames);
     const added = parsed.allNames.filter((name) => !previous.has(name));
@@ -102,10 +109,10 @@ async function handleSetMcpServersControl(
     if (live === undefined) {
       persistUpdatedMcpState(state, parsed);
       if (!state.hasEmittedSystemInit) {
-        state.deps.writeLine(controlOk(requestId, { added, removed, errors: {} }));
+        state.deps.writeLine(controlOk(requestId, { added, removed, errors }));
         return;
       }
-      revival = { parsed, added, removed };
+      revival = { parsed, added, removed, errors };
       return;
     }
     await refreshMcpServers(state, live, parsed);
@@ -116,7 +123,7 @@ async function handleSetMcpServersControl(
     state.appliedMcp = appliedListOf(parsed, state.deps.mcpShare);
     state.lastParsedMcp = parsed;
     live.drawer.setMcpServerNames(sessionCardServerNamesOf(parsed, state.ownMcpServers));
-    state.deps.writeLine(controlOk(requestId, { added, removed, errors: {} }));
+    state.deps.writeLine(controlOk(requestId, { added, removed, errors }));
   });
   if (revival === undefined || state.isClosed) {
     return;
@@ -124,15 +131,30 @@ async function handleSetMcpServersControl(
   await finishSetMcpRevival(state, requestId, revival);
 }
 
+/** Whether Connectors lists `serverName` for this session: one Desktop handed over, or one of `agy`'s own. */
+function isSessionServer(state: AcpSessionState, serverName: string): boolean {
+  return [...state.appliedMcp, ...state.ownMcpServers].some(({ name }) => name === serverName);
+}
+
+/** Desktop asked for a server again. None named, or one the session does not have, is refused as Claude Code does. */
 async function handleMcpReconnectControl(
   state: AcpSessionState,
   requestId: string,
   request?: JsonRecord,
 ): Promise<void> {
+  const serverName = stringField(request, "serverName");
+  if (serverName === undefined) {
+    state.deps.writeLine(controlError(requestId, "mcp_reconnect: serverName must be a string"));
+    return;
+  }
   let shouldRevive = false;
   await enqueueMcpMutation(state, async (): Promise<void> => {
     await refreshOwnMcpServers(state);
     if (state.isClosed) {
+      return;
+    }
+    if (!isSessionServer(state, serverName)) {
+      state.deps.writeLine(controlError(requestId, `Server not found: ${serverName}`));
       return;
     }
     const { live } = state;
@@ -146,8 +168,7 @@ async function handleMcpReconnectControl(
       return;
     }
     live.drawer.setMcpServerNames(sessionCardServerNamesOf(state.lastParsedMcp, state.ownMcpServers));
-    const serverName = stringField(request, "serverName");
-    if (serverName !== undefined && live.mcpWatches.has(serverName)) {
+    if (live.mcpWatches.has(serverName)) {
       rearmServerWatch(live.mcpWatches, serverName, state.deps.now());
     }
     state.deps.writeLine(controlOk(requestId));

@@ -11,6 +11,11 @@ import type { BrowserWire } from "./browser-wire.adapter.ts";
 import { BrowserWorkspaces } from "./browser-workspace.service.ts";
 import type { TerminalView } from "./terminal-view.adapter.ts";
 
+/**
+ * How often the page reads the seat list, its workspaces and the shown seats' status again. The daemon's event stream
+ * cannot replace this clock: it has no event for a program that changed scope, a renamed or removed seat, or an
+ * edited workspace (docs/architecture.md, Readers).
+ */
 const ROSTER_POLL_MS = 5000;
 
 export class BrowserSession {

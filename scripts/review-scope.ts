@@ -1,4 +1,5 @@
 // Narrow only the candidate check. Release builds and merge CI retain their own full plans.
+import type { Environment } from "./environment.ts";
 import { BIOME_FLAGS } from "./lint-scope/biome-run.ts";
 import { type DrawnScope, drawnScope } from "./lint-scope/drawn-scope.ts";
 import { mainBase } from "./lint-scope/main-changes.ts";
@@ -100,9 +101,9 @@ function reviewScope(scope: DrawnScope): ReviewScope {
   return { kind: "affected", workspaces: [...workspaces], paths: sources, units };
 }
 
-/** Called after the frozen install: drawing the scope needs the workspace's TypeScript. */
-async function affectedPlan(root: string): Promise<Plan | undefined> {
-  const drawn = await drawnScope(root);
+/** Called after the frozen install: drawing the scope needs the workspace's TypeScript. It is drawn in `env`. */
+async function affectedPlan(root: string, env: Environment): Promise<Plan | undefined> {
+  const drawn = await drawnScope(root, { env });
   if (drawn.kind === "undrawn") {
     throw new Error(drawn.why);
   }

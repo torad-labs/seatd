@@ -9,11 +9,12 @@ import { framedWire, parseWireLine, wireObject } from "./translator-wire.policy.
 function messageFrame(
   sessionId: string,
   message: { readonly role: "assistant" | "user"; readonly content: readonly unknown[] },
-  options: { readonly uuid: string },
+  options: { readonly uuid: string; readonly toolResult?: Fields | undefined },
 ): string {
   return framedWire(
     wireObject([
       ["type", message.role],
+      ["tool_use_result", options.toolResult],
       ["message", message],
       ["parent_tool_use_id", null],
       ["uuid", options.uuid],
@@ -49,7 +50,7 @@ function toolUseFrame(
 function toolResultFrame(
   sessionId: string,
   result: { readonly call: string; readonly text: string; readonly isError: boolean },
-  options: { readonly uuid: string },
+  options: { readonly uuid: string; readonly toolResult?: Fields | undefined },
 ): string {
   return messageFrame(
     sessionId,

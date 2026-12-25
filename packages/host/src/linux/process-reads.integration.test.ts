@@ -129,7 +129,7 @@ function openFilesTests(): void {
       }
       expect(read.value.descriptors).toBe(TABLE_ENTRIES);
       expect(
-        read.value.files.map((file) => [file.descriptor, file.isWritable, file.path.split("/").at(-1)]),
+        read.value.files.map((file) => [file.descriptor, file.isWritable, file.path?.split("/").at(-1)]),
       ).toEqual([
         [LOG, true, "log"],
         [NOTES, false, "notes"],

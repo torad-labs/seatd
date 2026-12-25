@@ -147,7 +147,8 @@ class ProcessRecorder {
     } else {
       const below = this.#below.get(event.pid);
       if (below !== undefined) {
-        // It is no longer what it was, and what it became had gone before it could be read.
+        // It is no longer what it was, and what it became may have gone before it could be read. A new program does not
+        // change the folder, so one the host does not say, as of `sudo`, is still the last one it said.
         below.command = event.command ?? "";
         below.workDir = event.workDir ?? below.workDir;
         below.at = event.at ?? this.#run.timer.now();

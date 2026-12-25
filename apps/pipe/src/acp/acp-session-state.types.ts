@@ -9,11 +9,17 @@ import type { LiveSession } from "./acp-open.service.ts";
  * server, and the wakeup coordinator's hooks.
  */
 
-/** The last `tools/list` this session's loopback answered `agy` for a relayed server: when, and each tool's size. */
-interface RelayedListing {
-  readonly at: number;
-  /** The server's tool list as the loopback served it to this `agy`. */
+/** A server's tools, page by page. */
+interface ToolListing {
+  /** The page it began with, which says whose listing it is: a later page only adds to it. */
+  readonly firstPage: JsonRecord;
+  /** The tools of every page. */
   readonly toolsListResult: JsonRecord;
+}
+
+/** What this session's loopback last listed to `agy` of a relayed server's tools, and when. */
+interface RelayedListing extends ToolListing {
+  readonly at: number;
 }
 
 type PendingPermission =
@@ -95,4 +101,12 @@ interface WakeupCoordinator extends WakeupHooks {
   close(): void;
 }
 
-export type { PendingMcpCall, PendingPermission, RelayedListing, WaitingAsk, WakeupCoordinator, WakeupHooks };
+export type {
+  PendingMcpCall,
+  PendingPermission,
+  RelayedListing,
+  ToolListing,
+  WaitingAsk,
+  WakeupCoordinator,
+  WakeupHooks,
+};

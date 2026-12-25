@@ -14,7 +14,8 @@ export interface CapacityReading {
 
 /**
  * `available`: a spawn would be admitted now. `full`: the deadline came first, or a deadline of 0 only looked.
- * `hasWaited` says whether the caller was held. `dropped`: the caller's connection closed, and no one hears it.
+ * `hasWaited` says whether the caller was held, or waited to its deadline for the host's answer. `dropped`: the
+ * caller's connection closed, and no one hears it.
  * `quiesced`: the daemon quiesced for its restart, which takes no spawn, so the caller asks the next daemon.
  */
 export type CapacityWaitOutcome =
@@ -27,7 +28,7 @@ export type CapacityWaitOutcome =
   | { readonly kind: "quiesced" };
 
 export interface CapacityWaitRequest {
-  /** How long the caller is held at most; 0 only looks. */
+  /** How long the caller waits at most, from its arrival; 0 only looks. */
   readonly timeoutMs: number;
   /** Aborts when the caller's connection closes, which lets the caller go. */
   readonly connectionLost?: AbortSignal | undefined;

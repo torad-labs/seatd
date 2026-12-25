@@ -9,7 +9,7 @@ import { cancelInput } from "./managed-cancellation.service.ts";
 import { liveEpisode } from "./managed-observation.service.ts";
 import { createTaskManager, type Mutation } from "./task.service.ts";
 import { BUDGET_EXHAUSTED } from "./task-accounting.policy.ts";
-import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
+import type { ManagedDeps, StoredTask, TaskStore } from "./task-store.port.ts";
 
 type Reply = ParseResult<JsonObject>;
 type Action = Extract<ManagedRequest, { op: "action" }>;
@@ -164,21 +164,21 @@ async function finish(ctx: Context, request: Work): Promise<Reply> {
   const { store } = ctx;
   const { id, attempt, episode } = request;
   const saved = store.get(id);
-  const task = saved?.task;
-  if (task === undefined || task.attempt !== attempt || !matchesEpisode(ctx, task, episode)) {
+  if (saved === undefined || saved.task.attempt !== attempt || !matchesEpisode(ctx, saved.task, episode)) {
     return refuse("unknown or stale work fence");
   }
+  const { task } = saved;
   const record = byEpisode(ctx, task.seatId);
   if (record !== undefined && formatPrincipal(record.owner) !== formatPrincipal(ctx.caller)) {
     return DENIED;
   }
-  if (saved?.isArchived === true) {
+  if (saved.isArchived) {
     return replayWork(request, task);
   }
   if (record?.cancelling !== undefined && (request.op !== "cancel" || record.cancelling !== workId(task))) {
     return refuse("worker is cancelling");
   }
-  return await settleWork(ctx, request, { record, task });
+  return await settleWork(ctx, request, { record, saved });
 }
 function replayWork(request: Work, task: FleetTask): Reply {
   if (
@@ -193,14 +193,15 @@ function replayWork(request: Work, task: FleetTask): Reply {
 async function settleWork(
   ctx: Context,
   request: Work,
-  input: { record: Registration | undefined; task: FleetTask },
+  input: { record: Registration | undefined; saved: StoredTask },
 ): Promise<Reply> {
-  const { record, task } = input;
+  const { record, saved } = input;
+  const { task, revision } = saved;
   const { deps, store } = ctx;
   const { id } = request;
   // A workflow archives evidence in its own graph. This is not a fleet verification.
   if (request.op === "archive" && record !== undefined && task.state === "reported") {
-    store.save(task, "archived");
+    store.save(task, "archived", { revision });
     deps.note("archive", id);
     return ok({ task });
   }

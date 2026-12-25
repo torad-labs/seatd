@@ -88,6 +88,29 @@ test("a failed open closes the agent it started, and the next turn starts agy ag
   expect(healthy.calls.filter((call) => call.method === "prompt")).toHaveLength(1);
 });
 
+test("an agy killed in the middle of its answer is said to have been killed, not to want a sign-in", async () => {
+  const agy = createFakeAgy((method, _params, self) => {
+    if (method === "prompt") {
+      self.emit(
+        updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "half an" } }),
+      );
+      return waitUntil(() => self.isHeard(), "the words heard").then(() => ({ kind: "ended" }));
+    }
+    return { kind: "result", result: ROSTER_RESULT };
+  });
+  const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy });
+  const stdin = createLineStream();
+  const running = runAcpSession(harness.deps, stdin.iterable);
+  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "First" } });
+  await waitUntil(() => resultsOf(harness.emitted).length === 1);
+  stdin.end();
+  await running;
+
+  const said = JSON.stringify(resultsOf(harness.emitted));
+  expect(said).toContain("killed");
+  expect(said).not.toContain("signed in");
+});
+
 test("an SDK MCP call agy was waiting on is answered when agy dies mid-turn", async () => {
   let forward: SdkMessageForwarder | undefined;
   let isCallSettled = false;

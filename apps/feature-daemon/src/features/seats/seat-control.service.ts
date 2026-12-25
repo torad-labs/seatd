@@ -3,14 +3,16 @@ import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import { ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { SeatExit, SeatGone, SeatRunsDaemon, SeatSignal } from "./seat.types.ts";
+import type { SeatExit, SeatGone, SeatLifecycleEvent, SeatRunsDaemon, SeatSignal } from "./seat.types.ts";
 import { isLedByDaemon, type SeatCore, type SeatGeneration } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
 import { liveRuntime } from "./seat-input.service.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
 import { signalLeaderLife } from "./seat-leader-life.service.ts";
+import { killedByHandle } from "./seat-leader-stop.service.ts";
 import type { ScopeStopOutcome } from "./seat-scopes.port.ts";
 import { seatGone, seatRunsDaemon } from "./seat-state-view.policy.ts";
+import { settleAnsweredKill } from "./seat-unreported-kill.service.ts";
 
 /** Runs `use` on the seat's live process, or answers that the seat is gone. */
 function withLiveProcess(
@@ -73,12 +75,17 @@ async function exitSeenWithin(generation: SeatGeneration, child: SeatProcess): P
   }
 }
 
+/**
+ * Stops the episode's own process: through its handle, or where that confirms nothing, by its recorded life. Either is
+ * that very process, so a Stop never reaches another, and one a silent holder may still act on later is not answered as
+ * undelivered while the daemon can deliver it itself.
+ */
 async function stopBoundProcess(generation: SeatGeneration, child: SeatProcess): Promise<EpisodeStop> {
   const { runtime } = generation;
   if (child.stopExact === undefined || runtime.exactStop !== undefined) {
     return NOT_STOPPED;
   }
-  const delivery = child.stopExact(generation.core.deps.clock).catch((error: unknown) => {
+  const delivery = killedByHandle(generation, child).catch((error: unknown) => {
     generation.core.deps.logger.warn("exact Stop was not confirmed", { seat: generation.seat, error });
     return false;
   });
@@ -87,7 +94,9 @@ async function stopBoundProcess(generation: SeatGeneration, child: SeatProcess):
   try {
     delivered = await delivery;
     if (delivered === true && liveRuntime(generation.core, generation.seat) === runtime) {
-      dispatch(generation, { kind: "killRequested", isAlreadyDelivered: true });
+      const onEvent = (event: SeatLifecycleEvent): void => dispatch(generation, event);
+      onEvent({ kind: "killRequested", isAlreadyDelivered: true });
+      settleAnsweredKill(generation, onEvent);
     }
   } finally {
     runtime.exactStop = undefined;
@@ -166,8 +175,9 @@ export function forgetExitedSeat(core: SeatCore, seat: SeatName): boolean {
 }
 
 /**
- * Stop this live episode through a host-owned scope or its process handle. A scope implemented by scanning PIDs,
- * a PID-only process, and a lost holder acknowledgement cannot confirm delivery. None falls back to a seat name.
+ * Stop this live episode through a host-owned scope or its own process. A scope implemented by scanning PIDs, a PID-only
+ * process, and a lost holder acknowledgement of a process whose life the host cannot name cannot confirm delivery. None
+ * falls back to a seat name.
  * A scope's acknowledgement says the scope stopped and nothing of its leader's exit, so it answers none. A process
  * handle answers the exit it reported, when it did.
  */
@@ -198,7 +208,7 @@ export async function killEpisode(core: SeatCore, episode: EpisodeId): Promise<E
 }
 
 /**
- * Resolves once the kill is issued and, for a scoped seat, its first scope stop has answered. With an
+ * Resolves once the kill is issued and its first stop has answered. With an
  * `episodeLabel`, the seat is killed only if its current generation was spawned under exactly that label. A seat led by
  * this daemon itself is refused, with nothing of it stopped.
  */

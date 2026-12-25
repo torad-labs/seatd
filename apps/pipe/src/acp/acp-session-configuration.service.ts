@@ -7,6 +7,7 @@ import { describeError } from "./acp-error.policy.ts";
 import { flagWriteOf } from "./acp-flag-settings.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
+import { permissionListingOf } from "./acp-permission-listing.policy.ts";
 import { folderPlacesOf } from "./acp-permission-rules.policy.ts";
 import { launchRulesOf, permissionScopeOf, permissionsRefusalOf } from "./acp-permission-scope.policy.ts";
 import { settingsRefusalOf } from "./acp-refusal-names.policy.ts";
@@ -183,6 +184,10 @@ async function apply(state: AcpSessionState, requestId: string, request: JsonRec
     await handleSetModelControl(state, requestId, request);
   } else if (subtype === "apply_flag_settings") {
     await handleApplyFlagSettings(state, requestId, request);
+  } else if (subtype === "list_permission_rules") {
+    const { cwd, launch } = state.deps;
+    const listing = permissionListingOf(state.permissionScope, { cwd, addDirs: launch.addDirs });
+    state.deps.writeLine(controlOk(requestId, listing));
   } else {
     const { currentModel: model, currentEffort: effort, permissionMode } = state;
     state.deps.writeLine(

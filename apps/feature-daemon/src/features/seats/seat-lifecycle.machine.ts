@@ -183,35 +183,20 @@ function vanishFromLive(state: StateOf<"live">): SeatTransition {
   };
 }
 
-/** How a kill stops the seat: the scope when it has one, else SIGKILL on the process. */
-function stopEffectFor(scope: ScopeName | undefined): SeatEffect {
-  if (scope === undefined) {
-    return { kind: "killProcess" };
-  }
-  return { kind: "stopScope", scope, attempt: 1 };
-}
-
-/** A scoped seat's kill has made its first stop attempt; a scopeless seat's has made none. */
-function firstStopAttempts(scope: ScopeName | undefined): 0 | 1 {
-  if (scope === undefined) {
-    return 0;
-  }
-  return 1;
-}
-
 /**
- * Kill and hard-cap share one path: stop the scope, or SIGKILL a scopeless seat; revoke. A hard cap stamps its
- * truncation at once, since it is the reason the seat is ending. A kill stamps nothing: asking is not a kill that
- * landed, so `killed` waits for proof, a stop that ended the scope or a SIGKILL exit, or is stamped now when the
- * process's own handle already confirmed the Stop.
+ * Kill and hard-cap share one path: stop the seat's scope and leader; revoke. A hard cap stamps its truncation at once,
+ * since it is the reason the seat is ending. A kill stamps nothing: asking is not a kill that landed, so `killed` waits
+ * for proof, a stop that ended the seat or a SIGKILL exit. A Stop by episode already delivered is that proof and that
+ * first stop, so it is stamped now and nothing is asked again.
  */
 function killFromLive(
   state: StateOf<"live">,
   options: { stamp: SeatEffect | undefined; isAlreadyDelivered?: boolean | undefined },
 ): SeatTransition {
   const effects: SeatEffect[] = [];
-  if (options.isAlreadyDelivered !== true) {
-    effects.push(stopEffectFor(state.scope));
+  const isAlreadyDelivered = options.isAlreadyDelivered === true;
+  if (!isAlreadyDelivered) {
+    effects.push({ kind: "stopScope", scope: state.scope, attempt: 1 });
   }
   if (options.stamp !== undefined) {
     effects.push(options.stamp);
@@ -223,8 +208,8 @@ function killFromLive(
       seat: state.seat,
       pid: state.pid,
       scope: state.scope,
-      scopeStopAttempts: firstStopAttempts(state.scope),
-      isScopeStopConfirmed: false,
+      scopeStopAttempts: 1,
+      isScopeStopConfirmed: isAlreadyDelivered,
       isScopeStopOutdated: false,
       isStamped: options.stamp !== undefined,
       scopeStops: state.scopeStops,
@@ -245,7 +230,7 @@ function replacedFromLive(state: StateOf<"live">, event: EventOf<"leaderReplaced
   };
 }
 
-/** The stamp a kill request writes at once: `killed` only when the process's own handle already confirmed the Stop. */
+/** The stamp a kill request writes at once: `killed` only when a Stop by episode was already delivered. */
 function killStampFor(event: EventOf<"killRequested">): SeatEffect | undefined {
   if (event.isAlreadyDelivered === true) {
     return { kind: "stampEpisode", reason: "killed", cause: undefined };

@@ -257,7 +257,7 @@ in a consulted pair are refused.
 
 | Token | Where | Scope |
 |---|---|---|
-| Host | `<root>/host.token` (0600) | Every verb on every seat. Regenerated at each daemon start. |
+| Host | `<root>/host.token` (0600) | Every verb on every seat, except `fleetCurrent`, which answers only a seat's own token. Regenerated at each daemon start. |
 | Role | `<root>/<role>.token` for each configured role | Every core verb on every seat. Regenerated at each start. |
 | Seat | `SEATD_SEAT_TOKEN` inside the seat | Names the seat as the caller; every core verb on every seat. Survives daemon restarts for holder-backed seats. |
 | Attach | Minted with `attach_token_mint` | One authenticated connection to one seat. Present it within 60 s of minting by default; that deadline does not end an established connection. Allowed verbs: `attach`, `readScreen`, `write`, `resize`, `watch`, `watchResize`, `activityHistory`. Give it only to someone allowed to type into and resize that seat. |
@@ -367,6 +367,7 @@ Treat unknown codes as a generic refusal and always keep the `reason`.
 | A seat slot | [`waitCapacity`](cli-reference.md#wait) (requires `capacity-wait`) |
 | Host memory | [`waitMemory`](#waiting-for-host-memory) (requires `memory-wait`) |
 | Fleet management | [`fleet`](cli-reference.md#fleet), `fleetMeter` (registered launchers only; requires `fleet-v1`) |
+| A seat's own assignment | [`fleetCurrent`](cli-reference.md#fleet-current) (a seat's own token only; requires `fleet-current-v1`) |
 | Isolated environments | [`attemptLeases`](cli-reference.md#attempt-leases) (local host only; requires `attempt-leases-v1`) |
 | Local host extension | [`taskSignals`](cli-reference.md#task-signals) (requires `task-signals-v1`) |
 
@@ -498,7 +499,8 @@ exit reads as the stop it is, and `result` is where its Done is read.
 
 A launch at the seat ceiling is refused `BACKEND_DENIED` with a reason that begins `SEAT_CAPACITY_EXHAUSTED:`. Rather
 than retrying on a timer, wait for a slot with `waitCapacity` (capability `capacity-wait`). It names no seat and takes
-only `timeoutMs`, from 0 to `MAX_WAIT_MS` (300000, the default); 0 only looks:
+only `timeoutMs`, from 0 to `MAX_WAIT_MS` (300000, the default), counted from when the call arrives; 0 only looks, and
+answers from the count seatd has:
 
 ```json
 {"verb":"waitCapacity","args":{"timeoutMs":60000}}
@@ -506,10 +508,11 @@ only `timeoutMs`, from 0 to `MAX_WAIT_MS` (300000, the default); 0 only looks:
 ```
 
 The daemon answers by its own admission test, at once when a spawn would be admitted now, otherwise when a slot
-opens; `state` is `full` when the deadline came first. `waited` says whether the caller was held, and `waiters` how many
-other callers were held as it answered. It is a hint, not a reservation: one opening answers every caller, and the next
-spawn decides. Ask again on `full`, as `seatd wait --capacity` does in rounds; close the connection to stop waiting, and
-the daemon keeps nothing for the caller. A daemon without the capability does not know the verb, so check `hello`
+opens; `state` is `full` when the deadline came first. A host slow to list an earlier daemon's scopes does not hold the
+answer past the deadline: the count is then the last known, and `survivorsKnown` is `false` when no listing has answered
+yet. `waited` says whether the caller was held, and `waiters` how many other callers were held as it answered. It is a
+hint, not a reservation: one opening answers every caller, and the next spawn decides. Ask again on `full`, as
+`seatd wait --capacity` does in rounds; close the connection to stop waiting, and the daemon keeps nothing for the caller. A daemon without the capability does not know the verb, so check `hello`
 first. At a quiesce for a restart every held caller is refused `BACKEND_DENIED`, `server is quiesced — not accepting
 new frames`, as any verb after it is; ask the next daemon once it serves. See [Waiting for a seat slot](architecture.md#waiting-for-a-seat-slot) for what releases a caller.
 
@@ -614,6 +617,16 @@ Use live seat counts for current decisions; `interventions` is bounded history, 
 when counting independently checked commits. Never infer a check by matching `verifier` text.
 Use the typed `FleetRequest` mutations with the id and attempt returned by the daemon. The companion
 `fleetMeter` verb is for a registered pipe launcher, not a source of assignment or verification authority.
+
+**A seat's own assignment** (`fleet-current-v1`) is read with `client.call("fleetCurrent", { args: { version: 1 }, read:
+readFleetCurrentReply })`, with the reader from `@seatd/protocol/fleet-current`. Only a seat presenting its own token may
+call it; the host, a role and an attach token hear `PRINCIPAL_DENIED` before the arguments are read, and `{version: 1}`
+is the only accepted request. The reply is `{version: 1, current}`, `current` holding the eleven allowlisted fields of the
+[CLI result](cli-reference.md#fleet-current), or `BACKEND_DENIED` when the seat has no active assignment. It is a read:
+nothing is sent, written or woken, and no change is pushed, so re-read it after a compaction or a long wait. Never
+cache it as proof of ownership: `id`, `seatId` and `attempt` pin the view to the claim that was read.
+Compare `revision` only within those pins. It survives restart and advances even when `updatedAt` does not.
+`failedCount` is the failed or cancelled subset of `pendingCount`, not an additional blocker count.
 
 `doctor`, `wait`, `inbox` and `legacy` are CLI compositions, not verbs. For exact wire shapes, use the
 `parseArguments` and `readResult` functions in `packages/protocol/src/verbs.ts`. Names can differ from CLI flags and
@@ -722,7 +735,8 @@ seatd --json deliveryStatus "$message_id"
   `null` for a typed-route message whose seat is not running, which seatd cannot then tell from a pipe seat's. These
   messages are not in `seatd inbox pending`, which lists only the turn inbox.
 - A valid repeat with the same recipient and `--idempotency-key` returns the original id and current state (blank
-  text or a blank key is refused before deduplication).
+  text or a blank key is refused before deduplication). seatd keeps a keyed message for good; one without a key is
+  forgotten 30 days after it is over, and `deliveryStatus` then answers that its id is unknown.
 - Limits count UTF-8 bytes after JSON escaping (excluding quotes): 1,024 for the key, 65,536 for the stored text
   including any stamp.
 
@@ -851,12 +865,16 @@ The following checklist summarizes how to teach an agent to drive seatd instead 
 file, `skill/SKILL.md`, follows the same outline.) Cover:
 
 - **Seeing what is running**: `list`, `status` (and how to read `activity.state` and its evidence), `readScreen`,
-  `capture`, `seatInfo`, `attach --read-only`, `subscribe`.
+  `capture`, `seatInfo`, `attach --read-only`, `subscribe`. Resolve the run with `resolve` and use `wait` for activity,
+  not task completion.
 - **Starting seats**: `seat --name ... --detach` for any command; `declare` + `start` for agent sessions that must
   return after a restart; `spawn` JSON for programs; `resume`; groups for shared budgets.
 - **Naming**: readable `<project>-<worktree>-<purpose>` names, no hashes or timestamps, `--work` labels to group
   related seats in `list`.
-- **Talking to seats**: `sendMessage` for agent-to-agent messages, `type --paste --enter -` for multi-line text,
+- **Tracking work**: `fleet current` for a worker's own assignment. A report or host-only `task-signals` event is not
+  verified Fleet evidence.
+- **Talking to seats**: use one route. Keep peer messages on the existing peer transport, not the turn inbox.
+  Use `inbox send` for authorized app or human turns, `sendMessage` for seat messages, `type --paste --enter -` for terminal text,
   `sendKeys` / `sendKey` / `interrupt`, `submit-draft` to read text already waiting in a seat's input box and, once you decide that exact text should go,
   submit it with `--draft <id>`, and `resize`.
 - **Stopping**: `stop` keeps the declaration; `undeclare` forgets it.

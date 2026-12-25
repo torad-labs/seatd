@@ -39,21 +39,55 @@ function linesFrom(
   return { lines, end: range.from + lastNewline + 1 };
 }
 
+/** The byte after the first newline at or past `from`, read in bounded steps; undefined when none is there yet. */
+function pastNextNewline(
+  descriptor: number,
+  at: { readonly from: number; readonly size: number },
+): number | undefined {
+  const { size } = at;
+  for (let { from } = at; from < size; from += MAX_READ_BYTES) {
+    const newline = readRange(descriptor, { from, to: Math.min(size, from + MAX_READ_BYTES) }).indexOf(
+      NEWLINE_BYTE,
+    );
+    if (newline >= 0) {
+      return from + newline + 1;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The next step of whole lines from `from`, and where the read after it starts: `from` itself while no whole line is
+ * there. A line longer than a step holds no name entry, which is short, so it is passed over once its newline is
+ * written; until then it waits, as any line still being written does.
+ */
+function nextLinesFrom(
+  descriptor: number,
+  at: { readonly from: number; readonly size: number },
+): { readonly lines: readonly string[]; readonly end: number } {
+  const { from, size } = at;
+  const read = linesFrom(descriptor, { from, to: Math.min(size, from + MAX_READ_BYTES) });
+  if (read.end > from) {
+    return read;
+  }
+  const next = pastNextNewline(descriptor, { from: from + MAX_READ_BYTES, size });
+  if (next === undefined) {
+    return read;
+  }
+  return linesFrom(descriptor, { from: next, to: Math.min(size, next + MAX_READ_BYTES) });
+}
+
 /** The first read starts at a line's start: the byte after the last newline before the window, or the file's start. */
 function firstStartOf(
   descriptor: number,
   options: { readonly size: number; readonly window: number },
 ): number {
-  const start = Math.max(0, options.size - options.window);
+  const { size } = options;
+  const start = Math.max(0, size - options.window);
   if (start === 0) {
     return 0;
   }
-  const head = readRange(descriptor, { from: start - 1, to: Math.min(options.size, start + MAX_READ_BYTES) });
-  const newline = head.indexOf(NEWLINE_BYTE);
-  if (newline < 0) {
-    return options.size;
-  }
-  return start + newline;
+  return pastNextNewline(descriptor, { from: start - 1, size }) ?? size;
 }
 
 /** What the reads know of each file: where each was read to, and which first reads began past its start. */
@@ -84,7 +118,7 @@ function readNewLines(
           cut.delete(path);
         }
       }
-      const read = linesFrom(descriptor, { from, to: Math.min(size, from + MAX_READ_BYTES) });
+      const read = nextLinesFrom(descriptor, { from, size });
       offsets.set(path, read.end);
       return read.lines;
     });
@@ -97,37 +131,19 @@ function readNewLines(
   }
 }
 
-/** The byte after the next newline at or past `from`, or the file's size when none is left; read in bounded steps. */
-function pastNextNewline(descriptor: number, at: { readonly from: number; readonly size: number }): number {
-  const { size } = at;
-  for (let { from } = at; from < size; from += MAX_READ_BYTES) {
-    const newline = readRange(descriptor, { from, to: Math.min(size, from + MAX_READ_BYTES) }).indexOf(
-      NEWLINE_BYTE,
-    );
-    if (newline >= 0) {
-      return from + newline + 1;
-    }
-  }
-  return size;
-}
-
-/** The whole lines from `from` to the file's end that hold `needle`, read in bounded steps. */
-function holdingFrom(
+/** The whole lines from the file's start to its end that hold `needle`, read in bounded steps. */
+function linesHoldingIn(
   descriptor: number,
-  scan: { readonly from: number; readonly size: number; readonly needle: string },
+  scan: { readonly size: number; readonly needle: string },
 ): readonly string[] {
   const { size, needle } = scan;
   const holding: string[] = [];
-  let { from } = scan;
-  while (from < size) {
-    const read = linesFrom(descriptor, { from, to: Math.min(size, from + MAX_READ_BYTES) });
+  let from = 0;
+  let read = nextLinesFrom(descriptor, { from, size });
+  while (read.end > from) {
     holding.push(...read.lines.filter((line) => line.includes(needle)));
-    // A line longer than a step holds no name entry, which is short, so it is passed over to its newline.
-    if (read.end === from) {
-      from = pastNextNewline(descriptor, { from, size });
-    } else {
-      ({ end: from } = read);
-    }
+    ({ end: from } = read);
+    read = nextLinesFrom(descriptor, { from, size });
   }
   return holding;
 }
@@ -141,7 +157,7 @@ function readLinesHolding(path: string, needle: string): readonly string[] | und
       if (!stat.isFile()) {
         return;
       }
-      return holdingFrom(descriptor, { from: 0, size: stat.size, needle });
+      return linesHoldingIn(descriptor, { size: stat.size, needle });
     });
   } catch (error) {
     if (codeOf(error) === "ENOENT") {

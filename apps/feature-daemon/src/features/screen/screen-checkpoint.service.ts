@@ -178,20 +178,25 @@ export function restoreScreen(
       seat,
       error: String(error),
     });
-    replaceWithFreshEngine(runtime, entry, replayEndSize(replay));
     entry.isTruncated = true;
+    replaceWithFreshEngine(runtime, entry, replayEndSize(replay));
   }
   armSyncDeadline(runtime, entry);
   markRevisionDirty(runtime, seat);
   markDirty(runtime, seat);
 }
 
-/** Resets a seat's open screen engine in place at its current size, preserving watchers and waiters. */
+/**
+ * Resets a seat's open screen engine in place at its current size, preserving watchers and waiters. What the seat drew
+ * before is gone from it, so it reads as truncated and draws no checkpoint until a whole replay rebuilds it.
+ */
 export function resetScreen(runtime: ScreenRuntime, seat: SeatName): void {
   const entry = runtime.screens.get(seat);
   if (entry === undefined) {
     return;
   }
+  // Marked first: when no new engine can be made, the old one stays, and what it holds is incomplete too.
+  entry.isTruncated = true;
   replaceWithFreshEngine(runtime, entry, entry.size);
   markRevisionDirty(runtime, seat);
   markDirty(runtime, seat);

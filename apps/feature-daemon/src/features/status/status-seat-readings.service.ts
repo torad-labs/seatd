@@ -1,4 +1,3 @@
-import type { TranscriptModelOutput } from "#kernel/model-output.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { ReadingCache } from "./reading-cache.service.ts";
 import type {
@@ -47,14 +46,8 @@ function versionOf(process: StatusProcessSnapshot): string {
 }
 
 // Only policy-authored reasons are safe to share. Adapter diagnostics can contain host details.
-function readingOf(
-  { state, source, observedAt, evidence }: StatusActivity,
-  model: TranscriptModelOutput | undefined,
-): StatusReading {
-  let reading: StatusReading = { state, source, at: observedAt };
-  if (model !== undefined) {
-    reading = { ...reading, model };
-  }
+function readingOf({ state, source, observedAt, evidence }: StatusActivity): StatusReading {
+  const reading: StatusReading = { state, source, at: observedAt };
   if (state === "unknown") {
     return { ...reading, uncertainty: evidence.reason };
   }
@@ -87,7 +80,7 @@ async function readActivityNow(
     return { process: processSnapshot, activity: undefined, hasChangedScope };
   }
   const activity = activityOf(processSnapshot.hasExited, observation);
-  deps.readings?.noted(seat, readingOf(activity, observation.model));
+  deps.readings?.noted(seat, readingOf(activity));
   return { process: processSnapshot, activity, hasChangedScope };
 }
 

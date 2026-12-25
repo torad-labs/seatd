@@ -90,6 +90,8 @@ interface CorePayloads {
   interruptAcknowledged: { turn: string };
   promptOpened: PromptIdentity & {
     owner: string;
+    /** The subagent that asks, whose prompt may outlive the turn; absent for one of the turn's own. */
+    agent?: string;
     delegate?: string;
     capability?: string;
     tool?: string;

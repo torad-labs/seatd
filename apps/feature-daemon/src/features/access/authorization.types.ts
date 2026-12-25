@@ -10,6 +10,8 @@ import type { SeatName } from "#kernel/seat-name.ts";
 export type CallAccess =
   /** The host alone, so never an attach principal either. */
   | { readonly callers: "hostOnly"; readonly attach: "never" }
+  /** A running seat alone, by its own token: the verb answers about its caller, and no other principal is a seat. */
+  | { readonly callers: "seatOnly"; readonly attach: "never" }
   /**
    * The host, every configured role and every seat, on any seat. `ownSeat`: an attach principal may call it on
    * its own seat too. `never`: an attach principal may not call it.
@@ -31,6 +33,8 @@ export interface AuthorizationRequest {
 export type Denial =
   /** PRINCIPAL_DENIED: a role or a seat called a verb open to the host alone. */
   | "hostOnly"
+  /** PRINCIPAL_DENIED: the host or a role called a verb that answers a seat about itself. */
+  | "seatOnly"
   /** PRINCIPAL_DENIED: an attach principal called a verb outside its set. */
   | "outsideAttachVerbs"
   /** PRINCIPAL_DENIED: an attach principal addressed a seat other than its own. */

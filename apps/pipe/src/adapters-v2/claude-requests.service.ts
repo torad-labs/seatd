@@ -18,8 +18,11 @@ interface Card {
   input: Fields;
   callFingerprint: string;
   id: string;
+  /** Asked by a subagent, which may go on after the turn that started it. */
+  isAgents: boolean;
 }
 function promptDetailsOf(request: Fields): {
+  readonly agent?: string;
   readonly tool?: string;
   readonly title?: string;
   readonly callFingerprint: string;
@@ -44,6 +47,7 @@ function promptDetailsOf(request: Fields): {
     "hex",
   );
   return {
+    ...(isName(request.agent_id) && { agent: request.agent_id }),
     ...(tool !== undefined && { tool }),
     ...(title !== undefined && { title }),
     callFingerprint,
@@ -136,6 +140,7 @@ class ClaudeRequests {
       input: clonedInput,
       callFingerprint: details.callFingerprint,
       id: fact.id,
+      isAgents: details.agent !== undefined,
     });
     return [fact];
   }
@@ -160,8 +165,15 @@ class ClaudeRequests {
     }
     return [this.settle(card, { outcome })];
   }
-  clear(outcome: "withdrawn" | "lost"): AdapterFact[] {
-    return [...this.cards.values()].flatMap((card) => this.withdraw(card, outcome));
+  /** The turn ended, and with it what it asked. What a subagent asked waits on, until it is answered or cancelled. */
+  endTurn(): AdapterFact[] {
+    return [...this.cards.values()]
+      .filter((card) => !card.isAgents)
+      .flatMap((card) => this.withdraw(card, "withdrawn"));
+  }
+  /** The program is gone, and nothing it asked can be answered. */
+  lost(): AdapterFact[] {
+    return [...this.cards.values()].flatMap((card) => this.withdraw(card, "lost"));
   }
   // Output may withdraw a card before the OS completes its caller's write. Settle it exactly once, on the
   // result of that write; never make the output reader wait for the input pipe to drain.

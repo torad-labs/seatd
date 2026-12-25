@@ -35,6 +35,9 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS cursors(
     run TEXT NOT NULL REFERENCES runs(id), source TEXT NOT NULL,
     seq INTEGER NOT NULL, offset INTEGER NOT NULL, PRIMARY KEY(run, source));
+  CREATE TABLE IF NOT EXISTS endings(run TEXT PRIMARY KEY, at INTEGER NOT NULL);
+  INSERT OR IGNORE INTO endings
+    SELECT id, CAST(strftime('%s','now') AS INTEGER) * 1000 FROM runs WHERE status<>'running';
   PRAGMA user_version = 1;`;
 
 const LONG_WAIT_MS = 20_000;
@@ -109,8 +112,27 @@ class WorkflowStore implements Disposable {
           run.status,
           JSON.stringify(run),
         ]);
+        this.#noteEnd(run);
       })
       .immediate();
+  }
+
+  /** When a run finished. It outlives the run, whose steps' keys are made of its ID, so no other run gets that ID. */
+  #noteEnd(run: Graph): void {
+    if (run.status !== "running") {
+      this.db.run("INSERT OR IGNORE INTO endings VALUES (?,?)", [run.id, Date.now()]);
+    }
+  }
+
+  /** Whether a run had this ID and has been removed. */
+  isRemoved(id: string): boolean {
+    return (
+      this.db
+        .query<{ run: string }, [string]>(
+          "SELECT run FROM endings WHERE run=? AND run NOT IN (SELECT id FROM runs)",
+        )
+        .get(id) !== null
+    );
   }
 
   scheduled(): string[] {
@@ -151,6 +173,7 @@ class WorkflowStore implements Disposable {
           id,
         ],
       );
+      this.#noteEnd(current);
       return current;
     });
     const result = run.immediate();

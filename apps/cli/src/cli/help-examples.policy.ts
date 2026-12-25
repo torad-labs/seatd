@@ -50,7 +50,7 @@ const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
     ["rename", "demo", "builder", "--json"],
   ],
   fleet: [
-    ["fleet", "attention"],
+    ["fleet", "current", "--json"],
     ["fleet", "assign", "build", "worker", "release", "ci", "--budget-tokens", "5000"],
     ["fleet", "watch", "--follow", "--json"],
   ],

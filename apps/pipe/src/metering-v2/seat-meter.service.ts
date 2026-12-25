@@ -1,12 +1,11 @@
 import type { AdapterCatalog, AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
-import { validateMeterFact } from "./fleet-meter.policy.ts";
+import { type MeterCoreFact, validateMeterFact } from "./fleet-meter.policy.ts";
 import type { AttemptMeterTotals } from "./fleet-meter.types.ts";
 import {
   applyPrompt,
   applyUsage,
   attemptTotals,
   deltaOf,
-  isWaiting,
   leaveProgram,
   type MutableAttempt,
   newAttempt,
@@ -21,6 +20,8 @@ class SeatMeter {
   readonly #attempt: MutableAttempt = newAttempt({ attemptId: "seat", owner: "seat" });
   /** The last total of the running count. A total of another scope begins the count again, and none goes back. */
   readonly #baselines = new Map<string, number>();
+  /** The open prompts the conversation itself asked. A subagent's may outlive the turn, so it is none of them. */
+  readonly #turnPrompts = new Set<string>();
   #scope: string | undefined;
   #generation = 0;
 
@@ -28,8 +29,9 @@ class SeatMeter {
     this.#catalog = catalog;
   }
 
-  get isWaiting(): boolean {
-    return isWaiting(this.#attempt);
+  /** Whether the conversation itself waits on a person, which keeps its turn open. */
+  get isTurnWaiting(): boolean {
+    return this.#turnPrompts.size > 0;
   }
 
   /** Another program runs: what the one before it still asked is over, and its window is not the new one's. */
@@ -37,6 +39,7 @@ class SeatMeter {
     if (generation > this.#generation) {
       this.#generation = generation;
       this.#baselines.clear();
+      this.#turnPrompts.clear();
       leaveProgram(this.#attempt, at);
     }
   }
@@ -53,6 +56,7 @@ class SeatMeter {
     } else if (fact.name === "turnEnded") {
       this.#attempt.turnsEnded += 1;
     } else if (fact.name === "promptOpened" || fact.name === "promptSettled") {
+      this.#noteTurnPrompt(fact);
       applyPrompt(this.#attempt, fact, at);
     } else if (fact.name === "usage") {
       const { mode, scope } = fact.payload;
@@ -61,6 +65,14 @@ class SeatMeter {
         this.#baselines.clear();
       }
       applyUsage(this.#attempt, fact, deltaOf(this.#baselines, fact, "observe-first"));
+    }
+  }
+
+  #noteTurnPrompt(fact: Extract<MeterCoreFact, { readonly name: "promptOpened" | "promptSettled" }>): void {
+    if (fact.name === "promptSettled") {
+      this.#turnPrompts.delete(fact.payload.prompt);
+    } else if (fact.payload.agent === undefined) {
+      this.#turnPrompts.add(fact.payload.prompt);
     }
   }
 

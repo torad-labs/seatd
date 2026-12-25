@@ -206,7 +206,7 @@ async function startSeat(daemon: FleetDaemon, workDir: string): Promise<string> 
   return unwrap(await daemon.host.start({ seat: "builder-a" })).token;
 }
 
-const CLI_FIRST_SIM_PID = 920_000;
+const CLI_FIRST_SIM_PID = 920_000_000;
 /** What the CLI exits with: a command that was used wrongly, one that named a seat the daemon does not know, one the daemon refused or that failed, and a delivery that was not confirmed. */
 const EXIT_BAD_INVOCATION = 2;
 const EXIT_UNKNOWN_SEAT = 3;

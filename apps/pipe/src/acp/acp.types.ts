@@ -47,7 +47,13 @@ interface ParsedMcpServers {
   readonly manifests: ReadonlyMap<string, SdkMcpManifest>;
 }
 
+/** The servers one of Desktop's requests asks for, and why each entry that is no server is none, by its name. */
+interface RequestedMcpServers extends ParsedMcpServers {
+  readonly errors: Readonly<Record<string, string>>;
+}
+
 interface SessionLook {
+  readonly capabilities?: readonly string[];
   readonly cwd: string;
   readonly model: string;
   readonly permissionMode: string;
@@ -273,6 +279,7 @@ export type {
   AgyRoster,
   ClaudeLaunchArgs,
   ParsedMcpServers,
+  RequestedMcpServers,
   SessionLook,
   SessionRecord,
   SessionRecordStore,

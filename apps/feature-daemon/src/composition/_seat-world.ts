@@ -86,6 +86,7 @@ function createRefusingJournal(inner: JournalRepository): RefusingJournal {
       return inner.append(entry);
     },
     since: (seq: JournalSeq, limit: number): readonly StoredJournalEntry[] => inner.since(seq, limit),
+    prune: inner.prune,
     lines: (): readonly StoredJournalEntry[] => allLines(inner),
   };
   return journal;
@@ -127,6 +128,8 @@ export interface SeatWorldOptions extends WorldScopeOptions {
   readonly seatNames?: SeatNameRepository;
   readonly pipeModelSwitchesOf?: SeatServiceDeps["pipeModelSwitchesOf"];
   readonly pipeModelSwitchOf?: SeatServiceDeps["pipeModelSwitchOf"];
+  /** What the store of automatic restorations answers a launch that is one; absent, there is no such store. */
+  readonly recovery?: Pick<SeatServiceDeps, "isRecoveryPending" | "recordRecoveryScope">;
   /** What the root does with a fold, run after the world records it; absent, the fold is only recorded. */
   onNameFolded?(fold: SeatNameFold): void;
   /**
@@ -242,8 +245,7 @@ export function createSeatWorld(options: SeatWorldOptions = {}): SeatWorld {
   const stores = (options.stores ?? memoryStores)(clock);
   const journal = createRefusingJournal(stores.journal);
   const launcher = createSeatLauncherMemory({ firstPid: FIRST_SEAT_PID });
-  const { lives } = options;
-  const pids = options.pids ?? createPidControlMemory(lives);
+  const { lives, pids = createPidControlMemory(options.lives) } = options;
   const scopes = worldScopes(options, (pid: number): void => pids.end(pid));
   const engines = createFaultyEngines();
   const seatNames = options.seatNames ?? createSeatNameRepositoryMemory();
@@ -272,6 +274,7 @@ export function createSeatWorld(options: SeatWorldOptions = {}): SeatWorld {
       daemonPid: options.daemonPid,
       pipeModelSwitchesOf: options.pipeModelSwitchesOf,
       pipeModelSwitchOf: options.pipeModelSwitchOf,
+      ...options.recovery,
     },
   });
   return {

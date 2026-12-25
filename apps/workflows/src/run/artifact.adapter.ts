@@ -67,20 +67,39 @@ function environment(): Record<string, string> {
   ]);
 }
 
+/** The program was not run, so nothing it does has happened. */
+class NeverRan extends Error {}
+
+async function begin(
+  artifact: Artifact,
+  request: unknown,
+  options: Host,
+): Promise<{ readonly child: Bun.Subprocess<Blob, "pipe", "pipe">; readonly remaining: number }> {
+  try {
+    const path = await materialize(options.root, artifact);
+    const remaining = options.deadline - Date.now();
+    if (remaining <= 0 || options.signal.aborted) {
+      throw new Error("invocation expired");
+    }
+    const child = Bun.spawn([process.execPath, "--no-install", path], {
+      env: environment(),
+      detached: true,
+      stdin: new Blob([JSON.stringify(request)]),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    return { child, remaining };
+  } catch (error) {
+    if (!(error instanceof Error)) {
+      throw error;
+    }
+    throw new NeverRan(error.message, { cause: error });
+  }
+}
+
 /** One pinned program, given one JSON request in a process group of its own, and all it answers. */
 async function answerOf(artifact: Artifact, request: unknown, options: Host): Promise<string> {
-  const path = await materialize(options.root, artifact);
-  const remaining = options.deadline - Date.now();
-  if (remaining <= 0 || options.signal.aborted) {
-    throw new Error("invocation expired");
-  }
-  const child = Bun.spawn([process.execPath, "--no-install", path], {
-    env: environment(),
-    detached: true,
-    stdin: new Blob([JSON.stringify(request)]),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  const { child, remaining } = await begin(artifact, request, options);
   // The leader can exit before its helpers release their copies of the pipes.
   // Bound the reads independently, and signal only the group we launched.
   const reads = new AbortController();
@@ -194,4 +213,4 @@ function hostLinesOnce(artifact: Artifact, request: unknown, timeout: number): L
 }
 
 export type { Lines };
-export { hostLines, hostLinesOnce, invoke };
+export { hostLines, hostLinesOnce, invoke, NeverRan };

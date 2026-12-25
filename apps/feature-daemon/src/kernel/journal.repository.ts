@@ -74,4 +74,9 @@ export interface JournalRepository {
   append(entry: JournalEntry): JournalSeq;
   /** Up to `limit` records with a sequence above `seq`, oldest first. */
   since(seq: JournalSeq, limit: number): readonly StoredJournalEntry[];
+  /**
+   * Deletes up to `limit` of the records appended at `overBy` or before, oldest first, and answers how many. The
+   * newest record always stays, so the sequences given after it are still larger than any given before.
+   */
+  prune(overBy: number, limit: number): number;
 }

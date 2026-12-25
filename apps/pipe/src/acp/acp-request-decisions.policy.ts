@@ -73,7 +73,6 @@ const NO_CHROME = "agy does not drive Claude in Chrome";
 const NO_BROWSER_HOST = "this session does not use Desktop's Browser";
 const NO_TOOL_HOST = "this session runs no tool host for Desktop";
 const NO_PEER_HOLD = "this session does not serve Desktop's holding of messages between sessions";
-const NO_RULES = "agy does not apply Claude Code's permission rules";
 const NO_PLUGINS = "agy does not load Claude Code's plugins";
 const NO_SPEND_TAGS = "agy does not tag its usage with Claude Code's spend tags";
 const NO_UI_SURFACE = "agy has no UI surface for Desktop to draw or drive";
@@ -83,17 +82,20 @@ const DECISION_ROWS = decisionRows([
   ["rename_session", served("in-queue", ANY_ORDER)],
   ["get_context_usage", served("once-initialized", ANY_ORDER)],
   ["mcp_status", served("once-initialized", ANY_ORDER)],
+  ["mcp_read_resource", served("once-initialized", ANY_ORDER)],
   ["set_model", served("with-agy", KEEPS_ORDER)],
   ["apply_flag_settings", served("with-agy", KEEPS_ORDER)],
   ["mcp_set_servers", served("with-agy", KEEPS_ORDER)],
   ["mcp_reconnect", served("with-agy", KEEPS_ORDER)],
   ["get_settings", served("with-agy", ANY_ORDER)],
+  ["list_permission_rules", served("with-agy", ANY_ORDER)],
   ["set_permission_mode", served("at-once", KEEPS_ORDER)],
   ["interrupt", served("at-once", ANY_ORDER)],
   ["cancel_async_message", served("at-once", ANY_ORDER)],
   ["update_queued_message", served("at-once", ANY_ORDER)],
   ["stop_task", served("at-once", ANY_ORDER)],
   ["background_tasks", served("at-once", ANY_ORDER)],
+  ["get_hooks_listing", served("at-once", ANY_ORDER)],
   ["reload_skills", served("at-once", ANY_ORDER)],
   ["rewind_files", served("at-once", ANY_ORDER)],
   ["get_binary_version", served("at-once", ANY_ORDER)],
@@ -123,18 +125,18 @@ const DECISION_ROWS = decisionRows([
     refuse("agy sets thinking by level, not by a token budget; set the effort instead"),
   ],
   ["update_settings", refuse("agy does not read Claude Code's settings files")],
-  ["list_permission_rules", refuse(NO_RULES)],
-  ["set_mcp_permission_mode_override", refuse(NO_RULES)],
-  ["get_hooks_listing", refuse("agy does not run Claude Code's hooks")],
-  ["set_hook_idle", refuse("agy does not run Claude Code's hooks")],
+  [
+    "set_mcp_permission_mode_override",
+    refuse("the session's permission mode is one for all its MCP servers"),
+  ],
+  ["set_hook_idle", refuse("this session calls no hooks of Desktop's own")],
   ["reload_plugins", refuse(NO_PLUGINS)],
   ["set_account_disabled_plugins", refuse(NO_PLUGINS)],
   ["reload_output_styles", refuse("agy does not apply Claude Code's output styles")],
   ["mcp_toggle", refuse("agy keeps the MCP servers it was given for the session")],
-  ["mcp_read_resource", refuse("agy holds the connection to its MCP servers")],
   ["mcp_message", refuse("agy is given only the replies to calls it made, not what Desktop's servers start")],
   ["mcp_call", refuse("Desktop cannot call agy's MCP tools through this session")],
-  ["mcp_app_servers", refuse("agy offers no MCP apps")],
+  ["mcp_app_servers", refuse("this session has no offline MCP app catalog")],
   ["mcp_authenticate", refuse(NO_MCP_SIGN_IN)],
   ["mcp_clear_auth", refuse(NO_MCP_SIGN_IN)],
   ["mcp_oauth_callback_url", refuse(NO_MCP_SIGN_IN)],
@@ -208,8 +210,14 @@ type UnservedRequest = UnservedRow[0];
  * to an `agy` session. So the translator lists exactly the features it serves, each with the requests it serves for
  * it, and `acp-request-decisions.policy.test.ts` holds each to Desktop's recorded feature names.
  */
-const DECLARED_FEATURES: readonly (readonly [string, readonly ServedOn<Route>[]])[] = [
+const SHARED_FEATURES: readonly (readonly [string, readonly ServedOn<Route>[]])[] = [
   ["update_queued_message_v1", ["update_queued_message"]],
+];
+const SHARED_FEATURE_NAMES = SHARED_FEATURES.map(([feature]) => feature);
+const DECLARED_FEATURES: typeof SHARED_FEATURES = [
+  ...SHARED_FEATURES,
+  ["mcp_read_resource_v1", ["mcp_read_resource"]],
+  ["mcp_tool_ui_meta_v1", ["mcp_status"]],
 ];
 
 function isUnservedRow(row: DecisionRow): row is UnservedRow {
@@ -299,5 +307,7 @@ export {
   keepsOrderWithMessages,
   NOTHING_TO_DO,
   requestNameOf,
+  SHARED_FEATURE_NAMES,
+  SHARED_FEATURES,
   unservedAnswerOf,
 };

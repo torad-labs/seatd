@@ -30,6 +30,11 @@ export type ProcessExit = SeatExit;
 export interface ProcessSpawnFailure {
   readonly kind: "launchFailed";
   readonly reason: string;
+  /**
+   * Set where the launcher stopped waiting for an answer, so the process may start yet. Settles once the answer has come,
+   * or never can, and a process it started has been killed: only then is all it may have started there to stop.
+   */
+  readonly lateEnd?: Promise<void> | undefined;
 }
 
 /**
@@ -54,7 +59,10 @@ export interface SeatProcess extends Disposable {
   inputRefusal?(byteLength: number): InputRefusal | undefined;
   resize(size: GridSize): void;
   signal(signal: SeatSignal): void;
-  /** Requests SIGKILL through this invocation's own handle. False means delivery is not confirmed. */
+  /**
+   * Requests SIGKILL through this invocation's own handle, and answers in bounded time. False means delivery is not
+   * confirmed.
+   */
   stopExact?(clock: Clock): Promise<boolean>;
   /**
    * Ends the process, by its own start, and what it started (`TreeStop`): how a seat ends a process no terminal holds

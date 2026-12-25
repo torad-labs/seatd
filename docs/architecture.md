@@ -109,6 +109,14 @@ flowchart LR
   replaced, is not: the replacement starts in the mode before it, unless the request could only
   restrict the session (to plan, or off bypass), which is still asked of the replacement. The mode
   on a replacement's argv is a seed, not a reading of the mode it runs in.
+  The model and effort a replacement runs on follow the answers too: each is the one asked last among those a
+  program accepted, in whatever order the answers came, or the launch's own. One refused, or not answered
+  when the program was replaced, counts for nothing, and the sessions this one starts are told the same
+  (`pipe-accepted-settings.service.ts`). An answer still on its way as the program is stopped counts: when the
+  program owes one to a setting that is replayed, its replacement starts at once but is given its first line only
+  after the rest of that program's output is read, and a seat that goes back because a replacement could not start
+  reads it before the start, which names the model. Every setting of a flag write is followed by itself: a write
+  that names only Ultracode leaves the effort as it was (`pipe-kept-lines.policy.ts`).
 
 [Harness profiles](harness-profiles.md) provide program-specific behavior as data, not code.
 See the [CLI reference](cli-reference.md) for the commands that operate on seats.
@@ -132,7 +140,10 @@ A result ends a turn once. A result marked a replay, a copy of one already seen 
 any case, from the running program or the one it replaced), a subagent's or sidechain's result and a line that is
 no JSON end no turn and dismiss no question. The launcher decides this on the decoded line, however the line is
 spelled, for every launch, with `fleet-v1` or without (`pipe-result.policy.ts`); the turn ledger hears first, then
-the open questions. What the session has used is counted from the facts the same lines were read into, by the same
+the open questions. Another message's result leaves the running turn open and its questions too, and a question or
+permission a subagent asked (`agent_id`) outlives the turn, as a background subagent does: only its answer, the
+program's cancellation or the program's replacement closes it.
+What the session has used is counted from the facts the same lines were read into, by the same
 rule and the same meter as a managed pipe's (`metering-v2`), and reported with the ledger's word on whether a turn
 is open (`pipe-fleet-report.service.ts`). A
 finished turn a program shows again, an echo the launch has seen before and then its earlier result, is history:
@@ -212,7 +223,15 @@ schema, and the model ids Desktop accepts. Two channels carry it.
   name (`Claude Browser` is `Claude_Browser`): `agy` refuses every call to a server whose name has a
   space. A server `agy`'s own config already names stays `agy`'s own and is left out of the folder, and
   the brief says so. A folder that cannot be made stops the session from starting, and one that cannot
-  be written fails the open or the server change, each with its reason.
+  be written fails the open or the server change, each with its reason. The folder holds the loopback
+  bridge's bearer, so it goes with its translator, on a signal and on a crash too. A translator that was
+  killed outright removes nothing: each folder's `owner.json` names the process that made it, and the
+  next translator to start removes a folder of the same user whose process is proven dead. One whose
+  owner is alive, unknown or unreadable is left alone, and no link is followed. On Linux a restart of the
+  machine proves the owner dead. On macOS it does not, since nothing in the record says which Mac made the
+  folder: one left by a killed translator just before a restart stays until the system clears its temporary
+  folder. The bridge its bearer was for died with the translator, but the folder can also hold the variables or
+  headers of the person's own servers, and those stay valid.
 - **An older conversation may still hold servers it was created with.** Builds before this one spoke
   the Agent Client Protocol to `agy` and could hand it servers that way. `agy` keeps those for the
   conversation's whole life, across processes, and each is the loopback bridge of the launcher that
@@ -268,8 +287,10 @@ interactive OAuth, raw stdio or legacy SSE. The keys that once rationed tools (`
 A launcher of `seatd-pipe --agy` can supply its own server registrations with `--mcp-config /absolute/plan.json`.
 The file contains a standard `{"mcpServers": {...}}` map, must be owner-only and cannot be a symbolic
 link. The pipe reads it once per launch, preserving the existing inline form; credentials do not
-belong on argv. Desktop and native registrations retain precedence. A rotated credential takes
-effect on relaunch.
+belong on argv. An entry that is no server, or whose `args`, `env` or `headers` hold anything but text, is
+left out and named on stderr with why, never with what it holds; a value that is neither a JSON object nor
+an absolute path is said to be left out too. Desktop and native registrations retain precedence. A rotated
+credential takes effect on relaunch.
 
 ### Desktop permissions
 
@@ -399,6 +420,18 @@ running Stop changes nothing. Until the stop a Send now owes is sent, which is o
 turn, withdrawing the message it was pressed for takes it back. The ast-grep rule
 `codex-requests-by-table` refuses the word `subtype` in code anywhere in `apps/pipe/src/codex/`
 except in `codexRequestNameOf` and the check of Desktop's answers to the session's own questions.
+
+For MCP Apps, a Gemini session advertises page reads and UI metadata in both initializations; a
+Codex session does not. Only a tool listed on the session's active SDK or opted-in HTTP route can
+offer a `ui://` page. Desktop reads it through that same connection, ahead of a message still
+waiting, since the turn that opened the page is running. The bridge observes the original tool
+response before `agy` reduces it to text, in the person's turn and in one `agy` begins on its own, and carries
+the server's own content, structured content, `_meta` and resource links beside the message and in the
+transcript, for the page alone. The message itself stays the text `agy` gave the model. `_meta` keys that
+begin with `claude/` are left out: they are orders to Claude Code that `agy` does not follow, and Desktop
+draws a turn as ended on `claude/endTurn`. `agy`'s call ids and MCP request ids are independent. Identical
+concurrent inputs need a distinguishing result; an ambiguous call stays text-only. No tool is
+run again to draw a page.
 
 Desktop owns its SDK servers. An explicit session location requires Desktop's approval even in
 bypass mode. Approval is for the exact arguments shown, once. An edited or mismatched reply
@@ -566,6 +599,7 @@ reading again.
 | --- | --- | --- | --- |
 | Workspace viewer, pane activity (`apps/cli/src/workspace/workspace-activity.service.ts`) | One `subscribe-events` stream for all seats: `activity`, `spawned`, `output` and `exit` carry each pane seat's word. The pane shows the daemon's assessed word, as `status` and `seatd list` do; the stream's `idle`, `waiting` and `dead` are shown as they come | A pane seat's `status` once when it appears or the stream opens; every pane seat after a `diverged` notice, and on the next tick; a seat the stream calls `working`, once when it says so and then every 5 s while it does | The stream carries no snapshot. It reports an `unknown` assessment as `working` and sends a word only when it changes, so it cannot tell a busy seat from a quiet one: that seat waits for the 5 s read, until the daemon publishes its assessed state on the stream. The daemon assesses a seat when it is read or on its 5 s sweep, so a change reaches the stream up to 7.5 s late. Each viewer holds one of the daemon's scoped observers, which `seatd subscribe` shares; a refused stream is not asked for again until the viewer reconnects. Without `subscribe-events`, or while the stream is down, every pane's status is read each second, as before |
 | Workspace viewer, layout | Nothing: the daemon publishes no workspace change | `workspaceGet` every 5 s while the stream is live, every second without it; a closed connection is reopened on the same tick | Another client's layout edit has no event; the viewer's own edits apply from their reply at once |
+| Browser page (`apps/web/src/browser/browser-session.service.ts`) | Nothing but the attach streams of the panes it shows | `list`, the workspaces, and the `status` of each pane shown, every 5 s and when it connects | A program that [changed scope](#a-program-that-changes-scope) has no event: the daemon stores nothing of it and learns it by asking the host when a seat is read. Nor has a renamed or removed seat, or an edited workspace. `subscribe-events` would tell the page only of a seat's start, activity and exit, and the page would still need this clock for the rest |
 
 ## A program that changes scope
 
@@ -580,8 +614,8 @@ it. Systemd removes the seat's scope once nothing is left there. The program is 
   launcher reports, and keeps its name and its slot against a spawn that asks for either. Where the host would not
   give the start as the seat began, the leader is known by its pid alone, and lasts until no process has that pid.
 - **The seat says so.** A `list` row, `seatInfo` and `status` carry `changedScope: true` as their last field while the
-  program runs outside the seat's scope, and no field at all otherwise. The CLI adds "changed scope" to the seat's
-  state. The host is asked where the program runs, and nothing is stored: `seatInfo` and `status` ask at each call, and
+  program runs outside the seat's scope, and no field at all otherwise. The CLI and the browser page add "changed scope"
+  to the seat's state. The host is asked where the program runs, and nothing is stored: `seatInfo` and `status` ask at each call, and
   `list` answers from the daemon's last reading of the seat, as it does for the seat's activity. A list that finds that
   reading over a second old has a new one taken, for the lists after it, so the first `list` after a quiet time may be up
   to 7.5 seconds behind. The seat's session, its transcript and `seatProcessCheck` are then read from the program and the
@@ -601,8 +635,8 @@ it. Systemd removes the seat's scope once nothing is left there. The program is 
 - **A pipe seat's program the daemon cannot end keeps the seat.** One that has become another user's, as a program
   `pkexec` starts, takes no signal from the daemon. The stop fails, is tried again as a scope's is, and leaves the seat
   `stuck`. The seat holds its name and its slot, and tries again every 30 seconds, until the program ends. `sudo` is no
-  such program: it takes the daemon's signals, and passes the hang-up on to its command. A terminal seat's stop waits for
-  its program's end.
+  such program: it takes the daemon's signals, and passes the hang-up on to its command. A terminal seat's stop fails, is
+  tried again and leaves the seat `stuck` the same way when its program is not proven ended in time.
 - **After a daemon restart** the launcher registers its program again. An episode stores the start of its process beside
   the pid (`episodes.leader_start`), so the next daemon takes a program it finds outside the scope when it is that very
   process, and refuses any other. It also refuses one its launcher switched to while it had no connection to a daemon,
@@ -667,7 +701,14 @@ complete snapshot and bounded changes from this daemon lifetime; a cursor from a
 The [task ledger](cli-reference.md#fleet) is a separate, lazily opened SQLite file. Its task machine
 decides claims and transitions, not process signals. A turn records its owner at entry, so a final usage
 delta can follow a report without charging the worker's next assignment. The supervisor never starts or
-interrupts a process or resubmits a brief. The opt-in task-signals extension shares no state with it.
+interrupts a process or resubmits a brief. A seat can re-read its own active claim through the read-only
+`fleetCurrent` verb (`fleet-current-v1`): only the seat's own token is accepted, the claim must belong to the
+generation live now by the same ownership rule as the seat's `work` and `report`, and the reply is an allowlist of
+eleven fields. The ledger saves a task-local revision in the attempt body in the same transaction as each
+change. A prerequisite failing, being cancelled, retrying after failure or being verified also advances its
+pending dependents' revisions. Only verification releases them. The read counts failed or cancelled latest
+attempts, including archived ones, without exposing their identities. It adds no store and writes nothing.
+The opt-in task-signals extension shares no state with it.
 
 Dispatch checks ownership, state and budget synchronously with enqueue. The durable outbox row is the
 receipt, keyed by the original episode and task attempt in a namespace separate from caller-supplied
@@ -697,7 +738,9 @@ episode, generation, child and work fences at delivery. Recovery looks up a mana
 its durable key. Decisions and repeatable reads can run again with the same inputs. A keyed
 activity uses the original invocation ID and fingerprint even when the attempt changes. An interrupted
 activity without either guarantee opens a reconciliation case, never an automatic second execution.
-Result evidence remains available in the graph when the corresponding Fleet task is archived.
+A step whose work never began is retried whatever its kind: a session is given its input only after its Fleet
+attempt is committed to the graph, so without that attempt it has none, and an activity's program that could not
+be started did nothing. Result evidence remains available in the graph when the corresponding Fleet task is archived.
 
 | Current state | Event and preconditions | Committed result |
 | --- | --- | --- |
@@ -709,6 +752,9 @@ Result evidence remains available in the graph when the corresponding Fleet task
 | Fenced | Registered worker with matching capabilities and assignment | Persist the input receipt; ingest from the original source |
 | Actuated | Quiet journal, and the daemon says the session is over | Read the journal once more; without a reply there, fail the step as uncertain |
 | Actuated | Prompt, answer or settlement | Keep the request open until its exact native call settles |
+| Executing | Something keeps the coordinator from going on | Keep the reason with the effect as its `fault`, try again, and clear it once that works |
+| Fenced | Deadline or failure before the step's work could have begun | Fail as certain, so the step uses its remaining attempts. A `decide` step asks anew and withdraws its last case |
+| Fenced or actuated | Cancelled, or given up by its join | Uncertain if its work may have begun and is not repeatable, else settled or revoked |
 | Executing | Verified result on the current attempt | Accept once, create successors and schedule cleanup |
 | Executing | Recoverable failure with budget | New attempt; repeat a keyed operation only under the same invocation ID |
 | Executing | Uncertain non-repeatable effect or exhausted budget | Frozen case, or the declared failure edge for a known failed member |
@@ -735,6 +781,28 @@ its session verifier reserve both Fleet slots together. The verification slot mo
 accepted report's successor in the same commit, independent of sibling completion order.
 Inspection recovers committed launches and assignments even if their replies were lost. Cancellation
 does not launch a worker to find out whether it started.
+
+The coordinator sleeps until there may be something to do. A command and the end of anything it began wake it, and
+otherwise the next deadline of an open step does. It never sleeps longer than a minute, because timers do not count
+the time the host itself is asleep: a deadline that passed meanwhile is acted on within a minute of its waking. Only a
+step that is under way, or a session still to be retired, is looked at every 100 ms, since its journal is a file and a
+daemon that did not answer is asked again. What keeps a step from going on is kept with it, but when the database
+itself takes no more, the coordinator ends the programs it runs and exits with that error.
+
+A finished run is kept for 7 days, as the daemon keeps finished turn messages, counted from the end that the
+`endings` table records. An hourly look then removes it, with its events, and its plan if no other run was on it. Runs that are due together go one at a time, so the
+steps under way are not held up for long. It never removes
+
+- a run that is running, or has a session left to retire;
+- an uncertain one, with a step that may have done something and that no answer or later attempt has settled. That
+  includes a member of a join that was given up after its work may have begun, also when the run went on to its end;
+- one whose journal another run names;
+- one with an isolated session, for which the daemon made a `seatd-<id>` folder. The run is the only record of where the
+  folder is, and nothing records whether somebody took the work in it, so both stay. The coordinator does not look at
+  the folder, which may be on a volume that is gone or that does not answer.
+
+The row in `endings` outlives the run, so its ID is refused to another run. The daemon and other systems may still
+know launch keys and invocation IDs made of it.
 
 Keep the daemon root private. `workflows.sqlite` and managed journals may contain project code,
 prompts, responses, resource data and answers. Archiving a task does not erase them.
@@ -805,7 +873,8 @@ owns it: `seat-capacity.service.ts` counts and releases, `seat-capacity-wait.ser
 - **The admission test itself.** A caller first asks the host what a refused spawn asks (`prepareCapacity`, the
   scan and the reconciliation `prepareAdmission` runs at the ceiling), then is judged by `isCapacityOpen` over the
   same count admission uses, on a daemon still taking spawns. An unknown survivor set is never open. There is no
-  second predicate.
+  second predicate. The caller's deadline counts from its arrival, so a host slow to answer does not hold it longer:
+  it is then told the count as last known, and the scan goes on for whoever asks next.
 - **Checked and held in one turn.** The test and the registration of the held caller run with nothing awaited
   between them, so a slot that opens after the test is one the release then sees. Two callers can never both miss
   an opening between their registrations.
@@ -835,9 +904,9 @@ owns it: `seat-capacity.service.ts` counts and releases, `seat-capacity-wait.ser
   the recheck stops with the last caller. A draining daemon releases no one; its callers see the connection end.
 - **Ended at the quiesce.** `waitCapacity` is a core verb counted in flight, so a held caller would hold the quiesce
   to its deadline. The dispatcher's `refuseVerbs` calls the seats' `endCapacityWaits`, as it ends extensions'
-  waiting calls: every held caller is answered the quiesce's own refusal (`BACKEND_DENIED`, `server is quiesced —
-  not accepting new frames`) at once, one still asking the host is answered so when the host answers, and none is
-  answered `available` after it. The CLI prints that as `QUIESCED`, exit 4.
+  waiting calls: every caller, held or still asking the host, is answered the quiesce's own refusal
+  (`BACKEND_DENIED`, `server is quiesced — not accepting new frames`) at once, and none is answered `available` after
+  it. The CLI prints that as `QUIESCED`, exit 4.
 
 ## Waiting for memory
 
@@ -939,8 +1008,11 @@ forgets what the seat was assessed.
 A Desktop child-seat Stop uses the roster episode ID, never a reusable seat name. For a scoped
 seat, `killEpisode` requires a host-managed scope; it refuses PID-scanned session scopes. For a
 scopeless held terminal, the holder must acknowledge the request for that terminal on the same
-connection. An older holder or a lost reply means delivery is unconfirmed: the daemon does not
-queue a signal for reconnect. A later Stop is a new request. Both Bun launchers request SIGKILL
+connection. With an older holder, a lost reply, or none within three seconds, the daemon sends SIGKILL to
+the process itself, by its recorded pid and start, and the Stop is delivered if the system takes it.
+Where the host cannot name that process, delivery is unconfirmed: the daemon does not queue a signal for
+reconnect, though a holder that was only stalled may still act on the request it was sent. A later Stop
+is a new request. Both Bun launchers request SIGKILL
 through the selected subprocess handle and wait up to two seconds for a SIGKILL exit. That
 observation identifies the process and signal, not which sender caused the exit. Losing the
 roster row alone does not establish how the process ended.
@@ -955,6 +1027,17 @@ have ended it first, so a reader reports the exit and does not credit it to its 
 because a seat reaped at once leaves no roster row to carry the exit. A peer built before the
 field ignores it, and a daemon built before it never sends it. A reader treats a missing or
 unreadable `observedExit` as no evidence, never as a failed Stop.
+
+A kill never waits without limit on a holder that is connected and says nothing. Where the scope's stop
+leaves the leader running, or the seat has no scope, and the holder confirms no kill, the daemon sends
+SIGKILL to the leader by its recorded life, its pid and its start. An exit the holder does not report
+within two seconds is settled by that life alone: ended, the seat ends with no exit code or signal
+claimed; not proven ended, the stop has failed, even one the scope answered, so it is tried again, and
+leaves the seat `stuck` once its attempts run out.
+
+A launch waits ten seconds for such a holder and then fails, which releases the seat's name and slot and
+answers a Stop that was waiting for the launch. If the holder answers later, the daemon ends the terminal
+it started, and then stops the scope prepared for the launch once more, for anything that program started.
 
 ## Bun and the native screen engine
 

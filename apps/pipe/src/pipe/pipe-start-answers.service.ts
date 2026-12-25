@@ -32,7 +32,8 @@ import { cardNoteOf, startNoteOf, unkeptNoteOf } from "./pipe-start-note.policy.
 const NOT_WITHDRAWN = "Not withdrawn";
 
 function askerNow(state: GateState): AskerNow {
-  return { model: state.model, effort: state.effort, canApply: state.options.modes.isBypassSettled() };
+  const { modes, settings } = state.options;
+  return { model: settings.model(), effort: settings.effort(), canApply: modes.isBypassSettled() };
 }
 
 function hasAsk(intent: StartIntent): boolean {

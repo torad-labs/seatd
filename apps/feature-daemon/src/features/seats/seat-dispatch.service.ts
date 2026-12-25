@@ -121,7 +121,7 @@ function runRecordKeepingEffect(
       scheduleScopeStop(generation, { ...effect, onEvent: dispatchToSeat(generation) });
       return;
     case "killProcess":
-      killLeader(generation, record);
+      killLeader(generation);
       return;
     case "stampEpisode":
       stamp(core, record, effect);

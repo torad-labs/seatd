@@ -268,6 +268,11 @@ const AT_ONCE = readerOf<ServedOn<"at-once">, AtOnce>(
         handleBackgroundTasksControl(state, requestId, request),
     ],
     [
+      "get_hooks_listing",
+      (state: AcpSessionState, { requestId }: Asked): void =>
+        state.deps.writeLine(controlOk(requestId, state.deps.hooksListing)),
+    ],
+    [
       "set_permission_mode",
       (state: AcpSessionState, { requestId, request }: Asked): void =>
         scheduleMode(state, requestId, request),

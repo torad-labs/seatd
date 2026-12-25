@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { bareKillRows } from "./_seat-lifecycle-bare-kill-rows.ts";
 import { guardRows } from "./_seat-lifecycle-guard-rows.ts";
 import { killRows } from "./_seat-lifecycle-kill-rows.ts";
 import { replacedRows } from "./_seat-lifecycle-replaced-rows.ts";
@@ -33,10 +34,7 @@ const rejectionRows: readonly Row[] = [
   rejection(spawning, { kind: "killRequested" }),
   rejection(liveScoped, STOPPED),
   rejection(killing({ scope: SCOPE, attempts: 1, isConfirmed: false }), { kind: "killRequested" }),
-  rejection(killing({ scope: undefined, attempts: 0, isConfirmed: false }), {
-    kind: "scopeStopFailed",
-    reason: "x",
-  }),
+  rejection(killing({ scope: SCOPE, attempts: 1, isConfirmed: true }), STOPPED),
   rejection(awaiting({ exit: CLEAN_EXIT, deferredStamp: "natural", attempts: 1 }), exited(CLEAN_EXIT)),
   rejection(settled, STOPPED),
   rejection(stuck, { kind: "killRequested" }),
@@ -50,7 +48,14 @@ const rejectionRows: readonly Row[] = [
 ];
 
 describe("seat lifecycle machine", () => {
-  for (const row of [...tableRows, ...guardRows, ...killRows, ...replacedRows, ...rejectionRows]) {
+  for (const row of [
+    ...tableRows,
+    ...guardRows,
+    ...killRows,
+    ...bareKillRows,
+    ...replacedRows,
+    ...rejectionRows,
+  ]) {
     test(`${row.name}`, () => {
       expect(transitionSeat(row.from, row.event)).toEqual({ state: row.to, effects: row.effects });
     });

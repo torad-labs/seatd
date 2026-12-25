@@ -188,7 +188,8 @@ function pathsIn(read: ReturnType<typeof openFilesOf>, folder: string): readonly
   }
   const root = realpathSync(folder);
   return read.value.files
-    .map((file) => realpathSync(file.path))
+    .flatMap((file) => file.path ?? [])
+    .map((path) => realpathSync(path))
     .filter((path) => path.startsWith(root))
     .toSorted((left, right) => left.localeCompare(right));
 }

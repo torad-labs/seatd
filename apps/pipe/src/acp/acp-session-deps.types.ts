@@ -6,6 +6,7 @@ import type {
   MemoryFileText,
 } from "./acp-context.types.ts";
 import type { SettingsHooks } from "./acp-hook-edge.types.ts";
+import type { JsonRecord } from "./acp-json.types.ts";
 import type { McpShare } from "./acp-mcp-share.types.ts";
 import type { OwnMcpServer } from "./acp-mcp-status.types.ts";
 import type { PeerEdges } from "./acp-peer.types.ts";
@@ -186,6 +187,8 @@ interface AcpSessionEdges extends PeerEdges {
   isLauncherGone?(): boolean;
   /** The Claude Code settings hooks the session runs (`acp-hooks.service.ts`); none runs none. */
   readonly hooks?: SettingsHooks | undefined;
+  /** What Desktop is told of the session's hooks (`acp-hooks-listing.policy.ts`). */
+  readonly hooksListing: JsonRecord;
   /**
    * The servers the person keeps from the agent or routes through the bridge, read once at start (`--agy-mcp-share`).
    */

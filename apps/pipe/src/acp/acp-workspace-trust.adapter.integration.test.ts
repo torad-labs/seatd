@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { readHookTable } from "./acp-hook-settings.adapter.ts";
+import { readHookSettings } from "./acp-hook-settings.adapter.ts";
 
 const ROOT = `/tmp/seatd-acp-workspace-trust-${crypto.randomUUID()}`;
 
@@ -28,8 +28,8 @@ test("trust is not inherited through either a real non-git subfolder or a symlin
   await Bun.write(`${evil}/.claude/settings.json`, sessionStart("evil-symlink-hook"));
   await Bun.$`mkdir -p ${trusted} && ln -s ${evil} ${trusted}/link`.quiet();
   const logged: string[] = [];
-  const readAt = (cwd: string): ReturnType<typeof readHookTable> =>
-    readHookTable({
+  const readAt = (cwd: string): ReturnType<typeof readHookSettings> =>
+    readHookSettings({
       cwd,
       managedFolders: [],
       configDir: `${home}/.claude`,
@@ -40,8 +40,8 @@ test("trust is not inherited through either a real non-git subfolder or a symlin
         logged.push(line);
       },
     });
-  expect(await readAt(extracted)).toEqual({});
-  expect(await readAt(`${trusted}/link`)).toEqual({});
+  expect((await readAt(extracted)).table).toEqual({});
+  expect((await readAt(`${trusted}/link`)).table).toEqual({});
   expect(logged).toEqual([
     `seatd-pipe: skipped project hooks in untrusted workspace ${extracted}`,
     `seatd-pipe: skipped project hooks in untrusted workspace ${trusted}/link`,
@@ -54,7 +54,7 @@ test("non-regular settings files such as FIFOs are skipped without blocking star
   await Bun.$`mkdir -p ${project}/.claude && mkfifo ${home}/fifo.json && mkfifo ${project}/.claude/settings.json`.quiet();
   await trustProject(home, project, true);
   const logged: string[] = [];
-  const table = await readHookTable({
+  const { table } = await readHookSettings({
     cwd: project,
     managedFolders: [],
     configDir: `${home}/.claude`,

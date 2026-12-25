@@ -19,6 +19,7 @@ interface SdkBridgeHandle {
   resetSessions?(): void;
   retainExternalHttp?(targets: ReadonlySet<RemoteMcpServer>): void;
   /** The tools served to agy by this particular loopback route, not the shared on-disk catalog. */
+  readExternalResource?(target: RemoteMcpServer, message: JsonRecord): Promise<JsonRecord | undefined>;
   listedExternalToolsOf?(target: RemoteMcpServer): JsonRecord | undefined;
   /** What an external server answered `initialize` on this particular loopback route. */
   initializedExternalOf?(target: RemoteMcpServer): JsonRecord | undefined;
@@ -33,6 +34,12 @@ type SdkMessageForwarder = (serverName: string, message: JsonRecord) => Promise<
  * reason string.
  */
 type CallApproval = true | { readonly approved: true; readonly toolUseId: string } | string;
+
+/** A `tools/list` result as `agy` was given it, and whether `agy` asked for it by the cursor of an earlier page. */
+interface ListedPage {
+  readonly page: JsonRecord;
+  readonly hasCursor: boolean;
+}
 
 interface SdkBridgeOptions {
   readonly hostSessionId?: string | undefined;
@@ -53,6 +60,11 @@ interface SdkBridgeOptions {
     message: JsonRecord,
     options: { signal: AbortSignal },
   ): Promise<CallApproval>;
+  observeAppCall?(
+    name: string,
+    rpc: JsonRecord,
+    options?: { target: RemoteMcpServer },
+  ): ((reply: JsonRecord) => void) | undefined;
   forward(serverName: string, message: JsonRecord): Promise<JsonRecord | undefined>;
   externalHttpOf?(serverName: string, routeId: string): RemoteMcpServer | undefined;
   manifestOf?(serverName: string): SdkMcpManifest | undefined;
@@ -69,9 +81,16 @@ interface SdkBridgeOptions {
     | undefined;
   /** `agy` was answered a relayed server's `initialize`, given `initializeResult`. */
   onInitialized?(serverName: string, initializeResult: JsonRecord): void;
-  /** `agy` listed a relayed server's tools on the loopback, given `toolsListResult`: it is connecting that server. */
-  onToolsListed?(serverName: string, toolsListResult: JsonRecord): void;
+  /** `agy` listed a page of a relayed server's tools on the loopback, given `page`: it is connecting that server. */
+  onToolsListed?(serverName: string, listed: ListedPage): void;
   readonly log?: ((line: string) => void) | undefined;
 }
 
-export type { CallApproval, SdkBridgeHandle, SdkBridgeOptions, SdkMcpManifest, SdkMessageForwarder };
+export type {
+  CallApproval,
+  ListedPage,
+  SdkBridgeHandle,
+  SdkBridgeOptions,
+  SdkMcpManifest,
+  SdkMessageForwarder,
+};

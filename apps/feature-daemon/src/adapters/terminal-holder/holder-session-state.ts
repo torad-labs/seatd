@@ -15,6 +15,7 @@ import type {
   HolderRefusal,
   ReplayStep,
   StartedTerminal,
+  TerminalSpawnFailure,
 } from "#features/seats/terminal-holder.port.ts";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
@@ -107,7 +108,7 @@ function enqueue(session: Session, queuing: Queuing): Sent {
 /** Why a spawn in flight failed when its connection ended before the holder answered it. */
 export const CONNECTION_ENDED = "the connection to the terminal holder ended";
 
-export type SpawnAnswer = Result<StartedTerminal, { readonly reason: string }>;
+export type SpawnAnswer = Result<StartedTerminal, TerminalSpawnFailure>;
 
 /** A terminal the holder is handing over, built from its `terminal` frame and the replay frames after it. */
 export interface Handing {

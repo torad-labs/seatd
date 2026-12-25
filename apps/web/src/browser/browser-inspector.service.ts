@@ -1,6 +1,6 @@
-import { readStatusResult, type StatusResult } from "@seatd/protocol/verb-results-status";
+import { readStatusResult } from "@seatd/protocol/verb-results-status";
 import { SESSION_INSPECT_VERB, type SessionInspection } from "@seatd/protocol/verb-session-identity";
-import { activityLabel, failureText } from "./browser-labels.policy.ts";
+import { activityDetails, failureText } from "./browser-labels.policy.ts";
 import type { BrowserSessionLifecycle } from "./browser-session-lifecycle.service.ts";
 import { requiredElement } from "./browser-view.adapter.ts";
 import type { BrowserWire } from "./browser-wire.adapter.ts";
@@ -30,22 +30,6 @@ function readTarget(options: InspectorOptions): InspectorTarget | undefined {
     isControl: session.mode === "control",
     isCurrent: (): boolean => catalog === lifecycle.catalog && session === lifecycle.session,
   };
-}
-
-function activityDetails(status: StatusResult): string {
-  const evidence = status.activity?.evidence;
-  if (evidence === undefined) {
-    return `${activityLabel(status)} · Detailed evidence is unavailable from this daemon.`;
-  }
-  const lines = [
-    `${activityLabel(status)} · ${evidence.reason}`,
-    `Observed ${new Date(evidence.sampledAt).toLocaleTimeString()} · ${evidence.coverage} coverage`,
-    `${evidence.processCount} processes · ${evidence.terminalInputCount} terminal input waits`,
-  ];
-  if (evidence.uncertainties.length > 0) {
-    lines.push(`Uncertainty: ${evidence.uncertainties.join("; ")}`);
-  }
-  return lines.join("\n");
 }
 
 /** A dialog retains its initiating seat and observed session selection across focus changes. */

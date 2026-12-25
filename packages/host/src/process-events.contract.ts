@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { longPath } from "./_long-path.ts";
 import type { ProcessEvent, ProcessEvents } from "./process-events.port.ts";
 
 /*
@@ -86,6 +87,36 @@ function childTests(open: () => ProcessEvents): void {
   });
 }
 
+function folderTests(open: () => ProcessEvents): void {
+  test("a process is told of with its folder however long the path, and with none once it is too long to read", async () => {
+    const long = longPath();
+    const child = Bun.spawn(["bash", "--norc", "-p", "-c", "read line; exec sleep 600"], {
+      cwd: long.folder,
+      stdin: "pipe",
+    });
+    const events = open();
+    try {
+      const heard: ProcessEvent[] = [];
+      events.follow(process.pid, (event) => heard.push(event));
+      // macOS's /tmp is a link, and the kernel says where it leads.
+      expect(startOf(heard, child.pid)?.workDir).toEndWith(long.folder);
+      long.lengthen();
+      child.stdin.write("go\n");
+      child.stdin.flush();
+      await told(heard, (all) => commandsOf(all, child.pid).includes("sleep"));
+      expect(heard).toContainEqual({ kind: "replaced", pid: child.pid, command: "sleep", workDir: null });
+      child.kill("SIGKILL");
+      await child.exited;
+      await told(heard, (all) => hasExited(all, child.pid));
+      expect(hasExited(heard, child.pid)).toBe(true);
+    } finally {
+      child.kill("SIGKILL");
+      events.close();
+      long.remove();
+    }
+  });
+}
+
 function boundaryTests(open: () => ProcessEvents): void {
   test("nothing is told of a process outside the tree followed, nor after it is no longer followed", async () => {
     const events = open();
@@ -113,6 +144,7 @@ function boundaryTests(open: () => ProcessEvents): void {
 function processEventsContract(name: string, open: () => ProcessEvents): void {
   describe(`ProcessEvents contract: ${name}`, () => {
     childTests(open);
+    folderTests(open);
     boundaryTests(open);
   });
 }

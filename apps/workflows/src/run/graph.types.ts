@@ -8,6 +8,8 @@ interface Prompt {
   readonly native: string;
   readonly call: string;
   readonly kind: "permission" | "question";
+  /** The subagent that asked, when it was not the agent's own turn. */
+  readonly agent?: string;
   readonly callFingerprint?: string;
   readonly title?: string;
   readonly tool?: string;
@@ -120,6 +122,8 @@ interface Effect {
   verifier?: { node: string; id: string };
   isLaunched?: boolean;
   reason?: string;
+  /** What last kept the coordinator from going on with it, until it does. */
+  fault?: string | undefined;
   receipt?: CallResult;
   source?: string;
   episode?: string;
@@ -130,6 +134,8 @@ interface Effect {
   journal?: string;
   binding?: string;
   workspace?: string;
+  /** Where the daemon put its session, even one that never ran, as it said when the session was over. */
+  folder?: string | undefined;
   cleanup?: "required" | "settled";
   evidence?: string;
 }

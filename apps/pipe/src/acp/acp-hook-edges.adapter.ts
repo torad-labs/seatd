@@ -4,10 +4,9 @@ import type { AcpSessionDeps, ClaudeLaunchArgs } from "./acp.types.ts";
 import { processAgyChildren } from "./acp-agy-children.adapter.ts";
 import type { AcpBridgeConfig } from "./acp-bridge-config.policy.ts";
 import type { ConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
-import type { HookTable } from "./acp-hook-edge.types.ts";
 import { childEnvWith } from "./acp-hook-env.policy.ts";
 import { createHookRunner } from "./acp-hook-run.adapter.ts";
-import { readHookTable } from "./acp-hook-settings.adapter.ts";
+import { readHookSettings } from "./acp-hook-settings.adapter.ts";
 import { launchBindingsOf } from "./acp-launch-bindings.adapter.ts";
 
 /*
@@ -53,9 +52,11 @@ interface HookProcessOptions {
 }
 
 /** The session's hooks, read once at start; none when no settings source has any. */
-async function hookEdgesOf(options: HookProcessOptions): Promise<Pick<AcpSessionDeps, "hooks" | "startAgy">> {
+async function hookEdgesOf(
+  options: HookProcessOptions,
+): Promise<Pick<AcpSessionDeps, "hooks" | "hooksListing" | "startAgy">> {
   const { bridge, cwd, env } = options;
-  const table: HookTable = await readHookTable({
+  const { table, listing } = await readHookSettings({
     cwd,
     configDir: options.configDir,
     homeDir: env.HOME,
@@ -88,7 +89,7 @@ async function hookEdgesOf(options: HookProcessOptions): Promise<Pick<AcpSession
     return { connection, reason: "" };
   };
   if (Object.keys(table).length === 0) {
-    return { startAgy, hooks: undefined };
+    return { startAgy, hooks: undefined, hooksListing: listing };
   }
   const runner = createHookRunner({ cwd, parentEnv: env, tempDirs: runtimeFoldersOf(env) });
   const override = Number(env.CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS);
@@ -99,6 +100,7 @@ async function hookEdgesOf(options: HookProcessOptions): Promise<Pick<AcpSession
   return {
     startAgy,
     hooks: { table, runner, transcriptPathOf: options.transcriptPathOf, sessionEndOverrideMs },
+    hooksListing: listing,
   };
 }
 

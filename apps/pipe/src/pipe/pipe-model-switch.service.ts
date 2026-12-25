@@ -1,6 +1,11 @@
 import type { PipeModelSwitch, switchForModel } from "@seatd/pipe-plan/model-switch";
 import { modelSwitchesOf, type PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
-import { replayedControlSubtypeOf } from "./pipe-control-replay.policy.ts";
+import {
+  type AcceptedSettings,
+  createAcceptedSettings,
+  launchSettings,
+} from "./pipe-accepted-settings.service.ts";
+import { PERMISSIONS_KEY, replayedStateKeysOf } from "./pipe-control-replay.policy.ts";
 import { fixedChildController } from "./pipe-intercept-only.service.ts";
 import { launchModes, type ModeWatch, modeWatchOf } from "./pipe-mode-watch.service.ts";
 import { usesAgyMode, wrapperOf } from "./pipe-model-launch.policy.ts";
@@ -10,7 +15,6 @@ import {
   initialActiveSwitchOf,
   initialProgramOf,
   isInitializeControlLine,
-  modelOfArgs,
   modelOfControlLine,
   sessionIdOf,
 } from "./pipe-model-switch.policy.ts";
@@ -63,6 +67,8 @@ interface ControllerInput {
   readonly stdoutRelay?: SwitchStdoutRelay | undefined;
   /** The seat's one permission-mode watch, where the launcher keeps one; its own otherwise. */
   readonly modes?: ModeWatch | undefined;
+  /** The seat's one record of the model and effort accepted, where the launcher keeps one; its own otherwise. */
+  readonly settings?: AcceptedSettings | undefined;
 }
 
 function newCancelScope(
@@ -122,8 +128,8 @@ async function performSwap(
   }
   if (nextSwitch === undefined && state.sessionId === undefined && !state.isStartedOnTranslator) {
     sayNoSession(state, model);
-    state.activeModel = model;
     state.openTurn?.onControlLine(asked.line, true);
+    state.settings.noteAsked(asked.line);
     return undefined;
   }
   return await executeModelSwap(state, {
@@ -146,6 +152,7 @@ function decideControl(state: SwitchState, line: string): ControlDecision | Prom
     const isAskedAgain = state.openTurn?.isAsked(line) === true;
     state.openTurn?.onControlLine(line, true);
     state.modes.noteAsked(line, isAskedAgain);
+    state.settings.noteAsked(line);
     return stopHeldMessages(state, line) ?? "pass";
   }
   return routeModel(state, line, model, switchDecision);
@@ -188,10 +195,14 @@ function relayOptionsOf(state: SwitchState): RelayOptions {
       decideAnswered(state, line) ?? decideControl(state, line),
     onError: state.deps.err,
     isInitLine: isInitializeControlLine,
-    replayStateKeyOf: (line: string) =>
-      replayedControlSubtypeOf(line, state.activeSwitch !== undefined, state.deps.env.HOME),
+    replayStateKeysOf: (line: string) =>
+      replayedStateKeysOf(line, state.activeSwitch !== undefined, state.deps.env.HOME),
     prepareReplayLine: (line: string): string => prepareReplayLine(state, line),
-    onRemembered: (_key: string, line: string): void => rememberFolders(state, line),
+    onRemembered: (key: string, line: string): void => {
+      if (key === PERMISSIONS_KEY) {
+        rememberFolders(state, line);
+      }
+    },
     afterAcceptance: () => state.openTurn?.onAccepted,
     userPrefix: USER_LINE_PREFIX,
     onUserLine: (text?: string) => state.openTurn?.onUserLine(text, state.activeSwitch !== undefined),
@@ -253,7 +264,9 @@ function createModelSwitchController(input: ControllerInput): ModelSwitchControl
     pendingSignal: undefined,
     isAbortedBySignal: false,
     activeSwitch: initialSwitch,
-    activeModel: modelOfArgs(initial.plainArgs),
+    settings:
+      input.settings ??
+      createAcceptedSettings(launchSettings(initial.plainArgs), { onAccepted: input.openTurn?.onAccepted }),
     cancelScope,
     childId,
     sessionId: sessionIdOf(initial.plainArgs),

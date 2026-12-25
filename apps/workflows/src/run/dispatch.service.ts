@@ -98,8 +98,9 @@ class ManagedDispatch {
             isUncertain: effect.fleetAttempt !== undefined,
           }),
         );
+        return;
       }
-      return;
+      throw new Error(`session is still ${receipt.status}, not ready`);
     }
     if (effect.fleetAttempt === undefined) {
       if (!(await matchesTemplate(run, effect, receipt))) {
@@ -270,9 +271,7 @@ class ManagedDispatch {
   }
 
   async release(runId: string, effect: Effect): Promise<void> {
-    if (effect.state !== "revoked" && !(await cleanAttempt(this.root, effect))) {
-      return;
-    }
+    const folder = await cleanAttempt(this.root, effect);
     const { bundle } = effect;
     if (bundle !== undefined) {
       const members = this.store.read(runId).effects.filter((e) => e.bundle === bundle);
@@ -287,7 +286,9 @@ class ManagedDispatch {
       }
     }
     this.store.update(runId, (graph) => {
-      currentEffect(graph, effect.id).cleanup = "settled";
+      const target = currentEffect(graph, effect.id);
+      target.cleanup = "settled";
+      target.folder = folder;
     });
   }
 }

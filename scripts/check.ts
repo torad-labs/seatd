@@ -1,14 +1,18 @@
 // The release check: report independent failures together, without running tests against a stale library.
 // Biome alone runs on what changed against main and what imports it, or on the whole tree when a change can move
 // what every file is held to (lint-scope.ts).
-// Runs on Bun only. Each tool runs as `bun --bun x --no-install <tool>`, the project's runner, so a package's node
-// shebang runs on Bun, and a tool node_modules lacks fails rather than being fetched unpinned.
+// Runs on the Bun .tool-versions pins and refuses any other, as the build does, since a pass on another Bun says
+// nothing of the one seatd ships with. Every bun it starts is the one running it. Each tool runs as
+// `bun --bun x --no-install <tool>`, the project's runner, so a package's node shebang runs on Bun, and a tool
+// node_modules lacks fails rather than being fetched unpinned.
 // See CONTRIBUTING.md.
 
-import { TEMP_FOLDER, withVariable } from "./environment.ts";
+import { isOnPinnedBun, RUNNING_BUN, UNPINNED_EXIT } from "./bun-pin.ts";
+import { TEMP_FOLDER, withFolderFirstOnPath, withVariable } from "./environment.ts";
 import { staticStepsAtOnceOn } from "./host-sizing.ts";
 import { BIOME_FLAGS, noneLinted } from "./lint-scope/biome-run.ts";
 import { drawnScope } from "./lint-scope/drawn-scope.ts";
+import { folderOf } from "./lint-scope/tree-texts.ts";
 import { affectedPlan } from "./review-scope.ts";
 import { testCommand, testReportVerdict } from "./test-command.ts";
 import { toolCommand } from "./tool-command.ts";
@@ -27,6 +31,10 @@ type StepPlan = Step | (() => Promise<Step>);
 
 const root = Bun.fileURLToPath(new URL("..", import.meta.url));
 const isPreReview = Bun.argv.includes("--pre-review");
+
+if (!(await isOnPinnedBun(root, "check", Bun.argv.slice(2)))) {
+  process.exit(UNPINNED_EXIT);
+}
 
 function errorCodeOf(error: unknown): string | undefined {
   if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
@@ -71,7 +79,8 @@ function staticStepsAtOnce(): number {
 }
 const MS_PER_SECOND = 1000;
 const BYTES_PER_MIB = 1_048_576;
-const STEP_ENV = withVariable(process.env, ["NO_COLOR", "1"]);
+/** What each step runs in: the Bun running the check comes first on PATH, so every bun a step starts is that one. */
+const STEP_ENV = withVariable(withFolderFirstOnPath(process.env, folderOf(RUNNING_BUN)), ["NO_COLOR", "1"]);
 
 /** The bytes `texts`, a command's arguments or its variables, take in a process's argument room. */
 const roomOf = (texts: readonly string[]): number =>
@@ -88,7 +97,7 @@ const wholeTree = (name: string): Step => ({ name, command: toolCommand("biome",
  * cannot be drawn is a broken script, so Biome lints the whole tree and the step fails, saying why.
  */
 async function biomeStep(): Promise<Step> {
-  const scope = await drawnScope(root);
+  const scope = await drawnScope(root, { env: STEP_ENV });
   if (scope.kind === "undrawn") {
     return {
       ...wholeTree("biome, the whole tree, since the lint scope could not be drawn"),
@@ -273,7 +282,7 @@ const installFailure: string | undefined = await runStep(install);
 if (installFailure === undefined) {
   let plan: Awaited<ReturnType<typeof affectedPlan>>;
   if (isPreReview) {
-    plan = await affectedPlan(root);
+    plan = await affectedPlan(root, STEP_ENV);
   }
   const findings = await runPlans(plan?.independent ?? independent, staticStepsAtOnce());
   failed.push(...findings.filter((name) => name !== undefined));

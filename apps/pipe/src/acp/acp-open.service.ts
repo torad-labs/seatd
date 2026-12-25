@@ -1,6 +1,6 @@
 import type { AcpSessionDeps, AcpSessionMapping, AgyConnection, AgyRoster } from "./acp.types.ts";
 import { desktopModelOf, upstreamModelOf } from "./acp-args.policy.ts";
-import { AGY_SIGN_IN_HINT } from "./acp-control.policy.ts";
+import { unstartedReasonOf } from "./acp-control.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type { TurnOutput } from "./acp-interaction-work.types.ts";
 import { unwaitedWatchOf } from "./acp-mcp-status.policy.ts";
@@ -185,8 +185,7 @@ async function openLiveAcpSession(
   try {
     roster = await deps.readAgyRoster();
   } catch (error: unknown) {
-    const failure = `agy could not start: ${describeError(error)}. ${AGY_SIGN_IN_HINT}`;
-    return failedOpen(connection, { currentModel, reason: failure });
+    return failedOpen(connection, { currentModel, reason: unstartedReasonOf(describeError(error)) });
   }
   const { resumeId, mapped, existing, resume, hasCleanStore } = await resumePlanOf(deps, options);
   connection.instruct(options.brief());
@@ -201,12 +200,8 @@ async function openLiveAcpSession(
     effort: options.currentEffort,
   });
   if (opened.kind === "failed") {
-    let failure = `agy could not start. ${AGY_SIGN_IN_HINT}`;
-    const words = opened.reason ?? connection.lastWords().trim();
-    if (words.length > 0) {
-      failure = `agy could not start: ${words}`;
-    }
-    return failedOpen(connection, { currentModel, reason: failure });
+    const words = opened.reason ?? connection.lastWords();
+    return failedOpen(connection, { currentModel, reason: unstartedReasonOf(words) });
   }
   if (asked === undefined && opened.model !== undefined) {
     currentModel = desktopModelOf(opened.model, deps.prefix);

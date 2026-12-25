@@ -13,6 +13,8 @@ interface PendingQuestion {
   /** Empty when the program's request named no tool use. */
   readonly toolUseId: string;
   readonly input: DesktopRecord;
+  /** Asked by a subagent, which may go on after the turn that started it. */
+  readonly isAgents: boolean;
 }
 
 function selectPending(

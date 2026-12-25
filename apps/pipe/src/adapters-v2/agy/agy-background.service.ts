@@ -96,8 +96,12 @@ class AgyBackground {
     }
   }
 
-  /** The step is over, and with it the task it left. */
-  over(step: number): void {
+  /**
+   * The step is over, and with it the task it left. With no step named it is the earliest that left one running: the
+   * pipe says nothing of any later step before that one is over.
+   */
+  over(named: number | undefined): void {
+    const step = named ?? Math.min(...this.running.keys());
     const task = this.running.get(step);
     if (task !== undefined) {
       this.running.delete(step);

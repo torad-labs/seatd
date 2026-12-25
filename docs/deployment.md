@@ -381,6 +381,7 @@ tries again. `seatd-holder.service` is started before it and changes the root as
 | Daemon refused at start (another program answers on its root's socket) | The daemon changes nothing in that root: not its mode, and no lock, token or database. seatd's holder, started on the same root, does change it, so give seatd a root of its own before starting either service. The daemon exits 73 on Linux, which the shipped unit does not restart, and 0 under its launchd agent, so neither manager starts it again every two seconds. See [Replacing an older daemon](#replacing-an-older-daemon). |
 | Holder restart (graceful stop: `systemctl --user restart seatd-holder`, or `launchctl bootout` / `kickstart -k` of the holder job) | The PTYs the holder owns end: the holder announces its stop, closes each PTY (SIGHUP to each seat), sends SIGKILL to anything left after 10 seconds, and exits. Pipe seats are not affected. Terminal seats are restored as described below once the new holder answers. |
 | Holder crash (no announced stop) | The PTYs the holder owns end. Nothing resumes automatically. `seatd recover` attempts a fresh start of every declared seat that isn't live. |
+| Holder stalled (its process stopped or wedged, its connection still open) | The seats keep running. A kill still answers: the daemon ends the seat's process itself, and the seat ends once that process is proven dead. If that is not proven after several tries, the seat is `stuck`: it keeps its name and slot, and seatd tries again every 30 seconds. A new terminal seat fails to start after 10 seconds. |
 | Reboot or shutdown | On Linux, the daemon detects that the whole user manager is stopping, ends its seats itself, and records the stop. On either platform, the daemon records the kernel boot identity, and a changed boot identity restores eligible interrupted declarations when the next daemon serves. |
 | Logout without reboot | On Linux, shutdown recovery applies if the user manager stops; lingering keeps it running, and then nothing stops. On macOS, the daemon can't tell a logout from a daemon restart, so seats are not restored automatically. After logging back in, use `seatd resume NAME` to continue a supported conversation, `seatd start NAME` for a selected fresh launch, or `seatd recover` for bulk fresh launches. |
 
@@ -857,11 +858,11 @@ your shell.
 | `host.token` | `0600` | The host token: 64 lowercase hex characters, no newline. Rewritten at every daemon start. |
 | `<role>.token` | `0600` | One per role named in `SEATD_ROLES`. |
 | `holder.sock`, `holder.token` | `0600` token | The holder's socket and the token the daemon uses on it. |
-| `seatd.db`, `seatd.db-wal`, `seatd.db-shm` | | SQLite (WAL): declarations, queued messages, history. The schema is not a public interface. The `-wal` file is normally a few MiB and can grow past 64 MiB while the disk is slow; the newest data is in it, so never copy or move `seatd.db` without it. |
+| `seatd.db`, `seatd.db-wal`, `seatd.db-shm` | | SQLite (WAL): declarations, messages, history. The schema is not a public interface. Every hour the daemon deletes journal records over 30 days old, and messages that were over 30 days ago and carry no idempotency key; the file does not shrink, but reuses the space. The `-wal` file is normally a few MiB and can grow past 64 MiB while the disk is slow; the newest data is in it, so never copy or move `seatd.db` without it. |
 | `attempt-leases.sqlite` | `0600` | Lazy [attempt authority](agent-integration.md#attempt-leases), opened only on first use. No core migration. Restart quarantines outstanding leases even for adopted terminals. Never discard or restore an old fence database: stop admitting work if lost and reconcile against the environment's independent high-water marks. |
 | `seatd.db.fleet` | `0600` | Optional [fleet](cli-reference.md#fleet) task ledger: assignments, outcomes, archived attempts and measured usage. Move or restore it together with the matching seat database, not over another installation. |
 | `workflows.sock` | `0600` | The optional coordinator's client socket. |
-| `workflows.sqlite`, `workflows.sqlite-wal`, `workflows.sqlite-shm` | | The coordinator's SQLite run state. |
+| `workflows.sqlite`, `workflows.sqlite-wal`, `workflows.sqlite-shm` | | The coordinator's SQLite run state. A finished run is [kept for 7 days](cli-reference.md#workflows). |
 | `inbox/`, `inbox/<seat>.sock` | `0700`, `0600` | Each seat's turn-inbox socket. |
 | `harness-profiles.json` | yours | Your profile overrides. The daemon only reads it. See [harness-profiles.md](harness-profiles.md). |
 | `daemon.log`, `holder.log`, `web.log`, `workflows.log` and their `.1` | | macOS only, and only when the job's explicit `SEATD_ROOT` (or the default `~/.local/state/seatd`) is this root. |
@@ -958,7 +959,7 @@ both set to different values, the daemon refuses to start (the CLI reports `NAME
 | `SEATD_SEAT_IO_WEIGHT` | unset (systemd's 100) | Each seat's `IOWeight`, 1 to 10000. |
 | `SEATD_SCOPE_STOP_ATTEMPTS` | `5` | Attempts to stop a scope. |
 | `SEATD_SCOPE_STOP_RETRY_MS` | `2000` | Wait between scope-stop attempts. |
-| `SEATD_SURVIVOR_SCAN_TIMEOUT_MS` | `5000` | Time allowed for the scan for seats that outlived a daemon. If it misses, the first spawn is refused until a scan answers. |
+| `SEATD_SURVIVOR_SCAN_TIMEOUT_MS` | `10000` | How long a spawn waits for the scan for seats that outlived a daemon before it is refused. The scan goes on past that, so later spawns join it and are admitted once it answers. The daemon's start waits as long before it reports ready, so keep this below the unit's `TimeoutStartSec` (45 s). |
 
 ### Daemon: group ceilings (Linux)
 

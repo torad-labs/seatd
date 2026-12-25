@@ -15,7 +15,9 @@ import { type PipeTimer, SYSTEM_TIMER, within } from "./pipe-timer.service.ts";
  * `control_cancel_request`, and drop any late racing Desktop `control_response` before it reaches the child.
  * A prompt lives no longer than the program that asked it and the turn it was asked in: the program cancelling
  * it, the turn's `result`, or the program being replaced ends it, and an answer still queued for a program that
- * was replaced is never written to the one that took its place. Whether an answer is still wanted is decided at the
+ * was replaced is never written to the one that took its place. A subagent's prompt, which names it (`agent_id`),
+ * is not the turn's: one in the background goes on past the turn's `result` and waits for its answer there, and the
+ * program cancels the prompt of one that is stopped. Whether an answer is still wanted is decided at the
  * moment it would be written, and an answer that cannot be written in time is never written later.
  */
 
@@ -32,13 +34,16 @@ interface QuestionTracker {
   stop(): void;
 }
 
+/** An open permission request, observed only. */
+type Approval = Pick<PendingQuestion, "toolUseId" | "isAgents">;
+
 interface TrackerState {
   readonly bridge: Pick<DesktopStartSession, "isJsonRecord" | "recordField" | "stringField" | "wireObject">;
   readonly frames: Pick<DesktopTurnFrames, "controlCancelRequest">;
   readonly stdout: Pick<StdoutRelay, "insertLine">;
   readonly openTurn: Pick<OpenTurnWatch, "clearProgramRequest">;
   readonly pending: Map<string, PendingQuestion>;
-  readonly approvals: Map<string, string>;
+  readonly approvals: Map<string, Approval>;
   /** Prompts of the running program answered here, whose racing Desktop reply is dropped. */
   readonly answered: Map<string, string>;
   insertToChild: ((line: string, isCurrent: () => boolean) => Promise<Insertion>) | undefined;
@@ -59,6 +64,17 @@ function clearPrompts(state: TrackerState): void {
   state.approvals.clear();
 }
 
+/** The turn ended, and with it what it asked. What a subagent asked still waits. */
+function endTurnPrompts(state: TrackerState): void {
+  for (const prompts of [state.pending, state.approvals]) {
+    for (const [requestId, { isAgents }] of prompts) {
+      if (!isAgents) {
+        prompts.delete(requestId);
+      }
+    }
+  }
+}
+
 function observePermission(state: TrackerState, frame: SeatFrame, requestId: string): void {
   const { bridge } = state;
   if (!bridge.isJsonRecord(frame)) {
@@ -69,19 +85,20 @@ function observePermission(state: TrackerState, frame: SeatFrame, requestId: str
   if (tool === undefined || tool.trim().length === 0) {
     return;
   }
+  const toolUseId = bridge.stringField(request, "tool_use_id") ?? "";
+  const isAgents = bridge.stringField(request, "agent_id") !== undefined;
   if (tool === ASK_USER_QUESTION_TOOL) {
     state.approvals.delete(requestId);
-    const toolUseId = bridge.stringField(request, "tool_use_id") ?? "";
     const input = bridge.recordField(request, "input") ?? {};
     // The queued answer belongs to this prompt object. A replay is not a replacement.
     const current = state.pending.get(requestId);
     if (current?.toolUseId === toolUseId && Bun.deepEquals(current.input, input, true)) {
       return;
     }
-    state.pending.set(requestId, { requestId, toolUseId, input });
+    state.pending.set(requestId, { requestId, toolUseId, input, isAgents });
   } else {
     state.pending.delete(requestId);
-    state.approvals.set(requestId, bridge.stringField(request, "tool_use_id") ?? "");
+    state.approvals.set(requestId, { toolUseId, isAgents });
   }
 }
 
@@ -102,7 +119,7 @@ function observeChildLine(state: TrackerState, line: string, decoded?: DecodedCh
   }
   const { read, frame } = current;
   if (read.kind === "result") {
-    clearPrompts(state);
+    endTurnPrompts(state);
   } else if (read.kind === "cancel") {
     closePrompt(state, read.requestId);
   } else if (read.kind === "request" && read.subtype === "can_use_tool") {
@@ -120,7 +137,7 @@ function interceptStdinLine(state: TrackerState, line: string): boolean {
   }
   const oldTool = state.answered.get(read.requestId);
   if (oldTool !== undefined) {
-    const current = state.pending.get(read.requestId)?.toolUseId ?? state.approvals.get(read.requestId);
+    const current = (state.pending.get(read.requestId) ?? state.approvals.get(read.requestId))?.toolUseId;
     const parsed = parsedSeatLine(line);
     if (!state.bridge.isJsonRecord(parsed)) {
       return false;

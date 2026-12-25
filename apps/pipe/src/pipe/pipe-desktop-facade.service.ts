@@ -2,6 +2,11 @@ import { FLEET_CAPABILITY } from "@seatd/protocol/fleet";
 import { modelSwitchesOf } from "@seatd/protocol/verb-pipe-seat-results";
 import { isToldLine } from "../acp/acp-notifications.policy.ts";
 import {
+  type AcceptedSettings,
+  createAcceptedSettings,
+  launchSettings,
+} from "./pipe-accepted-settings.service.ts";
+import {
   type ChildSeatClient,
   type ChildSeatSource,
   type ChildSeatWatcher,
@@ -13,7 +18,7 @@ import { createDesktopCalls, type DesktopCalls } from "./pipe-desktop-calls.serv
 import type { DesktopMcpChannel } from "./pipe-desktop-control.service.ts";
 import { createFleetReport, type FleetReport } from "./pipe-fleet-report.service.ts";
 import { createModeWatch, launchModes, type ModeWatch } from "./pipe-mode-watch.service.ts";
-import { initialProgramOf, modelOfArgs } from "./pipe-model-switch.policy.ts";
+import { initialProgramOf } from "./pipe-model-switch.policy.ts";
 import type { ChildStartedOptions } from "./pipe-model-switch-swap.types.ts";
 import { createOpenTurnWatch, type OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import type { DecodedChildLine } from "./pipe-open-turn-output.service.ts";
@@ -24,7 +29,7 @@ import { createStartFollow } from "./pipe-start-follow.service.ts";
 import { createStartGate } from "./pipe-start-gate.service.ts";
 import type { StartGate } from "./pipe-start-gate.types.ts";
 import { notesSessionsOf } from "./pipe-start-launch.policy.ts";
-import { effortOfArgs, type JsonObject } from "./pipe-start-model.policy.ts";
+import type { JsonObject } from "./pipe-start-model.policy.ts";
 import { createStdoutRelay, type StdoutRelay, type SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
 
 /*
@@ -47,6 +52,7 @@ interface DesktopOutputFacade {
     readonly openTurn: OpenTurnWatch;
     readonly stdoutRelay: SwitchStdoutRelay;
     readonly modes: ModeWatch;
+    readonly settings: AcceptedSettings;
   };
 }
 
@@ -76,8 +82,9 @@ function buildDesktopFacade(input: {
   readonly baseChildSeats: ChildSeatWatcher;
   readonly fleet: FleetReport | undefined;
   readonly modes: ModeWatch;
+  readonly settings: AcceptedSettings;
 }): DesktopOutputFacade {
-  const { desktop, stdout, openTurn, calls, gate, questions, baseChildSeats, modes } = input;
+  const { desktop, stdout, openTurn, calls, gate, questions, baseChildSeats, modes, settings } = input;
   return {
     childSeats: {
       ...baseChildSeats,
@@ -120,6 +127,7 @@ function buildDesktopFacade(input: {
       openTurn,
       stdoutRelay: stdout,
       modes,
+      settings,
     },
   };
 }
@@ -142,29 +150,28 @@ function startGateOf(input: {
   readonly calls: DesktopCalls;
   readonly openTurn: OpenTurnWatch;
   readonly modes: ModeWatch;
+  readonly settings: AcceptedSettings;
 }): StartGate {
-  const { deps, hostSession, args, calls, openTurn, modes } = input;
+  const { deps, hostSession, args, calls, openTurn, modes, settings } = input;
   const store = deps.startRecords;
-  return createStartGate(
-    {
+  return createStartGate({
+    hostSession,
+    args,
+    family: notesSessionsOf(args),
+    store,
+    follow: createStartFollow({
       hostSession,
-      args,
-      family: notesSessionsOf(args),
       store,
-      follow: createStartFollow({
-        hostSession,
-        store,
-        forward: calls.forward,
-        onError: deps.err,
-        sleep: deps.sleep,
-      }),
-      onAnsweredHere: (requestId: string): void => openTurn.clearProgramRequest(requestId),
-      modes,
+      forward: calls.forward,
       onError: deps.err,
-      ...(deps.now !== undefined && { now: deps.now }),
-    },
-    { model: modelOfArgs(args), effort: effortOfArgs(args) },
-  );
+      sleep: deps.sleep,
+    }),
+    onAnsweredHere: (requestId: string): void => openTurn.clearProgramRequest(requestId),
+    modes,
+    settings,
+    onError: deps.err,
+    ...(deps.now !== undefined && { now: deps.now }),
+  });
 }
 
 function createDesktopOutputFacade(
@@ -204,7 +211,11 @@ function createDesktopOutputFacade(
     onAccepted: (line: string, answer: { accept(): void; refuse(): void }): void =>
       openTurn.onAccepted(line, answer),
   });
-  const gate = startGateOf({ deps, hostSession, args, calls, openTurn, modes });
+  const settings = createAcceptedSettings(launchSettings(args), {
+    onAccepted: openTurn.onAccepted,
+    onHeld: (): void => gate.onSettingsHeld(),
+  });
+  const gate = startGateOf({ deps, hostSession, args, calls, openTurn, modes, settings });
   const questions = createQuestionTracker({
     bridge: desktop.startSession,
     frames: desktop.frames,
@@ -227,6 +238,7 @@ function createDesktopOutputFacade(
     baseChildSeats,
     fleet,
     modes,
+    settings,
   });
 }
 

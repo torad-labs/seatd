@@ -247,10 +247,11 @@ library. A failed install stops the check. If the library fails to build,
 the independent tools still report their findings, but tests and parity
 do not run against a missing or stale library.
 
-`bun run build` runs only on the Bun `.tool-versions` pins: on any other it
-stops before doing anything, names both versions and says how to install the
-pinned one, since a compiled program carries the Bun that compiled it. Every
-bun it starts is the one running it, never another found on `PATH`.
+`bun run build`, `bun run check` and `bun run pre-review` run only on the Bun
+`.tool-versions` pins: on any other each stops before doing anything, names
+both versions and says how to install the pinned one, since a compiled program
+carries the Bun that compiled it and a pass on another Bun clears nothing.
+Every bun they start is the one running them, never another found on `PATH`.
 
 CI (`.github/workflows/ci.yml`) runs the same gates on Linux and macOS,
 with whole-tree Biome on both. Each platform splits the suite across runners.

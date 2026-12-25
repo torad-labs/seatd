@@ -1,0 +1,133 @@
+import { expect, test } from "bun:test";
+import { APPLETS } from "./_build-files.ts";
+import { RUNNING_BUN_ENV, runToEnd, setUp, setUpGit, withTree } from "./_temp-tree.ts";
+import { mappingOf, sequenceOf } from "./ci-shards-matrix.ts";
+import { withFolderFirstOnPath } from "./environment.ts";
+import { VERSION_PLACES } from "./version-places.ts";
+
+/*
+ * The release workflow's own checks, run as the workflow runs them: each test takes a step's script out of
+ * release.yml and runs it in a small tree. A tag is refused while any manifest names another version, and an archive
+ * is refused while any applet is missing from it. Only the edges are stand-ins: GitHub's `gh`, and the build and the
+ * product check, which would compile and start the programs.
+ */
+
+const REPOSITORY = Bun.fileURLToPath(new URL("..", import.meta.url));
+const VERSION = "1.2.3";
+const OTHER_VERSION = "1.2.2";
+const COMMIT = "0000000000000000000000000000000000000000";
+const REFUSED = 1;
+const MANIFESTS = VERSION_PLACES.map(({ path }) => path).filter((path) => path.endsWith("/package.json"));
+const CARGO = "packages/screen-engine/native/Cargo.toml";
+const PROGRAM = "#!/bin/sh\nexit 0\n";
+
+/** The script of release.yml's step `name` in `job`. */
+async function stepScript(job: string, name: string): Promise<string> {
+  const workflow = mappingOf(
+    Bun.YAML.parse(await Bun.file(`${REPOSITORY}.github/workflows/release.yml`).text()),
+  );
+  const steps = sequenceOf(mappingOf(mappingOf(workflow.jobs)[job]).steps).map(mappingOf);
+  const script = steps.find((step) => step.name === name)?.run;
+  if (typeof script !== "string") {
+    throw new Error(`release.yml has no step "${name}" with a script in its job ${job}`);
+  }
+  return script;
+}
+
+/** Runs the check of the tag v1.2.3 in a tree whose manifests all name 1.2.3, except `stale`. */
+async function tagCheck(stale?: string): Promise<{ readonly exit: number; readonly stderr: string }> {
+  const manifests = MANIFESTS.map((path): [string, string] => {
+    let version = VERSION;
+    if (path === stale) {
+      version = OTHER_VERSION;
+    }
+    return [path, `{\n  "name": "app",\n  "version": "${version}"\n}\n`];
+  });
+  const files = {
+    ...Object.fromEntries(manifests),
+    [CARGO]: `[package]\nname = "seatd_screen"\nversion = "${VERSION}"\n`,
+    // No release of this version is published yet.
+    "bin/gh": "#!/bin/sh\nexit 1\n",
+  };
+  const script = await stepScript("prepare", "Verify version, main ancestry, and non-existing release");
+  return await withTree(files, async (tree) => {
+    await setUp(["chmod", "+x", "bin/gh"], { cwd: tree });
+    await setUpGit(tree, "init", "-q");
+    await setUpGit(tree, "commit", "-q", "--allow-empty", "-m", "release");
+    await setUpGit(tree, "update-ref", "refs/remotes/origin/main", "HEAD");
+    const head = (await setUpGit(tree, "rev-parse", "HEAD")).trim();
+    const env = {
+      ...withFolderFirstOnPath(RUNNING_BUN_ENV, `${tree}/bin`),
+      ...Object.fromEntries([
+        ["REF_NAME", `v${VERSION}`],
+        ["GITHUB_SHA", head],
+        ["GITHUB_REPOSITORY", "owner/seatd"],
+        ["GITHUB_OUTPUT", `${tree}/output`],
+      ]),
+    };
+    return await runToEnd(["bash", "-c", script], { cwd: tree, env });
+  });
+}
+
+/** The build, standing in for scripts/build-pinned.sh: it packs both archives, every applet but OMIT linked to seatd. */
+const BUILD = `#!/usr/bin/env bash
+set -euo pipefail
+full=$2 slim=$4 out=$PWD/dist/rig-archive
+mkdir -p "$out" "stage/$full"
+cp program "stage/$full/seatd"
+cp program stage/seatd-pipe
+touch "stage/$full/libseatd_screen.so" "stage/$full/LICENSE" "stage/$full/THIRD_PARTY_NOTICES.md"
+touch stage/LICENSE stage/THIRD_PARTY_NOTICES.md
+for applet in ${APPLETS.join(" ")}; do
+  if [ "$applet" != "$OMIT" ]; then ln -s seatd "stage/$full/$applet"; fi
+done
+tar -C stage -czf "$out/$full.tar.gz" "$full"
+tar -C stage -czf "$out/$slim.tar.gz" seatd-pipe LICENSE THIRD_PARTY_NOTICES.md
+`;
+
+/** Runs the archives' check on a build whose full archive lacks the link `omitted`. */
+async function archiveCheck(omitted = ""): Promise<{ readonly exit: number; readonly stderr: string }> {
+  const bun = `.toolchain/bun-${VERSION}/bin/bun`;
+  const files = {
+    ".tool-versions": `bun ${VERSION}\n`,
+    "scripts/bun-pin.sh": await Bun.file(`${REPOSITORY}scripts/bun-pin.sh`).text(),
+    "scripts/build-pinned.sh": BUILD,
+    program: PROGRAM,
+    [bun]: PROGRAM,
+  };
+  const script = await stepScript("build", "Build and verify release archives");
+  return await withTree(files, async (tree) => {
+    await setUp(["chmod", "+x", "scripts/build-pinned.sh", "program", bun], { cwd: tree });
+    const env = {
+      ...RUNNING_BUN_ENV,
+      ...Object.fromEntries([
+        ["PLATFORM", "linux-x86_64"],
+        ["VERSION", VERSION],
+        ["GITHUB_SHA", COMMIT],
+        ["RUNNER_TEMP", tree],
+        ["OMIT", omitted],
+      ]),
+    };
+    return await runToEnd(["bash", "-c", script], { cwd: tree, env });
+  });
+}
+
+test("a tag is released only when every app's manifest names its version", async () => {
+  expect(await tagCheck()).toMatchObject({ exit: 0, stderr: "" });
+  for (const manifest of MANIFESTS) {
+    expect(await tagCheck(manifest), manifest).toMatchObject({
+      exit: REFUSED,
+      stderr: `release: ${manifest} has version ${OTHER_VERSION}, expected ${VERSION}\n`,
+    });
+  }
+});
+
+test("the full archive is released only when every applet is a link to seatd", async () => {
+  expect(await archiveCheck()).toMatchObject({ exit: 0, stderr: "" });
+  for (const applet of APPLETS) {
+    expect(await archiveCheck(applet), applet).toMatchObject({
+      exit: REFUSED,
+      stderr: `release: ${applet} must be a relative symlink to seatd\n`,
+    });
+  }
+});

@@ -14,7 +14,7 @@ import type {
   ProcessOwner,
   ProcessWriters,
 } from "./process-observation.types.ts";
-import { isStampedStart, isStreamJsonRecord } from "./process-reads.policy.ts";
+import { isStampedStart, isStreamJsonRecord, namedFiles } from "./process-reads.policy.ts";
 import { sessionRootsOf, sessionsRootOf } from "./rollout-days.ts";
 import { isSessionFilesCandidate } from "./session-files-layout.adapter.ts";
 import { isExpectedFsError, resolveFolder } from "./transcript-files.ts";
@@ -154,7 +154,7 @@ function ownedHarnessEvidence(
     const writers = writersOf();
     return (
       writers.kind === "complete" &&
-      writers.files.some(
+      namedFiles(writers.files).some(
         (file) =>
           file.pids?.includes(process.pid) === true &&
           isProfileTranscript(candidate, context.homeDir, file.path),

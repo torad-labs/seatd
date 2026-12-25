@@ -118,7 +118,7 @@ export function runVerificationContract(open: Open, withFile: WithFile): void {
         expect(store.get(target.id)?.task).toEqual(saved);
       }
       tasks.change({ ...review, request: { action: "archive", ...target } });
-      expect(store.get(target.id)).toEqual({ isArchived: true, task: saved });
+      expect(store.get(target.id)).toEqual({ isArchived: true, task: saved, revision: 3 });
     });
   });
 }

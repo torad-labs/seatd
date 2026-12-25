@@ -98,6 +98,7 @@ async function forwardPost(
   options: { readonly state: BridgeState; readonly serverName: string; readonly signal: AbortSignal },
 ): Promise<Response> {
   const { state, serverName, signal } = options;
+  const observe = state.bridge.observeAppCall?.(serverName, parsed);
   const prepared = prepareDesktopToolCall(serverName, parsed, state.bridge.hostSessionId);
   if (prepared.kind === "refused") {
     return jsonResponse(prepared.reply);
@@ -144,9 +145,12 @@ async function forwardPost(
   }
   const body = servedReplyOf(state.bridge, {
     serverName,
-    method,
+    rpc: parsed,
     reply: withDesktopToolReply(serverName, reply),
   });
+  if (!signal.aborted) {
+    observe?.(body);
+  }
   return jsonResponse(body, sessionHeadersOf(state.sessions, serverName, method));
 }
 
@@ -161,7 +165,7 @@ async function handlePost(request: Request, state: BridgeState, serverName: stri
   }
   const cached = cachedManifestReply(state.bridge, serverName, parsed);
   if (cached !== undefined) {
-    const body = servedReplyOf(state.bridge, { serverName, method, reply: cached });
+    const body = servedReplyOf(state.bridge, { serverName, rpc: parsed, reply: cached });
     return jsonResponse(body, sessionHeadersOf(state.sessions, serverName, method));
   }
   if (method === "tools/call" && (parsed.id === undefined || parsed.id === null)) {
@@ -236,7 +240,7 @@ function startSdkMcpBridge(bridge: SdkBridgeOptions): Promise<SdkBridgeHandle> {
     sessions: new Map(),
     bridge,
     expectedAuthBytes: encoder.encode(`Bearer ${token}`),
-    external: createExternalMcpProxy(log),
+    external: createExternalMcpProxy(log, bridge.observeAppCall),
   };
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -253,6 +257,7 @@ function startSdkMcpBridge(bridge: SdkBridgeOptions): Promise<SdkBridgeHandle> {
       state.external.clear();
     },
     retainExternalHttp: state.external.retain,
+    readExternalResource: state.external.readResource,
     listedExternalToolsOf: state.external.listedToolsOf,
     initializedExternalOf: state.external.initializedOf,
     close: (): void => {

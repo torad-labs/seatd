@@ -77,6 +77,7 @@ interface AcpSessionState {
   launchPlaces?: readonly string[] | undefined;
   readonly pendingMcpCalls: Map<string, PendingMcpCall>;
   readonly sdkManifests: Map<string, SdkMcpManifest>;
+  previousSdkManifests?: ReadonlyMap<string, SdkMcpManifest> | undefined;
   externalHttpTargets?: ExternalHttpRoutes | undefined;
   previousExternalHttpTargets?: ExternalHttpRoutes | undefined;
   /** What `agy` was last served of each relayed server's tools on this session's loopback, and when. */

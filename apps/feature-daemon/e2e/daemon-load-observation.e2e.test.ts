@@ -7,10 +7,9 @@ import { type HolderActivityRig, holderActivityRig, until, unwrap } from "./_hol
 import { childrenWithArgument } from "./_process-reads.ts";
 
 /*
- * Reading what the seats are doing never holds the daemon's main loop (10-hot-path-and-performance.md, Reading the
- * seats). One isolated daemon, with its own terminal holder, runs a dozen seats that each run a small tree of
- * processes, one that prints, and a shell at its prompt. The daemon reads every seat through its seat reader, a
- * child process of its own: these tests hold that reader still to stand for a seat whose files never answer.
+ * Reading what the seats do never holds the daemon's main loop (10-hot-path-and-performance.md, Reading the seats). One
+ * isolated daemon runs a dozen seats with a small tree of processes each, one that prints, and a shell at its prompt. It
+ * reads every seat through its seat reader, a child process: holding that still stands for files that never answer.
  */
 
 const TREE_SEATS = 12;
@@ -24,7 +23,7 @@ const HELD_TEST_MS = 90_000;
 const ANSWER_MS = 2000;
 /** How long the reader is held still: past the time the daemon gives one read before it starts another reader. */
 const HELD_MS = 8000;
-/** The whoami calls timed each way, and the pause between them. */
+/** The whoami calls timed each way, and the pause before each. */
 const WHOAMI_CALLS = 40;
 const WHOAMI_GAP_MS = 20;
 const HALF = 2;
@@ -54,21 +53,20 @@ async function anotherClient(): Promise<SeatdClient> {
   return unwrap(await createSeatdClient({ socketPath: `${rig.home}/state/seatd.sock`, token }));
 }
 
-async function whoamiTimes(client: SeatdClient): Promise<number[]> {
-  const times: number[] = [];
-  for (let call = 0; call < WHOAMI_CALLS; call += 1) {
-    const { ms, value } = await timed(() => client.whoami());
-    unwrap(value);
-    times.push(ms);
-    await Bun.sleep(WHOAMI_GAP_MS);
-  }
-  return times;
+/** What one whoami takes, once whatever was just let go or held still has settled. */
+async function settledWhoamiMs(client: SeatdClient): Promise<number> {
+  await Bun.sleep(WHOAMI_GAP_MS);
+  const { ms } = await timed(async () => unwrap(await client.whoami()));
+  return ms;
 }
 
 /** Another process asking list again and again until stopped; it answers how many lists it got. */
-async function listHammer(): Promise<{
+interface ListHammer {
+  signal(signal: "SIGSTOP" | "SIGCONT"): void;
   stop(): Promise<{ readonly answered: number; readonly failed: number }>;
-}> {
+}
+
+async function listHammer(): Promise<ListHammer> {
   const child = Bun.spawn(
     [
       process.execPath,
@@ -84,6 +82,7 @@ async function listHammer(): Promise<{
     throw new Error(`the list hammer did not start: ${printed}`);
   }
   return {
+    signal: (signal: "SIGSTOP" | "SIGCONT"): void => child.kill(signal),
     stop: async (): Promise<{ readonly answered: number; readonly failed: number }> => {
       await child.stdin.end();
       for (let chunk = await lines.read(); !chunk.done; chunk = await lines.read()) {
@@ -163,13 +162,21 @@ test(
   async () => {
     const client = await anotherClient();
     try {
-      const idle = await whoamiTimes(client);
       const lists = await listHammer();
-      let loaded: number[];
-      let asked: { readonly answered: number; readonly failed: number };
+      const idle: number[] = [];
+      const loaded: number[] = [];
+      let asked: Awaited<ReturnType<typeof lists.stop>>;
       try {
-        loaded = await whoamiTimes(client);
+        // Timed in turn, so the machine slows both alike. The list first outlasts the one the lister was still owed.
+        for (let call = 0; call < WHOAMI_CALLS; call += 1) {
+          lists.signal("SIGSTOP");
+          unwrap(await client.list());
+          idle.push(await settledWhoamiMs(client));
+          lists.signal("SIGCONT");
+          loaded.push(await settledWhoamiMs(client));
+        }
       } finally {
+        lists.signal("SIGCONT");
         asked = await lists.stop();
       }
       expect(asked.failed).toBe(0);

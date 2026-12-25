@@ -133,3 +133,34 @@ test("fleet reads and mutations stay local wherever the remote option appears", 
     });
   }
 });
+
+test("current reads the seat's own assignment and takes nothing, not even a seat, id or flag", () => {
+  expect(commandOf("fleet", "current")).toEqual({ name: "fleet", isCurrent: true });
+  expect(commandOf("fleet", "current", "--json")).toEqual({ name: "fleet", isCurrent: true });
+  for (const words of [
+    ["current", "build"],
+    ["current", "build", "1"],
+    ["current", "worker"],
+    ["current", "--repo", "."],
+    ["current", "--follow"],
+    ["current", "--diff"],
+    ["current", "--parent", "ship"],
+    ["current", "--budget-tokens", "5"],
+    ["current", "--check", "./ci"],
+    ["current", "current"],
+  ]) {
+    expect({ words, kind: parse("fleet", ...words).kind }).toEqual({ words, kind: "usage" });
+  }
+});
+
+test("current stays local wherever the remote option appears", () => {
+  for (const argv of [
+    ["--remote", "host", "fleet", "current"],
+    ["fleet", "current", "--remote", "host"],
+  ]) {
+    expect(remoteInvocationOf({ program: "seatd", argv, isStdinTty: false })).toMatchObject({
+      kind: "usage",
+      reason: "fleet is local only",
+    });
+  }
+});

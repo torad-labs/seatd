@@ -199,7 +199,7 @@ seat [OPTIONS] [--] PROGRAM [ARGS...]
 | `--group`, `-g GROUP` | keep stored, otherwise none | Resource group. |
 | `--work`, `-w LABEL` | keep stored, otherwise none | Work label shown in `list`. |
 | `--model`, `-m MODEL` | keep for the same provider, otherwise none | Model, for programs whose profile uses one. |
-| `--effort EFFORT` | keep stored, otherwise `high` | Effort, for programs whose profile uses one. |
+| `--effort EFFORT` | keep stored, otherwise `high` | Thinking effort, passed to a program whose profile [takes one](harness-profiles.md#launch-and-protocol-fields). `claude` does, so a Claude seat runs at `high` unless told otherwise. |
 | `--env`, `-e KEY=VALUE` | caller's environment | Repeatable; see [Environment for declared seats](#environment-for-declared-seats). |
 | `--detach`, `-d` | attach on a TTY | Start without attaching. |
 | `--read-only` | off | Attach as a watcher (requires attaching). |
@@ -244,7 +244,7 @@ Stores or updates a durable declaration. It does **not** launch anything.
 | `--provider PROGRAM` | required | The program: a name on `PATH`, an absolute path, a path relative to the seat's working directory, or a profiled harness such as `claude` or `codex`. `SEATD_EXEC_POLICY=profiles` restricts lookup. |
 | `--work-dir DIR` | current directory | Working directory; relative paths resolve against the current directory. |
 | `--model MODEL` | keep for the same provider, otherwise none | Stored model. The program's profile decides whether and how it reaches argv. |
-| `--effort EFFORT` | keep stored, otherwise `high` | Stored effort, expressed in argv by the profile if at all. |
+| `--effort EFFORT` | keep stored, otherwise `high` | Stored thinking effort. Each launch passes it to a program whose profile [takes one](harness-profiles.md#launch-and-protocol-fields), as `claude --effort high`; an `--effort` in `ARGS` before a `--` wins. Other programs never receive it. |
 | `--harness-session ID` | keep for the same provider, otherwise none | The conversation identity to store for later `resume`. Not a launch request. |
 | `--endpoint URL` | keep for the same provider, otherwise none | Only for profiles that support an endpoint: a loopback `http(s)://localhost\|127.0.0.1\|[::1]:PORT` URL with an explicit port, or `unix:/absolute/path`. |
 | `--group GROUP` | keep stored | Resource group. |
@@ -654,7 +654,7 @@ to stay within `MAX_FRAME_BYTES` (256 KiB).
 
 `changedScope` is only ever `true`, and `status` and `seatInfo` carry it too: the seat's program moved out of the
 seat's own scope into another one, as `systemd-run --user --scope` moves the program it becomes. The seat runs on, and
-human output adds "changed scope" to its state. The seat's caps no longer hold the program, and `seatUsage` has no
+human output and the browser page of [`seatd-web`](#seatd-web) add "changed scope" to its state. The seat's caps no longer hold the program, and `seatUsage` has no
 figures for it. `seatd stop` still ends the program, unless it has become another user's, as one `pkexec` starts: the
 seat then keeps its name and its slot until the program ends.
 
@@ -704,10 +704,13 @@ source (`process`, `profile` or `output`) and, when available, `evidence`. An un
 `working` for compatibility, with `unknown` retained in `activity.evidence.state`. Timestamps are milliseconds since
 the epoch. `lastAssistant` is the latest assistant text from the transcript, the last non-blank screen line, or a
 placeholder; its `source` is `transcript`, `screen` or `none`. Program profiles improve activity detection; see [harness-profiles.md](harness-profiles.md).
-`screen` gains `"isIncomplete":true` while output the terminal produced has not reached the screen (a flood the holder
-dropped, or a replay that was cut or failed): the hash, `readScreen` and the last screen line may not match what the program drew until
-a whole replay rebuilds it, as a daemon restart does when the holder still holds the missed output. `capture` sets its `isTruncated` for this
-condition too, as well as when it clips the requested output.
+`screen` gains `"isIncomplete":true` while output the terminal produced is missing from the screen (a flood the holder
+dropped, a replay that was cut or failed, or a screen reset because its parser rejected a chunk): the hash,
+`readScreen` and the last screen line may not match what the program drew until a whole replay rebuilds it. A daemon
+restart does that when the holder still holds the missed output. After a rejected chunk it usually does not: the
+holder's replay still holds that chunk, the parser rejects it again, and the screen comes back blank and incomplete
+until the program redraws, and stays marked incomplete after that. `capture` sets its `isTruncated` for this condition
+too, as well as when it clips the requested output.
 
 `pressure` follows `launch` only when something in it is set, so a quiet seat's reply is unchanged. It says whether
 the seat is under pressure now and whether its run lost input or output, without reading the terminal or the log:
@@ -1053,6 +1056,7 @@ JSON without `--since` returns all retained changes.
 ### fleet
 
 ```
+seatd fleet current --json
 seatd fleet [list|attention]
 seatd fleet watch [CURSOR] [--follow]
 seatd fleet assign ID SEAT GOAL CRITERIA [--parent ID] [--depends-on ID,ID] [--budget-tokens N]
@@ -1071,8 +1075,9 @@ seatd fleet archive ID ATTEMPT
 seatd fleet show ID ATTEMPT
 ```
 
-Requires `fleet-v1` and a local connection. The host or a configured role manages the fleet. An assigned
-seat can call `work`, `block`, `report` or `fail` for its own attempt. No browser or CLI SSH forwarding.
+Requires `fleet-v1` and a local connection (`current` requires `fleet-current-v1`). The host or a configured role
+manages the fleet. An assigned seat can call `work`, `block`, `report` or `fail` for its own attempt, and `current`
+to read it. No browser or CLI SSH forwarding.
 `attention` puts pending questions, permissions and tasks needing a decision ahead of routine activity.
 Use the suggested episode-specific `status` and `answer` commands for questions. When several are open,
 select the prompt with `--tool-use`. Permissions always belong to the requesting Desktop session; its
@@ -1088,6 +1093,48 @@ Give its cursor to the next watch to wait once for up to 25 seconds. The last 12
 unknown until the first reading. Fleet events carry no transcript or screen contents.
 With `--follow`, keep watching until interrupted. The CLI reconnects to the original root using the last
 printed cursor, replaces stale snapshots on reset, and emits one response per line with `--json`.
+
+#### fleet current
+
+```
+seatd fleet current [--json]
+```
+
+A seat re-reads its **own** active assignment, for example after its conversation was compacted. It takes no
+argument, seat, ID or flag; the caller is the seat whose token it presents. It requires the daemon's `fleet-current-v1`
+capability (not `fleet-v1`) and a local connection. It reads only `$SEATD_SEAT_TOKEN`: with none set, a blank one or
+an attach token in the environment it exits 4 with `PRINCIPAL_DENIED` and never connects or reads `host.token`. A
+host, a role and an attach token are denied by the daemon, before any argument is read.
+
+With `--json`, `result` is exactly these eleven fields, in this order, and nothing else:
+
+```json
+{"ok":true,"command":"fleet","result":{"id":"parser","seatId":"seat_7","attempt":1,"revision":2,"updatedAt":1797000000000,"goal":"parser changes","criteria":"parser tests","state":"working","pendingCount":0,"failedCount":0,"budgetExhausted":false}}
+```
+
+| Field | Meaning |
+|---|---|
+| `id`, `seatId`, `attempt` | Private pinning fields: the task, the live seat generation that owns the claim and the attempt. A program that shows the result to a model strips them; `id` and `attempt` are what `work`, `block`, `report` and `fail` take. |
+| `revision` | Positive safe integer for this task. Increases on state or attempt changes, changes to either prerequisite count, budget exhaustion and budget approvals. Survives restart. Not a fleet cursor. |
+| `updatedAt` | Unix milliseconds when the current state began. Not a revision: several changes can share this time. |
+| `goal`, `criteria` | The short labels recorded at assignment; nothing is added to them. |
+| `state` | `pending`, `assigned`, `working` or `blocked`. |
+| `pendingCount` | How many prerequisites are not yet verified. Never which, and no sibling task ID is shown. |
+| `failedCount` | Of `pendingCount`, how many are failed or cancelled on their latest attempt. A retry removes that failure, not the prerequisite. Both counts are nonnegative integers. |
+| `budgetExhausted` | Whether the task's token budget is used up, where `work`, `retry` and `dispatch` refuse. The budget and spend are not shown. |
+
+In a session its launcher manages ([`managedPipe`](managed-pipes.md)), the launcher reports the work. The seat can read
+its assignment there, but its own `work`, `block`, `report` and `fail` are refused with `PRINCIPAL_DENIED`.
+
+Only an **active claim** held by the seat generation that is live now is shown, judged as for the seat's own `work`
+and `report`. Everything else gets one refusal, `BACKEND_DENIED` ("no active fleet assignment for this seat"), and
+reveals nothing: no assignment, another seat's assignment, an attempt that was reported, verified, failed or
+cancelled, a claim of an earlier run of a reused seat name, or ambiguous ownership. The request is
+`{"version":1}` and nothing else; another version or any extra field is `MALFORMED`, and the CLI refuses a reply of
+another version or shape instead of printing it. The command reads the ledger without changing tasks, dispatching a
+message or waking a seat. Nothing announces a change, so read it again when you need it. Recheck the three pins
+before comparing revisions. Reads, replays, unrelated work and usage below the budget threshold do not advance
+the revision. An unchanged revision is not proof of ownership or completion.
 
 For a running seat named `worker`, here is an example handoff. **Assigning does not send a prompt.**
 Use `dispatch` for a tracked delivery. The worker can run `work` and `report` itself. Verification is
@@ -1148,7 +1195,8 @@ seatd fleet assign integration worker "integration" "build" --depends-on parser
   Raise an exhausted limit with `approve-budget`. This does not stop a running process, police direct
   terminal input, estimate missing spend or impose a provider billing limit.
 - Work and blocked times measure reported state durations, not CPU time. Human wait measures elapsed
-  open question or permission time, not the sum of overlapping prompts. Only supported Desktop pipe
+  open question or permission time, not the sum of overlapping prompts. A turn that begins while an earlier
+  turn's subagent still waits for an answer is charged none: the seat shows that wait, no task does. Only supported Desktop pipe
   frames supply usage. Question counts, tokens, context size and observed
   dollar deltas are unknown when not measured. A registration baseline, missing turn boundaries,
   translator changes, helper work and time offline can leave totals partial. When several results arrive
@@ -1543,6 +1591,10 @@ transcript; it may or may not have reached the seat, so read the seat's screen b
 other). `route` is `terminal`, `channel` or `pipe`, or `null` when the seat is not running and seatd cannot tell. The text output adds a `means` line for the state and, where one step settles what it
 leaves open, a `next` line. Timestamps are milliseconds since the epoch. An unknown message id is exit 3.
 
+A message sent without an idempotency key is forgotten 30 days after it is `confirmed`, `unverifiable` or `failed`:
+its id is then unknown. One that is not over yet is always kept, and so is one sent with a key, so that a retry under
+that key never sends it twice.
+
 ### inbox
 
 ```
@@ -1900,8 +1952,8 @@ one sent but not confirmed returns `"status":"uncertain"`.
 `--tool-use-id`) picks one prompt when more than one is open, by a unique tool use id or request id.
 An ambiguous id answers nothing. `--answers` maps question text to answer text;
 `--annotations` maps question text to `{"notes":"…"}`. A prompt is pending until it is answered, here or in Desktop,
-the program cancels it, its turn ends, or the program is replaced; an answer is written only if its prompt is still
-pending at that moment. An answer that cannot be written within a few seconds is never written later and its prompt
+the program cancels it, its turn ends, or the program is replaced; a prompt a subagent asked does not end with the
+turn. An answer is written only if its prompt is still pending at that moment. An answer that cannot be written within a few seconds is never written later and its prompt
 stays pending, unless it fails with `"status":"uncertain"` and `"error":"UNCERTAIN"`: it was already being written and
 may still land, so a caller does not answer again blindly.
 
@@ -2086,13 +2138,17 @@ processes run the installed file as it was before it was replaced on disk (`/pro
 counts apart those that run an install at another path or whose file cannot be read, such as another user's.
 [`seatd doctor`](#doctor) shows these lines.
 
-Two starts are automatic, each on unless its switch in the check's data is `false`:
+A run can also be started by something other than a person, for as long as its switch in the check's data is not
+`false`:
 
-- `--trigger install` (`onInstall`): an installer runs it after putting a build in place; it runs only when this
-  build was never checked with the agent installed now.
-- `--trigger agentChange` (`onAgentChange`): a translator starting for a session starts it, detached, when the agent's
-  file changed since its latest check and no run was started for that file yet. A root with no record is left to
-  the person or the install, so a session never starts the first check. Its output is appended to
+- `--trigger install` (`onInstall`): for an installer of your own to run after it puts a build in place; it runs only
+  when this build was never checked with the agent installed now. Nothing in seatd runs it: a run plays whole turns on
+  your agent account, so neither `seatd upgrade` nor the install steps start one. Run `seatd-pipe --check` yourself
+  after an install to have the first record.
+- `--trigger agentChange` (`onAgentChange`), which starts by itself: a translator starting for a session starts it,
+  detached, when the agent's file changed since its latest check and no run was started for that file yet. A root
+  with no record is left to the person or their installer, so a session never starts the first check. Its output is
+  appended to
   `<root>/agent-checks/<harness>-agentChange.log` (and `-agentChange-errors.log`), so a second start never cuts
   the first's. Each file is created readable and writable by its owner alone (0600) whatever the umask, so the next
   start can open it. Such a run is unseen, so when its errors log changed after the check's latest run began, the check's
@@ -2157,6 +2213,11 @@ Use `--root DIR` for an explicit root and `--role ROLE` to act with a role's cre
 may run, migrate or cancel workflows. A seat may only inspect runs it participates in. Live commands
 print the result as JSON, not the general CLI envelope. The workflow client exits 1 on errors.
 
+Each of `show`'s `effects` carries its `state`, the `reason` it failed for and, while something keeps the coordinator
+from going on with it, that as its `fault`: `managed seat or session unavailable`, say, for a step whose session cannot
+start, or `session is still registered, not ready` for one that was launched and is not there yet. The coordinator
+keeps trying, and the `fault` goes once that works. With `--json` the output is the same.
+
 A host inspecting a managed run also sees open permission and question requests in each effect's
 `prompts`. Use the exact `prompt:…` ID as the case in `resolve`. A permission takes
 `{"decision":"allow"}` or `{"decision":"deny"}`; a question takes `{"answers":{...}}`. The coordinator
@@ -2174,6 +2235,18 @@ seatd workflow run plan.json --id demo
 seatd workflow list
 seatd workflow show demo
 ```
+
+A finished run stays in `list` and `show` for 7 days. Then the coordinator removes it. A run with an
+isolated session stays, because it is the only record of where the session's `seatd-<id>` folder is. seatd never removes
+those folders: take what you want from them and delete them yourself. A run also stays while another run uses its
+journal. The ID of a removed run cannot be used again.
+
+A run with a step whose outcome is uncertain is never removed, and no command removes it either. These are runs that
+ended while a session that may have had its input, or an activity that is not `read`, was still under way:
+
+- a run that was cancelled or aborted;
+- one that took the first answer of an `any()` and gave up the other members, even though it ended well;
+- one whose `all()` or panel gave up its other members because one failed, was replaced or ran out of time.
 
 See [Pipes and workflows](pipes-and-workflows.md) for the plan model, gate receipts and replay.
 

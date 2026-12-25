@@ -31,7 +31,7 @@ import { createTestRoot, type TestRoot } from "./test-root.ts";
  */
 
 /** The pid the first sim seat gets, clear of the test root's own sim backend. */
-const FIRST_SIM_PID = 920_000;
+const FIRST_SIM_PID = 920_000_000;
 
 /** How many tries a boot gets to be answered, and how far each try moves the manual clock. */
 const MAX_BOOT_ATTEMPTS = 2000;

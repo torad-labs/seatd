@@ -21,18 +21,31 @@ function emitToolResultFrame(
   }
   state.settledToolUses.add(toolCallId);
   closeMessage(state, "tool_use");
+  const app = state.apps.take(toolCallId, options);
   state.deps.onTurnOutput?.({
     kind: "tool-result",
     call: toolCallId,
     ...options,
+    app,
     isUnpaired: !state.unansweredToolUses.has(toolCallId),
   });
+  const toolResult = app && { content: app.content, ...app.mcpMeta };
   const content: readonly JsonValue[] = [toolResultBlockOf(toolCallId, options)];
   const uuid = state.deps.uuid();
-  state.deps.writeLine(toolResultFrame(state.deps.owner.sessionId, content, { uuid }));
+  state.deps.writeLine(toolResultFrame(state.deps.owner.sessionId, content, { uuid, toolResult }));
   state.unansweredToolUses.delete(toolCallId);
   if (!state.compactedToolUses.delete(toolCallId)) {
-    recordTranscript(state, { kind: "user", uuid, message: { role: "user", content } }, "tool result");
+    recordTranscript(
+      state,
+      {
+        kind: "user",
+        uuid,
+        mcpMeta: app?.mcpMeta,
+        toolUseResult: app?.content,
+        message: { role: "user", content },
+      },
+      "tool result",
+    );
   }
 }
 

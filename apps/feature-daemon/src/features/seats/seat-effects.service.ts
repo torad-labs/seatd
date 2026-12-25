@@ -147,18 +147,13 @@ export function publishExit(
 }
 
 /**
- * The SIGKILL of a seat's leader. While a scope's stop is retried it backs that stop up only through the process's own
+ * The SIGKILL of a killed seat's leader while its stop is retried. It backs that stop up only through the process's own
  * exact handle, which answers false rather than queue a signal for a later link, and which a process known by a pid
- * alone never has: nothing is sent to a process no handle is bound to, and the stop and its retries are the scope's.
+ * alone never has: nothing is sent to a process no handle is bound to, and the stop and its retries end it.
  */
-export function killLeader(generation: SeatGeneration, record: SeatRecord): void {
-  const { core, seat, runtime } = generation;
-  if (record.state.kind !== "killing" || record.state.scope === undefined) {
-    runtime.process?.signal("SIGKILL");
-    return;
-  }
+export function killLeader({ core, seat, runtime }: SeatGeneration): void {
   runtime.process?.stopExact?.(core.deps.clock).catch((error: unknown) => {
-    core.deps.logger.warn("the kill backing up a scope stop was not confirmed", {
+    core.deps.logger.warn("the kill backing up a seat's stop was not confirmed", {
       seat,
       error: String(error),
     });

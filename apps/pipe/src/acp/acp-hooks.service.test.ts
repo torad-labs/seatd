@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
+import { controlLine, findControlReply } from "./_acp-fake.ts";
 import { updateOf } from "./_acp-fake-connection.ts";
 import { commandHook, INITIALIZE, settingsOf, startHooksScene, userLine } from "./_acp-hooks-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { arrayField, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
  * Claude Code's settings hooks around an `agy` session, ported from Splice's DesktopAcpHooksTest: SessionStart before
@@ -44,6 +45,26 @@ const TOOL_TURN: readonly JsonRecord[] = [
     content: [{ type: "content", content: { type: "text", text: "ok" } }],
   },
 ];
+
+test("Desktop asking for the session's hooks, even before the session begins, is told those it runs", async () => {
+  const scene = startHooksScene({ settings: SPLICE_HOOKS });
+  scene.stdin.push(controlLine("hooks", { subtype: "get_hooks_listing" }));
+  await waitUntil(() => findControlReply(scene.harness.emitted, "hooks") !== undefined, "the hooks listed");
+  scene.stdin.end();
+  await scene.running;
+  const listing = recordField(
+    recordField(findControlReply(scene.harness.emitted, "hooks"), "response"),
+    "response",
+  );
+  expect(arrayField(listing, "hooks")).toMatchObject([
+    { event: "PreToolUse", commandText: FOREGROUND },
+    { event: "PostToolUse", commandText: FOREGROUND },
+    { event: "SessionStart", matcher: "startup", commandText: DOOR_START },
+    { event: "SessionStart", matcher: "", commandText: PEER_ATTACH },
+    { event: "Stop", commandText: "stop-hook" },
+    { event: "SessionEnd", commandText: "end-hook" },
+  ]);
+});
 
 test("a session runs SessionStart, the foreground tool hooks, Stop and SessionEnd in order, in-process", async () => {
   const scene = startHooksScene({

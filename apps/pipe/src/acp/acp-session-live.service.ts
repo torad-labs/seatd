@@ -11,6 +11,7 @@ import type { TurnOutput } from "./acp-interaction-work.types.ts";
 import { withLaunchMcpConfigs } from "./acp-mcp.policy.ts";
 import { appliedListOf } from "./acp-mcp-status.policy.ts";
 import { type LiveSession, type OpenedAcpResult, openLiveAcpSession } from "./acp-open.service.ts";
+import { handoffAfterReopen } from "./acp-open-handoff.policy.ts";
 import { adoptOrRollback, type OpenedSnapshot, takeEffortBack } from "./acp-session-adopt.service.ts";
 import { resetAgyMcp, resolveAgyServers } from "./acp-session-bridge.service.ts";
 import { loadClaudeMemory } from "./acp-session-context.service.ts";
@@ -160,9 +161,6 @@ async function openAndAdoptLiveSession(
   if (state.currentModel === snapshot.openedModel) {
     state.currentModel = opened.currentModel;
   }
-  if (opened.pendingHandoff !== undefined) {
-    state.pendingHandoff = opened.pendingHandoff;
-  }
   state.unusableReason = opened.unusableReason;
   state.live = opened.live;
   if (opened.live !== undefined) {
@@ -170,6 +168,10 @@ async function openAndAdoptLiveSession(
     state.interaction.bind(opened.live.connection, opened.live.connection.generation);
     tellSettings(state);
     await adoptOrRollback(state, wakeup, { opened: { ...opened, live: opened.live }, snapshot });
+    state.pendingHandoff = handoffAfterReopen(state.pendingHandoff, {
+      pendingHandoff: opened.pendingHandoff,
+      isResumed: !opened.live.isFreshAgySession,
+    });
   }
   return state.live;
 }

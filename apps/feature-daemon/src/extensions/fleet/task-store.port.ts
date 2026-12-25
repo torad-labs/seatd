@@ -20,6 +20,8 @@ export interface ManagedDeps {
 
 export interface StoredTask {
   readonly task: FleetTask;
+  /** Task-local current-work sequence; private to the ledger and the seat's own view. */
+  readonly revision: number;
   readonly isArchived: boolean;
 }
 
@@ -31,5 +33,5 @@ export interface TaskStore extends ManagedStore {
   recordIntervention(entry: FleetIntervention): void;
   get(id: string, attempt?: number): StoredTask | undefined;
   active(seatId: string): FleetTask | undefined;
-  save(task: FleetTask, mode: "claimed" | "visible" | "archived"): void;
+  save(task: FleetTask, mode: "claimed" | "visible" | "archived", options: { revision: number }): void;
 }

@@ -2,6 +2,7 @@ import type { JsonRecord, ToolCard } from "./acp.types.ts";
 import { backgroundTasksChangedFrame } from "./acp-control-frames.policy.ts";
 import { assistantFrame, streamEventFrame, thinkingTokensFrame } from "./acp-frames.policy.ts";
 import type { RunningTask } from "./acp-interaction-work.types.ts";
+import { createAppResults } from "./acp-mcp-app-results.service.ts";
 import {
   assistantMessageOf,
   blockDeltaEvent,
@@ -149,6 +150,7 @@ function emitToolUse(state: DrawerState, toolCallId: string, card: ToolCard): bo
     return false;
   }
   state.seenTools.add(toolCallId);
+  state.apps.open(toolCallId, card);
   state.unansweredToolUses.add(toolCallId);
   const { name: tool, title, input } = card;
   ensureMessage(state);
@@ -171,6 +173,7 @@ function createDrawerState(
   return {
     deps,
     frameContext: { sessionId: deps.owner.sessionId, uuid: () => deps.uuid() },
+    apps: createAppResults(),
     trackedTasks: new Map(),
     lifecycle: createLifecycleLedger(deps.generation),
     subagentWatchers: new Map(),

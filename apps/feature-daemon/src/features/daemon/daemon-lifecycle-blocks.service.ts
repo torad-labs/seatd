@@ -1,8 +1,8 @@
 /*
- * Uniform lifecycle coordinator for background daemon blocks (`messaging-pump`, `turn-inbox`, `drained-recovery`,
- * and any future subsystem): arms blocks idempotently once `daemon.run()` begins, awaits their in-flight work in
- * parallel during `quiesce`, and stops them in reverse registration order (LIFO) on disposal. Every block is
- * stopped even when one fails, and the failures are thrown together once all have run.
+ * Uniform lifecycle coordinator for background daemon blocks (`messaging-pump`, `turn-inbox`, `history-retention`,
+ * `drained-recovery`, and any future subsystem): arms blocks idempotently once `daemon.run()` begins, awaits their
+ * in-flight work in parallel during `quiesce`, and stops them in reverse registration order (LIFO) on disposal. Every
+ * block is stopped even when one fails, and the failures are thrown together once all have run.
  */
 
 interface DaemonLifecycleBlock {

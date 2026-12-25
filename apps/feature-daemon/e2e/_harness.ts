@@ -19,7 +19,7 @@ const MAX_DRIVE_SLICES = 20_000;
 const DRIVE_SLICE_MS = 20;
 
 /** The pid the test root's own sim backend gives its first seat. */
-const TEST_ROOT_FIRST_PID = 900_000;
+const TEST_ROOT_FIRST_PID = 900_000_000;
 
 /** Removes a home's folder and everything under it. */
 async function removeFolder(dir: string): Promise<void> {
@@ -192,7 +192,7 @@ export function lastSpecOf(recording: Recording, seat: string): ProcessSpec {
 
 export interface RecordingLauncherOptions {
   scriptFor(spec: ProcessSpec): SimScript;
-  /** The pid the first seat gets; the test root's own sim backend starts at 900000. */
+  /** The pid the first seat gets; the test root's own sim backend starts at 900000000. */
   readonly firstPid?: number;
 }
 

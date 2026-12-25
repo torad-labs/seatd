@@ -137,4 +137,4 @@ function leaveProgram(attempt: MutableAttempt, at: number): void {
 }
 
 export type { MutableAttempt };
-export { applyPrompt, applyUsage, attemptTotals, deltaOf, isWaiting, leaveProgram, newAttempt };
+export { applyPrompt, applyUsage, attemptTotals, deltaOf, leaveProgram, newAttempt };

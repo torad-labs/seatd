@@ -6,7 +6,11 @@
 type ProcessEvent = {
   /** When it was heard, in ms since the epoch, where whoever passed it on says. */
   readonly at?: number;
-} /** `command` and `workDir` are null when it had ended, or changed, before they could be read. */ & (
+} /**
+ * `command` and `workDir` are null when it had ended, or changed, before they could be read. `workDir` alone is null
+ * when its path is longer than the host can say, and when this user may not read it, as of a program run with more
+ * rights than its caller's (`sudo`, `ping`). So null says nothing of where the process works.
+ */ & (
   | {
       readonly kind: "started";
       readonly pid: number;

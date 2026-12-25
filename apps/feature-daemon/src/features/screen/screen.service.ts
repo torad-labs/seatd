@@ -201,7 +201,10 @@ export interface ScreenService {
   /** Feeds one PTY chunk and returns the replies the engine owes that seat's process. */
   feed(seat: SeatName, chunk: Uint8Array): Uint8Array;
   resize(seat: SeatName, size: GridSize): void;
-  /** Replaces the seat's screen engine in place at its current size, preserving watchers and waiters. */
+  /**
+   * Replaces the seat's screen engine in place at its current size, preserving watchers and waiters. What it had drawn
+   * is lost, so the screen is then marked as `markTruncated` marks it.
+   */
   reset(seat: SeatName): void;
   /** Closes and disposes a seat's screen, and drops what `freeze` kept of it. Closing an absent one does nothing. */
   close(seat: SeatName): void;
@@ -216,7 +219,7 @@ export interface ScreenService {
    * Marking a seat with no screen does nothing.
    */
   markTruncated(seat: SeatName): void;
-  /** Whether the seat's screen is marked as missing output (`markTruncated`); false for a seat with no screen. */
+  /** Whether the seat's screen is marked as missing output (`markTruncated`, `reset`); false for a seat with no screen. */
   isIncomplete(seat: SeatName): boolean;
   /**
    * Bytes that redraw the seat's screen as it stands, and finish what the parser is part way through, for the

@@ -18,6 +18,8 @@ export const OPEN: CallAccess = { callers: "everyone", attach: "never" };
 export const OWN_SEAT: CallAccess = { callers: "everyone", attach: "ownSeat" };
 /** A verb open to the host alone. */
 export const HOST_ONLY: CallAccess = { callers: "hostOnly", attach: "never" };
+/** A verb open to a running seat alone. */
+export const SEAT_ONLY: CallAccess = { callers: "seatOnly", attach: "never" };
 
 /** A configured role's principal, by the name `SEATD_ROLES` would give it. */
 export function roleOf(raw: string): Principal {

@@ -58,7 +58,8 @@ export default workflow("publish", flow(
   generation starts in that same workspace; prior process memory is not preserved.
   Use declared reads for values that must survive a new process. Declare the
   adapter, executable and argument vector, working directory, `isolated` or
-  explicitly `shared` workspace, versioned interfaces and actions. Input-driven
+  explicitly `shared` workspace (an isolated one is
+  [yours to delete](cli-reference.md#workflows)), versioned interfaces and actions. Input-driven
   sessions need at least `conversation@1` and `input`. Verification checks the
   declaration; the deployed adapter must actually supply these capabilities.
   The adapter `"profile"` takes the one the program's
@@ -108,7 +109,10 @@ export default workflow("publish", flow(
 - A deadline is a positive integer in milliseconds or a duration such as
   `250ms`, `30s`, `5m`, `1h` or `2d`. `attempts` includes the initial attempt
   and defaults to one. A retry budget is not permission to repeat an
-  activity whose outcome is uncertain.
+  activity whose outcome is uncertain. A step that provably never started is another
+  matter: when its session could not be started or given its input before the deadline,
+  or its program could not be run, the next attempt is made. The effect's `reason` then
+  says what stood in the way, as in `deadline: workflow daemon connection unavailable`.
 
 ## A seat group for the run
 

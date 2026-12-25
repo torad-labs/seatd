@@ -6,7 +6,7 @@ import {
   type TypedClear,
   typedClearOf,
 } from "./pipe-clear.policy.ts";
-import { isInitializeControlLine, modelOfArgs } from "./pipe-model-switch.policy.ts";
+import { isInitializeControlLine } from "./pipe-model-switch.policy.ts";
 import { executeModelSwap } from "./pipe-model-switch-swap.service.ts";
 import type { SwitchState } from "./pipe-model-switch-swap.types.ts";
 import { askForDrain, behindSwap, finishSwapWait } from "./pipe-model-switch-wait.service.ts";
@@ -49,11 +49,9 @@ interface ClearHooks {
   settleFailed(line: string, ending: ClearEnding): void;
 }
 
-/** The model the fresh translator starts on: the one the session runs, or the translator's default. */
+/** The model the fresh translator starts on: the last the session's programs accepted, or the translator's default. */
 function modelOfSession(state: SwitchState): string {
-  return (
-    state.activeModel ?? modelOfArgs(state.initial.plainArgs) ?? `${state.activeSwitch?.prefix ?? ""}default`
-  );
+  return state.settings.model() ?? `${state.activeSwitch?.prefix ?? ""}default`;
 }
 
 async function runClear(

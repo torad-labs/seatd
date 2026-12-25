@@ -8,6 +8,7 @@ import {
   other,
   own,
   roleOf,
+  SEAT_ONLY,
   seat,
   targets,
   type Verdict,
@@ -24,7 +25,8 @@ interface AccessRow {
   readonly name: string;
   readonly access: CallAccess;
   readonly host: Verdict;
-  readonly roleAndSeat: Verdict;
+  readonly role: Verdict;
+  readonly seat: Verdict;
   readonly attachSelf: Verdict;
   readonly attachOther: Verdict;
   readonly attachNone: Verdict;
@@ -35,7 +37,8 @@ const matrix: readonly AccessRow[] = [
     name: "open to everyone but an attach principal",
     access: OPEN,
     host: "allowed",
-    roleAndSeat: "allowed",
+    role: "allowed",
+    seat: "allowed",
     attachSelf: "outsideAttachVerbs",
     attachOther: "outsideAttachVerbs",
     attachNone: "outsideAttachVerbs",
@@ -44,7 +47,8 @@ const matrix: readonly AccessRow[] = [
     name: "open to everyone, an attach principal on its own seat",
     access: OWN_SEAT,
     host: "allowed",
-    roleAndSeat: "allowed",
+    role: "allowed",
+    seat: "allowed",
     attachSelf: "allowed",
     attachOther: "attachOtherSeat",
     attachNone: "attachOtherSeat",
@@ -53,26 +57,40 @@ const matrix: readonly AccessRow[] = [
     name: "open to the host alone",
     access: HOST_ONLY,
     host: "allowed",
-    roleAndSeat: "hostOnly",
+    role: "hostOnly",
+    seat: "hostOnly",
+    attachSelf: "outsideAttachVerbs",
+    attachOther: "outsideAttachVerbs",
+    attachNone: "outsideAttachVerbs",
+  },
+  {
+    name: "open to a running seat alone",
+    access: SEAT_ONLY,
+    host: "seatOnly",
+    role: "seatOnly",
+    seat: "allowed",
     attachSelf: "outsideAttachVerbs",
     attachOther: "outsideAttachVerbs",
     attachNone: "outsideAttachVerbs",
   },
 ];
 
-const ROLES_AND_SEATS: readonly Principal[] = [roleOf("gym"), roleOf("orchestrator"), seat];
+const UNSCOPED = [
+  { column: "host", principal: { kind: "host" } },
+  { column: "role", principal: roleOf("gym") },
+  { column: "role", principal: roleOf("orchestrator") },
+  { column: "seat", principal: seat },
+] as const;
 
 test("the access row decides every principal and target combination independently of verb spelling", () => {
-  const host: Principal = { kind: "host" };
   for (const row of matrix) {
     for (const verb of ["probe", "write"]) {
       for (const target of targets) {
         const why = `${row.name}: ${verb} on ${target ?? "no seat"}`;
         const verdict = (principal: Principal): Verdict =>
           verdictOf(authorize({ principal, verb, access: row.access, target }));
-        expect(verdict(host), why).toBe(row.host);
-        for (const principal of ROLES_AND_SEATS) {
-          expect(verdict(principal), `${why} ${JSON.stringify(principal)}`).toBe(row.roleAndSeat);
+        for (const { column, principal } of UNSCOPED) {
+          expect(verdict(principal), `${why} ${JSON.stringify(principal)}`).toBe(row[column]);
         }
       }
       const scoped = [own, other, undefined].map((target) =>

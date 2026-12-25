@@ -91,4 +91,56 @@ async function readMcpRpc(response: Response, id: JsonValue | undefined): Promis
   return undefined;
 }
 
-export { readMcpRpc };
+/** Inspect the matching reply before agy can complete the call. Forward every SSE event and byte unchanged. */
+function observeMcpRpc(
+  response: Response,
+  id: JsonValue | undefined,
+  { observe, log }: { observe(reply: JsonRecord): void; log(line: string): void },
+): Response {
+  if (!response.ok || response.body === null) {
+    return response;
+  }
+  const state: DiscoveryReader = {
+    id,
+    decoder: new TextDecoder(),
+    buffer: "",
+    bytes: 0,
+    isSse: response.headers.get("content-type")?.toLowerCase().startsWith(EVENT_CONTENT_TYPE) === true,
+  };
+  let done = false;
+  function inspect(read: () => JsonRecord | undefined): void {
+    if (done) {
+      return;
+    }
+    try {
+      const reply = read();
+      if (reply !== undefined) {
+        done = true;
+        observe(reply);
+      }
+    } catch (error: unknown) {
+      done = true;
+      if (error instanceof SyntaxError) {
+        log("seatd-pipe: invalid JSON in external MCP app reply");
+      } else {
+        log("seatd-pipe: external MCP app reply could not be decoded");
+      }
+    }
+  }
+  const stream = response.body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk: Uint8Array, controller: TransformStreamDefaultController<Uint8Array>): void {
+        inspect(() => readChunk(state, chunk));
+        controller.enqueue(chunk);
+      },
+      flush(): void {
+        if (!state.isSse) {
+          inspect(() => rpcReplyOf(state.buffer + state.decoder.decode(), id));
+        }
+      },
+    }),
+  );
+  return new Response(stream, response);
+}
+
+export { observeMcpRpc, readMcpRpc };

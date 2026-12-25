@@ -46,7 +46,7 @@ function turn(end: Readonly<Record<string, JsonValue>> = {}): PipeStreamV2Frame[
     { ...FACT, seq: 3, factId: "b", fact: "turnOpened", parents: ["a"], payload: opened },
     {
       ...FACT,
-      seq: 4,
+      seq: 5,
       factId: "c",
       fact: "turnEnded",
       parents: ["b"],
@@ -68,4 +68,22 @@ test("a whole reply to the message is the answer, and one that was cut to be rec
 test("a turn that failed fails its step with what the agent said", () => {
   const failed = turn({ status: "failed", reply: null, detail: "quota reached" });
   expect(() => replyOf(failed)).toThrow("the turn ended as failed: quota reached");
+});
+
+test("a permission a background subagent still asks leaves the turn's reply good, and one of the turn's own does not", () => {
+  const prompt = { prompt: "p", native: "n", call: "c", kind: "permission", owner: "writer" };
+  const waiting = (agent: Readonly<Record<string, JsonValue>>): PipeStreamV2Frame[] => {
+    const frames = turn();
+    frames.splice(-1, 0, {
+      ...FACT,
+      seq: 4,
+      factId: "p",
+      fact: "promptOpened",
+      parents: ["b"],
+      payload: { ...prompt, ...agent },
+    });
+    return frames;
+  };
+  expect(replyOf(waiting({ agent: "a1" }))).toBe(REPLY);
+  expect(() => replyOf(waiting({}))).toThrow("reply missing entry");
 });

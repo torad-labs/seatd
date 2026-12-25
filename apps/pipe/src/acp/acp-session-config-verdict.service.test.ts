@@ -32,6 +32,9 @@ const NO_ARGON = "Model gemini-4-argon is not available to this account";
 const NO_LOW = "agy changes its effort only by starting again, which would end its background work";
 const TO_ARGON: JsonRecord = { subtype: "set_model", model: ARGON };
 const TO_LOW: JsonRecord = { subtype: "apply_flag_settings", settings: { effortLevel: "low" } };
+/** Asks again for a server of `agy`'s own, which starts an `agy` when none runs. */
+const RECONNECT: JsonRecord = { subtype: "mcp_reconnect", serverName: "qown" };
+const OWN_SERVERS = [{ name: "qown", transport: "http", isDisabled: false }] as const;
 const STORE_LOCKED = "the session store is locked";
 
 /** Refuses the Argon model and the `low` level, in `agy`'s words. */
@@ -65,14 +68,18 @@ test("a picker change sent during a reopen reports the new agent's refusal and r
     const opened = Promise.withResolvers<void>();
     const first = scriptedAgy();
     const second = scriptedAgy({ refuse: refusingArgonAndLow, openHeld: opened.promise });
-    const harness = createSessionHarness({ argv: [`--model=${NEON}`], agy: first });
+    const harness = createSessionHarness({
+      argv: [`--model=${NEON}`],
+      agy: first,
+      ownMcpServers: OWN_SERVERS,
+    });
     const stdin = createLineStream();
     const running = runAcpSession(startingInTurn(harness, [first, second]), stdin.iterable);
 
     stdin.push(controlLine("init-1", { subtype: "initialize" }));
     await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
     await loseAgy(harness, first);
-    stdin.push(controlLine("reconnect-1", { subtype: "mcp_reconnect" }));
+    stdin.push(controlLine("reconnect-1", RECONNECT));
     await waitUntil(() => second.calls.some((call) => call.method === "reopen"), "the next agy's open");
     stdin.push(controlLine("change-1", request));
     await letSessionRun();
@@ -139,14 +146,18 @@ test("a change sent while an open that then fails is in flight starts the next a
   const first = scriptedAgy();
   const failing = scriptedAgy({ refuse: () => STORE_LOCKED, openHeld: opened.promise });
   const third = scriptedAgy();
-  const harness = createSessionHarness({ argv: [`--model=${NEON}`], agy: first });
+  const harness = createSessionHarness({
+    argv: [`--model=${NEON}`],
+    agy: first,
+    ownMcpServers: OWN_SERVERS,
+  });
   const stdin = createLineStream();
   const running = runAcpSession(startingInTurn(harness, [first, failing, third]), stdin.iterable);
 
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
   await loseAgy(harness, first);
-  stdin.push(controlLine("reconnect-1", { subtype: "mcp_reconnect" }));
+  stdin.push(controlLine("reconnect-1", RECONNECT));
   await waitUntil(() => failing.calls.some((call) => call.method === "reopen"), "the next agy's open");
   stdin.push(controlLine("model-1", TO_ARGON));
   await letSessionRun();

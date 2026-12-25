@@ -4,6 +4,7 @@ import type { TurnOutput } from "./acp-interaction-work.types.ts";
 import { readMcpStatus } from "./acp-mcp-readback.service.ts";
 import type { McpWatch } from "./acp-mcp-status.types.ts";
 import type { OpenSessionOptions } from "./acp-open.types.ts";
+import { DECLARED_FEATURE_NAMES } from "./acp-request-decisions.policy.ts";
 import type { CommandStopTarget } from "./acp-session-deps.types.ts";
 import { createTurnDrawer, type TurnDrawer } from "./acp-turn.service.ts";
 
@@ -39,6 +40,7 @@ async function emitSystemInit(
       { sessionId: options.sessionId, uuid: () => deps.uuid() },
       {
         cwd: deps.cwd,
+        capabilities: DECLARED_FEATURE_NAMES,
         model: options.model,
         permissionMode: sessionOptions.permissionMode,
         commands: sessionOptions.commands(),

@@ -106,11 +106,11 @@ export const replacedRows: readonly Row[] = [
     effects: [],
   },
   {
-    name: "killing, leaderReplaced, no scope: SIGKILL the next program as well",
-    from: killing({ scope: undefined, attempts: 0, isConfirmed: false }),
+    name: "killing, leaderReplaced before the stop answers, no scope: its answer will say nothing of the next program",
+    from: killing({ scope: undefined, attempts: 1, isConfirmed: false }),
     event: REPLACED,
-    to: killing({ scope: undefined, attempts: 0, isConfirmed: false, pid: NEXT_PID }),
-    effects: [MOVED, { kind: "killProcess" }],
+    to: killing({ scope: undefined, attempts: 1, isConfirmed: false, isOutdated: true, pid: NEXT_PID }),
+    effects: [MOVED],
   },
   {
     name: "exitedAwaitingScope, leaderReplaced: the end stands, and the stop yet to answer will say nothing of the next program",

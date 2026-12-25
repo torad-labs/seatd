@@ -149,8 +149,8 @@ function count(state: ReportState, facts: readonly AdapterFact[]): boolean {
     if (fact.name === "usage" && fact.payload.measurement === "tokens") {
       state.isMetered = true;
     } else if (fact.name === "promptOpened") {
-      // Someone is waited for, whatever the program's lines say of its turn.
-      state.isTurnOpen = true;
+      // The turn waits for someone, whatever the program's lines say of it. A subagent may ask with no turn open.
+      state.isTurnOpen ||= state.meter.isTurnWaiting;
     }
     hasEnded ||= fact.name === "turnEnded";
     isNews ||= fact.name === "promptOpened" || fact.name === "promptSettled" || fact.name === "usage";
@@ -180,7 +180,7 @@ function createFleetReport(registration: Registration, facts: ProgramFacts, deps
   });
   return {
     onTurn: (isOpen: boolean): void => {
-      const isOpenNow = isOpen || state.meter.isWaiting;
+      const isOpenNow = isOpen || state.meter.isTurnWaiting;
       if (isOpenNow !== state.isTurnOpen || state.isUnsaid) {
         state.isTurnOpen = isOpenNow;
         publish();

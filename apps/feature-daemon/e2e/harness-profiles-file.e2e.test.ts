@@ -25,7 +25,7 @@ import {
  * a memory logger in place of standard error.
  */
 
-const FIRST_SIM_PID = 935_000;
+const FIRST_SIM_PID = 935_000_000;
 /** The wake's answer, as many times as the seats here are started. */
 const WAKE_ANSWERS = ["ok\r\n", "ok\r\n", "ok\r\n"];
 const FILE_NAME = "harness-profiles.json";

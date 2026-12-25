@@ -106,7 +106,7 @@ const DELIVERY_SCRIPT: readonly string[] = [`ok\r\n${CLEAR_SCREEN}`, "host: hell
 const TERMINAL_STATES = ["confirmed", "unverifiable", "failed"] as const;
 /** What a wait for a delivery to be typed into the seat accepts: actuated, or already past it. */
 const ACTUATED_OR_TERMINAL: readonly string[] = ["actuated", ...TERMINAL_STATES];
-const FIRST_SIM_PID = 910_000;
+const FIRST_SIM_PID = 910_000_000;
 /** The harness session a seat is declared with, which names its transcript file. */
 const BUILDER_SESSION = "5d0c7a52-builder-a-session";
 /** The shape of the session id a fresh claude start pins, the only shape claude's --session-id takes. */

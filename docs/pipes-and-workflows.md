@@ -167,7 +167,7 @@ actions and how they relate, not just field shapes. seatd owns the core interfac
 | --- | --- |
 | `process@1` | Processes start and exit with identity and parentage; output completeness; child exit versus launcher end. |
 | `conversation@1` | Input is accepted, entered, absorbed, withdrawn or uncertain; it is tied to the turn it joined; each turn ends once, with its status and its assembled reply. |
-| `prompt@1` | A prompt opens and closes; who may answer it; an answer is checked against the still-open request. Questions and permissions are distinct. |
+| `prompt@1` | A prompt opens and closes; who may answer it; an answer is checked against the still-open request. One a subagent asked names it and may outlive the turn. Questions and permissions are distinct. |
 | `task@1` | Something running beside the turns (a background task, a subagent run, a workflow run) with identity, owner, parent and lifecycle; stopping it is a separate optional capability. |
 | `usage@1` | Quantity, unit, scope, cumulative or incremental, and how it was measured. |
 | `drain@1` | Three separate barriers: transport drain (the action queue is empty), interaction settlement (no turn, prompt or deferred input is pending, including input a program will carry into its next turn) and safe handover (nothing from earlier work survives, such as an agy background command that outlives a clear). |
@@ -545,5 +545,6 @@ and [managed workflow test](../apps/workflows/e2e/managed-workflow.e2e.test.ts) 
 
 ## Open questions
 
-- **Run and journal lifetime.** When finished runs and pipe journals are archived, and how long replay keeps them.
+- **Archives for replay.** Finished runs go [after 7 days](architecture.md#workflow-coordinator) and journals
+  [by their share of the disk](pipe-stream-v2.md#files-and-disk). Whether either is archived first, for replay.
 - **Interface governance.** How a community interface becomes a core one, and how a major version retires.

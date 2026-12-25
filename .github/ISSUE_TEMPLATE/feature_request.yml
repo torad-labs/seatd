@@ -57,6 +57,7 @@ body:
         - Client or wire protocol
         - Screen engine (libseatd_screen)
         - Browser frontend (apps/web, seatd-web)
+        - Workflow coordinator (apps/workflows, seatd-workflows)
         - Profiles and program data
         - Build, checks or tooling
         - Documentation

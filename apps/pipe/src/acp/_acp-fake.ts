@@ -21,6 +21,7 @@ import type {
   WakeupWatchPort,
 } from "./acp.types.ts";
 import { MODEL_PREFIX, parseClaudeArgs } from "./acp-args.policy.ts";
+import { hooksListingOf } from "./acp-hooks-listing.policy.ts";
 import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 // In-memory edge harness: fakes `agy`, the Desktop line stream, transcript storage, session records, and the clock.
@@ -84,7 +85,8 @@ interface HarnessOptions extends FakeContextOptions {
 
 /** `agy` lists a relayed server's tools; the loopback answers from Desktop's manifest. */
 function listedByAgy(bridged: SdkBridgeOptions | undefined, serverName: string): void {
-  bridged?.onToolsListed?.(serverName, bridged.manifestOf?.(serverName)?.toolsListResult ?? { tools: [] });
+  const page = bridged?.manifestOf?.(serverName)?.toolsListResult ?? { tools: [] };
+  bridged?.onToolsListed?.(serverName, { page, hasCursor: false });
 }
 
 /** A clock that moves with each look at it, and ids in the order they are asked for. */
@@ -125,6 +127,7 @@ function createSessionHarness(options: HarnessOptions): SessionHarness {
       }),
       reason: "",
     }),
+    hooksListing: hooksListingOf([]),
     agyRegistration: {
       write: (servers: readonly AcpMcpServer[]): void => {
         registrations.push(servers);

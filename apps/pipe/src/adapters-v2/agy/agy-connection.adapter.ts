@@ -12,6 +12,7 @@ import { listenForHooks } from "../../adapters/host-files/agy-hook-socket.adapte
 import { writePrivateFileSync } from "../../adapters/host-files/replace-file.adapter.ts";
 import { hostBootId, hostPidDomain, hostProcesses } from "../../composition/platform.ts";
 import { type AgyLink, linkAgy } from "./agy-connection.service.ts";
+import { killedReasonOf } from "./agy-ended-early.policy.ts";
 import type { AgyPipeDeps } from "./agy-pipe.types.ts";
 import { marksHeldIn } from "./agy-pipe-context.policy.ts";
 import { hookRunOf } from "./agy-pipe-lines.policy.ts";
@@ -64,6 +65,33 @@ function hearHooks(dir: string, link: Pick<AgyLink, "hook">): { close(): void } 
   });
 }
 
+/** Starts the conversation's processes, one after another, and answers for the newest. */
+function agyProcessesOf(
+  options: AgyConnectionOptions,
+): Pick<AgyPipeDeps, "start"> & Required<Pick<AgyConnection, "lastWords" | "kill">> {
+  const { witness } = options;
+  let running: AgyProcess | undefined;
+  /** What the newest process wrote. */
+  let words = "";
+  const processOptions = {
+    ...options,
+    env: { ...options.env, [PATH_VARIABLE]: `${witness.binDir}:${options.env.PATH ?? ""}` },
+    folders: [...options.folders, witness.dir],
+    onWords: (line: string): void => {
+      words = `${words}${line}\n`.slice(-WORDS_LIMIT);
+    },
+  };
+  return {
+    start: (started: Parameters<AgyPipeDeps["start"]>[0]): AgyProcess => {
+      words = "";
+      running = startAgyProcess(processOptions, started);
+      return running;
+    },
+    lastWords: (): string => killedReasonOf(running?.endSignal()) ?? words,
+    kill: (): void => running?.kill(),
+  };
+}
+
 function createAgyConnection(options: AgyConnectionOptions): AgyConnection {
   const { witness, bindings, agy, log } = options;
   const launches = witnessLaunchesOf({
@@ -75,22 +103,10 @@ function createAgyConnection(options: AgyConnectionOptions): AgyConnection {
   });
   const transcripts = createWakeupWatchPort(agy, { isWhole: true });
   const images = `${witness.dir}/images`;
-  let running: AgyProcess | undefined;
-  let words = "";
-  const processOptions = {
-    ...options,
-    env: { ...options.env, [PATH_VARIABLE]: `${witness.binDir}:${options.env.PATH ?? ""}` },
-    folders: [...options.folders, witness.dir],
-    onWords: (line: string): void => {
-      words = `${words}${line}\n`.slice(-WORDS_LIMIT);
-    },
-  };
+  const { start, lastWords, kill } = agyProcessesOf(options);
   const link = linkAgy({
     log,
-    start: (started: Parameters<AgyPipeDeps["start"]>[0]): AgyProcess => {
-      running = startAgyProcess(processOptions, started);
-      return running;
-    },
+    start,
     stopCommands: (calls: readonly string[]): void => {
       for (const call of calls) {
         // A call that ran no command has no launch, and nothing is signalled for it.
@@ -113,8 +129,8 @@ function createAgyConnection(options: AgyConnectionOptions): AgyConnection {
     generation: witness.generation,
     launches,
     bindings,
-    lastWords: (): string => words,
-    kill: (): void => running?.kill(),
+    lastWords,
+    kill,
     close: (): void => {
       link.close();
       hooks.close();

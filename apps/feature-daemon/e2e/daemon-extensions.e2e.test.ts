@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
 import { readFleetReply } from "@seatd/protocol/fleet";
+import { FLEET_CURRENT_CAPABILITY } from "@seatd/protocol/fleet-current";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import {
   MANAGED_CAPABILITY,
@@ -33,11 +34,11 @@ import { enable, cli as signals } from "./_task-signals.ts";
  * extension's field follows the core's keys.
  */
 const PROBED_SPAWN_REPLY =
-  /^\{"ok":true,"result":\{"seat":"probed","pid":900000,"token":"[0-9a-f]{64}","episode":"seat_\d+","probeId":"p-[0-9]+"\}\}$/u;
+  /^\{"ok":true,"result":\{"seat":"probed","pid":900000000,"token":"[0-9a-f]{64}","episode":"seat_\d+","probeId":"p-[0-9]+"\}\}$/u;
 const PLAIN_SPAWN_REPLY =
-  /^\{"ok":true,"result":\{"seat":"plain","pid":900001,"token":"[0-9a-f]{64}","episode":"seat_\d+"\}\}$/u;
+  /^\{"ok":true,"result":\{"seat":"plain","pid":900000001,"token":"[0-9a-f]{64}","episode":"seat_\d+"\}\}$/u;
 const CLAIM_OFF_SPAWN_REPLY =
-  /^\{"ok":true,"result":\{"seat":"claim-off","pid":900000,"token":"[0-9a-f]{64}","episode":"seat_\d+"\}\}$/u;
+  /^\{"ok":true,"result":\{"seat":"claim-off","pid":900000000,"token":"[0-9a-f]{64}","episode":"seat_\d+"\}\}$/u;
 /** A claim window id is 16 random bytes as hex. */
 const WINDOW_ID_LENGTH = 32;
 
@@ -195,7 +196,7 @@ describe("claims left seatd (17-evaluation-layer.md section 6.1)", () => {
   );
   const claimsOffHello =
     '{"ok":true,"result":{"authenticated":true,"protocolVersion":1,' +
-    `"capabilities":${JSON.stringify([...CORE_HELLO, "task-signals-v1", "fleet-v1", "attempt-leases-v1", ...ManagedHello, "process-events-v1", MANAGED_LAUNCH_GROUP_CAPABILITY, MANAGED_LAUNCH_RESTORE_CAPABILITY])},` +
+    `"capabilities":${JSON.stringify([...CORE_HELLO, "task-signals-v1", "fleet-v1", "attempt-leases-v1", ...ManagedHello, "process-events-v1", MANAGED_LAUNCH_GROUP_CAPABILITY, MANAGED_LAUNCH_RESTORE_CAPABILITY, FLEET_CURRENT_CAPABILITY])},` +
     '"writeEnc":["latin1","base64"]}}';
 
   test("neither hello nor a labeled spawn exposes claims or their extension fields by default", async () => {

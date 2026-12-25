@@ -22,7 +22,7 @@ import {
  * ends every seat. Only the PTY is a fake, and the log is read from a memory logger in place of standard error.
  */
 
-const FIRST_SIM_PID = 940_000;
+const FIRST_SIM_PID = 940_000_000;
 /** How long a test waits, on the manual clock, to see that nothing was started. */
 const QUIET_SLICES = 50;
 const SLICE_MS = 20;

@@ -4,7 +4,13 @@ import { ATTACH_TOKEN_MINT } from "@seatd/protocol/verbs-session";
 import { canForwardWebFrame } from "./watch-access.policy.ts";
 
 /** The verbs the daemon's own extensions serve, which reach the gateway by name alone. */
-const EXTENSION_VERBS: readonly string[] = ["fleet", "fleetMeter", "attemptLeases", "taskSignals"];
+const EXTENSION_VERBS: readonly string[] = [
+  "fleet",
+  "fleetMeter",
+  "fleetCurrent",
+  "attemptLeases",
+  "taskSignals",
+];
 
 /**
  * What the gateway forwards to the daemon from a browser, for each verb: `+` when it forwards the frame and `-`
@@ -85,6 +91,7 @@ const ANSWERS: Readonly<Record<string, string>> = {
   waitMemory: "--",
   fleet: "--",
   fleetMeter: "--",
+  fleetCurrent: "--",
   attemptLeases: "--",
   taskSignals: "--",
 };

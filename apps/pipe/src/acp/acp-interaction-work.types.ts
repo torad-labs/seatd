@@ -1,5 +1,6 @@
 import type { FactHead, InteractionFact } from "./acp-interaction.types.ts";
 import type { JsonRecord } from "./acp-json.types.ts";
+import type { AppResult } from "./acp-mcp-app.types.ts";
 import type { TrackedTaskKind } from "./acp-task.types.ts";
 
 /*
@@ -41,6 +42,8 @@ interface ToolEndedFact extends FactHead {
   /** `lost` when its turn ended first, or its connection did. */
   readonly outcome: "ok" | "error" | "lost";
   readonly output: string | undefined;
+  /** What Desktop draws the call's MCP app from, when it opened one. */
+  readonly app?: AppResult | undefined;
   /** The transcript no longer holds this call. Its loss needs no synthetic reply. */
   readonly isCompacted?: true;
 }
@@ -175,6 +178,7 @@ type TurnOutput =
     }
   | {
       readonly kind: "tool-result";
+      readonly app?: AppResult | undefined;
       readonly isUnpaired?: boolean;
       readonly call: string;
       readonly text: string;

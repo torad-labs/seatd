@@ -21,7 +21,7 @@ const KILLED_STAMP: SeatEffect = Object.freeze({ kind: "stampEpisode", reason: "
 
 function toStuck(
   state: StateOf<"killing" | "exitedAwaitingScope">,
-  options: { pid: number | undefined; scope: ScopeName; exit: SeatExit },
+  options: { pid: number | undefined; scope: ScopeName | undefined; exit: SeatExit },
 ): SeatTransition {
   return {
     state: { kind: "stuck", seat: state.seat, ...options },
@@ -86,7 +86,7 @@ function stampEffects(stamp: DeferredStamp | undefined): readonly SeatEffect[] {
 /**
  * The process of a killed seat exited, or its leader is gone with no exit delivered. The seat ends with the exit the
  * process reported, or with none claimed when its leader only vanished. A kill that no stop has proved landed is
- * stamped as the exit shows. A scoped seat whose stop has not answered waits for it, keeping that stamp as a candidate
+ * stamped as the exit shows. A seat whose stop has not answered waits for it, keeping that stamp as a candidate
  * a landed stop turns into `killed`, and keeps its name blocked until it does, as the legacy keeps the handle
  * (`pty/Lifecycle.kt:1098-1102`). A vanished leader ends a killed seat the way an exit does; the legacy reconciles a
  * killed handle the same (`pty/Lifecycle.kt:1508-1531`, `removeKilledHandleIfSafe`). Its end is proven, though no one
@@ -107,7 +107,7 @@ function exitFromKilling(
   if (!state.isStamped) {
     end = endOfKilledSeat(state, event);
   }
-  if (state.scope === undefined || state.isScopeStopConfirmed) {
+  if (state.isScopeStopConfirmed) {
     const settled = settle(state, exit);
     return { state: settled.state, effects: [...stampEffects(end), ...settled.effects] };
   }
@@ -128,29 +128,26 @@ function exitFromKilling(
   };
 }
 
-/** The stop of a seat's scope, started over for a program the last one was not asked of. */
-function firstStopOf(scope: ScopeName): SeatEffect {
+/** The stop of a seat, started over for a program the last one was not asked of. */
+function firstStopOf(scope: ScopeName | undefined): SeatEffect {
   return { kind: "stopScope", scope, attempt: 1 };
 }
 
 /**
- * A stop answered for a kill. One that ended the scope proves the kill landed, so `killed` is stamped now, since the
+ * A stop answered for a kill. One that ended the scope or the leader proves the kill landed, so `killed` is stamped now, since the
  * exit may never be observed. One that found nothing to stop (`gone`) delivered nothing, and the exit's own evidence
  * decides when it comes. The stop starts over where the seat's program was replaced since it was asked.
  */
-function stopAnsweredFor(
-  state: StateOf<"killing">,
-  stop: { readonly scope: ScopeName; readonly outcome: ScopeStopAnswer },
-): SeatTransition {
+function stopAnsweredFor(state: StateOf<"killing">, outcome: ScopeStopAnswer): SeatTransition {
   const effects: SeatEffect[] = [];
-  if (stop.outcome === "stopped" && !state.isStamped) {
+  if (outcome === "stopped" && !state.isStamped) {
     effects.push(KILLED_STAMP);
   }
-  const isStamped = state.isStamped || stop.outcome === "stopped";
+  const isStamped = state.isStamped || outcome === "stopped";
   if (state.isScopeStopOutdated) {
     return {
       state: { ...state, isStamped, scopeStopAttempts: 1, isScopeStopOutdated: false },
-      effects: [...effects, firstStopOf(stop.scope)],
+      effects: [...effects, firstStopOf(state.scope)],
     };
   }
   return { state: { ...state, isStamped, isScopeStopConfirmed: true }, effects };
@@ -209,15 +206,31 @@ function replacedInKilling(
 ): SeatTransition {
   const moved: StateOf<"killing"> = { ...state, pid: event.pid };
   const move: SeatEffect = { kind: "replaceProcessPid", pid: event.pid };
-  if (state.scope === undefined) {
-    return { state: moved, effects: [move, { kind: "killProcess" }] };
-  }
   if (!state.isScopeStopConfirmed) {
     return { state: { ...moved, isScopeStopOutdated: true }, effects: [move] };
   }
   return {
     state: { ...moved, scopeStopAttempts: 1, isScopeStopConfirmed: false },
     effects: [move, firstStopOf(state.scope)],
+  };
+}
+
+/**
+ * A stop failed for a kill, or one that answered left a leader nothing proves ended: the whole stop is tried again, and
+ * the seat is stuck once every try has failed.
+ */
+function stopFailedFor(state: StateOf<"killing">): SeatTransition {
+  const attempt = nextAttempt(state);
+  if (attempt === undefined) {
+    return toStuck(state, { pid: state.pid, scope: state.scope, exit: UNOBSERVED_EXIT });
+  }
+  return {
+    state: { ...state, scopeStopAttempts: attempt, isScopeStopConfirmed: false, isScopeStopOutdated: false },
+    // The leader is signaled as damage control while the stop is retried (`pty/Lifecycle.kt:1207-1217`).
+    effects: [
+      { kind: "killProcess" },
+      { kind: "scheduleScopeStop", scope: state.scope, attempt, delayMs: state.scopeStops.retryDelayMs },
+    ],
   };
 }
 
@@ -242,27 +255,13 @@ export function fromKilling(state: StateOf<"killing">, event: SeatLifecycleEvent
   if (event.kind === "leaderReplaced") {
     return replacedInKilling(state, event);
   }
-  if (state.scope === undefined || state.isScopeStopConfirmed) {
-    return rejected(state, event);
+  if (event.kind === "scopeStopFailed") {
+    return stopFailedFor(state);
   }
-  if (event.kind === "scopeStopped") {
-    return stopAnsweredFor(state, { scope: state.scope, outcome: event.outcome });
+  if (event.kind === "scopeStopped" && !state.isScopeStopConfirmed) {
+    return stopAnsweredFor(state, event.outcome);
   }
-  if (event.kind !== "scopeStopFailed") {
-    return rejected(state, event);
-  }
-  const attempt = nextAttempt(state);
-  if (attempt === undefined) {
-    return toStuck(state, { pid: state.pid, scope: state.scope, exit: UNOBSERVED_EXIT });
-  }
-  return {
-    state: { ...state, scopeStopAttempts: attempt, isScopeStopOutdated: false },
-    // The leader is signaled as damage control while the stop is retried (`pty/Lifecycle.kt:1207-1217`).
-    effects: [
-      { kind: "killProcess" },
-      { kind: "scheduleScopeStop", scope: state.scope, attempt, delayMs: state.scopeStops.retryDelayMs },
-    ],
-  };
+  return rejected(state, event);
 }
 
 export function fromExitedAwaitingScope(

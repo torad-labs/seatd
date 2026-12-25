@@ -1,6 +1,6 @@
 import type { SeatRow } from "@seatd/protocol/verb-results-roster";
 import type { WebSession } from "../control/web-access.types.ts";
-import { accessLabel } from "./browser-labels.policy.ts";
+import { accessLabel, rosterLabel } from "./browser-labels.policy.ts";
 
 export function requiredElement<ElementType extends HTMLElement>(id: string): ElementType {
   const element = document.querySelector<ElementType>(`#${id}`);
@@ -69,10 +69,10 @@ export class BrowserView {
     this.select.replaceChildren(new Option("Choose a seat", ""));
     const filter = this.filter.value.toLocaleLowerCase();
     for (const seat of options.seats) {
-      this.select.add(new Option(seat.seat, seat.seat));
+      this.select.add(new Option(rosterLabel(seat), seat.seat));
       if (seat.seat.toLocaleLowerCase().includes(filter)) {
         const button = document.createElement("button");
-        button.textContent = seat.seat;
+        button.textContent = rosterLabel(seat);
         button.setAttribute("aria-current", String(seat.seat === options.selected));
         button.addEventListener("click", () => options.onSelect(seat.seat));
         list.append(button);

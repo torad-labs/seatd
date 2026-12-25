@@ -2,6 +2,7 @@ import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import type { JsonRecord, SubagentWatcher, SubagentWatchPort, TranscriptStore } from "./acp.types.ts";
 import type { FrameContext } from "./acp-frames.policy.ts";
 import type { TurnOutput } from "./acp-interaction-work.types.ts";
+import type { AppResults } from "./acp-mcp-app-results.service.ts";
 import type { CommandStopTarget } from "./acp-session-deps.types.ts";
 import type { ActiveTaskSummary, TrackedTaskMeta } from "./acp-task.types.ts";
 import type { LaunchBindings, LifecycleLedger, TaskLifecycle } from "./acp-task-lifecycle.types.ts";
@@ -59,6 +60,7 @@ interface SubagentStopWaiter {
 }
 
 interface DrawerState {
+  readonly apps: AppResults;
   readonly deps: TurnDrawerDeps;
   readonly frameContext: FrameContext;
   readonly trackedTasks: Map<string, TrackedTaskMeta & { readonly rowId: string }>;

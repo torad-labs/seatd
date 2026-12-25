@@ -31,6 +31,10 @@ interface DesktopRequest {
   readonly requestId: string;
   readonly subtype: string;
   readonly withdraws?: string | undefined;
+  /** The line that asked, for a request the program was given. */
+  readonly line?: string;
+  /** Another request was still owed an answer under this id: no answer can be told to be this one's own. */
+  readonly isIdShared?: boolean;
   onAccepted?(): void;
   /** The program answered the request with an error. */
   onRefused?(): void;

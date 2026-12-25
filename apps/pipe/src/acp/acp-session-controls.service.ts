@@ -7,6 +7,7 @@ import { brokenLineReplyOf, unservedReplyOf } from "./acp-desktop-commands.polic
 import { namingEvery, readerOf } from "./acp-every-name.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import {
+  leftOutServerLines,
   parseInitializeMcpRequest,
   sessionCardServerNamesOf,
   withLaunchMcpConfigs,
@@ -18,9 +19,11 @@ import {
   pruneRemovedManifests,
 } from "./acp-mcp-refresh.service.ts";
 import { refreshMcpServers } from "./acp-mcp-register.service.ts";
+import { writeAppResource } from "./acp-mcp-resource.service.ts";
 import { appliedListOf } from "./acp-mcp-status.policy.ts";
 import { writeMcpStatus } from "./acp-mcp-status.service.ts";
 import {
+  DECLARED_FEATURE_NAMES,
   isQueued,
   isServedOn,
   isServedWhileAgyOpen,
@@ -72,11 +75,12 @@ async function handleInitializeControl(
   requestId: string,
   request: JsonRecord,
 ): Promise<void> {
-  const parsed = withLaunchMcpConfigs(
-    parseInitializeMcpRequest(request),
-    state.deps.launch.mcpConfigs,
-    state.ownMcpServers,
-  );
+  const requested = parseInitializeMcpRequest(request);
+  // An `initialize` answer has no place for these, as an `mcp_set_servers` answer does.
+  for (const line of leftOutServerLines("Desktop", requested)) {
+    state.deps.log(line);
+  }
+  const parsed = withLaunchMcpConfigs(requested, state.deps.launch.mcpConfigs, state.ownMcpServers);
   // Desktop's own system prompt, whole, for the brief; an `initialize` that carries none leaves the one before.
   state.desktopPrompt = desktopPromptOf(request) ?? state.desktopPrompt;
   const wasLiveOrOpening = state.live !== undefined || state.liveOpening !== undefined;
@@ -97,6 +101,7 @@ async function handleInitializeControl(
   state.deps.writeLine(
     initializedResponse(requestId, {
       commands: slashCommandsOf(state),
+      capabilities: DECLARED_FEATURE_NAMES,
       roster: live?.roster,
       prefix: state.deps.prefix,
       hasAppliedMcp,
@@ -138,10 +143,8 @@ const FROM_QUEUE = readerOf<QueuedRequest, FromQueue>(
       (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
         writeContextUsage(state, requestId, request),
     ],
-    [
-      "mcp_status",
-      (state: AcpSessionState, { requestId }: Asked): Promise<void> => writeMcpStatus(state, requestId),
-    ],
+    ["mcp_read_resource", writeAppResource],
+    ["mcp_status", writeMcpStatus],
     [
       "set_model",
       (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
@@ -154,6 +157,11 @@ const FROM_QUEUE = readerOf<QueuedRequest, FromQueue>(
     ],
     [
       "get_settings",
+      (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
+        configureSession(state, requestId, request),
+    ],
+    [
+      "list_permission_rules",
       (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
         configureSession(state, requestId, request),
     ],

@@ -1,19 +1,28 @@
-import type { AcpMcpServer, JsonRecord, ParsedMcpServers, SdkBridgeHandle } from "./acp.types.ts";
+import type {
+  AcpMcpServer,
+  JsonRecord,
+  ParsedMcpServers,
+  RemoteMcpServer,
+  SdkBridgeHandle,
+} from "./acp.types.ts";
 import { approveRefusedCall } from "./acp-change-approval.service.ts";
 import { controlCancelRequest, mcpMessageRequest } from "./acp-control-frames.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import { agyMcpServersOf } from "./acp-mcp.policy.ts";
+import { observeAppCall } from "./acp-mcp-app-route.service.ts";
 import {
   bindExternalHttpTargets,
   externalHttpTargetAt,
   externalHttpTargetsOf,
 } from "./acp-mcp-external.policy.ts";
+import { noteToolsListed } from "./acp-mcp-listing.service.ts";
 import {
   handleOwnedScheduleMcp,
   OWNED_SCHEDULE_SERVER,
   ownedScheduleManifest,
   ownedScheduleServerOf,
 } from "./acp-owned-schedule-mcp.service.ts";
+import type { ListedPage } from "./acp-sdk-bridge.types.ts";
 import { type AcpSessionState, storeManifests } from "./acp-session-mcp.service.ts";
 import { approveStartPlace } from "./acp-start-session-approval.service.ts";
 import { timerOf } from "./acp-timer.service.ts";
@@ -98,6 +107,12 @@ async function openSdkBridgeOnce(state: AcpSessionState): Promise<SdkBridgeHandl
     hostSessionId: state.deps.hostSessionId,
     approveCall: (serverName: string, message: JsonRecord, options: { readonly signal: AbortSignal }) =>
       approveStartPlace(state, { serverName, message, signal: options.signal }),
+    observeAppCall: (
+      name: string,
+      rpc: JsonRecord,
+      options?: { target: RemoteMcpServer },
+    ): ((reply: JsonRecord) => void) | undefined =>
+      observeAppCall(state, { name, rpc, target: options?.target }),
     isIntendedServer: (serverName: string): boolean => state.sdkManifests.has(serverName),
     onApprovalRefusal: (serverName: string, message: JsonRecord, options: { readonly signal: AbortSignal }) =>
       approveRefusedCall(state, { serverName, message, signal: options.signal }),
@@ -120,8 +135,8 @@ async function openSdkBridgeOnce(state: AcpSessionState): Promise<SdkBridgeHandl
     onInitialized: (serverName: string, initializeResult: JsonRecord): void => {
       state.relayedInitializes.set(serverName, initializeResult);
     },
-    onToolsListed: (serverName: string, toolsListResult: JsonRecord): void => {
-      state.relayedListings.set(serverName, { at: state.deps.now(), toolsListResult });
+    onToolsListed: (serverName: string, listed: ListedPage): void => {
+      noteToolsListed(state, serverName, listed);
     },
     log: (line: string): void => state.deps.log(line),
   });
@@ -209,4 +224,11 @@ async function resolveAgyServers(
   return servers;
 }
 
-export { closeSdkBridge, resetAgyMcp, resolveAgyServers, settleMcpResponse, settlePendingMcpCalls };
+export {
+  closeSdkBridge,
+  forwardSdkMessage,
+  resetAgyMcp,
+  resolveAgyServers,
+  settleMcpResponse,
+  settlePendingMcpCalls,
+};

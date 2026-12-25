@@ -179,6 +179,29 @@ test("a claim made mid-turn starts earning wait time only on its own turn, even 
   });
 });
 
+test("a subagent's prompt left open by one task charges its wait to neither that task nor the next", async () => {
+  const { task, sample } = await meterScene(cleanups);
+  await task({ ...claim, id: "asker" });
+  await sample({ results: 0, isTurnOpen: true, approvals: 0, humanWaitMs: 0, tokens: 0 });
+  await sample({ results: 0, isTurnOpen: true, approvals: 1, humanWaitMs: 0, tokens: 0 });
+  await sample({ results: 1, isTurnOpen: false, approvals: 1, humanWaitMs: 10, tokens: 5 });
+  await task({ action: "report", id: "asker", attempt: 1, artifact: "sha" });
+  await task({ ...claim, id: "next" });
+  await sample({ results: 1, isTurnOpen: true, approvals: 1, humanWaitMs: 30, tokens: 5 });
+  await sample({ results: 2, isTurnOpen: false, approvals: 1, humanWaitMs: 600, tokens: 12 });
+  const state = await task({ action: "snapshot" });
+  expect(state).toMatchObject({
+    seats: [{ approvals: 1, humanWaitMs: 600 }],
+    tasks: [
+      { id: "asker", tokens: 5, humanWaitMs: 10 },
+      { id: "next", tokens: 7 },
+    ],
+  });
+  expect(state.tasks).not.toContainEqual(
+    expect.objectContaining({ id: "next", humanWaitMs: expect.anything() }),
+  );
+});
+
 test("unmeasured counters stay unknown and invalid counts or prompt content are refused", async () => {
   const { daemon, registration, sample, task } = await meterScene(cleanups);
   const legacy = { isTurnOpen: false, results: 0 };

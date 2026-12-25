@@ -34,10 +34,13 @@ function bind(store: TaskStore, record: Registration, episode: EpisodeId, deps: 
     const previous = record.receipt.episode;
     if (previous !== undefined && previous !== adoptedId) {
       const claimed = store.active(previous);
-      if (claimed !== undefined) {
+      const held = claimed && store.get(claimed.id, claimed.attempt);
+      if (held !== undefined) {
+        const { task, revision } = held;
         store.save(
-          { ...claimed, seatId: adoptedId, deliverySeatId: claimed.deliverySeatId ?? previous },
+          { ...task, seatId: adoptedId, deliverySeatId: task.deliverySeatId ?? previous },
           "claimed",
+          { revision },
         );
       }
     }

@@ -28,7 +28,7 @@ const LIST_TOTALS = /^1 seat: /u;
  * A running seat's line in the list's tree, whose pid is one of the CLI tests' sim pids: its name, its strip of recent
  * activity, its activity, its state and its pid.
  */
-const LIST_ROW = /builder-a\s+[●○◐✗?·]+\s+\S+\s+running\s+pid 92\d{4}/u;
+const LIST_ROW = /builder-a\s+[●○◐✗?·]+\s+\S+\s+running\s+pid 92\d{7}/u;
 /** Words that would name a state of the agent, which the daemon never claims. */
 const AGENT_STATE_WORDS = /thinking|idle|done/iu;
 /** Commands that name a seat, each with a name the daemon has never heard of. */

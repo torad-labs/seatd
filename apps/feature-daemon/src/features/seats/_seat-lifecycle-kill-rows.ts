@@ -7,12 +7,9 @@ import {
   KILLED_STAMP,
   killing,
   LEADER_PID,
-  liveBare,
   type Row,
   SCOPE,
   SEAT,
-  SIG9_EXIT,
-  SIGKILLED_EXIT,
   STOPPED,
   VANISHED_CAUSE,
 } from "./_seat-lifecycle-states.ts";
@@ -25,69 +22,6 @@ import { HOLDER_ENDED_CAUSE, PROVEN_UNSEEN_EXIT, UNOBSERVED_EXIT } from "./seat.
  */
 export const killRows: readonly Row[] = [
   // A kill stamps `killed` only on proof it landed. Before that, an exit is evidence of what ended the process.
-  {
-    name: "killing, processExited by a signal other than SIGKILL, no scope: the exit is the evidence, so stamp signaled, not killed",
-    from: killing({ scope: undefined, attempts: 0, isConfirmed: false }),
-    event: exited(HUNG_UP_EXIT),
-    to: { kind: "settled", seat: SEAT, exit: HUNG_UP_EXIT },
-    effects: [
-      { kind: "stampEpisode", reason: "signaled", cause: undefined },
-      { kind: "publishExit", exit: HUNG_UP_EXIT },
-      { kind: "closeScreen" },
-    ],
-  },
-  {
-    name: "killing, processExited naturally before the kill landed, no scope: stamp natural, never killed",
-    from: killing({ scope: undefined, attempts: 0, isConfirmed: false }),
-    event: exited(CLEAN_EXIT),
-    to: { kind: "settled", seat: SEAT, exit: CLEAN_EXIT },
-    effects: [
-      { kind: "stampEpisode", reason: "natural", cause: undefined },
-      { kind: "publishExit", exit: CLEAN_EXIT },
-      { kind: "closeScreen" },
-    ],
-  },
-  {
-    name: "killing, processExited by SIG9, no scope: the number's spelling of SIGKILL proves the kill landed too",
-    from: killing({ scope: undefined, attempts: 0, isConfirmed: false }),
-    event: exited(SIG9_EXIT),
-    to: { kind: "settled", seat: SEAT, exit: SIG9_EXIT },
-    effects: [KILLED_STAMP, { kind: "publishExit", exit: SIG9_EXIT }, { kind: "closeScreen" }],
-  },
-  {
-    name: "killing, processExited by exit code 137, no scope: a wrapper's report is no proof our kill landed, so stamp it as the classifier does",
-    from: killing({ scope: undefined, attempts: 0, isConfirmed: false }),
-    event: exited({ code: 137, signal: undefined }),
-    to: { kind: "settled", seat: SEAT, exit: { code: 137, signal: undefined } },
-    effects: [
-      {
-        kind: "stampEpisode",
-        reason: "faultTruncated",
-        cause:
-          "sigkill: oom-kill suspected under seat memory caps; journal evidence unavailable — failing toward fault_truncated; exitCode=137 signal=none",
-      },
-      { kind: "publishExit", exit: { code: 137, signal: undefined } },
-      { kind: "closeScreen" },
-    ],
-  },
-  {
-    name: "killing, processExited after a delivered Stop already stamped it, no scope: no second stamp",
-    from: killing({ scope: undefined, attempts: 0, isConfirmed: false, isStamped: true }),
-    event: exited(SIGKILLED_EXIT),
-    to: { kind: "settled", seat: SEAT, exit: SIGKILLED_EXIT },
-    effects: [{ kind: "publishExit", exit: SIGKILLED_EXIT }, { kind: "closeScreen" }],
-  },
-  {
-    name: "killing, leaderVanished, no scope, nothing proved: stamp faultTruncated, publish no exit code or signal",
-    from: killing({ scope: undefined, attempts: 0, isConfirmed: false }),
-    event: { kind: "leaderVanished" },
-    to: { kind: "settled", seat: SEAT, exit: UNOBSERVED_EXIT },
-    effects: [
-      { kind: "stampEpisode", reason: "faultTruncated", cause: VANISHED_CAUSE },
-      { kind: "publishExit", exit: UNOBSERVED_EXIT },
-      { kind: "closeScreen" },
-    ],
-  },
   {
     name: "killing, processExited before the scope stop answers: wait for the scope, deferring the exit's stamp as a candidate a landed stop turns into killed",
     from: killing({ scope: SCOPE, attempts: 2, isConfirmed: false }),
@@ -290,10 +224,13 @@ export const killRows: readonly Row[] = [
     ],
   },
   {
-    name: "live, killRequested, Stop already delivered by the process's exact handle, no scope: stamp killed at once, send nothing",
-    from: liveBare,
-    event: { kind: "killRequested", isAlreadyDelivered: true },
-    to: killing({ scope: undefined, attempts: 0, isConfirmed: false, isStamped: true }),
-    effects: [KILLED_STAMP, { kind: "revokeToken" }],
+    name: "killing, scopeStopFailed after a stop that landed, its leader never proven ended: the stop is tried again, and the killed stamp stands",
+    from: killing({ scope: SCOPE, attempts: 1, isConfirmed: true, isStamped: true }),
+    event: { kind: "scopeStopFailed", reason: "not proven" },
+    to: killing({ scope: SCOPE, attempts: 2, isConfirmed: false, isStamped: true }),
+    effects: [
+      { kind: "killProcess" },
+      { kind: "scheduleScopeStop", scope: SCOPE, attempt: 2, delayMs: 2000 },
+    ],
   },
 ];

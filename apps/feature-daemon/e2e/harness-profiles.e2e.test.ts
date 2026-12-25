@@ -25,7 +25,7 @@ import { CLEAR_SCREEN } from "./_terminal-codes.ts";
  * seats play a script, and a recording launcher keeps the spec each seat was started with.
  */
 
-const FIRST_SIM_PID = 930_000;
+const FIRST_SIM_PID = 930_000_000;
 const LOOPBACK_ENDPOINT = "http://127.0.0.1:8080/v1";
 /** The wake's answer, so a started seat settles. */
 const WAKE_ANSWER = ["ok\r\n"];
