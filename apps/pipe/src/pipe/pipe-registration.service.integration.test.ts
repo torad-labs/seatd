@@ -135,6 +135,27 @@ test("stops polling pipeInput on a permanent refusal instead of spinning", async
   });
 });
 
+test("goes on asking for lines after an ask that seatd closed the connection on as idle", async () => {
+  // seatd says so in place of an answer when an ask, as after the machine slept, reaches a connection it is closing.
+  const idleTimeout: JsonValue = { ok: false, error: "BACKEND_DENIED", reason: REFUSAL_REASON.idleTimeout };
+  const line = '{"type":"user","message":{"role":"user","content":"after the idle close"}}';
+  await inScene(
+    { pipeInput: [idleTimeout, { ok: true, result: { id: "a-1", line } }] },
+    async ({ daemon, host, deps, lines }) => {
+      host.onStart((process) => {
+        process.moveTo(SCOPE);
+      });
+      host.send(`${INITIALIZE}\n`);
+      const running = runPipe(argvFor(daemon.root), deps);
+      await until(() => host.started[0]?.read?.join("") === `${INITIALIZE}\n${line}\n`, "the line put in");
+      expect(lines.some((said) => said.includes("stopped asking for lines"))).toBe(false);
+
+      host.started[0]?.end({ code: 0, signal: undefined });
+      expect(await running).toBe(0);
+    },
+  );
+});
+
 test("tells a seatd without pipe-control nothing of control: no capabilities, results or reports", async () => {
   await inScene(
     { pipeInput: [{ ok: true, result: { control: { id: "c-1", kind: "answerQuestion", deny: true } } }] },

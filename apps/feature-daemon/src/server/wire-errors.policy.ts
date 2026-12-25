@@ -79,7 +79,7 @@ export function observerCapFailure(seat: string, isViewport: boolean): WireFailu
 
 /** The reply to an idle connection (`server/SocketServer.kt:273`). */
 export function idleTimeoutFailure(): WireFailure {
-  return { code: "BACKEND_DENIED", reason: "authenticated idle timeout" };
+  return { code: "BACKEND_DENIED", reason: REFUSAL_REASON.idleTimeout };
 }
 
 /** One validator for every wire-supplied grid; every failure is `MALFORMED`. The port's text. */
