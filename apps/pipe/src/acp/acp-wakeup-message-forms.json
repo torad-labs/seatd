@@ -7,6 +7,7 @@
     "failed": "^Task id \"(?<taskId>[^\"]+)\" failed(?: with result:|\\.)",
     "stopped": "^Task id \"(?<taskId>[^\"]+)\" was cancell?ed(?: with result:|\\.)"
   },
+  "taskStillRuns": "^Background command is still running after ",
   "taskExitCode": "Command exited with code (?<exitCode>\\d+)",
   "idleSubagent": {
     "sender": "system",

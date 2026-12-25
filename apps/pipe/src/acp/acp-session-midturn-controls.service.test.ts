@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
-import { ARGON, loseAgy, NEON, refusedWith } from "./_acp-adopt-helpers.ts";
+import { ARGON, loseAgy, refusedWith } from "./_acp-adopt-helpers.ts";
 import { askedOf, letSessionRun, scriptedAgy, startingInTurn } from "./_acp-config-scene.ts";
 import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
 import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
+import { UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer } from "./acp.types.ts";
 import { recordField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -111,13 +112,7 @@ test("two switches interrupted by agent loss get separate decisions; settings re
     }
     return { kind: "result", result: ROSTER_RESULT };
   });
-  const replacement = scriptedAgy({
-    refuse: (_method: string, params: JsonRecord) => {
-      if (params.model === "gemini-4-neon") {
-        return "second unavailable";
-      }
-    },
-  });
+  const replacement = scriptedAgy();
   const harness = createSessionHarness({ argv: [], agy: original });
   const stdin = createLineStream();
   const running = runAcpSession(startingInTurn(harness, [original, replacement]), stdin.iterable);
@@ -126,7 +121,7 @@ test("two switches interrupted by agent loss get separate decisions; settings re
   await waitUntil(() => original.calls.some((call) => call.method === "prompt"));
   await loseAgy(harness, original);
   stdin.push(controlLine("first", { subtype: "set_model", model: ARGON }));
-  stdin.push(controlLine("second", { subtype: "set_model", model: NEON }));
+  stdin.push(controlLine("second", { subtype: "set_model", model: UNOFFERED_MODEL }));
   await letSessionRun();
   prompt.resolve({ kind: "ended" });
   await waitUntil(() => findControlReply(harness.emitted, "second") !== undefined);
@@ -134,7 +129,9 @@ test("two switches interrupted by agent loss get separate decisions; settings re
   stdin.end();
   await running;
   expect(findControlReply(harness.emitted, "first")).toMatchObject({ response: { subtype: "success" } });
-  expect(findControlReply(harness.emitted, "second")).toMatchObject(refusedWith("second unavailable"));
+  expect(findControlReply(harness.emitted, "second")).toMatchObject(
+    refusedWith("agy does not offer the model"),
+  );
   expect(findControlReply(harness.emitted, "settings")).toMatchObject({
     response: { response: { applied: { model: ARGON } } },
   });

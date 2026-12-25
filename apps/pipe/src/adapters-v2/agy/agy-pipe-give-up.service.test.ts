@@ -68,7 +68,7 @@ test("a turn agy began itself and gave up says why", async () => {
   await agy.say(over(2));
   expect(held.reply).toEqual({ decision: "" });
   await giveUp(agy, true);
-  expect(agy.words()).toContain(WHY);
+  expect(agy.said()).toContain(WHY);
 });
 
 test("a message sent as agy works on what it began itself is known not to be given when agy gives that up", async () => {

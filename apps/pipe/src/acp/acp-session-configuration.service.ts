@@ -26,6 +26,8 @@ import {
 const AGENT_NOT_RUNNING =
   "agy is not running, so its settings cannot be read; it starts with the next message";
 
+const TAKEN: AgentAnswer = { kind: "result", result: {} };
+
 /** A model or effort change: how a running `agy` is asked for it, and what the session holds once `agy` takes it. */
 interface Change {
   ask(live: LiveSession): AgentAnswer;
@@ -39,7 +41,8 @@ function askModel(state: AcpSessionState, live: LiveSession, model: string): Age
   if (!live.roster.models.some((entry) => entry.id === upstream)) {
     return { kind: "refused", message: `agy does not offer the model ${upstream}` };
   }
-  return live.connection.configure({ model: upstream });
+  live.connection.configure({ model: upstream });
+  return TAKEN;
 }
 
 /** A level the model is not listed with is refused now; `agy` would say so only as it starts for the next message. */
@@ -53,7 +56,8 @@ function askEffort(state: AcpSessionState, live: LiveSession, effort: string): A
     }
     return { kind: "refused", message: `${model} has no "${effort}" effort (${available})` };
   }
-  return live.connection.configure({ effort });
+  live.connection.configure({ effort });
+  return TAKEN;
 }
 
 /**

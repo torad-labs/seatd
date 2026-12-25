@@ -138,8 +138,11 @@ test("what subagents tell each other does not let agy go", async () => {
 test("what an agy that died had left running is not waited for in the next one", async () => {
   const { agy } = await twoRunning();
   await agy.hook("Stop");
-  expect(agy.pipe.configure({ model: "another" })).toBe(false);
   agy.programs[0]?.close();
   await settled();
-  expect(agy.pipe.configure({ model: "another" })).toBe(true);
+  agy.give("start again");
+  await settled();
+  const held = await agy.hook("Stop", { isIdle: true });
+  expect(held.reply).toEqual(GOES_ON);
+  expect(JSON.stringify((await agy.hook("PreInvocation")).reply)).not.toContain(SERVER);
 });

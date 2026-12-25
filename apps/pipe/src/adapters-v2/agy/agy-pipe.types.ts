@@ -1,6 +1,7 @@
 import type { TurnUsage } from "../../acp/acp.types.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import type { AgyContext } from "../../acp/agy-connection.types.ts";
+import type { AgyWord } from "./agy-words.policy.ts";
 
 /*
  * What passes between seatd and an `agy` driven over its own pipe (`agy-pipe.service.ts`).
@@ -20,6 +21,8 @@ interface AgyHookRun {
   readonly conversation: string;
   /** The conversation the person speaks to; a subagent's names its own. */
   readonly root: string;
+  /** The process that ran it (`AgyProgram.id`); a hook of an older build names none. */
+  readonly process: string | undefined;
   readonly call: AgyCall | undefined;
   readonly step: number | undefined;
   /** At a `Stop`: nothing the conversation started is still running. */
@@ -44,10 +47,13 @@ interface AgyMessage {
 
 /** One `agy` process. A conversation outlives it: the next one is started on the same conversation. */
 interface AgyProgram {
+  readonly id: string;
   /** False once the program reads no more. */
   say(text: string): boolean;
   interrupt(): void;
   close(): void;
+  /** Ends it as it stands: it writes nothing more, and ends nothing it runs. */
+  kill(): void;
   readonly exited: Promise<void>;
 }
 
@@ -106,6 +112,10 @@ interface AgyPipeDeps {
   stopCommands(calls: readonly string[]): void;
   /** `true` once the command of the call was seen to end; `false` when that cannot be seen. */
   commandEnds(call: string): Promise<boolean>;
+  /** The words that lie in the conversation's folder and that no process has read. */
+  unreadWords(conversation: string): Promise<readonly AgyWord[]>;
+  /** Settled when it is time to look for words again. */
+  nextLook(): Promise<void>;
   tell(event: AgyEvent): void;
   /** The model does not take the effort asked for, in `agy`'s own words; it runs at its usual one. */
   onEffortRefused(refusal: { readonly effort: string; readonly message: string }): void;

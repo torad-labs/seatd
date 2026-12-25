@@ -30,10 +30,13 @@ class AgyBackground {
   #unread: readonly string[] = [];
   /** The `Stop` hook `agy` waits in. */
   #held: AgyHookRun | undefined;
+  /** Another `agy` has the conversation (`agy-hand-over.service.ts`). */
+  #isParked: boolean;
 
   constructor(options: AgyBackgroundOptions) {
     this.options = options;
     this.subagents = new AgySubagents(options.asks);
+    this.#isParked = false;
   }
 
   isHolding(): boolean {
@@ -56,10 +59,27 @@ class AgyBackground {
     }
   }
 
+  /** What still runs, by the names `agy` gave it. */
+  names(): readonly string[] {
+    return [...this.running.values(), ...this.subagents.running];
+  }
+
+  /** From here on `agy` stays in its hook, and another reads the word of what ends; whose word that may be. */
+  park(): readonly string[] {
+    this.#isParked = true;
+    return [...this.names(), ...this.#unread];
+  }
+
+  /** The process ended, and with it whoever would do as the hook it waited in is answered. */
+  letGo(): void {
+    this.#held?.answer(LETS_END);
+    this.#held = undefined;
+  }
+
   /** Lets `agy` go on when it waits. It reads all there is first. */
   goOn(answer: JsonRecord): void {
     const held = this.#held;
-    if (held !== undefined) {
+    if (held !== undefined && !this.#isParked) {
       this.#held = undefined;
       this.#unread = [];
       held.answer(answer);
@@ -148,4 +168,5 @@ class AgyBackground {
   }
 }
 
+export type { AgyBackgroundOptions };
 export { AgyBackground };

@@ -17,6 +17,8 @@ function emitToolResultFrame(
   options: { readonly text: string; readonly isError: boolean },
 ): void {
   if (state.settledToolUses.has(toolCallId)) {
+    // A result can come before its call, which is then answered already.
+    state.unansweredToolUses.delete(toolCallId);
     return;
   }
   state.settledToolUses.add(toolCallId);

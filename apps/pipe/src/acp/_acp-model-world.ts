@@ -111,7 +111,6 @@ function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionEx
     promptCount: 0,
     canStart: true,
     isOpenSlow: false,
-    isBusy: false,
     reads: createModelReads(),
   };
   const logs: string[] = [];

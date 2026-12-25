@@ -38,7 +38,7 @@ test("a reply is told as it is written, once, and with none of the pipe's own li
   await agy.say(DONE);
   expect((await turn).kind).toBe("done");
   expect(agy.programs[0]?.said).toEqual(["hello"]);
-  expect(agy.words()).toBe("Hi there.\n\nWhat now?");
+  expect(agy.said()).toBe("Hi there.\n\nWhat now?");
 });
 
 test("a call waits for leave, after the thinking that led to it", async () => {
@@ -160,26 +160,22 @@ test("a planned turn asks agy to plan", async () => {
   expect(agy.programs[0]?.said).toEqual(["/plan add a page"]);
 });
 
-test("a new model starts on the same conversation, but not while background work would be lost", async () => {
+test("a new model starts on the same conversation", async () => {
   const idle = new AgyWorld({ model: "gemini-4-neon" });
   await idle.pipe.open(undefined);
-  expect(idle.pipe.configure({ model: "gemini-4-carbon" })).toBe(true);
+  idle.pipe.configure({ model: "gemini-4-carbon" });
   idle.give("hello");
   await Bun.sleep(0);
   expect(idle.programs[1]).toMatchObject({ conversation: ROOT, settings: { model: "gemini-4-carbon" } });
-  const { agy } = await leftRunning();
-  expect(agy.pipe.configure({ model: "gemini-4-carbon" })).toBe(false);
 });
 
 test("settings agy already has are taken at any time, and restart nothing", async () => {
   const idle = new AgyWorld({ model: "gemini-4-neon", effort: "low" });
   await idle.pipe.open(undefined);
-  expect(idle.pipe.configure({ model: "gemini-4-neon" })).toBe(true);
+  idle.pipe.configure({ model: "gemini-4-neon" });
   idle.give("go on");
   await Bun.sleep(0);
   expect(idle.programs).toHaveLength(1);
-  const { agy } = await leftRunning();
-  expect(agy.pipe.configure({})).toBe(true);
 });
 
 test("an agy that ends by itself loses the turn, and says so", async () => {

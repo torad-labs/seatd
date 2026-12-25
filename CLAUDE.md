@@ -22,6 +22,12 @@ Anything seatd knows about a program belongs in reloadable JSON profile data. Bu
 get a plain terminal. No lifecycle wake is sent by default. New flags, model names, environment variables, paths and
 program UI changes must need only launch arguments or configuration, never a seatd release. No runtime code is loaded.
 
+Do what the person asked. When a request can't be done the direct way, find the way that does it: restart, hand over,
+queue or repair. When doing it would destroy something, such as running work or unsaved state, ask the person with the
+choices, or send the question to the program upstream that can ask. Being unsure is a reason to ask, never to refuse. A
+refusal is only for an invariant below, a request that can't be read, or something that does not exist, and it says what
+to do instead. A test never requires a refusal outside those.
+
 These invariants always hold:
 
 - frame limits;

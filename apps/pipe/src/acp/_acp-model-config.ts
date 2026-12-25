@@ -1,5 +1,4 @@
 import { ROSTER_SESSION_ID } from "./_acp-fake-connection.ts";
-import { BUSY_REFUSAL } from "./_acp-model-answers.ts";
 import type { Held, Launch, LaunchWorld } from "./_acp-model-launch.types.ts";
 import type { TraceEvent } from "./_acp-model-trace.ts";
 import type { AgentAnswer, AgyRoster, JsonRecord } from "./acp.types.ts";
@@ -9,7 +8,7 @@ import { stringField } from "./acp-json.policy.ts";
  * What the session model's `agy` offers, and how it takes a model or an effort. Its roster offers two models, each with
  * the efforts it has. It opens on the model and effort asked for: a model it does not offer fails the open, and an
  * effort the model does not have leaves it at the usual one, in `agy`'s words (1.6.2). A change made while it runs
- * holds from its next message on, and is refused only while work runs in the background. It is not checked then: an
+ * holds from its next message on, whatever runs in the background. It is not checked then: an
  * effort the new model does not have is said when the next turn begins, as an open says it. Each launch that is asked
  * for neither runs the roster's first model at its usual effort.
  */
@@ -143,27 +142,18 @@ function answerOpen(trace: TraceEvent[], launch: Launch, params: JsonRecord): Ag
   return { kind: "result", result: { sessionId: ROSTER_SESSION_ID, model: held.model } };
 }
 
-/** `agy`'s answer to a change of model or effort while it runs. */
+/** A change of model or effort while `agy` runs. */
 function answerChange(
-  world: Pick<LaunchWorld, "trace" | "isBusy">,
+  world: Pick<LaunchWorld, "trace">,
   launch: Pick<Launch, "index" | "held">,
   params: JsonRecord,
 ): AgentAnswer {
-  let refusal: string | undefined;
-  if (world.isBusy) {
-    refusal = BUSY_REFUSAL;
-  }
   for (const option of ["model", "effort"] as const) {
     const value = stringField(params, option);
     if (value !== undefined) {
-      world.trace.push({ kind: "config", launch: launch.index, option, value, refusal });
-      if (refusal === undefined) {
-        launch.held[option] = value;
-      }
+      world.trace.push({ kind: "config", launch: launch.index, option, value, refusal: undefined });
+      launch.held[option] = value;
     }
-  }
-  if (refusal !== undefined) {
-    return { kind: "refused", message: refusal };
   }
   return { kind: "result", result: {} };
 }

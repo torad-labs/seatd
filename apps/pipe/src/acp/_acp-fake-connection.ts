@@ -94,14 +94,6 @@ async function openWith(
   return { kind: "failed", reason: undefined };
 }
 
-/** The answer to a change, which `agy` gives at once; one a responder would hold back is taken. */
-function atOnce(answer: Promise<AgentAnswer> | AgentAnswer): AgentAnswer {
-  if ("kind" in answer) {
-    return answer;
-  }
-  return { kind: "result", result: {} };
-}
-
 /** The connection to `fake`, whose calls are answered by `ask`. */
 function connectionOf(
   fake: Omit<FakeAgy, "connection">,
@@ -140,7 +132,13 @@ function connectionOf(
       fake.calls.push({ method: "stopSubagent", params: { sessionId: conversation } });
       return true;
     },
-    configure: (settings: AgyChange): AgentAnswer => atOnce(ask("configure", { ...settings })),
+    configure: (settings: AgyChange): void => {
+      asked("configure", { ...settings }).catch((error: unknown): void => {
+        queueMicrotask((): never => {
+          throw error;
+        });
+      });
+    },
     instruct: (brief: string | undefined): void => {
       fake.briefs.push(brief);
     },

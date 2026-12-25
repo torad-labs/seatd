@@ -9,7 +9,7 @@ import { agyLinesOf, isEffortRefusal } from "./agy-pipe-lines.policy.ts";
  */
 
 type RunnerDeps = Pick<AgyPipeDeps, "start" | "onEffortRefused" | "log"> & {
-  onLine(line: AgyLine): void;
+  onLine(program: AgyProgram, line: AgyLine): void;
   onExit(program: AgyProgram): void;
 };
 
@@ -67,10 +67,8 @@ class AgyRunner {
       conversation: this.conversation,
       settings: this.settings,
       onLine: (text: string): void => {
-        if (this.program === program) {
-          for (const line of agyLinesOf(text)) {
-            this.deps.onLine(line);
-          }
+        for (const line of agyLinesOf(text)) {
+          this.deps.onLine(program, line);
         }
       },
     });
@@ -116,9 +114,21 @@ class AgyRunner {
     return starting === undefined;
   }
 
+  /** Whether the running process started under other settings than those asked for. */
+  isOutdated(): boolean {
+    return this.program !== undefined && !Bun.deepEquals(this.started, this.settings);
+  }
+
+  /** The running process goes on without the conversation, which the next message starts another on. */
+  leave(): AgyProgram | undefined {
+    const { program } = this;
+    this.program = undefined;
+    return program;
+  }
+
   /** A process that takes messages under the settings asked for. */
   async current(): Promise<void> {
-    if (this.program !== undefined && !Bun.deepEquals(this.started, this.settings)) {
+    if (this.isOutdated()) {
       await this.end();
     }
     await this.ending;

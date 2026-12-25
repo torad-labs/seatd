@@ -43,8 +43,6 @@ interface LaunchWorld {
   promptCount: number;
   canStart: boolean;
   isOpenSlow: boolean;
-  /** `agy` has work running in the background, which a change of model or effort would end. */
-  isBusy: boolean;
   readonly reads: ModelReads;
 }
 

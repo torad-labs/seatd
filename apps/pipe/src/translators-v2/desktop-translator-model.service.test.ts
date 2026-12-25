@@ -58,6 +58,20 @@ test("a turn of two messages that agy fails is answered alike, and says of neith
   expect(contradiction).toBeUndefined();
 });
 
+test("a call told after its result is over with its turn: the next one, stopped, cut no call", async () => {
+  const { over } = await runBothRoutes([
+    { kind: "user" },
+    { kind: "read", isCut: false },
+    { kind: "update", update: "tool_call_update" },
+    { kind: "update", update: "tool_call" },
+    { kind: "user" },
+    { kind: "finish", end: "cancelled" },
+    { kind: "finish", end: "cancelled" },
+  ]);
+  expect(over.bridge).toContain('user-2 {"error":true,"stop":"cancelled","by":"aborted_streaming"}');
+  expect(over.translator).toEqual(over.bridge);
+});
+
 test("a card withdrawn as Desktop's input closes leaves the session in the state it was in", async () => {
   const { over } = await runBothRoutes([
     { kind: "user" },

@@ -1,4 +1,4 @@
-import { BUSY_REFUSAL, START_FAILURE } from "./_acp-model-answers.ts";
+import { START_FAILURE } from "./_acp-model-answers.ts";
 import { desktopOf, effortsOf, isOfferedDesktopModel } from "./_acp-model-config.ts";
 import type { Trace } from "./_acp-model-trace.ts";
 import { type PickerReply, pickerRepliesOf, type Refusal } from "./_acp-session-config-ledger.ts";
@@ -13,8 +13,8 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * request or message:
  * - a model `agy`'s roster offers is taken whenever `agy` can be started: its `set_model` is answered success, from
  *   every state of the session (before `initialize`, during an open, a turn running, `agy` exited, an open that
- *   failed), unless `agy` failed to start or exited while opening, the session closed before it answered, or `agy` had
- *   work in the background, between the request and its reply;
+ *   failed), unless `agy` failed to start or exited while opening, or the session closed before it answered, between
+ *   the request and its reply. Work in the background is no reason: it goes on, and the model is taken;
  * - what Desktop is shown names the model: the one the running `agy` holds, and once Desktop's choice is taken, that
  *   one until Desktop asks for another (`_acp-session-config-shown.ts`);
  * - no answer claims what `agy` refused or does not hold: a `set_model` or effort change answered success is what
@@ -57,8 +57,7 @@ function takenViolations(replies: readonly PickerReply[]): readonly Violation[] 
         !reply.isSuccess &&
         !reply.hasStartFailed &&
         !reply.hasDiedOpening &&
-        !reply.hasClosedBeforeAnswer &&
-        !reply.refusals.some((refusal) => refusal.words === BUSY_REFUSAL),
+        !reply.hasClosedBeforeAnswer,
     )
     .map((reply) => ({
       invariant: "a model agy's roster offers is taken whenever agy can be started",

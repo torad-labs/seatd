@@ -1,7 +1,6 @@
-import { BUSY_REFUSAL } from "./_acp-model-answers.ts";
 import { isOfferedDesktopModel } from "./_acp-model-config.ts";
 import type { Trace } from "./_acp-model-trace.ts";
-import { type AgentStand, pickerRepliesOf } from "./_acp-session-config-ledger.ts";
+import { type AgentStand, type PickerReply, pickerRepliesOf } from "./_acp-session-config-ledger.ts";
 import { openConfigsOf } from "./_acp-session-config-opens.ts";
 import { isResultShownAfterTaken } from "./_acp-session-config-shown.ts";
 
@@ -21,7 +20,6 @@ const CONFIG_SITUATIONS = [
   "an effort chosen after agy exited",
   "an effort chosen after an open failed",
   "an effort chosen during an open",
-  "a change agy refused for its background work",
   "a model agy refused at open",
   "an effort the running agy does not have, said as the next turn begins",
   "an effort agy refused at open, and a message then run on that agy",
@@ -46,23 +44,31 @@ function isSituation(text: string): text is ConfigSituation {
   return SITUATION_TEXTS.has(text);
 }
 
+/** What a picker request was, and the state it came in: a situation's text when that is one. */
+function requestTextOf(reply: PickerReply): string {
+  const stand = STANDS.get(reply.stand) ?? "";
+  if (reply.subtype === "set_model" && isOfferedDesktopModel(reply.value)) {
+    return `a model agy offers, chosen ${stand}`;
+  }
+  if (reply.subtype === "effort") {
+    return `an effort chosen ${stand}`;
+  }
+  if (reply.subtype !== "get_settings") {
+    return "";
+  }
+  if (reply.isSuccess) {
+    return "settings read while agy runs";
+  }
+  return "settings read with no agy running";
+}
+
 function requestSituations(trace: Trace, reached: Set<ConfigSituation>): void {
   const replies = pickerRepliesOf(trace);
   if (isResultShownAfterTaken(trace, replies)) {
     reached.add("a turn's result after a model was taken");
   }
   for (const reply of replies) {
-    const stand = STANDS.get(reply.stand) ?? "";
-    let text = "";
-    if (reply.subtype === "set_model" && isOfferedDesktopModel(reply.value)) {
-      text = `a model agy offers, chosen ${stand}`;
-    } else if (reply.subtype === "effort") {
-      text = `an effort chosen ${stand}`;
-    } else if (reply.subtype === "get_settings" && reply.isSuccess) {
-      text = "settings read while agy runs";
-    } else if (reply.subtype === "get_settings") {
-      text = "settings read with no agy running";
-    }
+    const text = requestTextOf(reply);
     if (isSituation(text)) {
       reached.add(text);
     }
@@ -91,8 +97,6 @@ function isRefusedAtOpen(trace: Trace, at: number): boolean {
 /** The situation a refusal reaches, by what was refused, where, and whether `agy` then ran a message. */
 const REFUSAL_SITUATIONS: ReadonlyMap<string, ConfigSituation> = new Map<string, ConfigSituation>([
   ["model at open", "a model agy refused at open"],
-  ["model while running", "a change agy refused for its background work"],
-  ["effort while running", "a change agy refused for its background work"],
   ["effort at a turn's start", "an effort the running agy does not have, said as the next turn begins"],
   ["effort at open, then run", "an effort agy refused at open, and a message then run on that agy"],
 ]);
@@ -102,11 +106,9 @@ function refusalSituationOf(trace: Trace, at: number): ConfigSituation | undefin
   if (event?.kind !== "config") {
     return undefined;
   }
-  let stage = "while running";
+  let stage = "at a turn's start";
   if (isRefusedAtOpen(trace, at)) {
     stage = "at open";
-  } else if (event.refusal !== BUSY_REFUSAL) {
-    stage = "at a turn's start";
   }
   const isRunAfter = trace
     .slice(at)

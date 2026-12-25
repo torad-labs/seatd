@@ -4,12 +4,14 @@ import type { AgyPipeDeps, AgyProgram, AgySettings } from "./agy-pipe.types.ts";
 
 /** One process the driver started. */
 class FakeProgram implements AgyProgram {
+  readonly id: string = crypto.randomUUID();
   readonly conversation: string | undefined;
   readonly settings: AgySettings;
   readonly said: string[] = [];
   readonly end: PromiseWithResolvers<void> = Promise.withResolvers<void>();
   readonly onLine: (line: string) => void;
   isInterrupted: boolean;
+  isKilled: boolean;
   /** Whether it takes a while to end once it is interrupted: the test ends it, with `close`. */
   isSlowToEnd: boolean;
 
@@ -18,6 +20,7 @@ class FakeProgram implements AgyProgram {
     this.settings = options.settings;
     this.onLine = options.onLine;
     this.isInterrupted = false;
+    this.isKilled = false;
     this.isSlowToEnd = false;
   }
 
@@ -46,6 +49,11 @@ class FakeProgram implements AgyProgram {
   }
 
   close(): void {
+    this.end.resolve();
+  }
+
+  kill(): void {
+    this.isKilled = true;
     this.end.resolve();
   }
 }
