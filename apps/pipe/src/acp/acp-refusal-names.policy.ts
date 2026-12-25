@@ -1,4 +1,4 @@
-import { isJsonRecord, recordField } from "./acp-json.policy.ts";
+import { isJsonRecord } from "./acp-json.policy.ts";
 
 /*
  * What a refused settings write says about itself. Desktop writes the refusal into its own log, so the text names
@@ -17,7 +17,6 @@ const EFFORT_KEY = "effortLevel";
 const ULTRACODE_KEY = "ultracode";
 /** The keys a write may carry beside each other (`acp-flag-settings.policy.ts`). */
 const TAKEN_BESIDE: ReadonlySet<string> = new Set([EFFORT_KEY, ULTRACODE_KEY]);
-const PERMISSIONS_KEY = "permissions";
 
 const SETTINGS_REFUSAL = "Unsupported settings; no settings changed.";
 const PERMISSIONS_REFUSAL = "Unsupported permissions; no settings changed.";
@@ -83,36 +82,14 @@ function settingsRefusalOf(settings: unknown): string {
 }
 
 /**
- * The refusal of a permissions write by a session that applies no rule, naming its permission kinds and any other keys,
- * never a rule or a folder, and that folders sent without rules are applied. `agent` names the program the sentence about Claude Code's rules speaks of.
+ * The answer to a permissions write whose folders were applied by a program that enforces no rule: the kinds of rule
+ * that forbid or ask, which are not in force. `agent` names the program.
  */
-function unappliedPermissionsRefusalOf(settings: unknown, agent: string): string {
-  const parts = [
-    PERMISSIONS_REFUSAL,
-    `${NOTHING_APPLIED}.`,
-    `${agent} applies none of Claude Code's permission rules; send folders (additionalDirectories) without rules.`,
-  ];
-  if (!isJsonRecord(settings)) {
-    parts.push("The write's settings were not an object.");
-    return parts.join(" ");
-  }
-  const otherKeys = Object.keys(settings).filter((key) => key !== PERMISSIONS_KEY);
-  const rules = recordField(settings, PERMISSIONS_KEY);
-  if (rules === undefined) {
-    parts.push(`${PERMISSIONS_KEY} was not an object.`);
-  } else if (Object.keys(rules).length > 0) {
-    parts.push(`Permission kinds refused: ${namesListOf(Object.keys(rules))}.`);
-  }
-  if (otherKeys.length > 0) {
-    parts.push(`Other settings keys in the write, none applied: ${namesListOf(otherKeys)}.`);
-  }
-  return parts.join(" ");
+function unenforcedRulesRefusalOf(kinds: readonly string[], agent: string): string {
+  return (
+    `${agent} does not enforce permission rules: the write's ${namesListOf(kinds)} rules are not in force. ` +
+    "Its folders were applied."
+  );
 }
 
-export {
-  NOTHING_APPLIED,
-  namesListOf,
-  PERMISSIONS_REFUSAL,
-  settingsRefusalOf,
-  unappliedPermissionsRefusalOf,
-};
+export { NOTHING_APPLIED, namesListOf, PERMISSIONS_REFUSAL, settingsRefusalOf, unenforcedRulesRefusalOf };

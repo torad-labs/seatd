@@ -16,10 +16,10 @@ import {
 /*
  * A settings write on a Codex session gets the answer the agy translator gives: an effort is applied, alone or with
  * the Ultracode setting Desktop pushes beside it, and every other write is refused whole by the names of its keys and
- * permission kinds, never their values. Codex
- * applies none of Claude Code's permission rules, so the start-session launch rule the agy translator takes is
- * refused here too, naming its kind. Issue #135: Desktop is never told rules are in force when nothing applies them.
- * A write of folders alone holds no rule and is applied (`codex-session-folders.service.test.ts`).
+ * permission kinds, never their values. Codex enforces none of Claude Code's permission rules, so the start-session
+ * launch rule the agy translator takes is said here not to be in force, naming its kind. Issue #135: Desktop is never
+ * told rules are in force when nothing applies them. What a permissions write does change is
+ * `codex-session-folders.service.test.ts`.
  */
 
 const RULE_TEXT = "Bash(cat /work/zq-owner/zq-notes.txt)";
@@ -141,7 +141,7 @@ test("boolean Ultracode preserves the requested effort and cannot set one on its
   }
 });
 
-test("Codex rejects permissions as a whole and names only the rejected keys, even for a rule agy accepts", async () => {
+test("Codex names the rules it does not enforce, even one agy accepts, and refuses a write it cannot take whole", async () => {
   const launch = { permissions: { ask: [START_SESSION_RULE] } };
   expect((await agyAnswerTo(launch)).subtype).not.toBe("error");
   const mixed = {
@@ -154,16 +154,10 @@ test("Codex rejects permissions as a whole and names only the rejected keys, eve
     ["mixed", mixed],
     ["malformed", { permissions: SETTING_VALUE }],
   ]);
-  for (const [name, notes] of [
-    ["launch", ["Codex applies none of Claude Code's permission rules", "Permission kinds refused: ask."]],
-    [
-      "mixed",
-      [
-        "additionalDirectories, allow",
-        "Other settings keys in the write, none applied: autoMode, effortLevel.",
-      ],
-    ],
-    ["malformed", ["permissions was not an object."]],
+  for (const [name, note] of [
+    ["launch", "Codex does not enforce permission rules: the write's ask rules are not in force."],
+    ["mixed", "Other settings keys in the write, none applied: autoMode, effortLevel."],
+    ["malformed", "permissions was not an object."],
   ] as const) {
     const reply = replies.get(name);
     expect(reply, name).toMatchObject({
@@ -172,11 +166,9 @@ test("Codex rejects permissions as a whole and names only the rejected keys, eve
       nextTurnEffort: undefined,
     });
     const text = reply?.text ?? "";
-    expect(text, name).toStartWith("Unsupported permissions; no settings changed.");
+    expect(text, name).toContain(note);
     expect(text, name).not.toContain(START_SESSION_RULE);
     expect(leaksIn(text), name).toEqual([]);
-    for (const note of notes) {
-      expect(text, name).toContain(note);
-    }
+    expect(text.startsWith("Unsupported permissions; no settings changed."), name).toBe(name !== "launch");
   }
 });

@@ -74,17 +74,37 @@ test("folders added at launch and later are writable together, from the next tur
   await closeWorld(world);
 });
 
-test("a permissions write of folders alone replaces the ones before, and one with a rule changes nothing", async () => {
+test("a permissions write's folders replace the ones before, and a rule Codex does not enforce is never said to hold", async () => {
   const world = await openRestartWorld();
-  const allow = (permissions: Readonly<Record<string, string[]>>): ReturnType<typeof ask> =>
+  const allow = (permissions: Readonly<Record<string, readonly string[]>>): ReturnType<typeof ask> =>
     ask(world, { subtype: "apply_flag_settings", settings: { permissions } });
   expect(await allow({ additionalDirectories: ["/data/a", "~/notes"] })).toMatchObject({
     subtype: "success",
   });
   expect((await runTurn(world, "Both")).sandboxPolicy).toEqual(sandboxWith("/data/a", "/home/person/notes"));
-  expect(await allow({ additionalDirectories: ["/data/b"], deny: ["Bash"] })).toMatchObject({
-    subtype: "error",
-  });
+  // A rule form the translator cannot read is no reason to withhold the folder beside it.
+  const allowed = {
+    additionalDirectories: ["/data/b"],
+    allow: ["Bash(git * main)", "Read(src/**)"],
+    deny: [],
+  };
+  expect(await allow(allowed)).toMatchObject({ subtype: "success" });
+  expect((await runTurn(world, "One")).sandboxPolicy).toEqual(sandboxWith("/data/b"));
+  for (const [rules, named] of [
+    [{ deny: ["Read(//data/c/key.pem)"] }, "the write's deny rules are not in force"],
+    [{ allow: ["Bash"], ask: ["WebFetch"] }, "the write's ask rules are not in force"],
+    [{ ask: ["WebFetch"], deny: ["Bash"] }, "the write's ask, deny rules are not in force"],
+  ] as const) {
+    const folder = `/data/${Object.keys(rules).join("-")}`;
+    const answer = await allow({ additionalDirectories: [folder], ...rules });
+    expect(answer.subtype, named).toBe("error");
+    expect(answer.error, named).toContain(named);
+    expect(answer.error, named).toContain("folders were applied");
+    expect(JSON.stringify(answer), named).not.toContain("key.pem");
+    expect((await runTurn(world, named)).sandboxPolicy, named).toEqual(sandboxWith(folder));
+  }
+  // A folder that names no absolute place is refused with the whole write.
+  expect(await allow({ additionalDirectories: ["data"] })).toMatchObject({ subtype: "error" });
   expect((await runTurn(world, "Unchanged")).sandboxPolicy).toBeUndefined();
   await allow({ additionalDirectories: [] });
   expect((await runTurn(world, "None")).sandboxPolicy).toEqual({ type: "workspaceWrite" });
