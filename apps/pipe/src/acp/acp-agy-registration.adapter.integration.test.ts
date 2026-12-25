@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { ownedAgyMcpFoldersIn } from "../adapters/host-files/agy-mcp-folder-files.adapter.ts";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
 import { endOwned, own, ownFolder, owning } from "./_acp-owned-processes.ts";
 import { type AgyRegistration, createAgyRegistration } from "./acp-agy-registration.adapter.ts";
@@ -79,7 +80,9 @@ test("a dead translator's folder that cannot be removed keeps no other one", asy
     Array.from({ length: DEAD_FOLDERS }, () => translatorIn(root, "process.kill(process.pid, 'SIGKILL')")),
   );
   await Promise.all(translators.map(({ end }) => end()));
-  const [stuck = "", ...others] = translators.map(({ dir }) => dir);
+  // The first the sweep comes to, so that it still has the others to remove.
+  const [stuck = "", ...others] = ownedAgyMcpFoldersIn(root, "seatd-pipe-mcp-").map(({ dir }) => dir);
+  expect(others).toHaveLength(DEAD_FOLDERS - 1);
   await Bun.$`mkdir ${stuck}/kept && touch ${stuck}/kept/file && chmod 500 ${stuck}/kept`.quiet();
   const session = createAgyRegistration({
     env: Object.fromEntries([["XDG_RUNTIME_DIR", root]]),
@@ -87,6 +90,7 @@ test("a dead translator's folder that cannot be removed keeps no other one", asy
   });
   own(() => session.close());
   const left = others.filter(peerPathExists);
+  expect(peerPathExists(stuck)).toBe(true);
   // So that the test's own folder can be removed.
   await Bun.$`chmod -R u+w ${root}`.quiet();
   expect(left).toEqual([]);
