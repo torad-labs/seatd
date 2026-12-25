@@ -74,13 +74,12 @@ test("a session removes the folder a killed translator left, and none that a liv
 
 test("a dead translator's folder that cannot be removed keeps no other one", async () => {
   const root = runtimeFolder();
-  const dead: string[] = [];
-  for (let made = 0; made < DEAD_FOLDERS; made += 1) {
-    const { dir, end } = await translatorIn(root, "process.kill(process.pid, 'SIGKILL')");
-    await end();
-    dead.push(dir);
-  }
-  const [stuck = "", ...others] = dead;
+  // All of them run before any ends, since each one that starts removes the folders of those already dead.
+  const translators = await Promise.all(
+    Array.from({ length: DEAD_FOLDERS }, () => translatorIn(root, "process.kill(process.pid, 'SIGKILL')")),
+  );
+  await Promise.all(translators.map(({ end }) => end()));
+  const [stuck = "", ...others] = translators.map(({ dir }) => dir);
   await Bun.$`mkdir ${stuck}/kept && touch ${stuck}/kept/file && chmod 500 ${stuck}/kept`.quiet();
   const session = createAgyRegistration({
     env: Object.fromEntries([["XDG_RUNTIME_DIR", root]]),
