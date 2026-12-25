@@ -27,13 +27,12 @@ import { framedWire } from "./translator-wire.policy.ts";
 /** What a call's result says when its turn ended first, so that nobody takes the silence for an empty result. */
 const CUT_CALL_TEXT = "The turn ended while this call was still running.";
 
-/** What Desktop draws the call's MCP app from, when it opened one: its content, and what goes beside it. */
-function appOf({ app }: Fields): { content?: JsonRecord[]; toolResult?: JsonRecord } {
+/** What Desktop draws the call's MCP app from, when it opened one: the server's content, and what goes beside it. */
+function appOf({ app }: Fields): JsonRecord | undefined {
   if (!isJsonRecord(app)) {
-    return {};
+    return undefined;
   }
-  const content = arrayField(app, "content").filter(isJsonRecord);
-  return { content, toolResult: { content, ...recordField(app, "mcpMeta") } };
+  return { content: arrayField(app, "content"), ...recordField(app, "mcpMeta") };
 }
 
 function handleToolFact(
@@ -69,13 +68,12 @@ function handleToolFact(
     text = fact.payload.output ?? CUT_CALL_TEXT;
   }
   const isError = fact.payload.result === "error";
-  const { content, toolResult } = appOf(fact.payload);
   return [
     ...closeLive(host, "tool_use"),
     toolResultFrame(
       host.sessionId,
-      { call: displayedCallOf(fact.payload), text, isError, content },
-      { uuid: host.nextUuid(), toolResult },
+      { call: displayedCallOf(fact.payload), text, isError },
+      { uuid: host.nextUuid(), toolResult: appOf(fact.payload) },
     ),
   ];
 }

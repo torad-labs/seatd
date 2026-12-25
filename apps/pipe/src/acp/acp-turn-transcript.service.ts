@@ -27,7 +27,7 @@ function queueTranscript(
   state: DrawerState,
   input: { readonly kind: "user" | "assistant" } & Pick<
     TranscriptLineInput,
-    "uuid" | "message" | "origin" | "isMeta" | "mcpMeta"
+    "uuid" | "message" | "origin" | "isMeta" | "mcpMeta" | "toolUseResult"
   >,
 ): Promise<void> {
   const timestamp = new Date(state.deps.now()).toISOString();
@@ -52,6 +52,7 @@ function queueTranscript(
       origin: input.origin,
       isMeta: input.isMeta,
       mcpMeta: input.mcpMeta,
+      toolUseResult: input.toolUseResult,
     });
     await state.deps.transcript.appendLine(line, options);
     committedParentByDrawer.set(state, input.uuid);

@@ -1,6 +1,5 @@
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { toolResultBlockOf } from "../acp/acp-frames.policy.ts";
-import type { JsonRecord } from "../acp/acp-json.types.ts";
 import { stoppedResultFieldsOf } from "../acp/acp-stop-reason.policy.ts";
 import { framedWire, parseWireLine, wireObject } from "./translator-wire.policy.ts";
 
@@ -50,12 +49,7 @@ function toolUseFrame(
 
 function toolResultFrame(
   sessionId: string,
-  result: {
-    readonly call: string;
-    readonly text: string;
-    readonly isError: boolean;
-    readonly content?: readonly JsonRecord[] | undefined;
-  },
+  result: { readonly call: string; readonly text: string; readonly isError: boolean },
   options: { readonly uuid: string; readonly toolResult?: Fields | undefined },
 ): string {
   return messageFrame(

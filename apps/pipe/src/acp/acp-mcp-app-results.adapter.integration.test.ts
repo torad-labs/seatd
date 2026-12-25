@@ -1,11 +1,52 @@
 import { expect, test } from "bun:test";
-import { isResult, scene } from "./_acp-mcp-app-scene.ts";
+import { parsedRecord } from "./_acp-fake.ts";
+import { blockOf, isResult, scene } from "./_acp-mcp-app-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
+import type { JsonRecord } from "./acp.types.ts";
 
 /*
  * What a page is given of the call that opened it, and what the conversation keeps of that call: the page gets the
  * server's answer whole, and the model's conversation only what `agy` gave the model.
  */
+
+/** What `agy` says a call gave the model. */
+const TOLD = "Two files: THE REPORT BODY";
+
+/** The first call's result as Desktop was shown it and as the transcript keeps it, when the server answers `called`. */
+async function shownFor(
+  called: JsonRecord,
+): Promise<{ readonly live: JsonRecord | undefined; readonly kept: JsonRecord | undefined }> {
+  const world = await scene({ called });
+  try {
+    await world.begin();
+    await world.open("one");
+    await world.call("one");
+    world.close("one", TOLD);
+    await waitUntil(() => world.emitted.some(isResult));
+  } finally {
+    await world.end();
+  }
+  const kept = world.lines.map(parsedRecord).find((line) => blockOf(line)?.type === "tool_result");
+  return { live: world.emitted.find(isResult), kept };
+}
+
+test("a page gets every part the server answered, and the conversation keeps the text agy gave the model", async () => {
+  const content = [
+    { type: "text", text: "Two files:" },
+    {
+      type: "resource",
+      resource: { uri: "file:///report", mimeType: "text/plain", text: "THE REPORT BODY" },
+    },
+    { type: "resource_link", uri: "https://example.test/report", name: "Report" },
+    { type: "image", data: "aGk=", mimeType: "image/png" },
+  ];
+  const structuredContent = { files: 2 };
+  const { live, kept } = await shownFor({ content, structuredContent });
+  expect(blockOf(live)?.content).toBe(TOLD);
+  expect(blockOf(kept)?.content).toBe(TOLD);
+  expect(live?.tool_use_result).toEqual({ content, structuredContent });
+  expect(kept).toMatchObject({ toolUseResult: content, mcpMeta: { structuredContent } });
+});
 
 test("an app opened in a turn agy begins on its own gets its result", async () => {
   const world = await scene();

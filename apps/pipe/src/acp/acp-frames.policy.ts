@@ -87,7 +87,7 @@ const FAILED_TOOL_TEXT = "Tool failed";
  */
 function toolResultBlockOf(
   toolUseId: string,
-  result: { text: string; isError: boolean; content?: readonly JsonRecord[] | undefined },
+  result: { readonly text: string; readonly isError: boolean },
 ): JsonRecord {
   let { text } = result;
   if (result.isError && text.trim().length === 0) {
@@ -96,7 +96,7 @@ function toolResultBlockOf(
   return wireObject([
     ["type", "tool_result"],
     ["tool_use_id", toolUseId],
-    ["content", result.content ?? text],
+    ["content", text],
     ["is_error", result.isError],
   ]);
 }

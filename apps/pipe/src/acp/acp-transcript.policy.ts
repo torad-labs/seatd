@@ -24,7 +24,9 @@ interface TranscriptLineInput {
   readonly timestamp: string;
   readonly origin?: JsonRecord | undefined;
   readonly isMeta?: boolean | undefined;
+  /** A page's data and content, under the names Claude Code gives them, so that Desktop draws it again on replay. */
   readonly mcpMeta?: JsonRecord | undefined;
+  readonly toolUseResult?: readonly JsonRecord[] | undefined;
 }
 
 function transcriptLineOf(input: TranscriptLineInput): string {
@@ -39,6 +41,7 @@ function transcriptLineOf(input: TranscriptLineInput): string {
     type: input.type,
     message: input.message,
     mcpMeta: input.mcpMeta,
+    toolUseResult: input.toolUseResult,
     ...(input.isMeta === true && { isMeta: true }),
     ...(input.origin !== undefined && { origin: input.origin }),
     uuid: input.uuid,

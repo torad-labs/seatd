@@ -42,7 +42,7 @@ test("Desktop discovers only UI metadata, reads the declared view, and receives 
   }
   const meta = { structuredContent: { value: "first" }, resourceLinks: [LINK] };
   const content = [
-    { type: "text", text: "[Resource link: Preview] ui://editor/view" },
+    { type: "resource_link", ...LINK },
     { type: "text", text: "first" },
   ];
   const live = world.emitted.find(isResult);
@@ -50,10 +50,12 @@ test("Desktop discovers only UI metadata, reads the declared view, and receives 
   expect(blockOf(live)).toMatchObject(
     wireObject([
       ["tool_use_id", "one"],
-      ["content", content],
+      ["content", "file:///agent-output"],
     ]),
   );
-  expect(world.lines.map(parsedRecord).find((line) => line?.mcpMeta)?.mcpMeta).toEqual(meta);
+  const kept = world.lines.map(parsedRecord).find((line) => line?.mcpMeta);
+  expect(kept?.mcpMeta).toEqual(meta);
+  expect(kept?.toolUseResult).toEqual(content);
 });
 
 test.each([
