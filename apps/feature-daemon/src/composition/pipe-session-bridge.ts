@@ -8,6 +8,7 @@ import type {
   PipeMessageLine,
   PipeRead,
   PipeSession,
+  PipeTaskStop,
   PipeWatch,
   PipeWrite,
 } from "#features/messaging/pipe-session.port.ts";
@@ -170,6 +171,31 @@ function interruptLine(deps: PipeSessionBridgeDeps, seat: SeatName): Promise<Pip
   return write(deps, seat, { text, inbox, target: deps.seats.pipes.inputs.target(seat) });
 }
 
+/** Every program a launcher runs is asked in the launcher's own words for it, so no profile line says how. */
+async function stopTask(deps: PipeSessionBridgeDeps, seat: SeatName, task: string): Promise<PipeTaskStop> {
+  const { inputs } = deps.seats.pipes;
+  if (inputs.isReady(seat) && !inputs.hasCapability(seat, "stop-task")) {
+    return {
+      kind: "unsupported",
+      detail:
+        "this session has no way to stop one task; if it was started before seatd could, starting it again adds one",
+    };
+  }
+  const outcome = await inputs.offerControl(seat, { kind: "stopTask", task });
+  if (outcome.ok) {
+    return { kind: "stopped" };
+  }
+  const { reason: detail } = outcome;
+  switch (outcome.errorKind) {
+    case "refused":
+      return { kind: "refused", detail };
+    case "uncertain":
+      return { kind: "unconfirmed", detail };
+    default:
+      return { kind: "unsent", detail };
+  }
+}
+
 function detachLine(
   deps: PipeSessionBridgeDeps,
   seat: SeatName,
@@ -219,6 +245,8 @@ function createPipeSessionBridge(deps: PipeSessionBridgeDeps): PipeSession {
       options: { readonly target: PipeTarget | undefined },
     ): Promise<PipeWrite> => cancelLine(deps, seat, uuid, options),
     interrupt: (seat: SeatName): Promise<PipeWrite> => interruptLine(deps, seat),
+    stopTask: (seat: SeatName, task: string): Promise<PipeTaskStop> => stopTask(deps, seat, task),
+    hasBegun: (seat: SeatName, uuid: string): boolean => inputs.hasBegun(seat, uuid),
     running: (seat: SeatName, options: { readonly target: PipeTarget | undefined }): readonly string[] =>
       runningFor(deps, seat, options),
     detach: (

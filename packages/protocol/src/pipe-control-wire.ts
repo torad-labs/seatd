@@ -5,7 +5,7 @@ import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 
 /*
  * Wire shapes carried over `pipeInput` for daemon-to-launcher pipe control commands (Desktop MCP
- * `set_session_model`, pipe-local `set_model`, and `AskUserQuestion` answering) and their outcomes.
+ * `set_session_model`, pipe-local `set_model`, stopping one task, and `AskUserQuestion` answering) and their outcomes.
  */
 
 /** `child-seats-changed`: the launcher shows the seats its program starts, and its ask may be answered when they change. */
@@ -16,6 +16,7 @@ const PIPE_CONTROL_CAPABILITIES = [
   "child-seats-changed",
   "pipe-set-effort",
   "desktop-set-effort",
+  "stop-task",
 ] as const;
 type PipeControlCapability = (typeof PIPE_CONTROL_CAPABILITIES)[number];
 
@@ -47,6 +48,13 @@ interface PipeDesktopSetEffortCommand {
   readonly effort: string;
 }
 
+/** One background task of the seat's program to stop, by the program's own name for it, its turn left alone. */
+interface PipeStopTaskCommand {
+  readonly id: string;
+  readonly kind: "stopTask";
+  readonly task: string;
+}
+
 interface PipeAnswerQuestionCommand {
   readonly id: string;
   readonly kind: "answerQuestion";
@@ -62,6 +70,7 @@ type PipeControlCommand =
   | PipeLocalSetModelCommand
   | PipeLocalSetEffortCommand
   | PipeDesktopSetEffortCommand
+  | PipeStopTaskCommand
   | PipeAnswerQuestionCommand;
 /**
  * Why a control command failed: `transport`, it never reached what it was for, so nothing changed; `uncertain`, it
@@ -198,5 +207,6 @@ export type {
   PipeDesktopSetModelCommand,
   PipeLocalSetEffortCommand,
   PipeLocalSetModelCommand,
+  PipeStopTaskCommand,
 };
 export { PIPE_CONTROL_CAPABILITIES, parseCapabilities, parsePipeControlOutcome, pipeControlOutcomeJson };

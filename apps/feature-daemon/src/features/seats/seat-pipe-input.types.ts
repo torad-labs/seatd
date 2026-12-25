@@ -55,7 +55,8 @@ type PipeControlCapabilityName =
   | "desktop-set-effort"
   | "pipe-set-effort"
   | "answer-question"
-  | "child-seats-changed";
+  | "child-seats-changed"
+  | "stop-task";
 
 interface PipeQuestionAnnotation {
   readonly notes?: string | undefined;
@@ -66,6 +67,7 @@ type PipeControlCommandDraft =
   | { readonly kind: "pipeSetModel"; readonly model: string }
   | { readonly kind: "desktopSetEffort"; readonly hostSession: string; readonly effort: string }
   | { readonly kind: "pipeSetEffort"; readonly effort: string }
+  | { readonly kind: "stopTask"; readonly task: string }
   | {
       readonly kind: "answerQuestion";
       readonly toolUseId?: string | undefined;
@@ -140,6 +142,8 @@ interface PipeAsk extends PipeTarget {
   readonly unwrittenReason?: string | undefined;
   readonly capabilities?: readonly PipeControlCapabilityName[] | undefined;
   readonly controlResult?: PipeControlOutcomeIn | undefined;
+  /** The uuid of a message seatd sent, which the program has just said it began. */
+  readonly begunMessage?: string | undefined;
   readonly isControlReport?: true | undefined;
   /** The replacement generation the launcher's ask was created in; absent from older launchers. */
   readonly replacement?: number | undefined;
@@ -151,7 +155,7 @@ interface PipeInputs {
   offer(seat: SeatName, line: string, sent: SentLineOptions): Promise<PipeOffer>;
   /** The session `seat`'s process runs, which a line sent to it now is sent to; undefined while none runs. */
   sessionOf(seat: SeatName): EpisodeId | undefined;
-  /** Offer a control command (`desktopSetModel`, `pipeSetModel`, `desktopSetEffort`, `pipeSetEffort`, `answerQuestion`) to the seat's launcher. */
+  /** Offer a control command (`desktopSetModel`, `pipeSetModel`, `desktopSetEffort`, `pipeSetEffort`, `stopTask`, `answerQuestion`) to the seat's launcher. */
   offerControl(seat: SeatName, command: PipeControlCommandDraft): Promise<PipeControlOutcomeIn>;
   target(seat: SeatName): PipeTarget | undefined;
   /** The current target, replacement generation, and whether a fresh target is still awaited. */
@@ -187,6 +191,8 @@ interface PipeInputs {
   isLauncherPresent(seat: SeatName): boolean;
   /** Whether `seat`'s live launcher is ready and advertises `capability`. */
   hasCapability(seat: SeatName, capability: PipeControlCapabilityName): boolean;
+  /** Whether the launcher said `seat`'s program began the message seatd sent under `uuid`. */
+  hasBegun(seat: SeatName, uuid: string): boolean;
   /** Settle any pending lines or control commands when a pipe seat's process ends. */
   onSeatEnded(seat: SeatName, token: string): void;
   /** A seat `seat`'s program started began, changed activity or ended: its launcher hears so on its ask, if it asked to. */

@@ -1,9 +1,9 @@
-import type { InboxActionAnswer } from "@seatd/protocol/inbox";
+import { INBOX_ACTION_REFUSAL, type InboxActionAnswer } from "@seatd/protocol/inbox";
 import { look } from "./pipe-queue-look.service.ts";
 import { dropped, endUnconfirmed, refusal } from "./pipe-queue-session.service.ts";
 import type { PipeMessage, PipeState } from "./pipe-queue-state.service.ts";
 import { serially, unwritten, writeWhileCurrent } from "./pipe-queue-write.service.ts";
-import type { PipeWrite } from "./pipe-session.port.ts";
+import type { PipeTaskStop, PipeWrite } from "./pipe-session.port.ts";
 import { unheldReason } from "./turn-queue-admission.service.ts";
 import { emit } from "./turn-queue-answers.service.ts";
 import { keep, keepOrLog, STORE_FAILED } from "./turn-queue-store.service.ts";
@@ -226,4 +226,20 @@ async function stopOf(state: PipeState): Promise<InboxActionAnswer> {
   return { stop: true, receipt: "refused", ...unwritten(written) };
 }
 
-export { cancelOf, nowOf, stopOf };
+const TASK_REFUSAL: Readonly<Record<Exclude<PipeTaskStop["kind"], "stopped">, string>> = {
+  unsupported: INBOX_ACTION_REFUSAL.noTaskStop,
+  refused: INBOX_ACTION_REFUSAL.taskRefused,
+  unsent: INBOX_ACTION_REFUSAL.taskStopUnsent,
+  unconfirmed: INBOX_ACTION_REFUSAL.taskStopUnconfirmed,
+};
+
+/** `stopTask`: one background task ended by the program itself, answered with what the program said. */
+async function stopTaskOf(state: PipeState, task: string): Promise<InboxActionAnswer> {
+  const stopped = await state.session.stopTask(state.seat, task);
+  if (stopped.kind === "stopped") {
+    return { stopTask: task, receipt: "done" };
+  }
+  return { stopTask: task, receipt: "refused", reason: TASK_REFUSAL[stopped.kind], detail: stopped.detail };
+}
+
+export { cancelOf, nowOf, stopOf, stopTaskOf };

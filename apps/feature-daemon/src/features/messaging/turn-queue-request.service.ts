@@ -15,6 +15,8 @@ function goneAnswer(request: QueueRequest): InboxAnswer {
       return { ...refusal, now: request.id };
     case "stop":
       return { ...refusal, stop: true };
+    case "stopTask":
+      return { ...refusal, stopTask: request.task };
     case "pending":
       return { ...refusal, pending: true };
     default:

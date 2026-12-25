@@ -48,14 +48,14 @@ function textOf(events: readonly PipeEvent[], stream: PipeEventStream): string {
 }
 
 function expectChildOnly(events: readonly PipeEvent[], stdout: string): void {
-  // The launcher closes Desktop's unfinished turn. The child itself printed only its two read receipts.
+  // The launcher closes Desktop's unfinished turn. The child itself printed only that it read each line and began one.
   const childOutput = textOf(events, "stdout");
   expect(
     childOutput
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line).type),
-  ).toEqual(["read", "read"]);
+  ).toEqual(["read", "command_lifecycle", "read"]);
   expect(stdout.startsWith(childOutput)).toBe(true);
   expect(JSON.parse(stdout.slice(childOutput.length))).toMatchObject({
     type: "result",

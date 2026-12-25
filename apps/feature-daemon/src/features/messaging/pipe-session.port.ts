@@ -56,6 +56,16 @@ export interface PipeSession {
     toolUse: string,
     options: { readonly target: PipeTarget | undefined },
   ): Promise<PipeWrite>;
+  /**
+   * Asks the program to stop one background task and answers what the program said. The running turn is left alone,
+   * and the program tells its caller of the task's end itself.
+   */
+  stopTask(seat: SeatName, task: string): Promise<PipeTaskStop>;
+  /**
+   * Whether the program said it began the message sent under `uuid`. Its transcript has the message's record only once
+   * a command it runs itself is over, as a `/compact` is minutes later, so the record's absence is no wait.
+   */
+  hasBegun(seat: SeatName, uuid: string): boolean;
   /** Where the seat's transcript ends now: a read from it sees only what is written after. */
   mark(seat: SeatName): PipeMark;
   /** What the transcript shows past `from` of the messages watched, and where the read ended. */
@@ -81,6 +91,17 @@ export type PipeWrite =
   | { readonly kind: "unconfirmed"; readonly settleMs: number; readonly queuedAfterMs: number }
   | { readonly kind: "notTaken"; readonly reason: string }
   | { readonly kind: "noLine" };
+
+/**
+ * What became of a request to stop one task. `unsupported`: the seat's launcher takes no such request; `refused`: the
+ * program said no; `unsent`: the request never reached it; `unconfirmed`: it did, and no answer came.
+ */
+export type PipeTaskStop =
+  | { readonly kind: "stopped" }
+  | {
+      readonly kind: "unsupported" | "refused" | "unsent" | "unconfirmed";
+      readonly detail: string;
+    };
 
 /** An opaque place in the seat's transcript. */
 export interface PipeMark {

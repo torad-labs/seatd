@@ -53,6 +53,11 @@ function newLedger(): Ledger {
   };
 }
 
+/** The messages the program says it began that are not over. */
+function begunMessagesOf(ledger: Ledger): readonly string[] {
+  return [...ledger.held].filter(([, { isBegun }]) => isBegun).map(([uuid]) => uuid);
+}
+
 /** Whether the program runs a turn, or holds a message it has not taken. */
 function isLedgerOpen(ledger: Ledger): boolean {
   return ledger.isTurnStarted || ledger.pending.size > 0;
@@ -168,10 +173,8 @@ function readSessionState(ledger: Ledger, state: "running" | "idle"): void {
     ledger.first = undefined;
     ledger.sinceIdle.clear();
     // It runs no turn, so one it had begun is over, though not every version says so.
-    for (const [uuid, { isBegun }] of ledger.held) {
-      if (isBegun) {
-        ledger.held.delete(uuid);
-      }
+    for (const uuid of begunMessagesOf(ledger)) {
+      ledger.held.delete(uuid);
     }
     settleRead(ledger);
   }
@@ -179,6 +182,7 @@ function readSessionState(ledger: Ledger, state: "running" | "idle"): void {
 
 export type { Ledger };
 export {
+  begunMessagesOf,
   endTurn,
   hasQueuedInput,
   isLedgerOpen,

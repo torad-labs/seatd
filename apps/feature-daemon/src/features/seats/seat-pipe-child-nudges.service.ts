@@ -43,7 +43,10 @@ function readsNews(owedTo: string | undefined, ask: PipeAsk): boolean {
  * The pipe inputs with the news of the seats each program started: `childSeatsChanged` keeps it for a launcher that
  * asked for it, and `takeInput` answers with it.
  */
-function withChildNudges(lanes: NudgeLanes, inputs: Omit<PipeInputs, "childSeatsChanged">): PipeInputs {
+function withChildNudges(
+  lanes: NudgeLanes,
+  inputs: Omit<PipeInputs, "childSeatsChanged" | "hasBegun">,
+): Omit<PipeInputs, "hasBegun"> {
   const owed = new Map<SeatName, string>();
   return {
     ...inputs,

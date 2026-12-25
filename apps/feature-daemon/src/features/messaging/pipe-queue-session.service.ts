@@ -154,6 +154,14 @@ function judgeOutcome(
   return false;
 }
 
+/**
+ * Whether the program began a message its transcript does not show yet: a command it runs itself, as `/compact`, is
+ * recorded only once it is over. A scoped bridge's records say it themselves, so its word before them is no intake.
+ */
+function hasBegunUnrecorded(state: PipeState, message: PipeMessage): boolean {
+  return message.target?.cancelScope === undefined && state.session.hasBegun(state.seat, message.uuid);
+}
+
 function neverShownDetail(message: PipeMessage): typeof NEVER_SHOWN | typeof NEVER_SHOWN_ACROSS_RESTART {
   if (message.isRestoredInSession) {
     return NEVER_SHOWN_ACROSS_RESTART;
@@ -174,19 +182,31 @@ function judge(
     message.queuedSince ??= state.clock.now();
     message.unconfirmedUntil = undefined;
   }
+  const hasBegun = hasBegunUnrecorded(state, message);
   if (message.phase === "cancelling") {
+    if (hasBegun) {
+      enter(state, message, message.hold === undefined);
+      return;
+    }
     if (message.target?.cancelScope === undefined && read.dequeued > 0 && message.dequeue === "watching") {
       message.dequeue = "seen";
     }
     judgeCancel(state, message);
     return;
   }
-  if (message.queuedSince !== undefined && state.clock.now() - message.queuedSince >= message.queuedAfterMs) {
+  const now = state.clock.now();
+  const isQueued = message.queuedSince !== undefined && now - message.queuedSince >= message.queuedAfterMs;
+  const isUnconfirmed = message.unconfirmedUntil !== undefined && now >= message.unconfirmedUntil;
+  if (hasBegun && (isQueued || isUnconfirmed)) {
+    enter(state, message, message.hold === undefined);
+    return;
+  }
+  if (isQueued) {
     // Claude Code holds it in its queue while a turn runs: the bridge shows "Queued while it works".
     hold(state, message, { reason: INBOX_HOLD.queuedMidTurn });
     return;
   }
-  if (message.unconfirmedUntil !== undefined && state.clock.now() >= message.unconfirmedUntil) {
+  if (isUnconfirmed) {
     endUnconfirmed(state, message, neverShownDetail(message));
   }
 }

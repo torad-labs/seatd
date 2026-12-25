@@ -8,6 +8,7 @@ import type {
   PipeDesktopSetModelCommand,
   PipeLocalSetEffortCommand,
   PipeLocalSetModelCommand,
+  PipeStopTaskCommand,
 } from "./pipe-control-wire.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { requireString, stringOrUndefined } from "./result-field-readers.ts";
@@ -54,6 +55,14 @@ function readLocalSetEffort(fields: JsonObject, id: string): ParseResult<PipeLoc
   return ok({ id, kind: "pipeSetEffort", effort: effort.value });
 }
 
+function readStopTask(fields: JsonObject, id: string): ParseResult<PipeStopTaskCommand> {
+  const task = requireString(fields, "task");
+  if (!task.ok) {
+    return task;
+  }
+  return ok({ id, kind: "stopTask", task: task.value });
+}
+
 function readAnswerCommand(fields: JsonObject, id: string): ParseResult<PipeAnswerQuestionCommand> {
   const answers = parseAnswerMap(fields.answers, "pipeInput control.answers");
   if (!answers.ok) {
@@ -87,6 +96,7 @@ const COMMAND_READERS: Readonly<
   desktopSetModel: readDesktopSetModel,
   pipeSetEffort: readLocalSetEffort,
   pipeSetModel: readLocalSetModel,
+  stopTask: readStopTask,
 };
 
 function readPipeControlCommand(value: JsonValue): ParseResult<PipeControlCommand> {
@@ -128,6 +138,9 @@ function pipeControlCommandJson(command: PipeControlCommand): JsonObject {
   }
   if (command.kind === "pipeSetEffort") {
     return { id: command.id, kind: command.kind, effort: command.effort };
+  }
+  if (command.kind === "stopTask") {
+    return { id: command.id, kind: command.kind, task: command.task };
   }
   return {
     id: command.id,

@@ -7,6 +7,7 @@ import type {
 import { PIPE_CONTROL_CAPABILITY } from "@seatd/protocol/verb-pipe-control";
 import {
   CHILD_SEATS_CHANGED_CAPABILITY,
+  type PipeInputArguments,
   pipeInputArgumentsOf,
   readPipeInputResult,
 } from "@seatd/protocol/verb-pipe-input";
@@ -27,11 +28,12 @@ interface ControlAsking {
   readonly pipeControl?: PipeControlRunner | undefined;
 }
 
-async function reportControlOutcome(asking: ControlAsking, outcome: PipeControlOutcome): Promise<void> {
-  const { registration, asker, program } = asking;
-  if (asker.isStopped || registration.isDone || registration.isRefused === true) {
-    return;
-  }
+/** Tells seatd something on the registration connection, outside the asks, and answers whether it took it. */
+async function tellSeatd(
+  asking: Pick<ControlAsking, "registration" | "program">,
+  said: Pick<PipeInputArguments, "controlResult" | "begunMessage">,
+): Promise<boolean> {
+  const { registration, program } = asking;
   const { client, plan } = registration;
   // Only a daemon that sends control commands reads a report: one without would hold the call as a poll.
   if (client !== undefined && client.failure === undefined && client.hasCapability(PIPE_CONTROL_CAPABILITY)) {
@@ -43,16 +45,24 @@ async function reportControlOutcome(asking: ControlAsking, outcome: PipeControlO
         childId: program.childId(),
         cancelScope: program.cancelScope(),
         ...(program.replacement !== undefined && { replacement: program.replacement() }),
-        controlResult: outcome,
+        ...said,
         isControlReport: true,
       }),
       read: readPipeInputResult,
     });
-    if (sent.ok) {
-      return;
-    }
+    return sent.ok;
   }
-  asker.completedControls.push(outcome);
+  return false;
+}
+
+async function reportControlOutcome(asking: ControlAsking, outcome: PipeControlOutcome): Promise<void> {
+  const { registration, asker } = asking;
+  if (asker.isStopped || registration.isDone || registration.isRefused === true) {
+    return;
+  }
+  if (!(await tellSeatd(asking, { controlResult: outcome }))) {
+    asker.completedControls.push(outcome);
+  }
 }
 
 /** Runs a command seatd handed over, if any, and reports how it ended; the ask that brought it goes on at once. */
@@ -108,4 +118,4 @@ function controlFieldsFor(
   };
 }
 
-export { controlFieldsFor, launchControlCommand };
+export { controlFieldsFor, launchControlCommand, tellSeatd };

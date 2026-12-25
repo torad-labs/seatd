@@ -2,8 +2,14 @@ import type {
   PipeControlOutcome,
   PipeLocalSetEffortCommand,
   PipeLocalSetModelCommand,
+  PipeStopTaskCommand,
 } from "@seatd/protocol/pipe-control-wire";
-import { type LocalWrite, setEffortWrite, setModelWrite } from "./pipe-control-writes.policy.ts";
+import {
+  type LocalWrite,
+  setEffortWrite,
+  setModelWrite,
+  stopTaskWrite,
+} from "./pipe-control-writes.policy.ts";
 import type { OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import type { Insertion, Relay } from "./pipe-relay.types.ts";
 import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
@@ -14,10 +20,13 @@ import { type PipeTimer, within } from "./pipe-timer.service.ts";
  * for any open turn to end, routes a synthetic `set_model` or `apply_flag_settings` `control_request` through the
  * stdin relay's control-line handler as if Desktop had sent it, and absorbs
  * the `control_response` before Desktop ever sees it. Once the request may have reached the program, its answer stays
- * absorbed however late it comes: the program answers it, or the launcher does when the program is replaced first,
- * and Desktop, which never asked, sees neither. The wait for an open turn takes at most half the budget, so a request
- * that is sent always has the other half for its answer. The whole switch ends by its deadline: a request not yet
+ * absorbed however late it comes: the program answers it, or the launcher does when the program stops first. Desktop,
+ * which never asked, sees neither. The launcher's answer is a refusal of a setting, which went with the program, and no
+ * answer at all to a request that may have been carried out. The wait for an open turn takes at most half the budget,
+ * so a request that is sent always has the other half for its answer. The whole switch ends by its deadline: a request not yet
  * written by then never is, and one that was sent but not answered is reported as one that may still take effect.
+ *
+ * `stopTask` goes the same way as Desktop's own `stop_task`, at once, since the task it stops need not wait for a turn.
  */
 
 /** The whole pipe-local switch, inside the daemon's window for its result. */
@@ -83,7 +92,7 @@ function parseControlResponseOutcome(write: LocalWrite, rawLine: string): PipeCo
     }
     const { subtype, error } = response;
     if (subtype === "success") {
-      return { id, ok: true, via: "pipe", note: write.note };
+      return { id, ok: true, via: "pipe", ...(write.note !== undefined && { note: write.note }) };
     }
     let reason = `child refused ${label}`;
     if (typeof error === "string" && error.trim().length > 0) {
@@ -221,8 +230,10 @@ async function sendRequest(
 ): Promise<PipeControlOutcome> {
   const { write, relay, stdout, deadline } = input;
   const requestId = `seatd-pipe-${write.label.replaceAll("_", "-")}-${state.uuid()}`;
-  const response = Promise.withResolvers<string>();
-  const cancelAbsorb = stdout.absorbResponse(requestId, (line: string): void => response.resolve(line));
+  const response = Promise.withResolvers<{ readonly line: string; readonly isUnanswered: boolean }>();
+  const cancelAbsorb = stdout.absorbResponse(requestId, (line: string, isUnanswered: boolean): void =>
+    response.resolve({ line, isUnanswered }),
+  );
   const request = JSON.stringify({
     type: "control_request",
     ...Object.fromEntries([["request_id", requestId]]),
@@ -251,18 +262,27 @@ async function sendRequest(
     const reason = `${write.label} was sent but the program did not answer within ${state.pipeTimeoutMs} ms${write.may}`;
     return failed(write.id, reason, "uncertain");
   }
-  return parseControlResponseOutcome(write, answered.value);
+  if (answered.value.isUnanswered && write.canOutliveProgram) {
+    return failed(write.id, `the program stopped before it answered ${write.label}${write.may}`, "uncertain");
+  }
+  return parseControlResponseOutcome(write, answered.value.line);
 }
 
-async function runLocalWrite(state: LocalSwitchState, write: LocalWrite): Promise<PipeControlOutcome> {
+async function runLocalWrite(
+  state: LocalSwitchState,
+  write: LocalWrite,
+  options: { readonly isMidTurn: boolean },
+): Promise<PipeControlOutcome> {
   const { relay, stdout } = state.options;
   if (state.isStopped || relay === undefined || stdout === undefined || !relay.isOpen()) {
     return failed(write.id, "seat pipe relay is closed", "transport");
   }
   const deadline = state.timer.now() + state.pipeTimeoutMs;
-  const unsent = await waitForIdleTurn(state, write);
-  if (unsent !== undefined) {
-    return unsent;
+  if (!options.isMidTurn) {
+    const unsent = await waitForIdleTurn(state, write);
+    if (unsent !== undefined) {
+      return unsent;
+    }
   }
   return await sendRequest(state, { write, relay, stdout, deadline });
 }
@@ -271,15 +291,19 @@ function runPipeSetModel(
   state: LocalSwitchState,
   command: PipeLocalSetModelCommand,
 ): Promise<PipeControlOutcome> {
-  return runLocalWrite(state, setModelWrite(command));
+  return runLocalWrite(state, setModelWrite(command), { isMidTurn: false });
 }
 
 function runPipeSetEffort(
   state: LocalSwitchState,
   command: PipeLocalSetEffortCommand,
 ): Promise<PipeControlOutcome> {
-  return runLocalWrite(state, setEffortWrite(command));
+  return runLocalWrite(state, setEffortWrite(command), { isMidTurn: false });
+}
+
+function runPipeStopTask(state: LocalSwitchState, command: PipeStopTaskCommand): Promise<PipeControlOutcome> {
+  return runLocalWrite(state, stopTaskWrite(command), { isMidTurn: true });
 }
 
 export type { LocalSwitchPorts };
-export { PIPE_SET_MODEL_TIMEOUT_MS, runPipeSetEffort, runPipeSetModel };
+export { PIPE_SET_MODEL_TIMEOUT_MS, runPipeSetEffort, runPipeSetModel, runPipeStopTask };

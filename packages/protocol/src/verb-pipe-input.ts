@@ -56,7 +56,9 @@ interface PipeInputArguments extends PipeTarget {
   readonly capabilities?: readonly PipeControlCapability[] | undefined;
   /** Optional outcome of a prior control command executed by the launcher. */
   readonly controlResult?: PipeControlOutcome | undefined;
-  /** True when this call only reports `controlResult` out-of-band without polling for a line or command. */
+  /** The uuid of a message seatd sent, which the program has just said it began. */
+  readonly begunMessage?: string | undefined;
+  /** True when this call only reports (`controlResult`, `begunMessage`) without polling for a line or command. */
   readonly isControlReport?: true | undefined;
   /** The replacement generation the launcher's ask belongs to; absent from older launchers. */
   readonly replacement?: number | undefined;
@@ -94,7 +96,9 @@ function parsePipeTarget(fields: JsonObject): ParseResult<PipeTarget> {
 
 function parseControlFields(
   fields: JsonObject,
-): ParseResult<Pick<PipeInputArguments, "capabilities" | "controlResult" | "isControlReport">> {
+): ParseResult<
+  Pick<PipeInputArguments, "capabilities" | "controlResult" | "begunMessage" | "isControlReport">
+> {
   const capabilities = parseCapabilities(fields.capabilities);
   if (!capabilities.ok) {
     return capabilities;
@@ -103,12 +107,17 @@ function parseControlFields(
   if (!controlResult.ok) {
     return controlResult;
   }
+  const { begunMessage } = fields;
+  if (begunMessage !== undefined && (typeof begunMessage !== "string" || begunMessage.length === 0)) {
+    return malformed("pipeInput begunMessage must name a message");
+  }
   if (fields.isControlReport !== undefined && fields.isControlReport !== true) {
     return malformed("pipeInput isControlReport must be true when present");
   }
   return ok({
     ...(capabilities.value !== undefined && { capabilities: capabilities.value }),
     ...(controlResult.value !== undefined && { controlResult: controlResult.value }),
+    ...(begunMessage !== undefined && { begunMessage }),
     ...(fields.isControlReport === true && { isControlReport: true }),
   });
 }
@@ -191,6 +200,9 @@ function pipeInputArgumentsOf(args: PipeInputArguments): JsonObject {
   }
   if (args.controlResult !== undefined) {
     json = { ...json, controlResult: pipeControlOutcomeJson(args.controlResult) };
+  }
+  if (args.begunMessage !== undefined) {
+    json = { ...json, begunMessage: args.begunMessage };
   }
   if (args.isControlReport === true) {
     json = { ...json, isControlReport: true };

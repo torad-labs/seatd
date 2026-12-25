@@ -1,4 +1,4 @@
-import type { InboxRequest } from "@seatd/protocol/inbox";
+import { INBOX_ACTION_REFUSAL, type InboxRequest } from "@seatd/protocol/inbox";
 import { createPendingActions, type PendingActions } from "./pending-actions.service.ts";
 import type { StoredTurnMessage, TerminalFacts } from "./turn-inbox.types.ts";
 import { aheadOf, cancel, pending, sendNow, status, stop } from "./turn-queue-actions.service.ts";
@@ -153,6 +153,14 @@ function receive(queue: TurnQueueParts, request: QueueRequest, follower: InboxFo
       return;
     case "stop":
       actions.answerLater({ follower, asked: { stop: true }, answer: stop(state) });
+      return;
+    case "stopTask":
+      deliver(state, follower, {
+        stopTask: request.task,
+        receipt: "refused",
+        reason: INBOX_ACTION_REFUSAL.noTaskStop,
+        detail: "this session runs in a terminal, and one of its tasks can only be stopped there",
+      });
       return;
     case "refused":
       // The connection answers a line it could not read itself; a queue is handed only what was read.

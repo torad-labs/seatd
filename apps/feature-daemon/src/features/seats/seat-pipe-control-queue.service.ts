@@ -90,6 +90,9 @@ function controlSpecOf(kind: PipeControlCommandDraft["kind"]): {
   if (kind === "pipeSetEffort") {
     return { capability: "pipe-set-effort", resultWindowMs: PIPE_CONTROL_WINDOW_MS };
   }
+  if (kind === "stopTask") {
+    return { capability: "stop-task", resultWindowMs: PIPE_CONTROL_WINDOW_MS };
+  }
   return { capability: "answer-question", resultWindowMs: QUESTION_CONTROL_WINDOW_MS };
 }
 

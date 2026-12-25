@@ -3,6 +3,7 @@ import { type PipeTarget, samePipeTarget } from "#kernel/pipe-target.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { type AskWaiters, createAskWaiters, EMPTY_INPUT } from "./seat-pipe-ask.service.ts";
+import { withBegunMessages } from "./seat-pipe-begun.service.ts";
 import { withChildNudges } from "./seat-pipe-child-nudges.service.ts";
 import { createPipeControlQueue, type PipeControlQueue } from "./seat-pipe-control-queue.service.ts";
 import type {
@@ -246,16 +247,15 @@ async function takeLineOnly(
   return taken;
 }
 function createPipeInputs(deps: PipeInputsDeps): PipeInputs {
-  const { generation } = deps;
   const lanes: Lanes = {
     deps,
     pending: new Map(),
     waiters: createAskWaiters(deps.clock),
-    controls: createPipeControlQueue(deps.clock, generation),
-    generation,
+    controls: createPipeControlQueue(deps.clock, deps.generation),
+    generation: deps.generation,
     lastId: 0,
   };
-  return withChildNudges(
+  const nudged = withChildNudges(
     { waiters: lanes.waiters, runningOf: deps.runningOf, controls: lanes.controls },
     {
       offer: (seat: SeatName, line: string, sent: SentLineOptions): Promise<PipeOffer> =>
@@ -263,9 +263,9 @@ function createPipeInputs(deps: PipeInputsDeps): PipeInputs {
       offerControl: (seat: SeatName, command: PipeControlCommandDraft): Promise<PipeControlOutcomeIn> =>
         offerControl(lanes, seat, command),
       ...createInputTargets(
-        lanes.deps.runningOf,
+        deps.runningOf,
         lanes.waiters,
-        () => lanes.deps.clock.monotonicMs(),
+        () => deps.clock.monotonicMs(),
         PIPE_GONE_AFTER_MS,
       ),
       sessionOf: (seat: SeatName): SentLineOptions["session"] => lanes.deps.runningOf(seat)?.session,
@@ -293,6 +293,7 @@ function createPipeInputs(deps: PipeInputsDeps): PipeInputs {
       onSeatEnded: (seat: SeatName, token: string): void => endSeat(lanes, seat, token),
     },
   );
+  return withBegunMessages(deps.runningOf, nudged);
 }
 
 export type { PipeInputs } from "./seat-pipe-input.types.ts";

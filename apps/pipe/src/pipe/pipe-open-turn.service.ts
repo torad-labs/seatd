@@ -11,6 +11,7 @@ import {
 import { settleAccepted, settleUnwritten } from "./pipe-open-turn-exit.service.ts";
 import { isWatchTurnOpen, notifyWatchIdle, waitForIdle } from "./pipe-open-turn-idle.service.ts";
 import {
+  begunMessagesOf,
   endTurn,
   hasQueuedInput,
   isLedgerOpen,
@@ -60,6 +61,10 @@ interface OpenTurnWatch {
   hasTurnStarted(): boolean;
   /** The current translator acknowledged the in-order queue boundary after writing its results. */
   confirmDrained(): void;
+  /** Tells `listener` the uuid of each message the running program says it began, from now on. */
+  onMessageBegun(listener: (uuid: string) => void): void;
+  /** The messages the running program began that are not over. */
+  begunMessages(): readonly string[];
   /** Whether a switch would discard a message queued behind the turn it stops. */
   hasQueuedMessages(): boolean;
   /** The messages written so far. The answer is called once the program answered something written after them. */
@@ -103,6 +108,7 @@ interface WatchState {
   reading: Ledger;
   drained: Promise<void> | undefined;
   activeDrain: DrainTrigger | undefined;
+  onMessageBegun: ((uuid: string) => void) | undefined;
 }
 
 function clearRequest(state: WatchState, id: string): void {
@@ -216,6 +222,7 @@ function newWatchState(stdout: StdoutRelay, options: WatchOptions): WatchState {
     reading: initial,
     drained: undefined,
     activeDrain: undefined,
+    onMessageBegun: undefined,
   };
 }
 
@@ -243,6 +250,10 @@ function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTu
     },
     isTurnOpen: (): boolean => isWatchTurnOpen(state),
     hasTurnStarted: (): boolean => isLedgerStarted(state.running) || isLedgerStarted(state.reading),
+    onMessageBegun: (listener: (uuid: string) => void): void => {
+      state.onMessageBegun = listener;
+    },
+    begunMessages: (): readonly string[] => begunMessagesOf(state.running),
     hasQueuedMessages: (): boolean => hasQueuedInput(state.running),
     onceRead: (): (() => void) => {
       const ledger = state.running;

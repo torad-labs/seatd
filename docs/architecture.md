@@ -161,6 +161,11 @@ success of the turn. Read evidence
 for a joined retry is checked before any resend. A connection kept for this poll cannot serve
 an MCP refresh: reconnection waits for its replacement. An inbox message still unread when a turn is
 stopped, fails or loses `agy` stays unconfirmed and is not given again.
+Claude Code writes the record of a command it runs itself, as `/compact`, only when the command is over, so its
+transcript alone reads as a message still waiting. The launcher sees the program say it began the message and tells
+the daemon, which then reports the message entered instead of held. The daemon keeps that word in memory, so each time
+the launcher registers the seat again it says it once more for every message that began and is not over.
+
 A pipe line handed over before a daemon restart is restored in the session and judged from the transcript, never
 handed again; one the launcher never confirmed and the transcript never shows is `uncertain`. Each restored line is
 read on its own cursor, from its row's mark, by its uuid alone and record by whole record, until it is judged, so

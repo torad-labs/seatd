@@ -110,6 +110,8 @@ interface Asking {
   readonly pipeControl?: PipeControlRunner | undefined;
   /** What shows the program's seats as tasks, told of the daemon's news of them on these asks. */
   readonly childSeats?: ChildSeatNews | undefined;
+  /** Told of each of seatd's lines before it goes in. */
+  onLineGiven?(line: string): void;
 }
 
 async function acknowledgeUnwritten(deps: PipeRunDeps, asking: Asking, unwrittenId: string): Promise<void> {
@@ -240,6 +242,7 @@ async function putIn(
   asking.childSeats?.hearsNews(false);
   const isCurrent = (): boolean => next.isPinned !== true || childId === asking.program.childId();
   const offer = { ...next, isCurrent, insert: asking.relay.insertDaemon };
+  asking.onLineGiven?.(next.line);
   const insertion = await (deps.putManagedLine?.(offer) ?? asking.relay.insert(next.line, isCurrent));
   return afterInsertion(deps, asking, { id: next.id, insertion });
 }

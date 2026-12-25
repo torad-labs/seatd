@@ -1,6 +1,6 @@
 import type { InboxRequest } from "@seatd/protocol/inbox";
 import { createPendingActions, type PendingActions } from "./pending-actions.service.ts";
-import { cancelOf, nowOf, stopOf } from "./pipe-queue-actions.service.ts";
+import { cancelOf, nowOf, stopOf, stopTaskOf } from "./pipe-queue-actions.service.ts";
 import { look } from "./pipe-queue-look.service.ts";
 import { newMessage, restoreMessages } from "./pipe-queue-message.service.ts";
 import { refusal } from "./pipe-queue-session.service.ts";
@@ -146,6 +146,13 @@ function receive(queue: PipeQueueParts, request: QueueRequest, follower: InboxFo
       return;
     case "stop":
       actions.answerLater({ follower, asked: { stop: true }, answer: stopOf(state), afterwards: kickAfter });
+      return;
+    case "stopTask":
+      actions.answerLater({
+        follower,
+        asked: { stopTask: request.task },
+        answer: stopTaskOf(state, request.task),
+      });
       return;
     case "refused":
       deliver(state, follower, {
