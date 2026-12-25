@@ -271,6 +271,13 @@ and neither does `bun run check` or `bun run test`. When several pushes land
 close together, GitHub runs the newest and drops those still waiting, so a
 failure on `main` can come from any of them.
 
+A push to `main` skips the matrix when a pull request's run already passed all
+of it, with no file left out, on exactly the same content (the same git tree).
+That run leaves an artifact named after the workflow and the tree, and the scope
+job on `main` looks it up and names the run in its summary. Without such a
+record, or with any doubt about it, everything runs. It also runs while `main`
+lacks one of the caches that pull requests read.
+
 The macOS packaged check (`.github/workflows/macos-packaged.yml`) runs on
 pull requests that can affect shipped macOS archives or the Desktop Stop
 product check, and by hand (`workflow_dispatch`). Pull requests confined to
@@ -354,7 +361,8 @@ early and balance the shards. Its values are scheduling hints in milliseconds,
 not a list of tests to run. New files participate through normal discovery.
 
 The hints are CI's own measurements. Each shard prints every file's time, and
-this rewrites the file from a push to `main`, which leaves no file out, whose
+this rewrites the file from a run that left no file out (a push to `main` that
+ran the matrix, or the pull request's run its summary names), whose
 every shard passed on both platforms, keeping each file's longest time on
 either. Several runs' logs may be joined. Every file is listed, because Bun
 weighs a file without a time as a middling one among those that have one:

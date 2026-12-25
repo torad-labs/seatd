@@ -56,10 +56,12 @@ proven separately; and live messaging and the watchdog are verified under load.
 - Every change leaves the tree working. `scripts/pre-commit.sh` is the pre-commit hook: it runs Biome and ast-grep on the
   staged files only, through `bun --bun x --no-install`, so commits stay fast. Git does not track `.git/hooks/`, so link it
   with the command in that file's header.
-- While working, run Biome, the rules, type checks and tests on the files you changed. CI runs the whole check
-  on Linux and macOS, but a PR that reaches none of the command-ownership tests leaves them to `main`'s run
-  (`scripts/ci-ownership-tests.ts`). Use `bun run check` to reproduce it, not as a second whole-suite gate before
-  opening a PR.
+- Quick check, while working: `rig-check`, on the committed change. It runs `bun run pre-review:rig` on a free machine,
+  and answers at once when any session already checked the same content. Run it once when the change is ready, and
+  again only after a fix. Without Rig, run `bun run pre-review`.
+- Full check, once per change: the PR's CI, on Linux and macOS. Nobody runs the whole suite by hand, here or through
+  `rig run`. A PR that reaches none of the command-ownership tests leaves them to `main`'s run
+  (`scripts/ci-ownership-tests.ts`). `main` runs nothing again on content a PR's run passed with no test left out.
 - Unit and integration tests check behavior, never which function was called or how often. They never mock the project's own
   code: the `.memory.ts` implementations are real, and fakes sit only at the edges (the PTY, systemd, the clock and the
   socket). Each state machine's transition table is its test table (`docs/architecture.md`). A test that can't say what
@@ -80,7 +82,8 @@ proven separately; and live messaging and the watchdog are verified under load.
   review. Use the host's CI completion signal; in a terminal without one use `bun run land:ci <PR-URL>`.
   Each result is independent. Don't pipe the checks through a log filter or wait on an open event stream.
 - **Before requesting or starting review**, require a green `bun run pre-review` on the clean candidate
-  commit. On Rig use `bun run pre-review:rig` so the worker gets the actual diff. Give the reviewer the
+  commit. On Rig use `bun run pre-review:rig` so the worker gets the actual diff; `rig-check` is that same check, and
+  its pass on that commit is the same evidence. Give the reviewer the
   SHA and result. Fix failures or stale evidence first. CI checks the merge, not the candidate; don't wait
   for it to finish before starting review.
 - For state changes, test a late or repeated event against the next owner. For a checker or readiness test,

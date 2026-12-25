@@ -14,12 +14,20 @@ concurrency:
 
 jobs:
   # Classifies the whole pull-request diff against its merge base before starting the 13 platform VMs. Pure unconsumed
-  # prose PRs run `git diff --check` here and skip `parts`; pushes and every other PR run the full matrix. A PR that
+  # prose PRs run `git diff --check` here and skip `parts`; every other PR runs the full matrix. A PR that
   # reaches none of the command-ownership tests leaves those files out of it (scripts/ci-ownership-tests.ts).
+  #
+  # A push runs the full matrix unless a pull request's run already did on exactly this content. That run tests the merge
+  # GitHub makes of the pull request, and main then usually gets the same git tree, so the same workflow file too. `parts`
+  # is skipped then, and the summary names that run. Whatever is unclear (no record, an expired one, a fork's, a run that
+  # is not green, no answer from the API) runs everything.
   scope:
     name: Scope
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # the records, the runs that left them, and main's caches
     outputs:
       ci: ${{ steps.scope.outputs.ci }}
       left-out: ${{ steps.ownership.outputs.left-out }}
@@ -50,15 +58,69 @@ jobs:
         with:
           bun-version: ${{ steps.bun-pin.outputs.version }}
 
+      - name: Check out the pushed content
+        if: ${{ github.event_name == 'push' }}
+        continue-on-error: true
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Find the pull request run that passed this content
+        id: find
+        if: ${{ github.event_name == 'push' && hashFiles('bun.lock') != '' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW: ci.yml
+          # The caches `parts` keeps, by the keys its steps give them. A pull request can read main's and no other pull
+          # request's, so main runs everything while it lacks one.
+          CACHES: >-
+            bun-OS-${{ hashFiles('bun.lock') }}
+            cargo-OS-${{ hashFiles('packages/screen-engine/native/Cargo.lock', 'packages/screen-engine/native/rust-toolchain.toml') }}
+            native-OS-${{ hashFiles(
+              'packages/screen-engine/native/src/**',
+              'packages/screen-engine/native/vendor/**',
+              'packages/screen-engine/native/Cargo.toml',
+              'packages/screen-engine/native/Cargo.lock',
+              'packages/screen-engine/native/rust-toolchain.toml',
+              'scripts/build-native.ts',
+              'scripts/build-native-target.ts') }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY"
+          for cache in $CACHES; do
+            for os in Linux-X64 macOS-ARM64; do
+              held=$(gh api "$api/actions/caches?ref=refs/heads/main&key=${cache/OS/$os}" --jq .total_count)
+              if [ "$held" = 0 ]; then
+                echo "main has no cache ${cache/OS/$os}, so everything runs and leaves one." | tee -a "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            done
+          done
+          tree=$(gh api "$api/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          runs=$(gh api "$api/actions/artifacts?name=tested-$WORKFLOW-$tree&per_page=100" --jq '.artifacts[]
+            | select(.expired == false) | .workflow_run | select(.head_repository_id == .repository_id) | .id')
+          for id in $runs; do
+            run=$(gh api "$api/actions/runs/$id" --jq 'select(.event == "pull_request" and .status == "completed"
+              and .conclusion == "success" and .path == ".github/workflows/" + env.WORKFLOW
+              and .head_repository.id == .repository.id) | .html_url')
+            if [ -n "$run" ]; then
+              echo "Nothing was run again: $run passed exactly this content (tree $tree)." | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "run=$run" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "No pull request run passed exactly this content (tree $tree), so everything runs." | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Classify workflow scope
         id: scope
         env:
+          PASSED: ${{ steps.find.outputs.run }}
           PULL_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PULL_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
-            echo "ci=full" >> "$GITHUB_OUTPUT"
+            if [ -n "$PASSED" ]; then echo "ci=tested"; else echo "ci=full"; fi >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git cat-file -e "${PULL_BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --filter=blob:none origin "$PULL_BASE_SHA"
@@ -85,7 +147,7 @@ jobs:
   # reaches about that floor and no further, since a leg past it buys wall time nobody waits for.
   parts:
     needs: scope
-    if: ${{ needs.scope.outputs.ci != 'prose' }}
+    if: ${{ needs.scope.outputs.ci != 'prose' && needs.scope.outputs.ci != 'tested' }}
     name: ${{ matrix.part == 'static' && matrix.os == 'ubuntu-latest' && 'Pre-review' || matrix.part == 'static' && 'Static' || format('Tests {0}', matrix.part) }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # A hung test holds a leg for GitHub's six-hour default, and a hang looks exactly like honest work from outside:
@@ -377,8 +439,43 @@ jobs:
         run: |
           echo "scope: $SCOPE_RESULT (mode: ${CI_MODE:-unknown}), static checks and test shards: $RESULT"
           test "$SCOPE_RESULT" = success
-          if [ "$CI_MODE" = prose ]; then
+          if [ "$CI_MODE" = prose ] || [ "$CI_MODE" = tested ]; then
             test "$RESULT" = skipped
           else
             test "$RESULT" = success
           fi
+
+  # What a push looks for: an artifact named after this workflow and the content this run passed. Left only when the run
+  # was the whole matrix with no file left out, as a push's is. A failed upload costs a second run on main, never this one
+  # its verdict.
+  record:
+    name: Record
+    needs: [scope, check]
+    if: >-
+      !cancelled() && github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && needs.scope.outputs.ci == 'full' && needs.scope.outputs.left-out == '' && needs.check.result == 'success'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - name: Name the content this run passed
+        id: content
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW: ci.yml
+        run: |
+          tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          echo "$tree" > "$RUNNER_TEMP/tested"
+          echo "name=tested-$WORKFLOW-$tree" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the record
+        if: ${{ steps.content.outputs.name != '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.content.outputs.name }}
+          path: ${{ runner.temp }}/tested
+          overwrite: true
+          retention-days: 7
