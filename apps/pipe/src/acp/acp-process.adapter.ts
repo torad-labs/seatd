@@ -222,7 +222,7 @@ async function runAcpProcess(
   const agy = createTranslatorAgyState(Bun.env.HOME);
   const witnesses = startedWitnessesOf(bridge, { launch, log });
   signals.cleanup.add((): void => witnesses.closeAll());
-  const registration = createAgyRegistration({ env: Bun.env });
+  const registration = createAgyRegistration({ env: Bun.env, log });
   signals.cleanup.add((): void => registration.close());
   const deps = await createAcpProcessDeps({ bridge, launch, cwd, agy, witnesses, registration, ...host });
   const edges = edgesBehind({ ...deps, observeInteraction }, launcher);

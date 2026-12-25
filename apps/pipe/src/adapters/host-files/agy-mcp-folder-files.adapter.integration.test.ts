@@ -26,7 +26,10 @@ afterAll(() => {
 
 function configFolder(): { readonly dir: string; readonly path: string } {
   const root = realpathSync("/tmp");
-  const dir = createAgyMcpFolderSync(root, `seatd-agy-mcp-test-${crypto.randomUUID()}`);
+  const dir = createAgyMcpFolderSync(root, `seatd-agy-mcp-test-${crypto.randomUUID()}`, {
+    ownerJson: undefined,
+    configJson: "{}",
+  });
   roots.push(dir);
   return { dir, path: `${dir}/.agents/mcp_config.json` };
 }
