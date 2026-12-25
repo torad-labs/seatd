@@ -144,6 +144,11 @@ export interface SeatCore {
   survivorScan: Promise<void> | undefined;
   /** Callers held until a spawn would be admitted (`waitCapacity`). Each leaves the set as it is answered. */
   readonly capacityWaiters: Set<CapacityWaiter>;
+  /**
+   * How to let go each caller still waiting for the host's answer, not yet held: the quiesce does, as the host may take
+   * longer than it.
+   */
+  readonly capacityArrivals: Set<() => void>;
   /** The next time the held callers' slots are asked of the host again, as a refused spawn asks; only while any wait. */
   capacityRecheck: TimerId | undefined;
   /**
@@ -210,6 +215,7 @@ export function createSeatCore(deps: SeatServiceDeps): SeatCore {
     isSurvivorSetKnown: false,
     survivorScan: undefined,
     capacityWaiters: new Set<CapacityWaiter>(),
+    capacityArrivals: new Set<() => void>(),
     capacityRecheck: undefined,
     capacityAsk: undefined,
     isCapacityAskDue: false,

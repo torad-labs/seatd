@@ -120,6 +120,20 @@ async function askForArrival(core: SeatCore): Promise<void> {
   }
 }
 
+/** Waits for the host's answer until the caller's deadline or the quiesce. The question goes on past both. */
+async function awaitAnswer(core: SeatCore, request: CapacityWaitRequest): Promise<void> {
+  const quiesced = Promise.withResolvers<void>();
+  core.capacityArrivals.add(quiesced.resolve);
+  try {
+    await settledWithin(Promise.race([askForArrival(core), quiesced.promise]), {
+      clock: core.deps.clock,
+      ms: request.timeoutMs,
+    });
+  } finally {
+    core.capacityArrivals.delete(quiesced.resolve);
+  }
+}
+
 function armRecheck(core: SeatCore): void {
   if (core.capacityRecheck !== undefined || core.capacityWaiters.size === 0) {
     return;
@@ -201,7 +215,7 @@ export async function waitCapacity(
   }
   const { clock } = core.deps;
   const deadlineAt = clock.monotonicMs() + request.timeoutMs;
-  await settledWithin(askForArrival(core), { clock, ms: request.timeoutMs });
+  await awaitAnswer(core, request);
   const during = endedBeforeTest(core, request);
   if (during !== undefined) {
     return during;
@@ -219,11 +233,14 @@ export async function waitCapacity(
 }
 
 /**
- * The quiesce: every held caller is answered `quiesced` at once, so none holds the drain to its deadline, and every
- * caller after it is too. A quiesced daemon takes no spawn, so no slot it frees is one a caller could take.
+ * The quiesce: every caller, held or still asking the host, is answered `quiesced` at once, so none holds the drain to
+ * its deadline, and every caller after it is too. A quiesced daemon takes no spawn, so no slot it frees is one a caller could take.
  */
 export function endCapacityWaits(core: SeatCore): void {
   core.isCapacityWaitClosed = true;
+  for (const letGo of [...core.capacityArrivals]) {
+    letGo();
+  }
   for (const waiter of [...core.capacityWaiters]) {
     waiter.answer(QUIESCED);
   }
