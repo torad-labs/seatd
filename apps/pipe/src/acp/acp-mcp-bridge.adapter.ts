@@ -145,7 +145,7 @@ async function forwardPost(
   }
   const body = servedReplyOf(state.bridge, {
     serverName,
-    method,
+    rpc: parsed,
     reply: withDesktopToolReply(serverName, reply),
   });
   if (!signal.aborted) {
@@ -165,7 +165,7 @@ async function handlePost(request: Request, state: BridgeState, serverName: stri
   }
   const cached = cachedManifestReply(state.bridge, serverName, parsed);
   if (cached !== undefined) {
-    const body = servedReplyOf(state.bridge, { serverName, method, reply: cached });
+    const body = servedReplyOf(state.bridge, { serverName, rpc: parsed, reply: cached });
     return jsonResponse(body, sessionHeadersOf(state.sessions, serverName, method));
   }
   if (method === "tools/call" && (parsed.id === undefined || parsed.id === null)) {

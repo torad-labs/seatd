@@ -1,10 +1,15 @@
 import type { JsonRecord, RemoteMcpServer } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
+import { sdkListingOf } from "./acp-mcp-listing.service.ts";
 import { appUriOf } from "./acp-mcp-status.policy.ts";
-import { type AcpSessionState, sdkListingOf } from "./acp-session-mcp.service.ts";
+import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { isShownRunning } from "./acp-turn-progress.service.ts";
 
 interface AppRoute {
+  /** Every page `agy` was served of the server's tools. */
   readonly listing: JsonRecord;
+  /** The page the listing began with: the route is the same one only while this is. */
+  readonly firstPage: JsonRecord;
   readonly target?: RemoteMcpServer;
 }
 
@@ -19,14 +24,14 @@ function appRouteOf(state: AcpSessionState, name: string): AppRoute | undefined 
     const since = state.live.mcpWatches.get(name)?.since;
     const listing = sdkListingOf(state, name);
     if (listed !== undefined && (since === undefined || listed.at >= since) && listing !== undefined) {
-      return { listing };
+      return { listing: listing.toolsListResult, firstPage: listing.firstPage };
     }
   }
   const target = (state.previousExternalHttpTargets ?? state.externalHttpTargets)?.get(name)?.target;
   if (row.transport === "http" && target !== undefined) {
     const listing = state.bridge?.listedExternalToolsOf?.(target);
     if (listing !== undefined) {
-      return { listing, target };
+      return { listing, firstPage: listing, target };
     }
   }
   return undefined;
@@ -37,7 +42,7 @@ function observeAppCall(
   state: AcpSessionState,
   { name, rpc, target }: { name: string; rpc: JsonRecord; target: RemoteMcpServer | undefined },
 ): ((reply: JsonRecord) => void) | undefined {
-  if (!state.isTurnRunning || rpc.id === undefined || rpc.id === null || rpc.method !== "tools/call") {
+  if (!isShownRunning(state) || rpc.id === undefined || rpc.id === null || rpc.method !== "tools/call") {
     return undefined;
   }
   const route = appRouteOf(state, name);
@@ -59,7 +64,7 @@ function observeAppCall(
     input: recordField(params, "arguments") ?? {},
     uri,
     id: rpc.id,
-    isCurrent: () => appRouteOf(state, name)?.listing === route.listing,
+    isCurrent: () => appRouteOf(state, name)?.firstPage === route.firstPage,
   });
 }
 

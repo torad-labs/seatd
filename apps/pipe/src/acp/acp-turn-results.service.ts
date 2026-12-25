@@ -30,16 +30,20 @@ function emitToolResultFrame(
     isUnpaired: !state.unansweredToolUses.has(toolCallId),
   });
   const toolResult = app && { content: app.content, ...app.mcpMeta };
-  const content: readonly JsonValue[] = [
-    toolResultBlockOf(toolCallId, { ...options, content: app?.content }),
-  ];
+  const content: readonly JsonValue[] = [toolResultBlockOf(toolCallId, options)];
   const uuid = state.deps.uuid();
   state.deps.writeLine(toolResultFrame(state.deps.owner.sessionId, content, { uuid, toolResult }));
   state.unansweredToolUses.delete(toolCallId);
   if (!state.compactedToolUses.delete(toolCallId)) {
     recordTranscript(
       state,
-      { kind: "user", uuid, mcpMeta: app?.mcpMeta, message: { role: "user", content } },
+      {
+        kind: "user",
+        uuid,
+        mcpMeta: app?.mcpMeta,
+        toolUseResult: app?.content,
+        message: { role: "user", content },
+      },
       "tool result",
     );
   }

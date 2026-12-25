@@ -25,44 +25,56 @@ interface Pending {
   result?: AppResult | undefined;
 }
 
-/** Claude's message content is for the model. The structured payload travels beside it, not inside it. */
+/** The keys a server gives Claude Code its orders by. */
+const CLAUDE_CODE_KEYS = "claude/";
+
+/**
+ * The server's `_meta` for the page, without its orders to Claude Code. `agy` follows none of them, and Desktop takes
+ * each as followed: on `claude/endTurn` it draws a turn as ended that `agy` works on in.
+ */
+function pageMetaOf(result: JsonRecord): JsonRecord | undefined {
+  const kept = Object.entries(recordField(result, "_meta") ?? {}).filter(
+    ([key]) => !key.startsWith(CLAUDE_CODE_KEYS),
+  );
+  if (kept.length === 0) {
+    return undefined;
+  }
+  return Object.fromEntries(kept);
+}
+
+/** The links to the call's own page, as Claude Code lists a result's links. */
+function pageLinksOf(content: readonly JsonRecord[], uri: string): JsonRecord[] | undefined {
+  const links = content
+    .filter((part) => part.type === "resource_link" && part.uri === uri && typeof part.name === "string")
+    .map((part) =>
+      wireObject([
+        ["name", part.name],
+        ["uri", uri],
+        ["mimeType", stringField(part, "mimeType")],
+      ]),
+    );
+  if (links.length === 0) {
+    return undefined;
+  }
+  return links;
+}
+
+/** What the server answered, whole, for the page. The transcript and the card keep what `agy` said the model got. */
 function appResultOf(call: AppCall, reply: JsonRecord): AppResult | undefined {
   const result = recordField(reply, "result");
   if (reply.id !== call.id || reply.error !== undefined || result === undefined || result.isError === true) {
     return undefined;
   }
-  const links: JsonRecord[] = [];
-  const content: JsonRecord[] = [];
-  for (const part of arrayField(result, "content").filter(isJsonRecord)) {
-    if (part.type === "text" && typeof part.text === "string") {
-      content.push({ type: "text", text: part.text });
-    }
-    if (part.type === "resource_link" && part.uri === call.uri && typeof part.name === "string") {
-      links.push(
-        wireObject([
-          ["name", part.name],
-          ["uri", call.uri],
-          ["mimeType", stringField(part, "mimeType")],
-        ]),
-      );
-      content.push({ type: "text", text: `[Resource link: ${part.name}] ${call.uri}` });
-    }
+  const content = arrayField(result, "content").filter(isJsonRecord);
+  const mcpMeta = wireObject([
+    ["structuredContent", recordField(result, "structuredContent")],
+    ["_meta", pageMetaOf(result)],
+    ["resourceLinks", pageLinksOf(content, call.uri)],
+  ]);
+  if (Object.keys(mcpMeta).length === 0) {
+    return { content };
   }
-  const structuredContent = recordField(result, "structuredContent");
-  if (structuredContent === undefined && links.length === 0) {
-    return undefined;
-  }
-  let resourceLinks: JsonRecord[] | undefined;
-  if (links.length > 0) {
-    resourceLinks = links;
-  }
-  return {
-    content,
-    mcpMeta: wireObject([
-      ["structuredContent", structuredContent],
-      ["resourceLinks", resourceLinks],
-    ]),
-  };
+  return { content, mcpMeta };
 }
 
 function matches(call: AppCall, card: ToolCard): boolean {
@@ -133,15 +145,10 @@ function createAppResults(): AppResults {
           pending.delete(entry);
         }
       }
-      if (chosen?.result === undefined || !chosen.call.isCurrent()) {
+      if (chosen?.call.isCurrent() !== true) {
         return undefined;
       }
-      const { content, mcpMeta } = chosen.result;
-      if (content.length > 0) {
-        return chosen.result;
-      }
-      // What the model was told stands in for content the app gave none of.
-      return { content: [{ type: "text", text: outcome.text }], mcpMeta };
+      return chosen.result;
     },
   };
 }

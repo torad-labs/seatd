@@ -257,7 +257,7 @@ in a consulted pair are refused.
 
 | Token | Where | Scope |
 |---|---|---|
-| Host | `<root>/host.token` (0600) | Every verb on every seat. Regenerated at each daemon start. |
+| Host | `<root>/host.token` (0600) | Every verb on every seat, except `fleetCurrent`, which answers only a seat's own token. Regenerated at each daemon start. |
 | Role | `<root>/<role>.token` for each configured role | Every core verb on every seat. Regenerated at each start. |
 | Seat | `SEATD_SEAT_TOKEN` inside the seat | Names the seat as the caller; every core verb on every seat. Survives daemon restarts for holder-backed seats. |
 | Attach | Minted with `attach_token_mint` | One authenticated connection to one seat. Present it within 60 s of minting by default; that deadline does not end an established connection. Allowed verbs: `attach`, `readScreen`, `write`, `resize`, `watch`, `watchResize`, `activityHistory`. Give it only to someone allowed to type into and resize that seat. |

@@ -111,8 +111,9 @@ const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
     "Current is how a seat re-reads its own active assignment, for instance after its conversation was " +
     "compacted. It shows task, attempt, state, goal, criteria and whether the token budget is used up. " +
     "Of pendingCount unverified prerequisites, failedCount are failed or cancelled. Compare revision, " +
-    "not updatedAt, for changes within the same claim. It sends nothing and wakes nothing, and no manager, " +
-    "other seat or earlier run of this seat's name can read it.",
+    "not updatedAt, for changes within the same claim. It sends nothing and wakes nothing. It answers only " +
+    "this seat's own token: a manager reads the same task with list or show, and another seat or an earlier " +
+    "run of this seat's name gets nothing.",
   declare:
     "--provider names what runs: a program on PATH, a path, or a harness profile such as claude. " +
     "declare only stores the declaration; start runs it.",

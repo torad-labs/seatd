@@ -129,6 +129,7 @@ test("command pages describe the accepted syntax and limits of the operation", (
         "your own active assignment",
         "seat credentials only",
         "sends nothing",
+        "a manager reads the same task with list or show",
       ],
     ],
     [

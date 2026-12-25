@@ -1,8 +1,9 @@
 import { mcpStatusResponse } from "./acp-control-frames.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
+import { sdkListingOf } from "./acp-mcp-listing.service.ts";
 import { type McpStatusRead, readMcpStatus } from "./acp-mcp-readback.service.ts";
 import { unreachedRowsOf } from "./acp-mcp-status.policy.ts";
-import { type AcpSessionState, mcpViewOf, sdkListingOf } from "./acp-session-mcp.service.ts";
+import { type AcpSessionState, mcpViewOf } from "./acp-session-mcp.service.ts";
 
 /*
  * Desktop's Connectors for a session on `agy`: reads `agy`'s catalog for every server the session and `agy`'s own
@@ -28,7 +29,7 @@ async function readSessionMcpStatus(state: AcpSessionState): Promise<McpStatusRe
     if (transport === "sdk") {
       manifests.set(name, {
         initializeResult: manifests.get(name)?.initializeResult,
-        toolsListResult: sdkListingOf(state, name),
+        toolsListResult: sdkListingOf(state, name)?.toolsListResult,
       });
     }
   }

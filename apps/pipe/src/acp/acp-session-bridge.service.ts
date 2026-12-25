@@ -15,12 +15,14 @@ import {
   externalHttpTargetAt,
   externalHttpTargetsOf,
 } from "./acp-mcp-external.policy.ts";
+import { noteToolsListed } from "./acp-mcp-listing.service.ts";
 import {
   handleOwnedScheduleMcp,
   OWNED_SCHEDULE_SERVER,
   ownedScheduleManifest,
   ownedScheduleServerOf,
 } from "./acp-owned-schedule-mcp.service.ts";
+import type { ListedPage } from "./acp-sdk-bridge.types.ts";
 import { type AcpSessionState, storeManifests } from "./acp-session-mcp.service.ts";
 import { approveStartPlace } from "./acp-start-session-approval.service.ts";
 import { timerOf } from "./acp-timer.service.ts";
@@ -133,8 +135,8 @@ async function openSdkBridgeOnce(state: AcpSessionState): Promise<SdkBridgeHandl
     onInitialized: (serverName: string, initializeResult: JsonRecord): void => {
       state.relayedInitializes.set(serverName, initializeResult);
     },
-    onToolsListed: (serverName: string, toolsListResult: JsonRecord): void => {
-      state.relayedListings.set(serverName, { at: state.deps.now(), toolsListResult });
+    onToolsListed: (serverName: string, listed: ListedPage): void => {
+      noteToolsListed(state, serverName, listed);
     },
     log: (line: string): void => state.deps.log(line),
   });
