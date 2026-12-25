@@ -25,6 +25,7 @@ export function createMemoryJournal(clock: ManualClock): MemoryJournal {
       return inner.append(entry);
     },
     since: (seq: JournalSeq, limit: number) => inner.since(seq, limit),
+    prune: inner.prune,
     all: () => inner.all(),
     checkpoint: () => inner.checkpoint(),
     isRefusingAppends: false,

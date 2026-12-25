@@ -137,6 +137,7 @@ function createFailingJournal(now: () => number): FailingJournal {
   return {
     append,
     since,
+    prune: real.prune,
     get entries(): readonly StoredJournalEntry[] {
       return real.entries;
     },

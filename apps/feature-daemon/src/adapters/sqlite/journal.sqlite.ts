@@ -47,6 +47,9 @@ function bodyOf(text: string): JournalBody {
   return parsed;
 }
 
+/** Finds the oldest records without reading the journal through, as its hourly pruning does on the main loop. */
+export const JOURNAL_AT_MIGRATION_SQL = "CREATE INDEX journal_at ON journal(at);";
+
 /** The lifecycle journal in `seatd.db`, table `journal` (08-repositories-and-storage.md). */
 export function createJournalRepositorySqlite(options: {
   readonly database: Database;
@@ -60,6 +63,10 @@ export function createJournalRepositorySqlite(options: {
   >("INSERT INTO journal (at, kind, seat, episode_id, body) VALUES (?, ?, ?, ?, ?)");
   const selectSince = database.query<JournalRow, [number, number]>(
     "SELECT seq, at, kind, seat, episode_id AS episodeId, body FROM journal WHERE seq > ? ORDER BY seq ASC LIMIT ?",
+  );
+
+  const deleteOver = database.query<Record<string, never>, [number, number]>(
+    "DELETE FROM journal WHERE seq IN (SELECT seq FROM journal INDEXED BY journal_at WHERE at <= ? AND seq < (SELECT MAX(seq) FROM journal) ORDER BY at, seq LIMIT ?)",
   );
 
   return {
@@ -84,5 +91,6 @@ export function createJournalRepositorySqlite(options: {
           body: bodyOf(row.body),
         }),
       ),
+    prune: (overBy: number, limit: number): number => deleteOver.run(overBy, limit).changes,
   };
 }

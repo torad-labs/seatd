@@ -7,7 +7,7 @@ import type {
   DeliveryRepository,
   DeliveryTargetOptions,
 } from "./delivery.repository.ts";
-import type { DeliveryStateKind, StoredDelivery } from "./delivery.types.ts";
+import type { DeliveryStateKind, StoredDelivery, WallMs } from "./delivery.types.ts";
 
 interface Outbox {
   readonly byId: Map<string, StoredDelivery>;
@@ -184,6 +184,35 @@ function claimedOrdinalsOf(outbox: Outbox, path: string, normalizedHash: string)
   });
 }
 
+const OVER_STATES: ReadonlySet<DeliveryStateKind> = new Set<DeliveryStateKind>([
+  "confirmed",
+  "unverifiable",
+  "failed",
+]);
+
+function prune(outbox: Outbox, over: { readonly by: WallMs; readonly limit: number }): number {
+  const rows = [...outbox.byId.values()];
+  const openTexts = new Set(
+    rows.filter((row) => !OVER_STATES.has(row.state)).map((row) => row.normalizedHash),
+  );
+  const pruned = rows
+    .filter(
+      (row) =>
+        OVER_STATES.has(row.state) &&
+        row.idempotencyKey === undefined &&
+        row.updatedAt <= over.by &&
+        !openTexts.has(row.normalizedHash),
+    )
+    .sort((left, right) => left.updatedAt - right.updatedAt)
+    .slice(0, over.limit);
+  for (const row of pruned) {
+    removePacing(outbox, row);
+    outbox.byId.delete(row.messageId);
+    outbox.insertionOrder.delete(row.messageId);
+  }
+  return pruned.length;
+}
+
 // The single thread cannot interleave a synchronous `run`, so atomicity here is only the undo:
 // a throw puts both maps back as they were when this call began, nesting included.
 function runInTransaction<Outcome>(outbox: Outbox, run: () => Outcome): Outcome {
@@ -255,6 +284,7 @@ export function createDeliveryRepositoryMemory(): DeliveryRepository {
     channelPacingOf: (recipient: SeatName): ChannelPacing => channelPacingOf(outbox, recipient),
     claimedOrdinals: (path: string, normalizedHash: string): readonly number[] =>
       claimedOrdinalsOf(outbox, path, normalizedHash),
+    prune: (overBy: WallMs, limit: number): number => prune(outbox, { by: overBy, limit }),
     transaction: <Outcome>(run: () => Outcome): Outcome =>
       changes.transaction(() => runInTransaction(outbox, run)),
   };

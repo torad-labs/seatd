@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
+import { runJournalPruneContract } from "#kernel/journal.repository.contract.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { createJournalRepositorySqlite } from "./journal.sqlite.ts";
 import { mintJournalSeq } from "./row-values.policy.ts";
@@ -9,7 +10,21 @@ const EARLIER_NOW = 1000;
 const LATER_NOW = 2000;
 const BEFORE_THE_FIRST_RECORD = mintJournalSeq(0);
 
-/** The journal port ships no contract suite, so this file states the behaviors directly. */
+const openDatabases = new DisposableStack();
+
+afterAll(() => {
+  openDatabases.dispose();
+});
+
+runJournalPruneContract("the SQLite journal", {
+  create: (now: () => number) =>
+    createJournalRepositorySqlite({
+      database: openDatabases.use(openSeatdDatabase({ path: ":memory:" })).database,
+      now,
+    }),
+  start: BEFORE_THE_FIRST_RECORD,
+});
+
 describe("the SQLite journal repository", () => {
   test("pages by sequence, preserving timestamps and order even for tied appends", () => {
     using seatd = openSeatdDatabase({ path: ":memory:" });

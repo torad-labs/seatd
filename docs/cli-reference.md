@@ -1584,6 +1584,10 @@ transcript; it may or may not have reached the seat, so read the seat's screen b
 other). `route` is `terminal`, `channel` or `pipe`, or `null` when the seat is not running and seatd cannot tell. The text output adds a `means` line for the state and, where one step settles what it
 leaves open, a `next` line. Timestamps are milliseconds since the epoch. An unknown message id is exit 3.
 
+A message sent without an idempotency key is forgotten 30 days after it is `confirmed`, `unverifiable` or `failed`:
+its id is then unknown. One that is not over yet is always kept, and so is one sent with a key, so that a retry under
+that key never sends it twice.
+
 ### inbox
 
 ```

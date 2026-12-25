@@ -1,6 +1,6 @@
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { DeliveryStateKind, StoredDelivery } from "./delivery.types.ts";
+import type { DeliveryStateKind, StoredDelivery, WallMs } from "./delivery.types.ts";
 
 export interface DeliveryTargetOptions {
   readonly recipientEpisode?: EpisodeId | undefined;
@@ -54,6 +54,13 @@ export interface DeliveryRepository {
   channelPacingOf(recipient: SeatName): ChannelPacing;
   /** The ordinals of this transcript file's occurrences of this normalized text that confirmed rows hold claims on. */
   claimedOrdinals(path: string, normalizedHash: string): readonly number[];
+  /**
+   * Deletes up to `limit` of the messages that were over at `overBy` or before, oldest first, and answers how many. A
+   * message is over once it is `confirmed`, `unverifiable` or `failed`. One with an idempotency key is never deleted,
+   * so a retry always answers its receipt and is not sent twice; nor is one whose text a message not yet over shares,
+   * which could then be confirmed on the transcript occurrence this one claimed.
+   */
+  prune(overBy: WallMs, limit: number): number;
   /**
    * Runs `run` as one unit (15-fleet-commands.md §4.1: the enqueue's dedup lookup, transcript baseline and
    * insert land together). Every write `run` makes commits with it; when `run` throws they are all undone

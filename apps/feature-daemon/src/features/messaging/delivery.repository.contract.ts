@@ -3,6 +3,7 @@ import { parseSeatId } from "#kernel/seat-id.ts";
 import { type CreateRepository, confirmedOn, deliveryFor } from "./_delivery-contract-fixtures.ts";
 import type { StoredDelivery } from "./delivery.types.ts";
 import { defineChannelPacingTests, defineManagedTests } from "./delivery-episode.repository.contract.ts";
+import { definePruneTests } from "./delivery-prune.repository.contract.ts";
 import {
   defineNestedTransactionTests,
   defineTransactionTests,
@@ -190,6 +191,7 @@ export function runDeliveryRepositoryContract(name: string, create: CreateReposi
     defineUpdateAndListTests(create);
     defineOrderTests(create);
     defineClaimTests(create);
+    definePruneTests(create);
     defineManagedTests(create);
     defineChannelPacingTests(create);
     defineTransactionTests(create);

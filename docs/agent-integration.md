@@ -733,7 +733,8 @@ seatd --json deliveryStatus "$message_id"
   `null` for a typed-route message whose seat is not running, which seatd cannot then tell from a pipe seat's. These
   messages are not in `seatd inbox pending`, which lists only the turn inbox.
 - A valid repeat with the same recipient and `--idempotency-key` returns the original id and current state (blank
-  text or a blank key is refused before deduplication).
+  text or a blank key is refused before deduplication). seatd keeps a keyed message for good; one without a key is
+  forgotten 30 days after it is over, and `deliveryStatus` then answers that its id is unknown.
 - Limits count UTF-8 bytes after JSON escaping (excluding quotes): 1,024 for the key, 65,536 for the stored text
   including any stamp.
 

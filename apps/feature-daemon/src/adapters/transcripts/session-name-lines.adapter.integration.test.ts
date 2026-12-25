@@ -10,6 +10,10 @@ import { createSessionNameLines } from "./session-name-lines.adapter.ts";
 /** A first read's stretch that starts inside a long line, so the read must start at the next one. */
 const LAST_STRETCH_BYTES = 20;
 const LONG_LINE_BYTES = 100;
+const KIBIBYTE = 1024;
+const PAST_TWO_READS_MEBIBYTES = 9;
+/** Longer than two of the 4 MiB reads, as a line holding a large tool result can be. */
+const LINE_PAST_ONE_READ_BYTES: number = PAST_TWO_READS_MEBIBYTES * KIBIBYTE * KIBIBYTE;
 const folders: string[] = [];
 
 afterAll(() => {
@@ -66,6 +70,31 @@ describe("session name lines", () => {
     expect(readFileSync(path, "utf8")).toBe('{"type":"user"}\n{"type":"custom-title"}\n');
     expect(lines.append(`${folder}/none.jsonl`, "{}")).toBe(false);
     expect(existsSync(`${folder}/none.jsonl`)).toBe(false);
+  });
+});
+
+describe("a line longer than one read", () => {
+  test("hides none of the names after it, and waits while it is still being written", () => {
+    const path = `${freshFolder()}/transcript.jsonl`;
+    const lines = createSessionNameLines();
+    const window = { firstBytes: 1024 };
+    writeFileSync(path, '{"n":1}\n');
+    expect(lines.newLines(path, window)).toEqual(['{"n":1}']);
+    appendFileSync(path, "x".repeat(LINE_PAST_ONE_READ_BYTES));
+    expect(lines.newLines(path, window)).toEqual([]);
+    appendFileSync(path, 'the end of the long line\n{"n":2}\n{"n":');
+    expect(lines.newLines(path, window)).toEqual(['{"n":2}']);
+    appendFileSync(path, "3}\n");
+    expect(lines.newLines(path, window)).toEqual(['{"n":3}']);
+  });
+
+  test("a first read that begins inside it still gives the names after it", () => {
+    const path = `${freshFolder()}/transcript.jsonl`;
+    writeFileSync(path, `{"n":1}\n${"x".repeat(LINE_PAST_ONE_READ_BYTES)}\n{"n":2}\n`);
+    const lines = createSessionNameLines();
+    expect(lines.newLines(path, { firstBytes: LINE_PAST_ONE_READ_BYTES - LONG_LINE_BYTES })).toEqual([
+      '{"n":2}',
+    ]);
   });
 });
 
