@@ -286,7 +286,9 @@ class WorkspaceActivity implements Disposable {
   private answered(seat: string, known: SeatActivity, result: StatusResult): void {
     if (!result.ok || result.value.activity === undefined) {
       // A read that failed, or that the daemon answered before its own reading of the seat was done, shows the seat
-      // unknown and leaves it to the next tick: the stream says nothing when that reading changes nothing.
+      // unknown and leaves it to the next tick: the stream says nothing when that reading changes nothing. The word
+      // held until now goes too, so no tick or layout change shows it again before a read brings one.
+      known.activity = undefined;
       this.show(seat, "unknown");
       return;
     }
