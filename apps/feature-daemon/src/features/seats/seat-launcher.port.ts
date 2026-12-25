@@ -30,6 +30,11 @@ export type ProcessExit = SeatExit;
 export interface ProcessSpawnFailure {
   readonly kind: "launchFailed";
   readonly reason: string;
+  /**
+   * Set where the launcher stopped waiting for an answer, so the process may start yet. Settles once the answer has come,
+   * or never can, and a process it started has been killed: only then is all it may have started there to stop.
+   */
+  readonly lateEnd?: Promise<void> | undefined;
 }
 
 /**

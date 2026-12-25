@@ -83,7 +83,8 @@ async function launchProcess(
     };
     return launched;
   }
-  return failLaunch(generation, { scope, reason: launched.error.reason });
+  const { reason, lateEnd } = launched.error;
+  return failLaunch(generation, { scope, reason, lateEnd });
 }
 
 /**

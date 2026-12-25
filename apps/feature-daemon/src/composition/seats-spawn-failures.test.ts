@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
+import type { ProcessSpawnFailure, ProcessSpec } from "#features/seats/seat-launcher.port.ts";
+import { err, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { createSeatWorld, exitsHeard, seatNamed, spawnRequest, until } from "./_seat-world.ts";
 import {
@@ -177,6 +178,29 @@ describe("a store that fails before an automatic restoration's program starts", 
       expect(world.scopes.running, asked).toEqual([]);
       await world.spawned(spawnRequest("eli-1"));
     }
+  });
+});
+
+describe("a launch its launcher gave up on and that started its program after all", () => {
+  test("has its scope stopped again once that program was killed, so nothing it started runs on", async () => {
+    const world = createSeatWorld({ isCapping: true });
+    const late = Promise.withResolvers<void>();
+    const reason = "no answer in time";
+    world.launcher.spawn = (): Promise<Result<never, ProcessSpawnFailure>> =>
+      Promise.resolve(err({ kind: "launchFailed", reason, lateEnd: late.promise }));
+
+    const failed = await world.seats.spawn(spawnRequest("eli-1"));
+    expect(failed).toEqual({ ok: false, error: { kind: "launchFailed", reason } });
+    expect(world.scopes.running).toEqual([]);
+    const [scope] = world.scopes.stops;
+    if (scope === undefined) {
+      throw new Error("the failed launch stopped no scope");
+    }
+    // The program started late makes the scope, and leaves a worker in it as it is killed.
+    world.scopes.seedSurvivor(scope);
+    late.resolve();
+    await until(() => world.scopes.running.length === 0);
+    expect(world.scopes.stops).toEqual([scope, scope]);
   });
 });
 

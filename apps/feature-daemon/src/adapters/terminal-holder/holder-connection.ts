@@ -111,14 +111,19 @@ function checkpoint(session: Session, id: number, drawn: ScreenCheckpoint): void
   );
 }
 
-/** Ends a terminal the holder started once its spawn had failed here: no seat has it, so nothing else would. */
-function endLateTerminal(session: Session, answer: SpawnAnswer): void {
+/**
+ * Ends a terminal the holder started once its spawn had failed here: no seat has it, so nothing else would. The exact
+ * stop answers once the holder saw the process end, or in bounded time. The kill goes first by itself, for a holder too
+ * old to take that stop.
+ */
+async function endLateTerminal(session: Session, answer: SpawnAnswer): Promise<void> {
   if (!answer.ok) {
     return;
   }
   const { id, pid } = answer.value;
   session.logger.warn("ending a terminal whose spawn the holder answered too late", { terminal: id, pid });
   sendControl(session, encodeSignal({ id, signal: "SIGKILL" }));
+  await stopExact(session, id);
   sendControl(session, encodeRelease({ id }));
 }
 
@@ -147,9 +152,12 @@ function spawn(session: Session, request: TerminalSpawn): Promise<SpawnAnswer> {
   }
   const answered = Promise.withResolvers<SpawnAnswer>();
   const timer = session.clock.setTimer(SPAWN_ANSWER_WAIT_MS, () => {
-    session.spawns.set(number, (late: SpawnAnswer): void => endLateTerminal(session, late));
+    const lateEnd = Promise.withResolvers<void>();
+    session.spawns.set(number, (late: SpawnAnswer): void => lateEnd.resolve(endLateTerminal(session, late)));
     session.logger.warn("the terminal holder did not answer a spawn in time", { request: number });
-    answered.resolve(err({ reason: "the terminal holder did not answer the spawn in time" }));
+    answered.resolve(
+      err({ reason: "the terminal holder did not answer the spawn in time", lateEnd: lateEnd.promise }),
+    );
   });
   session.spawns.set(number, (answer: SpawnAnswer): void => {
     session.clock.clearTimer(timer);

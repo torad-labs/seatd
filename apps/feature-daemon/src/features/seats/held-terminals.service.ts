@@ -93,7 +93,7 @@ async function spawn(holding: Holding, spec: ProcessSpec): Promise<Result<SeatPr
   state.pendingSpawns -= 1;
   if (!started.ok) {
     dropUnclaimed(holding);
-    return err({ kind: "launchFailed", reason: started.error.reason });
+    return err({ kind: "launchFailed", ...started.error });
   }
   if (state.isDetached) {
     dropUnclaimed(holding);

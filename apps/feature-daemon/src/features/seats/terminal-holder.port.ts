@@ -77,6 +77,13 @@ export interface StartedTerminal {
   readonly pid: number;
 }
 
+/** Why a spawn started no terminal, or none in time. */
+export interface TerminalSpawnFailure {
+  readonly reason: string;
+  /** For a spawn the holder had not answered in time: settles once it has, or never can, and what it started was killed. */
+  readonly lateEnd?: Promise<void> | undefined;
+}
+
 /** Bytes that redraw a screen at `size` as it stood once the terminal had read `offset` bytes. */
 export interface ScreenCheckpoint {
   readonly offset: number;
@@ -116,8 +123,8 @@ export interface HolderConnection {
   readonly identity: HolderIdentity;
   /** Every terminal the holder held when this connection was made, each with its replay. */
   readonly held: readonly HeldTerminal[];
-  /** Answers once the holder started the process or refused it. A connection that ends first fails it. */
-  spawn(spawn: TerminalSpawn): Promise<Result<StartedTerminal, { readonly reason: string }>>;
+  /** Answers once the holder started the process or refused it. A connection that ends first, or a stalled holder, fails it. */
+  spawn(spawn: TerminalSpawn): Promise<Result<StartedTerminal, TerminalSpawnFailure>>;
   /**
    * Bytes for the terminal, as a keyboard sends them. Taken means queued for the holder in order behind what came
    * before, and never sent again by this daemon. Only holderLost leaves it uncertain whether refused bytes arrived.

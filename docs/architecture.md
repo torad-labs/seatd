@@ -984,7 +984,7 @@ leaves the seat `stuck` once its attempts run out.
 
 A launch waits ten seconds for such a holder and then fails, which releases the seat's name and slot and
 answers a Stop that was waiting for the launch. If the holder answers later, the daemon ends the terminal
-it started.
+it started, and then stops the scope prepared for the launch once more, for anything that program started.
 
 ## Bun and the native screen engine
 

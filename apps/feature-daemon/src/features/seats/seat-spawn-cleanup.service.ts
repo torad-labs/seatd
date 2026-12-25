@@ -169,17 +169,25 @@ export function errorReasonOf(thrown: unknown): string {
 
 /**
  * Fails a spawn whose launch gave no process, refused or thrown: the seat's name, slot and token are freed, and the
- * scope prepared for it is stopped. An isolated launch's scope is its own controls' to stop.
+ * scope prepared for it is stopped, and stopped again once `lateEnd` settles, since a program its launcher started after
+ * all made the scope only then. An isolated launch's scope is its own controls' to stop.
  */
 export function failLaunch(
   generation: SeatGeneration,
-  options: { readonly scope: ScopeLaunch | undefined; readonly reason: string },
+  options: {
+    readonly scope: ScopeLaunch | undefined;
+    readonly reason: string;
+    readonly lateEnd?: Promise<void> | undefined;
+  },
 ): Result<never, SpawnFailure> {
   const { core, seat, runtime } = generation;
-  const { scope, reason } = options;
+  const { scope, reason, lateEnd } = options;
   dispatch(generation, { kind: "spawnFailed", reason });
   if (scope !== undefined && runtime.request?.isolation === undefined) {
-    retryScopeStop(core, { scope: scope.scope, seat, context: "spawn cleanup" });
+    const stopScope = (): void =>
+      retryScopeStop(core, { scope: scope.scope, seat, context: "spawn cleanup" });
+    stopScope();
+    void lateEnd?.then(stopScope, stopScope);
   }
   return err({ kind: "launchFailed", reason });
 }
