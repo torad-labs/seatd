@@ -59,6 +59,7 @@ describe("output the screen engine rejects", () => {
     expect(exitsHeard(watched)).toEqual([]);
     expect(world.stampOf(seat.episode)).toBeUndefined();
     expect(frameOf(world, seat.seat)?.split("\n")[0]).toBe("recovered");
+    expect(world.screens.capture(seat.seat)).toMatchObject({ ok: true, value: { isTruncated: true } });
     expect(world.logger.lines().filter((line) => line.level === "error")).toEqual([
       {
         level: "error",

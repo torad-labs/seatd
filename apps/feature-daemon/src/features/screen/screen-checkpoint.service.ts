@@ -186,13 +186,17 @@ export function restoreScreen(
   markDirty(runtime, seat);
 }
 
-/** Resets a seat's open screen engine in place at its current size, preserving watchers and waiters. */
+/**
+ * Resets a seat's open screen engine in place at its current size, preserving watchers and waiters. What the seat drew
+ * before is gone from it, so it reads as truncated and draws no checkpoint until a whole replay rebuilds it.
+ */
 export function resetScreen(runtime: ScreenRuntime, seat: SeatName): void {
   const entry = runtime.screens.get(seat);
   if (entry === undefined) {
     return;
   }
   replaceWithFreshEngine(runtime, entry, entry.size);
+  entry.isTruncated = true;
   markRevisionDirty(runtime, seat);
   markDirty(runtime, seat);
 }

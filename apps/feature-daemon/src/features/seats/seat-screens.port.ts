@@ -16,7 +16,7 @@ export interface SeatScreens {
   /** Returns the query replies the seat must receive, often empty. Throws when the parser fails. */
   feed(seat: SeatName, chunk: Uint8Array): Uint8Array;
   resize(seat: SeatName, size: GridSize): void;
-  /** Replaces the seat's screen engine in place at its current size, preserving watchers and waiters. */
+  /** Replaces the seat's screen engine in place at its current size, and marks the screen as `markTruncated` does. */
   reset(seat: SeatName): void;
   markTruncated(seat: SeatName): void;
   /** Closes the screen, and drops the text `freeze` kept of it. */

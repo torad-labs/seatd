@@ -217,4 +217,28 @@ describe("a screen that lost output", () => {
     expect(harness.screens.capture(seat)).toMatchObject({ ok: true, value: { isTruncated: false } });
     expect(harness.screens.checkpoint(seat)).toBeDefined();
   });
+
+  test("a reset screen reads incomplete with the output that follows it, until a whole replay", () => {
+    const harness = createHarness(seat);
+    harness.screens.open(seat, CANONICAL);
+    harness.feed("lost");
+    expect(harness.screens.isIncomplete(seat)).toBe(false);
+
+    harness.screens.reset(seat);
+
+    expect(harness.screens.isIncomplete(seat)).toBe(true);
+    harness.feed("after");
+    expect(harness.screens.capture(seat)).toEqual({
+      ok: true,
+      value: { text: "after\n\n\n\n", isTruncated: true },
+    });
+    expect(harness.screens.checkpoint(seat)).toBeUndefined();
+
+    harness.screens.restore(seat, { size: CANONICAL, steps: [output("tail")], isTruncated: true });
+    expect(harness.screens.isIncomplete(seat)).toBe(true);
+
+    harness.screens.restore(seat, { size: CANONICAL, steps: [output("lost after")] });
+    expect(harness.screens.isIncomplete(seat)).toBe(false);
+    expect(harness.screens.checkpoint(seat)).toBeDefined();
+  });
 });
