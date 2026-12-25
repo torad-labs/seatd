@@ -1,5 +1,5 @@
 // A tree of files a test writes under /tmp, removed once the test is done with it, and the processes a test runs.
-import { type Environment, TEMP_FOLDER, withVariable } from "./environment.ts";
+import { type Environment, TEMP_FOLDER, withFolderFirstOnPath } from "./environment.ts";
 import { folderOf, withoutTrailingSlash } from "./lint-scope/tree-texts.ts";
 
 /** This checkout's root, ending in a slash. */
@@ -45,12 +45,7 @@ export const LONG_PAST = "200101010000.00";
  * what the machine's PATH names first, such as a mise shim that needs a version mise's config sets. The folder is
  * Bun's own install folder, which holds bun and bunx.
  */
-export const RUNNING_BUN_ENV: Environment = withVariable(Bun.env, [
-  "PATH",
-  [folderOf(process.execPath), Bun.env.PATH]
-    .filter((folder) => folder !== undefined && folder !== "")
-    .join(":"),
-]);
+export const RUNNING_BUN_ENV: Environment = withFolderFirstOnPath(Bun.env, folderOf(process.execPath));
 
 /**
  * Runs `command` to its end, in exactly the environment `options` gives, else in this process's with the Bun running
