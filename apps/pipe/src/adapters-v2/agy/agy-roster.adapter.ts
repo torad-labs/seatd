@@ -2,6 +2,7 @@ import type { AgyRoster } from "../../acp/acp.types.ts";
 import type { AgyChildren } from "../../acp/acp-agy-children.adapter.ts";
 import { describeError } from "../../acp/acp-error.policy.ts";
 import { stripChildCredentials } from "../../child-credentials.policy.ts";
+import { killedReasonOf } from "./agy-ended-early.policy.ts";
 import { agyRosterOf } from "./agy-roster.policy.ts";
 
 /* Asks `agy` which models it serves. */
@@ -32,7 +33,8 @@ async function readRoster(options: RosterOptions): Promise<AgyRoster> {
   ]);
   const roster = agyRosterOf(listed);
   if (roster.models.length === 0) {
-    throw new Error(`agy listed no models: ${words.trim() || listed.trim()}`);
+    const reason = killedReasonOf(proc.signalCode) ?? (words.trim() || listed.trim());
+    throw new Error(`agy listed no models: ${reason}`);
   }
   return roster;
 }

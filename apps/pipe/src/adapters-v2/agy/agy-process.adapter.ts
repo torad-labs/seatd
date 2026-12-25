@@ -27,7 +27,17 @@ interface AgyProcessOptions {
 }
 
 interface AgyProcess extends AgyProgram {
+  /** The signal that ended it; none while it runs, or when it ended by itself. */
+  endSignal(): NodeJS.Signals | number | null;
   kill(): void;
+}
+
+/** Asks the process to end with `signal`, and kills it when it outstays its grace. */
+function endProcess(proc: Pick<Bun.Subprocess, "kill" | "exited">, signal: "SIGINT" | "SIGTERM"): void {
+  proc.kill(signal);
+  const outstayed = setTimeout(() => proc.kill("SIGKILL"), END_GRACE_MS);
+  const gone = (): void => clearTimeout(outstayed);
+  proc.exited.then(gone, gone);
 }
 
 function startAgyProcess(
@@ -64,12 +74,6 @@ function startAgyProcess(
     }
   };
   const read = Promise.all([readLines(proc.stdout, isPipeLine), readLines(proc.stderr, isGiveUpLine)]);
-  const end = (signal: "SIGINT" | "SIGTERM"): void => {
-    proc.kill(signal);
-    const outstayed = setTimeout(() => proc.kill("SIGKILL"), END_GRACE_MS);
-    const gone = (): void => clearTimeout(outstayed);
-    proc.exited.then(gone, gone);
-  };
   // `agy` takes no more messages then, and its end is on its way.
   const inputClosed = (error: unknown): void =>
     options.onWords(`agy closed its input: ${describeError(error)}`);
@@ -88,12 +92,13 @@ function startAgyProcess(
       }
       return true;
     },
-    interrupt: (): void => end("SIGINT"),
+    interrupt: (): void => endProcess(proc, "SIGINT"),
     close: (): void => {
       proc.stdin.end();
-      end("SIGTERM");
+      endProcess(proc, "SIGTERM");
     },
     kill: (): void => proc.kill("SIGKILL"),
+    endSignal: (): NodeJS.Signals | number | null => proc.signalCode,
     exited: proc.exited.then(async (): Promise<void> => {
       await Promise.race([read, Bun.sleep(EXIT_DRAIN_GRACE_MS)]);
     }),
