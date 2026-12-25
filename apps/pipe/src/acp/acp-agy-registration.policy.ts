@@ -60,7 +60,8 @@ function folderOwnerJsonOf(translator: LauncherIdentity, origin: FolderOrigin): 
 /**
  * Whether the translator an owner record names is proven dead: the host answers that this life of its pid is over, or
  * the machine has started again since. A record that names no process, one of another pid space, and a host that does
- * not answer prove nothing.
+ * not answer prove nothing. Nor does another boot on macOS, where nothing says which Mac made a folder
+ * (`originScopeOf`): it may be of another one, in use there.
  */
 function isFolderOwnerDead(
   ownerJson: string,

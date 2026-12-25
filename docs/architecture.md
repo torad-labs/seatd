@@ -216,7 +216,10 @@ schema, and the model ids Desktop accepts. Two channels carry it.
   bridge's bearer, so it goes with its translator, on a signal and on a crash too. A translator that was
   killed outright removes nothing: each folder's `owner.json` names the process that made it, and the
   next translator to start removes a folder of the same user whose process is proven dead. One whose
-  owner is alive, unknown or unreadable is left alone, and no link is followed.
+  owner is alive, unknown or unreadable is left alone, and no link is followed. On Linux a restart of the
+  machine proves the owner dead. On macOS it does not, since nothing in the record says which Mac made the
+  folder: one left by a killed translator just before a restart stays until the system clears its temporary
+  folder. The bridge its bearer was for died with the translator.
 - **An older conversation may still hold servers it was created with.** Builds before this one spoke
   the Agent Client Protocol to `agy` and could hand it servers that way. `agy` keeps those for the
   conversation's whole life, across processes, and each is the loopback bridge of the launcher that
