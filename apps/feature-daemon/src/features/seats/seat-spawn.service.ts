@@ -136,14 +136,15 @@ function answerLaunch(
   // The new episode exists only once its process does, so events hears of it here and not at admission: a launch
   // that fails leaves the predecessor's retained exit in place, and a raw attach admitted before that exit still
   // hears it. The notice goes before the process is listened to, so it reaches events before the process's output.
-  core.deps.notices.started(seat);
   runtime.process = seatProcess;
-  recordLeader(generation, seatProcess.pid);
   try {
+    core.deps.notices.started(seat);
+    recordLeader(generation, seatProcess.pid);
     goLive(generation, seatProcess, scope);
   } catch (bookkeepingError) {
-    // A throw from the episode's stamp, the screen or an extension leaves this attempt's child running. Stop and
-    // reap only it before the spawn answers (`server/Dispatch.kt:688-696`); its exit settles the kill it asks for.
+    // A throw from the leader's record, the episode's stamp, the screen or an extension leaves this attempt's child
+    // running. Stop and reap only it before the spawn answers (`server/Dispatch.kt:688-696`); its exit settles the kill
+    // it asks for.
     const reason = errorReasonOf(bookkeepingError);
     const identity = runtime.request?.isolation;
     if (identity !== undefined) {

@@ -5,6 +5,7 @@ import type { SeatRecord } from "./seat.types.ts";
 import { releaseAfterChange } from "./seat-capacity.service.ts";
 import { isCurrent, type SeatCore, type SeatGeneration } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
+import { closeOutputLog } from "./seat-effects.service.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
 import type { ScopeLaunch, ScopeStopOutcome } from "./seat-scopes.port.ts";
 import type { SpawnFailure } from "./seat-service-deps.port.ts";
@@ -94,8 +95,8 @@ function releaseAttemptProcess(
 }
 
 /**
- * Defensive: no live record exists to drive (the registry write itself failed), so reap only this
- * attempt's child as best effort. The name cannot be held without a record.
+ * No live record exists to drive: the attempt failed before its seat went live, or the registry write itself did. So
+ * only this attempt's child is reaped, as best effort, and the name, the slot and the token are released.
  */
 function reapOrphanAttempt(
   generation: SeatGeneration,
@@ -112,6 +113,7 @@ function reapOrphanAttempt(
       retryScopeStop(core, { scope, seat, context: "spawn cleanup" });
     }
     closeAttemptScreen(generation, scope);
+    closeOutputLog(generation);
     if (record?.episode !== undefined) {
       stamp(core, record, { reason: "spawnFailed", cause: reason });
       // No exit is published for this attempt, so nothing else forgets its end.

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import { createSeatWorld, exitsHeard, seatNamed, spawnRequest, until } from "./_seat-world.ts";
 import {
   episodeId,
@@ -128,6 +129,31 @@ describe("a launch that throws", () => {
     expect(world.scopes.running).toEqual([]);
     world.launcher.spawn = spawn;
     expect((await world.seats.spawn(spawnRequest("eli-1"))).ok).toBe(true);
+  });
+});
+
+describe("a store that fails as the launched program is recorded", () => {
+  test("ends that program and refuses the launch, and releases the name, the slot, the token and the scope", async () => {
+    const world = createSeatWorld({ isCapping: true, maxSeats: 1 });
+    const { latestOf } = world.episodes;
+    // The host names no life of the program, so what an earlier daemon stored of it is read, once it runs.
+    world.episodes.latestOf = (seat: SeatName): ReturnType<typeof latestOf> => {
+      if (world.launcher.processes.length > 0) {
+        throw new Error("disk I/O error");
+      }
+      return latestOf(seat);
+    };
+
+    const failed = await world.seats.spawn(spawnRequest("eli-1"));
+
+    expect(failed).toEqual({ ok: false, error: { kind: "launchFailed", reason: "disk I/O error" } });
+    const [attempt] = world.launcher.processes;
+    expect(attempt?.signals).toEqual(["SIGKILL"]);
+    expect(world.isTokenLive(attempt?.spec.owner.token ?? "")).toBe(false);
+    expect(world.seats.list()).toEqual([]);
+    expect(world.scopes.running).toEqual([]);
+    world.episodes.latestOf = latestOf;
+    await world.spawned(spawnRequest("eli-1"));
   });
 });
 
