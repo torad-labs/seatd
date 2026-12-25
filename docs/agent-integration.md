@@ -510,7 +510,7 @@ answers from the count seatd has:
 The daemon answers by its own admission test, at once when a spawn would be admitted now, otherwise when a slot
 opens; `state` is `full` when the deadline came first. A host slow to list an earlier daemon's scopes does not hold the
 answer past the deadline: the count is then the last known, and `survivorsKnown` is `false` when no listing has answered
-yet. `waited` says whether the caller waited, and `waiters` how many other callers were held as it answered. It is a
+yet. `waited` says whether the caller was held, and `waiters` how many other callers were held as it answered. It is a
 hint, not a reservation: one opening answers every caller, and the next spawn decides. Ask again on `full`, as
 `seatd wait --capacity` does in rounds; close the connection to stop waiting, and the daemon keeps nothing for the caller. A daemon without the capability does not know the verb, so check `hello`
 first. At a quiesce for a restart every held caller is refused `BACKEND_DENIED`, `server is quiesced — not accepting
