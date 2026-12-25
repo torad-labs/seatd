@@ -10,7 +10,7 @@ import type { BootOptions } from "./_harness.ts";
  * end-to-end tests: the daemon is real, its sockets are real, and only the PTY is a fake.
  */
 
-const FIRST_PID = 930_000;
+const FIRST_PID = 930_000_000;
 const COLUMNS = 80;
 const ROWS = 24;
 

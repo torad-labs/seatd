@@ -82,7 +82,7 @@ async function heldSeat(rig: SessionPeerRig): Promise<Held> {
   }
   const starting = holding.launcher.spawn(specFor(SEAT));
   const request = await waitFor(() => peer.messages.find((message) => message.kind === "spawn"));
-  peer.send(encodeSpawned({ request: request.request, id: 1, pid: 5150 }));
+  peer.send(encodeSpawned({ request: request.request, id: 1, pid: 515_000_000 }));
   const spawned = await starting;
   if (!spawned.ok) {
     holding.detach();

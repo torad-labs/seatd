@@ -27,7 +27,7 @@ import { type TestRootMachine, testRootHost } from "./test-root-host.ts";
 import { TEST_ROOT_REACH, testRootGroupCapCeilings, testRootSeatLimits } from "./test-root-limits.ts";
 import { rootStorageFor, type TestStorage } from "./test-root-storage.ts";
 
-const FIRST_SIM_PID = 900_000;
+const FIRST_SIM_PID = 900_000_000;
 
 /** What SQLite takes in place of a file path to keep a database in process memory. */
 const IN_MEMORY_DATABASE = ":memory:";

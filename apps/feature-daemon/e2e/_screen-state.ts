@@ -69,7 +69,7 @@ export async function screenStateScene(
     exitCode: undefined,
   }));
   const daemon = await bootDaemon(home, {
-    launcher: recordingLauncher(recording, { firstPid: 938_000, scriptFor: () => ({ turns }) }),
+    launcher: recordingLauncher(recording, { firstPid: 938_000_000, scriptFor: () => ({ turns }) }),
   });
   cleanups.add(async () => {
     await daemon.stop();

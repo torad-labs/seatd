@@ -232,7 +232,7 @@ test("live rename preserves identity but replacement at the same PID and time ca
   const daemon = await cleanups.startDaemon({
     launcher: (): SeatLauncher => ({
       spawn: (spec: ProcessSpec): ReturnType<SeatLauncher["spawn"]> =>
-        createSimBackend({ scriptFor: scriptOf([]), firstPid: 910_000 }).spawn(spec),
+        createSimBackend({ scriptFor: scriptOf([]), firstPid: 910_000_000 }).spawn(spec),
     }),
   });
   const original = unwrap(await daemon.host.spawn({ seat: SEAT, provider: "sh" }));

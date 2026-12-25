@@ -17,7 +17,7 @@ import {
  */
 
 /** The sim backend's first pid, and a token's length in hex characters. */
-const FIRST_PID = 900_000;
+const FIRST_PID = 900_000_000;
 const TOKEN_HEX_LENGTH = 64;
 
 const cleanups = createCleanups();

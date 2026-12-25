@@ -103,7 +103,7 @@ export function memoryHolderRig(cleanups: Cleanups): MemoryHolderRig {
 /** A memory holder whose welcome names `build`, or none, as a holder older than build identities. */
 export function memoryHolder(build?: BuildIdentity): TerminalHolderMemory {
   return createTerminalHolderMemory({
-    firstPid: 960_000,
+    firstPid: 960_000_000,
     holderPid: 4100,
     replayBytes: 1_048_576,
     now: () => Date.now(),

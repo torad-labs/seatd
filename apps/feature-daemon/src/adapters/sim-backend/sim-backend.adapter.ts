@@ -88,7 +88,7 @@ export interface SimScript {
 export interface SimBackendDeps {
   /** Chooses the script for each spawn, for example by its provider or arguments. */
   scriptFor(spec: ProcessSpec): SimScript;
-  /** Pids count up from here, so they never look like a real process's. */
+  /** Pids count up from here. A daemon signals the host by pid, so they start past the largest a kernel issues, 4194304. */
   readonly firstPid: number;
 }
 

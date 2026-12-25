@@ -65,7 +65,7 @@ test("the held launcher reports an oversized spawn failure and can immediately s
   expect(peer.messages.map((message) => message.kind)).toEqual(["hello"]);
   const starting = holding.launcher.spawn(spec);
   const request = await waitFor(() => peer.messages.find((message) => message.kind === "spawn"));
-  peer.send(encodeSpawned({ request: request.request, id: 1, pid: 5150 }));
+  peer.send(encodeSpawned({ request: request.request, id: 1, pid: 515_000_000 }));
   const started = await starting;
   if (!started.ok) {
     throw new Error(started.error.reason);
@@ -94,7 +94,7 @@ test("a wedged reconnect reaches outage handling, retries in the background, and
   const starting = holding.launcher.spawn(specFor("holder-reconnect-fixture"));
   const first = await rig.peer();
   const request = await waitFor(() => first.messages.find((message) => message.kind === "spawn"));
-  first.send(encodeSpawned({ request: request.request, id: 1, pid: 5150 }));
+  first.send(encodeSpawned({ request: request.request, id: 1, pid: 515_000_000 }));
   const started = await starting;
   if (!started.ok) {
     throw new Error(started.error.reason);

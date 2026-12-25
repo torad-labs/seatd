@@ -8,7 +8,7 @@ import { CLEAR_SCREEN } from "./_terminal-codes.ts";
 const PASTE_START = "\u001b[200~";
 const PASTE_END = "\u001b[201~";
 const DELETE = "\u007f";
-const FIRST_PID = 920_000;
+const FIRST_PID = 920_000_000;
 /** Claude Code's input box, as its harness profile describes it: a rule above and below the prompt's row. */
 const BOX_WIDTH = 20;
 const BOX_RULE = "─".repeat(BOX_WIDTH);

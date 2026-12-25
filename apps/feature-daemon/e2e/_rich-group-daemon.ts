@@ -30,7 +30,7 @@ import { makeFolders, newScratchFolder, removeFolder } from "./_scratch-folder.t
  */
 
 const HOST_MEMORY_BYTES = 68_719_476_736;
-const FIRST_SIM_PID = 900_000;
+const FIRST_SIM_PID = 900_000_000;
 const STOP_TIMEOUT_MS = 10_000;
 const READY = new TextEncoder().encode("sim seat ready\r\n");
 /** The extra argument that makes a sim seat exit, with code 0, at the first turn it plays. */
