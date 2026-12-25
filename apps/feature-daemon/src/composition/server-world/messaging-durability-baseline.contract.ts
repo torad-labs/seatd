@@ -1,9 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  DRAFT_WAIT_WINDOW_MS,
-  PASTE_CONFIRM_WINDOW_MS,
-  UNSTYLED_INPUT_BOX,
-} from "#features/messaging/delivery.policy.ts";
+import { PASTE_CONFIRM_WINDOW_MS } from "#features/messaging/delivery.policy.ts";
 import {
   builderA,
   type DurabilityDaemons,
@@ -14,6 +10,9 @@ import {
 import { builderB, frameHash, pastes } from "./_messaging-outbox.ts";
 import { accepted, settle } from "./_messaging-world.ts";
 import { startUnawaited } from "./_unawaited.ts";
+
+/** Far longer than any wait of the daemon's own. */
+const AN_HOUR_MS = 3_600_000;
 
 function describeMessagingBaseline(daemons: DurabilityDaemons): void {
   describe("messaging baseline", () => {
@@ -126,7 +125,7 @@ function describeMessagingBaselineEdges(daemons: DurabilityDaemons): void {
 
 function describeMessagingAnsweredLoops(daemons: DurabilityDaemons): void {
   describe("messaging answered loops", () => {
-    test("a draft that stays in the input for the whole wait fails the row with nothing typed, the draft stays and a resend is safe", async () => {
+    test("a draft that stays in the input keeps the row waiting with nothing typed, across a restart too, and it goes once the draft does", async () => {
       const world = await daemons.boot();
       world.terminal("builder-a").holdDraft("half a sentence the operator typed");
       const drawnBefore = frameHash(world, builderA);
@@ -134,19 +133,25 @@ function describeMessagingAnsweredLoops(daemons: DurabilityDaemons): void {
 
       await world.pumpThrough();
       expect(world.outbox.get(sent.messageId)?.state).toBe("queued");
-      world.clock.advance(DRAFT_WAIT_WINDOW_MS);
+      world.clock.advance(AN_HOUR_MS);
       await world.pumpThrough();
-      expect(world.outbox.get(sent.messageId)?.state).toBe("failed");
-      expect(world.outbox.get(sent.messageId)?.failureReason).toBe(UNSTYLED_INPUT_BOX);
+      expect(world.outbox.get(sent.messageId)?.state).toBe("queued");
       expect(world.pasted).toEqual([]);
       expect(world.typed("builder-a")).toBe("");
       expect(frameHash(world, builderA)).toBe(drawnBefore);
       const shown = world.features.screens.readFrame(builderA);
       expect(shown.ok && shown.value.frame).toContain("half a sentence the operator typed");
 
-      world.transcripts.append(builderA, "host: ping");
-      await world.pump();
-      expect(world.messaging.deliveryStatus(sent.messageId)?.state).toBe("failed");
+      const next = await world.restart({ afterMs: AN_HOUR_MS });
+      next.terminal("builder-a").holdDraft("half a sentence the operator typed");
+      await next.pumpThrough();
+      const waiting = next.messaging.deliveryStatus(sent.messageId);
+      expect(waiting?.state).toBe("queued");
+      expect(waiting && next.messaging.waitReasonOf(waiting)).toBe("draft-in-input");
+      next.terminal("builder-a").holdDraft("");
+      await next.pumpThrough();
+      expect(next.outbox.get(sent.messageId)?.state).toBe("actuated");
+      expect(pastes(next)).toEqual(["builder-a: host: ping"]);
     });
   });
 }

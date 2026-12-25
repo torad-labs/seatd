@@ -130,17 +130,18 @@ const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
     "The answer queued means seatd accepted the message, not that the seat got it: it can still fail at the seat. " +
     "--wait or delivery-status gives the verdict, and only confirmed is delivered. " +
     "It types only into an input it read as empty: text already there (a draft, or a message the program moved " +
-    "back) is left as it is and the message waits; text still there after the wait (20 s by default) fails the " +
-    "message with nothing typed. Where the program draws an input box, submit-draft shows such text and submits " +
-    "it only when you say so. inbox send waits for the input instead of failing. inbox pending does not list " +
-    "these messages. " +
+    "back) is left as it is, and the message waits for as long as it stays, as it does for an open dialog; " +
+    "delivery-status says what it waits for. Where the program draws an input box, submit-draft shows such text " +
+    "and submits it only when you say so. inbox pending does not list these messages. " +
     "For a plain shell, use type: it types raw input now, with no queue.",
   deliveryStatus:
     "queued: accepted, nothing sent yet. actuating: at the seat. actuated: its turn at the seat is over, and the " +
     "seat's transcript does not show it yet. confirmed: delivered. unverifiable: never seen in the transcript; " +
     "it may or may not have reached the seat, so read the seat's screen before sending again. failed: not delivered; the means line says so when nothing was sent, and " +
-    "--json names that failure in failureKind (draft-in-input, draft-in-composer, screen-holds-text, " +
-    "input-hidden, input-not-shown, launcher-not-asking; null for any other).",
+    "--json names that failure in failureKind (screen-holds-text, launcher-not-asking, and from an earlier daemon " +
+    "draft-in-input, draft-in-composer, input-hidden, input-not-shown; null for any other). While nothing was sent, " +
+    "waitsFor names what the message waits for (modal-held, draft-in-input, input-not-shown, launcher-busy and " +
+    "others; null for its turn alone).",
   type:
     "type sends raw input now, which is what a plain shell understands. " +
     "To queue a turn for an agent seat and follow its delivery, use send-message.",

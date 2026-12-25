@@ -168,21 +168,21 @@ async function runAnswerQuestion(
   };
 }
 
-function runPipeControl(context: PipeControlContext, args: PipeControlArguments): Promise<VerbReply> {
+async function runPipeControl(context: PipeControlContext, args: PipeControlArguments): Promise<VerbReply> {
   const parsedSeat = parseSeatName(args.seat);
   if (!parsedSeat.ok) {
-    return Promise.resolve({ kind: "refused", failure: invalidSeatNameFailure(args.seat) });
+    return { kind: "refused", failure: invalidSeatNameFailure(args.seat) };
   }
   const seat = parsedSeat.value;
   const target = context.features.seats.list().find((row) => row.seat === seat);
   if (target === undefined || target.hasExited || !context.features.seats.isAlive(seat)) {
-    return Promise.resolve({
+    return {
       kind: "refused",
       failure: { code: "UNKNOWN_SEAT", reason: `seat ${seat} is not running` },
-    });
+    };
   }
   if (!target.isPipe) {
-    return Promise.resolve({
+    return {
       kind: "reply",
       result: pipeControlResultOf({
         seat,
@@ -190,7 +190,17 @@ function runPipeControl(context: PipeControlContext, args: PipeControlArguments)
         status: "unsupported",
         reason: `seat ${seat} is not a pipe seat`,
       }),
-    });
+    };
+  }
+  // What the launcher can do is known only once it asks, as one that is starting or reconnecting soon does.
+  if (!(await context.features.seats.pipes.inputs.untilAsking(seat))) {
+    return {
+      kind: "refused",
+      failure: {
+        code: "BACKEND_DENIED",
+        reason: `the launcher of pipe seat ${seat} did not ask for input, so nothing was sent to it; try again once the session answers`,
+      },
+    };
   }
   if (args.action.kind === "setModel") {
     return runSetModel(context, target, {

@@ -37,6 +37,12 @@ export interface SeatClosing {
 }
 
 /** The outcomes the verb answers with `ok: true` and its `submitted` flag (`server/Dispatch.kt:990-996`). */
+/** The terminal, or a pipe seat's launcher, took nothing and the seat lives: nothing was sent, so a resend is safe. */
+export interface InputNotTaken {
+  readonly kind: "inputNotTaken";
+  readonly reason: string;
+}
+
 export interface SubmitReceiptOutcome extends SubmitOutcome {
   readonly kind: Exclude<SubmitOutcome["kind"], "seatGone" | "pasteMarkerInText">;
 }

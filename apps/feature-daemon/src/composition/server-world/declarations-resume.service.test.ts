@@ -13,6 +13,7 @@ import {
   newestOf,
   runningAdHoc,
   SETTLE_DEADLINE_MS,
+  seatNamed,
   storedBy,
   typedInto,
   WAKE_TEXT,
@@ -164,4 +165,42 @@ describe("restart waits for the killed seat's process to leave", () => {
     expect(launchesOf(world, "builder-a")).toHaveLength(1);
     expect(world.clock.monotonicMs() - startedAt).toBeGreaterThanOrEqual(SETTLE_DEADLINE_MS);
   });
+});
+
+describe("start and resume wait for a seat someone stopped", () => {
+  for (const verb of ["start", "resume"] as const) {
+    test(`${verb} right after a stop waits for the process to leave, then starts the seat once`, async () => {
+      const world = createMemoryFeatures({ isCapping: true });
+      world.declarations.declare({ seat: "builder-a", provider: "claude", workDir: "/x" });
+      const running = await runningAdHoc(world, "builder-a");
+      expect((await world.seats.kill(seatNamed("builder-a"))).ok).toBe(true);
+      expect(isAlive(world, "builder-a")).toBe(true);
+      world.clock.setTimer(EXIT_SEEN_AFTER_MS, () => running.exit({ code: 137, signal: "SIGKILL" }));
+
+      // The second ask waits beside the first, and finds the seat the first one started.
+      const asked = [
+        world.declarations[verb]({ seat: "builder-a" }),
+        world.declarations[verb]({ seat: "builder-a" }),
+      ];
+      const kinds = (await world.drive(Promise.all(asked))).map(kindOf);
+
+      expect(kinds.toSorted()).toEqual(["alreadyLive", "ok"]);
+      expect(launchesOf(world, "builder-a")).toHaveLength(2);
+      expect(isAlive(world, "builder-a")).toBe(true);
+    });
+
+    test(`${verb} says the seat did not leave when its stop never ends it, and starts nothing`, async () => {
+      const world = createMemoryFeatures({ isCapping: true });
+      world.declarations.declare({ seat: "builder-a", provider: "claude", workDir: "/x" });
+      await runningAdHoc(world, "builder-a");
+      await world.seats.kill(seatNamed("builder-a"));
+      const startedAt = world.clock.monotonicMs();
+
+      const result = await world.drive(world.declarations[verb]({ seat: "builder-a" }));
+
+      expect(result).toEqual(err({ kind: "launchFailed", reason: "seat builder-a did not exit after stop" }));
+      expect(launchesOf(world, "builder-a")).toHaveLength(1);
+      expect(world.clock.monotonicMs() - startedAt).toBeGreaterThanOrEqual(SETTLE_DEADLINE_MS);
+    });
+  }
 });

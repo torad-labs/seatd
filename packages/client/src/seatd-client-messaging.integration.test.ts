@@ -39,6 +39,7 @@ describe("a message queued", () => {
         lastCheck: undefined,
         route: "unknown",
         failureKind: "unknown",
+        waitsFor: "unknown",
       },
     });
 

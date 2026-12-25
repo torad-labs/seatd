@@ -2,7 +2,6 @@ import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { InputKind } from "#kernel/input-box.ts";
 import type { Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { StoredFailureKind } from "./delivery.types.ts";
 
 export type ScreenHash = number;
 
@@ -15,7 +14,18 @@ export interface SeatGone {
 export interface InputNotTaken {
   readonly kind: "inputNotTaken";
   readonly reason: string;
-  readonly failureKind?: StoredFailureKind | undefined;
+  /** Set when the launcher may take the line later, so the message waits instead of failing. */
+  readonly wait?: LauncherWait["wait"] | undefined;
+}
+
+/**
+ * Why a pipe seat's launcher takes no line now, though it may later. `launcher-busy`: another line waits in its slot,
+ * its program is being replaced, or it handed the line back until what runs before it is through, each of which ends.
+ * `launcher-not-asking`: it asks for no input, which may never end.
+ */
+export interface LauncherWait {
+  readonly wait: "launcher-busy" | "launcher-not-asking";
+  readonly reason: string;
 }
 
 export type SubmitFailure =
@@ -60,6 +70,8 @@ export interface SubmitPort {
    * lines (its profile's `pipeTurn`); `submit` then hands that line over. Absent means none does.
    */
   takesPipeTurns?(seat: SeatName): boolean;
+  /** Why the seat's launcher takes no line sent to `session` now though it may later. Absent means it always may. */
+  launcherWait?(seat: SeatName, session: EpisodeId | undefined): LauncherWait | undefined;
   /** True when the seat's frame currently shows a modal that should hold delivery (15-fleet-commands.md §4.5). Absent means never held. */
   isModalHeld?(seat: SeatName): boolean;
   /**
@@ -75,8 +87,8 @@ export interface SubmitPort {
    */
   holdsDraft?(seat: SeatName): boolean;
   /**
-   * What is read as the seat's input: its box, its composer, or its whole screen. It names the reason a row fails
-   * with when that input holds text. Absent means the box.
+   * What is read as the seat's input: its box, its composer, or its whole screen. It names what a row
+   * waits for when that input holds text. Absent means the box.
    */
   inputKind?(seat: SeatName): InputKind;
   /**

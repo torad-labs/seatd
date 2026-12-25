@@ -117,7 +117,7 @@ export interface ServerSeats {
   spawn(request: SpawnRequest, external?: ExternalLaunch): Promise<Result<SpawnedSeat, SpawnFailure>>;
   /** Pipe seats' launches, and what their callers report of the processes they started. */
   readonly pipes: PipeLaunches;
-  /** Whether the seat is a pipe seat, whose input is its caller's: write and submit refuse it. */
+  /** Whether the seat is a pipe seat, whose input is its caller's: write refuses it, and submit hands a turn to its launcher. */
   isPipeSeat(seat: SeatName): boolean;
   /** `options.beforeTyping` runs once the terminal is known to take the bytes, and before they go (`SeatService.write`). */
   write(seat: SeatName, bytes: Uint8Array, options?: WriteOptions): Result<void, SeatWriteFailure>;
@@ -133,6 +133,8 @@ export interface ServerSeats {
    * there was one. `stop` waits on it, so a seat still waiting for admission is stopped, not missed.
    */
   awaitSpawns(seat: SeatName): Promise<boolean>;
+  /** Waits while a stopped seat of this name is still ending, and says whether it ended in time. */
+  untilStopped(seat: SeatName): Promise<boolean>;
   list(): readonly SeatSummary[];
   isAlive(seat: SeatName): boolean;
   /** True while the seat is starting or running, and not being killed: when an attach token may be minted. */
@@ -236,6 +238,7 @@ export interface ServerMessaging {
   sendMessage(request: SendMessageRequest & WorkBoundSend): Result<SendReceipt, SendFailure>;
   deliveryStatus(messageId: string): StoredDelivery | undefined;
   waitDelivery: MessagingService["waitDelivery"];
+  readonly waitReasonOf: MessagingService["waitReasonOf"];
 }
 
 /** Whether the daemon knows a seat: it tracks the seat, live or exited, or holds a declaration for it. */

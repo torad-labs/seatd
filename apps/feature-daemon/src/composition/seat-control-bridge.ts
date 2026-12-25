@@ -182,6 +182,7 @@ export function createSeatControlBridge(deps: SeatControlBridgeDeps): SeatContro
       return err(killed.error);
     },
     isAlive: (seat: SeatName): boolean => seats.isAlive(seat),
+    isEnding: (seat: SeatName): boolean => seats.isAlive(seat) && !seats.isAttachable(seat),
     forgetExited: (seat: SeatName): boolean => seats.forgetExited(seat),
     isNameHeld: (seat: SeatName): boolean => seats.isNameHeld(seat),
     pidOf: (seat: SeatName): number | undefined => seats.summary(seat)?.pid,

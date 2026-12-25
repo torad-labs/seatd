@@ -128,6 +128,7 @@ describe("pipeReport", () => {
     const reports: readonly PipeReportArguments[] = [
       { ...owner, event: { kind: "started", pid: 4242 } },
       { ...owner, event: { kind: "replacing" }, replacement: 2 },
+      { ...owner, event: { kind: "replacing", keepsConversation: true }, replacement: 2 },
       { ...owner, event: { kind: "replaced", pid: 4343 }, replacement: 2 },
       { ...owner, event: { kind: "exited", code: 0, signal: undefined } },
     ];
@@ -135,6 +136,7 @@ describe("pipeReport", () => {
     expect(frames).toEqual([
       { ...owner, event: "started", pid: 4242 },
       { ...owner, event: "replacing", replacement: 2 },
+      { ...owner, event: "replacing", keepsConversation: true, replacement: 2 },
       { ...owner, event: "replaced", pid: 4343, replacement: 2 },
       { ...owner, event: "exited", code: 0, signal: null },
     ]);

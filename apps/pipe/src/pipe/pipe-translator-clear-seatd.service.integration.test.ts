@@ -22,7 +22,7 @@ import { replayedLinesMatch } from "./_pipe-switch-scene.ts";
  * running turn (32-pipe-seats.md section 2.1). It cannot go to the program before the clear, and the launcher cannot
  * keep it: seatd hands a seat one line at a time and hands it nothing else, a question's answer or a model change
  * among them, until the launcher says what became of the line. So the launcher hands it back unwritten, saying why,
- * and goes on asking; the sender may send it again, and once the clear has run it goes to the new conversation. It is
+ * and goes on asking; seatd keeps a message and offers it again, and once the clear has run it goes to the new conversation. It is
  * never read as a clear, whatever its words, so another session cannot clear this one.
  */
 
@@ -75,6 +75,8 @@ test("a line seatd puts in while a /clear waits is handed back unwritten, and th
       await Bun.sleep(PAUSE_FOR_LINE_MS);
       expect(host.started.length).toBe(SECOND);
       expect(inputOf(first)).not.toContain(PEER_UUID);
+      // A clear ends the conversation, so seatd is not told to keep what it holds for the program before it.
+      expect(daemon.reports().filter((event) => event.kind === "replacing")).toEqual([{ kind: "replacing" }]);
       fresh?.end({ code: 0, signal: undefined });
       expect(await running).toBe(0);
     },

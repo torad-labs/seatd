@@ -16,7 +16,7 @@ import type { SpawnRequest } from "./seat.types.ts";
 import { isRegisteringHeld, launchOf } from "./seat-pipe-launch.handler.ts";
 import type { PipeEvent, PipeLaunch, PipePlan } from "./seat-pipe-launch.port.ts";
 import { parsePlacement } from "./seat-placement.policy.ts";
-import { spawnFailureOf, workDirFailure } from "./seat-refusals.handler.ts";
+import { spawnFailureOf, stillEndingFailure, workDirFailure } from "./seat-refusals.handler.ts";
 
 /*
  * `pipeSpawn`, `pipeReport` and `pipeInput` (32-pipe-seats.md): a seat whose caller starts its process and keeps its input and
@@ -150,6 +150,9 @@ async function runPipeSpawn(context: PipeContext, args: PipeSpawnArguments): Pro
   if (!request.ok) {
     return { kind: "refused", failure: request.error };
   }
+  if (!(await seats.untilStopped(seat.value))) {
+    return { kind: "refused", failure: stillEndingFailure(seat.value) };
+  }
   const launch = await launchOf(seats.pipes, args, {
     seat: seat.value,
     requester: context.principal,
@@ -251,7 +254,7 @@ async function runPipeInput(context: PipeContext, args: PipeInputArguments): Pro
 
 /** What the pipe verbs run against: the seat service's spawn and its pipe launches, and the sessions' pending bypass. */
 export interface PipeVerbPorts {
-  readonly seats: Pick<SeatService, "spawn" | "pipes" | "awaitSpawns" | "isAlive">;
+  readonly seats: Pick<SeatService, "spawn" | "pipes" | "awaitSpawns" | "untilStopped" | "isAlive">;
   readonly firstLaunchBypass: FirstLaunchBypass;
 }
 

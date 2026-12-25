@@ -1,7 +1,7 @@
 import { transitionDelivery } from "./delivery.machine.ts";
-import { draftReasonOf, failureKindOf } from "./delivery.policy.ts";
+import { draftWaitOf } from "./delivery.policy.ts";
 import type { DeliveryState, StoredDelivery, StoredFailureKind } from "./delivery.types.ts";
-import type { MessagingState } from "./messaging-state.service.ts";
+import { type MessagingState, waitFor } from "./messaging-state.service.ts";
 import { isTooShortToMatch, keepsTranscript } from "./messaging-transcript.service.ts";
 
 /** What a submit answered for a row, which settles it in the outbox. */
@@ -41,11 +41,12 @@ function readScreenHasStyles(state: MessagingState, delivery: StoredDelivery): b
   }
 }
 
-/** Writes a row, and forgets its baseline file once the row can no longer be confirmed. */
+/** Writes a row, and forgets its baseline file and what it waited for once it can no longer be confirmed. */
 export function commit(state: MessagingState, next: StoredDelivery): void {
   state.repository.update(next);
   if (next.state === "confirmed" || next.state === "unverifiable" || next.state === "failed") {
     state.baselinePaths.delete(next.messageId);
+    state.waits.delete(next.messageId);
   }
 }
 
@@ -75,38 +76,49 @@ export function actuating(delivery: StoredDelivery): DeliveryState {
   return { kind: delivery.state };
 }
 
-/** Fails the row with `reason`; a queued row passes through `actuating` on the way, in the same write. */
-export function refuse(
+/**
+ * Notes that the row waits for the text its seat's input holds, and answers what it waits for and how long it has.
+ * Each wait logs once whether the screen carried any styles at all, never its words: on an unstyled screen a dim
+ * suggestion reads as a draft, and the log is what tells the two apart later.
+ */
+export function waitForText(
   state: MessagingState,
   delivery: StoredDelivery,
-  options: { readonly reason: string; readonly failureKind?: StoredFailureKind | undefined },
-): void {
-  const { reason, failureKind } = options;
-  // A row that fails waits for nothing more, so nothing kept in memory for its waits stays.
-  state.inputWaitSince.delete(delivery.messageId);
-  state.draftWaitSince.delete(delivery.messageId);
-  state.clearSinceHold.delete(delivery.messageId);
-  advance(state, delivery, {
-    to: transitionDelivery(actuating(delivery), { kind: "actuationRefused", reason }).state,
-    ...(failureKind !== undefined && { changes: { failureKind } }),
-  });
+): { readonly reason: ReturnType<typeof draftWaitOf>; readonly waitedMs: number } {
+  const reason = draftWaitOf(state.submit.inputKind?.(delivery.recipient));
+  if (state.waits.get(delivery.messageId)?.reason !== reason) {
+    state.logger?.info("a message waits for the text in its seat's input to go", {
+      messageId: delivery.messageId,
+      seat: delivery.recipient,
+      waitsFor: reason,
+      hasScreenStyles: readScreenHasStyles(state, delivery) ?? null,
+    });
+  }
+  return { reason, waitedMs: waitFor(state, delivery, reason) };
 }
 
 /**
- * Fails a row whose seat's input held text, recording whether the screen carried any styles at all (without screen
- * text) so an unstyled screen masquerading as a draft can be diagnosed from daemon records.
+ * Puts a row whose turn found it could not be sent now back in its queue. Its intent was
+ * written, but nothing was typed or handed over, so the next look may send it.
  */
-export function refuseForDraft(state: MessagingState, delivery: StoredDelivery): void {
-  const inputKind = state.submit.inputKind?.(delivery.recipient);
-  const hasScreenStyles = readScreenHasStyles(state, delivery);
-  const reason = draftReasonOf(inputKind, { hasScreenStyles });
-  refuse(state, delivery, { reason });
-  state.logger?.warn("delivery refused because the seat's input held text", {
-    messageId: delivery.messageId,
-    seat: delivery.recipient,
-    inputKind: inputKind ?? "box",
-    hasScreenStyles: hasScreenStyles ?? null,
-    failureKind: failureKindOf(reason),
+export function defer(state: MessagingState, ready: StoredDelivery): void {
+  advance(state, ready, {
+    to: transitionDelivery({ kind: "actuating" }, { kind: "actuationDeferred" }).state,
+  });
+}
+
+/** What a row fails with. */
+export interface RefuseOptions {
+  readonly reason: string;
+  readonly failureKind?: StoredFailureKind | undefined;
+}
+
+/** Fails the row with `reason`; a queued row passes through `actuating` on the way, in the same write. */
+export function refuse(state: MessagingState, delivery: StoredDelivery, options: RefuseOptions): void {
+  const { reason, failureKind } = options;
+  advance(state, delivery, {
+    to: transitionDelivery(actuating(delivery), { kind: "actuationRefused", reason }).state,
+    ...(failureKind !== undefined && { changes: { failureKind } }),
   });
 }
 

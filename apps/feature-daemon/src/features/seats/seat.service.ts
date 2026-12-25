@@ -65,7 +65,7 @@ import type {
   SpawnFailure,
 } from "./seat-service-deps.port.ts";
 import { sessionOfEpisode, sessionSentTo } from "./seat-session.service.ts";
-import { awaitSpawns, startSpawn } from "./seat-spawn.service.ts";
+import { startSpawn } from "./seat-spawn.service.ts";
 import { reportUnheldDefaults } from "./seat-spawn-scope.service.ts";
 import { scanSurvivors } from "./seat-survivors.service.ts";
 import {
@@ -77,6 +77,7 @@ import {
   seatInfoOf,
   setOutputLog,
 } from "./seat-tools.service.ts";
+import { type SeatWaits, seatWaits } from "./seat-waits.service.ts";
 
 interface OutputLogOptions {
   readonly maxBytes?: number | undefined;
@@ -142,7 +143,7 @@ export type {
 } from "./seat-service-deps.port.ts";
 export type { OutputLogRefusal, RespawnChange, RespawnFailure, SeatInfo } from "./seat-tools.service.ts";
 
-export interface SeatService {
+export interface SeatService extends SeatWaits {
   readonly isolation?: SeatIsolation | undefined;
   isIsolated?(seat: SeatName): boolean;
   stopIsolated?(seat: SeatName): Promise<boolean> | undefined;
@@ -193,14 +194,6 @@ export interface SeatService {
    */
   kill(seat: SeatName, episodeLabel?: string): Promise<Result<void, SeatGone | SeatRunsDaemon>>;
   killEpisode(episode: EpisodeId): Promise<EpisodeStop>;
-  /**
-   * Resolves once every spawn of this seat that was in flight when it was asked has answered, and
-   * says whether there was one. A spawn is in flight from its call to its answer. While it waits on
-   * its containment before admission the seat has no record, so a kill alone finds nothing to stop and the
-   * seat comes up after it. The wait lasts as long as those spawns do, which their own bounds limit
-   * (the survivor scan's timeout), and a spawn asked for later is not waited on.
-   */
-  awaitSpawns(seat: SeatName): Promise<boolean>;
   /**
    * Removes the row of a seat whose process has exited, which `list` still shows: a natural exit's tombstone, or a
    * dead pane kept on exit. A seat still running or still settling is left as it is. Says whether a row was removed.
@@ -346,7 +339,7 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
     signalLeader: (seat: SeatName, signal: string) => signalSeatLeader(core, { seat, signal }),
     kill: (seat: SeatName, episodeLabel?: string) => killSeat(core, { seat, episodeLabel }),
     killEpisode: (episode: EpisodeId) => killEpisode(core, episode),
-    awaitSpawns: (seat: SeatName) => awaitSpawns(core, seat),
+    ...seatWaits(core),
     forgetExited: (seat: SeatName) => forgetExitedSeat(core, seat),
     list: () => listSeats(core),
     summary: (seat: SeatName) => seatSummary(core, seat),

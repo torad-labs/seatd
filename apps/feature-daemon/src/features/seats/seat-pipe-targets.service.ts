@@ -1,6 +1,7 @@
 import type { PipeTarget } from "#kernel/pipe-target.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type {
+  BeginningOptions,
   PipeTargetLookup,
   PipeTargetSnapshot,
   ReplacementOptions,
@@ -31,7 +32,7 @@ interface TargetBook {
   isPending(seat: SeatName, token: string | undefined): boolean;
   pendingSince(seat: SeatName, token: string | undefined): number | undefined;
   adoptedReplace(seat: SeatName, token: string, options: ReplacementOptions): void;
-  beganReplace(seat: SeatName, token: string, options: ReplacementOptions): void;
+  beganReplace(seat: SeatName, token: string, options: BeginningOptions): void;
   endedReplace(seat: SeatName, token: string, options: ReplacementOptions): void;
   clearedReplace(seat: SeatName, token: string): void;
 }
@@ -67,8 +68,8 @@ function createTargetBook(now: () => number): TargetBook {
       pendingSinceIn(stateOf(seat, token)),
     adoptedReplace: (seat: SeatName, token: string, options: ReplacementOptions): void =>
       adoptedReplaceIn(stateFor(seat, token), options.replacement, now()),
-    beganReplace: (seat: SeatName, token: string, options: ReplacementOptions): void =>
-      beganReplaceIn(stateFor(seat, token), options.replacement, now()),
+    beganReplace: (seat: SeatName, token: string, options: BeginningOptions): void =>
+      beganReplaceIn(stateFor(seat, token), options, now()),
     endedReplace: (seat: SeatName, token: string, options: ReplacementOptions): void =>
       endedReplaceIn(stateFor(seat, token), options.replacement, now()),
     clearedReplace: (seat: SeatName, token: string): void => {

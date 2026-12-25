@@ -11,6 +11,7 @@ function meaningOf(input: Partial<Facts> & Pick<Facts, "state">): {
     attempts: 0,
     route: "terminal",
     failureKind: "unknown",
+    waitsFor: "unknown",
     recipient: "worker-1",
     ...input,
   });
@@ -87,6 +88,31 @@ describe("a message that was not typed", () => {
       expect(means).not.toMatch(TRAVEL_WORDS);
       expect(next).toBe("");
     }
+  });
+});
+
+describe("a message that waits", () => {
+  test("says nothing was sent, that it goes by itself, and never to send it again", () => {
+    for (const waitsFor of ["modal-held", "draft-in-input", "draft-in-composer", "input-not-shown"]) {
+      const { means, next } = meaningOf({ state: "queued", waitsFor });
+      expect(means, waitsFor).toContain("nothing was sent, and the message goes by itself");
+      expect(`${means} ${next}`, waitsFor).not.toContain("again");
+    }
+    for (const waitsFor of ["launcher-busy", "launcher-not-asking"]) {
+      const { means, next } = meaningOf({ state: "queued", route: "pipe", waitsFor });
+      expect(means, waitsFor).toContain("nothing was sent");
+      expect(next, waitsFor).toBe("");
+    }
+    expect(meaningOf({ state: "actuating", waitsFor: "modal-held" }).means).toContain("dialog");
+    expect(meaningOf({ state: "queued", waitsFor: "draft-in-input" }).next).toContain(
+      "seatd submit-draft worker-1",
+    );
+  });
+
+  test("a screen with no known input says the message fails if its text stays, and how to type instead", () => {
+    const { means, next } = meaningOf({ state: "queued", waitsFor: "screen-holds-text" });
+    expect(means).toContain("fails if the text stays");
+    expect(next).toContain("seatd type worker-1");
   });
 });
 

@@ -1,7 +1,7 @@
 import type { PipeTarget } from "#kernel/pipe-target.ts";
 import type { PipeMessage, PipeState } from "./pipe-queue-state.service.ts";
-import type { PipeMark, PipeWrite } from "./pipe-session.port.ts";
-import { emitStored, refuse } from "./turn-queue-answers.service.ts";
+import type { PipeLineWait, PipeMark, PipeWrite } from "./pipe-session.port.ts";
+import { emitStored, hold, refuse } from "./turn-queue-answers.service.ts";
 import { keep, keepOrLog } from "./turn-queue-store.service.ts";
 
 const ENTRY_FAILED = "entry-failed";
@@ -53,6 +53,36 @@ function errorReason(error: unknown): string {
   return "pipe send raised an error";
 }
 
+/** Holds the head and everything waiting behind it for what the head waits for. */
+function holdWaiting(state: PipeState, why: { readonly reason: string; readonly detail: string }): void {
+  for (const message of waitingOrder(state)) {
+    hold(state, message, why);
+  }
+}
+
+/**
+ * Puts back a message whose line the launcher did not take but may take later: nothing of it was written, so it waits
+ * and is offered again. What the launcher handed back goes in after what made it wait, so it is sent to whichever
+ * program runs then, as a message typed at the desk is.
+ */
+function putBack(
+  state: PipeState,
+  message: PipeMessage,
+  why: { readonly wait: PipeLineWait; readonly reason: string; readonly isHandedBack?: true | undefined },
+): void {
+  message.phase = "waiting";
+  message.status = "waiting";
+  message.write = "none";
+  message.handedAt = undefined;
+  if (why.isHandedBack === true) {
+    message.target = undefined;
+    message.targetGeneration = undefined;
+  }
+  // Stored even when its hold is the one it already had, so a restarted daemon offers it again.
+  keepOrLog(state, message);
+  holdWaiting(state, { reason: why.wait, detail: why.reason });
+}
+
 function settleSend(state: PipeState, message: PipeMessage, written: PipeWrite): boolean {
   const asker = message.nowAsker;
   message.nowAsker = undefined;
@@ -67,6 +97,12 @@ function settleSend(state: PipeState, message: PipeMessage, written: PipeWrite):
     keepOrLog(state, message);
     asker?.answer({ now: message.id, receipt: "done" });
     return true;
+  }
+  if (written.kind === "notTaken" && written.wait !== undefined) {
+    putBack(state, message, { ...written, wait: written.wait });
+    // A Send now that waits keeps its place ahead, as one asked of a message that was waiting does.
+    asker?.answer({ now: message.id, receipt: "done" });
+    return false;
   }
   const why = unwritten(written);
   const isStored = refuse(state, message, why);
@@ -130,39 +166,33 @@ function markHanded(state: PipeState, message: PipeMessage, mark: PipeMark): boo
   }
 }
 
-/** Resolves the target a message belongs to, waiting for its replacement generation to name one. */
+/**
+ * Finds the program an unhanded message is for: the one its generation runs now, which is a later one too when the
+ * launcher said the replacement goes on with the same conversation.
+ */
 function resolveTarget(state: PipeState, message: PipeMessage): "ready" | "waiting" | "gone" {
-  if (message.target !== undefined) {
+  if (message.targetGeneration === undefined) {
+    message.target ??= state.session.target?.(state.seat);
     return "ready";
   }
-  if (message.targetGeneration !== undefined) {
-    const resolved = state.session.targetForGeneration?.(state.seat, message.targetGeneration);
-    if (resolved === undefined || resolved.kind === "waiting") {
-      return "waiting";
-    }
-    if (resolved.kind === "gone") {
-      return "gone";
-    }
+  const resolved = state.session.targetForGeneration?.(state.seat, message.targetGeneration);
+  if (resolved === undefined || resolved.kind === "waiting") {
+    return "waiting";
+  }
+  if (resolved.kind === "gone") {
+    return "gone";
+  }
+  if (message.target === undefined || resolved.generation !== message.targetGeneration) {
     message.target = resolved.target;
-    message.targetGeneration = undefined;
-    return "ready";
+    message.targetGeneration = resolved.generation;
   }
-  message.target = state.session.target?.(state.seat);
   return "ready";
-}
-
-function refuseWaitingTarget(state: PipeState, message: PipeMessage): boolean {
-  const refusal = state.session.launcherRefusal?.(state.seat);
-  if (refusal === undefined) {
-    return false;
-  }
-  return settleSend(state, message, { kind: "notTaken", reason: refusal.reason });
 }
 
 async function sendOne(state: PipeState, message: PipeMessage): Promise<boolean> {
   const resolved = resolveTarget(state, message);
   if (resolved === "waiting") {
-    return refuseWaitingTarget(state, message);
+    return false;
   }
   if (resolved === "gone") {
     return settleSend(state, message, { kind: "notTaken", reason: "the original pipe program was replaced" });
@@ -210,4 +240,4 @@ async function sendOne(state: PipeState, message: PipeMessage): Promise<boolean>
   return isSettled;
 }
 
-export { sendOne, serially, unwritten, waitingOrder, writeWhileCurrent };
+export { holdWaiting, sendOne, serially, unwritten, waitingOrder, writeWhileCurrent };

@@ -706,31 +706,36 @@ seatd --json deliveryStatus "$message_id"
 
   | State | Means |
   |---|---|
-  | `queued` | Accepted and waiting for its turn at the seat. Nothing typed yet; it can still fail. |
+  | `queued` | Accepted and waiting: for its turn at the seat, or for what `waitsFor` names. Nothing typed yet; it can still fail. |
   | `actuating` | At the seat: being typed, or waiting for a dialog to close, for its input box to be drawn, or for text in its input to clear. |
   | `actuated` | Its turn at the seat is over. On the terminal route `attempts` 1 means Enter was pressed. 0 means seatd did not see the message entered: the paste was not seen in the input, or a daemon restart cut the turn short, so the text may sit unsent in the input, may have been taken, or may never have been typed; read the seat's screen before resending. The transcript does not show it yet: a busy program keeps a turn in its own queue. |
   | `confirmed` | Delivered: the seat's transcript shows it. The only state that means delivered. |
   | `unverifiable` | Never seen in the transcript within 180 s. It may have been read, wait in the program's queue, sit unsent in the seat's input, or, when a daemon restart cut its turn short, never have been typed. Read the seat's screen before resending. A native-channel `unverifiable` can later become `confirmed` — query the existing id rather than resending. |
-  | `failed` | Not delivered; `failureReason` says why in words. `failureKind` names the failures that sent the seat nothing (`draft-in-input`, `draft-in-composer`, `screen-holds-text`, `input-hidden`, `input-not-shown`, `launcher-not-asking`) and is `null` for every other, which may have sent something. Read `failureKind`, never the reason's words. |
+  | `failed` | Not delivered; `failureReason` says why in words. `failureKind` names the failures that sent the seat nothing (`screen-holds-text`, `launcher-not-asking`, and from an older daemon `draft-in-input`, `draft-in-composer`, `input-hidden`, `input-not-shown`) and is `null` for every other, which may have sent something. Read `failureKind`, never the reason's words. |
 - **A terminal message is typed only into an input seatd read as empty.** seatd never sends a key that clears or
   edits it. While it holds text (a draft someone is writing, a message the program moved back to its input, or one it
-  has not taken yet), no key is sent, the text stays exactly as it was, and the message waits where it is, with the
-  seat's later messages behind it. Text still there after the wait (`SEATD_DRAFT_WAIT_WINDOW_MS`, 20 s by default)
-  fails the message; text that appears between that wait and the message's own turn fails it sooner. The wait is one
-  stretch of the clock from the first look that found text, and the time a dialog covers the input counts: a message
-  fails on a draft only on a look that sees text there, at least that long after the first one that did. `failureKind`
-  says what held the text:
-  - `draft-in-input`: the input box the program's profile names. `seatd submit-draft SEAT` shows the text and
+  has not taken yet), a dialog is open or the input is not drawn, no key is sent, the text stays exactly as it was, and
+  the message waits where it is, with the seat's later messages behind it. It goes by itself once the input is free,
+  however long that takes. The row's `waitsFor` says what a message not sent yet waits for, and is `null` when it only
+  waits its turn or was sent:
+  - `draft-in-input`: text in the input box the program's profile names. `seatd submit-draft SEAT` shows the text and
     presses nothing, and submits it only when you then say so.
-  - `draft-in-composer`: the composer of a program that draws no box, such as Codex. `submit-draft` does not serve
-    these; `readScreen` shows the text.
+  - `draft-in-composer`: text in the composer of a program that draws no box, such as Codex. `submit-draft` does not
+    serve these; `readScreen` shows the text.
   - `screen-holds-text`: a program whose profile names neither. Its whole screen is read as its input, so any text
-    on it holds a message back and no draft is known to be there. `seatd type` types into such a seat as it is.
+    on it holds a message back and no draft is known to be there. This is the one input wait that ends: text still there
+    after `SEATD_DRAFT_WAIT_WINDOW_MS` (20 s by default) fails the message, with the same `failureKind`. `seatd type`
+    types into such a seat as it is.
+  - `modal-held`: a dialog is open; `modal-probe-failed`: the screen could not be read.
+  - `input-not-shown`: the input is not drawn.
+  - `launcher-busy`: a pipe seat's launcher takes another line first, or its session is switching models or clearing.
+  - `launcher-not-asking`: a pipe seat's launcher asks for no input. After `SEATD_INPUT_WAIT_WINDOW_MS` (60 s by
+    default) the message fails with the same `failureKind`.
+  - `seat-reconnecting`: a pipe seat's launcher has not reconnected to a restarted daemon yet.
 
-  An input that is not drawn at the message's turn fails it with `input-hidden`. The wait is not kept across a daemon
-  restart, which starts it again. What seatd cannot guarantee: it reads the input as the program has drawn it, so a
-  key someone typed that the program has not drawn yet is not seen, and is entered together with the message. The turn
-  inbox (`seatd inbox send`) waits for the input instead of failing. The row's `route` says how the message travels:
+  The waits with an end start again after a daemon restart. What seatd cannot guarantee: it reads the input as the
+  program has drawn it, so a key someone typed that the program has not drawn yet is not seen, and is entered together
+  with the message. The row's `route` says how the message travels:
   `terminal` (typed), `channel` (the program's own message channel) or `pipe` (a line to a pipe seat's program); it is
   `null` for a typed-route message whose seat is not running, which seatd cannot then tell from a pipe seat's. These
   messages are not in `seatd inbox pending`, which lists only the turn inbox.
@@ -809,8 +814,13 @@ no `stopTask` in it.
 Item receipts include `accepted` (with `ahead`), `held` (with a reason), `entering`, `entered`, `returned`, and finals
 `settled`, `unconfirmed`, `uncertain`, `handled-at-desk`, `cancelled` and `refused`; not every item produces every
 receipt. `entered` means the program began the message, not that it finished: a command the program runs itself with no
-turn, such as `/compact`, is entered as it starts, and a message sent while it runs is `held` until it is over. Control
-replies use `done` or `refused`. `send` normally returns on `accepted`; `--wait` returns on `entered`
+turn, such as `/compact`, is entered as it starts, and a message sent while it runs is `held` until it is over. A
+message to a pipe seat whose launcher cannot take it yet is `held` too, with `reason` `launcher-busy` (another line goes
+first, or the session is switching models or clearing) or `launcher-not-asking` (the launcher asks for no input, as
+while it reconnects), and goes in by itself once the launcher takes it. One sent before a model switch goes to the
+program that takes over.
+
+Control replies use `done` or `refused`. `send` normally returns on `accepted`; `--wait` returns on `entered`
 or an earlier final receipt, not on the agent's reply. A `now` promotion can be refused while the item stays queued.
 In `pending`, `count` counts non-final items while `messages` holds receipt records and can contain more entries.
 Cancelling a returned PTY item leaves its words in the input box. Disconnecting does not cancel a queued item. A daemon restart does not end a pipe item whose line was already handed to the program: the next daemon reads the program's transcript from where it stood before the line went and answers `entered`, `cancelled`, or `uncertain` if the transcript never shows the line, and it never sends the line again. Over

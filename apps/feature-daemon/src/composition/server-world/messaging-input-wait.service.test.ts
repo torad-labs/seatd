@@ -1,16 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { INPUT_NOT_SHOWN, INPUT_WAIT_WINDOW_MS } from "#features/messaging/delivery.policy.ts";
-import { accepted, createMessagingWorld } from "./_messaging-world.ts";
+import { accepted, createMessagingWorld, seatName, settle } from "./_messaging-world.ts";
 
-/** When a dialog shows over a program that is starting, and when it is answered. */
-const DIALOG = { shownAt: 1000, answeredAt: 15_000 } as const;
+/** Far longer than any wait of the daemon's own. */
+const AN_HOUR_MS = 3_600_000;
 
 // A message sent to a claude seat whose program has just started, before it draws its input box: on November 17
 // a writer seat was sent its task the moment it started, the closed loop cleared an input that was not drawn
 // yet, never saw it empty, and failed the message two seconds later, before Claude Code could take it.
 
 describe("a message to a seat whose program has not drawn its input box yet", () => {
-  test("only the seat still missing its box at the deadline fails; the other queues run in order", async () => {
+  test("waits for as long as the box is away and goes once it is drawn; the other queues run in order", async () => {
     const world = await createMessagingWorld(["builder-a", "builder-b", "builder-c"]);
     world.terminal("builder-a").startUp();
     world.terminal("builder-c").startUp();
@@ -24,7 +23,7 @@ describe("a message to a seat whose program has not drawn its input box yet", ()
     expect(world.outbox.get(second.messageId)?.state).toBe("queued");
     expect(world.outbox.get(other.messageId)?.state).toBe("actuated");
 
-    world.clock.advance(INPUT_WAIT_WINDOW_MS - 1);
+    world.clock.advance(AN_HOUR_MS);
     await world.pumpThrough();
     expect(world.outbox.get(first.messageId)?.state).toBe("queued");
     expect(world.typed("builder-a")).toBe("");
@@ -39,36 +38,17 @@ describe("a message to a seat whose program has not drawn its input box yet", ()
       "builder-a: host: second",
     ]);
 
-    world.clock.advance(1);
-    await world.pumpThrough();
-    expect(world.outbox.get(absent.messageId)).toMatchObject({
-      state: "failed",
-      failureReason: INPUT_NOT_SHOWN,
-    });
+    // The seat still without its box waits on, and a seat that ends settles its message.
+    const waiting = world.messaging.deliveryStatus(absent.messageId);
+    if (waiting === undefined) {
+      throw new Error("the outbox lost the message");
+    }
+    expect(waiting.state).toBe("queued");
+    expect(world.messaging.waitReasonOf(waiting)).toBe("input-not-shown");
     expect(world.typed("builder-c")).toBe("");
-  });
-});
-
-describe("a dialog over a program that has not drawn its input box yet", () => {
-  test("counts the time a dialog shows: a box still away on a look after the window fails the message", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
-    const terminal = world.terminal("builder-a");
-    terminal.startUp();
-    const sent = accepted(world.messaging, { recipient: "builder-a", text: "your task" });
+    await world.features.seats.kill(seatName("builder-c"));
+    await settle();
     await world.pumpThrough();
-
-    world.clock.advance(DIALOG.shownAt);
-    terminal.showModal();
-    await world.pumpThrough();
-    world.clock.advance(DIALOG.answeredAt - DIALOG.shownAt);
-    terminal.clearModal();
-    await world.pumpThrough();
-    expect(world.outbox.get(sent.messageId)?.state).toBe("actuating");
-
-    world.clock.advance(INPUT_WAIT_WINDOW_MS - DIALOG.answeredAt);
-    await world.pumpThrough();
-    expect(world.outbox.get(sent.messageId)?.state).toBe("failed");
-    expect(world.outbox.get(sent.messageId)?.failureReason).toBe(INPUT_NOT_SHOWN);
-    expect(world.typed("builder-a")).toBe("");
+    expect(world.outbox.get(absent.messageId)).toMatchObject({ state: "failed", failureReason: "seat gone" });
   });
 });

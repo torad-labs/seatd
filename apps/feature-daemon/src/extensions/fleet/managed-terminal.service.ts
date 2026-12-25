@@ -122,11 +122,7 @@ function unbound(reason: string): TerminalTurnReading {
 
 /** Whether no key of a failed message reached the terminal, so that offering it again says nothing twice. */
 function isUntyped(deps: ManagedDeps, sent: StoredDelivery): boolean {
-  const { failureKind, failureReason, holdReason } = sent;
-  if (holdReason !== undefined && failureReason === holdReason) {
-    return true;
-  }
-  return (failureKind ?? deps.failureKindOf(failureReason)) !== null;
+  return (sent.failureKind ?? deps.failureKindOf(sent.failureReason)) !== null;
 }
 
 /** What became of one message sent to a terminal seat. `unbound`: no record will ever say, so nothing may be claimed. */

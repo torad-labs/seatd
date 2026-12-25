@@ -3,6 +3,7 @@ import type { PipeTarget } from "#kernel/pipe-target.ts";
 import { ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type {
+  BeginningOptions,
   PipeAsk,
   PipeTakeResult,
   PipeTargetLookup,
@@ -55,7 +56,7 @@ interface AskWaiters {
     token: string,
     options: { readonly replacement?: number | undefined },
   ): void;
-  beganReplacing(seat: SeatName, token: string, options: { readonly replacement?: number | undefined }): void;
+  beganReplacing(seat: SeatName, token: string, options: BeginningOptions): void;
   endedReplacing(seat: SeatName, token: string, options: { readonly replacement?: number | undefined }): void;
   clearedReplacing(seat: SeatName, token: string): void;
   hasAsked(seat: SeatName, token: string): boolean;
@@ -202,11 +203,7 @@ function targetWaitersOf(
         retireAskingIn(ctx, seat, token);
       }
     },
-    beganReplacing: (
-      seat: SeatName,
-      token: string,
-      options: { readonly replacement?: number | undefined },
-    ): void => {
+    beganReplacing: (seat: SeatName, token: string, options: BeginningOptions): void => {
       targets.beganReplace(seat, token, options);
       retireAskingIn(ctx, seat, token);
     },

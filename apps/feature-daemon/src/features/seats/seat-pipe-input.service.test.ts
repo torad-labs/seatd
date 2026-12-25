@@ -93,7 +93,7 @@ test("a paused launcher times out for one offer, then refuses immediately once g
   world.advance(1);
   expect(await offered).toMatchObject({
     kind: "notTaken",
-    failureKind: "launcher-not-asking",
+    wait: "launcher-not-asking",
     reason: expect.stringContaining("within"),
   });
   world.advance(PIPE_GONE_AFTER_MS - PIPE_TAKE_WINDOW_MS);
@@ -102,7 +102,7 @@ test("a paused launcher times out for one offer, then refuses immediately once g
   expect(world.inputs.isReady(seat)).toBe(false);
   expect(await world.inputs.offer(seat, LINE, SENT)).toMatchObject({
     kind: "notTaken",
-    failureKind: "launcher-not-asking",
+    wait: "launcher-not-asking",
     reason: expect.stringContaining("has not asked"),
   });
 });
@@ -111,7 +111,7 @@ test("only an asking launcher can take a line; a lost handoff replays unchanged 
   const world = lanes();
   expect(await world.inputs.offer(seat, LINE, SENT)).toMatchObject({
     kind: "notTaken",
-    failureKind: "launcher-not-asking",
+    wait: "launcher-not-asking",
     reason: "the seat's launcher has never asked for input, so it carries none",
   });
   const asking = ask(world);
@@ -144,7 +144,7 @@ test("a new session never gets the line of the one before it, nor one sent to th
     // The launcher's ask settles first: handed the line, it fails here at once rather than waiting out a write.
     expect(await asked, String(session)).toEqual({ ok: true, value: undefined });
     expect(await stray, String(session)).toMatchObject({ kind: "notTaken" });
-    expect(await stray, String(session)).not.toHaveProperty("failureKind");
+    expect(await stray, String(session)).not.toHaveProperty("wait");
   }
 });
 
@@ -188,7 +188,7 @@ test("an unwritten line returns its own reason and never blocks the next handoff
     value: undefined,
   });
   expect(await failed).toMatchObject({ kind: "notTaken" });
-  expect(await failed).not.toHaveProperty("failureKind");
+  expect(await failed).not.toHaveProperty("wait");
   const retry = ask(world);
   const offered = world.inputs.offer(seat, LINE, SENT);
   const handed = await lineOf(retry);
@@ -202,7 +202,7 @@ test("an unwritten line returns its own reason and never blocks the next handoff
       unwrittenReason: why,
     }),
   ).toEqual({ ok: true, value: undefined });
-  expect(await offered).toEqual({ kind: "notTaken", reason: why, isHandedBack: true });
+  expect(await offered).toEqual({ kind: "notTaken", reason: why, isHandedBack: true, wait: "launcher-busy" });
   const askingAgain = ask(world);
   const next = world.inputs.offer(seat, LINE, SENT);
   const again = await lineOf(askingAgain);

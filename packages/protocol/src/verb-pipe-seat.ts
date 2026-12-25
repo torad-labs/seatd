@@ -236,7 +236,7 @@ function pipeReportArgumentsOf(args: PipeReportArguments): JsonObject {
     return { ...head, reason: event.reason };
   }
   if (event.kind === "replacing") {
-    return head;
+    return { ...head, ...(event.keepsConversation === true && { keepsConversation: true }) };
   }
   return { ...head, code: event.code ?? null, signal: event.signal ?? null };
 }

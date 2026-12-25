@@ -1,19 +1,20 @@
 import type { SeatName } from "#kernel/seat-name.ts";
-import { INPUT_NOT_SHOWN } from "./delivery.policy.ts";
-import type { HoldReason, StoredDelivery } from "./delivery.types.ts";
+import { SCREEN_HOLDS_TEXT } from "./delivery.policy.ts";
+import type { HoldReason, StoredDelivery, WaitReason } from "./delivery.types.ts";
 import type { MessageChannelOutcome } from "./message-channel.port.ts";
 import { deliverOverChannel, holdNative, prepareChannel } from "./messaging-channel.service.ts";
-import { actuating, advance, refuse, refuseForDraft } from "./messaging-outbox.service.ts";
+import { actuating, advance, type RefuseOptions, refuse, waitForText } from "./messaging-outbox.service.ts";
 import { paste } from "./messaging-paste.service.ts";
-import { isCurrentRecipient, type MessagingState } from "./messaging-state.service.ts";
+import { isCurrentRecipient, type MessagingState, waitFor } from "./messaging-state.service.ts";
 import { baselineBeforePaste, baselineChanges } from "./messaging-transcript.service.ts";
+import type { LauncherWait } from "./submit.port.ts";
 
 /** Where a row's turn at its seat left it: still before its paste (held, or as the store had it), or past it. */
 type TurnOutcome = "waiting" | "passed";
 
 /**
- * What the pre-paste gates decided: paste the row (its intent now written), hold it for a modal, leave it as
- * the store has it because no paste may start now, or it is settled already.
+ * What the pre-paste gates decided: paste the row (its intent now written), leave it waiting because no paste may
+ * start now, or it is settled already.
  */
 type Gated =
   | {
@@ -21,11 +22,7 @@ type Gated =
       readonly row: StoredDelivery;
       send?(): Promise<MessageChannelOutcome>;
     }
-  | { readonly kind: "paused" }
-  | HoldVerdict;
-
-/** What holding a row for a modal came to: it waits held, or its hold gave up and settled it. */
-type HoldVerdict = { readonly kind: "held" } | { readonly kind: "settled" };
+  | Waited;
 
 /** What the modal probe saw: a clear frame, a modal, or a frame it could not read. */
 type ModalProbe =
@@ -53,83 +50,73 @@ function holdCauseOf(probe: { readonly kind: "modal" | "failed" }): HoldReason {
   return "modal-probe-failed";
 }
 
-/**
- * Holds the paste while a modal shows (15-fleet-commands.md §4.5): stamp the first hold, give up 20 s after it.
- * A probe that saw the modal decides the reason for the rest of the hold; failed probes alone give up with
- * `modal-probe-failed`. The stamp is written only when the hold starts or its reason changes.
- */
-function holdOrGiveUp(state: MessagingState, delivery: StoredDelivery, cause: HoldReason): HoldVerdict {
-  const now = state.clock.now();
-  // A row whose frame was clear of modals since its last hold is held anew: the first hold's start no longer times
-  // this modal. A wait on the row's input keeps its own start, so a draft that stays still fails the row in its
-  // window however many modals come and go.
-  const isNewHold = state.clearSinceHold.delete(delivery.messageId);
-  let heldAt = delivery.heldAt ?? now;
-  let holdReason: HoldReason = cause;
-  if (isNewHold) {
-    heldAt = now;
-  } else if (delivery.holdReason === "modal-held") {
-    holdReason = "modal-held";
-  }
-  if (now - heldAt >= state.modalHoldWindowMs) {
-    refuse(state, delivery, { reason: holdReason });
-    return { kind: "settled" };
-  }
-  if (delivery.state !== "actuating" || delivery.heldAt !== heldAt || delivery.holdReason !== holdReason) {
-    advance(state, delivery, { to: actuating(delivery), changes: { heldAt, holdReason, updatedAt: now } });
-  }
-  return { kind: "held" };
+/** What a gate that keeps a row from its paste came to: the row waits on, or it is settled failed. */
+type Waited = { readonly kind: "settled" } | Paused;
+
+interface Paused {
+  readonly kind: "paused";
 }
 
 /**
- * Waits for the seat's program to draw its input box (15-fleet-commands.md §4.5). A program that has just started
- * draws none for a few seconds, and the closed loop would look for an input that is not there yet, see it never
- * empty and fail the row before the program could take it. So the row is left as the store has it, nothing
- * written or typed, and looked at again next cycle, until the box shows or this daemon has found it missing for
- * the window; then it fails with nothing pasted, and a resend is safe.
+ * Holds the paste for as long as a modal shows (15-fleet-commands.md §4.5): it closes when someone answers it, and
+ * the row goes on the first clear frame. The stamp is written when the hold starts or its reason changes, and is
+ * the stored proof that nothing was pasted.
  */
-function waitForInput(state: MessagingState, row: StoredDelivery, reason = INPUT_NOT_SHOWN): Waited {
-  return waitOrRefuse(state, row, {
-    since: state.inputWaitSince,
-    windowMs: state.inputWaitWindowMs,
-    onTimeout: (): void => refuse(state, row, { reason }),
-  });
+function holdForModal(state: MessagingState, delivery: StoredDelivery, holdReason: HoldReason): Paused {
+  waitFor(state, delivery, holdReason);
+  if (delivery.holdReason !== holdReason) {
+    const now = state.clock.now();
+    advance(state, delivery, {
+      to: actuating(delivery),
+      changes: { heldAt: delivery.heldAt ?? now, holdReason, updatedAt: now },
+    });
+  }
+  return { kind: "paused" };
 }
 
 /**
- * Waits for an input that holds text to empty. The text is a draft someone is writing, a message the program moved
- * back to its input, or the message before this one that a busy program has not taken yet, and no key that would
- * clear it is ever sent. So the row is left as the store has it, nothing written or typed, and looked at again next
- * cycle, until the input is empty, or holds text on a look made once the window has passed since this daemon first
- * found text in it; then it fails with nothing pasted and that text as it was, and a resend is safe once the input
- * is empty. The window is one stretch of the clock from that first look: the time a modal covers the input counts,
- * so the wait has one end whatever shows over the input, and the row fails only on a look that sees text there.
+ * Waits for an input that holds text to empty, however long it takes: the text is a draft someone is writing, a
+ * message the program moved back to its input, or the message before this one that a busy program has not taken yet,
+ * and no key that would clear it is ever sent. A program whose profile names neither a box nor a composer has its
+ * whole screen read as its input, so nothing says its text will ever go: there the row fails after the window, and
+ * the failure says how to type into such a seat.
  */
 function waitForDraft(state: MessagingState, row: StoredDelivery): Waited {
-  return waitOrRefuse(state, row, {
-    since: state.draftWaitSince,
-    windowMs: state.draftWaitWindowMs,
-    onTimeout: (): void => refuseForDraft(state, row),
-  });
-}
-
-/** What a wait before the paste came to: the row waits on, or its window ran out and it is settled failed. */
-type Waited = { readonly kind: "settled" } | { readonly kind: "paused" };
-
-/** One look of a wait kept in memory: `onTimeout` runs once the row has waited the window, and it waits on until then. */
-function waitOrRefuse(
-  state: MessagingState,
-  row: StoredDelivery,
-  wait: { readonly since: Map<string, number>; readonly windowMs: number; onTimeout(): void },
-): Waited {
-  const now = state.clock.now();
-  const since = wait.since.get(row.messageId) ?? now;
-  if (now - since >= wait.windowMs) {
-    wait.since.delete(row.messageId);
-    wait.onTimeout();
+  const { reason, waitedMs } = waitForText(state, row);
+  if (reason === "screen-holds-text" && waitedMs >= state.draftWaitWindowMs) {
+    refuse(state, row, { reason: SCREEN_HOLDS_TEXT });
     return { kind: "settled" };
   }
-  wait.since.set(row.messageId, since);
+  return { kind: "paused" };
+}
+
+/** One look of a wait that has an end, since what it waits for may never come: past the window the row fails. */
+function waitWithin(
+  state: MessagingState,
+  row: StoredDelivery,
+  wait: { readonly reason: WaitReason; readonly windowMs: number; readonly failure: RefuseOptions },
+): Waited {
+  if (waitFor(state, row, wait.reason) < wait.windowMs) {
+    return { kind: "paused" };
+  }
+  refuse(state, row, wait.failure);
+  return { kind: "settled" };
+}
+
+/**
+ * Waits for a pipe seat's launcher to take the turn. Another line in its slot, a program being replaced and a line it
+ * handed back each end by themselves, so the row waits as long as they last. A launcher that has stopped asking may
+ * never ask again, as when its program's input closed, so that wait has an end.
+ */
+function waitForLauncher(state: MessagingState, row: StoredDelivery, refusal: LauncherWait): Waited {
+  if (refusal.wait === "launcher-not-asking") {
+    return waitWithin(state, row, {
+      reason: refusal.wait,
+      windowMs: state.inputWaitWindowMs,
+      failure: { reason: refusal.reason, failureKind: refusal.wait },
+    });
+  }
+  waitFor(state, row, refusal.wait);
   return { kind: "paused" };
 }
 
@@ -145,7 +132,7 @@ function waitOrRefuse(
  * keeps the baseline the row has. A message too short to match reads no file here either.
  */
 function writeIntent(state: MessagingState, delivery: StoredDelivery): StoredDelivery {
-  state.inputWaitSince.delete(delivery.messageId);
+  state.waits.delete(delivery.messageId);
   const current = baselineBeforePaste(state, delivery);
   const ready = advance(state, delivery, {
     to: actuating(delivery),
@@ -180,6 +167,19 @@ function passNative(state: MessagingState, row: StoredDelivery): Gated {
   return { kind: "ready", row: writeIntent(state, targeted), send: prepared.send };
 }
 
+/** A person's turn to a pipe seat goes to its launcher as a line, once the launcher can take one. */
+function passPipe(state: MessagingState, row: StoredDelivery): Gated {
+  if (state.submit.takesPipeTurns?.(row.recipient) !== true) {
+    refuse(state, row, { reason: "pipe seat: its input belongs to the program that started it" });
+    return { kind: "settled" };
+  }
+  const refusal = state.submit.launcherWait?.(row.recipient, row.recipientSession);
+  if (refusal !== undefined) {
+    return waitForLauncher(state, row, refusal);
+  }
+  return { kind: "ready", row: writeIntent(state, row) };
+}
+
 /**
  * Everything before the paste, in the seat's turn. A probe that cannot read the frame cannot show it clear of
  * a modal, so the paste waits as it would for one; the probe's error joins the cycle's failures, so it is logged.
@@ -195,7 +195,11 @@ function passGates(state: MessagingState, row: StoredDelivery, failures: unknown
     row.recipientEpisode !== undefined &&
     state.submit.isReconnecting?.(row.recipient, row.recipientEpisode) === true
   ) {
-    return waitForInput(state, row, "seat gone");
+    return waitWithin(state, row, {
+      reason: "seat-reconnecting",
+      windowMs: state.inputWaitWindowMs,
+      failure: { reason: "seat gone" },
+    });
   }
   if (!isCurrentRecipient(state.submit, row)) {
     refuse(state, row, { reason: "seat gone" });
@@ -205,11 +209,7 @@ function passGates(state: MessagingState, row: StoredDelivery, failures: unknown
     return passNative(state, row);
   }
   if (state.submit.isPipeSeat?.(row.recipient) === true) {
-    if (state.submit.takesPipeTurns?.(row.recipient) === true) {
-      return { kind: "ready", row: writeIntent(state, row) };
-    }
-    refuse(state, row, { reason: "pipe seat: its input belongs to the program that started it" });
-    return { kind: "settled" };
+    return passPipe(state, row);
   }
   if (state.submit.isShellSeat(row.recipient)) {
     refuse(state, row, { reason: "shell seat: submit types and executes" });
@@ -220,24 +220,17 @@ function passGates(state: MessagingState, row: StoredDelivery, failures: unknown
     failures.push(probe.error);
   }
   if (probe.kind !== "clear") {
-    return holdOrGiveUp(state, row, holdCauseOf(probe));
-  }
-  if (row.heldAt !== undefined) {
-    state.clearSinceHold.add(row.messageId);
+    return holdForModal(state, row, holdCauseOf(probe));
   }
   if (!(state.submit.isInputShown?.(row.recipient) ?? true)) {
-    return waitForInput(state, row);
+    // Nothing was typed, and a program slow to start draws its box when it can: a seat that ends settles the row.
+    waitFor(state, row, "input-not-shown");
+    return { kind: "paused" };
   }
-  state.inputWaitSince.delete(row.messageId);
   if (state.submit.holdsDraft?.(row.recipient) === true) {
     return waitForDraft(state, row);
   }
-  state.draftWaitSince.delete(row.messageId);
-  const ready = writeIntent(state, row);
-  // Dropped only once the intent is written: a write that throws leaves the row held, and a modal that shows next
-  // must still find that its frame was clear.
-  state.clearSinceHold.delete(row.messageId);
-  return { kind: "ready", row: ready };
+  return { kind: "ready", row: writeIntent(state, row) };
 }
 
 /**
@@ -257,7 +250,7 @@ function takeTurn(state: MessagingState, row: StoredDelivery, failures: unknown[
     failures.push(error);
     return Promise.resolve("waiting");
   }
-  if (gated.kind === "held" || gated.kind === "paused") {
+  if (gated.kind === "paused") {
     return Promise.resolve("waiting");
   }
   if (gated.kind === "settled") {

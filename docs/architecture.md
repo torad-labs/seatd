@@ -78,6 +78,10 @@ flowchart LR
   (`pipeModelSwitches`), without spawning or adopting a seat. A standalone launcher rereads its
   map. Older daemons supply only launch-time routes. A route change does not move a running
   conversation until a model is selected.
+  What seatd still holds for a seat when a switch replaces its program goes to the program that takes over: the
+  launcher's `replacing` report carries `keepsConversation` for a switch and leaves it out for a clear, which ends the
+  conversation the message was sent to. A launcher that takes no line yet keeps nothing: seatd holds the message and
+  offers it again once the launcher asks.
   A switch waits until the running program has finished the messages it was given. The program says so
   itself for each message, and a launcher still waiting for one while the program is idle asks it
   something harmless: the answer comes after everything written before it, so a message not heard of

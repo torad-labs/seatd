@@ -169,6 +169,10 @@ const INBOX_HOLD = {
   boxNotShown: "box-not-shown",
   /** A pipe seat's message its program holds in its queue while a turn runs (34-seat-inbox.md section 14). */
   queuedMidTurn: "queued-mid-turn",
+  /** The seat's launcher takes another line first, or its session is switching or clearing. */
+  launcherBusy: "launcher-busy",
+  /** The seat's launcher asks for no input, as while it reconnects. The message goes once it asks again. */
+  launcherNotAsking: "launcher-not-asking",
 } as const;
 
 /** Why a message, or a line, was refused. An open set. */

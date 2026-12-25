@@ -1,12 +1,19 @@
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
 import { pipeTurnLine } from "#features/harnesses/pipe-turn.policy.ts";
-import type { SubmitPort } from "#features/messaging/submit.port.ts";
+import type {
+  InputNotTaken,
+  LauncherWait,
+  SubmitPort,
+  SubmitReceipt,
+} from "#features/messaging/submit.port.ts";
 import type { SeatService } from "#features/seats/seat.service.ts";
 import type { PipeInputs } from "#features/seats/seat-pipe-input.service.ts";
 import type { SubmitService } from "#features/submit/submit.service.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
-import { err, ok } from "#kernel/result.ts";
+import { err, ok, type Result } from "#kernel/result.ts";
+import type { SeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
+import type { ServerSubmit } from "#server/feature-ports.port.ts";
 
 /** A pipe seat has no screen, so its submit has no frame to hash. */
 const NO_SCREEN_HASH = 0;
@@ -23,7 +30,7 @@ interface SubmitChoice {
 /**
  * A person's own turn to a pipe seat (32-pipe-seats.md): the line its program reads as one, from its profile's
  * `pipeTurn`, handed to its launcher to write between its caller's lines. A line the launcher never took reached
- * nothing, so the row fails and a resend is safe. A line it took may have been read, written or not, so the
+ * nothing: it waits when the launcher may take it later (`wait`), and fails when it never can. A line it took may have been read, written or not, so the
  * transcript decides, as it does for a paste: a line is never `submitted`, which would let a short one stand
  * confirmed with no transcript to show it.
  */
@@ -34,7 +41,7 @@ async function submitPipeTurn(
   },
   seat: SeatName,
   input: { readonly text: string; readonly session: EpisodeId | undefined },
-): ReturnType<SubmitPort["submit"]> {
+): Promise<Result<SubmitReceipt, InputNotTaken>> {
   const { text, session } = input;
   const turn = deps.harnessOf(seat)?.pipeTurn;
   if (turn === undefined) {
@@ -45,7 +52,7 @@ async function submitPipeTurn(
     return err({
       kind: "inputNotTaken",
       reason: `pipe seat: ${offered.reason}`,
-      ...(offered.failureKind !== undefined && { failureKind: offered.failureKind }),
+      wait: offered.wait,
     });
   }
   // Written to the program's input is not read by it, so it is never `submitted`: only the transcript says it was read.
@@ -68,9 +75,58 @@ function submitTo(
   return choice.submit.submitInHeldTurn(seat, turn.text, turn.sent);
 }
 
+/**
+ * The submit verb's submit. A pipe seat has no screen to type into, so its turn goes in as `send-message` sends one:
+ * the line its program reads as a person's own, once its launcher asks for input. A line the launcher wrote is
+ * `submitted`, and one it took and never confirmed is not, as an Enter whose input was never seen to clear.
+ */
+function createServerSubmit(
+  choice: SubmitChoice & {
+    readonly submit: Pick<SubmitService, "submit">;
+    readonly seatInput: SeatInputGate;
+  },
+): ServerSubmit {
+  const { inputs } = choice.seats.pipes;
+  return {
+    submit: (seat: SeatName, text: string): ReturnType<ServerSubmit["submit"]> => {
+      if (!choice.seats.isPipeSeat(seat)) {
+        return choice.submit.submit(seat, text);
+      }
+      return choice.seatInput.exclusive(seat, async (): ReturnType<ServerSubmit["submit"]> => {
+        await inputs.untilAsking(seat);
+        const handed = await submitPipeTurn({ inputs, harnessOf: choice.harnessOf }, seat, {
+          text,
+          session: inputs.sessionOf(seat),
+        });
+        if (!handed.ok) {
+          return handed;
+        }
+        const { outcome, screenHash } = handed.value;
+        if (outcome.kind === "written") {
+          return ok({ outcome: { kind: "submitted", attempts: outcome.attempts }, screenHash });
+        }
+        return ok({ outcome: { kind: "inputNeverCleared", attempts: outcome.attempts }, screenHash });
+      });
+    },
+  };
+}
+
 /** Whether the seat is a pipe seat whose program's profile names the line it reads as a person's own turn. */
 function takesPipeTurns(choice: SubmitChoice, seat: SeatName): boolean {
   return choice.seats.isPipeSeat(seat) && choice.harnessOf(seat)?.pipeTurn !== undefined;
 }
 
-export { submitPipeTurn, submitTo, takesPipeTurns };
+/** Why a pipe seat's launcher takes no turn sent to `session` now, though it may later. */
+function launcherWaitOf(
+  inputs: Pick<PipeInputs, "refusalOf">,
+  seat: SeatName,
+  session: EpisodeId | undefined,
+): LauncherWait | undefined {
+  const refusal = inputs.refusalOf(seat, { session });
+  if (refusal?.wait === undefined) {
+    return undefined;
+  }
+  return { wait: refusal.wait, reason: `pipe seat: ${refusal.reason}` };
+}
+
+export { createServerSubmit, launcherWaitOf, submitPipeTurn, submitTo, takesPipeTurns };

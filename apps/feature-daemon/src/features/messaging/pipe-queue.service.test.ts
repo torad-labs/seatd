@@ -109,17 +109,73 @@ test("a message held until the turn ends runs as the next turn, entered once", a
   expect(world.session.ran()).toEqual(["next"]);
 });
 
-test("a launcher that takes nothing refuses a line; a later one waits for daemon readiness", async () => {
+test("lines a launcher does not take wait in order, say why once, and go in once it takes them", async () => {
+  for (const [mode, reason] of [
+    ["notTaken", "launcher-not-asking"],
+    ["handedBack", "launcher-busy"],
+  ] as const) {
+    const world = pipeQueueWorld();
+    const caller = world.listener();
+    world.session.setLauncher(mode);
+    await world.send(message("m1", "first"), caller);
+    await world.send(message("m2", "second"), caller);
+    const waited = 100;
+    await world.tick(waited);
+    expect(caller.heldOf("m1"), mode).toEqual([expect.objectContaining({ reason })]);
+    expect(caller.heldOf("m2"), mode).toEqual([expect.objectContaining({ reason })]);
+    expect(world.session.written(), mode).toEqual([]);
+
+    world.session.setLauncher("written");
+    world.session.startTurn();
+    await world.tick();
+    world.session.endTurn();
+    world.session.endTurn();
+    await world.tick(2);
+    expect(world.session.ran(), mode).toEqual(["first", "second"]);
+    for (const id of ["m1", "m2"]) {
+      expect(caller.receiptsOf(id).slice(-2), `${mode} ${id}`).toEqual(["entered", "settled"]);
+    }
+  }
+});
+
+test("a line waiting for its launcher can be cancelled, sent now, or ended by its seat", async () => {
   const world = pipeQueueWorld();
   const caller = world.listener();
   world.session.setLauncher("notTaken");
+  await world.send(message("m1", "never mind"), caller);
+  await world.send(message("m2", "later"), caller);
+  await world.send(message("m3", "sooner"), caller);
+
+  const actor = world.listener();
+  await world.send({ kind: "cancel", id: "m1" }, actor);
+  await world.send({ kind: "now", id: "m3" }, actor);
+  expect(actor.heard).toEqual([
+    { cancel: "m1", receipt: "done" },
+    { now: "m3", receipt: "done" },
+  ]);
+  world.session.setLauncher("written");
+  await world.tick();
+  world.session.endTurn();
+  await world.tick();
+  expect(world.session.ran()).toEqual(["sooner", "later"]);
+
+  world.session.setLauncher("notTaken");
+  await world.send(message("m4", "too late"), caller);
+  world.queue.seatEnded("seat-gone");
+  expect(caller.heard.at(-1)).toMatchObject({ id: "m4", receipt: "refused", reason: "seat-gone" });
+});
+
+test("a program whose input closed for good refuses a line; a later one waits for daemon readiness", async () => {
+  const world = pipeQueueWorld();
+  const caller = world.listener();
+  world.session.setLauncher("inputClosed");
   await world.send(message("m1", "lost"), caller);
 
   expect(caller.heard.at(-1)).toEqual({
     id: "m1",
     receipt: "refused",
     reason: "entry-failed",
-    detail: "the seat's launcher has never asked for input, so it carries none",
+    detail: "the program's input closed before the line went in",
   });
   expect(world.session.written()).toEqual([]);
 

@@ -9,7 +9,7 @@ import type {
   PipeWatch,
   PipeWrite,
 } from "./pipe-session.port.ts";
-import { answerOf, wrote } from "./pipe-session-launcher.memory.ts";
+import { answerOf, launcherRefusalOf, wrote } from "./pipe-session-launcher.memory.ts";
 import type {
   LauncherMode,
   PipeSessionMemoryControls,
@@ -169,6 +169,7 @@ function portOf(state: SessionState): PipeSession {
     target: (): PipeTarget | undefined => state.target,
     isTargetPending: (): boolean => state.isTargetPending,
     isReady: (): boolean => state.hasLauncherAsked,
+    launcherRefusal: () => launcherRefusalOf(state),
     interrupt: (): Promise<PipeWrite> => Promise.resolve(interrupt(state)),
     running: (): readonly string[] => [...state.tools],
     detach: (_seat: SeatName, toolUse: string): Promise<PipeWrite> => Promise.resolve(detach(state, toolUse)),

@@ -94,6 +94,8 @@ export interface SeatControl {
    * until its scope is proven empty after the exit.
    */
   isAlive(seat: SeatName): boolean;
+  /** Whether the seat was told to stop and its process exit is still to be seen. */
+  isEnding(seat: SeatName): boolean;
   /** True while a live seat or a spawn awaiting admission holds this name. */
   isNameHeld(seat: SeatName): boolean;
   /**

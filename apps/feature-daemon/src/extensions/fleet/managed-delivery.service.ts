@@ -142,6 +142,7 @@ async function statusReply(deps: ManagedDeps, store: TaskStore, saved: ManagedDe
     lastCheck: null,
     route: "pipe",
     failureKind: null,
+    waitsFor: null,
   });
 }
 function deliveryStatus(deps: ManagedDeps, caller: Principal, id: string): Promise<Reply> | undefined {

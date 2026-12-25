@@ -7,6 +7,8 @@ interface DeliveryFacts {
   readonly route: string;
   /** The kind the daemon gave a failure that sent the seat no key; anything else is ground for no claim. */
   readonly failureKind: string;
+  /** What a message not sent yet waits for; anything else is ground for no claim. */
+  readonly waitsFor: string;
   readonly recipient: string;
 }
 
@@ -25,7 +27,7 @@ function only(means: string): DeliveryMeaning {
   return { means, next: undefined };
 }
 
-/** What seatd saw of a draft that failed a message: text at the look that began the wait and at the one that ended it. */
+/** What an earlier daemon saw of a draft that failed a message: text at the look that began the wait and at the one that ended it. */
 const DRAFT_STAYED =
   "nothing was typed: the seat's input held text when the wait for it began and still held text when it ended, and that text was left as it is";
 
@@ -57,6 +59,50 @@ function failedMeaning(row: DeliveryFacts): DeliveryMeaning {
     default:
       // Any other failure may have left text in the seat, and only the daemon's reason says what happened.
       return NO_MEANING;
+  }
+}
+
+const NOTHING_SENT = "nothing was sent, and the message goes by itself";
+
+/** What a message not sent yet waits for, and what lets it go sooner. Undefined for one that waits only its turn. */
+function waitingMeaning(row: DeliveryFacts): DeliveryMeaning | undefined {
+  switch (row.waitsFor) {
+    case "modal-held":
+      return {
+        means: `the seat shows a dialog: ${NOTHING_SENT} once someone answers it`,
+        next: `seatd read-screen ${row.recipient} shows the dialog`,
+      };
+    case "modal-probe-failed":
+      return only(`the seat's screen could not be read: ${NOTHING_SENT} once it can be`);
+    case "draft-in-input":
+      return {
+        means: `the seat's input holds text someone may be writing, which is left as it is: ${NOTHING_SENT} once the input is empty`,
+        next: `seatd submit-draft ${row.recipient} shows that text and presses nothing`,
+      };
+    case "draft-in-composer":
+      return {
+        means: `the seat's input holds text someone may be writing, which is left as it is: ${NOTHING_SENT} once the input is empty`,
+        next: `seatd read-screen ${row.recipient} shows that text`,
+      };
+    case "screen-holds-text":
+      return {
+        means:
+          "seatd knows no input box for this seat's program, so it types a message only into an empty screen: nothing was sent, and the message fails if the text stays",
+        next: `seatd type ${row.recipient} types into the seat as it is, with no delivery verdict`,
+      };
+    case "input-not-shown":
+      return only(`the seat's program has not drawn its input: ${NOTHING_SENT} once it has`);
+    case "launcher-busy":
+      return only(
+        `the session is switching or clearing, or takes another line first: ${NOTHING_SENT} once that is through`,
+      );
+    case "launcher-not-asking":
+    case "seat-reconnecting":
+      return only(
+        "the seat's launcher is not connected or asks for no input: nothing was sent, and the message goes once it asks again, or fails if it does not",
+      );
+    default:
+      return undefined;
   }
 }
 
@@ -136,8 +182,11 @@ function inFlightMeaning(row: DeliveryFacts): DeliveryMeaning {
 export function deliveryMeaning(row: DeliveryFacts): DeliveryMeaning {
   switch (row.state) {
     case "queued":
-      return only("accepted and waiting for its turn at the seat; nothing sent to it yet");
+      return (
+        waitingMeaning(row) ?? only("accepted and waiting for its turn at the seat; nothing sent to it yet")
+      );
     case "actuating":
+      return waitingMeaning(row) ?? inFlightMeaning(row);
     case "actuated":
     case "unverifiable":
       return inFlightMeaning(row);

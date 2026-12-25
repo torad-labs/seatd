@@ -51,6 +51,7 @@ import { verbHandlersOf } from "./daemon-blocks.ts";
 import type { FleetGraph } from "./daemon-fleet.ts";
 import type { SeatsGraph } from "./daemon-seats.ts";
 import type { ResumeDrained } from "./drained-seats.ts";
+import { createServerSubmit } from "./pipe-turn-submit.ts";
 import { createScreenStateClassifier } from "./screen-state-bridge.ts";
 import { type SeatDoneParts, seatDoneOf } from "./seat-done.ts";
 import { submitsMovingWork } from "./seat-done-submits.ts";
@@ -155,7 +156,7 @@ export interface FeaturePortsParts {
   readonly journal: JournalRepository;
   readonly seatsGraph: Pick<
     SeatsGraph,
-    "seats" | "screens" | "submit" | "draftSubmit" | "events" | "seatChanges" | "harnessOf"
+    "seats" | "seatInput" | "screens" | "submit" | "draftSubmit" | "events" | "seatChanges" | "harnessOf"
   >;
   readonly harnesses: HarnessCatalog;
   readonly fleet: FleetGraph;
@@ -193,6 +194,7 @@ export interface FeaturePortsParts {
 export function featurePortsOf(parts: FeaturePortsParts): FeaturePorts {
   const { seatsGraph, fleet } = parts;
   const seats = createServerSeats(seatsGraph.seats, parts);
+  const submits = { submit: createServerSubmit(seatsGraph), draftSubmit: seatsGraph.draftSubmit };
   const gated = seatDoneOf(parts.done, { seats, messaging: fleet.messaging, clock: parts.clock });
   const services: FeatureServices = {
     names: parts.names,
@@ -208,7 +210,7 @@ export function featurePortsOf(parts: FeaturePortsParts): FeaturePorts {
       watch: seatsGraph.seatChanges.watch,
       hasCommittedRun: seatsGraph.seatChanges.hasCommittedRun,
     },
-    ...submitsMovingWork({ results: parts.done?.results, seats }, seatsGraph),
+    ...submitsMovingWork({ results: parts.done?.results, seats }, submits),
     events: seatsGraph.events,
     daemon: createServerDaemon(parts.daemon),
     attribution: createServerAttribution({ journal: parts.journal }),

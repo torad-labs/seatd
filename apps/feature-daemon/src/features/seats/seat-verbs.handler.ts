@@ -20,6 +20,7 @@ import {
   inputRefusedFailure,
   pipeSeatFailure,
   spawnFailureOf,
+  stillEndingFailure,
   unknownSignalFailure,
   writeEncodingFailure,
 } from "./seat-refusals.handler.ts";
@@ -126,7 +127,11 @@ async function runSpawn(context: SeatContext, args: SpawnArguments): Promise<Ver
   if (!request.ok) {
     return request.reply;
   }
-  const spawned = await context.features.seats.spawn(request.value);
+  const { seats } = context.features;
+  if (!(await seats.untilStopped(request.value.seat))) {
+    return { kind: "refused", failure: stillEndingFailure(request.value.seat) };
+  }
+  const spawned = await seats.spawn(request.value);
   if (!spawned.ok) {
     return { kind: "refused", failure: spawnFailureOf(spawned.error) };
   }
@@ -226,7 +231,16 @@ function runAlive(context: SeatContext, args: SeatArguments): Promise<VerbReply>
 interface SeatVerbPorts extends SeatListPorts {
   readonly seats: Pick<
     SeatService,
-    "spawn" | "write" | "signal" | "kill" | "killEpisode" | "list" | "isAlive" | "liveEpisode" | "isPipeSeat"
+    | "spawn"
+    | "untilStopped"
+    | "write"
+    | "signal"
+    | "kill"
+    | "killEpisode"
+    | "list"
+    | "isAlive"
+    | "liveEpisode"
+    | "isPipeSeat"
   >;
   readonly attribution: {
     recordAttachWrite(request: {

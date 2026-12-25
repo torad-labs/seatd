@@ -102,9 +102,14 @@ function reportStart(
 function reportReplacing(
   running: Running,
   deps: Pick<ReportDeps, "replacements">,
-  sent: { readonly seat: SeatName; readonly token: string; readonly replacement?: number | undefined },
+  sent: {
+    readonly seat: SeatName;
+    readonly token: string;
+    readonly replacement?: number | undefined;
+    readonly keepsConversation?: true | undefined;
+  },
 ): Result<void, string> {
-  const { seat, token, replacement } = sent;
+  const { seat, token, replacement, keepsConversation } = sent;
   if (replacement !== undefined && replacement < running.replacement) {
     return ok();
   }
@@ -114,7 +119,7 @@ function reportReplacing(
     running.isReplacing = false;
     deps.replacements?.cleared(seat, token);
   });
-  deps.replacements?.began(seat, token, { replacement });
+  deps.replacements?.began(seat, token, { replacement, keepsConversation });
   return ok();
 }
 
@@ -141,7 +146,12 @@ function reportReplaced(
     return err(deps.killed.refusalOf({ seat, token, pid: event.pid }) ?? unknown);
   }
   if (event.kind === "replacing") {
-    return reportReplacing(running, deps, { seat, token, replacement });
+    return reportReplacing(running, deps, {
+      seat,
+      token,
+      replacement,
+      keepsConversation: event.keepsConversation,
+    });
   }
   if (replacement !== undefined && replacement < running.replacement) {
     return ok();

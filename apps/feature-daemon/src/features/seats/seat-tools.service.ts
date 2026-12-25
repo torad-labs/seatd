@@ -16,12 +16,7 @@ import { launchFactsOf } from "./seat-queries.service.ts";
 import type { SeatLaunchFacts, SpawnedSeat, SpawnFailure } from "./seat-service-deps.port.ts";
 import { awaitSpawns, startSpawn } from "./seat-spawn.service.ts";
 import { exitOf, pidOf, seatGone, seatRunsDaemon } from "./seat-state-view.policy.ts";
-
-/**
- * How long a respawn waits for the seat it ends to settle: a scoped seat's stop may be retried 5 times 2 s apart
- * by default (`SeatLimits.scopeStops`), and this leaves twice that.
- */
-const RESPAWN_END_DEADLINE_MS = 20_000;
+import { waitUntilEnded } from "./seat-waits.service.ts";
 
 /** The label key the core reads, which a respawned generation does not take over: each episode names its own. */
 const EPISODE_LABEL_KEY = "episodeLabel";
@@ -41,33 +36,6 @@ function infoStateOf(state: SeatState): SeatInfo["state"] | undefined {
     default:
       return undefined;
   }
-}
-
-function hasEnded(core: SeatCore, seat: SeatName): boolean {
-  const kind = core.deps.registry.get(seat)?.state.kind;
-  return kind === undefined || kind === "settled";
-}
-
-/** Resolves true once the seat is gone or settled, false when the deadline passes first (a stuck scope). */
-function waitUntilEnded(core: SeatCore, seat: SeatName): Promise<boolean> {
-  if (hasEnded(core, seat)) {
-    return Promise.resolve(true);
-  }
-  const { clock } = core.deps;
-  const { promise, resolve } = Promise.withResolvers<boolean>();
-  const finish = (isEnded: boolean): void => {
-    core.settleWaiters.delete(check);
-    clock.clearTimer(timer);
-    resolve(isEnded);
-  };
-  const check = (): void => {
-    if (hasEnded(core, seat)) {
-      finish(true);
-    }
-  };
-  const timer = clock.setTimer(RESPAWN_END_DEADLINE_MS, (): void => finish(false));
-  core.settleWaiters.add(check);
-  return promise;
 }
 
 /** Ends the seat's current generation, if it runs, and waits for it to settle. */

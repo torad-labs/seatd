@@ -83,21 +83,43 @@ function recordedWarnings(
  */
 export const REAP_DEADLINE_MS = 10_000;
 
-/** Resolves true once the killed generation is no longer alive, false when it still is at the deadline. */
+/** Waits until the killed generation is no longer alive; refused when it still is at the deadline. */
 export async function waitUntilReaped(
   state: DeclarationsState,
   seat: SeatName,
   options: { readonly deadline: number; readonly pid: number | undefined },
-): Promise<boolean> {
+): Promise<Result<void, DeclarationsFailure>> {
   // The killed generation is reaped once the seat is not alive, or once what is alive is another generation, one
   // someone else started after the exit, which the start that follows refuses as it stands.
   while (state.seats.isAlive(seat) && state.seats.pidOf(seat) === options.pid) {
     if (state.clock.monotonicMs() >= options.deadline) {
-      return false;
+      return err({ kind: "launchFailed", reason: `seat ${seat} did not exit after stop` });
     }
     await pause(state.clock);
   }
-  return true;
+  return ok();
+}
+
+/**
+ * Lets a start or resume of `seat` go on once nothing runs under it. A seat someone stopped is alive until its process
+ * exit is seen, so its end is waited for, as a restart waits for its own; a seat that runs refuses. Answers the
+ * deadline the start that follows waits to.
+ */
+export async function waitUntilStartable(
+  state: DeclarationsState,
+  seat: SeatName,
+): Promise<Result<number, DeclarationsFailure>> {
+  const deadline = state.clock.monotonicMs() + REAP_DEADLINE_MS;
+  if (state.seats.isEnding(seat)) {
+    const reaped = await waitUntilReaped(state, seat, { deadline, pid: state.seats.pidOf(seat) });
+    if (!reaped.ok) {
+      return reaped;
+    }
+  }
+  if (state.seats.isAlive(seat)) {
+    return err({ kind: "alreadyLive", seat });
+  }
+  return ok(deadline);
 }
 
 /**

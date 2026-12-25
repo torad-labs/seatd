@@ -6,6 +6,7 @@ import {
   sendWake,
   startWhenSettled,
   waitUntilReaped,
+  waitUntilStartable,
 } from "./declarations-admission.service.ts";
 import { admissionFailure, type DeclarationsFailure } from "./declarations-failure.service.ts";
 import { plannedLaunch, resumeLaunch } from "./declarations-launch.service.ts";
@@ -89,8 +90,11 @@ async function stopForRestart(
     }
   }
   const deadline = state.clock.monotonicMs() + REAP_DEADLINE_MS;
-  if (isLive && !(await waitUntilReaped(state, seat, { deadline, pid }))) {
-    return err({ kind: "launchFailed", reason: `seat ${seat} did not exit after stop` });
+  if (isLive) {
+    const reaped = await waitUntilReaped(state, seat, { deadline, pid });
+    if (!reaped.ok) {
+      return reaped;
+    }
   }
   return ok(deadline);
 }
@@ -104,8 +108,9 @@ export async function resume(
     return found;
   }
   const { seat, existing } = found.value;
-  if (state.seats.isAlive(seat)) {
-    return err({ kind: "alreadyLive", seat });
+  const startable = await waitUntilStartable(state, seat);
+  if (!startable.ok) {
+    return startable;
   }
 
   const planned = resumeLaunch(state, existing, { requestedSessionId: input.sessionId, mode: "resume" });
@@ -124,7 +129,7 @@ export async function resume(
   }
 
   const result = await startWhenSettled(state, seat, {
-    deadline: state.clock.monotonicMs() + REAP_DEADLINE_MS,
+    deadline: startable.value,
     launchFrom: plannedLaunch(planned.value, "resume"),
   });
   if (!result.ok) {

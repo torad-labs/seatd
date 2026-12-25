@@ -109,8 +109,8 @@ turn peer work into a user turn, type around a refusal or send a second copy ove
   still fail at the seat: send with `--wait` (exit 0 only once the seat's transcript shows it) or read
   `seatd deliveryStatus <id>` before you count on it. `confirmed` proves delivery, not execution.
 - A message is typed only into an input seatd read as empty. While the input holds text, nothing is typed, that text
-  is left as it is and the message waits; after 20 s it fails, and `deliveryStatus` says nothing was typed and what to
-  do next. The text may be someone's unfinished turn or an earlier message the program moved back, so read it before
+  is left as it is and the message waits until the input is free; `deliveryStatus` says what it waits for (`waitsFor`).
+  Do not send it again. The text may be someone's unfinished turn or an earlier message the program moved back, so read it before
   you decide whether it should go: `seatd submit-draft <seat>` shows it and presses nothing where the program draws an
   input box (Claude Code), and `seatd readScreen <seat>` shows it elsewhere (Codex).
 - `seatd type <seat> --paste --enter -` with the text on stdin: type text into the terminal as it is, keeping its

@@ -2,7 +2,7 @@ import { parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { DISCARDED_SESSION_ID_WARNING, type StoredDeclaration } from "./declaration.types.ts";
-import { REAP_DEADLINE_MS, sendWake, startWhenSettled } from "./declarations-admission.service.ts";
+import { sendWake, startWhenSettled, waitUntilStartable } from "./declarations-admission.service.ts";
 import { endpointStartRefusal, providerFieldsKept, takesEndpoint } from "./declarations-endpoint.service.ts";
 import { admissionFailure, type DeclarationsFailure } from "./declarations-failure.service.ts";
 import { freshLaunchFrom } from "./declarations-launch.service.ts";
@@ -129,7 +129,7 @@ function startedRow(
   };
 }
 
-/** The row a start launches from, refused while the row cannot start or the seat is live. */
+/** The row a start launches from, refused while the row cannot start. */
 function prepareStart(
   state: DeclarationsState,
   seat: SeatName,
@@ -144,13 +144,6 @@ function prepareStart(
   // A profile can describe an endpoint variable without requiring an endpoint or a prior declaration.
   const harness = state.harnesses.harnessOf(provider);
   const isEndpointTaken = harness !== undefined && takesEndpoint(harness);
-
-  // A live seat is refused before anything is stored, as a malformed field is above. Past these
-  // checks the supplied fields are stored before the spawn (§2.3), so a start the seat service
-  // refuses, at capacity for instance, still leaves them for the next start.
-  if (state.seats.isAlive(seat)) {
-    return err({ kind: "alreadyLive", seat });
-  }
 
   const declaration = startedRow(input, basis.value, { isEndpointTaken, now: state.clock.now() });
   const refusal = endpointStartRefusal(declaration, harness);
@@ -186,6 +179,13 @@ export async function start(
   }
   const seat = seatResult.value;
 
+  // A live seat is refused before anything is stored, as a malformed field is above. Past these
+  // checks the supplied fields are stored before the spawn (§2.3), so a start the seat service
+  // refuses, at capacity for instance, still leaves them for the next start.
+  const startable = await waitUntilStartable(state, seat);
+  if (!startable.ok) {
+    return startable;
+  }
   const prepared = prepareStart(state, seat, input);
   if (!prepared.ok) {
     return prepared;
@@ -199,7 +199,7 @@ export async function start(
   // The seat starts from its row, as recover starts it: a row re-declared while the seat waits
   // to be admitted starts as it then stands, and is woken as what it then runs (§2.3, §3.3).
   const result = await startWhenSettled(state, seat, {
-    deadline: state.clock.monotonicMs() + REAP_DEADLINE_MS,
+    deadline: startable.value,
     launchFrom: freshLaunchFrom(state),
   });
   if (!result.ok) {

@@ -49,7 +49,7 @@ export interface PipeMessage extends AnsweredMessage {
   uuid: string;
   /** The child this line was first offered to, including any UUID-cancel capability. */
   target: PipeTarget | undefined;
-  /** The replacement generation whose fresh target this line waits for, while no target was ready yet. */
+  /** The replacement generation this line was admitted under, which says which program may take it. */
   targetGeneration: number | undefined;
   phase: PipePhase;
   /** It goes, or went again, ahead of the running turn. */
@@ -99,7 +99,7 @@ export interface PipeState extends PipeQueueDeps, AnsweringState {
   isDirty: boolean;
   isEnded: boolean;
   isDetached: boolean;
-  /** A new or restored queue cannot hand off its first line until the launcher has asked for input. */
+  /** Until then, a launcher that has not asked for input may just be starting, or registering again. */
   readonly launcherWaitUntil: number;
   /** Every line goes to the launcher one at a time, since it takes one line of a seat at a time. */
   writing: Promise<unknown>;

@@ -10,7 +10,8 @@ type PipeReportEvent =
   | { readonly kind: "started"; readonly pid: number }
   | { readonly kind: "failed"; readonly reason: string }
   | { readonly kind: "exited"; readonly code: number | undefined; readonly signal: string | undefined }
-  | { readonly kind: "replacing" }
+  /** `keepsConversation`: the program that comes goes on with the same conversation, as after a model switch. */
+  | { readonly kind: "replacing"; readonly keepsConversation?: true }
   | { readonly kind: "replaced"; readonly pid: number };
 
 interface PipeReportArguments {
@@ -79,7 +80,7 @@ function parsePipeReportEvent(fields: JsonObject): ParseResult<PipeReportEvent> 
     return parseExited(fields);
   }
   if (event.value === "replacing") {
-    return ok({ kind: "replacing" });
+    return ok({ kind: "replacing", ...(fields.keepsConversation === true && { keepsConversation: true }) });
   }
   return malformed(`unknown pipeReport event: ${event.value}`);
 }

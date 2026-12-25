@@ -59,8 +59,11 @@ type PipeEvent =
   | { readonly kind: "started"; readonly pid: number }
   | { readonly kind: "failed"; readonly reason: string }
   | { readonly kind: "exited"; readonly exit: SeatExit }
-  /** The caller is swapping the model's program under the seat; the old leader's absence is not the seat's exit. */
-  | { readonly kind: "replacing" }
+  /**
+   * The caller is swapping the model's program under the seat; the old leader's absence is not the seat's exit.
+   * `keepsConversation`: the program that comes goes on with the conversation of the one before.
+   */
+  | { readonly kind: "replacing"; readonly keepsConversation?: true }
   /** The program now running under the seat, by its pid. */
   | { readonly kind: "replaced"; readonly pid: number };
 
