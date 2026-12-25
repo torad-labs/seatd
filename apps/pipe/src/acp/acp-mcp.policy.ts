@@ -20,9 +20,9 @@ import type { OwnMcpServer } from "./acp-mcp-status.types.ts";
 
 // External config becomes `agy`'s registrations; environment values and headers are never logged.
 
-/** The names and texts in `spec`'s map `key`, none when it has no such map; undefined when it holds anything else. */
+/** The names and texts in `spec`'s map `key`, none when it has no such map or null; undefined when it holds anything else. */
 function pairsOf(spec: JsonRecord, key: string): readonly NameValuePair[] | undefined {
-  if (spec[key] === undefined) {
+  if (spec[key] === undefined || spec[key] === null) {
     return [];
   }
   const record = recordField(spec, key);
@@ -39,9 +39,9 @@ function pairsOf(spec: JsonRecord, key: string): readonly NameValuePair[] | unde
   return pairs;
 }
 
-/** The texts in `spec`'s list `key`, none when it has no such list; undefined when it holds anything else. */
+/** The texts in `spec`'s list `key`, none when it has no such list or null; undefined when it holds anything else. */
 function textsOf(spec: JsonRecord, key: string): readonly string[] | undefined {
-  if (spec[key] !== undefined && !Array.isArray(spec[key])) {
+  if (spec[key] !== undefined && spec[key] !== null && !Array.isArray(spec[key])) {
     return undefined;
   }
   const texts: string[] = [];

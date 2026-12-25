@@ -123,6 +123,21 @@ test("merges inline --mcp-config servers such as splice-peers unless already in 
   expect(variadic.mcpConfigs).toEqual([inline, '{"mcpServers":{}}']);
 });
 
+test("a server whose arguments, environment or headers are null is one that gives none", () => {
+  const parsed = parseInitializeMcpRequest({
+    subtype: "mcp_set_servers",
+    servers: {
+      local: { command: "/bin/mcp", args: null, env: null },
+      remote: { type: "http", url: "https://mcp.example.test", headers: null },
+    },
+  });
+  expect(parsed.errors).toEqual({});
+  expect(parsed.external).toEqual([
+    { name: "local", command: "/bin/mcp", args: [], env: [] },
+    { name: "remote", type: "http", url: "https://mcp.example.test", headers: [] },
+  ]);
+});
+
 const TOKEN = "test-token-never-said";
 
 test.each<readonly [name: string, entry: JsonValue, reason: string]>([
