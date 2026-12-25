@@ -17,7 +17,8 @@ import { type PipeTimer, SYSTEM_TIMER, within } from "./pipe-timer.service.ts";
  * it, the turn's `result`, or the program being replaced ends it, and an answer still queued for a program that
  * was replaced is never written to the one that took its place. A subagent's prompt, which names it (`agent_id`),
  * is not the turn's: one in the background goes on past the turn's `result` and waits for its answer there, and the
- * program cancels the prompt of one that is stopped. Whether an answer is still wanted is decided at the
+ * program cancels the prompt of one that is stopped. Nor is one the program asks while no turn runs, as the Codex
+ * translator asks whether to restart Codex: the turns that come and go meanwhile leave it open. Whether an answer is still wanted is decided at the
  * moment it would be written, and an answer that cannot be written in time is never written later.
  */
 
@@ -35,13 +36,13 @@ interface QuestionTracker {
 }
 
 /** An open permission request, observed only. */
-type Approval = Pick<PendingQuestion, "toolUseId" | "isAgents">;
+type Approval = Pick<PendingQuestion, "toolUseId" | "isTurns">;
 
 interface TrackerState {
   readonly bridge: Pick<DesktopStartSession, "isJsonRecord" | "recordField" | "stringField" | "wireObject">;
   readonly frames: Pick<DesktopTurnFrames, "controlCancelRequest">;
   readonly stdout: Pick<StdoutRelay, "insertLine">;
-  readonly openTurn: Pick<OpenTurnWatch, "clearProgramRequest">;
+  readonly openTurn: Pick<OpenTurnWatch, "clearProgramRequest" | "hasTurnStarted">;
   readonly pending: Map<string, PendingQuestion>;
   readonly approvals: Map<string, Approval>;
   /** Prompts of the running program answered here, whose racing Desktop reply is dropped. */
@@ -64,11 +65,11 @@ function clearPrompts(state: TrackerState): void {
   state.approvals.clear();
 }
 
-/** The turn ended, and with it what it asked. What a subagent asked still waits. */
+/** The turn ended, and with it what it asked. What a subagent asked, or was asked between turns, still waits. */
 function endTurnPrompts(state: TrackerState): void {
   for (const prompts of [state.pending, state.approvals]) {
-    for (const [requestId, { isAgents }] of prompts) {
-      if (!isAgents) {
+    for (const [requestId, { isTurns }] of prompts) {
+      if (isTurns) {
         prompts.delete(requestId);
       }
     }
@@ -86,7 +87,7 @@ function observePermission(state: TrackerState, frame: SeatFrame, requestId: str
     return;
   }
   const toolUseId = bridge.stringField(request, "tool_use_id") ?? "";
-  const isAgents = bridge.stringField(request, "agent_id") !== undefined;
+  const isTurns = bridge.stringField(request, "agent_id") === undefined && state.openTurn.hasTurnStarted();
   if (tool === ASK_USER_QUESTION_TOOL) {
     state.approvals.delete(requestId);
     const input = bridge.recordField(request, "input") ?? {};
@@ -95,10 +96,10 @@ function observePermission(state: TrackerState, frame: SeatFrame, requestId: str
     if (current?.toolUseId === toolUseId && Bun.deepEquals(current.input, input, true)) {
       return;
     }
-    state.pending.set(requestId, { requestId, toolUseId, input, isAgents });
+    state.pending.set(requestId, { requestId, toolUseId, input, isTurns });
   } else {
     state.pending.delete(requestId);
-    state.approvals.set(requestId, { toolUseId, isAgents });
+    state.approvals.set(requestId, { toolUseId, isTurns });
   }
 }
 
@@ -267,7 +268,7 @@ interface QuestionTrackerOptions {
   readonly bridge: Pick<DesktopStartSession, "isJsonRecord" | "recordField" | "stringField" | "wireObject">;
   readonly frames: Pick<DesktopTurnFrames, "controlCancelRequest">;
   readonly stdout: Pick<StdoutRelay, "insertLine">;
-  readonly openTurn: Pick<OpenTurnWatch, "clearProgramRequest">;
+  readonly openTurn: Pick<OpenTurnWatch, "clearProgramRequest" | "hasTurnStarted">;
   readonly timer?: PipeTimer | undefined;
   readonly answerTimeoutMs?: number | undefined;
 }

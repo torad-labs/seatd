@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { manualPipeTimer } from "./_manual-pipe-timer.ts";
-import { askUserQuestionLine, createScene, desktopReplyLine, wireOf } from "./_pipe-question-scene.ts";
+import {
+  askUserQuestionLine,
+  createScene,
+  desktopReplyLine,
+  TURN_LINE,
+  wireOf,
+} from "./_pipe-question-scene.ts";
 import { until } from "./_pipe-scene.ts";
 import { createRelay } from "./pipe-relay.service.ts";
 import type { Relay } from "./pipe-relay.types.ts";
@@ -80,6 +86,7 @@ async function midLineScene(): Promise<{
 }> {
   const timer = manualPipeTimer();
   const scene = createScene(timer);
+  scene.openTurn.onChildLine(TURN_LINE);
   const input = programInput();
   scene.tracker.bindInsert((line: string, isCurrent: () => boolean) => input.relay.insert(line, isCurrent));
   input.say("first\npart");
