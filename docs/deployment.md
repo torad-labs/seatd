@@ -416,7 +416,7 @@ declare the seats they start.
   [root](#runtime-filesystem-layout). Terminal seats stay in the holder meanwhile:
 
   ```sh
-  root=~/.local/state/seatd   # or your SEATD_ROOT, or ~/.torad
+  root=~/.local/state/seatd   # or your SEATD_ROOT, $XDG_STATE_HOME/seatd, or ~/.torad
   systemctl --user stop seatd                                # Linux
   launchctl bootout gui/$(id -u)/ai.torad.seatd              # macOS
   while launchctl print gui/$(id -u)/ai.torad.seatd > /dev/null 2>&1; do sleep 0.2; done   # macOS
@@ -430,11 +430,12 @@ declare the seats they start.
   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai.torad.seatd.plist              # macOS
   ```
 
-  To go back, stop the daemon, delete every `seatd.db*` file in the root, copy the backup in, run
-  `seatd upgrade --rollback` and start the daemon. That loses every change since the backup.
+  To go back, stop the daemon, delete every `seatd.db*` file in the root, copy the backup in, and run
+  `seatd upgrade --rollback`, or `seatd upgrade --to v0.2.0` if you installed 0.3.0 by hand. Change any `--agy` options
+  back to `--acp`, start the daemon, and quit and reopen Claude Desktop. That loses every change since the backup.
 - **The first start takes longer**, as it moves the database: about ten seconds for one of 120 MB on a busy disk. The
-  unit allows 45 seconds, so for a much larger one set `TimeoutStartSec=infinity` with `systemctl --user edit seatd`
-  before that start.
+  unit allows 45 seconds, so for a much larger one set `TimeoutStartSec=infinity` under `[Service]` with
+  `systemctl --user edit seatd` before that start.
 - **`seatd-pipe --acp` is now `seatd-pipe --agy`.** The old flag is taken as a program's name and exits 127. In your own
   scripts, and in any `translatorArgs` of your `harness-profiles.json`, rename the mode and its options together, as an
   option it does not know is ignored without a word:
@@ -448,14 +449,17 @@ declare the seats they start.
   `--agy-reads` was also an option of `seatd-pipe` itself. Before a program's name it is now taken as the program and
   exits 127, so remove it there too, including from Claude Code's `processWrapper` setting.
 
-  This mode drives `agy` alone. Another program that speaks ACP runs with `seatd-pipe --adapter acp -- PROGRAM`, with
-  `--translator desktop` where the caller speaks Claude Desktop's stream, as it did to `--acp`, and `--translator acp`
-  where it speaks ACP ([pipe-adapters-v2.md](pipe-adapters-v2.md)).
+  This mode drives `agy` alone, so nothing in 0.3.0 replaces `--acp --acp-bin=OTHER` in `translatorArgs`: remove that
+  entry. To run another program that speaks ACP by itself, use `seatd-pipe --adapter acp -- PROGRAM`, with
+  `--translator acp` where the caller speaks ACP. The closest to what `--acp` did is `--translator desktop`, where the
+  caller speaks Claude Desktop's stream; it does not take Claude Code's arguments or pass on its MCP servers
+  ([pipe-adapters-v2.md](pipe-adapters-v2.md)).
 - **Quit and reopen Claude Desktop after the upgrade**, once the new daemon runs, as a launcher takes its plan from it.
   A session already open keeps the plan its 0.2.0 launcher read, which starts Gemini with `--acp`. Switching it to a
   Gemini model, or typing `/clear` in one already on Gemini, fails and can end the session, on Linux and macOS alike.
 - **GPT models stay on Claude Code.** 0.2.0 ran them on Codex when Splice's harness map said so. To have that back while
-  the map still says so, add this entry to the list in `harness-profiles.json` and reload the daemon with
+  the map still says so, put this in `harness-profiles.json`. If the file already has a list, add only the part between
+  `[` and `]` to it. Then reload the daemon with
   `systemctl --user reload seatd` (on macOS, `launchctl kill SIGHUP gui/$(id -u)/ai.torad.seatd`). Sessions started
   afterwards use it:
 
