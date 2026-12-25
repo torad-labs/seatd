@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { ProcessSpawnFailure, ProcessSpec } from "#features/seats/seat-launcher.port.ts";
 import { err, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
+import { scopeNamed } from "./_pipe-seat-world.ts";
 import { createSeatWorld, exitsHeard, seatNamed, spawnRequest, until } from "./_seat-world.ts";
 import {
   episodeId,
@@ -130,6 +131,27 @@ describe("a launch that throws", () => {
     expect(world.scopes.running).toEqual([]);
     world.launcher.spawn = spawn;
     expect((await world.seats.spawn(spawnRequest("eli-1"))).ok).toBe(true);
+  });
+
+  test("leaves a program that is only registered again running in its scope", async () => {
+    const world = createSeatWorld({ isCapping: true });
+    const scope = scopeNamed("seatd-spawn-desk-1-0abc.scope");
+    world.scopes.seedSurvivor(scope);
+    const launcher = {
+      spawn: (): never => {
+        throw new Error("its start could not be read");
+      },
+    };
+    const again = world.seats.spawn(spawnRequest("desk-1"), {
+      launcher,
+      scope: { scope, argvPrefix: [], env: {} },
+    });
+
+    await expect(again).rejects.toThrow("its start could not be read");
+
+    expect(world.seats.list()).toEqual([]);
+    expect(world.scopes.stops).toEqual([]);
+    expect(world.scopes.running).toEqual([scope]);
   });
 });
 
