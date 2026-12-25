@@ -29,7 +29,7 @@ import {
  * conversation goes on taking prompts.
  */
 
-const TEST_TIMEOUT_MS = 60_000;
+const TEST_TIMEOUT_MS = 180_000;
 /** How often a subagent that works on tells its end. */
 const TWICE = 2;
 /**

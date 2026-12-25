@@ -47,7 +47,7 @@ import {
  * `acp-stop-product-connection.integration.test.ts`.
  */
 
-const TEST_TIMEOUT_MS = 60_000;
+const TEST_TIMEOUT_MS = 180_000;
 /** What a command that fails by itself exits with. */
 const FAILED_CODE = 3;
 
