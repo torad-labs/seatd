@@ -16,6 +16,7 @@ import {
   nextLaunchOf,
   releaseStoppedScope,
   tellDaemon,
+  untilReplayable,
 } from "./pipe-model-switch-span.service.ts";
 import type {
   AnswerWait,
@@ -138,6 +139,7 @@ async function commitChild(
 ): Promise<SwapResult> {
   await abortIfSignalled(state, committed.started.child);
   const { child, input, cancelScope } = committed.started;
+  const replayable = untilReplayable(state);
   state.current = child;
   state.childId = crypto.randomUUID();
   state.activeSwitch = committed.targetSwitch;
@@ -173,7 +175,7 @@ async function commitChild(
   }
   committed.watch(child);
   await tellDaemon(state, { kind: "replaced", pid: child.pid });
-  return { sink: input, isRolledBack: committed.isRolledBack };
+  return { sink: input, isRolledBack: committed.isRolledBack, replayable };
 }
 
 async function replaceOrRollback(
@@ -294,12 +296,11 @@ async function goBack(
 
 /** Executes a model swap with mid-switch stop preservation and automatic rollback on replacement failure. */
 async function executeModelSwap(state: SwitchState, request: SwapRequest): Promise<SwapResult> {
-  const old = state.current;
   const previousSwitch = state.activeSwitch;
   return await inSwap(state, async () => {
     await abortIfSignalled(state);
     await tellDaemon(state, { kind: "replacing" });
-    const oldExit = await stopOutgoingChild(state.deps, old);
+    const oldExit = await stopOutgoingChild(state.deps, state.current);
     await abortIfSignalled(state);
     await releaseStoppedScope(state);
     await abortIfSignalled(state);

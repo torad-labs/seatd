@@ -112,10 +112,11 @@ flowchart LR
   The model and effort a replacement runs on follow the answers too: each is the one asked last among those a
   program accepted, in whatever order the answers came, or the launch's own. One refused, or not answered
   when the program was replaced, counts for nothing, and the sessions this one starts are told the same
-  (`pipe-accepted-settings.service.ts`). A seat that goes back because a replacement could not
-  start first reads what the program before it still had to say, so an answer on its way counts. Every setting of
-  a flag write is followed by itself: a write that names only Ultracode leaves the effort as it was
-  (`pipe-kept-lines.policy.ts`).
+  (`pipe-accepted-settings.service.ts`). An answer still on its way as the program is stopped counts: when the
+  program owes one to a setting that is replayed, its replacement starts at once but is given its first line only
+  after the rest of that program's output is read, and a seat that goes back because a replacement could not start
+  reads it before the start, which names the model. Every setting of a flag write is followed by itself: a write
+  that names only Ultracode leaves the effort as it was (`pipe-kept-lines.policy.ts`).
 
 [Harness profiles](harness-profiles.md) provide program-specific behavior as data, not code.
 See the [CLI reference](cli-reference.md) for the commands that operate on seats.

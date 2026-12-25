@@ -48,7 +48,15 @@ interface HandedBack {
  */
 type Insertion = "written" | "unwritten" | "uncertain" | "replaced" | HandedBack;
 
-type SwapResult = RelaySink | { readonly sink: RelaySink; readonly isRolledBack?: boolean } | undefined;
+/** The program a swap ends on: its input, and whether it is the one the seat ran before, started again. */
+interface SwappedProgram {
+  readonly sink: RelaySink;
+  readonly isRolledBack?: boolean;
+  /** Settles once the program it replaced has answered every change that is replayed: the replay waits for it. */
+  readonly replayable?: Promise<void> | undefined;
+}
+
+type SwapResult = RelaySink | SwappedProgram | undefined;
 
 /**
  * A held line goes on, is taken, waits, or swaps the program. A line that waits is kept from the program until `later`

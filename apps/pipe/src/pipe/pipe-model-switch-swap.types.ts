@@ -58,6 +58,7 @@ type SwitchOpenTurn = Pick<
   | "waitUntilIdle"
   | "payOwed"
   | "untilOutputRead"
+  | "untilAnswersRead"
 >;
 
 /** What a switch's replacement made of the line it was started for; ending before it answered is refusing it. */

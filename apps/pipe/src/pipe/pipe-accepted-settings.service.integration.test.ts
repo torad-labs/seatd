@@ -195,8 +195,56 @@ test.each([
   expect(replayed).toEqual([...given]);
 });
 
+/** Desktop takes no more output from the line that opens with `BARRIER` until it is released. */
+function blockedOutput(): {
+  release(): void;
+  beforeOutput(bytes: Uint8Array): Promise<void> | undefined;
+} {
+  const released = Promise.withResolvers<void>();
+  return {
+    release: released.resolve,
+    beforeOutput: (bytes: Uint8Array): Promise<void> | undefined => {
+      if (new TextDecoder().decode(bytes).includes(BARRIER)) {
+        return released.promise;
+      }
+      return undefined;
+    },
+  };
+}
+
+test.each<{ readonly answer: Said[1]; readonly given: readonly string[] }>([
+  { answer: "success", given: ["high", GEMINI, "low"] },
+  { answer: "error", given: [GEMINI, "low"] },
+])(
+  "a switch starts at once, and is given an effort answered $answer only once that answer is read",
+  async ({ answer, given }) => {
+    const { release, beforeOutput } = blockedOutput();
+    await onSession(
+      launchArgsOn(FABLE),
+      async ({ host, first, running }) => {
+        host.send(`${effortLine(["e1", "high"])}\n`);
+        await untilRead(first, '"e1"');
+        first?.say(BARRIER);
+        first?.say(answerLine("e1", answer));
+        host.send(`${modelLine(["m2", GEMINI])}\n${effortLine(["e2", "low"])}\n`);
+        await until(() => host.started.length === SECOND_LAUNCH, "the replacement started, nothing read yet");
+        // Long enough for a launcher that does not wait for the answer to have given the replacement its lines.
+        await Bun.sleep(UNREAD_MS);
+        release();
+        const [, second] = host.started;
+        await untilRead(second, '"e2"');
+        const asked = [...inputOf(second).matchAll(/"(?:effortLevel|model)":"(?<value>[^"]+)"/gu)];
+        expect(asked.map((setting) => setting.groups?.value)).toEqual([...given]);
+        second?.say(answerLine("m2", "success"));
+        await endAll(host, running);
+      },
+      { beforeOutput },
+    );
+  },
+);
+
 test("a switch that cannot start goes back to what the program accepted as it was stopped, its answer still unread", async () => {
-  const release = Promise.withResolvers<void>();
+  const { release, beforeOutput } = blockedOutput();
   await onSession(
     launchArgsOn(FABLE),
     async ({ host, first, running }) => {
@@ -209,21 +257,13 @@ test("a switch that cannot start goes back to what the program accepted as it wa
       await until(() => first?.signals.includes("SIGTERM") === true, "the program was stopped");
       // Long enough for a launcher that does not wait for the answers to start the programs after it.
       await Bun.sleep(UNREAD_MS);
-      release.resolve();
+      release();
       await until(() => host.started.length === THIRD_LAUNCH, "the program before it started again");
       expect(modelOfArgs(host.started[2]?.argv ?? [])).toBe(OPUS);
       await untilRead(host.started[2], '"effortLevel":"high"');
       await endAll(host, running);
     },
-    {
-      beforeOutput: (bytes: Uint8Array): Promise<void> | undefined => {
-        if (new TextDecoder().decode(bytes).includes(BARRIER)) {
-          return release.promise;
-        }
-        return undefined;
-      },
-      onStart: failSecondStart,
-    },
+    { beforeOutput, onStart: failSecondStart },
   );
 });
 
