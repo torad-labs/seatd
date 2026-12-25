@@ -7,6 +7,7 @@ import { startSdkMcpBridge } from "./acp-mcp-bridge.adapter.ts";
  * Resilience tests for the loopback SDK MCP bridge:
  * - Never synthesizes `{ result: {} }` when `forward()` resolves `undefined` or throws (returns JSON-RPC -32603).
  * - Unexpected throws inside POST handling return JSON-RPC -32603 instead of raw HTTP 500.
+ * - A caller that hangs up aborts its call.
  * - `resetSessions()` clears cached session ids so reconnected `agy` gets a fresh `mcp-session-id`.
  * - `resources/list` and `resources/templates/list` short-circuit only when `capabilities.resources` is absent.
  */
@@ -70,6 +71,34 @@ test("returns JSON-RPC -32603 instead of empty result when forward resolves unde
       error: { code: JSONRPC_INTERNAL_ERROR, message: expect.stringContaining("desktop channel closed") },
     });
     expect(logs.length).toBeGreaterThanOrEqual(2);
+  } finally {
+    bridge.close();
+  }
+});
+
+test("a caller that hangs up on a call aborts it for whoever is carrying it out", async () => {
+  const started = Promise.withResolvers<void>();
+  const abandoned = Promise.withResolvers<undefined>();
+  const bridge = await startSdkMcpBridge({
+    forward: (_serverName: string, _message: JsonRecord, options?: { readonly signal: AbortSignal }) => {
+      options?.signal.addEventListener("abort", () => abandoned.resolve(undefined));
+      started.resolve();
+      return abandoned.promise;
+    },
+    log: (): void => undefined,
+  });
+  try {
+    const caller = new AbortController();
+    const call = fetch(`${bridge.urlPrefix}/ccd_session`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${bridge.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: ID_FIRST, method: "tools/call", params: {} }),
+      signal: caller.signal,
+    });
+    await started.promise;
+    caller.abort();
+    await expect(call).rejects.toThrow();
+    expect(await abandoned.promise).toBeUndefined();
   } finally {
     bridge.close();
   }

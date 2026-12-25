@@ -1,9 +1,11 @@
 import { warningFrame } from "../acp/acp-notifications.policy.ts";
-import type { CodexCommand, CodexState, LiveCodex, TerminalEnd } from "./codex.types.ts";
-import { endLeftCommand, NOT_STOPPED, terminateCommand } from "./codex-background.service.ts";
-import { dropApprovals, settlePendingMcp } from "./codex-events.service.ts";
+import type { CodexState, LiveCodex } from "./codex.types.ts";
+import { withdrawAsks } from "./codex-asks.service.ts";
+import { endCommandAlone, NOT_STOPPED } from "./codex-background.service.ts";
+import { giveUpMcpCalls } from "./codex-events.service.ts";
 import { stopAgents } from "./codex-interrupt.service.ts";
 import { forgetRestartQuestion } from "./codex-restart.service.ts";
+import type { CodexCommand } from "./codex-running.types.ts";
 
 /*
  * Ending the running Codex for a restart (`codex-restart.service.ts`), with all it runs, in rounds. Each round stops the
@@ -26,23 +28,18 @@ function tellLeftBehind(state: CodexState, live: LiveCodex, command: CodexComman
   state.deps.writeLine(warningFrame(live.sessionId, state.deps.uuid(), warning));
 }
 
-function isHeld(live: LiveCodex, command: CodexCommand): boolean {
-  return [...live.commands.values()].includes(command);
-}
-
-async function endForRestart(state: CodexState, live: LiveCodex, command: CodexCommand): Promise<void> {
-  let end: TerminalEnd;
-  if (command.task === undefined) {
-    // A subagent started it between the session's turns, so it is no task of Desktop's.
-    end = await terminateCommand(live, command);
-    if (end === "running" || end === "unseen") {
-      tellLeftBehind(state, live, command, NOT_STOPPED[end]);
-    }
+async function endForRestart(
+  state: CodexState,
+  live: LiveCodex,
+  id: string,
+  command: CodexCommand,
+): Promise<void> {
+  const end = await endCommandAlone(live, id, command);
+  if (end === "ended" || !(live.commands.has(id) || command.task === undefined)) {
     return;
   }
-  end = await endLeftCommand(live, command, command.task);
-  if (end !== "ended" && isHeld(live, command)) {
-    // Codex would still say how it ended, but is closed before it can.
+  // Codex would still say how it ended, but is closed before it can.
+  if (command.task !== undefined || end !== "refused") {
     tellLeftBehind(state, live, command, NOT_STOPPED[end]);
   }
 }
@@ -53,18 +50,19 @@ async function endRunningWork(
   done: { readonly asked: ReadonlySet<CodexCommand>; readonly rounds: number },
 ): Promise<void> {
   await stopAgents(state, live);
-  const left = [...live.commands.values()].filter((command) => !done.asked.has(command));
+  const left = [...live.commands].filter(([, command]) => !done.asked.has(command));
   if (left.length === 0) {
     return;
   }
   if (done.rounds === END_ROUNDS) {
-    for (const command of left) {
+    for (const [, command] of left) {
       tellLeftBehind(state, live, command, NOT_ASKED);
     }
     return;
   }
-  await Promise.all(left.map((command) => endForRestart(state, live, command)));
-  await endRunningWork(state, live, { asked: new Set([...done.asked, ...left]), rounds: done.rounds + 1 });
+  await Promise.all(left.map(([id, command]) => endForRestart(state, live, id, command)));
+  const asked = new Set([...done.asked, ...left.map(([, command]) => command)]);
+  await endRunningWork(state, live, { asked, rounds: done.rounds + 1 });
 }
 
 /** Ends the running Codex so that its thread can be opened in a new one, and waits until it is gone. */
@@ -73,8 +71,8 @@ async function endCodexToRestart(state: CodexState, live: LiveCodex): Promise<vo
   await endRunningWork(state, live, { asked: new Set(), rounds: 0 });
   await live.drawer.flushTranscript();
   // Codex takes no answer once it is let go, so what it still asks is closed with it.
-  dropApprovals(state);
-  settlePendingMcp(state);
+  withdrawAsks(state);
+  giveUpMcpCalls(state);
   live.drawer.close();
   state.live = undefined;
   live.connection.close();

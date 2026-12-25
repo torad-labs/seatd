@@ -1,112 +1,92 @@
 import type { JsonRecord } from "../acp/acp.types.ts";
-import type { CancelledBy, CardOutcome } from "../acp/acp-card-decision.policy.ts";
 import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
 import { controlCancelRequest, mcpMessageRequest } from "../acp/acp-control-frames.policy.ts";
-import type { CodexConnection, CodexLineState, CodexState } from "./codex.types.ts";
+import { recordField } from "../acp/acp-json.policy.ts";
+import type { CodexConnection, CodexLineState, CodexState, PendingMcp } from "./codex.types.ts";
+import { withdrawAsks } from "./codex-asks.service.ts";
 import { endTurnAsLost } from "./codex-turn-completion.service.ts";
 
 /*
- * The approval and MCP bridge between `codex app-server` and Desktop for `seatd-pipe --codex`, and letting go of a
- * Codex that died. What each line Codex sends does is `codex-incoming.service.ts`.
+ * The MCP bridge between `codex app-server` and Desktop for `seatd-pipe --codex`, and letting go of a Codex that died.
+ * What each line Codex sends does is `codex-incoming.service.ts`; what Codex asks the person is
+ * `codex-asks.service.ts`.
  */
 
-const JSON_RPC_INTERNAL_ERROR = -32_603;
-const DEFAULT_MCP_TIMEOUT_MS = 60_000;
+/** How MCP says a request is no longer waited for. */
+const CANCELLED_NOTICE = "notifications/cancelled";
 
 /**
- * Settles the approval card `questionId`, if it is still open, by `outcome`: the Codex that asked is told to accept only
- * for an approval of the exact call the card showed, and to decline for anything else. False when no such card is
- * open, as one answered or withdrawn already is, so a late or repeated answer settles nothing.
+ * Codex no longer waits for the call `requestId` on Desktop. Desktop's server is told as MCP says it, so what it was
+ * doing for the call stops, and Desktop to drop the request; an answer arriving later finds no call.
  */
-function settleApproval(state: CodexLineState, questionId: string, outcome: CardOutcome): boolean {
-  const approval = state.pendingApprovals.get(questionId);
-  if (approval === undefined) {
-    return false;
-  }
-  state.pendingApprovals.delete(questionId);
-  let decision = "decline";
-  if (outcome.kind === "approved") {
-    decision = "accept";
-  }
-  approval.connection.respond(approval.rpcId, { decision });
-  return true;
-}
-
-/** Withdraws every open approval card for `by`, declined to the Codex that asked, and tells Desktop to drop each. */
-function dropApprovals(state: CodexLineState, by: CancelledBy = "turn-ended"): void {
-  for (const questionId of [...state.pendingApprovals.keys()]) {
-    settleApproval(state, questionId, { kind: "cancelled", by });
-    state.deps.writeLine(controlCancelRequest(questionId));
-  }
-}
-
-/**
- * Codex says its request `requestId` on `connection` was resolved without the session's answer: its card is let go and
- * Desktop told to drop it. Codex is not answered again, so an allow arriving later finds no card and accepts nothing.
- */
-function retireResolvedApproval(
-  state: CodexLineState,
-  connection: CodexConnection,
-  requestId: unknown,
-): void {
-  for (const [questionId, approval] of [...state.pendingApprovals]) {
-    if (approval.connection === connection && approval.rpcId === requestId) {
-      state.pendingApprovals.delete(questionId);
-      state.deps.writeLine(controlCancelRequest(questionId));
-    }
-  }
-}
-
-function expirePendingMcp(
-  state: CodexState,
-  requestId: string,
-  options: { readonly serverName: string; readonly timeoutMs: number },
-): void {
-  const pending = state.pendingMcp.get(requestId);
-  if (pending === undefined) {
-    return;
-  }
+function giveUpMcpCall(state: CodexLineState, requestId: string, pending: PendingMcp): void {
   state.pendingMcp.delete(requestId);
-  const errorMessage = `Desktop MCP call to ${options.serverName} timed out after ${options.timeoutMs}ms`;
-  state.deps.log(`seatd-pipe --codex: ${errorMessage}`);
-  if (pending.rpcId !== undefined) {
-    pending.deferred.resolve({
+  const { serverName, rpcId } = pending;
+  if (rpcId !== undefined) {
+    const message: JsonRecord = {
       jsonrpc: "2.0",
-      id: pending.rpcId,
-      error: { code: JSON_RPC_INTERNAL_ERROR, message: errorMessage },
-    });
-    return;
+      method: CANCELLED_NOTICE,
+      params: { requestId, reason: "codex no longer waits for the call" },
+    };
+    state.deps.writeLine(mcpMessageRequest(state.deps.uuid(), { serverName, message }));
   }
+  state.deps.writeLine(controlCancelRequest(requestId));
   pending.deferred.resolve(undefined);
 }
 
+/** Codex waits for none of its calls on Desktop any more: the turn was stopped, or Codex died. */
+function giveUpMcpCalls(state: CodexLineState): void {
+  for (const [requestId, pending] of [...state.pendingMcp]) {
+    giveUpMcpCall(state, requestId, pending);
+  }
+}
+
+/**
+ * Hands Desktop a message of Codex's for one of Desktop's own MCP servers, and answers with Desktop's reply however
+ * long it takes: a call may wait for the person. The wait ends with that reply, when Codex gives the call up (it says
+ * so, hangs up, or its turn is stopped), or when Desktop or Codex is gone.
+ */
 function forwardSdkToDesktop(
   state: CodexState,
   serverName: string,
-  message: JsonRecord,
+  asked: { readonly message: JsonRecord; readonly signal: AbortSignal | undefined },
 ): Promise<JsonRecord | undefined> {
+  const { message, signal } = asked;
   if (state.isDesktopInputClosed) {
     return Promise.resolve(undefined);
   }
-  const requestId = state.deps.uuid();
-  const deferred = Promise.withResolvers<JsonRecord | undefined>();
-  const timeoutMs = state.deps.mcpTimeoutMs ?? DEFAULT_MCP_TIMEOUT_MS;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  if (timeoutMs > 0) {
-    timer = setTimeout(() => expirePendingMcp(state, requestId, { serverName, timeoutMs }), timeoutMs);
-    timer.unref();
+  if (message.method === CANCELLED_NOTICE) {
+    const named = recordField(message, "params")?.requestId;
+    const calls = [...state.pendingMcp].filter(
+      ([, open]) => open.serverName === serverName && open.rpcId === named,
+    );
+    const [call] = calls;
+    // Codex numbers its calls anew on each connection, so a number two open calls have names neither.
+    if (call !== undefined && calls.length === 1) {
+      giveUpMcpCall(state, ...call);
+    }
+    return Promise.resolve(undefined);
   }
-  state.pendingMcp.set(requestId, { rpcId: message.id, deferred, timer });
-  state.deps.writeLine(mcpMessageRequest(requestId, { serverName, message }));
-  return deferred.promise;
+  const requestId = state.deps.uuid();
+  let forDesktop = message;
+  if (message.id !== undefined) {
+    // Desktop tells a server's open calls apart by their ids alone, and two of Codex's connections can use the same.
+    forDesktop = { ...message, id: requestId };
+  }
+  const pending: PendingMcp = { serverName, rpcId: message.id, deferred: Promise.withResolvers() };
+  state.pendingMcp.set(requestId, pending);
+  signal?.addEventListener("abort", () => {
+    if (state.pendingMcp.has(requestId)) {
+      giveUpMcpCall(state, requestId, pending);
+    }
+  });
+  state.deps.writeLine(mcpMessageRequest(requestId, { serverName, message: forDesktop }));
+  return pending.deferred.promise;
 }
 
-/** Answers every SDK MCP call still waiting on Desktop with nothing, so the bridge never holds one open. */
+/** Desktop is gone: every SDK MCP call still waiting on it is answered with nothing. */
 function settlePendingMcp(state: CodexState): void {
   for (const pending of state.pendingMcp.values()) {
-    if (pending.timer !== undefined) {
-      clearTimeout(pending.timer);
-    }
     pending.deferred.resolve(undefined);
   }
   state.pendingMcp.clear();
@@ -125,8 +105,8 @@ function detachDeadCodexSession(state: CodexState, connection: CodexConnection):
     if (state.isClosed) {
       return;
     }
-    dropApprovals(state);
-    settlePendingMcp(state);
+    withdrawAsks(state);
+    giveUpMcpCalls(state);
     state.live.drawer.close();
     state.live = undefined;
     state.lastUsage = EMPTY_USAGE;
@@ -136,12 +116,4 @@ function detachDeadCodexSession(state: CodexState, connection: CodexConnection):
   }
 }
 
-export {
-  detachDeadCodexSession,
-  dropApprovals,
-  forwardSdkToDesktop,
-  JSON_RPC_INTERNAL_ERROR,
-  retireResolvedApproval,
-  settleApproval,
-  settlePendingMcp,
-};
+export { detachDeadCodexSession, forwardSdkToDesktop, giveUpMcpCalls, settlePendingMcp };

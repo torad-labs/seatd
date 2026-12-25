@@ -1,37 +1,54 @@
+import type { JsonRecord } from "../acp/acp.types.ts";
 import { controlError, controlOk } from "../acp/acp-control-frames.policy.ts";
 import { unsupportedReplyOf } from "../acp/acp-desktop-commands.policy.ts";
-import { describeError } from "../acp/acp-error.policy.ts";
 import { flagWriteOf, settingsAnswerOf } from "../acp/acp-flag-settings.policy.ts";
 import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
 import { settingsRefusalOf } from "../acp/acp-refusal-names.policy.ts";
 import { appendUserSessionTitle } from "../acp/acp-session-title.service.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
+import { declineApprovals } from "./codex-asks.service.ts";
 import { stopCommand } from "./codex-background.service.ts";
-import { dropApprovals } from "./codex-events.service.ts";
 import { unpromptedDecisionOf } from "./codex-permission.policy.ts";
+import { codexPhaseOf } from "./codex-send-now.service.ts";
 import { applyCodexPermissions } from "./codex-session-folders.service.ts";
 import { withdrawSentNow } from "./codex-stop.service.ts";
 
 /*
  * Handlers for the requests a Codex session serves itself (`codex-request-decisions.policy.ts` says when each runs):
- * withdrawing a queued message (`cancel_async_message`), tasks (`stop_task`, `background_tasks`), checkpoints
+ * withdrawing a message Codex was not given (`cancel_async_message`), tasks (`stop_task`, `background_tasks`), checkpoints
  * (`rewind_files`), model and effort (`set_model`, `apply_flag_settings`, `get_settings`), mode (`set_permission_mode`)
  * and `rename_session`. Connectors are `codex-session-servers.service.ts`, folders `codex-session-folders.service.ts`.
  */
 
 /**
- * Why a task of the running turn cannot be stopped alone: Codex's app-server stops a turn's work only as a whole
- * (`turn/interrupt`), and `command/exec/terminate` reaches only a command the client started itself with
- * `command/exec` (codex-cli 0.170.0's generated protocol, November 24, 2026). A command that outlived its turn can be
- * (`codex-background.service.ts`).
+ * Why a task that is no command with a terminal (a subagent) cannot be stopped alone: Codex's app-server ends a
+ * command by its terminal's number (`codex-background.service.ts`), and any other work of a turn only with the turn
+ * (codex-cli 0.170.0's generated protocol).
  */
 const CODEX_STOP_REFUSAL =
-  "stop_task: Codex stops a running turn's work only as a whole; interrupt the turn instead";
+  "stop_task: Codex can stop this only with the turn it runs in; interrupt the turn to stop it";
+
+function withdrawnReplyOf(requestId: string, messageUuid: string): JsonRecord {
+  return controlOk(
+    requestId,
+    wireObject([
+      ["cancelled", true],
+      ["message_uuid", messageUuid],
+    ]),
+  );
+}
 
 function cancelQueuedCodexMessage(state: CodexState, { requestId, request }: CodexAsked): void {
   const messageUuid = stringField(request, "message_uuid");
   if (messageUuid === undefined || messageUuid.length === 0) {
     state.deps.writeLine(controlError(requestId, "cancel_async_message: message_uuid must be a string"));
+    return;
+  }
+  const { inFlight } = state;
+  if (inFlight?.uuid === messageUuid && codexPhaseOf(state) === "codex-starting") {
+    // Codex is still being started for it, and Desktop was not told it started: nothing more is done with it.
+    inFlight.stage = "withdrawn";
+    state.deps.writeLine(withdrawnReplyOf(requestId, messageUuid));
     return;
   }
   const at = state.queued.findIndex((entry) => entry.kind === "user" && entry.uuid === messageUuid);
@@ -47,15 +64,7 @@ function cancelQueuedCodexMessage(state: CodexState, { requestId, request }: Cod
     content: undefined,
     reason: "cleared_on_cancel",
   });
-  state.deps.writeLine(
-    controlOk(
-      requestId,
-      wireObject([
-        ["cancelled", true],
-        ["message_uuid", messageUuid],
-      ]),
-    ),
-  );
+  state.deps.writeLine(withdrawnReplyOf(requestId, messageUuid));
 }
 
 function stopCodexTask(state: CodexState, { requestId, request }: CodexAsked): void {
@@ -64,20 +73,16 @@ function stopCodexTask(state: CodexState, { requestId, request }: CodexAsked): v
     state.deps.writeLine(controlError(requestId, "stop_task: task_id must be a string"));
     return;
   }
-  const target = state.live?.drawer.taskToStop(taskId);
-  if (target === undefined || target.kind === "not_found") {
+  if (stopCommand(state, requestId, taskId)) {
+    return;
+  }
+  const { live } = state;
+  if (live === undefined || live.drawer.taskToStop(taskId).kind === "not_found") {
     state.deps.writeLine(controlError(requestId, `stop_task: no running task ${taskId}`));
     return;
   }
-  stopCommand(state, requestId, target.taskId)
-    .then((isTaken) => {
-      if (!isTaken) {
-        state.deps.writeLine(unsupportedReplyOf(requestId, CODEX_STOP_REFUSAL));
-      }
-    })
-    .catch((error: unknown) => {
-      state.deps.writeLine(controlError(requestId, `stop_task: ${describeError(error)}`));
-    });
+  state.deps.writeLine(unsupportedReplyOf(requestId, CODEX_STOP_REFUSAL));
+  live.drawer.relistBackgroundTasks();
 }
 
 function answerCodexBackgroundTasks(state: CodexState, { requestId, request }: CodexAsked): void {
@@ -106,7 +111,7 @@ function setCodexPermissionMode(state: CodexState, { requestId, request }: Codex
   // A mode that declines every approval declines the open ones too, before Desktop hears the mode applied: none can be
   // allowed after it.
   if (unpromptedDecisionOf(mode) === "decline") {
-    dropApprovals(state, "dont-ask");
+    declineApprovals(state);
   }
   state.deps.writeLine(controlOk(requestId));
 }

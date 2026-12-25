@@ -120,7 +120,9 @@ On resume, Desktop can ask the session to look up a row from before
 the reconnect. The session verifies the original command's ownership before acting. A missing or uncertain
 record never lets it signal a different command. Neither operation is available to a separate adapter client.
 
-A command `codex` leaves running after its turn is a task, and stopping it ends the processes it started. A workflow
+A command `codex` runs is a task, in its turn and when it is left running after it, and stopping it ends the
+processes it started and leaves the turn alone. A question from one of `codex`'s connectors opens a prompt like
+any other: with fields to fill in it is a `question`, and without, a `permission`. A workflow
 `agy` runs is a task of kind `workflow`; `agy` has no way to stop one alone, so that is refused.
 
 ### Managed contract

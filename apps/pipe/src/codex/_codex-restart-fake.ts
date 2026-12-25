@@ -2,7 +2,8 @@ import type { JsonRecord } from "../acp/acp.types.ts";
 import { stringField } from "../acp/acp-json.policy.ts";
 import { createFakeCodex, type FakeCodex } from "./_codex-fake-server.ts";
 import type { Gate } from "./_codex-send-now-world.ts";
-import type { CodexConnection, TerminalEnd } from "./codex.types.ts";
+import type { CodexConnection } from "./codex.types.ts";
+import type { TerminalEnd } from "./codex-running.types.ts";
 
 /*
  * The app-servers of a Codex session that is restarted. Each start is a new fake one, and they share one thread as real

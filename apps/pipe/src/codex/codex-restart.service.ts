@@ -7,7 +7,7 @@ import {
 } from "../acp/acp-control-frames.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexAsked, CodexState, RestartChoice, RestartQuestion } from "./codex.types.ts";
-import { runningWorkOf } from "./codex-background.service.ts";
+import { isStoppingCommand, runningWorkOf } from "./codex-background.service.ts";
 import { isMcpChangeOwed, mcpChangeOf } from "./codex-mcp-servers.policy.ts";
 
 /*
@@ -44,7 +44,7 @@ function isRestartDue(state: CodexState): boolean {
   if (restartChoice?.answer === "restart") {
     agreed = restartChoice.named;
   }
-  return live.stopping.size === 0 && isAllNamed(runningWorkOf(live), agreed);
+  return !isStoppingCommand(live) && isAllNamed(runningWorkOf(live), agreed);
 }
 
 /**

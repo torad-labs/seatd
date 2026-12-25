@@ -8,8 +8,9 @@ import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { normalPathOf } from "../acp/acp-permission-scope.policy.ts";
 import { messageTextOf } from "../acp/acp-transcript.policy.ts";
 import type { CodexSessionDeps, CodexState, QueuedCodexAction } from "./codex.types.ts";
+import { withdrawAsks } from "./codex-asks.service.ts";
 import { tellCodexCommandLifecycle } from "./codex-command-lifecycle.service.ts";
-import { dropApprovals, settlePendingMcp } from "./codex-events.service.ts";
+import { settlePendingMcp } from "./codex-events.service.ts";
 import { stopRunningTurn } from "./codex-interrupt.service.ts";
 import { settleCodexRestart } from "./codex-open.service.ts";
 import { CODEX_DEFAULT_CONTEXT_WINDOW } from "./codex-protocol.policy.ts";
@@ -81,7 +82,7 @@ async function runQueuedCodexAction(state: CodexState, next: QueuedCodexAction):
     state.activeTurnStarted = undefined;
     state.activeTurnDone = undefined;
     state.isInterruptAsked = false;
-    dropApprovals(state);
+    withdrawAsks(state);
     if (next.kind === "control") {
       state.deps.writeLine(controlError(next.requestId, message));
     } else {
@@ -122,8 +123,9 @@ function createCodexState(deps: CodexSessionDeps): CodexState {
   const earlySessionId = deps.launch.resume ?? deps.launch.sessionId ?? deps.uuid();
   return {
     deps,
-    pendingApprovals: new Map(),
+    pendingAsks: new Map(),
     pendingMcp: new Map(),
+    outputs: new Map(),
     sdkManifests: new Map(),
     queued: [],
     sessionRecord: deps.openSessionRecord(earlySessionId),
@@ -175,7 +177,7 @@ function closeDesktop(state: CodexState): void {
     return;
   }
   state.isDesktopInputClosed = true;
-  dropApprovals(state);
+  withdrawAsks(state);
   settlePendingMcp(state);
   withdrawRestartQuestion(state);
 }

@@ -16,7 +16,7 @@ import type { SendNowPhase } from "./codex-send-now.policy.ts";
  *   (`codex-turn.service.ts`), so Codex's conversation holds what Desktop shows. While Codex is restarted with no
  *   message in hand, it is the next waiting message that ends so: it is the one the person sees being prepared.
  * - `nothing-running`: no person's turn is running or being prepared (before `initialize`, while the ended turn is
- *   recorded, after the message being prepared was stopped, while a request is served, or idle). Stop is answered and
+ *   recorded, after the message being prepared was stopped or withdrawn, while a request is served, or idle). Stop is answered and
  *   changes nothing; waiting messages stay.
  *
  * A withdrawal:

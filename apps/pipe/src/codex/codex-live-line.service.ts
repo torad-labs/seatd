@@ -2,8 +2,8 @@ import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
 import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexConnection, CodexState, LiveCodex } from "./codex.types.ts";
-import { JSON_RPC_INTERNAL_ERROR } from "./codex-events.service.ts";
 import { loggedNoticeLineOf, noticeDecisionOf } from "./codex-notifications.policy.ts";
+import { JSON_RPC_INTERNAL_ERROR } from "./codex-protocol.policy.ts";
 
 /*
  * A line `codex app-server` sent, taken as the session's: a `LiveLine` carries the Codex that sent it, and only

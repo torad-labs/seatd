@@ -1,6 +1,6 @@
 import { describeError } from "../acp/acp-error.policy.ts";
 import type { CodexLineState, CodexState, LiveCodex } from "./codex.types.ts";
-import { dropApprovals } from "./codex-events.service.ts";
+import { withdrawAsks } from "./codex-asks.service.ts";
 import type { StartedTurn } from "./codex-running-turn.policy.ts";
 import { noteStopRefused } from "./codex-turn-completion.service.ts";
 
@@ -86,7 +86,7 @@ function sendOwedStop(state: CodexLineState, live: LiveCodex): void {
 /** The person's Stop, or a signal, on the turn Codex runs: its open questions are declined and the turn is stopped. */
 function stopRunningTurn(state: CodexState): void {
   const { live } = state;
-  dropApprovals(state);
+  withdrawAsks(state);
   if (live === undefined || state.activeTurnDone === undefined) {
     return;
   }
@@ -97,7 +97,7 @@ function stopRunningTurn(state: CodexState): void {
 /** A waiting message sent now owes the person's running turn a stop: its open questions are declined and it is sent. */
 function stopForSentNow(state: CodexState): void {
   const { live } = state;
-  dropApprovals(state);
+  withdrawAsks(state);
   if (live !== undefined) {
     sendOwedStop(state, live);
   }

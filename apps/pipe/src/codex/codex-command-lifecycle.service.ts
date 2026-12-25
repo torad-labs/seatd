@@ -37,10 +37,11 @@ function tellCodexCommandLifecycle(
   state.deps.writeLine(commandLifecycleFrame(sessionId, { uuid, state: told.lifecycle }));
 }
 
-/** Whether message `uuid` still waits in the queue, or is the one being given to Codex and was not stopped. */
+/** Whether message `uuid` still waits in the queue, or is the one being given to Codex and was neither stopped nor withdrawn. */
 function isStillOwed(state: CodexState, uuid: string): boolean {
   const isWaiting = state.queued.some((entry) => entry.kind === "user" && entry.uuid === uuid);
-  const isGiven = state.inFlight?.uuid === uuid && state.inFlight.stage !== "stopped";
+  const { inFlight } = state;
+  const isGiven = inFlight?.uuid === uuid && inFlight.stage !== "stopped" && inFlight.stage !== "withdrawn";
   return isWaiting || isGiven;
 }
 

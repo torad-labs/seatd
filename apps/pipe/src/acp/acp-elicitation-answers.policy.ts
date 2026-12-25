@@ -170,6 +170,23 @@ function parseMultiAnswer(
   return summaryOf(question, [...matched.map((choice) => choice.label), ...others, note], SEPARATOR);
 }
 
+/**
+ * What the person entered on the question card `toolUseId`, in Desktop's `control_response`; nothing when they
+ * declined, Desktop could not ask, or the answer names another question's card.
+ */
+function answeredInputOf(response: JsonRecord, toolUseId: string): JsonRecord | undefined {
+  const body = recordField(response, "response");
+  const answeredFor = stringField(body, "toolUseID");
+  const isAllowed =
+    stringField(response, "subtype") === "success" &&
+    stringField(body, "behavior") === "allow" &&
+    (answeredFor === undefined || answeredFor === toolUseId);
+  if (!isAllowed) {
+    return undefined;
+  }
+  return recordField(body, "updatedInput");
+}
+
 /** The person's answers to one batch of questions. */
 function parseElicitationBatchAnswer(
   batch: ElicitationBatch,
@@ -208,4 +225,4 @@ function formatAskUserQuestionResult(summaries: readonly AnsweredQuestionSummary
   return `Your questions have been answered: ${formatted}. You can now continue with these answers.`;
 }
 
-export { formatAskUserQuestionResult, parseElicitationBatchAnswer };
+export { answeredInputOf, formatAskUserQuestionResult, parseElicitationBatchAnswer };

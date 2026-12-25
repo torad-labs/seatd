@@ -1,4 +1,4 @@
-import type { AgyCommand, AgyRoster, JsonRecord, ToolCard } from "./acp.types.ts";
+import type { AgyCommand, AgyRoster, JsonRecord, JsonValue, ToolCard } from "./acp.types.ts";
 import { desktopModelOf } from "./acp-args.policy.ts";
 import type { FrameContext } from "./acp-frames.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
@@ -11,7 +11,7 @@ import type { ActiveTaskSummary, TrackedTaskKind } from "./acp-task.types.ts";
 /*
  * Control-plane and task frames for `seatd-pipe --agy`: `SDKControlResponse` (`initialize`, `mcp_status`, ok/error;
  * `get_context_usage` is `acp-context-usage.policy.ts`), outbound `can_use_tool` / `control_cancel_request` /
- * `mcp_message` requests, and `system` `task_*` / `background_tasks_changed` / `thinking_tokens` frames for Claude
+ * `mcp_message` / `elicitation` requests, and `system` `task_*` / `background_tasks_changed` / `thinking_tokens` frames for Claude
  * Desktop.
  */
 
@@ -143,6 +143,35 @@ function controlCancelRequest(requestId: string): JsonRecord {
   ]);
 }
 
+/** A connector's question to the person, as Claude Code hands it to Desktop. */
+interface Elicitation {
+  readonly serverName: string;
+  readonly message: string;
+  readonly mode: string;
+  readonly url: string | undefined;
+  readonly elicitationId: string | undefined;
+  readonly requestedSchema: JsonValue | undefined;
+}
+
+function elicitationRequest(requestId: string, elicitation: Elicitation): JsonRecord {
+  return wireObject([
+    ["type", "control_request"],
+    ["request_id", requestId],
+    [
+      "request",
+      wireObject([
+        ["subtype", "elicitation"],
+        ["mcp_server_name", elicitation.serverName],
+        ["message", elicitation.message],
+        ["mode", elicitation.mode],
+        ["url", elicitation.url],
+        ["elicitation_id", elicitation.elicitationId],
+        ["requested_schema", elicitation.requestedSchema],
+      ]),
+    ],
+  ]);
+}
+
 function mcpMessageRequest(
   requestId: string,
   options: { readonly serverName: string; readonly message: JsonRecord },
@@ -261,12 +290,14 @@ function backgroundTasksChangedFrame(context: FrameContext, tasks: readonly Acti
   ]);
 }
 
+export type { Elicitation };
 export {
   backgroundTasksChangedFrame,
   canUseToolRequest,
   controlCancelRequest,
   controlError,
   controlOk,
+  elicitationRequest,
   initializedResponse,
   mcpMessageRequest,
   mcpStatusResponse,

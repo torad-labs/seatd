@@ -9,10 +9,11 @@ import type {
   PendingElicitation,
 } from "./acp-elicitation.types.ts";
 import {
+  answeredInputOf,
   formatAskUserQuestionResult,
   parseElicitationBatchAnswer,
 } from "./acp-elicitation-answers.policy.ts";
-import { recordField, stringField } from "./acp-json.policy.ts";
+import { recordField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { promptAskedOf } from "./acp-prompt-asked.policy.ts";
 import { putBackInQueue } from "./acp-scheduler.service.ts";
@@ -145,24 +146,12 @@ function settleElicitationResponse(
   if (live === undefined) {
     return;
   }
-  const body = recordField(response, "response");
-  // An answer naming another question's card is not this one's.
-  const answeredFor = stringField(body, "toolUseID");
-  const isAllowed =
-    stringField(response, "subtype") === "success" &&
-    stringField(body, "behavior") === "allow" &&
-    (answeredFor === undefined || answeredFor === pending.toolUseId);
-  if (!isAllowed) {
-    state.interaction.settlePrompt(questionId, "denied");
-    answerQuestions(live, pending, { text: DECLINED_TEXT });
-    return;
-  }
   const batch = pending.plan.batches[pending.batchIndex];
   if (batch === undefined) {
     live.connection.reply(pending.plan.toolCallId, UNREADABLE);
     return;
   }
-  const parsed = parseElicitationBatchAnswer(batch, recordField(body, "updatedInput"));
+  const parsed = parseElicitationBatchAnswer(batch, answeredInputOf(response, pending.toolUseId));
   if (!parsed.isComplete) {
     state.interaction.settlePrompt(questionId, "denied");
     answerQuestions(live, pending, { text: DECLINED_TEXT });

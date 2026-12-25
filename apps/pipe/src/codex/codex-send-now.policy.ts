@@ -19,11 +19,9 @@ import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
  * - `running`: it is the message being given to Codex, in any phase of that;
  * - `next`: it is the first thing waiting;
  * - `behind-messages`: only messages wait ahead of it;
- * - `behind-requests`: requests wait ahead of it (`initialize`, a rename, a change waiting for `initialize`), and every
- *   message ahead of it waits behind the last of them: it never goes ahead of a request the person made before writing
- *   it, and moved up to that request it is the next message Codex is given;
- * - `behind-request-and-message`: a message waits ahead of a request that waits ahead of it, so even moved up to that
- *   request it would still come after that message;
+ * - `behind-requests`: requests wait ahead of it (`initialize`, a rename, a change waiting for `initialize`), with or
+ *   without messages among them: it never goes ahead of a request the person made before writing it, so they are moved
+ *   up with it, ahead of those messages, and it is the next message Codex is given;
  * - `unknown`: this session does not hold it: Codex has had it, Desktop withdrew it, or it was never sent here.
  * Decisions, and Desktop's answer to each:
  * - `next`: it becomes the next message Codex is given, and nothing runs to be stopped: `applied`;
@@ -33,8 +31,7 @@ import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
  *   its own turn, so that message ends cancelled and stays in Codex's thread: `applied`.
  *   Until the stop is sent it stays owed by the message sent now, and withdrawing that message takes it back
  *   (`codex-stop.policy.ts`);
- * - `too-late`: nothing changes, the message keeps its place and nothing is stopped: `too_late`. A message that cannot
- *   be the next one Codex is given is not moved part of the way either, so what Desktop is told is what happened.
+ * - `too-late`: nothing changes and nothing is stopped: `too_late`. Only a message that is no longer waiting is.
  * Desktop takes `applied` as done and `too_late` as final; any other answer makes it withdraw and send the message
  * again on its own (Claude Desktop's `sendSteeredNow`: `c!=="too_late"&&r(!0)`), so these are the only two given.
  * Pairs no sequence can reach (a message `running` while nothing is given to Codex; a message waiting while nothing
@@ -51,14 +48,7 @@ const PHASES = [
   "idle-with-queue",
   "idle-empty",
 ] as const;
-const POSITIONS = [
-  "running",
-  "next",
-  "behind-messages",
-  "behind-requests",
-  "behind-request-and-message",
-  "unknown",
-] as const;
+const POSITIONS = ["running", "next", "behind-messages", "behind-requests", "unknown"] as const;
 
 type SendNowPhase = (typeof PHASES)[number];
 type SendNowPosition = (typeof POSITIONS)[number];
@@ -71,56 +61,48 @@ const DECISIONS = readerOf<Pair, SendNowDecision>(
     ["not-initialized:next", "next"],
     ["not-initialized:behind-messages", "next"],
     ["not-initialized:behind-requests", "next"],
-    ["not-initialized:behind-request-and-message", "too-late"],
     ["not-initialized:unknown", "too-late"],
 
     ["codex-starting:running", "too-late"],
     ["codex-starting:next", "next-stop-when-started"],
     ["codex-starting:behind-messages", "next-stop-when-started"],
     ["codex-starting:behind-requests", "next-stop-when-started"],
-    ["codex-starting:behind-request-and-message", "too-late"],
     ["codex-starting:unknown", "too-late"],
 
     ["before-turn:running", "too-late"],
     ["before-turn:next", "next-stop-when-started"],
     ["before-turn:behind-messages", "next-stop-when-started"],
     ["before-turn:behind-requests", "next-stop-when-started"],
-    ["before-turn:behind-request-and-message", "too-late"],
     ["before-turn:unknown", "too-late"],
 
     ["user-turn-running:running", "too-late"],
     ["user-turn-running:next", "next-stop-running"],
     ["user-turn-running:behind-messages", "next-stop-running"],
     ["user-turn-running:behind-requests", "next-stop-running"],
-    ["user-turn-running:behind-request-and-message", "too-late"],
     ["user-turn-running:unknown", "too-late"],
 
     ["after-turn:running", "too-late"],
     ["after-turn:next", "next"],
     ["after-turn:behind-messages", "next"],
     ["after-turn:behind-requests", "next"],
-    ["after-turn:behind-request-and-message", "too-late"],
     ["after-turn:unknown", "too-late"],
 
     ["codex-restarting:running", "too-late"],
     ["codex-restarting:next", "next"],
     ["codex-restarting:behind-messages", "next"],
     ["codex-restarting:behind-requests", "next"],
-    ["codex-restarting:behind-request-and-message", "too-late"],
     ["codex-restarting:unknown", "too-late"],
 
     ["idle-with-queue:running", "too-late"],
     ["idle-with-queue:next", "next"],
     ["idle-with-queue:behind-messages", "next"],
     ["idle-with-queue:behind-requests", "next"],
-    ["idle-with-queue:behind-request-and-message", "too-late"],
     ["idle-with-queue:unknown", "too-late"],
 
     ["idle-empty:running", "too-late"],
     ["idle-empty:next", "too-late"],
     ["idle-empty:behind-messages", "too-late"],
     ["idle-empty:behind-requests", "too-late"],
-    ["idle-empty:behind-request-and-message", "too-late"],
     ["idle-empty:unknown", "too-late"],
   ]),
 );

@@ -1,7 +1,7 @@
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { ExactProcess, ProcessSignals } from "@seatd/host/process-signals.port";
 import { descendantsOf } from "@seatd/host/process-tree";
-import type { TerminalEnd } from "./codex.types.ts";
+import type { TerminalEnd } from "./codex-running.types.ts";
 
 /*
  * Ends a command Codex runs in the background, and says it ended only once its processes are seen gone. Codex's own

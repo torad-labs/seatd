@@ -3,6 +3,7 @@ import { describeError } from "../acp/acp-error.policy.ts";
 import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexConnection, CodexLineState, CodexState } from "./codex.types.ts";
+import { retireResolvedAsk } from "./codex-asks.service.ts";
 import {
   endCommand,
   noteAgentTask,
@@ -10,8 +11,9 @@ import {
   noteCommandStarted,
   releaseCommands,
 } from "./codex-background.service.ts";
+import { addCommandOutput, openCommandOutput, settleCommandOutput } from "./codex-command-output.service.ts";
 import { compactCodexThread } from "./codex-compaction.service.ts";
-import { detachDeadCodexSession, retireResolvedApproval } from "./codex-events.service.ts";
+import { detachDeadCodexSession } from "./codex-events.service.ts";
 import { readIncoming } from "./codex-incoming-order.service.ts";
 import { handleCodexRequest } from "./codex-incoming-request.service.ts";
 import { sendOwedStop } from "./codex-interrupt.service.ts";
@@ -40,13 +42,16 @@ function itemOf(line: LiveLine): JsonRecord {
   return recordField(line.params, "item") ?? {};
 }
 
-function startItem(line: LiveLine): void {
+function startItem(state: CodexLineState, line: LiveLine): void {
   const entry = itemOf(line);
   const shown = itemShownOf(entry);
   const id = stringField(entry, "id");
   if (shown.kind === "card" && id !== undefined) {
     line.live.drawer.onUpdate(shown.cardOf(id, entry));
-    noteCommandStarted(line.live, stringField(line.params, "threadId"), entry);
+    if (shown.isCommand) {
+      noteCommandStarted(line.live, stringField(line.params, "threadId") ?? line.live.threadId, entry);
+      openCommandOutput(state, entry);
+    }
   }
 }
 
@@ -58,6 +63,10 @@ function finishItem(state: CodexLineState, line: LiveLine): void {
     return;
   }
   noteAgentTask(line.live, entry);
+  const printed = stringField(entry, "aggregatedOutput");
+  if (shown.isCommand && printed !== undefined) {
+    settleCommandOutput(state, id, printed);
+  }
   const done = shown.resultOf(entry);
   if (endCommand(line.live, id, done)) {
     // A restart may have waited for the command to end (`codex-restart.service.ts`).
@@ -133,7 +142,7 @@ function endNamedTurn(state: CodexLineState, line: LiveLine): void {
   }
   readAgentTurn(state, line, undefined);
   if (state.activeTurnId?.value === turnId) {
-    releaseCommands(line.live);
+    releaseCommands(state, line.live);
   }
   completeNamedTurn(state, turnId, outcome);
 }
@@ -171,8 +180,8 @@ const HANDLERS = readerOf<NoticeDecision["kind"], Handler>(
     ],
     [
       "item-started",
-      (_state: CodexLineState, line: LiveLine): undefined => {
-        startItem(line);
+      (state: CodexLineState, line: LiveLine): undefined => {
+        startItem(state, line);
       },
     ],
     [
@@ -183,6 +192,16 @@ const HANDLERS = readerOf<NoticeDecision["kind"], Handler>(
         }
         finishItem(state, line);
         return undefined;
+      },
+    ],
+    [
+      "command-output",
+      (state: CodexLineState, line: LiveLine): undefined => {
+        const id = stringField(line.params, "itemId");
+        const delta = stringField(line.params, "delta");
+        if (id !== undefined && delta !== undefined) {
+          addCommandOutput(state, id, delta);
+        }
       },
     ],
     [
@@ -245,7 +264,7 @@ const HANDLERS = readerOf<NoticeDecision["kind"], Handler>(
     [
       "request-resolved",
       (state: CodexLineState, line: LiveLine): undefined => {
-        retireResolvedApproval(state, line.live.connection, line.params.requestId);
+        retireResolvedAsk(state, line.live.connection, line.params.requestId);
       },
     ],
     ["not-shown", (): undefined => undefined],

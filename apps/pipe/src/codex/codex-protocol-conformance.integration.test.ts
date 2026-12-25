@@ -47,6 +47,7 @@ const CODEX_TIERS: RunnerTierSets = {
     "interrupt",
     "cancel_async_message",
     "background_tasks",
+    "get_task_output",
     "set_model",
     "set_permission_mode",
     "apply_flag_settings",

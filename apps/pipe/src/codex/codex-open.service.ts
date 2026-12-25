@@ -104,7 +104,6 @@ async function finalizeLiveCodex(
     unknownNoticesLogged: new Set(),
     commands: new Map(),
     agents: new Map(),
-    stopping: new Set(),
   };
   state.live = live;
   announceLiveCodex(state, live);
@@ -141,7 +140,8 @@ async function prepareCodexMcp(state: CodexState): Promise<ParsedMcpServers> {
   if (wanted.sdkNames.length > 0 && state.bridge === undefined) {
     state.bridge = await state.deps.startSdkBridge({
       hostSessionId: state.deps.hostSessionId,
-      forward: (serverName: string, message: JsonRecord) => forwardSdkToDesktop(state, serverName, message),
+      forward: (serverName: string, message: JsonRecord, options?: { readonly signal: AbortSignal }) =>
+        forwardSdkToDesktop(state, serverName, { message, signal: options?.signal }),
       manifestOf: (serverName: string) => state.sdkManifests.get(serverName),
       reshape: codexBridgeReshapeOf({
         manifestOf: (serverName: string) => state.sdkManifests.get(serverName),
@@ -178,6 +178,7 @@ async function openCodex(state: CodexState): Promise<LiveCodex | undefined> {
     cwd: state.cwd,
     launch: state.deps.launch,
     mcpServers: agyMcpServersOf(mcpServers, state.bridge),
+    desktopServers: mcpServers.sdkNames,
   });
   if (started.connection === undefined) {
     state.unusableReason = started.reason;
