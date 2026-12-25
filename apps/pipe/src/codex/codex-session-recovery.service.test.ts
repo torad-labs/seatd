@@ -12,7 +12,8 @@ import { runCodexSession } from "./codex-session.service.ts";
 /*
  * Crash-recovery tests for `seatd-pipe --codex`: when `codex app-server` exits unexpectedly between turns, the bridge
  * detaches the dead connection and respawns with preserved MCP servers + `thread/resume` on the next user turn,
- * preserves Desktop MCP servers after a failed first open, and keeps `set_model` across respawn.
+ * preserves Desktop MCP servers after a failed first open, names one that is no server, and keeps `set_model` across
+ * respawn.
  */
 
 const CLOCK_START = 1_700_000_000_000;
@@ -170,6 +171,29 @@ test("Desktop and external servers survive failed initialization, a successful r
   );
   expect(secondCodex.calls.filter((call) => call.method === "turn/start")).toHaveLength(1);
   expect(emitted.filter((line) => line.type === "system" && line.subtype === "init")).toHaveLength(1);
+});
+
+test("a malformed server of an initialize is logged by name with why, and never with what it holds", async () => {
+  const token = "test-token-never-said";
+  const emitted: JsonRecord[] = [];
+  const logged: string[] = [];
+  const deps: CodexSessionDeps = {
+    ...createRecoveryDeps(() => createResumableFakeCodex("turn-1"), emitted),
+    log: (line: string): void => {
+      logged.push(line);
+    },
+  };
+  const stdin = createLineStream();
+  const running = runCodexSession(deps, stdin.iterable);
+  const mcpServers = { broken: { type: "http", headers: { authorization: token } } };
+  stdin.push(controlLine("init-1", { subtype: "initialize", mcpServers }));
+  await waitUntil(() => findControlReply(emitted, "init-1") !== undefined);
+  stdin.end();
+  await running;
+  const said = logged.filter((line) => line.includes('"broken"'));
+  expect(said).toHaveLength(1);
+  expect(said[0]).toContain('"url" must be a non-empty string for type "http"');
+  expect(JSON.stringify([logged, emitted])).not.toContain(token);
 });
 
 test("currentModel set via set_model survives a crash and respawn without reverting to launch default", async () => {

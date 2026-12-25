@@ -278,7 +278,7 @@ interactive OAuth, raw stdio or legacy SSE. The keys that once rationed tools (`
 A launcher of `seatd-pipe --agy` can supply its own server registrations with `--mcp-config /absolute/plan.json`.
 The file contains a standard `{"mcpServers": {...}}` map, must be owner-only and cannot be a symbolic
 link. The pipe reads it once per launch, preserving the existing inline form; credentials do not
-belong on argv. Desktop and native registrations retain precedence. A rotated credential takes
+belong on argv. An entry that is no server is left out and named on stderr with why, never with what it holds. Desktop and native registrations retain precedence. A rotated credential takes
 effect on relaunch.
 
 ### Desktop permissions

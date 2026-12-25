@@ -43,11 +43,12 @@ interface RefreshWorld {
 async function onRefreshWorld(
   mcpServers: JsonRecord,
   body: (world: RefreshWorld) => Promise<void>,
+  args: readonly string[] = [],
 ): Promise<void> {
   const first = answeringAgy();
   const connections = [first.connection, answeringAgy().connection];
   const harness = createSessionHarness({
-    argv: [`--model=${NEON}`],
+    argv: [`--model=${NEON}`, ...args],
     agy: first,
     ownMcpServers: [{ name: "qown", transport: "http", isDisabled: false }],
   });
@@ -110,6 +111,20 @@ test("a malformed server of an initialize, whose answer has no place for it, is 
   });
 });
 
+test("a malformed server of --mcp-config is logged once by name with why", async () => {
+  const config = JSON.stringify({ mcpServers: SERVERS });
+  await onRefreshWorld(
+    {},
+    async ({ ask, said }) => {
+      await ask("set-1", { subtype: "mcp_set_servers", servers: {} });
+      expect(said().split("left out --mcp-config's MCP server").length).toBe(2);
+      expect(said()).toContain("qbroken");
+      expect(said()).not.toContain(TOKEN);
+    },
+    [`--mcp-config=${config}`],
+  );
+});
+
 test("reconnecting a server the session does not have is refused, and starts no agy for it", async () => {
   await onRefreshWorld(SERVERS, async ({ ask, lose, startCount }) => {
     for (const serverName of ["qgood", "qown"]) {
@@ -121,6 +136,15 @@ test("reconnecting a server the session does not have is refused, and starts no 
       expect(await ask(serverName, { subtype: "mcp_reconnect", serverName })).toMatchObject({
         subtype: "error",
         error: `Server not found: ${serverName}`,
+      });
+    }
+    for (const [id, named] of [
+      ["unnamed", {}],
+      ["number", { serverName: 5 }],
+    ] as const) {
+      expect(await ask(id, { subtype: "mcp_reconnect", ...named })).toMatchObject({
+        subtype: "error",
+        error: "mcp_reconnect: serverName must be a string",
       });
     }
     await lose();

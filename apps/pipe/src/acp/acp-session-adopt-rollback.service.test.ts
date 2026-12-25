@@ -94,7 +94,7 @@ test("an MCP resync failure during post-open adoption does not poison subsequent
     readOwnMcpServers: async () => {
       reading.resolve();
       await read.promise;
-      return [];
+      return [{ name: "qown", transport: "http" as const, isDisabled: false }];
     },
     agyRegistration: {
       write: (servers: readonly AcpMcpServer[]): void => {
@@ -111,7 +111,7 @@ test("an MCP resync failure during post-open adoption does not poison subsequent
 
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
-  stdin.push(controlLine("reconnect-1", { subtype: "mcp_reconnect" }));
+  stdin.push(controlLine("reconnect-1", { subtype: "mcp_reconnect", serverName: "qown" }));
   await reading.promise;
   await loseAgy(harness, first);
   read.resolve();

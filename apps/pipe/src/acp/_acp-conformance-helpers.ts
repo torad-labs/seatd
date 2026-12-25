@@ -3,10 +3,14 @@ import { askOf, createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-conne
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord, SdkMessageForwarder } from "./acp.types.ts";
 import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import type { OwnMcpServer } from "./acp-mcp-status.types.ts";
 
 /*
  * Shared scripted `agy` responder and Desktop wire helpers for `acp-protocol-conformance.integration.test.ts`.
  */
+
+/** A server `agy` has of its own, which a session given it can be asked to reconnect. */
+const OWN_SERVER: OwnMcpServer = { name: "qown", transport: "http", isDisabled: false };
 
 function requestBodyForSubtype(
   subtype: string,
@@ -51,6 +55,9 @@ function requestBodyForSubtype(
   }
   if (subtype === "mcp_set_servers") {
     return { subtype, servers: {} };
+  }
+  if (subtype === "mcp_reconnect") {
+    return { subtype, serverName: OWN_SERVER.name };
   }
   if (subtype === "apply_flag_settings") {
     // As Desktop pushes an effort: with the session's Ultracode setting beside it.
@@ -205,6 +212,7 @@ export {
   findCliControl,
   frameSummaryOf,
   lifecycleMilestonesOf,
+  OWN_SERVER,
   requestBodyForSubtype,
   requireFrame,
 };

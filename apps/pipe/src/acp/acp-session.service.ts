@@ -9,6 +9,7 @@ import { nextRunnableActionIndex } from "./acp-inbox-steer.service.ts";
 import { fromClient, readAgyInput } from "./acp-input-admission.service.ts";
 import { sessionInteractionTrace } from "./acp-interaction.service.ts";
 import { stringField } from "./acp-json.policy.ts";
+import { leftOutLaunchServerLines } from "./acp-mcp.policy.ts";
 import { ownedSchedulesOf } from "./acp-owned-schedule-mcp.service.ts";
 import type { PeerDelivery, PeerWireMessage } from "./acp-peer.types.ts";
 import { peerUserLine } from "./acp-peer-wire.policy.ts";
@@ -250,6 +251,9 @@ async function runAcpSession(
     serveReadyControl: (action: QueuedControlAction): boolean => serveReadyControl(state, action),
     wakeAfterCards: (): void => wakeWaitingOnCards(state),
   });
+  for (const line of leftOutLaunchServerLines(deps.launch.mcpConfigs)) {
+    deps.log(line);
+  }
   tellSettings(state);
   state.ownedSchedules = ownedSchedulesOf(state);
   const wakeup = createWakeupCoordinator(state);

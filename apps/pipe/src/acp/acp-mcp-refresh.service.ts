@@ -135,20 +135,24 @@ function isSessionServer(state: AcpSessionState, serverName: string): boolean {
   return [...state.appliedMcp, ...state.ownMcpServers].some(({ name }) => name === serverName);
 }
 
-/** Desktop asked for a server again. One the session does not have is refused in Claude Code's own words. */
+/** Desktop asked for a server again. None named, or one the session does not have, is refused as Claude Code does. */
 async function handleMcpReconnectControl(
   state: AcpSessionState,
   requestId: string,
   request?: JsonRecord,
 ): Promise<void> {
   const serverName = stringField(request, "serverName");
+  if (serverName === undefined) {
+    state.deps.writeLine(controlError(requestId, "mcp_reconnect: serverName must be a string"));
+    return;
+  }
   let shouldRevive = false;
   await enqueueMcpMutation(state, async (): Promise<void> => {
     await refreshOwnMcpServers(state);
     if (state.isClosed) {
       return;
     }
-    if (serverName !== undefined && !isSessionServer(state, serverName)) {
+    if (!isSessionServer(state, serverName)) {
       state.deps.writeLine(controlError(requestId, `Server not found: ${serverName}`));
       return;
     }
@@ -163,7 +167,7 @@ async function handleMcpReconnectControl(
       return;
     }
     live.drawer.setMcpServerNames(sessionCardServerNamesOf(state.lastParsedMcp, state.ownMcpServers));
-    if (serverName !== undefined && live.mcpWatches.has(serverName)) {
+    if (live.mcpWatches.has(serverName)) {
       rearmServerWatch(live.mcpWatches, serverName, state.deps.now());
     }
     state.deps.writeLine(controlOk(requestId));

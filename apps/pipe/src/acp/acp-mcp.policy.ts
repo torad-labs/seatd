@@ -135,25 +135,38 @@ function parseInitializeMcpRequest(request: JsonRecord): RequestedMcpServers {
   };
 }
 
-function parseInlineMcpConfig(raw: string): readonly AcpMcpServer[] {
+/** What is logged of the entries `source` gave that are no server: each by its name with why, nothing it holds. */
+function leftOutServerLines(source: string, { errors }: RequestedMcpServers): readonly string[] {
+  return Object.entries(errors).map(
+    ([name, reason]) => `seatd-pipe: left out ${source}'s MCP server "${name}": ${reason}`,
+  );
+}
+
+function parseInlineMcpConfig(raw: string): RequestedMcpServers {
   const trimmed = raw.trim();
   if (!trimmed.startsWith("{")) {
-    return [];
+    return parseDesktopMcpServers(undefined);
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(trimmed);
   } catch (error: unknown) {
     if (error instanceof SyntaxError) {
-      return [];
+      return parseDesktopMcpServers(undefined);
     }
     throw error;
   }
   if (!isJsonRecord(parsed)) {
-    return [];
+    return parseDesktopMcpServers(undefined);
   }
-  const servers = recordField(parsed, "mcpServers") ?? recordField(parsed, "servers");
-  return parseDesktopMcpServers(servers).external;
+  return parseDesktopMcpServers(recordField(parsed, "mcpServers") ?? recordField(parsed, "servers"));
+}
+
+/** What is logged once, at launch, of the `--mcp-config` entries that are no server. */
+function leftOutLaunchServerLines(mcpConfigs: readonly string[] | undefined): readonly string[] {
+  return (mcpConfigs ?? []).flatMap((configText) =>
+    leftOutServerLines("--mcp-config", parseInlineMcpConfig(configText)),
+  );
 }
 
 /** Merges inline `--mcp-config` JSON entries (`splice-peers`, etc.) unless already in Desktop `initialize` or `own`. */
@@ -171,7 +184,7 @@ function withLaunchMcpConfigs(
   }
   const added: AcpMcpServer[] = [];
   for (const configText of mcpConfigs) {
-    for (const server of parseInlineMcpConfig(configText)) {
+    for (const server of parseInlineMcpConfig(configText).external) {
       if (!existing.has(server.name)) {
         existing.add(server.name);
         added.push(server);
@@ -257,6 +270,8 @@ function agyMcpServersOf(
 
 export {
   agyMcpServersOf,
+  leftOutLaunchServerLines,
+  leftOutServerLines,
   offServerNamesOf,
   parseDesktopMcpServers,
   parseInitializeMcpRequest,
