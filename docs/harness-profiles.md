@@ -299,13 +299,14 @@ profile's `pipeHarnessMap` stays as shipped. This whole file changes one bound:
 ]
 ```
 
-`{"check":{"onInstall":false,"onAgentChange":false}}` in the same place turns off both automatic
-starts, and `"check": null` removes the check. An entry with no `provider` and no `executable` is
-refused by the daemon, which then refuses the whole file and does not start; the pipe reads no
-check override from such a file, and `seatd doctor` shows a `check-data` line saying why. So is an
-entry that patches a profile without the harness, such as `"provider": "codex"`, unless it gives the
-map whole (its `file`, and the harness's `prefixes` and `translator`): the check data's `profileNames` names the
-profile that ships each harness it checks. The bounds
+`{"check":{"onInstall":false,"onAgentChange":false}}` in the same place turns off both starts that are
+not a person's own (a session's after the agent changed, and an installer's), and `"check": null`
+removes the check. An entry with no `provider` and no `executable` is refused by the daemon, which
+then refuses the whole file and does not start; the pipe reads no check override from such a file,
+and `seatd doctor` shows a `check-data` line saying why. So is an entry that patches a profile
+without the harness, such as `"provider": "codex"`, unless it gives the map whole (its `file`, and
+the harness's `prefixes` and `translator`): the check data's `profileNames` names the profile that
+ships each harness it checks. The bounds
 are `turnEndMs` (the turn's end after the reply), `givenMs` (a message given to the agent after
 Desktop sent it), `readMs` (a message read after a turn, from the send), `afterStepMs` (a message
 sent mid-turn read after the call the agent was in ended, or after it was given when the agent was in no step),
