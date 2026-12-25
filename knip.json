@@ -6,6 +6,7 @@
         "scripts/{check,build,build-native,parity,bench-screen,bench-fleet,bench-idle-daemon,upgrade-rollback-check,freeze-corpus,bump-version,product-check,agy-reply-law,desktop-requests,sweep-acp-model}.ts",
         "scripts/seatd-multicall.ts",
         "scripts/_soak-holder.ts",
+        "scripts/downloads/{publish,worker}.ts",
         "scripts/lint-scope/biome-scope.ts",
         "scripts/systemd-acceptance/accept-systemd-scopes.ts",
         "scripts/export-oss/export-oss.ts",
