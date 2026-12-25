@@ -184,7 +184,7 @@ async function executeUserTurn(state: CodexState, live: LiveCodex, message: Json
       model: turnModel,
       window: state.contextWindow,
     });
-    endTurnSteps(live, end.stopReason === "cancelled");
+    endTurnSteps(state, live, { agent: undefined, isStopped: end.stopReason === "cancelled" });
     if (state.pendingHandoff !== undefined || state.stoppedAhead.length > 0) {
       return;
     }

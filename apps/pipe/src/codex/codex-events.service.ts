@@ -5,6 +5,7 @@ import { recordField } from "../acp/acp-json.policy.ts";
 import type { SdkCaller } from "../acp/acp-sdk-bridge.types.ts";
 import type { CodexConnection, CodexLineState, CodexState, LiveCodex, PendingMcp } from "./codex.types.ts";
 import { withdrawAsks } from "./codex-asks.service.ts";
+import { endTurnSteps } from "./codex-stop-step.service.ts";
 import { endTurnAsLost } from "./codex-turn-completion.service.ts";
 
 /*
@@ -87,10 +88,13 @@ function settlePendingMcp(state: CodexState): void {
 }
 
 /**
- * The Codex `live` is being let go: whatever it, its subagents or the session about it still asked is asked no longer,
- * its calls on Desktop are given up, and what its background work comes to is no longer told.
+ * The Codex `live` is being let go: its subagents stop with it, whatever it, they or the session about it still asked is
+ * asked no longer, its calls on Desktop are given up, and what its background work comes to is no longer told.
  */
 function endWithCodex(state: CodexLineState, live: LiveCodex): void {
+  for (const agent of live.agents.keys()) {
+    endTurnSteps(state, live, { agent, isStopped: true });
+  }
   withdrawAsks(state);
   for (const [requestId, pending] of [...state.pendingMcp]) {
     giveUpMcpCall(state, requestId, pending);

@@ -35,6 +35,8 @@ interface RestartFakes {
   readonly started: StartedCodex[];
   /** A command being ended waits here. */
   ending: Gate | undefined;
+  /** A subagent's turn being stopped waits here. */
+  interrupting: Gate | undefined;
   /** What becomes of a command Codex is asked to end: it ends, it had just ended by itself, or it outlives that. */
   terminalEnd: "ended" | "refused" | "running";
   /** What a command's thread runs next, as soon as the command was ended, while no turn of it was stopped. */
@@ -100,7 +102,7 @@ function startFakeCodex(
   let turns = 0;
   const commands: StartedCodex["commands"] = new Map();
   const stopped = new Set<unknown>();
-  const codex = createFakeCodex((method, params, self) => {
+  const codex = createFakeCodex(async (method, params, self) => {
     if (method === "thread/start" || method === "thread/resume") {
       return answerThread(lock, self, method === "thread/resume");
     }
@@ -118,6 +120,7 @@ function startFakeCodex(
       };
     }
     if (method === "turn/interrupt") {
+      await world.interrupting?.wait();
       stopped.add(params.threadId);
       self.emit(
         notice("turn/completed", {

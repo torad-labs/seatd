@@ -31,15 +31,6 @@ function endStep(state: CodexLineState, live: LiveCodex, id: string): void {
   }
 }
 
-/** The turn the subagent `agent` worked in is over, and every step of it. */
-function endAgentSteps(state: CodexLineState, live: LiveCodex, agent: string): void {
-  for (const [id, step] of [...live.steps]) {
-    if (step.agent === agent) {
-      endStep(state, live, id);
-    }
-  }
-}
-
 /** The step stopped with its turn: its row ends so, and its call is answered if the session's own turn goes on. */
 function drawStopped(live: LiveCodex, id: string): void {
   live.drawer.endStoppedTask(id);
@@ -51,12 +42,19 @@ function drawStopped(live: LiveCodex, id: string): void {
   });
 }
 
-/** The session's own turn is over and told, and every step of it that Codex told no end of, stopped if the turn was. */
-function endTurnSteps(live: LiveCodex, isStopped: boolean): void {
+/**
+ * A turn is over, that of the subagent `agent` or, with none, the session's own, and with it every step of it that
+ * Codex told no end of, stopped if the turn was.
+ */
+function endTurnSteps(
+  state: CodexLineState,
+  live: LiveCodex,
+  over: { readonly agent: string | undefined; readonly isStopped: boolean },
+): void {
   for (const [id, step] of [...live.steps]) {
-    if (step.agent === undefined) {
-      live.steps.delete(id);
-      if (isStopped) {
+    if (step.agent === over.agent) {
+      endStep(state, live, id);
+      if (over.isStopped) {
         drawStopped(live, id);
       }
     }
@@ -135,4 +133,4 @@ function stopStep(
     });
 }
 
-export { endAgentSteps, endStep, endTurnSteps, noteStepStarted, stopStep };
+export { endStep, endTurnSteps, noteStepStarted, stopStep };

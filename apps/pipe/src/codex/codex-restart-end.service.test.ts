@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
-import { recordField, stringField } from "../acp/acp-json.policy.ts";
+import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
 import { notice, type RunningCommand, THREAD_ID } from "./_codex-restart-fake.ts";
 import {
   AGENT_ID,
@@ -78,6 +78,12 @@ test("Restart now ends the running command, and its row says once what was seen 
     expect(terminalsEnded(world), end).toEqual(["4242"]);
     expect(toldOf(world, LEFT_ROW), end).toMatchObject([told]);
     expect(rowsLeft(world), end).toEqual([]);
+    // What it printed can still be read, though the Codex that ran it is gone.
+    const output = wireObject([
+      ["subtype", "get_task_output"],
+      ["task_id", LEFT_ROW],
+    ]);
+    expect(await ask(world, output), end).toMatchObject({ subtype: "success" });
     expect((await runTurn(world, "Go on")).threadId, end).toBe(THREAD_ID);
     expect(startedWith(world), end).toEqual([["desk", "one"], ["desk"]]);
     await closeWorld(world);

@@ -441,7 +441,7 @@ stopped only once the command's processes were seen gone, whatever Codex reports
 step Codex runs that has no terminal of its own stops only with its turn, so the person is asked whether to stop
 that turn, the session's own or the subagent's that runs the step (`codex-stop-step.service.ts`). A command's
 output is kept as Codex prints it, its last 8 KiB, and Desktop can read it while the command runs and
-once it is over (`codex-command-output.service.ts`). The ast-grep rule
+once it is over, also after Codex was restarted (`codex-command-output.service.ts`). The ast-grep rule
 `codex-requests-by-table` refuses the word `subtype` in code anywhere in `apps/pipe/src/codex/`
 except in `codexRequestNameOf` and the check of Desktop's answers to the session's own questions.
 
@@ -465,7 +465,9 @@ only what the question named: if Codex runs something else by then, the person i
 (`codex-restart-end.service.ts`): the working subagents are interrupted first, as each could start
 another command, then the commands are ended, and one that started meanwhile takes another round, up
 to a fixed number. A command not seen to end is told to the person, in its task's row or as a
-warning. An approval still open is declined and its card withdrawn, as its Codex is gone. A change
+warning. A command or a subagent already being stopped is stopped once, for the person's Stop and the
+restart alike. Whatever the Codex being ended or its subagents still ask is answered to it as unanswered
+and its card withdrawn, and their calls on Desktop's servers are cancelled, each once. A change
 that can be made at once is answered when the new Codex is open, or with why it could not be; one
 that a message or the end of Desktop's input overtakes is answered then, as held. The open question
 is withdrawn when Desktop closes its input.
@@ -503,7 +505,9 @@ person in every mode, since no mode can answer it. Codex's choices are a questio
 answered in words, one for a secret, or more questions than a card holds are a form, and what is typed there
 is written nowhere else. When Codex goes on without the answer, or the turn that asked ends, the question is taken
 back and a late answer does nothing. What a subagent asks names it (`agent_id`) and stays open when the session's
-turn ends or is stopped, since the subagent goes on; Codex says when it no longer waits.
+turn ends or is stopped, since the subagent goes on; Codex says when it no longer waits. The session's own
+questions, whether to stop a turn and whether to restart Codex, are asked the same way
+(`codex-own-questions.policy.ts`); both can be open at once, and each answer is for the question it names.
 
 Desktop's own servers may be asking the person too, so Codex's calls on them have no time limit: Codex is
 started with one of a year for those servers alone, and the session sets none. When Codex gives a call up (it says so,
