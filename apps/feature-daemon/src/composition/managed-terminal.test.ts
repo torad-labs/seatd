@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createProcessFactsMemory } from "@seatd/host/process-facts.memory";
-import { failureKindOf } from "#features/messaging/delivery.policy.ts";
+import { failureKindOf, WITHDRAWN } from "#features/messaging/delivery.policy.ts";
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
 import { endingTerminal, terminalTurn } from "../extensions/fleet/managed-terminal.service.ts";
 import { world as channelWorld } from "./_messaging-channel-world.ts";
@@ -57,7 +57,7 @@ async function sentTo(label: string): Promise<readonly string[]> {
   return launcher.processes.at(-1)?.signals ?? [];
 }
 
-test("a message an earlier daemon failed for a dialog is offered again, and one it may have typed is not", () => {
+test("a message an earlier daemon failed for a dialog is offered again, but none that was typed or withdrawn", () => {
   const { messaging, repository, send } = channelWorld();
   const deps = {
     failureKindOf,
@@ -75,6 +75,7 @@ test("a message an earlier daemon failed for a dialog is offered again, and one 
   };
   expect(isUnsent("modal-held")).toBe(true);
   expect(isUnsent("submit threw")).toBe(false);
+  expect(isUnsent(WITHDRAWN.sender)).toBe(false);
 });
 
 test("launcher exit ends a starting terminal only if its episode belongs to this session", async () => {

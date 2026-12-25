@@ -11,6 +11,7 @@ import {
   MODAL_HOLD_WINDOW_MS,
   PASTE_CONFIRM_WINDOW_MS,
   stampMessage,
+  WITHDRAWN,
 } from "./delivery.policy.ts";
 import type { DeliveryRepository, DeliveryTargetOptions } from "./delivery.repository.ts";
 import type { SendFailure, SendReceipt, StoredDelivery, WaitReason } from "./delivery.types.ts";
@@ -22,6 +23,7 @@ import { pumpActuation, type RunningLanes } from "./messaging-lanes.service.ts";
 import { type EnqueueInput, queuedRow } from "./messaging-queued-row.service.ts";
 import { createClaimStore, type MessagingState, waitReasonOf } from "./messaging-state.service.ts";
 import { type Baseline, isTooShortToMatch, readBaseline } from "./messaging-transcript.service.ts";
+import { withdraw } from "./messaging-withdraw.service.ts";
 import type { SubmitPort } from "./submit.port.ts";
 import type { TranscriptPort } from "./transcript.port.ts";
 
@@ -259,6 +261,11 @@ export interface MessagingService {
    */
   deliveryStatus(messageId: string): StoredDelivery | undefined;
   waitDelivery(args: DeliveryStatusArguments, signal: AbortSignal): Promise<StoredDelivery | undefined>;
+  /**
+   * Takes back a message nothing was sent of, for its sender or for the host: it fails as `withdrawn`. False for one
+   * that is being typed or handed over, was sent, or settled some other way.
+   */
+  withdraw(row: StoredDelivery, by: keyof typeof WITHDRAWN): boolean;
   /** What a row that was not sent yet waits for; undefined for one that waits its turn, was sent or is settled. */
   waitReasonOf(row: StoredDelivery): WaitReason | undefined;
 }
@@ -291,6 +298,8 @@ export function createMessagingService(deps: MessagingServiceDeps): MessagingSer
     waitDelivery: (args: DeliveryStatusArguments, signal: AbortSignal): Promise<StoredDelivery | undefined> =>
       waitDelivery(state, args, { connectionLost: signal }),
     deliveryStatus: (messageId: string): StoredDelivery | undefined => deliveryStatus(state, messageId),
+    withdraw: (row: StoredDelivery, by: keyof typeof WITHDRAWN): boolean =>
+      withdraw(state, row, WITHDRAWN[by]),
     waitReasonOf: (row: StoredDelivery): WaitReason | undefined => waitReasonOf(state, row),
   };
 }

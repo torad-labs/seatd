@@ -214,7 +214,7 @@ Never log the token.
 | Launch | `spawn`, `declare`, `undeclare`, `start`, `stop(seat)`, `kill(seat, episodeLabel?)`, `resume(seat, sessionId?)`, `restart(seat, sessionId?)`, `recover()`, `quiesce()`, `bypassOnFirstLaunch(session)` |
 | Terminal | `write({ seat, bytes, encoding? })`, `submit({ seat, text })`, `submitDraft({ seat, draft? })`, `readScreen(seat, sinceHash?)`, `resize`, `signal(seat, sig)` |
 | Inspection | `list()`, `alive(seat)`, `status(seat)`, `whoami()`, `seatUsage(seats?)`, `activityHistory(request?)`, `sessionInspect`, `sessionBind`, `sessionClear` |
-| Messaging | `sendMessage(request)`, `deliveryStatus(messageId)`, `resolveSession(ref)`, `inboxStatus(seat, id)` |
+| Messaging | `sendMessage(request)`, `deliveryStatus(messageId)`, `withdrawMessage(messageId)` (needs `message-withdrawal-v1`), `resolveSession(ref)`, `inboxStatus(seat, id)` |
 | A run's end | `done({ result, workId? })` from a seat's own token, `result({ seat, episode? })` (both need `seat-done`) |
 | A seat slot | `call("waitCapacity", { args: { timeoutMs }, read: CAPACITY_WAIT_VERB.readResult })` (needs `capacity-wait`) |
 | Host memory | `call("waitMemory", { args: writeMemoryWait({ level, timeoutMs }), read: MEMORY_WAIT_VERB.readResult })` (needs `memory-wait`) |
@@ -360,7 +360,7 @@ Treat unknown codes as a generic refusal and always keep the `reason`.
 | Launch & lifecycle | `spawn`, `respawn`, `declare`, `undeclare`, `start`, `stop`, `resume`, `restart`, `recover`, `kill`, `quiesce`, `bypassOnFirstLaunch` |
 | Terminal & streams | `write`, `submit`, `submitDraft`, `readScreen`, `readStyledScreen`, `resize`, `signal`, `signalLeader` (requires `signal-leader`), `attach`, `subscribe`, `capture`, `watch`, `watchResize`, `logOutput` |
 | Inspection | `list`, `alive`, `whoami`, `identify`, `attach_token_mint`, `status`, `seatInfo`, `seatProcessCheck`, `screenState`, `seatUsage`, `activityHistory`, `sessionInspect`, `sessionBind`, `sessionClear`, `seatRename`, `harnessProfilesCheck`, `builds` |
-| Messaging | `sendMessage`, `deliveryStatus`, `waitFor`, `signalChannel`, `resolveSession`, `inboxStatus` |
+| Messaging | `sendMessage`, `deliveryStatus`, `withdrawMessage`, `waitFor`, `signalChannel`, `resolveSession`, `inboxStatus` |
 | Workspaces & groups | `workspaceList`, `workspaceGet`, `workspaceCreate`, `workspaceEdit`, `workspaceDelete`, `groupSet`, `groupStatus` |
 | Pipe seats | `pipeSpawn`, `pipeReport`, `pipeInput` |
 | A run's end | [`done`](#a-seats-own-done), [`result`](cli-reference.md#result) (requires `seat-done`) |
@@ -683,7 +683,7 @@ There are four paths, and they mean different things:
 |---|---|---|
 | Keystrokes | `seatd type`, `sendKey`, `sendKeys`, `interrupt`, `seatd-send` | Bytes into the PTY right now, wherever the cursor is. Acknowledges the write, not that the program accepted a turn. |
 | Draft submit | `seatd submit-draft` (capability `submit-draft`) | Two calls bound to the exact text. `submit-draft SEAT` looks and presses nothing: it returns the box's text, its id (first 16 hex digits of the text's SHA-256) and whether the box is scrolled past the draft's start, and is how an agent finds out what the draft is. `submit-draft SEAT --draft ID` presses Enter at most once, only if on the frame it looked at the box was drawn, held the text with that id, and no dialog had focus; other text is `draftChanged`, returned with its own id, and nothing is pressed. Types, edits and clears nothing. `submitted` means the box emptied, not that the program started a turn or whose text it was; `seatEnded` means the seat ended after the Enter. Each press with a matching id is one more Enter, so after `notCleared` look again rather than repeat. Limits: bytes another writer sent that the program has not drawn yet are not covered; the id covers the rows shown, and seatd can tell only one way a box hides text: a box scrolled past its text's start, read only as far as the rows shown, which the reply marks with `draft.scrolledPastStart: true` (false when it is not, absent from an older daemon: not known); rows a box hides below what it shows, if any, are not read either, so false never means the whole draft; a draft starting with `/` with its completion menu open runs what the menu highlights, which seatd does not treat as a dialog (not verified against live programs). |
-| Fleet outbox | `seatd sendMessage`, `deliveryStatus` | Agent-to-agent message: stored, normally stamped with the sender, delivered by the daemon, state tracked. |
+| Fleet outbox | `seatd sendMessage`, `deliveryStatus`, `withdraw-message` | Agent-to-agent message: stored, normally stamped with the sender, delivered by the daemon, state tracked. |
 | Turn inbox | `seatd inbox send/pending/cancel/now/stop`, `seatd-send --inbox` | A whole prompt is queued and entered only when the seat can take it (for a PTY, without clobbering a draft or dialog). |
 
 ### Fleet outbox
@@ -711,7 +711,7 @@ seatd --json deliveryStatus "$message_id"
   | `actuated` | Its turn at the seat is over. On the terminal route `attempts` 1 means Enter was pressed. 0 means seatd did not see the message entered: the paste was not seen in the input, or a daemon restart cut the turn short, so the text may sit unsent in the input, may have been taken, or may never have been typed; read the seat's screen before resending. The transcript does not show it yet: a busy program keeps a turn in its own queue. |
   | `confirmed` | Delivered: the seat's transcript shows it. The only state that means delivered. |
   | `unverifiable` | Never seen in the transcript within 180 s. It may have been read, wait in the program's queue, sit unsent in the seat's input, or, when a daemon restart cut its turn short, never have been typed. Read the seat's screen before resending. A native-channel `unverifiable` can later become `confirmed` — query the existing id rather than resending. |
-  | `failed` | Not delivered; `failureReason` says why in words. `failureKind` names the failures that sent the seat nothing (`screen-holds-text`, `launcher-not-asking`, and from an older daemon `draft-in-input`, `draft-in-composer`, `input-hidden`, `input-not-shown`) and is `null` for every other, which may have sent something. Read `failureKind`, never the reason's words. |
+  | `failed` | Not delivered; `failureReason` says why in words. `failureKind` names the failures that sent the seat nothing (`screen-holds-text`, `launcher-not-asking`, and from an older daemon `draft-in-input`, `draft-in-composer`, `input-hidden`, `input-not-shown`), or a message somebody took back (`withdrawn`, which a client built before it reads as `unknown`), and is `null` for every other, which may have sent something. Read `failureKind`, never the reason's words. |
 - **A terminal message is typed only into an input seatd read as empty.** seatd never sends a key that clears or
   edits it. While it holds text (a draft someone is writing, a message the program moved back to its input, or one it
   has not taken yet), a dialog is open or the input is not drawn, no key is sent, the text stays exactly as it was, and
@@ -739,6 +739,9 @@ seatd --json deliveryStatus "$message_id"
   `terminal` (typed), `channel` (the program's own message channel) or `pipe` (a line to a pipe seat's program); it is
   `null` for a typed-route message whose seat is not running, which seatd cannot then tell from a pipe seat's. These
   messages are not in `seatd inbox pending`, which lists only the turn inbox.
+- **A message nothing was sent of can be taken back.** `seatd withdraw-message ID` (verb `withdrawMessage {messageId}`,
+  capability `message-withdrawal-v1`) ends it as `failed`, and the messages behind it go on. Its sender may, and the
+  host. One that is being typed or handed over, or was sent, is refused and goes on, so read `deliveryStatus` then.
 - A valid repeat with the same recipient and `--idempotency-key` returns the original id and current state (blank
   text or a blank key is refused before deduplication). seatd keeps a keyed message for good; one without a key is
   forgotten 30 days after it is over, and `deliveryStatus` then answers that its id is unknown.

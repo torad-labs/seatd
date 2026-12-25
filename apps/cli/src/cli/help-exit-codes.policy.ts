@@ -28,6 +28,7 @@ const UNKNOWN_EXIT_COMMANDS: ReadonlySet<CommandName> = new Set([
   "logOutput",
   "sendMessage",
   "deliveryStatus",
+  "withdrawMessage",
   "status",
   "seatInfo",
   "seatProcessCheck",

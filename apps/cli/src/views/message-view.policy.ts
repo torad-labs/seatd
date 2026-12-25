@@ -37,3 +37,12 @@ export function deliveredBlock(row: DeliveryStatusResult, look: Look): Block {
     ],
   });
 }
+
+/** A message taken back before anything of it was sent. */
+export function withdrawnBlock(messageId: string, look: Look): Block {
+  return actionBlock({
+    look,
+    text: ["withdrew a message; nothing of it was sent"],
+    fields: [textField("message", messageId)],
+  });
+}

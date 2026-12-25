@@ -239,6 +239,7 @@ export interface ServerMessaging {
   deliveryStatus(messageId: string): StoredDelivery | undefined;
   waitDelivery: MessagingService["waitDelivery"];
   readonly waitReasonOf: MessagingService["waitReasonOf"];
+  readonly withdraw: MessagingService["withdraw"];
 }
 
 /** Whether the daemon knows a seat: it tracks the seat, live or exited, or holds a declaration for it. */

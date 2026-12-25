@@ -14,6 +14,7 @@ import {
 import { paste } from "./messaging-paste.service.ts";
 import { isCurrentRecipient, type MessagingState, waitFor } from "./messaging-state.service.ts";
 import { baselineBeforePaste, baselineChanges } from "./messaging-transcript.service.ts";
+import { isUnsent } from "./messaging-withdraw.service.ts";
 import type { LauncherWait } from "./submit.port.ts";
 
 /** Where a row's turn at its seat left it: still before its paste (held, or as the store had it), or past it. */
@@ -255,9 +256,15 @@ function passGates(state: MessagingState, row: StoredDelivery, failures: unknown
  * next daemon drives it.
  * It never rejects: every failure joins the cycle's.
  */
-function takeTurn(state: MessagingState, row: StoredDelivery, failures: unknown[]): Promise<TurnOutcome> {
+function takeTurn(state: MessagingState, listed: StoredDelivery, failures: unknown[]): Promise<TurnOutcome> {
+  let row: StoredDelivery | undefined;
   let gated: Gated;
   try {
+    // The lane listed its rows before the turns ahead of this one, and a row may have been withdrawn since.
+    row = state.repository.get(listed.messageId);
+    if (row === undefined || !isUnsent(row)) {
+      return Promise.resolve("passed");
+    }
     gated = passGates(state, row, failures);
   } catch (error) {
     // Nothing was typed. Whether the shell check, the write of a hold or refusal, or the intent write threw,

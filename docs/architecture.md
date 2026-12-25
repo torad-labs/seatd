@@ -982,6 +982,10 @@ if the row moved, otherwise on the next committed change or deadline. Disconnect
 the watch. Managed receipts outside the outbox return `canWait: false`. Without the
 capability the CLI keeps the original 500 ms delivery and 2.5 s live-state clocks.
 
+`message-withdrawal-v1` enables `withdrawMessage {messageId}`: the message's sender or the host takes back an outbox row
+nothing was sent of, queued or held before its paste, and it settles `failed`. Every lane reads a row again as its turn
+begins, so a row withdrawn while the one ahead of it is being typed is never typed.
+
 ## Process events
 
 `process-events-v1` enables `processEvents {root, watch?, after?, timeoutMs}`: every process started below `root`, and

@@ -64,6 +64,7 @@ const SHORT_SUMMARIES: Readonly<Record<HelpTopic, string>> = {
   attach: "attach to a seat's terminal",
   sendMessage: "queue a message for a seat",
   deliveryStatus: "track a queued message",
+  withdrawMessage: "take back an unsent message",
   status: "show seat status",
   seatInfo: "a seat's process and viewers",
   seatProcessCheck: "check a PID belongs to a seat",
@@ -131,7 +132,7 @@ const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
     "--wait or delivery-status gives the verdict, and only confirmed is delivered. " +
     "It types only into an input it read as empty: text already there (a draft, or a message the program moved " +
     "back) is left as it is, and the message waits for as long as it stays, as it does for an open dialog; " +
-    "delivery-status says what it waits for. Where the program draws an input box, submit-draft shows such text " +
+    "delivery-status says what it waits for, and withdraw-message takes it back. Where the program draws an input box, submit-draft shows such text " +
     "and submits it only when you say so. inbox pending does not list these messages. " +
     "For a plain shell, use type: it types raw input now, with no queue.",
   deliveryStatus:
@@ -142,6 +143,11 @@ const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
     "draft-in-input, draft-in-composer, input-hidden, input-not-shown; null for any other). While nothing was sent, " +
     "waitsFor names what the message waits for (modal-held, draft-in-input, input-not-shown, launcher-busy and " +
     "others; null for its turn alone).",
+  withdrawMessage:
+    "Only the message's sender and the host may take it back, and only while nothing of it was sent: queued, or held " +
+    "for a dialog. It then ends as failed with a reason that says it was withdrawn, and the messages behind it go on. " +
+    "One being typed or handed over, or sent already, cannot be taken back, and the refusal says so. " +
+    "For a turn inbox message, use inbox cancel.",
   type:
     "type sends raw input now, which is what a plain shell understands. " +
     "To queue a turn for an agent seat and follow its delivery, use send-message.",

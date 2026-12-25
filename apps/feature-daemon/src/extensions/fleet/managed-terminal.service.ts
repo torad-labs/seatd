@@ -128,14 +128,18 @@ function unbound(reason: string): TerminalTurnReading {
   return { ...UNREAD, state: "unbound", reason };
 }
 
-/** Whether no key of a failed message reached the terminal, so that offering it again says nothing twice. */
+/**
+ * Whether no key of a failed message reached the terminal, so that offering it again says nothing twice. A message
+ * somebody withdrew is not to be offered again.
+ */
 function isUntyped(deps: TurnDeps, sent: StoredDelivery): boolean {
   const { failureKind, failureReason, holdReason } = sent;
   // Earlier daemons failed a message held for a dialog with the hold as its reason. Their stored rows are still read.
   if (holdReason !== undefined && failureReason === holdReason) {
     return true;
   }
-  return (failureKind ?? deps.failureKindOf(failureReason)) !== null;
+  const kind = failureKind ?? deps.failureKindOf(failureReason);
+  return kind !== null && kind !== "withdrawn";
 }
 
 /** What became of one message sent to a terminal seat. `unbound`: no record will ever say, so nothing may be claimed. */

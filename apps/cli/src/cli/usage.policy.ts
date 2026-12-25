@@ -97,6 +97,10 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
     "queue a message for the seat; --verbatim makes it the caller's own turn, pasted into the input whole and submitted, exactly as written: newlines kept, no sender stamp, never half-typed; --delivery terminal types the sender's own authoritative turn into the terminal; otherwise the current default applies; options go before the text, and text that looks like an option goes after --; text comes from stdin when none is given; --wait follows it to a verdict",
   ],
   deliveryStatus: ["delivery-status <messageId>", "where a queued message stands"],
+  withdrawMessage: [
+    "withdraw-message <messageId>",
+    "take back a message you sent while nothing of it was sent yet; the host may take back anyone's",
+  ],
   status: ["status <seat>", "what the daemon sees of the seat, each part naming its source"],
   seatInfo: [
     "seat-info <seat>",
@@ -242,7 +246,10 @@ export const HELP_GROUPS: readonly (readonly [heading: string, commands: readonl
       "result",
     ],
   ],
-  ["Messaging", ["inbox", "resolve", "sendMessage", "deliveryStatus", "waitFor", "signalChannel"]],
+  [
+    "Messaging",
+    ["inbox", "resolve", "sendMessage", "deliveryStatus", "withdrawMessage", "waitFor", "signalChannel"],
+  ],
   ["Keyboard", ["sendKey", "sendKeys", "type", "interrupt", "submitDraft"]],
   ["Groups and workspaces", ["groupSet", "groupStatus", "workspace"]],
   ["Setup", ["whoami", "doctor", "version", "upgrade", "legacy"]],

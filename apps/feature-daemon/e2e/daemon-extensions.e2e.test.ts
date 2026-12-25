@@ -196,7 +196,7 @@ describe("claims left seatd (17-evaluation-layer.md section 6.1)", () => {
   );
   const claimsOffHello =
     '{"ok":true,"result":{"authenticated":true,"protocolVersion":1,' +
-    `"capabilities":${JSON.stringify([...CORE_HELLO, "task-signals-v1", "fleet-v1", "attempt-leases-v1", ...ManagedHello, "process-events-v1", MANAGED_LAUNCH_GROUP_CAPABILITY, MANAGED_LAUNCH_RESTORE_CAPABILITY, FLEET_CURRENT_CAPABILITY])},` +
+    `"capabilities":${JSON.stringify([...CORE_HELLO, "task-signals-v1", "fleet-v1", "attempt-leases-v1", ...ManagedHello, "process-events-v1", MANAGED_LAUNCH_GROUP_CAPABILITY, MANAGED_LAUNCH_RESTORE_CAPABILITY, FLEET_CURRENT_CAPABILITY, "message-withdrawal-v1"])},` +
     '"writeEnc":["latin1","base64"]}}';
 
   test("neither hello nor a labeled spawn exposes claims or their extension fields by default", async () => {

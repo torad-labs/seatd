@@ -50,6 +50,12 @@ export const INPUT_HIDDEN = "input not drawn: nothing pasted";
  */
 export const SCREEN_HOLDS_TEXT = "no input box known and the screen holds text: nothing pasted";
 
+/** Why a withdrawn message fails: nothing of it was sent, and whoever withdrew it meant it not to go. */
+export const WITHDRAWN = {
+  sender: "withdrawn by its sender: nothing was sent",
+  host: "withdrawn by the host: nothing was sent",
+} as const;
+
 /** What a row waits for when its seat's input holds text; a kind not known is the box, the loop's default. */
 export function draftWaitOf(
   input: InputKind | undefined,
@@ -70,8 +76,18 @@ export function draftWaitOf(
  */
 export function failureKindOf(
   reason: string | undefined,
-): "draft-in-input" | "draft-in-composer" | "screen-holds-text" | "input-hidden" | "input-not-shown" | null {
+):
+  | "draft-in-input"
+  | "draft-in-composer"
+  | "screen-holds-text"
+  | "input-hidden"
+  | "input-not-shown"
+  | "withdrawn"
+  | null {
   switch (reason) {
+    case WITHDRAWN.sender:
+    case WITHDRAWN.host:
+      return "withdrawn";
     case DRAFT_IN_INPUT:
     case UNSTYLED_INPUT_BOX:
       return "draft-in-input";

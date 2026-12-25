@@ -140,6 +140,11 @@ const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
     ["delivery-status", "msg-123", "--root", "/tmp/seatd-root"],
     ["delivery-status", "msg-123", "--json"],
   ],
+  withdrawMessage: [
+    ["withdraw-message", "msg-123"],
+    ["withdraw-message", "msg-123", "--root", "/tmp/seatd-root"],
+    ["withdraw-message", "msg-123", "--json"],
+  ],
   status: [
     ["status", "demo"],
     ["status", "demo", "--root", "/tmp/seatd-root"],

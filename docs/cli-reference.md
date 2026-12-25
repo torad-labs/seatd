@@ -33,6 +33,7 @@ This is the complete reference for seatd's command-line programs. For a guided f
   - [submit-draft](#submit-draft)
   - [seatd-send](#seatd-send)
   - [sendMessage and deliveryStatus (outbox)](#sendmessage-and-deliverystatus)
+  - [withdraw-message](#withdraw-message)
   - [inbox (turn inbox)](#inbox)
   - [waitFor and signalChannel](#waitfor-and-signalchannel)
 - [Attach](#attach)
@@ -311,8 +312,9 @@ Starts a seat fresh from its declaration, applying any fields given here first. 
 arguments.
 
 - A new name needs **both** `--provider` and `--work-dir` (there is no default working directory for `start`).
-- A live seat is refused. One that was just stopped is waited for, up to 10 s, and then started. Supplied fields are
-  saved before the launch, so they persist even if the launch fails.
+- A live seat is refused. One that was just stopped is waited for, up to 20 s, and then started. Supplied fields are
+  saved before the launch, so they persist even if the launch fails. A `stop` or `kill` sent while the start waits
+  ends it: nothing is started, and its caller hears that the seat was stopped. Disconnecting ends the wait too.
 - A non-blank `--session` is validated and then ignored, with a warning on success; use
   [`resume`](#resume-and-restart). Program session flags you pass after `--` still apply.
 - `--attach` attaches after a successful start; `--raw`, `--safe` and `--read-only` are only valid with it (see
@@ -334,7 +336,8 @@ seatd stop SEAT [--episode-label LABEL]
 ```
 
 Terminates the seat's process. The declaration survives, so `seatd start SEAT` brings it back. `stop` can return
-before the process has exited; a `start`, `resume`, `restart` or `spawn` of the same name waits for that exit.
+before the process has exited; a `start`, `resume`, `restart`, `respawn` or `spawn` of the same name
+waits for that exit. The last command wins: a `stop` sent while such a launch waits also ends the launch.
 
 - `--episode-label` returns `{"killed":false}` if the current generation differs or the seat is absent. A daemon that
   cannot honor the guard refuses.
@@ -1397,7 +1400,7 @@ There are four different ways to send text to a seat. They are not interchangeab
 |---|---|---|
 | Direct keystrokes | `type`, `sendKey`, `sendKeys`, `interrupt`, `seatd-send` (and `signal`, which sends a process signal, not bytes) | You want bytes typed right now, wherever the cursor is. Acknowledges the write, not that the program accepted a turn. |
 | Draft submit | `submit-draft` | Text is already in the seat's input box: a look shows it with its id and presses nothing; once you decide that exact text should go, `--draft ID` presses Enter once, only on that text and only on a frame that showed no dialog, and says whether the box cleared. |
-| Fleet outbox | `sendMessage`, `deliveryStatus` | One agent messages another: queued, normally stamped with the sender, delivery tracked. |
+| Fleet outbox | `sendMessage`, `deliveryStatus`, `withdraw-message` | One agent messages another: queued, normally stamped with the sender, delivery tracked. |
 | Turn inbox | `seatd inbox ...`, `seatd-send --inbox` | You want a whole prompt entered only when the seat can take it (for a PTY, without clobbering a draft or dialog). |
 
 ### Direct keystrokes
@@ -1566,6 +1569,8 @@ non-TTY stdin. Blank text is a usage error. Put options first, and option-like t
   (a dialog) and [others](agent-integration.md#fleet-outbox). Only a program seatd knows no input for, whose whole
   screen counts, fails a message on its text after 20 s by default (`screen-holds-text`). A key the program has not
   drawn yet is not seen and goes with the message. `inbox pending` does not list these messages.
+  A terminal whose holder is out of reach for the moment is waited for too. [`withdraw-message`](#withdraw-message)
+  takes back a message that should not go any more.
 - A pipe seat's launcher that is busy, replacing its program or reconnecting is waited for the same way. One that asks
   for no input for 60 s by default fails the message with `launcher-not-asking`.
 - Result: `{"messageId":"...","state":"queued"}`. **Without `--wait`, exit 0 means accepted, not delivered:** the
@@ -1597,6 +1602,23 @@ leaves open, a `next` line. Timestamps are milliseconds since the epoch. An unkn
 A message sent without an idempotency key is forgotten 30 days after it is `confirmed`, `unverifiable` or `failed`:
 its id is then unknown. One that is not over yet is always kept, and so is one sent with a key, so that a retry under
 that key never sends it twice.
+
+### withdraw-message
+
+```
+seatd withdraw-message MESSAGE_ID
+```
+
+Takes back a `sendMessage` nothing was sent of yet, however long it has waited (needs the `message-withdrawal-v1`
+capability). The message ends as `failed`, its `failureReason` says who withdrew it and that nothing was sent, and the
+messages behind it go on. Result: `{"messageId":"...","withdrawn":true}`; asking again answers the same.
+
+- Only the message's sender and the host may withdraw it. Anyone else is refused with `PRINCIPAL_DENIED` (exit 4).
+- A message that is being typed or handed over, was sent, or failed already cannot be taken back (exit 4), and the
+  reason says which. One that goes back to waiting can be withdrawn then. An unknown id is exit 3.
+- A key stays with its message: a `sendMessage` with the same `--idempotency-key` answers with the withdrawn one. Send
+  a changed message under a new key.
+- For a message in the turn inbox, use [`inbox cancel`](#inbox).
 
 ### inbox
 

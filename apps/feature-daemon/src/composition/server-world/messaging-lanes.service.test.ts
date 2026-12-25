@@ -52,3 +52,20 @@ describe("messaging lanes that hold on a modal while looks keep coming", () => {
     }
   });
 });
+
+test("a message withdrawn while the one ahead of it is being typed is never typed itself", async () => {
+  const world = await createMessagingWorld(["builder-a"]);
+  const release = world.terminal("builder-a").holdEcho();
+  accepted(world.messaging, { recipient: "builder-a", text: "first" });
+  const { messageId } = accepted(world.messaging, { recipient: "builder-a", text: "never mind" });
+  const last = accepted(world.messaging, { recipient: "builder-a", text: "last" });
+  const look = world.pump();
+  await settle();
+  const listed = world.messaging.deliveryStatus(messageId);
+  expect(listed && world.messaging.withdraw(listed, "sender")).toBe(true);
+  release();
+  await look;
+  expect(world.pasted.map((paste) => paste.text)).toEqual(["host: first", "host: last"]);
+  expect(world.outbox.get(messageId)?.state).toBe("failed");
+  expect(world.outbox.get(last.messageId)?.state).not.toBe("queued");
+});
