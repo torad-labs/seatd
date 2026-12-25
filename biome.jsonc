@@ -291,6 +291,11 @@
       "linter": { "rules": { "suspicious": { "noConsole": "off" } } }
     },
     {
+      // Cloudflare starts a Worker by its module's default export.
+      "includes": ["scripts/downloads/worker.ts"],
+      "linter": { "rules": { "style": { "noDefaultExport": "off" } } }
+    },
+    {
       // Each pass needs what the one before it saw: a state machine's next input, a transition's effects in
       // the machine's order, a stream read after the last read, a retry after a refusal, a poll on the last
       // look, one seat's messages in order until one waits, and the agy mirror's sequential watch passes

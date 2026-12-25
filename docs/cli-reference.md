@@ -2340,7 +2340,8 @@ rollback replaced. `--check` only says whether a newer release exists, exit 0:
 {"ok":true,"command":"upgrade","result":{"current":"0.1.0","latest":"0.2.0","newer":true,"recovered":null}}
 ```
 
-**Where releases come from.** `https://github.com/torad-labs/seatd/releases`, a public download that needs no login.
+**Where releases come from.** `https://seatd.torad.ai/releases`, a public download that needs no login. GitHub has the
+same files: if that address is down, set `SEATD_RELEASE_URL=https://github.com/torad-labs/seatd/releases`.
 `SEATD_RELEASE_URL` names another base serving the same paths: `<base>/latest` redirecting to `<base>/tag/v<version>`,
 and each file at `<base>/download/v<version>/<file>`. The base must be `https://`; plain `http://` is accepted only
 from this machine (`localhost`, `127.0.0.0/8`, `[::1]`), and anything else is `RELEASE_URL_REFUSED`. Each redirect a
@@ -2348,10 +2349,10 @@ download follows is held to the same rule: one to plain `http://` elsewhere is `
 fetched from there. What the check
 protects against: the archive's sha256 must match the one the release's `sha256sums.txt` gives it, which catches a
 truncated or corrupted download and a mirror serving a different file than the release lists. What it does not:
-`sha256sums.txt` comes from the same place as the archive, so whoever controls that place (the GitHub repository, or
-the base you named) controls both. The release workflow also publishes a GitHub build provenance attestation for each
-archive; `seatd upgrade` does not verify it, as that would need a verifier seatd does not ship. To verify it yourself
-before upgrading: `gh attestation verify seatd-<version>-<platform>.tar.gz --repo torad-labs/seatd`.
+`sha256sums.txt` comes from the same place as the archive, so whoever controls that place (seatd.torad.ai, or
+the base you named) controls both. The release workflow also publishes a build provenance attestation for each archive
+on GitHub, apart from both; `seatd upgrade` does not verify it, as that would need a verifier seatd does not ship. To
+verify it yourself before upgrading: `gh attestation verify seatd-<version>-<platform>.tar.gz --repo torad-labs/seatd`.
 
 **Which folder.** The folder the running `seatd` really lives in, every link followed: `~/.local/lib/seatd` for an
 install made as the README shows. It must be an installed release, `seatd` with `libseatd_screen.so` (`.dylib` on
@@ -2530,7 +2531,7 @@ Both are services configured entirely through environment variables; see [deploy
 | `LC_ALL`, `LC_CTYPE`, `LANG`, `SEATD_ASCII` | Unicode glyphs only with a UTF-8 locale; a non-empty `SEATD_ASCII` other than `0` forces ASCII. |
 | `SEATD_HARNESS_PROFILES` | Extra profiles for `doctor`'s offline profile check. |
 | `SEATD_LEGACY_TMUX_BIN` | Executable for `seatd legacy` (default `tmux`). |
-| `SEATD_RELEASE_URL` | Releases base `seatd upgrade` downloads from: `https://`, or plain `http://` from this machine only (default `https://github.com/torad-labs/seatd/releases`). |
+| `SEATD_RELEASE_URL` | Releases base `seatd upgrade` downloads from: `https://`, or plain `http://` from this machine only (default `https://seatd.torad.ai/releases`). |
 | `PATH` | Program lookup for `seat`, `seatd-pipe`, SSH and tmux; forwarded to declared seats unless `--env` is used. |
 
 Legacy compatibility aliases are read for some of these: `TORAD_FLEET_ROOT`, `TORAD_SEAT_TOKEN`,

@@ -3,12 +3,13 @@ import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 
 /*
  * What a published release holds and how `seatd upgrade` finds it: the release's place, its archive for this host and
- * the checksums that vouch for it, laid out as .github/workflows/release.yml publishes them. The base is GitHub's releases page of torad-labs/seatd; SEATD_RELEASE_URL names another that serves the
- * same paths, as a mirror or a test does.
+ * the checksums that vouch for it, laid out as .github/workflows/release.yml publishes them. The base is seatd.torad.ai
+ * (scripts/downloads/worker.ts); SEATD_RELEASE_URL names another that serves the same paths, as GitHub's releases page
+ * of torad-labs/seatd, a mirror or a test does.
  */
 
 /** Where releases are published: `<base>/latest` redirects to `<base>/tag/v<version>`, files are under `download/`. */
-const DEFAULT_RELEASE_URL = "https://github.com/torad-labs/seatd/releases";
+const DEFAULT_RELEASE_URL = "https://seatd.torad.ai/releases";
 const RELEASE_URL_VARIABLE: string = SEATD_VARIABLE.releaseUrl.current;
 const CHECKSUMS_FILE = "sha256sums.txt";
 const SHA256_LINE = /^(?<digest>[0-9a-f]{64}) [ *](?<name>.+)$/u;

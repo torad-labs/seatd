@@ -821,6 +821,12 @@ by their version alone. So a version names exactly one build:
   than the release workflow's tag check.
 - To release, land the bump on `main` through a pull request, then push the
   tag `v<version>` on that commit. The tag starts the release workflow.
+- Releases are downloaded from `https://seatd.torad.ai/releases`, a Cloudflare
+  Worker in front of an R2 bucket (`scripts/downloads/`). The workflow
+  publishes there first, then to GitHub as the backup, with the same files.
+  Its access to the bucket is in the repository's `release` environment. If
+  it fails between the two, rerun its failed job: a version already in the
+  bucket is not uploaded again.
 - The release workflow (`.github/workflows/release.yml`) runs the Desktop
   Stop product check (see [Tests](#tests)) on every platform it builds,
   with the pinned Bun, against both forms `seatd-pipe` ships in, each as

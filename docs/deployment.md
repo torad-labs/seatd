@@ -1076,7 +1076,7 @@ both set to different values, the daemon refuses to start (the CLI reports `NAME
 | `SEATD_ASCII` | `1` draws ASCII marks instead of Unicode. |
 | `NO_COLOR`, `TERM=dumb` | Turn off color under the default `--color auto`. |
 | `SEATD_LEGACY_TMUX_BIN` | The `tmux` binary that `seatd legacy` passes through to. Default `tmux`. |
-| `SEATD_RELEASE_URL` | The releases base `seatd upgrade` fetches from: `https://`, or plain `http://` from this machine only. Default `https://github.com/torad-labs/seatd/releases`. |
+| `SEATD_RELEASE_URL` | The releases base `seatd upgrade` fetches from: `https://`, or plain `http://` from this machine only. Default `https://seatd.torad.ai/releases`; `https://github.com/torad-labs/seatd/releases` has the same files. |
 | `COLUMNS`, `LINES` | Fallback terminal size. |
 
 `seatd-web` reads no variables of its own beyond the root rule. The service files pass `SEATD_WEB_ORIGIN` to it as

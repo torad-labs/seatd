@@ -112,6 +112,39 @@ async function archiveCheck(omitted = ""): Promise<{ readonly exit: number; read
   });
 }
 
+/** What the GitHub step asks `gh` to create for `version` while seatd.torad.ai's latest is `latest`. */
+async function githubRelease(version: string, latest: string): Promise<string> {
+  const files = {
+    "bin/gh": '#!/bin/sh\n[ "$2" = view ] && exit 1\nprintf "%s\\n" "$@" > created\n',
+    "bin/curl": `#!/bin/sh\nprintf 'https://seatd.torad.ai/releases/tag/v${latest}'\n`,
+  };
+  const script = await stepScript("publish", "Create GitHub release");
+  return await withTree(files, async (tree) => {
+    await setUp(["chmod", "+x", "bin/gh", "bin/curl"], { cwd: tree });
+    const env = {
+      ...withFolderFirstOnPath(RUNNING_BUN_ENV, `${tree}/bin`),
+      ...Object.fromEntries([
+        ["VERSION", version],
+        ["GITHUB_REPOSITORY", "owner/seatd"],
+      ]),
+    };
+    await setUp(["bash", "-c", script], { cwd: tree, env });
+    return await Bun.file(`${tree}/created`).text();
+  });
+}
+
+test("GitHub's latest release is the one seatd.torad.ai offers", async () => {
+  const newest = await githubRelease(VERSION, VERSION);
+  expect(newest).toContain("--latest\n");
+  expect(newest).not.toContain("--prerelease");
+  const older = await githubRelease(OTHER_VERSION, VERSION);
+  expect(older).toContain("--latest=false\n");
+  expect(older).not.toContain("--prerelease");
+  const candidate = await githubRelease("2.0.0-rc.1", VERSION);
+  expect(candidate).toContain("--latest=false\n");
+  expect(candidate).toContain("--prerelease\n");
+});
+
 test("a tag is released only when every app's manifest names its version", async () => {
   expect(await tagCheck()).toMatchObject({ exit: 0, stderr: "" });
   for (const manifest of MANIFESTS) {

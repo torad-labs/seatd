@@ -150,23 +150,28 @@ Make sure `~/.local/bin` is on your `PATH` (`command -v seatd` should print it).
 
 ### Installing from a release archive
 
-Instead of building, you can download a release from the project's GitHub Releases page. Each release holds the
+Instead of building, you can download a release from `https://seatd.torad.ai/releases`. Each release holds the
 same files, built, as one archive per platform, named by the release's version: `seatd-<version>-linux-x86_64.tar.gz`,
 `seatd-<version>-linux-aarch64.tar.gz`, `seatd-<version>-darwin-arm64.tar.gz` and
 `seatd-<version>-darwin-x86_64.tar.gz`. One `sha256sums.txt` covers every archive in the release. Download the
-archive you want and that file into an empty folder, check it, and unpack it. For an Apple-silicon Mac, with the
-GitHub CLI:
+archive you want and that file into an empty folder, check it, and unpack it. For the latest release on an
+Apple-silicon Mac:
 
 ```sh
-gh release download --repo torad-labs/seatd --pattern 'seatd-[0-9]*-darwin-arm64.tar.gz' --pattern sha256sums.txt &&
+latest=https://seatd.torad.ai/releases/latest/download
+curl -fsSLO "$latest/sha256sums.txt" &&
+  archive=$(grep -o 'seatd-[0-9].*-darwin-arm64\.tar\.gz' sha256sums.txt) &&
+  curl -fsSLO "$latest/$archive" &&
   shasum -a 256 --ignore-missing -c sha256sums.txt &&
-  tar -xzf seatd-[0-9]*-darwin-arm64.tar.gz &&
-  cd seatd-[0-9]*/
+  tar -xzf "$archive" &&
+  cd "${archive%.tar.gz}"
 ```
 
+The project's [GitHub releases](https://github.com/torad-labs/seatd/releases) hold the same files, as a backup.
+
 The release also holds `seatd-pipe-<version>-<platform>.tar.gz`, which carries `seatd-pipe` alone for a program
-that embeds it; the archives above hold every program. `seatd-[0-9]*` takes the full archive and leaves that one
-alone, since `seatd-*` matches both and `tar` would then read the second name as a file to extract from the first.
+that embeds it; the archives above hold every program. The pattern `seatd-[0-9]` takes the full archive and leaves
+that one alone.
 `--ignore-missing` checks the one archive you downloaded and skips the rest of the release. On Linux, pick
 `linux-x86_64` or `linux-aarch64` in the pattern and check with `sha256sum --ignore-missing -c` instead.
 
