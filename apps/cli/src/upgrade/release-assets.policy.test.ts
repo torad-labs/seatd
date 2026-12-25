@@ -49,9 +49,9 @@ describe("the files of a release", () => {
     expect(checksumOf(`${DIGEST_A}  seatd-0.2.0-linux-x86_64.tar.gz.extra`, archive.file)).toBe(undefined);
   });
 
-  test("the latest tag and download URL resolve under GitHub or a configured release mirror", () => {
-    const github = releaseBaseOf({});
-    expect(github).toEqual({ ok: true, value: "https://seatd.torad.ai/releases" });
+  test("the latest tag and download URL resolve under seatd.torad.ai or a configured release mirror", () => {
+    const byDefault = releaseBaseOf({});
+    expect(byDefault).toEqual({ ok: true, value: "https://seatd.torad.ai/releases" });
     expect(
       releaseFileUrl("https://seatd.torad.ai/releases", {
         version: "0.2.0",
@@ -64,7 +64,7 @@ describe("the files of a release", () => {
       ok: true,
       value: "https://mirror.example/seatd",
     });
-    expect(releaseBaseOf(Object.fromEntries([["SEATD_RELEASE_URL", ""]]))).toEqual(github);
+    expect(releaseBaseOf(Object.fromEntries([["SEATD_RELEASE_URL", ""]]))).toEqual(byDefault);
     expect(tagOfUrl("https://seatd.torad.ai/releases/tag/v0.2.0")).toBe("v0.2.0");
     expect(tagOfUrl("http://127.0.0.1:4000/releases/tag/v1.0.0-rc.1/")).toBe("v1.0.0-rc.1");
     expect(tagOfUrl("https://seatd.torad.ai/releases")).toBeUndefined();

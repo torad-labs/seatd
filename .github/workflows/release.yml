@@ -292,9 +292,19 @@ jobs:
             printf 'release: v%s already exists; refusing to overwrite\n' "$VERSION" >&2
             exit 1
           fi
+          # GitHub offers as its latest the release seatd.torad.ai does: never a prerelease, nor an older version.
+          flags=(--latest=false)
+          latest="$(curl -fsS -o /dev/null -w '%{redirect_url}' https://seatd.torad.ai/releases/latest)"
+          if [ "$latest" = "https://seatd.torad.ai/releases/tag/v${VERSION}" ]; then
+            flags=(--latest)
+          fi
+          case "$VERSION" in
+            *-*) flags+=(--prerelease) ;;
+          esac
           gh release create "v${VERSION}" \
             dist/*.tar.gz dist/sha256sums.txt \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
+            "${flags[@]}" \
             --title "seatd v${VERSION}" \
             --generate-notes
