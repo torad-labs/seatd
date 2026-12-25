@@ -47,46 +47,21 @@ function recordOf(line: string, rules: ActivityRecordRules): ActivityRecord | un
   return { state: rule.state, at };
 }
 
-/** The lines that begin and end inside the last `window` bytes, oldest first, and whether the file's last is one. */
-function tailLines(
-  descriptor: number,
-  window = MAX_TAIL_BYTES,
-): { readonly lines: readonly string[]; readonly isLastWhole: boolean } {
+function completeTail(descriptor: number): readonly string[] {
   const { size } = fstatSync(descriptor);
-  const start = Math.max(0, size - window);
+  const start = Math.max(0, size - MAX_TAIL_BYTES);
   const bytes = readRange(descriptor, { from: Math.max(0, start - 1), to: size });
-  const isLastWhole = bytes.at(-1) === NEWLINE_BYTE;
+  if (bytes.length === 0 || bytes.at(-1) !== NEWLINE_BYTE) {
+    return [];
+  }
   let begin = 0;
   if (start > 0) {
     begin = bytes.indexOf(NEWLINE_BYTE) + 1;
+    if (begin === 0) {
+      return [];
+    }
   }
-  const end = bytes.lastIndexOf(NEWLINE_BYTE) + 1;
-  if ((start > 0 && begin === 0) || end <= begin) {
-    return { lines: [], isLastWhole };
-  }
-  return { lines: utf8.decode(bytes.subarray(begin, end)).trimEnd().split("\n"), isLastWhole };
-}
-
-/** The tail's complete lines, none when its last line is still being written or no line ends inside it. */
-export function completeTail(descriptor: number): readonly string[] {
-  const { lines, isLastWhole } = tailLines(descriptor);
-  if (!isLastWhole) {
-    return [];
-  }
-  return lines;
-}
-
-/** The tail's written lines: a last line still being written is left for the next read. */
-export function writtenTail(descriptor: number): readonly string[] {
-  return tailLines(descriptor).lines;
-}
-
-/**
- * The written lines of a window larger than the tail, for the one read that must take in more than a tail holds (a cut
- * tail that cannot say whether a tool use is still open). Bounded by its caller, never the whole file.
- */
-export function writtenWindow(descriptor: number, window: number): readonly string[] {
-  return tailLines(descriptor, window).lines;
+  return utf8.decode(bytes.subarray(begin)).trimEnd().split("\n");
 }
 
 /** One validated process-owned JSON record using the same declarative matching as JSONL. */
@@ -128,10 +103,3 @@ export function readTranscriptActivity(path: string, rules: ActivityRecordRules)
     throw error;
   }
 }
-
-/** Whether a file of this many bytes is longer than the tail a read keeps to. */
-export function isCutByTail(size: number): boolean {
-  return size > MAX_TAIL_BYTES;
-}
-
-export { MAX_TAIL_BYTES };

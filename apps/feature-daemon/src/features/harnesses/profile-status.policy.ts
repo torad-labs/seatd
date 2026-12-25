@@ -1,10 +1,9 @@
-import { isFields, optional, readFields } from "@seatd/pipe-plan/profile-fields";
+import { optional, readFields } from "@seatd/pipe-plan/profile-fields";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { readPattern } from "./configured-profile-sections.policy.ts";
-import type { HarnessProfile, TranscriptStatusRules } from "./harness.types.ts";
+import type { HarnessProfile } from "./harness.types.ts";
 import { readActivityRecords } from "./profile-activity-records.policy.ts";
 import { STATUS_KEYS } from "./profile-keys.policy.ts";
-import { readModelRecords } from "./profile-model-records.policy.ts";
 
 const DEFAULT_IDLE_AFTER_MS = 2000;
 
@@ -28,26 +27,6 @@ function patternsOf(raw: unknown, at: string): Result<readonly RegExp[], string>
     patterns.push(compiled.value);
   }
   return ok(patterns);
-}
-
-/** `status.transcript`: its lifecycle records, and what it says of the model's output when the profile names that. */
-function readTranscriptStatus(raw: unknown): Result<TranscriptStatusRules, string> {
-  const activity = readActivityRecords(raw);
-  if (!activity.ok) {
-    return activity;
-  }
-  let model: unknown;
-  if (isFields(raw)) {
-    ({ model } = raw);
-  }
-  const rules = optional(model, readModelRecords);
-  if (!rules.ok) {
-    return rules;
-  }
-  if (rules.value === undefined) {
-    return activity;
-  }
-  return ok({ ...activity.value, model: rules.value });
 }
 
 export function readStatus(raw: unknown): Result<NonNullable<HarnessProfile["status"]>, string> {
@@ -75,7 +54,7 @@ export function readStatus(raw: unknown): Result<NonNullable<HarnessProfile["sta
   if (typeof idleAfterMs !== "number" || !Number.isSafeInteger(idleAfterMs) || idleAfterMs < 0) {
     return err("status.idleAfterMs must be a non-negative safe integer");
   }
-  const transcript = optional(status.transcript, readTranscriptStatus);
+  const transcript = optional(status.transcript, readActivityRecords);
   if (!transcript.ok) {
     return transcript;
   }
