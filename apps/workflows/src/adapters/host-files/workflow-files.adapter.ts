@@ -131,12 +131,17 @@ function framesOf(bytes: Uint8Array, offset: number): Captured[] {
   return frames;
 }
 
+/** Whether it was the host that could not look at a path or change it. */
+function isHostError(error: unknown): error is Error & { readonly code: unknown } {
+  return error instanceof Error && "code" in error;
+}
+
 /** Whether a folder could not be looked at or removed because there is none. */
 function isMissing(error: unknown): boolean {
-  if (!(error instanceof Error && "code" in error)) {
-    throw error;
+  if (isHostError(error)) {
+    return error.code === "ENOENT";
   }
-  return error.code === "ENOENT";
+  throw error;
 }
 
 /** Whether a volume is mounted at a path. A folder where one could be, or was, is on the volume of the folder above. */
@@ -155,6 +160,18 @@ function mountOf(folder: string): string | undefined {
     path = realpathSync(`${path}/..`);
   }
   return path;
+}
+
+/** Whether a volume is known to be mounted at a path. One that cannot be looked at, as a dropped network one, is not. */
+function isMounted(path: string): boolean {
+  try {
+    return isMountPoint(path);
+  } catch (error) {
+    if (isHostError(error)) {
+      return false;
+    }
+    throw error;
+  }
 }
 
 /** Whether a folder has nothing in it, or there is none. */
@@ -191,7 +208,7 @@ export {
   framesOf,
   isFolderEmpty,
   isFolderGone,
-  isMountPoint,
+  isMounted,
   isPartOfLine,
   journalPlace,
   materialize,

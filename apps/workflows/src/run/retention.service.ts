@@ -1,4 +1,4 @@
-import { isFolderEmpty, isFolderGone, isMountPoint } from "../adapters/host-files/workflow-files.adapter.ts";
+import { isFolderEmpty, isFolderGone, isMounted } from "../adapters/host-files/workflow-files.adapter.ts";
 import { finishedBy, isNamedElsewhere, planBy, remove } from "../adapters/sqlite/finished-runs.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import type { Effect, Graph } from "./graph.types.ts";
@@ -50,7 +50,7 @@ function prune(store: WorkflowStore, now: number): boolean {
     // The folders first: most runs that stay do so for the work in them, and the other runs take long to read.
     if (
       !isUncertain(run) &&
-      steps.every(({ mount }) => mount === undefined || isMountPoint(mount)) &&
+      steps.every(({ mount }) => mount === undefined || isMounted(mount)) &&
       folders.every(isFolderEmpty) &&
       !places.some((path) => isNamedElsewhere(store.db, id, path))
     ) {
