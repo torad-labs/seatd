@@ -91,7 +91,10 @@ test("swaps the program under the same seat, keeps the conversation, and swaps b
     // seatd keeps what was sent to the session for the program that takes over, since the conversation goes on.
     const goesOn = { kind: "replacing", keepsConversation: true } as const;
     expect(daemon.reports().filter((event) => event.kind === "replacing")).toEqual([goesOn, goesOn]);
-    expect(daemon.reports().filter((event) => event.kind === "replaced")).toHaveLength(SECOND_LAUNCH);
+    expect(daemon.reports().filter((event) => event.kind === "replaced")).toEqual([
+      { kind: "replaced", pid: translator?.pid ?? 0, conversationSince: 0 },
+      { kind: "replaced", pid: plain?.pid ?? 0, conversationSince: 0 },
+    ]);
 
     plain?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);

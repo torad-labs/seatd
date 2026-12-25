@@ -44,6 +44,9 @@ function nextLaunchOf(
 async function tellDaemon(state: SwitchState, event: PipeReportEvent): Promise<void> {
   if (event.kind === "replacing") {
     state.registration.replacement = (state.registration.replacement ?? 0) + 1;
+    if (event.keepsConversation !== true) {
+      state.registration.conversationSince = state.registration.replacement;
+    }
   }
   const { client, plan, replacement } = state.registration;
   if (client !== undefined && client.failure === undefined) {

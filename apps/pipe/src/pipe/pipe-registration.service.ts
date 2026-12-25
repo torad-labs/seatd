@@ -135,6 +135,7 @@ async function sendAdopt(
         scope: plan.scope,
         token: plan.token,
         replacement: registration.replacement ?? 0,
+        conversationSince: registration.conversationSince ?? 0,
       },
       hostSession: registration.hostSession,
     }),

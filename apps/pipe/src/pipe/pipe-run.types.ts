@@ -242,6 +242,8 @@ export interface Registration {
   swapInFlight?: Promise<void> | undefined;
   /** The replacement generation this launcher has reached; absent before its first replacement. */
   replacement?: number | undefined;
+  /** The replacement generation the running conversation began in: the last clear's; absent before the first clear. */
+  conversationSince?: number | undefined;
   /** Set once seatd permanently refused re-registration, so turn polling stops retrying on a dead seat. */
   isRefused?: boolean;
 }
