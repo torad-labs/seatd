@@ -93,6 +93,15 @@ describe("a command's page", () => {
     expect(declare).toContain("what runs in the seat");
     expect(declare).toContain("<seat>");
   });
+
+  test("the launch pages say a program can be started with --effort, and what it gets when none is given", () => {
+    for (const command of ["declare", "start"] as const) {
+      const page = pageText(command).replaceAll(/\s+/gu, " ");
+      expect(page, command).toContain("passed to a program whose profile takes one, such as claude");
+      expect(page, command).toContain("(default: the stored effort, otherwise high)");
+      expect(page, command).not.toContain("never passed to the program");
+    }
+  });
 });
 
 test("command pages describe the accepted syntax and limits of the operation", () => {

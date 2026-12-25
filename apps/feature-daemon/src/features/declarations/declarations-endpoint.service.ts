@@ -70,7 +70,7 @@ export function declaredEndpoint(
  * (§2.2). The model, the extra args and the harness session are the stored provider's: its model
  * name, its flags, and a conversation its harness keeps. Declaring the seat as another provider drops
  * them, as it drops the endpoint, so a seat never runs with another harness's flags or resumes another
- * harness's conversation. Effort is display and scheduling only, so it is kept whatever the provider.
+ * harness's conversation. Effort is not one provider's, so it is kept whatever the provider.
  */
 export function providerFieldsKept(
   existing: StoredDeclaration | undefined,

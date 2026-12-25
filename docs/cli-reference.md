@@ -199,7 +199,7 @@ seat [OPTIONS] [--] PROGRAM [ARGS...]
 | `--group`, `-g GROUP` | keep stored, otherwise none | Resource group. |
 | `--work`, `-w LABEL` | keep stored, otherwise none | Work label shown in `list`. |
 | `--model`, `-m MODEL` | keep for the same provider, otherwise none | Model, for programs whose profile uses one. |
-| `--effort EFFORT` | keep stored, otherwise `high` | Effort, for programs whose profile uses one. |
+| `--effort EFFORT` | keep stored, otherwise `high` | Thinking effort, passed to a program whose profile [takes one](harness-profiles.md#launch-and-protocol-fields). `claude` does, so a Claude seat runs at `high` unless told otherwise. |
 | `--env`, `-e KEY=VALUE` | caller's environment | Repeatable; see [Environment for declared seats](#environment-for-declared-seats). |
 | `--detach`, `-d` | attach on a TTY | Start without attaching. |
 | `--read-only` | off | Attach as a watcher (requires attaching). |
@@ -244,7 +244,7 @@ Stores or updates a durable declaration. It does **not** launch anything.
 | `--provider PROGRAM` | required | The program: a name on `PATH`, an absolute path, a path relative to the seat's working directory, or a profiled harness such as `claude` or `codex`. `SEATD_EXEC_POLICY=profiles` restricts lookup. |
 | `--work-dir DIR` | current directory | Working directory; relative paths resolve against the current directory. |
 | `--model MODEL` | keep for the same provider, otherwise none | Stored model. The program's profile decides whether and how it reaches argv. |
-| `--effort EFFORT` | keep stored, otherwise `high` | Stored effort, expressed in argv by the profile if at all. |
+| `--effort EFFORT` | keep stored, otherwise `high` | Stored thinking effort. Each launch passes it to a program whose profile [takes one](harness-profiles.md#launch-and-protocol-fields), as `claude --effort high`; an `--effort` in `ARGS` before a `--` wins. Other programs never receive it. |
 | `--harness-session ID` | keep for the same provider, otherwise none | The conversation identity to store for later `resume`. Not a launch request. |
 | `--endpoint URL` | keep for the same provider, otherwise none | Only for profiles that support an endpoint: a loopback `http(s)://localhost\|127.0.0.1\|[::1]:PORT` URL with an explicit port, or `unix:/absolute/path`. |
 | `--group GROUP` | keep stored | Resource group. |

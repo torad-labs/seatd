@@ -34,7 +34,9 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "--provider": "what runs in the seat: a program on PATH, a path, or a harness profile such as claude",
   "--work-dir": "the folder the seat runs in (default: your current folder)",
   "--model": "the model to run, when the profile takes one",
-  "--effort": "effort label for display and scheduling; never passed to the program",
+  "--effort":
+    "the thinking effort, passed to a program whose profile takes one, such as claude " +
+    "(default: the stored effort, otherwise high)",
   "--group": "the seat group whose resource slice the seat runs in",
   "--work": "label the work this seat is part of (the stored label is kept when left out)",
   "--kind": "seat classification: interactive (default) or worker",

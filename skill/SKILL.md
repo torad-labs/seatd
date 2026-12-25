@@ -66,6 +66,8 @@ the same task, attempt and seat generation. On refusal, don't try another identi
   `--provider` is `claude`, `codex`, `bash`, or any program. For a Splice head, name the head (`claudex`) and keep its
   home with `--env CLAUDE_CONFIG_DIR=$HOME/.claude-claudex`. Pass `--env` on every later `start` too: without it the
   caller's exports overwrite what was stored. `seatd declare <name> --if-absent ...` never touches a seat that exists.
+  A Claude seat is started with `--effort high` unless you give declare or start another `--effort`; a program whose
+  profile takes no effort is not passed one.
 - A program that starts seats itself sends JSON to `seatd spawn --json`:
   `{"seat":"x","argv":["claude","--model","opus","the first message"],"workDir":"/path","env":{...},"remainOnExit":true}`.
   The argv runs as given, with no shell, so a message in it is data.
