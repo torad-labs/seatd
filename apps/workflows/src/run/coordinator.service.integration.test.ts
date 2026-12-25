@@ -65,7 +65,7 @@ test.each(["read", "keyed", "reconcile"] as const)(
     await Promise.all(coordinator.tasks);
     await coordinator.stop();
     const resumed = store.read(run.id);
-    expect(coordinator.faults.size).toBe(0);
+    expect(resumed.effects.map((effect) => effect.fault)).not.toContainEqual(expect.any(String));
     const recovered = {
       status: "end",
       accepted: [{ output: { id: first.id, fingerprint: first.fingerprint } }],

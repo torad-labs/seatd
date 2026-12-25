@@ -1,6 +1,6 @@
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { expire, fail, fence, settle } from "./advance.machine.ts";
-import { invoke } from "./artifact.adapter.ts";
+import { invoke, NeverRan } from "./artifact.adapter.ts";
 import { bundleOf } from "./capacity.policy.ts";
 import { ManagedDispatch, validate } from "./dispatch.service.ts";
 import type { Effect, Graph } from "./graph.types.ts";
@@ -21,13 +21,21 @@ function pending(effect: Effect): boolean {
   );
 }
 
+/** Whether what failed for `effect` is still to be done for it. A step whose time ran out meanwhile fails of that. */
+function isStanding(effect: Effect, current: Effect): boolean {
+  return (
+    pending(current) &&
+    current.cleanup === effect.cleanup &&
+    (current.cleanup === "required" || Date.now() < current.deadline)
+  );
+}
+
 class Coordinator {
   readonly store: WorkflowStore;
   readonly root: string;
   readonly managed: ManagedDispatch;
   readonly inFlight = new Map<string, AbortController>();
   readonly tasks = new Set<Promise<void>>();
-  readonly faults = new Map<string, string>();
   nextRun = 0;
   readonly turns = new Map<string, number>();
   readonly sessions: RunningSessions;
@@ -109,18 +117,27 @@ class Coordinator {
   schedule(id: string, effect: Effect): void {
     const controller = new AbortController();
     this.inFlight.set(effect.id, controller);
-    const task = this.drive(id, effect, controller.signal)
-      .then(() => {
-        this.faults.delete(id);
-      })
-      .catch((error: unknown) => {
-        this.faults.set(id, failureOf(error));
-      })
-      .finally(() => {
-        this.inFlight.delete(effect.id);
-        this.tasks.delete(task);
-      });
+    const task = this.attempt(id, effect, controller.signal).finally(() => {
+      this.inFlight.delete(effect.id);
+      this.tasks.delete(task);
+    });
     this.tasks.add(task);
+  }
+
+  /** Goes on with the effect, and keeps with it what stood in the way until nothing does. */
+  async attempt(id: string, effect: Effect, signal: AbortSignal): Promise<void> {
+    let fault: string | undefined;
+    try {
+      await this.drive(id, effect, signal);
+    } catch (error) {
+      fault = failureOf(error);
+    }
+    const current = currentEffect(this.store.read(id), effect.id);
+    if (!signal.aborted && current.fault !== fault && (fault === undefined || isStanding(effect, current))) {
+      this.store.update(id, (graph) => {
+        currentEffect(graph, effect.id).fault = fault;
+      });
+    }
   }
 
   async stop(): Promise<void> {
@@ -168,7 +185,7 @@ class Coordinator {
       );
       return;
     }
-    await this.call(run, effect, signal);
+    await this.call(run, effect, { signal, isNew });
   }
 
   /** Reads on in a running step's journal, then sends what waits to go in. */
@@ -179,7 +196,11 @@ class Coordinator {
     }
   }
 
-  async call(run: Graph, effect: Effect, signal: AbortSignal): Promise<void> {
+  async call(
+    run: Graph,
+    effect: Effect,
+    { signal, isNew }: { readonly signal: AbortSignal; readonly isNew: boolean },
+  ): Promise<void> {
     const node = nodeOf(run, effect.node);
     if (node.kind !== "decision" && node.kind !== "activity") {
       throw new Error("no executable artifact");
@@ -204,7 +225,9 @@ class Coordinator {
           fail(graph, current, {
             at: Date.now(),
             reason: failureOf(error),
-            isUncertain: node.kind === "activity" && node.effect !== "read",
+            // An earlier coordinator may have run what this one could not.
+            isUncertain:
+              node.kind === "activity" && node.effect !== "read" && !(isNew && error instanceof NeverRan),
           });
         }
       });

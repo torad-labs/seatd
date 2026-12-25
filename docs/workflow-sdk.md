@@ -108,7 +108,10 @@ export default workflow("publish", flow(
 - A deadline is a positive integer in milliseconds or a duration such as
   `250ms`, `30s`, `5m`, `1h` or `2d`. `attempts` includes the initial attempt
   and defaults to one. A retry budget is not permission to repeat an
-  activity whose outcome is uncertain.
+  activity whose outcome is uncertain. A step that provably never started is another
+  matter: when its session could not be started or given its input before the deadline,
+  or its program could not be run, the next attempt is made. The effect's `reason` then
+  says what stood in the way, as in `deadline: workflow daemon connection unavailable`.
 
 ## A seat group for the run
 

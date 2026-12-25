@@ -120,6 +120,8 @@ interface Effect {
   verifier?: { node: string; id: string };
   isLaunched?: boolean;
   reason?: string;
+  /** What last kept the coordinator from going on with it, until it does. */
+  fault?: string | undefined;
   receipt?: CallResult;
   source?: string;
   episode?: string;

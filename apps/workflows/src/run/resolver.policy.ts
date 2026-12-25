@@ -151,6 +151,17 @@ function retiringOwner(run: Graph, effect: Effect): boolean {
   );
 }
 
+/** What keeps an attempt from going on: its own trouble, or that of retiring the session it waits for. */
+function faultOf(run: Graph, effect: Effect): string | undefined {
+  const waitsFor = run.effects.find(
+    (other) =>
+      effect.state === "intended" &&
+      other.cleanup === "required" &&
+      (other.session === effect.session || other.activation === effect.activation),
+  );
+  return effect.fault ?? waitsFor?.fault;
+}
+
 /** Why a failed step cannot be run again, if it cannot. */
 function retryRefusal(run: Graph, step: Activation, failed: string): string | undefined {
   const node = nodeOf(run, step.node);
@@ -195,4 +206,4 @@ function givenUp(run: Graph, step: Activation, failed: string, answer: Settlemen
 }
 
 export type { Settlement };
-export { decodeRecovery, givenUp, recoveryBrief, retiringOwner, retryRefusal };
+export { decodeRecovery, faultOf, givenUp, recoveryBrief, retiringOwner, retryRefusal };

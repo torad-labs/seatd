@@ -2198,6 +2198,10 @@ Use `--root DIR` for an explicit root and `--role ROLE` to act with a role's cre
 may run, migrate or cancel workflows. A seat may only inspect runs it participates in. Live commands
 print the result as JSON, not the general CLI envelope. The workflow client exits 1 on errors.
 
+Each of `show`'s `effects` carries its `state`, the `reason` it failed for and, while something keeps the coordinator
+from going on with it, that as its `fault`: `managed seat or session unavailable`, say, for a step whose session cannot
+start. The coordinator keeps trying, and the `fault` goes once that works. With `--json` the output is the same.
+
 A host inspecting a managed run also sees open permission and question requests in each effect's
 `prompts`. Use the exact `prompt:…` ID as the case in `resolve`. A permission takes
 `{"decision":"allow"}` or `{"decision":"deny"}`; a question takes `{"answers":{...}}`. The coordinator

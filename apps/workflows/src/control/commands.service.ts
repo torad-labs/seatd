@@ -35,6 +35,7 @@ function description(run: Graph, actor: Principal, coordinator?: Coordinator): u
     state: effect.state,
     cleanup: effect.cleanup,
     reason: effect.reason,
+    fault: effect.fault,
     evidence: effect.evidence,
     ...(actor.kind === "host" && { prompts: effect.proof.prompts, steers: effect.proof.steers }),
     ...(coordinator !== undefined &&

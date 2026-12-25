@@ -1,7 +1,5 @@
 import { expect, test } from "bun:test";
-import { isJsonObjectValue } from "@seatd/protocol/field-readers";
-import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
-import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import type { JsonObject } from "@seatd/protocol/json-value.types";
 import {
   MANAGED_CAPABILITY,
   MANAGED_LAUNCH_GROUP_CAPABILITY,
@@ -9,8 +7,9 @@ import {
 } from "@seatd/protocol/managed-pipes";
 import { SEAT_GROUPS_CAPABILITY } from "@seatd/protocol/seat-placement";
 import type { WorkflowNode } from "@seatd/workflow/plan";
-import { publish, replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
+import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import { standIn } from "./_daemon-stand-in.ts";
 import { planOf, WAIT } from "./_fixtures.ts";
 import { advance, resolveCase } from "./advance.machine.ts";
 import { Coordinator } from "./coordinator.service.ts";
@@ -21,83 +20,10 @@ import { migrate } from "./migration.policy.ts";
 const LIMIT_MS = 30_000;
 const PASSES = 4;
 const SEAT_LENGTH = 16;
-const TOKEN_LENGTH = 64;
 const RUN = "placed";
 const GROUP = "batch";
 const OLDER: readonly string[] = [...new Set(Object.values(MANAGED_CAPABILITY)), SEAT_GROUPS_CAPABILITY];
 const CURRENT: readonly string[] = [...OLDER, MANAGED_LAUNCH_GROUP_CAPABILITY];
-
-/** What the stand-in says to a launch; undefined hangs up, so the reply is lost. */
-type OnLaunch = (args: JsonObject) => JsonValue | undefined;
-
-function send(socket: Bun.Socket<FrameDecoder>, payload: JsonValue): void {
-  const frame = encodeFrame(payload);
-  if (!frame.ok || socket.write(frame.value) !== frame.value.length) {
-    throw new Error("the stand-in could not answer");
-  }
-}
-
-/** A daemon's socket: it reserves and releases, knows no launch by its key, and answers one as the test says. */
-function standIn(
-  root: string,
-  capabilities: readonly string[],
-  respond: OnLaunch | Readonly<Record<string, OnLaunch>>,
-): Disposable & { readonly asked: JsonObject[] } {
-  const asked: JsonObject[] = [];
-  let overrides: Readonly<Record<string, OnLaunch>> = {};
-  if (typeof respond === "function") {
-    overrides = { launch: respond };
-  } else {
-    overrides = respond;
-  }
-  const answers: Readonly<Record<string, OnLaunch>> = {
-    reserve: ({ bundle = "", ids = [] }: JsonObject) => ({
-      ok: true,
-      result: { bundle, ids, released: false },
-    }),
-    release: ({ bundle = "" }: JsonObject) => ({
-      ok: true,
-      result: { bundle, ids: ["any"], released: true },
-    }),
-    inspect: () => ({ ok: false, error: "BACKEND_DENIED", reason: MANAGED_UNKNOWN_LAUNCH }),
-    ...overrides,
-  };
-  publish(`${root}/host.token`, "a".repeat(TOKEN_LENGTH));
-  const listener = Bun.listen<FrameDecoder>({
-    unix: `${root}/seatd.sock`,
-    socket: {
-      open(socket: Bun.Socket<FrameDecoder>): void {
-        socket.data = new FrameDecoder();
-      },
-      data(socket: Bun.Socket<FrameDecoder>, bytes: Uint8Array): void {
-        for (const frame of socket.data.push(bytes).frames) {
-          if (frame.kind !== "payload" || !isJsonObjectValue(frame.payload)) {
-            throw new Error("the coordinator sent no request");
-          }
-          const { args } = frame.payload;
-          if (isJsonObjectValue(args)) {
-            asked.push(args);
-            const reply = answers[String(args.op)]?.(args);
-            if (reply === undefined) {
-              socket.terminate();
-            } else {
-              send(socket, reply);
-            }
-          } else {
-            const hello = { authenticated: true, protocolVersion: 1, writeEnc: ["latin1", "base64"] };
-            send(socket, { ok: true, result: { ...hello, capabilities } });
-          }
-        }
-      },
-    },
-  });
-  return {
-    asked,
-    [Symbol.dispose](): void {
-      listener.stop(true);
-    },
-  };
-}
 
 const BUILD = {
   ...WAIT,
@@ -125,7 +51,8 @@ async function pass(root: string): Promise<{ readonly run: Graph; readonly fault
   coordinator.tick();
   await Promise.all(coordinator.tasks);
   await coordinator.stop();
-  return { run: store.read(RUN), fault: coordinator.faults.get(RUN) };
+  const run = store.read(RUN);
+  return { run, fault: run.effects.at(-1)?.fault };
 }
 
 async function passes(root: string, left = PASSES): Promise<Graph> {

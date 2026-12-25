@@ -713,7 +713,9 @@ episode, generation, child and work fences at delivery. Recovery looks up a mana
 its durable key. Decisions and repeatable reads can run again with the same inputs. A keyed
 activity uses the original invocation ID and fingerprint even when the attempt changes. An interrupted
 activity without either guarantee opens a reconciliation case, never an automatic second execution.
-Result evidence remains available in the graph when the corresponding Fleet task is archived.
+A step whose work never began is retried whatever its kind: a session is given its input only after its Fleet
+attempt is committed to the graph, so without that attempt it has none, and an activity's program that could not
+be started did nothing. Result evidence remains available in the graph when the corresponding Fleet task is archived.
 
 | Current state | Event and preconditions | Committed result |
 | --- | --- | --- |
@@ -725,6 +727,8 @@ Result evidence remains available in the graph when the corresponding Fleet task
 | Fenced | Registered worker with matching capabilities and assignment | Persist the input receipt; ingest from the original source |
 | Actuated | Quiet journal, and the daemon says the session is over | Read the journal once more; without a reply there, fail the step as uncertain |
 | Actuated | Prompt, answer or settlement | Keep the request open until its exact native call settles |
+| Executing | Something keeps the coordinator from going on | Keep the reason with the effect as its `fault`, try again, and clear it once that works |
+| Fenced | Deadline or failure before the step's work could have begun | Fail as certain, so the step uses its remaining attempts |
 | Executing | Verified result on the current attempt | Accept once, create successors and schedule cleanup |
 | Executing | Recoverable failure with budget | New attempt; repeat a keyed operation only under the same invocation ID |
 | Executing | Uncertain non-repeatable effect or exhausted budget | Frozen case, or the declared failure edge for a known failed member |

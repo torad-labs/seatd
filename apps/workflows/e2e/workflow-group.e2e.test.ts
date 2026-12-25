@@ -72,11 +72,12 @@ async function pass(root: string, database: string): Promise<Graph> {
   coordinator.tick();
   await Promise.all(coordinator.tasks);
   await coordinator.stop();
-  const fault = coordinator.faults.get(RUN);
+  const run = store.read(RUN);
+  const fault = run.effects.find((effect) => effect.fault !== undefined)?.fault;
   if (fault !== undefined) {
     throw new Error(fault);
   }
-  return store.read(RUN);
+  return run;
 }
 
 async function passUntil(

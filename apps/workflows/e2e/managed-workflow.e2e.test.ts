@@ -117,8 +117,8 @@ async function runToGate(
       const options = { actor: { kind: "host" }, at: Date.now(), answer: { decision: "allow" } } as const;
       store.update(run.id, (live) => answerPrompt(live, prompt.id, options));
     }
-    const failure = executor.faults.get(graph.id);
     await executor.stop();
+    const failure = store.read(graph.id).effects.find((effect) => effect.fault !== undefined)?.fault;
     if (failure !== undefined) {
       throw new Error(failure);
     }

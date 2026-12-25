@@ -10,8 +10,8 @@ import {
 } from "./graph.machine.ts";
 import type { Activation, Effect, Graph, Principal } from "./graph.types.ts";
 import { exhaust, expireCase, intend, intervene, recover, routeFailure } from "./intervention.machine.ts";
-import { givenUp, retiringOwner, type Settlement } from "./resolver.policy.ts";
-import { answerOf, authorize, digest, nodeOf, repeatable } from "./values.policy.ts";
+import { faultOf, givenUp, retiringOwner, type Settlement } from "./resolver.policy.ts";
+import { answerOf, authorize, digest, mayHaveBegun, nodeOf, repeatable } from "./values.policy.ts";
 
 function advanceOne(run: Graph, step: Activation, at: number): void {
   const spec = nodeOf(run, step.node);
@@ -245,12 +245,18 @@ function expireAttempt(run: Graph, step: Activation, at: number): void {
   const effect = run.effects.find((e) => e.activation === step.id && e.attempt === step.attempts);
   if (effect !== undefined && step.phase === "executing") {
     const node = nodeOf(run, step.node);
-    const uncertain = effect.state !== "intended" && !repeatable(node);
+    const uncertain = mayHaveBegun(effect) && !repeatable(node);
+    const fault = faultOf(run, effect);
+    let reason = "deadline";
+    if (fault !== undefined) {
+      reason = `deadline: ${fault}`;
+    }
+    effect.fault = undefined;
     if (effect.state === "intended") {
       // Expiry does not authorize dispatch, even when an earlier owner is still retiring.
       effect.state = "fenced";
     }
-    fail(run, effect, { at, reason: "deadline", isUncertain: uncertain });
+    fail(run, effect, { at, reason, isUncertain: uncertain });
   }
 }
 

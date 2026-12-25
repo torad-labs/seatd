@@ -28,10 +28,20 @@ test("a fired effect cannot be fenced again after recovery or an expired deadlin
   const run = running("expired");
   const effect = act(run);
   expect(() => fence(run, effect.id)).toThrow("fenced");
+  effect.fleetAttempt = 1;
   expire(run, effect.deadline);
   expect(effect.state).toBe("uncertain");
   expect(() => settle(run, effect, success)).toThrow("stale");
   expect(run.cases).toHaveLength(1);
+});
+
+test("a session that was never given its input has its step tried again at the deadline", () => {
+  const run = running("unsent");
+  const effect = act(run);
+  expire(run, effect.deadline);
+  expect(effect).toMatchObject({ state: "settled", cleanup: "required" });
+  expect(run.effects).toMatchObject([{}, { state: "intended", attempt: 2 }]);
+  expect(run.cases).toBeEmpty();
 });
 
 test("a read-only wait retries on deadline, revokes on cancel and cannot accept a late event", () => {
