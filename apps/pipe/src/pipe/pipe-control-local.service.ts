@@ -20,9 +20,10 @@ import { type PipeTimer, within } from "./pipe-timer.service.ts";
  * for any open turn to end, routes a synthetic `set_model` or `apply_flag_settings` `control_request` through the
  * stdin relay's control-line handler as if Desktop had sent it, and absorbs
  * the `control_response` before Desktop ever sees it. Once the request may have reached the program, its answer stays
- * absorbed however late it comes: the program answers it, or the launcher does when the program stops first, which is
- * reported as no answer. Desktop, which never asked, sees neither. The wait for an open turn takes at most half the budget, so a request
- * that is sent always has the other half for its answer. The whole switch ends by its deadline: a request not yet
+ * absorbed however late it comes: the program answers it, or the launcher does when the program stops first. Desktop,
+ * which never asked, sees neither. The launcher's answer is a refusal of a setting, which went with the program, and no
+ * answer at all to a request that may have been carried out. The wait for an open turn takes at most half the budget,
+ * so a request that is sent always has the other half for its answer. The whole switch ends by its deadline: a request not yet
  * written by then never is, and one that was sent but not answered is reported as one that may still take effect.
  *
  * `stopTask` goes the same way as Desktop's own `stop_task`, at once, since the task it stops need not wait for a turn.
@@ -261,7 +262,7 @@ async function sendRequest(
     const reason = `${write.label} was sent but the program did not answer within ${state.pipeTimeoutMs} ms${write.may}`;
     return failed(write.id, reason, "uncertain");
   }
-  if (answered.value.isUnanswered) {
+  if (answered.value.isUnanswered && write.canOutliveProgram) {
     return failed(write.id, `the program stopped before it answered ${write.label}${write.may}`, "uncertain");
   }
   return parseControlResponseOutcome(write, answered.value.line);

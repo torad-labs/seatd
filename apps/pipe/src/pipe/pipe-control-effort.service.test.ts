@@ -1,18 +1,22 @@
 import { expect, test } from "bun:test";
 import { manualPipeTimer } from "./_manual-pipe-timer.ts";
+import { makeFakeChild } from "./_pipe-fake-child.ts";
 import {
   createLocalScene,
   hasLineWith,
   initLine,
   MARKER_LINE,
+  OTHER_HARNESS_MODEL,
   okResponseLine,
   refuseSwap,
+  SECOND_PID,
   SHORT_PIPE_TIMEOUT_MS,
   USER_LINE,
   uuidsOf,
 } from "./_pipe-local-control-scene.ts";
 import { until } from "./_pipe-scene.ts";
 import { PIPE_EFFORT_FALLBACK_NOTE } from "./pipe-control-writes.policy.ts";
+import type { PipeChild } from "./pipe-run.types.ts";
 
 /*
  * `pipeSetEffort`: the effort a live seat runs at, set in `seatd-pipe` alone. It goes to the program as the
@@ -103,4 +107,32 @@ test("pipeSetEffort waits for an open turn to end before it is sent", async () =
   scene.first.say(okResponseLine(`${EFFORT_ID_PREFIX}eff-2`));
   expect(await pending).toMatchObject({ id: "ctrl-wait", ok: true, via: "pipe" });
   await scene.finish(scene.first);
+});
+
+test("an effort whose program was replaced before it answered is refused, since the replacement is given only what was accepted", async () => {
+  const second = makeFakeChild(SECOND_PID);
+  const scene = await createLocalScene({
+    callerLines: [initLine("init-r")],
+    uuid: uuidsOf("eff-5"),
+    start: (): PipeChild => second.child,
+  });
+  const pending = scene.control.execute({ id: "ctrl-again", kind: "pipeSetEffort", effort: "high" });
+  await until(() => hasLineWith(scene.first.stdinLines, `${EFFORT_ID_PREFIX}eff-5`), "the write was sent");
+  const switching = JSON.stringify({
+    type: "control_request",
+    ...Object.fromEntries([["request_id", "desktop-switch"]]),
+    request: { subtype: "set_model", model: OTHER_HARNESS_MODEL },
+  });
+  scene.callerSays(`${switching}\n`);
+
+  expect(await pending).toEqual({
+    id: "ctrl-again",
+    ok: false,
+    errorKind: "refused",
+    reason: "The session was switching models before the program answered, so this was not done.",
+  });
+  await until(() => hasLineWith(second.stdinLines, "desktop-switch"), "the replacement was given the switch");
+  expect(hasLineWith(second.stdinLines, "effortLevel")).toBe(false);
+  expect(hasLineWith(scene.toDesktop, EFFORT_ID_PREFIX)).toBe(false);
+  await scene.finish(second);
 });

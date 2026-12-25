@@ -1,20 +1,16 @@
 import { expect, test } from "bun:test";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { ok, type Result } from "@seatd/protocol/protocol-result";
-import {
-  createLocalScene,
-  hasLineWith,
-  initLine,
-  MARKER_LINE,
-  refuseSwap,
-  USER_LINE,
-  uuidsOf,
-} from "./_pipe-local-control-scene.ts";
+import { pipeBindings } from "../composition/pipe-bindings.ts";
+import { type FakeSpawnedChild, makeFakeChild } from "./_pipe-fake-child.ts";
+import { FIRST_PID, hasLineWith, MARKER_LINE, SECOND_PID } from "./_pipe-local-control-scene.ts";
 import { inScene, PLAN, SEAT, until } from "./_pipe-scene.ts";
 import type { StandIn } from "./_pipe-stand-in.ts";
+import { createOpenTurnWatch, type OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import { keepRegistered } from "./pipe-registration.service.ts";
 import type { PipeRunDeps, Registration } from "./pipe-run.types.ts";
-import { type BegunMessages, watchBegun } from "./pipe-turns-begun.service.ts";
+import { createStdoutRelay } from "./pipe-stdout-relay.service.ts";
+import { watchBegun } from "./pipe-turns-begun.service.ts";
 
 /*
  * The launcher's word to seatd that the program began one of its messages, which is all that tells a `/compact` that
@@ -22,10 +18,17 @@ import { type BegunMessages, watchBegun } from "./pipe-turns-begun.service.ts";
  */
 
 const OURS = "5eed0000-0000-4000-8000-000000000001";
-const FINISHED = "5eed0000-0000-4000-8000-000000000002";
-const MEANWHILE = "5eed0000-0000-4000-8000-000000000003";
+const MEANWHILE = "5eed0000-0000-4000-8000-000000000002";
+const COMPLETED = "5eed0000-0000-4000-8000-000000000003";
+const NEVER_COMPLETED = "5eed0000-0000-4000-8000-000000000004";
+const REPLACED = "5eed0000-0000-4000-8000-000000000005";
 const DESKTOPS = "de5c0000-0000-4000-8000-000000000001";
 const ACCEPTED = { ok: true, result: {} };
+
+/** An answer for each report a test makes of one seatd, which takes them as it gives them. */
+function accepts(): (typeof ACCEPTED)[] {
+  return [ACCEPTED, ACCEPTED, ACCEPTED, ACCEPTED];
+}
 
 function lifecycle(uuid: string, state: string): string {
   return JSON.stringify({
@@ -39,41 +42,21 @@ function lineOf(uuid: string): string {
   return JSON.stringify({ type: "user", uuid, message: { role: "user", content: "/compact" } });
 }
 
-test("a message begins when the program says it started it and is over when it says so, not when it queued it", async () => {
-  const seat = await createLocalScene({
-    callerLines: [initLine("init-1"), USER_LINE],
-    uuid: uuidsOf("t1"),
-    start: refuseSwap,
-  });
-  const said: string[][] = [];
-  seat.openTurn.onMessageSaid((uuid, state) => said.push([uuid, state]));
-
-  seat.first.say(lifecycle("waiting", "queued"));
-  seat.first.say(lifecycle(OURS, "started"));
-  seat.first.say(lifecycle("done", "completed"));
-  seat.first.say(MARKER_LINE);
-  await until(() => hasLineWith(seat.toDesktop, "marker"), "the output was read");
-
-  expect(said).toEqual([
-    [OURS, "begun"],
-    ["done", "over"],
-  ]);
-  await seat.finish(seat.first);
-});
-
-type Says = (uuid: string, state: "begun" | "over") => void;
+const IDLE = JSON.stringify({ type: "system", subtype: "session_state_changed", state: "idle" });
 
 interface Told {
   readonly daemon: StandIn;
   readonly deps: PipeRunDeps;
   readonly registration: Registration;
-  readonly says: Says;
+  readonly openTurn: OpenTurnWatch;
+  readonly first: FakeSpawnedChild;
+  readonly toDesktop: string[];
   onLineGiven(line: string): void;
 }
 
-/** A launcher connected to a stand-in seatd, with the program's word on each message the test's to say. */
+/** A launcher connected to a stand-in seatd, following a program whose output is the test's to say. */
 async function withTold(hasPipeControl: boolean, body: (told: Told) => Promise<void>): Promise<void> {
-  const script = { hasPipeControl, pipeInput: [ACCEPTED, ACCEPTED] };
+  const script = { hasPipeControl, pipeInput: accepts() };
   await inScene(script, async ({ daemon, deps }) => {
     const registration: Registration = {
       plan: { seat: SEAT, token: "tok", argv: [], env: {}, scope: undefined },
@@ -88,16 +71,16 @@ async function withTold(hasPipeControl: boolean, body: (told: Told) => Promise<v
       isOutageSaid: false,
       hasReplaced: false,
     };
-    const listeners: Says[] = [];
-    const begunMessages: BegunMessages = {
-      onMessageSaid: (listener: Says): void => {
-        listeners.push(listener);
-      },
-    };
+    const toDesktop: string[] = [];
+    const stdout = createStdoutRelay((bytes: Uint8Array): void => {
+      toDesktop.push(new TextDecoder().decode(bytes));
+    });
+    const openTurn = createOpenTurnWatch(stdout, { frames: pipeBindings.process.desktop.frames });
+    const first = makeFakeChild(FIRST_PID);
+    openTurn.attach(first.child);
     const program = { childId: (): string => "child-1", cancelScope: (): undefined => undefined };
-    const onLineGiven = watchBegun(deps, { registration, program, begunMessages });
-    const says = (uuid: string, state: "begun" | "over"): void => listeners[0]?.(uuid, state);
-    await body({ daemon, deps, registration, says, onLineGiven });
+    const onLineGiven = watchBegun(deps, { registration, program, begunMessages: openTurn });
+    await body({ daemon, deps, registration, openTurn, first, toDesktop, onLineGiven });
     registration.isDone = true;
     registration.client?.close();
   });
@@ -117,12 +100,20 @@ async function reportsSoFar({ daemon, registration }: Told): Promise<readonly un
   return daemon.sent("pipeInput");
 }
 
-test("seatd is told once of each message of its own that began, and of none of Desktop's", async () => {
+/** Puts another program in the place of the first, and waits until its output is the one read. */
+async function replaceProgram({ openTurn, first, toDesktop }: Told): Promise<void> {
+  openTurn.attach(makeFakeChild(SECOND_PID).child, { openingLines: [MARKER_LINE] });
+  first.exit();
+  await until(() => hasLineWith(toDesktop, "marker"), "the replacement's output is read");
+}
+
+test("seatd is told of a message of its own once the program began it, not when it queued it, and of none of Desktop's", async () => {
   await withTold(true, async (told) => {
     told.onLineGiven(lineOf(OURS));
-    for (const uuid of [DESKTOPS, OURS, OURS]) {
-      told.says(uuid, "begun");
-    }
+    told.openTurn.onChildLine(lifecycle(OURS, "queued"));
+    told.openTurn.onChildLine(lifecycle(DESKTOPS, "started"));
+    expect(await reportsSoFar(told)).toEqual([]);
+    told.openTurn.onChildLine(lifecycle(OURS, "started"));
     expect(await reportsSoFar(told)).toEqual([
       expect.objectContaining({ token: "tok", begunMessage: OURS, isControlReport: true }),
     ]);
@@ -132,14 +123,14 @@ test("seatd is told once of each message of its own that began, and of none of D
 test("a seatd that takes no such report is sent none, since it would hold it as an ask for lines", async () => {
   await withTold(false, async (told) => {
     told.onLineGiven(lineOf(OURS));
-    told.says(OURS, "begun");
+    told.openTurn.onChildLine(lifecycle(OURS, "started"));
     expect(await reportsSoFar(told)).toEqual([]);
   });
 });
 
-test("a seatd that restarts is told again of what still runs, also of what began while it was away", async () => {
+test("a seatd that restarts is told again of what still runs, also of what began while it was away, and of nothing that is over", async () => {
   await withTold(true, async (told) => {
-    const { daemon, deps, registration, says } = told;
+    const { daemon, deps, registration, openTurn } = told;
     const isUp = Promise.withResolvers<void>();
     const keeping = keepRegistered(
       {
@@ -151,17 +142,21 @@ test("a seatd that restarts is told again of what still runs, also of what began
       },
       registration,
     );
-    for (const uuid of [FINISHED, OURS, MEANWHILE]) {
+    for (const uuid of [COMPLETED, NEVER_COMPLETED, REPLACED, OURS, MEANWHILE]) {
       told.onLineGiven(lineOf(uuid));
     }
-    says(FINISHED, "begun");
-    says(FINISHED, "over");
-    says(OURS, "begun");
+    openTurn.onChildLine(lifecycle(COMPLETED, "started"));
+    openTurn.onChildLine(lifecycle(COMPLETED, "completed"));
+    openTurn.onChildLine(lifecycle(NEVER_COMPLETED, "started"));
+    openTurn.onChildLine(IDLE);
+    openTurn.onChildLine(lifecycle(REPLACED, "started"));
+    await replaceProgram(told);
+    openTurn.onChildLine(lifecycle(OURS, "started"));
     const before = await reportsSoFar(told);
 
-    daemon.restart({ hasPipeControl: true, pipeSpawn: PLAN, pipeInput: [ACCEPTED, ACCEPTED] });
+    daemon.restart({ hasPipeControl: true, pipeSpawn: PLAN, pipeInput: accepts() });
     await until(() => registration.client === undefined, "the launcher lost seatd");
-    says(MEANWHILE, "begun");
+    openTurn.onChildLine(lifecycle(MEANWHILE, "started"));
     isUp.resolve();
     await until(() => registration.client !== undefined, "the seat was registered again");
 

@@ -24,6 +24,11 @@ interface LocalWrite {
   readonly unchanged: string;
   /** How one that went unanswered says it may yet happen. */
   readonly may: string;
+  /**
+   * Whether it may have happened, or still happen, once the program asked has stopped without answering. A setting
+   * cannot: it was that program's own, and a replacement is given only the settings a program accepted.
+   */
+  readonly canOutliveProgram: boolean;
   readonly request: Readonly<Record<string, unknown>>;
   readonly note?: string;
 }
@@ -34,6 +39,7 @@ function setModelWrite(command: PipeLocalSetModelCommand): LocalWrite {
     label: "set_model",
     unchanged: "the model is unchanged",
     may: "; the switch may still take effect",
+    canOutliveProgram: false,
     request: { subtype: "set_model", model: command.model },
     note: PIPE_FALLBACK_NOTE,
   };
@@ -45,6 +51,7 @@ function setEffortWrite(command: PipeLocalSetEffortCommand): LocalWrite {
     label: "apply_flag_settings",
     unchanged: "the effort is unchanged",
     may: "; the change may still take effect",
+    canOutliveProgram: false,
     request: { subtype: "apply_flag_settings", settings: { effortLevel: command.effort } },
     note: PIPE_EFFORT_FALLBACK_NOTE,
   };
@@ -57,6 +64,7 @@ function stopTaskWrite(command: PipeStopTaskCommand): LocalWrite {
     label: "stop_task",
     unchanged: "the task goes on",
     may: "; the task may still stop",
+    canOutliveProgram: true,
     request: { subtype: "stop_task", ...Object.fromEntries([["task_id", command.task]]) },
   };
 }

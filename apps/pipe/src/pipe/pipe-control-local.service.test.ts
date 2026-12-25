@@ -171,3 +171,72 @@ test("stopping the launcher settles a switch still waiting for the program's ans
   });
   await scene.finish(scene.first);
 });
+
+/** Desktop's own switch to a model another program runs. */
+const DESKTOP_SWITCH = JSON.stringify({
+  type: "control_request",
+  ...Object.fromEntries([["request_id", "desktop-switch"]]),
+  request: { subtype: "set_model", model: OTHER_HARNESS_MODEL },
+});
+
+test("a switch whose program Desktop's own switch replaced is refused, since no program is asked for it again", async () => {
+  const second = makeFakeChild(SECOND_PID);
+  const scene = await createLocalScene({
+    callerLines: [initLine("init-gone")],
+    uuid: uuidsOf("gone"),
+    start: (): PipeChild => second.child,
+  });
+  const pending = scene.control.execute({ id: "ctrl-gone", kind: "pipeSetModel", model: SAME_HARNESS_MODEL });
+  await until(() => hasLineWith(scene.first.stdinLines, `${SET_MODEL_ID_PREFIX}gone`), "set_model was sent");
+  scene.callerSays(`${DESKTOP_SWITCH}\n`);
+
+  expect(await pending).toEqual({
+    id: "ctrl-gone",
+    ok: false,
+    errorKind: "refused",
+    reason: "The session was switching models before the program answered, so this was not done.",
+  });
+  await until(() => hasLineWith(second.stdinLines, "desktop-switch"), "the replacement was given the switch");
+  expect(hasLineWith(second.stdinLines, SET_MODEL_ID_PREFIX)).toBe(false);
+  expect(hasLineWith(scene.toDesktop, SET_MODEL_ID_PREFIX)).toBe(false);
+  await scene.finish(second);
+});
+
+test("a switch away from a translator is refused when neither program can be started", async () => {
+  const translator = makeFakeChild(SECOND_PID);
+  const programs = [translator.child];
+  const scene = await createLocalScene({
+    callerLines: [initLine("init-none")],
+    uuid: uuidsOf("to-agy", "back"),
+    start: (): PipeChild => {
+      const next = programs.shift();
+      if (next === undefined) {
+        throw new Error("boom: no program starts");
+      }
+      return next;
+    },
+  });
+  const there = scene.control.execute({ id: "ctrl-to", kind: "pipeSetModel", model: OTHER_HARNESS_MODEL });
+  await until(
+    () => hasLineWith(translator.stdinLines, `${SET_MODEL_ID_PREFIX}to-agy`),
+    "the translator runs",
+  );
+  translator.say(okResponseLine(`${SET_MODEL_ID_PREFIX}to-agy`));
+  expect(await there).toMatchObject({ ok: true });
+
+  const back = scene.control.execute({ id: "ctrl-back", kind: "pipeSetModel", model: SAME_HARNESS_MODEL });
+  const inquiry = (): string | undefined =>
+    translator.stdinLines.find((line) => line.includes("seatd_drain_before_replace"));
+  await until(() => inquiry() !== undefined, "the translator was asked to finish");
+  const inquiryId = String(JSON.parse(inquiry() ?? "{}").request_id);
+  translator.say(okResponseLine(inquiryId).replace('"response":{}', '"response":{"drained":true}'));
+
+  expect(await back).toEqual({
+    id: "ctrl-back",
+    ok: false,
+    errorKind: "refused",
+    reason: `The program for ${SAME_HARNESS_MODEL} could not be started, so this was not done.`,
+  });
+  expect(hasLineWith(scene.toDesktop, SET_MODEL_ID_PREFIX)).toBe(false);
+  await scene.finish(translator);
+});
