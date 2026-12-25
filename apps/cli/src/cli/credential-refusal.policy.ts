@@ -29,8 +29,26 @@ const REFUSAL = {
   attemptLeases: "attempt leases require the local host",
   taskSignals: "task signals require the local host",
   fleet: "fleet requires local host or seat credentials",
+  current: "fleet current reads this seat's own assignment and needs the seat's own credentials",
 } as const;
 type CredentialRefusal = (typeof REFUSAL)[keyof typeof REFUSAL];
+
+// Neither spend a one-shot attach token nor mistake its holder for the owner.
+function hasAttachToken(env: CliEnvironment["env"]): boolean {
+  const attach = readVariable(env, CLI_VARIABLE.attachToken);
+  return !attach.ok || attach.value !== undefined;
+}
+
+function fleetRefusal(isCurrent: boolean, env: CliEnvironment["env"]): CredentialRefusal | undefined {
+  const seat = readVariable(env, CLI_VARIABLE.seatToken);
+  if (isCurrent && seat.ok && seat.value === undefined) {
+    return REFUSAL.current;
+  }
+  if (hasAttachToken(env) || hasBlankSeatToken(env)) {
+    return REFUSAL.fleet;
+  }
+  return undefined;
+}
 
 export function credentialRefusal(
   command: ParsedCommand,
@@ -51,13 +69,11 @@ export function credentialRefusal(
   if (command.name === "attemptLeases" && hasNonHostCredential(env)) {
     return REFUSAL.attemptLeases;
   }
-  if (command.name === "taskSignals" || command.name === "fleet") {
-    // Neither spend a one-shot attach token nor mistake its holder for the owner.
-    const attach = readVariable(env, CLI_VARIABLE.attachToken);
-    const isFleet = command.name === "fleet";
-    if (!attach.ok || attach.value !== undefined || (isFleet && hasBlankSeatToken(env))) {
-      return REFUSAL[command.name];
-    }
+  if (command.name === "taskSignals" && hasAttachToken(env)) {
+    return REFUSAL.taskSignals;
+  }
+  if (command.name === "fleet") {
+    return fleetRefusal(command.isCurrent === true, env);
   }
   return undefined;
 }

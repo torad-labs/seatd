@@ -27,9 +27,11 @@ BEGIN
 END;
 `;
 
-function decode(row: Row): Task {
-  const task: Task = JSON.parse(row.body);
-  return task;
+function decode(row: Row): StoredTask {
+  // Rows predating fleet-current start at one without a migration or a write on read.
+  const body: Task & { readonly revision?: number } = JSON.parse(row.body);
+  const { revision = 1, ...task } = body;
+  return { task, revision, isArchived: row.archived === 1 };
 }
 
 function connect(path: string): Database {
@@ -43,6 +45,25 @@ function connect(path: string): Database {
     database.close();
     throw error;
   }
+}
+
+function saveTo(database: () => Database): TaskStore["save"] {
+  return (task: Task, mode: "claimed" | "visible" | "archived", { revision }: { revision: number }): void => {
+    if (!Number.isSafeInteger(revision) || revision < 1) {
+      throw new RangeError("invalid fleet task revision");
+    }
+    let owner: string | null = null;
+    if (mode === "claimed") {
+      owner = task.seatId;
+    }
+    database()
+      .query<never, [string, number, string, number, string | null]>(
+        `INSERT INTO attempts (id, attempt, body, archived, owner) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (id, attempt) DO UPDATE SET
+           body = excluded.body, archived = excluded.archived, owner = excluded.owner`,
+      )
+      .run(task.id, task.attempt, JSON.stringify({ ...task, revision }), Number(mode === "archived"), owner);
+  };
 }
 
 /** The fleet file has its own lifetime and schema. Nothing is opened until the first operation. */
@@ -60,7 +81,7 @@ export function openFleetStore(path: string): TaskStore & Disposable {
       database()
         .query<Row, []>("SELECT body, archived FROM attempts WHERE archived = 0 ORDER BY rowid")
         .all()
-        .map(decode),
+        .map((row) => decode(row).task),
     interventions: () =>
       database()
         .query<{ body: string }, []>("SELECT body FROM interventions ORDER BY seq")
@@ -78,7 +99,7 @@ export function openFleetStore(path: string): TaskStore & Disposable {
       if (row === null) {
         return undefined;
       }
-      return decode(row);
+      return decode(row).task;
     },
     get: (id: string, attempt?: number): StoredTask | undefined => {
       const row = database()
@@ -89,21 +110,9 @@ export function openFleetStore(path: string): TaskStore & Disposable {
       if (row === null) {
         return undefined;
       }
-      return { task: decode(row), isArchived: row.archived === 1 };
+      return decode(row);
     },
-    save: (task: Task, mode: "claimed" | "visible" | "archived"): void => {
-      let owner: string | null = null;
-      if (mode === "claimed") {
-        owner = task.seatId;
-      }
-      database()
-        .query<never, [string, number, string, number, string | null]>(
-          `INSERT INTO attempts (id, attempt, body, archived, owner) VALUES (?, ?, ?, ?, ?)
-           ON CONFLICT (id, attempt) DO UPDATE SET
-             body = excluded.body, archived = excluded.archived, owner = excluded.owner`,
-        )
-        .run(task.id, task.attempt, JSON.stringify(task), Number(mode === "archived"), owner);
-    },
+    save: saveTo(database),
     [Symbol.dispose]: () => connection?.close(),
   };
 }

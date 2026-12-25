@@ -1,6 +1,7 @@
 import { ATTEMPT_LEASES_CAPABILITY } from "./attempt-leases.ts";
 import { helloCapabilities } from "./capabilities.ts";
 import { FLEET_CAPABILITY } from "./fleet.ts";
+import { FLEET_CURRENT_CAPABILITY } from "./fleet-current.ts";
 import {
   MANAGED_LAUNCH_GROUP_CAPABILITY,
   MANAGED_LAUNCH_RESTORE_CAPABILITY,
@@ -20,4 +21,5 @@ export const BUILD_HELLO_CAPABILITIES: readonly string[] = helloCapabilities([
   PROCESS_EVENTS_CAPABILITY,
   MANAGED_LAUNCH_GROUP_CAPABILITY,
   MANAGED_LAUNCH_RESTORE_CAPABILITY,
+  FLEET_CURRENT_CAPABILITY,
 ]);

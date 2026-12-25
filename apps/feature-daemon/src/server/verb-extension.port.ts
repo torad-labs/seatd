@@ -23,11 +23,12 @@ export interface VerbExtension {
 
 /**
  * Who may call an extension's verb, written on the verb as a core verb's is on its row of the protocol's table.
- * `callers` opens it to the host, every role and every seat, or to the host alone. No extension verb is open to an
- * attach token, and the browser gateway, which forwards only verbs of the protocol's table, never forwards one.
+ * `callers` opens it to the host, every role and every seat, to the host alone, or to a running seat alone, which
+ * asks about itself. No extension verb is open to an attach token, and the browser gateway, which forwards only verbs
+ * of the protocol's table, never forwards one.
  */
 export interface ExtensionAccess {
-  readonly callers: VerbAccess["callers"];
+  readonly callers: VerbAccess["callers"] | "seatOnly";
   readonly attach: "never";
 }
 

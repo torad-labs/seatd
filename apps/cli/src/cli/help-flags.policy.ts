@@ -208,6 +208,10 @@ const EXTRA_OPERANDS: Partial<Record<CommandName, readonly HelpOperand[]>> = {
     { label: "[<channel>]", description: "the channel to signal; omit it for a JSON request on stdin" },
   ],
   fleet: [
+    {
+      label: "current",
+      description: "your own active assignment, read-only; seat credentials only; takes no arguments",
+    },
     { label: "list", description: "show seats, tasks and recent decision history (default)" },
     { label: "show ID ATTEMPT", description: "inspect a current or archived attempt" },
     { label: "attention", description: "show decisions with direct seat inspection and recovery commands" },

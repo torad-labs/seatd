@@ -45,6 +45,7 @@ function authorizeAttach(
   const { verb, target, access } = request;
   switch (access.callers) {
     case "hostOnly":
+    case "seatOnly":
       return outsideAttachVerbs(verb);
     case "everyone":
       return authorizeAttachOpen(seat, { verb, target, attach: access.attach });
@@ -56,15 +57,24 @@ function authorizeAttach(
 }
 
 function authorizeHostRights(
-  principal: Principal,
+  principal: Exclude<Principal, { readonly kind: "attach" }>,
   request: { readonly verb: string; readonly access: CallAccess },
 ): AuthorizationDecision {
   const { verb, access } = request;
+  const unrestricted = allowed(`${formatPrincipal(principal)} principal is unrestricted`);
   switch (access.callers) {
     case "hostOnly":
+      if (principal.kind === "host") {
+        return unrestricted;
+      }
       return denied("hostOnly", `${verb} is open to the local host only`);
+    case "seatOnly":
+      if (principal.kind === "seat") {
+        return allowed(`${verb} answers ${formatPrincipal(principal)} about itself`);
+      }
+      return denied("seatOnly", `${verb} is open to a running seat only`);
     case "everyone":
-      return allowed(`${formatPrincipal(principal)} principal is unrestricted`);
+      return unrestricted;
     default: {
       const unjudged: never = access;
       throw new Error(`unjudged callers access ${JSON.stringify(unjudged)}`);
@@ -83,8 +93,8 @@ function denied(denial: Denial, reason: string): AuthorizationDecision {
 /**
  * Whether a principal may call a verb on a target, by the access the verb's own row gives it: the protocol's
  * verb table for a core verb, the extension that serves it for an extension's. Access keeps no list of verbs.
- * The host may call every verb. A role and a seat may call every verb whose row is open to everyone, on any
- * seat (`hasHostRights` in `kernel/principal.ts`). The attach principal is narrow: a verb its row opens to it,
+ * The host may call every verb but one that answers a seat about itself. A role and a seat may call every verb whose
+ * row is open to everyone, on any seat (`hasHostRights` in `kernel/principal.ts`). The attach principal is narrow: a verb its row opens to it,
  * on its own seat (`server/auth/PrincipalGuard.kt:179-206`), so a minted capability cannot mint more. A verb
  * no row names never reaches this: the server answers it as unknown first. A reason names a role by its bare
  * spelling and a seat as `seat:<name>`.
@@ -94,11 +104,10 @@ export function authorize(request: AuthorizationRequest): AuthorizationDecision 
   switch (principal.kind) {
     case "attach":
       return authorizeAttach(principal.seat, { verb, target, access });
+    case "host":
     case "role":
     case "seat":
       return authorizeHostRights(principal, { verb, access });
-    case "host":
-      return allowed(`${formatPrincipal(principal)} principal is unrestricted`);
     default: {
       const unreachable: never = principal;
       throw new Error(`unknown principal ${JSON.stringify(unreachable)}`);

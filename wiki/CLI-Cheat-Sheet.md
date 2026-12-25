@@ -49,6 +49,7 @@ literal `--`, where it is message text.
 | Told when the host's available memory drops below a level, and when it recovers (Linux) | `seatd --json subscribe --memory-below 14G --memory-recovered 16G` |
 | Memory, CPU time and tasks | `seatd seatUsage` |
 | Activity history over the last two hours | `seatd activityHistory --since 120` |
+| Your own fleet assignment, from inside the seat (read-only) | `seatd fleet current --json` |
 
 ## Type and message
 

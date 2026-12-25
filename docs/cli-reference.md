@@ -1053,6 +1053,7 @@ JSON without `--since` returns all retained changes.
 ### fleet
 
 ```
+seatd fleet current --json
 seatd fleet [list|attention]
 seatd fleet watch [CURSOR] [--follow]
 seatd fleet assign ID SEAT GOAL CRITERIA [--parent ID] [--depends-on ID,ID] [--budget-tokens N]
@@ -1071,8 +1072,9 @@ seatd fleet archive ID ATTEMPT
 seatd fleet show ID ATTEMPT
 ```
 
-Requires `fleet-v1` and a local connection. The host or a configured role manages the fleet. An assigned
-seat can call `work`, `block`, `report` or `fail` for its own attempt. No browser or CLI SSH forwarding.
+Requires `fleet-v1` and a local connection (`current` requires `fleet-current-v1`). The host or a configured role
+manages the fleet. An assigned seat can call `work`, `block`, `report` or `fail` for its own attempt, and `current`
+to read it. No browser or CLI SSH forwarding.
 `attention` puts pending questions, permissions and tasks needing a decision ahead of routine activity.
 Use the suggested episode-specific `status` and `answer` commands for questions. When several are open,
 select the prompt with `--tool-use`. Permissions always belong to the requesting Desktop session; its
@@ -1088,6 +1090,45 @@ Give its cursor to the next watch to wait once for up to 25 seconds. The last 12
 unknown until the first reading. Fleet events carry no transcript or screen contents.
 With `--follow`, keep watching until interrupted. The CLI reconnects to the original root using the last
 printed cursor, replaces stale snapshots on reset, and emits one response per line with `--json`.
+
+#### fleet current
+
+```
+seatd fleet current [--json]
+```
+
+A seat re-reads its **own** active assignment, for example after its conversation was compacted. It takes no
+argument, seat, ID or flag; the caller is the seat whose token it presents. It requires the daemon's `fleet-current-v1`
+capability (not `fleet-v1`) and a local connection. It reads only `$SEATD_SEAT_TOKEN`: with none set, a blank one or
+an attach token in the environment it exits 4 with `PRINCIPAL_DENIED` and never connects or reads `host.token`. A
+host, a role and an attach token are denied by the daemon, before any argument is read.
+
+With `--json`, `result` is exactly these eleven fields, in this order, and nothing else:
+
+```json
+{"ok":true,"command":"fleet","result":{"id":"parser","seatId":"seat_7","attempt":1,"revision":2,"updatedAt":1797000000000,"goal":"parser changes","criteria":"parser tests","state":"working","pendingCount":0,"failedCount":0,"budgetExhausted":false}}
+```
+
+| Field | Meaning |
+|---|---|
+| `id`, `seatId`, `attempt` | Private pinning fields: the task, the live seat generation that owns the claim and the attempt. A program that shows the result to a model strips them; `id` and `attempt` are what `work`, `block`, `report` and `fail` take. |
+| `revision` | Positive safe integer for this task. Increases on state or attempt changes, changes to either prerequisite count, budget exhaustion and budget approvals. Survives restart. Not a fleet cursor. |
+| `updatedAt` | Unix milliseconds when the current state began. Not a revision: several changes can share this time. |
+| `goal`, `criteria` | The short labels recorded at assignment; nothing is added to them. |
+| `state` | `pending`, `assigned`, `working` or `blocked`. |
+| `pendingCount` | How many prerequisites are not yet verified. Never which, and no sibling task ID is shown. |
+| `failedCount` | Of `pendingCount`, how many are failed or cancelled on their latest attempt. A retry removes that failure, not the prerequisite. Both counts are nonnegative integers. |
+| `budgetExhausted` | Whether the task's token budget is used up, where `work`, `retry` and `dispatch` refuse. The budget and spend are not shown. |
+
+Only an **active claim** held by the seat generation that is live now is shown, judged as for the seat's own `work`
+and `report`. Everything else gets one refusal, `BACKEND_DENIED` ("no active fleet assignment for this seat"), and
+reveals nothing: no assignment, another seat's assignment, an attempt that was reported, verified, failed or
+cancelled, a claim of an earlier run of a reused seat name, or ambiguous ownership. The request is
+`{"version":1}` and nothing else; another version or any extra field is `MALFORMED`, and the CLI refuses a reply of
+another version or shape instead of printing it. The command reads the ledger without changing tasks, dispatching a
+message or waking a seat. Nothing announces a change, so read it again when you need it. Recheck the three pins
+before comparing revisions. Reads, replays, unrelated work and usage below the budget threshold do not advance
+the revision. An unchanged revision is not proof of ownership or completion.
 
 For a running seat named `worker`, here is an example handoff. **Assigning does not send a prompt.**
 Use `dispatch` for a tracked delivery. The worker can run `work` and `report` itself. Verification is

@@ -117,6 +117,9 @@ test("command pages describe the accepted syntax and limits of the operation", (
         "seat inspection and recovery",
         "manual verification",
         "without arguments or shell code",
+        "your own active assignment",
+        "seat credentials only",
+        "sends nothing",
       ],
     ],
     [

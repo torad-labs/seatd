@@ -667,7 +667,14 @@ complete snapshot and bounded changes from this daemon lifetime; a cursor from a
 The [task ledger](cli-reference.md#fleet) is a separate, lazily opened SQLite file. Its task machine
 decides claims and transitions, not process signals. A turn records its owner at entry, so a final usage
 delta can follow a report without charging the worker's next assignment. The supervisor never starts or
-interrupts a process or resubmits a brief. The opt-in task-signals extension shares no state with it.
+interrupts a process or resubmits a brief. A seat can re-read its own active claim through the read-only
+`fleetCurrent` verb (`fleet-current-v1`): only the seat's own token is accepted, the claim must belong to the
+generation live now by the same ownership rule as the seat's `work` and `report`, and the reply is an allowlist of
+eleven fields. The ledger saves a task-local revision in the attempt body in the same transaction as each
+change. A prerequisite failing, being cancelled, retrying after failure or being verified also advances its
+pending dependents' revisions. Only verification releases them. The read counts failed or cancelled latest
+attempts, including archived ones, without exposing their identities. It adds no store and writes nothing.
+The opt-in task-signals extension shares no state with it.
 
 Dispatch checks ownership, state and budget synchronously with enqueue. The durable outbox row is the
 receipt, keyed by the original episode and task attempt in a namespace separate from caller-supplied

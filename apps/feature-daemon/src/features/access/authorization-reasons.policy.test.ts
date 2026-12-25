@@ -1,7 +1,17 @@
 import { expect, test } from "bun:test";
 import type { Principal } from "#kernel/principal.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import { attach, HOST_ONLY, OPEN, OWN_SEAT, other, own, roleOf, seat } from "./_authorization-fixtures.ts";
+import {
+  attach,
+  HOST_ONLY,
+  OPEN,
+  OWN_SEAT,
+  other,
+  own,
+  roleOf,
+  SEAT_ONLY,
+  seat,
+} from "./_authorization-fixtures.ts";
 import { authorize } from "./authorization.policy.ts";
 import type { AuthorizationDecision, CallAccess } from "./authorization.types.ts";
 
@@ -136,6 +146,22 @@ const reasonRows: readonly {
     access: HOST_ONLY,
     target: undefined,
     decision: { kind: "denied", denial: "hostOnly", reason: "attemptLeases is open to the local host only" },
+  },
+  {
+    name: "a seat may call a verb that answers it about itself",
+    principal: seat,
+    verb: "fleetCurrent",
+    access: SEAT_ONLY,
+    target: undefined,
+    decision: { kind: "allowed", reason: "fleetCurrent answers seat:builder-a about itself" },
+  },
+  {
+    name: "the host is refused a verb that answers a seat about itself",
+    principal: { kind: "host" },
+    verb: "fleetCurrent",
+    access: SEAT_ONLY,
+    target: undefined,
+    decision: { kind: "denied", denial: "seatOnly", reason: "fleetCurrent is open to a running seat only" },
   },
 ];
 

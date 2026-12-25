@@ -22,6 +22,7 @@ import { memoryAttemptStore } from "../extensions/attempt-leases/attempt-lease-s
 import type { AttemptLeaseStore } from "../extensions/attempt-leases/attempt-lease-store.port.ts";
 import { createAttemptLeases } from "../extensions/attempt-leases/attempt-leases.service.ts";
 import { fleetExtension } from "../extensions/fleet/fleet.service.ts";
+import { fleetCurrentExtension } from "../extensions/fleet/fleet-current.service.ts";
 import { createFleetObserver } from "../extensions/fleet/fleet-observer.service.ts";
 import type { ManagedIo, Registration } from "../extensions/fleet/managed.port.ts";
 import { createManaged, type ManagedService } from "../extensions/fleet/managed.service.ts";
@@ -45,13 +46,11 @@ interface AttemptLimits {
   readonly maxStreams?: number;
 }
 
+type OwnExtensions = Record<"signals" | "management" | "managed" | "current", VerbExtensionFactory>;
+
 function compiledExtensions(
   base: RootBase,
-  {
-    signals,
-    management,
-    managed,
-  }: { signals: VerbExtensionFactory; management: VerbExtensionFactory; managed: VerbExtensionFactory },
+  { signals, management, managed, current }: OwnExtensions,
   options: SupervisionOptions,
 ): DaemonExtensions {
   const { config, parts, stack } = options;
@@ -90,7 +89,7 @@ function compiledExtensions(
     verbs: new Map(),
   });
   return {
-    verbs: [signals, management, attempts, managed, processes, managedLaunches],
+    verbs: [signals, management, attempts, managed, processes, managedLaunches, current],
     episodes: NO_EPISODE_EXTENSIONS,
   };
 }
@@ -286,6 +285,8 @@ export function supervisionOf(
               now,
               outbox: { stampMessage, sizeRefusalOf, find: base.storage.deliveries.findManaged },
             }),
+          current: (features: FeatureServices): VerbExtension =>
+            fleetCurrentExtension({ features, episodes, openAtStart, store }),
         },
         options,
       ),

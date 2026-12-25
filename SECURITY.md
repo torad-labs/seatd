@@ -98,7 +98,10 @@ per verb and per target seat:
 
 [Fleet management](docs/cli-reference.md#fleet) is local to the daemon. Host and configured role principals
 can supervise work. A seat principal can update its own live assignment but cannot verify it or read the
-fleet ledger through this extension. Meter reports must match the registered pipe credential and current
+fleet ledger through this extension. It can read that one active assignment back through `fleetCurrent`
+(`seatd fleet current`), a read-only verb open to a seat's own token alone, never to the host, a role or an attach
+token, and never falling back to the host credential. The reply is a fixed set of eleven fields, and a claim of an
+earlier run of a reused seat name is not shown. Meter reports must match the registered pipe credential and current
 process. Browser grants and attach tokens confer no fleet access. This is attribution within the same trusted
 user, not isolation from code running as that user. Use short, non-sensitive references: task labels and
 outcomes persist locally, including archived attempts. Do not put prompts or credentials in them.

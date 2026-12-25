@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { runCurrentContract } from "./fleet-current.contract.ts";
 import { createTaskManager } from "./task.service.ts";
 import { runSchedulingContract } from "./task-scheduling.contract.ts";
 import type { TaskStore } from "./task-store.port.ts";
@@ -240,6 +241,7 @@ export function runTaskStoreContract(open: Open, withFile: WithFile): void {
   lateUsageTests(open);
   transactionTests(open);
   amendmentTests(open);
+  runCurrentContract(open, withFile);
   runSchedulingContract(open, withFile);
   runVerificationContract(open, withFile);
 

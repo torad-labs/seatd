@@ -130,7 +130,9 @@ questions, permission requests, blocked work and results awaiting review. Use `s
 to check the connected daemon's capabilities first.
 [Manage assignments](docs/cli-reference.md#fleet) separately from starting seats and sending prompts. A worker can
 report a result without marking its own work verified. Use `seatd fleet changes --repo PATH` to inspect
-reported commits together, and `fleet review` to check a specific result.
+reported commits together, and `fleet review` to check a specific result. A seat that lost its context can run
+[`seatd fleet current --json`](docs/cli-reference.md#fleet-current) to read its own active assignment, including
+a task-local revision and counts of unverified and failed prerequisites. It sends or wakes nothing.
 [Measure a private fleet](docs/fleet-reliability.md)
 without involving real agents.
 
