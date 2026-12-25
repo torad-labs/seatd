@@ -138,6 +138,15 @@ test.each<readonly [name: string, entry: JsonValue, reason: string]>([
     '"command" must be a non-empty string for type "stdio"',
   ],
   ["", { type: "stdio", command: "/bin/mcp" }, "the server has no name"],
+  ["odd args", { command: "/bin/mcp", args: [TOKEN, 1] }, '"args" must be an array of strings'],
+  ["args no list", { command: "/bin/mcp", args: TOKEN }, '"args" must be an array of strings'],
+  ["odd env", { command: "/bin/mcp", env: { a: TOKEN, port: 8080 } }, '"env" must be an object of strings'],
+  ["env a list", { command: "/bin/mcp", env: [TOKEN] }, '"env" must be an object of strings'],
+  [
+    "odd headers",
+    { type: "http", url: "https://mcp.example.test", headers: { a: TOKEN, b: null } },
+    '"headers" must be an object of strings',
+  ],
 ])("an entry that is no server is left out under its name with a reason: %p", (name, entry, reason) => {
   const parsed = parseInitializeMcpRequest({
     subtype: "mcp_set_servers",

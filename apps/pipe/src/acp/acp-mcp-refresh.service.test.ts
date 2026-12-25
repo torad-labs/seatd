@@ -125,6 +125,18 @@ test("a malformed server of --mcp-config is logged once by name with why", async
   );
 });
 
+test("a --mcp-config that is no JSON is said once to be left out, and its text is not repeated", async () => {
+  await onRefreshWorld(
+    {},
+    async ({ ask, said }) => {
+      await ask("set-1", { subtype: "mcp_set_servers", servers: {} });
+      expect(said().split("left out a --mcp-config that is neither").length).toBe(2);
+      expect(said()).not.toContain(TOKEN);
+    },
+    [`--mcp-config={"mcpServers":{"qbroken":"${TOKEN}"`],
+  );
+});
+
 test("reconnecting a server the session does not have is refused, and starts no agy for it", async () => {
   await onRefreshWorld(SERVERS, async ({ ask, lose, startCount }) => {
     for (const serverName of ["qgood", "qown"]) {

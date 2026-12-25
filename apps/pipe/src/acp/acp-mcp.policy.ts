@@ -6,57 +6,90 @@ import type {
   RequestedMcpServers,
   SdkMcpManifest,
 } from "./acp.types.ts";
-import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
+import {
+  arrayField,
+  isJsonRecord,
+  parseJsonRecordLine,
+  recordField,
+  stringField,
+} from "./acp-json.policy.ts";
 import { EXTERNAL_ROUTE_PARAM, type ExternalHttpRoutes } from "./acp-mcp-external.policy.ts";
 import { EMPTY_SHARE, shareOfServer } from "./acp-mcp-share.policy.ts";
 import type { McpShare } from "./acp-mcp-share.types.ts";
 import type { OwnMcpServer } from "./acp-mcp-status.types.ts";
 
 // External config becomes `agy`'s registrations; environment values and headers are never logged.
-function pairsFromRecord(record: JsonRecord | undefined): readonly NameValuePair[] {
-  if (record === undefined) {
+
+/** The names and texts in `spec`'s map `key`, none when it has no such map; undefined when it holds anything else. */
+function pairsOf(spec: JsonRecord, key: string): readonly NameValuePair[] | undefined {
+  if (spec[key] === undefined) {
     return [];
+  }
+  const record = recordField(spec, key);
+  if (record === undefined) {
+    return undefined;
   }
   const pairs: NameValuePair[] = [];
   for (const [name, value] of Object.entries(record)) {
-    if (typeof value === "string") {
-      pairs.push({ name, value });
+    if (typeof value !== "string") {
+      return undefined;
     }
+    pairs.push({ name, value });
   }
   return pairs;
 }
 
-function stringListOf(record: JsonRecord, key: string): readonly string[] {
-  const out: string[] = [];
-  for (const entry of arrayField(record, key)) {
-    if (typeof entry === "string") {
-      out.push(entry);
-    }
+/** The texts in `spec`'s list `key`, none when it has no such list; undefined when it holds anything else. */
+function textsOf(spec: JsonRecord, key: string): readonly string[] | undefined {
+  if (spec[key] !== undefined && !Array.isArray(spec[key])) {
+    return undefined;
   }
-  return out;
+  const texts: string[] = [];
+  for (const entry of arrayField(spec, key)) {
+    if (typeof entry !== "string") {
+      return undefined;
+    }
+    texts.push(entry);
+  }
+  return texts;
+}
+
+function parseRemoteServer(name: string, type: "http" | "sse", spec: JsonRecord): AcpMcpServer | string {
+  const url = stringField(spec, "url");
+  if (url === undefined || url.length === 0) {
+    return `Invalid MCP server config: "url" must be a non-empty string for type "${type}"`;
+  }
+  const headers = pairsOf(spec, "headers");
+  if (headers === undefined) {
+    return 'Invalid MCP server config: "headers" must be an object of strings';
+  }
+  return { name, type, url, headers };
+}
+
+function parseStdioServer(name: string, spec: JsonRecord): AcpMcpServer | string {
+  const command = stringField(spec, "command");
+  if (command === undefined || command.length === 0) {
+    return 'Invalid MCP server config: "command" must be a non-empty string for type "stdio"';
+  }
+  const args = textsOf(spec, "args");
+  if (args === undefined) {
+    return 'Invalid MCP server config: "args" must be an array of strings';
+  }
+  const env = pairsOf(spec, "env");
+  if (env === undefined) {
+    return 'Invalid MCP server config: "env" must be an object of strings';
+  }
+  return { name, command, args, env };
 }
 
 /** The server `spec` describes, or why it describes none. The reason repeats nothing of `spec`: it can hold tokens. */
 function parseExternalServer(name: string, spec: JsonRecord): AcpMcpServer | string {
   const kind = stringField(spec, "type");
   if (kind === "http" || kind === "sse") {
-    const url = stringField(spec, "url");
-    if (url === undefined || url.length === 0) {
-      return `Invalid MCP server config: "url" must be a non-empty string for type "${kind}"`;
-    }
-    return { name, type: kind, url, headers: pairsFromRecord(recordField(spec, "headers")) };
+    return parseRemoteServer(name, kind, spec);
   }
   if (kind === undefined || kind === "stdio") {
-    const command = stringField(spec, "command");
-    if (command === undefined || command.length === 0) {
-      return 'Invalid MCP server config: "command" must be a non-empty string for type "stdio"';
-    }
-    return {
-      name,
-      command,
-      args: stringListOf(spec, "args"),
-      env: pairsFromRecord(recordField(spec, "env")),
-    };
+    return parseStdioServer(name, spec);
   }
   return 'Invalid MCP server config: "type" must be "stdio", "http", "sse" or "sdk"';
 }
@@ -142,31 +175,24 @@ function leftOutServerLines(source: string, { errors }: RequestedMcpServers): re
   );
 }
 
-function parseInlineMcpConfig(raw: string): RequestedMcpServers {
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith("{")) {
-    return parseDesktopMcpServers(undefined);
+/** The servers of one `--mcp-config` value; undefined when it is no JSON object. */
+function parseInlineMcpConfig(raw: string): RequestedMcpServers | undefined {
+  const config = parseJsonRecordLine(raw);
+  if (config === undefined) {
+    return undefined;
   }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch (error: unknown) {
-    if (error instanceof SyntaxError) {
-      return parseDesktopMcpServers(undefined);
-    }
-    throw error;
-  }
-  if (!isJsonRecord(parsed)) {
-    return parseDesktopMcpServers(undefined);
-  }
-  return parseDesktopMcpServers(recordField(parsed, "mcpServers") ?? recordField(parsed, "servers"));
+  return parseDesktopMcpServers(recordField(config, "mcpServers") ?? recordField(config, "servers"));
 }
 
-/** What is logged once, at launch, of the `--mcp-config` entries that are no server. */
+/** What is logged once, at launch, of each `--mcp-config` that cannot be read and of the entries that are no server. */
 function leftOutLaunchServerLines(mcpConfigs: readonly string[] | undefined): readonly string[] {
-  return (mcpConfigs ?? []).flatMap((configText) =>
-    leftOutServerLines("--mcp-config", parseInlineMcpConfig(configText)),
-  );
+  return (mcpConfigs ?? []).flatMap((configText) => {
+    const config = parseInlineMcpConfig(configText);
+    if (config === undefined) {
+      return ["seatd-pipe: left out a --mcp-config that is neither a JSON object nor an absolute path"];
+    }
+    return leftOutServerLines("--mcp-config", config);
+  });
 }
 
 /** Merges inline `--mcp-config` JSON entries (`splice-peers`, etc.) unless already in Desktop `initialize` or `own`. */
@@ -184,7 +210,7 @@ function withLaunchMcpConfigs(
   }
   const added: AcpMcpServer[] = [];
   for (const configText of mcpConfigs) {
-    for (const server of parseInlineMcpConfig(configText).external) {
+    for (const server of parseInlineMcpConfig(configText)?.external ?? []) {
       if (!existing.has(server.name)) {
         existing.add(server.name);
         added.push(server);
