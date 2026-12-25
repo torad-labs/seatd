@@ -1,3 +1,4 @@
+import { err, type Result } from "#kernel/result.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatRecord } from "./seat.types.ts";
@@ -5,7 +6,8 @@ import { releaseAfterChange } from "./seat-capacity.service.ts";
 import { isCurrent, type SeatCore, type SeatGeneration } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
-import type { ScopeStopOutcome } from "./seat-scopes.port.ts";
+import type { ScopeLaunch, ScopeStopOutcome } from "./seat-scopes.port.ts";
+import type { SpawnFailure } from "./seat-service-deps.port.ts";
 import { stamp } from "./seat-stamps.service.ts";
 
 /** What one scope stop's retries keep: whose scope it is, and how many attempts have run. */
@@ -133,6 +135,14 @@ function reapOrphanAttempt(
   }
 }
 
+/** Stops a scope, again after `retryDelayMs` while an attempt fails, up to the configured limit. */
+function retryScopeStop(
+  core: SeatCore,
+  options: { readonly scope: ScopeName; readonly seat: SeatName; readonly context: string },
+): void {
+  tryScopeStop({ core, seat: options.seat, scope: options.scope, context: options.context, attempt: 1 });
+}
+
 /** Closes the screen a launch attempt opened, if it is still open; a close that throws is only logged. */
 export function closeAttemptScreen(generation: SeatGeneration, scope: ScopeName | undefined): void {
   const { core, seat, runtime } = generation;
@@ -155,12 +165,21 @@ export function errorReasonOf(thrown: unknown): string {
   return String(thrown);
 }
 
-/** Stops a scope, again after `retryDelayMs` while an attempt fails, up to the configured limit. */
-export function retryScopeStop(
-  core: SeatCore,
-  options: { readonly scope: ScopeName; readonly seat: SeatName; readonly context: string },
-): void {
-  tryScopeStop({ core, seat: options.seat, scope: options.scope, context: options.context, attempt: 1 });
+/**
+ * Fails a spawn whose launch gave no process, refused or thrown: the seat's name, slot and token are freed, and the
+ * scope prepared for it is stopped. An isolated launch's scope is its own controls' to stop.
+ */
+export function failLaunch(
+  generation: SeatGeneration,
+  options: { readonly scope: ScopeLaunch | undefined; readonly reason: string },
+): Result<never, SpawnFailure> {
+  const { core, seat, runtime } = generation;
+  const { scope, reason } = options;
+  dispatch(generation, { kind: "spawnFailed", reason });
+  if (scope !== undefined && runtime.request?.isolation === undefined) {
+    retryScopeStop(core, { scope: scope.scope, seat, context: "spawn cleanup" });
+  }
+  return err({ kind: "launchFailed", reason });
 }
 
 /**

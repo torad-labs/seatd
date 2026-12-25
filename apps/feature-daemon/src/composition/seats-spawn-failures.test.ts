@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
 import { createSeatWorld, exitsHeard, seatNamed, spawnRequest, until } from "./_seat-world.ts";
 import {
   episodeId,
@@ -105,6 +106,28 @@ describe("failed spawn scope cleanup", () => {
     await until(() => world.scopes.stops.length === 2);
     expect(world.scopes.running).toEqual([]);
     expect(world.scopes.stops[0]).toBe(world.scopes.stops[1]);
+  });
+});
+
+describe("a launch that throws", () => {
+  test("reaches the caller, and releases the name, the slot, the token and the prepared scope", async () => {
+    const world = createSeatWorld({ isCapping: true, maxSeats: 1 });
+    const { spawn } = world.launcher;
+    let token = "";
+    world.launcher.spawn = (spec: ProcessSpec): never => {
+      ({ token } = spec.owner);
+      throw new Error("the launcher broke");
+    };
+
+    await expect(world.seats.spawn(spawnRequest("eli-1"))).rejects.toThrow("the launcher broke");
+
+    expect(token).not.toBe("");
+    expect(world.isTokenLive(token)).toBe(false);
+    expect(world.seats.list()).toEqual([]);
+    expect(world.scopes.stops).toHaveLength(1);
+    expect(world.scopes.running).toEqual([]);
+    world.launcher.spawn = spawn;
+    expect((await world.seats.spawn(spawnRequest("eli-1"))).ok).toBe(true);
   });
 });
 

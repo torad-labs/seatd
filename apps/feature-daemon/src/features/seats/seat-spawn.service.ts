@@ -19,8 +19,8 @@ import { shownArgvOf } from "./seat-shown-argv.policy.ts";
 import {
   closeAttemptScreen,
   errorReasonOf,
+  failLaunch,
   failSpawnedAttempt,
-  retryScopeStop,
 } from "./seat-spawn-cleanup.service.ts";
 import { listen, openSpawnLog } from "./seat-spawn-output.service.ts";
 import { capRefusalOf, prepareScope, recordRecoveryScope } from "./seat-spawn-scope.service.ts";
@@ -46,7 +46,8 @@ function trackSpawn(core: SeatCore, seat: SeatName, attempt: Promise<unknown>): 
 
 /**
  * Starts the seat's process in its scope. The seat stays `spawning` until the launcher answers, which a
- * held terminal does in a later turn. A launcher that refuses fails the spawn and stops the scope.
+ * held terminal does in a later turn. A launcher that refuses or throws fails the spawn and stops the scope; the throw,
+ * which nothing here expected, then goes on to the caller.
  */
 async function launchProcess(
   generation: SeatGeneration,
@@ -75,12 +76,11 @@ async function launchProcess(
     }
     launched = await launcher.spawn(spec);
   } catch (error) {
-    if (request.isolation === undefined) {
-      throw error;
+    if (request.isolation !== undefined) {
+      return failLaunch(generation, { scope, reason: "isolated launch failed" });
     }
-    const reason = "isolated launch failed";
-    dispatch(generation, { kind: "spawnFailed", reason });
-    return err({ kind: "launchFailed", reason });
+    failLaunch(generation, { scope, reason: errorReasonOf(error) });
+    throw error;
   }
   if (launched.ok) {
     generation.runtime.launched = {
@@ -89,11 +89,7 @@ async function launchProcess(
     };
     return launched;
   }
-  dispatch(generation, { kind: "spawnFailed", reason: launched.error.reason });
-  if (scope !== undefined && request.isolation === undefined) {
-    retryScopeStop(core, { scope: scope.scope, seat, context: "spawn cleanup" });
-  }
-  return err({ kind: "launchFailed", reason: launched.error.reason });
+  return failLaunch(generation, { scope, reason: launched.error.reason });
 }
 
 /**
