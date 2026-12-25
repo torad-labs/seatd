@@ -3,6 +3,7 @@ import { stringField } from "../acp/acp-json.policy.ts";
 import { createFakeCodex, type FakeCodex } from "./_codex-fake-server.ts";
 import type { Gate } from "./_codex-send-now-world.ts";
 import type { CodexConnection } from "./codex.types.ts";
+import type { CodexAnswer } from "./codex-connection.types.ts";
 import type { TerminalEnd } from "./codex-running.types.ts";
 
 /*
@@ -37,8 +38,11 @@ interface RestartFakes {
   ending: Gate | undefined;
   /** A subagent's turn being stopped waits here. */
   interrupting: Gate | undefined;
-  /** What becomes of a command Codex is asked to end: it ends, it had just ended by itself, or it outlives that. */
-  terminalEnd: "ended" | "refused" | "running";
+  /**
+   * What becomes of a command Codex is asked to end: it ends, it had just ended by itself, it outlives that, or Codex
+   * goes before it answers.
+   */
+  terminalEnd: "ended" | "refused" | "running" | "lost";
   /** What a command's thread runs next, as soon as the command was ended, while no turn of it was stopped. */
   next: ((ended: RunningCommand) => RunningCommand | undefined) | undefined;
 }
@@ -94,6 +98,18 @@ function terminate(
   return true;
 }
 
+function answerTerminate(
+  world: RestartFakes,
+  fake: Parameters<typeof terminate>[1],
+  params: JsonRecord,
+): CodexAnswer {
+  if (world.terminalEnd === "lost") {
+    fake.codex.closeIncoming();
+    return { kind: "ended" };
+  }
+  return { kind: "result", result: { terminated: terminate(world, fake, params) } };
+}
+
 function startFakeCodex(
   lock: Lock,
   world: RestartFakes,
@@ -114,10 +130,7 @@ function startFakeCodex(
       return { kind: "result", result: { config: {} } };
     }
     if (method === "thread/backgroundTerminals/terminate") {
-      return {
-        kind: "result",
-        result: { terminated: terminate(world, { codex: self, commands, stopped }, params) },
-      };
+      return answerTerminate(world, { codex: self, commands, stopped }, params);
     }
     if (method === "turn/interrupt") {
       await world.interrupting?.wait();
@@ -136,10 +149,14 @@ function startFakeCodex(
     await Bun.sleep(1);
     lock.holder = undefined;
   });
-  const endTerminal = async (endByCodex: () => Promise<boolean>): Promise<TerminalEnd> => {
+  const endTerminal = async (endByCodex: () => Promise<boolean | undefined>): Promise<TerminalEnd> => {
     await world.ending?.wait();
-    if (!(await endByCodex())) {
+    const isEnded = await endByCodex();
+    if (isEnded === false) {
       return "refused";
+    }
+    if (isEnded === undefined || world.terminalEnd === "lost") {
+      return "unseen";
     }
     // Codex's word on the command is read before its processes are seen gone.
     await Bun.sleep(1);

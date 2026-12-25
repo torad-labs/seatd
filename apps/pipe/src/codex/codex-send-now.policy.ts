@@ -12,7 +12,7 @@ import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
  * - `user-turn-running`: a message's own turn runs on Codex;
  * - `after-turn`: that turn has ended and is being recorded, so the next message is about to be given to Codex;
  * - `codex-restarting`: no message is being given to Codex, which is restarted for a change to what it is started with
- *   (`codex-restart.service.ts`), and a message waits for that;
+ *   (`codex-restart.service.ts`), a message waits for that, and none was stopped meanwhile;
  * - `idle-with-queue`: otherwise, no message is being given to Codex, and requests or messages wait (a request may be served);
  * - `idle-empty`: no message is being given to Codex, and nothing waits.
  * Positions of the named message:

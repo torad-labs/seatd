@@ -4,8 +4,8 @@ import type { StartedTurn } from "./codex-running-turn.policy.ts";
 
 /**
  * What became of a background command Codex was asked to end: `ended`, every process of it seen gone; `refused`, Codex
- * says it runs no such command; `running`, some of it outlived being ended by force; `unseen`, Codex says it ended it
- * and nothing could be seen of its processes.
+ * says it runs no such command; `running`, some of it outlived being ended by force; `unseen`, its processes could
+ * not be seen to be gone, whether Codex said it ended it or went before it answered.
  */
 type TerminalEnd = "ended" | "refused" | "running" | "unseen";
 

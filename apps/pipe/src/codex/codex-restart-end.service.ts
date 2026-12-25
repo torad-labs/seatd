@@ -47,36 +47,34 @@ async function endForRestart(
   }
 }
 
-async function endRunningWork(
+/** Ends what `live` runs, then closes it at once: nothing it says can come between the last look at it and its end. */
+async function endWorkAndClose(
   state: CodexState,
   live: LiveCodex,
   done: { readonly asked: ReadonlySet<CodexCommand>; readonly rounds: number },
 ): Promise<void> {
   await stopAgents(state, live);
   const left = [...live.commands].filter(([, command]) => !done.asked.has(command));
-  if (left.length === 0) {
-    return;
-  }
-  if (done.rounds === END_ROUNDS) {
+  if (left.length === 0 || done.rounds === END_ROUNDS) {
     for (const [, command] of left) {
       tellLeftBehind(state, live, command, NOT_ASKED);
     }
+    endWithCodex(state, live);
+    state.live = undefined;
+    live.connection.close();
     return;
   }
   await Promise.all(left.map(([id, command]) => endForRestart(state, live, id, command)));
   const asked = new Set([...done.asked, ...left.map(([, command]) => command)]);
-  await endRunningWork(state, live, { asked, rounds: done.rounds + 1 });
+  await endWorkAndClose(state, live, { asked, rounds: done.rounds + 1 });
 }
 
-/** Ends the running Codex so that its thread can be opened in a new one, and waits until it is gone. */
+/** Ends the running Codex so that its thread can be opened in a new one, and waits until it is gone and all is recorded. */
 async function endCodexToRestart(state: CodexState, live: LiveCodex): Promise<void> {
   forgetRestartQuestion(state);
-  await endRunningWork(state, live, { asked: new Set(), rounds: 0 });
-  await live.drawer.flushTranscript();
-  endWithCodex(state, live);
-  state.live = undefined;
-  live.connection.close();
+  await endWorkAndClose(state, live, { asked: new Set(), rounds: 0 });
   await live.connection.exited;
+  await live.drawer.flushTranscript();
 }
 
 export { endCodexToRestart };

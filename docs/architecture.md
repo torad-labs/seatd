@@ -426,7 +426,8 @@ Code ends a stopped turn (`acp-stop-reason.policy.ts`): an `error_during_executi
 `errors` starting `[ede_diagnostic]`, `terminal_reason` `aborted_tools` or `aborted_streaming`, and stop
 reason `cancelled`. A message being prepared (Codex starting, the moment before its
 turn) is answered cancelled at once and is never given to Codex as a turn; while Codex is restarted
-between turns, so is the next message waiting. Codex receives history and new input in one visible,
+between turns, so is the next message waiting. Either way Stop pressed again before Codex is open ends
+no other message. Codex receives history and new input in one visible,
 interruptible turn.
 After the history, the next turn carries any stopped message, marked `[Request interrupted by
 user]` as Claude Code marks one, so Codex's conversation holds what Desktop shows. With nothing
@@ -464,8 +465,9 @@ only what the question named: if Codex runs something else by then, the person i
 "Wait" holds for that change, and a later one asks again. Ending goes in rounds
 (`codex-restart-end.service.ts`): the working subagents are interrupted first, as each could start
 another command, then the commands are ended, and one that started meanwhile takes another round, up
-to a fixed number. A command not seen to end is told to the person, in its task's row or as a
-warning. A command or a subagent already being stopped is stopped once, for the person's Stop and the
+to a fixed number. Codex is closed in the same step as the last look at what it runs. A command not
+seen to end, also because Codex went before it answered, is told to the person, in its task's row or
+as a warning. A command or a subagent already being stopped is stopped once, for the person's Stop and the
 restart alike. Whatever the Codex being ended or its subagents still ask is answered to it as unanswered
 and its card withdrawn, and their calls on Desktop's servers are cancelled, each once. A change
 that can be made at once is answered when the new Codex is open, or with why it could not be; one

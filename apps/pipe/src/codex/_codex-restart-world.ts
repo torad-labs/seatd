@@ -32,6 +32,8 @@ interface RestartWorld extends RestartFakes {
   failure: string | undefined;
   /** A Codex being started waits here. */
   opening: Gate | undefined;
+  /** A line being written to the transcript waits here. */
+  writing: Gate | undefined;
   /** Codex calling one of Desktop's own servers over the bridge the session opened for it. */
   forward: SdkBridgeOptions["forward"] | undefined;
 }
@@ -72,9 +74,9 @@ function depsOf(world: Omit<RestartWorld, "running">, args: readonly string[]): 
     },
     openTranscript: () => ({
       readExisting: () => Promise.resolve(world.transcript.join("\n")),
-      appendLine: (line: string): Promise<void> => {
+      appendLine: async (line: string): Promise<void> => {
+        await world.writing?.wait();
         world.transcript.push(line.trimEnd());
-        return Promise.resolve();
       },
     }),
     openSessionRecord: () => ({ write: () => Promise.resolve(), remove: () => Promise.resolve() }),
@@ -100,6 +102,7 @@ async function openRestartWorld(args: readonly string[] = []): Promise<RestartWo
     transcript: [],
     failure: undefined,
     opening: undefined,
+    writing: undefined,
     forward: undefined,
     ending: undefined,
     interrupting: undefined,

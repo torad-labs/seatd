@@ -85,3 +85,9 @@ test("a command is not said to have ended when one it started cannot be read", a
   expect(answer).toBe("unseen");
   expect(signals.lifeOf(WORKER).kind).not.toBe("known");
 });
+
+test("a command is neither said to have ended nor to be gone when Codex goes before it answers", async () => {
+  const { facts, signals } = scene();
+  const answer = await createTerminalEnder({ facts, signals }, CODEX)(() => Promise.resolve(undefined));
+  expect(answer).toBe("unseen");
+});

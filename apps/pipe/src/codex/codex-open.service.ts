@@ -254,7 +254,7 @@ async function settleCodexRestart(state: CodexState): Promise<void> {
     return;
   }
   if (isRestartDue(state) && (state.live !== undefined || state.restartWaiters.length > 0)) {
-    state.isRestarting = true;
+    state.restarting ??= { isStopTaken: false };
     let live: LiveCodex | undefined;
     try {
       live = await ensureLiveCodex(state);

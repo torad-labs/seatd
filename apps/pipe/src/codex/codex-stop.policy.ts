@@ -14,10 +14,11 @@ import type { SendNowPhase } from "./codex-send-now.policy.ts";
  *   started (`turn/start` is never sent for it), so Codex never begins on a message the person stopped. The stopped
  *   message is given to Codex at the start of the next message's turn, marked stopped as Claude Code marks one
  *   (`codex-turn.service.ts`), so Codex's conversation holds what Desktop shows. While Codex is restarted with no
- *   message in hand, it is the next waiting message that ends so: it is the one the person sees being prepared.
+ *   message in hand, it is the next waiting message that ends so: it is the one the person sees being prepared. Another
+ *   Stop before that restart is over ends no other, as it ends no other while Codex is started for a message.
  * - `nothing-running`: no person's turn is running or being prepared (before `initialize`, while the ended turn is
- *   recorded, after the message being prepared was stopped or withdrawn, while a request is served, or idle). Stop is answered and
- *   changes nothing; waiting messages stay.
+ *   recorded, after the message being prepared was stopped or withdrawn, after one waiting for a restart was stopped,
+ *   while a request is served, or idle). Stop is answered and changes nothing; waiting messages stay.
  *
  * A withdrawal:
  * - `drop-owed-stop`: the message being given to Codex owes a stop for the withdrawn message, because Codex has not

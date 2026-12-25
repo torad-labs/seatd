@@ -17,6 +17,7 @@ import { CODEX_DEFAULT_CONTEXT_WINDOW } from "./codex-protocol.policy.ts";
 import { dispatchCodexControl, serveQueuedCodexControl } from "./codex-request-dispatch.service.ts";
 import { sendCodexMessageNowByUuid } from "./codex-send-now.service.ts";
 import { handleCodexControlResponse } from "./codex-session-controls.service.ts";
+import { recordUnrecordedStops } from "./codex-stopped.service.ts";
 import { emitTurnError, runCodexUserTurn } from "./codex-user-turn.service.ts";
 
 /*
@@ -136,7 +137,7 @@ function createCodexState(deps: CodexSessionDeps): CodexState {
     mcpOff: new Set(),
     openedMcp: new Map(),
     restartWaiters: [],
-    isRestarting: false,
+    restarting: undefined,
     restartQuestion: undefined,
     restartChoice: undefined,
     cwd: deps.cwd,
@@ -198,7 +199,8 @@ async function closeCodexSession(state: CodexState, drainTask: Promise<void> | u
       if (live !== undefined) {
         live.drawer.close();
         try {
-          await live.drawer.flushTranscript();
+          // A message stopped as the last restart ended was left for the next one to record.
+          await recordUnrecordedStops(state, live);
         } finally {
           live.connection.close();
         }
@@ -223,7 +225,7 @@ async function runCodexSession(deps: CodexSessionDeps, inputLines: AsyncIterable
   const drain = async (): Promise<void> => {
     isAnotherOwed = false;
     await runNextCodexAction(state);
-    state.isRestarting = false;
+    state.restarting = undefined;
     if (isAnotherOwed || state.queued.length > 0) {
       await drain();
       return;

@@ -14,6 +14,7 @@ import {
 } from "./_codex-restart-work.ts";
 import {
   ask,
+  beginTurn,
   closeWorld,
   EXTERNAL,
   endTurn,
@@ -38,7 +39,7 @@ function repliesTo(world: RestartWorld, id: string): readonly JsonRecord[] {
   return world.emitted.filter((line) => findControlReply([line], id) !== undefined);
 }
 
-function resultsOf(world: RestartWorld): readonly unknown[] {
+function resultsOf(world: RestartWorld): readonly (readonly unknown[])[] {
   return world.emitted
     .filter((line) => line.type === "result")
     .map((line) => [line.user_message_uuid, line.stop_reason, line.is_error]);
@@ -70,6 +71,87 @@ test("Stop ends the message waiting for a restart, and it is kept as stopped wit
     expect(turnsGiven(world), held).toBe(0);
     expect(world.transcript.at(-1), held).toContain("[Request interrupted by user]");
   }
+});
+
+test("Stop pressed twice during a restart ends one message, and the next one runs", async () => {
+  const world = await openRestartWorld();
+  const step = gate();
+  world.opening = step;
+  world.stdin.push(controlLine("change", setServers({ desk: DESK })));
+  await waitUntil(step.isReached, "Codex being restarted");
+  world.stdin.push(message("Deploy it"));
+  world.stdin.push(message("Tidy up"));
+  await ask(world, { subtype: "interrupt" });
+  await ask(world, { subtype: "interrupt" });
+  expect(resultsOf(world)).toEqual([["u-Deploy it", "cancelled", true]]);
+  world.opening = undefined;
+  step.open();
+  await waitUntil(() => turnsGiven(world) === 1, "the next message given to Codex");
+  await endTurn(world);
+  expect(resultsOf(world)).toHaveLength(2);
+
+  // A later restart is another one, whose message Stop ends again.
+  const later = gate();
+  world.opening = later;
+  world.stdin.push(controlLine("back", setServers({ desk: DESK, two: TWO })));
+  await waitUntil(later.isReached, "Codex being restarted again");
+  world.stdin.push(message("Once more"));
+  await ask(world, { subtype: "interrupt" });
+  expect(resultsOf(world).at(-1)).toEqual(["u-Once more", "cancelled", true]);
+  later.open();
+  await closeWorld(world);
+});
+
+/** A session with no Codex, after `Deploy it` was stopped during a restart that then could not start one. */
+async function stoppedAsRestartFails(): Promise<RestartWorld> {
+  const world = await openRestartWorld();
+  await leaveCommandRunning(world);
+  await ask(world, setServers({ desk: DESK }));
+  const ending = gate();
+  world.ending = ending;
+  answer(world, await questionAfter(world), "Restart now");
+  await waitUntil(ending.isReached, "the running command being ended");
+  world.failure = "codex is not installed";
+  world.stdin.push(message("Deploy it"));
+  await ask(world, { subtype: "interrupt" });
+  ending.open();
+  world.stdin.push(message("Too soon"));
+  await waitUntil(() => resultsOf(world).at(-1)?.at(0) === "u-Too soon", "told that no Codex opened");
+  world.failure = undefined;
+  return world;
+}
+
+/** The lines of the transcript that are the person's message `text`. */
+function recorded(world: RestartWorld, text: string): readonly string[] {
+  return world.transcript.filter((line) => line.includes(`"content":${JSON.stringify(text)}`));
+}
+
+test("a message stopped while a restart fails is kept, and goes with the next message once a Codex opens", async () => {
+  const world = await stoppedAsRestartFails();
+  expect(world.started).toHaveLength(1);
+  const given = JSON.stringify(await beginTurn(world, "Go on"));
+  expect(given).toContain("Deploy it");
+  expect(given).toContain("[Request interrupted by user]");
+  expect(given).toContain("Go on");
+  await endTurn(world);
+  await closeWorld(world);
+  expect(recorded(world, "Deploy it")).toHaveLength(1);
+});
+
+test("a message stopped as a restart ends is recorded though the session closes next", async () => {
+  const world = await stoppedAsRestartFails();
+  const writing = gate();
+  world.writing = writing;
+  world.stdin.push(controlLine("change", setServers({ desk: DESK, two: TWO })));
+  await waitUntil(writing.isReached, "the message stopped before being written");
+  world.stdin.push(message("Tidy up"));
+  await ask(world, { subtype: "interrupt" });
+  expect(resultsOf(world).at(-1)).toEqual(["u-Tidy up", "cancelled", true]);
+  world.stdin.end();
+  writing.open();
+  await world.running;
+  expect(recorded(world, "Tidy up")).toHaveLength(1);
+  expect(world.transcript.at(-1)).toContain("[Request interrupted by user]");
 });
 
 test("with Desktop's input closed during a restart, every change is answered once and the message still runs", async () => {

@@ -115,7 +115,7 @@ interface CodexConnection extends Omit<CodexRpc, "request" | "post" | "notify"> 
   post(method: CodexClientMethod, params: JsonRecord): number | undefined;
   notify(method: CodexClientNotice, params: JsonRecord): boolean;
   /** Ends one background command by `terminate`, Codex's own request, and sees its processes gone. */
-  endTerminal?(terminate: () => Promise<boolean>): Promise<TerminalEnd>;
+  endTerminal?(terminate: () => Promise<boolean | undefined>): Promise<TerminalEnd>;
 }
 
 /** The models Codex offers, and the one it runs when none is asked for. */
@@ -241,8 +241,11 @@ interface CodexState {
   openedMcp: Map<string, string>;
   /** Changes to be answered once Codex has restarted with them. */
   readonly restartWaiters: RestartWaiter[];
-  /** Codex is being restarted with no message in hand; a message that comes waits until that is over. */
-  isRestarting: boolean;
+  /**
+   * Codex is being restarted with no message in hand, and a message that comes waits until that is over; and whether
+   * the person's Stop has ended one that waited, as it ends the one a Codex is started for.
+   */
+  restarting: { isStopTaken: boolean } | undefined;
   restartQuestion: RestartQuestion | undefined;
   restartChoice: RestartChoice | undefined;
   /** The folder Codex works in, which Desktop can move. */

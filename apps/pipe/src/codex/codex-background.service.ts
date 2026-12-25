@@ -26,7 +26,7 @@ import type { StartedTurn } from "./codex-running-turn.policy.ts";
 const NOT_STOPPED: Readonly<Record<Exclude<TerminalEnd, "ended">, string>> = {
   refused: "Codex says the command is no longer running",
   running: "the command was ended by force and is still running",
-  unseen: "Codex says it ended the command, but its processes could not be seen to be gone",
+  unseen: "the command was asked to end, and its processes could not be seen to be gone",
 };
 
 const TASK_LIMIT = 120;
@@ -152,8 +152,11 @@ function endCommand(live: LiveCodex, id: string, end: { isError: boolean; text: 
 async function endTerminalOf(live: LiveCodex, id: string, command: CodexCommand): Promise<TerminalEnd> {
   const { connection, drawer } = live;
   const { threadId, terminal: processId } = command;
-  const terminate = async (): Promise<boolean> => {
+  const terminate = async (): Promise<boolean | undefined> => {
     const answer = await connection.request("thread/backgroundTerminals/terminate", { threadId, processId });
+    if (answer.kind === "ended") {
+      return undefined;
+    }
     return answer.kind === "result" && answer.result.terminated === true;
   };
   let end: TerminalEnd = "unseen";
