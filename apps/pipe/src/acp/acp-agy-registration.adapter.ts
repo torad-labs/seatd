@@ -49,17 +49,25 @@ function ownOwnerJson(host: FolderOrigin): string | undefined {
   return folderOwnerJsonOf(self.value, host);
 }
 
-/** Removes the folders dead translators left in `root`. One that cannot be removed never keeps a session from starting. */
+/**
+ * Removes the folders dead translators left in `root`. One that cannot be removed keeps no other, and no session from
+ * starting.
+ */
 function sweepDeadFolders(root: string, host: FolderOrigin, log: (line: string) => void): void {
-  try {
+  const attempt = (clear: () => void): void => {
+    try {
+      clear();
+    } catch (error: unknown) {
+      log(`seatd-pipe: could not clear the MCP folders of dead sessions in ${root}: ${describeError(error)}`);
+    }
+  };
+  attempt(() => {
     for (const { dir, ownerJson } of ownedAgyMcpFoldersIn(root, FOLDER_PREFIX)) {
       if (isFolderOwnerDead(ownerJson, host, readLauncherIdentity)) {
-        removeAgyMcpFolderSync(dir);
+        attempt(() => removeAgyMcpFolderSync(dir));
       }
     }
-  } catch (error: unknown) {
-    log(`seatd-pipe: could not clear the MCP folders of dead sessions in ${root}: ${describeError(error)}`);
-  }
+  });
 }
 
 /**

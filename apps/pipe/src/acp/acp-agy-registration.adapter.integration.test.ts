@@ -12,6 +12,7 @@ import { type AgyRegistration, createAgyRegistration } from "./acp-agy-registrat
 afterAll(endOwned);
 
 const REGISTRATION = `${import.meta.dir}/acp-agy-registration.adapter.ts`;
+const DEAD_FOLDERS = 3;
 const SIGNALS = `${import.meta.dir}/acp-shutdown-signals.adapter.ts`;
 
 function runtimeFolder(): string {
@@ -69,6 +70,27 @@ test("a session removes the folder a killed translator left, and none that a liv
   startSession(root);
   expect(peerPathExists(session.dir)).toBe(true);
   await live.end();
+});
+
+test("a dead translator's folder that cannot be removed keeps no other one", async () => {
+  const root = runtimeFolder();
+  const dead: string[] = [];
+  for (let made = 0; made < DEAD_FOLDERS; made += 1) {
+    const { dir, end } = await translatorIn(root, "process.kill(process.pid, 'SIGKILL')");
+    await end();
+    dead.push(dir);
+  }
+  const [stuck = "", ...others] = dead;
+  await Bun.$`mkdir ${stuck}/kept && touch ${stuck}/kept/file && chmod 500 ${stuck}/kept`.quiet();
+  const session = createAgyRegistration({
+    env: Object.fromEntries([["XDG_RUNTIME_DIR", root]]),
+    log: (): void => undefined,
+  });
+  own(() => session.close());
+  const left = others.filter(peerPathExists);
+  // So that the test's own folder can be removed.
+  await Bun.$`chmod -R u+w ${root}`.quiet();
+  expect(left).toEqual([]);
 });
 
 test("a translator that crashes takes its folder with it", async () => {
