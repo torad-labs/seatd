@@ -5,9 +5,11 @@ import type {
   PipeMessageLine,
   PipeRead,
   PipeSession,
+  PipeTaskStop,
   PipeWatch,
   PipeWrite,
 } from "./pipe-session.port.ts";
+import { answerOf, wrote } from "./pipe-session-launcher.memory.ts";
 import type {
   LauncherMode,
   PipeSessionMemoryControls,
@@ -28,26 +30,7 @@ import type {
 
 type PipeSessionMemory = PipeSession & PipeSessionMemoryControls;
 
-const MEMORY_SETTLE_MS = 2000;
-const MEMORY_QUEUED_AFTER_MS = 500;
 const MEMORY_PATH = "memory-transcript";
-
-function wrote(state: SessionState): Exclude<PipeWrite, { readonly settleMs: number }> | undefined {
-  if (!state.hasLines) {
-    return { kind: "noLine" };
-  }
-  if (state.mode === "notTaken") {
-    return { kind: "notTaken", reason: "the seat's launcher has never asked for input, so it carries none" };
-  }
-  return undefined;
-}
-
-function answerOf(state: SessionState): Extract<PipeWrite, { readonly settleMs: number }> {
-  if (state.mode === "written") {
-    return { kind: "written", settleMs: MEMORY_SETTLE_MS, queuedAfterMs: MEMORY_QUEUED_AFTER_MS };
-  }
-  return { kind: "unconfirmed", settleMs: MEMORY_SETTLE_MS, queuedAfterMs: MEMORY_QUEUED_AFTER_MS };
-}
 
 function startOn(state: SessionState, message: Queued): void {
   if (state.isDequeueShown) {
@@ -189,6 +172,11 @@ function portOf(state: SessionState): PipeSession {
     interrupt: (): Promise<PipeWrite> => Promise.resolve(interrupt(state)),
     running: (): readonly string[] => [...state.tools],
     detach: (_seat: SeatName, toolUse: string): Promise<PipeWrite> => Promise.resolve(detach(state, toolUse)),
+    stopTask: (_seat: SeatName, task: string): Promise<PipeTaskStop> => {
+      state.lines.push({ kind: "stopTask", task });
+      return Promise.resolve({ kind: "stopped" });
+    },
+    hasBegun: (_seat: SeatName, uuid: string): boolean => state.delayedStart?.uuid === uuid,
     mark: (): PipeMark => ({ path: MEMORY_PATH, offset: state.facts.length }),
     read: (_seat: SeatName, watch: PipeWatch): PipeRead => read(state, watch),
   };
@@ -305,4 +293,4 @@ function createPipeSessionMemory(): PipeSessionMemory {
 }
 
 export type { PipeSessionMemory };
-export { createPipeSessionMemory, MEMORY_SETTLE_MS };
+export { createPipeSessionMemory };

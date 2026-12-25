@@ -173,7 +173,7 @@ test("to a seatd with pipe-control: says what it can do, runs what it is handed,
 
       const [firstAsk] = scene.daemon.requests("pipeInput");
       const report = scene.daemon.requests("pipeInput").find((asked) => asked.args.isControlReport === true);
-      expect(firstAsk?.args.capabilities).toEqual(["pipe-set-model", "pipe-set-effort"]);
+      expect(firstAsk?.args.capabilities).toEqual(["pipe-set-model", "pipe-set-effort", "stop-task"]);
       expect(report?.args.controlResult).toMatchObject({ id: "c-1", ok: true, via: "pipe" });
       expect(report?.connection).not.toBe(firstAsk?.connection);
     },

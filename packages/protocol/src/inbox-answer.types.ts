@@ -108,6 +108,8 @@ type InboxActionAnswer =
   | { readonly cancel: string; readonly receipt: "done" }
   | { readonly now: string; readonly receipt: "done" }
   | { readonly stop: true; readonly receipt: "done" }
+  /** The program answered that it stopped the task, or that it runs no such task. Its own output tells of the end. */
+  | { readonly stopTask: string; readonly receipt: "done" }
   | { readonly pending: true; readonly receipt: "done"; readonly count: number }
   | {
       readonly cancel: string;
@@ -123,6 +125,12 @@ type InboxActionAnswer =
     }
   | {
       readonly stop: true;
+      readonly receipt: "refused";
+      readonly reason: string;
+      readonly detail?: string | undefined;
+    }
+  | {
+      readonly stopTask: string;
       readonly receipt: "refused";
       readonly reason: string;
       readonly detail?: string | undefined;

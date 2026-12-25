@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { pipeQueueWorld, queuedWorld } from "./_pipe-queue-world.ts";
 import { message } from "./_turn-queue-world.ts";
 import { CANCEL_LOOK_MS } from "./pipe-queue.service.ts";
-import { MEMORY_SETTLE_MS } from "./pipe-session.memory.ts";
+import { MEMORY_SETTLE_MS } from "./pipe-session-launcher.memory.ts";
 
 /*
  * Send now as fast as Desktop's own (November 21, 2026: a tap waited seven seconds, two of them for the

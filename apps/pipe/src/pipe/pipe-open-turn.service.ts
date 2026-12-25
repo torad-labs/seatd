@@ -60,6 +60,8 @@ interface OpenTurnWatch {
   hasTurnStarted(): boolean;
   /** The current translator acknowledged the in-order queue boundary after writing its results. */
   confirmDrained(): void;
+  /** Tells `listener` the uuid of each message the running program says it began, from now on. */
+  onMessageBegun(listener: (uuid: string) => void): void;
   /** Whether a switch would discard a message queued behind the turn it stops. */
   hasQueuedMessages(): boolean;
   /** The messages written so far. The answer is called once the program answered something written after them. */
@@ -103,6 +105,7 @@ interface WatchState {
   reading: Ledger;
   drained: Promise<void> | undefined;
   activeDrain: DrainTrigger | undefined;
+  onBegun: ((uuid: string) => void) | undefined;
 }
 
 function clearRequest(state: WatchState, id: string): void {
@@ -216,6 +219,7 @@ function newWatchState(stdout: StdoutRelay, options: WatchOptions): WatchState {
     reading: initial,
     drained: undefined,
     activeDrain: undefined,
+    onBegun: undefined,
   };
 }
 
@@ -243,6 +247,9 @@ function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTu
     },
     isTurnOpen: (): boolean => isWatchTurnOpen(state),
     hasTurnStarted: (): boolean => isLedgerStarted(state.running) || isLedgerStarted(state.reading),
+    onMessageBegun: (listener: (uuid: string) => void): void => {
+      state.onBegun = listener;
+    },
     hasQueuedMessages: (): boolean => hasQueuedInput(state.running),
     onceRead: (): (() => void) => {
       const ledger = state.running;

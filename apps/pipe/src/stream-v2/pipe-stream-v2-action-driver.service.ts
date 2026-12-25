@@ -38,6 +38,9 @@ function controlFields(
       payload: JSON.parse(JSON.stringify(command)),
     };
   }
+  if (command.kind === "stopTask") {
+    return { kind: "stop_task", class: "control", payload: { ...command } };
+  }
   if (command.kind === "pipeSetModel" || command.kind === "desktopSetModel") {
     return { kind: "set_model", class: "ordinary", payload: { ...command, value: command.model } };
   }

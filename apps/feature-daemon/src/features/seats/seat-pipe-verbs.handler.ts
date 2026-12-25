@@ -238,6 +238,7 @@ async function runPipeInput(context: PipeContext, args: PipeInputArguments): Pro
     cancelScope: args.cancelScope,
     capabilities: args.capabilities,
     controlResult: args.controlResult,
+    begunMessage: args.begunMessage,
     isControlReport: args.isControlReport,
     ...(args.replacement !== undefined && { replacement: args.replacement }),
     connectionLost: context.connectionLost,

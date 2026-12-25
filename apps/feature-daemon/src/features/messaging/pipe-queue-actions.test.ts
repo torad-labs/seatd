@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { pipeQueueWorld, queuedWorld } from "./_pipe-queue-world.ts";
 import { message, TICK_MS } from "./_turn-queue-world.ts";
-import { MEMORY_SETTLE_MS } from "./pipe-session.memory.ts";
+import { MEMORY_SETTLE_MS } from "./pipe-session-launcher.memory.ts";
 
 /*
  * Cancel, Send now and Stop on a pipe seat (34-seat-inbox.md section 14), as Claude Desktop does them for a message

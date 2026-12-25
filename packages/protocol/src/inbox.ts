@@ -16,7 +16,7 @@ const DEFAULT_FROM = "inbox";
 const LINE_BREAKS = /\r\n?/gu;
 /** A control character (Unicode Cc) that is not a tab or a line feed. */
 const FORBIDDEN_CONTROL = /[^\P{Cc}\t\n]/u;
-const REQUEST_KEYS = ["message", "status", "cancel", "now", "stop", "pending", "hello"] as const;
+const REQUEST_KEYS = ["message", "status", "cancel", "now", "stop", "stopTask", "pending", "hello"] as const;
 
 type RequestKey = (typeof REQUEST_KEYS)[number];
 
@@ -93,6 +93,15 @@ function readIdRequest(request: JsonObject, key: "status" | "cancel" | "now"): I
   return { kind: key, id };
 }
 
+/** The task is the program's own name for it, which seatd hands back as it came. */
+function readStopTask(request: JsonObject): InboxRequest {
+  const task = usableId(request.stopTask);
+  if (task === undefined) {
+    return refused(undefined, "malformed", "stopTask must name a task, a non-empty string");
+  }
+  return { kind: "stopTask", task };
+}
+
 function readSeatRequest(request: JsonObject, key: "stop" | "pending" | "hello"): InboxRequest {
   if (request[key] !== true) {
     return refused(undefined, "malformed", `${key} must be true`);
@@ -113,7 +122,7 @@ function readRequest(request: JsonObject): InboxRequest {
     return refused(
       undefined,
       "malformed",
-      "a line must name a request: id and text, status, cancel, now, stop, pending or hello",
+      "a line must name a request: id and text, status, cancel, now, stop, stopTask, pending or hello",
     );
   }
   if (others.length > 0) {
@@ -126,6 +135,8 @@ function readRequest(request: JsonObject): InboxRequest {
     case "cancel":
     case "now":
       return readIdRequest(request, only);
+    case "stopTask":
+      return readStopTask(request);
     case "stop":
     case "pending":
     case "hello":
@@ -140,8 +151,11 @@ function readRequest(request: JsonObject): InboxRequest {
 /** The protocol's version: every request carries `"v": 1`. */
 const INBOX_PROTOCOL_VERSION = 1;
 
-/** The inbox contract revision; the request version stays 1. From 3 on, a message may say a program wrote it. */
-const INBOX_REVISION = 3;
+/**
+ * The inbox contract revision; the request version stays 1. From 3 on, a message may say a program wrote it. From 4
+ * on, `stopTask` stops one background task.
+ */
+const INBOX_REVISION = 4;
 
 /** A request line is at most this many UTF-8 bytes, its newline aside. Past it the daemon refuses the line, naming no id, and ends the connection, so no program holds an unbounded line in it. */
 const INBOX_MAX_LINE_BYTES = 65_536;
@@ -173,7 +187,7 @@ const INBOX_REFUSAL = {
   seatClosing: "seat-closing",
 } as const;
 
-/** Why an action (cancel, now, stop, pending) was refused. An open set. */
+/** Why an action (cancel, now, stop, stopTask, pending) was refused. An open set. */
 const INBOX_ACTION_REFUSAL = {
   unknownId: "unknown-id",
   alreadyEntered: "already-entered",
@@ -181,6 +195,14 @@ const INBOX_ACTION_REFUSAL = {
   questionOpen: "question-open",
   notWorking: "not-working",
   noInterrupt: "no-interrupt",
+  /** Nothing between seatd and the seat's program can stop one task: a terminal seat, or an older launcher. */
+  noTaskStop: "no-task-stop",
+  /** The program answered that it did not stop the task; `detail` holds its words. */
+  taskRefused: "task-refused",
+  /** The request never reached the program, so the task goes on. */
+  taskStopUnsent: "task-stop-unsent",
+  /** The program was asked and gave no answer, so the task may stop yet. */
+  taskStopUnconfirmed: "task-stop-unconfirmed",
   seatGone: "seat-gone",
 } as const;
 
@@ -196,6 +218,7 @@ type InboxRequest =
     }
   | { readonly kind: "status" | "cancel" | "now"; readonly id: string }
   | { readonly kind: "stop" | "pending" }
+  | { readonly kind: "stopTask"; readonly task: string }
   | { readonly kind: "hello" }
   | LineRefusal;
 

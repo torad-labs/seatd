@@ -769,6 +769,7 @@ including metadata, must fit in 65,536 UTF-8 bytes excluding the LF:
 {"v":1,"cancel":"task-1"}
 {"v":1,"now":"task-1"}
 {"v":1,"stop":true}
+{"v":1,"stopTask":"b1d5ag194"}
 {"v":1,"pending":true}
 ```
 
@@ -781,9 +782,35 @@ person said and could be taken for their approval. Claude Code keeps no sender, 
 An id sent again keeps what its first line said. A daemon older than this ignores the field and enters the message as
 the person's: one that knows it answers `{"v":1,"hello":true}` with `"rev":3` or higher.
 
+`stopTask` stops one background task by the id the program gave it, and leaves the running turn, every other task and
+every queued message alone. `stop` is not that: it interrupts the turn, and Claude Code then ends its background tasks
+too. The seat's program is asked as Claude Desktop asks it, and its answer is the reply:
+
+```json
+{"stopTask":"b1d5ag194","receipt":"done"}
+{"stopTask":"b1d5ag194","receipt":"refused","reason":"no-task-stop","detail":"this session runs in a terminal, and one of its tasks can only be stopped there"}
+```
+
+`done` means the program said yes. Claude Code also says yes to a task it does not run, such as one that ended a moment
+before. A refusal has a `reason`, and all but `seat-gone` also a `detail` sentence:
+
+| `reason` | Meaning |
+|---|---|
+| `no-task-stop` | The seat has no way to ask its program: a terminal seat, a pipe seat no Claude Desktop session started, or a launcher older than this. |
+| `task-refused` | The program said no; `detail` is its own words. |
+| `task-stop-unsent` | The program was never asked. |
+| `task-stop-unconfirmed` | The program was asked and no answer came, so the task may still stop. |
+| `seat-gone` | The seat ended before the program answered. |
+
+New reasons may be added, so show the `detail` for one you don't know. A daemon that takes `stopTask` answers
+`{"v":1,"hello":true}` with `"rev":4` or higher; an older one answers `{"receipt":"refused","reason":"malformed"}` with
+no `stopTask` in it.
+
 Item receipts include `accepted` (with `ahead`), `held` (with a reason), `entering`, `entered`, `returned`, and finals
 `settled`, `unconfirmed`, `uncertain`, `handled-at-desk`, `cancelled` and `refused`; not every item produces every
-receipt. Control replies use `done` or `refused`. `send` normally returns on `accepted`; `--wait` returns on `entered`
+receipt. `entered` means the program began the message, not that it finished: a command the program runs itself with no
+turn, such as `/compact`, is entered as it starts, and a message sent while it runs is `held` until it is over. Control
+replies use `done` or `refused`. `send` normally returns on `accepted`; `--wait` returns on `entered`
 or an earlier final receipt, not on the agent's reply. A `now` promotion can be refused while the item stays queued.
 In `pending`, `count` counts non-final items while `messages` holds receipt records and can contain more entries.
 Cancelling a returned PTY item leaves its words in the input box. Disconnecting does not cancel a queued item. A daemon restart does not end a pipe item whose line was already handed to the program: the next daemon reads the program's transcript from where it stood before the line went and answers `entered`, `cancelled`, or `uncertain` if the transcript never shows the line, and it never sends the line again. Over

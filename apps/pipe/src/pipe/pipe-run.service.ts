@@ -29,6 +29,7 @@ import { startArgsOf } from "./pipe-start-launch.service.ts";
 import { endedBeforeScope, type MarkedLaunch, withStartMark } from "./pipe-start-mark.service.ts";
 import { withTranslatorArgs } from "./pipe-translator-args.policy.ts";
 import { carryTurns, startRelay } from "./pipe-turns.service.ts";
+import { type BegunMessages, watchBegun } from "./pipe-turns-begun.service.ts";
 
 /*
  * `seatd-pipe`: runs a program as a pipe seat (32-pipe-seats.md). The stream forwards ordinary output unchanged.
@@ -65,6 +66,7 @@ function holdOnceTaken(
     readonly program: ModelSwitchController;
     readonly pipeControl: PipeControlRunner | undefined;
     readonly childSeats: ChildSeatNews | undefined;
+    readonly begunMessages: BegunMessages | undefined;
   },
 ): { answer(): StartAnswer; stopTurns(): void } {
   const { seat } = registration.plan;
@@ -100,6 +102,7 @@ function holdOnceTaken(
           program: input.program,
           pipeControl: input.pipeControl,
           childSeats: input.childSeats,
+          onLineGiven: watchBegun(deps, { registration, ...input }),
         });
       }
     })
@@ -119,13 +122,30 @@ function holdOnceTaken(
  * ends the launcher.
  */
 async function runStarted(client: SeatdClient, started: RelayedProgram): Promise<number> {
-  const { deps, registration, relay, program, childSeats, pipeControl, recorder, drainOutput } = started;
+  const {
+    deps,
+    registration,
+    relay,
+    program,
+    childSeats,
+    pipeControl,
+    begunMessages,
+    recorder,
+    drainOutput,
+  } = started;
   if (relay !== undefined) {
     startRelay(deps, relay);
   }
   registration.onKilled = (): void => program.signal("SIGTERM");
   const reported = reportStart(client, registration.plan, program.pid());
-  const seat = holdOnceTaken(deps, registration, { reported, relay, program, pipeControl, childSeats });
+  const seat = holdOnceTaken(deps, registration, {
+    reported,
+    relay,
+    program,
+    pipeControl,
+    childSeats,
+    begunMessages,
+  });
   program.allowSwaps();
   const exit = await program.exited;
   registration.isDone = true;

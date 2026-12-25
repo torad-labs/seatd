@@ -3,7 +3,11 @@ import { deliver } from "./turn-queue-answers.service.ts";
 import type { AnsweringState, InboxFollower } from "./turn-queue-state.service.ts";
 
 /** The action a connection asked for, named as its answer names it, so the queue's end can refuse it in kind. */
-type AskedAction = { readonly cancel: string } | { readonly now: string } | { readonly stop: true };
+type AskedAction =
+  | { readonly cancel: string }
+  | { readonly now: string }
+  | { readonly stop: true }
+  | { readonly stopTask: string };
 
 interface PendingAction {
   readonly follower: InboxFollower;
@@ -19,10 +23,10 @@ interface ActionTaken {
 }
 
 /**
- * The actions (`cancel`, `now`, `stop`) a seat's queue has taken and not yet answered. Each is answered once: with
- * what it came to, or, when the queue ends first, refused with the end's reason at that moment. The socket ends its
- * connections right after the queue ends, so an answer that waited for the action's own promise would reach a
- * connection already ended; what the action comes to after the end is not written.
+ * The actions (`cancel`, `now`, `stop`, `stopTask`) a seat's queue has taken and not yet answered. Each is answered
+ * once: with what it came to, or, when the queue ends first, refused with the end's reason at that moment. The socket
+ * ends its connections right after the queue ends, so an answer that waited for the action's own promise would reach
+ * a connection already ended; what the action comes to after the end is not written.
  */
 interface PendingActions {
   answerLater(action: ActionTaken): void;
@@ -46,6 +50,9 @@ function refusalOf(asked: AskedAction, reason: string, detail?: string): InboxAc
   }
   if ("now" in asked) {
     return { now: asked.now, receipt: "refused", reason, ...(detail !== undefined && { detail }) };
+  }
+  if ("stopTask" in asked) {
+    return { stopTask: asked.stopTask, receipt: "refused", reason, ...(detail !== undefined && { detail }) };
   }
   return { stop: true, receipt: "refused", reason, ...(detail !== undefined && { detail }) };
 }

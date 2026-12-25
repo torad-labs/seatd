@@ -15,8 +15,12 @@
  * it up to 5 s and then interrupts it, as Claude Code does (a tap on November 21, 2026 ran five seconds after its
  * re-send, on the Bash's interrupt); a `background_tasks` request for the tool moves it to the background, and the
  * message runs at once.
+ * It says on standard output when it begins a message, and a `/compact` runs as a command of the session's own: its
+ * record is written only when it is over (`endTurn`), as Claude Code 2.1.358 does (real transcripts and output,
+ * December 25, 2026). A `stop_task` request for a background task is answered as the test said when it started it.
  * The test plays Desktop's part in the turn with `{"type":"stand_in","do":...}` lines: `startTurn`, `toolStep`,
- * `endTurn`, and `runTool` with the tool use's `id` and `name`. Each line read is said on standard output with when.
+ * `endTurn`, `runTool` with the tool use's `id` and `name`, and `runTask` with the task's `id` and what it does `onStop`:
+ * `stop`, `refuse`, or `exit`, which ends the session with the request unanswered. Each line read is said on standard output with when.
  *
  *   _pipe-claude.ts <records folder> <transcript path> <session id>
  */
@@ -43,6 +47,10 @@ const NOW_WAITS_FOR_TOOL_MS = 5000;
 const queue: Queued[] = [];
 let isWorking = false;
 const tools = new Set<string>();
+/** Each background task, and what the session does when asked to stop it. */
+const tasks = new Map<string, unknown>();
+/** The command of the session's own that runs now, whose record is not written yet. */
+let ownCommand: Queued | undefined;
 /** A message at priority now waiting for the running tools, and the timer that interrupts them. */
 let nowWaiting: { readonly message: Queued; readonly timer: Timer } | undefined;
 let appending: Promise<void> = Promise.resolve();
@@ -82,12 +90,24 @@ const textOf = (read: Line): string => {
   return "";
 };
 
+const userRecord = (message: Queued): Line => ({
+  type: "user",
+  uuid: message.uuid,
+  message: { role: "user", content: message.text },
+});
+
 const startTurn = async (message: Queued): Promise<void> => {
   isWorking = true;
-  await append([
-    { type: "queue-operation", operation: "dequeue" },
-    { type: "user", uuid: message.uuid, message: { role: "user", content: message.text } },
-  ]);
+  const records: Line[] = [{ type: "queue-operation", operation: "dequeue" }];
+  if (message.text === "/compact") {
+    ownCommand = message;
+  } else {
+    records.push(userRecord(message));
+  }
+  await append(records);
+  process.stdout.write(
+    `{"type":"command_lifecycle","command_uuid":"${message.uuid}","state":"started","session_id":"${sessionId}"}\n`,
+  );
 };
 
 /** The message sent now runs once no tool runs: the tools ended, were interrupted, or went to the background. */
@@ -174,6 +194,11 @@ const toolStep = async (): Promise<void> => {
 };
 
 const endTurn = async (): Promise<void> => {
+  if (ownCommand !== undefined) {
+    const command = ownCommand;
+    ownCommand = undefined;
+    await append([userRecord(command)]);
+  }
   const next = queue.shift();
   if (next === undefined) {
     isWorking = false;
@@ -199,6 +224,23 @@ const cancel = async (read: Line): Promise<void> => {
   );
 };
 
+const stopTask = (read: Line, task: string): void => {
+  const id = JSON.stringify(read.request_id);
+  const onStop = tasks.get(task);
+  if (onStop === "exit") {
+    process.exit(0);
+  }
+  if (onStop === "refuse") {
+    process.stdout.write(
+      `{"type":"control_response","response":{"subtype":"error","request_id":${id},"error":"Task ${task} cannot be stopped"}}\n`,
+    );
+    return;
+  }
+  process.stdout.write(
+    `{"type":"system","subtype":"task_notification","task_id":"${task}","status":"stopped"}\n{"type":"control_response","response":{"subtype":"success","request_id":${id},"response":{}}}\n`,
+  );
+};
+
 const control = async (read: Line): Promise<void> => {
   const { request } = read;
   if (!isLine(request)) {
@@ -208,6 +250,8 @@ const control = async (read: Line): Promise<void> => {
     await cancel(read);
   } else if (request.subtype === "background_tasks") {
     await backgroundTask(read, request.tool_use_id);
+  } else if (request.subtype === "stop_task") {
+    stopTask(read, String(request.task_id));
   } else if (request.subtype === "interrupt") {
     await endTurn();
   }
@@ -233,6 +277,9 @@ const standIn = async (read: Line): Promise<void> => {
       return;
     case "runTool":
       await runTool(read);
+      return;
+    case "runTask":
+      tasks.set(String(read.id), read.onStop);
       return;
     default:
       return;

@@ -33,6 +33,7 @@ describe("a request line", () => {
       { cancel: "a" },
       { now: "a" },
       { stop: true },
+      { stopTask: "a" },
       { pending: true },
       { hello: true },
     ];
@@ -47,7 +48,7 @@ describe("a request line", () => {
     }
   });
 
-  test("seat commands take only true, and per-message commands take only a nonempty id", () => {
+  test("seat commands take only true, and per-message and per-task commands take only a nonempty name", () => {
     const numericId = 4;
     const values = [true, false, "yes", "", numericId];
     const accepted = (key: string): ReturnType<typeof readInboxLine>[] =>
@@ -58,6 +59,7 @@ describe("a request line", () => {
     for (const key of ["status", "cancel", "now"] as const) {
       expect(accepted(key), key).toEqual([{ kind: key, id: "yes" }]);
     }
+    expect(accepted("stopTask")).toEqual([{ kind: "stopTask", task: "yes" }]);
   });
 
   test("a control character other than tab and line feed is malformed, whichever it is", () => {
@@ -121,6 +123,6 @@ test("hello asks for the durable revision without changing the request version",
     kind: "refused",
     reason: "malformed",
   });
-  const hello = { hello: true, receipt: "done", rev: 3, durable: true, keepsMs: 604_800_000 } as const;
+  const hello = { hello: true, receipt: "done", rev: 4, durable: true, keepsMs: 604_800_000 } as const;
   expect(JSON.parse(inboxAnswerLine(hello))).toEqual(hello);
 });

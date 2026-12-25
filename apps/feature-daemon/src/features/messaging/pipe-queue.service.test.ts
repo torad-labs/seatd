@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { pipeQueueWorld } from "./_pipe-queue-world.ts";
 import { message, TICK_MS } from "./_turn-queue-world.ts";
-import { MEMORY_SETTLE_MS } from "./pipe-session.memory.ts";
 import type { PipeMessageLine, PipeWrite } from "./pipe-session.port.ts";
+import { MEMORY_SETTLE_MS } from "./pipe-session-launcher.memory.ts";
 
 /*
  * A pipe seat's inbox (34-seat-inbox.md section 14): a message goes into the session at once as Desktop's own

@@ -1622,7 +1622,8 @@ when the input box or turn state allows. It uses filesystem permissions, not a t
   it was stopped and does not run. Inbox and peer messages still run, and so do messages the launcher holds while a
   model switch is in progress, which only Desktop's Stop reaches. Cancelling a returned PTY item leaves its words
   in the input box.
-  Control replies use `done` or `refused`.
+  Control replies use `done` or `refused`. The socket also takes a stop of one background task, which has no command
+  here: see [Turn inbox](agent-integration.md#turn-inbox).
 
 ```json
 {"ok":true,"command":"inbox","action":"send","result":{"seat":"worker-1","id":"review-1","receipt":"accepted","ahead":0,"holds":[]}}

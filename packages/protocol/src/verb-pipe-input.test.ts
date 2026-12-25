@@ -33,6 +33,7 @@ describe("pipeInput argument extensions", () => {
       written: undefined,
       capabilities: ["desktop-set-model", "pipe-set-model", "answer-question"],
       controlResult,
+      begunMessage: "5eed0000-0000-4000-8000-000000000001",
       isControlReport: true,
     };
     expect(parsePipeInput(pipeInputArgumentsOf(args))).toEqual({
@@ -90,6 +91,7 @@ describe("pipeInput control results", () => {
         answers: { question: "Yes" },
         annotations: { question: { notes: "clear" } },
       },
+      { id: "c4", kind: "stopTask", task: "b1d5ag194" },
     ];
     const replies: readonly PipeInputResult[] = [
       ...commands.map((control) => ({ next: undefined, control })),

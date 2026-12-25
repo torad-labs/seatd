@@ -22,6 +22,7 @@ type WrittenLine =
       readonly target?: PipeTarget | undefined;
     }
   | { readonly kind: "cancel"; readonly uuid: string }
+  | { readonly kind: "stopTask"; readonly task: string }
   | { readonly kind: "detach"; readonly toolUse: string }
   | { readonly kind: "interrupt" };
 
@@ -64,7 +65,8 @@ interface PipeSessionMemoryControls {
   clearQueue(): void;
   /**
    * The next message to an idle session writes its enqueue at once and the record of the turn it starts only on
-   * `startDelayed`, as Claude Code writes the enqueue a moment before the turn's user record.
+   * `startDelayed`, as Claude Code writes the enqueue a moment before the turn's user record, and minutes before the
+   * record of a command it runs itself. The launcher says at once that the program began it.
    */
   delayNextStart(): void;
   startDelayed(): void;

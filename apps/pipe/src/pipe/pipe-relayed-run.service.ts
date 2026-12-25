@@ -17,6 +17,7 @@ import type {
 } from "./pipe-run.types.ts";
 import { signalExitOf } from "./pipe-signals.policy.ts";
 import { switchRefreshOf } from "./pipe-switch-routes.service.ts";
+import type { BegunMessages } from "./pipe-turns-begun.service.ts";
 
 interface RelayedProgram {
   readonly deps: PipeRunDeps;
@@ -25,6 +26,7 @@ interface RelayedProgram {
   readonly relay: Relay | undefined;
   readonly childSeats: ChildSeatWatcher | undefined;
   readonly pipeControl: PipeControlRunner | undefined;
+  readonly begunMessages: BegunMessages | undefined;
   readonly recorder: AttachedProtocolRecorder | undefined;
   drainOutput(): Promise<void>;
 }
@@ -120,6 +122,7 @@ function attachRelayedProgram(deps: PipeRunDeps, input: RelayedInput): RelayedPr
     relay,
     childSeats: facade?.childSeats,
     pipeControl,
+    begunMessages: facade?.openTurn,
     recorder,
     drainOutput: async (): Promise<void> => {
       relay?.stop();

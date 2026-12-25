@@ -10,6 +10,7 @@ import {
   PIPE_SET_MODEL_TIMEOUT_MS,
   runPipeSetEffort,
   runPipeSetModel,
+  runPipeStopTask,
 } from "./pipe-control-local.service.ts";
 import {
   type DesktopCall,
@@ -28,6 +29,7 @@ import { type PipeTimer, SYSTEM_TIMER } from "./pipe-timer.service.ts";
  *   upstream MCP channel (`pipe-desktop-control.service.ts`), so Desktop keeps the change; this works whether the
  *   seat runs native Claude, `--agy` Gemini, or Codex.
  * - `pipeSetModel` and `pipeSetEffort`: change it in `seatd-pipe` alone (`pipe-control-local.service.ts`).
+ * - `stopTask`: asks the program to stop one background task, as Desktop's own Stop on it does.
  * - `answerQuestion`: delegates to `QuestionTracker`.
  */
 
@@ -122,6 +124,9 @@ function executeCommand(state: RunnerState, command: PipeControlCommand): Promis
   if (command.kind === "pipeSetEffort") {
     return runPipeSetEffort(state, command);
   }
+  if (command.kind === "stopTask") {
+    return runPipeStopTask(state, command);
+  }
   if (questions === undefined) {
     return Promise.resolve({
       id: command.id,
@@ -155,6 +160,9 @@ function createPipeControl(options: PipeControlOptions): PipeControlRunner {
       }
       if (options.desktopMcp === undefined && options.relay !== undefined && options.stdout !== undefined) {
         caps.push("pipe-set-model", "pipe-set-effort");
+      }
+      if (options.relay !== undefined && options.stdout !== undefined) {
+        caps.push("stop-task");
       }
       if (options.questions !== undefined && options.relay !== undefined && options.stdout !== undefined) {
         caps.push("answer-question");
