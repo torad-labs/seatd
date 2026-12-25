@@ -1,4 +1,14 @@
-import { chmodSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync, unlinkSync } from "node:fs";
+import {
+  chmodSync,
+  lstatSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+} from "node:fs";
 import { replacePrivateFile } from "@seatd/host/files/private-file";
 import { journalSegmentsOf, segmentAt } from "@seatd/protocol/pipe-journal-segments";
 import { MAX_PIPE_V2_LINE_BYTES, parsePipeStreamV2Line } from "@seatd/protocol/pipe-stream-v2";
@@ -121,6 +131,51 @@ function framesOf(bytes: Uint8Array, offset: number): Captured[] {
   return frames;
 }
 
+/** Whether a folder could not be looked at or removed because there is none. */
+function isMissing(error: unknown): boolean {
+  if (!(error instanceof Error && "code" in error)) {
+    throw error;
+  }
+  return error.code === "ENOENT";
+}
+
+/** Whether a volume is mounted at a path. A folder where one could be, or was, is on the volume of the folder above. */
+function isMountPoint(path: string): boolean {
+  const dev = lstatSync(path, { throwIfNoEntry: false })?.dev;
+  return dev !== undefined && (path === "/" || dev !== lstatSync(`${path}/..`).dev);
+}
+
+/** Where the volume that a folder is on is mounted, if there is such a folder. */
+function mountOf(folder: string): string | undefined {
+  if (statSync(folder, { throwIfNoEntry: false }) === undefined) {
+    return undefined;
+  }
+  let path = realpathSync(folder);
+  while (!isMountPoint(path)) {
+    path = realpathSync(`${path}/..`);
+  }
+  return path;
+}
+
+/** Whether a folder has nothing in it, or there is none. */
+function isFolderEmpty(path: string): boolean {
+  try {
+    return readdirSync(path).length === 0;
+  } catch (error) {
+    return isMissing(error);
+  }
+}
+
+/** Removes a folder that has nothing in it, and says whether there is none any more. Any other is left as it is. */
+function isFolderGone(path: string): boolean {
+  try {
+    rmdirSync(path);
+    return true;
+  } catch (error) {
+    return isMissing(error);
+  }
+}
+
 function replayDirectory(): Disposable & { path: string } {
   const path = mkdtempSync(`${realpathSync("/tmp")}/seatd-replay-`);
   return {
@@ -134,10 +189,14 @@ function replayDirectory(): Disposable & { path: string } {
 export type { Captured };
 export {
   framesOf,
+  isFolderEmpty,
+  isFolderGone,
+  isMountPoint,
   isPartOfLine,
   journalPlace,
   materialize,
   materializeOnce,
+  mountOf,
   publish,
   readFrames,
   removeSocket,

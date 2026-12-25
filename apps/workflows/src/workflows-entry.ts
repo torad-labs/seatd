@@ -8,7 +8,6 @@ import { respond } from "./control/commands.service.ts";
 import { serve } from "./control/socket.adapter.ts";
 import { Coordinator } from "./run/coordinator.service.ts";
 
-const TICK_MS = 100;
 const ROOT_MASK = 0o077;
 
 async function serveWorkflows(root: string): Promise<void> {
@@ -24,18 +23,10 @@ async function serveWorkflows(root: string): Promise<void> {
     const finish = (): void => stop.resolve();
     process.on("SIGTERM", finish);
     process.on("SIGINT", finish);
-    const timer = setInterval(() => {
-      try {
-        coordinator.tick();
-      } catch (error) {
-        stop.reject(error);
-      }
-    }, TICK_MS);
     try {
-      coordinator.tick();
+      coordinator.start(stop.reject);
       await stop.promise;
     } finally {
-      clearInterval(timer);
       process.off("SIGTERM", finish);
       process.off("SIGINT", finish);
       await coordinator.stop();

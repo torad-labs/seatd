@@ -1,0 +1,83 @@
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
+import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import { MANAGED_UNKNOWN_LAUNCH } from "@seatd/protocol/managed-pipes";
+import { publish } from "../adapters/host-files/workflow-files.adapter.ts";
+
+const TOKEN_LENGTH = 64;
+/** The host's token, as the stand-in publishes it. */
+const HOST_TOKEN: string = "a".repeat(TOKEN_LENGTH);
+
+/** What the stand-in says to a launch; undefined hangs up, so the reply is lost. */
+type OnLaunch = (args: JsonObject) => JsonValue | undefined;
+
+function send(socket: Bun.Socket<FrameDecoder>, payload: JsonValue): void {
+  const frame = encodeFrame(payload);
+  if (!frame.ok || socket.write(frame.value) !== frame.value.length) {
+    throw new Error("the stand-in could not answer");
+  }
+}
+
+/** A daemon's socket: it reserves and releases, knows no launch by its key, and answers one as the test says. */
+function standIn(
+  root: string,
+  capabilities: readonly string[],
+  respond: OnLaunch | Readonly<Record<string, OnLaunch>>,
+): Disposable & { readonly asked: JsonObject[] } {
+  const asked: JsonObject[] = [];
+  let overrides: Readonly<Record<string, OnLaunch>> = {};
+  if (typeof respond === "function") {
+    overrides = { launch: respond };
+  } else {
+    overrides = respond;
+  }
+  const answers: Readonly<Record<string, OnLaunch>> = {
+    reserve: ({ bundle = "", ids = [] }: JsonObject) => ({
+      ok: true,
+      result: { bundle, ids, released: false },
+    }),
+    release: ({ bundle = "" }: JsonObject) => ({
+      ok: true,
+      result: { bundle, ids: ["any"], released: true },
+    }),
+    inspect: () => ({ ok: false, error: "BACKEND_DENIED", reason: MANAGED_UNKNOWN_LAUNCH }),
+    ...overrides,
+  };
+  publish(`${root}/host.token`, HOST_TOKEN);
+  const listener = Bun.listen<FrameDecoder>({
+    unix: `${root}/seatd.sock`,
+    socket: {
+      open(socket: Bun.Socket<FrameDecoder>): void {
+        socket.data = new FrameDecoder();
+      },
+      data(socket: Bun.Socket<FrameDecoder>, bytes: Uint8Array): void {
+        for (const frame of socket.data.push(bytes).frames) {
+          if (frame.kind !== "payload" || !isJsonObjectValue(frame.payload)) {
+            throw new Error("the coordinator sent no request");
+          }
+          const { args } = frame.payload;
+          if (isJsonObjectValue(args)) {
+            asked.push(args);
+            const reply = answers[String(args.op)]?.(args);
+            if (reply === undefined) {
+              socket.terminate();
+            } else {
+              send(socket, reply);
+            }
+          } else {
+            const hello = { authenticated: true, protocolVersion: 1, writeEnc: ["latin1", "base64"] };
+            send(socket, { ok: true, result: { ...hello, capabilities } });
+          }
+        }
+      },
+    },
+  });
+  return {
+    asked,
+    [Symbol.dispose](): void {
+      listener.stop(true);
+    },
+  };
+}
+
+export { HOST_TOKEN, standIn };

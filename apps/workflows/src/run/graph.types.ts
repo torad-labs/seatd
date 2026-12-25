@@ -120,6 +120,8 @@ interface Effect {
   verifier?: { node: string; id: string };
   isLaunched?: boolean;
   reason?: string;
+  /** What last kept the coordinator from going on with it, until it does. */
+  fault?: string | undefined;
   receipt?: CallResult;
   source?: string;
   episode?: string;
@@ -130,6 +132,10 @@ interface Effect {
   journal?: string;
   binding?: string;
   workspace?: string;
+  /** Where the volume its workspace is on was mounted. */
+  mount?: string | undefined;
+  /** Where the daemon put its session, even one that never ran, as it said when the session was over. */
+  folder?: string | undefined;
   cleanup?: "required" | "settled";
   evidence?: string;
 }

@@ -66,7 +66,9 @@ async function drive(
   let run = coordinator.store.read("recover");
   while (!(await isThere(run))) {
     if (Date.now() - started >= DEADLINE) {
-      throw new Error(`managed recovery did not settle: ${coordinator.faults.get(run.id) ?? "no fault"}`);
+      throw new Error(
+        `managed recovery did not settle: ${run.effects.findLast((e) => e.fault !== undefined)?.fault ?? "no fault"}`,
+      );
     }
     coordinator.tick();
     await Promise.all(coordinator.tasks);

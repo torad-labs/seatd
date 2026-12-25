@@ -861,7 +861,7 @@ your shell.
 | `attempt-leases.sqlite` | `0600` | Lazy [attempt authority](agent-integration.md#attempt-leases), opened only on first use. No core migration. Restart quarantines outstanding leases even for adopted terminals. Never discard or restore an old fence database: stop admitting work if lost and reconcile against the environment's independent high-water marks. |
 | `seatd.db.fleet` | `0600` | Optional [fleet](cli-reference.md#fleet) task ledger: assignments, outcomes, archived attempts and measured usage. Move or restore it together with the matching seat database, not over another installation. |
 | `workflows.sock` | `0600` | The optional coordinator's client socket. |
-| `workflows.sqlite`, `workflows.sqlite-wal`, `workflows.sqlite-shm` | | The coordinator's SQLite run state. |
+| `workflows.sqlite`, `workflows.sqlite-wal`, `workflows.sqlite-shm` | | The coordinator's SQLite run state. A finished run is [kept for 7 days](cli-reference.md#workflows). |
 | `inbox/`, `inbox/<seat>.sock` | `0700`, `0600` | Each seat's turn-inbox socket. |
 | `harness-profiles.json` | yours | Your profile overrides. The daemon only reads it. See [harness-profiles.md](harness-profiles.md). |
 | `daemon.log`, `holder.log`, `web.log`, `workflows.log` and their `.1` | | macOS only, and only when the job's explicit `SEATD_ROOT` (or the default `~/.local/state/seatd`) is this root. |

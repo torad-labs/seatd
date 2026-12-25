@@ -8,6 +8,7 @@ import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { respond, verified } from "../src/control/commands.service.ts";
 import { Coordinator } from "../src/run/coordinator.service.ts";
 import type { Effect, Graph } from "../src/run/graph.types.ts";
+import { troubleOf } from "./_faults.ts";
 
 const LIMIT_MS = 30_000;
 const TICK_MS = 25;
@@ -69,11 +70,12 @@ async function pass(place: Place, change?: (coordinator: Coordinator) => Promise
   coordinator.tick();
   await Promise.all(coordinator.tasks);
   await coordinator.stop();
-  const fault = [...coordinator.faults.values()].join(", ");
-  if (fault !== "") {
+  const run = store.read(RUN);
+  const fault = troubleOf(run);
+  if (fault !== undefined) {
     throw new Error(fault);
   }
-  return store.read(RUN);
+  return run;
 }
 
 async function passUntil(place: Place, isDone: (run: Graph) => boolean): Promise<Graph> {

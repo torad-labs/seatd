@@ -11,6 +11,7 @@ const PLAN: WorkflowPlan = { ...planOf({ work: worker("done") }), resolver: RESO
 function sent(run: Graph): Effect {
   const effect = fence(run, run.effects.at(-1)?.id ?? "");
   effect.state = "actuated";
+  effect.fleetAttempt = 1;
   return effect;
 }
 

@@ -11,6 +11,7 @@ import { Coordinator } from "../src/run/coordinator.service.ts";
 import { newRun } from "../src/run/graph.machine.ts";
 import type { Graph } from "../src/run/graph.types.ts";
 import { answerPrompt } from "../src/run/prompt.policy.ts";
+import { troubleOf } from "./_faults.ts";
 import { type Interruption, interruptDispatch } from "./_managed-reply-gap.ts";
 
 const LIMIT_MS = 30_000;
@@ -117,8 +118,8 @@ async function runToGate(
       const options = { actor: { kind: "host" }, at: Date.now(), answer: { decision: "allow" } } as const;
       store.update(run.id, (live) => answerPrompt(live, prompt.id, options));
     }
-    const failure = executor.faults.get(graph.id);
     await executor.stop();
+    const failure = troubleOf(store.read(graph.id));
     if (failure !== undefined) {
       throw new Error(failure);
     }

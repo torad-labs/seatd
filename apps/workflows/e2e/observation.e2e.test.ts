@@ -41,8 +41,9 @@ async function tick(store: WorkflowStore, root: string): Promise<void> {
   coordinator.tick();
   await Promise.all(coordinator.tasks);
   await coordinator.stop();
-  if (coordinator.faults.size > 0) {
-    throw new Error([...coordinator.faults.values()].join(", "));
+  const faults = store.list().flatMap(({ id }) => store.read(id).effects.flatMap(({ fault }) => fault ?? []));
+  if (faults.length > 0) {
+    throw new Error(faults.join(", "));
   }
 }
 

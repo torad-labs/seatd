@@ -6,7 +6,8 @@ import type {
   WorkflowNode,
   WorkflowPlan,
 } from "@seatd/workflow/plan";
-import type { Acceptance, Activation, Branch, Effect, Graph, Principal, Version } from "./graph.types.ts";
+import type { Acceptance, Activation, Branch, Graph, Principal, Version } from "./graph.types.ts";
+import { revoke } from "./revocation.machine.ts";
 import { authorize, checkResult, digest, expose, nodeOf, readValue } from "./values.policy.ts";
 
 interface Transition {
@@ -67,33 +68,6 @@ function newRun(
   }
   activate(run, plan.start, { at: options.at, visible });
   return run;
-}
-
-function isObserving(effect: Effect): boolean {
-  return effect.kind === "observe" && effect.state === "fenced";
-}
-
-function revoke(run: Graph, activation: Activation): void {
-  if (activation.phase !== "accepted") {
-    activation.phase = "cancelled";
-  }
-  for (const effect of run.effects.filter((candidate) => candidate.activation === activation.id)) {
-    if (effect.state === "intended" || isObserving(effect)) {
-      effect.state = "revoked";
-    } else if (effect.state === "fenced" || effect.state === "actuated") {
-      effect.state = "uncertain";
-    }
-    // A revoked verifier may own the last unused slot even if its producer
-    // already archived. It still owes release, but never a new launch.
-    if (effect.session !== undefined && effect.bundle !== undefined && effect.cleanup !== "settled") {
-      effect.cleanup = "required";
-    }
-  }
-  for (const step of run.cases) {
-    if (step.activation === activation.id && step.answer === undefined) {
-      step.isWithdrawn = true;
-    }
-  }
 }
 
 function stopRun(
@@ -294,4 +268,4 @@ function aggregate(output: unknown): Output {
   return { ...members, hasBlockingFindings: findings };
 }
 
-export { aggregate, commitResult, forkMembers, leaveFork, newRun, revoke, singleOutcome, stopRun };
+export { aggregate, commitResult, forkMembers, leaveFork, newRun, singleOutcome, stopRun };

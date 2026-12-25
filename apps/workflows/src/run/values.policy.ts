@@ -138,6 +138,14 @@ function repeatable(node: WorkflowNode): boolean {
   );
 }
 
+/**
+ * Whether the work of a step that has not answered may have begun. A session is given its input only once its Fleet
+ * attempt is on record here, and a program may run from the moment it is fenced.
+ */
+function mayHaveBegun(effect: Effect): boolean {
+  return effect.state !== "intended" && (effect.session === undefined || effect.fleetAttempt !== undefined);
+}
+
 function checkResult(node: WorkflowNode, result: CallResult): void {
   checkOutput(node, result.output);
   if (!node.edges.some((edge) => edge.outcome === result.outcome)) {
@@ -154,6 +162,7 @@ export {
   digest,
   effectKind,
   expose,
+  mayHaveBegun,
   nodeOf,
   readValue,
   repeatable,

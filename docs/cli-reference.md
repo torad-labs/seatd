@@ -2208,6 +2208,11 @@ Use `--root DIR` for an explicit root and `--role ROLE` to act with a role's cre
 may run, migrate or cancel workflows. A seat may only inspect runs it participates in. Live commands
 print the result as JSON, not the general CLI envelope. The workflow client exits 1 on errors.
 
+Each of `show`'s `effects` carries its `state`, the `reason` it failed for and, while something keeps the coordinator
+from going on with it, that as its `fault`: `managed seat or session unavailable`, say, for a step whose session cannot
+start, or `session is still registered, not ready` for one that was launched and is not there yet. The coordinator
+keeps trying, and the `fault` goes once that works. With `--json` the output is the same.
+
 A host inspecting a managed run also sees open permission and question requests in each effect's
 `prompts`. Use the exact `prompt:…` ID as the case in `resolve`. A permission takes
 `{"decision":"allow"}` or `{"decision":"deny"}`; a question takes `{"answers":{...}}`. The coordinator
@@ -2225,6 +2230,19 @@ seatd workflow run plan.json --id demo
 seatd workflow list
 seatd workflow show demo
 ```
+
+A finished run stays in `list` and `show` for 7 days. Then the coordinator removes it, with the `seatd-<id>` folders
+of its isolated sessions. A folder with anything in it is never removed, and its run stays with it: once you have
+taken what you want, empty or remove the folder, and the run goes too. If the folder is on a volume that is not
+mounted, its run stays until the volume is back. A run also stays while another run uses its folder or journal. The
+ID of a removed run cannot be used again.
+
+A run with a step whose outcome is uncertain is never removed, and no command removes it either. These are runs that
+ended while a session that may have had its input, or an activity that is not `read`, was still under way:
+
+- a run that was cancelled or aborted;
+- one that took the first answer of an `any()` and gave up the other members, even though it ended well;
+- one whose `all()` or panel gave up its other members because one failed, was replaced or ran out of time.
 
 See [Pipes and workflows](pipes-and-workflows.md) for the plan model, gate receipts and replay.
 

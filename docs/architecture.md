@@ -717,7 +717,9 @@ episode, generation, child and work fences at delivery. Recovery looks up a mana
 its durable key. Decisions and repeatable reads can run again with the same inputs. A keyed
 activity uses the original invocation ID and fingerprint even when the attempt changes. An interrupted
 activity without either guarantee opens a reconciliation case, never an automatic second execution.
-Result evidence remains available in the graph when the corresponding Fleet task is archived.
+A step whose work never began is retried whatever its kind: a session is given its input only after its Fleet
+attempt is committed to the graph, so without that attempt it has none, and an activity's program that could not
+be started did nothing. Result evidence remains available in the graph when the corresponding Fleet task is archived.
 
 | Current state | Event and preconditions | Committed result |
 | --- | --- | --- |
@@ -729,6 +731,9 @@ Result evidence remains available in the graph when the corresponding Fleet task
 | Fenced | Registered worker with matching capabilities and assignment | Persist the input receipt; ingest from the original source |
 | Actuated | Quiet journal, and the daemon says the session is over | Read the journal once more; without a reply there, fail the step as uncertain |
 | Actuated | Prompt, answer or settlement | Keep the request open until its exact native call settles |
+| Executing | Something keeps the coordinator from going on | Keep the reason with the effect as its `fault`, try again, and clear it once that works |
+| Fenced | Deadline or failure before the step's work could have begun | Fail as certain, so the step uses its remaining attempts. A `decide` step asks anew and withdraws its last case |
+| Fenced or actuated | Cancelled, or given up by its join | Uncertain if its work may have begun and is not repeatable, else settled or revoked |
 | Executing | Verified result on the current attempt | Accept once, create successors and schedule cleanup |
 | Executing | Recoverable failure with budget | New attempt; repeat a keyed operation only under the same invocation ID |
 | Executing | Uncertain non-repeatable effect or exhausted budget | Frozen case, or the declared failure edge for a known failed member |
@@ -755,6 +760,29 @@ its session verifier reserve both Fleet slots together. The verification slot mo
 accepted report's successor in the same commit, independent of sibling completion order.
 Inspection recovers committed launches and assignments even if their replies were lost. Cancellation
 does not launch a worker to find out whether it started.
+
+The coordinator sleeps until there may be something to do. A command and the end of anything it began wake it, and
+otherwise the next deadline of an open step does. It never sleeps longer than a minute, because timers do not count
+the time the host itself is asleep: a deadline that passed meanwhile is acted on within a minute of its waking. Only a
+step that is under way, or a session still to be retired, is looked at every 100 ms, since its journal is a file and a
+daemon that did not answer is asked again. What keeps a step from going on is kept with it, but when the database
+itself takes no more, the coordinator ends the programs it runs and exits with that error.
+
+A finished run is kept for 7 days, as the daemon keeps finished turn messages, counted from the end that the
+`endings` table records. An hourly look then removes it, with its events, its plan if no other run was on it, and the
+`seatd-<id>` folders the daemon made for its isolated sessions. Runs that are due together go one at a time, so the
+steps under way are not held up for long. It never removes
+
+- a run that is running, or has a session left to retire;
+- an uncertain one, with a step that may have done something and that no answer or later attempt has settled. That
+  includes a member of a join that was given up after its work may have begun, also when the run went on to its end;
+- one whose folder or journal another run names;
+- a folder with anything in it. Nothing here records that somebody took the work, so only an empty folder goes, and its
+  run stays until then, as the record of where the folder is. That goes for a run whose plan was migrated since, and
+  for a folder on a volume that is not mounted now, which counts as there still.
+
+The row in `endings` outlives the run, so its ID is refused to another run. The daemon and other systems may still
+know launch keys and invocation IDs made of it.
 
 Keep the daemon root private. `workflows.sqlite` and managed journals may contain project code,
 prompts, responses, resource data and answers. Archiving a task does not erase them.

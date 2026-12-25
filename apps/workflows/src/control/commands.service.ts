@@ -35,6 +35,7 @@ function description(run: Graph, actor: Principal, coordinator?: Coordinator): u
     state: effect.state,
     cleanup: effect.cleanup,
     reason: effect.reason,
+    fault: effect.fault,
     evidence: effect.evidence,
     ...(actor.kind === "host" && { prompts: effect.proof.prompts, steers: effect.proof.steers }),
     ...(coordinator !== undefined &&
@@ -79,10 +80,14 @@ function begin(coordinator: Coordinator, id: string, options: { actor: Principal
     }
     return description(prior, options.actor);
   }
+  if (store.isRemoved(id)) {
+    throw new Error("run id belonged to a finished run that is no longer kept; use another");
+  }
   const at = Date.now();
   const run = newRun(plan, { id, at });
   advance(run, at);
   store.create(run);
+  coordinator.lookWithin(0);
   return description(run, options.actor);
 }
 
@@ -147,10 +152,9 @@ function execute(
     }
     return description(run, actor, coordinator);
   }
-  return description(
-    store.update(id, (run) => change(run, request, actor)),
-    actor,
-  );
+  const changed = store.update(id, (run) => change(run, request, actor));
+  coordinator.lookWithin(0);
+  return description(changed, actor);
 }
 
 async function respond(
