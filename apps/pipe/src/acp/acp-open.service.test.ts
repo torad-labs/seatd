@@ -11,7 +11,7 @@ import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts"
  *   for none when the session holds none, not the launch's.
  * - An `agy` that exits or refuses what it is started with fails the open: its dead connection is closed and Desktop
  *   is never shown a session, which would run something other than what was chosen. The person is told why, and asked
- *   to sign in only when `agy` said nothing itself.
+ *   to sign in only when `agy` says that it has no account.
  */
 
 interface OpenAttemptOptions {
@@ -91,8 +91,8 @@ const FAILED_OPENS = [
   {
     fate: "dies as it opens, saying nothing",
     opened: { answer: { kind: "ended" }, lastWords: "" },
-    reason: "agy could not start",
-    isAskedToSignIn: true,
+    reason: "killed or it crashed",
+    isAskedToSignIn: false,
   },
   {
     fate: "dies as it opens, saying why",
@@ -101,10 +101,25 @@ const FAILED_OPENS = [
     isAskedToSignIn: false,
   },
   {
-    fate: "lists no models",
-    opened: { rosterFailure: "agy listed no models: not logged in" },
-    reason: "not logged in",
+    fate: "waits in vain for a sign-in as it opens",
+    opened: { answer: { kind: "refused", message: "authentication failed or timed out" }, lastWords: "" },
+    reason: "authentication failed or timed out",
     isAskedToSignIn: true,
+  },
+  {
+    fate: "lists no models for want of an account",
+    opened: {
+      rosterFailure:
+        "agy listed no models: Fetching available models...\nError: Please sign in to view available models. Launch the CLI without arguments to sign in.",
+    },
+    reason: "Please sign in",
+    isAskedToSignIn: true,
+  },
+  {
+    fate: "is killed as it lists its models",
+    opened: { rosterFailure: "agy listed no models: Fetching available models..." },
+    reason: "listed no models",
+    isAskedToSignIn: false,
   },
 ] as const;
 
