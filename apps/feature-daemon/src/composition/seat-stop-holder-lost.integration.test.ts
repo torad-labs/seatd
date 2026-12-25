@@ -2,7 +2,8 @@ import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { testsOn } from "@seatd/host/_platform-tests";
 import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
-import type { ExactProcess, PidOnly } from "@seatd/host/process-signals.port";
+import type { ExactProcess } from "@seatd/host/process-signals.port";
+import { parseProcessStart } from "@seatd/host/process-start";
 import { canStartRealScopes, realProgram, scratchFolders } from "#adapters/systemd/_seat-scopes-host.ts";
 import { hostFacts } from "#adapters/transcripts/_process-scope-fixtures.ts";
 import { DEFAULT_HOLDING_LIMITS } from "#features/seats/held-terminals.service.ts";
@@ -65,26 +66,17 @@ afterAll(async (): Promise<void> => {
   await scratch.removeAll();
 });
 
-/** The life the pid names now, by its start, or the pid alone where that life could not be read. */
-function lifeAt(pid: number): ExactProcess | PidOnly {
-  const life = signals.lifeOf(pid);
-  if (life.kind === "known") {
-    return life.value;
-  }
-  return { pid };
-}
-
-/** The holder's life, which this test signals: it is this test daemon's own holder, never the machine's. */
-function holderLife(pid: number): ExactProcess {
+/** The life `pid` names now: a leader's as its seat starts, or this test daemon's own holder's, never the machine's. */
+function lifeNow(pid: number): ExactProcess {
   const life = signals.lifeOf(pid);
   if (life.kind !== "known") {
-    throw new Error(`the holder ${pid} could not be read: ${life.kind}`);
+    throw new Error(`process ${pid} could not be read: ${life.kind}`);
   }
   return life.value;
 }
 
 /** Whether that life may still run: only a proof that it is gone counts as gone. */
-function mayRun(target: ExactProcess | PidOnly): boolean {
+function mayRun(target: ExactProcess): boolean {
   return signals.presenceOf(target) !== "gone";
 }
 
@@ -99,31 +91,41 @@ async function untilMade(path: string, what: string): Promise<void> {
   }
 }
 
-/** Starts the seat running a sleep that writes its pid to `mark`, and answers its leader's life. */
-async function startSleeper(control: SeatdClient, mark: string): Promise<ExactProcess | PidOnly> {
+/**
+ * Starts the seat running a sleep that first writes its own life to `mark`, its pid and its start as `/proc/<pid>/stat`
+ * gives it, and answers its leader's life.
+ */
+async function startSleeper(control: SeatdClient, mark: string): Promise<ExactProcess> {
   const started = await control.start({
     seat: SEAT,
     provider: "/bin/sh",
     workDir: "/tmp",
-    extraArgs: ["-c", `echo $$ > "${mark}"; exec sleep 900`],
+    extraArgs: [
+      "-c",
+      `echo "$$ $(cut -d ' ' -f 22 "/proc/$$/stat")" > "${mark}.part"; mv "${mark}.part" "${mark}"; exec sleep 900`,
+    ],
   });
   if (!started.ok) {
     throw new Error(`${SEAT} did not start: ${JSON.stringify(started.error)}`);
   }
-  const leader = lifeAt(started.value.pid);
-  if (leader.start !== undefined) {
-    leadersStarted.push(leader);
-  }
+  const leader = lifeNow(started.value.pid);
+  leadersStarted.push(leader);
   return leader;
 }
 
-/** The program's pid, where it ran and wrote it. */
-async function programAt(mark: string): Promise<number | undefined> {
+/** The program's life, where it ran and wrote it: another process given its pid since is never taken for it. */
+async function programAt(mark: string): Promise<ExactProcess | undefined> {
   const file = Bun.file(mark);
   if (!(await file.exists())) {
     return undefined;
   }
-  return Number((await file.text()).trim());
+  const text = (await file.text()).trim();
+  const [pid, startText = ""] = text.split(" ");
+  const start = parseProcessStart(startText);
+  if (start === undefined) {
+    throw new Error(`the program wrote no life: ${text}`);
+  }
+  return { pid: Number(pid), start };
 }
 
 /** What a Stop came to: whether it was answered as a kill, whether the seat's end was heard in time, what still runs. */
@@ -144,7 +146,7 @@ interface StopAsked {
 /** The Stop's outcome once its answer and the seat's end have both come. */
 async function stoppedOf(
   stop: StopAsked,
-  seat: { readonly leader: ExactProcess | PidOnly; readonly mark: string },
+  seat: { readonly leader: ExactProcess; readonly mark: string },
 ): Promise<Stopped> {
   const [killed, end] = await Promise.all([stop.killing, stop.ending]);
   const isEndedInTime = Date.now() - stop.asked < ENDED_WITHIN_MS;
@@ -153,7 +155,7 @@ async function stoppedOf(
   if (mayRun(seat.leader)) {
     running.push("leader");
   }
-  if (program !== undefined && mayRun({ pid: program })) {
+  if (program !== undefined && mayRun(program)) {
     running.push("program");
   }
   return { isKilled: killed.ok, isEndedInTime, end, running };
@@ -168,7 +170,7 @@ const GATE_AFTER_HOLDER_MS = 1000;
  */
 async function leftRunningPastGate(
   gate: string,
-  seat: { readonly leader: ExactProcess | PidOnly; readonly mark: string },
+  seat: { readonly leader: ExactProcess; readonly mark: string },
 ): Promise<readonly string[]> {
   await Bun.sleep(GATE_AFTER_HOLDER_MS);
   await Bun.write(gate, "");
@@ -180,7 +182,7 @@ async function leftRunningPastGate(
     if (mayRun(seat.leader)) {
       running.push("leader");
     }
-    if (program !== undefined && mayRun({ pid: program })) {
+    if (program !== undefined && mayRun(program)) {
       running.push("program");
     }
     await Bun.sleep(POLL_MS);
@@ -196,12 +198,12 @@ async function leftRunningPastGate(
 async function stopPastLostHolder(order: "inFlight" | "afterHolder"): Promise<Record<string, unknown>> {
   const gated = await gatedSystemd(await scratch.folderWith(), "lasting");
   runArgvs.push(gated.runArgv);
-  const mark = `${gated.folder}/program-pid`;
+  const mark = `${gated.folder}/program-life`;
   const shape = { binaries: gated.folder, maxSeats: 2, isHeld: true };
   let seen: Record<string, unknown> = {};
   await withDaemon(shape, async (control, watcher, holder) => {
     const leader = await startSleeper(control, mark);
-    const life = holderLife(holder.holderPid());
+    const life = lifeNow(holder.holderPid());
     const { ended: ending } = await endHeard(watcher, SEAT);
     const wasLeaderRunning = isLeaderRunningAtEnd(ending, leader);
     if (order === "inFlight") {
@@ -223,7 +225,7 @@ async function stopPastLostHolder(order: "inFlight" | "afterHolder"): Promise<Re
 }
 
 /** Whether the seat's leader could still run when the seat's end was heard. */
-function isLeaderRunningAtEnd(ending: Promise<unknown>, leader: ExactProcess | PidOnly): Promise<boolean> {
+function isLeaderRunningAtEnd(ending: Promise<unknown>, leader: ExactProcess): Promise<boolean> {
   return ending.then(() => mayRun(leader));
 }
 
@@ -238,12 +240,12 @@ testsOn("linux", () => {
   describe.skipIf(!canStartRealScopes())("a Stop of a seat whose terminal holder is lost", () => {
     test("asked once the holder was killed, it ends the seat well inside the reconnect window, with none of its processes left", async () => {
       const folder = await scratch.folderWithRealPrograms("systemd-run", "systemctl");
-      const mark = `${folder}/program-pid`;
+      const mark = `${folder}/program-life`;
       await withDaemon({ binaries: folder, maxSeats: 2, isHeld: true }, async (control, watcher, holder) => {
         const leader = await startSleeper(control, mark);
         await untilMade(mark, "the seat's program running");
         const { ended: ending } = await endHeard(watcher, SEAT);
-        signals.signal(holderLife(holder.holderPid()), "SIGKILL");
+        signals.signal(lifeNow(holder.holderPid()), "SIGKILL");
         const asked = Date.now();
         const stopped = await stoppedOf({ asked, killing: control.kill(SEAT), ending }, { leader, mark });
         expect(stopped).toMatchObject(ENDED_CLEAN);
@@ -253,11 +255,11 @@ testsOn("linux", () => {
     test("in flight while its leader is still entering its scope and the stalled holder is then killed, it answers and ends the seat well inside the reconnect window", async () => {
       const gated = await gatedSystemd(await scratch.folderWith(), "byTest");
       runArgvs.push(gated.runArgv);
-      const mark = `${gated.folder}/program-pid`;
+      const mark = `${gated.folder}/program-life`;
       const held = { binaries: gated.folder, maxSeats: 2, isHeld: true };
       await withDaemon(held, async (control, watcher, holder) => {
         const leader = await startSleeper(control, mark);
-        const stalled = holderLife(holder.holderPid());
+        const stalled = lifeNow(holder.holderPid());
         const { ended: ending } = await endHeard(watcher, SEAT);
         signals.signal(stalled, "SIGSTOP");
         const asked = Date.now();
