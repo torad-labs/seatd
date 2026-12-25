@@ -58,9 +58,9 @@ test("a seated bridge that names its peer socket still gets seatd's message over
       const message = { recipient: scene.seat, messageId, ...HELLO };
       // Advertising a socket never authorizes bypassing the launcher, even when it isn't asking.
       expect(scene.channels.prepare(message, 0)).toEqual({
-        kind: "refused",
-        reason: "native inbox registration is missing, stale or ambiguous",
-        retryable: true,
+        kind: "waits",
+        wait: "launcher-not-asking",
+        reason: expect.stringContaining("has never asked for input"),
       });
       expect(socket.frames).toEqual([]);
 
@@ -107,7 +107,7 @@ test("a seated bridge that names its peer socket still gets seatd's message over
   });
 });
 
-test("a message the seated bridge's launcher hands back, its session clearing, is refused for a retry that it keeps holding", async () => {
+test("a message the seated bridge's launcher hands back, its session clearing, waits for that launcher", async () => {
   await withAsyncHome(async (home) => {
     await using bridgeProc = await holdRollouts([]);
     const socketPath = `${home}/bridge.sock`;
@@ -141,7 +141,7 @@ test("a message the seated bridge's launcher hands back, its session clearing, i
         unwrittenReason: why,
         connectionLost: AbortSignal.abort(),
       });
-      expect(await sending).toEqual({ kind: "refused", reason: why, retryable: true, isHandedBack: true });
+      expect(await sending).toEqual({ kind: "waits", wait: "launcher-busy", reason: why });
       expect(socket.frames).toEqual([]);
     } finally {
       launcherGone.abort();

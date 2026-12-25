@@ -8,7 +8,9 @@ import type {
 } from "#features/messaging/submit.port.ts";
 import type { SeatService } from "#features/seats/seat.service.ts";
 import type { PipeInputs } from "#features/seats/seat-pipe-input.service.ts";
+import { PIPE_FIRST_TARGET_WAIT_MS } from "#features/seats/seat-pipe-input-targets.service.ts";
 import type { SubmitService } from "#features/submit/submit.service.ts";
+import type { Clock } from "#kernel/clock.port.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatInputGate } from "#kernel/seat-input-gate.ts";
@@ -19,6 +21,8 @@ import type { ServerSubmit } from "#server/feature-ports.port.ts";
 const NO_SCREEN_HASH = 0;
 /** One line handed over is the whole submit: there is no Enter to repeat. */
 const ONE_ATTEMPT = 1;
+/** How often a submit offers its turn again to a launcher that may take it later. */
+const OFFER_AGAIN_MS = 250;
 
 /** What a seat's submit is chosen from: its kind, the closed loop for a terminal, and its harness's profile. */
 interface SubmitChoice {
@@ -75,16 +79,35 @@ function submitTo(
   return choice.submit.submitInHeldTurn(seat, turn.text, turn.sent);
 }
 
+/** Offers the turn until the launcher takes it, can never take it, or may still take it later once `until` passes. */
+async function submitUntil(
+  clock: Pick<Clock, "monotonicMs" | "setTimer">,
+  until: number,
+  offerOnce: () => ReturnType<typeof submitPipeTurn>,
+): ReturnType<typeof submitPipeTurn> {
+  const handed = await offerOnce();
+  if (handed.ok || handed.error.wait === undefined || clock.monotonicMs() >= until) {
+    return handed;
+  }
+  await new Promise<void>((resolve) => {
+    clock.setTimer(OFFER_AGAIN_MS, resolve);
+  });
+  return await submitUntil(clock, until, offerOnce);
+}
+
 /**
  * The submit verb's submit. A pipe seat has no screen to type into, so its turn goes in as `send-message` sends one:
- * the line its program reads as a person's own, once its launcher asks for input. A line the launcher wrote is
- * `submitted`, and one it took and never confirmed is not, as an Enter whose input was never seen to clear.
+ * the line its program reads as a person's own, once its launcher takes it. A launcher that is not asking yet, that has
+ * another line first or that is replacing its program is waited for, for as long as one takes to start. A line the
+ * launcher wrote is `submitted`, and one it took and never confirmed is not, as an Enter whose input was never seen to
+ * clear.
  */
 function createServerSubmit(
   choice: SubmitChoice & {
     readonly submit: Pick<SubmitService, "submit">;
     readonly seatInput: SeatInputGate;
   },
+  clock: Pick<Clock, "monotonicMs" | "setTimer">,
 ): ServerSubmit {
   const { inputs } = choice.seats.pipes;
   return {
@@ -93,11 +116,12 @@ function createServerSubmit(
         return choice.submit.submit(seat, text);
       }
       return choice.seatInput.exclusive(seat, async (): ReturnType<ServerSubmit["submit"]> => {
+        const until = clock.monotonicMs() + PIPE_FIRST_TARGET_WAIT_MS;
         await inputs.untilAsking(seat);
-        const handed = await submitPipeTurn({ inputs, harnessOf: choice.harnessOf }, seat, {
-          text,
-          session: inputs.sessionOf(seat),
-        });
+        const turn = { text, session: inputs.sessionOf(seat) };
+        const handed = await submitUntil(clock, until, () =>
+          submitPipeTurn({ inputs, harnessOf: choice.harnessOf }, seat, turn),
+        );
         if (!handed.ok) {
           return handed;
         }

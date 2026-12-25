@@ -4,10 +4,15 @@ import { findPipeBridgePeer } from "#adapters/transcripts/pipe-bridge-target.ada
 import type { ProcessObserver, ProcessOwner } from "#adapters/transcripts/process-observation.types.ts";
 import type { PipeTurn } from "#features/harnesses/pipe-turn.policy.ts";
 import { pipeTurnLine } from "#features/harnesses/pipe-turn.policy.ts";
-import type { ChannelMessage, MessageChannelOutcome } from "#features/messaging/message-channel.port.ts";
+import type {
+  ChannelMessage,
+  ChannelWait,
+  MessageChannelOutcome,
+} from "#features/messaging/message-channel.port.ts";
 import type { PipeInputs } from "#features/seats/seat-pipe-input.service.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
+import { launcherWaitOf } from "./pipe-turn-submit.ts";
 
 /*
  * Verified `pipeTurn` delivery for `seatd-pipe --agy` / `--codex` Desktop pipe seats, and the only way the daemon
@@ -37,7 +42,6 @@ type PipeFallbackSelection =
 interface PipeFallbackContext {
   readonly observer: ProcessObserver;
   readonly pidDomain: string | undefined;
-  readonly pipeInputs: Pick<PipeInputs, "offer" | "isReady"> | undefined;
   readonly isPipeSeat: boolean;
   readonly pipeTurn: PipeTurn | undefined;
   readonly owner: ProcessOwner;
@@ -76,16 +80,15 @@ function buildPipeBridgeLine(
   }
 }
 
-/** Selects verified `pipeTurn` delivery for the seat's process whose record's route is the pipe input. */
-function selectPipeBridgeFallback(
+/**
+ * Selects verified `pipeTurn` delivery for the seat's process whose record's route is the pipe input. Whether the
+ * launcher takes a line now is the caller's to ask.
+ */
+function selectPipePeer(
   message: ChannelMessage,
   context: PipeFallbackContext,
 ): PipeFallbackSelection | undefined {
-  if (
-    !context.isPipeSeat ||
-    context.pipeTurn === undefined ||
-    context.pipeInputs?.isReady(message.recipient) !== true
-  ) {
+  if (!context.isPipeSeat || context.pipeTurn === undefined) {
     return undefined;
   }
   const bridge = findPipeBridgePeer(
@@ -115,8 +118,24 @@ function selectPipeBridgeFallback(
   };
 }
 
+/**
+ * What a message to a pipe seat waits for when its launcher takes no line now. It comes before any refusal: while the
+ * launcher replaces its program or reconnects, the program's records are missing too.
+ */
+function launcherWait(
+  message: ChannelMessage,
+  pipeInputs: Pick<PipeInputs, "refusalOf"> | undefined,
+  pipeTurn: PipeTurn | undefined,
+): ChannelWait | undefined {
+  if (pipeInputs === undefined || pipeTurn === undefined) {
+    return undefined;
+  }
+  const wait = launcherWaitOf(pipeInputs, message.recipient, message.session);
+  return wait && { kind: "waits", ...wait };
+}
+
 /** Revalidates ownership and offers the verified peer-origin `pipeTurn` line to the seat's launcher. */
-async function sendOverPipeInput(
+async function sendOverPipe(
   pipeInputs: Pick<PipeInputs, "offer">,
   seat: SeatName,
   options: { readonly fallback: PipeFallback },
@@ -132,8 +151,8 @@ async function sendOverPipeInput(
   if (offered.kind === "written") {
     return { kind: "sent" };
   }
-  if (offered.kind === "notTaken" && offered.isHandedBack === true) {
-    return { kind: "refused", reason: offered.reason, retryable: true, isHandedBack: true };
+  if (offered.kind === "notTaken" && offered.wait !== undefined) {
+    return { kind: "waits", wait: offered.wait, reason: offered.reason };
   }
   if (offered.kind === "notTaken") {
     return { kind: "refused", reason: offered.reason, retryable: true };
@@ -142,4 +161,4 @@ async function sendOverPipeInput(
 }
 
 export type { PipeFallback };
-export { selectPipeBridgeFallback, sendOverPipeInput };
+export { launcherWait, selectPipePeer, sendOverPipe };

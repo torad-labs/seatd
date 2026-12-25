@@ -3,7 +3,14 @@ import { SCREEN_HOLDS_TEXT } from "./delivery.policy.ts";
 import type { HoldReason, StoredDelivery, WaitReason } from "./delivery.types.ts";
 import type { MessageChannelOutcome } from "./message-channel.port.ts";
 import { deliverOverChannel, holdNative, prepareChannel } from "./messaging-channel.service.ts";
-import { actuating, advance, type RefuseOptions, refuse, waitForText } from "./messaging-outbox.service.ts";
+import {
+  actuating,
+  advance,
+  defer,
+  type RefuseOptions,
+  refuse,
+  waitForText,
+} from "./messaging-outbox.service.ts";
 import { paste } from "./messaging-paste.service.ts";
 import { isCurrentRecipient, type MessagingState, waitFor } from "./messaging-state.service.ts";
 import { baselineBeforePaste, baselineChanges } from "./messaging-transcript.service.ts";
@@ -104,9 +111,9 @@ function waitWithin(
 }
 
 /**
- * Waits for a pipe seat's launcher to take the turn. Another line in its slot, a program being replaced and a line it
- * handed back each end by themselves, so the row waits as long as they last. A launcher that has stopped asking may
- * never ask again, as when its program's input closed, so that wait has an end.
+ * Waits for a pipe seat's launcher to take the turn or the message. Another line in its slot, a program being
+ * replaced and a line it handed back each end by themselves, so the row waits as long as they last. A launcher that has
+ * stopped asking may never ask again, as when its program's input closed, so that wait has an end.
  */
 function waitForLauncher(state: MessagingState, row: StoredDelivery, refusal: LauncherWait): Waited {
   if (refusal.wait === "launcher-not-asking") {
@@ -150,6 +157,13 @@ function writeIntent(state: MessagingState, delivery: StoredDelivery): StoredDel
  */
 function passNative(state: MessagingState, row: StoredDelivery): Gated {
   const prepared = prepareChannel(state, row);
+  if (prepared?.kind === "waits") {
+    if (row.state === "actuating") {
+      // The time an earlier refusal held it no longer counts: a refusal after this wait has its whole window.
+      defer(state, row);
+    }
+    return waitForLauncher(state, row, prepared);
+  }
   if (prepared?.kind === "refused" && prepared.retryable === true) {
     if (holdNative(state, row, { since: row.heldAt, reason: prepared.reason }) === "passed") {
       return { kind: "settled" };

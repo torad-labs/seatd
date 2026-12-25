@@ -192,10 +192,10 @@ export interface FeaturePortsParts {
 
 /** The ports the server takes: every feature as the server asks of it, and the record of verbs its blocks build. */
 export function featurePortsOf(parts: FeaturePortsParts): FeaturePorts {
-  const { seatsGraph, fleet } = parts;
+  const { seatsGraph, fleet, clock } = parts;
   const seats = createServerSeats(seatsGraph.seats, parts);
-  const submits = { submit: createServerSubmit(seatsGraph), draftSubmit: seatsGraph.draftSubmit };
-  const gated = seatDoneOf(parts.done, { seats, messaging: fleet.messaging, clock: parts.clock });
+  const submits = { submit: createServerSubmit(seatsGraph, clock), draftSubmit: seatsGraph.draftSubmit };
+  const gated = seatDoneOf(parts.done, { seats, messaging: fleet.messaging, clock });
   const services: FeatureServices = {
     names: parts.names,
     workspaces: parts.workspaces,
@@ -220,8 +220,8 @@ export function featurePortsOf(parts: FeaturePortsParts): FeaturePorts {
     status: fleet.status,
     sessions: fleet.sessions,
     knownSeats: createKnownSeats(seatsGraph.seats, fleet.declarations),
-    channels: createChannelService({ clock: parts.clock }),
-    hostMemory: createHostMemoryService({ memory: parts.machine, clock: parts.clock }),
+    channels: createChannelService({ clock }),
+    hostMemory: createHostMemoryService({ memory: parts.machine, clock }),
     groups: parts.groups,
     firstLaunchBypass: parts.firstLaunchBypass,
     harnessProfiles: parts.harnessProfiles,

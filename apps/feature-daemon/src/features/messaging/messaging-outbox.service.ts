@@ -99,11 +99,12 @@ export function waitForText(
 
 /**
  * Puts a row whose turn found it could not be sent now back in its queue. Its intent was
- * written, but nothing was typed or handed over, so the next look may send it.
+ * written, or it was held, but nothing was typed or handed over, so the next look may send it.
  */
 export function defer(state: MessagingState, ready: StoredDelivery): void {
   advance(state, ready, {
     to: transitionDelivery({ kind: "actuating" }, { kind: "actuationDeferred" }).state,
+    changes: { heldAt: undefined, holdReason: undefined },
   });
 }
 

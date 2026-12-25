@@ -38,7 +38,8 @@ type PipeTargetLookup =
 
 /**
  * What a line that did not go in waits for, when it may go in later. `launcher-busy`: another line waits in the seat's
- * slot, the program is being replaced, or the launcher handed the line back until what runs before it is through.
+ * slot, the program is being replaced, or was before the line went in, or the launcher handed the line back until what
+ * runs before it is through.
  * `launcher-not-asking`: the launcher asks for no input, as while it reconnects, or for good once its input closed.
  */
 type PipeWait = "launcher-busy" | "launcher-not-asking";

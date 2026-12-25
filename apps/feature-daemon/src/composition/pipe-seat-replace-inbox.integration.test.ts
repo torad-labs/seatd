@@ -2,8 +2,19 @@ import { expect, test } from "bun:test";
 import { listenerOf, message } from "#features/messaging/_turn-queue-world.ts";
 import { createTurnInboxRepositoryMemory } from "#features/messaging/turn-inbox.repository.memory.ts";
 import { PIPE_HOLD_MS } from "#features/seats/seat-pipe-input.service.ts";
-import type { PipeTarget } from "#kernel/pipe-target.ts";
-import { pipeInboxOf, type Rig, WORDS, withRig } from "./_pipe-inbox-rig.ts";
+import { pipeInboxOf, WORDS, withRig } from "./_pipe-inbox-rig.ts";
+import {
+  askLauncher,
+  FIRST_REPLACED_PID,
+  KEEPS,
+  reportReplaced,
+  reportReplacing,
+  SECOND_REPLACED_PID,
+  TARGET_A,
+  TARGET_B,
+  TARGET_C,
+  takesMessage,
+} from "./_pipe-replacing-launcher.ts";
 import { SEAT } from "./_pipe-seat-world.ts";
 
 /*
@@ -11,52 +22,6 @@ import { SEAT } from "./_pipe-seat-world.ts";
  * binds to that generation's target when it asks. It goes to a later replacement's child only when the launcher said
  * that replacement keeps the conversation, as a model switch does, and is refused otherwise, as after a clear.
  */
-
-const TARGET_A = { childId: "child-a", cancelScope: "scope-a" };
-const TARGET_B = { childId: "child-b", cancelScope: "scope-b" };
-const TARGET_C = { childId: "child-c", cancelScope: "scope-c" };
-const FIRST_REPLACED_PID = 7200;
-const SECOND_REPLACED_PID = 7201;
-
-function reportReplacing(
-  rig: Rig,
-  replacement: number,
-  keeps: { readonly keepsConversation?: true } = {},
-): void {
-  const reported = rig.again.next.seats.pipes.report(SEAT, {
-    token: rig.token,
-    event: { kind: "replacing", ...keeps },
-    replacement,
-  });
-  if (!reported.ok) {
-    throw new Error(reported.error);
-  }
-}
-
-function reportReplaced(rig: Rig, pid: number, replacement: number): void {
-  rig.again.next.pids.run(pid);
-  const reported = rig.again.next.seats.pipes.report(SEAT, {
-    token: rig.token,
-    event: { kind: "replaced", pid },
-    replacement,
-  });
-  if (!reported.ok) {
-    throw new Error(reported.error);
-  }
-}
-
-function askLauncher(
-  rig: Rig,
-  target: PipeTarget,
-  options: { readonly written?: string; readonly replacement?: number },
-): ReturnType<Rig["again"]["next"]["seats"]["pipes"]["inputs"]["take"]> {
-  return rig.again.next.seats.pipes.inputs.take(SEAT, {
-    token: rig.token,
-    written: options.written,
-    ...target,
-    replacement: options.replacement,
-  });
-}
 
 test("a message whose generation named B is refused rather than reaching a later child C", async () => {
   await withRig(async (rig) => {
@@ -142,28 +107,6 @@ test("a recovered message keeps the generation it waited for and is refused when
     expect(await askC).toEqual({ ok: true, value: undefined });
   });
 });
-
-/** The launcher's ask is handed the message, pinned to the child that asked, and acknowledges it. */
-async function takesMessage(
-  rig: Rig,
-  target: PipeTarget,
-  replacement: number,
-  tick: () => Promise<void>,
-): Promise<string> {
-  const asking = askLauncher(rig, target, { replacement });
-  const sending = tick();
-  const taken = await asking;
-  if (!taken.ok || taken.value === undefined) {
-    throw new Error("the launcher was handed no line");
-  }
-  const acking = askLauncher(rig, target, { written: taken.value.id, replacement });
-  await sending;
-  rig.again.next.clock.advance(PIPE_HOLD_MS);
-  await acking;
-  return taken.value.line;
-}
-
-const KEEPS = { keepsConversation: true } as const;
 
 test("a message not handed over yet follows its conversation through each model switch, and goes in once", async () => {
   for (const sentTo of ["a running program", "a program being replaced"]) {

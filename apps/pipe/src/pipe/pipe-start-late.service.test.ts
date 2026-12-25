@@ -11,6 +11,7 @@ import {
   NOW_MS,
   OPUS,
 } from "./_pipe-start-scene.ts";
+import { isPlainRecord } from "./pipe-child-seats.policy.ts";
 import { createLateStart, type LateStart } from "./pipe-start-late.service.ts";
 import type { JsonObject } from "./pipe-start-model.policy.ts";
 import { createMemoryStartRecords } from "./pipe-start-records.memory.ts";
@@ -31,16 +32,36 @@ interface LateScene {
 
 const DONE: JsonObject = { result: { content: [{ type: "text", text: "Done." }] } };
 
-function lateScene(answer: JsonObject = DONE): LateScene {
+/** The control line Desktop sends the session's program for a model or an effort, whoever chose it. */
+function controlLine(chosen: { readonly model?: unknown; readonly effort?: unknown }): string {
+  let request: JsonObject = { subtype: "set_model", model: chosen.model };
+  if (chosen.effort !== undefined) {
+    request = { subtype: "apply_flag_settings", settings: { effortLevel: chosen.effort } };
+  }
+  return JSON.stringify(
+    Object.fromEntries([
+      ["type", "control_request"],
+      ["request_id", "d-1"],
+      ["request", request],
+    ]),
+  );
+}
+
+/** A session's late start and its Desktop, which sends the program each setting it is asked for before it answers. */
+function lateScene(answer: JsonObject = DONE, onSet?: (late: LateStart) => void): LateScene {
   const store = createMemoryStartRecords();
   const asked: unknown[] = [];
   const said: string[] = [];
-  const late = createLateStart({
+  const late: LateStart = createLateStart({
     hostSession: CHILD,
     args: desktopArgs({ model: FABLE_LAUNCH, effort: "xhigh" }),
     store,
     forward: (_server: string, message: JsonObject): Promise<JsonObject> => {
       asked.push(message.params);
+      if (isPlainRecord(message.params) && isPlainRecord(message.params.arguments)) {
+        late.onControlLine(controlLine(message.params.arguments));
+      }
+      onSet?.(late);
       return Promise.resolve(answer);
     },
     onError: (line: string): void => {
@@ -94,6 +115,17 @@ test("a model asked before the first message waits for that message's turn, and 
   expect(asked).toHaveLength(2);
 });
 
+test("a model the user picks while the one asked is being set keeps the effort they have", async () => {
+  const { late, store, asked } = lateScene(DONE, (session) => {
+    session.onControlLine(controlLine({ model: OPUS }));
+  });
+  late.onTurn(true);
+  leaveAddressed(store, { model: CARBON, effort: "max" });
+  late.onTurn(false);
+  await settled();
+  expect(asked).toEqual([setting("set_session_model", { model: CARBON })]);
+});
+
 test("a model the user picked meanwhile stays; Desktop naming the launch's own model is no pick", async () => {
   for (const [picked, calls] of [
     [OPUS, 0],
@@ -103,12 +135,8 @@ test("a model the user picked meanwhile stays; Desktop naming the launch's own m
     late.onTurn(true);
     leaveAddressed(store, { model: NEON, effort: "low" });
     await settled();
-    late.onControlLine(
-      `{"type":"control_request","request_id":"pick","request":{"subtype":"set_model","model":"${picked}"}}`,
-    );
-    late.onControlLine(
-      '{"type":"control_request","request_id":"level","request":{"subtype":"apply_flag_settings","settings":{"effortLevel":"max"}}}',
-    );
+    late.onControlLine(controlLine({ model: picked }));
+    late.onControlLine(controlLine({ effort: "max" }));
     late.onTurn(false);
     await settled();
     expect(asked, picked).toHaveLength(calls);

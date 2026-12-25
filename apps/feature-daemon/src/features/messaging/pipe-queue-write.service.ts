@@ -1,5 +1,6 @@
 import type { PipeTarget } from "#kernel/pipe-target.ts";
 import type { PipeMessage, PipeState } from "./pipe-queue-state.service.ts";
+import { type AdmissionTarget, admissionTargetOf } from "./pipe-queue-targets.policy.ts";
 import type { PipeLineWait, PipeMark, PipeWrite } from "./pipe-session.port.ts";
 import { emitStored, hold, refuse } from "./turn-queue-answers.service.ts";
 import { keep, keepOrLog } from "./turn-queue-store.service.ts";
@@ -60,30 +61,44 @@ function holdWaiting(state: PipeState, why: { readonly reason: string; readonly 
   }
 }
 
+/** A message for whichever program runs once it goes in. */
+const ANY_PROGRAM: AdmissionTarget = { target: undefined, targetGeneration: undefined };
+
 /**
  * Puts back a message whose line the launcher did not take but may take later: nothing of it was written, so it waits
- * and is offered again. What the launcher handed back goes in after what made it wait, so it is sent to whichever
- * program runs then, as a message typed at the desk is.
+ * and is offered again to whom it was for before this attempt, `sentTo`. What the launcher handed back goes in after
+ * what made it wait, so from then on it is for whichever program runs, as a message typed at the desk is.
  */
 function putBack(
   state: PipeState,
   message: PipeMessage,
-  why: { readonly wait: PipeLineWait; readonly reason: string; readonly isHandedBack?: true | undefined },
+  why: {
+    readonly wait: PipeLineWait;
+    readonly reason: string;
+    readonly isHandedBack?: true | undefined;
+    readonly sentTo: AdmissionTarget;
+  },
 ): void {
   message.phase = "waiting";
   message.status = "waiting";
   message.write = "none";
   message.handedAt = undefined;
   if (why.isHandedBack === true) {
-    message.target = undefined;
-    message.targetGeneration = undefined;
+    Object.assign(message, ANY_PROGRAM);
+  } else {
+    Object.assign(message, why.sentTo);
   }
   // Stored even when its hold is the one it already had, so a restarted daemon offers it again.
   keepOrLog(state, message);
   holdWaiting(state, { reason: why.wait, detail: why.reason });
 }
 
-function settleSend(state: PipeState, message: PipeMessage, written: PipeWrite): boolean {
+function settleSend(
+  state: PipeState,
+  message: PipeMessage,
+  outcome: { readonly written: PipeWrite; readonly sentTo: AdmissionTarget },
+): boolean {
+  const { written, sentTo } = outcome;
   const asker = message.nowAsker;
   message.nowAsker = undefined;
   if (written.kind === "written" || written.kind === "unconfirmed") {
@@ -99,7 +114,7 @@ function settleSend(state: PipeState, message: PipeMessage, written: PipeWrite):
     return true;
   }
   if (written.kind === "notTaken" && written.wait !== undefined) {
-    putBack(state, message, { ...written, wait: written.wait });
+    putBack(state, message, { ...written, wait: written.wait, sentTo });
     // A Send now that waits keeps its place ahead, as one asked of a message that was waiting does.
     asker?.answer({ now: message.id, receipt: "done" });
     return false;
@@ -136,18 +151,25 @@ async function detachRunning(state: PipeState, target: PipeTarget | undefined): 
   }
 }
 
-/** Persist the handed mark and first entering receipt before offering a line (doc 35 section 4). */
-function markHanded(state: PipeState, message: PipeMessage, mark: PipeMark): boolean {
+/** Persist the handed mark, whom the line goes to and the first entering receipt before it is offered (doc 35 section 4). */
+function markHanded(
+  state: PipeState,
+  message: PipeMessage,
+  handed: { readonly mark: PipeMark; readonly to: AdmissionTarget },
+): boolean {
   const before = {
     phase: message.phase,
     status: message.status,
     write: message.write,
     handedAt: message.handedAt,
+    target: message.target,
+    targetGeneration: message.targetGeneration,
   };
   message.phase = "sending";
   message.status = "entering";
   message.write = "handed";
-  message.handedAt = mark;
+  message.handedAt = handed.mark;
+  Object.assign(message, handed.to);
   try {
     if (message.answers.some((answer) => answer.receipt === "entering")) {
       keep(state, message);
@@ -167,43 +189,53 @@ function markHanded(state: PipeState, message: PipeMessage, mark: PipeMark): boo
 }
 
 /**
- * Finds the program an unhanded message is for: the one its generation runs now, which is a later one too when the
- * launcher said the replacement goes on with the same conversation.
+ * The program an unhanded message goes to now. One the launcher handed back goes to whichever runs. Any other goes to
+ * the one its generation runs now, which is a later one too when the launcher said the replacement goes on with the
+ * same conversation.
  */
-function resolveTarget(state: PipeState, message: PipeMessage): "ready" | "waiting" | "gone" {
-  if (message.targetGeneration === undefined) {
-    message.target ??= state.session.target?.(state.seat);
-    return "ready";
+function recipientOf(state: PipeState, message: PipeMessage): AdmissionTarget | "waiting" | "gone" {
+  const { target, targetGeneration } = message;
+  if (targetGeneration === undefined) {
+    if (target === undefined) {
+      return admissionTargetOf(state);
+    }
+    return { target, targetGeneration };
   }
-  const resolved = state.session.targetForGeneration?.(state.seat, message.targetGeneration);
+  const resolved = state.session.targetForGeneration?.(state.seat, targetGeneration);
   if (resolved === undefined || resolved.kind === "waiting") {
     return "waiting";
   }
   if (resolved.kind === "gone") {
     return "gone";
   }
-  if (message.target === undefined || resolved.generation !== message.targetGeneration) {
-    message.target = resolved.target;
-    message.targetGeneration = resolved.generation;
+  if (target === undefined || resolved.generation !== targetGeneration) {
+    return { target: resolved.target, targetGeneration: resolved.generation };
   }
-  return "ready";
+  return { target, targetGeneration };
 }
 
-async function sendOne(state: PipeState, message: PipeMessage): Promise<boolean> {
-  const resolved = resolveTarget(state, message);
-  if (resolved === "waiting") {
+/** Offers one message to the program it goes to, in its turn at the launcher: no line goes between the two. */
+async function offerInTurn(state: PipeState, message: PipeMessage): Promise<boolean> {
+  if (state.isEnded || state.isCurrent?.() === false) {
+    // The seat ended while an earlier line went in, and the message was answered then.
+    return true;
+  }
+  const sentTo: AdmissionTarget = { target: message.target, targetGeneration: message.targetGeneration };
+  const to = recipientOf(state, message);
+  if (to === "waiting") {
     return false;
   }
-  if (resolved === "gone") {
-    return settleSend(state, message, { kind: "notTaken", reason: "the original pipe program was replaced" });
+  if (to === "gone") {
+    const reason = "the original pipe program was replaced";
+    return settleSend(state, message, { written: { kind: "notTaken", reason }, sentTo });
   }
-  const { target } = message;
+  const { target } = to;
   let { mark } = state;
   if (mark === undefined || target !== undefined) {
     mark = state.session.mark(state.seat);
   }
   state.mark ??= mark;
-  if (!markHanded(state, message, mark)) {
+  if (!markHanded(state, message, { mark, to })) {
     return false;
   }
   const line = {
@@ -215,26 +247,25 @@ async function sendOne(state: PipeState, message: PipeMessage): Promise<boolean>
   };
   let written: PipeWrite;
   try {
-    written = await serially(state, () =>
-      writeWhileCurrent(state, () => state.session.send(state.seat, line)),
-    );
+    written = await state.session.send(state.seat, line);
   } catch (error) {
     state.logger.error("pipe inbox send raised an error", {
       seat: state.seat,
       id: message.id,
       error,
     });
-    if (state.isEnded || state.isCurrent?.() === false || message.phase !== "sending") {
-      return true;
-    }
-    return settleSend(state, message, { kind: "notTaken", reason: errorReason(error) });
+    written = { kind: "notTaken", reason: errorReason(error) };
   }
   if (state.isEnded || state.isCurrent?.() === false || message.phase !== "sending") {
     // The seat ended while the line went in, and the message was answered then.
     return true;
   }
-  const isSettled = settleSend(state, message, written);
-  if (message.isNow && (written.kind === "written" || written.kind === "unconfirmed")) {
+  return settleSend(state, message, { written, sentTo });
+}
+
+async function sendOne(state: PipeState, message: PipeMessage): Promise<boolean> {
+  const isSettled = await serially(state, () => offerInTurn(state, message));
+  if (message.isNow && message.phase === "inSession") {
     await detachRunning(state, message.target);
   }
   return isSettled;

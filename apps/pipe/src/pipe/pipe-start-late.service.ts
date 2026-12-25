@@ -47,16 +47,20 @@ function takeAddressed(options: LateStartOptions): StartIntent | undefined {
 function createLateStart(options: LateStartOptions): LateStart {
   const { hostSession, args, store, forward, onError } = options;
   const picked = new Set<"model" | "effort">();
+  /** What the launcher itself had Desktop set: Desktop then sends the program its own form of it, which is no pick. */
+  const put: { model?: string; effort?: string } = {};
   let turn: "none yet" | "open" | "over" = "none yet";
   let held: StartIntent | undefined;
-  const put = async (intent: StartIntent): Promise<void> => {
+  const putInPlace = async (intent: StartIntent): Promise<void> => {
     const { setModel, setEffort, insteadOf } = launchWith(intent, args).claim;
     const failures: (string | undefined)[] = [];
     if (setModel !== undefined && !isSameModel(setModel, insteadOf) && !picked.has("model")) {
-      failures.push(await setOnDesktop(forward, hostSession, { model: pickerFormOf(setModel) }));
+      put.model = pickerFormOf(setModel);
+      failures.push(await setOnDesktop(forward, hostSession, { model: put.model }));
     }
     // An effort is asked for the model asked: on one the user picked, theirs stays.
     if (setEffort !== undefined && picked.size === 0) {
+      put.effort = setEffort;
       failures.push(await setOnDesktop(forward, hostSession, { effort: setEffort }));
     }
     for (const failure of failures) {
@@ -71,7 +75,7 @@ function createLateStart(options: LateStartOptions): LateStart {
     }
     const intent = held;
     held = undefined;
-    void put(intent).catch((error: unknown) => {
+    void putInPlace(intent).catch((error: unknown) => {
       onError(`seatd-pipe: what session ${intent.asker} asked was not set: ${describeError(error)}`);
     });
   };
@@ -90,10 +94,10 @@ function createLateStart(options: LateStartOptions): LateStart {
     onControlLine: (line: string): void => {
       const model = modelOfControlLine(line);
       const effort = effortOfControlLine(line);
-      if (model !== undefined && !isSameModel(model, modelOfArgs(args))) {
+      if (model !== undefined && !isSameModel(model, modelOfArgs(args)) && !isSameModel(model, put.model)) {
         picked.add("model");
       }
-      if (effort !== undefined && effort !== effortOfArgs(args)) {
+      if (effort !== undefined && effort !== effortOfArgs(args) && effort !== put.effort) {
         picked.add("effort");
       }
     },

@@ -210,6 +210,43 @@ test("an unwritten line returns its own reason and never blocks the next handoff
   expect(await next).toEqual({ kind: "written" });
 });
 
+test("a line pinned to a program a switch replaced waits for the next one, handed over or not, however long it takes", async () => {
+  const before = { childId: "child-a" };
+  const after = { childId: "child-b" };
+  for (const isHanded of [true, false]) {
+    const world = lanes();
+    const { inputs } = world;
+    const asking = inputs.take(seat, { token: TOKEN, written: undefined, ...before, replacement: 0 });
+    if (!isHanded) {
+      world.advance(PIPE_HOLD_MS);
+      await asking;
+    }
+    const offered = inputs.offer(seat, LINE, { ...SENT, target: before });
+    let unwritten: string | undefined;
+    inputs.beganReplacing(seat, TOKEN, { replacement: 1, keepsConversation: true });
+    if (isHanded) {
+      ({ id: unwritten } = await lineOf(asking));
+      world.advance(PIPE_WRITE_WINDOW_MS);
+      world.advance(PIPE_WRITE_WINDOW_MS);
+    }
+    inputs.endedReplacing(seat, TOKEN, { replacement: 1 });
+    const next = inputs.take(seat, {
+      token: TOKEN,
+      written: undefined,
+      unwritten,
+      ...after,
+      replacement: 1,
+    });
+    world.advance(PIPE_HOLD_MS);
+    expect(await next, String(isHanded)).toEqual({ ok: true, value: undefined });
+    expect(await offered, String(isHanded)).toEqual({
+      kind: "notTaken",
+      wait: "launcher-busy",
+      reason: expect.stringContaining("replaced"),
+    });
+  }
+});
+
 test("a word that a line already settled went unwritten is never handed the next line", async () => {
   const world = lanes();
   const asking = ask(world);

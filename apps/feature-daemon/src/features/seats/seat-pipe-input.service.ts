@@ -1,5 +1,5 @@
 import type { TimerId } from "#kernel/clock.port.ts";
-import { type PipeTarget, samePipeTarget } from "#kernel/pipe-target.ts";
+import type { PipeTarget } from "#kernel/pipe-target.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { type AskWaiters, createAskWaiters, EMPTY_INPUT } from "./seat-pipe-ask.service.ts";
@@ -22,6 +22,13 @@ import type {
 import { createInputTargets, PIPE_FIRST_TARGET_WAIT_MS } from "./seat-pipe-input-targets.service.ts";
 import { createNextAsk, type NextAsk } from "./seat-pipe-next-ask.service.ts";
 import { type RecipientLanes, recipientOf } from "./seat-pipe-recipient.service.ts";
+import {
+  discardedAs,
+  isForAnother,
+  PROCESS_ENDED,
+  PROGRAM_REPLACED,
+  unwrittenOf,
+} from "./seat-pipe-unwritten.policy.ts";
 
 // See 32-pipe-seats.md: a line remains offered until the launcher acknowledges it, but only in its original scope.
 const PIPE_TAKE_WINDOW_MS = 3000;
@@ -56,14 +63,21 @@ function settlePending(lanes: Lanes, seat: SeatName, outcome: PipeOffer): void {
   lanes.deps.clock.clearTimer(pending.timer);
   pending.settle(outcome);
 }
+/** A launcher that is replacing its program says what became of the line once that is over, however long it takes. */
+function awaitWritten(lanes: Lanes, seat: SeatName, pending: Pending): void {
+  pending.timer = lanes.deps.clock.setTimer(PIPE_WRITE_WINDOW_MS, () => {
+    if (lanes.waiters.isTargetPending(seat, pending.token)) {
+      awaitWritten(lanes, seat, pending);
+    } else {
+      settlePending(lanes, seat, { kind: "takenUnconfirmed" });
+    }
+  });
+}
 function handOver(lanes: Lanes, seat: SeatName, pending: Pending): PipeLineOut {
-  const { clock } = lanes.deps;
   if (!pending.isHanded) {
     pending.isHanded = true;
-    clock.clearTimer(pending.timer);
-    pending.timer = clock.setTimer(PIPE_WRITE_WINDOW_MS, () => {
-      settlePending(lanes, seat, { kind: "takenUnconfirmed" });
-    });
+    lanes.deps.clock.clearTimer(pending.timer);
+    awaitWritten(lanes, seat, pending);
   }
   return { id: pending.id, line: pending.line, ...(pending.isPinned === true && { isPinned: true }) };
 }
@@ -126,30 +140,15 @@ function offerControl(
     },
   });
 }
-function discardPending(lanes: Lanes, seat: SeatName, pending: Pending, reason: string): void {
-  if (pending.isHanded) {
-    settlePending(lanes, seat, { kind: "takenUnconfirmed" });
-  } else {
-    settlePending(lanes, seat, { kind: "notTaken", reason });
-  }
-}
-
-/** A line the launcher wrote nothing of: handed back with its reason, or left when its program's input closed. */
-function unwrittenOf(reason: string | undefined): PipeOffer {
-  if (reason === undefined) {
-    return { kind: "notTaken", reason: "the program's input closed before the line went in" };
-  }
-  return { kind: "notTaken", reason, isHandedBack: true, wait: "launcher-busy" };
-}
 function handleAck(lanes: Lanes, seat: SeatName, ask: PipeAsk): boolean {
   const pending = lanes.pending.get(seat);
   if (pending !== undefined && pending.token !== ask.token) {
-    discardPending(lanes, seat, pending, "the seat's session ended before its launcher took the line");
+    settlePending(lanes, seat, discardedAs(pending, PROCESS_ENDED));
   }
   const active = lanes.pending.get(seat);
   if (ask.unwritten !== undefined) {
     if (active?.isHanded === true && ask.unwritten === active.id) {
-      settlePending(lanes, seat, unwrittenOf(ask.unwrittenReason));
+      settlePending(lanes, seat, unwrittenOf(active, ask));
     }
     return true;
   }
@@ -167,11 +166,11 @@ function nextImmediateInput(lanes: Lanes, seat: SeatName, ask: PipeAsk): PipeTak
   if (waitingLine === undefined) {
     return undefined;
   }
-  if (waitingLine.isPinned !== true || samePipeTarget(waitingLine.target, ask)) {
-    return { next: handOver(lanes, seat, waitingLine) };
+  if (isForAnother(waitingLine, ask)) {
+    settlePending(lanes, seat, discardedAs(waitingLine, PROGRAM_REPLACED));
+    return undefined;
   }
-  discardPending(lanes, seat, waitingLine, "the original pipe program was replaced");
-  return undefined;
+  return { next: handOver(lanes, seat, waitingLine) };
 }
 function takeInput(lanes: Lanes, seat: SeatName, ask: PipeAsk): Promise<Result<PipeTakeResult, string>> {
   if (lanes.deps.runningOf(seat)?.token !== ask.token) {
@@ -212,7 +211,7 @@ function endSeat(lanes: Lanes, seat: SeatName, token: string): void {
   }
   const pending = lanes.pending.get(seat);
   if (pending !== undefined && pending.token === token) {
-    discardPending(lanes, seat, pending, "the seat's process ended");
+    settlePending(lanes, seat, discardedAs(pending, PROCESS_ENDED));
   }
   if (lanes.waiters.tokenOf(seat) === token) {
     lanes.waiters.wake(seat, EMPTY_INPUT);

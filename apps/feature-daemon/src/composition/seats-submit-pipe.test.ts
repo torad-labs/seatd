@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import { builtInProfileOf } from "#features/harnesses/configured-profile.policy.ts";
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
+import { PIPE_HOLD_MS } from "#features/seats/seat-pipe-input.service.ts";
 import type { PipeAsk } from "#features/seats/seat-pipe-input.types.ts";
 import { PIPE_FIRST_TARGET_WAIT_MS } from "#features/seats/seat-pipe-input-targets.service.ts";
 import { submitVerbs } from "#features/submit/submit-verbs.handler.ts";
@@ -31,6 +32,8 @@ async function settle(): Promise<void> {
 interface Rig {
   readonly world: SeatWorld;
   submit(): Promise<VerbReply>;
+  /** The launcher begins to replace the seat's program, or gives the replacement up. */
+  replacing(isBeginning: boolean): void;
   asks(
     sent: Pick<PipeAsk, "written" | "unwritten" | "unwrittenReason">,
   ): ReturnType<SeatWorld["seats"]["pipes"]["inputs"]["take"]>;
@@ -44,7 +47,10 @@ async function rigged(profile: HarnessProfile = CLAUDE): Promise<Rig> {
   const { seats, screens, seatInput, clock } = world;
   const harnessOf = (): HarnessProfile => profile;
   const submit = createSeatSubmit({ seats, screens, seatInput, harnessOf, clock, limits: LIMITS });
-  const verbs = submitVerbs({ seats, submit: createServerSubmit({ seats, submit, seatInput, harnessOf }) });
+  const verbs = submitVerbs({
+    seats,
+    submit: createServerSubmit({ seats, submit, seatInput, harnessOf }, clock),
+  });
   return {
     world,
     submit: () =>
@@ -53,6 +59,13 @@ async function rigged(profile: HarnessProfile = CLAUDE): Promise<Rig> {
         args: { seat: SEAT, text: WORDS },
         connectionLost: new AbortController().signal,
       }),
+    replacing: (isBeginning: boolean): void => {
+      if (isBeginning) {
+        seats.pipes.inputs.beganReplacing(SEAT, plan.token, {});
+      } else {
+        seats.pipes.inputs.clearedReplacing(SEAT, plan.token);
+      }
+    },
     asks: (sent: Ack): ReturnType<Rig["asks"]> =>
       seats.pipes.inputs.take(SEAT, { token: plan.token, ...sent }),
   };
@@ -78,6 +91,61 @@ test("a turn submitted before the launcher asks waits for it, goes in once, and 
   expect(await submitting).toMatchObject({ kind: "reply", result: { submitted: true, attempts: 1 } });
 });
 
+/** Something that has the launcher busy as a turn is submitted: what begins it, and what ends it. */
+const BUSY: Readonly<Record<string, (rig: Rig) => Promise<{ submitting: Promise<VerbReply>; end(): void }>>> =
+  {
+    "another line in its slot": async (rig: Rig) => {
+      const { inputs } = rig.world.seats.pipes;
+      const handing = handedTurn(rig);
+      const other = inputs.offer(SEAT, "{}", { session: inputs.sessionOf(SEAT) });
+      const { id } = await handing;
+      const submitting = rig.submit();
+      await settle();
+      return {
+        submitting,
+        end: (): void => {
+          void rig.asks({ written: id }).catch(reportError);
+          void other.catch(reportError);
+        },
+      };
+    },
+    "a program being replaced": async (rig: Rig) => {
+      const asked = rig.asks({ written: undefined });
+      rig.replacing(true);
+      await asked;
+      const submitting = rig.submit();
+      await settle();
+      return { submitting, end: (): void => rig.replacing(false) };
+    },
+    "the turn handed back once": async (rig: Rig) => {
+      const handing = handedTurn(rig);
+      const submitting = rig.submit();
+      const { id: unwritten } = await handing;
+      return {
+        submitting,
+        end: (): void => {
+          const unwrittenReason = "the session is switching models";
+          void rig.asks({ written: undefined, unwritten, unwrittenReason }).catch(reportError);
+        },
+      };
+    },
+  };
+
+test("a turn submitted while its launcher is busy is offered again, and goes in once the launcher is free", async () => {
+  for (const [why, begin] of Object.entries(BUSY)) {
+    const rig = await rigged();
+    const { submitting, end } = await begin(rig);
+    end();
+    await settle();
+    const handing = handedTurn(rig);
+    rig.world.clock.advance(PIPE_HOLD_MS - 1);
+    const { id, line } = await handing;
+    expect(JSON.parse(line), why).toMatchObject({ message: { content: WORDS } });
+    void rig.asks({ written: id }).catch(reportError);
+    expect(await submitting, why).toMatchObject({ kind: "reply", result: { submitted: true } });
+  }
+});
+
 test("a turn no launcher took is refused with nothing sent, naming the way that waits", async () => {
   const silent = await rigged();
   const unasked = silent.submit();
@@ -85,9 +153,11 @@ test("a turn no launcher took is refused with nothing sent, naming the way that 
   silent.world.clock.advance(PIPE_FIRST_TARGET_WAIT_MS);
 
   const busy = await rigged();
-  const asking = handedTurn(busy);
   const handedBack = busy.submit();
-  const { id: unwritten } = await asking;
+  await settle();
+  busy.world.clock.advance(PIPE_FIRST_TARGET_WAIT_MS - 1);
+  const { id: unwritten } = await handedTurn(busy);
+  busy.world.clock.advance(1);
   await busy.asks({ written: undefined, unwritten, unwrittenReason: "the session is switching models" });
 
   for (const [reply, why] of [

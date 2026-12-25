@@ -49,7 +49,8 @@ interface PipeInputArguments extends PipeTarget {
   readonly unwritten?: string | undefined;
   /**
    * Why the launcher wrote nothing of `unwritten` when its program's input was still open, such as a clear typed in the
-   * session that must run first: the daemon tells the line's sender this. Absent, the input closed first.
+   * session that must run first: the daemon tells the line's sender this. Absent, the input closed first, or the
+   * program the line was pinned to was replaced first, and then this call names another child.
    */
   readonly unwrittenReason?: string | undefined;
   /** Optional control capabilities this launcher supports (omitted by older launchers). */
