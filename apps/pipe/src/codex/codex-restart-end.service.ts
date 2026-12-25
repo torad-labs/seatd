@@ -1,8 +1,7 @@
 import { warningFrame } from "../acp/acp-notifications.policy.ts";
 import type { CodexState, LiveCodex } from "./codex.types.ts";
-import { withdrawAsks } from "./codex-asks.service.ts";
 import { endCommandAlone, NOT_STOPPED } from "./codex-background.service.ts";
-import { giveUpMcpCalls } from "./codex-events.service.ts";
+import { endWithCodex } from "./codex-events.service.ts";
 import { stopAgents } from "./codex-interrupt.service.ts";
 import { forgetRestartQuestion } from "./codex-restart.service.ts";
 import type { CodexCommand } from "./codex-running.types.ts";
@@ -35,11 +34,15 @@ async function endForRestart(
   command: CodexCommand,
 ): Promise<void> {
   const end = await endCommandAlone(live, id, command);
-  if (end === "ended" || !(live.commands.has(id) || command.task === undefined)) {
+  if (end === "ended") {
     return;
   }
-  // Codex would still say how it ended, but is closed before it can.
-  if (command.task !== undefined || end !== "refused") {
+  // A task's row was told its end, unless Codex would still say it: Codex is closed before it can.
+  let isTold = !live.commands.has(id);
+  if (command.task === undefined) {
+    isTold = end === "refused";
+  }
+  if (!isTold) {
     tellLeftBehind(state, live, command, NOT_STOPPED[end]);
   }
 }
@@ -70,10 +73,7 @@ async function endCodexToRestart(state: CodexState, live: LiveCodex): Promise<vo
   forgetRestartQuestion(state);
   await endRunningWork(state, live, { asked: new Set(), rounds: 0 });
   await live.drawer.flushTranscript();
-  // Codex takes no answer once it is let go, so what it still asks is closed with it.
-  withdrawAsks(state);
-  giveUpMcpCalls(state);
-  live.drawer.close();
+  endWithCodex(state, live);
   state.live = undefined;
   live.connection.close();
   await live.connection.exited;

@@ -23,6 +23,8 @@ interface LiveLine {
   readonly params: JsonRecord;
   /** The request's id, for a request; a notice has none. */
   readonly id: JsonValue | undefined;
+  /** The thread of the subagent the line is of; undefined when it is of the session's own thread. */
+  readonly agent: string | undefined;
   /** Whether the Codex that sent the line is still the session's, for a handler that waited on something. */
   isStillLive(): boolean;
 }
@@ -88,12 +90,18 @@ function liveLineOf(
     logNotLiveNotice(state, message, method);
     return dropNotLiveLine(from.connection, message, LET_GO);
   }
+  const params = recordField(message, "params") ?? {};
+  let agent = stringField(params, "threadId");
+  if (agent === live.threadId) {
+    agent = undefined;
+  }
   return {
     [CHECKED]: true,
     live,
     method,
-    params: recordField(message, "params") ?? {},
+    params,
     id: message.id,
+    agent,
     isStillLive: (): boolean => state.live === live,
   };
 }

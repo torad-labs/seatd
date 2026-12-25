@@ -2,7 +2,8 @@ import type { JsonRecord } from "../acp/acp.types.ts";
 import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
 import { controlCancelRequest, mcpMessageRequest } from "../acp/acp-control-frames.policy.ts";
 import { recordField } from "../acp/acp-json.policy.ts";
-import type { CodexConnection, CodexLineState, CodexState, PendingMcp } from "./codex.types.ts";
+import type { SdkCaller } from "../acp/acp-sdk-bridge.types.ts";
+import type { CodexConnection, CodexLineState, CodexState, LiveCodex, PendingMcp } from "./codex.types.ts";
 import { withdrawAsks } from "./codex-asks.service.ts";
 import { endTurnAsLost } from "./codex-turn-completion.service.ts";
 
@@ -34,35 +35,28 @@ function giveUpMcpCall(state: CodexLineState, requestId: string, pending: Pendin
   pending.deferred.resolve(undefined);
 }
 
-/** Codex waits for none of its calls on Desktop any more: the turn was stopped, or Codex died. */
-function giveUpMcpCalls(state: CodexLineState): void {
-  for (const [requestId, pending] of [...state.pendingMcp]) {
-    giveUpMcpCall(state, requestId, pending);
-  }
-}
-
 /**
  * Hands Desktop a message of Codex's for one of Desktop's own MCP servers, and answers with Desktop's reply however
  * long it takes: a call may wait for the person. The wait ends with that reply, when Codex gives the call up (it says
- * so, hangs up, or its turn is stopped), or when Desktop or Codex is gone.
+ * so or hangs up), or when Desktop or Codex is gone. A turn's end gives up none: Codex says so of each call it drops
+ * (codex-cli 0.170.0, `RequestCancellation::OnDrop`), and a subagent's goes on.
  */
 function forwardSdkToDesktop(
   state: CodexState,
   serverName: string,
-  asked: { readonly message: JsonRecord; readonly signal: AbortSignal | undefined },
+  asked: { readonly message: JsonRecord; readonly caller: SdkCaller | undefined },
 ): Promise<JsonRecord | undefined> {
-  const { message, signal } = asked;
+  const { message, caller } = asked;
+  const session = caller?.session;
   if (state.isDesktopInputClosed) {
     return Promise.resolve(undefined);
   }
   if (message.method === CANCELLED_NOTICE) {
     const named = recordField(message, "params")?.requestId;
-    const calls = [...state.pendingMcp].filter(
-      ([, open]) => open.serverName === serverName && open.rpcId === named,
+    const call = [...state.pendingMcp].find(
+      ([, open]) => open.serverName === serverName && open.session === session && open.rpcId === named,
     );
-    const [call] = calls;
-    // Codex numbers its calls anew on each connection, so a number two open calls have names neither.
-    if (call !== undefined && calls.length === 1) {
+    if (call !== undefined) {
       giveUpMcpCall(state, ...call);
     }
     return Promise.resolve(undefined);
@@ -73,9 +67,9 @@ function forwardSdkToDesktop(
     // Desktop tells a server's open calls apart by their ids alone, and two of Codex's connections can use the same.
     forDesktop = { ...message, id: requestId };
   }
-  const pending: PendingMcp = { serverName, rpcId: message.id, deferred: Promise.withResolvers() };
+  const pending: PendingMcp = { serverName, session, rpcId: message.id, deferred: Promise.withResolvers() };
   state.pendingMcp.set(requestId, pending);
-  signal?.addEventListener("abort", () => {
+  caller?.signal.addEventListener("abort", () => {
     if (state.pendingMcp.has(requestId)) {
       giveUpMcpCall(state, requestId, pending);
     }
@@ -93,6 +87,18 @@ function settlePendingMcp(state: CodexState): void {
 }
 
 /**
+ * The Codex `live` is being let go: whatever it, its subagents or the session about it still asked is asked no longer,
+ * its calls on Desktop are given up, and what its background work comes to is no longer told.
+ */
+function endWithCodex(state: CodexLineState, live: LiveCodex): void {
+  withdrawAsks(state);
+  for (const [requestId, pending] of [...state.pendingMcp]) {
+    giveUpMcpCall(state, requestId, pending);
+  }
+  live.drawer.close();
+}
+
+/**
  * Lets go of a dead `codex app-server`: fails its running turn, refuses its open approvals and MCP calls,
  * forgets the live thread, and always closes the connection so no child process is leaked.
  */
@@ -105,9 +111,7 @@ function detachDeadCodexSession(state: CodexState, connection: CodexConnection):
     if (state.isClosed) {
       return;
     }
-    withdrawAsks(state);
-    giveUpMcpCalls(state);
-    state.live.drawer.close();
+    endWithCodex(state, state.live);
     state.live = undefined;
     state.lastUsage = EMPTY_USAGE;
     state.preCompactionTokens = undefined;
@@ -116,4 +120,4 @@ function detachDeadCodexSession(state: CodexState, connection: CodexConnection):
   }
 }
 
-export { detachDeadCodexSession, forwardSdkToDesktop, giveUpMcpCalls, settlePendingMcp };
+export { detachDeadCodexSession, endWithCodex, forwardSdkToDesktop, settlePendingMcp };

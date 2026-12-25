@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { controlLine } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import { wireObject } from "../acp/acp-json.policy.ts";
 import { claudeStreamAdapter } from "../adapters-v2/claude-stream-adapter.service.ts";
@@ -14,6 +15,7 @@ import {
   withdrawnIn,
   working,
 } from "./_codex-asks-world.ts";
+import { notifyFrom, resultsOf } from "./_codex-events-world.ts";
 
 /*
  * What a connector asks through Codex: its own questions, a sign-in link, and leave to run one of its tools. Each
@@ -159,5 +161,55 @@ test("a program that drives Codex through its adapter is asked a connector's que
     expect(scene.server.replies).toEqual([{ id: ASK_ID, result }]);
     // Answered once: the same answer again is refused.
     expect((await adapter.driver.act({ ...act, id: "again" })).outcome).toBe("refused");
+  }
+});
+
+test("a subagent's question outlives the turn that started it, for Desktop and for a program, and is answered then", async () => {
+  const child = { threadId: "thread-child", turnId: "turn-child" };
+  const questions = [{ id: "db", header: "Database", question: "Which database?", options: null }];
+  for (const [method, params, response, result] of [
+    [
+      "mcpServer/elicitation/request",
+      FORM,
+      { action: "accept", content: { space: "home" } },
+      { action: "accept", content: { space: "home" } },
+    ],
+    [
+      "item/tool/requestUserInput",
+      { questions },
+      { action: "accept", content: { db: "SQLite" } },
+      { answers: { db: { answers: ["SQLite"] } } },
+    ],
+    [
+      "item/permissions/requestApproval",
+      { permissions: { network: { enabled: true } } },
+      { behavior: "allow" },
+      { permissions: { network: { enabled: true } }, scope: "turn" },
+    ],
+  ] as const) {
+    for (const status of ["completed", "interrupted"]) {
+      const scene = await working();
+      ask(scene, method, { ...params, ...child });
+      const { id, request } = await onlyAsk(scene);
+      expect(request.agent_id, method).toBe("thread-child");
+      if (status === "interrupted") {
+        scene.world.stdin.push(controlLine("stop", { subtype: "interrupt" }));
+      }
+      notifyFrom(scene.server, "turn/completed", { turn: { id: "turn-1", status } });
+      await waitUntil(() => resultsOf(scene.world).length === 1, "turn over");
+      expect(withdrawnIn(scene), method).toEqual([]);
+      const adapter = claudeStreamAdapter("owner", "codex");
+      await adapter.driver.initialize(1);
+      const facts = await observe(
+        adapter,
+        scene.world.emitted.map((line) => `${JSON.stringify(line)}\n`).join(""),
+      );
+      expect(facts.map(({ name }) => name)).toContain("promptOpened");
+      expect(facts.map(({ name }) => name)).not.toContain("promptSettled");
+      answer(scene, id, response);
+      await waitUntil(() => scene.server.replies.length > 0, "Codex answered");
+      await close(scene);
+      expect(scene.server.replies, method).toEqual([{ id: ASK_ID, result }]);
+    }
   }
 });

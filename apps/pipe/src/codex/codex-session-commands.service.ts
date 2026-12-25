@@ -12,6 +12,7 @@ import { unpromptedDecisionOf } from "./codex-permission.policy.ts";
 import { codexPhaseOf } from "./codex-send-now.service.ts";
 import { applyCodexPermissions } from "./codex-session-folders.service.ts";
 import { withdrawSentNow } from "./codex-stop.service.ts";
+import { stopStep } from "./codex-stop-step.service.ts";
 
 /*
  * Handlers for the requests a Codex session serves itself (`codex-request-decisions.policy.ts` says when each runs):
@@ -19,14 +20,6 @@ import { withdrawSentNow } from "./codex-stop.service.ts";
  * (`rewind_files`), model and effort (`set_model`, `apply_flag_settings`, `get_settings`), mode (`set_permission_mode`)
  * and `rename_session`. Connectors are `codex-session-servers.service.ts`, folders `codex-session-folders.service.ts`.
  */
-
-/**
- * Why a task that is no command with a terminal (a subagent) cannot be stopped alone: Codex's app-server ends a
- * command by its terminal's number (`codex-background.service.ts`), and any other work of a turn only with the turn
- * (codex-cli 0.170.0's generated protocol).
- */
-const CODEX_STOP_REFUSAL =
-  "stop_task: Codex can stop this only with the turn it runs in; interrupt the turn to stop it";
 
 function withdrawnReplyOf(requestId: string, messageUuid: string): JsonRecord {
   return controlOk(
@@ -81,8 +74,7 @@ function stopCodexTask(state: CodexState, { requestId, request }: CodexAsked): v
     state.deps.writeLine(controlError(requestId, `stop_task: no running task ${taskId}`));
     return;
   }
-  state.deps.writeLine(unsupportedReplyOf(requestId, CODEX_STOP_REFUSAL));
-  live.drawer.relistBackgroundTasks();
+  stopStep(state, live, { requestId, id: taskId });
 }
 
 function answerCodexBackgroundTasks(state: CodexState, { requestId, request }: CodexAsked): void {

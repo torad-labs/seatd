@@ -15,8 +15,8 @@ import type { TerminalEnd } from "./codex-running.types.ts";
 
 /*
  * Desktop's `stop_task` while a Codex turn runs: one command is ended by its terminal and the turn goes on, however
- * often Stop is pressed and whenever Codex says the command ended. Only work that has no terminal is refused, with
- * what does stop it. Codex's app-server and the host's processes are the fakes.
+ * often Stop is pressed and whenever Codex says the command ended. Its row ends as what was seen of its processes says.
+ * Work with no terminal is `codex-stop-step.service.test.ts`. Codex's app-server and the host's processes are the fakes.
  */
 
 const COMMAND = { id: "cmd-1", type: "commandExecution", command: "bun test", processId: "4242" };
@@ -30,7 +30,7 @@ interface Scene {
 }
 
 /** A turn that runs `step`; what is seen of the command asked to stop waits for the test. */
-async function running(step: JsonRecord): Promise<Scene> {
+async function running(step: JsonRecord, of: JsonRecord = {}): Promise<Scene> {
   const outcome = Promise.withResolvers<TerminalEnd>();
   const server = createFakeCodex((method) => {
     if (method === "thread/start") {
@@ -50,7 +50,7 @@ async function running(step: JsonRecord): Promise<Scene> {
   const world = await openCodexWorld([server]);
   world.stdin.push(userLine("u-1", "Run the tests"));
   await waitUntil(() => server.hasStarted("turn-1"), "turn started");
-  notifyFrom(server, "item/started", { item: { ...step, status: "inProgress" } });
+  notifyFrom(server, "item/started", { ...of, item: { ...step, status: "inProgress" } });
   await waitUntil(() => world.emitted.some((line) => line.subtype === "task_started"), "the row shown");
   return { server, world, seen: outcome.resolve };
 }
@@ -96,8 +96,11 @@ test("Stop ends one command of the running turn, whether Codex tells of its end 
     await waitUntil(() => terminalsEnded(scene).length > 0, "Codex asked to end the terminal");
     if (isToldFirst) {
       notifyFrom(scene.server, "item/completed", KILLED);
-      await waitUntil(() => rowEndsOf(scene).length > 0, "the row over");
-      // A stop pressed once the row is over, while the first is still being seen through, is that stop.
+      await waitUntil(
+        () => JSON.stringify(scene.world.emitted).includes('"content":"half"'),
+        "the call over",
+      );
+      // A stop pressed once Codex told the end, while the first is still being seen through, is that stop.
       pressStop(scene, "stop-3");
       presses.push("stop-3");
     }
@@ -156,21 +159,71 @@ test("a command whose turn ends while it is being stopped ends as the task the t
   expect(rowEndsOf(scene).at(-1)).toBe("stopped");
 });
 
-test("work with no terminal of its own is refused with what stops it, and a task not running is not found", async () => {
-  const { processId: _none, ...unnumbered } = COMMAND;
-  const scene = await running(unnumbered);
-  pressStop(scene, "stop-1");
-  pressStop(scene, "stop-2", "gone");
-  const refusal = await answerTo(scene, "stop-1");
-  expect(refusal).toMatchObject({
-    response: { subtype: "error", error: expect.stringContaining("interrupt the turn to stop it") },
-  });
-  expect(JSON.stringify(refusal)).toContain("unsupported_request");
-  expect(await answerTo(scene, "stop-2")).toMatchObject({
+test("a command Codex reports failed while it is being stopped ends as what was seen of it, never as stopped on its word", async () => {
+  for (const isTurnOver of [false, true]) {
+    for (const [end, error, ends] of [
+      ["refused", "no longer running", ["failed"]],
+      ["running", "still running", []],
+      ["unseen", "could not be seen to be gone", []],
+    ] as const) {
+      const scene = await running(COMMAND);
+      pressStop(scene, "stop-1");
+      await waitUntil(() => terminalsEnded(scene).length > 0, "Codex asked");
+      notifyFrom(scene.server, "item/completed", KILLED);
+      await waitUntil(
+        () => JSON.stringify(scene.world.emitted).includes('"content":"half"'),
+        "the call over",
+      );
+      expect(rowEndsOf(scene), end).toEqual([]);
+      if (isTurnOver) {
+        notifyFrom(scene.server, "turn/completed", { turn: { id: "turn-1", status: "completed" } });
+        await waitUntil(() => resultsOf(scene.world).length === 1, "turn over");
+      }
+      const before = rowEndsOf(scene).length;
+      scene.seen(end);
+      expect(await answerTo(scene, "stop-1"), end).toMatchObject({
+        response: { subtype: "error", error: expect.stringContaining(error) },
+      });
+      expect(rowEndsOf(scene).slice(before), `${end}, turn over: ${isTurnOver}`).toEqual([...ends]);
+      if (!isTurnOver) {
+        await finishTurn(scene);
+      }
+      scene.world.stdin.end();
+      await scene.world.running;
+      expect(rowEndsOf(scene), end).not.toContain("stopped");
+    }
+  }
+});
+
+test("a subagent's command is ended in the subagent's own thread, in the turn and after it", async () => {
+  const of = { threadId: "thread-child", turnId: "turn-child" };
+  for (const isTurnOver of [false, true]) {
+    const scene = await running(COMMAND, of);
+    let task = "cmd-1";
+    if (isTurnOver) {
+      notifyFrom(scene.server, "turn/completed", { turn: { id: "turn-1", status: "completed" } });
+      await waitUntil(() => resultsOf(scene.world).length === 1, "turn over");
+      task = "thread-child/task-4242";
+    }
+    scene.seen("ended");
+    pressStop(scene, "stop-1", task);
+    expect(await answerTo(scene, "stop-1")).toMatchObject({ response: { subtype: "success" } });
+    expect(terminalsEnded(scene)).toEqual([{ threadId: "thread-child", processId: "4242" }]);
+    notifyFrom(scene.server, "item/completed", { ...of, ...KILLED });
+    if (!isTurnOver) {
+      await finishTurn(scene);
+    }
+    scene.world.stdin.end();
+    await scene.world.running;
+    expect(rowEndsOf(scene).at(-1)).toBe("stopped");
+  }
+});
+
+test("a task that does not run is not found", async () => {
+  const scene = await running(COMMAND);
+  pressStop(scene, "stop-1", "gone");
+  expect(await answerTo(scene, "stop-1")).toMatchObject({
     response: { subtype: "error", error: "stop_task: no running task gone" },
   });
-  // Desktop guesses a row stopped when Stop is pressed: it is told what still runs.
-  expect(scene.world.emitted.some((line) => line.subtype === "background_tasks_changed")).toBe(true);
   expect(await finishTurn(scene)).toBe(true);
-  expect(rowEndsOf(scene)).not.toContain("stopped");
 });

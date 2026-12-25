@@ -20,7 +20,13 @@ import type { CodexCompactionLog } from "./codex-compaction.types.ts";
 import type { CodexAnswer, CodexRpc } from "./codex-connection.types.ts";
 import type { CodexPlace } from "./codex-permission.policy.ts";
 import type { CodexQueuedRequest } from "./codex-request-decisions.policy.ts";
-import type { CodexAgent, CodexCommand, CommandOutput, TerminalEnd } from "./codex-running.types.ts";
+import type {
+  CodexAgent,
+  CodexCommand,
+  CodexStep,
+  CommandOutput,
+  TerminalEnd,
+} from "./codex-running.types.ts";
 import type { NamedTurnId, RunningTurn, StartedTurn, TurnOutcome } from "./codex-running-turn.policy.ts";
 
 /*
@@ -69,6 +75,8 @@ interface CodexSessionDeps {
 /** A message of Codex's to one of Desktop's own MCP servers, until Desktop answers it or Codex gives it up. */
 interface PendingMcp {
   readonly serverName: string;
+  /** Codex's connection that sent it: each numbers its calls anew, so a number names a call only there. */
+  readonly session: string | undefined;
   readonly rpcId: JsonValue | undefined;
   readonly deferred: PromiseWithResolvers<JsonRecord | undefined>;
 }
@@ -131,6 +139,8 @@ interface LiveCodex {
   readonly commands: Map<string, CodexCommand>;
   /** The subagents Codex has spoken of, by their thread. */
   readonly agents: Map<string, CodexAgent>;
+  /** Steps with no terminal Codex started and has not said are over, by their ids (`codex-stop-step.service.ts`). */
+  readonly steps: Map<string, CodexStep>;
 }
 
 /** A Desktop control request as it was read: its id and its body. */
@@ -168,12 +178,19 @@ interface StoppedUnrecorded {
   readonly origin: JsonRecord | undefined;
 }
 
-/** What Codex asked the person, put to Desktop: Codex's request, the Codex that asked, and the id Desktop knows it by. */
+/** What the person is asked, put to Desktop, until it is answered or no longer asked. */
 interface PendingCodexAsk {
-  readonly rpcId: JsonValue;
-  readonly connection: CodexConnection;
+  /** Codex's request, and the Codex that made it; undefined for a question of the session's own. */
+  readonly request: { readonly connection: CodexConnection; readonly rpcId: JsonValue } | undefined;
+  /** The thread of the subagent it is asked for, if any. */
+  readonly agent: string | undefined;
+  /** Whether it is the running turn's own, and so over with it; a subagent and a restart go on after the turn. */
+  readonly isOfTurn: boolean;
   readonly ask: CodexAsk;
+  /** The id Desktop knows its call by. */
   readonly toolUseId: string;
+  /** Hands the answer to whoever asked; nothing when it is asked no longer. */
+  reply(answer: JsonRecord | undefined): void;
   /** Ends the card the session drew for it in the conversation; Codex draws the others as steps of its own. */
   closeCard?(text: string, isError: boolean): void;
 }
@@ -186,7 +203,7 @@ interface RestartWaiter {
 
 /** The open question whether to end what Codex runs to restart it now, and the running work it named. */
 interface RestartQuestion {
-  readonly requestId: string;
+  readonly questionId: string;
   readonly named: ReadonlySet<string>;
 }
 
@@ -298,6 +315,5 @@ export type {
   PendingMcp,
   QueuedCodexAction,
   RestartChoice,
-  RestartQuestion,
   StoppedUnrecorded,
 };

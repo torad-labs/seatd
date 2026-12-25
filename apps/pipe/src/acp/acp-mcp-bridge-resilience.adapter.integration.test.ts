@@ -2,13 +2,14 @@ import { expect, test } from "bun:test";
 import type { JsonRecord, SdkMcpManifest } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { startSdkMcpBridge } from "./acp-mcp-bridge.adapter.ts";
+import type { SdkCaller } from "./acp-sdk-bridge.types.ts";
 
 /*
  * Resilience tests for the loopback SDK MCP bridge:
  * - Never synthesizes `{ result: {} }` when `forward()` resolves `undefined` or throws (returns JSON-RPC -32603).
  * - Unexpected throws inside POST handling return JSON-RPC -32603 instead of raw HTTP 500.
  * - A caller that hangs up aborts its call.
- * - `resetSessions()` clears cached session ids so reconnected `agy` gets a fresh `mcp-session-id`.
+ * - Each `initialize` opens a session of its own, and whoever carries a message out is told which it came in.
  * - `resources/list` and `resources/templates/list` short-circuit only when `capabilities.resources` is absent.
  */
 
@@ -104,7 +105,7 @@ test("a caller that hangs up on a call aborts it for whoever is carrying it out"
   }
 });
 
-test("a corrupt manifest returns a JSON-RPC error; recovery reuses the session ID until reconnect", async () => {
+test("a corrupt manifest returns a JSON-RPC error, and is served once it recovers", async () => {
   const logs: string[] = [];
   let isBroken = true;
   const manifest: SdkMcpManifest = {
@@ -144,15 +145,51 @@ test("a corrupt manifest returns a JSON-RPC error; recovery reuses the session I
     expect(logs.some((line) => line.includes("corrupt manifest store"))).toBe(true);
 
     isBroken = false;
-    const first = await initialize(ID_FIRST);
-    expect(first.status).toBe(HTTP_OK);
-    const firstId = first.headers.get("mcp-session-id");
-    expect(firstId).toBeTruthy();
-    expect((await initialize(ID_SECOND)).headers.get("mcp-session-id")).toBe(firstId);
-    bridge.resetSessions?.();
-    const thirdId = (await initialize(ID_THIRD)).headers.get("mcp-session-id");
-    expect(thirdId).toBeTruthy();
-    expect(thirdId).not.toBe(firstId);
+    expect(await (await initialize(ID_FIRST)).json()).toEqual({
+      jsonrpc: "2.0",
+      id: ID_FIRST,
+      result: { protocolVersion: "2025-11-25" },
+    });
+  } finally {
+    bridge.close();
+  }
+});
+
+test("each connection of the agent's is a session of its own, told with every message it sends", async () => {
+  const seen: { readonly method: string | undefined; readonly session: string | undefined }[] = [];
+  const bridge = await startSdkMcpBridge({
+    forward: (_serverName: string, message: JsonRecord, caller?: SdkCaller) => {
+      seen.push({ method: stringField(message, "method"), session: caller?.session });
+      return Promise.resolve({ jsonrpc: "2.0", id: ID_FIRST, result: {} });
+    },
+    log: (): void => undefined,
+  });
+  const post = (message: JsonRecord, session = ""): Promise<Response> =>
+    fetch(`${bridge.urlPrefix}/ccd_session`, {
+      method: "POST",
+      headers: new Headers([
+        ["authorization", `Bearer ${bridge.token}`],
+        ["mcp-session-id", session],
+      ]),
+      body: JSON.stringify({ jsonrpc: "2.0", ...message }),
+    });
+  try {
+    const sessions: string[] = [];
+    for (const id of [ID_FIRST, ID_SECOND]) {
+      const opened = await post({ id, method: "initialize", params: {} });
+      sessions.push(opened.headers.get("mcp-session-id") ?? "");
+    }
+    const [first, second] = sessions;
+    expect(first).toBeTruthy();
+    expect(second).toBeTruthy();
+    expect(first).not.toBe(second);
+    seen.length = 0;
+    await post({ id: ID_THIRD, method: "tools/call", params: {} }, first);
+    await post({ method: "notifications/cancelled", params: { requestId: ID_THIRD } }, second);
+    expect(seen).toEqual([
+      { method: "tools/call", session: first },
+      { method: "notifications/cancelled", session: second },
+    ]);
   } finally {
     bridge.close();
   }

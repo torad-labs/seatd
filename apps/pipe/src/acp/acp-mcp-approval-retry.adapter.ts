@@ -2,6 +2,7 @@ import type { CallApproval, JsonRecord, SdkBridgeOptions } from "./acp.types.ts"
 import { isApprovalRefusal } from "./acp-change-approval.service.ts";
 import { withApprovedToolUseId } from "./acp-desktop-tools.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
+import type { SdkCaller } from "./acp-sdk-bridge.types.ts";
 
 /*
  * The second pass a refused SDK call gets: one approval card for the call itself, and one retry once the person
@@ -28,10 +29,10 @@ function logBridge(bridge: SdkBridgeOptions, line: string): void {
 async function forwardOnce(
   bridge: SdkBridgeOptions,
   serverName: string,
-  call: { readonly message: JsonRecord; readonly signal: AbortSignal },
+  call: { readonly message: JsonRecord; readonly caller: SdkCaller },
 ): Promise<JsonRecord | undefined | string> {
   try {
-    return await bridge.forward(serverName, call.message, { signal: call.signal });
+    return await bridge.forward(serverName, call.message, call.caller);
   } catch (error: unknown) {
     const detail = describeError(error);
     logBridge(bridge, `seatd-pipe: MCP forward to ${serverName} failed: ${detail}`);
@@ -45,7 +46,7 @@ interface ApprovalAttempt {
   readonly message: JsonRecord;
   readonly method: string | undefined;
   readonly parsed: JsonRecord;
-  readonly signal: AbortSignal;
+  readonly caller: SdkCaller;
 }
 
 /**
@@ -57,7 +58,8 @@ async function withApprovalRetry(
   bridge: SdkBridgeOptions,
   attempt: ApprovalAttempt,
 ): Promise<JsonRecord | undefined | string> {
-  const { serverName, message, method, parsed, signal } = attempt;
+  const { serverName, message, method, parsed, caller } = attempt;
+  const { signal } = caller;
   if (typeof reply === "string" || reply === undefined) {
     return reply;
   }
@@ -93,7 +95,7 @@ async function withApprovalRetry(
   }
   return forwardOnce(bridge, serverName, {
     message: withApprovedToolUseId(message, approvedToolUseIdOf(decision)),
-    signal,
+    caller,
   });
 }
 

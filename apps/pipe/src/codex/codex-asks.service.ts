@@ -1,12 +1,9 @@
 import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
 import { permissionInputKey } from "../acp/acp-card-decision.policy.ts";
-import {
-  canUseToolRequest,
-  controlCancelRequest,
-  elicitationRequest,
-} from "../acp/acp-control-frames.policy.ts";
+import { canUseToolRequest, controlCancelRequest } from "../acp/acp-control-frames.policy.ts";
+import { elicitationRequest } from "../acp/acp-elicitation-frames.policy.ts";
 import { stringField } from "../acp/acp-json.policy.ts";
-import type { CodexConnection, CodexLineState, PendingCodexAsk } from "./codex.types.ts";
+import type { CodexConnection, CodexLineState, LiveCodex, PendingCodexAsk } from "./codex.types.ts";
 import type { CodexAsk } from "./codex-asks.types.ts";
 import type { LiveLine } from "./codex-live-line.service.ts";
 import { unpromptedDecisionOf } from "./codex-permission.policy.ts";
@@ -15,29 +12,51 @@ import { unpromptedDecisionOf } from "./codex-permission.policy.ts";
  * What Codex asks the person, from its request until Codex is answered or no longer waits: put to Desktop as
  * `codex-asks.policy.ts` says, and answered once, to the Codex that asked. An ask leaves the open ones before anything
  * is written, so a late or repeated answer finds none and settles nothing.
+ *
+ * A subagent goes on after the turn that started it, and so does what it asks: only what the turn's own thread asked
+ * is withdrawn as the turn ends or is stopped. Codex says when a subagent no longer waits (`serverRequest/resolved`),
+ * as it does when that subagent's own turn ends.
+ *
+ * The session's own questions (`codex-own-questions.policy.ts`) are asked and answered the same way.
  */
 
 const NOT_ANSWERED = "Codex went on without an answer.";
 
-/** The card is drawn in the conversation, and the id Desktop knows it by is asked with. */
-function drawnAskOf(
-  line: LiveLine,
-  asked: { readonly id: JsonValue; readonly ask: CodexAsk; readonly questionId: string },
-): PendingCodexAsk {
-  const { drawer, connection } = line.live;
-  const { ask, id, questionId } = asked;
-  const callId = stringField(line.params, "itemId") ?? questionId;
-  if (ask.shown.kind === "card" && ask.shown.isDrawnHere) {
-    return {
-      rpcId: id,
-      connection,
-      ask,
-      toolUseId: drawer.presentToolCard(callId, ask.shown.card),
+/** Who asks, and what is done with the answer. */
+interface Asker extends Pick<PendingCodexAsk, "request" | "agent" | "isOfTurn" | "reply"> {
+  /** The id of the step the question is about, if any: Desktop knows the question's call by it. */
+  readonly callId?: string | undefined;
+}
+
+/**
+ * Puts `ask` to Desktop, and answers the id it is asked by. The turn's own card is drawn in the conversation; any
+ * other is not, since the turn's end would close it there while it is still asked.
+ */
+function putToPerson(state: CodexLineState, live: LiveCodex, ask: CodexAsk, asker: Asker): string {
+  const { request, agent, isOfTurn, reply } = asker;
+  const { drawer } = live;
+  const questionId = state.deps.uuid();
+  const callId = asker.callId ?? questionId;
+  const { shown } = ask;
+  if (shown.kind === "elicitation") {
+    state.pendingAsks.set(questionId, { request, agent, isOfTurn, ask, toolUseId: callId, reply });
+    state.deps.writeLine(elicitationRequest(questionId, { ...shown.elicitation, agentId: agent }));
+    return questionId;
+  }
+  let pending: PendingCodexAsk = { request, agent, isOfTurn, ask, toolUseId: callId, reply };
+  if (shown.isDrawnHere && isOfTurn) {
+    pending = {
+      ...pending,
+      toolUseId: drawer.presentToolCard(callId, shown.card),
       closeCard: (text: string, isError: boolean): void =>
         drawer.completeSyntheticToolUse(callId, text, { isError }),
     };
   }
-  return { rpcId: id, connection, ask, toolUseId: callId };
+  state.pendingAsks.set(questionId, pending);
+  state.deps.writeLine(
+    canUseToolRequest(questionId, { toolUseId: pending.toolUseId, card: shown.card, agentId: agent }),
+  );
+  return questionId;
 }
 
 /**
@@ -59,16 +78,15 @@ function askPerson(state: CodexLineState, line: LiveLine, id: JsonValue, ask: Co
     connection.respond(id, reply);
     return;
   }
-  const questionId = state.deps.uuid();
-  const pending = drawnAskOf(line, { id, ask, questionId });
-  state.pendingAsks.set(questionId, pending);
-  if (ask.shown.kind === "card") {
-    state.deps.writeLine(
-      canUseToolRequest(questionId, { toolUseId: pending.toolUseId, card: ask.shown.card }),
-    );
-  } else {
-    state.deps.writeLine(elicitationRequest(questionId, ask.shown.elicitation));
-  }
+  putToPerson(state, line.live, ask, {
+    request: { connection, rpcId: id },
+    agent: line.agent,
+    isOfTurn: line.agent === undefined,
+    callId: stringField(line.params, "itemId"),
+    reply: (answer: JsonRecord | undefined): void => {
+      connection.respond(id, answer ?? ask.unanswered);
+    },
+  });
 }
 
 /** Desktop's answer to an open ask. False when none has the id, as one answered or withdrawn already has not. */
@@ -85,20 +103,38 @@ function settleAsk(state: CodexLineState, questionId: string, response: JsonReco
   }
   const { reply, text, isError } = ask.answerOf(response, { toolUseId, inputKey });
   pending.closeCard?.(text, isError);
-  pending.connection.respond(pending.rpcId, reply);
+  pending.reply(reply);
   return true;
 }
 
-/** Tells Codex nobody answered the open ask `questionId`, and Desktop to drop it. */
+/** Tells whoever asked that nobody answered the open ask `questionId`, and Desktop to drop it. */
 function withdrawAsk(state: CodexLineState, questionId: string, pending: PendingCodexAsk): void {
   state.pendingAsks.delete(questionId);
-  pending.connection.respond(pending.rpcId, pending.ask.unanswered);
+  pending.reply(undefined);
   state.deps.writeLine(controlCancelRequest(questionId));
 }
 
-/** The turn is over, or Desktop is gone: nothing Codex asked is waited for any more. The turn's end closes its cards. */
+/** Codex or Desktop is gone: nothing anyone asked is waited for any more. */
 function withdrawAsks(state: CodexLineState): void {
   for (const [questionId, pending] of [...state.pendingAsks]) {
+    withdrawAsk(state, questionId, pending);
+  }
+}
+
+/** The turn is over or being stopped: nothing it asked is waited for any more. The turn's end closes its cards. */
+function withdrawTurnAsks(state: CodexLineState): void {
+  for (const [questionId, pending] of [...state.pendingAsks]) {
+    if (pending.isOfTurn) {
+      withdrawAsk(state, questionId, pending);
+    }
+  }
+}
+
+/** The session's own question `questionId` is asked no longer: what it was about is over. */
+function withdrawQuestion(state: CodexLineState, questionId: string): void {
+  const pending = state.pendingAsks.get(questionId);
+  if (pending !== undefined) {
+    pending.closeCard?.(NOT_ANSWERED, false);
     withdrawAsk(state, questionId, pending);
   }
 }
@@ -119,7 +155,7 @@ function declineApprovals(state: CodexLineState): void {
  */
 function retireResolvedAsk(state: CodexLineState, connection: CodexConnection, requestId: unknown): void {
   for (const [questionId, pending] of [...state.pendingAsks]) {
-    if (pending.connection === connection && pending.rpcId === requestId) {
+    if (pending.request?.connection === connection && pending.request.rpcId === requestId) {
       state.pendingAsks.delete(questionId);
       pending.closeCard?.(NOT_ANSWERED, false);
       state.deps.writeLine(controlCancelRequest(questionId));
@@ -127,4 +163,13 @@ function retireResolvedAsk(state: CodexLineState, connection: CodexConnection, r
   }
 }
 
-export { askPerson, declineApprovals, retireResolvedAsk, settleAsk, withdrawAsks };
+export {
+  askPerson,
+  declineApprovals,
+  putToPerson,
+  retireResolvedAsk,
+  settleAsk,
+  withdrawAsks,
+  withdrawQuestion,
+  withdrawTurnAsks,
+};

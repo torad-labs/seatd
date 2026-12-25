@@ -4,6 +4,7 @@ import { describeError } from "../acp/acp-error.policy.ts";
 import { systemInitFrame } from "../acp/acp-frames.policy.ts";
 import { gatewayModelsNoteForServer } from "../acp/acp-gateway-models.policy.ts";
 import { agyMcpServersOf } from "../acp/acp-mcp.policy.ts";
+import type { SdkCaller } from "../acp/acp-sdk-bridge.types.ts";
 import { appendUserSessionTitle, lastUserSessionTitle } from "../acp/acp-session-title.service.ts";
 import { lastUuidOfTranscript } from "../acp/acp-transcript.policy.ts";
 import { createTurnDrawer } from "../acp/acp-turn.service.ts";
@@ -104,6 +105,7 @@ async function finalizeLiveCodex(
     unknownNoticesLogged: new Set(),
     commands: new Map(),
     agents: new Map(),
+    steps: new Map(),
   };
   state.live = live;
   announceLiveCodex(state, live);
@@ -140,8 +142,8 @@ async function prepareCodexMcp(state: CodexState): Promise<ParsedMcpServers> {
   if (wanted.sdkNames.length > 0 && state.bridge === undefined) {
     state.bridge = await state.deps.startSdkBridge({
       hostSessionId: state.deps.hostSessionId,
-      forward: (serverName: string, message: JsonRecord, options?: { readonly signal: AbortSignal }) =>
-        forwardSdkToDesktop(state, serverName, { message, signal: options?.signal }),
+      forward: (serverName: string, message: JsonRecord, caller?: SdkCaller) =>
+        forwardSdkToDesktop(state, serverName, { message, caller }),
       manifestOf: (serverName: string) => state.sdkManifests.get(serverName),
       reshape: codexBridgeReshapeOf({
         manifestOf: (serverName: string) => state.sdkManifests.get(serverName),

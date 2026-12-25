@@ -1,6 +1,6 @@
 import type { JsonRecord, ToolCard } from "../acp/acp.types.ts";
 import type { CardCall } from "../acp/acp-card-decision.policy.ts";
-import type { Elicitation } from "../acp/acp-control-frames.policy.ts";
+import type { Elicitation } from "../acp/acp-elicitation-frames.policy.ts";
 
 /** How Desktop is asked: with a card for a call (or for questions with choices), or with a connector's own question. */
 type AskShown =

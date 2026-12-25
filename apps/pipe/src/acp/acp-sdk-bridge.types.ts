@@ -26,11 +26,16 @@ interface SdkBridgeHandle {
   close(): void;
 }
 
+/** The agent's side of a message: the MCP session it was sent in, and a signal aborted when the agent hangs up. */
+interface SdkCaller {
+  readonly session: string | undefined;
+  readonly signal: AbortSignal;
+}
+
 type SdkMessageForwarder = (
   serverName: string,
   message: JsonRecord,
-  /** `signal` is aborted when the agent hangs up on the call. */
-  options?: { readonly signal: AbortSignal },
+  caller?: SdkCaller,
 ) => Promise<JsonRecord | undefined>;
 
 /**
@@ -96,6 +101,7 @@ export type {
   ListedPage,
   SdkBridgeHandle,
   SdkBridgeOptions,
+  SdkCaller,
   SdkMcpManifest,
   SdkMessageForwarder,
 };

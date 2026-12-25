@@ -141,7 +141,7 @@ const CONNECTION_CASES: readonly SourceLine[] = [
   { code: "const { connection } = line.live;" },
   { code: "function liveLineOf(state, connection, message) { const { live } = state; return live; }" },
   { code: "function detachDeadCodexSession(state, connection) { state.live = undefined; }" },
-  { code: "function dropApprovals(state) { return state.live?.connection; }" },
+  { code: "function dropApprovals(state) { return state.live?.connection; }", reports: 1 },
   { code: "const live = state.live;", reports: 1 },
   { code: "if (state.live === undefined) { return; }", reports: 1 },
   { code: "const connection = state.live?.connection;", reports: 1 },
@@ -192,6 +192,8 @@ const scopes: readonly RuleScope[] = [
     covered: [
       `${CODEX}/codex-live-line.service.ts`,
       `${CODEX}/codex-incoming.service.ts`,
+      `${CODEX}/codex-incoming-request.service.ts`,
+      `${CODEX}/codex-incoming-turns.service.ts`,
       `${CODEX}/codex-events.service.ts`,
     ],
     left: [...OUTSIDE_CODEX_FILES, `${CODEX}/codex-session.service.ts`],

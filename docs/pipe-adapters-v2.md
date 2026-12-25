@@ -121,7 +121,8 @@ the reconnect. The session verifies the original command's ownership before acti
 record never lets it signal a different command. Neither operation is available to a separate adapter client.
 
 A command `codex` runs is a task, in its turn and when it is left running after it, and stopping it ends the
-processes it started and leaves the turn alone. A question from one of `codex`'s connectors opens a prompt like
+processes it started and leaves the turn alone. A step of `codex`'s with no terminal, such as a wait on a subagent,
+stops only with its turn, so stopping it opens a `question` whether to stop that turn. A question from one of `codex`'s connectors opens a prompt like
 any other: with fields to fill in it is a `question`, and without, a `permission`. A workflow
 `agy` runs is a task of kind `workflow`; `agy` has no way to stop one alone, so that is refused.
 

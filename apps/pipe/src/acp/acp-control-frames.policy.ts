@@ -1,4 +1,4 @@
-import type { AgyCommand, AgyRoster, JsonRecord, JsonValue, ToolCard } from "./acp.types.ts";
+import type { AgyCommand, AgyRoster, JsonRecord, ToolCard } from "./acp.types.ts";
 import { desktopModelOf } from "./acp-args.policy.ts";
 import type { FrameContext } from "./acp-frames.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
@@ -11,7 +11,7 @@ import type { ActiveTaskSummary, TrackedTaskKind } from "./acp-task.types.ts";
 /*
  * Control-plane and task frames for `seatd-pipe --agy`: `SDKControlResponse` (`initialize`, `mcp_status`, ok/error;
  * `get_context_usage` is `acp-context-usage.policy.ts`), outbound `can_use_tool` / `control_cancel_request` /
- * `mcp_message` / `elicitation` requests, and `system` `task_*` / `background_tasks_changed` / `thinking_tokens` frames for Claude
+ * `mcp_message` requests (`elicitation` is `acp-elicitation-frames.policy.ts`), and `system` `task_*` / `background_tasks_changed` / `thinking_tokens` frames for Claude
  * Desktop.
  */
 
@@ -99,6 +99,8 @@ function canUseToolRequest(
     readonly toolUseId: string;
     readonly card: ToolCard;
     readonly isRuleAsk?: boolean | undefined;
+    /** The subagent whose call it is, which may go on after the turn. */
+    readonly agentId?: string | undefined;
   } & CanUseToolMcpMetadata,
 ): JsonRecord {
   let reasonType: string | undefined;
@@ -124,6 +126,7 @@ function canUseToolRequest(
         ["tool_name", options.card.name],
         ["input", options.card.input],
         ["tool_use_id", options.toolUseId],
+        ["agent_id", options.agentId],
         ["title", options.card.title],
         ["display_name", options.card.name],
         ["mcp_server", options.mcpServer],
@@ -140,35 +143,6 @@ function controlCancelRequest(requestId: string): JsonRecord {
   return wireObject([
     ["type", "control_cancel_request"],
     ["request_id", requestId],
-  ]);
-}
-
-/** A connector's question to the person, as Claude Code hands it to Desktop. */
-interface Elicitation {
-  readonly serverName: string;
-  readonly message: string;
-  readonly mode: string;
-  readonly url: string | undefined;
-  readonly elicitationId: string | undefined;
-  readonly requestedSchema: JsonValue | undefined;
-}
-
-function elicitationRequest(requestId: string, elicitation: Elicitation): JsonRecord {
-  return wireObject([
-    ["type", "control_request"],
-    ["request_id", requestId],
-    [
-      "request",
-      wireObject([
-        ["subtype", "elicitation"],
-        ["mcp_server_name", elicitation.serverName],
-        ["message", elicitation.message],
-        ["mode", elicitation.mode],
-        ["url", elicitation.url],
-        ["elicitation_id", elicitation.elicitationId],
-        ["requested_schema", elicitation.requestedSchema],
-      ]),
-    ],
   ]);
 }
 
@@ -290,14 +264,12 @@ function backgroundTasksChangedFrame(context: FrameContext, tasks: readonly Acti
   ]);
 }
 
-export type { Elicitation };
 export {
   backgroundTasksChangedFrame,
   canUseToolRequest,
   controlCancelRequest,
   controlError,
   controlOk,
-  elicitationRequest,
   initializedResponse,
   mcpMessageRequest,
   mcpStatusResponse,

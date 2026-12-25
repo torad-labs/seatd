@@ -8,14 +8,13 @@ import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { normalPathOf } from "../acp/acp-permission-scope.policy.ts";
 import { messageTextOf } from "../acp/acp-transcript.policy.ts";
 import type { CodexSessionDeps, CodexState, QueuedCodexAction } from "./codex.types.ts";
-import { withdrawAsks } from "./codex-asks.service.ts";
+import { withdrawAsks, withdrawTurnAsks } from "./codex-asks.service.ts";
 import { tellCodexCommandLifecycle } from "./codex-command-lifecycle.service.ts";
 import { settlePendingMcp } from "./codex-events.service.ts";
 import { stopRunningTurn } from "./codex-interrupt.service.ts";
 import { settleCodexRestart } from "./codex-open.service.ts";
 import { CODEX_DEFAULT_CONTEXT_WINDOW } from "./codex-protocol.policy.ts";
 import { dispatchCodexControl, serveQueuedCodexControl } from "./codex-request-dispatch.service.ts";
-import { withdrawRestartQuestion } from "./codex-restart.service.ts";
 import { sendCodexMessageNowByUuid } from "./codex-send-now.service.ts";
 import { handleCodexControlResponse } from "./codex-session-controls.service.ts";
 import { emitTurnError, runCodexUserTurn } from "./codex-user-turn.service.ts";
@@ -82,7 +81,7 @@ async function runQueuedCodexAction(state: CodexState, next: QueuedCodexAction):
     state.activeTurnStarted = undefined;
     state.activeTurnDone = undefined;
     state.isInterruptAsked = false;
-    withdrawAsks(state);
+    withdrawTurnAsks(state);
     if (next.kind === "control") {
       state.deps.writeLine(controlError(next.requestId, message));
     } else {
@@ -179,7 +178,6 @@ function closeDesktop(state: CodexState): void {
   state.isDesktopInputClosed = true;
   withdrawAsks(state);
   settlePendingMcp(state);
-  withdrawRestartQuestion(state);
 }
 
 function stopOnSignal(state: CodexState): void {

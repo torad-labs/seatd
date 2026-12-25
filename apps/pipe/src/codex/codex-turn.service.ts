@@ -2,9 +2,9 @@ import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
 import { isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexState, LiveCodex } from "./codex.types.ts";
-import { withdrawAsks } from "./codex-asks.service.ts";
+import { withdrawTurnAsks } from "./codex-asks.service.ts";
 import { releaseCommands } from "./codex-background.service.ts";
-import { detachDeadCodexSession, giveUpMcpCalls } from "./codex-events.service.ts";
+import { detachDeadCodexSession } from "./codex-events.service.ts";
 import { sendOwedStop } from "./codex-interrupt.service.ts";
 import { STOPPED_MARK } from "./codex-owed.policy.ts";
 import {
@@ -16,6 +16,7 @@ import {
 } from "./codex-permission.policy.ts";
 import { upstreamCodexModelOf } from "./codex-protocol.policy.ts";
 import type { TurnOutcome } from "./codex-running-turn.policy.ts";
+import { endTurnSteps } from "./codex-stop-step.service.ts";
 import { beginTurn, nameStartedTurn } from "./codex-turn-completion.service.ts";
 import { turnEndOf } from "./codex-turn-outcomes.policy.ts";
 import { contextTokensOf } from "./codex-usage.policy.ts";
@@ -171,12 +172,9 @@ async function executeUserTurn(state: CodexState, live: LiveCodex, message: Json
       input: turnInputOf(state, message),
       turnModel,
     });
-    withdrawAsks(state);
+    withdrawTurnAsks(state);
     const durationMs = Math.max(0, state.deps.now() - startedAt);
     const end = turnEndOf(outcome);
-    if (end.stopReason === "cancelled") {
-      giveUpMcpCalls(state);
-    }
     live.drawer.endTurn({
       stopReason: end.stopReason,
       error: end.error,
@@ -186,6 +184,7 @@ async function executeUserTurn(state: CodexState, live: LiveCodex, message: Json
       model: turnModel,
       window: state.contextWindow,
     });
+    endTurnSteps(live, end.stopReason === "cancelled");
     if (state.pendingHandoff !== undefined || state.stoppedAhead.length > 0) {
       return;
     }
@@ -198,7 +197,7 @@ async function executeUserTurn(state: CodexState, live: LiveCodex, message: Json
         state.deps.log(`seatd-pipe --codex: session map write failed: ${describeError(error)}`);
       });
   } finally {
-    withdrawAsks(state);
+    withdrawTurnAsks(state);
     await live.sessionRecord.write({ isBusy: false, sessionId: live.sessionId }).catch((error: unknown) => {
       state.deps.log(`seatd-pipe --codex: session record idle write failed: ${describeError(error)}`);
     });

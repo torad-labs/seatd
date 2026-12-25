@@ -10,7 +10,6 @@ import { settleAsk } from "./codex-asks.service.ts";
 import { codexMcpRowsOf } from "./codex-mcp-servers.policy.ts";
 import { ensureLiveCodex } from "./codex-open.service.ts";
 import { desktopCodexModelOf, JSON_RPC_INTERNAL_ERROR } from "./codex-protocol.policy.ts";
-import { settleRestartQuestion } from "./codex-restart.service.ts";
 import { takeCodexMcpServers } from "./codex-session-servers.service.ts";
 import { codexContextInputOf } from "./codex-usage.policy.ts";
 
@@ -27,11 +26,6 @@ function handleCodexControlResponse(state: CodexState, line: JsonRecord): void {
     return;
   }
   if (settleAsk(state, requestId, response)) {
-    return;
-  }
-  const { restartQuestion } = state;
-  if (requestId === restartQuestion?.requestId) {
-    settleRestartQuestion(state, restartQuestion, response);
     return;
   }
   const mcp = state.pendingMcp.get(requestId);

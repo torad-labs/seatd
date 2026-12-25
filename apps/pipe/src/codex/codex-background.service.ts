@@ -1,9 +1,10 @@
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { controlError, controlOk } from "../acp/acp-control-frames.policy.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
-import { arrayField, stringField } from "../acp/acp-json.policy.ts";
+import { arrayField, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexLineState, CodexState, LiveCodex } from "./codex.types.ts";
 import { nameCommandOutput } from "./codex-command-output.service.ts";
+import type { LiveLine } from "./codex-live-line.service.ts";
 import type { CodexAgent, CodexCommand, TerminalEnd } from "./codex-running.types.ts";
 import type { StartedTurn } from "./codex-running-turn.policy.ts";
 
@@ -14,6 +15,9 @@ import type { StartedTurn } from "./codex-running-turn.policy.ts";
  * ends, in any later turn or between two. So a command still open when its turn ends is let go as a task of its own,
  * the way agy says it of one: its call is answered with the task's name, and the task ends with Codex's word on the
  * command. A command is stopped alone the same way in its turn and after it.
+ *
+ * A command being stopped ends for Desktop only as what was seen of its processes says: Codex reports it failed as soon
+ * as it has killed the process it started, which may be the sandbox's wrapper alone (`codex-terminal-stop.adapter.ts`).
  *
  * A subagent is a thread of its own, whose items and turns come on the same connection as the session's. It works
  * while a turn of its own runs, which Codex completes whatever ends it, and the step that gave it work names it.
@@ -27,25 +31,26 @@ const NOT_STOPPED: Readonly<Record<Exclude<TerminalEnd, "ended">, string>> = {
 
 const TASK_LIMIT = 120;
 
-/** Notes the step `threadId` started when it is a command: only a command has a terminal. */
-function noteCommandStarted(live: LiveCodex, threadId: string | undefined, step: JsonRecord): void {
-  const id = stringField(step, "id");
+/** Notes the command whose step `id` Codex started. False when it has no terminal to stop it by. */
+function noteCommandStarted({ live, params, agent }: LiveLine, id: string): boolean {
+  const step = recordField(params, "item");
   const terminal = stringField(step, "processId");
-  if (threadId !== undefined && id !== undefined && terminal !== undefined) {
-    const command = stringField(step, "command") ?? "";
-    live.commands.set(id, {
-      threadId,
-      terminal,
-      command,
-      task: undefined,
-      stopping: undefined,
-      end: undefined,
-    });
+  if (terminal === undefined) {
+    return false;
   }
+  live.commands.set(id, {
+    threadId: agent ?? live.threadId,
+    terminal,
+    command: stringField(step, "command") ?? "",
+    task: undefined,
+    stopping: undefined,
+    end: undefined,
+  });
+  return true;
 }
 
 function agentOf(live: LiveCodex, threadId: string): CodexAgent {
-  const agent = live.agents.get(threadId) ?? { task: undefined, turn: undefined };
+  const agent = live.agents.get(threadId) ?? { task: undefined, turn: undefined, stopping: undefined };
   live.agents.set(threadId, agent);
   return agent;
 }
@@ -63,17 +68,9 @@ function noteAgentTask(live: LiveCodex, step: JsonRecord): void {
   }
 }
 
-/** Notes the `turn` that `threadId` started, or that its turn is over. True when it is a subagent's turn. */
-function noteAgentTurn(
-  live: LiveCodex,
-  threadId: string | undefined,
-  turn: StartedTurn | undefined,
-): boolean {
-  if (threadId === undefined || threadId === live.threadId) {
-    return false;
-  }
+/** Notes the `turn` the subagent `threadId` started, or that its turn is over. */
+function noteAgentTurn(live: LiveCodex, threadId: string, turn: StartedTurn | undefined): void {
   agentOf(live, threadId).turn = turn;
-  return true;
 }
 
 /**
@@ -102,11 +99,14 @@ function agentShownAs(task: string | undefined): string {
   return `a subagent (${task})`;
 }
 
-/** The turn is over: each command it leaves running becomes a task. Called while the turn can still be drawn in. */
+/**
+ * The turn is over: each command it leaves running becomes a task, and so does one whose stop is still being seen
+ * through. Called while the turn can still be drawn in.
+ */
 function releaseCommands(state: CodexLineState, live: LiveCodex): void {
   for (const [id, command] of live.commands) {
-    if (command.task === undefined && command.end === undefined) {
-      command.task = `${live.threadId}/task-${command.terminal}`;
+    if (command.task === undefined) {
+      command.task = `${command.threadId}/task-${command.terminal}`;
       nameCommandOutput(state, id, command.task);
       live.drawer.onUpdate({
         sessionUpdate: "tool_call_update",
@@ -121,9 +121,8 @@ function releaseCommands(state: CodexLineState, live: LiveCodex): void {
 }
 
 /**
- * Codex says a command ended. True when it was a task's, whose end is told here and not in a turn. A command being
- * stopped is kept until its stop is over, for whoever asks for the same stop meanwhile. One that fails in its turn
- * while it is being stopped is the stop's doing, so its row ends as stopped with the result Codex gives the call.
+ * Codex says a command ended. True when its row's end is told here: a task's, and that of a command being stopped, which
+ * is kept until the stop is over. The call of one stopped in its turn has the result Codex gives it at once.
  */
 function endCommand(live: LiveCodex, id: string, end: { isError: boolean; text: string }): boolean {
   const command = live.commands.get(id);
@@ -135,17 +134,17 @@ function endCommand(live: LiveCodex, id: string, end: { isError: boolean; text: 
     status = "failed";
   }
   command.end = { status, summary: end.text };
-  if (command.stopping === undefined) {
-    live.commands.delete(id);
-  } else if (command.task === undefined && end.isError) {
-    live.drawer.endStoppedTask(id);
+  if (command.stopping !== undefined) {
+    if (command.task === undefined) {
+      live.drawer.completeSyntheticToolUse(id, end.text, { isError: end.isError });
+    }
+    return true;
   }
+  live.commands.delete(id);
   if (command.task === undefined) {
     return false;
   }
-  if (command.stopping === undefined) {
-    live.drawer.completeExternalTask(command.task, command.end);
-  }
+  live.drawer.completeExternalTask(command.task, command.end);
   return true;
 }
 
@@ -165,8 +164,8 @@ async function endTerminalOf(live: LiveCodex, id: string, command: CodexCommand)
       end = await connection.endTerminal(terminate);
     }
   } catch (error) {
-    if (command.task !== undefined && command.end !== undefined) {
-      drawer.completeExternalTask(command.task, command.end);
+    if (command.end !== undefined) {
+      drawer.completeExternalTask(command.task ?? id, command.end);
     }
     throw error;
   } finally {
@@ -175,18 +174,19 @@ async function endTerminalOf(live: LiveCodex, id: string, command: CodexCommand)
       live.commands.delete(id);
     }
   }
+  // The turn may have ended meanwhile, and left the command as a task.
+  const row = command.task ?? id;
   if (end === "ended") {
-    // The turn may have ended meanwhile, and left the command as a task.
-    drawer.endStoppedTask(command.task ?? id);
+    drawer.endStoppedTask(row);
     return end;
   }
-  if (command.task !== undefined && command.end !== undefined) {
+  if (command.end !== undefined) {
     if (end === "refused") {
       // It ended by itself as it was being stopped, and Codex has said how.
-      drawer.completeExternalTask(command.task, command.end);
+      drawer.completeExternalTask(row, command.end);
     } else {
       // Codex has let the command go and will say nothing more of it, so how it ended is nobody's to say.
-      drawer.completeExternalTask(command.task, { status: "unreported", summary: NOT_STOPPED[end] });
+      drawer.completeExternalTask(row, { status: "unreported", summary: NOT_STOPPED[end] });
     }
   }
   drawer.relistBackgroundTasks();

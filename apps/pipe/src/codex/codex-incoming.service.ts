@@ -4,31 +4,19 @@ import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexConnection, CodexLineState, CodexState } from "./codex.types.ts";
 import { retireResolvedAsk } from "./codex-asks.service.ts";
-import {
-  endCommand,
-  noteAgentTask,
-  noteAgentTurn,
-  noteCommandStarted,
-  releaseCommands,
-} from "./codex-background.service.ts";
+import { endCommand, noteAgentTask, noteCommandStarted } from "./codex-background.service.ts";
 import { addCommandOutput, openCommandOutput, settleCommandOutput } from "./codex-command-output.service.ts";
 import { compactCodexThread } from "./codex-compaction.service.ts";
 import { detachDeadCodexSession } from "./codex-events.service.ts";
 import { readIncoming } from "./codex-incoming-order.service.ts";
 import { handleCodexRequest } from "./codex-incoming-request.service.ts";
-import { sendOwedStop } from "./codex-interrupt.service.ts";
+import { endNamedTurn, startNamedTurn } from "./codex-incoming-turns.service.ts";
 import { itemShownOf } from "./codex-items.policy.ts";
 import type { LiveLine } from "./codex-live-line.service.ts";
 import { loggedNoticeLineOf, type NoticeDecision, noticeDecisionOf } from "./codex-notifications.policy.ts";
-import type { StartedTurn } from "./codex-running-turn.policy.ts";
+import { endStep, noteStepStarted } from "./codex-stop-step.service.ts";
 import { planToldOf, settingsToldOf } from "./codex-told.policy.ts";
-import {
-  completeNamedTurn,
-  markTurnStarted,
-  noteTurnError,
-  startedAgentTurnOf,
-} from "./codex-turn-completion.service.ts";
-import { turnOutcomeOf } from "./codex-turn-outcomes.policy.ts";
+import { noteTurnError } from "./codex-turn-completion.service.ts";
 import { codexUsageOf, contextTokensOf } from "./codex-usage.policy.ts";
 
 /*
@@ -49,8 +37,10 @@ function startItem(state: CodexLineState, line: LiveLine): void {
   if (shown.kind === "card" && id !== undefined) {
     line.live.drawer.onUpdate(shown.cardOf(id, entry));
     if (shown.isCommand) {
-      noteCommandStarted(line.live, stringField(line.params, "threadId") ?? line.live.threadId, entry);
       openCommandOutput(state, entry);
+    }
+    if (!(shown.isCommand && noteCommandStarted(line, id))) {
+      noteStepStarted(line, id);
     }
   }
 }
@@ -63,6 +53,7 @@ function finishItem(state: CodexLineState, line: LiveLine): void {
     return;
   }
   noteAgentTask(line.live, entry);
+  endStep(state, line.live, id);
   const printed = stringField(entry, "aggregatedOutput");
   if (shown.isCommand && printed !== undefined) {
     settleCommandOutput(state, id, printed);
@@ -86,8 +77,7 @@ function finishItem(state: CodexLineState, line: LiveLine): void {
 }
 
 function updateUsage(state: CodexLineState, line: LiveLine): void {
-  const { threadId } = line.params;
-  if (threadId !== undefined && threadId !== line.live.threadId) {
+  if (line.agent !== undefined) {
     return;
   }
   const { usage, contextWindow, isCompactedSize } = codexUsageOf(line.params);
@@ -113,38 +103,6 @@ function noteError(state: CodexLineState, line: LiveLine): void {
   if (line.params.willRetry !== true && turnId !== undefined && message !== undefined) {
     noteTurnError(state, turnId, message);
   }
-}
-
-function readAgentTurn(state: CodexLineState, line: LiveLine, turn: StartedTurn | undefined): void {
-  if (noteAgentTurn(line.live, stringField(line.params, "threadId"), turn)) {
-    // A restart may wait for the subagent, or have to ask about it (`codex-restart.service.ts`).
-    state.wake();
-  }
-}
-
-/** Codex started the turn it names: a stop owed to it is sent now, on the Codex that runs it. */
-function startNamedTurn(state: CodexLineState, line: LiveLine): void {
-  const turnId = stringField(recordField(line.params, "turn"), "id");
-  if (turnId === undefined) {
-    state.deps.log("seatd-pipe --codex: ignoring a turn start that names no turn");
-    return;
-  }
-  readAgentTurn(state, line, startedAgentTurnOf(turnId));
-  markTurnStarted(state, turnId);
-  sendOwedStop(state, line.live);
-}
-
-function endNamedTurn(state: CodexLineState, line: LiveLine): void {
-  const { turnId, outcome } = turnOutcomeOf(line.params);
-  if (turnId === undefined) {
-    state.deps.log("seatd-pipe --codex: ignoring a turn completion that names no turn");
-    return;
-  }
-  readAgentTurn(state, line, undefined);
-  if (state.activeTurnId?.value === turnId) {
-    releaseCommands(state, line.live);
-  }
-  completeNamedTurn(state, turnId, outcome);
 }
 
 type Handler = (state: CodexLineState, line: LiveLine, decision: NoticeDecision) => Promise<void> | undefined;

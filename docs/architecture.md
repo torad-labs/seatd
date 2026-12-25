@@ -435,8 +435,11 @@ turn, withdrawing the message it was pressed for takes it back. A message Codex 
 can be withdrawn too: it is never given to Codex, and the next one waiting is.
 
 Stopping one task ends that command's terminal and leaves the turn running, in the turn it runs in as
-after it (`codex-background.service.ts`); a second stop of it waits for the first and gets the same answer. A
-step Codex runs that has no terminal of its own stops only with its turn, and the answer says so. A command's
+after it (`codex-background.service.ts`); a second stop of it waits for the first and gets the same answer. The
+stop goes to the thread that runs the command, which is a subagent's for a subagent's command. The row ends as
+stopped only once the command's processes were seen gone, whatever Codex reports meanwhile. A
+step Codex runs that has no terminal of its own stops only with its turn, so the person is asked whether to stop
+that turn, the session's own or the subagent's that runs the step (`codex-stop-step.service.ts`). A command's
 output is kept as Codex prints it, its last 8 KiB, and Desktop can read it while the command runs and
 once it is over (`codex-command-output.service.ts`). The ast-grep rule
 `codex-requests-by-table` refuses the word `subtype` in code anywhere in `apps/pipe/src/codex/`
@@ -498,12 +501,15 @@ its answer reads to Codex. Leave for a command, a file change, more access or a 
 the permission mode. A question from Codex or from a connector, and a connector's sign-in link, is put to the
 person in every mode, since no mode can answer it. Codex's choices are a question card; a question to be
 answered in words, one for a secret, or more questions than a card holds are a form, and what is typed there
-is written nowhere else. When Codex goes on without the answer, or its turn ends, the question is taken back
-and a late answer does nothing.
+is written nowhere else. When Codex goes on without the answer, or the turn that asked ends, the question is taken
+back and a late answer does nothing. What a subagent asks names it (`agent_id`) and stays open when the session's
+turn ends or is stopped, since the subagent goes on; Codex says when it no longer waits.
 
 Desktop's own servers may be asking the person too, so Codex's calls on them have no time limit: Codex is
 started with one of a year for those servers alone, and the session sets none. When Codex gives a call up (it says so,
-hangs up, stops the turn or dies), Desktop is told that the call is cancelled.
+hangs up or dies), Desktop is told that the call is cancelled. Stopping a turn cancels only the calls Codex then
+drops, and a subagent's goes on. Each of Codex's connections is an MCP session of its own on the bridge, so the call
+Codex names is told from one numbered alike on another connection.
 
 For `apply_flag_settings`, a `permissions` write is Desktop's whole permission scope and replaces
 the one before (`acp-permission-scope.policy.ts`). It may hold `allow`, `deny`, `ask` and

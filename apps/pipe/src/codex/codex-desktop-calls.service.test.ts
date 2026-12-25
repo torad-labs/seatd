@@ -2,6 +2,7 @@ import { expect, jest, test } from "bun:test";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
 import { recordField, wireObject } from "../acp/acp-json.policy.ts";
+import type { SdkCaller } from "../acp/acp-sdk-bridge.types.ts";
 import {
   type CodexEventsWorld,
   notifyFrom,
@@ -43,6 +44,11 @@ async function calling(): Promise<Scene> {
   world.stdin.push(userLine("u-1", "Ask me"));
   await waitUntil(() => server.hasStarted("turn-1"), "turn started");
   return { server, world };
+}
+
+/** Codex's side of a message: the connection of its own it came on. */
+function callerIn(session: string, signal = new AbortController().signal): SdkCaller {
+  return { session, signal };
 }
 
 interface Handed {
@@ -119,11 +125,9 @@ const TOLD: JsonRecord = {
 /** The ways Codex gives a call up. It hangs up on the call in the end, whichever it was. */
 const GIVEN_UP: Readonly<Record<string, (scene: Scene) => unknown>> = {
   "says so, twice": async ({ world }: Scene): Promise<void> => {
-    await world.forward("ccd_session", TOLD);
-    await world.forward("ccd_session", TOLD);
+    await world.forward("ccd_session", TOLD, callerIn("own"));
+    await world.forward("ccd_session", TOLD, callerIn("own"));
   },
-  "stops the turn": ({ server }: Scene): void =>
-    notifyFrom(server, "turn/completed", { turn: { id: "turn-1", status: "interrupted" } }),
   dies: ({ server }: Scene): void => server.closeIncoming(),
   "hangs up": (): void => undefined,
 };
@@ -132,7 +136,7 @@ test("a call Codex gives up on is cancelled at Desktop once, and Desktop's late 
   for (const [how, giveUp] of Object.entries(GIVEN_UP)) {
     const scene = await calling();
     const caller = new AbortController();
-    const reply = scene.world.forward("ccd_session", CALL, { signal: caller.signal });
+    const reply = scene.world.forward("ccd_session", CALL, callerIn("own", caller.signal));
     await waitUntil(() => handedOf(scene).length === 1, "the call at Desktop");
     const [call] = handedOf(scene);
     await giveUp(scene);
@@ -156,4 +160,22 @@ test("a call Codex gives up on is cancelled at Desktop once, and Desktop's late 
     ]);
     expect(cancelledIn(scene), how).toEqual([call?.requestId]);
   }
+});
+
+test("stopping the turn cancels the calls Codex drops and no other: a subagent's call, numbered alike, is still answered", async () => {
+  const scene = await calling();
+  const subagents = scene.world.forward("ccd_session", CALL, callerIn("subagent"));
+  const own = scene.world.forward("ccd_session", CALL, callerIn("own"));
+  await waitUntil(() => handedOf(scene).length === 2, "both calls at Desktop");
+  const [first, second] = handedOf(scene);
+  notifyFrom(scene.server, "turn/completed", { turn: { id: "turn-1", status: "interrupted" } });
+  await waitUntil(() => resultsOf(scene.world).length === 1, "turn stopped");
+  expect(cancelledIn(scene)).toEqual([]);
+  await scene.world.forward("ccd_session", TOLD, callerIn("own"));
+  expect(await own).toBeUndefined();
+  expect(cancelledIn(scene)).toEqual([second?.requestId]);
+  desktopReplies(scene, first, "yes");
+  expect(await subagents).toMatchObject({ id: CALL_ID, result: { content: [{ text: "yes" }] } });
+  await close(scene);
+  expect(cancelledIn(scene)).toEqual([second?.requestId]);
 });

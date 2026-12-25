@@ -23,6 +23,7 @@ import {
 import { cachedManifestReply, servedReplyOf } from "./acp-mcp-bridge-manifest.policy.ts";
 import { EXTERNAL_ROUTE_PARAM } from "./acp-mcp-external.policy.ts";
 import { EMPTY_SHARE, shareOfServer } from "./acp-mcp-share.policy.ts";
+import type { SdkCaller } from "./acp-sdk-bridge.types.ts";
 
 /*
  * Loopback Streamable HTTP bridge for Claude Desktop's in-app SDK MCP servers: answers `server/discover`, serves
@@ -40,9 +41,9 @@ const JSONRPC_INTERNAL_ERROR = -32_603;
 const MAX_BRIDGE_BODY_BYTES = 4_194_304;
 const encoder = new TextEncoder();
 const JSON_HEADERS = { "content-type": "application/json" } as const;
+const SESSION_HEADER = "mcp-session-id";
 
 interface BridgeState {
-  readonly sessions: Map<string, string>;
   readonly bridge: SdkBridgeOptions;
   readonly external: ReturnType<typeof createExternalMcpProxy>;
   readonly expectedAuthBytes: Uint8Array;
@@ -56,17 +57,16 @@ function internalErrorResponse(id: JsonValue | undefined, message: string): Resp
   return jsonResponse({ jsonrpc: "2.0", id: id ?? null, error: { code: JSONRPC_INTERNAL_ERROR, message } });
 }
 
-function sessionHeadersOf(
-  sessions: Map<string, string>,
-  serverName: string,
-  method: string | undefined,
-): Record<string, string> {
+/** Each `initialize` opens a session of its own: an agent's connections number their messages alike. */
+function sessionHeadersOf(method: string | undefined): Record<string, string> {
   if (method !== "initialize") {
-    return { ...JSON_HEADERS };
+    return JSON_HEADERS;
   }
-  const sessionId = sessions.get(serverName) ?? crypto.randomUUID();
-  sessions.set(serverName, sessionId);
-  return { ...JSON_HEADERS, "mcp-session-id": sessionId };
+  return { ...JSON_HEADERS, [SESSION_HEADER]: crypto.randomUUID() };
+}
+
+function callerOf(request: Request): SdkCaller {
+  return { session: request.headers.get(SESSION_HEADER) ?? undefined, signal: request.signal };
 }
 
 async function readPostJson(
@@ -95,9 +95,10 @@ async function readPostJson(
 async function forwardPost(
   parsed: JsonRecord,
   method: string | undefined,
-  options: { readonly state: BridgeState; readonly serverName: string; readonly signal: AbortSignal },
+  options: { readonly state: BridgeState; readonly serverName: string; readonly caller: SdkCaller },
 ): Promise<Response> {
-  const { state, serverName, signal } = options;
+  const { state, serverName, caller } = options;
+  const { signal } = caller;
   const observe = state.bridge.observeAppCall?.(serverName, parsed);
   const prepared = prepareDesktopToolCall(serverName, parsed, state.bridge.hostSessionId);
   if (prepared.kind === "refused") {
@@ -128,13 +129,13 @@ async function forwardPost(
     }
     messageToForward = withApprovedToolUseId(prepared.message, approvedToolUseIdOf(decision));
   }
-  const first = await forwardOnce(state.bridge, serverName, { message: messageToForward, signal });
+  const first = await forwardOnce(state.bridge, serverName, { message: messageToForward, caller });
   const reply = await withApprovalRetry(first, state.bridge, {
     serverName,
     message: prepared.message,
     method,
     parsed,
-    signal,
+    caller,
   });
   if (typeof reply === "string") {
     return internalErrorResponse(parsed.id, reply);
@@ -151,7 +152,7 @@ async function forwardPost(
   if (!signal.aborted) {
     observe?.(body);
   }
-  return jsonResponse(body, sessionHeadersOf(state.sessions, serverName, method));
+  return jsonResponse(body, sessionHeadersOf(method));
 }
 
 async function handlePost(request: Request, state: BridgeState, serverName: string): Promise<Response> {
@@ -166,13 +167,13 @@ async function handlePost(request: Request, state: BridgeState, serverName: stri
   const cached = cachedManifestReply(state.bridge, serverName, parsed);
   if (cached !== undefined) {
     const body = servedReplyOf(state.bridge, { serverName, rpc: parsed, reply: cached });
-    return jsonResponse(body, sessionHeadersOf(state.sessions, serverName, method));
+    return jsonResponse(body, sessionHeadersOf(method));
   }
   if (method === "tools/call" && (parsed.id === undefined || parsed.id === null)) {
     return new Response("tools/call needs a request id", { status: HTTP_BAD_REQUEST });
   }
   if (parsed.id === undefined) {
-    void state.bridge.forward(serverName, parsed).catch((error: unknown) => {
+    void state.bridge.forward(serverName, parsed, callerOf(request)).catch((error: unknown) => {
       logBridge(
         state.bridge,
         `seatd-pipe: MCP notification forward to ${serverName} failed: ${describeError(error)}`,
@@ -180,7 +181,7 @@ async function handlePost(request: Request, state: BridgeState, serverName: stri
     });
     return new Response(null, { status: HTTP_ACCEPTED });
   }
-  return await forwardPost(parsed, method, { state, serverName, signal: request.signal });
+  return await forwardPost(parsed, method, { state, serverName, caller: callerOf(request) });
 }
 
 async function safeHandlePost(request: Request, state: BridgeState, serverName: string): Promise<Response> {
@@ -219,7 +220,6 @@ function handleFetch(request: Request, state: BridgeState): Promise<Response> | 
     return new Response("not found", { status: HTTP_NOT_FOUND });
   }
   if (request.method === "DELETE") {
-    state.sessions.delete(serverName);
     return new Response(null, { status: HTTP_OK });
   }
   if (request.method === "POST") {
@@ -237,7 +237,6 @@ function startSdkMcpBridge(bridge: SdkBridgeOptions): Promise<SdkBridgeHandle> {
       process.stderr.write(`${line}\n`);
     });
   const state: BridgeState = {
-    sessions: new Map(),
     bridge,
     expectedAuthBytes: encoder.encode(`Bearer ${token}`),
     external: createExternalMcpProxy(log, bridge.observeAppCall),
@@ -253,7 +252,6 @@ function startSdkMcpBridge(bridge: SdkBridgeOptions): Promise<SdkBridgeHandle> {
     urlPrefix: `http://127.0.0.1:${server.port}/mcp`,
     token,
     resetSessions: (): void => {
-      state.sessions.clear();
       state.external.clear();
     },
     retainExternalHttp: state.external.retain,
