@@ -22,6 +22,7 @@ interface Card {
   isAgents: boolean;
 }
 function promptDetailsOf(request: Fields): {
+  readonly agent?: string;
   readonly tool?: string;
   readonly title?: string;
   readonly callFingerprint: string;
@@ -46,6 +47,7 @@ function promptDetailsOf(request: Fields): {
     "hex",
   );
   return {
+    ...(isName(request.agent_id) && { agent: request.agent_id }),
     ...(tool !== undefined && { tool }),
     ...(title !== undefined && { title }),
     callFingerprint,
@@ -138,7 +140,7 @@ class ClaudeRequests {
       input: clonedInput,
       callFingerprint: details.callFingerprint,
       id: fact.id,
-      isAgents: isName(request.agent_id),
+      isAgents: details.agent !== undefined,
     });
     return [fact];
   }

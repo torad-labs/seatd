@@ -168,6 +168,11 @@ function fromFact(effect: Effect, frame: Extract<PipeStreamV2Frame, { kind: "fac
   return confirmedReply(effect, fact);
 }
 
+/** A subagent's prompt may outlive the turn that replied, so only one of the turn's own puts its reply in doubt. */
+function isTurnWaiting({ prompts }: Effect["proof"]): boolean {
+  return prompts.some(({ agent, outcome }) => agent === undefined && outcome === undefined);
+}
+
 function confirmedReply(effect: Effect, fact: Extract<CoreFact, { name: "turnEnded" }>): string {
   const { proof } = effect;
   const { turn, contributors, unconfirmed, status, reply, detail } = fact.payload;
@@ -184,7 +189,7 @@ function confirmedReply(effect: Effect, fact: Extract<CoreFact, { name: "turnEnd
     !areAuthorized(effect, contributors) ||
     hasUnresolvedSteer(proof) ||
     unconfirmed.length > 0 ||
-    proof.prompts.some((entry) => entry.outcome === undefined) ||
+    isTurnWaiting(proof) ||
     status !== "succeeded" ||
     reply === null
   ) {

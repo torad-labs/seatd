@@ -54,6 +54,32 @@ function askForPermission(child: FakeProcess | undefined): void {
   child?.say(APPROVAL);
 }
 
+test("what a subagent asks past the turn's result keeps no turn open, so the next one is its own", async () => {
+  await inScene({ pipeSpawn: PLAN, fleetMeter: ACCEPTED }, async (scene) => {
+    const { host } = scene;
+    const { finish, latest } = launch(scene);
+    await until(() => latest()?.results === 0, "registered");
+    const [child] = host.started;
+    const agents = APPROVAL.replace('"tool_name"', '"agent_id":"a1","tool_name"');
+    host.send(`${INITIALIZE}\n${BRIEF}\n`);
+    await until(() => latest()?.isTurnOpen === true, "the first turn");
+    child?.say(agents);
+    await until(() => latest()?.approvals === 1, "the subagent asks");
+    child?.say(RESULT);
+    await until(() => latest()?.results === 1, "the first turn ended");
+    expect(latest()).toMatchObject({ isTurnOpen: false, approvals: 1 });
+    child?.say(agents.replace("ask-1", "ask-2"));
+    await until(() => latest()?.approvals === 2, "the subagent asks again, with no turn open");
+    expect(latest()).toMatchObject({ isTurnOpen: false, results: 1 });
+    host.send(`${desktopReplyLine("ask-1", "allow")}\n${desktopReplyLine("ask-2", "allow")}\n`);
+    await until(() => latest()?.approvals === 0, "both answered");
+    expect(latest()).toMatchObject({ isTurnOpen: false, results: 1 });
+    host.send(`${BRIEF.replace("brief-1", "brief-2")}\n`);
+    await until(() => latest()?.isTurnOpen === true, "the next turn");
+    expect(await finish()).toBe(0);
+  });
+});
+
 test("overlapping prompts accrue one wait across adoption; the gap before the next group is free", async () => {
   const pipeSpawn = switchPlan(PROGRAM, PLAIN_ARGS);
   const script = { pipeSpawn, fleetMeter: ACCEPTED };

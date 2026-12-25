@@ -104,6 +104,7 @@ const SHAPES: Readonly<Record<keyof CorePayloads, (p: Fields) => boolean>> = {
   promptOpened: (p: Fields): boolean =>
     prompt(p) &&
     isName(p.owner) &&
+    optional(p.agent) &&
     optional(p.delegate) &&
     optional(p.tool) &&
     optional(p.title) &&

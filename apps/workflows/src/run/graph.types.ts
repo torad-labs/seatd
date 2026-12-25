@@ -8,6 +8,8 @@ interface Prompt {
   readonly native: string;
   readonly call: string;
   readonly kind: "permission" | "question";
+  /** The subagent that asked, when it was not the agent's own turn. */
+  readonly agent?: string;
   readonly callFingerprint?: string;
   readonly title?: string;
   readonly tool?: string;

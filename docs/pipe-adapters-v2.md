@@ -85,6 +85,9 @@ wants only that can ignore the pieces. They are not flushed to disk one by one, 
 such mark. A `usage` fact may name its `model`, the `limit` of what it measures and the tokens by kind
 (`parts`).
 
+A `promptOpened` fact names the `agent` when a subagent asked. Such a prompt can stay open after its turn ended, since
+a background subagent goes on, so it neither keeps the turn open nor puts the turn's reply in doubt.
+
 A message is in one turn. A program that is lost before it did anything with it gives it back: `requeued`, also
 when it had `entered` or was `absorbed`, and its turn ends `requeued` too. The turn that runs it next answers it.
 
