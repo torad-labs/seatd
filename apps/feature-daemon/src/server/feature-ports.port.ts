@@ -134,7 +134,7 @@ export interface ServerSeats {
    */
   awaitSpawns(seat: SeatName): Promise<boolean>;
   /** Waits while a stopped seat of this name is still ending, and says whether it ended in time. */
-  untilStopped(seat: SeatName): Promise<boolean>;
+  untilStopped(seat: SeatName): Promise<boolean> | undefined;
   list(): readonly SeatSummary[];
   isAlive(seat: SeatName): boolean;
   /** True while the seat is starting or running, and not being killed: when an attach token may be minted. */

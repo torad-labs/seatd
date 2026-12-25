@@ -15,10 +15,11 @@ interface SeatWaits {
   awaitSpawns(seat: SeatName): Promise<boolean>;
   /**
    * Waits while a seat of this name that was stopped, or whose program ended, is still ending, and says whether it
-   * ended in time, so a spawn asked for right after a stop takes its place. A seat that runs is not waited for: its
+   * ended in time, so a spawn asked for right after a stop takes its place. Undefined when none is ending: the spawn
+   * then starts at once, so a stop asked for behind it finds it in flight. A seat that runs is not waited for: its
    * name is taken.
    */
-  untilStopped(seat: SeatName): Promise<boolean>;
+  untilStopped(seat: SeatName): Promise<boolean> | undefined;
 }
 
 /**
@@ -54,19 +55,19 @@ function waitUntilEnded(core: SeatCore, seat: SeatName): Promise<boolean> {
   return promise;
 }
 
-async function untilStopped(core: SeatCore, name: SeatName): Promise<boolean> {
+function untilStopped(core: SeatCore, name: SeatName): Promise<boolean> | undefined {
   const seat = seatKeyOf(core, name);
   const kind = core.deps.registry.get(seat)?.state.kind;
   if (kind === "killing" || kind === "exitedAwaitingScope") {
-    return await waitUntilEnded(core, seat);
+    return waitUntilEnded(core, seat);
   }
-  return true;
+  return undefined;
 }
 
 function seatWaits(core: SeatCore): SeatWaits {
   return {
     awaitSpawns: (seat: SeatName): Promise<boolean> => awaitSpawns(core, seat),
-    untilStopped: (seat: SeatName): Promise<boolean> => untilStopped(core, seat),
+    untilStopped: (seat: SeatName): Promise<boolean> | undefined => untilStopped(core, seat),
   };
 }
 

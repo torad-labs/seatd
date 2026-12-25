@@ -150,7 +150,8 @@ async function runPipeSpawn(context: PipeContext, args: PipeSpawnArguments): Pro
   if (!request.ok) {
     return { kind: "refused", failure: request.error };
   }
-  if (!(await seats.untilStopped(seat.value))) {
+  const stopped = seats.untilStopped(seat.value);
+  if (stopped !== undefined && !(await stopped)) {
     return { kind: "refused", failure: stillEndingFailure(seat.value) };
   }
   const launch = await launchOf(seats.pipes, args, {

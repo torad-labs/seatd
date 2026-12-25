@@ -128,7 +128,8 @@ async function runSpawn(context: SeatContext, args: SpawnArguments): Promise<Ver
     return request.reply;
   }
   const { seats } = context.features;
-  if (!(await seats.untilStopped(request.value.seat))) {
+  const stopped = seats.untilStopped(request.value.seat);
+  if (stopped !== undefined && !(await stopped)) {
     return { kind: "refused", failure: stillEndingFailure(request.value.seat) };
   }
   const spawned = await seats.spawn(request.value);
