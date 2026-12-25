@@ -120,6 +120,7 @@ function sessionDeps(edges: Edges, world: Omit<World, "running" | "stdin">): Cod
   return {
     cwd: "/workspace/project",
     prefix: CODEX_MODEL_PREFIX,
+    realFolderOf: (path: string): string => path,
     launch: parseClaudeArgs(edges.argv),
     now: () => Date.now(),
     uuid: (): string => {

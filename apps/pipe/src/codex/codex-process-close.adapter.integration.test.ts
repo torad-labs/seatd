@@ -64,7 +64,7 @@ test("closing a wedged codex subprocess escalates from SIGTERM to SIGKILL", asyn
     expect(ready?.done).toBe(false);
     started.connection?.close();
     closeCodexProcess(child, { killGraceMs: FAST_KILL_GRACE_MS });
-    await child.exited;
+    await started.connection?.exited;
     expect(child.signalCode).toBe("SIGKILL");
   } finally {
     for (const child of children) {

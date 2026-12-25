@@ -19,6 +19,7 @@ import {
  * permission kinds, never their values. Codex
  * applies none of Claude Code's permission rules, so the start-session launch rule the agy translator takes is
  * refused here too, naming its kind. Issue #135: Desktop is never told rules are in force when nothing applies them.
+ * A write of folders alone holds no rule and is applied (`codex-session-folders.service.test.ts`).
  */
 
 const RULE_TEXT = "Bash(cat /work/zq-owner/zq-notes.txt)";
@@ -154,7 +155,7 @@ test("Codex rejects permissions as a whole and names only the rejected keys, eve
     ["malformed", { permissions: SETTING_VALUE }],
   ]);
   for (const [name, notes] of [
-    ["launch", ["Codex applies none of Claude Code's permission rules.", "Permission kinds refused: ask."]],
+    ["launch", ["Codex applies none of Claude Code's permission rules", "Permission kinds refused: ask."]],
     [
       "mixed",
       [

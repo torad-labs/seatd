@@ -41,5 +41,20 @@ function flagWriteOf(settings: JsonRecord | undefined): FlagWrite | undefined {
   return { effort };
 }
 
+/** The answer to `get_settings` of a session on a program with no Ultracode: what is in effect, and that it cannot run. */
+function settingsAnswerOf(held: {
+  readonly model: string;
+  readonly effort: string | undefined;
+  readonly permissionMode: string;
+}): JsonRecord {
+  const { model, effort } = held;
+  return {
+    applied: { ...held, ultracode: false, ultracodeAvailable: false },
+    effective: { model, effortLevel: effort },
+    sources: [],
+    errors: [],
+  };
+}
+
 export type { FlagWrite };
-export { flagWriteOf };
+export { flagWriteOf, settingsAnswerOf };

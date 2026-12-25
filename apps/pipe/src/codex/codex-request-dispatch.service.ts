@@ -24,12 +24,19 @@ import {
   setCodexModel,
   setCodexPermissionMode,
   stopCodexTask,
+  writeCodexSettings,
 } from "./codex-session-commands.service.ts";
 import {
   handleInitializeCodex,
   writeCodexContext,
   writeCodexMcpStatus,
 } from "./codex-session-controls.service.ts";
+import { addCodexDirectory, setCodexCwd } from "./codex-session-folders.service.ts";
+import {
+  reconnectCodexMcpServer,
+  setCodexMcpServers,
+  toggleCodexMcpServer,
+} from "./codex-session-servers.service.ts";
 import { stopCodexTurn } from "./codex-stop.service.ts";
 
 /*
@@ -84,6 +91,12 @@ const ONCE_INITIALIZED = readerOf<CodexServedOn<"once-initialized">, Served>(
     ["mcp_status", writeCodexMcpStatus],
     ["set_model", setCodexModel],
     ["apply_flag_settings", applyCodexFlags],
+    ["get_settings", writeCodexSettings],
+    ["set_cwd", setCodexCwd],
+    ["add_directory", addCodexDirectory],
+    ["mcp_set_servers", setCodexMcpServers],
+    ["mcp_reconnect", reconnectCodexMcpServer],
+    ["mcp_toggle", toggleCodexMcpServer],
   ]),
 );
 
@@ -109,6 +122,8 @@ function serveQueued(
 ): void {
   if (isCodexServedOn(name, "once-initialized") && canServeNow(state)) {
     ONCE_INITIALIZED(name)(state, options.asked);
+    // A change may have left Codex to be restarted, which waits for whatever runs.
+    options.kick();
     return;
   }
   state.queued.push({ kind: "control", name, ...options.asked });

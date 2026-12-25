@@ -35,12 +35,7 @@ function emitTurnError(state: CodexState, uuid: string, reason: string): void {
 }
 
 async function liveForTurn(state: CodexState, uuid: string): Promise<LiveCodex | undefined> {
-  const live = await ensureLiveCodex(state, {
-    external: [],
-    sdkNames: [],
-    allNames: [],
-    manifests: new Map(),
-  });
+  const live = await ensureLiveCodex(state);
   if (live === undefined) {
     emitTurnError(state, uuid, state.unusableReason ?? "codex is unavailable");
   }

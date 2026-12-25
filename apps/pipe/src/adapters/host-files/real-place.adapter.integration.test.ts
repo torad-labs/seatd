@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { realPlaceOf } from "./real-place.adapter.ts";
+import { realFolderOf, realPlaceOf } from "./real-place.adapter.ts";
 
 /*
  * Where a path really lands, read from a real folder laid out with links: what a permission rule or a folder grant is
@@ -36,5 +36,13 @@ test("an invalid or unresolvable prefix never yields an approved place", () => {
     `${ROOT}/proj/missing/../../outside`,
   ]) {
     expect(realPlaceOf(path), path).toBeUndefined();
+  }
+});
+
+test("a folder to work in is the real one a path leads to, and nothing when no folder is there", () => {
+  expect(realFolderOf(`${ROOT}/proj/src`)).toBe(`${ROOT}/proj/src`);
+  expect(realFolderOf(`${ROOT}/proj/escape`)).toBe(`${ROOT}/outside`);
+  for (const path of [`${ROOT}/proj/src/a.ts`, `${ROOT}/proj/none`, `${ROOT}/proj/dangling`, "proj/src"]) {
+    expect(realFolderOf(path), path).toBeUndefined();
   }
 });

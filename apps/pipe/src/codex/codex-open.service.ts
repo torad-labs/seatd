@@ -1,10 +1,9 @@
 import type { JsonRecord, ParsedMcpServers, TranscriptStore } from "../acp/acp.types.ts";
 import { bridgeClientInfoOf } from "../acp/acp-client-info.policy.ts";
+import { describeError } from "../acp/acp-error.policy.ts";
 import { systemInitFrame } from "../acp/acp-frames.policy.ts";
 import { gatewayModelsNoteForServer } from "../acp/acp-gateway-models.policy.ts";
-import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { agyMcpServersOf } from "../acp/acp-mcp.policy.ts";
-import type { AppliedMcpServer } from "../acp/acp-mcp-status.types.ts";
 import { appendUserSessionTitle, lastUserSessionTitle } from "../acp/acp-session-title.service.ts";
 import { lastUuidOfTranscript } from "../acp/acp-transcript.policy.ts";
 import { createTurnDrawer } from "../acp/acp-turn.service.ts";
@@ -13,62 +12,27 @@ import { tellUntoldQueued } from "./codex-command-lifecycle.service.ts";
 import { forwardSdkToDesktop } from "./codex-events.service.ts";
 import { drainCodexIncoming } from "./codex-incoming.service.ts";
 import { codexBridgeReshapeOf } from "./codex-mcp-reshape.policy.ts";
+import { codexMcpRowsOf, isMcpChangeOwed, mcpToOpenOf, wantedMcpOf } from "./codex-mcp-servers.policy.ts";
 import { owedOnOpenOf } from "./codex-owed.policy.ts";
-import { approvalPolicyOf, type CodexSandboxMode, sandboxModeOf } from "./codex-permission.policy.ts";
+import type { CodexPlace } from "./codex-permission.policy.ts";
 import {
   CODEX_DEFAULT_CONTEXT_WINDOW,
   codexRosterOf,
   desktopCodexModelOf,
   upstreamCodexModelOf,
 } from "./codex-protocol.policy.ts";
+import {
+  answerRestartWaiters,
+  askToRestart,
+  endCodexToRestart,
+  isRestartDue,
+} from "./codex-restart.service.ts";
+import { openCodexThread } from "./codex-thread.service.ts";
 
 /*
- * Codex `app-server` startup and thread opening/resuming for `seatd-pipe --codex`.
+ * Codex `app-server` startup for `seatd-pipe --codex`, and its restart on the same thread for a change it takes only as
+ * it starts (`codex-restart.service.ts`).
  */
-
-async function openCodexThread(
-  state: CodexState,
-  connection: CodexConnection,
-  options: { readonly model: string | undefined; readonly resumeThreadId: string | undefined },
-): Promise<{
-  readonly threadId: string | undefined;
-  readonly isResumed: boolean;
-  readonly error: string | undefined;
-  readonly sandbox: CodexSandboxMode;
-}> {
-  const sandbox = sandboxModeOf(state.permissionMode);
-  const common: JsonRecord = {
-    cwd: state.deps.cwd,
-    model: options.model,
-    approvalPolicy: approvalPolicyOf(state.permissionMode),
-    sandbox,
-    ...(state.pendingGuidance !== undefined && { developerInstructions: state.pendingGuidance }),
-  };
-  if (options.resumeThreadId !== undefined) {
-    const resumed = await connection.request("thread/resume", {
-      ...common,
-      threadId: options.resumeThreadId,
-    });
-    if (resumed.kind === "result") {
-      const id = stringField(recordField(resumed.result, "thread"), "id") ?? options.resumeThreadId;
-      return { threadId: id, isResumed: true, error: undefined, sandbox };
-    }
-  }
-  const started = await connection.request("thread/start", common);
-  if (started.kind !== "result") {
-    let reason = "codex failed to start thread";
-    if (started.kind === "refused") {
-      reason = started.message;
-    }
-    return { threadId: undefined, isResumed: false, error: reason, sandbox };
-  }
-  return {
-    threadId: stringField(recordField(started.result, "thread"), "id"),
-    isResumed: false,
-    error: undefined,
-    sandbox,
-  };
-}
 
 async function publishCodexRecord(
   state: CodexState,
@@ -99,8 +63,8 @@ async function finalizeLiveCodex(
     readonly isResumed: boolean;
     readonly lastSyncedUuid: string | null | undefined;
     readonly roster: CodexRoster;
-    readonly appliedMcp: readonly AppliedMcpServer[];
-    readonly sandbox: CodexSandboxMode;
+    readonly openedMcp: Map<string, string>;
+    readonly place: CodexPlace;
   },
 ): Promise<LiveCodex> {
   const resumeId = state.resumeSessionId ?? state.deps.launch.resume;
@@ -128,7 +92,7 @@ async function finalizeLiveCodex(
   await publishCodexRecord(state, { sessionId, transcript, existing });
   const held = { agySessionId: options.threadId, lastSyncedUuid: owed.held };
   await state.deps.sessionMap?.write(sessionId, held);
-  state.appliedMcp = options.appliedMcp;
+  state.openedMcp = options.openedMcp;
   state.resumeSessionId = sessionId;
   state.resumeThreadId = options.threadId;
   const live: LiveCodex = {
@@ -139,9 +103,10 @@ async function finalizeLiveCodex(
     sessionRecord,
     drawer,
     roster: options.roster,
-    sandbox: options.sandbox,
+    place: options.place,
     unknownNoticesLogged: new Set(),
     commands: new Map(),
+    stopping: new Set(),
   };
   state.live = live;
   announceLiveCodex(state, live);
@@ -159,12 +124,12 @@ function announceLiveCodex(state: CodexState, live: LiveCodex): void {
       systemInitFrame(
         { sessionId: live.sessionId, uuid: () => state.deps.uuid() },
         {
-          cwd: state.deps.cwd,
+          cwd: state.cwd,
           model: state.currentModel,
           permissionMode: state.permissionMode,
           commands: [],
           version: state.deps.launch.version,
-          mcpServers: state.appliedMcp,
+          mcpServers: codexMcpRowsOf(state),
         },
       ),
     );
@@ -172,17 +137,10 @@ function announceLiveCodex(state: CodexState, live: LiveCodex): void {
   tellUntoldQueued(state);
 }
 
-async function prepareCodexMcp(state: CodexState, parsedMcp: ParsedMcpServers): Promise<ParsedMcpServers> {
-  let effectiveMcp = parsedMcp;
-  if (effectiveMcp.allNames.length === 0 && state.lastParsedMcp.allNames.length > 0) {
-    effectiveMcp = state.lastParsedMcp;
-  }
-  // Persist before spawning so a transient open failure never drops Desktop's MCP servers on retry.
-  state.lastParsedMcp = effectiveMcp;
-  for (const [name, manifest] of effectiveMcp.manifests.entries()) {
-    state.sdkManifests.set(name, manifest);
-  }
-  if (effectiveMcp.sdkNames.length > 0 && state.bridge === undefined) {
+/** The servers Codex is to be opened with, with the bridge Desktop's own ones are reached through running. */
+async function prepareCodexMcp(state: CodexState): Promise<ParsedMcpServers> {
+  const wanted = wantedMcpOf(state);
+  if (wanted.sdkNames.length > 0 && state.bridge === undefined) {
     state.bridge = await state.deps.startSdkBridge({
       hostSessionId: state.deps.hostSessionId,
       forward: (serverName: string, message: JsonRecord) => forwardSdkToDesktop(state, serverName, message),
@@ -194,7 +152,7 @@ async function prepareCodexMcp(state: CodexState, parsedMcp: ParsedMcpServers): 
       }),
     });
   }
-  return effectiveMcp;
+  return wanted;
 }
 
 function resolveCodexModel(state: CodexState, roster: CodexRoster): string | undefined {
@@ -214,21 +172,13 @@ function failOpen(state: CodexState, connection: CodexConnection, reason: string
   connection.close();
 }
 
-/**
- * Returns the live thread, starting `codex app-server` when there is none. A failed start is reported for this turn
- * and retried on the next, and it stops the child it started so no process or stream reader outlives the attempt.
- */
-async function ensureLiveCodex(
-  state: CodexState,
-  parsedMcp: ParsedMcpServers,
-): Promise<LiveCodex | undefined> {
-  if (state.live !== undefined) {
-    return state.live;
-  }
-  const effectiveMcp = await prepareCodexMcp(state, parsedMcp);
+async function openCodex(state: CodexState): Promise<LiveCodex | undefined> {
+  // What this Codex is given: a change made while it opens is not among it, and is owed another restart.
+  const openedMcp = mcpToOpenOf(state);
+  const mcpServers = await prepareCodexMcp(state);
   const started = await state.deps.startCodex({
     launch: state.deps.launch,
-    mcpServers: agyMcpServersOf(effectiveMcp, state.bridge),
+    mcpServers: agyMcpServersOf(mcpServers, state.bridge),
   });
   if (started.connection === undefined) {
     state.unusableReason = started.reason;
@@ -267,13 +217,56 @@ async function ensureLiveCodex(
       isResumed: opened.isResumed,
       lastSyncedUuid: mapped?.lastSyncedUuid,
       roster,
-      sandbox: opened.sandbox,
-      appliedMcp: effectiveMcp.allNames.map((name) => ({ name, status: "connected" })),
+      place: opened.place,
+      openedMcp,
     });
   } catch (error: unknown) {
     connection.close();
     throw error;
   }
+}
+
+/**
+ * Returns the live thread, starting `codex app-server` when there is none, and restarting it when a change to what it
+ * is started with is due. Called only while no turn runs. A failed start is reported for this turn and retried on the
+ * next, and it stops the child it started so no process or stream reader outlives the attempt.
+ */
+async function ensureLiveCodex(state: CodexState): Promise<LiveCodex | undefined> {
+  if (state.live !== undefined) {
+    if (!isRestartDue(state)) {
+      return state.live;
+    }
+    await endCodexToRestart(state, state.live);
+  }
+  const live = await openCodex(state);
+  if (live === undefined || !isMcpChangeOwed(state)) {
+    answerRestartWaiters(state);
+  }
+  return live;
+}
+
+/**
+ * With nothing left to run: restarts Codex if a change is due, until it holds the latest one, and otherwise asks about
+ * the commands a change waits for. With no Codex running, one is started only for a change whose answer waits for it.
+ */
+async function settleCodexRestart(state: CodexState): Promise<void> {
+  if (state.isDesktopInputClosed) {
+    return;
+  }
+  if (isRestartDue(state) && (state.live !== undefined || state.restartWaiters.length > 0)) {
+    try {
+      await ensureLiveCodex(state);
+    } catch (error: unknown) {
+      state.unusableReason = describeError(error);
+      state.deps.log(`seatd-pipe --codex: restarting codex failed: ${state.unusableReason}`);
+      answerRestartWaiters(state);
+      return;
+    }
+    await settleCodexRestart(state);
+    return;
+  }
+  askToRestart(state);
+  answerRestartWaiters(state);
 }
 
 async function codexRosterFrom(connection: CodexConnection): Promise<CodexRoster> {
@@ -284,4 +277,4 @@ async function codexRosterFrom(connection: CodexConnection): Promise<CodexRoster
   return { models: [], contextWindow: CODEX_DEFAULT_CONTEXT_WINDOW, current: undefined };
 }
 
-export { ensureLiveCodex };
+export { ensureLiveCodex, settleCodexRestart };

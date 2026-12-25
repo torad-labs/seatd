@@ -3,13 +3,16 @@ import { cardOutcomeOf } from "../acp/acp-card-decision.policy.ts";
 import { contextUsageResponse } from "../acp/acp-context-usage.policy.ts";
 import { initializedResponse, mcpStatusResponse } from "../acp/acp-control-frames.policy.ts";
 import { gatewayModelsNoteOf } from "../acp/acp-gateway-models.policy.ts";
-import { codexDeveloperInstructionsOf, desktopGuidanceOf } from "../acp/acp-guidance.policy.ts";
+import { desktopGuidanceOf } from "../acp/acp-guidance.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { leftOutServerLines, parseInitializeMcpRequest } from "../acp/acp-mcp.policy.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
 import { JSON_RPC_INTERNAL_ERROR, settleApproval } from "./codex-events.service.ts";
+import { codexMcpRowsOf } from "./codex-mcp-servers.policy.ts";
 import { ensureLiveCodex } from "./codex-open.service.ts";
 import { desktopCodexModelOf } from "./codex-protocol.policy.ts";
+import { settleRestartQuestion } from "./codex-restart.service.ts";
+import { takeCodexMcpServers } from "./codex-session-servers.service.ts";
 import { codexContextInputOf } from "./codex-usage.policy.ts";
 
 /*
@@ -27,6 +30,10 @@ function handleCodexControlResponse(state: CodexState, line: JsonRecord): void {
   const approval = state.pendingApprovals.get(requestId);
   if (approval !== undefined) {
     settleApproval(state, requestId, cardOutcomeOf(response, approval));
+    return;
+  }
+  if (requestId === state.restartQuestion) {
+    settleRestartQuestion(state, response);
     return;
   }
   const mcp = state.pendingMcp.get(requestId);
@@ -63,7 +70,7 @@ function writeCodexContext(state: CodexState, { requestId }: CodexAsked): void {
 }
 
 function writeCodexMcpStatus(state: CodexState, { requestId }: CodexAsked): void {
-  state.deps.writeLine(mcpStatusResponse(requestId, state.appliedMcp));
+  state.deps.writeLine(mcpStatusResponse(requestId, codexMcpRowsOf(state)));
 }
 
 function describeError(error: unknown): string {
@@ -86,21 +93,17 @@ async function handleInitializeCodex(state: CodexState, { requestId, request }: 
     });
     state.gatewayModelsNote = gatewayModelsNoteOf(ids);
   }
-  const instructions = codexDeveloperInstructionsOf({
-    desktopGuidance: desktopGuidanceOf(request),
-    sdkServerNames: parsed.sdkNames,
-    gatewayModelsNote: state.gatewayModelsNote,
-  });
-  if (instructions !== undefined && state.live === undefined) {
-    state.pendingGuidance = instructions;
+  if (state.live === undefined) {
+    state.desktopGuidance = desktopGuidanceOf(request);
+    takeCodexMcpServers(state, parsed);
   }
-  const live = await ensureLiveCodex(state, parsed);
+  const live = await ensureLiveCodex(state);
   state.deps.writeLine(
     initializedResponse(requestId, {
       commands: [],
       roster: live?.roster,
       prefix: state.deps.prefix,
-      hasAppliedMcp: state.appliedMcp.length > 0,
+      hasAppliedMcp: state.openedMcp.size > 0,
       version: state.deps.launch.version,
       permissionMode: state.permissionMode,
       pid: state.deps.pid,

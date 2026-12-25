@@ -84,7 +84,7 @@ function startItem(line: LiveLine): void {
   }
 }
 
-function finishItem(line: LiveLine): void {
+function finishItem(state: CodexLineState, line: LiveLine): void {
   const entry = itemOf(line);
   const id = stringField(entry, "id");
   const shown = itemShownOf(entry);
@@ -93,6 +93,8 @@ function finishItem(line: LiveLine): void {
   }
   const done = shown.resultOf(entry);
   if (endCommand(line.live, id, done)) {
+    // A restart may have waited for the command to end (`codex-restart.service.ts`).
+    state.wake();
     return;
   }
   let status = "completed";
@@ -203,7 +205,7 @@ const HANDLERS = readerOf<NoticeDecision["kind"], Handler>(
         if (itemShownOf(itemOf(line)).kind === "compaction") {
           return compactionOf(state, line, "item");
         }
-        finishItem(line);
+        finishItem(state, line);
         return undefined;
       },
     ],
@@ -294,6 +296,8 @@ function drainCodexIncoming(state: CodexState, connection: CodexConnection): voi
       state.deps.log(`seatd-pipe --codex: incoming stream failed: ${describeError(error)}`);
     }
     detachDeadCodexSession(state, connection);
+    // What it ran ended with it, so a question about ending that has nothing left to ask.
+    state.wake();
   })().catch((error: unknown) => {
     state.deps.log(`seatd-pipe --codex: incoming drain failed: ${describeError(error)}`);
     detachDeadCodexSession(state, connection);

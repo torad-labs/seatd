@@ -13,6 +13,7 @@ import { fetchGatewayModelIds } from "../acp/acp-gateway-models.adapter.ts";
 import { startSdkMcpBridge } from "../acp/acp-mcp-bridge.adapter.ts";
 import { createSessionRecordStore } from "../acp/acp-session-record.adapter.ts";
 import { resolveFallbackClaudeVersion } from "../acp/acp-version.adapter.ts";
+import { realFolderOf } from "../adapters/host-files/real-place.adapter.ts";
 import { stripChildCredentials } from "../child-credentials.policy.ts";
 import { hostProcesses, signalsOver } from "../composition/platform.ts";
 import type { CodexConnection, CodexSessionDeps, CodexStartOptions } from "./codex.types.ts";
@@ -178,6 +179,7 @@ function sessionDeps(
   options.resources.record = files.record;
   return {
     cwd,
+    home: Bun.env.HOME,
     prefix: bridge.prefix,
     launch,
     pid: process.pid,
@@ -189,6 +191,7 @@ function sessionDeps(
       process.stdout.write(`${JSON.stringify(line)}\n`);
     },
     log: writeCodexStderr,
+    realFolderOf,
     startCodex: (start: CodexStartOptions): ReturnType<CodexSessionDeps["startCodex"]> => {
       if (options.signal.aborted) {
         return Promise.resolve({ connection: undefined, reason: "codex bridge is stopping" });

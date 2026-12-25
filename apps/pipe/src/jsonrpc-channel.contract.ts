@@ -34,7 +34,7 @@ const FLOOD = 1000;
 const UNREAD_FLOOD = 10_000;
 
 interface ChannelWorld {
-  readonly connection: CodexRpc;
+  readonly connection: Omit<CodexRpc, "exited">;
   readonly child: JsonRpcChild;
 }
 

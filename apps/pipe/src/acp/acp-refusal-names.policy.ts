@@ -83,14 +83,14 @@ function settingsRefusalOf(settings: unknown): string {
 }
 
 /**
- * The refusal of a permissions write a session applies none of, naming its permission kinds and any other keys,
- * never a rule or a folder. `agent` names the program the sentence about Claude Code's rules speaks of.
+ * The refusal of a permissions write by a session that applies no rule, naming its permission kinds and any other keys,
+ * never a rule or a folder, and that folders sent without rules are applied. `agent` names the program the sentence about Claude Code's rules speaks of.
  */
 function unappliedPermissionsRefusalOf(settings: unknown, agent: string): string {
   const parts = [
     PERMISSIONS_REFUSAL,
     `${NOTHING_APPLIED}.`,
-    `${agent} applies none of Claude Code's permission rules.`,
+    `${agent} applies none of Claude Code's permission rules; send folders (additionalDirectories) without rules.`,
   ];
   if (!isJsonRecord(settings)) {
     parts.push("The write's settings were not an object.");

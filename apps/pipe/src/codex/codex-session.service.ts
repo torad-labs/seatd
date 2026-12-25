@@ -5,11 +5,13 @@ import { controlError } from "../acp/acp-control-frames.policy.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
 import { translatorInput } from "../acp/acp-input-admission.service.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
+import { normalPathOf } from "../acp/acp-permission-scope.policy.ts";
 import { messageTextOf } from "../acp/acp-transcript.policy.ts";
 import type { CodexSessionDeps, CodexState, QueuedCodexAction } from "./codex.types.ts";
 import { tellCodexCommandLifecycle } from "./codex-command-lifecycle.service.ts";
 import { dropApprovals, settlePendingMcp } from "./codex-events.service.ts";
 import { stopRunningTurn } from "./codex-interrupt.service.ts";
+import { settleCodexRestart } from "./codex-open.service.ts";
 import { CODEX_DEFAULT_CONTEXT_WINDOW } from "./codex-protocol.policy.ts";
 import { dispatchCodexControl, serveQueuedCodexControl } from "./codex-request-dispatch.service.ts";
 import { sendCodexMessageNowByUuid } from "./codex-send-now.service.ts";
@@ -98,10 +100,21 @@ async function runQueuedCodexAction(state: CodexState, next: QueuedCodexAction):
 async function runNextCodexAction(state: CodexState): Promise<void> {
   const next = state.queued.shift();
   if (next === undefined) {
+    await settleCodexRestart(state);
     return;
   }
   await runQueuedCodexAction(state, next);
   await runNextCodexAction(state);
+}
+
+/** The folders the session was started with besides its own (`--add-dir`); a relative one is within its own. */
+function addedFoldersOf({ cwd, launch }: CodexSessionDeps): readonly string[] {
+  return launch.addDirs.map((folder) => {
+    if (folder.startsWith("/")) {
+      return normalPathOf(folder);
+    }
+    return normalPathOf(`${cwd}/${folder}`);
+  });
 }
 
 function createCodexState(deps: CodexSessionDeps): CodexState {
@@ -117,8 +130,15 @@ function createCodexState(deps: CodexSessionDeps): CodexState {
     live: undefined,
     unusableReason: undefined,
     bridge: undefined,
-    appliedMcp: [],
-    lastParsedMcp: { external: [], sdkNames: [], allNames: [], manifests: new Map() },
+    mcpServers: { external: [], sdkNames: [], allNames: [], manifests: new Map() },
+    mcpOff: new Set(),
+    openedMcp: new Map(),
+    restartWaiters: [],
+    restartQuestion: undefined,
+    restartChoice: undefined,
+    cwd: deps.cwd,
+    addedFolders: addedFoldersOf(deps),
+    permissionFolders: [],
     resumeSessionId: deps.launch.resume,
     resumeThreadId: undefined,
     hasEmittedSystemInit: false,
@@ -128,7 +148,7 @@ function createCodexState(deps: CodexSessionDeps): CodexState {
     effort: deps.launch.effort,
     permissionMode: deps.launch.permissionMode,
     pendingHandoff: undefined,
-    pendingGuidance: undefined,
+    desktopGuidance: undefined,
     stoppedAhead: [],
     stoppedUnrecorded: [],
     gatewayModelsNote: undefined,
@@ -143,6 +163,7 @@ function createCodexState(deps: CodexSessionDeps): CodexState {
     isTurnRunning: false,
     isDesktopInputClosed: false,
     isClosed: false,
+    wake: (): void => undefined,
   };
 }
 
@@ -207,6 +228,7 @@ async function runCodexSession(deps: CodexSessionDeps, inputLines: AsyncIterable
       }
     });
   };
+  state.wake = kick;
   try {
     // The record exists before Codex answers initialize, so the daemon can find this process meanwhile.
     await state.sessionRecord.write({ isBusy: false, sessionId: state.earlySessionId });

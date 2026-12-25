@@ -405,8 +405,9 @@ before changing the table.
 The Codex translator decides the same names in a table of its own
 (`codex-request-decisions.policy.ts`), so a name Desktop gains does not build until both
 translators decide it. A request is served at once (Stop, Send now, withdrawal, tasks, mode,
-usage, version, checkpoints), at once once `initialize` is answered (context, MCP status, model,
-effort), in its place in the queue (`initialize`, rename) or by the drain; anything else is refused
+usage, version, checkpoints), at once once `initialize` is answered (context, connectors, folders,
+model, effort, settings), in its place in the queue (`initialize`, rename) or by the drain; anything
+else is refused
 at once or answered done. Codex runs one message at a time, so a message sent during a turn waits
 for that turn; a request waits only when it is queued, and then holds the messages sent after it
 until it is answered. Send now, and a message sent at priority "now", is decided by
@@ -428,6 +429,22 @@ running Stop changes nothing. Until the stop a Send now owes is sent, which is o
 turn, withdrawing the message it was pressed for takes it back. The ast-grep rule
 `codex-requests-by-table` refuses the word `subtype` in code anywhere in `apps/pipe/src/codex/`
 except in `codexRequestNameOf` and the check of Desktop's answers to the session's own questions.
+
+A Codex session takes changes to its folders and connectors while it runs. Codex takes a folder
+with a turn, so a moved working folder (`set_cwd`), one more folder (`add_directory`, or
+`--add-dir` at launch) and the folders of a permissions write go out with the next `turn/start`,
+once, as a permission mode's sandbox does (`codex-session-folders.service.ts`). The transcript
+stays where the session began. Codex takes its MCP servers only as launch flags, so
+`mcp_set_servers`, `mcp_reconnect` and `mcp_toggle` change what the session holds and Codex is
+restarted on the same thread (`codex-restart.service.ts`). What it is owed is the difference
+between the servers held and those the running Codex was opened with
+(`codex-mcp-servers.policy.ts`), so the same list sent again restarts nothing. It is never
+restarted during a turn: the change is answered at once, `mcp_status` shows the server
+`pending`, and Codex restarts when the turn ends. Codex lets one process have a thread, so the
+new Codex is opened only once the old one has gone, and a command left running would end with
+it. Then the change waits for the command to end, and the person is asked once, as an
+`AskUserQuestion`, whether to end it and restart now. A change that can be made at once is
+answered when the new Codex is open, or with why it could not be.
 
 For MCP Apps, a Gemini session advertises page reads and UI metadata in both initializations; a
 Codex session does not. Only a tool listed on the session's active SDK or opted-in HTTP route can
