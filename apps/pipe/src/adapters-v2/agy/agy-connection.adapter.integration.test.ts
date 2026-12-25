@@ -4,6 +4,7 @@ import { runtimeEnvOf } from "../../acp/_acp-reconnect-scene.ts";
 import { createAgyChildren } from "../../acp/acp-agy-children.adapter.ts";
 import { createTranslatorAgyState } from "../../acp/acp-agy-state.adapter.ts";
 import { createConnectionWitnesses } from "../../acp/acp-connection-witnesses.adapter.ts";
+import { describeError } from "../../acp/acp-error.policy.ts";
 import { launchBindingsOf } from "../../acp/acp-launch-bindings.adapter.ts";
 import type { AgyConnection, AgyPrompt } from "../../acp/agy-connection.types.ts";
 import { createAgyConnection } from "./agy-connection.adapter.ts";
@@ -88,5 +89,6 @@ test("an agy that ends without a word is not said to have written what the one b
 test("an agy killed as it lists its models is said to have been killed", async () => {
   const { root, binary } = await agyThat("echo 'Fetching available models...'; kill -9 $$");
   const read = agyRosterReader({ binary, env: runtimeEnvOf(root), children, log: (): void => undefined });
-  await expect(read()).rejects.toThrow(KILLED);
+  // Not through `.rejects`, which can hang the cases that run beside it (oven-sh/bun#45365); remove when Bun > 1.4.5.
+  expect(await read().then(() => "it listed its models", describeError)).toContain(KILLED);
 });
