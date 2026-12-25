@@ -118,14 +118,17 @@ export function runScopeStop(
     });
     return "failed";
   };
-  // Answered in the step the stop settles in, unless that leaves the leader to be ended too.
+  // Answered in the step the stop settles in, unless that leaves the leader to be ended too. For a seat with no scope
+  // nothing was stopped yet, so its leader is ended unless its recorded life has: that no process is seen with its pid
+  // proves less than its own handle does.
   const settle = async (outcome: ScopeStopOutcome): Promise<ScopeStopOutcome> => {
     const placed = leaderLeftBy(generation, { scope: stop.scope, outcome });
-    if (placed === undefined) {
+    const isBareLeaderLeft = stop.scope === undefined && leaderToStop(generation) !== undefined;
+    if (placed === undefined && !isBareLeaderLeft) {
       return answer(outcome);
     }
     try {
-      return answer(await endLeaderLeft(generation, stop.scope, placed));
+      return answer(await endLeaderLeft(generation, stop.scope, placed ?? "unknown"));
     } catch (error) {
       return threw(error);
     }
