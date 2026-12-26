@@ -151,7 +151,8 @@ function takeInput(lanes: Lanes, seat: SeatName, ask: PipeAsk): Promise<Result<P
     return Promise.resolve(ok(EMPTY_INPUT));
   }
   lanes.nextAsk.settle(seat, true);
-  if (handleAck(lanes, seat, ask) || ask.connectionLost?.aborted === true) {
+  const isAnsweredAtOnce = handleAck(lanes, seat, ask) || ask.connectionLost?.aborted === true;
+  if (isAnsweredAtOnce || lanes.deps.quiesced.aborted) {
     return Promise.resolve(ok(EMPTY_INPUT));
   }
   const immediate = nextImmediateInput(lanes, seat, ask);

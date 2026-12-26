@@ -61,7 +61,9 @@ flowchart LR
   under its token and scope, is answered with the plan it runs (`PipeLaunches.again`, which checks that a new pid is
   the seat's process), so a wrapper whose `identify` hears the new name after a lost connection keeps the seat as it is.
   Such a re-registration launches nothing, so the admission a stopping daemon closes does not refuse it (a verb's
-  `launchesSeat` judges each call). The stored rename is marked as a pipe seat's: the next daemon's takeover leaves
+  `launchesSeat` judges each call). A quiesced daemon refuses the launcher's asks too, but takes its word on a line or a
+  command it was handed before (`endsHandedWork`), so a message it handed back is offered by the next daemon and is not
+  told as one that may have gone in. The stored rename is marked as a pipe seat's: the next daemon's takeover leaves
   it waiting while the episode's process still runs, and drops it otherwise; the episode a
   re-registration opens takes it up again when it continues the renamed process (`seat-pipe-names.service.ts`); any
   other episode under the launch name drops it.

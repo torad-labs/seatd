@@ -33,6 +33,11 @@ export interface VerbHandler<Arguments, Answer> {
    * no launch.
    */
   launchesSeat(args: Arguments): boolean;
+  /**
+   * Whether this call says what became of something the daemon handed its caller before it quiesced. The quiesce waits
+   * for that word, so it is still taken then, where every other call is refused.
+   */
+  endsHandedWork(args: Arguments): boolean;
   run(call: VerbCall<Arguments>): Promise<Answer>;
 }
 
@@ -64,10 +69,12 @@ export function handlerOf<Ports, Arguments, Answer>(
     run(context: VerbContext<Ports>, args: Arguments): Promise<Answer>;
     /** True for a verb every call of which launches, or the test of each call's arguments. Absent, none launches. */
     readonly isSeatLaunch?: boolean | ((features: Ports, args: Arguments) => boolean);
+    endsHandedWork?(args: Arguments): boolean;
   },
 ): VerbHandler<Arguments, Answer> {
   const { isSeatLaunch } = verb;
   return {
+    endsHandedWork: (args: Arguments): boolean => verb.endsHandedWork?.(args) === true,
     launchesSeat: (args: Arguments): boolean => {
       if (typeof isSeatLaunch === "function") {
         return isSeatLaunch(features, args);
@@ -90,6 +97,7 @@ export function waitingHandlerOf<Ports, Arguments, Answer>(
   return {
     [CONNECTION_LIFETIME]: true,
     launchesSeat: (): boolean => false,
+    endsHandedWork: (): boolean => false,
     run: (call: VerbCall<Arguments>): Promise<Answer> =>
       verb.run({ features, principal: call.principal, connectionLost: call.connectionLost }, call.args),
   };

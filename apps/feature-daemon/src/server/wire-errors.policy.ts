@@ -53,7 +53,7 @@ export function guardFailure(violation: GuardViolation, verb: string): WireFailu
   return { code: "MALFORMED", reason: guardReasonOf(violation, verb) };
 }
 
-/** Every other verb is refused while quiesced (`server/Dispatch.kt:60`). */
+/** Every other verb is refused while quiesced (`server/Dispatch.kt:60`), but for word of handed work (`VerbHandler`). */
 export function quiesceGateFailure(): WireFailure {
   return { code: "BACKEND_DENIED", reason: REFUSAL_REASON.quiesced };
 }

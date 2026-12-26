@@ -274,6 +274,10 @@ export function pipeVerbs(features: PipeVerbPorts): PipeVerbs {
         !isRegisteringHeld(ports.seats.pipes, args),
     }),
     pipeReport: handlerOf(features, { run: runPipeReport }),
-    pipeInput: handlerOf(features, { run: runPipeInput }),
+    pipeInput: handlerOf(features, {
+      run: runPipeInput,
+      endsHandedWork: ({ written, unwritten, controlResult }: PipeInputArguments): boolean =>
+        written !== undefined || unwritten !== undefined || controlResult !== undefined,
+    }),
   };
 }
