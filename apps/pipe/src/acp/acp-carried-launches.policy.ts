@@ -253,7 +253,7 @@ const UNRESOLVED_WORDS: Readonly<Record<UnresolvedReason, string>> = {
   unidentified: "State unknown: its launch was not recorded, so it could not be verified.",
   ambiguous: "State unknown: more than one launch claims it, so it could not be verified.",
   unverified: "State unknown: it could not be verified whether this command still runs.",
-  historyLost: "State unknown: what an earlier Stop did to it was lost, so it is not stopped again.",
+  historyLost: "State unknown: what an earlier Stop did to it was lost.",
 };
 
 function unresolvedWordsOf(reason: UnresolvedReason): string {

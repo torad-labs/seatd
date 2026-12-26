@@ -16,11 +16,12 @@ import { describeError } from "./acp-error.policy.ts";
 
 /*
  * The mark a command stop leaves on a launch (`acp-command-stop.adapter.ts`), in the launch witness's own folder. Stop
- * alone sends a command SIGTERM at most once; the person is asked before anything more is sent. The connection that sent it may be gone when Stop is pressed again (its `agy`
- * was lost, or its translator ended and another took the folder over), so what was done is read from the folder, not
- * from the connection's memory. The mark is written as an intent before the signal and completed after it: a
- * translator that dies between the two leaves an intent, which says the signal may have been sent. Any mark, and a
- * mark that cannot be read, means a press of Stop only watches the launch from then on, until the person says more. It names the launch by its token alone.
+ * alone sends a command SIGTERM at most once; the person is asked before anything more is sent. The connection that
+ * sent it may be gone when Stop is pressed again (its `agy` was lost, or its translator ended and another took the
+ * folder over), so what was done is read from the folder, not from the connection's memory. The mark is written as an
+ * intent before the signal and completed after it: a translator that dies between the two leaves an intent, which says
+ * the signal may have been sent. Any mark, and a mark that cannot be read, means a press of Stop only watches the
+ * launch from then on, until the person says more. It names the launch by its token alone.
  *
  * That no stop was ever begun on a launch is something the folder says too, and never something a missing mark says.
  * A launch has a record of it from the moment its hook announced it (`unsignalled/<token>`,

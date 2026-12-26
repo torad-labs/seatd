@@ -1,3 +1,4 @@
+import { carriedLabelOf } from "./acp-carried-launches.policy.ts";
 import { descriptionOf, endRow, relist, viewOf } from "./acp-carried-launches.service.ts";
 import { type CommandStopped, finishCommandStop, type OtherWay } from "./acp-command-stop-ask.service.ts";
 import { describeError } from "./acp-error.policy.ts";
@@ -93,11 +94,10 @@ async function endOnceSeen(
   }
 }
 
-/** What a Stop answers for a row this translator does not hold, by where the row was found; none when nowhere. */
-const UNHELD: Readonly<Record<RowPlace, StopVerdict | undefined>> = {
+/** What a Stop answers for a row this translator may not act on, by where the row was found; none when nowhere. */
+const UNHELD: Readonly<Record<Exclude<RowPlace, "unversioned">, StopVerdict | undefined>> = {
   absent: undefined,
   elsewhere: { owner: "none", outcome: "held_elsewhere" },
-  unversioned: { owner: "command", outcome: "unversioned" },
   unread: { owner: "none", outcome: "unread" },
 };
 
@@ -138,7 +138,7 @@ async function stopCarriedRow(state: AcpSessionState, asked: CarriedAsk): Promis
     const made = await finishCommandStop(state, result, {
       key: row.rowId,
       description: descriptionOf(row),
-      otherWay: otherWayOf(state, row),
+      otherWay: otherWayOf(state, descriptionOf(row)),
       stop: async (again: StopSignal): Promise<CommandStopResult> =>
         (await port.stop(row.rowId, again)) ?? LET_GO,
       relist: (): void => relist(state, port),
@@ -154,16 +154,37 @@ async function stopCarriedRow(state: AcpSessionState, asked: CarriedAsk): Promis
 }
 
 /** Only `agy` can be asked to end a command that outlived its connection and that seatd-pipe may not signal. */
-function otherWayOf(state: AcpSessionState, row: CarriedRow): OtherWay {
+function otherWayOf(state: AcpSessionState, description: string): OtherWay {
   return {
     label: "Have Gemini end it",
     description: "Gemini is told that you stopped it and looks for its processes to end",
     outcome: "asked",
     make: (): Promise<boolean> => {
-      tellAgyToEnd(state, endingCommand(descriptionOf(row)));
+      tellAgyToEnd(state, endingCommand(description));
       return Promise.resolve(false);
     },
   };
+}
+
+/** A Stop of a row whose record is no record of this build's: nothing of its command is known, so the person is asked. */
+async function stopUnversionedRow(
+  state: AcpSessionState,
+  port: CarriedLaunches,
+  rowId: string,
+): Promise<StopVerdict> {
+  const description = carriedLabelOf(rowId);
+  const { outcome } = await finishCommandStop(
+    state,
+    { outcome: "unversioned" },
+    {
+      key: rowId,
+      description,
+      otherWay: otherWayOf(state, description),
+      stop: (): Promise<CommandStopResult> => Promise.resolve(LET_GO),
+      relist: (): void => relist(state, port),
+    },
+  );
+  return { owner: "command", outcome };
 }
 
 /**
@@ -175,7 +196,13 @@ async function answerUnheld(
   port: CarriedLaunches,
   asked: CarriedAsk,
 ): Promise<boolean> {
-  const verdict = UNHELD[await port.whereIs(asked.rowId)];
+  const place = await port.whereIs(asked.rowId);
+  let verdict: StopVerdict | undefined;
+  if (place === "unversioned") {
+    verdict = await stopUnversionedRow(state, port, asked.rowId);
+  } else {
+    verdict = UNHELD[place];
+  }
   if (verdict === undefined || state.isClosed) {
     return false;
   }
