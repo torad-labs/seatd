@@ -10,7 +10,8 @@ import { replyTailOf, textPastStep } from "./acp-turn-reply.policy.ts";
  *   said since its last call; `agy` gone clears it the same way (`detachLiveWakeup`);
  * - a step read at rest consumes it (`pastRecentTurn`): a step of words among it is passed over and leaves what was
  *   awaited past them, and any other step, a step of no words included, leaves nothing awaited;
- * - a turn of `agy`'s own that its reply ends records what it said since its last call, or that reply's words.
+ * - a turn of `agy`'s own that its reply ends records what it said since its last call, or that reply's words; one
+ *   that anything else ends, quiet included, records what it said since its last call (`closeSelfTurn`).
  * A person's turn ends at its result and the next begins at its first prompt, each where the trace has it, so a queued
  * turn that begins in the same operation the last one ended starts from its own words alone.
  */
@@ -89,18 +90,25 @@ function onCall(watch: RecordWatch): void {
   }
 }
 
-/** A person's turn begins or ends at `event`, as Desktop is shown (`desktopViewOf`), if it does. */
+/** A turn begins or ends at `event`, as Desktop is shown (`desktopViewOf`), if one does. */
 function onTurnEdge(watch: RecordWatch, event: TraceEvent): void {
   if (event.kind === "prompt" && event.message !== undefined && !watch.isPersonTurnOpen) {
     restart(watch.dedup, watch.isOwnTurnOpen);
     watch.isPersonTurnOpen = true;
     return;
   }
-  if (event.kind !== "frame" || !watch.isPersonTurnOpen) {
+  if (event.kind !== "frame") {
     return;
   }
   const result = resultOf(event.line);
-  if (result !== undefined && result.uuid !== null) {
+  if (result === undefined) {
+    return;
+  }
+  if (!watch.isPersonTurnOpen) {
+    // A turn of `agy`'s own ended. What its reply step recorded already (`readAtRest`) is said no more.
+    append(watch.dedup, watch.dedup.ownText);
+    watch.dedup.ownText = "";
+  } else if (result.uuid !== null) {
     endPersonTurn(watch.dedup);
     watch.isPersonTurnOpen = false;
   }
