@@ -67,7 +67,10 @@ async function hookEdgesOf(
     log: options.log,
     resolve: options.resolve,
   });
-  const startAgy: AcpSessionDeps["startAgy"] = ({ hookEnv, isAside }) => {
+  const startAgy: AcpSessionDeps["startAgy"] = ({
+    hookEnv,
+    isAside,
+  }: Parameters<AcpSessionDeps["startAgy"]>[0]) => {
     // One environment for the witness and the `agy` it watches: its shims resolve the shells that `agy`'s PATH finds.
     const childEnv = childEnvWith(env, hookEnv);
     const witness = options.witnesses.start(childEnv);

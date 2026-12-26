@@ -78,25 +78,48 @@ async function resisting(
   }, options);
 }
 
+/** What Desktop was told of a Stop the person had not decided when Desktop would wait no longer. */
+interface Undecided {
+  readonly before: JsonRecord | undefined;
+  readonly after: JsonRecord | undefined;
+  /** The rows listed from the reply on. */
+  readonly listed: readonly string[];
+  readonly isAsked: boolean;
+  readonly ends: readonly unknown[];
+}
+
+/** Desktop ends the row on success, so it is listed again after the reply; the person is still asked. */
+function stillAsked(row: string): Undecided {
+  return {
+    before: undefined,
+    after: expect.objectContaining({ subtype: "success" }),
+    listed: expect.arrayContaining([row]),
+    isAsked: true,
+    ends: [],
+  };
+}
+
 /** A second Stop of the row whose question the person leaves open until Desktop's wait has nearly run out. */
-async function undecided(world: SessionScene, row: string, wait: DesktopWait): Promise<void> {
+async function undecided(world: SessionScene, row: string, wait: DesktopWait): Promise<Undecided> {
   await world.stop(row, "stop-1");
   world.send(stopLine("stop-2", row));
   await waitUntil(() => openStopQuestion(world.emitted) !== undefined, "the question");
-  expect(replied(world, "stop-2")).toBeUndefined();
+  const before = replied(world, "stop-2");
   wait.nearlyRunOut();
-  expect(replied(world, "stop-2")).toMatchObject({ subtype: "success" });
-  // Desktop ends the row on success: it is listed again after the reply, and the person is still asked.
   const answeredAt = world.emitted.findIndex((line) => repliesTo([line], "stop-2").length > 0);
-  expect(listedRowsOf(world.emitted.slice(answeredAt))).toContain(row);
-  expect(openStopQuestion(world.emitted)).toBeDefined();
-  expect(world.ends(STEP)).toEqual([]);
+  return {
+    before,
+    after: replied(world, "stop-2"),
+    listed: listedRowsOf(world.emitted.slice(answeredAt)),
+    isAsked: openStopQuestion(world.emitted) !== undefined,
+    ends: world.ends(STEP),
+  };
 }
 
 test("a person who takes longer than Desktop waits still has the command ended by force once they choose that, and the Stop is answered once", async () => {
   const wait = desktopWait();
   await resisting(async (world, { row, pid, beside }) => {
-    await undecided(world, row, wait);
+    expect(await undecided(world, row, wait)).toEqual(stillAsked(row));
     expect(isProcessRunning(pid)).toBe(true);
     answerStopQuestion(world, NOW);
     await waitUntil(() => world.ends(STEP).length > 0, "the row's end");
@@ -111,7 +134,7 @@ test("a person who takes longer than Desktop waits still has the command ended b
 test("a person who takes longer than Desktop waits and then leaves the command running keeps it, with its row listed", async () => {
   const wait = desktopWait();
   await resisting(async (world, { row, pid, terms }) => {
-    await undecided(world, row, wait);
+    expect(await undecided(world, row, wait)).toEqual(stillAsked(row));
     answerStopQuestion(world, LEAVE);
     await waitUntil(
       () => world.logs.some((line) => line.includes("stop_task settled") && line.includes("outcome=left")),

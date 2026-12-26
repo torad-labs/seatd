@@ -2,10 +2,11 @@ import { messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
 import { isGroupAlive } from "./_acp-job-probe.adapter.ts";
 import { type End, endEach } from "./_acp-owned-processes.ts";
 import { openWorld, type ProductWorld, type WorldOptions } from "./_acp-product-world.adapter.ts";
+import { answerToCard } from "./_acp-stop-cards.ts";
 import { endsOf, isSuccess, replyTo, resultsIn, type StopReply, stopReplyOf } from "./_acp-stop-frames.ts";
 import { stopOutcomeIn } from "./_acp-stop-outcome.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
  * One Desktop session on Gemini as a product test drives it (`acp-stop-product*.integration.test.ts`): Desktop's
@@ -180,63 +181,6 @@ async function conversationOf(session: Session): Promise<string> {
   return stringField(await agyState(session), "conversation") ?? "";
 }
 
-/**
- * What the person picks on the launcher's own card about a change that would end what still runs: its last choice,
- * which makes the change now. An ordinary call's input asks nothing.
- */
-function picksIn(input: JsonRecord): JsonRecord {
-  const picked = arrayField(input, "questions")
-    .filter(isJsonRecord)
-    .map((asked) => {
-      const now = arrayField(asked, "options").filter(isJsonRecord).at(-1);
-      return [stringField(asked, "question") ?? "", stringField(now, "label") ?? ""] as const;
-    });
-  if (picked.length === 0) {
-    return input;
-  }
-  return { ...input, answers: Object.fromEntries(picked) };
-}
-
-/** The choice that tells a card asking what is to happen to a command a Stop did not end. */
-const LEAVE = "Leave it running";
-
-/** Whether the card asks what is to happen to a command a Stop did not end. */
-function isStopQuestion(input: JsonRecord): boolean {
-  return arrayField(input, "questions")
-    .filter(isJsonRecord)
-    .flatMap((asked) => arrayField(asked, "options"))
-    .some((option) => isJsonRecord(option) && option.label === LEAVE);
-}
-
-/** Their answer to a card. A Stop's question they close with no choice, so it comes to what the Stop found. */
-function decisionOn(input: JsonRecord): JsonRecord {
-  if (isStopQuestion(input)) {
-    return { behavior: "deny", message: "Skipped." };
-  }
-  return { behavior: "allow", updatedInput: picksIn(input) };
-}
-
-/** The person allows every call Desktop asks about, once, and has a change made now. */
-function allow(session: Session, frame: JsonRecord): void {
-  const request = recordField(frame, "request");
-  if (frame.type !== "control_request" || request?.subtype !== "can_use_tool") {
-    return;
-  }
-  session.world.send(
-    wireObject([
-      ["type", "control_response"],
-      [
-        "response",
-        wireObject([
-          ["subtype", "success"],
-          ["request_id", stringField(frame, "request_id") ?? ""],
-          ["response", decisionOn(recordField(request, "input") ?? {})],
-        ]),
-      ],
-    ]),
-  );
-}
-
 /** Opens the session as Desktop does and gives `agy` the person's first message, which it holds. */
 async function openSession(ends: End[], options: WorldOptions = {}): Promise<Session> {
   const world = await openWorld(ends, options);
@@ -252,7 +196,10 @@ async function openSession(ends: End[], options: WorldOptions = {}): Promise<Ses
   };
   world.observe((frame: JsonRecord): void => {
     witness(session, frame);
-    allow(session, frame);
+    const picked = answerToCard(frame);
+    if (picked !== undefined) {
+      world.send(picked);
+    }
   });
   await control(session, { subtype: "initialize", sdkMcpServers: [], mcpServers: {} });
   await say(session, "Start the work.");

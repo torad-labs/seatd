@@ -152,7 +152,7 @@ function stopOnceNamed(state: AcpSessionState, stop: SubagentRowStop): Promise<v
 /** Answers the Stop with what it came to, or as still being carried out once Desktop would wait no longer. */
 async function answerInTime(state: AcpSessionState, stop: RowStop, made: Promise<AgyStop>): Promise<void> {
   const limit = waitOnTimer(timerOf(state.deps), ANSWER_WITHIN_MS);
-  const outcome = await Promise.race([made, limit.done.then((): AgyStop => "pending")]);
+  const outcome = await Promise.race([made, limit.done.then((): "pending" => "pending")]);
   limit.cancel();
   answerStop(state, stop, { owner: "subagent", outcome });
 }

@@ -2,7 +2,7 @@ import type { WakeupTranscriptStep } from "../../acp/acp.types.ts";
 import { describeError } from "../../acp/acp-error.policy.ts";
 import type { AgySettings } from "../../acp/agy-connection.types.ts";
 import { AgyHandOver } from "./agy-hand-over.service.ts";
-import { GOES_ON, LETS_END, STOPPED, stoppedAnswerOf } from "./agy-hook-answers.policy.ts";
+import { STOPPED, stoppedAnswerOf } from "./agy-hook-answers.policy.ts";
 import type {
   AgyDecision,
   AgyHookRun,
@@ -13,6 +13,7 @@ import type {
   AgyProgram,
 } from "./agy-pipe.types.ts";
 import { AgyAsks } from "./agy-pipe-asks.service.ts";
+import { AgyPipeHooks } from "./agy-pipe-hooks.service.ts";
 import { AgyIntake } from "./agy-pipe-intake.service.ts";
 import { AgyOutput } from "./agy-pipe-output.service.ts";
 import { AgyRunner } from "./agy-pipe-runner.service.ts";
@@ -42,13 +43,12 @@ class AgyPipe {
   readonly intake = new AgyIntake();
   readonly turn: AgyTurn;
   readonly handOver: AgyHandOver;
-  isStopping: boolean;
+  readonly hooks: AgyPipeHooks;
   /** What `agy` said and asked is taken in the order it came. */
   chain: Promise<void> = Promise.resolve();
 
   constructor(deps: AgyPipeDeps, settings: AgySettings) {
     this.deps = deps;
-    this.isStopping = false;
     this.runner = new AgyRunner(
       {
         ...deps,
@@ -60,7 +60,7 @@ class AgyPipe {
     this.turn = new AgyTurn(this.intake, this.runner, { ...deps, lost: (): void => this.handOver.abandon() });
     this.asks = new AgyAsks(deps.tell);
     this.output = new AgyOutput((event) => {
-      if (!this.isStopping || event.kind === "result") {
+      if (!this.hooks.isStopping || event.kind === "result") {
         deps.tell(event);
       }
     });
@@ -77,6 +77,11 @@ class AgyPipe {
         output: this.output,
         take: (next: () => void): void => this.take(next),
       },
+    });
+    const { asks, handOver, intake, output, turn } = this;
+    this.hooks = new AgyPipeHooks({
+      ...{ asks, handOver, intake, output, turn },
+      readOn: (): Promise<boolean> => this.readOn(),
     });
   }
 
@@ -124,7 +129,7 @@ class AgyPipe {
     if (this.turn.phase === "saying") {
       this.turn.finish({ kind: "stopped" });
     } else if (this.background.isAnythingLeft()) {
-      this.isStopping = true;
+      this.hooks.isStopping = true;
       this.asks.denyAll(STOPPED);
       this.deps.stopCommands(this.output.openCalls());
       this.turn.finish({ kind: "stopped" });
@@ -144,8 +149,8 @@ class AgyPipe {
   /** Nothing is under way any more, and nothing the process ran or asked is left. */
   processOver(): void {
     this.turn.phase = "idle";
-    this.isStopping = false;
-    this.asks.lost((conversation) => this.handOver.parkedOf(conversation) !== undefined);
+    this.hooks.isStopping = false;
+    this.asks.lost((conversation) => this.handOver.parked.backgroundOf(conversation) !== undefined);
     this.background.lost();
     this.output.isGapped = false;
   }
@@ -194,58 +199,9 @@ class AgyPipe {
       if (isOver) {
         run.answer(stoppedAnswerOf(run.event));
       } else {
-        await this.rootHook(run);
+        await this.hooks.run(run);
       }
     });
-  }
-
-  async rootHook(run: AgyHookRun): Promise<void> {
-    if (run.event === "Stop") {
-      await this.stopped(run);
-    } else if (this.isStopping || (run.event === "PreInvocation" && this.handOver.isNextAwaited())) {
-      run.answer(stoppedAnswerOf(run.event));
-    } else if (run.event === "PreToolUse") {
-      await this.asked(run);
-    } else if (run.event === "PreInvocation") {
-      run.answer(this.intake.take());
-    } else {
-      run.answer({});
-    }
-  }
-
-  async asked(run: AgyHookRun): Promise<void> {
-    // The reply that made the call is in the transcript by now, with the thinking that is shown before it.
-    if (!(await this.readOn()) || this.isStopping) {
-      run.answer(stoppedAnswerOf(run.event));
-      return;
-    }
-    if (run.call !== undefined && run.step !== undefined) {
-      this.output.call(run.call, run.step);
-      this.background.subagents.called(run.call, run.step);
-    }
-    this.asks.ask(run, undefined);
-  }
-
-  async stopped(run: AgyHookRun): Promise<void> {
-    if (!(await this.readOn())) {
-      run.answer(stoppedAnswerOf(run.event));
-      return;
-    }
-    this.isStopping = false;
-    const isMessageWaiting = this.intake.messages.length > 0;
-    if (isMessageWaiting && !this.handOver.isNextAwaited()) {
-      run.answer(GOES_ON);
-    } else if (run.isIdle) {
-      // What a subagent that was killed had started ended with it, and ran no hook of its end either.
-      this.background.subagents.lost();
-      // The pipe's own result follows. It ends the turn, or has the message that waits given to the next process.
-      run.answer(LETS_END);
-    } else {
-      if (!isMessageWaiting) {
-        this.turn.finish({ kind: "done", usage: this.output.takeSpent() });
-      }
-      this.handOver.hold(run);
-    }
   }
 
   step(step: WakeupTranscriptStep): void {

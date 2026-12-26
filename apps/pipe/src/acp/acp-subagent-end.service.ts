@@ -3,7 +3,6 @@ import type { LiveSession } from "./acp-open.service.ts";
 import { askOwnQuestion } from "./acp-own-question.service.ts";
 import { interruptAgyTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
-import type { AgyStop } from "./acp-session-stop.policy.ts";
 import { endingSubagent, stopConfirmMsOf } from "./acp-stop-by-agy.service.ts";
 import { hasEndedWithin } from "./acp-subagent-cancel.service.ts";
 import { timerOf } from "./acp-timer.service.ts";
@@ -103,7 +102,10 @@ function askOnce(state: AcpSessionState, subagent: GoingOn, place: SubagentPlace
 }
 
 /** Ends a subagent that goes on after its Stop, or has the person decide. */
-async function endGoingOn(state: AcpSessionState, subagent: GoingOn): Promise<AgyStop> {
+async function endGoingOn(
+  state: AcpSessionState,
+  subagent: GoingOn,
+): Promise<"stopped" | "pending" | "gone"> {
   const { live, taskId, ended } = subagent;
   if (asking.get(live)?.has(taskId) === true) {
     return "pending";
