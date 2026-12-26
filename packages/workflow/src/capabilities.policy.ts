@@ -1,0 +1,160 @@
+import { isControlKind } from "@seatd/protocol/pipe-actions";
+import { pin } from "./endpoint.policy.ts";
+import type { BindingMode, Capability, CheckObjective } from "./program.types.ts";
+import { named } from "./requirements.policy.ts";
+import { text } from "./schema.policy.ts";
+
+const BINDING_MODES = new Set<BindingMode>([
+  "observe",
+  "shared-service",
+  "partitioned",
+  "exclusive",
+  "admin",
+]);
+type Order = -1 | 0 | 1;
+
+function compareCapId(left: Capability, right: Capability): Order {
+  if (left.id < right.id) {
+    return -1;
+  }
+  if (left.id > right.id) {
+    return 1;
+  }
+  return 0;
+}
+
+function pinServiceCapability(
+  entry: Extract<Capability, { kind: "service" }>,
+  deps: readonly string[] | undefined,
+): Capability {
+  const isValid =
+    text(entry.revision) &&
+    Number.isSafeInteger(entry.capacity) &&
+    entry.capacity > 0 &&
+    Number.isSafeInteger(entry.queue) &&
+    entry.queue >= 0 &&
+    Array.isArray(entry.actions) &&
+    entry.actions.every(named);
+  if (!isValid) {
+    throw new Error(`${entry.id}: invalid service capability`);
+  }
+  return {
+    id: entry.id,
+    kind: "service",
+    mode: entry.mode,
+    revision: entry.revision,
+    capacity: entry.capacity,
+    queue: entry.queue,
+    actions: entry.actions.toSorted(),
+    ...(deps !== undefined && { dependsOn: deps }),
+  };
+}
+
+function pinCapability(entry: Capability, timeoutMs: number): Capability {
+  if (!(named(entry.id) && BINDING_MODES.has(entry.mode))) {
+    throw new Error(`Invalid capability declaration: ${entry.id}`);
+  }
+  let deps: string[] | undefined;
+  if (entry.dependsOn !== undefined) {
+    deps = [...new Set(entry.dependsOn)].toSorted();
+  }
+  if (entry.kind === "service") {
+    return pinServiceCapability(entry, deps);
+  }
+  if (entry.kind === "daemon-stream") {
+    if (
+      !(
+        entry.mode === "observe" &&
+        text(entry.source) &&
+        Array.isArray(entry.events) &&
+        entry.events.every(named)
+      )
+    ) {
+      throw new Error(`${entry.id}: invalid stream capability`);
+    }
+    return {
+      id: entry.id,
+      kind: "daemon-stream",
+      mode: "observe",
+      source: entry.source,
+      events: entry.events.toSorted(),
+      ...(deps !== undefined && { dependsOn: deps }),
+    };
+  }
+  return {
+    id: entry.id,
+    kind: entry.kind,
+    mode: entry.mode,
+    endpoint: pin(entry.endpoint, timeoutMs),
+    ...(deps !== undefined && { dependsOn: deps }),
+  };
+}
+
+function collectCapabilityActions(cap: Capability, target: Set<string>): void {
+  if (cap.kind === "service") {
+    for (const action of cap.actions) {
+      target.add(action);
+    }
+  } else if (cap.kind !== "daemon-stream") {
+    for (const action of cap.endpoint.actions) {
+      target.add(action);
+    }
+  }
+}
+
+function collectRequiredActions(objective: CheckObjective, requests: ReadonlySet<string>): Set<string> {
+  const required = new Set(requests);
+  for (const duty of objective.duties ?? []) {
+    required.add(duty.action);
+  }
+  for (const route of objective.routes ?? []) {
+    const target = route.redirect ?? route.intercept;
+    if (target !== undefined) {
+      required.add(target);
+    }
+  }
+  return required;
+}
+
+/** Validate multi-capability declarations in the objective and verify every requested action is authorized. */
+function capsFor(
+  objective: CheckObjective,
+  requests: ReadonlySet<string>,
+  declared?: readonly Capability[],
+): Capability[] | undefined {
+  if (objective.caps === undefined) {
+    if (declared !== undefined && declared.length > 0 && objective.endpoint === undefined) {
+      throw new Error("Supply capabilities in the independent objective");
+    }
+    return undefined;
+  }
+  const ids = new Set<string>();
+  const pinned: Capability[] = [];
+  const availableActions = new Set<string>();
+  for (const entry of objective.caps) {
+    const cap = pinCapability(entry, objective.timeoutMs);
+    if (ids.has(cap.id)) {
+      throw new Error(`Duplicate capability: ${cap.id}`);
+    }
+    ids.add(cap.id);
+    pinned.push(cap);
+    collectCapabilityActions(cap, availableActions);
+  }
+  const sorted = pinned.toSorted(compareCapId);
+  if (declared !== undefined && declared.length > 0) {
+    const pinnedDeclared = declared
+      .map((entry) => pinCapability(entry, objective.timeoutMs))
+      .toSorted(compareCapId);
+    if (JSON.stringify(pinnedDeclared) !== JSON.stringify(sorted)) {
+      throw new Error("Declared capabilities do not match the launch objective");
+    }
+  }
+  for (const action of collectRequiredActions(objective, requests)) {
+    if (isControlKind(action) || !availableActions.has(action)) {
+      throw new Error(`Reserved or missing capability action: ${action}`);
+    }
+  }
+  return sorted;
+}
+
+export { capsFor };

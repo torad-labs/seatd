@@ -1,93 +1,38 @@
 import { authorContract, governed, policyFor, routesFor } from "./authority.policy.ts";
 import { type Admission, type Batch, type Demand, manifest, schedule } from "./batch.policy.ts";
+import { capsFor } from "./capabilities.policy.ts";
 import { type ConfinedInput, endpointFor, pinConfined } from "./endpoint.policy.ts";
-import { controlFields, cost, extensionFor } from "./extension.policy.ts";
+import { controlFields, cost } from "./extension.policy.ts";
 import { indexProgram } from "./program.policy.ts";
-import {
-  type CheckObjective,
-  type Controller,
-  type Endpoint,
-  type EventName,
-  exits,
-  type ProgramData,
-  type ReactionPlan,
-  type Source,
-  type Subscription,
+import type {
+  CheckObjective,
+  Controller,
+  Endpoint,
+  ProgramPlan,
+  ScopeSpec,
+  Source,
+  SpecMonitor,
+  Subscription,
 } from "./program.types.ts";
+import {
+  indexReactionRules,
+  type PlanExtras,
+  PROGRAM_VERSION,
+  serialize,
+  subscription,
+} from "./reactions-serialize.policy.ts";
 import { certify, evidence, named, ordered } from "./requirements.policy.ts";
 import { isRecord, json } from "./schema.policy.ts";
 
-const managedVersion = 3;
-const attachedVersion = 4;
-const governedVersion = 5;
-const confinedVersion = 6;
-
 function confinedEndpoint(input: ConfinedInput): Endpoint {
   return pinConfined(input);
-}
-
-function endpointVersion(endpoint: Endpoint): typeof managedVersion | typeof confinedVersion {
-  if (endpoint.confinement) {
-    return confinedVersion;
-  }
-  return managedVersion;
-}
-
-function serialize(
-  details: ProgramData,
-  endpoint: Endpoint | undefined,
-  original: CheckObjective,
-): ReactionPlan {
-  if (governed(original)) {
-    if (original.extension !== undefined) {
-      throw new Error("Policies and action routes require a standalone run");
-    }
-    if (!endpoint) {
-      return { version: governedVersion, ...details };
-    }
-    return { version: governedVersion, ...details, objective: { ...details.objective, endpoint }, endpoint };
-  }
-  if (original.extension !== undefined) {
-    if (!endpoint) {
-      throw new Error("Attachments require a managed endpoint");
-    }
-    const parent = { ...details.objective, endpoint };
-    const objective = { ...parent, extension: extensionFor(parent, original) };
-    return { version: attachedVersion, ...details, objective, endpoint };
-  }
-  if (!endpoint) {
-    return { version: 2, ...details };
-  }
-  const version = endpointVersion(endpoint);
-  return { version, ...details, objective: { ...details.objective, endpoint }, endpoint };
-}
-
-function eventName(value: unknown): value is EventName {
-  return value === "program.started" || (typeof value === "string" && Object.hasOwn(exits, value));
-}
-
-/** The restricted language has one request slot, no executable callbacks and no implicit success. */
-function subscription(input: unknown, action: string): Subscription {
-  if (!(isRecord(input) && named(input.id) && eventName(input.when))) {
-    throw new Error("Expected a named check subscription and a known input");
-  }
-  const { id, when } = input;
-  let intent = action;
-  if (when !== "program.started") {
-    intent = exits[when];
-  }
-  const fields = 3;
-  if (input.intent !== intent || Object.keys(input).length !== fields) {
-    throw new Error(`${id} → ${when}: expected ${intent}`);
-  }
-  return { id, when, intent };
 }
 
 function compileReactions(
   name: string,
   rules: readonly Subscription[],
   { objective }: { objective: CheckObjective },
-): ReactionPlan {
+): ProgramPlan {
   const { action, timeoutMs } = objective;
   if (objective.contract || objective.policy !== undefined) {
     throw new Error("Use program declarations for custom effects");
@@ -95,26 +40,7 @@ function compileReactions(
   if (!(named(name) && named(action) && Number.isSafeInteger(timeoutMs) && timeoutMs > 0)) {
     throw new Error("Expected a named program, action and finite deadline");
   }
-  const byInput = new Map<string, Subscription>();
-  const ids = new Set<string>();
-  for (const input of rules) {
-    const rule = subscription(input, action);
-    if (ids.has(rule.id) || byInput.has(rule.when)) {
-      throw new Error(`${name} → ${rule.id}: duplicate rule or ambiguous control for ${rule.when}`);
-    }
-    ids.add(rule.id);
-    byInput.set(rule.when, rule);
-  }
-  const bank: Record<string, Subscription> = {};
-  const subscriptions: Record<string, "root"> = {};
-  for (const when of ["program.started", ...Object.keys(exits)]) {
-    const rule = byInput.get(when);
-    if (!rule) {
-      throw new Error(`${name} → program.started → ${action} → ${when}: missing resolution`);
-    }
-    bank[when] = rule;
-    subscriptions[when] = "root";
-  }
+  const { bank, subscriptions, ids } = indexReactionRules(name, rules, action);
   let pinned = ordered(objective, ids);
   if (objective.criterion !== undefined) {
     pinned = { ...pinned, criterion: certify(objective.criterion) };
@@ -126,10 +52,56 @@ function compileReactions(
     pinned = { ...pinned, routes: routesFor(objective, objective.routes) };
   }
   const endpoint = endpointFor(objective, new Set([action]));
-  return serialize({ name, subscriptions, bank, objective: pinned }, endpoint, objective);
+  const caps = capsFor(objective, new Set([action]));
+  return serialize(
+    { name, subscriptions, bank, objective: pinned },
+    { ...(endpoint !== undefined && { endpoint }), ...(caps !== undefined && { caps }) },
+    objective,
+  );
 }
 
-function compileProgram(source: Source, objective: CheckObjective): ReactionPlan {
+function checkStartIntent(start: Controller["intent"] | undefined, action: string): void {
+  if (start === undefined) {
+    throw new Error("Unexpected initial action");
+  }
+  const isAllowed =
+    (start.kind === "request" && start.action === action) ||
+    start.kind === "emit" ||
+    start.kind === "match" ||
+    start.kind === "awakeable";
+  if (!isAllowed) {
+    throw new Error("Unexpected initial action");
+  }
+}
+
+function mergeScopes(source: Source, objective: CheckObjective): ScopeSpec[] {
+  const uniqueScopes = new Map<string, ScopeSpec>();
+  for (const entry of [...(source.scopes ?? []), ...(objective.scopes ?? [])]) {
+    uniqueScopes.set(entry.id, entry);
+  }
+  return [...uniqueScopes.values()];
+}
+
+function buildPlanExtras(
+  source: Source,
+  objective: CheckObjective,
+  options: { readonly actions: ReadonlySet<string>; readonly specs: readonly SpecMonitor[] },
+): PlanExtras {
+  const endpoint = endpointFor(objective, options.actions, source.endpoint);
+  const caps = capsFor(objective, options.actions, source.caps);
+  const clusters = objective.clusters ?? source.clusters;
+  const scopes = mergeScopes(source, objective);
+  return {
+    ...(endpoint !== undefined && { endpoint }),
+    ...(caps !== undefined && { caps }),
+    ...(clusters !== undefined && { clusters }),
+    ...(options.specs.length > 0 && { specs: options.specs }),
+    ...(scopes.length > 0 && { scopes }),
+    ...(source.schemas !== undefined && { schemas: source.schemas }),
+  };
+}
+
+function compileProgram(source: Source, objective: CheckObjective): ProgramPlan {
   const { contract, action, timeoutMs } = objective;
   if (
     !(contract && named(action) && Number.isSafeInteger(timeoutMs)) ||
@@ -147,58 +119,63 @@ function compileProgram(source: Source, objective: CheckObjective): ReactionPlan
     pinned = { ...pinned, routes: routesFor(objective, objective.routes) };
   }
   const effects = authorContract(contract, pinned.routes ?? []);
-  const { interests, controllers, reducers, actions } = indexProgram(source, effects);
-  const start = Object.values(controllers).find((rule) => rule.when === "program.started")?.intent;
-  if (start === undefined || start.kind !== "request" || start.action !== action) {
-    throw new Error("Unexpected initial action");
-  }
+  const { interests, controllers, reducers, actions, specs } = indexProgram(source, effects, {
+    ...(objective.specs !== undefined && { extraSpecs: objective.specs }),
+    ...(objective.scopes !== undefined && { extraScopes: objective.scopes }),
+    ...(objective.clusters !== undefined && { extraClusters: objective.clusters }),
+    ...(objective.caps !== undefined && { extraCaps: objective.caps }),
+  });
+  checkStartIntent(
+    Object.values(controllers).find((rule) => rule.when === "program.started")?.intent,
+    action,
+  );
   if (objective.policy !== undefined) {
     pinned = { ...pinned, policy: policyFor(source, objective.policy) };
   }
-  const endpoint = endpointFor(objective, actions, source.endpoint);
-  const plan = {
-    name: source.name,
-    initial: source.initial,
-    subscriptions: interests,
-    bank: controllers,
-    reducers,
-    objective: pinned,
-  } as const;
-  if (!objective.requires) {
-    return serialize(plan, endpoint, objective);
+  const extras = buildPlanExtras(source, objective, { actions, specs });
+  let finalObjective = pinned;
+  if (objective.requires) {
+    finalObjective = { ...pinned, requires: evidence(objective.requires) };
   }
-  const requires = evidence(objective.requires);
-  return serialize({ ...plan, objective: { ...pinned, requires } }, endpoint, objective);
+  return serialize(
+    {
+      name: source.name,
+      initial: source.initial,
+      subscriptions: interests,
+      bank: controllers,
+      reducers,
+      objective: finalObjective,
+    },
+    extras,
+    objective,
+  );
 }
 
 /** Rebuild both indexes from details, with the host's objective, before reserving anything. */
-function verifyReactions(value: unknown, objective: CheckObjective): ReactionPlan {
+function verifyReactions(value: unknown, objective: CheckObjective): ProgramPlan {
   const managed = objective.endpoint !== undefined;
-  let version = 2;
-  if (governed(objective)) {
-    version = governedVersion;
-  } else if (objective.extension !== undefined) {
-    version = attachedVersion;
-  } else if (objective.endpoint !== undefined) {
-    version = endpointVersion(objective.endpoint);
-  }
   if (
     !isRecord(value) ||
-    value.version !== version ||
+    value.version !== PROGRAM_VERSION ||
     Object.hasOwn(value, "endpoint") !== managed ||
     !named(value.name) ||
     !isRecord(value.bank)
   ) {
     throw new Error(
-      `Expected a version ${version} subscription plan; rebuild the workflow with its objective`,
+      `Expected a version ${PROGRAM_VERSION} subscription plan; rebuild the workflow with its objective`,
     );
   }
   if (objective.contract) {
-    const candidate: ReactionPlan = JSON.parse(JSON.stringify(value));
+    const candidate: ProgramPlan = JSON.parse(JSON.stringify(value));
     const rebuilt = compileProgram(
       {
         name: candidate.name,
         ...(candidate.endpoint && { endpoint: candidate.endpoint }),
+        ...(candidate.caps && { caps: candidate.caps }),
+        ...(candidate.clusters && { clusters: candidate.clusters }),
+        ...(candidate.specs && { specs: candidate.specs }),
+        ...(candidate.scopes && { scopes: candidate.scopes }),
+        ...(candidate.schemas && { schemas: candidate.schemas }),
         initial: candidate.initial ?? {},
         rules: Object.values(candidate.bank).filter(
           (rule): rule is Controller => typeof rule.intent !== "string",
@@ -220,24 +197,24 @@ function verifyReactions(value: unknown, objective: CheckObjective): ReactionPla
   return plan;
 }
 
-/** Accept only an independently verified managed template. Items cannot override its scope or authority. */
-function verifyBatch(plan: ReactionPlan, batch: unknown): Batch {
-  if (plan.version !== managedVersion) {
-    throw new Error("Batch admission requires a version 3 endpoint plan");
+/** Accept only an independently verified managed template. Composes freely with policy, routes, and extensions. */
+function verifyBatch(plan: ProgramPlan, batch: unknown): Batch {
+  if (plan.version !== PROGRAM_VERSION || !(plan.endpoint || plan.caps?.length)) {
+    throw new Error("Batch admission requires a version 2 managed endpoint plan");
   }
   return manifest(plan.objective, batch);
 }
 
-function simulateBatch(plan: ReactionPlan, batch: unknown, demands: readonly Demand[]): Admission[] {
+function simulateBatch(plan: ProgramPlan, batch: unknown, demands: readonly Demand[]): Admission[] {
   return schedule(plan.objective, verifyBatch(plan, batch), demands);
 }
 
-function linkCost(plan: ReactionPlan): number {
+function linkCost(plan: ProgramPlan): number {
   return cost(plan.objective);
 }
 
 /** The port, not the proposal, supplies the objective and the launch authority. */
-function verifyLink(parent: ReactionPlan, port: string, child: unknown): ReactionPlan {
+function verifyLink(parent: ProgramPlan, port: string, child: unknown): ProgramPlan {
   const verified = verifyReactions(parent, parent.objective);
   const grant = verified.objective.extension?.ports.find((entry) => entry.id === port);
   if (!(grant && json(child, new Set()))) {
@@ -255,21 +232,33 @@ function verifyLink(parent: ReactionPlan, port: string, child: unknown): Reactio
 
 export type { Batch, Ticket } from "./batch.policy.ts";
 export type {
+  BindingMode,
+  Capability,
   CheckObjective,
+  Choice,
+  CleanupIntent,
+  ClusterSpec,
   Controller,
+  ControllerIntent,
   Duty,
   Endpoint,
   EndpointCatalog,
   EndpointTemplate,
   EventName,
   EvidencePort,
+  Exit,
   Extension,
   ExtensionPort,
   Fields,
+  MonitorRuntimeState,
   Outcome,
   Policy,
+  PolicyMode,
+  ProgramPlan,
   ReactionPlan,
+  ScopeSpec,
   Source,
+  SpecMonitor,
   Subscription,
 } from "./program.types.ts";
 export {

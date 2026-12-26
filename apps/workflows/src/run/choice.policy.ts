@@ -8,23 +8,42 @@ type Decision =
   | { readonly cut: Cut; readonly option?: never }
   | { readonly cut: Cut & { values: Fields }; readonly option: Option };
 
-function deterministic(values: Fields, field: string): Option {
+function deterministicBinary(values: Fields, field: string): "yes" | "no" {
   if (values[field] === true) {
     return "yes";
   }
   return "no";
 }
 
+function isInteractiveMode(mode: string): boolean {
+  return mode === "control" || mode === "human" || mode === "model";
+}
+
+interface DecideOptions {
+  readonly rule: Controller;
+  readonly seq: number;
+  readonly field?: string;
+  readonly options?: readonly string[];
+  readonly defaultOption?: string;
+  readonly contextKeys?: readonly string[];
+}
+
+function selectFallback(values: Fields, options: DecideOptions, menuOptions: readonly string[]): string {
+  if (options.field !== undefined) {
+    return deterministicBinary(values, options.field);
+  }
+  return options.defaultOption ?? menuOptions[0] ?? "yes";
+}
+
 /** The menu belongs to the reduction that committed the patch, not to its triggering receipt. */
-function decide(
-  admission: Admission,
-  cut: Cut & { values: Fields },
-  { rule, seq, field }: { rule: Controller; seq: number; field: string },
-): Decision {
+function decide(admission: Admission, cut: Cut & { values: Fields }, options: DecideOptions): Decision {
+  const { rule, seq, contextKeys } = options;
+  const menuOptions = options.options ?? ["yes", "no"];
   const { policy } = admission.plan.objective;
-  const option = deterministic(cut.values, field);
+  const fallbackOption = selectFallback(cut.values, options, menuOptions);
+
   if (policy?.rule !== rule.id) {
-    return { cut, option };
+    return { cut, option: fallbackOption };
   }
   const { choice: _old, selection: _last, actor: _previous, ...retired } = cut;
   if (cut.remaining <= (admission.plan.objective.duties?.length ?? 0)) {
@@ -32,8 +51,8 @@ function decide(
   }
   const choices = cut.choices ?? 0;
   if (choices >= policy.limit) {
-    if (policy.mode === "shadow") {
-      return { cut: retired, option };
+    if (policy.mode === "shadow" || policy.mode === "rule") {
+      return { cut: retired, option: fallbackOption };
     }
     return { cut: { ...retired, phase: "closed", disposition: "exhausted", owner: admission.principal } };
   }
@@ -43,15 +62,19 @@ function decide(
     revision: seq,
     checkpoint: policy.checkpoint,
   };
-  const visible = new Set(policy.visible);
+  let visibleKeys = policy.visible;
+  if (visibleKeys.length === 0 && contextKeys !== undefined) {
+    visibleKeys = contextKeys;
+  }
+  const visible = new Set(visibleKeys);
   const context = Object.fromEntries(Object.entries(cut.values).filter(([key]) => visible.has(key)));
-  const choice: Menu = { ...address, role: policy.role, options: ["yes", "no"], context };
+  const choice: Menu = { ...address, role: policy.role, options: menuOptions, context };
   const { selection: _prior, actor: _actor, ...base } = cut;
   const next = { ...base, choices: choices + 1, choice };
-  if (policy.mode === "control") {
+  if (isInteractiveMode(policy.mode)) {
     return { cut: { ...next, phase: "choosing" } };
   }
-  return { cut: { ...next, selection: { ...address, option } }, option };
+  return { cut: { ...next, selection: { ...address, option: fallbackOption } }, option: fallbackOption };
 }
 
 const schema = {
@@ -70,7 +93,8 @@ function matches(menu: Menu, selection: unknown): selection is Selection {
     selection.decision === menu.decision &&
     selection.revision === menu.revision &&
     selection.checkpoint === menu.checkpoint &&
-    (selection.option === "yes" || selection.option === "no")
+    typeof selection.option === "string" &&
+    menu.options.includes(selection.option)
   );
 }
 
@@ -92,4 +116,4 @@ function resolveChoice(
   return { ...cut, values, selection: input.selection, actor: input.actor };
 }
 
-export { decide, matches, resolveChoice };
+export { decide, isInteractiveMode, matches, resolveChoice };

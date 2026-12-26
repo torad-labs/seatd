@@ -70,7 +70,7 @@ test("reject duplicate scopes, authority overrides and malformed or unbounded ba
     expect(() => verifyBatch(plan, { ...batch, ...patch })).toThrow();
   }
   const legacy = compileReactions("offline", rules, { objective: { action: "scan", timeoutMs: 1 } });
-  expect(() => verifyBatch(legacy, batch)).toThrow("version 3");
+  expect(() => verifyBatch(legacy, batch)).toThrow("version 2");
 });
 
 test("only bounded service clients fit; no administrative grant or implicit queue", () => {

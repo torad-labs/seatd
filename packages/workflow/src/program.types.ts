@@ -1,16 +1,25 @@
-type Scalar = boolean | string | number;
-type Fields = Readonly<Record<string, Scalar>>;
-type Shape = Readonly<Record<string, "boolean" | "string" | "number">>;
+import type { Capability, ClusterSpec, Endpoint, ScopeSpec, SpecMonitor } from "./capabilities.types.ts";
+import type { Expr, Fields } from "./expr.policy.ts";
+import { buildController, type Handles } from "./program-builders.ts";
+import type { Controller, ControllerIntent, Reducer } from "./program-intents.types.ts";
+import type { SchemaRegistry, Shape } from "./schema-v2.policy.ts";
+
 interface Effect {
   readonly input: Shape;
   readonly outcomes: Readonly<Record<string, Shape>>;
+  readonly cap?: string;
 }
+
 interface Contract {
   readonly scope: string;
   readonly limit: number;
   readonly effects: Readonly<Record<string, Effect>>;
+  readonly emits?: Readonly<Record<string, Shape>>;
+  readonly awakeables?: Readonly<Record<string, Shape>>;
+  readonly schemas?: SchemaRegistry;
   readonly proof: string;
 }
+
 interface Duty {
   readonly id: string;
   readonly action: string;
@@ -30,31 +39,6 @@ interface Criterion {
   readonly limit: number;
 }
 
-interface EndpointTemplate {
-  readonly id: string;
-  readonly cwd: string;
-  readonly workspace: "shared" | "isolated";
-  readonly argv: readonly string[];
-  readonly adapter: string;
-}
-
-interface EndpointCatalog {
-  readonly adapter: string;
-  readonly revision: string;
-}
-
-interface Endpoint {
-  readonly confinement?: {
-    readonly provider: "wasm-v1";
-    readonly hex: string;
-    readonly digest: string;
-  };
-  readonly template: EndpointTemplate;
-  readonly catalog: EndpointCatalog;
-  readonly actions: readonly string[];
-  readonly cleanupMs: number;
-}
-
 interface ExtensionPort {
   readonly id: string;
   readonly child: CheckObjective;
@@ -71,18 +55,21 @@ interface Extension {
   readonly ports: readonly ExtensionPort[];
 }
 
+type PolicyMode = "rule" | "control" | "shadow" | "human" | "model";
+
 interface Policy {
   readonly rule: string;
   readonly role: string;
   readonly checkpoint: string;
   readonly visible: readonly string[];
   readonly limit: number;
-  readonly mode: "control" | "shadow";
+  readonly mode: PolicyMode;
 }
 
 interface Route {
   readonly action: string;
   readonly redirect?: string;
+  readonly intercept?: string;
   readonly forbid?: true;
 }
 
@@ -92,6 +79,10 @@ interface CheckObjective {
   readonly routes?: readonly Route[];
   readonly extension?: Extension;
   readonly endpoint?: Endpoint;
+  readonly caps?: readonly Capability[];
+  readonly clusters?: readonly ClusterSpec[];
+  readonly specs?: readonly SpecMonitor[];
+  readonly scopes?: readonly ScopeSpec[];
   readonly contract?: Contract;
   readonly criterion?: Criterion;
   readonly requires?: readonly EvidencePort[];
@@ -100,71 +91,52 @@ interface CheckObjective {
   readonly timeoutMs: number;
 }
 
-interface RequestIntent {
-  readonly kind: "request";
-  readonly action: string;
-  readonly reads: Readonly<Record<string, string>>;
-}
-interface StopIntent {
-  readonly kind: "stop";
-  readonly disposition: "success" | "failure";
-}
-type Exit = RequestIntent | StopIntent;
-interface Choice {
-  readonly kind: "choose";
-  readonly field: string;
-  readonly yes: Exit;
-  readonly no: Exit;
-}
-interface Controller {
-  readonly id: string;
-  readonly when: string;
-  readonly intent: Exit | Choice;
-}
-interface Reducer {
-  readonly id: string;
-  readonly when: string;
-  readonly patch: Readonly<Record<string, string>>;
-}
 interface Source {
   readonly endpoint?: Endpoint;
+  readonly caps?: readonly Capability[];
+  readonly clusters?: readonly ClusterSpec[];
+  readonly specs?: readonly SpecMonitor[];
+  readonly scopes?: readonly ScopeSpec[];
+  readonly schemas?: SchemaRegistry;
   readonly name: string;
   readonly initial: Fields;
   readonly rules: readonly Controller[];
   readonly reducers: readonly Reducer[];
 }
-interface Handles {
-  request(action: string, reads: RequestIntent["reads"]): RequestIntent;
-  stop(disposition: StopIntent["disposition"]): StopIntent;
-  choose(field: string, alternatives: { yes: Exit; no: Exit }): Choice;
-}
 
 /** Run only while building. Handlers receive data constructors, never a dispatcher. */
 function on(
-  signature: Pick<Controller, "id" | "when">,
-  handler: (handles: Handles) => Controller["intent"],
+  signature: Omit<Controller, "intent">,
+  handler: (constructors: Handles) => ControllerIntent,
 ): Controller {
-  const intent = handler({
-    request(action: string, reads: RequestIntent["reads"]): RequestIntent {
-      return { kind: "request", action, reads };
-    },
-    stop(disposition: StopIntent["disposition"]): StopIntent {
-      return { kind: "stop", disposition };
-    },
-    choose(field: string, { yes, no }: { yes: Exit; no: Exit }): Choice {
-      return { kind: "choose", field, yes, no };
-    },
-  });
-  return { ...signature, intent };
+  return buildController(signature, handler);
 }
-function reduce(signature: Pick<Reducer, "id" | "when">, patch: Reducer["patch"]): Reducer {
-  return { ...signature, patch };
+
+function reduce(
+  signature: Pick<Reducer, "id" | "when">,
+  patch: Reducer["patch"],
+  options?: { readonly compute?: Readonly<Record<string, Expr>> },
+): Reducer {
+  return { ...signature, patch, ...(options?.compute !== undefined && { compute: options.compute }) };
 }
+
 function program(source: Source): Source {
   return source;
 }
-function spec(contract: Contract): Contract {
-  return contract;
+
+function spec(contract: Contract): Contract;
+function spec(name: string, definition: Omit<SpecMonitor, "name">): SpecMonitor;
+function spec(
+  contractOrName: Contract | string,
+  definition?: Omit<SpecMonitor, "name">,
+): Contract | SpecMonitor {
+  if (typeof contractOrName === "string") {
+    if (!definition) {
+      throw new Error("Expected monitor definition");
+    }
+    return { name: contractOrName, ...definition };
+  }
+  return contractOrName;
 }
 
 const exits = {
@@ -175,6 +147,7 @@ const exits = {
 } as const;
 type Outcome = keyof typeof exits;
 type EventName = "program.started" | Outcome;
+
 interface Subscription {
   readonly id: string;
   readonly when: EventName;
@@ -190,46 +163,84 @@ interface ProgramData {
   readonly objective: CheckObjective;
 }
 
-type ReactionPlan = ProgramData &
-  (
-    | { readonly version: 6; readonly endpoint: Endpoint }
-    | { readonly version: 5; readonly endpoint?: Endpoint }
-    | { readonly version: 2; readonly endpoint?: never }
-    | { readonly version: 3; readonly endpoint: Endpoint }
-    | {
-        readonly version: 4;
-        readonly endpoint: Endpoint;
-        readonly objective: CheckObjective & { readonly extension: Extension };
-      }
-  );
+/** Single unified composable Program v2 schema (no v3-v6 version silos). */
+interface ProgramPlan extends ProgramData {
+  readonly version: 2;
+  readonly endpoint?: Endpoint;
+  readonly caps?: readonly Capability[];
+  readonly clusters?: readonly ClusterSpec[];
+  readonly schemas?: SchemaRegistry;
+  readonly specs?: readonly SpecMonitor[];
+  readonly scopes?: readonly ScopeSpec[];
+}
+
+type ReactionPlan = ProgramPlan;
 
 export type {
-  CheckObjective,
+  BindingMode,
+  Capability,
+  CapabilityKind,
+  ClusterBudget,
+  ClusterSpec,
+  ClusterWire,
+  ConfinementSpec,
+  Endpoint,
+  EndpointCapability,
+  EndpointCatalog,
+  EndpointTemplate,
+  FanoutScopeSpec,
+  KeyedScopeSpec,
+  MonitorRuntimeState,
+  MonitorStateKind,
+  MonitorStateSpec,
+  MonitorTransition,
+  ScopeSpec,
+  ServiceCapability,
+  SpecMonitor,
+  StreamCapability,
+} from "./capabilities.types.ts";
+export type { Expr, Fields, Scalar, StateValue } from "./expr.policy.ts";
+export type { Handles } from "./program-builders.ts";
+export type {
+  AttachIntent,
+  AwakeableIntent,
+  AwakeableOptions,
+  BinaryChoice,
   Choice,
-  Contract,
+  CleanupIntent,
   Controller,
+  ControllerIntent,
+  EmitIntent,
+  EmitOptions,
+  Exit,
+  GuardedBranch,
+  MatchIntent,
+  MenuChoice,
+  MenuChoiceOptions,
+  Reducer,
+  RequestIntent,
+  RequestOptions,
+  StopIntent,
+} from "./program-intents.types.ts";
+export type { FieldSchema, SchemaNode, SchemaRegistry, Shape } from "./schema-v2.policy.ts";
+export type {
+  CheckObjective,
+  Contract,
   Criterion,
   Duty,
   Effect,
-  Endpoint,
-  EndpointCatalog,
-  EndpointTemplate,
   EventName,
   EvidencePort,
-  Exit,
   Extension,
   ExtensionPort,
-  Fields,
   Outcome,
   Policy,
+  PolicyMode,
   ProgramData,
+  ProgramPlan,
   ReactionPlan,
-  Reducer,
   Route,
-  Scalar,
-  Shape,
   Source,
   Subscription,
 };
-
 export { exits, on, program, reduce, spec };

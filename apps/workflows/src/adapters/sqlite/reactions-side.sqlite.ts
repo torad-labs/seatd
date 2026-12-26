@@ -1,0 +1,141 @@
+import type { AwakeableRecord, Cut, FinalizerRecord } from "../../run/reactions.types.ts";
+import type { WorkflowStore } from "./workflows.sqlite.ts";
+
+const SIDE_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS reaction_awakeables(
+    token TEXT PRIMARY KEY,
+    run TEXT NOT NULL REFERENCES reaction_runs(run) ON DELETE CASCADE,
+    port TEXT NOT NULL,
+    rule_id TEXT NOT NULL,
+    epoch INTEGER NOT NULL,
+    scope_key TEXT,
+    deadline INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    payload TEXT);
+  CREATE INDEX IF NOT EXISTS reaction_awakeables_run ON reaction_awakeables(run,status,deadline);
+  CREATE TABLE IF NOT EXISTS reaction_finalizers(
+    id TEXT NOT NULL,
+    run TEXT NOT NULL REFERENCES reaction_runs(run) ON DELETE CASCADE,
+    seq INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    cap TEXT,
+    scope_key TEXT,
+    epoch INTEGER NOT NULL,
+    arguments TEXT,
+    status TEXT NOT NULL,
+    PRIMARY KEY(run,id));
+  CREATE INDEX IF NOT EXISTS reaction_finalizers_run ON reaction_finalizers(run,status,seq);`;
+
+function serializeNullable(value: unknown): string | null {
+  if (value === undefined) {
+    return null;
+  }
+  return JSON.stringify(value);
+}
+
+function syncSideTables(db: WorkflowStore["db"], run: string, cut: Cut): void {
+  for (const record of Object.values(cut.awakeables ?? {})) {
+    db.run(
+      `INSERT INTO reaction_awakeables VALUES(?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(token) DO UPDATE SET status=excluded.status, payload=excluded.payload`,
+      [
+        record.token,
+        run,
+        record.port,
+        record.ruleId,
+        record.epoch,
+        record.scopeKey ?? null,
+        record.deadline,
+        record.status,
+        serializeNullable(record.payload),
+      ],
+    );
+  }
+  for (const entry of cut.finalizers ?? []) {
+    db.run(
+      `INSERT INTO reaction_finalizers VALUES(?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(run,id) DO UPDATE SET status=excluded.status`,
+      [
+        entry.id,
+        run,
+        entry.seq,
+        entry.action,
+        entry.cap ?? null,
+        entry.scopeKey ?? null,
+        entry.epoch,
+        serializeNullable(entry.arguments),
+        entry.status,
+      ],
+    );
+  }
+}
+
+function findAwakeableRun(db: WorkflowStore["db"], token: string): string {
+  const row = db
+    .query<{ run: string }, [string]>("SELECT run FROM reaction_awakeables WHERE token=?")
+    .get(token);
+  if (!row) {
+    throw new Error(`Unknown awakeable token: ${token}`);
+  }
+  return row.run;
+}
+
+interface AwakeableRow {
+  token: string;
+  port: string;
+  ruleId: string;
+  epoch: number;
+  scopeKey: string | null;
+  deadline: number;
+  status: AwakeableRecord["status"];
+  payload: string | null;
+}
+
+function readAwakeables(db: WorkflowStore["db"], run: string): AwakeableRecord[] {
+  return db
+    .query<AwakeableRow, [string]>(
+      "SELECT token,port,rule_id AS ruleId,epoch,scope_key AS scopeKey,deadline,status,payload FROM reaction_awakeables WHERE run=? ORDER BY rowid",
+    )
+    .all(run)
+    .map((row) => ({
+      token: row.token,
+      port: row.port,
+      ruleId: row.ruleId,
+      epoch: row.epoch,
+      ...(row.scopeKey !== null && { scopeKey: row.scopeKey }),
+      deadline: row.deadline,
+      status: row.status,
+      ...(row.payload !== null && { payload: JSON.parse(row.payload) }),
+    }));
+}
+
+interface FinalizerRow {
+  id: string;
+  seq: number;
+  action: string;
+  cap: string | null;
+  scopeKey: string | null;
+  epoch: number;
+  arguments: string | null;
+  status: FinalizerRecord["status"];
+}
+
+function readFinalizers(db: WorkflowStore["db"], run: string): FinalizerRecord[] {
+  return db
+    .query<FinalizerRow, [string]>(
+      "SELECT id,seq,action,cap,scope_key AS scopeKey,epoch,arguments,status FROM reaction_finalizers WHERE run=? ORDER BY seq,rowid",
+    )
+    .all(run)
+    .map((row) => ({
+      id: row.id,
+      seq: row.seq,
+      action: row.action,
+      ...(row.cap !== null && { cap: row.cap }),
+      ...(row.scopeKey !== null && { scopeKey: row.scopeKey }),
+      epoch: row.epoch,
+      ...(row.arguments !== null && { arguments: JSON.parse(row.arguments) }),
+      status: row.status,
+    }));
+}
+
+export { findAwakeableRun, readAwakeables, readFinalizers, SIDE_SCHEMA, syncSideTables };

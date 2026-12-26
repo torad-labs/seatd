@@ -1,0 +1,161 @@
+import type { Capability, ClusterSpec, Controller, Reducer, ScopeSpec } from "./program.types.ts";
+import { named } from "./requirements.policy.ts";
+
+const MAX_CONCURRENCY = 64;
+
+/** Reject cycles composed solely of synchronous emit microsteps. */
+function checkEmitAcyclicity(
+  controllers: Readonly<Record<string, Controller>>,
+  exitsOf: (
+    rule: Controller,
+    reducer: Reducer | undefined,
+  ) => readonly { readonly kind: string; readonly port?: string }[],
+  reducers: Readonly<Record<string, Reducer>>,
+): void {
+  const emitEdges = new Map<string, readonly string[]>();
+  for (const [event, rule] of Object.entries(controllers)) {
+    const targets: string[] = [];
+    for (const exit of exitsOf(rule, reducers[event])) {
+      if (exit.kind === "emit" && exit.port !== undefined) {
+        targets.push(exit.port);
+      }
+    }
+    if (targets.length > 0) {
+      emitEdges.set(event, targets);
+    }
+  }
+  const color = new Map<string, 1 | 2>();
+  const stack: string[] = [];
+
+  function visit(node: string): void {
+    color.set(node, 1);
+    stack.push(node);
+    for (const next of emitEdges.get(node) ?? []) {
+      const state = color.get(next);
+      if (state === 1) {
+        const start = stack.indexOf(next);
+        const cycle = [...stack.slice(start), next];
+        throw new Error(`EMIT_CYCLE: ${cycle.join(" → ")}`);
+      }
+      if (state === undefined) {
+        visit(next);
+      }
+    }
+    stack.pop();
+    color.set(node, 2);
+  }
+
+  for (const event of [...emitEdges.keys()].toSorted()) {
+    if (color.get(event) === undefined) {
+      visit(event);
+    }
+  }
+}
+
+function checkKeyedScope(entry: Extract<ScopeSpec, { kind: "keyed" }>, events: ReadonlySet<string>): void {
+  if (
+    !named(entry.keyField) ||
+    (entry.policy !== "replace-by-key" && entry.policy !== "reject-duplicate") ||
+    !Array.isArray(entry.events) ||
+    entry.events.length === 0
+  ) {
+    throw new Error(`${entry.id}: invalid keyed scope`);
+  }
+  for (const event of entry.events) {
+    if (!events.has(event)) {
+      throw new Error(`${entry.id}: undeclared keyed scope event ${event}`);
+    }
+  }
+}
+
+function checkFanoutScope(entry: Extract<ScopeSpec, { kind: "fanout" }>, events: ReadonlySet<string>): void {
+  if (
+    !Number.isSafeInteger(entry.concurrency) ||
+    entry.concurrency < 1 ||
+    entry.concurrency > MAX_CONCURRENCY ||
+    entry.order !== "manifest"
+  ) {
+    throw new Error(`${entry.id}: invalid fanout scope`);
+  }
+  for (const event of [entry.openEvent, entry.itemEvent, entry.closeEvent]) {
+    if (!events.has(event)) {
+      throw new Error(`${entry.id}: undeclared fanout event ${event}`);
+    }
+  }
+}
+
+function validateScopes(scopes: readonly ScopeSpec[] | undefined, events: ReadonlySet<string>): ScopeSpec[] {
+  if (!scopes) {
+    return [];
+  }
+  const byId = new Map<string, ScopeSpec>();
+  for (const entry of scopes) {
+    if (!named(entry.id)) {
+      throw new Error(`Invalid scope: ${entry.id}`);
+    }
+    const existing = byId.get(entry.id);
+    if (existing) {
+      if (JSON.stringify(existing) !== JSON.stringify(entry)) {
+        throw new Error(`Duplicate scope: ${entry.id}`);
+      }
+    } else {
+      if (entry.kind === "keyed") {
+        checkKeyedScope(entry, events);
+      } else {
+        checkFanoutScope(entry, events);
+      }
+      byId.set(entry.id, entry);
+    }
+  }
+  return [...byId.values()];
+}
+
+function checkCluster(cluster: ClusterSpec, capIds: ReadonlySet<string>): void {
+  const { budget, caps, wires, drainOrder } = cluster;
+  if (
+    !Number.isSafeInteger(budget.maxActions) ||
+    budget.maxActions < 1 ||
+    !Number.isSafeInteger(budget.timeoutMs) ||
+    budget.timeoutMs < 1
+  ) {
+    throw new Error(`${cluster.name}: expected positive cluster budget`);
+  }
+  const members = new Set(caps);
+  for (const id of caps) {
+    if (!capIds.has(id)) {
+      throw new Error(`${cluster.name}: unknown capability ${id}`);
+    }
+  }
+  for (const wire of wires) {
+    if (!(members.has(wire.from) && members.has(wire.to) && named(wire.port))) {
+      throw new Error(`${cluster.name}: invalid cluster wire ${wire.from} → ${wire.to}`);
+    }
+  }
+  if (
+    drainOrder.length !== members.size ||
+    !drainOrder.every((id) => members.has(id)) ||
+    new Set(drainOrder).size !== members.size
+  ) {
+    throw new Error(`${cluster.name}: drainOrder must cover every cluster capability exactly once`);
+  }
+}
+
+function validateClusters(
+  clusters: readonly ClusterSpec[] | undefined,
+  caps: readonly Capability[] | undefined,
+): void {
+  if (!clusters) {
+    return;
+  }
+  const capIds = new Set((caps ?? []).map((entry) => entry.id));
+  const names = new Set<string>();
+  for (const cluster of clusters) {
+    if (!named(cluster.name) || names.has(cluster.name)) {
+      throw new Error(`Invalid or duplicate cluster: ${cluster.name}`);
+    }
+    names.add(cluster.name);
+    checkCluster(cluster, capIds);
+  }
+}
+
+export { checkEmitAcyclicity, validateClusters, validateScopes };

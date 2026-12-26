@@ -1,5 +1,5 @@
 import { isControlKind } from "@seatd/protocol/pipe-actions";
-import type { CheckObjective, Endpoint, EndpointTemplate } from "./program.types.ts";
+import type { CheckObjective, ConfinementSpec, Endpoint, EndpointTemplate } from "./program.types.ts";
 import { named } from "./requirements.policy.ts";
 import { isRecord, text } from "./schema.policy.ts";
 
@@ -71,21 +71,37 @@ function launch(template: EndpointTemplate): EndpointTemplate {
   return { id, cwd, workspace, argv: [...argv], adapter };
 }
 
-function pin(value: Endpoint, timeoutMs: number): Endpoint {
-  const keys = ["template", "catalog", "actions", "cleanupMs"];
-  if (value.confinement !== undefined) {
-    keys.push("confinement");
+function pinConfinement(base: Endpoint, confinement: ConfinementSpec): Endpoint {
+  if (confinement.provider === "isolate") {
+    if (!text(confinement.profile)) {
+      throw new Error("Expected a named isolate confinement profile");
+    }
+    return {
+      ...base,
+      confinement: {
+        provider: "isolate",
+        profile: confinement.profile,
+        ...(confinement.hasBrokerFd !== undefined && { hasBrokerFd: confinement.hasBrokerFd }),
+      },
+    };
   }
-  fields(value, keys);
-  const base = pinLaunch(value, timeoutMs);
-  if (value.confinement !== undefined) {
-    return pinModule(base, value.confinement);
+  fields(confinement, ["provider", "hex", "digest"]);
+  const { provider, hex, digest } = confinement;
+  if (
+    provider !== "wasm-v1" ||
+    typeof digest !== "string" ||
+    typeof hex !== "string" ||
+    hex.length > moduleLimit * 2 ||
+    !moduleHex.test(hex)
+  ) {
+    throw new Error("Expected a bounded lowercase wasm-v1 module");
   }
-  const { template, catalog } = base;
-  if (template.argv[0] === confined || template.adapter === confined || catalog.adapter === confined) {
-    throw new Error("Reserved endpoint requires confinement");
+  const { template, cleanupMs } = base;
+  const pinned = pinConfined({ id: template.id, bytes: Uint8Array.fromHex(hex), cleanupMs });
+  if (JSON.stringify(pinned) !== JSON.stringify({ ...base, confinement: { provider, hex, digest } })) {
+    throw new Error("Confined launch or module digest changed");
   }
-  return base;
+  return pinned;
 }
 
 function pinLaunch(value: Endpoint, timeoutMs: number): Endpoint {
@@ -109,28 +125,25 @@ function pinLaunch(value: Endpoint, timeoutMs: number): Endpoint {
   return { template, catalog: { adapter, revision }, actions: actions.toSorted(), cleanupMs };
 }
 
-function pinModule(base: Endpoint, confinement: NonNullable<Endpoint["confinement"]>): Endpoint {
-  fields(confinement, ["provider", "hex", "digest"]);
-  const { provider, hex, digest } = confinement;
-  if (
-    provider !== "wasm-v1" ||
-    typeof digest !== "string" ||
-    typeof hex !== "string" ||
-    hex.length > moduleLimit * 2 ||
-    !moduleHex.test(hex)
-  ) {
-    throw new Error("Expected a bounded lowercase wasm-v1 module");
+function pin(value: Endpoint, timeoutMs: number): Endpoint {
+  const keys = ["template", "catalog", "actions", "cleanupMs"];
+  if (value.confinement !== undefined) {
+    keys.push("confinement");
   }
-  const { template, cleanupMs } = base;
-  const pinned = pinConfined({ id: template.id, bytes: Uint8Array.fromHex(hex), cleanupMs });
-  if (JSON.stringify(pinned) !== JSON.stringify({ ...base, confinement: { provider, hex, digest } })) {
-    throw new Error("Confined launch or module digest changed");
+  fields(value, keys);
+  const base = pinLaunch(value, timeoutMs);
+  if (value.confinement !== undefined) {
+    return pinConfinement(base, value.confinement);
   }
-  return pinned;
+  const { template, catalog } = base;
+  if (template.argv[0] === confined || template.adapter === confined || catalog.adapter === confined) {
+    throw new Error("Reserved endpoint requires confinement");
+  }
+  return base;
 }
 
 function matchEndpoint(endpoint: Endpoint, declared: Endpoint, objective: CheckObjective): void {
-  const aliases = new Set((objective.routes ?? []).map((route) => route.redirect));
+  const aliases = new Set((objective.routes ?? []).map((route) => route.redirect ?? route.intercept));
   const original = { ...endpoint, actions: endpoint.actions.filter((action) => !aliases.has(action)) };
   const candidate = JSON.stringify(pin(declared, objective.timeoutMs));
   if (candidate !== JSON.stringify(endpoint) && candidate !== JSON.stringify(original)) {
@@ -143,9 +156,10 @@ function requireActions(endpoint: Endpoint, objective: CheckObjective, requests:
   for (const duty of objective.duties ?? []) {
     required.add(duty.action);
   }
-  for (const { redirect } of objective.routes ?? []) {
-    if (redirect !== undefined) {
-      required.add(redirect);
+  for (const route of objective.routes ?? []) {
+    const target = route.redirect ?? route.intercept;
+    if (target !== undefined) {
+      required.add(target);
     }
   }
   for (const action of required) {
@@ -171,11 +185,8 @@ function endpointFor(
     return undefined;
   }
   const endpoint = pin(objective.endpoint, objective.timeoutMs);
-  if (endpoint.confinement) {
-    fields(objective, ["action", "timeoutMs", "endpoint"]);
-    if (objective.action !== "transform") {
-      throw new Error("Confined endpoints only accept transform");
-    }
+  if (endpoint.confinement?.provider === "wasm-v1" && objective.action !== "transform") {
+    throw new Error("Confined endpoints only accept transform");
   }
   if (declared !== undefined) {
     matchEndpoint(endpoint, declared, objective);
@@ -185,4 +196,4 @@ function endpointFor(
 }
 
 export type { ConfinedInput };
-export { endpointFor, pinConfined };
+export { endpointFor, pin, pinConfined };

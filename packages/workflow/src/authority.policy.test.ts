@@ -53,7 +53,7 @@ const policy: Policy = {
   mode: "control",
 };
 const objective: CheckObjective = { action: "scan", timeoutMs: 1000, contract };
-const version = 5;
+const version = 2;
 const invalidChoice = /choice|undeclared/u;
 const invalidRedirect = /Cyclic|proof|Incompatible/u;
 
@@ -62,14 +62,21 @@ test("the launch authorizes one pinned choice and no additional visibility", () 
   const plan = compileProgram(source, goal);
   expect(plan.version).toBe(version);
   expect(verifyReactions(JSON.parse(JSON.stringify(plan)), goal)).toEqual(plan);
-  expect(() => verifyReactions(plan, objective)).toThrow("rebuild");
+  expect(() => verifyReactions(plan, objective)).toThrow("objective");
   const widened = { ...goal, policy: { ...policy, visible: ["title"] } };
   expect(() => verifyReactions(compileProgram(source, widened), goal)).toThrow("objective");
   const shadow = { ...goal, policy: { ...policy, mode: "shadow" as const }, endpoint };
   const managed = compileProgram(source, shadow);
   expect(verifyReactions(managed, shadow)).toEqual(managed);
   expect(() => verifyReactions(managed, { ...goal, endpoint })).toThrow("objective");
-  expect(() => verifyBatch(managed, {})).toThrow("version 3");
+  expect(
+    verifyBatch(managed, {
+      version: 1,
+      capacity: 1,
+      maxActions: 3,
+      slots: [{ id: "doc-1", subject: "draft" }],
+    }),
+  ).toMatchObject({ version: 1, capacity: 1 });
 });
 
 test("refuse invalid policy principals, context, budgets and non-choice rules", () => {

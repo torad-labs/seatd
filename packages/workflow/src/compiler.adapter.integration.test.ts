@@ -146,11 +146,11 @@ test("a standalone SDK build pins the host route without changing the declared r
   const restored = verifyReactions(JSON.parse(JSON.stringify(plan)), plan.objective);
   expect(restored).toEqual(plan);
   expect(restored).toMatchObject({
-    version: 5,
+    version: 2,
     bank: { "program.started": { intent: { action: "draft" } } },
     objective: { routes: objective.routes },
   });
-  expect(() => verifyReactions({ ...plan, version: 2 }, objective)).toThrow("rebuild");
+  expect(() => verifyReactions({ ...plan, version: 5 }, objective)).toThrow("rebuild");
 });
 
 const CHECKED = `import { agent, all, session, workflow, activity, implementation, flow } from "@seatd/workflow";

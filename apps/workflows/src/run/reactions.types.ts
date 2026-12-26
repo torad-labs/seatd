@@ -1,4 +1,10 @@
-import type { CheckObjective, Fields, ReactionPlan, Ticket } from "@seatd/workflow/reactions";
+import type {
+  CheckObjective,
+  Fields,
+  MonitorRuntimeState,
+  ReactionPlan,
+  Ticket,
+} from "@seatd/workflow/reactions";
 import type { Frontier, Observation } from "./evidence.policy.ts";
 
 interface Binding {
@@ -51,12 +57,56 @@ interface Address {
 
 interface Menu extends Address {
   readonly role: string;
-  readonly options: readonly ["yes", "no"];
+  readonly options: readonly string[];
   readonly context: Fields;
 }
 
 interface Selection extends Address {
-  readonly option: "yes" | "no";
+  readonly option: string;
+}
+
+interface FinalizerRecord {
+  readonly id: string;
+  readonly seq: number;
+  readonly action: string;
+  readonly cap?: string;
+  readonly scopeKey?: string;
+  readonly epoch: number;
+  readonly arguments?: Fields;
+  readonly status: "armed" | "draining" | "drained";
+}
+
+interface AwakeableRecord {
+  readonly token: string;
+  readonly port: string;
+  readonly ruleId: string;
+  readonly epoch: number;
+  readonly scopeId?: string;
+  readonly scopeKey?: string;
+  readonly deadline: number;
+  readonly status: "pending" | "resolved" | "expired" | "cancelled";
+  readonly payload?: Fields;
+}
+
+interface KeyedScopeState {
+  readonly activeKey?: string;
+  readonly epoch: number;
+  readonly supersededKeys: readonly string[];
+}
+
+interface ArchivedReply {
+  readonly scope: string;
+  readonly key: string;
+  readonly event: string;
+  readonly seq: number;
+  readonly payload: Fields;
+}
+
+interface MicrostepRecord {
+  readonly from: string;
+  readonly port: string;
+  readonly rule: string;
+  readonly payload: Fields;
 }
 
 type Input =
@@ -70,6 +120,15 @@ type Input =
   | { readonly kind: "reduce" }
   | { readonly kind: "dispatch"; readonly binding: Binding }
   | { readonly kind: "receipt"; readonly receipt: Receipt }
+  | { readonly kind: "awake"; readonly token: string; readonly payload: Fields }
+  | {
+      readonly kind: "keyed";
+      readonly scope: string;
+      readonly key: string;
+      readonly event: string;
+      readonly payload: Fields;
+    }
+  | { readonly kind: "drainFinalizer"; readonly id: string }
   | { readonly kind: "unknown" }
   | { readonly kind: "expire" };
 
@@ -78,6 +137,7 @@ interface Proof {
   readonly cause: number;
   readonly receipt: Receipt;
 }
+
 interface Cut {
   readonly choice?: Menu;
   readonly selection?: Selection;
@@ -90,6 +150,14 @@ interface Cut {
   readonly finish?: number;
   readonly owner?: string;
   readonly invalidated?: string;
+  readonly monitors?: Readonly<Record<string, MonitorRuntimeState>>;
+  readonly finalizers?: readonly FinalizerRecord[];
+  readonly awakeables?: Readonly<Record<string, AwakeableRecord>>;
+  readonly keyedScopes?: Readonly<Record<string, KeyedScopeState>>;
+  readonly activeScopeId?: string;
+  readonly archivedReplies?: readonly ArchivedReply[];
+  readonly microsteps?: readonly MicrostepRecord[];
+  readonly eventPayload?: Fields;
   readonly phase: "waiting" | "choosing" | "pending" | "committed" | "sent" | "answered" | "closed";
   readonly event: string;
   readonly values?: Fields;
@@ -113,4 +181,19 @@ interface Entry {
   readonly cut: Cut;
 }
 
-export type { Admission, Binding, Cut, Entry, Input, Menu, Receipt, Request, Selection };
+export type {
+  Admission,
+  ArchivedReply,
+  AwakeableRecord,
+  Binding,
+  Cut,
+  Entry,
+  FinalizerRecord,
+  Input,
+  KeyedScopeState,
+  Menu,
+  MicrostepRecord,
+  Receipt,
+  Request,
+  Selection,
+};

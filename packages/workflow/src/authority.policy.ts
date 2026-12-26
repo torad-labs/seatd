@@ -1,12 +1,14 @@
 import { isControlKind } from "@seatd/protocol/pipe-actions";
-import type { CheckObjective, Contract, Effect, Policy, Route, Shape, Source } from "./program.types.ts";
+import type { CheckObjective, Contract, Effect, Policy, PolicyMode, Route, Source } from "./program.types.ts";
 import { named } from "./requirements.policy.ts";
 import { isRecord, json, positive } from "./schema.policy.ts";
+import { sameShape } from "./schema-match.policy.ts";
 
 const maximum = 64;
 const policyFields = 6;
 const roleName = /^[a-z][a-z0-9-]{0,31}$/u;
 const checkpointName = /^[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,127}$/u;
+const POLICY_MODES = new Set<PolicyMode>(["rule", "control", "shadow", "human", "model"]);
 
 function governed(objective: CheckObjective): boolean {
   return objective.policy !== undefined || objective.routes !== undefined;
@@ -15,7 +17,14 @@ function governed(objective: CheckObjective): boolean {
 function policyFor(source: Source, policy: Policy): Policy {
   const { rule, role, checkpoint, visible, limit, mode } = policy;
   const choice = source.rules.find((controller) => controller.id === rule)?.intent;
-  if (choice?.kind !== "choose" || choice.yes.kind !== "request" || choice.no.kind !== "request") {
+  if (choice?.kind !== "choose") {
+    throw new Error("Policy needs a choice rule");
+  }
+  if ("options" in choice) {
+    if (Object.keys(choice.options).length < 2) {
+      throw new Error("Policy choice menu needs at least two options");
+    }
+  } else if (choice.yes.kind !== "request" || choice.no.kind !== "request") {
     throw new Error("Policy needs a choice between two requests");
   }
   if (
@@ -28,7 +37,7 @@ function policyFor(source: Source, policy: Policy): Policy {
     !checkpointName.test(checkpoint) ||
     !positive(limit) ||
     limit > maximum ||
-    (mode !== "control" && mode !== "shadow")
+    !POLICY_MODES.has(mode)
   ) {
     throw new Error("Expected a pinned policy role, checkpoint, mode and finite budget");
   }
@@ -41,13 +50,6 @@ function policyFor(source: Source, policy: Policy): Policy {
     throw new Error("Expected distinct visible state keys");
   }
   return { rule, role, checkpoint, visible: visible.toSorted(), limit, mode };
-}
-
-function sameShape(left: Shape, right: Shape): boolean {
-  return (
-    Object.keys(left).length === Object.keys(right).length &&
-    Object.entries(left).every(([key, type]) => Object.hasOwn(right, key) && right[key] === type)
-  );
 }
 
 function compatible(left: Effect, right: Effect): boolean {
@@ -80,7 +82,8 @@ function redirectable(goal: CheckObjective, action: string): Effect {
 }
 
 function pinRoute(goal: CheckObjective, route: Route): Route {
-  const { action, redirect } = route;
+  const { action } = route;
+  const redirect = route.redirect ?? route.intercept;
   const forbid: unknown = route.forbid;
   const declared =
     action === goal.action ||
@@ -90,7 +93,8 @@ function pinRoute(goal: CheckObjective, route: Route): Route {
     !(declared && named(action)) ||
     isControlKind(action) ||
     !isRecord(route) ||
-    Object.keys(route).some((key) => !["action", "redirect", "forbid"].includes(key)) ||
+    Object.keys(route).some((key) => !["action", "redirect", "intercept", "forbid"].includes(key)) ||
+    (route.redirect !== undefined && route.intercept !== undefined) ||
     (forbid !== undefined && forbid !== true)
   ) {
     throw new Error("Invalid or undeclared action route");
@@ -118,11 +122,11 @@ function routeAction(objective: CheckObjective, action: string): string | undefi
     visited.add(proposed);
     const matches = routes.filter((route) => route.action === proposed);
     forbidden ||= matches.some((route) => route.forbid);
-    const redirects = matches.filter((route) => route.redirect !== undefined);
+    const redirects = matches.filter((route) => (route.redirect ?? route.intercept) !== undefined);
     if (redirects.length > 1) {
       throw new Error("Ambiguous action redirect");
     }
-    const next = redirects[0]?.redirect;
+    const next = redirects[0]?.redirect ?? redirects[0]?.intercept;
     if (next === undefined) {
       if (forbidden) {
         return undefined;
@@ -160,7 +164,7 @@ function authorContract(contract: Contract, routes: readonly Route[]): Contract 
   if (routes.length === 0) {
     return contract;
   }
-  const aliases = new Set(routes.map((route) => route.redirect));
+  const aliases = new Set(routes.map((route) => route.redirect ?? route.intercept));
   const entries = Object.entries(contract.effects).filter(([action]) => !aliases.has(action));
   return { ...contract, effects: Object.fromEntries(entries) };
 }

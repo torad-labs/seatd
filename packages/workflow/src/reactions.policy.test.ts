@@ -55,8 +55,7 @@ const objective: CheckObjective = {
 test("one pinned launch survives serialization, repeated verification and reordered declarations", () => {
   const goal = { ...objective, endpoint };
   const plan = compileProgram({ ...source, endpoint }, goal);
-  const managedVersion = 3;
-  expect(plan.version).toBe(managedVersion);
+  expect(plan.version).toBe(2);
   expect(plan.endpoint).toEqual({ ...endpoint, actions: ["inspect", "submit"] });
   expect(plan.endpoint?.template.argv).toEqual(endpoint.template.argv);
   const restored = verifyReactions(JSON.parse(JSON.stringify(plan)), goal);
@@ -64,16 +63,17 @@ test("one pinned launch survives serialization, repeated verification and reorde
   expect(compileProgram({ ...source, rules: source.rules.toReversed() }, restored.objective)).toEqual(plan);
 });
 
-test("a plain plan stays v2; crossing the endpoint version boundary requires a rebuild", () => {
+test("all plans share unified version 2; changing the endpoint or version requires a rebuild", () => {
   const goal = { ...objective, endpoint };
   const plain = compileProgram(source, objective);
   const managed = compileProgram(source, goal);
   expect(plain.version).toBe(2);
+  expect(managed.version).toBe(2);
   expect(verifyReactions(plain, objective)).toEqual(plain);
   expect(() => verifyReactions(plain, goal)).toThrow("rebuild");
   expect(() => verifyReactions(managed, objective)).toThrow("rebuild");
   expect(() => verifyReactions({ ...plain, endpoint }, objective)).toThrow("rebuild");
-  expect(() => verifyReactions({ ...plain, version: managed.version }, goal)).toThrow("rebuild");
+  expect(() => verifyReactions({ ...managed, version: 3 }, goal)).toThrow("rebuild");
   expect(() => verifyReactions({ ...managed, version: 4 }, goal)).toThrow("rebuild");
   expect(() => compileProgram({ ...source, endpoint }, objective)).toThrow("objective");
 });

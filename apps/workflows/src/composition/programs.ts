@@ -157,7 +157,7 @@ async function programs(directory: string, command: Command): Promise<unknown> {
 }
 
 interface Fixture {
-  selections?: readonly ("yes" | "no")[];
+  selections?: readonly string[];
   subject: string;
   observations?: readonly Observation[];
   reports: readonly Omit<Receipt, "request">[];

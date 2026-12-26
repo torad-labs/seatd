@@ -109,7 +109,7 @@ test("fully qualified sibling state is neither a read nor a write grant", () => 
   }
 });
 
-test("shared endpoint action order is immaterial; changing argv order is a conflict", () => {
+test("shared endpoint action order is immaterial; distinct endpoints compose as multi-capability caps", () => {
   const endpoint: Endpoint = {
     template: { id: "crate", cwd: "/", workspace: "isolated", argv: ["crate", "a", "b"], adapter: "box" },
     catalog: { adapter: "box", revision: "r1" },
@@ -120,8 +120,10 @@ test("shared endpoint action order is immaterial; changing argv order is a confl
   const second = fragment("second", { ...finish, endpoint: { ...endpoint, actions: ["inspect", "pack"] } });
   const source = compose("job", [second, first]);
   expect(compileProgram(source, { ...objective, endpoint }).endpoint?.actions).toEqual(["inspect", "pack"]);
-  const changed = { ...endpoint, template: { ...endpoint.template, argv: ["crate", "b", "a"] } };
-  expect(() => compose("job", [first, fragment("second", { ...finish, endpoint: changed })])).toThrow(
-    "conflicting fragment endpoint",
-  );
+  const secondEndpoint: Endpoint = {
+    ...endpoint,
+    template: { ...endpoint.template, id: "packer", argv: ["packer", "b", "a"] },
+  };
+  const multi = compose("job", [first, fragment("second", { ...finish, endpoint: secondEndpoint })]);
+  expect(multi.caps?.map((entry) => entry.id)).toEqual(["crate", "packer"]);
 });

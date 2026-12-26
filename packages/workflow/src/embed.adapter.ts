@@ -1,6 +1,19 @@
 /** Bun macro: include the authoring API in compiled CLIs as well as in source builds. */
 export async function authorSources(): Promise<Record<string, string>> {
-  const names = ["workflow.ts", "graph.policy.ts", "program.types.ts", "fragments.ts"];
+  const names = [
+    "workflow.ts",
+    "graph.policy.ts",
+    "program.types.ts",
+    "program-builders.ts",
+    "program-intents.types.ts",
+    "capabilities.types.ts",
+    "expr.policy.ts",
+    "schema.policy.ts",
+    "schema-v2.policy.ts",
+    "fragment-scope.policy.ts",
+    "fragments.ts",
+    "cluster.ts",
+  ];
   const entries = names.map(
     async (name) => [name, await Bun.file(`${import.meta.dir}/${name}`).text()] as const,
   );
