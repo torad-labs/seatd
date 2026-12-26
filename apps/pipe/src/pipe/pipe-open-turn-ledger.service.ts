@@ -1,4 +1,4 @@
-import { isAskedAgain, settingKeysOf } from "./pipe-control-replay.policy.ts";
+import { isAskedAgain, settingKeysOf } from "./pipe-asked-again.policy.ts";
 import {
   type DesktopRequest,
   type InputKey,

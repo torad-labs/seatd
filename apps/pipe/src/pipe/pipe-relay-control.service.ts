@@ -1,46 +1,22 @@
 import {
-  collectReplayLines,
   isControlFrameLine,
   isUserFrameLine,
   type ReplayStore,
   recordReplayableLine,
 } from "./pipe-control-replay.policy.ts";
-import type { ControlDecision, RelayOptions, RelaySink, SwapResult } from "./pipe-relay.types.ts";
+import type { ControlDecision, RelayOptions, RelaySink } from "./pipe-relay.types.ts";
+import type { RelayControlActions, RelayControlHost, RelayControlState } from "./pipe-relay-control.types.ts";
 import { type BufferedStep, describeError, lineTextOf, opensUserFrame } from "./pipe-relay-framing.policy.ts";
+import { runSwapDecision } from "./pipe-relay-swap.service.ts";
 
 /*
- * Held-line dispatch and post-swap replay for `pipe-relay.service.ts`: decides control frames, and user messages when
- * the options decide them, replays `initialize` and stateful post-init control lines onto a replacement sink, asks it
- * what the program before it never answered, and routes both swap and post-swap write failures through `onFailed` so
- * `seatd-pipe` never deadlocks. A line told to wait is put back in line once its wait ends, and the lines after it go
- * on meanwhile; a line after it may answer it first, and it is then never written.
+ * Held-line dispatch for `pipe-relay.service.ts`: decides control frames, and user messages when
+ * the options decide them, and has a swap run (`pipe-relay-swap.service.ts`). A line told to wait is put back in line
+ * once its wait ends, and the lines after it go on meanwhile; a line after it may answer it first, and it is then
+ * never written.
  */
 
 const decoder = new TextDecoder();
-const encoder = new TextEncoder();
-
-type SwapDecision = Exclude<
-  ControlDecision,
-  "pass" | "consume" | { readonly later: Promise<unknown> } | { answersHeld(held: string): boolean }
->;
-
-interface RelayControlHost extends ReplayStore, RelayControlActions {
-  sink: RelaySink;
-  isFirstLineDone: boolean;
-  isAtBoundary: boolean;
-  hasFirstLine: boolean;
-  readonly options: RelayOptions | undefined;
-  readonly onError: ((line: string) => void) | undefined;
-}
-
-async function sendEach(host: RelayControlHost, lines: readonly Uint8Array[], index: number): Promise<void> {
-  const current = lines[index];
-  if (current === undefined || host.isClosed()) {
-    return;
-  }
-  await host.send(current);
-  await sendEach(host, lines, index + 1);
-}
 
 function decideHeldLine(
   host: RelayControlHost,
@@ -72,75 +48,6 @@ async function passHeldLine(
     recordReplayableLine(host, host.options, held.text, line);
   }
   await host.sendCaller(line);
-}
-
-function unwrapSwap(swapped: Exclude<SwapResult, undefined>): Extract<SwapResult, { sink: RelaySink }> {
-  if ("sink" in swapped) {
-    return swapped;
-  }
-  return { sink: swapped };
-}
-
-/** Sends a swap's line on to the replacement, held to be decided again once its answer comes, when one is awaited. */
-async function sendSwapLine(host: RelayControlHost, decision: SwapDecision, line: Uint8Array): Promise<void> {
-  await host.send(line);
-  const answered = decision.untilAnswered?.();
-  if (answered !== undefined) {
-    host.holdUntil(line, answered);
-  }
-}
-
-async function runSwapDecision(
-  host: RelayControlHost,
-  options: RelayOptions,
-  decision: SwapDecision,
-  line: Uint8Array,
-): Promise<void> {
-  try {
-    if (decision.prepare !== undefined) {
-      host.preparing(line);
-      try {
-        await decision.prepare();
-      } catch (error) {
-        if (!host.isClosed()) {
-          throw error;
-        }
-      } finally {
-        host.preparing(undefined);
-      }
-      if (host.isClosed()) {
-        return;
-      }
-    }
-    const swapped = await decision.swap();
-    if (host.isClosed()) {
-      return;
-    }
-    if (swapped === undefined) {
-      await host.sendCaller(line);
-      return;
-    }
-    const { sink, isRolledBack, replayable, askedAgain } = unwrapSwap(swapped);
-    host.sink = sink;
-    await replayable;
-    await sendEach(host, collectReplayLines(host, options), 0);
-    const again = (await askedAgain) ?? [];
-    await sendEach(
-      host,
-      again.map((asked) => encoder.encode(`${asked}\n`)),
-      0,
-    );
-    if (!(host.isClosed() || isRolledBack === true) && decision.shouldSendLine !== false) {
-      await sendSwapLine(host, decision, line);
-    }
-  } catch (error) {
-    host.close();
-    decision.onFailed?.();
-    throw error;
-  }
-  host.isAtBoundary = true;
-  host.hasFirstLine = true;
-  await host.putWaiting();
 }
 
 async function preparedDecision(
@@ -239,29 +146,6 @@ async function applyBufferedStep(host: RelayControlHost, step: BufferedStep): Pr
   }
 }
 
-interface RelayControlState extends ReplayStore {
-  sink: RelaySink;
-  isFirstLineDone: boolean;
-  isAtBoundary: boolean;
-  hasFirstLine: boolean;
-  readonly options: RelayOptions | undefined;
-  readonly onError: ((line: string) => void) | undefined;
-}
-
-interface RelayControlActions {
-  close(): void;
-  preparing(line: Uint8Array | undefined): void;
-  isClosed(): boolean;
-  send(bytes: Uint8Array): Promise<void>;
-  sendCaller(bytes: Uint8Array, marker?: Uint8Array): Promise<void>;
-  putWaiting(): Promise<void>;
-  holdUntil(line: Uint8Array, wait: Promise<unknown>): void;
-  /** Takes out of the hold each held line `answers` says it answered, in the order they came. */
-  withdrawHeld(answers: (line: string) => boolean): void;
-  /** Wakes waiters once the caller's first whole line has reached the program. */
-  noteFirstLine(): void;
-}
-
 function controlHostOf(state: RelayControlState, actions: RelayControlActions): RelayControlHost {
   return {
     get sink(): RelaySink {
@@ -306,5 +190,5 @@ function controlHostOf(state: RelayControlState, actions: RelayControlActions): 
   };
 }
 
-export type { RelayControlHost };
+export type { RelayControlHost } from "./pipe-relay-control.types.ts";
 export { applyBufferedStep, completeControlLine, controlHostOf };

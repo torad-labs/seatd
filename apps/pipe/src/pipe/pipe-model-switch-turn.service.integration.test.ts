@@ -57,7 +57,7 @@ function answer(requestId: string): string {
 
 const MODE_ASK = desktopAsk("mode-1", "set_permission_mode");
 // Desktop answered the second permission and asked three questions, of which only context was answered.
-const DESKTOP_REQUESTS = [
+const DESKTOP_REQUESTS: readonly string[] = [
   answer("perm-2"),
   desktopAsk("int-1", "interrupt"),
   MODE_ASK,

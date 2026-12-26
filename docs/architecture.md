@@ -140,7 +140,7 @@ flowchart LR
   restrict the session (to plan, or off bypass), which is still asked of the replacement. The mode
   on a replacement's argv is a seed, not a reading of the mode it runs in.
   What Desktop asked and the program had not answered when it was replaced is asked of the replacement under the
-  same id, when it only reads or sets a value (`isAskedAgain`, `pipe-control-replay.policy.ts`): the context usage,
+  same id, when it only reads or sets a value (`pipe-asked-again.policy.ts`): the context usage,
   the settings, a mode, an effort, the MCP servers. It goes in after the settings already accepted, and the
   replacement gives its own yes or no. A `set_model`, a request about a turn, and a value a later accepted one
   overtook are answered as not done.

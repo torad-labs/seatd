@@ -37,7 +37,7 @@ interface Scene {
 
 function scene(delivery?: Delivery): Scene {
   const rows: { current: readonly SeatRow[] } = { current: [live] };
-  const line = { isUp: true, isDone: false };
+  const line: Scene["line"] = { isUp: true, isDone: false };
   const emitted: string[] = [];
   const answered = Promise.withResolvers<void>();
   const daemon = Promise.withResolvers<Delivery>();

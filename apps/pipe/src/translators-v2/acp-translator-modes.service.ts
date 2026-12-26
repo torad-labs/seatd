@@ -20,14 +20,24 @@ class AcpModes {
   current = "default";
   available: readonly Fields[] = [];
   /** Whether the agent has yet to say what it offers. */
-  isAwaited = false;
+  isAwaited: boolean;
   /** Editors' requests for a session, held until then. */
   readonly held: RpcId[] = [];
+  constructor() {
+    this.isAwaited = false;
+  }
   open({ adapter }: AdapterCatalog): void {
     if (TAKES_CLAUDE_MODES.has(adapter)) {
       this.available = CLAUDE_MODES;
     }
     this.isAwaited = adapter === "acp";
+  }
+  /** Whether the request is held, to be answered once the agent has said what it offers. */
+  holds(request: RpcId): boolean {
+    if (this.isAwaited) {
+      this.held.push(request);
+    }
+    return this.isAwaited;
   }
   /** Takes in what a session says of itself. The requests that may be answered now. */
   told({ name, payload }: { readonly name: string; readonly payload: Fields }): readonly RpcId[] {

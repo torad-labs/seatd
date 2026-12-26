@@ -138,6 +138,70 @@ interface ClearSession {
   seen(): readonly string[];
 }
 
+interface SessionOptions {
+  readonly firstLines?: readonly string[];
+  readonly hasSeatdLines?: boolean;
+  readonly hasPipeControl?: boolean;
+  beforeRecordRead?(): Promise<void>;
+  beforeOutput?(bytes: Uint8Array): Promise<void> | undefined;
+  onStart?(started: FakeProcess, index: number): void;
+  sleep?(ms: number, scene: (ms: number) => Promise<void>): Promise<void>;
+  /** The clock its control commands and seatd's routes are waited for by. */
+  readonly timer?: PipeTimer;
+  /** Which process the launcher is, as its host answers it; a launcher with none tells its translators nothing. */
+  readonly launcher?: LauncherIdentity;
+  onSignal?(forward: (signal: string) => void): void;
+}
+
+/** The launcher's own dependencies with what the test puts between it and the world. */
+function launchedWith(deps: PipeRunDeps, options: SessionOptions = {}): PipeRunDeps {
+  let launched = deps;
+  const output = launched.desktop;
+  const { beforeOutput } = options;
+  if (output !== undefined && beforeOutput !== undefined) {
+    launched = {
+      ...launched,
+      desktop: {
+        ...output,
+        write: async (bytes: Uint8Array): Promise<void> => {
+          await beforeOutput(bytes);
+          await output.write(bytes);
+        },
+      },
+    };
+  }
+  const read = options.beforeRecordRead;
+  if (read !== undefined) {
+    launched = {
+      ...launched,
+      sessionIdOfPid: async (pid: number): Promise<string | undefined> => {
+        await read();
+        return deps.sessionIdOfPid(pid);
+      },
+    };
+  }
+  const { sleep, launcher, onSignal, timer } = options;
+  if (timer !== undefined) {
+    launched = { ...launched, timer };
+  }
+  if (launcher !== undefined) {
+    launched = { ...launched, launcher };
+  }
+  if (onSignal !== undefined) {
+    launched = {
+      ...launched,
+      onSignal: (forward: (signal: string) => void): (() => void) => {
+        onSignal(forward);
+        return (): void => undefined;
+      },
+    };
+  }
+  if (sleep !== undefined) {
+    launched = { ...launched, sleep: (ms: number): Promise<void> => sleep(ms, deps.sleep) };
+  }
+  return launched;
+}
+
 /**
  * Runs `body` on a session Desktop launched with `args`, after Desktop's `initialize` and then `firstLines`; with
  * `hasSeatdLines`, the daemon is one that hands seatd's own lines over, each when the test offers it, and with
@@ -147,20 +211,7 @@ interface ClearSession {
 async function onSession(
   args: readonly string[],
   body: (session: ClearSession) => Promise<void>,
-  options?: {
-    readonly firstLines?: readonly string[];
-    readonly hasSeatdLines?: boolean;
-    readonly hasPipeControl?: boolean;
-    beforeRecordRead?(): Promise<void>;
-    beforeOutput?(bytes: Uint8Array): Promise<void> | undefined;
-    onStart?(started: FakeProcess, index: number): void;
-    sleep?(ms: number, scene: (ms: number) => Promise<void>): Promise<void>;
-    /** The clock its control commands and seatd's routes are waited for by. */
-    readonly timer?: PipeTimer;
-    /** Which process the launcher is, as its host answers it; a launcher with none tells its translators nothing. */
-    readonly launcher?: LauncherIdentity;
-    onSignal?(forward: (signal: string) => void): void;
-  },
+  options?: SessionOptions,
 ): Promise<void> {
   const script = {
     pipeSpawn: planFor(args),
@@ -174,53 +225,9 @@ async function onSession(
     }
     const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
     host.send([INITIALIZE, ...(options?.firstLines ?? [])].map((line) => `${line}\n`).join(""));
-    let launched: PipeRunDeps = desktop.deps;
-    const output = launched.desktop;
-    const beforeOutput = options?.beforeOutput;
-    if (output !== undefined && beforeOutput !== undefined) {
-      launched = {
-        ...launched,
-        desktop: {
-          ...output,
-          write: async (bytes: Uint8Array): Promise<void> => {
-            await beforeOutput(bytes);
-            await output.write(bytes);
-          },
-        },
-      };
-    }
-    const read = options?.beforeRecordRead;
-    if (read !== undefined) {
-      launched = {
-        ...launched,
-        sessionIdOfPid: async (pid: number) => {
-          await read();
-          return desktop.deps.sessionIdOfPid(pid);
-        },
-      };
-    }
-    const { sleep, launcher, onSignal, timer } = options ?? {};
-    if (timer !== undefined) {
-      launched = { ...launched, timer };
-    }
-    if (launcher !== undefined) {
-      launched = { ...launched, launcher };
-    }
-    if (onSignal !== undefined) {
-      launched = {
-        ...launched,
-        onSignal: (forward: (signal: string) => void): (() => void) => {
-          onSignal(forward);
-          return (): void => undefined;
-        },
-      };
-    }
-    if (sleep !== undefined) {
-      launched = { ...launched, sleep: (ms: number): Promise<void> => sleep(ms, desktop.deps.sleep) };
-    }
     const running = runPipe(
       ["--root", daemon.root, "--name", SEAT, "--group", GROUP, "--", PROGRAM, ...args],
-      launched,
+      launchedWith(desktop.deps, options),
     );
     await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
     const [first] = host.started;

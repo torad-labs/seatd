@@ -148,8 +148,7 @@ function handleAcpClientRequest(
     };
   }
   if (options.method === "session/new") {
-    if (host.modes.isAwaited) {
-      host.modes.held.push(id);
+    if (host.modes.holds(id)) {
       return emptyTranslatorOutput();
     }
     return { frames: sessionFrames(host, id), actions: [] };
