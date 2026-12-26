@@ -26,15 +26,16 @@ function decide(
   if (policy?.rule !== rule.id) {
     return { cut, option };
   }
+  const { choice: _old, selection: _last, actor: _previous, ...retired } = cut;
   if (cut.remaining <= (admission.plan.objective.duties?.length ?? 0)) {
-    return { cut: { ...cut, phase: "closed", disposition: "exhausted", owner: admission.principal } };
+    return { cut: { ...retired, phase: "closed", disposition: "exhausted", owner: admission.principal } };
   }
   const choices = cut.choices ?? 0;
   if (choices >= policy.limit) {
     if (policy.mode === "shadow") {
-      return { cut, option };
+      return { cut: retired, option };
     }
-    return { cut: { ...cut, phase: "closed", disposition: "exhausted", owner: admission.principal } };
+    return { cut: { ...retired, phase: "closed", disposition: "exhausted", owner: admission.principal } };
   }
   const address = {
     run: admission.run ?? admission.binding.realm.run,

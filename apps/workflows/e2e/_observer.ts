@@ -13,7 +13,7 @@ import { client } from "../src/control/client.adapter.ts";
 import { exchange } from "../src/control/socket.adapter.ts";
 import type { History, Request } from "../src/run/reactions.policy.ts";
 
-const SECRET = "private-cylinder-serial";
+const CYLINDER_SERIAL = "private-cylinder-serial";
 const LIMIT_MS = 30_000;
 const objective: CheckObjective = {
   action: "measure",
@@ -44,7 +44,7 @@ const plan = compileProgram(
   }),
   objective,
 );
-const START: Command = { action: "run", plan, objective, subject: SECRET };
+const START: Command = { action: "run", plan, objective, subject: CYLINDER_SERIAL };
 
 async function fixture(resources: AsyncDisposableStack): Promise<PlainDaemon> {
   const place = await plainPlace("private");
@@ -88,7 +88,7 @@ async function send(daemon: PlainDaemon, command: Command): Promise<unknown> {
   const response = await exchange(`${root}/workflows.sock`, { id: "observed", ...command, token });
   if (command.role !== undefined) {
     const wire = JSON.stringify(response);
-    if (wire.includes(SECRET) || wire.includes(token)) {
+    if (wire.includes(CYLINDER_SERIAL) || wire.includes(token)) {
       throw new Error(`Private content in role response to ${command.action}`);
     }
   }
@@ -126,4 +126,4 @@ async function finish(daemon: PlainDaemon, id: string, first: Request): Promise<
   return history;
 }
 
-export { accepted, finish, fixture, LIMIT_MS, open, SECRET, START, send };
+export { accepted, CYLINDER_SERIAL, finish, fixture, LIMIT_MS, open, START, send };

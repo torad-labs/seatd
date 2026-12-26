@@ -156,26 +156,27 @@ async function simulateProgram(plan: ReactionPlan, fixture: Fixture): Promise<Hi
   }
   const options = { binding: admission.binding, now: (): number => 0, isRecovery: false };
   const selections = [...(fixture.selections ?? [])];
-  const reply = await fixture.reports.reduce(
-    async (prior, report) => {
-      let current = await prior;
-      if (current.cut.phase === "choosing" && current.cut.choice) {
-        const { decision, checkpoint, revision } = current.cut.choice;
-        const option = selections.shift();
-        if (!option) {
-          throw new Error("Missing simulated selection");
-        }
-        const selection = { run, decision, checkpoint, revision, option };
-        journal.commit(run, revision, { input: { kind: "select", actor: "host", selection }, at: 0 });
-        current = await drive(journal, run, options);
+  async function step(receipt?: Receipt): Promise<Awaited<ReturnType<typeof drive>>> {
+    let current = await drive(journal, run, { ...options, ...(receipt && { receipt }) });
+    if (current.cut.phase === "choosing" && current.cut.choice) {
+      const { decision, checkpoint, revision } = current.cut.choice;
+      const option = selections.shift();
+      if (!option) {
+        throw new Error("Missing simulated selection");
       }
-      if (!current.dispatch) {
-        throw new Error("Extra report with no matching operation");
-      }
-      return await drive(journal, run, { ...options, receipt: { ...report, request: current.dispatch } });
-    },
-    drive(journal, run, options),
-  );
+      const selection = { run, decision, checkpoint, revision, option };
+      journal.commit(run, revision, { input: { kind: "select", actor: "host", selection }, at: 0 });
+      current = await drive(journal, run, options);
+    }
+    return current;
+  }
+  const reply = await fixture.reports.reduce(async (prior, report) => {
+    const current = await prior;
+    if (!current.dispatch) {
+      throw new Error("Extra report with no matching operation");
+    }
+    return await step({ ...report, request: current.dispatch });
+  }, step());
   if (reply.cut.phase !== "closed" || selections.length > 0) {
     throw new Error("Incomplete simulation");
   }

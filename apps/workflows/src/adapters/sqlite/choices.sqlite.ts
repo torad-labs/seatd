@@ -61,7 +61,7 @@ class Choices {
     }
     const { cut, revision } = this.journal.read(id);
     if (action === "menu") {
-      return { reply: offer(cut.choice, !cut.invalidated && Date.now() < cut.deadline) };
+      return { reply: offer(cut.choice, cut.phase !== "closed" && Date.now() < cut.deadline) };
     }
     const prior = entries.find(
       ({ seq, cut: step }) => step.choice?.revision === seq && matches(step.choice, selection),
@@ -75,7 +75,7 @@ class Choices {
       return { reply };
     }
     const at = Date.now();
-    if (at >= cut.deadline || cut.invalidated || cut.choice?.revision !== selection.revision) {
+    if (at >= cut.deadline || cut.phase === "closed" || cut.choice?.revision !== selection.revision) {
       throw new Error("Stale policy selection");
     }
     this.db

@@ -150,6 +150,7 @@ test("a shadow has no vote and cannot halt the program when its allowance runs o
   expect(first.request?.action).toBe("measure");
   expect(() => trace.step(trace.answer("yes"))).toThrow();
   expect(trace.report("measured", { hot: true }).request?.action).toBe("inspect");
+  expect(trace.cut.choice).toBeUndefined();
   trace.report("verified", {});
   expect(replay(trace).disposition).toBe("success");
 });

@@ -3,7 +3,7 @@ import { on, program, reduce } from "@seatd/workflow/program";
 import { type CheckObjective, compileProgram } from "@seatd/workflow/reactions";
 import { simulateProgram } from "../src/composition/programs.ts";
 import type { Menu, Request } from "../src/run/reactions.types.ts";
-import { accepted, fixture, LIMIT_MS, open, SECRET, send } from "./_observer.ts";
+import { accepted, CYLINDER_SERIAL, fixture, LIMIT_MS, open, send } from "./_observer.ts";
 
 const source = program({
   name: "route",
@@ -41,7 +41,7 @@ const start: { action: string; id: string; plan: typeof plan; objective: CheckOb
   id,
   plan,
   objective,
-  subject: SECRET,
+  subject: CYLINDER_SERIAL,
 };
 
 test(
@@ -91,13 +91,61 @@ test(
 
 test("simulation consumes only recorded options, and never invokes a policy", async () => {
   const history = await simulateProgram(plan, {
-    subject: SECRET,
+    subject: CYLINDER_SERIAL,
     reports: [result, check],
     selections: ["yes"],
   });
   expect(history.entries.at(-1)?.cut.disposition).toBe("success");
   expect(history.entries.filter(({ input }) => input.kind === "select")).toHaveLength(1);
-  await expect(simulateProgram(plan, { subject: SECRET, reports: [result, check] })).rejects.toThrow(
+  await expect(simulateProgram(plan, { subject: CYLINDER_SERIAL, reports: [result, check] })).rejects.toThrow(
     "Missing simulated selection",
   );
 });
+
+test("a forbidden selection terminates simulation with no fabricated application", async () => {
+  const blocked = compileProgram(source, { ...objective, routes: [{ action: "check", forbid: true }] });
+  const history = await simulateProgram(blocked, {
+    subject: CYLINDER_SERIAL,
+    reports: [result],
+    selections: ["yes"],
+  });
+  expect(history.entries.at(-1)?.cut).toMatchObject({
+    phase: "closed",
+    disposition: "failure",
+    forbidden: "check",
+  });
+  expect(history.entries.filter(({ input }) => input.kind === "dispatch")).toHaveLength(1);
+});
+
+test(
+  "an exhausted shadow menu cannot take another answer or revive an old offer",
+  async () => {
+    await using resources = new AsyncDisposableStack();
+    const daemon = await fixture(resources);
+    using _host = open(daemon);
+    const policy = {
+      rule: "route",
+      role,
+      checkpoint: "fixed",
+      mode: "shadow",
+      visible: ["ready"],
+      limit: 1,
+    } as const;
+    const goal = { ...objective, policy };
+    const launched = await accepted<{ dispatch: Request }>(daemon, {
+      ...start,
+      objective: goal,
+      plan: compileProgram(source, goal),
+    });
+    const first = { ...result, request: launched.dispatch };
+    const next = await accepted<{ dispatch: Request }>(daemon, { action: "answer", receipt: first });
+    const { run, decision, revision, checkpoint } = await accepted<Menu>(daemon, { action: "menu", role });
+    const selection = { run, decision, revision, checkpoint, option: "no" };
+    const receipt = { ...result, request: next.dispatch, application: "second", fields: { ready: true } };
+    await accepted(daemon, { action: "answer", receipt });
+    expect(await send(daemon, { action: "menu", role })).toMatchObject({ ok: false });
+    expect(await send(daemon, { action: "select", role, selection })).toMatchObject({ ok: false });
+    expect(await accepted(daemon, { action: "decisions" })).toEqual([]);
+  },
+  LIMIT_MS,
+);

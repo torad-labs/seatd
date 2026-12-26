@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { PlainDaemon } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import type { TapProfile } from "../src/adapters/sqlite/tap-fields.sqlite.ts";
 import type { History, Request } from "../src/run/reactions.policy.ts";
-import { accepted, finish, fixture, LIMIT_MS, open, SECRET, START, send } from "./_observer.ts";
+import { accepted, CYLINDER_SERIAL, finish, fixture, LIMIT_MS, open, START, send } from "./_observer.ts";
 
 const BAND = "annotation.fields.band";
 const STATION = "annotation.fields.station";
@@ -49,7 +49,7 @@ function decisions({ entries }: History): unknown[] {
 }
 
 function report(operation: string, band: string): Record<string, unknown> {
-  const fields = { band, station: "north", internal: SECRET };
+  const fields = { band, station: "north", internal: CYLINDER_SERIAL };
   return { key: "dial", version: 1, kind: "sample", operation, fields };
 }
 
