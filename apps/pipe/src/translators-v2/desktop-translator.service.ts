@@ -157,7 +157,7 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
     });
     if (clear !== undefined && this.hasAction("clear")) {
       if (this.pendingClear !== undefined) {
-        const isKnown = [this.pendingClear, ...this.joinedClears].some(({ uuid }) => uuid === clear.uuid);
+        const isKnown = [this.pendingClear, ...this.joinedClears].some((asked) => asked.uuid === clear.uuid);
         if (!isKnown) {
           this.joinedClears.push(clear);
         }

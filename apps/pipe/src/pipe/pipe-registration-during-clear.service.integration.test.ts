@@ -26,6 +26,8 @@ const ARGS = launchArgsOn(GEMINI);
 const PLANNED = switchPlan(PROGRAM, ARGS);
 /** How long a launcher is given to send a registration it should not. */
 const PAUSE_MS = 100;
+/** The registration is of the conversation the fresh program began, not of the one before it. */
+const FRESH = { adopt: { replacement: 1, conversationSince: 1 }, code: 0 };
 
 type Session = Parameters<Parameters<typeof onSession>[1]>[0];
 
@@ -49,16 +51,20 @@ async function registering(
   };
 }
 
-/** The fresh program took over, and seatd's last registration is of it and of the conversation it began. */
-async function endsRegisteredFresh({ daemon, host, running }: Session): Promise<void> {
+/** Ends the session once seatd was given a registration of the fresh program. That registration, and the exit code. */
+async function endedRegistered({
+  daemon,
+  host,
+  running,
+}: Session): Promise<{ readonly adopt: unknown; readonly code: number }> {
   const [, fresh] = host.started;
   await until(
     () => JSON.stringify(daemon.sent("pipeSpawn").at(-1)?.adopt ?? null).includes(`"pid":${fresh?.pid},`),
     "the fresh program was registered",
   );
-  expect(daemon.sent("pipeSpawn").at(-1)?.adopt).toMatchObject({ replacement: 1, conversationSince: 1 });
+  const adopt = daemon.sent("pipeSpawn").at(-1)?.adopt;
   fresh?.end({ code: 0, signal: undefined });
-  expect(await running).toBe(0);
+  return { adopt, code: await running };
 }
 
 async function takesOver({ host }: Session): Promise<void> {
@@ -76,7 +82,7 @@ test("a clear made while seatd has not answered a registration is told in the ne
     await until(() => host.started.length === 2, "the fresh program was started");
     await takesOver(session);
     seatd.answer();
-    await endsRegisteredFresh(session);
+    expect(await endedRegistered(session)).toMatchObject(FRESH);
   });
 });
 
@@ -95,6 +101,6 @@ test("a clear that begins once the registration has looked for one is registered
     host.started[1]?.moveTo(SCOPE);
     host.releaseLooks();
     await takesOver(session);
-    await endsRegisteredFresh(session);
+    expect(await endedRegistered(session)).toMatchObject(FRESH);
   });
 });
