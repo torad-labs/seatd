@@ -58,7 +58,7 @@ function inventory(store: WorkflowStore): Inventory {
       .all()
       .map((row) => row.digest);
     const archived = db
-      .query<{ id: string }, []>("SELECT id FROM endings EXCEPT SELECT id FROM runs ORDER BY id")
+      .query<{ id: string }, []>("SELECT run AS id FROM endings EXCEPT SELECT id FROM runs ORDER BY id")
       .all()
       .map((row) => row.id);
     const blockers = store.list().flatMap(({ id }) => obligations(store.read(id)));
