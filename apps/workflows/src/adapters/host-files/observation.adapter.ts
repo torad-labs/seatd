@@ -32,6 +32,12 @@ function checkDirectory(directory: string): void {
   }
 }
 
+function observePath(path: string, resources: DisposableStack): number {
+  const fd = openSync(path, constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK);
+  resources.defer(() => closeSync(fd));
+  return fd;
+}
+
 function read(path: string, start?: number, window: number = WINDOW): Uint8Array {
   const fd = openSync(path, constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK);
   try {
@@ -112,4 +118,4 @@ function observedFrames(node: ObserveNode, offset: number): { binding: string; f
   return { binding, frames: framesOf(bytes, offset) };
 }
 
-export { observedFrames };
+export { observedFrames, observePath };

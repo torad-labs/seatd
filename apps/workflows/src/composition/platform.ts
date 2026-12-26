@@ -1,3 +1,4 @@
+import { watchDarwinFile } from "@seatd/host/darwin/file-events.adapter";
 import { createFlockPathLease } from "@seatd/host/darwin/flock-path-lease.adapter";
 import { createDarwinProcessFacts } from "@seatd/host/darwin/process-facts.adapter";
 import { darwinPeerInspector } from "@seatd/host/darwin/socket-peer.adapter";
@@ -7,6 +8,8 @@ import { linuxPeerInspector } from "@seatd/host/linux/socket-peer.adapter";
 import type { HeldPathLease, PathLease } from "@seatd/host/path-lease.port";
 import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import type { InspectPeer } from "@seatd/host/socket-peer.port";
+import { subscribeEndpoint } from "../adapters/host-files/endpoint-watch.adapter.ts";
+import { observePath } from "../adapters/host-files/observation.adapter.ts";
 
 function platformLease(): PathLease {
   if (process.platform === "darwin") {
@@ -55,4 +58,20 @@ export function controlInspector(): InspectPeer {
     return darwinPeerInspector(createDarwinProcessFacts());
   }
   return linuxPeerInspector(createLinuxProcessFacts());
+}
+
+export function watchEndpoint(path: string, changed: (error?: unknown) => void): () => void {
+  if (process.platform === "darwin") {
+    return subscribeEndpoint(path, {
+      changed,
+      listen(name: string, notify: (error?: unknown) => void): () => void {
+        using resources = new DisposableStack();
+        const fd = observePath(name, resources);
+        resources.defer(watchDarwinFile(fd, notify));
+        const active = resources.move();
+        return (): void => active.dispose();
+      },
+    });
+  }
+  return subscribeEndpoint(path, { changed });
 }
