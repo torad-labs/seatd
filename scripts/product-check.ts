@@ -2,7 +2,7 @@
 // (`.github/workflows/release.yml`): `bun scripts/product-check.ts <label>=<seatd-pipe> [<label>=<seatd-pipe> ...]`.
 // Each argument is one form the launcher ships in, by a label and the path of its unpacked `seatd-pipe`; a release
 // names two, its slim archive's own file and its full archive's symlink to the multi-call `seatd`. Every form gets
-// the same run, in parallel, with the Bun that runs this script, so the release's pinned Bun is the one the
+// the same run, one after another, with the Bun that runs this script, so the release's pinned Bun is the one the
 // scenarios run on. A form passes only when its launcher is there, every file of the check is, and exactly the
 // check's scenarios ran against it, all passing and none skipped (`scripts/product-check-verdict.ts`). Every form is
 // run independently and reported under its own label, and the script fails when any failed.
@@ -72,21 +72,23 @@ async function checkForm(form: ProductForm, missingFiles: readonly string[]): Pr
   return { form, totals: productRunTotals(text), faults };
 }
 
-// Each form has its own Bun process and report. The scenarios isolate their trees, leases and
-// process groups. Wait for both reports even if one launcher cannot start or its report cannot be read.
+// The Stop scenarios already run concurrently inside a form. Two sets on the same Rosetta
+// host can exhaust a real Stop deadline. Keep the deadline and run only one form at a time.
 async function checkForms(
   forms: readonly ProductForm[],
   missingFiles: readonly string[],
 ): Promise<readonly FormVerdict[]> {
-  return await Promise.all(
-    forms.map(async (form) => {
-      try {
-        return await checkForm(form, missingFiles);
-      } catch (error) {
-        return { form, totals: "incomplete", faults: [String(error)] };
-      }
-    }),
-  );
+  const [first, ...rest] = forms;
+  if (first === undefined) {
+    return [];
+  }
+  let verdict: FormVerdict;
+  try {
+    verdict = await checkForm(first, missingFiles);
+  } catch (error) {
+    verdict = { form: first, totals: "incomplete", faults: [String(error)] };
+  }
+  return [verdict, ...(await checkForms(rest, missingFiles))];
 }
 
 function said(verdict: FormVerdict): string {

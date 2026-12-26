@@ -299,7 +299,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # scripts/product-check.ts runs all five acp-stop-product files against each form, both forms in parallel
+      # scripts/product-check.ts runs all five acp-stop-product files against each form, one form at a time
       # with separate reports, and exits 1 unless, for each, the launcher is there, each file ran, and exactly
       # the check's scenarios ran, all passing and none skipped (scripts/product-check-verdict.ts). The scenarios run
       # on the Bun the build pinned, which is this host's own; each starts the form's seatd-pipe as it was unpacked.
