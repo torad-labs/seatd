@@ -8,6 +8,9 @@ import { replay } from "../run/reactions.policy.ts";
 
 const TIMEOUT_MS = 10_000;
 const AWAKE_DEADLINE_MS = 500;
+const WALL_CLOCK_START_MS = 1_700_000_000_000;
+const WALL_CLOCK_BEFORE_EXPIRE_MS = 1_700_000_000_050;
+const WALL_CLOCK_AFTER_EXPIRE_MS = 1_700_000_000_150;
 const SHORT_DEADLINE_MS = 100;
 const REV_AFTER_STALE = 3;
 const REV_AFTER_FIRST_DRAIN = 4;
@@ -146,10 +149,23 @@ test("scope.keyed replace-by-key fences head 13, drains LIFO onExit finalizers, 
   const head14Token =
     Object.values(journal.read(run).cut.awakeables ?? {}).find((entry) => entry.status === "pending")
       ?.token ?? "";
+  expect(() => journal.resolveAwakeable(head14Token, { head: 123 }, { at: 39 })).toThrow();
   const settled = journal.resolveAwakeable(head14Token, { head: "head-14" }, { at: 40 });
   expect(settled?.phase).toBe("closed");
   expect(settled?.disposition).toBe("success");
   expect(() => journal.resolveAwakeable(head14Token, { head: "head-14" }, { at: 41 })).toThrow();
+  expect(() =>
+    journal.commit(run, journal.read(run).revision, {
+      input: {
+        kind: "keyed",
+        scope: "heads",
+        key: "head-15",
+        event: "head.changed",
+        payload: { head: "head-15" },
+      },
+      at: 42,
+    }),
+  ).toThrow("closed");
   expect(replay(journal.history(run)).disposition).toBe("success");
 });
 
@@ -191,10 +207,15 @@ test("awakeable expiry past deadlineMs routes to onExpire", () => {
       plan,
       objective,
     },
-    0,
+    WALL_CLOCK_START_MS,
   );
-  expect(journal.commit(run, 0, { input: { kind: "reduce" }, at: 10 })?.phase).toBe("waiting");
-  const expired = journal.commit(run, 1, { input: { kind: "expire" }, at: 150 });
+  expect(journal.commit(run, 0, { input: { kind: "reduce" }, at: WALL_CLOCK_START_MS })?.phase).toBe(
+    "waiting",
+  );
+  expect(() =>
+    journal.commit(run, 1, { input: { kind: "expire" }, at: WALL_CLOCK_BEFORE_EXPIRE_MS }),
+  ).toThrow("Deadline");
+  const expired = journal.commit(run, 1, { input: { kind: "expire" }, at: WALL_CLOCK_AFTER_EXPIRE_MS });
   expect(expired?.phase).toBe("closed");
   expect(expired?.disposition).toBe("failure");
   expect(journal.awakeables(run)[0]?.status).toBe("expired");

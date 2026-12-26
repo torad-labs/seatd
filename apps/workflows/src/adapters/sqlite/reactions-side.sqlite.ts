@@ -14,7 +14,7 @@ const SIDE_SCHEMA = `
     payload TEXT);
   CREATE INDEX IF NOT EXISTS reaction_awakeables_run ON reaction_awakeables(run,status,deadline);
   CREATE TABLE IF NOT EXISTS reaction_finalizers(
-    id TEXT PRIMARY KEY,
+    id TEXT NOT NULL,
     run TEXT NOT NULL REFERENCES reaction_runs(run) ON DELETE CASCADE,
     seq INTEGER NOT NULL,
     action TEXT NOT NULL,
@@ -22,7 +22,8 @@ const SIDE_SCHEMA = `
     scope_key TEXT,
     epoch INTEGER NOT NULL,
     arguments TEXT,
-    status TEXT NOT NULL);
+    status TEXT NOT NULL,
+    PRIMARY KEY(run,id));
   CREATE INDEX IF NOT EXISTS reaction_finalizers_run ON reaction_finalizers(run,status,seq);`;
 
 function serializeNullable(value: unknown): string | null {
@@ -53,7 +54,7 @@ function syncSideTables(db: WorkflowStore["db"], run: string, cut: Cut): void {
   for (const entry of cut.finalizers ?? []) {
     db.run(
       `INSERT INTO reaction_finalizers VALUES(?,?,?,?,?,?,?,?,?)
-       ON CONFLICT(id) DO UPDATE SET status=excluded.status`,
+       ON CONFLICT(run,id) DO UPDATE SET status=excluded.status`,
       [
         entry.id,
         run,

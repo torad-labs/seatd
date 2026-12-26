@@ -4,7 +4,7 @@ import { type Controller, verifyReactions } from "@seatd/workflow/reactions";
 import { validOutput } from "@seatd/workflow/verify";
 import { validateFindings } from "./assessment.policy.ts";
 import { resolveChoice } from "./choice.policy.ts";
-import { drainFinalizers, handleDrainFinalizer } from "./finalizer.policy.ts";
+import { cancelAllAwakeables, drainFinalizers, handleDrainFinalizer } from "./finalizer.policy.ts";
 import { expireChoice, handleKeyed, resolveAwakeable, waiting } from "./keyed.policy.ts";
 import { propose, selected, verifyOutcome } from "./proposal.policy.ts";
 import { checkCriterion, issue, matchesReceipt, settle } from "./proposal-issue.policy.ts";
@@ -90,7 +90,7 @@ function terminal(event: string): "uncertain" | "expired" | "failure" {
   return "failure";
 }
 
-function reduce(admission: Admission, before: Cut, { seq }: { seq: number }): Cut {
+function reduce(admission: Admission, before: Cut, { seq, at }: { seq: number; at: number }): Cut {
   const { plan } = admission;
   const { event } = before;
   if (plan.objective.contract && before.phase === "answered") {
@@ -114,7 +114,7 @@ function reduce(admission: Admission, before: Cut, { seq }: { seq: number }): Cu
   }
   if (typeof rule.intent !== "string") {
     const controller: Controller = { ...rule, intent: rule.intent };
-    return propose(admission, before, { seq, rule: controller });
+    return propose(admission, before, { seq, at, rule: controller });
   }
   return check(admission, before, { seq, rule: { id: rule.id, intent: rule.intent } });
 }
@@ -177,9 +177,11 @@ function invalidate(admission: Admission, before: Cut, input: Extract<Input, { k
   }
   const { choice: _menu, ...cut } = before;
   const finalizers = drainFinalizers(cut.finalizers);
+  const awakeables = cancelAllAwakeables(cut.awakeables);
   return {
     ...cut,
     ...(finalizers !== undefined && { finalizers }),
+    ...(awakeables !== undefined && { awakeables }),
     phase: "closed",
     invalidated: input.reason,
     disposition: "invalidated",
@@ -217,7 +219,7 @@ function advanceSpecial(admission: Admission, before: Cut, step: StepOptions): C
     return handleDrainFinalizer(before, input.id);
   }
   if (input.kind === "keyed") {
-    return handleKeyed(admission, before, { input, seq, reduce });
+    return handleKeyed(admission, before, { input, seq, at, reduce });
   }
   if (input.kind === "awake") {
     return resolveAwakeable(admission, before, { input, seq, at, reduce });
@@ -228,7 +230,7 @@ function advanceSpecial(admission: Admission, before: Cut, step: StepOptions): C
 function advanceCore(admission: Admission, before: Cut, step: StepOptions): Cut {
   const { input, at, seq } = step;
   if (input.kind === "reduce" && ["pending", "answered"].includes(before.phase)) {
-    return reduce(admission, before, { seq });
+    return reduce(admission, before, { seq, at });
   }
   if (
     input.kind === "dispatch" &&
@@ -262,7 +264,7 @@ function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
     if (step.input.kind === "expire" && step.at >= before.deadline) {
       return expireChoice(admission, before, step.seq);
     }
-    return selected(admission, resolveChoice(before, step), step.seq);
+    return selected(admission, resolveChoice(before, step), { seq: step.seq, at: step.at });
   }
   if (before.phase === "waiting") {
     return waiting(admission, before, { step, reduce });

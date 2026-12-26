@@ -60,8 +60,12 @@ function stepMonitorStates(
     for (const stateName of states) {
       const raw = monitor.states[stateName]?.on?.[event];
       if (raw) {
-        for (const transition of toTransitions(raw)) {
+        const transitions = toTransitions(raw);
+        for (const transition of transitions) {
           next.add(transition.to);
+        }
+        if (transitions.every((transition) => transition.guard !== undefined)) {
+          next.add(stateName);
         }
       } else {
         next.add(stateName);

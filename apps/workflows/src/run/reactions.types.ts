@@ -81,6 +81,7 @@ interface AwakeableRecord {
   readonly port: string;
   readonly ruleId: string;
   readonly epoch: number;
+  readonly scopeId?: string;
   readonly scopeKey?: string;
   readonly deadline: number;
   readonly status: "pending" | "resolved" | "expired" | "cancelled";
@@ -153,6 +154,7 @@ interface Cut {
   readonly finalizers?: readonly FinalizerRecord[];
   readonly awakeables?: Readonly<Record<string, AwakeableRecord>>;
   readonly keyedScopes?: Readonly<Record<string, KeyedScopeState>>;
+  readonly activeScopeId?: string;
   readonly archivedReplies?: readonly ArchivedReply[];
   readonly microsteps?: readonly MicrostepRecord[];
   readonly eventPayload?: Fields;

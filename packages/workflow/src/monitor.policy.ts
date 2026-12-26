@@ -161,12 +161,11 @@ function coldReachableStates(monitor: SpecMonitor, producedEvents: ReadonlySet<s
     for (const [stateName, stateSpec] of Object.entries(monitor.states)) {
       const reaches =
         !canReachCold.has(stateName) &&
-        ((stateSpec.escape !== undefined && producedEvents.has(stateSpec.escape)) ||
-          Object.entries(stateSpec.on ?? {}).some(
-            ([event, raw]) =>
-              (producedEvents.has(event) || event === stateSpec.escape) &&
-              toTransitions(raw).some((t) => canReachCold.has(t.to)),
-          ));
+        Object.entries(stateSpec.on ?? {}).some(
+          ([event, raw]) =>
+            (producedEvents.has(event) || event === stateSpec.escape) &&
+            toTransitions(raw).some((t) => canReachCold.has(t.to)),
+        );
       if (reaches) {
         canReachCold.add(stateName);
         hasChanged = true;

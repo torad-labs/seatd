@@ -3,7 +3,7 @@ import { uncertifiedMonitors } from "@seatd/workflow/monitor";
 import type { Duty, Fields } from "@seatd/workflow/reactions";
 import { choose } from "@seatd/workflow/requirements";
 import { validOutput } from "@seatd/workflow/verify";
-import { drainFinalizers } from "./finalizer.policy.ts";
+import { cancelAllAwakeables, drainFinalizers } from "./finalizer.policy.ts";
 import { hasAwakeableProof } from "./microstep.policy.ts";
 import type { Admission, Cut, Request } from "./reactions.types.ts";
 
@@ -60,9 +60,11 @@ function issue(admission: Admission, before: Cut, options: IssueOptions): Cut {
   if (action === undefined) {
     const { request: _prior, ...base } = before;
     const finalizers = drainFinalizers(base.finalizers);
+    const awakeables = cancelAllAwakeables(base.awakeables);
     return {
       ...base,
       ...(finalizers !== undefined && { finalizers }),
+      ...(awakeables !== undefined && { awakeables }),
       phase: "closed",
       disposition: "failure",
       owner: admission.principal,
@@ -108,9 +110,11 @@ function issue(admission: Admission, before: Cut, options: IssueOptions): Cut {
 
 function closeSuccess(cut: Cut, rule: string): Cut {
   const finalizers = drainFinalizers(cut.finalizers);
+  const awakeables = cancelAllAwakeables(cut.awakeables);
   return {
     ...cut,
     ...(finalizers !== undefined && { finalizers }),
+    ...(awakeables !== undefined && { awakeables }),
     phase: "closed",
     rule,
     disposition: "success",
@@ -167,9 +171,11 @@ function checkCriterion(
   if (!(findings && criterion.fields.every((key) => findings[key] === true))) {
     if (assessments.length === criterion.limit) {
       const finalizers = drainFinalizers(before.finalizers);
+      const awakeables = cancelAllAwakeables(before.awakeables);
       return {
         ...before,
         ...(finalizers !== undefined && { finalizers }),
+        ...(awakeables !== undefined && { awakeables }),
         assessments,
         phase: "closed",
         disposition: "exhausted",

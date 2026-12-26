@@ -156,8 +156,23 @@ function evalLogic(
         return evalExpr(expression.whenTrue, scope, next);
       }
       return evalExpr(expression.whenFalse, scope, next);
-    case "concat":
-      return `${JSON.stringify(evalExpr(expression.left, scope, next))}${JSON.stringify(evalExpr(expression.right, scope, next))}`;
+    case "concat": {
+      const left = evalExpr(expression.left, scope, next);
+      const right = evalExpr(expression.right, scope, next);
+      let leftText: string;
+      if (typeof left === "string") {
+        leftText = left;
+      } else {
+        leftText = JSON.stringify(left);
+      }
+      let rightText: string;
+      if (typeof right === "string") {
+        rightText = right;
+      } else {
+        rightText = JSON.stringify(right);
+      }
+      return leftText + rightText;
+    }
     default:
       return null;
   }

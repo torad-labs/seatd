@@ -89,7 +89,7 @@ function buildPlanExtras(
 ): PlanExtras {
   const endpoint = endpointFor(objective, options.actions, source.endpoint);
   const caps = capsFor(objective, options.actions, source.caps);
-  const clusters = source.clusters ?? objective.clusters;
+  const clusters = objective.clusters ?? source.clusters;
   const scopes = mergeScopes(source, objective);
   return {
     ...(endpoint !== undefined && { endpoint }),
@@ -122,6 +122,8 @@ function compileProgram(source: Source, objective: CheckObjective): ProgramPlan 
   const { interests, controllers, reducers, actions, specs } = indexProgram(source, effects, {
     ...(objective.specs !== undefined && { extraSpecs: objective.specs }),
     ...(objective.scopes !== undefined && { extraScopes: objective.scopes }),
+    ...(objective.clusters !== undefined && { extraClusters: objective.clusters }),
+    ...(objective.caps !== undefined && { extraCaps: objective.caps }),
   });
   checkStartIntent(
     Object.values(controllers).find((rule) => rule.when === "program.started")?.intent,

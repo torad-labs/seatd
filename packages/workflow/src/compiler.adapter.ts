@@ -71,11 +71,11 @@ async function projectOf(path: string, modules: readonly AuthorModule[]): Promis
 
 function localPath(project: Project, importer: string, path: string): string {
   const home = `${project.dir}.seatd-author/`;
-  if (importer === `${home}workflow.ts` && path === "./graph.policy.ts") {
-    return `${home}graph.policy.ts`;
-  }
-  if (importer === `${home}fragments.ts` && path === "./program.types.ts") {
-    return `${home}program.types.ts`;
+  if (importer.startsWith(home) && path.startsWith("./")) {
+    const embeddedTarget = `${home}${path.slice(2)}`;
+    if (Object.hasOwn(project.files, embeddedTarget)) {
+      return embeddedTarget;
+    }
   }
   if (importer.startsWith(home) || !(path.startsWith("./") || path.startsWith("../"))) {
     throw new Error(`Unknown workflow import "${path}" in ${importer}; supply an exact module`);

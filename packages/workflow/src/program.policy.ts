@@ -1,7 +1,8 @@
 import { isStateValue } from "./expr.policy.ts";
 import { validateMonitors } from "./monitor.policy.ts";
 import type {
-  Choice,
+  Capability,
+  ClusterSpec,
   Contract,
   Controller,
   Exit,
@@ -234,7 +235,12 @@ function buildTables(
 function indexProgram(
   source: Source,
   spec: Contract,
-  options?: { readonly extraSpecs?: readonly SpecMonitor[]; readonly extraScopes?: readonly ScopeSpec[] },
+  options?: {
+    readonly extraSpecs?: readonly SpecMonitor[];
+    readonly extraScopes?: readonly ScopeSpec[];
+    readonly extraClusters?: readonly ClusterSpec[];
+    readonly extraCaps?: readonly Capability[];
+  },
 ): Indexes {
   name(source.name);
   const events = vocabulary(spec, source.schemas);
@@ -254,7 +260,9 @@ function indexProgram(
     [...(source.scopes ?? []), ...(options?.extraScopes ?? [])],
     new Set(events.keys()),
   );
-  validateClusters(source.clusters, source.caps);
+  const clusters = options?.extraClusters ?? source.clusters;
+  const caps = options?.extraCaps ?? source.caps;
+  validateClusters(clusters, caps);
   const canonical: Source = {
     name: source.name,
     initial: source.initial,
@@ -278,9 +286,5 @@ function indexProgram(
   return { ...index, actions, specs };
 }
 
-function isBinaryChoice(choice: Choice): choice is Extract<Choice, { field: string }> {
-  return "field" in choice;
-}
-
 export type { Indexes };
-export { indexProgram, isBinaryChoice, vocabulary };
+export { indexProgram, vocabulary };

@@ -170,9 +170,13 @@ class ReactionStore {
   }
 
   resolveAwakeable(token: string, payload: Fields, options: { readonly at: number }): Cut | undefined {
-    const run = findAwakeableRun(this.db, token);
-    const { revision } = this.current(run);
-    return this.commit(run, revision, { input: { kind: "awake", token, payload }, at: options.at });
+    return this.db
+      .transaction(() => {
+        const run = findAwakeableRun(this.db, token);
+        const { revision } = this.current(run);
+        return this.commit(run, revision, { input: { kind: "awake", token, payload }, at: options.at });
+      })
+      .immediate();
   }
 
   awakeables(run: string): AwakeableRecord[] {

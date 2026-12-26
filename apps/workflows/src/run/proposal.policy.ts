@@ -2,9 +2,8 @@ import { evalExpr } from "@seatd/workflow/expr-eval";
 import { advanceMonitors } from "@seatd/workflow/monitor";
 import type { Choice, Controller, ControllerIntent, Exit, Fields } from "@seatd/workflow/reactions";
 import { matchesShape } from "@seatd/workflow/schema-match";
-import { validOutput } from "@seatd/workflow/verify";
 import { decide } from "./choice.policy.ts";
-import { drainFinalizers, pushFinalizers } from "./finalizer.policy.ts";
+import { cancelAllAwakeables, drainFinalizers, pushFinalizers } from "./finalizer.policy.ts";
 import {
   buildAwakeableCut,
   buildEmitStep,
@@ -39,9 +38,10 @@ function applyChoice(
     readonly seq: number;
     readonly eventPayload: Fields;
     readonly depth: number;
+    readonly at?: number | undefined;
   },
 ): Cut {
-  const { rule, choice, seq, eventPayload, depth } = options;
+  const { rule, choice, seq, eventPayload, depth, at } = options;
   if ("options" in choice) {
     const decision = decide(admission, next, {
       rule,
@@ -57,7 +57,7 @@ function applyChoice(
     if (!chosenExit) {
       throw new Error(`Unknown choice option: ${decision.option}`);
     }
-    return apply(admission, decision.cut, { seq, id: rule.id, intent: chosenExit, eventPayload, depth });
+    return apply(admission, decision.cut, { seq, id: rule.id, intent: chosenExit, eventPayload, depth, at });
   }
   const decision = decide(admission, next, { rule, seq, field: choice.field });
   if (decision.option === undefined) {
@@ -67,7 +67,7 @@ function applyChoice(
   if (decision.option === "yes") {
     branchExit = choice.yes;
   }
-  return apply(admission, decision.cut, { seq, id: rule.id, intent: branchExit, eventPayload, depth });
+  return apply(admission, decision.cut, { seq, id: rule.id, intent: branchExit, eventPayload, depth, at });
 }
 
 function propose(
@@ -78,9 +78,10 @@ function propose(
     readonly seq: number;
     readonly eventPayload?: Fields;
     readonly depth?: number;
+    readonly at?: number | undefined;
   },
 ): Cut {
-  const { rule, seq } = options;
+  const { rule, seq, at } = options;
   const depth = options.depth ?? 0;
   const reducer = admission.plan.reducers?.[before.event];
   const eventPayload = options.eventPayload ??
@@ -111,16 +112,17 @@ function propose(
   };
   const resolved = resolveIntent(rule.intent, values, eventPayload);
   if (resolved.kind === "choose") {
-    return applyChoice(admission, next, { rule, choice: resolved, seq, eventPayload, depth });
+    return applyChoice(admission, next, { rule, choice: resolved, seq, eventPayload, depth, at });
   }
-  return apply(admission, next, { seq, id: rule.id, intent: resolved, eventPayload, depth });
+  return apply(admission, next, { seq, id: rule.id, intent: resolved, eventPayload, depth, at });
 }
 
 function selected(
   admission: Admission,
   cut: Cut & { selection: Selection; values: Fields },
-  seq: number,
+  options: { readonly seq: number; readonly at?: number },
 ): Cut {
+  const { seq, at } = options;
   const rule = admission.plan.bank[cut.event];
   if (!rule || typeof rule.intent === "string") {
     throw new Error("Missing policy rule");
@@ -139,7 +141,7 @@ function selected(
   if (!chosenExit) {
     throw new Error(`Invalid policy option: ${cut.selection.option}`);
   }
-  return apply(admission, cut, { seq, id: rule.id, intent: chosenExit, eventPayload, depth: 0 });
+  return apply(admission, cut, { seq, id: rule.id, intent: chosenExit, eventPayload, depth: 0, at });
 }
 
 function applyStop(
@@ -150,9 +152,11 @@ function applyStop(
   const { plan } = admission;
   if (options.intent.disposition === "failure" || options.intent.disposition === "exhausted") {
     const finalizers = drainFinalizers(next.finalizers);
+    const awakeables = cancelAllAwakeables(next.awakeables);
     return {
       ...next,
       ...(finalizers !== undefined && { finalizers }),
+      ...(awakeables !== undefined && { awakeables }),
       phase: "closed",
       disposition: options.intent.disposition,
       owner: admission.principal,
@@ -167,6 +171,46 @@ function applyStop(
   return settle(admission, { ...next, remaining, proof: proofRef }, { seq: options.seq, rule: options.id });
 }
 
+function applyRequest(
+  admission: Admission,
+  next: Cut & { values: Fields },
+  options: {
+    readonly seq: number;
+    readonly id: string;
+    readonly intent: Extract<Exit, { kind: "request" | "attach" }>;
+    readonly eventPayload: Fields;
+  },
+): Cut {
+  const { seq, id, intent, eventPayload } = options;
+  if (intent.kind === "request" && next.remaining <= (admission.plan.objective.duties?.length ?? 0)) {
+    const finalizers = drainFinalizers(next.finalizers);
+    const awakeables = cancelAllAwakeables(next.awakeables);
+    return {
+      ...next,
+      ...(finalizers !== undefined && { finalizers }),
+      ...(awakeables !== undefined && { awakeables }),
+      phase: "closed",
+      disposition: "exhausted",
+      owner: admission.principal,
+    };
+  }
+  const run = admission.run ?? admission.binding.realm.run;
+  const withCleanups = pushFinalizers(next, intent.onExit, {
+    run,
+    seq,
+    values: next.values,
+    eventPayload,
+  });
+  const args = evalArguments(intent.reads, intent.payload, { values: next.values, eventPayload });
+  let action: string;
+  if (intent.kind === "attach") {
+    action = intent.port;
+  } else {
+    ({ action } = intent);
+  }
+  return issue(admission, withCleanups, { seq, id, action, arguments: args, after: [] });
+}
+
 function apply(
   admission: Admission,
   next: Cut & { values: Fields },
@@ -176,50 +220,29 @@ function apply(
     readonly intent: Exit;
     readonly eventPayload?: Fields;
     readonly depth?: number;
+    readonly at?: number | undefined;
   },
 ): Cut {
-  const { seq, id, intent } = options;
+  const { seq, id, intent, at } = options;
   const depth = options.depth ?? 0;
   const eventPayload = options.eventPayload ??
     next.eventPayload ??
     next.receipt?.fields ?? { subject: admission.input };
   if (intent.kind === "emit") {
-    const { stepCut, controller, frozenPayload } = buildEmitStep(admission, next, {
+    const step = buildEmitStep(admission, next, { seq, id, intent, eventPayload, depth });
+    return propose(admission, step.stepCut, {
+      rule: step.controller,
       seq,
-      id,
-      intent,
-      eventPayload,
-      depth,
-    });
-    return propose(admission, stepCut, {
-      rule: controller,
-      seq,
-      eventPayload: frozenPayload,
+      eventPayload: step.frozenPayload,
       depth: depth + 1,
+      at,
     });
   }
   if (intent.kind === "awakeable") {
-    return buildAwakeableCut(admission, next, { seq, id, intent, eventPayload });
+    return buildAwakeableCut(admission, next, { seq, id, intent, eventPayload, at: at ?? 0 });
   }
-  if (intent.kind === "attach") {
-    const withCleanups = pushFinalizers(next, intent.onExit, { seq, values: next.values, eventPayload });
-    const args = evalArguments(intent.reads, intent.payload, { values: next.values, eventPayload });
-    return issue(admission, withCleanups, { seq, id, action: intent.port, arguments: args, after: [] });
-  }
-  if (intent.kind === "request") {
-    if (next.remaining <= (admission.plan.objective.duties?.length ?? 0)) {
-      const finalizers = drainFinalizers(next.finalizers);
-      return {
-        ...next,
-        ...(finalizers !== undefined && { finalizers }),
-        phase: "closed",
-        disposition: "exhausted",
-        owner: admission.principal,
-      };
-    }
-    const withCleanups = pushFinalizers(next, intent.onExit, { seq, values: next.values, eventPayload });
-    const args = evalArguments(intent.reads, intent.payload, { values: next.values, eventPayload });
-    return issue(admission, withCleanups, { seq, id, action: intent.action, arguments: args, after: [] });
+  if (intent.kind === "attach" || intent.kind === "request") {
+    return applyRequest(admission, next, { seq, id, intent, eventPayload });
   }
   return applyStop(admission, next, { seq, id, intent });
 }
@@ -245,22 +268,4 @@ function verifyOutcome(admission: Admission, before: Cut, receipt: Receipt): voi
   }
 }
 
-function matchesReceipt(request: Cut["request"], receipt: unknown): boolean {
-  if (
-    !validOutput({ application: "string", outcome: "string", request: "object" }, receipt) ||
-    receipt.application === "" ||
-    receipt.outcome === "" ||
-    Object.keys(receipt).some(
-      (key) => !["application", "outcome", "request", "fields", "findings", "served"].includes(key),
-    ) ||
-    JSON.stringify(request) !== JSON.stringify(receipt.request)
-  ) {
-    return false;
-  }
-  if (request?.ticket) {
-    return receipt.served === request.ticket.revision;
-  }
-  return !("served" in receipt);
-}
-
-export { apply, matchesReceipt, propose, selected, verifyOutcome };
+export { apply, propose, selected, verifyOutcome };

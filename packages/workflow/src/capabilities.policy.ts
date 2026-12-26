@@ -102,6 +102,20 @@ function collectCapabilityActions(cap: Capability, target: Set<string>): void {
   }
 }
 
+function collectRequiredActions(objective: CheckObjective, requests: ReadonlySet<string>): Set<string> {
+  const required = new Set(requests);
+  for (const duty of objective.duties ?? []) {
+    required.add(duty.action);
+  }
+  for (const route of objective.routes ?? []) {
+    const target = route.redirect ?? route.intercept;
+    if (target !== undefined) {
+      required.add(target);
+    }
+  }
+  return required;
+}
+
 /** Validate multi-capability declarations in the objective and verify every requested action is authorized. */
 function capsFor(
   objective: CheckObjective,
@@ -126,12 +140,21 @@ function capsFor(
     pinned.push(cap);
     collectCapabilityActions(cap, availableActions);
   }
-  for (const action of requests) {
+  const sorted = pinned.toSorted(compareCapId);
+  if (declared !== undefined && declared.length > 0) {
+    const pinnedDeclared = declared
+      .map((entry) => pinCapability(entry, objective.timeoutMs))
+      .toSorted(compareCapId);
+    if (JSON.stringify(pinnedDeclared) !== JSON.stringify(sorted)) {
+      throw new Error("Declared capabilities do not match the launch objective");
+    }
+  }
+  for (const action of collectRequiredActions(objective, requests)) {
     if (isControlKind(action) || !availableActions.has(action)) {
       throw new Error(`Reserved or missing capability action: ${action}`);
     }
   }
-  return pinned.toSorted(compareCapId);
+  return sorted;
 }
 
 export { capsFor };

@@ -1,6 +1,6 @@
 import { evalExpr } from "@seatd/workflow/expr-eval";
 import type { Controller, Exit, Fields } from "@seatd/workflow/reactions";
-import { pushFinalizers } from "./finalizer.policy.ts";
+import { activeScopeOf, pushFinalizers } from "./finalizer.policy.ts";
 import type { Admission, AwakeableRecord, Cut } from "./reactions.types.ts";
 
 const MAX_MICROSTEPS = 64;
@@ -43,24 +43,26 @@ function buildAwakeableCut(
   next: Cut & { values: Fields },
   options: {
     readonly seq: number;
+    readonly at: number;
     readonly id: string;
     readonly intent: Extract<Exit, { kind: "awakeable" }>;
     readonly eventPayload: Fields;
   },
 ): Cut {
-  const { seq, id, intent, eventPayload } = options;
-  const withCleanups = pushFinalizers(next, intent.onExit, { seq, values: next.values, eventPayload });
-  const [activeScope] = Object.values(withCleanups.keyedScopes ?? {});
-  const epoch = activeScope?.epoch ?? 1;
+  const { seq, at, id, intent, eventPayload } = options;
   const run = admission.run ?? admission.binding.realm.run;
+  const withCleanups = pushFinalizers(next, intent.onExit, { run, seq, values: next.values, eventPayload });
+  const { id: scopeId, state: activeScope } = activeScopeOf(withCleanups);
+  const epoch = activeScope?.epoch ?? 1;
   const token = `awake:${run}:${seq}:${intent.port}:${epoch}`;
   const record: AwakeableRecord = {
     token,
     port: intent.port,
     ruleId: id,
     epoch,
+    ...(scopeId !== undefined && { scopeId }),
     ...(activeScope?.activeKey !== undefined && { scopeKey: activeScope.activeKey }),
-    deadline: Math.min(withCleanups.deadline, intent.deadlineMs),
+    deadline: Math.min(withCleanups.deadline, at + intent.deadlineMs),
     status: "pending",
   };
   return {
@@ -87,7 +89,8 @@ function buildEmitStep(
   if (depth >= MAX_MICROSTEPS) {
     throw new Error(`EMIT_CYCLE: microstep limit exceeded at ${intent.port}`);
   }
-  const withCleanups = pushFinalizers(next, intent.onExit, { seq, values: next.values, eventPayload });
+  const run = admission.run ?? admission.binding.realm.run;
+  const withCleanups = pushFinalizers(next, intent.onExit, { run, seq, values: next.values, eventPayload });
   const frozenPayload = Object.freeze(
     evalArguments(intent.reads, intent.payload, { values: next.values, eventPayload }),
   );

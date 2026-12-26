@@ -1,7 +1,7 @@
+import { scopedController, scopedReducer } from "./fragment-scope.policy.ts";
 import type {
   Capability,
   Controller,
-  ControllerIntent,
   Effect,
   Endpoint,
   Exit,
@@ -75,83 +75,19 @@ function local(part: Fragment, key: string): string {
   return qualify(part.instance, key);
 }
 
-function scopedReads(
-  part: Fragment,
-  reads: Readonly<Record<string, string>> | undefined,
-): Readonly<Record<string, string>> | undefined {
-  if (reads === undefined) {
-    return undefined;
-  }
-  const scoped: Record<string, string> = {};
-  for (const [field, key] of Object.entries(reads).toSorted(byKey)) {
-    scoped[identity(field)] = local(part, key);
-  }
-  return scoped;
-}
-
-function scopedExit(part: Fragment, exit: Exit): Exit {
-  if (exit.kind === "stop") {
-    return exit;
-  }
-  if (exit.kind === "awakeable") {
-    return { ...exit, onExpire: scopedExit(part, exit.onExpire) };
-  }
-  if (exit.kind === "emit" || exit.kind === "attach") {
-    const reads = scopedReads(part, exit.reads);
-    return { ...exit, ...(reads !== undefined && { reads }) };
-  }
-  return { ...exit, reads: scopedReads(part, exit.reads) ?? {} };
-}
-
-function scopedBranchIntent(
-  part: Fragment,
-  intent: Exit | Extract<ControllerIntent, { kind: "choose" }>,
-): Exit | Extract<ControllerIntent, { kind: "choose" }> {
-  if (intent.kind !== "choose") {
-    return scopedExit(part, intent);
-  }
-  if ("options" in intent) {
-    const options: Record<string, Exit> = {};
-    for (const [optKey, optExit] of Object.entries(intent.options).toSorted(byKey)) {
-      options[optKey] = scopedExit(part, optExit);
-    }
-    return { ...intent, context: intent.context.map((key) => local(part, key)), options };
-  }
-  return {
-    ...intent,
-    field: local(part, intent.field),
-    yes: scopedExit(part, intent.yes),
-    no: scopedExit(part, intent.no),
-  };
-}
-
-function scopedIntent(part: Fragment, intent: ControllerIntent): ControllerIntent {
-  if (intent.kind === "match") {
-    return {
-      kind: "match",
-      branches: intent.branches.map((branch) => ({
-        ...branch,
-        intent: scopedBranchIntent(part, branch.intent),
-      })),
-    };
-  }
-  return scopedBranchIntent(part, intent);
-}
-
 function control(part: Fragment, rule: Controller): Controller {
-  return {
-    ...rule,
-    id: qualify(part.instance, rule.id),
-    intent: scopedIntent(part, rule.intent),
-  };
+  return scopedController(rule, {
+    qualify: (key: string) => qualify(part.instance, key),
+    identity,
+    local: (key: string) => local(part, key),
+  });
 }
 
 function writer(part: Fragment, reducer: Reducer): Reducer {
-  const patch: Record<string, string> = {};
-  for (const [key, field] of Object.entries(reducer.patch).toSorted(byKey)) {
-    patch[local(part, key)] = field;
-  }
-  return { ...reducer, id: qualify(part.instance, reducer.id), patch };
+  return scopedReducer(reducer, {
+    qualify: (key: string) => qualify(part.instance, key),
+    local: (key: string) => local(part, key),
+  });
 }
 
 type Order = -1 | 0 | 1;
