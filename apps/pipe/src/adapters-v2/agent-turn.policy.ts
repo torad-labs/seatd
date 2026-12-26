@@ -1,5 +1,11 @@
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
-import type { AdapterCatalog, Fields, PayloadSchema } from "@seatd/protocol/pipe-interfaces.types";
+import type {
+  AdapterCatalog,
+  Fields,
+  PayloadSchema,
+  TokenParts,
+} from "@seatd/protocol/pipe-interfaces.types";
+import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type {
   AgentTurnActionClassification,
@@ -19,10 +25,10 @@ function isJsonValue(value: unknown): value is JsonValue {
   if (Array.isArray(value)) {
     return value.every(isJsonValue);
   }
-  if (typeof value === "object") {
-    return Object.values(value).every((entry) => entry === undefined || isJsonValue(entry));
-  }
-  return false;
+  return (
+    typeof value === "object" &&
+    Object.values(value).every((entry) => entry === undefined || isJsonValue(entry))
+  );
 }
 
 function isJsonObject(value: unknown): value is JsonObject {
@@ -112,30 +118,15 @@ const AGENT_TURN_FACT_SCHEMAS: Readonly<Record<string, PayloadSchema>> = {
  * Raw launcher-control and session-hijack verbs that must never be reachable through the
  * managed `seatd/agent-turn@1` surface.
  */
-const LAUNCHER_CONTROL_ACTIONS: ReadonlySet<string> = new Set([
-  "switchModel",
-  "pipeSetModel",
-  "desktopSetModel",
-  "set_model",
-  "set_effort",
-  "set_mode",
-  "open",
-  "adopt",
-  "replace",
-  "register",
-  "launcherTakeover",
-  "interrupt_session",
-  "stop_carried_task",
-  "stop_task",
-  "reply_mcp",
-  "reply_hook",
-  "permission",
-  "question",
-  "answer_prompt",
-  "answer_question",
-  "input",
-  "interrupt",
-]);
+const LAUNCHER_CONTROL_ACTIONS: ReadonlySet<string> = new Set(
+  [
+    "switchModel pipeSetModel desktopSetModel set_model set_effort set_mode",
+    "open adopt replace register launcherTakeover interrupt_session stop_carried_task",
+    "stop_task reply_mcp reply_hook permission question answer_prompt answer_question input interrupt",
+  ]
+    .join(" ")
+    .split(" "),
+);
 
 function classifyAgentTurnAction(name: string): AgentTurnActionClassification {
   if (name === "prompt" || name === "steer" || name === "cancelTurn") {
@@ -231,10 +222,14 @@ function formatPromptText(prompt: AgentTurnPromptPayload): string {
 }
 
 function boundText(text: string, maxChars: number = MAX_BOUNDED_TEXT): string {
-  if (text.length <= maxChars) {
-    return text;
-  }
   return text.slice(0, maxChars);
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value === "string" && value.length > 0) {
+    return value;
+  }
+  return undefined;
 }
 
 function mapTurnOutcome(status: string, isCancelRequested: boolean): AgentTurnOutcome {
@@ -271,6 +266,22 @@ function parseStructuredResult(reply: string | null, expectedSchema?: JsonObject
   return { reply: boundText(reply) };
 }
 
+function tokenPartsOf(value: unknown): TokenParts | undefined {
+  if (!isObject(value)) {
+    return undefined;
+  }
+  const { input, output, cacheRead, cacheWritten } = value;
+  if (
+    typeof input === "number" &&
+    typeof output === "number" &&
+    typeof cacheRead === "number" &&
+    typeof cacheWritten === "number"
+  ) {
+    return { input, output, cacheRead, cacheWritten };
+  }
+  return undefined;
+}
+
 export {
   AGENT_TURN_ACTION_SCHEMAS,
   AGENT_TURN_FACT_SCHEMAS,
@@ -282,8 +293,10 @@ export {
   LAUNCHER_CONTROL_ACTIONS,
   MAX_BOUNDED_TEXT,
   mapTurnOutcome,
+  nonEmptyString,
   parseCancelTurnPayload,
   parsePromptPayload,
   parseSteerPayload,
   parseStructuredResult,
+  tokenPartsOf,
 };
