@@ -1,43 +1,61 @@
-import type { Contract, Controller, Effect, Exit, Fields, Reducer, Shape, Source } from "./program.types.ts";
-import { isRecord } from "./schema.policy.ts";
+import { isStateValue } from "./expr.policy.ts";
+import { validateMonitors } from "./monitor.policy.ts";
+import type {
+  Choice,
+  Contract,
+  Controller,
+  Exit,
+  Reducer,
+  ScopeSpec,
+  Shape,
+  Source,
+  SpecMonitor,
+} from "./program.types.ts";
+import {
+  checkChoiceContext,
+  checkReads,
+  collectActions,
+  destinations,
+  maximum,
+  name,
+  possibleFromIntent,
+  record,
+  seedQueue,
+  validatePatch,
+} from "./program-checks.policy.ts";
+import { type SchemaRegistry, validateSchemaRegistry, validateShape } from "./schema-v2.policy.ts";
+import { checkEmitAcyclicity, validateClusters, validateScopes } from "./scopes.policy.ts";
 
-const token = /^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$/u;
-const maximum = 64;
-function name(value: unknown): asserts value is string {
-  if (typeof value !== "string" || !token.test(value) || Object.hasOwn(Object.prototype, value)) {
-    throw new Error("Invalid program identity");
+function registerPorts(
+  ports: Readonly<Record<string, Shape>> | undefined,
+  events: Map<string, Shape>,
+  options: { readonly kind: string; readonly registry: SchemaRegistry },
+): void {
+  if (ports === undefined) {
+    return;
   }
-}
-
-function record(value: unknown): void {
-  if (!isRecord(value) || Object.keys(value).length > maximum) {
-    throw new Error("Expected bounded program fields");
-  }
-  for (const key of Object.keys(value)) {
-    name(key);
-  }
-}
-
-function schema(value: Shape): void {
-  record(value);
-  for (const field of Object.values(value)) {
-    if (!["string", "boolean", "number"].includes(field)) {
-      throw new Error("Invalid field schema");
+  record(ports);
+  for (const [port, shape] of Object.entries(ports)) {
+    if (events.has(port) || port.startsWith("check.")) {
+      throw new Error(`${port}: ambiguous or reserved ${options.kind} port`);
     }
+    validateShape(shape, options.registry);
+    events.set(port, shape);
   }
 }
 
-function vocabulary(spec: Contract): Map<string, Shape> {
-  const { scope, effects, proof, limit } = spec;
+function vocabulary(spec: Contract, extraSchemas?: SchemaRegistry): Map<string, Shape> {
+  const { scope, effects, proof, limit, emits, awakeables } = spec;
   name(scope);
   name(proof);
   record(effects);
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > maximum) {
     throw new Error("Expected finite request budget");
   }
+  const registry = validateSchemaRegistry({ ...spec.schemas, ...extraSchemas });
   const events = new Map<string, Shape>([["program.started", { subject: "string" }]]);
   for (const [action, effect] of Object.entries(effects)) {
-    schema(effect.input);
+    validateShape(effect.input, registry);
     record(effect.outcomes);
     if (Object.keys(effect.outcomes).length === 0) {
       throw new Error(`${action}: no outcomes`);
@@ -46,10 +64,12 @@ function vocabulary(spec: Contract): Map<string, Shape> {
       if (events.has(event) || event.startsWith("check.")) {
         throw new Error(`${action}: ambiguous or reserved outcome ${event}`);
       }
-      schema(shape);
+      validateShape(shape, registry);
       events.set(event, shape);
     }
   }
+  registerPorts(emits, events, { kind: "emit", registry });
+  registerPorts(awakeables, events, { kind: "awakeable", registry });
   if (!events.has(proof) || proof === "program.started") {
     throw new Error("Expected an independently produced proof");
   }
@@ -76,103 +96,40 @@ function bind<T extends { id: string; when: string }>(
   return rows;
 }
 
-function validatePatch(patch: Reducer["patch"], state: Fields, options: { fields: Shape; id: string }): void {
-  record(patch);
-  for (const [key, field] of Object.entries(patch)) {
-    name(field);
-    if (!Object.hasOwn(state, key) || typeof state[key] !== options.fields[field]) {
-      throw new Error(`${options.id}: cannot write ${field} to ${key}`);
-    }
-  }
-}
-
-function checkReads(exit: Exit, state: Fields, options: { spec: Contract; when: string }): void {
-  if (exit.kind === "stop") {
-    if (
-      exit.disposition === "failure" ||
-      (exit.disposition === "success" && options.when === options.spec.proof)
-    ) {
-      return;
-    }
-    throw new Error(`${options.when}: missing independent proof`);
-  }
-  name(exit.action);
-  const effect = options.spec.effects[exit.action];
-  if (exit.kind !== "request" || !effect) {
-    throw new Error(`${options.when}: undeclared effect`);
-  }
-  record(exit.reads);
-  if (Object.keys(exit.reads).length !== Object.keys(effect.input).length) {
-    throw new Error("Incomplete effect input");
-  }
-  for (const [field, key] of Object.entries(exit.reads)) {
-    name(key);
-    if (!Object.hasOwn(state, key) || typeof state[key] !== effect.input[field]) {
-      throw new Error(`${options.when}: invalid read ${key}`);
-    }
-  }
-}
-
-/** A choice is total and disjoint over a freshly supplied Boolean, not an opaque callback. */
-function possible(rule: Controller, patch: Reducer["patch"]): readonly Exit[] {
-  const { intent } = rule;
-  if (intent.kind !== "choose") {
-    return [intent];
-  }
-  name(intent.field);
-  if (!Object.hasOwn(patch, intent.field)) {
-    throw new Error(`${rule.id}: choice requires a fresh reduction`);
-  }
-  return [intent.yes, intent.no];
-}
-
 interface Indexes {
   readonly source: Source;
   readonly actions: ReadonlySet<string>;
   readonly interests: Readonly<Record<string, string>>;
   readonly controllers: Readonly<Record<string, Controller>>;
   readonly reducers: Readonly<Record<string, Reducer>>;
+  readonly specs: readonly SpecMonitor[];
 }
 
-function checkRoute(
-  rule: Controller,
-  patch: Reducer["patch"],
-  options: { state: Fields; spec: Contract; fields: Shape },
+function enqueueDestinations(
+  exits: readonly Exit[],
+  spec: Contract,
+  options: { readonly depth: number; readonly queue: { event: string; depth: number }[] },
 ): void {
-  const { state, spec, fields } = options;
-  validatePatch(patch, state, { fields, id: rule.id });
-  if (rule.intent.kind === "choose" && typeof state[rule.intent.field] !== "boolean") {
-    throw new Error(`${rule.id}: expected Boolean choice`);
+  if (options.depth >= spec.limit) {
+    return;
   }
-  for (const exit of possible(rule, patch)) {
-    checkReads(exit, state, { spec, when: rule.when });
-  }
-}
-
-function destinations(exits: readonly Exit[], spec: Contract): string[] {
-  return exits.flatMap((exit) => {
-    if (exit.kind === "stop") {
-      return [];
+  for (const next of destinations(exits, spec)) {
+    const isMicrostep = exits.some((exit) => exit.kind === "emit" && exit.port === next);
+    let nextDepth = options.depth + 1;
+    if (isMicrostep) {
+      nextDepth = options.depth;
     }
-    const effect: Effect | undefined = spec.effects[exit.action];
-    if (!effect) {
-      throw new Error(`Unknown action ${exit.action}`);
-    }
-    return Object.keys(effect.outcomes);
-  });
-}
-
-function collectActions(exits: readonly Exit[], actions: Set<string>): void {
-  for (const exit of exits) {
-    if (exit.kind === "request") {
-      actions.add(exit.action);
-    }
+    options.queue.push({ event: next, depth: nextDepth });
   }
 }
 
-function progress(index: Omit<Indexes, "actions">, spec: Contract): ReadonlySet<string> {
+function progress(
+  index: Omit<Indexes, "actions" | "specs">,
+  spec: Contract,
+  scopes: readonly ScopeSpec[],
+): ReadonlySet<string> {
   const actions = new Set<string>();
-  const queue = [{ event: "program.started", depth: 0 }];
+  const queue = seedQueue(scopes);
   const reached = new Set<string>();
   let hasSuccess = false;
   for (const { event, depth } of queue) {
@@ -182,12 +139,13 @@ function progress(index: Omit<Indexes, "actions">, spec: Contract): ReadonlySet<
       if (!rule) {
         throw new Error(`Missing resolution for ${event}`);
       }
-      const exits = possible(rule, index.reducers[event]?.patch ?? {});
+      const exits = possibleFromIntent(rule.intent, index.reducers[event], rule.id);
       collectActions(exits, actions);
-      hasSuccess ||= exits.some((exit) => exit.kind === "stop" && exit.disposition === "success");
-      if (depth < spec.limit) {
-        queue.push(...destinations(exits, spec).map((next) => ({ event: next, depth: depth + 1 })));
-      }
+      hasSuccess ||= exits.some(
+        (exit) =>
+          exit.kind === "stop" && (exit.disposition === "success" || exit.disposition === "graduated"),
+      );
+      enqueueDestinations(exits, spec, { depth, queue });
     }
   }
   if (!hasSuccess) {
@@ -201,17 +159,52 @@ function progress(index: Omit<Indexes, "actions">, spec: Contract): ReadonlySet<
   return actions;
 }
 
-function indexProgram(source: Source, spec: Contract): Indexes {
-  name(source.name);
-  const events = vocabulary(spec);
-  const ids = new Set<string>();
-  const { initial } = source;
-  record(initial);
-  for (const value of Object.values(initial)) {
-    if (typeof value !== "boolean" && typeof value !== "string" && !Number.isFinite(value)) {
-      throw new Error("Expected scalar initial state");
+function addExitProduced(
+  exit: Exit,
+  outcomesByAction: ReadonlyMap<string, readonly string[]>,
+  produced: Set<string>,
+): void {
+  if (exit.kind === "emit" || exit.kind === "awakeable") {
+    produced.add(exit.port);
+  } else if (exit.kind === "attach") {
+    for (const outcome of outcomesByAction.get(exit.port) ?? [exit.port]) {
+      produced.add(outcome);
     }
   }
+}
+
+function collectProducedEvents(
+  actions: ReadonlySet<string>,
+  controllers: Readonly<Record<string, Controller>>,
+  options: {
+    readonly reducers: Readonly<Record<string, Reducer>>;
+    readonly outcomesByAction: ReadonlyMap<string, readonly string[]>;
+  },
+): Set<string> {
+  const produced = new Set<string>(["program.started"]);
+  for (const action of actions) {
+    for (const outcome of options.outcomesByAction.get(action) ?? []) {
+      produced.add(outcome);
+    }
+  }
+  for (const [event, rule] of Object.entries(controllers)) {
+    for (const exit of possibleFromIntent(rule.intent, options.reducers[event], rule.id)) {
+      addExitProduced(exit, options.outcomesByAction, produced);
+    }
+  }
+  return produced;
+}
+
+function buildTables(
+  source: Source,
+  spec: Contract,
+  events: Map<string, Shape>,
+): {
+  readonly controllers: Record<string, Controller>;
+  readonly interests: Record<string, string>;
+  readonly reducers: Record<string, Reducer>;
+} {
+  const ids = new Set<string>();
   const controls = bind(source.rules, ids, { events });
   const patches = bind(source.reducers, ids, { events });
   const controllers: Record<string, Controller> = {};
@@ -224,22 +217,70 @@ function indexProgram(source: Source, spec: Contract): Indexes {
       throw new Error(`${source.name} → ${event}: missing resolution`);
     }
     const reducer = patches.get(event);
-    checkRoute(rule, reducer?.patch ?? {}, { state: initial, spec, fields });
+    validatePatch(reducer, source.initial, { fields, id: rule.id });
+    checkChoiceContext(rule.intent, source.initial, rule.id);
+    for (const exit of possibleFromIntent(rule.intent, reducer, rule.id)) {
+      checkReads(exit, source.initial, { spec, when: rule.when });
+    }
     if (reducer) {
       reducers[event] = reducer;
     }
     controllers[event] = rule;
     interests[event] = spec.scope;
   }
-  const canonical = {
+  return { controllers, interests, reducers };
+}
+
+function indexProgram(
+  source: Source,
+  spec: Contract,
+  options?: { readonly extraSpecs?: readonly SpecMonitor[]; readonly extraScopes?: readonly ScopeSpec[] },
+): Indexes {
+  name(source.name);
+  const events = vocabulary(spec, source.schemas);
+  record(source.initial);
+  for (const value of Object.values(source.initial)) {
+    if (!isStateValue(value)) {
+      throw new Error("Expected bounded JSON initial state");
+    }
+  }
+  const { controllers, interests, reducers } = buildTables(source, spec, events);
+  checkEmitAcyclicity(
+    controllers,
+    (rule, reducer) => possibleFromIntent(rule.intent, reducer, rule.id),
+    reducers,
+  );
+  const allScopes = validateScopes(
+    [...(source.scopes ?? []), ...(options?.extraScopes ?? [])],
+    new Set(events.keys()),
+  );
+  validateClusters(source.clusters, source.caps);
+  const canonical: Source = {
     name: source.name,
-    initial,
+    initial: source.initial,
     rules: Object.values(controllers),
     reducers: Object.values(reducers),
+    ...(source.endpoint && { endpoint: source.endpoint }),
+    ...(source.caps && { caps: source.caps }),
+    ...(source.clusters && { clusters: source.clusters }),
+    ...(source.specs && { specs: source.specs }),
+    ...(source.scopes && { scopes: source.scopes }),
+    ...(source.schemas && { schemas: source.schemas }),
   };
   const index = { source: canonical, interests, controllers, reducers };
-  return { ...index, actions: progress(index, spec) };
+  const actions = progress(index, spec, allScopes);
+  const outcomesByAction = new Map<string, readonly string[]>(
+    Object.entries(spec.effects).map(([action, effect]) => [action, Object.keys(effect.outcomes)]),
+  );
+  const producedEvents = collectProducedEvents(actions, controllers, { reducers, outcomesByAction });
+  const allMonitors = [...(source.specs ?? []), ...(options?.extraSpecs ?? [])];
+  const specs = validateMonitors(allMonitors, { producedEvents, controllers, outcomesByAction });
+  return { ...index, actions, specs };
+}
+
+function isBinaryChoice(choice: Choice): choice is Extract<Choice, { field: string }> {
+  return "field" in choice;
 }
 
 export type { Indexes };
-export { indexProgram, vocabulary };
+export { indexProgram, isBinaryChoice, vocabulary };

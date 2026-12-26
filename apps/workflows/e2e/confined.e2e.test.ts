@@ -12,7 +12,7 @@ import { fixture, send, TIMEOUT_MS, writer } from "./_batch.ts";
 import { limit } from "./_batch-peer.ts";
 import { importing, PROBE, SPIN, submission } from "./_confined.ts";
 
-const CONFINED_VERSION = 6;
+const CONFINED_VERSION = 2;
 
 type Answer = { ok: true; reply?: { cut?: Cut } } | { ok: false; reply?: { cut?: Cut }; message: string };
 

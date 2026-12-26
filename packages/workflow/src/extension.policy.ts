@@ -2,7 +2,15 @@ import { isControlKind } from "@seatd/protocol/pipe-actions";
 import { requests } from "./batch.policy.ts";
 import { endpointFor } from "./endpoint.policy.ts";
 import { vocabulary } from "./program.policy.ts";
-import type { CheckObjective, Controller, Exit, Extension, ExtensionPort, Reducer } from "./program.types.ts";
+import type {
+  CheckObjective,
+  Controller,
+  ControllerIntent,
+  Exit,
+  Extension,
+  ExtensionPort,
+  Reducer,
+} from "./program.types.ts";
 import { certify, evidence, named, ordered } from "./requirements.policy.ts";
 import { isRecord, json, positive } from "./schema.policy.ts";
 
@@ -19,11 +27,17 @@ function declaration(objective: CheckObjective): void {
     "action",
     "timeoutMs",
     "endpoint",
+    "caps",
+    "clusters",
+    "specs",
+    "scopes",
     "contract",
     "criterion",
     "duties",
     "requires",
     "extension",
+    "policy",
+    "routes",
   ]);
   for (const duty of objective.duties ?? []) {
     fields(duty, ["id", "action", "after"]);
@@ -35,9 +49,9 @@ function declaration(objective: CheckObjective): void {
     fields(objective.criterion, ["fields", "limit"]);
   }
   if (objective.contract !== undefined) {
-    fields(objective.contract, ["scope", "limit", "effects", "proof"]);
+    fields(objective.contract, ["scope", "limit", "effects", "emits", "awakeables", "schemas", "proof"]);
     for (const effect of Object.values(objective.contract.effects)) {
-      fields(effect, ["input", "outcomes"]);
+      fields(effect, ["input", "outcomes", "cap"]);
     }
   }
 }
@@ -100,7 +114,14 @@ function pinChild(goal: CheckObjective, port: ExtensionPort, deadline: number): 
   if (goal.timeoutMs + endpoint.cleanupMs + port.reserveMs > deadline) {
     throw new Error(`${port.id}: child exceeds parent deadline including cleanup and reserve`);
   }
-  let child: CheckObjective = { ...pinned, endpoint };
+  let child: CheckObjective = {
+    ...pinned,
+    endpoint,
+    ...(goal.policy !== undefined && { policy: goal.policy }),
+    ...(goal.routes !== undefined && { routes: goal.routes }),
+    ...(goal.specs !== undefined && { specs: goal.specs }),
+    ...(goal.scopes !== undefined && { scopes: goal.scopes }),
+  };
   if (goal.requires !== undefined) {
     child = { ...child, requires: evidence(goal.requires) };
   }
@@ -181,27 +202,71 @@ function extensionFor(parent: CheckObjective, original: CheckObjective): Extensi
 }
 
 function exitFields(exit: Exit): void {
-  if (exit.kind === "request") {
-    fields(exit, ["kind", "action", "reads"]);
-  } else {
-    fields(exit, ["kind", "disposition"]);
+  switch (exit.kind) {
+    case "request":
+      fields(exit, ["kind", "action", "reads", "cap", "payload", "onExit"]);
+      return;
+    case "emit":
+      fields(exit, ["kind", "port", "reads", "payload", "onExit"]);
+      return;
+    case "awakeable":
+      fields(exit, ["kind", "port", "deadlineMs", "onExpire", "onExit"]);
+      exitFields(exit.onExpire);
+      return;
+    case "attach":
+      fields(exit, ["kind", "port", "reads", "payload", "onExit"]);
+      return;
+    case "stop":
+      fields(exit, ["kind", "disposition", "evidence"]);
+      return;
+    default:
+      throw new Error("Unknown exit kind");
   }
+}
+
+function intentFields(intent: ControllerIntent): void {
+  if (intent.kind === "match") {
+    fields(intent, ["kind", "branches"]);
+    for (const branch of intent.branches) {
+      fields(branch, ["guard", "intent"]);
+      intentFields(branch.intent);
+    }
+    return;
+  }
+  if (intent.kind === "choose") {
+    if ("options" in intent) {
+      fields(intent, ["kind", "port", "context", "options", "defaultOption"]);
+      for (const option of Object.values(intent.options)) {
+        exitFields(option);
+      }
+      return;
+    }
+    fields(intent, ["kind", "field", "yes", "no"]);
+    exitFields(intent.yes);
+    exitFields(intent.no);
+    return;
+  }
+  exitFields(intent);
 }
 
 function controlFields(rules: readonly Controller[], reducers: readonly Reducer[]): void {
   for (const rule of rules) {
-    fields(rule, ["id", "when", "intent"]);
-    const { intent } = rule;
-    if (intent.kind === "choose") {
-      fields(intent, ["kind", "field", "yes", "no"]);
-      exitFields(intent.yes);
-      exitFields(intent.no);
-    } else {
-      exitFields(intent);
-    }
+    fields(rule, [
+      "id",
+      "when",
+      "reads",
+      "emits",
+      "requests",
+      "chooses",
+      "wakes",
+      "attaches",
+      "stops",
+      "intent",
+    ]);
+    intentFields(rule.intent);
   }
   for (const reducer of reducers) {
-    fields(reducer, ["id", "when", "patch"]);
+    fields(reducer, ["id", "when", "patch", "compute"]);
   }
 }
 

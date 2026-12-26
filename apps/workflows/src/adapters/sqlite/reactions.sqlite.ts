@@ -1,3 +1,4 @@
+import type { Fields } from "@seatd/workflow/reactions";
 import { duplicate, sources } from "../../run/evidence.policy.ts";
 import {
   type Admission,
@@ -9,7 +10,15 @@ import {
   initial,
   type Receipt,
 } from "../../run/reactions.policy.ts";
+import type { AwakeableRecord, FinalizerRecord } from "../../run/reactions.types.ts";
 import { Broker } from "./broker.sqlite.ts";
+import {
+  findAwakeableRun,
+  readAwakeables,
+  readFinalizers,
+  SIDE_SCHEMA,
+  syncSideTables,
+} from "./reactions-side.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 const SCHEMA = `
@@ -25,7 +34,8 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS reaction_entries(
     run TEXT NOT NULL REFERENCES reaction_runs(run), seq INTEGER NOT NULL,
     entry TEXT NOT NULL, PRIMARY KEY(run,seq));
-  CREATE INDEX IF NOT EXISTS reaction_receipts ON reaction_entries(run,json_extract(entry, '$.input.receipt.request.operation'));`;
+  CREATE INDEX IF NOT EXISTS reaction_receipts ON reaction_entries(run,json_extract(entry, '$.input.receipt.request.operation'));
+  ${SIDE_SCHEMA}`;
 
 function receiptBytes(receipt: Receipt): string {
   const { findings, ...proof } = receipt;
@@ -139,7 +149,6 @@ class ReactionStore {
     const admission: Admission = JSON.parse(row.admission);
     return db
       .transaction(() => {
-        // A receiver may have committed after lookup started but lost its pipe reply.
         const step = { seq: revision + 1, at, input: this.reconcile(input, admission, before) };
         const cut = advance(admission, before, step);
         const changed = db.run(
@@ -154,9 +163,24 @@ class ReactionStore {
           step.seq,
           JSON.stringify({ ...step, cut }),
         ]);
+        syncSideTables(db, run, cut);
         return cut;
       })
       .immediate();
+  }
+
+  resolveAwakeable(token: string, payload: Fields, options: { readonly at: number }): Cut | undefined {
+    const run = findAwakeableRun(this.db, token);
+    const { revision } = this.current(run);
+    return this.commit(run, revision, { input: { kind: "awake", token, payload }, at: options.at });
+  }
+
+  awakeables(run: string): AwakeableRecord[] {
+    return readAwakeables(this.db, run);
+  }
+
+  finalizers(run: string): FinalizerRecord[] {
+    return readFinalizers(this.db, run);
   }
 
   private reconcile(
@@ -262,6 +286,7 @@ class ReactionStore {
       .map((row) => row.run);
   }
 }
+
 function reactions(store: WorkflowStore): ReactionStore {
   return new ReactionStore(store);
 }

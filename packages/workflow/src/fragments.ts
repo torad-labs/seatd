@@ -1,4 +1,15 @@
-import type { Controller, Effect, Endpoint, Exit, Reducer, Scalar, Shape, Source } from "./program.types.ts";
+import type {
+  Capability,
+  Controller,
+  ControllerIntent,
+  Effect,
+  Endpoint,
+  Exit,
+  Reducer,
+  Shape,
+  Source,
+  StateValue,
+} from "./program.types.ts";
 
 /** A named snapshot of local declarations, not a second program entry point. */
 interface Fragment {
@@ -64,32 +75,74 @@ function local(part: Fragment, key: string): string {
   return qualify(part.instance, key);
 }
 
+function scopedReads(
+  part: Fragment,
+  reads: Readonly<Record<string, string>> | undefined,
+): Readonly<Record<string, string>> | undefined {
+  if (reads === undefined) {
+    return undefined;
+  }
+  const scoped: Record<string, string> = {};
+  for (const [field, key] of Object.entries(reads).toSorted(byKey)) {
+    scoped[identity(field)] = local(part, key);
+  }
+  return scoped;
+}
+
 function scopedExit(part: Fragment, exit: Exit): Exit {
   if (exit.kind === "stop") {
     return exit;
   }
-  const reads: Record<string, string> = {};
-  for (const [field, key] of Object.entries(exit.reads).toSorted(byKey)) {
-    reads[identity(field)] = local(part, key);
+  if (exit.kind === "awakeable") {
+    return { ...exit, onExpire: scopedExit(part, exit.onExpire) };
   }
-  return { ...exit, reads };
+  if (exit.kind === "emit" || exit.kind === "attach") {
+    const reads = scopedReads(part, exit.reads);
+    return { ...exit, ...(reads !== undefined && { reads }) };
+  }
+  return { ...exit, reads: scopedReads(part, exit.reads) ?? {} };
+}
+
+function scopedBranchIntent(
+  part: Fragment,
+  intent: Exit | Extract<ControllerIntent, { kind: "choose" }>,
+): Exit | Extract<ControllerIntent, { kind: "choose" }> {
+  if (intent.kind !== "choose") {
+    return scopedExit(part, intent);
+  }
+  if ("options" in intent) {
+    const options: Record<string, Exit> = {};
+    for (const [optKey, optExit] of Object.entries(intent.options).toSorted(byKey)) {
+      options[optKey] = scopedExit(part, optExit);
+    }
+    return { ...intent, context: intent.context.map((key) => local(part, key)), options };
+  }
+  return {
+    ...intent,
+    field: local(part, intent.field),
+    yes: scopedExit(part, intent.yes),
+    no: scopedExit(part, intent.no),
+  };
+}
+
+function scopedIntent(part: Fragment, intent: ControllerIntent): ControllerIntent {
+  if (intent.kind === "match") {
+    return {
+      kind: "match",
+      branches: intent.branches.map((branch) => ({
+        ...branch,
+        intent: scopedBranchIntent(part, branch.intent),
+      })),
+    };
+  }
+  return scopedBranchIntent(part, intent);
 }
 
 function control(part: Fragment, rule: Controller): Controller {
-  const id = qualify(part.instance, rule.id);
-  const { intent } = rule;
-  if (intent.kind !== "choose") {
-    return { ...rule, id, intent: scopedExit(part, intent) };
-  }
   return {
     ...rule,
-    id,
-    intent: {
-      ...intent,
-      field: local(part, intent.field),
-      yes: scopedExit(part, intent.yes),
-      no: scopedExit(part, intent.no),
-    },
+    id: qualify(part.instance, rule.id),
+    intent: scopedIntent(part, rule.intent),
   };
 }
 
@@ -150,37 +203,79 @@ function declarations<T extends Controller | Reducer>(rows: T[], ids: Set<string
   return rows.toSorted((left, right) => compare(left.id, right.id));
 }
 
-function endpointKey(endpoint: Endpoint): string {
-  return JSON.stringify(endpoint, (_key: string, value: unknown) => {
-    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
-      return Object.fromEntries(Object.entries(value).toSorted(byKey));
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key: string, entry: unknown) => {
+    if (entry !== null && typeof entry === "object" && !Array.isArray(entry)) {
+      return Object.fromEntries(Object.entries(entry).toSorted(byKey));
     }
-    return value;
+    return entry;
   });
 }
 
-function sharedEndpoint(parts: readonly Fragment[]): Pick<Source, "endpoint"> {
-  let endpoint: Endpoint | undefined;
+function registerDistinctEndpoints(
+  distinctEndpoints: readonly Endpoint[],
+  capsById: Map<string, Capability>,
+): void {
+  for (const ep of distinctEndpoints) {
+    const { id } = ep.template;
+    let kind: "transform-wasm" | "pipe-tool" = "pipe-tool";
+    if (ep.confinement?.provider === "wasm-v1") {
+      kind = "transform-wasm";
+    }
+    const nextCap: Capability = { id, kind, mode: "exclusive", endpoint: ep };
+    const existing = capsById.get(id);
+    if (existing && canonicalJson(existing) !== canonicalJson(nextCap)) {
+      throw new Error(`Conflicting capability endpoint id: ${id}`);
+    }
+    capsById.set(id, nextCap);
+  }
+}
+
+function mergePartCaps(
+  instance: string,
+  caps: readonly Capability[] | undefined,
+  capsById: Map<string, Capability>,
+): void {
+  for (const capability of caps ?? []) {
+    const existing = capsById.get(capability.id);
+    if (existing && canonicalJson(existing) !== canonicalJson(capability)) {
+      throw new Error(`${instance}: conflicting capability ${capability.id}`);
+    }
+    capsById.set(capability.id, capability);
+  }
+}
+
+/** Merge endpoints and capabilities across fragments without rejecting distinct multi-endpoint caps. */
+function mergedCapabilities(parts: readonly Fragment[]): Pick<Source, "endpoint" | "caps"> {
+  const endpointsByKey = new Map<string, Endpoint>();
+  const capsById = new Map<string, Capability>();
   for (const { instance, source } of parts) {
     if (source.endpoint) {
-      const next = { ...source.endpoint, actions: source.endpoint.actions.toSorted() };
-      if (endpoint && endpointKey(endpoint) !== endpointKey(next)) {
-        throw new Error(`${instance}: conflicting fragment endpoint`);
-      }
-      endpoint = next;
+      const normalized: Endpoint = { ...source.endpoint, actions: source.endpoint.actions.toSorted() };
+      endpointsByKey.set(canonicalJson(normalized), normalized);
     }
+    mergePartCaps(instance, source.caps, capsById);
   }
-  if (endpoint) {
-    return { endpoint };
+  const distinctEndpoints = [...endpointsByKey.values()];
+  let soleEndpoint: Endpoint | undefined;
+  if (distinctEndpoints.length === 1) {
+    [soleEndpoint] = distinctEndpoints;
   }
-  return {};
+  if (soleEndpoint !== undefined && capsById.size === 0) {
+    return { endpoint: soleEndpoint };
+  }
+  if (distinctEndpoints.length > 1) {
+    registerDistinctEndpoints(distinctEndpoints, capsById);
+  }
+  const caps = [...capsById.values()].toSorted((a, b) => compare(a.id, b.id));
+  return { ...(soleEndpoint !== undefined && { endpoint: soleEndpoint }), ...(caps.length > 0 && { caps }) };
 }
 
 /** Public events, actions and payload fields keep their contract names. All private keys gain one path. */
 function compose(name: string, parts: readonly Fragment[]): Source {
   const scopes = ordered(parts);
   const ids = new Set<string>();
-  const initial: Record<string, Scalar> = {};
+  const initial: Record<string, StateValue> = {};
   const rules: Controller[] = [];
   const reducers: Reducer[] = [];
   for (const part of scopes) {
@@ -195,7 +290,7 @@ function compose(name: string, parts: readonly Fragment[]): Source {
     initial,
     rules: declarations(rules, ids),
     reducers: declarations(reducers, ids),
-    ...sharedEndpoint(scopes),
+    ...mergedCapabilities(scopes),
   };
 }
 

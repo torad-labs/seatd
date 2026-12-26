@@ -70,20 +70,25 @@ function attach(candidate: ExtensionPort): ReactionPlan {
   return compile({ ...goal, extension: { ...extension, ports: [candidate] } });
 }
 
-test("one pinned attachment survives serialization and redelivery, but cannot become a batch", () => {
+test("one pinned attachment survives serialization, redelivery and composes with batch under version 2", () => {
   const parent = compile(goal);
   const child = compile(leaf);
-  const attachedVersion = 4;
-  const managedVersion = 3;
   const cost = 3;
-  expect(parent.version).toBe(attachedVersion);
-  expect(child.version).toBe(managedVersion);
+  expect(parent.version).toBe(2);
+  expect(child.version).toBe(2);
   expect(linkCost(parent)).toBe(1);
   expect(linkCost(child)).toBe(cost);
   const restored = verifyReactions(JSON.parse(JSON.stringify(parent)), goal);
   expect(verifyLink(restored, "page", JSON.parse(JSON.stringify(child)))).toEqual(child);
   expect(verifyLink(restored, "page", child)).toEqual(child);
-  expect(() => verifyBatch(parent, {})).toThrow("version 3");
+  expect(
+    verifyBatch(parent, {
+      version: 1,
+      capacity: 1,
+      maxActions: 1,
+      slots: [{ id: "slot-1", subject: "book" }],
+    }),
+  ).toMatchObject({ version: 1, capacity: 1 });
   expect(() => verifyLink(restored, "cover", child)).toThrow();
   expect(() => verifyReactions({ ...parent, version: 3 }, goal)).toThrow();
   expect(() => verifyReactions(parent, leaf)).toThrow();
@@ -201,19 +206,14 @@ test("a custom controller must still obtain the pinned proof and cannot inject e
   expect(() => compileProgram({ ...source, rules: [start] }, objective)).toThrow("missing resolution");
 });
 
-test("attachment admission cannot discard a child policy or bypass a parent prohibition", () => {
-  const policy = {
-    rule: "open",
-    role: "editor",
-    checkpoint: "v1",
-    visible: [],
-    limit: 1,
-    mode: "control" as const,
-  };
-  expect(() => attach({ ...port, child: { ...leaf, policy } })).toThrow("attachment fields");
+test("attachment plans compose orthogonally with routes and child routes in version 2", () => {
   const routes = [{ action: "archive", forbid: true as const }];
-  expect(() => attach({ ...port, child: { ...leaf, routes } })).toThrow("attachment fields");
-  expect(() => compile({ ...goal, routes: [{ action: "inspect", forbid: true }] })).toThrow("standalone");
+  const withChildRoute = attach({ ...port, child: { ...leaf, routes } });
+  expect(withChildRoute.version).toBe(2);
+  const withParentRoute = compile({ ...goal, routes: [{ action: "inspect", forbid: true }] });
+  expect(withParentRoute.version).toBe(2);
+  expect(withParentRoute.objective.routes).toEqual([{ action: "inspect", forbid: true }]);
+  expect(withParentRoute.objective.extension).toBeDefined();
 });
 
 const transform = { action: "transform", timeoutMs: 100 };
@@ -226,8 +226,7 @@ test("the compiler pins opaque module bytes independently of a mutable authoring
   const candidate = confinedEndpoint({ id: "convert", bytes: buffer, cleanupMs: 10 });
   buffer.fill(0);
   const plan = compile({ ...transform, endpoint: candidate });
-  const confinedVersion = 6;
-  expect(plan.version).toBe(confinedVersion);
+  expect(plan.version).toBe(2);
   expect(plan.endpoint?.confinement).toEqual({
     provider: "wasm-v1",
     hex: "68656c6c6f",
@@ -235,7 +234,7 @@ test("the compiler pins opaque module bytes independently of a mutable authoring
   });
   expect(verifyReactions(JSON.parse(JSON.stringify(plan)), confinedGoal)).toEqual(plan);
   expect(() => verifyReactions({ ...plan, version: 3 }, confinedGoal)).toThrow();
-  expect(() => verifyBatch(plan, {})).toThrow("version 3");
+  expect(() => verifyReactions({ ...plan, version: 6 }, confinedGoal)).toThrow();
 });
 
 test("only the declared transform can return to its managed parent", () => {
@@ -277,16 +276,6 @@ test("module pins and launch sentinels cannot be repurposed as native endpoints"
   }
 });
 
-test("confined objectives have one operation and no independent decision or proof", () => {
-  for (const extra of [
-    { action: "inspect" },
-    { criterion: { fields: ["legible"], limit: 1 } },
-    { requires: [] },
-    { duties: [] },
-    { routes: [] },
-    { extension },
-    { contract: { scope: "module", limit: 1, effects: {}, proof: "verified" } },
-  ]) {
-    expect(() => compile({ ...confinedGoal, ...extra })).toThrow();
-  }
+test("wasm-v1 confined objectives still require the transform action", () => {
+  expect(() => compile({ ...confinedGoal, action: "inspect" })).toThrow("transform");
 });

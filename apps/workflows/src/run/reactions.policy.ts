@@ -1,11 +1,14 @@
 import { routeAction } from "@seatd/workflow/authority";
-import { verifyReactions } from "@seatd/workflow/reactions";
+import { initialMonitors } from "@seatd/workflow/monitor";
+import { type Controller, verifyReactions } from "@seatd/workflow/reactions";
 import { validOutput } from "@seatd/workflow/verify";
 import { validateFindings } from "./assessment.policy.ts";
 import { resolveChoice } from "./choice.policy.ts";
-import { capture, nextEvidence } from "./evidence.policy.ts";
-import { issue, matchesReceipt, propose, selected, settle, verifyOutcome } from "./proposal.policy.ts";
-import type { Admission, Cut, Entry, Input, Receipt } from "./reactions.types.ts";
+import { drainFinalizers, handleDrainFinalizer } from "./finalizer.policy.ts";
+import { expireChoice, handleKeyed, resolveAwakeable, waiting } from "./keyed.policy.ts";
+import { propose, selected, verifyOutcome } from "./proposal.policy.ts";
+import { checkCriterion, issue, matchesReceipt, settle } from "./proposal-issue.policy.ts";
+import type { Admission, Cut, Entry, Input, KeyedScopeState, Receipt } from "./reactions.types.ts";
 
 function positive(value: number): boolean {
   return Number.isSafeInteger(value) && value > 0;
@@ -16,15 +19,23 @@ function verifyTicket({ ticket, plan }: Admission): void {
     return;
   }
   const schema = { id: "string", provider: "string", revision: "string", client: "string" } as const;
+  const hasEndpoint = plan.endpoint !== undefined || (plan.caps?.length ?? 0) > 0;
+  const parts = [ticket.id, ticket.provider, ticket.revision, ticket.client];
   if (
-    !(plan.endpoint && validOutput(schema, ticket)) ||
+    !(hasEndpoint && validOutput(schema, ticket)) ||
     Object.keys(ticket).length !== Object.keys(schema).length ||
-    [ticket.id, ticket.provider, ticket.revision, ticket.client].some(
-      (name) => !name.trim() || name.includes("\0"),
-    )
+    parts.some((name) => !name.trim() || name.includes("\0"))
   ) {
     throw new Error("Invalid service ticket");
   }
+}
+
+function initialScopes(plan: Admission["plan"]): Record<string, KeyedScopeState> | undefined {
+  const keyedEntries = (plan.scopes ?? []).filter((entry) => entry.kind === "keyed");
+  if (keyedEntries.length === 0) {
+    return undefined;
+  }
+  return Object.fromEntries(keyedEntries.map((entry) => [entry.id, { epoch: 0, supersededKeys: [] }]));
 }
 
 function initial(admission: Admission, at: number): Cut {
@@ -45,12 +56,19 @@ function initial(admission: Admission, at: number): Cut {
     throw new Error("Invalid check admission");
   }
   const { requires } = plan.objective;
+  let monitors: Cut["monitors"];
+  if (plan.specs?.length) {
+    monitors = initialMonitors(plan.specs);
+  }
+  const keyedScopes = initialScopes(plan);
   const base: Cut = {
     phase: "pending",
     event: "program.started",
     cause: 0,
     deadline,
     ...(plan.initial && { values: plan.initial }),
+    ...(monitors !== undefined && { monitors }),
+    ...(keyedScopes !== undefined && { keyedScopes }),
     remaining:
       (plan.objective.contract?.limit ?? plan.objective.criterion?.limit ?? 1) +
       (plan.objective.duties?.length ?? 0),
@@ -71,12 +89,20 @@ function terminal(event: string): "uncertain" | "expired" | "failure" {
   }
   return "failure";
 }
+
 function reduce(admission: Admission, before: Cut, { seq }: { seq: number }): Cut {
   const { plan } = admission;
   const { event } = before;
   if (plan.objective.contract && before.phase === "answered") {
     if (event === "check.unknown" || event === "check.expired" || event === "check.failed") {
-      return { ...before, phase: "closed", owner: admission.principal, disposition: terminal(event) };
+      const finalizers = drainFinalizers(before.finalizers);
+      return {
+        ...before,
+        ...(finalizers !== undefined && { finalizers }),
+        phase: "closed",
+        owner: admission.principal,
+        disposition: terminal(event),
+      };
     }
     if (before.finish !== undefined) {
       return settle(admission, before, { seq, rule: before.selected ?? event });
@@ -87,10 +113,12 @@ function reduce(admission: Admission, before: Cut, { seq }: { seq: number }): Cu
     throw new Error(`No control for root → ${event}`);
   }
   if (typeof rule.intent !== "string") {
-    return propose(admission, before, { seq, rule: { id: rule.id, when: rule.when, intent: rule.intent } });
+    const controller: Controller = { ...rule, intent: rule.intent };
+    return propose(admission, before, { seq, rule: controller });
   }
   return check(admission, before, { seq, rule: { id: rule.id, intent: rule.intent } });
 }
+
 function check(
   admission: Admission,
   before: Cut,
@@ -103,8 +131,10 @@ function check(
   }
   const state = { ...before.state, result: event };
   if (event !== "check.passed" || !before.receipt || before.rule === undefined) {
+    const finalizers = drainFinalizers(before.finalizers);
     return {
       ...before,
+      ...(finalizers !== undefined && { finalizers }),
       state,
       phase: "closed",
       rule: rule.id,
@@ -114,32 +144,11 @@ function check(
   }
   const { criterion } = plan.objective;
   if (criterion && before.finish === undefined) {
-    const assessments = [...(before.assessments ?? []), before.receipt];
-    const { findings } = before.receipt;
-    if (!(findings && criterion.fields.every((key) => findings[key] === true))) {
-      if (assessments.length === criterion.limit) {
-        return {
-          ...before,
-          assessments,
-          phase: "closed",
-          disposition: "exhausted",
-          owner: admission.principal,
-        };
-      }
-      return issue(
-        admission,
-        { ...before, assessments },
-        { seq, id: before.rule, action: plan.objective.action, after: [] },
-      );
-    }
-    return settle(
-      admission,
-      { ...before, assessments, remaining: before.remaining - (criterion.limit - assessments.length) },
-      { seq, rule: rule.id },
-    );
+    return checkCriterion(admission, before, { seq, ruleId: rule.id, criterion });
   }
   return settle(admission, before, { seq, rule: rule.id });
 }
+
 function answer(before: Cut, receipt: Receipt, { seq, at }: { seq: number; at: number }): Cut {
   if (!matchesReceipt(before.request, receipt)) {
     throw new Error("Conflicting application evidence");
@@ -148,7 +157,14 @@ function answer(before: Cut, receipt: Receipt, { seq, at }: { seq: number; at: n
   if (at >= before.deadline) {
     event = "check.unknown";
   }
-  return { ...before, phase: "answered", cause: seq, event, receipt };
+  return {
+    ...before,
+    phase: "answered",
+    cause: seq,
+    event,
+    receipt,
+    ...(receipt.fields !== undefined && { eventPayload: receipt.fields }),
+  };
 }
 
 function invalidate(admission: Admission, before: Cut, input: Extract<Input, { kind: "invalidate" }>): Cut {
@@ -160,8 +176,10 @@ function invalidate(admission: Admission, before: Cut, input: Extract<Input, { k
     throw new Error("Invalidation outside the active cut");
   }
   const { choice: _menu, ...cut } = before;
+  const finalizers = drainFinalizers(cut.finalizers);
   return {
     ...cut,
+    ...(finalizers !== undefined && { finalizers }),
     phase: "closed",
     invalidated: input.reason,
     disposition: "invalidated",
@@ -179,43 +197,6 @@ interface Journal {
   commit(run: string, revision: number, options: CommitOptions): Cut | undefined;
 }
 
-function waiting(admission: Admission, before: Cut, step: StepOptions): Cut {
-  const { frontier } = before;
-  const { input, seq, at } = step;
-  if (!frontier) {
-    throw new Error("No registered evidence ports");
-  }
-  if (input.kind === "expire" && at >= before.deadline) {
-    return { ...before, phase: "answered", event: "check.expired", cause: seq };
-  }
-  if (at >= before.deadline) {
-    throw new Error("Evidence deadline elapsed");
-  }
-  if (input.kind === "observe") {
-    return {
-      ...before,
-      frontier: capture(frontier, input.fact, {
-        subject: admission.input,
-        version: admission.version,
-        ordinal: seq,
-      }),
-    };
-  }
-  const ready = nextEvidence(frontier);
-  if (input.kind !== "reduce" || !ready) {
-    throw new Error("No ready evidence");
-  }
-  const consumed = [...frontier.consumed, ready];
-  const next = { ...before, frontier: { ...frontier, consumed } };
-  if (consumed.length === frontier.ports.length) {
-    return { ...next, phase: "pending", cause: seq };
-  }
-  return next;
-}
-
-function expired(step: StepOptions, cut: Cut): boolean {
-  return step.input.kind === "expire" && step.at >= cut.deadline;
-}
 function dispatch(admission: Admission, before: Cut, seq: number): Cut {
   const { request } = before;
   if (
@@ -227,22 +208,25 @@ function dispatch(admission: Admission, before: Cut, seq: number): Cut {
   return { ...before, phase: "sent", cause: seq };
 }
 
-/** The committed claim precedes the external send. No transition back to committed exists. */
-function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
+function advanceSpecial(admission: Admission, before: Cut, step: StepOptions): Cut | undefined {
   const { input, at, seq } = step;
   if (input.kind === "invalidate") {
     return invalidate(admission, before, input);
   }
-  if (before.phase === "choosing") {
-    if (expired(step, before)) {
-      const { choice: _menu, ...cut } = before;
-      return { ...cut, phase: "closed", disposition: "expired", cause: seq, owner: admission.principal };
-    }
-    return selected(admission, resolveChoice(before, step), seq);
+  if (input.kind === "drainFinalizer") {
+    return handleDrainFinalizer(before, input.id);
   }
-  if (before.phase === "waiting") {
-    return waiting(admission, before, step);
+  if (input.kind === "keyed") {
+    return handleKeyed(admission, before, { input, seq, reduce });
   }
+  if (input.kind === "awake") {
+    return resolveAwakeable(admission, before, { input, seq, at, reduce });
+  }
+  return undefined;
+}
+
+function advanceCore(admission: Admission, before: Cut, step: StepOptions): Cut {
+  const { input, at, seq } = step;
   if (input.kind === "reduce" && ["pending", "answered"].includes(before.phase)) {
     return reduce(admission, before, { seq });
   }
@@ -266,6 +250,24 @@ function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
     return { ...before, phase: "answered", cause: seq, event: "check.expired" };
   }
   throw new Error(`Cannot ${input.kind} at ${before.phase} for ${admission.binding.realm.run}`);
+}
+
+/** The committed claim precedes the external send. No transition back to committed exists. */
+function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
+  const special = advanceSpecial(admission, before, step);
+  if (special !== undefined) {
+    return special;
+  }
+  if (before.phase === "choosing") {
+    if (step.input.kind === "expire" && step.at >= before.deadline) {
+      return expireChoice(admission, before, step.seq);
+    }
+    return selected(admission, resolveChoice(before, step), step.seq);
+  }
+  if (before.phase === "waiting") {
+    return waiting(admission, before, { step, reduce });
+  }
+  return advanceCore(admission, before, step);
 }
 
 interface History {

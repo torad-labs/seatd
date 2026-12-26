@@ -1,5 +1,5 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { matches } from "../../run/choice.policy.ts";
+import { isInteractiveMode, matches } from "../../run/choice.policy.ts";
 import type { Menu, Selection } from "../../run/reactions.types.ts";
 import { reactions } from "./reactions.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
@@ -80,7 +80,7 @@ class Choices {
     }
     this.db
       .transaction(() => {
-        if (policy.mode === "control") {
+        if (isInteractiveMode(policy.mode)) {
           const accepted = this.journal.commit(id, revision, {
             input: { kind: "select", selection, actor },
             at,
@@ -97,7 +97,7 @@ class Choices {
         ]);
       })
       .immediate();
-    if (policy.mode === "control" && admission.plan.endpoint) {
+    if (isInteractiveMode(policy.mode) && (admission.plan.endpoint || admission.plan.caps?.length)) {
       return { reply, resume: id };
     }
     return { reply };

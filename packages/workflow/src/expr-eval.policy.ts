@@ -1,0 +1,230 @@
+import type { EvalScope, Expr, StateValue } from "./expr.policy.ts";
+import { isRecord } from "./schema.policy.ts";
+
+const MAX_ARRAY = 256;
+const MAX_EXPR_DEPTH = 32;
+
+function isStateRecord(value: unknown): value is { readonly [key: string]: StateValue } {
+  return isRecord(value);
+}
+
+function readPath(root: StateValue | undefined, path: readonly string[]): StateValue {
+  let cursor: StateValue | undefined = root;
+  for (const segment of path) {
+    if (!isStateRecord(cursor)) {
+      return null;
+    }
+    if (Object.hasOwn(cursor, segment)) {
+      cursor = cursor[segment];
+    } else {
+      cursor = undefined;
+    }
+  }
+  return cursor ?? null;
+}
+
+function deepEqual(left: StateValue, right: StateValue): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function evalBinaryMath(op: "add" | "sub" | "mul", left: StateValue, right: StateValue): number {
+  if (typeof left !== "number" || typeof right !== "number") {
+    throw new Error(`Arithmetic ${op} requires numeric operands`);
+  }
+  if (op === "add") {
+    return left + right;
+  }
+  if (op === "sub") {
+    return left - right;
+  }
+  return left * right;
+}
+
+function evalNumericCmp(op: "gt" | "gte" | "lt" | "lte", left: StateValue, right: StateValue): boolean {
+  if (typeof left !== "number" || typeof right !== "number") {
+    return false;
+  }
+  if (op === "gt") {
+    return left > right;
+  }
+  if (op === "gte") {
+    return left >= right;
+  }
+  if (op === "lt") {
+    return left < right;
+  }
+  return left <= right;
+}
+
+function evalGet(target: StateValue, key: StateValue): StateValue {
+  if (Array.isArray(target) && typeof key === "number" && Number.isSafeInteger(key)) {
+    return target[key] ?? null;
+  }
+  if (isStateRecord(target) && typeof key === "string" && Object.hasOwn(target, key)) {
+    return target[key] ?? null;
+  }
+  return null;
+}
+
+function evalQuantifier(
+  expression: Extract<Expr, { op: "every" | "some" }>,
+  scope: EvalScope,
+  next: number,
+): boolean {
+  const list = evalExpr(expression.list, scope, next);
+  if (!Array.isArray(list)) {
+    return false;
+  }
+  const check = (entry: StateValue): boolean =>
+    evalExpr(
+      expression.predicate,
+      { ...scope, bindings: { ...scope.bindings, [expression.binding]: entry } },
+      next,
+    ) === true;
+  if (expression.op === "every") {
+    return list.every(check);
+  }
+  return list.some(check);
+}
+
+function evalLen(target: StateValue): number {
+  if (typeof target === "string" || Array.isArray(target)) {
+    return target.length;
+  }
+  if (isStateRecord(target)) {
+    return Object.keys(target).length;
+  }
+  return 0;
+}
+
+function evalAppend(list: StateValue, value: StateValue): StateValue {
+  if (!Array.isArray(list)) {
+    return [value];
+  }
+  if (list.length >= MAX_ARRAY) {
+    throw new Error("Array state bound exceeded");
+  }
+  return [...list, value];
+}
+
+function evalCollection(
+  expression: Extract<Expr, { op: "len" | "append" | "includes" | "every" | "some" | "object" | "array" }>,
+  scope: EvalScope,
+  next: number,
+): StateValue {
+  switch (expression.op) {
+    case "every":
+    case "some":
+      return evalQuantifier(expression, scope, next);
+    case "len":
+      return evalLen(evalExpr(expression.target, scope, next));
+    case "append":
+      return evalAppend(evalExpr(expression.list, scope, next), evalExpr(expression.value, scope, next));
+    case "includes": {
+      const list = evalExpr(expression.list, scope, next);
+      const value = evalExpr(expression.value, scope, next);
+      return Array.isArray(list) && list.some((entry) => deepEqual(entry, value));
+    }
+    case "object": {
+      const out: Record<string, StateValue> = {};
+      for (const [key, fieldExpr] of Object.entries(expression.fields)) {
+        out[key] = evalExpr(fieldExpr, scope, next);
+      }
+      return out;
+    }
+    case "array":
+      return expression.elements.map((element) => evalExpr(element, scope, next));
+    default:
+      return null;
+  }
+}
+
+function evalLogic(
+  expression: Extract<Expr, { op: "and" | "or" | "not" | "if" | "concat" }>,
+  scope: EvalScope,
+  next: number,
+): StateValue {
+  switch (expression.op) {
+    case "and":
+      return expression.args.every((arg) => evalExpr(arg, scope, next) === true);
+    case "or":
+      return expression.args.some((arg) => evalExpr(arg, scope, next) === true);
+    case "not":
+      return evalExpr(expression.arg, scope, next) !== true;
+    case "if":
+      if (evalExpr(expression.cond, scope, next) === true) {
+        return evalExpr(expression.whenTrue, scope, next);
+      }
+      return evalExpr(expression.whenFalse, scope, next);
+    case "concat":
+      return `${JSON.stringify(evalExpr(expression.left, scope, next))}${JSON.stringify(evalExpr(expression.right, scope, next))}`;
+    default:
+      return null;
+  }
+}
+
+function evalBinary(
+  expression: Extract<Expr, { op: "add" | "sub" | "mul" | "eq" | "neq" | "gt" | "gte" | "lt" | "lte" }>,
+  scope: EvalScope,
+  next: number,
+): boolean | number {
+  const left = evalExpr(expression.left, scope, next);
+  const right = evalExpr(expression.right, scope, next);
+  if (expression.op === "eq") {
+    return deepEqual(left, right);
+  }
+  if (expression.op === "neq") {
+    return !deepEqual(left, right);
+  }
+  if (expression.op === "add" || expression.op === "sub" || expression.op === "mul") {
+    return evalBinaryMath(expression.op, left, right);
+  }
+  return evalNumericCmp(expression.op, left, right);
+}
+
+function evalExpr(expression: Expr, scope: EvalScope, depth = 0): StateValue {
+  if (depth > MAX_EXPR_DEPTH) {
+    throw new Error("Expression evaluation depth exceeded");
+  }
+  const next = depth + 1;
+  switch (expression.op) {
+    case "lit":
+      return expression.value;
+    case "state":
+      return readPath(scope.state, expression.path);
+    case "event":
+      return readPath(scope.event, expression.path);
+    case "var":
+      return scope.bindings?.[expression.name] ?? null;
+    case "get": {
+      const { target, key: keyExpr } = expression;
+      let key: StateValue;
+      if (typeof keyExpr === "string") {
+        key = keyExpr;
+      } else {
+        key = evalExpr(keyExpr, scope, next);
+      }
+      return evalGet(evalExpr(target, scope, next), key);
+    }
+    case "add":
+    case "sub":
+    case "mul":
+    case "eq":
+    case "neq":
+    case "gt":
+    case "gte":
+    case "lt":
+    case "lte":
+      return evalBinary(expression, scope, next);
+    case "and":
+    case "or":
+    case "not":
+    case "if":
+    case "concat":
+      return evalLogic(expression, scope, next);
+    default:
+      return evalCollection(expression, scope, next);
+  }
+}
+
+export { evalExpr };

@@ -1,0 +1,143 @@
+import type { Expr } from "./expr.policy.ts";
+
+interface CleanupIntent {
+  readonly action: string;
+  readonly cap?: string;
+  readonly reads?: Readonly<Record<string, string>>;
+  readonly payload?: Readonly<Record<string, Expr>>;
+}
+
+interface RequestIntent {
+  readonly kind: "request";
+  readonly action: string;
+  readonly reads: Readonly<Record<string, string>>;
+  readonly cap?: string;
+  readonly payload?: Readonly<Record<string, Expr>>;
+  readonly onExit?: readonly CleanupIntent[];
+}
+
+interface EmitIntent {
+  readonly kind: "emit";
+  readonly port: string;
+  readonly reads?: Readonly<Record<string, string>>;
+  readonly payload?: Readonly<Record<string, Expr>>;
+  readonly onExit?: readonly CleanupIntent[];
+}
+
+interface StopIntent {
+  readonly kind: "stop";
+  readonly disposition: "success" | "failure" | "exhausted" | "graduated";
+  readonly evidence?: Expr;
+}
+
+interface AwakeableIntent {
+  readonly kind: "awakeable";
+  readonly port: string;
+  readonly deadlineMs: number;
+  readonly onExpire: Exit;
+  readonly onExit?: readonly CleanupIntent[];
+}
+
+interface AttachIntent {
+  readonly kind: "attach";
+  readonly port: string;
+  readonly reads?: Readonly<Record<string, string>>;
+  readonly payload?: Readonly<Record<string, Expr>>;
+  readonly onExit?: readonly CleanupIntent[];
+}
+
+interface GuardedBranch {
+  readonly guard?: Expr;
+  readonly intent: Exit | Choice;
+}
+
+interface MatchIntent {
+  readonly kind: "match";
+  readonly branches: readonly GuardedBranch[];
+}
+
+type Exit = RequestIntent | EmitIntent | StopIntent | AwakeableIntent | AttachIntent;
+
+interface BinaryChoice {
+  readonly kind: "choose";
+  readonly field: string;
+  readonly yes: Exit;
+  readonly no: Exit;
+}
+
+interface MenuChoice {
+  readonly kind: "choose";
+  readonly port: string;
+  readonly context: readonly string[];
+  readonly options: Readonly<Record<string, Exit>>;
+  readonly defaultOption?: string;
+}
+
+type Choice = BinaryChoice | MenuChoice;
+type ControllerIntent = Exit | Choice | MatchIntent;
+
+interface Controller {
+  readonly id: string;
+  readonly when: string;
+  readonly reads?: readonly string[];
+  readonly emits?: readonly string[];
+  readonly requests?: readonly string[];
+  readonly chooses?: readonly string[];
+  readonly wakes?: readonly string[];
+  readonly attaches?: readonly string[];
+  readonly stops?: readonly string[];
+  readonly intent: ControllerIntent;
+}
+
+interface Reducer {
+  readonly id: string;
+  readonly when: string;
+  readonly patch: Readonly<Record<string, string>>;
+  readonly compute?: Readonly<Record<string, Expr>>;
+}
+
+interface RequestOptions {
+  readonly cap?: string;
+  readonly payload?: Readonly<Record<string, Expr>>;
+  readonly onExit?: readonly CleanupIntent[];
+}
+
+interface EmitOptions {
+  readonly reads?: Readonly<Record<string, string>>;
+  readonly payload?: Readonly<Record<string, Expr>>;
+  readonly onExit?: readonly CleanupIntent[];
+}
+
+interface AwakeableOptions {
+  readonly deadlineMs: number;
+  readonly onExpire: Exit;
+  readonly onExit?: readonly CleanupIntent[];
+}
+
+interface MenuChoiceOptions {
+  readonly context: readonly string[];
+  readonly options: Readonly<Record<string, Exit>>;
+  readonly defaultOption?: string;
+}
+
+export type {
+  AttachIntent,
+  AwakeableIntent,
+  AwakeableOptions,
+  BinaryChoice,
+  Choice,
+  CleanupIntent,
+  Controller,
+  ControllerIntent,
+  EmitIntent,
+  EmitOptions,
+  Exit,
+  GuardedBranch,
+  MatchIntent,
+  MenuChoice,
+  MenuChoiceOptions,
+  Reducer,
+  RequestIntent,
+  RequestOptions,
+  StopIntent,
+};

@@ -1,0 +1,114 @@
+import { extensionFor } from "./extension.policy.ts";
+import {
+  type Capability,
+  type CheckObjective,
+  type ClusterSpec,
+  type Endpoint,
+  type EventName,
+  exits,
+  type ProgramData,
+  type ProgramPlan,
+  type ScopeSpec,
+  type Source,
+  type SpecMonitor,
+  type Subscription,
+} from "./program.types.ts";
+import { named } from "./requirements.policy.ts";
+import { isRecord } from "./schema.policy.ts";
+
+const PROGRAM_VERSION = 2 as const;
+
+interface PlanExtras {
+  readonly endpoint?: Endpoint;
+  readonly caps?: readonly Capability[];
+  readonly clusters?: readonly ClusterSpec[];
+  readonly specs?: readonly SpecMonitor[];
+  readonly scopes?: readonly ScopeSpec[];
+  readonly schemas?: Source["schemas"];
+}
+
+/** Single unified ProgramPlan (version: 2) where every feature composes orthogonally. */
+function serialize(details: ProgramData, extras: PlanExtras, original: CheckObjective): ProgramPlan {
+  let objective: CheckObjective = {
+    ...details.objective,
+    ...(extras.endpoint !== undefined && { endpoint: extras.endpoint }),
+    ...(extras.caps !== undefined && extras.caps.length > 0 && { caps: extras.caps }),
+    ...(extras.clusters !== undefined && extras.clusters.length > 0 && { clusters: extras.clusters }),
+    ...(extras.specs !== undefined && extras.specs.length > 0 && { specs: extras.specs }),
+    ...(extras.scopes !== undefined && extras.scopes.length > 0 && { scopes: extras.scopes }),
+  };
+  if (original.extension !== undefined) {
+    if (!(extras.endpoint || extras.caps?.length)) {
+      throw new Error("Attachments require a managed endpoint or capability");
+    }
+    objective = { ...objective, extension: extensionFor(objective, original) };
+  }
+  return {
+    version: PROGRAM_VERSION,
+    ...details,
+    objective,
+    ...(extras.endpoint !== undefined && { endpoint: extras.endpoint }),
+    ...(extras.caps !== undefined && extras.caps.length > 0 && { caps: extras.caps }),
+    ...(extras.clusters !== undefined && extras.clusters.length > 0 && { clusters: extras.clusters }),
+    ...(extras.specs !== undefined && extras.specs.length > 0 && { specs: extras.specs }),
+    ...(extras.scopes !== undefined && extras.scopes.length > 0 && { scopes: extras.scopes }),
+    ...(extras.schemas !== undefined &&
+      Object.keys(extras.schemas).length > 0 && { schemas: extras.schemas }),
+  };
+}
+
+function eventName(value: unknown): value is EventName {
+  return value === "program.started" || (typeof value === "string" && Object.hasOwn(exits, value));
+}
+
+/** The restricted language has one request slot, no executable callbacks and no implicit success. */
+function subscription(input: unknown, action: string): Subscription {
+  if (!(isRecord(input) && named(input.id) && eventName(input.when))) {
+    throw new Error("Expected a named check subscription and a known input");
+  }
+  const { id, when } = input;
+  let intent = action;
+  if (when !== "program.started") {
+    intent = exits[when];
+  }
+  const fields = 3;
+  if (input.intent !== intent || Object.keys(input).length !== fields) {
+    throw new Error(`${id} → ${when}: expected ${intent}`);
+  }
+  return { id, when, intent };
+}
+
+function indexReactionRules(
+  name: string,
+  rules: readonly Subscription[],
+  action: string,
+): {
+  readonly bank: Record<string, Subscription>;
+  readonly subscriptions: Record<string, "root">;
+  readonly ids: Set<string>;
+} {
+  const byInput = new Map<string, Subscription>();
+  const ids = new Set<string>();
+  for (const input of rules) {
+    const rule = subscription(input, action);
+    if (ids.has(rule.id) || byInput.has(rule.when)) {
+      throw new Error(`${name} → ${rule.id}: duplicate rule or ambiguous control for ${rule.when}`);
+    }
+    ids.add(rule.id);
+    byInput.set(rule.when, rule);
+  }
+  const bank: Record<string, Subscription> = {};
+  const subscriptions: Record<string, "root"> = {};
+  for (const when of ["program.started", ...Object.keys(exits)]) {
+    const rule = byInput.get(when);
+    if (!rule) {
+      throw new Error(`${name} → program.started → ${action} → ${when}: missing resolution`);
+    }
+    bank[when] = rule;
+    subscriptions[when] = "root";
+  }
+  return { bank, subscriptions, ids };
+}
+
+export type { PlanExtras };
+export { indexReactionRules, PROGRAM_VERSION, serialize, subscription };
