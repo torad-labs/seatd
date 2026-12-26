@@ -12,6 +12,17 @@ import type { OwnMcpServer } from "./acp-mcp-status.types.ts";
 /** A server `agy` has of its own, which a session given it can be asked to reconnect. */
 const OWN_SERVER: OwnMcpServer = { name: "qown", transport: "http", isDisabled: false };
 
+/** The requests whose body is the same wherever they are sent. */
+const FIXED_BODIES: ReadonlyMap<string, JsonRecord> = new Map([
+  ["set_permission_mode", { mode: "acceptEdits" }],
+  ["set_message_waiting", { waiting: true }],
+  ["rename_session", { title: "Conformance Check" }],
+  ["mcp_set_servers", { servers: {} }],
+  ["mcp_reconnect", { serverName: OWN_SERVER.name }],
+  ["side_question", { question: "What runs now?" }],
+  ["generate_session_title", { description: "Check the wire" }],
+]);
+
 function requestBodyForSubtype(
   subtype: string,
   options?: { readonly model?: string; readonly taskId?: string },
@@ -19,16 +30,13 @@ function requestBodyForSubtype(
   if (subtype === "set_model") {
     return { subtype, model: options?.model ?? "claude-antigravity--gem-4-argon" };
   }
-  if (subtype === "set_permission_mode") {
-    return { subtype, mode: "acceptEdits" };
-  }
   if (subtype === "cancel_async_message") {
     return wireObject([
       ["subtype", subtype],
       ["message_uuid", "msg-none"],
     ]);
   }
-  if (subtype === "stop_task") {
+  if (subtype === "stop_task" || subtype === "get_task_output") {
     return wireObject([
       ["subtype", subtype],
       ["task_id", options?.taskId ?? "task-live-1"],
@@ -47,23 +55,11 @@ function requestBodyForSubtype(
       ["tool_use_id", "toolu-none"],
     ]);
   }
-  if (subtype === "set_message_waiting") {
-    return { subtype, waiting: true };
-  }
-  if (subtype === "rename_session") {
-    return { subtype, title: "Conformance Check" };
-  }
-  if (subtype === "mcp_set_servers") {
-    return { subtype, servers: {} };
-  }
-  if (subtype === "mcp_reconnect") {
-    return { subtype, serverName: OWN_SERVER.name };
-  }
   if (subtype === "apply_flag_settings") {
     // As Desktop pushes an effort: with the session's Ultracode setting beside it.
     return { subtype, settings: { effortLevel: "high", ultracode: false } };
   }
-  return { subtype };
+  return { subtype, ...FIXED_BODIES.get(subtype) };
 }
 
 function frameSummaryOf(frame: JsonRecord): string {

@@ -36,6 +36,7 @@ function stubAgy(overrides: {
     readMcpConfig: () => Promise.resolve(undefined),
     readCatalog: () => Promise.resolve(undefined),
     listCatalogServers: () => Promise.resolve([]),
+    readTaskLogTail: () => Promise.resolve(undefined),
     readUnreadMessages: () => Promise.resolve([]),
     listTranscriptIds: overrides.listTranscriptIds ?? ((): Promise<readonly string[]> => Promise.resolve([])),
     readFullTranscriptTail: () => Promise.resolve(undefined),

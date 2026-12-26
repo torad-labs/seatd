@@ -218,4 +218,4 @@ async function ensureLiveSession(
   }
 }
 
-export { ensureLiveSession, slashCommandsOf };
+export { ensureLiveSession, loadDiscoveredSkills, slashCommandsOf };

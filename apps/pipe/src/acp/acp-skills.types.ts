@@ -5,6 +5,9 @@
  * `agy` already serves it.
  */
 
+/** Whose folder a skill or command was found in. */
+type SkillSource = "user" | "project";
+
 interface AgyCommand {
   readonly name: string;
   readonly description: string;
@@ -16,6 +19,7 @@ interface AgyCommand {
    * for every other entry.
    */
   readonly unaccountedFile?: string | undefined;
+  readonly source?: SkillSource | undefined;
   /** A local skill's real folder, so a typed invocation can say where its `scripts/` and `references/` resolve. */
   readonly folder?: string | undefined;
 }
@@ -46,6 +50,7 @@ interface LocalSkillItem {
   /** A skill's real folder; a command is a lone Markdown file and has none. */
   readonly folder: string | undefined;
   readonly root: string;
+  readonly source: SkillSource;
   /** Where the startup index says the skill is; `undefined` when the index may not name it, and for a command. */
   readonly indexPath: string | undefined;
   /**
@@ -57,4 +62,4 @@ interface LocalSkillItem {
   readonly isModelInvocable: boolean;
 }
 
-export type { AgyCommand, DiscoveredSkills, LocalSkillItem };
+export type { AgyCommand, DiscoveredSkills, LocalSkillItem, SkillSource };

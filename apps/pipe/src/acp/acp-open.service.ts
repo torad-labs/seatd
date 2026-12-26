@@ -232,4 +232,4 @@ async function openLiveAcpSession(
 }
 
 export type { LiveSession, OpenedAcpResult } from "./acp-open.types.ts";
-export { openLiveAcpSession };
+export { askedModelOf, openLiveAcpSession };

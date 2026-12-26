@@ -7,6 +7,7 @@ import { parseClaudeArgs } from "./acp-args.policy.ts";
 import { parseAcpBridgeConfig } from "./acp-bridge-config.policy.ts";
 import { createConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
 import { hookEdgesOf } from "./acp-hook-edges.adapter.ts";
+import { isMirroredWorkspace } from "./agy-mirror-workspace.adapter.ts";
 
 /*
  * The shells a connection's launch witness stands in front of are the ones the `agy` it watches finds. SessionStart's
@@ -62,6 +63,7 @@ async function agentIn(root: string): Promise<string> {
       "#!/bin/sh",
       `command -v bash > '${root}/found' || true`,
       `bash -c : > '${root}/said' 2>/dev/null || true`,
+      `pwd > '${root}/place'; echo "$*" > '${root}/given'`,
       `: > '${root}/ready'`,
       "read -r line",
       "",
@@ -84,7 +86,11 @@ function sceneOf(): Scene {
 }
 
 /** Starts the agent as the hook edges do, with the translator's `PATH` and `hookPath` exported by SessionStart. */
-async function startedWith(scene: Scene, hookPath: string | undefined): Promise<{ binDir: string }> {
+async function startedWith(
+  scene: Scene,
+  hookPath: string | undefined,
+  options: { readonly isAside?: boolean } = {},
+): Promise<{ readonly binDir: string; readonly connection: AgyConnection }> {
   const { root } = scene;
   const runtime = folderIn(root, "runtime");
   const env = Object.fromEntries([
@@ -108,7 +114,10 @@ async function startedWith(scene: Scene, hookPath: string | undefined): Promise<
   if (hookPath !== undefined) {
     hookEnv.PATH = hookPath;
   }
-  const { connection } = edges.startAgy(parseClaudeArgs([]), { hookEnv });
+  const { connection } = edges.startAgy(parseClaudeArgs(["--add-dir", folderIn(root, "extra")]), {
+    hookEnv,
+    ...options,
+  });
   if (connection === undefined) {
     throw new Error("the agent was not started");
   }
@@ -120,7 +129,7 @@ async function startedWith(scene: Scene, hookPath: string | undefined): Promise<
   const [witnessFolder] = [
     ...new Bun.Glob("seatd-pipe-launches-*").scanSync({ cwd: under, onlyFiles: false }),
   ].filter((name) => !name.endsWith(".lock"));
-  return { binDir: `${under}/${witnessFolder ?? ""}/bin` };
+  return { binDir: `${under}/${witnessFolder ?? ""}/bin`, connection };
 }
 
 function exists(path: string): boolean {
@@ -162,4 +171,31 @@ test("a PATH SessionStart exports that holds no bash leaves the agent none, not 
   expect(exists(`${binDir}/bash`)).toBe(false);
   expect(await readText(`${scene.root}/found`)).toBe("");
   expect(await readText(`${scene.root}/said`)).toBe("");
+});
+
+test("an agy asked aside runs in a folder of its own that the mirror passes over, with none of the session's folders, and the folder goes with it", async () => {
+  const scene = sceneOf();
+  const { binDir, connection } = await startedWith(scene, undefined, { isAside: true });
+  const place = await readText(`${scene.root}/place`);
+  const given = await readText(`${scene.root}/given`);
+  const isMirrored = await isMirroredWorkspace(place, (): void => undefined);
+  connection.close();
+
+  const witness = binDir.slice(0, -"/bin".length);
+  expect(place).toBe(`${witness}/aside`);
+  expect(given).toContain(`--add-dir ${witness}`);
+  expect(given).not.toContain(`${scene.root}/mcp`);
+  expect(given).not.toContain(`${scene.root}/extra`);
+  expect(isMirrored).toBe(false);
+  expect(exists(place)).toBe(false);
+});
+
+test("the session's own agy runs in the session's folder, with its folders and its MCP servers'", async () => {
+  const scene = sceneOf();
+  await startedWith(scene, undefined);
+
+  expect(await readText(`${scene.root}/place`)).toBe(run("realpath", scene.root));
+  const given = await readText(`${scene.root}/given`);
+  expect(given).toContain(`${scene.root}/mcp`);
+  expect(given).toContain(`${scene.root}/extra`);
 });

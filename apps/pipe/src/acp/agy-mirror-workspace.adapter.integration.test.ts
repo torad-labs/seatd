@@ -5,15 +5,18 @@ import {
   removeFolderSync,
   writeOwnTextSync,
 } from "../adapters/host-files/check-files.adapter.ts";
+import { writePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { CHECK_WORKSPACE_MARK, CHECK_WORKSPACE_MARK_TEXT } from "../check/check-workspace.policy.ts";
 import { createMirrorWorld } from "./_agy-mirror-world.ts";
+import { ASIDE_WORKSPACE_MARK, ASIDE_WORKSPACE_MARK_TEXT } from "./acp-aside.policy.ts";
 import { syncAgySessionsOnce } from "./agy-mirror.service.ts";
 import type { AgyConversationSummary } from "./agy-mirror.types.ts";
 import { isMirroredWorkspace } from "./agy-mirror-workspace.adapter.ts";
 
 /*
  * The `--sync-agy` mirror over real folders: it copies a conversation held in the person's folder into their project
- * list, and leaves out one held in a folder an agent check marked as its own, and one whose folder is gone. This
+ * list, and leaves out one held in a folder an agent check marked as its own or a session asked something aside in,
+ * and one whose folder is gone. This
  * protects the person's project list from the conversations `seatd-pipe --check` opens with the real agent.
  */
 
@@ -45,24 +48,29 @@ function userStep(text: string): string {
   )}\n`;
 }
 
-test("the mirror copies the person's conversations and leaves out an agent check's and a removed folder's", async () => {
+test("the mirror copies the person's conversations and leaves out an agent check's, one asked aside and a removed folder's", async () => {
   const folder = makePrivateFolderSync(Bun.env.TMPDIR ?? "/tmp", "seatd-mirror-test-");
   folders.push(folder);
   const person = `${folder}/project`;
   const check = `${folder}/check/work`;
+  const aside = `${folder}/aside`;
   makeFolderSync(person);
   makeFolderSync(check);
+  makeFolderSync(aside);
   writeOwnTextSync(`${check}/${CHECK_WORKSPACE_MARK}`, CHECK_WORKSPACE_MARK_TEXT);
+  writePrivateFileSync(`${aside}/${ASIDE_WORKSPACE_MARK}`, ASIDE_WORKSPACE_MARK_TEXT);
   const warnings: string[] = [];
   const world = createMirrorWorld({
     conversations: [
       summaryOf("persons-chat", person),
       summaryOf("checks-chat", check),
+      summaryOf("aside-chat", aside),
       summaryOf("gone-chat", `${folder}/removed`),
     ],
     agyLogs: new Map([
       ["persons-chat", userStep("Hello")],
       ["checks-chat", userStep("Reply with the single word DONE.")],
+      ["aside-chat", userStep("What next?")],
       ["gone-chat", userStep("Hello")],
     ]),
   });

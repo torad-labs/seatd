@@ -4,6 +4,7 @@ import type {
   AgyTranscriptHead,
   ContextBaselineStore,
   MemoryFileText,
+  TaskPrinted,
 } from "./acp-context.types.ts";
 import type { SettingsHooks } from "./acp-hook-edge.types.ts";
 import type { JsonRecord } from "./acp-json.types.ts";
@@ -103,6 +104,8 @@ interface CarriedRow {
   readonly isBackgrounded: boolean;
   /** The connection the command was started on. */
   readonly generation: string;
+  /** The name `agy` gave the command's task; none while it had named none. */
+  readonly task?: string | undefined;
   /** What the row said, when this translator drew it itself; none for a row another translator left. */
   readonly description: string | undefined;
   /** What a Stop of its invocation did on the connection that recorded it (`RowStop`); none when none did. */
@@ -225,6 +228,8 @@ interface AcpSessionEdges extends PeerEdges {
   ): Promise<readonly AgyCatalogServer[]>;
   /** The rule files `agy` loads itself for this session's folder. */
   readAgyRuleFiles?(): Promise<readonly MemoryFileText[]>;
+  /** The end of what `agy` logged of a task, by its own name for it. */
+  readAgyTaskLog?(task: string): Promise<TaskPrinted | undefined>;
   /** The servers in `agy`'s own MCP config (`--agy-own-mcp-config`), read once at start, names and transports only. */
   readonly ownMcpServers?: readonly OwnMcpServer[] | undefined;
   /** Re-reads `agy`'s own MCP config when Desktop refreshes or reconnects servers, names and transports only. */

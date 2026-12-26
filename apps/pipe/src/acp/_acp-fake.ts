@@ -1,4 +1,4 @@
-import { type FakeAgy, ROSTER } from "./_acp-fake-connection.ts";
+import { asideAgy, type FakeAgy, ROSTER } from "./_acp-fake-connection.ts";
 import { createAsyncQueue } from "./_acp-fake-queue.ts";
 import type { ExistingTranscriptRef } from "./_acp-fake-stores.ts";
 import {
@@ -66,6 +66,8 @@ function createLineStream(): LineStream {
 interface HarnessOptions extends FakeContextOptions {
   readonly argv: readonly string[];
   readonly agy: FakeAgy;
+  /** The next `agy` started beside the session's own; one that gives a short answer unless given. */
+  aside?(): FakeAgy;
   readonly existingTranscript?: string;
   /** A live transcript handle: `current` is re-read at each open, so a test may append turns between them. */
   readonly existingTranscriptRef?: ExistingTranscriptRef;
@@ -105,6 +107,20 @@ function countingEdges(): Pick<AcpSessionDeps, "now" | "uuid"> {
   };
 }
 
+/** Starts the session's own `agy`, or the next beside it. */
+function startingAgy(
+  options: HarnessOptions,
+  servers: Pick<Parameters<typeof connectingRelayed>[1], "registered" | "listed">,
+): AcpSessionDeps["startAgy"] {
+  return (...[, { isAside }]) => {
+    if (isAside === true) {
+      return { connection: (options.aside?.() ?? asideAgy("Said aside")).connection, reason: "" };
+    }
+    const isListed = options.isRelayedListedOnOpen !== false;
+    return { connection: connectingRelayed(options.agy.connection, { ...servers, isListed }), reason: "" };
+  };
+}
+
 function createSessionHarness(options: HarnessOptions): SessionHarness {
   const emitted: JsonRecord[] = [];
   const stores = createFakeStores(options);
@@ -119,13 +135,9 @@ function createSessionHarness(options: HarnessOptions): SessionHarness {
       emitted.push(line);
     },
     log: (): void => undefined,
-    startAgy: () => ({
-      connection: connectingRelayed(options.agy.connection, {
-        isListed: options.isRelayedListedOnOpen !== false,
-        registered: () => registrations.at(-1) ?? [],
-        listed: (serverName: string) => listedByAgy(bridged, serverName),
-      }),
-      reason: "",
+    startAgy: startingAgy(options, {
+      registered: () => registrations.at(-1) ?? [],
+      listed: (serverName: string) => listedByAgy(bridged, serverName),
     }),
     hooksListing: hooksListingOf([]),
     agyRegistration: {

@@ -57,17 +57,15 @@ function launchHookVerdictOf(
   if (name !== RUN_COMMAND) {
     return { kind: "allow", announcement: undefined };
   }
-  const callId = stringField(call, "id");
-  const conversationId = stringField(input, "conversationId");
+  const callId = stringField(call, "id") ?? "";
+  const conversationId = stringField(input, "conversationId") ?? "";
   const command = stringField(recordField(call, "args"), "CommandLine");
-  if (
-    callId === undefined ||
-    conversationId === undefined ||
-    command === undefined ||
-    !SAFE_NAME.test(callId) ||
-    !SAFE_NAME.test(conversationId)
-  ) {
+  if (callId === "" || conversationId === "" || command === undefined) {
     return { kind: "deny", reason: "Launch hook could not identify the command call." };
+  }
+  // An id no file can be named for: the command runs unrecorded, and a Stop of it asks the person.
+  if (!(SAFE_NAME.test(callId) && SAFE_NAME.test(conversationId))) {
+    return { kind: "allow", announcement: undefined };
   }
   const names = [callId];
   const step = numberField(input, "stepIdx");

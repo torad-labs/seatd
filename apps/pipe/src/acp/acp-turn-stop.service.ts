@@ -243,6 +243,8 @@ interface DrawerTaskMethods {
   /** What `stop_task` names; the session stops it, and completes it as stopped once its end was seen. */
   taskToStop(taskId: string): StopTarget;
   trackedCommandOf(record: TaskLifecycle, token: string): string | undefined;
+  /** What a row is of, after its end too, with the name `agy` gave its task if it gave one. */
+  workOfRow(rowId: string): Pick<TaskLifecycle, "kind" | "alias"> | undefined;
   /** `true` once the task's row has ended, `false` when the drawer closes first. */
   taskEnds(taskId: string): Promise<boolean>;
   /** The task's command was signalled and not seen to end: it stays running until an end is reported. */
@@ -286,6 +288,7 @@ function taskMethodsOf(state: DrawerState): DrawerTaskMethods {
     taskToStop: (taskId: string): StopTarget => stopTargetOf(state, taskId),
     trackedCommandOf: (record: TaskLifecycle, token: string): string | undefined =>
       trackedCommandOf(state, record, token),
+    workOfRow: (rowId: string) => lifecycleOfRow(state, rowId),
     taskEnds: (taskId: string): Promise<boolean> => taskEnds(state, taskId),
     noteStopPending: (taskId: string): void => noteStopPending(state, taskId),
     endStoppedTask: (taskId: string): void => endStoppedTask(state, taskId),

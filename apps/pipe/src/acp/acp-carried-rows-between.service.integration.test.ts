@@ -22,6 +22,7 @@ import { answerStopQuestion } from "./_acp-stop-question.ts";
 import { untilGroupGone } from "./_acp-unreaped-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
+import type { TaskPrinted } from "./acp-context.types.ts";
 import { recordField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 import type { CarriedLaunches } from "./acp-session-deps.types.ts";
@@ -49,6 +50,7 @@ const GONE = "No longer running; its outcome was not reported.";
 
 /** The digits of the last part of a row's id. */
 const ID_TAIL = 12;
+const PRINTED_BYTES = 40;
 
 /** A row of a command no launch was witnessed for, as the session records one, by a number of its own. */
 function fillerRow(index: number): string {
@@ -247,6 +249,42 @@ test(
         endEach(started);
       }
     });
+  },
+  CARRIED_TEST_MS,
+);
+
+test(
+  "what a carried command printed is still read by its task's name, and once more after its row ended",
+  async () => {
+    const asked: string[] = [];
+    const readAgyTaskLog = (task: string): Promise<TaskPrinted> => {
+      asked.push(task);
+      return Promise.resolve({ tail: `look ${asked.length}`, bytes: PRINTED_BYTES });
+    };
+    await inReconnectScene(
+      async (scene) => {
+        const started: End[] = [];
+        const outputOf = async (id: string, row: string): Promise<unknown> => {
+          const request = wireObject([
+            ["subtype", "get_task_output"],
+            ["task_id", row],
+          ]);
+          return recordField(recordField(await scene.control(id, request), "response"), "response")?.output;
+        };
+        try {
+          const { old, row } = await lostWithCommand(scene, started);
+          await lose(scene, old);
+          expect(await outputOf("output-1", row)).toBe("look 1");
+          await scene.stop(row, "stop-1");
+          expect(endsOf(scene, row).map((end) => end.status)).toEqual(["stopped"]);
+          expect(await outputOf("output-2", row)).toBe("look 2");
+          expect(asked).toEqual([TASK, TASK]);
+        } finally {
+          endEach(started);
+        }
+      },
+      { deps: { readAgyTaskLog } },
+    );
   },
   CARRIED_TEST_MS,
 );

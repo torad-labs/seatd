@@ -1,7 +1,9 @@
 import type { AgyState } from "../adapters/agy-state/agy-state.adapter.ts";
+import { writePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { createAgyConnection } from "../adapters-v2/agy/agy-connection.adapter.ts";
 import type { AcpSessionDeps, ClaudeLaunchArgs } from "./acp.types.ts";
 import { processAgyChildren } from "./acp-agy-children.adapter.ts";
+import { ASIDE_WORKSPACE_MARK, ASIDE_WORKSPACE_MARK_TEXT } from "./acp-aside.policy.ts";
 import type { AcpBridgeConfig } from "./acp-bridge-config.policy.ts";
 import type { ConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
 import { childEnvWith } from "./acp-hook-env.policy.ts";
@@ -67,7 +69,7 @@ async function hookEdgesOf(
   });
   const startAgy = (
     launch: ClaudeLaunchArgs,
-    { hookEnv }: { readonly hookEnv: Readonly<Record<string, string>> },
+    { hookEnv, isAside }: Parameters<AcpSessionDeps["startAgy"]>[1],
   ): ReturnType<AcpSessionDeps["startAgy"]> => {
     // One environment for the witness and the `agy` it watches: its shims resolve the shells that `agy`'s PATH finds.
     const childEnv = childEnvWith(env, hookEnv);
@@ -75,11 +77,15 @@ async function hookEdgesOf(
     if (witness === undefined) {
       return { connection: undefined, reason: NO_FOLDER };
     }
+    let place = { cwd, folders: [...launch.addDirs, options.mcpFolder] };
+    if (isAside === true) {
+      place = { cwd: `${witness.dir}/aside`, folders: [] };
+      writePrivateFileSync(`${place.cwd}/${ASIDE_WORKSPACE_MARK}`, ASIDE_WORKSPACE_MARK_TEXT);
+    }
     const connection = createAgyConnection({
       binary: bridge.binary,
-      cwd,
+      ...place,
       env: childEnv,
-      folders: [...launch.addDirs, options.mcpFolder],
       witness,
       bindings: launchBindingsOf(witness, options.log),
       children: processAgyChildren,

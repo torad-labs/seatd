@@ -128,15 +128,10 @@ function heldRow(runtime: Runtime, rowId: string): HeldRow | UnresolvedRow | und
 }
 
 function carriedRowOf(runtime: Runtime, row: CarriedRowRecord): CarriedRow {
-  return {
-    rowId: row.rowId,
-    toolUseId: row.toolUseId,
-    taskType: "local_bash",
-    isBackgrounded: row.isBackgrounded,
-    generation: row.generation,
-    description: runtime.descriptions.get(row.rowId),
-    stop: row.stop,
-  };
+  const { rowId, toolUseId, isBackgrounded, generation, task } = row;
+  const description = runtime.descriptions.get(rowId);
+  const told = { rowId, toolUseId, isBackgrounded, generation, task, description, stop: row.stop };
+  return { ...told, taskType: "local_bash" };
 }
 
 /**
