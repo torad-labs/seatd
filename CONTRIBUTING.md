@@ -496,7 +496,10 @@ tar -xzf dist/rig-archive/seatd-pipe-slim.tar.gz -C "$proof/slim"
 in the tree and replaces `dist/rig-archive/`.
 
 `scripts/product-check.ts` runs the same files once for each form named,
-in parallel Bun processes with separate JUnit reports. It prints one line
+in separate Bun processes with separate JUnit reports. The two forms run
+serially on a host: each already runs concurrent Stop scenarios, and two
+such sets under Rosetta can exceed a real Stop deadline. The architecture
+probes still run in parallel before those scenarios. It prints one line
 per form in argument order after all finish, even when one fails. It
 exits 1 unless, for every form, the launcher named is there, each of the
 check's files is, and exactly its 27 scenarios ran, all passing and none
