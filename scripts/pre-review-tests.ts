@@ -1,4 +1,5 @@
-// Run the fast behavior cases while the regular CI shards exercise the full suite on both platforms.
+// Run the files named, as check-changed.ts does. With none named, run every fast behavior case, as CI does while its
+// shards exercise the full suite on both platforms.
 // A fixed sample keeps the three generated models cheap without filtering out their pinned counterexamples.
 import { TEMP_FOLDER } from "./environment.ts";
 import { testCommand, testReportVerdict } from "./test-command.ts";
@@ -19,12 +20,18 @@ function sampleEnvironment(): Record<string, string | undefined> {
 
 const selected = Bun.argv.slice(2);
 const report = `${TEMP_FOLDER}/seatd-review-${crypto.randomUUID()}.xml`;
+const skippedSuites: string[] = [];
+if (selected.length === 0) {
+  skippedSuites.push(
+    "--path-ignore-patterns=**/*.integration.test.ts",
+    "--path-ignore-patterns=**/*.e2e.test.ts",
+  );
+}
 const child = Bun.spawn(
   [
     ...testCommand(report),
     "--no-env-file",
-    "--path-ignore-patterns=**/*.integration.test.ts",
-    "--path-ignore-patterns=**/*.e2e.test.ts",
+    ...skippedSuites,
     ...selected.map((path) => `./${path}`),
   ],
   { env: sampleEnvironment(), stdout: "pipe", stderr: "pipe" },

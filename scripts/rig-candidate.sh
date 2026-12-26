@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced by the two Rig gates. Ship immutable trees, not the checkout (or its history).
+# Sourced by the session model sweep on Rig. Ship immutable trees, not the checkout (or its history).
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 head=$(git rev-parse --verify HEAD)
@@ -37,8 +37,7 @@ git rev-list --objects --no-object-names "$before" "$after" |
 # In an agent seat the default returns at submission, before Rig has read trees.pack.
 # --foreground keeps it alive and returns the worker's exit status, not an admission receipt.
 run_candidate() (
-  local task=$1
-  shift
+  local seeds=$1
   cd "$stage"
   local worker
   worker=$(cat <<'WORKER'
@@ -57,13 +56,9 @@ run_candidate() (
     version=$(bun --version)
     echo "Bun $version (pinned $pin)"
     test "$version" = "$pin"
-    if [[ "$3" == pre-review ]]; then
-      bun run pre-review
-    else
-      bun install --frozen-lockfile --ignore-scripts
-      ACP_SWEEP_SEEDS="$3" ACP_SWEEP_RUNS=50000 bun run sweep:acp-model
-    fi
+    bun install --frozen-lockfile --ignore-scripts
+    ACP_SWEEP_SEEDS="$3" ACP_SWEEP_RUNS=50000 bun run sweep:acp-model
 WORKER
   )
-  rig run --foreground --kind portable --no-install "$@" -- bash -euc "$worker" candidate "$before" "$after" "$task"
+  rig run --foreground --kind portable --no-install -- bash -euc "$worker" candidate "$before" "$after" "$seeds"
 )

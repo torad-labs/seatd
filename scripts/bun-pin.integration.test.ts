@@ -126,18 +126,14 @@ describe("the build runs on the pinned Bun or not at all", () => {
 });
 
 describe("the check runs on the pinned Bun or not at all", () => {
-  test("both checks refuse another Bun before their first step, naming both Buns and the command to run again", async () => {
+  test("the check refuses another Bun before its first step, naming both Buns and the command to run again", async () => {
     await withTree(await treePinningAnotherBun(), async (tree) => {
-      for (const args of [[], ["--pre-review"]]) {
-        const run = await runToEnd([process.execPath, "scripts/check.ts", ...args], { cwd: tree });
+      const run = await runToEnd([process.execPath, "scripts/check.ts"], { cwd: tree });
 
-        expect(run).toEqual({ stdout: "", stderr: expect.any(String), exit: UNPINNED_EXIT });
-        expect(run.stderr).toContain(`check refused: this is Bun ${Bun.version}`);
-        expect(run.stderr).toContain(`pins Bun ${OTHER_PIN}`);
-        expect(run.stderr).toContain(
-          `then run the same command on it: bun ${["scripts/check.ts", ...args].join(" ")}\n`,
-        );
-      }
+      expect(run).toEqual({ stdout: "", stderr: expect.any(String), exit: UNPINNED_EXIT });
+      expect(run.stderr).toContain(`check refused: this is Bun ${Bun.version}`);
+      expect(run.stderr).toContain(`pins Bun ${OTHER_PIN}`);
+      expect(run.stderr).toContain("then run the same command on it: bun scripts/check.ts\n");
     });
   });
 });

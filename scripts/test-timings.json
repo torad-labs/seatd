@@ -159,7 +159,6 @@
     "apps/pipe/src/acp/acp-carried-rows-schedules.service.integration.test.ts": 2768,
     "apps/feature-daemon/e2e/cli-attempt-leases.e2e.test.ts": 2742,
     "apps/feature-daemon/e2e/seat-names.e2e.test.ts": 2728,
-    "scripts/review-scope.integration.test.ts": 2725,
     "scripts/lint-scope/lint-scope-typing.integration.test.ts": 2707,
     "apps/feature-daemon/e2e/pipe-seat-turn.e2e.test.ts": 2666,
     "apps/pipe/src/acp/acp-carried-delayed-arrival.adapter.integration.test.ts": 2657,

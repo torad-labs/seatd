@@ -1,4 +1,4 @@
-<!-- Thanks for contributing to seatd. Please keep this pull request focused on one change. -->
+<!-- Thanks for contributing to seatd. One piece of work is one pull request; small fixes ride along with it. -->
 
 ## Summary
 
@@ -20,12 +20,12 @@
 
 ## How it was tested
 
-<!-- Name the test files you ran (bun test <path>) and, for a bug fix, the test that fails without this change. -->
+<!-- `bun run check:changed`, and for a bug fix the test that covers it. -->
 
 ## Checklist
 
-- [ ] Full CI is green on Linux and macOS, independent review is resolved, and the session model sweep passed if applicable.
-- [ ] Before requesting review: `bun run pre-review` (on Rig, `bun run pre-review:rig`) passed on the clean candidate SHA, plus the relevant focused tests.
+- [ ] `bun run check:changed` passed once on the finished change. CI runs the rest.
+- [ ] A change to security, the wire protocol, or how a seat starts, is replaced or stops had one independent review.
 - [ ] New or changed behavior is covered by behavior tests. Tests use the real `.memory.ts` implementations, with fakes only at the edges (PTY, systemd, clock, socket), and no test is skipped or left as todo.
 - [ ] State-machine changes update the machine's transition table and its `*.machine.test.ts` cases together.
 - [ ] Documentation is updated: `README.md` and the relevant guide in `docs/` for user-facing or architectural changes.
