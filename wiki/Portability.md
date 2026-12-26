@@ -126,7 +126,56 @@ Only build takes `--modules`. The same descriptor array is the second argument t
 
 If resolution fails, match the entire import string, including any subpath. Use ABI 1, supply each name once and do not override `@seatd/workflow` or its subpaths. Project-relative imports must stay under the entry directory and outside `node_modules`. Supplied modules should import dependencies by their exact registered names. Dynamic imports and runtime `require` are not supported. The builder does not install missing packages.
 
-Build runs trusted source. Keep executable placement and adapter configuration separate: moving the plan does not install programs or make a host-specific endpoint portable. The [portable recipes](https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/README.md) show how to supply `@seatd/gym` at build time. That library constructs ordinary declarations and worklists; it does not run the world.
+Build runs trusted source. Keep executable placement and adapter configuration separate: moving the plan does not install programs or make a host-specific endpoint portable.
+
+## Compose capabilities and clusters
+
+A `ProgramPlan` v2 program can declare multiple heterogeneous capabilities (`@seatd/workflow/capabilities`) and wire them into a single `cluster` (`@seatd/workflow/cluster`) with a shared budget and deterministic reverse-dependency drain order:
+
+| Capability kind | Constructor | Purpose |
+| --- | --- | --- |
+| `pipe-tool` | `cap.endpoint(id, { kind: "pipe-tool", mode, endpoint })` | Managed pipe process for deterministic tools and utilities. |
+| `pipe-agent` | `cap.endpoint(id, { kind: "pipe-agent", mode, endpoint })` | Managed pipe agent implementing the `seatd/agent-turn@1` catalog interface with turn provenance. |
+| `terminal` | `cap.endpoint(id, { kind: "terminal", mode, endpoint })` | Interactive PTY seat bound to a workflow capability. |
+| `service` | `cap.service(id, { mode, revision, capacity, queue, actions })` | Shared provider issuing concurrent tickets with bounded capacity and queue slots. |
+| `daemon-stream` | `cap.stream(id, { source, events })` | Read-only (`observe`) subscription to daemon lifecycle or activity events. |
+| `transform-wasm` | `cap.endpoint(id, { kind: "transform-wasm", mode, endpoint })` | Confined Core WebAssembly text transform (see below). |
+
+Binding modes (`"observe" | "shared-service" | "partitioned" | "exclusive" | "admin"`) state how each capability is held. `cluster(name, { caps, wires?, budget, drainOrder?, fragments? })` computes `drainOrder` automatically from `dependsOn` so dependents drain before their dependencies.
+
+## Layer-2 packages: `@seatd/signals` and `@seatd/gym`
+
+Two pure Layer-2 packages build on top of `ProgramPlan` v2 without adding domain tables to `workflows.sqlite`:
+
+- **`@seatd/signals`** (`@seatd/signals/types`, `./rules`, `./memory`, `./sqlite`, `./subscriber`): `SignalSubscriber` reads post-commit tap deltas (`deltas` / `ack`) into a `MemorySignalStore` or `SqliteSignalStore` and evaluates `SignalRule` mappings into labels, exclusions and credit allocations. Conflicting annotations arrive with `sign: -1` so downstream totals retract cleanly while `workflows.sqlite` stays domain-blind.
+- **`@seatd/gym`** (`@seatd/gym`, `@seatd/gym/views`): constructs structured multi-role environments (`environment`, `prepare`, `trials`, `lesson`, `exercise`, `wrapExercise`) with strict role separation:
+  - `ParticipantRole` (`pipe-agent` or `policy`) — cannot read sealed fields, invoke sealed actions, or self-certify completion.
+  - `WorldRole` (`pipe-tool` or `terminal`, `mode: "exclusive"`) — owns environment reset, step and cleanup.
+  - `ServiceRole` — shared concurrent services (`cap.service`).
+  - Optional confined `BuilderRole` (`pipe-tool` with `isolate` confinement).
+  - Sealed `ExaminerRole` — owns `sealedFields`, `sealedActions`, a `SpecMonitor`, and optional `forbid`/`intercept` routes.
+  - `@seatd/gym/views` exports `GymViewProjector` and `toSignalSubscription` to project tap deltas into `training`, `evaluation` or `diagnostics` views via `@seatd/signals`.
+
+The [portable recipes](https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/README.md) show how to supply `@seatd/gym` at build time: once compiled, the resulting `ProgramPlan` is plain data and runs without `@seatd/gym` installed on the target host.
+
+## OS confinement (`isolate`) and `SEATD_BROKER_FD`
+
+When a capability must run untrusted native code rather than a Core WebAssembly module, pin an OS confinement specification on its endpoint:
+
+```json
+{
+  "provider": "isolate",
+  "profile": "strict",
+  "hasBrokerFd": true,
+  "deniedPaths": ["/path/to/host/secrets"]
+}
+```
+
+- **Linux** uses bubblewrap (`bwrap`) with an empty `tmpfs` root and bind-mounted disposable workspace.
+- **macOS** uses Seatbelt (`sandbox-exec`) with explicit deny rules for `deniedPaths` and host credential directories.
+- Both backends run a **fail-closed preflight** before launch: if the host cannot enforce file denial, launch fails rather than falling back to an unconfined process.
+- Standard host credential directories (`.claude`, `.splice`, `.ssh`, `.config`, `.gnupg`, `.aws`, `Library/Keychains`) are excluded automatically alongside any caller-supplied `deniedPaths`.
+- When `hasBrokerFd: true`, the host attaches a pre-connected `AF_UNIX` socketpair as `SEATD_BROKER_FD` bound to a single-turn `(run, realm, launchKey, epoch)` grant. Aborting, revoking, or retiring the turn severs the host end immediately.
 
 ## Use a confined transform for a bounded text operation
 

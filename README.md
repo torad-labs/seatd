@@ -53,7 +53,9 @@ A **run** records a decision process. It may outlast a worker or wait for severa
 
 ## Project workflows
 
-Author trusted TypeScript, build a portable plan, then check it against the caller's independent objective. The runtime consumes data. Compose reusable declarations at build time or attach separately running children with explicit budgets. A tree of programs is not a distributed scheduler. [Language](wiki/Language.md) · [Workflow SDK](docs/workflow-sdk.md)
+Author trusted TypeScript, build a portable `version: 2` `ProgramPlan`, then check it against the caller's independent objective. Plans unify pure `expr` computations, structured schemas, `emit`, `match`, `chooseMenu`, `awakeable`, `onExit` finalizers, `forbid`/`intercept` routes, stateful `hot`/`cold` `spec` monitors, `scope.keyed`, and heterogeneous `caps`/`cluster` capabilities (`pipe-tool`, `pipe-agent` with `seatd/agent-turn@1`, `terminal`, `service`, `daemon-stream`, `transform-wasm`). Compose reusable declarations at build time or attach separately running children with explicit budgets. [Language](wiki/Language.md) · [Portable programs](wiki/Portability.md) · [Workflow SDK](docs/workflow-sdk.md)
+
+Pure Layer-2 packages build on top of the domain-blind workflow store: `@seatd/signals` projects post-commit tap deltas (including `-1` contradiction retractions) into labels and allocations, and `@seatd/gym` (`@seatd/gym/views`) composes multi-role environments (`ParticipantRole`, `WorldRole`, `ServiceRole`, optional confined `BuilderRole`, and sealed `ExaminerRole`) whose compiled plans run without the authoring library installed.
 
 `seatd workflows` runs the single unified Program v2 engine alongside its daemon. Drained stores are fenced and accepted in place; stores with active pre-cutover workflows fail closed until drained, snapshotted via `seatd workflow drain-copy`, or moved to a fresh root. [Modes and recovery](wiki/Operations.md)
 
@@ -68,9 +70,9 @@ Seatd is pre-1.0 (version 0.3.0). Wire protocol 1 remains backward-compatible. R
 | Intel Mac | Cross-built and exercised under Rosetta, not proven on Intel hardware |
 | Windows | Not supported |
 
-## Disposable seats
+## Disposable seats and OS confinement
 
-Use [ephemeral seats](docs/cli-reference.md#isolate) for trusted commands that need a clean workspace. Native programs still have host access. A [confined transform](wiki/Portability.md) is a separate, narrow Wasm interface.
+Use [ephemeral seats](docs/cli-reference.md#isolate) for trusted commands that need a clean workspace; native ephemeral seats still have host access. When untrusted code must not reach host credentials or sockets, use [OS confinement (`isolate`)](wiki/Portability.md#os-confinement-isolate-and-seatd_broker_fd) (`bwrap` on Linux, Seatbelt `sandbox-exec` on macOS, `deniedPaths`, and single-turn `SEATD_BROKER_FD` grants) or a [confined Core WebAssembly transform](wiki/Portability.md#use-a-confined-transform-for-a-bounded-text-operation). [Security policy](SECURITY.md)
 
 ## Why seatd instead of tmux
 

@@ -532,8 +532,8 @@ rm -r -- &quot;${work:?}&quot;
 </article>
 <article id="Language" data-group="Write programs" data-title="Language">
 <h1>Language</h1>
-<p>A subscription program answers one question per event: <strong>what should happen next?</strong> It can request one action, stop, or choose between two such exits. An independent objective tells the verifier which actions exist, what they can report, and what counts as proof. The program cannot grant itself success by inventing an event.</p>
-<p>Use a <strong>custom program</strong> for named outcomes, typed state and branching. Use <strong>fixed checks</strong> when one action returns pass or fail, possibly with several Boolean findings. Both can wait for evidence before starting and require more checks before closing.</p>
+<p>A <code>ProgramPlan</code> v2 program answers one question per event: <strong>what should happen next?</strong> A controller can request an effect, emit a synchronous internal event, pause on an awakeable deadline, attach a child program, evaluate guarded <code>match</code> branches, open a binary or multi-option policy choice, attach <code>onExit</code> cleanup finalizers, or stop with a typed disposition. An independent objective tells the verifier which actions, capabilities, monitors and scopes exist, what they can report, and what counts as proof. The program cannot grant itself success by inventing an event.</p>
+<p>Use a <strong>custom program</strong> for named outcomes, typed structured state, pure <code>expr</code> computations and branching. Use <strong>fixed checks</strong> when one action returns pass or fail, possibly with several Boolean findings. Both can wait for evidence before starting and require settlement duties before closing.</p>
 <h2 id="Language-1">Source and objective</h2>
 <p>Suppose a shipment must have a readable label. A reader may report a measurement, ask for another reading, or report that the label is missing. The caller supplies this objective as data:</p>
 <pre><code class="language-json">{
@@ -556,17 +556,26 @@ rm -r -- &quot;${work:?}&quot;
   }
 }
 </code></pre>
-<p>The program receives a subject such as <code>&quot;box-17&quot;</code>. The reader interprets <code>minimum</code> and reports <code>legible</code>. The program keeps the score but never tries to evaluate a numeric expression in a handler.</p>
-<pre><code class="language-ts">import { on, program, reduce } from &quot;@seatd/workflow/program&quot;;
+<p>The program receives a subject such as <code>&quot;box-17&quot;</code>. Reducers can copy event fields directly or compute derived state with the pure <code>expr</code> AST from <code>@seatd/workflow/expr</code>, and controllers can branch on expressions with <code>match</code> or on a patched Boolean with <code>choose</code>:</p>
+<pre><code class="language-ts">import { expr } from &quot;@seatd/workflow/expr&quot;;
+import { on, program, reduce } from &quot;@seatd/workflow/program&quot;;
 
 export default program({
   name: &quot;labelQuality&quot;,
-  initial: { box: &quot;&quot;, threshold: 85, readable: false, lastScore: 0 },
+  initial: { box: &quot;&quot;, threshold: 85, readable: false, lastScore: 0, passedThreshold: false },
   reducers: [
     reduce({ id: &quot;remember&quot;, when: &quot;program.started&quot; }, { box: &quot;subject&quot; }),
     reduce(
       { id: &quot;measure&quot;, when: &quot;label.measured&quot; },
       { readable: &quot;legible&quot;, lastScore: &quot;score&quot; },
+      {
+        compute: {
+          passedThreshold: expr.and(
+            expr.event(&quot;legible&quot;),
+            expr.gte(expr.event(&quot;score&quot;), expr.state(&quot;threshold&quot;)),
+          ),
+        },
+      },
     ),
   ],
   rules: [
@@ -576,8 +585,11 @@ export default program({
     on({ id: &quot;again&quot;, when: &quot;label.retry&quot; }, ({ request }) =&gt;
       request(&quot;readLabel&quot;, { parcel: &quot;box&quot;, minimum: &quot;threshold&quot; }),
     ),
-    on({ id: &quot;judge&quot;, when: &quot;label.measured&quot; }, ({ choose, stop }) =&gt;
-      choose(&quot;readable&quot;, { yes: stop(&quot;success&quot;), no: stop(&quot;failure&quot;) }),
+    on({ id: &quot;judge&quot;, when: &quot;label.measured&quot; }, ({ match, stop }) =&gt;
+      match([
+        { guard: expr.state(&quot;passedThreshold&quot;), intent: stop(&quot;success&quot;) },
+        { intent: stop(&quot;failure&quot;) },
+      ]),
     ),
     on({ id: &quot;missing&quot;, when: &quot;label.missing&quot; }, ({ stop }) =&gt;
       stop(&quot;failure&quot;),
@@ -587,88 +599,115 @@ export default program({
 </code></pre>
 <p>The first request has arguments <code>{ &quot;parcel&quot;: &quot;box-17&quot;, &quot;minimum&quot;: 85 }</code>. One <code>label.retry</code> spends a second request, with the same arguments but a different operation identity. A measurement of <code>{ &quot;legible&quot;: false, &quot;score&quot;: 63 }</code> then ends in failure. The proof event <strong>permits</strong> success; it does not force the program to take it.</p>
 <h2 id="Language-2">SDK entry points</h2>
-<p>Import the constructors and authoring types from <code>@seatd/workflow/program</code>. The signatures below use the SDK type names; the records and arrays are read-only inputs.</p>
+<p>Import the core constructors and authoring types from <code>@seatd/workflow/program</code>, expression builders from <code>@seatd/workflow/expr</code>, capability and scope builders from <code>@seatd/workflow/capabilities</code>, and cluster composition from <code>@seatd/workflow/cluster</code>. The records and arrays are read-only inputs.</p>
 <table>
 <thead>
-<tr><th>Expression</th><th>Result</th><th>Meaning</th></tr>
+<tr><th>Expression</th><th>Module / Source</th><th>Meaning</th></tr>
 </thead>
 <tbody>
-<tr><td><code>program(source: Source)</code></td><td><code>Source</code></td><td>Declare the program, usually the default export.</td></tr>
-<tr><td><code>spec(contract: Contract)</code></td><td><code>Contract</code></td><td>Type a contract literal, not a whole objective.</td></tr>
-<tr><td><code>reduce({ id, when }, patch)</code></td><td><code>Reducer</code></td><td>Copy selected fields of this event into state.</td></tr>
-<tr><td><code>on({ id, when }, handler)</code></td><td><code>Controller</code></td><td>Build an intent for this event.</td></tr>
-<tr><td><code>request(action, reads)</code></td><td><code>Exit</code> of kind <code>&quot;request&quot;</code></td><td>Bind input names to state keys.</td></tr>
-<tr><td><code>stop(disposition)</code></td><td><code>Exit</code> of kind <code>&quot;stop&quot;</code></td><td>Request <code>&quot;success&quot;</code> or <code>&quot;failure&quot;</code>.</td></tr>
-<tr><td><code>choose(field, { yes, no })</code></td><td><code>Choice</code></td><td>Select one of two <code>Exit</code> values using a fresh Boolean.</td></tr>
+<tr><td><code>program(source: Source)</code></td><td><code>@seatd/workflow/program</code></td><td>Declare the program, usually the default export.</td></tr>
+<tr><td><code>spec(contract: Contract)</code></td><td><code>@seatd/workflow/program</code></td><td>Type a contract literal (not a whole objective).</td></tr>
+<tr><td><code>spec(name, definition)</code></td><td><code>@seatd/workflow/program</code></td><td>Declare a stateful <code>hot</code>/<code>cold</code> <code>SpecMonitor</code>.</td></tr>
+<tr><td><code>reduce({ id, when }, patch, { compute? })</code></td><td><code>@seatd/workflow/program</code></td><td>Copy event fields into state and optionally evaluate pure <code>expr</code> computations.</td></tr>
+<tr><td><code>on({ id, when }, handler)</code></td><td><code>@seatd/workflow/program</code></td><td>Build a controller intent for an event.</td></tr>
+<tr><td><code>expr.*</code></td><td><code>@seatd/workflow/expr</code></td><td>Pure AST builders (<code>lit</code>, <code>state</code>, <code>event</code>, <code>var</code>, <code>get</code>, <code>len</code>, <code>add</code>/<code>sub</code>/<code>mul</code>, <code>eq</code>/<code>neq</code>/<code>gt</code>/<code>gte</code>/<code>lt</code>/<code>lte</code>, <code>and</code>/<code>or</code>/<code>not</code>, <code>if</code>, <code>concat</code>, <code>append</code>, <code>includes</code>, <code>every</code>/<code>some</code>, <code>object</code>, <code>array</code>).</td></tr>
+<tr><td><code>cap.endpoint</code> / <code>cap.service</code> / <code>cap.stream</code></td><td><code>@seatd/workflow/capabilities</code></td><td>Declare managed endpoint, concurrent service, or daemon stream capabilities.</td></tr>
+<tr><td><code>scope.keyed(id, config)</code></td><td><code>@seatd/workflow/capabilities</code></td><td>Declare a keyed scope (<code>replace-by-key</code> or <code>reject-duplicate</code>).</td></tr>
+<tr><td><code>cluster(name, options)</code></td><td><code>@seatd/workflow/cluster</code></td><td>Compose capabilities, wires, budget, fragments and reverse-dependency drain order.</td></tr>
 </tbody>
 </table>
-<p>The last three are <strong>arguments to the handler</strong>, not module exports. The handler runs at build time. It receives constructors, not a state object, event, clock or dispatcher. Both alternatives are constructed and validated; only the selected one takes effect. A nested <code>choose</code> is not an <code>Exit</code>.</p>
+<h3 id="Language-3">Handler constructors</h3>
+<p>The <code>on</code> handler runs at build time. It receives a <code>Handles</code> object of data constructors, not a live state object, event, clock or dispatcher. Every branch is constructed and verified at build time; only the selected intent takes effect at runtime.</p>
+<table>
+<thead>
+<tr><th>Constructor</th><th>Result</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>request(action, reads, options?)</code></td><td><code>RequestIntent</code></td><td>Bind action inputs from state keys and optional <code>payload</code> expressions, <code>cap</code>, and <code>onExit</code> finalizers.</td></tr>
+<tr><td><code>emit(port, options?)</code></td><td><code>EmitIntent</code></td><td>Emit an internal synchronous event declared in <code>contract.emits</code> (acyclic, verified at build time).</td></tr>
+<tr><td><code>stop(disposition, evidence?)</code></td><td><code>StopIntent</code></td><td>Close with <code>&quot;success&quot;</code>, <code>&quot;failure&quot;</code>, <code>&quot;exhausted&quot;</code>, or <code>&quot;graduated&quot;</code>, plus optional <code>evidence</code> expression.</td></tr>
+<tr><td><code>awakeable(port, { deadlineMs, onExpire, onExit? })</code></td><td><code>AwakeableIntent</code></td><td>Pause until an external wake arrives on <code>contract.awakeables[port]</code> or <code>deadlineMs</code> elapses.</td></tr>
+<tr><td><code>attach(port, reads?, options?)</code></td><td><code>AttachIntent</code></td><td>Trigger a child program at a declared extension port.</td></tr>
+<tr><td><code>choose(field, { yes, no })</code></td><td><code>BinaryChoice</code></td><td>Select one of two <code>Exit</code> values using a Boolean field (or delegate it via <code>policy</code>).</td></tr>
+<tr><td><code>chooseMenu(port, { context, options, defaultOption? })</code></td><td><code>MenuChoice</code></td><td>Open a named multi-option menu for a policy role with explicit visible <code>context</code> keys.</td></tr>
+<tr><td><code>match(branches)</code></td><td><code>MatchIntent</code></td><td>Evaluate ordered <code>{ guard?, intent }</code> branches using pure <code>expr</code> predicates.</td></tr>
+<tr><td><code>onExit(action, { cap?, reads?, payload? })</code></td><td><code>CleanupIntent</code></td><td>Build a cleanup finalizer passed in <code>options.onExit</code> on non-stop exits.</td></tr>
+</tbody>
+</table>
 <p>For library use, pass the source and the separately supplied objective to <code>@seatd/workflow/reactions</code>:</p>
-<pre><code class="language-ts">import type { CheckObjective, ReactionPlan, Source } from &quot;@seatd/workflow/program&quot;;
+<pre><code class="language-ts">import type { CheckObjective, ProgramPlan, Source } from &quot;@seatd/workflow/program&quot;;
 import { compileProgram, verifyReactions } from &quot;@seatd/workflow/reactions&quot;;
 
-function prepare(source: Source, objective: CheckObjective): ReactionPlan {
+function prepare(source: Source, objective: CheckObjective): ProgramPlan {
   return compileProgram(source, objective);
 }
 
-function admitData(candidate: unknown, objective: CheckObjective): ReactionPlan {
+function admitData(candidate: unknown, objective: CheckObjective): ProgramPlan {
   return verifyReactions(candidate, objective);
 }
 </code></pre>
-<p><code>program</code> and <code>spec</code> preserve their arguments. Compilation checks the declarations and produces a data plan. Verification rebuilds the plan using the caller's objective and compares the serialized result. Keep the original plan intact; editing an index or reordering serialized properties can invalidate it. Do not use an untrusted plan's own objective as the authority for admitting it.</p>
-<h2 id="Language-3">Data types</h2>
+<p><code>program</code> and <code>spec</code> preserve their arguments. Compilation checks the declarations and produces a unified <code>version: 2</code> <code>ProgramPlan</code> (<code>ReactionPlan</code> is a type alias for <code>ProgramPlan</code>). Verification rebuilds the plan using the caller's objective and compares the serialized result. Keep the original plan intact; editing an index or reordering serialized properties can invalidate it. Do not use an untrusted plan's own objective as the authority for admitting it.</p>
+<h2 id="Language-4">Data types and structured schemas</h2>
 <table>
 <thead>
 <tr><th>SDK type</th><th>Shape and interpretation</th></tr>
 </thead>
 <tbody>
 <tr><td><code>Scalar</code></td><td><code>string</code>, <code>boolean</code> or a finite <code>number</code>.</td></tr>
-<tr><td><code>Fields</code></td><td>Map of names to actual scalars, e.g. <code>{ score: 90 }</code>.</td></tr>
-<tr><td><code>Shape</code></td><td>Map of names to the literal tags <code>&quot;string&quot;</code>, <code>&quot;boolean&quot;</code> or <code>&quot;number&quot;</code>, e.g. <code>{ score: &quot;number&quot; }</code>.</td></tr>
-<tr><td><code>Effect</code></td><td><code>{ input: Shape, outcomes: Record&lt;string, Shape&gt; }</code>. Every outcome has its own complete shape.</td></tr>
-<tr><td><code>Contract</code></td><td><code>{ scope: string, limit: number, effects: Record&lt;string, Effect&gt;, proof: string }</code>. Keys of <code>effects</code> are actions.</td></tr>
-<tr><td><code>Source</code></td><td><code>{ name: string, initial: Fields, reducers: Reducer[], rules: Controller[], endpoint?: Endpoint }</code>. Use <code>{}</code> or <code>[]</code> for empty state or reducers.</td></tr>
-<tr><td><code>Reducer</code></td><td><code>{ id: string, when: string, patch: Record&lt;string, string&gt; }</code>.</td></tr>
-<tr><td><code>Controller</code></td><td><code>{ id: string, when: string, intent: Exit or Choice }</code>.</td></tr>
-<tr><td><code>ReactionPlan</code></td><td>Compiled data including the objective, event subscriptions, rule bank and applicable state and reducer declarations.</td></tr>
+<tr><td><code>StateValue</code></td><td><code>Scalar</code>, <code>null</code>, bounded array (up to 256 elements) or bounded nested object (up to 64 keys, depth 8).</td></tr>
+<tr><td><code>Fields</code></td><td>Map of names to <code>StateValue</code> entries, e.g. <code>{ score: 90, tags: [&quot;a&quot;, &quot;b&quot;] }</code>.</td></tr>
+<tr><td><code>FieldSchema</code></td><td><code>&quot;string&quot; | &quot;boolean&quot; | &quot;number&quot; | &quot;null&quot;</code> or a structured <code>SchemaNode</code>: <code>object</code> (<code>properties</code>, <code>required?</code>), <code>array</code> (<code>element</code>, <code>maxLength?</code>), <code>union</code> (<code>variants</code>), <code>nullable</code> (<code>of</code>), <code>literal</code> (<code>value</code>), or <code>ref</code> (<code>name</code> in <code>schemas</code>).</td></tr>
+<tr><td><code>Shape</code></td><td>Map of field names to <code>FieldSchema</code> entries.</td></tr>
+<tr><td><code>Effect</code></td><td><code>{ input: Shape, outcomes: Record&lt;string, Shape&gt;, cap?: string }</code>. Every outcome has its own complete shape.</td></tr>
+<tr><td><code>Contract</code></td><td><code>{ scope: string, limit: number, effects: Record&lt;string, Effect&gt;, emits?: Record&lt;string, Shape&gt;, awakeables?: Record&lt;string, Shape&gt;, schemas?: SchemaRegistry, proof: string }</code>.</td></tr>
+<tr><td><code>Source</code></td><td><code>{ name: string, initial: Fields, reducers: Reducer[], rules: Controller[], endpoint?, caps?, clusters?, specs?, scopes?, schemas? }</code>.</td></tr>
+<tr><td><code>ProgramPlan</code></td><td>Compiled <code>version: 2</code> data including the objective, subscriptions, rule bank, reducers, capabilities, clusters, schemas, monitors and scopes.</td></tr>
 </tbody>
 </table>
-<p>No nullable, optional, array or nested object fields exist inside a <code>Shape</code>. Model alternatives as separate outcomes: an absent label is <code>label.missing</code> with <code>{}</code>, not a measurement with <code>score: null</code>. Dots in names are literal, not property traversal.</p>
-<h2 id="Language-4">Objective fields</h2>
-<p><code>CheckObjective</code> is shared by both forms. Its type has optional properties, but the compiler enforces which combinations make sense.</p>
+<p>Dots in field names are literal, not property traversal; use <code>expr.state(&quot;a&quot;, &quot;b&quot;)</code> or <code>expr.get(...)</code> to read nested object paths.</p>
+<h2 id="Language-5">Stateful monitors and keyed scopes</h2>
+<ul>
+<li><strong>Stateful monitors (<code>spec(name, { observes, state, initial, states, successStates?, isSealed? })</code>)</strong>: attach <code>hot</code>/<code>cold</code> state machines to a program or objective. Each state declares <code>kind: &quot;hot&quot; | &quot;cold&quot;</code>, <code>on</code> transitions (with optional <code>guard</code> and <code>patch</code> expressions), and an optional <code>escape</code> state. If a run closes while a monitor is in a <code>hot</code> state, or fails to reach <code>successStates</code> when declared, the monitor flags the violation. Setting <code>isSealed: true</code> prevents participant rules from reading the monitor's private state.</li>
+<li><strong>Keyed scopes (<code>scope.keyed(id, { keyField, policy, events, cleanupMs? })</code>)</strong>: partition concurrent instances of declared events by <code>keyField</code> under <code>&quot;replace-by-key&quot;</code> (superseding an active key's work with cleanup) or <code>&quot;reject-duplicate&quot;</code>.</li>
+</ul>
+<h2 id="Language-6">Objective fields</h2>
+<p><code>CheckObjective</code> is shared by custom programs and fixed checks. The compiler enforces which combinations make sense.</p>
 <table>
 <thead>
 <tr><th>Field</th><th>Type</th><th>Constraint</th></tr>
 </thead>
 <tbody>
-<tr><td><code>action</code></td><td><code>string</code></td><td>Required. The start rule must request this exact action directly.</td></tr>
+<tr><td><code>action</code></td><td><code>string</code></td><td>Required. The start rule must request this exact action (or reach it directly).</td></tr>
 <tr><td><code>timeoutMs</code></td><td><code>number</code></td><td>Required positive safe integer. The absolute deadline must also be a safe integer.</td></tr>
 <tr><td><code>contract</code></td><td><code>Contract</code></td><td>Required by <code>compileProgram</code>, absent for <code>compileReactions</code>.</td></tr>
 <tr><td><code>requires</code></td><td><code>EvidencePort[]</code></td><td>Optional, up to 64 observations consumed before start.</td></tr>
 <tr><td><code>criterion</code></td><td><code>Criterion</code></td><td>Fixed checks only. Names the Boolean findings and assessment limit.</td></tr>
 <tr><td><code>duties</code></td><td><code>Duty[]</code></td><td>Optional, up to 64 settlement checks after finish is requested.</td></tr>
-<tr><td><code>endpoint</code>, <code>extension</code>, <code>routes</code>, <code>policy</code></td><td><code>Endpoint</code>, <code>Extension</code>, <code>Route[]</code>, <code>Policy</code></td><td>Optional specialized declarations. A policy requires a custom program. None is needed for ordinary local decisions.</td></tr>
+<tr><td><code>caps</code>, <code>clusters</code></td><td><code>Capability[]</code>, <code>ClusterSpec[]</code></td><td>Optional unified capability declarations (<code>pipe-tool</code>, <code>pipe-agent</code>, <code>terminal</code>, <code>service</code>, <code>daemon-stream</code>, <code>transform-wasm</code>) and cluster wiring/drain order.</td></tr>
+<tr><td><code>specs</code>, <code>scopes</code></td><td><code>SpecMonitor[]</code>, <code>ScopeSpec[]</code></td><td>Optional <code>hot</code>/<code>cold</code> specification monitors and keyed scopes.</td></tr>
+<tr><td><code>endpoint</code>, <code>extension</code>, <code>routes</code>, <code>policy</code></td><td><code>Endpoint</code>, <code>Extension</code>, <code>Route[]</code>, <code>Policy</code></td><td>Optional managed endpoint, child extension ports, action routes (<code>forbid</code>, <code>redirect</code>, <code>intercept</code>) and policy governance.</td></tr>
 </tbody>
 </table>
 <p>Names use <code>^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$</code>: an ASCII letter first, then up to 127 letters, digits, underscores, dots or hyphens. For custom program identities and record keys, avoid properties of <code>Object.prototype</code> such as <code>constructor</code> and <code>toString</code>; the verifier rejects them.</p>
-<h2 id="Language-5">State and binding direction</h2>
+<h2 id="Language-7">State and binding direction</h2>
 <p>Each event is handled in this order:</p>
 <ol>
-<li>Read its fields. The built-in <code>program.started</code> has exactly <code>{ subject: &quot;string&quot; }</code> as its shape.</li>
-<li>Apply the optional patch to the existing state. Left side = <strong>state destination</strong>, right side = <strong>event field</strong>. Unmentioned keys retain their values.</li>
-<li>Evaluate the controller against the updated state. For requests, left side = <strong>action input</strong>, right side = <strong>state key</strong>. The map must cover the input exactly.</li>
+<li>Read its fields. The built-in <code>program.started</code> has <code>{ subject: &quot;string&quot; }</code> as its shape.</li>
+<li>Apply the optional reducer to the existing state: first <code>patch</code> (left side = <strong>state destination</strong>, right side = <strong>event field</strong>), then optional <code>compute</code> expressions evaluated against the event and state. Unmentioned keys retain their values.</li>
+<li>Evaluate the controller against the updated state. For requests, <code>reads</code> maps left side = <strong>action input</strong> to right side = <strong>state key</strong>, and optional <code>payload</code> computes input fields with pure <code>expr</code> ASTs.</li>
 </ol>
-<p>For example, <code>{ box: &quot;subject&quot; }</code> followed by <code>{ parcel: &quot;box&quot; }</code> copies the subject through state to the reader. Writing <code>{ parcel: &quot;box-17&quot; }</code> instead would look for a state key named <code>box-17</code>. Put constants in <code>initial</code>. A request with no arguments still takes <code>{}</code>.</p>
-<p>Declare each state key once in <code>initial</code>; its value fixes its scalar type. Patches cannot create keys, coerce values or compute new values. A choice must read a Boolean patched <strong>on this event</strong>, not an initial default or a value remembered from an earlier event. Values retained across events are fine for request inputs.</p>
-<h2 id="Language-6">Coverage and bounds</h2>
+<p>For example, <code>{ box: &quot;subject&quot; }</code> followed by <code>{ parcel: &quot;box&quot; }</code> copies the subject through state to the reader. Writing <code>{ parcel: &quot;box-17&quot; }</code> instead would look for a state key named <code>box-17</code>. Put constants in <code>initial</code> or <code>expr.lit(...)</code>. A request with no arguments still takes <code>{}</code>.</p>
+<p>Declare each state key once in <code>initial</code>; its value fixes its type. A binary <code>choose</code> reads a Boolean patched or computed on this event; use <code>match</code> with <code>expr.state(...)</code> when branching on retained or computed values.</p>
+<h2 id="Language-8">Coverage and bounds</h2>
 <ul>
 <li><code>scope</code> identifies the subscription group. <code>proof</code> names an actual effect outcome, never <code>program.started</code>. Custom outcomes cannot start with <code>check.</code> or duplicate any other outcome, even on a different action.</li>
-<li>Each effect needs at least one outcome. Provide exactly one controller and at most one reducer per event, including start. Controller and reducer IDs share a uniqueness constraint; duty IDs must not collide with them.</li>
-<li>Each program record (including state, shape, effects, outcomes, patch and reads) has at most 64 keys. The controller and reducer arrays each have at most 64 entries. Since start needs a controller, there is room for at most 63 custom outcome names in total.</li>
-<li><code>contract.limit</code> is an integer from 1 through 64. It counts requests, including the first one and every feedback request. At least one success path and every subscription must be reachable from start within that budget. This is a possibility check, not a promise that every run succeeds.</li>
-<li>Only the proof event may use <code>stop(&quot;success&quot;)</code>, including inside a choice. A request beyond the limit closes as <code>exhausted</code>. With the label objective, three successive retry reports leave no fourth reading. Unused ordinary slots are not extra settlement opportunities.</li>
+<li>Each effect needs at least one outcome. Provide one controller and at most one reducer per event, including start. Controller and reducer IDs share a uniqueness constraint; duty IDs must not collide with them.</li>
+<li>Each program record (including state, shape, effects, outcomes, patch and reads) has at most 64 keys. Expressions are bounded to depth 32, nested values to depth 8, and arrays to 256 elements.</li>
+<li>Synchronous <code>emit</code> graphs are checked for acyclicity at build time (<code>EMIT_CYCLE</code> is rejected).</li>
+<li><code>contract.limit</code> is an integer from 1 through 64. It counts requests, including the first one and every feedback request. At least one success path and every subscription must be reachable from start within that budget.</li>
+<li>Only the proof event may use <code>stop(&quot;success&quot;)</code> or <code>stop(&quot;graduated&quot;)</code>, including inside a <code>choose</code> or <code>match</code>. A request beyond the limit closes as <code>exhausted</code>. Unused ordinary slots are not extra settlement opportunities.</li>
 </ul>
-<h2 id="Language-7">Fixed check subscriptions</h2>
+<h2 id="Language-9">Fixed check subscriptions</h2>
 <p>If the caller needs a check rather than custom events, omit <code>contract</code>. Supply plain <code>Subscription</code> objects with exactly <code>id</code>, <code>when</code> and <code>intent</code>. Notice the wrapper <code>{ objective }</code> in this compiler's third argument.</p>
 <pre><code class="language-ts">import type { CheckObjective, Subscription } from &quot;@seatd/workflow/program&quot;;
 import { compileReactions } from &quot;@seatd/workflow/reactions&quot;;
@@ -1376,9 +1415,9 @@ seatd workflow --root &quot;$ROOT&quot; deltas lot42 display 1 7 16 --role viewe
 <pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; annotate lot42 grade.json
 </code></pre>
 <p>Use a positive version and scalar fields. A pending dispatch is not an accepted receipt. The first annotation adds an observation. Repeating identical data for the same run, key, version, operation and kind does not add another. Conflicting fields for that identity retract the accepted observation once and record a dispute. Apply negative signs as removals rather than counting every delta as a new sample. Use a new version for an intentionally separate assessment.</p>
-<p>Annotations never replace a verdict or satisfy a mandatory check. The <a href="https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/observer.e2e.test.ts">observer scenarios</a> illustrate conflicting reports, independent readers and permission boundaries.</p>
+<p>Annotations never replace a verdict or satisfy a mandatory check. For downstream consumers that derive labels or credit allocations from tap streams without touching <code>workflows.sqlite</code>, use <code>@seatd/signals</code> (<code>SignalSubscriber</code> over <code>deltas</code>/<code>ack</code>, handling <code>sign: -1</code> contradiction retractions) or <code>@seatd/gym/views</code> (<code>GymViewProjector</code>). See <a href="#Portability">Portable programs</a> and the <a href="https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/observer.e2e.test.ts">observer scenarios</a> for conflicting reports, independent readers and permission boundaries.</p>
 <h2 id="Observers-4">Offer a bounded choice</h2>
-<p>Unlike a subscription, a policy is part of the independent objective. Build a standalone Program v2 program. For example, let a reducer copy <code>clear</code> from <code>sampled</code> into Boolean state initialized to <code>false</code>. Give the controller two verified requests:</p>
+<p>Unlike a subscription, a policy is part of the independent objective. Build a standalone Program v2 program using either binary <code>choose(field, { yes, no })</code> or multi-option <code>chooseMenu(port, { context, options, defaultOption? })</code>. For example, let a reducer copy <code>clear</code> from <code>sampled</code> into Boolean state initialized to <code>false</code>. Give the controller two verified requests:</p>
 <pre><code class="language-ts">on({ id: &quot;next&quot;, when: &quot;sampled&quot; }, ({ choose, request }) =&gt;
   choose(&quot;clear&quot;, {
     yes: request(&quot;certify&quot;, {}),
@@ -1398,10 +1437,12 @@ seatd workflow --root &quot;$ROOT&quot; deltas lot42 display 1 7 16 --role viewe
   }
 }
 </code></pre>
-<p><code>rule</code> names the controller, not the event. Both branches must request work, not stop. List at most 64 distinct initial state keys for context. The policy limit is 1–64 and is separate from the contract's request budget.</p>
+<p><code>rule</code> names the controller, not the event. For binary <code>choose</code>, both branches must request work, not stop; <code>chooseMenu</code> requires at least two named options. List at most 64 distinct initial state keys for context. The policy limit is 1–64 and is separate from the contract's request budget.</p>
+<p>Supported <code>policy.mode</code> values are <code>&quot;rule&quot;</code>, <code>&quot;control&quot;</code>, <code>&quot;shadow&quot;</code>, <code>&quot;human&quot;</code>, and <code>&quot;model&quot;</code>:</p>
 <ul>
-<li><strong>Control:</strong> the program pauses at a committed choice after applying the reducer. Only the named role can supply the live selection. A <code>yes</code> can request certification even when <code>clear</code> is false; it cannot assert certification succeeded.</li>
-<li><strong>Shadow:</strong> the Boolean still chooses the actual request. A policy answer is recorded separately for comparison. Use this to assess a proposed policy without steering the run.</li>
+<li><strong>Control / human / model:</strong> the program pauses at a committed choice after applying the reducer. Only the named role can supply the live selection. A selection can choose any offered branch; it cannot assert the chosen action succeeded.</li>
+<li><strong>Shadow:</strong> the program's own rule still chooses the actual request. A policy answer is recorded separately for comparison. Use this to assess a proposed policy without steering the run.</li>
+<li><strong>Rule:</strong> evaluates the program's own choice directly without waiting on an external role.</li>
 </ul>
 <pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; menu lot42 --role supervisor
 </code></pre>
@@ -1412,7 +1453,7 @@ seatd workflow --root &quot;$ROOT&quot; deltas lot42 display 1 7 16 --role viewe
 seatd workflow --root &quot;$ROOT&quot; decisions lot42
 </code></pre>
 <p>The host reads <code>decisions</code>. The selecting role gets an acknowledgement, not a dispatch. Managed endpoints continue automatically; for a local outbox the host uses <code>recover lot42</code> to obtain the pending request. Retry an identical selection after a lost reply. A conflicting answer cannot replace it. For a stale revision, fetch the current menu. Cancellation, expiry or an exhausted allowance closes the choice.</p>
-<p>Host routes can forbid an action or redirect an intermediate request to a declared binding with identical inputs and outcomes. A prohibition wins. Redirects cannot replace proof or settlement, form cycles or offer multiple destinations for one action. A selection cannot bypass these rules.</p>
+<p>Host routes (<code>forbid</code>, <code>redirect</code>, or <code>intercept</code>) can prohibit an action or reroute an intermediate request to a declared binding with identical inputs and outcomes. A prohibition wins. Redirects and intercepts cannot replace proof or settlement, form cycles or offer multiple destinations for one action. A selection cannot bypass these rules.</p>
 <p>Simulation uses an ordered fixture array such as <code>&quot;selections&quot;: [&quot;yes&quot;]</code> for control choices. Replay consumes recorded decisions without contacting a policy. See the <a href="https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/policy.e2e.test.ts">policy example</a> for selection across restart, stale revisions and prohibited requests.</p>
 <hr />
 <p><a href="#Delegation">Delegation</a> · <a href="#Programming">Overview</a> · <a href="#Portability">Portability</a></p>
@@ -1524,8 +1565,56 @@ seatd workflow replay shipping.plan shipping.history --spec labels.json
 </code></pre>
 <p>Only build takes <code>--modules</code>. The same descriptor array is the second argument to <code>buildSource</code> or <code>buildWorkflow</code>. The map explains the plan digest, implementation pins, generated names, reads and assumptions. It does not grant permissions. Verification and replay use the plan and objective, not the authoring library.</p>
 <p>If resolution fails, match the entire import string, including any subpath. Use ABI 1, supply each name once and do not override <code>@seatd/workflow</code> or its subpaths. Project-relative imports must stay under the entry directory and outside <code>node_modules</code>. Supplied modules should import dependencies by their exact registered names. Dynamic imports and runtime <code>require</code> are not supported. The builder does not install missing packages.</p>
-<p>Build runs trusted source. Keep executable placement and adapter configuration separate: moving the plan does not install programs or make a host-specific endpoint portable. The <a href="https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/README.md">portable recipes</a> show how to supply <code>@seatd/gym</code> at build time. That library constructs ordinary declarations and worklists; it does not run the world.</p>
-<h2 id="Portability-4">Use a confined transform for a bounded text operation</h2>
+<p>Build runs trusted source. Keep executable placement and adapter configuration separate: moving the plan does not install programs or make a host-specific endpoint portable.</p>
+<h2 id="Portability-4">Compose capabilities and clusters</h2>
+<p>A <code>ProgramPlan</code> v2 program can declare multiple heterogeneous capabilities (<code>@seatd/workflow/capabilities</code>) and wire them into a single <code>cluster</code> (<code>@seatd/workflow/cluster</code>) with a shared budget and deterministic reverse-dependency drain order:</p>
+<table>
+<thead>
+<tr><th>Capability kind</th><th>Constructor</th><th>Purpose</th></tr>
+</thead>
+<tbody>
+<tr><td><code>pipe-tool</code></td><td><code>cap.endpoint(id, { kind: &quot;pipe-tool&quot;, mode, endpoint })</code></td><td>Managed pipe process for deterministic tools and utilities.</td></tr>
+<tr><td><code>pipe-agent</code></td><td><code>cap.endpoint(id, { kind: &quot;pipe-agent&quot;, mode, endpoint })</code></td><td>Managed pipe agent implementing the <code>seatd/agent-turn@1</code> catalog interface with turn provenance.</td></tr>
+<tr><td><code>terminal</code></td><td><code>cap.endpoint(id, { kind: &quot;terminal&quot;, mode, endpoint })</code></td><td>Interactive PTY seat bound to a workflow capability.</td></tr>
+<tr><td><code>service</code></td><td><code>cap.service(id, { mode, revision, capacity, queue, actions })</code></td><td>Shared provider issuing concurrent tickets with bounded capacity and queue slots.</td></tr>
+<tr><td><code>daemon-stream</code></td><td><code>cap.stream(id, { source, events })</code></td><td>Read-only (<code>observe</code>) subscription to daemon lifecycle or activity events.</td></tr>
+<tr><td><code>transform-wasm</code></td><td><code>cap.endpoint(id, { kind: &quot;transform-wasm&quot;, mode, endpoint })</code></td><td>Confined Core WebAssembly text transform (see below).</td></tr>
+</tbody>
+</table>
+<p>Binding modes (<code>&quot;observe&quot; | &quot;shared-service&quot; | &quot;partitioned&quot; | &quot;exclusive&quot; | &quot;admin&quot;</code>) state how each capability is held. <code>cluster(name, { caps, wires?, budget, drainOrder?, fragments? })</code> computes <code>drainOrder</code> automatically from <code>dependsOn</code> so dependents drain before their dependencies.</p>
+<h2 id="Portability-5">Layer-2 packages: <code>@seatd/signals</code> and <code>@seatd/gym</code></h2>
+<p>Two pure Layer-2 packages build on top of <code>ProgramPlan</code> v2 without adding domain tables to <code>workflows.sqlite</code>:</p>
+<ul>
+<li><strong><code>@seatd/signals</code></strong> (<code>@seatd/signals/types</code>, <code>./rules</code>, <code>./memory</code>, <code>./sqlite</code>, <code>./subscriber</code>): <code>SignalSubscriber</code> reads post-commit tap deltas (<code>deltas</code> / <code>ack</code>) into a <code>MemorySignalStore</code> or <code>SqliteSignalStore</code> and evaluates <code>SignalRule</code> mappings into labels, exclusions and credit allocations. Conflicting annotations arrive with <code>sign: -1</code> so downstream totals retract cleanly while <code>workflows.sqlite</code> stays domain-blind.</li>
+<li><strong><code>@seatd/gym</code></strong> (<code>@seatd/gym</code>, <code>@seatd/gym/views</code>): constructs structured multi-role environments (<code>environment</code>, <code>prepare</code>, <code>trials</code>, <code>lesson</code>, <code>exercise</code>, <code>wrapExercise</code>) with strict role separation:
+<ul>
+<li><code>ParticipantRole</code> (<code>pipe-agent</code> or <code>policy</code>) — cannot read sealed fields, invoke sealed actions, or self-certify completion.</li>
+<li><code>WorldRole</code> (<code>pipe-tool</code> or <code>terminal</code>, <code>mode: &quot;exclusive&quot;</code>) — owns environment reset, step and cleanup.</li>
+<li><code>ServiceRole</code> — shared concurrent services (<code>cap.service</code>).</li>
+<li>Optional confined <code>BuilderRole</code> (<code>pipe-tool</code> with <code>isolate</code> confinement).</li>
+<li>Sealed <code>ExaminerRole</code> — owns <code>sealedFields</code>, <code>sealedActions</code>, a <code>SpecMonitor</code>, and optional <code>forbid</code>/<code>intercept</code> routes.</li>
+<li><code>@seatd/gym/views</code> exports <code>GymViewProjector</code> and <code>toSignalSubscription</code> to project tap deltas into <code>training</code>, <code>evaluation</code> or <code>diagnostics</code> views via <code>@seatd/signals</code>.</li>
+</ul>
+</li>
+</ul>
+<p>The <a href="https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/README.md">portable recipes</a> show how to supply <code>@seatd/gym</code> at build time: once compiled, the resulting <code>ProgramPlan</code> is plain data and runs without <code>@seatd/gym</code> installed on the target host.</p>
+<h2 id="Portability-6">OS confinement (<code>isolate</code>) and <code>SEATD_BROKER_FD</code></h2>
+<p>When a capability must run untrusted native code rather than a Core WebAssembly module, pin an OS confinement specification on its endpoint:</p>
+<pre><code class="language-json">{
+  &quot;provider&quot;: &quot;isolate&quot;,
+  &quot;profile&quot;: &quot;strict&quot;,
+  &quot;hasBrokerFd&quot;: true,
+  &quot;deniedPaths&quot;: [&quot;/path/to/host/secrets&quot;]
+}
+</code></pre>
+<ul>
+<li><strong>Linux</strong> uses bubblewrap (<code>bwrap</code>) with an empty <code>tmpfs</code> root and bind-mounted disposable workspace.</li>
+<li><strong>macOS</strong> uses Seatbelt (<code>sandbox-exec</code>) with explicit deny rules for <code>deniedPaths</code> and host credential directories.</li>
+<li>Both backends run a <strong>fail-closed preflight</strong> before launch: if the host cannot enforce file denial, launch fails rather than falling back to an unconfined process.</li>
+<li>Standard host credential directories (<code>.claude</code>, <code>.splice</code>, <code>.ssh</code>, <code>.config</code>, <code>.gnupg</code>, <code>.aws</code>, <code>Library/Keychains</code>) are excluded automatically alongside any caller-supplied <code>deniedPaths</code>.</li>
+<li>When <code>hasBrokerFd: true</code>, the host attaches a pre-connected <code>AF_UNIX</code> socketpair as <code>SEATD_BROKER_FD</code> bound to a single-turn <code>(run, realm, launchKey, epoch)</code> grant. Aborting, revoking, or retiring the turn severs the host end immediately.</li>
+</ul>
+<h2 id="Portability-7">Use a confined transform for a bounded text operation</h2>
 <p>When the work itself must travel with the plan, a Program v2 objective can pin a Core WebAssembly module or OS confinement. The host uses <code>confinedEndpoint</code> from the reactions API, not an extra import in the portable entry. Here <code>bytes</code> is a <code>Uint8Array</code> of compiled module bytes:</p>
 <pre><code class="language-ts">import { confinedEndpoint } from &quot;@seatd/workflow/reactions&quot;;
 
@@ -1577,22 +1666,9 @@ const objective = {
 </tbody>
 </table>
 <p>With a daemon on a <strong>fresh private</strong> root, start <code>seatd workflows --root &quot;$root&quot;</code> from the owner's login. Use <code>seatd workflow inventory --root &quot;$root&quot;</code> in another shell. A program inventory reports <code>plans</code>, <code>archived</code> and <code>blockers</code>. If it fails, check credentials, socket and logs before inferring mode. The service checks current credentials on <code>workflows.sock</code>. A role name does not create a credential. Never put tokens in a plan.</p>
-<p>When <code>workflows.sqlite</code> does not exist yet, <code>seatd workflows</code> initializes a fenced Program v2 store automatically. An un-drained historical graph database fails closed read-only (<code>archive</code> and <code>inventory</code> stay available for inspection). Never combine the two root flags or run an offline writer beside the service.</p>
+<p>When <code>workflows.sqlite</code> does not exist yet, <code>seatd workflows</code> initializes a fenced Program v2 store automatically. A drained pre-cutover database is fenced and accepted in place; an un-drained database with active legacy runs fails closed until drained or copied with <code>drain-copy</code> (<code>archive</code> and <code>inventory</code> stay available for inspection). Never combine the two root flags or run an offline writer beside the service.</p>
 <h2 id="Operations-2">Read the plan version</h2>
-<p>Look at the top-level <code>version</code> in the built JSON. This is not a release or wire number. Rebuild with the independent objective rather than editing the number.</p>
-<table>
-<thead>
-<tr><th>Plan</th><th>Selected by</th><th>Execution</th></tr>
-</thead>
-<tbody>
-<tr><td>1</td><td>Graph SDK</td><td>Graph coordinator; graph interventions and migration are separate</td></tr>
-<tr><td>2</td><td>Subscriptions without endpoint or policy</td><td>Local outbox, offline or served</td></tr>
-<tr><td>3</td><td>Ordinary managed endpoint</td><td>Program service; also the batch template</td></tr>
-<tr><td>4</td><td>Extension objective</td><td>Managed parent with child ports</td></tr>
-<tr><td>5</td><td>Governed choices or routes</td><td>Standalone service; local delivery or managed endpoint</td></tr>
-<tr><td>6</td><td>Confined transform</td><td>Managed Wasm execution</td></tr>
-</tbody>
-</table>
+<p>Every built program uses the single unified <code>version: 2</code> <code>ProgramPlan</code> schema. Capabilities (<code>caps</code> / <code>cluster</code>), <code>specs</code> (<code>hot</code>/<code>cold</code> monitors), <code>scope.keyed</code>, <code>onExit</code> finalizers, <code>awakeable</code> callbacks, <code>chooseMenu</code> policies, <code>forbid</code>/<code>intercept</code> routes, child <code>attach</code> ports, and OS confinement (<code>isolate</code>) all compose freely inside one <code>version: 2</code> plan. Rebuild with the independent objective rather than editing the JSON by hand.</p>
 <h2 id="Operations-3">Command desk</h2>
 <p>These forms follow <code>seatd workflow</code>. Uppercase words are placeholders, brackets optional groups. Supply JSON as files.</p>
 <pre><code class="language-text">build SOURCE --spec OBJECTIVE -o PLAN [--modules MODULES] [--map MAP]
@@ -1631,8 +1707,8 @@ archive ID
 <tr><td>No dispatch</td><td>Earlier claim, evidence dependencies, deadline, policy menu</td><td>Supply missing inputs or reconcile the prior claim.</td></tr>
 <tr><td>Accepted action, no proof</td><td>Adapter facts and correlation</td><td>Emit a protocol application fact with the original request and typed result. Keep diagnostics off stdout.</td></tr>
 <tr><td>Busy root or missing socket</td><td>Writer, selected root and user</td><td>Use the served client for a running host. Never remove locks or databases to force progress.</td></tr>
-<tr><td>Launch fails</td><td>Absolute cwd, argv, scope support, catalog revision</td><td>Check launcher stderr and expected registration.</td></tr>
-<tr><td>Queue stalls despite closure</td><td>Retirement and quarantine</td><td>Recover cleanup first. A closed decision is not a free slot.</td></tr>
+<tr><td>Launch fails</td><td>Absolute cwd, argv, scope support, catalog revision, OS confinement preflight</td><td>Check launcher stderr, expected registration, and <code>bwrap</code> (Linux) / <code>sandbox-exec</code> (macOS) availability when using <code>isolate</code>.</td></tr>
+<tr><td>Queue stalls despite closure</td><td>Retirement, attempt leases and quarantine</td><td>Recover cleanup and lease reset first. A closed decision is not a free slot.</td></tr>
 <tr><td>Delta gap</td><td>Reader revision, cursor and retention</td><td>Rebuild from authorized data. Missing evidence is not a negative result.</td></tr>
 </tbody>
 </table>
@@ -2108,7 +2184,7 @@ literally named <code>make test</code>. Write <code>seat make test</code>, or <c
 <h3 id="FAQ-4">Can a program start other Seatd programs?</h3>
 <p>A managed parent can accept a verified child plan on an extension port. That child can have ports of its own within the declared bounds. A reusable fragment instead becomes part of one plan. Neither arrangement schedules machines automatically. See <a href="#Patterns">design recipes</a>.</p>
 <h3 id="FAQ-5">Can I switch an existing graph run to subscriptions?</h3>
-<p>No in-place conversion. Leave existing work with its writer. A fresh coordinator root defaults to graphs without the programs option. See <a href="#Operations">modes and drain rehearsal</a>.</p>
+<p>No in-place conversion of active v1 runs. Drain existing v1 runs first (or snapshot with <code>drain-copy</code>). Once a store has zero active v1 runs, <code>seatd workflows</code> fences and accepts it in place. See <a href="#Operations">modes and recovery</a>.</p>
 <h3 id="FAQ-6">Does replay run my commands a second time?</h3>
 <p>No. Replay recomputes decisions from recorded inputs. It does not reconstruct a missing external receipt. <a href="#First-Run">Try both recovery outcomes</a>.</p>
 <h3 id="FAQ-7">Is a verified plan safe to run from anyone?</h3>

@@ -389,23 +389,30 @@ admission. Treat uncertain cleanup as outstanding work and investigate before re
 - Update from `main` regularly while seatd is pre-1.0; security fixes are
   not backported.
 
-### Scoped managed endpoints
+### Scoped managed endpoints and realm access
 
-A managed launch with `scoped: true` requires negotiated admission. The launcher waits for
-durable registration before starting work. This mode delegates no socket authority to the
-program. Known scoped connectors cannot become host by presenting another token. Workflow
-and web control require daemon verification of the live connector. Upgrade the daemon before
-these services. Keep adapter executables trusted: same-account process attribution is not an
-OS sandbox. The ordinary terminal and unscoped launch contracts are unchanged.
+A managed launch with `scoped: true` requires negotiated admission and is bound to the
+launcher's process lifetime. The launcher waits for durable registration before starting
+work. This mode delegates no socket authority to the program. Known scoped connectors
+cannot become host by presenting another token. Workflow and web control require daemon
+verification of the live connector. Upgrade the daemon before these services. Keep adapter
+executables trusted: same-account process attribution is not an OS sandbox. The ordinary
+terminal and unscoped launch contracts are unchanged.
 
-**Current scope and limitations of K2 realms:**
+Realm access checks evaluate the caller's `TargetRelation` (`"self"`, `"owned-child"`,
+`"granted"`, or `"host"`) against the required binding mode. When a scoped peer lacks
+authority, the daemon or workflow host returns a structured `RealmRefusal` naming
+`heldRealm`, `requiredMode`, `target`, and an actionable `howToGrant` hint describing how
+an authorized caller can grant or perform the operation.
+
+**Current scope and limitations of scoped realms:**
 - Only zero-grant `scoped: true` managed endpoints are exposed on launch today. Per-realm
   delegated `realmPolicy` grants (narrowed verb/target grants issued at launch or via a grant
   operation) are not yet available; callers are either in the root realm or zero-grant scoped.
 - Parent-walk lineage identifies descendants whose process ancestry still chains back to the
   recorded scoped launcher. A detached or reparented child whose parent is PID 1 is not
   currently distinguished from root by parent-walk lineage alone. When running untrusted code
-  that must not reach `host.token`, `workflows.sqlite`, or `seatd.sock`, use K3 OS confinement
+  that must not reach `host.token`, `workflows.sqlite`, or `seatd.sock`, use OS confinement
   (`isolate`), not same-user process attribution.
 
 Transfer of an attachment is limited to starting one verified child. A successor role cannot
@@ -416,6 +423,26 @@ Program observation grants name one run, subscriber revision, reader role and ex
 Treat annotation addresses, operation names and keys as visible metadata. Keep secrets out
 of them. Only the host installs or revokes grants and supplies auxiliary evidence. A policy
 role receives a projected menu and an acknowledgement, not the underlying effect payload.
+
+### OS confinement (`isolate`) and `SEATD_BROKER_FD`
+
+When a workflow capability pins `confinement: { provider: "isolate", profile, hasBrokerFd?, deniedPaths? }`,
+the workflow host runs the child inside a platform-native OS sandbox rather than relying on
+same-user process attribution:
+
+- **Linux:** bubblewrap (`bwrap`) with an empty `tmpfs` root and only the disposable workspace
+  mounted writable.
+- **macOS:** Seatbelt (`sandbox-exec`) denying stat, read, write and connect access to blocked
+  paths.
+- **Fail-closed preflight:** both backends verify enforcement before starting work. If `bwrap`
+  or `sandbox-exec` is missing or cannot enforce file denial, the launch fails closed.
+- **Denied paths:** caller-supplied `deniedPaths` plus standard user credential directories
+  (`.claude`, `.splice`, `.ssh`, `.config`, `.gnupg`, `.aws`, `Library/Keychains`) are blocked
+  and may not overlap the workspace or scratch directory.
+- **Single-turn broker channel:** when `hasBrokerFd: true`, the host injects a pre-connected
+  `AF_UNIX` socketpair as `SEATD_BROKER_FD` bound to a durable single-turn
+  `(run, realm, launchKey, epoch)` grant. Revoking, aborting, or retiring the turn severs the
+  host end of the socketpair immediately and quarantines any uncommitted claim.
 
 ### Confined transforms
 

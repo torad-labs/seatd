@@ -17,7 +17,7 @@ When `workflows.sqlite` does not exist yet, `seatd workflows` initializes a fenc
 
 ## Read the plan version
 
-Every built program uses the single unified `version: 2` `ProgramPlan` schema. Capabilities (`caps` / `cluster`), `specs` (`hot`/`cold` monitors), `scope.keyed`, `onExit` finalizers, `awakeable` callbacks, `chooseMenu` policies, `forbid`/`intercept` routes, child `attach` ports, and K3 `isolate` confinement all compose freely inside one `version: 2` plan. Rebuild with the independent objective rather than editing the JSON by hand.
+Every built program uses the single unified `version: 2` `ProgramPlan` schema. Capabilities (`caps` / `cluster`), `specs` (`hot`/`cold` monitors), `scope.keyed`, `onExit` finalizers, `awakeable` callbacks, `chooseMenu` policies, `forbid`/`intercept` routes, child `attach` ports, and OS confinement (`isolate`) all compose freely inside one `version: 2` plan. Rebuild with the independent objective rather than editing the JSON by hand.
 
 ## Command desk
 
@@ -63,8 +63,8 @@ Use `init` with `--program-root` to create a missing store explicitly. Managed e
 | No dispatch | Earlier claim, evidence dependencies, deadline, policy menu | Supply missing inputs or reconcile the prior claim. |
 | Accepted action, no proof | Adapter facts and correlation | Emit a protocol application fact with the original request and typed result. Keep diagnostics off stdout. |
 | Busy root or missing socket | Writer, selected root and user | Use the served client for a running host. Never remove locks or databases to force progress. |
-| Launch fails | Absolute cwd, argv, scope support, catalog revision | Check launcher stderr and expected registration. |
-| Queue stalls despite closure | Retirement and quarantine | Recover cleanup first. A closed decision is not a free slot. |
+| Launch fails | Absolute cwd, argv, scope support, catalog revision, OS confinement preflight | Check launcher stderr, expected registration, and `bwrap` (Linux) / `sandbox-exec` (macOS) availability when using `isolate`. |
+| Queue stalls despite closure | Retirement, attempt leases and quarantine | Recover cleanup and lease reset first. A closed decision is not a free slot. |
 | Delta gap | Reader revision, cursor and retention | Rebuild from authorized data. Missing evidence is not a negative result. |
 
 ## Rehearse a graph drain
