@@ -9,9 +9,26 @@ function positive(value: number): boolean {
   return Number.isSafeInteger(value) && value > 0;
 }
 
+function verifyTicket({ ticket, plan }: Admission): void {
+  if (ticket === undefined) {
+    return;
+  }
+  const schema = { id: "string", provider: "string", revision: "string", client: "string" } as const;
+  if (
+    !(plan.endpoint && validOutput(schema, ticket)) ||
+    Object.keys(ticket).length !== Object.keys(schema).length ||
+    [ticket.id, ticket.provider, ticket.revision, ticket.client].some(
+      (name) => !name.trim() || name.includes("\0"),
+    )
+  ) {
+    throw new Error("Invalid service ticket");
+  }
+}
+
 function initial(admission: Admission, at: number): Cut {
   const { binding, objective, plan, principal, launchKey, input, version } = admission;
   verifyReactions(plan, objective);
+  verifyTicket(admission);
   const deadline = at + objective.timeoutMs;
   const names = [principal, launchKey, binding.launch, binding.child, binding.realm.id, binding.realm.run];
   if (
@@ -121,16 +138,26 @@ function check(
   }
   return settle(admission, before, { seq, rule: rule.id });
 }
-function answer(before: Cut, receipt: Receipt, { seq, at }: { seq: number; at: number }): Cut {
-  const fields = 3;
+function matchesReceipt(request: Cut["request"], receipt: unknown): boolean {
   if (
-    !(
-      validOutput({ application: "string", outcome: "string", request: "object" }, receipt) &&
-      receipt.application
+    !validOutput({ application: "string", outcome: "string", request: "object" }, receipt) ||
+    receipt.application === "" ||
+    receipt.outcome === "" ||
+    Object.keys(receipt).some(
+      (key) => !["application", "outcome", "request", "fields", "findings", "served"].includes(key),
     ) ||
-    Object.keys(receipt).filter((key) => key !== "findings" && key !== "fields").length !== fields ||
-    JSON.stringify(before.request) !== JSON.stringify(receipt.request)
+    JSON.stringify(request) !== JSON.stringify(receipt.request)
   ) {
+    return false;
+  }
+  if (request?.ticket) {
+    return receipt.served === request.ticket.revision;
+  }
+  return !("served" in receipt);
+}
+
+function answer(before: Cut, receipt: Receipt, { seq, at }: { seq: number; at: number }): Cut {
+  if (!matchesReceipt(before.request, receipt)) {
     throw new Error("Conflicting application evidence");
   }
   let event = receipt.outcome;
@@ -260,4 +287,4 @@ function replay(history: History): Cut {
 
 export type { Admission, Binding, Cut, Entry, Receipt, Request } from "./reactions.types.ts";
 export type { CommitOptions, History, Journal };
-export { advance, initial, replay };
+export { advance, initial, matchesReceipt, replay };

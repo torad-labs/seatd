@@ -581,3 +581,43 @@ advance a rule. See the [executable example](../apps/workflows/e2e/_endpoint-pee
 Inspect the run with show. Recovery looks up the original action rather than repeating it.
 Cancel withdraws the run; retirement is separate from its disposition. If cleanup fails, keep
 the original store and recover against the same daemon. Drain managed runs before downgrading.
+
+## Bounded program items
+
+With the program service running on a private root, submit an endpoint plan and a JSON worklist:
+
+```sh
+seatd workflow batch plan.json work.json --spec objective.json --root "$ROOT" --id proofs
+seatd workflow show proofs --root "$ROOT"
+seatd workflow withdraw proofs cover --root "$ROOT"
+```
+
+```json
+{"version":1,"capacity":1,"maxActions":4,"slots":[{"id":"cover","subject":"front"},{"id":"index","subject":"back"}]}
+```
+
+Each item gets its own run, assignment and deadline. Admission reserves the full action bound,
+including settlement duties. Duplicate keys fail before launch. A queued item has no process.
+Withdrawing an item stops only its endpoint. Use cancel on the batch to withdraw all items.
+The coordinator keeps a slot charged through retirement. A quarantined item still counts:
+inspect its evidence before reconciling it. It is never retried under a fresh key automatically.
+
+For a shared provider, include a `service` object with `id`, `revision`, `capacity` and `queue`.
+The coordinator rotates between waiting clients. The adapter sends the request ticket to
+the independently owned provider. Return the actual revision as `receipt.served`; changing
+the echoed ticket or serving a different revision cannot satisfy the request. The provider
+owns withdrawal on client disconnect. Do not put service credentials in a manifest.
+
+On workflows.sock, give show or replay the batch `id` and the optional `slotId` key to read
+one history. Use observe with that pair to submit evidence. An ordered observation has a
+one-based `sequence` per producer generation. Retry the same bytes after pressure clears;
+a sequence gap is not an acknowledgement. Read cursors, then send project with
+`projection: {consumer, through}` to advance that reader through a committed revision.
+Neither operation dispatches work.
+
+Use `--slot SLOT` with show, replay, observe, project or cursors to select a batch member.
+An interrupted retirement remains charged. Recover the batch to finish cleanup, or restart
+its program host. If the proof is still disputed after retirement, the host may explicitly
+abandon the result with `seatd workflow --root DIR abandon ID SLOT RUN`. Use the original
+member run from show. This frees capacity only after verified retirement, preserves the
+uncertain disposition and issues no replacement request.

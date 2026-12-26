@@ -28,8 +28,16 @@ interface IssueOptions extends Duty {
   readonly arguments?: Fields;
   seq: number;
 }
+function fingerprint(payload: string, ticket: Admission["ticket"]): string {
+  let bytes = payload;
+  if (ticket) {
+    bytes = JSON.stringify([payload, ticket]);
+  }
+  return Bun.CryptoHasher.hash("sha256", bytes, "hex");
+}
+
 function issue(admission: Admission, before: Cut, options: IssueOptions): Cut {
-  const { binding, version, input } = admission;
+  const { binding, version, input, ticket } = admission;
   const { seq, id, action, after } = options;
   const state = { ...before.state, subject: input };
   const dependencies = before.proofs
@@ -52,9 +60,10 @@ function issue(admission: Admission, before: Cut, options: IssueOptions): Cut {
     binding,
     action,
     payload,
-    fingerprint: Bun.CryptoHasher.hash("sha256", payload, "hex"),
+    fingerprint: fingerprint(payload, ticket),
     inputVersion: version,
     family,
+    ...(ticket && { ticket }),
   };
   const { receipt: _previous, ...cut } = before;
   return {

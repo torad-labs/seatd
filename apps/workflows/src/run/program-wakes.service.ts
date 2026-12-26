@@ -61,7 +61,9 @@ function programWakes(
   }
   function restore(): void {
     for (const run of journal.unfinished()) {
-      changed(run);
+      if (!run.startsWith("batch:")) {
+        changed(run);
+      }
     }
   }
   resources.defer(() => alarm.stop());

@@ -1,4 +1,4 @@
-import { duplicate } from "../../run/evidence.policy.ts";
+import { duplicate, sources } from "../../run/evidence.policy.ts";
 import {
   type Admission,
   advance,
@@ -18,6 +18,9 @@ const SCHEMA = `
     phase TEXT NOT NULL, deadline INTEGER NOT NULL, snapshot TEXT NOT NULL,
     UNIQUE(principal,launch_key));
   CREATE INDEX IF NOT EXISTS reaction_ready ON reaction_runs(phase,deadline);
+  CREATE TABLE IF NOT EXISTS reaction_projections(
+    run TEXT NOT NULL REFERENCES reaction_runs(run) ON DELETE CASCADE,
+    consumer TEXT NOT NULL, through INTEGER NOT NULL, PRIMARY KEY(run,consumer));
   CREATE TABLE IF NOT EXISTS reaction_entries(
     run TEXT NOT NULL REFERENCES reaction_runs(run), seq INTEGER NOT NULL,
     entry TEXT NOT NULL, PRIMARY KEY(run,seq));
@@ -33,6 +36,15 @@ function receiptBytes(receipt: Receipt): string {
     .map((key) => [key, findings[key]]);
   return JSON.stringify({ ...proof, findings: entries });
 }
+
+interface Cursors {
+  revision: number;
+  sources: ReturnType<typeof sources>;
+  projections: { consumer: string; through: number; lag: number }[];
+}
+
+const maxConsumers = 64;
+const consumerName = /^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$/u;
 
 interface Row {
   admission: string;
@@ -155,6 +167,46 @@ class ReactionStore {
       .transaction(() => {
         const { revision } = this.current(run);
         this.commit(run, revision, options);
+      })
+      .immediate();
+  }
+
+  private positions(run: string): Cursors {
+    const { revision, cut } = this.read(run);
+    const projections = this.db
+      .query<{ consumer: string; through: number }, [string]>(
+        "SELECT consumer,through FROM reaction_projections WHERE run=? ORDER BY consumer",
+      )
+      .all(run)
+      .map((row) => ({ ...row, lag: revision - row.through }));
+    return { revision, sources: sources(cut.frontier), projections };
+  }
+
+  cursors(run: string): Cursors {
+    return this.db.transaction(() => this.positions(run))();
+  }
+
+  /** A projection follows committed journal revisions, never the reducer's delivery cursor. */
+  project(run: string, consumer: string, through: number): Cursors {
+    if (typeof consumer !== "string" || !consumerName.test(consumer) || !Number.isSafeInteger(through)) {
+      throw new Error("Invalid projection cursor");
+    }
+    return this.db
+      .transaction(() => {
+        const { revision, projections } = this.positions(run);
+        const prior = projections.find((row) => row.consumer === consumer);
+        if (through < (prior?.through ?? 0) || through > revision) {
+          throw new Error("Projection must advance within committed history");
+        }
+        if (!prior && projections.length >= maxConsumers) {
+          throw new Error("Projection limit reached");
+        }
+        this.db.run(
+          `INSERT INTO reaction_projections VALUES (?,?,?)
+           ON CONFLICT(run,consumer) DO UPDATE SET through=excluded.through`,
+          [run, consumer, through],
+        );
+        return this.positions(run);
       })
       .immediate();
   }

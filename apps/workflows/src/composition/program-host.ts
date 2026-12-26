@@ -1,6 +1,6 @@
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
-import { verifyReactions } from "@seatd/workflow/reactions";
+import { verifyBatch, verifyReactions } from "@seatd/workflow/reactions";
 import { fenced, inventory } from "../adapters/sqlite/drain.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
@@ -9,9 +9,8 @@ import { serve } from "../control/socket.adapter.ts";
 import { requireFit } from "../control/workflow-frames.policy.ts";
 import { programWakes } from "../run/program-wakes.service.ts";
 import { endpoints } from "./endpoints.ts";
-import { type Command, execute } from "./programs.ts";
-
-const IDENTIFIER = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}$/u;
+import { Groups } from "./groups.ts";
+import { type Command, execute, IDENTIFIER } from "./programs.ts";
 
 function parse(payload: JsonObject): Command {
   const { action, id } = payload;
@@ -20,6 +19,36 @@ function parse(payload: JsonObject): Command {
   }
   if (typeof id !== "string" || !IDENTIFIER.test(id)) {
     throw new Error("invalid run id");
+  }
+  return selected(payload, id);
+}
+function selected(payload: JsonObject, id: string): Command {
+  const { action } = payload;
+  if (action === "abandon" && typeof payload.slotId === "string" && typeof payload.originalRun === "string") {
+    return { action, id, slotId: payload.slotId, originalRun: payload.originalRun };
+  }
+  if (action === "batch" && isJsonObjectValue(payload.objective)) {
+    const plan = verifyReactions(payload.plan, JSON.parse(JSON.stringify(payload.objective)));
+    requireFit(plan);
+    return { action, id, plan, batch: verifyBatch(plan, payload.batch) };
+  }
+  if (action === "project" && isJsonObjectValue(payload.projection)) {
+    return {
+      action,
+      id,
+      ...(typeof payload.slotId === "string" && { slotId: payload.slotId }),
+      projection: JSON.parse(JSON.stringify(payload.projection)),
+    };
+  }
+  if (action === "cursors") {
+    return { action, id, ...(typeof payload.slotId === "string" && { slotId: payload.slotId }) };
+  }
+  if (
+    typeof payload.slotId === "string" &&
+    typeof action === "string" &&
+    ["withdraw", "observe", "show", "replay", "project", "cursors"].includes(action)
+  ) {
+    return { ...follow(id, payload), slotId: payload.slotId };
   }
   if (action === "run") {
     return admission(id, payload);
@@ -45,7 +74,13 @@ function follow(id: string, payload: JsonObject): Command {
   if (action === "recover" && payload.receipt === undefined) {
     return { action, id };
   }
-  if (action === "show" || action === "cancel" || action === "archive" || action === "replay") {
+  if (
+    action === "withdraw" ||
+    action === "show" ||
+    action === "cancel" ||
+    action === "archive" ||
+    action === "replay"
+  ) {
     return { action, id };
   }
   throw new Error("Unsupported program request");
@@ -103,28 +138,42 @@ function programHost(
   const changed = programWakes(journal, options.failed, { resources });
   const lifetime = new AbortController();
   const managed = endpoints(store, root, { signal: lifetime.signal, changed, failed: options.failed });
+  async function ordinary(command: Command): Promise<unknown> {
+    if (command.action === "show" || command.action === "replay") {
+      changed(command.id);
+      return await execute(store, command);
+    }
+    const result = await execute(store, command);
+    if (command.id && command.action !== "archive") {
+      changed(command.id);
+      const { cut } = journal.read(command.id);
+      if (cut.phase === "closed") {
+        return { cut };
+      }
+    }
+    return result;
+  }
+  const groups = new Groups(store, managed, lifetime.signal);
   resources.use(
     serve(`${root}/workflows.sock`, async (payload, authenticated) => {
       const command = await authorized(root, payload, { journal });
       lifetime.signal.throwIfAborted();
       authenticated().throwIfAborted();
+      const group = groups.submit(command);
+      if (group !== undefined) {
+        return await group;
+      }
+      if (command.projection) {
+        return journal.project(command.id, command.projection.consumer, command.projection.through);
+      }
+      if (command.action === "cursors") {
+        return journal.cursors(command.id);
+      }
       const endpoint = managed.submit(command);
       if (endpoint !== undefined) {
         return await endpoint;
       }
-      if (command.action === "show" || command.action === "replay") {
-        changed(command.id);
-        return await execute(store, command);
-      }
-      const result = await execute(store, command);
-      if (command.id && command.action !== "archive") {
-        changed(command.id);
-        const { cut } = journal.read(command.id);
-        if (cut.phase === "closed") {
-          return { cut };
-        }
-      }
-      return result;
+      return await ordinary(command);
     }),
   );
   resources.defer(() => lifetime.abort());

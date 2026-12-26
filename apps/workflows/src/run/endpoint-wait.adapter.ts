@@ -1,4 +1,4 @@
-import { watchEndpoint } from "../adapters/host-files/endpoint-watch.adapter.ts";
+import { watchEndpoint } from "../composition/platform.ts";
 
 interface Limit {
   readonly deadline: number;
@@ -37,9 +37,10 @@ async function changed<T>(directory: string, limit: Limit, read: () => Promise<T
       return value;
     }
     await wake.promise;
-    stop();
-    stop = watchEndpoint(directory, notify);
     wake = Promise.withResolvers<void>();
+    const previous = stop;
+    stop = watchEndpoint(directory, notify);
+    previous();
     return await next();
   }
 

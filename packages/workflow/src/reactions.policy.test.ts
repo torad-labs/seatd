@@ -6,6 +6,7 @@ import {
   compileReactions,
   type Endpoint,
   type Subscription,
+  verifyBatch,
   verifyReactions,
 } from "./reactions.policy.ts";
 
@@ -120,4 +121,19 @@ test("cleanup duties also need action coverage; ordinary requests cannot claim c
   ];
   const goal = { action: "interrupt", timeoutMs: 1000, endpoint: { ...endpoint, actions: ["interrupt"] } };
   expect(() => compileReactions("control", rules, { objective: goal })).toThrow("reserved");
+});
+
+test("reserve the full contract for every slot, not just concurrent slots", () => {
+  const plan = compileProgram(source, { ...objective, endpoint });
+  const batch = {
+    version: 1 as const,
+    capacity: 1,
+    maxActions: 4,
+    slots: [
+      { id: "first", subject: "draft" },
+      { id: "second", subject: "final" },
+    ],
+  };
+  expect(verifyBatch(plan, batch)).toEqual(batch);
+  expect(() => verifyBatch(plan, { ...batch, maxActions: 3 })).toThrow("4 actions");
 });

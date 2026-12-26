@@ -3,7 +3,7 @@ import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
 import { isAdapterCatalog, isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import type { Endpoint } from "@seatd/workflow/reactions";
-import type { Receipt, Request } from "./reactions.policy.ts";
+import { matchesReceipt, type Receipt, type Request } from "./reactions.policy.ts";
 import { digest } from "./values.policy.ts";
 
 type Catalog = Extract<PipeStreamV2Frame, { kind: "catalog" }>;
@@ -44,16 +44,9 @@ function isReceipt(value: unknown, request: Request): value is Receipt {
   if (!isObject(value)) {
     return false;
   }
-  const { application, outcome, fields, findings } = value;
+  const { fields, findings } = value;
   return (
-    typeof application === "string" &&
-    application.length > 0 &&
-    typeof outcome === "string" &&
-    outcome.length > 0 &&
-    JSON.stringify(value.request) === JSON.stringify(request) &&
-    Object.keys(value).every((key) =>
-      ["application", "outcome", "request", "fields", "findings"].includes(key),
-    ) &&
+    matchesReceipt(request, value) &&
     (fields === undefined ||
       (isObject(fields) &&
         Object.values(fields).every((field) => ["string", "number", "boolean"].includes(typeof field)))) &&
@@ -64,7 +57,8 @@ function isReceipt(value: unknown, request: Request): value is Receipt {
 
 function payloadOf(request: Request): { id: string; request: JsonObject } {
   const id = digest([request.run, request.operation]);
-  return { id, request: { ...request, binding: { ...request.binding } } };
+  const { ticket, ...body } = request;
+  return { id, request: { ...body, binding: { ...body.binding }, ...(ticket && { ticket: { ...ticket } }) } };
 }
 
 /** An action, its transport outcome and a native application fact are separate records. */
