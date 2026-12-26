@@ -3,6 +3,7 @@ import type { Clock, TimerId } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { PipeTarget } from "#kernel/pipe-target.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
+import type { AdmissionTarget } from "./pipe-queue-targets.policy.ts";
 import type { PipeMark, PipeSession } from "./pipe-session.port.ts";
 import type { PipeFacts } from "./turn-inbox.types.ts";
 import type {
@@ -51,6 +52,8 @@ export interface PipeMessage extends AnsweredMessage {
   target: PipeTarget | undefined;
   /** The replacement generation this line was admitted under, which says which program may take it. */
   targetGeneration: number | undefined;
+  /** Whom it was for before its line was last offered, and is again if that line comes back unwritten. */
+  offeredFor: AdmissionTarget;
   phase: PipePhase;
   /** It goes, or went again, ahead of the running turn. */
   isNow: boolean;
