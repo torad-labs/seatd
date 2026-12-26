@@ -1,4 +1,5 @@
 import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
+import { asksThePerson, DESKTOP_HOOKS, type HookAnswer, playHook } from "./_acp-desktop-hook.ts";
 import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
 import {
   type AgentReply,
@@ -81,20 +82,34 @@ function manifestsOf(servers: readonly string[]): Record<string, JsonValue> {
   return manifests;
 }
 
-async function openWorld(
-  mcpCallTimeoutMs?: number,
-  servers: readonly string[] = [SERVER],
-): Promise<ApprovalWorld> {
+async function openWorld({
+  mcpCallTimeoutMs,
+  servers = [SERVER],
+  mode = "bypassPermissions",
+  hook = asksThePerson,
+}: {
+  readonly mcpCallTimeoutMs?: number;
+  readonly servers?: readonly string[];
+  readonly mode?: string;
+  /** Desktop's answer to its hook; `asksThePerson` unless a test says otherwise, and never when it answers nothing. */
+  readonly hook?: HookAnswer | "silent";
+} = {}): Promise<ApprovalWorld> {
   let bridge: SdkBridgeHandle | undefined;
   let turn = Promise.withResolvers<void>();
   const agy = agyWorkingUntil(() => turn.promise);
-  const harness = createSessionHarness({ agy, argv: ["--permission-mode=bypassPermissions"] });
+  const harness = createSessionHarness({ agy, argv: [`--permission-mode=${mode}`] });
   const { emitted } = harness;
   const stdin = createLineStream();
   const running = runAgyDesktop(
     {
       ...harness.deps,
       mcpCallTimeoutMs,
+      writeLine: (line: JsonRecord): void => {
+        harness.deps.writeLine(line);
+        if (hook !== "silent") {
+          playHook(stdin, line, hook);
+        }
+      },
       async startSdkBridge(options: SdkBridgeOptions): Promise<SdkBridgeHandle> {
         bridge = await startSdkMcpBridge(options);
         return bridge;
@@ -105,6 +120,7 @@ async function openWorld(
   stdin.push(
     controlLine("init", {
       subtype: "initialize",
+      hooks: DESKTOP_HOOKS,
       sdkMcpServers: [...servers],
       sdkMcpServerManifests: manifestsOf(servers),
     }),
@@ -176,10 +192,6 @@ function completeMcp(world: ApprovalWorld, request: JsonRecord | undefined): voi
 const APPROVAL_REFUSAL =
   "The app did not get the user's approval for this place (its approval step did not run for this call). Nothing started.";
 
-/** Desktop's own line for a change nothing approved, as `ccd_settings` answered it. */
-const CHANGE_REFUSAL =
-  "No approval for this change reached the app (the card was dismissed or expired, or it approved a different change), so nothing changed.";
-
 /** Answers a forwarded MCP call as Desktop does when nothing approved it. */
 function refuseMcp(world: ApprovalWorld, request: JsonRecord | undefined, text = APPROVAL_REFUSAL): void {
   const message = recordField(recordField(request, "request"), "message");
@@ -222,7 +234,6 @@ export type { ApprovalWorld };
 export {
   APPROVAL_REFUSAL,
   askAcpStart,
-  CHANGE_REFUSAL,
   callMetaOf,
   completeMcp,
   INPUT,

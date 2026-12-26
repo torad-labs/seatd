@@ -5,6 +5,7 @@ import type { JsonRecord } from "../acp/acp.types.ts";
 import { compactBoundaryFrame, compactingStatusFrame } from "../acp/acp-compaction.policy.ts";
 import { mcpMessageRequest } from "../acp/acp-control-frames.policy.ts";
 import { UNSUPPORTED_CODE } from "../acp/acp-desktop-commands.policy.ts";
+import { hookCallbackRequest } from "../acp/acp-desktop-hooks.policy.ts";
 import { systemInitFrame, userReplayFrame } from "../acp/acp-frames.policy.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
 import type { AppliedMcpServer } from "../acp/acp-mcp-status.types.ts";
@@ -67,18 +68,34 @@ function eventOf(notice: JsonRecord): JsonRecord | undefined {
   return { subtype: "informational", content: notice.text, level };
 }
 
+/** A hook of Desktop's own the program runs before a call: asked under the id Desktop was shown the call by. */
+function hookCall(host: DesktopHost, generation: number, payload: Fields): string[] {
+  const { id, callback, call, input } = payload;
+  if (
+    !(isName(id) && isName(callback) && isName(call) && isJsonRecord(input) && host.hasAction("reply_hook"))
+  ) {
+    return [];
+  }
+  const request = JSON.stringify([generation, "hook", id]);
+  host.sdkCalls.set(request, { id, reply: "reply_hook" });
+  return [framedWire(hookCallbackRequest(request, { callbackId: callback, toolUseId: call, input }))];
+}
+
 /** An SDK reply is associated only with the live call that asked for it, never with a tool permission. */
 function sdkCall(host: DesktopHost, { name, generation, payload }: AdapterFact): string[] {
   const { id, server, message } = payload;
+  if (name === "hookCall") {
+    return hookCall(host, generation, payload);
+  }
   if (!(isName(id) && host.hasAction("reply_mcp"))) {
     return [];
   }
   const request = JSON.stringify([generation, "mcp", id]);
-  if (name === "mcpCancelled" && host.mcpCalls.delete(request)) {
+  if (name === "mcpCancelled" && host.sdkCalls.delete(request)) {
     return [cancelCardFrame(request)];
   }
-  if (name === "mcpCall" && isName(server) && isJsonRecord(message) && !host.mcpCalls.has(request)) {
-    host.mcpCalls.set(request, id);
+  if (name === "mcpCall" && isName(server) && isJsonRecord(message) && !host.sdkCalls.has(request)) {
+    host.sdkCalls.set(request, { id, reply: "reply_mcp" });
     return [framedWire(mcpMessageRequest(request, { serverName: server, message }))];
   }
   return [];
@@ -187,22 +204,26 @@ function notificationOf(host: DesktopHost, payload: JsonRecord): string[] {
   return [framedWire(notificationFrame(host.sessionId, host.nextUuid(), event))];
 }
 
-function answerMcp(host: DesktopHost, response: Fields): TranslatorAction | undefined {
+function answerSdk(host: DesktopHost, response: Fields): TranslatorAction | undefined {
   const { request_id: requestId } = response;
   if (!isName(requestId)) {
     return undefined;
   }
-  const id = host.mcpCalls.get(requestId);
-  if (id === undefined || !isJsonRecord(response)) {
+  const asked = host.sdkCalls.get(requestId);
+  if (asked === undefined || !isJsonRecord(response)) {
     return undefined;
   }
-  host.mcpCalls.delete(requestId);
-  let payload: Fields = { id, error: stringField(response, "error") ?? "Desktop MCP call failed" };
-  const result = recordField(recordField(response, "response"), "mcp_response");
+  host.sdkCalls.delete(requestId);
+  const { id, reply } = asked;
+  let payload: Fields = { id, error: stringField(response, "error") ?? "Desktop did not answer" };
+  let result = recordField(response, "response");
+  if (reply === "reply_mcp") {
+    result = recordField(result, "mcp_response");
+  }
   if (response.subtype === "success" && result !== undefined) {
     payload = { id, result };
   }
-  return host.makeAction(host.nextActionId("mcp"), "reply_mcp", { payload });
+  return host.makeAction(host.nextActionId("sdk"), reply, { payload });
 }
 
-export { answerMcp, noticesOf };
+export { answerSdk, noticesOf };

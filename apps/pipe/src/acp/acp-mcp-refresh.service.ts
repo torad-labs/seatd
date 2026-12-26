@@ -229,8 +229,7 @@ async function toggleServer(state: AcpSessionState, serverName: string, isEnable
 
 async function handleMcpToggleControl(
   state: AcpSessionState,
-  requestId: string,
-  request: JsonRecord,
+  { requestId, request }: { readonly requestId: string; readonly request: JsonRecord },
 ): Promise<void> {
   const serverName = stringField(request, "serverName");
   if (serverName === undefined) {

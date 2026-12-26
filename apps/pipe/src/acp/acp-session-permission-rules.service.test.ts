@@ -11,7 +11,6 @@ import {
   LINK,
   readCall,
   refused,
-  startCall,
   startSession,
   turn,
   type World,
@@ -20,7 +19,6 @@ import {
 } from "./_acp-permission-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
-import { START_SESSION } from "./acp-launch-rules.policy.ts";
 
 /*
  * Desktop's permission rules and folder grants at work on `agy`'s permission requests (#135): a call they allow is
@@ -253,18 +251,6 @@ test("a rule on the work folder allows what is in it, by its spelling and its re
       await turn(world, index + 1);
     }
     expect(callsAllowed(world)).toEqual(["call-1", "call-2"]);
-  } finally {
-    await end(world);
-  }
-});
-
-test("no rule grants a launch place: an allow of the launch tool still asks Desktop", async () => {
-  const world = startSession("bypassPermissions", [startCall("/other")]);
-  try {
-    await write(world, "w-1", { allow: [START_SESSION, "mcp__ccd_session"] });
-    await turn(world, 1);
-    expect(world.answers).toEqual([]);
-    expect(askedOfDesktop(world.emitted).map((ask) => ask.tool_name)).toEqual([START_SESSION]);
   } finally {
     await end(world);
   }

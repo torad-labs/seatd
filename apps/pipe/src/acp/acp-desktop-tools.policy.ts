@@ -105,6 +105,14 @@ function withApprovedToolUseId(message: JsonRecord, toolUseId: string | undefine
   return { ...message, params: nextParams };
 }
 
+/** The call with the arguments Desktop put in place of the caller's; unchanged when Desktop put none. */
+function withArguments(message: JsonRecord, input: JsonRecord | undefined): JsonRecord {
+  if (input === undefined) {
+    return message;
+  }
+  return { ...message, params: { ...recordField(message, "params"), arguments: input } };
+}
+
 /** Validates and normalizes an outbound `tools/call` to a Desktop SDK server. */
 function prepareDesktopToolCall(
   serverName: string,
@@ -195,5 +203,6 @@ export {
   prepareDesktopToolCall,
   TOOL_USE_ID_META_KEY,
   withApprovedToolUseId,
+  withArguments,
   withDesktopToolReply,
 };

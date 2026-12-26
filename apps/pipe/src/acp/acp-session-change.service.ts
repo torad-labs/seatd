@@ -146,7 +146,7 @@ async function changeModel(state: AcpSessionState, reply: ChangeAnswer, model: s
       state.currentModel = model;
       live.drawer.setModel(model);
       // An approval the earlier model was given funds no launch the next one asks for.
-      state.approvedSessionPlaces.drop();
+      state.desktopGrants.drop();
     },
     stage: (): StagedChange => stageModel(state, model),
   });

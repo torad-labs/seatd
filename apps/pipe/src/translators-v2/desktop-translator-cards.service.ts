@@ -9,9 +9,10 @@ import {
   canUseToolFrame,
   displayedCallOf,
   noticeFrame,
+  toolOwnerOf,
 } from "./desktop-translator.policy.ts";
 import type { DesktopHost, OpenPromptCard } from "./desktop-translator.types.ts";
-import { answerMcp } from "./desktop-translator-notices.service.ts";
+import { answerSdk } from "./desktop-translator-notices.service.ts";
 import { tellState } from "./desktop-translator-state.service.ts";
 import { emptyTranslatorOutput, wireObject } from "./translator-wire.policy.ts";
 
@@ -27,7 +28,7 @@ function requestIdOf({ generation, payload }: PromptFact): string {
 
 function answerAction(
   host: DesktopHost,
-  card: Omit<OpenPromptCard, "input" | "toolUseId">,
+  card: Omit<OpenPromptCard, "input" | "toolUseId" | "owner">,
   answer: Fields,
 ): TranslatorAction {
   const { native, prompt, call, callFingerprint, kind } = card;
@@ -73,7 +74,8 @@ function openCard(host: DesktopHost, requestId: string, payload: OpenedPrompt): 
     ]);
   }
   const toolUseId = displayedCallOf(payload);
-  host.openCards.set(requestId, { prompt, native, call, toolUseId, kind, input, callFingerprint });
+  const owner = toolOwnerOf(payload.policy);
+  host.openCards.set(requestId, { prompt, native, call, toolUseId, kind, input, callFingerprint, owner });
   const card = canUseToolFrame({ requestId, toolUseId, kind, tool, title, input, policy: payload.policy });
   return { frames: [...tellState(host), card], actions: [] };
 }
@@ -93,15 +95,18 @@ function handlePromptFact(host: DesktopHost, fact: PromptFact): TranslatorOutput
   return { frames, actions: [] };
 }
 
-/** Only Desktop's approval of exactly the call the card showed lets it run. Every other answer refuses it. */
+/**
+ * Only Desktop's approval of exactly the call the card showed lets it run. Every other answer refuses it. A call of a
+ * tool Desktop serves goes on with the arguments Desktop put in it, if any.
+ */
 function decisionOf(card: OpenPromptCard, response: Fields): Fields {
   if (!(isJsonRecord(response) && isJsonRecord(card.input))) {
     return { decision: "deny" };
   }
   const shown = { inputKey: permissionInputKey(card.input), toolUseId: card.toolUseId };
-  const outcome = cardOutcomeOf(response, shown);
+  const outcome = cardOutcomeOf(response, shown, card.owner);
   if (outcome.kind === "approved") {
-    return { decision: "allow" };
+    return { decision: "allow", ...(outcome.input !== undefined && { updatedInput: outcome.input }) };
   }
   return { decision: "deny", refusal: outcome };
 }
@@ -135,7 +140,7 @@ function handleDesktopControlResponse(host: DesktopHost, record: Fields): Transl
   if (!(isObject(response) && isName(response.request_id))) {
     return emptyTranslatorOutput();
   }
-  const sdk = answerMcp(host, response);
+  const sdk = answerSdk(host, response);
   if (sdk !== undefined) {
     return { frames: [], actions: [sdk] };
   }

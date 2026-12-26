@@ -196,7 +196,7 @@ function updateOf(update: JsonRecord): AgyNews {
 
 /** `agy` asks for leave to run the call. */
 function askOf(call: JsonRecord): AgyNews {
-  return { kind: "ask", id: stringField(call, "toolCallId") ?? "", call, isSubagents: false };
+  return { kind: "ask", id: stringField(call, "toolCallId") ?? "", call, subagent: undefined };
 }
 
 /** `agy` asks the person the questions of a call, given as its `ask_question` takes them. */

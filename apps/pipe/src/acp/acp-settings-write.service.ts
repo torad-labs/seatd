@@ -35,7 +35,7 @@ function takePermissions(state: AcpSessionState, { scope, leftOut }: TakenPermis
   state.permissionScope = scope;
   grantPlaces(state, scope.folders);
   state.launchRules = launchRulesOf(scope);
-  state.approvedSessionPlaces.drop();
+  state.desktopGrants.drop();
   const nameOf = ({ kind, text }: LeftOutRule): string => JSON.stringify([kind, text]);
   const told = new Set(state.leftOutRules);
   state.leftOutRules = leftOut.map(nameOf);

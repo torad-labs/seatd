@@ -39,12 +39,16 @@ function answerLine(action: string, refusal: string | undefined, response?: Json
   ]);
 }
 
+/** The client's answer to a call of a tool it serves, or of a hook it registered. */
+type SdkReply = "reply_mcp" | "reply_hook";
+
 /** SDK exchanges are scoped to the requests the session made. No client-supplied frame is dispatched. */
 function displays(write: Edges["writeLine"]): {
   present(line: JsonRecord): void;
-  reply(payload: JsonRecord): string | undefined;
+  reply(name: SdkReply, payload: JsonRecord): string | undefined;
 } {
   const mcp = new Set<string>();
+  const hooks = new Set<string>();
   function present(line: JsonRecord): void {
     const request = recordField(line, "request");
     const id = stringField(line, "request_id");
@@ -57,6 +61,19 @@ function displays(write: Edges["writeLine"]): {
       }
       return;
     }
+    if (line.type === "control_request" && request?.subtype === "hook_callback" && id !== undefined) {
+      hooks.add(id);
+      write(
+        wireObject([
+          ["kind", "hookCall"],
+          ["id", id],
+          ["callback", request.callback_id],
+          ["call", request.tool_use_id],
+          ["input", request.input],
+        ]),
+      );
+      return;
+    }
     if (line.type === "control_cancel_request" && id !== undefined && mcp.delete(id)) {
       write({ kind: "mcpCancelled", id });
       return;
@@ -67,14 +84,21 @@ function displays(write: Edges["writeLine"]): {
     }
   }
 
-  function reply(payload: JsonRecord): string | undefined {
+  function reply(name: SdkReply, payload: JsonRecord): string | undefined {
     const id = stringField(payload, "id");
-    if (id === undefined || !mcp.delete(id)) {
+    let asked = mcp;
+    if (name === "reply_hook") {
+      asked = hooks;
+    }
+    if (id === undefined || !asked.delete(id)) {
       return undefined;
     }
     const result = recordField(payload, "result");
     if (result === undefined) {
-      return JSON.stringify(controlError(id, stringField(payload, "error") ?? "Desktop MCP call failed"));
+      return JSON.stringify(controlError(id, stringField(payload, "error") ?? "Desktop did not answer"));
+    }
+    if (name === "reply_hook") {
+      return JSON.stringify(controlOk(id, result));
     }
     return JSON.stringify(controlOk(id, wireObject([["mcp_response", result]])));
   }
@@ -96,8 +120,13 @@ function cardLabels(card: PromptOpenedFact, line: JsonRecord): JsonRecord {
   ) {
     return {};
   }
+  let hookReason: string | undefined;
+  if (request.decision_reason_type === "hook") {
+    hookReason = stringField(request, "decision_reason");
+  }
   return {
     policy: wireObject([
+      ["hookReason", hookReason],
       ["isRuleAsk", request.decision_reason_type === "rule"],
       ["server", recordField(request, "mcp_server")],
       ["isAskOnly", request.server_policy_ask_only],
@@ -164,8 +193,8 @@ function recordWireOf<Deps extends Edges>(deps: Deps): RecordWire<Deps> {
       }
       return undefined;
     }
-    if (action.name === "reply_mcp") {
-      return reply(action.payload);
+    if (action.name === "reply_mcp" || action.name === "reply_hook") {
+      return reply(action.name, action.payload);
     }
     const line = askedLineOf(action);
     if (line === undefined) {
