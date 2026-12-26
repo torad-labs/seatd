@@ -1,16 +1,20 @@
 // One session of Claude Desktop's on the real `agy`, for the check that tries a change on it (`agy-live-check.ts`).
 
-import { setInterval } from "node:timers/promises";
 import { describeError } from "../apps/pipe/src/acp/acp-error.policy.ts";
 import { isJsonRecord, recordField, stringField, wireObject } from "../apps/pipe/src/acp/acp-json.policy.ts";
 import type { JsonRecord } from "../apps/pipe/src/acp/acp-json.types.ts";
+import { SEATD_VARIABLE } from "../packages/protocol/src/seatd-variables.ts";
 
 const WAIT_MS = 90_000;
 const CLOSE_MS = 5000;
 const LOOK_EVERY_MS = 50;
 const SECOND_MS = 1000;
 /** What tells a session it runs inside another, which a session of Desktop's does not. */
-const OUTER = ["CLAUDECODE", "SEATD_SEAT", "SEATD_SEAT_TOKEN", "TORAD_SEAT", "TORAD_SEAT_TOKEN"];
+
+const OUTER: readonly string[] = [
+  "CLAUDECODE",
+  ...[SEATD_VARIABLE.seat, SEATD_VARIABLE.seatToken].flatMap(({ current, former }) => [current, ...former]),
+];
 
 interface Piece {
   readonly at: number;
@@ -23,24 +27,21 @@ interface Turn {
   readonly endedAt: number;
 }
 
-async function* looks<T>(found: () => Promise<T> | T): AsyncGenerator<T> {
-  for await (const _ of setInterval(LOOK_EVERY_MS)) {
-    yield found();
-  }
-}
-
 /** Looks again and again until there is something to see. */
-async function looksUntil<T>(what: string, found: () => Promise<T | undefined> | T | undefined): Promise<T> {
-  const deadline = Date.now() + WAIT_MS;
-  for await (const value of looks(found)) {
-    if (value !== undefined) {
-      return value;
-    }
-    if (Date.now() > deadline) {
-      break;
-    }
+async function looksUntil<T>(
+  what: string,
+  found: () => Promise<T | undefined> | T | undefined,
+  deadline: number = Date.now() + WAIT_MS,
+): Promise<T> {
+  const value = await found();
+  if (value !== undefined) {
+    return value;
   }
-  throw new Error(`${what} did not come within ${WAIT_MS / SECOND_MS} s`);
+  if (Date.now() > deadline) {
+    throw new Error(`${what} did not come within ${WAIT_MS / SECOND_MS} s`);
+  }
+  await Bun.sleep(LOOK_EVERY_MS);
+  return await looksUntil(what, found, deadline);
 }
 
 /** One Desktop session on the real `agy`. */

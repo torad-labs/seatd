@@ -9,10 +9,8 @@
 // `check:changed` runs it when code of a Gemini session changed. It takes about a minute and some of the quota, and
 // needs `agy` signed in, so it cannot run on GitHub.
 
-import { mkdtemp, rm } from "node:fs/promises";
-import { parseArgs } from "node:util";
 import { describeError } from "../apps/pipe/src/acp/acp-error.policy.ts";
-import { LiveSession, looksUntil, type Turn } from "./_agy-live-session.ts";
+import { LiveSession, looksUntil, type Turn } from "./agy-live-session.ts";
 import { TEMP_FOLDER } from "./environment.ts";
 
 const SECOND_MS = 1000;
@@ -136,7 +134,8 @@ async function run(
   scenario: Scenario,
   options: { readonly command: readonly string[]; readonly model: string },
 ): Promise<boolean> {
-  const folder = await mkdtemp(`${TEMP_FOLDER}/seatd-agy-live-`);
+  const folder = `${TEMP_FOLDER}/seatd-agy-live-${crypto.randomUUID()}`;
+  await Bun.$`mkdir ${folder}`;
   const sessions: LiveSession[] = [];
   const open = (args: readonly string[]): LiveSession => {
     const session = new LiveSession({
@@ -161,23 +160,30 @@ async function run(
     hasPassed = false;
   }
   await Promise.all(sessions.map((session) => session.close()));
-  await rm(folder, { recursive: true });
+  await Bun.$`rm -r ${folder}`;
   console.log(`  ${verdict} (${Math.round((Date.now() - from) / SECOND_MS)} s)`);
   return hasPassed;
 }
 
-const { values } = parseArgs({
-  args: Bun.argv.slice(2),
-  options: { pipe: { type: "string" }, model: { type: "string", default: DEFAULT_MODEL } },
-});
+/** What follows `name` on the command line. */
+function optionOf(name: string): string | undefined {
+  const at = Bun.argv.indexOf(name);
+  if (at < 0) {
+    return undefined;
+  }
+  return Bun.argv[at + 1];
+}
+
+const model: string = optionOf("--model") ?? DEFAULT_MODEL;
+const pipe = optionOf("--pipe");
 const source = Bun.fileURLToPath(new URL("../apps/pipe/src/main.ts", import.meta.url));
 let command: readonly string[] = [process.execPath, source];
-if (values.pipe !== undefined) {
-  command = [values.pipe];
+if (pipe !== undefined) {
+  command = [pipe];
 }
-console.log(`agy live check: ${command.join(" ")} on ${values.model}`);
+console.log(`agy live check: ${command.join(" ")} on ${model}`);
 const passed: readonly boolean[] = await Promise.all(
-  Object.entries(SCENARIOS).map(([name, scenario]) => run(name, scenario, { command, model: values.model })),
+  Object.entries(SCENARIOS).map(([name, scenario]) => run(name, scenario, { command, model })),
 );
 if (passed.includes(false)) {
   process.exitCode = 1;
