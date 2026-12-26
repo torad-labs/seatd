@@ -1,5 +1,31 @@
 # Workflow SDK
 
+## Single-check subscriptions
+
+The library entry `@seatd/workflow/reactions` compiles a bounded version 2 program with
+`compileReactions(name, rules, { objective: { action, timeoutMs } })`. This is a separate plan version,
+not an option on the running version 1 command. A trusted caller supplies the objective
+again at admission. Each rule has a unique stable `id`, an input (`when`) and an `intent`.
+One rule on `program.started` names the action. Complete the bank with
+`check.passed → success`, `check.failed → failure`, `check.unknown → uncertain` and
+`check.expired → expired`. Registration order has no meaning.
+
+The coordinator's `reactions(store)` uses the workflow database. Admission pins one subject
+reference and version, a launch, realm and child generation. Supply references, not secrets.
+A reduction atomically records the subject, consumes the single allowance and commits the
+request. Its key is the run plus the JSON tuple of root, start delivery, rule ID and slot.
+The payload fingerprint is lowercase SHA-256 of its UTF-8 JSON bytes. Changing the request
+under that key is a conflict.
+
+A committed dispatch claim precedes the external send. After a disconnect, resume via
+`unfinished()` and `progress`: a claimed request can only be looked up, never resent.
+The trusted checker must corroborate the application, not just transport acceptance.
+No proof means uncertainty, including a crash between claim and send. An expired unsent
+request has a distinct disposition. `replay(history)` recomputes the decisions from the
+admission and recorded inputs, with no checker or live credentials.
+
+## Graph workflows
+
 A project can keep a workflow at `.seatd/workflows/<name>.ts`. The entry file
 imports from `@seatd/workflow` and default-exports the result of
 `workflow(name, fragment, { cases })`. The compiler embeds the SDK; building

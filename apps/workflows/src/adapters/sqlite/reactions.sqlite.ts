@@ -1,0 +1,148 @@
+import {
+  type Admission,
+  advance,
+  type CommitOptions,
+  type Cut,
+  type Entry,
+  type History,
+  initial,
+} from "../../run/reactions.policy.ts";
+import type { WorkflowStore } from "./workflows.sqlite.ts";
+
+const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS reaction_runs(
+    run TEXT PRIMARY KEY, principal TEXT NOT NULL, launch_key TEXT NOT NULL,
+    admission TEXT NOT NULL, started INTEGER NOT NULL, revision INTEGER NOT NULL,
+    phase TEXT NOT NULL, deadline INTEGER NOT NULL, snapshot TEXT NOT NULL,
+    UNIQUE(principal,launch_key));
+  CREATE INDEX IF NOT EXISTS reaction_ready ON reaction_runs(phase,deadline);
+  CREATE TABLE IF NOT EXISTS reaction_entries(
+    run TEXT NOT NULL REFERENCES reaction_runs(run), seq INTEGER NOT NULL,
+    entry TEXT NOT NULL, PRIMARY KEY(run,seq));`;
+
+interface Row {
+  admission: string;
+  started: number;
+  revision: number;
+  snapshot: string;
+}
+
+/** Installed only when the coordinator opens the subscription surface. */
+class ReactionStore {
+  private readonly db: WorkflowStore["db"];
+  constructor(store: WorkflowStore) {
+    const { db } = store;
+    this.db = db;
+    db.transaction(() => db.run(SCHEMA)).immediate();
+  }
+  private current(run: string): Row {
+    const row = this.db.query<Row, [string]>("SELECT * FROM reaction_runs WHERE run=?").get(run);
+    if (!row) {
+      throw new Error(`Unknown subscription run: ${run}`);
+    }
+    return row;
+  }
+
+  admit(admission: Admission, at: number): void {
+    const { db } = this;
+    const cut = initial(admission, at);
+    const { binding, principal, launchKey } = admission;
+    const { run } = binding.realm;
+    const wire = JSON.stringify(admission);
+    db.transaction(() => {
+      const existing = db
+        .query<Row, [string, string, string]>(
+          "SELECT * FROM reaction_runs WHERE run=? OR (principal=? AND launch_key=?)",
+        )
+        .get(run, principal, launchKey);
+      if (existing) {
+        if (existing.admission !== wire) {
+          throw new Error(`Conflicting subscription admission: ${run}`);
+        }
+        return;
+      }
+      db.run("INSERT INTO reaction_runs VALUES (?,?,?,?,?,0,?,?,?)", [
+        run,
+        principal,
+        launchKey,
+        wire,
+        at,
+        cut.phase,
+        cut.deadline,
+        JSON.stringify(cut),
+      ]);
+    }).immediate();
+  }
+
+  read(run: string): { revision: number; cut: Cut } {
+    const row = this.current(run);
+    return { revision: row.revision, cut: JSON.parse(row.snapshot) };
+  }
+
+  /** The row revision fences every input of this single-scope proposal, including its outbox. */
+  commit(run: string, revision: number, { input, at }: CommitOptions): Cut | undefined {
+    const row = this.current(run);
+    if (row.revision !== revision) {
+      return;
+    }
+    const before: Cut = JSON.parse(row.snapshot);
+    if (input.kind === "receipt" && before.receipt) {
+      if (JSON.stringify(before.receipt) !== JSON.stringify(input.receipt)) {
+        throw new Error("Conflicting receipt for settled operation");
+      }
+      return before;
+    }
+    const { db } = this;
+    const step = { seq: revision + 1, at, input };
+    const cut = advance(JSON.parse(row.admission), before, step);
+    return db
+      .transaction(() => {
+        const changed = db.run(
+          "UPDATE reaction_runs SET revision=?, phase=?, snapshot=? WHERE run=? AND revision=?",
+          [step.seq, cut.phase, JSON.stringify(cut), run, revision],
+        );
+        if (!changed.changes) {
+          return;
+        }
+        db.run("INSERT INTO reaction_entries VALUES (?,?,?)", [
+          run,
+          step.seq,
+          JSON.stringify({ ...step, cut }),
+        ]);
+        return cut;
+      })
+      .immediate();
+  }
+
+  history(run: string): History {
+    const { db } = this;
+    return db.transaction(() => {
+      const { admission, started, revision } = this.current(run);
+      const rows = db
+        .query<{ entry: string }, [string]>("SELECT entry FROM reaction_entries WHERE run=? ORDER BY seq")
+        .all(run);
+      if (rows.length !== revision) {
+        throw new Error(`Missing reaction entries for ${run}`);
+      }
+      return {
+        admission: JSON.parse(admission),
+        started,
+        entries: rows.map((row): Entry => JSON.parse(row.entry)),
+      };
+    })();
+  }
+
+  unfinished(): string[] {
+    return this.db
+      .query<{ run: string }, []>(
+        "SELECT run FROM reaction_runs WHERE phase <> 'closed' ORDER BY deadline,run",
+      )
+      .all()
+      .map((row) => row.run);
+  }
+}
+function reactions(store: WorkflowStore): ReactionStore {
+  return new ReactionStore(store);
+}
+
+export { reactions };
