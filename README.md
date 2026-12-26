@@ -61,7 +61,7 @@ Pure Layer-2 packages build on top of the domain-blind workflow store: `@seatd/s
 
 ## Status and platforms
 
-Seatd is pre-1.0 (version 0.3.0). Wire protocol 1 remains backward-compatible. Release archives include the runtime. The examples use Bun separately for their adapters.
+Seatd is pre-1.0 (version 0.4.0). Wire protocol 1 remains backward-compatible. Release archives include the runtime. The examples use Bun separately for their adapters.
 
 | Release target | Requirements |
 | --- | --- |
