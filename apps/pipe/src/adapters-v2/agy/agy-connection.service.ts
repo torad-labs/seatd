@@ -10,6 +10,7 @@ import type {
   AgyPrompt,
   AgySettings,
   AttachedFile,
+  SubagentPlace,
 } from "../../acp/agy-connection.types.ts";
 import { AgyEndedEarly } from "./agy-ended-early.policy.ts";
 import { answerOf, newsOf } from "./agy-news.policy.ts";
@@ -118,6 +119,9 @@ function linkAgy(edges: AgyConnectionEdges): AgyLink {
     prompt: (prompt: AgyPrompt): Promise<AgentAnswer> => session.prompt(prompt),
     stop: (): void => session.stop(),
     stopSubagent: (conversation: string): boolean => pipe.handOver.stopSubagent(conversation),
+    placeOfSubagent: (conversation: string): SubagentPlace | undefined => pipe.handOver.placeOf(conversation),
+    endSubagentProcess: (conversation: string, ended: (task: string) => void): void =>
+      pipe.handOver.endWithProcess(conversation, ended),
     act: (text: string): void => pipe.handOver.act(text),
     configure: (settings: AgySettings): void => pipe.configure(settings),
     instruct: (brief: string | undefined): void => pipe.intake.instruct(brief),

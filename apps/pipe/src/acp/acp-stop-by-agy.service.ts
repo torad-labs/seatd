@@ -37,11 +37,22 @@ function endingTask({
   );
 }
 
-/** What `agy` is told of a subagent it gave no conversation for. */
-function endingSubagent(description: string): string {
+/** What `agy` is told of a subagent, by its conversation where `agy` gave one. */
+function endingSubagent({
+  description,
+  conversationId,
+}: {
+  readonly description: string;
+  readonly conversationId?: string | undefined;
+}): string {
+  let how = "Find it with the manage_subagents tool and end that one alone.";
+  if (conversationId !== undefined) {
+    how = `End it now with the manage_subagents tool, Action "kill", ConversationIds ["${conversationId}"], and end no other.`;
+  }
+  // A reply with no words is an error to `agy`, which then calls the model again.
   return (
-    `The user pressed Stop on the subagent "${description}". ` +
-    "Find it with the manage_subagents tool, end that one alone, and start nothing in its place."
+    `The user pressed Stop on the subagent "${description}". ${how} ` +
+    "Start nothing in its place. Then go on with your work, or say in a few words that it was stopped."
   );
 }
 

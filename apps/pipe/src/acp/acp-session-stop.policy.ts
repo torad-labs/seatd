@@ -6,10 +6,13 @@ import type { CommandStop } from "./acp-session-deps.types.ts";
 /*
  * What Desktop is told of a `stop_task`, and what the log is told of it (`acp-session-stop.service.ts`).
  *
- * Desktop acts on the kind of reply, never on its words (read from Desktop 19.9903.1):
- * - success ends the row there and then, as stopped, whatever the bridge has done. So success is said only of a task
- *   whose end was seen or told, and never of a stop that was only asked for.
- * - an error leaves the row running behind one fixed notice; the words below reach the log and other clients only.
+ * Desktop acts on the kind of reply, never on its words (read from Desktop 20.3155.1), and takes none 20 s after the
+ * press for an error:
+ * - success ends the row there and then, as stopped, whatever the bridge has done, until the row is listed again. So
+ *   success is said of a task whose end was seen or told, and of a subagent whose stop goes on: it is carried out or
+ *   the person is asked, and its row is listed again at once.
+ * - an error leaves the row running behind one fixed notice, that the connection failed; the words below reach the log
+ *   and other clients only.
  * - `error_code: "unsupported_request"` is for a refusal that pressing Stop again cannot change: of a command another
  *   session of seatd-pipe holds. Every other one carries no code, so no client learns from it that Stop is not offered:
  *   a later Stop may find the command gone, or asks the person again what is to happen to it.
@@ -21,16 +24,16 @@ import type { CommandStop } from "./acp-session-deps.types.ts";
 /**
  * What a stop only `agy` can make did, of a subagent, a schedule it keeps or a workflow run:
  * - `stopped`: `agy` was told to end it, and then confirmed through the driver that it ended;
- * - `pending`: `agy` was told to end it, and had not confirmed its end when the stop's wait ran out;
+ * - `pending`: a subagent was told to end and still runs. It ends at its next step, or as the person chooses who is
+ *   asked (`acp-subagent-end.service.ts`);
  * - `waiting`: no conversation is proven to be its own yet, and the stop is made as soon as `agy` names one on its
  *   spawn's own call. A conversation only acknowledged in the parent's transcript, or only matched by its prompt, is
  *   never cancelled on;
  * - `asked`: `agy` was asked to end what has no conversation to stop, a schedule, a workflow run or a subagent of a
  *   kind it names none for, and it had not ended when the stop's wait ran out;
- * - `unsent`: `agy` runs no subagent in its conversation, so it was told nothing;
- * - `gone`: it had already ended, by itself.
+ * - `gone`: it had already ended, by itself or with its `agy`.
  */
-type AgyStop = "stopped" | "pending" | "waiting" | "asked" | "unsent" | "gone";
+type AgyStop = "stopped" | "pending" | "waiting" | "asked" | "gone";
 
 /**
  * What a command's Stop came to: what seatd-pipe did or found (`CommandStop`), or what the person then chose
@@ -79,18 +82,6 @@ const COMMAND_NOT_STOPPED: Readonly<Record<CommandStopVerdict, string | undefine
   interrupted: "stop_task: the turn that runs the command was stopped, and the command ends with it",
 };
 
-/** Why a stop only `agy` can make ended nothing, by how far it got; nothing is said of one that ended it. */
-const STOP_BY_AGY_UNMADE: Readonly<Record<AgyStop, string | undefined>> = {
-  stopped: undefined,
-  pending:
-    "stop_task: the subagent's cancellation was requested and agy has not confirmed its end yet, " +
-    "so it stays listed until it ends",
-  waiting: "stop_task: agy has not named this subagent yet, and it is stopped as soon as agy does",
-  asked: AGY_ASKED,
-  unsent: "stop_task: agy runs no such subagent just now, so nothing was stopped",
-  gone: "stop_task: the subagent is no longer running",
-};
-
 /** The longest id a log line carries. */
 const TOKEN_LIMIT = 96;
 
@@ -101,7 +92,8 @@ const TOKEN_LIMIT = 96;
 const STOP_SETTLE_MS = 1000;
 
 /**
- * What an unmade or unfinished stop says, and nothing for a task that has ended; `named` is the task, or the row
+ * What an unmade or unfinished stop says, and nothing for a task that has ended or a subagent, whose stop is carried
+ * out however far it got; `named` is the task, or the row
  * Desktop named when there is no task.
  */
 function refusalOf(verdict: StopVerdict, named: string): string | undefined {
@@ -111,11 +103,14 @@ function refusalOf(verdict: StopVerdict, named: string): string | undefined {
     }
     return COMMAND_NOT_STOPPED[verdict.outcome];
   }
-  if (verdict.owner === "owned_schedule") {
+  if (verdict.owner === "owned_schedule" || verdict.owner === "subagent") {
     return undefined;
   }
   if (verdict.owner !== "none") {
-    return STOP_BY_AGY_UNMADE[verdict.outcome];
+    if (verdict.outcome === "stopped") {
+      return undefined;
+    }
+    return AGY_ASKED;
   }
   if (verdict.outcome === "malformed") {
     return "stop_task: task_id must be a string";
@@ -133,7 +128,7 @@ function refusalOf(verdict: StopVerdict, named: string): string | undefined {
   return `stop_task: no running task ${named}`;
 }
 
-/** Desktop's answer to a `stop_task`: success only for a task that has ended, and otherwise why it has not. */
+/** Desktop's answer to a `stop_task`: success for a task that has ended or is being ended, and otherwise why not. */
 function stopReplyOf(requestId: string, verdict: StopVerdict, named: string): StopReply {
   const refusal = refusalOf(verdict, named);
   if (refusal === undefined) {

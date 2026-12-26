@@ -64,12 +64,16 @@ async function runSubagentCue(world: World, cue: JsonObject): Promise<JsonObject
     await startSubagent(world, { step, conversation, prompt, isBusy: cue.isBusy === true });
     return {};
   }
-  if (kind === "subagentStep") {
+  if (kind === "subagentStep" || kind === "subagentKilled") {
     const subagent = world.subagents.get(conversation);
     if (subagent === undefined) {
       return { error: `no subagent runs in ${conversation}` };
     }
-    await takeSubagentStep(world, subagent);
+    if (kind === "subagentKilled") {
+      subagent.timesEnded += 1;
+    } else {
+      await takeSubagentStep(world, subagent);
+    }
     return {};
   }
   return undefined;

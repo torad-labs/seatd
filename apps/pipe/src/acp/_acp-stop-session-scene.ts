@@ -1,7 +1,6 @@
 import { isPidAlive, liveMembersOf, outlasting } from "./_acp-job-probe.adapter.ts";
-import type { StopReply } from "./_acp-stop-frames.ts";
 import { isRowShown, questionIn, resultsIn, rowsOf } from "./_acp-stop-frames.ts";
-import { agyState, type Session, stop, stopReply, turnEnd } from "./_acp-stop-scene.ts";
+import { agyState, type Session, turnEnd } from "./_acp-stop-scene.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
 
@@ -89,19 +88,31 @@ async function subagentSteps(session: Session, conversation: string): Promise<vo
   await agy.cue({ cue: "subagentStep", conversation });
 }
 
-/**
- * The answer to a Stop pressed on a subagent before `agy` had named its conversation, now that it has. When the
- * wait for the name was given up and said so, the Stop is pressed again.
- */
-async function stopOnceKnown(
-  session: Session,
-  pressed: { readonly row: string; readonly requestId: string },
-): Promise<StopReply> {
-  const reply = await stopReply(session, pressed.requestId);
-  if (reply.kind === "refused") {
-    return await stop(session, pressed.row);
-  }
-  return reply;
+/** The subagent takes steps until a hook has told it to go no further, and it ended there. */
+async function subagentStepsToItsEnd(session: Session, conversation: string): Promise<void> {
+  await session.world.until({
+    what: `the subagent of ${conversation} told to go no further`,
+    settled: async () => {
+      await subagentSteps(session, conversation);
+      return (await cancelsOf(session)).includes(conversation);
+    },
+  });
+}
+
+/** The model ends the subagent with `agy`'s own tool. */
+async function killsSubagent(session: Session, conversation: string): Promise<void> {
+  const step = await madeCall(session, {
+    callId: "call-kill",
+    name: "manage_subagents",
+    args: wireObject([
+      ["Action", "kill"],
+      ["ConversationIds", [conversation]],
+    ]),
+  });
+  const agy = await session.world.agy();
+  await agy.cue({ cue: "subagentKilled", conversation });
+  const text = "Successfully killed 1 subagent(s) and their descendants.";
+  await agy.cue({ cue: "result", step, status: "DONE", text });
 }
 
 /** `agy` begins a tool that reads a file, which has come to nothing yet; the call's step. */
@@ -214,14 +225,15 @@ export {
   behindLauncher,
   cancelsOf,
   clear,
+  killsSubagent,
   listedSchedules,
   nameSubagent,
   outliving,
   promptsOf,
   schedule,
   spawnSubagent,
-  stopOnceKnown,
   subagentSteps,
+  subagentStepsToItsEnd,
   toolDone,
   toolInFlight,
 };

@@ -6,7 +6,6 @@ import {
   endsOf,
   openingAgy,
   resultsOf,
-  STOP_NOT_CONFIRMED,
   sessionOver,
   stopLine,
 } from "./_acp-stop-connection-scene.ts";
@@ -32,7 +31,6 @@ const SEARCH_MS = 120;
 const PAST_SEARCH_FACTOR = 4;
 /** Long enough that the search has given up and, were it going to, a false end has been drawn. */
 const PAST_SEARCH_MS: number = SEARCH_MS * PAST_SEARCH_FACTOR;
-const WAITING = "stop_task: agy has not named this subagent yet, and it is stopped as soon as agy does";
 
 function spawn(): AgyNews {
   return updateOf({
@@ -99,7 +97,7 @@ test("a subagent agy answered but never named is not ended when the search gives
   await waitUntil(() => repliesOf(emitted, "stop-unnamed").length > 0, "the stop's answer");
   expect(repliesOf(emitted, "stop-unnamed")).toHaveLength(1);
   expect(findControlReply(emitted, "stop-unnamed")).toMatchObject({
-    response: { subtype: "error", error: WAITING },
+    response: { subtype: "success" },
   });
   expect(cancelsOf(agy)).toEqual([]);
 
@@ -137,7 +135,7 @@ test("where no agy file can be found, a subagent agy answered but never named st
   session.ask(stopLine("stop-named", row));
   await waitUntil(() => findControlReply(emitted, "stop-named") !== undefined, "the stop's answer");
   expect(findControlReply(emitted, "stop-named")).toMatchObject({
-    response: { subtype: "error", error: STOP_NOT_CONFIRMED },
+    response: { subtype: "success" },
   });
   expect(cancelsOf(agy)).toEqual([NAMED]);
   expect(endsOf(emitted, row)).not.toContain("completed");

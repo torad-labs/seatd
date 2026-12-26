@@ -6,8 +6,8 @@ import { complain, type Subagent, type World } from "./_acp-fake-agy-wire.adapte
 
 /*
  * The subagents the stand-in `agy` runs (`_acp-fake-agy.adapter.ts`). A subagent is a conversation of its own, named in
- * the result of the call that started it, and it runs the same hooks. Nobody can end one from outside: a hook tells it
- * to go no further when it takes its next step, and its `Stop` hook then says that it ended; the conversation that
+ * the result of the call that started it, and it runs the same hooks. A hook tells it to go no further when it takes its
+ * next step, and its `Stop` hook then says that it ended; one the model killed says nothing. The conversation that
  * started it is told nothing, since a subagent reports only by a message it sends. When it takes that step is the
  * test's to say, unless it is busy, which goes on by itself.
  */

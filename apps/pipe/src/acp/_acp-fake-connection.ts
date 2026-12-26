@@ -9,6 +9,7 @@ import type {
   AgyOpening,
   AgyPrompt,
   AttachedFile,
+  SubagentPlace,
 } from "./agy-connection.types.ts";
 
 /* A session's `agy` that is only what the session asks of it and what it is told, for tests of the session. */
@@ -22,7 +23,7 @@ type AgentReply =
 
 /**
  * What the translator asked of `agy`, by name: `open` a new conversation, `reopen` one, give a `prompt`, `configure` a
- * model or effort, `stop` the turn, `stopSubagent`, `act` on what the person did.
+ * model or effort, `stop` the turn, `stopSubagent`, `endSubagentProcess`, `act` on what the person did.
  */
 interface AgyCallRecord {
   readonly method: string;
@@ -38,6 +39,11 @@ interface FakeAgy {
   readonly briefs: (string | undefined)[];
   /** Whether `agy` gets as far as a model call, which is when it takes in what it is told beside a message. */
   readonly modelCalls: { isReached: boolean };
+  /**
+   * Where a subagent runs, nothing for an `agy` that runs none: in a process its model does not reach, unless the test
+   * says otherwise, which only the person can have ended.
+   */
+  readonly subagents: { place: SubagentPlace | undefined };
   emit(news: AgyNews): void;
   /** Whether the translator has taken in all that `agy` said. */
   isHeard(): boolean;
@@ -139,6 +145,13 @@ function connectionOf(
       fake.calls.push({ method: "stopSubagent", params: { sessionId: conversation } });
       return true;
     },
+    placeOfSubagent: (): SubagentPlace | undefined => fake.subagents.place,
+    endSubagentProcess: (conversation: string, ended: (task: string) => void): void => {
+      fake.calls.push({ method: "endSubagentProcess", params: { sessionId: conversation } });
+      for (const name of fake.subagents.place?.beside ?? []) {
+        ended(name);
+      }
+    },
     act: (text: string): void => {
       fake.calls.push({ method: "act", params: { text } });
     },
@@ -173,6 +186,7 @@ function createFakeAgy(responder: Responder, launches?: ConnectionLaunches): Fak
     replies: [],
     briefs: [],
     modelCalls: { isReached: true },
+    subagents: { place: { beside: ["conv/task-9"], isInTurn: false, isParked: true } },
     emit: channel.push,
     isHeard: channel.isRead,
     closeIncoming: channel.end,

@@ -84,6 +84,16 @@ type AgyNews =
   /** `agy` waits for no answer to that `ask` or `question` any more. */
   | { readonly kind: "withdrawn"; readonly id: string };
 
+/** Where a subagent runs: `agy` ends one from outside only with its process, and all else that runs. */
+interface SubagentPlace {
+  /** What else that process runs in the background, by the names `agy` gave it. */
+  readonly beside: readonly string[];
+  /** Whether that process is in a turn. */
+  readonly isInTurn: boolean;
+  /** The process no longer has the conversation: nothing said to `agy` reaches it. */
+  readonly isParked: boolean;
+}
+
 interface AgyConnection {
   open(opening: AgyOpening): Promise<AgyOpened>;
   /** The folder of the files the person attached. */
@@ -94,8 +104,18 @@ interface AgyConnection {
   prompt(prompt: AgyPrompt): Promise<AgentAnswer>;
   /** Ends the turn `agy` is in, and nothing it left running in the background. */
   stop(): void;
-  /** Whether `agy` runs a subagent in that conversation, which then ends at its next step. */
+  /**
+   * Whether `agy` runs a subagent in that conversation, which then ends: at once with its process when that runs
+   * nothing else, and otherwise at its next step.
+   */
   stopSubagent(conversation: string): boolean;
+  /** Where the subagent of that conversation runs; nothing when `agy` runs none there. */
+  placeOfSubagent(conversation: string): SubagentPlace | undefined;
+  /**
+   * Ends the process that runs the subagent, with all it runs. The conversation goes on in the next one. `ended` is
+   * told each background command, by the name `agy` gave it, once it is seen to have ended.
+   */
+  endSubagentProcess(conversation: string, ended: (task: string) => void): void;
   /**
    * Has `agy` act on what the person did in Desktop, told to it as no words of theirs: in the turn it is in, or in one
    * of its own when it is in none.
@@ -141,4 +161,5 @@ export type {
   AgyPrompt,
   AgySettings,
   AttachedFile,
+  SubagentPlace,
 };

@@ -118,6 +118,8 @@ class AgyBackground {
       this.#read(step);
     } else if (step.kind === "tool_result" && step.status === "RUNNING") {
       this.#left(step.stepIndex, step.backgroundTaskId);
+    } else if (step.kind === "tool_result" && step.stepIndex !== undefined) {
+      this.subagents.over(step.stepIndex, step.status === "DONE");
     }
   }
 

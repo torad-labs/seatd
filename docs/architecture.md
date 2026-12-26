@@ -466,8 +466,17 @@ A Stop seatd cannot make itself is never refused for that. A command a Stop did 
 cannot be proven to be its, is put to the person on a question card (`acp-command-stop-ask.service.ts`): ask it to
 end again, end it now, or leave it running, or, where nothing may be signalled, have `agy` end it. `agy` is told
 to end what only it can, a schedule of its own, a workflow run or a subagent it names no conversation for
-(`acp-stop-by-agy.service.ts`), and Desktop hears success only once the row ended. What each kind of task gets
-is in `wiki/Desktop-Pipe-Seats.md`.
+(`acp-stop-by-agy.service.ts`), and Desktop hears success of a schedule or a run only once its row ended. What each
+kind of task gets is in `wiki/Desktop-Pipe-Seats.md`.
+
+A subagent is told by its hooks to end at its next step, and one in the middle of a long answer or command takes none
+for minutes. So a Stop does not wait for it (`acp-subagent-end.service.ts`, `agy-hand-over.service.ts`). When nothing
+else runs in the subagent's `agy` process and no turn does, the process is ended at once and the conversation goes on
+in the next. Otherwise `agy`'s model is told to kill that one with `manage_subagents`, which leaves the others alone.
+Such a kill runs no hook of the subagent's, so the driver reads the end from the call's result. Where the model has not
+done it in 14 s, or the process was parked and has no conversation to be told in, the person is asked whether the work
+beside the subagent ends with it. Desktop drops a Stop it has no answer to in 20 s and says that the connection failed,
+so a Stop still being carried out is answered with success within 18 s, and the row is listed again at once.
 
 What Desktop asks a session to show is read from what the session holds (`acp-session-views.service.ts`): what a
 background task printed, from the log `agy` keeps of it, also after its row ended; the conversation as text; and

@@ -70,6 +70,7 @@ class AgyPipe {
       runner: this.runner,
       turn: this.turn,
       intake: this.intake,
+      endProcess: (): Promise<void> => this.endProcess(),
       background: {
         ...deps,
         asks: this.asks,
@@ -128,12 +129,16 @@ class AgyPipe {
       this.deps.stopCommands(this.output.openCalls());
       this.turn.finish({ kind: "stopped" });
     } else {
-      // A message sent from here on is another turn's, and waits for the next process.
-      const turn = this.turn.close();
-      this.processOver();
-      await this.runner.end();
-      turn?.resolve({ kind: "stopped" });
+      await this.endProcess();
     }
+  }
+
+  /** Ends the process, with the turn and all else it runs. A message sent from here on waits for the next one. */
+  async endProcess(): Promise<void> {
+    const turn = this.turn.close();
+    this.processOver();
+    await this.runner.end();
+    turn?.resolve({ kind: "stopped" });
   }
 
   /** Nothing is under way any more, and nothing the process ran or asked is left. */
@@ -216,6 +221,7 @@ class AgyPipe {
     }
     if (run.call !== undefined && run.step !== undefined) {
       this.output.call(run.call, run.step);
+      this.background.subagents.called(run.call, run.step);
     }
     this.asks.ask(run, undefined);
   }
@@ -230,6 +236,8 @@ class AgyPipe {
     if (isMessageWaiting && !this.handOver.isNextAwaited()) {
       run.answer(GOES_ON);
     } else if (run.isIdle) {
+      // What a subagent that was killed had started ended with it, and ran no hook of its end either.
+      this.background.subagents.running.clear();
       // The pipe's own result follows. It ends the turn, or has the message that waits given to the next process.
       run.answer(LETS_END);
     } else {

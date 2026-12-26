@@ -211,9 +211,9 @@ the person installed
 A row in Desktop's background tasks is a command `agy` left running, a subagent or a
 schedule. (The launcher adds the rows of any child seats started from the session to the same list; this section
 is about `agy`'s own.) Desktop (19.9903.1) ends a row as soon as its Stop is answered with success and reads
-nothing else of the answer, so the translator answers success only for a task whose end it has seen or been told.
-Every other answer is an error. Desktop then shows its own fixed notice ("Couldn’t stop the task. Check your
-connection and try again."), whatever the reason; the row stays, and the translator lists the running rows again
+nothing else of the answer, so the translator answers success only for a task whose end it has seen or been told, and
+for a subagent whose Stop is still being carried out, which it lists again at once. Every other answer is an error.
+Desktop then shows its own fixed notice ("Couldn’t stop the task. Check your connection and try again."), whatever the reason; the row stays, and the translator lists the running rows again
 at once, so a row Desktop took for stopped comes back as running. That list holds every row the translator still
 has, the rows of commands carried from an earlier connection among them, whether or not an `agy` is open: a row is
 taken off it only when its end was seen or told. Stop signals no other task and no other session's command, and a
@@ -257,7 +257,7 @@ question closed without a choice changes nothing: the next Stop asks again.
 | Command with no recorded launch (its connection records none, the shell's arrival was not recorded, or the launch's record cannot be read), one that two launches claim, or a row that more than one kept folder records | Nothing is signalled. The person is asked as for a command whose processes cannot be verified. | As there. | Stays. A conflict once seen holds for as long as that translator runs, whichever row is asked first, and also when one of the conflicting records can no longer be read. |
 | Row that outlived its connection with no record kept of it, or of a kept folder whose records could not all be read, at its connection's close or since | Nothing is signalled, and nothing is looked up for it. The person is asked whether Gemini is to look for its processes and end them. With no `agy` open, the next one is told first. | An error that says what was asked. | Stays, saying "State unknown: …", for as long as that translator runs. |
 | Row whose record, a folder that could hold it, or the root those folders are under, could not be read whole just now | Nothing is signalled. | Error: it "could not be looked up just now"; the same Stop works once they read. | Stays. Never said to be no longer running, or to be no task at all, on a reading that was not whole. |
-| Subagent | Tells `agy` to end that subagent in its own conversation: the one `agy` named on that subagent's own call. `agy` can end none from outside, so the subagent ends at its next step: its next tool call is refused and it goes no further. When `agy` has not yet named the conversation, the Stop is kept for as long as the subagent runs, and that one alone is stopped as soon as the name comes. A conversation known for the row any other way is never stopped. `agy` is asked to end a subagent of a kind it names no conversation for. | Success only if `agy` confirms that subagent's end within 2 s; a wait for the name comes before them. Otherwise an error: "was requested and agy has not confirmed its end yet" when the subagent has not reached its next step, "no longer running" when it had already ended, "agy runs no such subagent just now" when `agy` runs none in that conversation. "Agy has not named this subagent yet, and it is stopped as soon as agy does" once nothing looks for the name any more: a second Stop changes nothing, and the one kept is made when the name comes. | On success, ends once as stopped. Otherwise stays, unless `agy` had ended it. From the moment a Stop is made of a subagent, only `agy`'s own end of it ends the row (the end of its spawn's call, or `agy`'s own kill of it): a report the subagent writes from then on is shown as its progress and ends nothing. A Stop still waiting for the name, or one made where `agy` runs none, leaves the row to end on its report. |
+| Subagent | Ends that subagent alone, in the conversation `agy` named on its own call. It is told to end at its next step: a call of it that waits for leave is refused, and so is its next one. When nothing else runs in its `agy` process and no turn does, the process is ended with it at once, and the conversation goes on in a new one. Otherwise, when it has taken no step within 2 s, `agy`'s model is told to end it with its `manage_subagents` tool, which takes one model call. When that has not ended it within 14 s, or its process was left behind by a change of model and cannot be told anything, the person is asked: end it now, with the work beside it that the question names, or let it end by itself. When `agy` has not yet named the conversation, the Stop is kept for as long as the subagent runs, and that one alone is stopped as soon as the name comes. A conversation known for the row any other way is never stopped. `agy` is asked to end a subagent of a kind it names no conversation for. | Success, at the latest 18 s after the press, since Desktop waits 20 s: the Stop is done, is still being carried out, or found the subagent already gone. | Ends once, as stopped. While the Stop is still being carried out it is listed again at once, so it stays. The row of a subagent `agy` runs no more is closed. From the moment a Stop is made of a subagent, only `agy`'s own end of it ends the row (the end of its spawn's call, or `agy`'s own kill of it): a report the subagent writes from then on is shown as its progress and ends nothing. A Stop still waiting for the name leaves the row to end on its report. |
 | Schedule the session runs (`seatd_owned_schedules`) | Cancels it. | Success. | Ends once, as stopped. |
 | `agy`'s native timer or cron, or a workflow run | Tells `agy` that the person stopped it, and to end it with its `manage_task` tool. `agy` hears it before its next model call, or in a turn of its own when it is in none. | Success if it ends within 2 s, otherwise an error: "Gemini was asked to end it, and it stays listed until it has ended". A second Stop meanwhile joins the first. | On success, ends once as stopped. Otherwise stays until `agy` reports its end. |
 
@@ -455,8 +455,8 @@ the check by a label, and it proves only the forms it is named: see [Known limit
   - *What Desktop does with its rows after `conversation_reset`.* A restored row is announced again under the id
     it had and listed, which changes nothing if Desktop kept the row and shows it again if it did not. How Desktop
     draws a row that leaves the list with no final status is not known either.
-  - *How the live `agy` confirms a cancelled subagent.* If it says nothing within the 2 s, a subagent's Stop shows
-    Desktop's notice even though the cancel was written.
+  - *How Desktop draws a subagent's row whose Stop is still being carried out.* It is told success and then that the
+    row still runs, so the row may leave the panel for an instant and come back.
 - **An end nobody reported has no final status.** A command seen gone, with no report from `agy` and no Stop
   behind it that is known to have signalled it, is told once as "No longer running; its outcome was not reported."
   and then leaves the list: one line of progress, then a list without the row, and no final status. Desktop is
@@ -489,9 +489,7 @@ the check by a label, and it proves only the forms it is named: see [Known limit
   goes on waiting: ask Gemini to stop it.
 - **A report after a Stop does not end a subagent's row.** `agy` writes the same kind of report when a subagent has
   finished and when it asks for guidance and works on. From the moment a Stop starts to cancel a subagent, the row
-  ends only when `agy` ends that subagent itself. If `agy` never does, the row stays listed until the
-  connection closes, also when the subagent had in fact finished. A Stop that found nothing to stop
-  leaves the row as it was: its report still ends it.
+  ends only when that subagent ends. A Stop of one that had in fact finished closes its row.
 - **One instant in which a reused pid could be signalled.** A Stop reads the shell's pid, start and group in one
   read and signals the group in the same step, with nothing awaited between; the two are still separate system
   calls. If, between them, the shell exits and its pid is given to a new process that leads a group of its own,

@@ -38,13 +38,13 @@ function noteStop(
 }
 
 /**
- * Answers Desktop. After anything but success the rows still running are listed again, so the row Desktop took for
- * stopped when Stop was pressed is shown running at once, not at the session's next change.
+ * Answers Desktop. After anything but a task's end the rows still running are listed again, so the row Desktop took
+ * for stopped when Stop was pressed or answered is shown running at once, not at the session's next change.
  */
 function answerStop(state: AcpSessionState, ask: StopAsk | RowStop, verdict: StopVerdict): void {
   const reply = stopReplyOf(ask.requestId, verdict, ask.taskId ?? ask.rowId);
   state.deps.writeLine(reply.frame);
-  if (reply.kind !== "ok" && isRowStop(ask) && state.live === ask.live) {
+  if (verdict.outcome !== "stopped" && isRowStop(ask) && state.live === ask.live) {
     ask.live.drawer.relistBackgroundTasks();
   }
   noteStop(state, ask, {

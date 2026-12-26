@@ -268,10 +268,12 @@ interface AcpSessionEdges extends PeerEdges {
    */
   readonly stopSettleMs?: number | undefined;
   /**
-   * How long (ms) a subagent stop whose cancel was sent waits for `agy` to tell that subagent's end before it answers
-   * that the end is not confirmed (`acp-session-stop.service.ts`).
+   * How long (ms) a subagent stop waits for the subagent to end at its next step, before `agy`'s model is told to end
+   * it (`acp-subagent-end.service.ts`), and a stop only `agy` can make for its task to end.
    */
   readonly stopConfirmMs?: number | undefined;
+  /** How long (ms) `agy`'s model may take to end a stopped subagent before its process is ended, or the person asked. */
+  readonly subagentKillMs?: number | undefined;
 }
 
 export type {

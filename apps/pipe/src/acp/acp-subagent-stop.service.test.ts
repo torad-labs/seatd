@@ -10,7 +10,7 @@ import {
 } from "./_acp-fake.ts";
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeSubagentWatch, type FakeSubagentControl } from "./_acp-fake-stores.ts";
-import { STOP_NOT_CONFIRMED, UNCONFIRMED_AT_ONCE_MS } from "./_acp-stop-connection-scene.ts";
+import { UNCONFIRMED_AT_ONCE_MS } from "./_acp-stop-connection-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord, SubagentWatchPort } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
@@ -21,13 +21,11 @@ import type { AgyNews } from "./agy-connection.types.ts";
 /*
  * Desktop's `stop_task` of a subagent `agy` has spawned but not yet named the conversation of. Nothing can be
  * cancelled until the conversation is known, so the stop is made only when it is. Once nothing looks for it any more the
- * stop is answered as waiting for `agy` to name it, and is kept until it does or the subagent ends. A cancel that was sent is still only a request: with no end told by `agy` the stop says it
- * is not confirmed (`acp-session-stop-subagent.service.test.ts` holds what follows a cancel).
+ * stop is answered with the row listed as running, and is kept until `agy` names it or the subagent ends. A cancel that
+ * was sent is still only a request (`acp-session-stop-subagent.service.test.ts` holds what follows a cancel).
  */
 
 const SUB_CONVERSATION = "11111111-1111-4111-8111-111111111111";
-
-const WAITING = "stop_task: agy has not named this subagent yet, and it is stopped as soon as agy does";
 
 /** `agy` answers the spawn before it names the conversation the subagent runs in. */
 const SPAWN_ANSWERED = updateOf({
@@ -137,7 +135,7 @@ test("a transcript match cannot authorize a pending stop; an acknowledgement fro
 
   subWatch.discover("sub-early", "22222222-2222-4222-8222-222222222222");
   expect(cancels()).toEqual([]);
-  expect(findControlReply(harness.emitted, "stop-early")).toMatchObject({ response: { subtype: "error" } });
+  expect(findControlReply(harness.emitted, "stop-early")).toMatchObject({ response: { subtype: "success" } });
   agy.emit(
     updateOf({
       sessionUpdate: "tool_call_update",
@@ -174,7 +172,7 @@ test("a transcript match cannot authorize a pending stop; an acknowledgement fro
   await waitUntil(() => findControlReply(harness.emitted, "stop-bound") !== undefined);
   expect(new Set(cancels())).toEqual(new Set([SUB_CONVERSATION]));
   expect(findControlReply(harness.emitted, "stop-bound")).toMatchObject({
-    response: { subtype: "error", error: STOP_NOT_CONFIRMED },
+    response: { subtype: "success" },
   });
   expect(stoppedTasks(harness.emitted, "sub-early")).toEqual([]);
   await end();
@@ -189,7 +187,7 @@ test.each([true, false])(
     await waitUntil(() => findControlReply(harness.emitted, "stop-early") !== undefined);
 
     expect(findControlReply(harness.emitted, "stop-early")).toMatchObject({
-      response: { subtype: "error", error: WAITING },
+      response: { subtype: "success" },
     });
     expect(cancels()).toEqual([]);
     expect(stoppedTasks(harness.emitted, "sub-early")).toEqual([]);
@@ -212,7 +210,7 @@ test("a subagent whose call fails in the update that names its conversation is n
   await waitUntil(() => findControlReply(harness.emitted, "stop-early") !== undefined);
 
   expect(findControlReply(harness.emitted, "stop-early")).toMatchObject({
-    response: { subtype: "error", error: "stop_task: the subagent is no longer running" },
+    response: { subtype: "success" },
   });
   expect(cancels()).toEqual([]);
   expect(stoppedTasks(harness.emitted, "sub-early")).toEqual(["failed"]);
@@ -226,7 +224,7 @@ test("a stop asked once nothing looks for the subagent's conversation any more i
   await waitUntil(() => findControlReply(harness.emitted, "stop-late") !== undefined);
 
   expect(findControlReply(harness.emitted, "stop-late")).toMatchObject({
-    response: { subtype: "error", error: WAITING },
+    response: { subtype: "success" },
   });
   expect(cancels()).toEqual([]);
   await end();
@@ -253,7 +251,7 @@ test("a subagent whose conversation search gave up is still running: its watcher
   stop("stop-late-named");
   await waitUntil(() => findControlReply(harness.emitted, "stop-late-named") !== undefined);
   expect(findControlReply(harness.emitted, "stop-late-named")).toMatchObject({
-    response: { subtype: "error", error: STOP_NOT_CONFIRMED },
+    response: { subtype: "success" },
   });
   expect(new Set(cancels())).toEqual(new Set([SUB_CONVERSATION]));
   expect(stoppedTasks(harness.emitted, "sub-early")).not.toContain("completed");
@@ -273,7 +271,7 @@ test("where no agy file can be found, a stop for a subagent no one names is answ
   const answers = harness.emitted.filter((line) => findControlReply([line], "stop-early") !== undefined);
   expect(answers).toHaveLength(1);
   expect(findControlReply(harness.emitted, "stop-early")).toMatchObject({
-    response: { subtype: "error", error: WAITING },
+    response: { subtype: "success" },
   });
   expect(cancels()).toEqual([]);
 });
