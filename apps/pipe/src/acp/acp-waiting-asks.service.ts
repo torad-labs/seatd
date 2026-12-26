@@ -55,4 +55,4 @@ function refuseHeld(state: AcpSessionState, isRefused: (ask: WaitingAsk) => bool
   return refused.length > 0;
 }
 
-export { askAllHeld, askHeld, holdAsk, refuseHeld, UNANSWERED };
+export { askAllHeld, askHeld, holdAsk, isTurnStopped, refuseHeld, UNANSWERED };

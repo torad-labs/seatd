@@ -3,7 +3,7 @@ import { openCard } from "./acp-card-close.service.ts";
 import { permissionInputKey } from "./acp-card-decision.policy.ts";
 import { canUseToolRequest } from "./acp-control-frames.policy.ts";
 import { DESKTOP_REFUSED } from "./acp-desktop-approval.service.ts";
-import { checkWithDesktop, desktopServerOf } from "./acp-desktop-check.service.ts";
+import { checkWithDesktop, desktopServerOf, endHookCalls } from "./acp-desktop-check.service.ts";
 import { desktopCallKey } from "./acp-desktop-grants.service.ts";
 import { type HookVerdict, NO_VERDICT } from "./acp-desktop-hooks.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
@@ -160,6 +160,7 @@ function handlePermissionRequest(state: AcpSessionState, live: LiveSession, ask:
 function isHeld(state: AcpSessionState, live: LiveSession, ask: AgyAsk): boolean {
   return holdAsk(state, {
     callId: ask.id,
+    isSubagents: ask.subagent !== undefined,
     ask: (): void => handlePermissionRequest(state, live, ask),
     refuse: (): void => live.connection.refuse(ask.id, UNANSWERED),
   });
@@ -167,7 +168,8 @@ function isHeld(state: AcpSessionState, live: LiveSession, ask: AgyAsk): boolean
 
 /**
  * Asks Desktop's own check about a call of a tool Desktop serves, and decides the call by it. `agy` waits meanwhile, and
- * the ask can end first as any that waits does: `agy` withdraws it, or the turn or the session ends.
+ * the ask can end first as any that waits does: `agy` withdraws it, the turn is stopped, or the session ends. The end of
+ * a turn does not end a subagent's, which works on past it.
  */
 function checkThenDecide(
   state: AcpSessionState,
@@ -185,11 +187,13 @@ function checkThenDecide(
   }
   const waiting: WaitingAsk = {
     callId: ask.id,
+    isSubagents: ask.subagent !== undefined,
     // A turn's end that was being written is done; Desktop's check is not.
     ask: (): void => {
       state.waitingAsks.add(waiting);
     },
     refuse: (): void => {
+      endHookCalls(state, toolUseId);
       live.drawer.noteLeaveRefused(toolUseId);
       live.connection.refuse(ask.id, UNANSWERED);
     },
@@ -228,12 +232,13 @@ function decide(state: AcpSessionState, live: LiveSession, asked: Asked, desktop
     }
     return;
   }
-  if (own === "allow" && desktop !== undefined && state.isTurnRunning) {
+  if (own === "allow" && desktop !== undefined) {
     state.desktopGrants.bank({
       callKey: desktopCallKey(card.name, card.input),
       toolUseId: desktop.toolUseId,
       callId: ask.id,
       input: checked.input,
+      isSubagents: ask.subagent !== undefined,
     });
   }
   answerItself(live, ask, own);

@@ -63,11 +63,11 @@ async function recoverFailedAction(
 }
 
 /**
- * A card `agy` opened between turns since the drain began: no one can answer it once Desktop's input is closed, so
- * the drain goes round again and refuses it, as it refused those open when it began.
+ * A card or a check of Desktop's that `agy`'s call opened between turns since the drain began: no one can answer it once
+ * Desktop's input is closed, so the drain goes round again and refuses it, as it refused those open when it began.
  */
 function isCardOpenBetweenTurns(state: AcpSessionState): boolean {
-  return !state.isTurnRunning && state.pendingPermissions.size > 0;
+  return !state.isTurnRunning && (state.pendingPermissions.size > 0 || state.pendingHookCalls.size > 0);
 }
 
 async function drainBeforeClose(
@@ -81,7 +81,7 @@ async function drainBeforeClose(
   // close, holds no message waiting behind it (`nextRunnableActionIndex`), nor a mode change waiting behind that
   // message, which an admission may wait for; `agy` is told no, as the close would.
   if (!state.isTurnRunning) {
-    dropCards(state);
+    dropCards(state, "all-over");
     state.kickActions();
   }
   const { admitting } = state.hookState;
@@ -182,7 +182,7 @@ async function closeAcpSession(
   runCloseStep(log, "end steerable turn", (): void => endSteerableTurn(state));
   runCloseStep(log, "settle pending MCP calls", (): void => settlePendingMcpCalls(state));
   runCloseStep(log, "drop pending permissions", (): void => {
-    dropPendingPermissions(state);
+    dropPendingPermissions(state, "all-over");
     tellSessionState(state);
   });
   runCloseStep(log, "close SDK bridge", (): void => closeSdkBridge(state));

@@ -149,4 +149,4 @@ function refusalWordsOf(outcome: Exclude<CardOutcome, { kind: "approved" }>): st
 }
 
 export type { CancelledBy, CardCall, CardOutcome, CardOwner };
-export { cardOutcomeOf, permissionInputKey, refusalWordsOf };
+export { cardOutcomeOf, nonEmpty, permissionInputKey, refusalWordsOf };

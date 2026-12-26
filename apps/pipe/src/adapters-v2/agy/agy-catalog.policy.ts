@@ -56,6 +56,7 @@ const AGY_CATALOG: AdapterCatalog = {
       required: ["id", "callback", "call", "input"],
       properties: { id: TEXT, callback: TEXT, call: TEXT, input: { type: "object" } },
     },
+    hookCancelled: { type: "object", required: ["id"], properties: { id: TEXT } },
     sessionReply: {
       type: "object",
       required: ["action", "name", "status"],

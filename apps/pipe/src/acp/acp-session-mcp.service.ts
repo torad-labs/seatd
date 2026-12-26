@@ -31,6 +31,7 @@ import type { Handoff } from "./acp-open-handoff.policy.ts";
 import type { OwnedSchedules } from "./acp-owned-schedules.service.ts";
 import type { PermissionScope } from "./acp-permission-scope.policy.ts";
 import type {
+  PendingHookCall,
   PendingMcpCall,
   PendingPermission,
   RelayedListing,
@@ -78,8 +79,8 @@ interface AcpSessionState {
   launchPlaces?: readonly string[] | undefined;
   /** The PreToolUse hooks Desktop registered at its last `initialize` (`acp-desktop-check.service.ts`). */
   desktopHooks: readonly DesktopHook[];
-  /** The hook calls Desktop has not answered yet, by request id, each with what takes its answer. */
-  readonly pendingHookCalls: Map<string, (response: JsonRecord) => void>;
+  /** The hook calls Desktop has not answered yet, by request id. */
+  readonly pendingHookCalls: Map<string, PendingHookCall>;
   readonly pendingMcpCalls: Map<string, PendingMcpCall>;
   readonly sdkManifests: Map<string, SdkMcpManifest>;
   previousSdkManifests?: ReadonlyMap<string, SdkMcpManifest> | undefined;
