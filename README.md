@@ -257,6 +257,10 @@ The [wiki](wiki/Home.md) has task-oriented pages:
 - [Desktop pipe seats](wiki/Desktop-Pipe-Seats.md): making Claude Desktop sessions into seats
 - [Troubleshooting](wiki/Troubleshooting.md) and [FAQ](wiki/FAQ.md)
 
+With a supporting daemon, `seatd-pipe` protects launch reports, input retrieval and metering independently of
+the program's seat token. See [launcher control](docs/architecture.md#launcher-control) for reconnect behavior
+and legacy compatibility.
+
 ## Contributing, security and license
 
 - **Contributing:** see [CONTRIBUTING.md](https://github.com/torad-labs/seatd/blob/main/CONTRIBUTING.md). To develop

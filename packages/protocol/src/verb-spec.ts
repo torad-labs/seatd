@@ -18,6 +18,7 @@ export type VerbAccess =
   | { readonly callers: "hostOnly"; readonly attach: "never"; readonly web: "never" }
   | {
       readonly callers: "everyone";
+      readonly launcher?: "register" | "report" | "input";
       readonly attach: "ownSeat" | "never";
       readonly web: "watch" | "control" | "never";
     };

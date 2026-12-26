@@ -1,3 +1,4 @@
+import type { SocketPeer } from "@seatd/host/socket-peer.port";
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { Result } from "#kernel/result.ts";
 
@@ -15,6 +16,9 @@ export interface ListenRefusal {
  * which destroys the connection (`server/SocketServer.kt:293-299`).
  */
 export interface Transport {
+  readonly connector?: SocketPeer;
+  readonly challenge?: string;
+  inspect?(): SocketPeer;
   write(bytes: Uint8Array): number;
   /** No more frames will be written. Pending bytes flush first. */
   end(): void;

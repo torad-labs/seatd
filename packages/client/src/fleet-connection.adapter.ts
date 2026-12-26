@@ -51,6 +51,7 @@ function socketPathIn(root: string): string {
  * names disagree, or why the token could not be read, and never what the token was.
  */
 async function connectToDaemon(input: {
+  readonly launcherKey?: string | undefined;
   readonly env: Environment;
   readonly rootFlag: string | undefined;
   /** Optional absolute performance.now() deadline for the command opening this connection. */
@@ -79,7 +80,12 @@ async function connectToDaemon(input: {
     const remaining = Math.ceil(input.deadlineMs - performance.now());
     handshakeTimeoutMs = Math.min(handshakeTimeoutMs, Math.max(1, remaining));
   }
-  const connected = await createSeatdClient({ socketPath: socketPathIn(root), token, handshakeTimeoutMs });
+  const connected = await createSeatdClient({
+    socketPath: socketPathIn(root),
+    token,
+    handshakeTimeoutMs,
+    launcherKey: input.launcherKey,
+  });
   if (connected.ok) {
     return ok(connected.value);
   }

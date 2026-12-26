@@ -157,6 +157,11 @@ data, not the safety of its code. Replay runs pinned decisions, and live runs al
 execute activities, under the coordinator's user. Pinning, launch profiles and
 deadlines are not a code sandbox. Only run plans and executable adapters you trust.
 
+The stock pipe launcher negotiates authenticated control with a supporting daemon. Its key is separate from the
+seat token. Keep the database and its companions private: they contain the launch bindings needed after restart.
+A transferred connection and a seat token are insufficient for control of a protected pipe. Legacy connections
+do not provide that guarantee for legacy launches.
+
 ### Seat identity is daemon-controlled
 
 The daemon alone sets a seat's identity in its environment (`SEATD_SEAT` and

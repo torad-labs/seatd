@@ -55,6 +55,7 @@ function refuseToken(
   ctx.steer.feed({ kind: "tokenFrame", outcome: { kind: "refused", refusal } });
 }
 
+const LAUNCH_KEY = /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/u;
 function handleTokenFrame(ctx: ConnectionContext, payload: JsonValue): void {
   const token = textFieldOf(payload, "token");
   if (token === undefined) {
@@ -70,6 +71,11 @@ function handleTokenFrame(ctx: ConnectionContext, payload: JsonValue): void {
   if (!ctx.host.bindSession({ token, principal, control: ctx.control })) {
     refuseToken(ctx, "alreadyConnected", "alreadyConnected");
     return;
+  }
+  const launcherKey = textFieldOf(payload, "launcherKey");
+  if (launcherKey !== undefined && LAUNCH_KEY.test(launcherKey)) {
+    ctx.launcherKey = launcherKey;
+    ctx.launcherChallenge = ctx.transport.challenge;
   }
   ctx.principal = principal;
   ctx.boundToken = token;

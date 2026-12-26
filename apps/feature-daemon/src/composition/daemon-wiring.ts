@@ -1,3 +1,5 @@
+import { darwinPeerInspector } from "@seatd/host/darwin/socket-peer.adapter";
+import { linuxPeerInspector } from "@seatd/host/linux/socket-peer.adapter";
 import type { HeldLease, LeaseRefused, SocketLease } from "@seatd/host/socket-lease.port";
 import type { DaemonBuilds } from "@seatd/protocol/verb-builds";
 import { sealSocketFile } from "#adapters/host-files/socket-file.adapter.ts";
@@ -246,8 +248,13 @@ export function buildServer(deps: ServerWiringDeps, stack: AsyncDisposableStack)
     throw new Error(`the configured extensions name verbs the daemon already serves: ${clashing.join(", ")}`);
   }
   const server = createServer({
-    listener: createUnixSocketListener({ seal: sealSocketFile }),
-    features,
+    listener: createUnixSocketListener({
+      seal: sealSocketFile,
+      inspect: { linux: linuxPeerInspector, darwin: darwinPeerInspector }[base.host.platform](
+        base.host.facts,
+      ),
+    }),
+    features: { ...features, launchControl: { bindings: base.storage.launchers, facts: base.host.facts } },
     clock: base.clock,
     logger: base.logger,
   });

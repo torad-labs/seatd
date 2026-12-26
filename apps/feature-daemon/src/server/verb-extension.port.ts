@@ -28,6 +28,7 @@ export interface VerbExtension {
  * of the protocol's table, never forwards one.
  */
 export interface ExtensionAccess {
+  readonly launcher?: "meter";
   readonly callers: VerbAccess["callers"] | "seatOnly";
   readonly attach: "never";
 }

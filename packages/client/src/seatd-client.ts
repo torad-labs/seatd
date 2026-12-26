@@ -139,6 +139,7 @@ export async function createSeatdClient(
   const opened = await openSeatdConnection({
     socketPath: options.socketPath,
     token: options.token,
+    launcherKey: options.launcherKey,
     handshakeTimeoutMs: options.handshakeTimeoutMs ?? HANDSHAKE_TIMEOUT_MS,
     replyTimeoutMs: options.replyTimeoutMs ?? REPLY_TIMEOUT_MS,
   });

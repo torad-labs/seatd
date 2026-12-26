@@ -8,6 +8,7 @@ import { releaseAttribution } from "./connection-release.service.ts";
 import { precheckVerb } from "./dispatch.service.ts";
 import type { DispatchOutcome } from "./dispatch-outcome.types.ts";
 import { textFieldOf } from "./frame-fields.policy.ts";
+import { dispatchWithLauncher, publicArguments } from "./launcher-control.service.ts";
 import { batchOutbound, enqueueFrame, enqueueHandedReply } from "./outbound-queue.service.ts";
 import { dropStreamsPast } from "./stream-registry.service.ts";
 import { type StreamOutcome, startStreamFlow } from "./stream-start.service.ts";
@@ -163,7 +164,7 @@ function buildPending(ctx: ConnectionContext, payload: JsonValue): PendingEntry 
     verb,
     verbName: verb,
     args,
-    failure: precheckVerb({ features: ctx.features, principal: self, verb, args }),
+    failure: precheckVerb({ features: ctx.features, principal: self, verb, args: publicArguments(args) }),
   };
 }
 
@@ -286,7 +287,7 @@ export async function runActiveVerb(ctx: ConnectionContext, isStreamVerb: boolea
   }
   let outcome: DispatchOutcome;
   try {
-    outcome = await ctx.dispatcher.execute({
+    outcome = await dispatchWithLauncher(ctx, {
       principal: self,
       verb: entry.verbName,
       args: entry.args,

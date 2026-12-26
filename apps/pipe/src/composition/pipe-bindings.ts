@@ -1,6 +1,7 @@
 import { describeConnectionFailure } from "@seatd/client/connection-failure";
 import { connectToDaemon } from "@seatd/client/fleet-connection";
 import type { SeatdClient } from "@seatd/client/seatd-client";
+import { privateKeyText } from "@seatd/host/private-channel";
 import { err, type Result } from "@seatd/protocol/protocol-result";
 import type { Environment } from "@seatd/protocol/variable-names";
 import { controlCancelRequest, controlError, controlOk } from "../acp/acp-control-frames.policy.ts";
@@ -13,17 +14,21 @@ import { hasTranscript, sessionIdOfPid } from "../acp/acp-session-lookup.adapter
 import { runSyncAgy } from "../acp/agy-mirror.adapter.ts";
 import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.ts";
 import { runCodex } from "../codex/codex-process.adapter.ts";
+import { launcherConnections } from "../pipe/launcher-channel.service.ts";
 import type { PipeCommandBindings } from "../pipe/pipe-launch.port.ts";
 import { hostWatchesSeeWrites } from "./platform.ts";
+
+const bindLauncher = launcherConnections();
 
 /** The shared connection (@seatd/client), its failure said in the one line the launcher logs. */
 async function connectForPipe(input: {
   readonly env: Environment;
   readonly rootFlag: string | undefined;
 }): Promise<Result<SeatdClient, { readonly reason: string }>> {
-  const connected = await connectToDaemon(input);
+  const initial = privateKeyText();
+  const connected = await connectToDaemon({ ...input, launcherKey: initial });
   if (connected.ok) {
-    return connected;
+    return { ok: true, value: bindLauncher(connected.value, initial) };
   }
   return err({ reason: describeConnectionFailure(connected.error) });
 }

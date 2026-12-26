@@ -72,11 +72,12 @@ export function buildErrorFrame(failure: WireFailure): JsonObject {
 }
 
 /** The reply to the token frame (`server/SocketServer.kt:460-470`). */
-export function buildHelloFrame(capabilities?: readonly string[]): JsonObject {
+export function buildHelloFrame(capabilities?: readonly string[], launcherChallenge?: string): JsonObject {
   const hello: HelloResult = buildHelloResult(capabilities);
   return {
     ok: true,
     result: {
+      ...(launcherChallenge !== undefined && { launcherChallenge }),
       authenticated: hello.authenticated,
       protocolVersion: hello.protocolVersion,
       capabilities: hello.capabilities,

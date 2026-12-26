@@ -61,6 +61,9 @@ export function readHelloResult(result: JsonValue): ParseResult<HelloMessage> {
   }
   return ok({
     isAuthenticated: true,
+    ...(typeof shape.value.launcherChallenge === "string" && {
+      launcherChallenge: shape.value.launcherChallenge,
+    }),
     protocolVersion: PROTOCOL_VERSION_1,
     capabilities,
     writeEncodings: writeEncodingsOf(shape.value),

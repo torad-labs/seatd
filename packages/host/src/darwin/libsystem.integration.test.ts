@@ -1,6 +1,7 @@
+import { test as layoutTest } from "bun:test";
 import { closeSync, mkdtempSync, openSync, rmSync, writeSync } from "node:fs";
 import { describe, expect, test } from "../_darwin-tests.ts";
-import { fullFsync, sysctlByName } from "./libsystem.ts";
+import { fullFsync, peerVersionStatus, sysctlByName } from "./libsystem.ts";
 
 /* What the table's signatures must get right on a real Mac: a value read through a pointer, and errno after a failure. */
 
@@ -40,4 +41,14 @@ describe("libSystem, as the darwin adapters call it", () => {
     }
     expect(fullFsync(NO_DESCRIPTOR)).toEqual({ ok: false, error: EBADF });
   });
+});
+
+layoutTest("an audit token cannot identify a reused PID or an incomplete process record", () => {
+  const token = new Uint32Array([0, 0, 0, 0, 0, 1, 0, 1]);
+  const record = new Uint32Array([0, 0, 0, 0, 0, 0, 0, 0, 1]);
+  const bytes = new Uint8Array(record.buffer);
+  expect(peerVersionStatus(token, bytes)).toBe("live");
+  expect(peerVersionStatus(token, bytes.subarray(0, -1))).toBe("numeric");
+  record[8] = 0;
+  expect(peerVersionStatus(token, bytes)).toBe("exited");
 });
