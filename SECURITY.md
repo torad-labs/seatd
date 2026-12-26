@@ -406,3 +406,17 @@ Program observation grants name one run, subscriber revision, reader role and ex
 Treat annotation addresses, operation names and keys as visible metadata. Keep secrets out
 of them. Only the host installs or revokes grants and supplies auxiliary evidence. A policy
 role receives a projected menu and an acknowledgement, not the underlying effect payload.
+
+### Confined transforms
+
+A confined transform is a separate Core WebAssembly workload, not a label applied to a native
+process. The trusted receiver and adapter are part of the host. Only the fixed memory import is
+provided to guest code. No WASI, process, network, filesystem, environment, shared memory or host
+function is linked. The guest receives only the public subject. Do not place credentials in that
+subject. The trusted VM runner uses an empty environment and a bounded lifetime. The security
+boundary depends on the WebAssembly implementation; use a patched Bun distribution.
+
+Module validation, capability checks and signature linking precede delivery. A missing or
+incompatible provider does not select native execution. Only the broker can commit an artifact.
+Its receipt proves storage, never correctness. Treat the contents as untrusted. This does not
+sandbox native terminals, authoring code, approved adapters, or other workflow activities.

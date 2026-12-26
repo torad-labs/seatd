@@ -1436,3 +1436,13 @@ A shadow answer has its own record and never changes the operational cut.
 Observers pull from the reaction journal and a separate host annotation stream. Annotation
 ordinals and reaction revisions define a total order per run. Advancing a reader records its
 delivery frontier only; acknowledgement is separate. Neither path invokes a reducer.
+
+### Confined application admission
+
+The managed receiver starts a separate VM with private pipes and no ambient guest imports.
+After the runner verifies the pinned bytes and links the narrow memory ABI, it acknowledges
+the provider version. The broker binds delivery to the admitted operation and launch.
+An immediate transaction records the claim; a second checks that the same grant, attempt,
+binding and sent request are still current and commits the artifact with its receipt.
+Revocation prevents new claims and completion of outstanding writes. A committed receipt
+can be read by its original operation even when the launcher's last reply was lost.

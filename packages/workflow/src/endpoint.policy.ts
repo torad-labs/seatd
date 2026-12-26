@@ -3,6 +3,38 @@ import type { CheckObjective, Endpoint, EndpointTemplate } from "./program.types
 import { named } from "./requirements.policy.ts";
 import { isRecord, text } from "./schema.policy.ts";
 
+const confined = "seatd:confined";
+const moduleHex = /^(?:[0-9a-f]{2})+$/u;
+const moduleLimit = 32_768;
+
+interface ConfinedInput {
+  readonly id: string;
+  readonly bytes: Uint8Array;
+  readonly cleanupMs: number;
+}
+
+/** Pin bytes as inert data. Only the managed receiver can admit a module against the ABI. */
+function pinConfined({ id, bytes, cleanupMs }: ConfinedInput): Endpoint {
+  if (!(named(id) && Number.isSafeInteger(cleanupMs) && cleanupMs > 0)) {
+    throw new Error("Expected a named confined endpoint and bounded cleanup");
+  }
+  if (!(bytes instanceof Uint8Array) || bytes.length === 0 || bytes.length > moduleLimit) {
+    throw new Error("Expected 1 to 32768 module bytes");
+  }
+  const snapshot = new Uint8Array(bytes);
+  return {
+    template: { id, cwd: "/", workspace: "isolated", argv: [confined], adapter: confined },
+    catalog: { adapter: confined, revision: "1" },
+    actions: ["transform"],
+    cleanupMs,
+    confinement: {
+      provider: "wasm-v1",
+      hex: snapshot.toHex(),
+      digest: Bun.CryptoHasher.hash("sha256", snapshot, "hex"),
+    },
+  };
+}
+
 function fields(value: unknown, keys: readonly string[]): void {
   if (
     !isRecord(value) ||
@@ -40,7 +72,23 @@ function launch(template: EndpointTemplate): EndpointTemplate {
 }
 
 function pin(value: Endpoint, timeoutMs: number): Endpoint {
-  fields(value, ["template", "catalog", "actions", "cleanupMs"]);
+  const keys = ["template", "catalog", "actions", "cleanupMs"];
+  if (value.confinement !== undefined) {
+    keys.push("confinement");
+  }
+  fields(value, keys);
+  const base = pinLaunch(value, timeoutMs);
+  if (value.confinement !== undefined) {
+    return pinModule(base, value.confinement);
+  }
+  const { template, catalog } = base;
+  if (template.argv[0] === confined || template.adapter === confined || catalog.adapter === confined) {
+    throw new Error("Reserved endpoint requires confinement");
+  }
+  return base;
+}
+
+function pinLaunch(value: Endpoint, timeoutMs: number): Endpoint {
   const { catalog, actions, cleanupMs } = value;
   const template = launch(value.template);
   fields(catalog, ["adapter", "revision"]);
@@ -61,6 +109,26 @@ function pin(value: Endpoint, timeoutMs: number): Endpoint {
   return { template, catalog: { adapter, revision }, actions: actions.toSorted(), cleanupMs };
 }
 
+function pinModule(base: Endpoint, confinement: NonNullable<Endpoint["confinement"]>): Endpoint {
+  fields(confinement, ["provider", "hex", "digest"]);
+  const { provider, hex, digest } = confinement;
+  if (
+    provider !== "wasm-v1" ||
+    typeof digest !== "string" ||
+    typeof hex !== "string" ||
+    hex.length > moduleLimit * 2 ||
+    !moduleHex.test(hex)
+  ) {
+    throw new Error("Expected a bounded lowercase wasm-v1 module");
+  }
+  const { template, cleanupMs } = base;
+  const pinned = pinConfined({ id: template.id, bytes: Uint8Array.fromHex(hex), cleanupMs });
+  if (JSON.stringify(pinned) !== JSON.stringify({ ...base, confinement: { provider, hex, digest } })) {
+    throw new Error("Confined launch or module digest changed");
+  }
+  return pinned;
+}
+
 function matchEndpoint(endpoint: Endpoint, declared: Endpoint, objective: CheckObjective): void {
   const aliases = new Set((objective.routes ?? []).map((route) => route.redirect));
   const original = { ...endpoint, actions: endpoint.actions.filter((action) => !aliases.has(action)) };
@@ -70,22 +138,7 @@ function matchEndpoint(endpoint: Endpoint, declared: Endpoint, objective: CheckO
   }
 }
 
-/** Only the independently admitted objective can authorize an executable and its ordinary actions. */
-function endpointFor(
-  objective: CheckObjective,
-  requests: ReadonlySet<string>,
-  declared?: Endpoint,
-): Endpoint | undefined {
-  if (objective.endpoint === undefined) {
-    if (declared !== undefined) {
-      throw new Error("Supply the endpoint in the independent objective");
-    }
-    return undefined;
-  }
-  const endpoint = pin(objective.endpoint, objective.timeoutMs);
-  if (declared !== undefined) {
-    matchEndpoint(endpoint, declared, objective);
-  }
+function requireActions(endpoint: Endpoint, objective: CheckObjective, requests: ReadonlySet<string>): void {
   const required = new Set(requests);
   for (const duty of objective.duties ?? []) {
     required.add(duty.action);
@@ -103,7 +156,33 @@ function endpointFor(
   if (required.size !== endpoint.actions.length) {
     throw new Error(`${endpoint.template.id}: unused endpoint actions`);
   }
+}
+
+/** Only the independently admitted objective can authorize an executable and its ordinary actions. */
+function endpointFor(
+  objective: CheckObjective,
+  requests: ReadonlySet<string>,
+  declared?: Endpoint,
+): Endpoint | undefined {
+  if (objective.endpoint === undefined) {
+    if (declared !== undefined) {
+      throw new Error("Supply the endpoint in the independent objective");
+    }
+    return undefined;
+  }
+  const endpoint = pin(objective.endpoint, objective.timeoutMs);
+  if (endpoint.confinement) {
+    fields(objective, ["action", "timeoutMs", "endpoint"]);
+    if (objective.action !== "transform") {
+      throw new Error("Confined endpoints only accept transform");
+    }
+  }
+  if (declared !== undefined) {
+    matchEndpoint(endpoint, declared, objective);
+  }
+  requireActions(endpoint, objective, requests);
   return endpoint;
 }
 
-export { endpointFor };
+export type { ConfinedInput };
+export { endpointFor, pinConfined };

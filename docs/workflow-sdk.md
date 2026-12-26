@@ -714,3 +714,20 @@ Host routes can prohibit an action or redirect an intermediate request to a comp
 declared binding. A prohibition wins over a redirect. A final proof or settlement cannot be
 substituted. Rebuild with the independent objective to change versions. This version is
 for standalone programs, not a child or a batch template.
+
+## Confined transforms
+
+Use a version 6 objective with the single action `transform` and no additional duties.
+Supply `endpoint: confinedEndpoint({id, bytes, cleanupMs})` from
+`@seatd/workflow/reactions`. The host pins up to 32 KiB of Core WebAssembly in the plan.
+Use the scoped managed service, not a local outbox. A parent can offer this objective at an
+extension port and check the artifact independently.
+
+The guest imports only `seatd.memory` (one page, maximum one), exports only
+`transform(i32) -> i32`, and has no start function or tables. Read the supplied number
+of UTF-8 bytes at offset zero. Return the byte count for UTF-8 output at the same offset.
+Each direction is limited to 4096 bytes. The VM and its memory are single use.
+
+Read the artifact ID, content and digest in the authenticated host’s show response. For a child, use links on the parent after the port has returned.
+Cancellation fences writes before retirement. An interrupted claim without a committed
+artifact is quarantined; recovery never transforms the subject a second time.

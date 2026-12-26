@@ -105,7 +105,13 @@ class Attachments {
   async submit(command: LinkCommand, actor: string): Promise<unknown> {
     const { action, id, port } = command;
     if (action === "links" && actor === "host") {
-      return this.links.list(id).map(summary);
+      return this.links.list(id).map((entry) => {
+        const description = summary(entry);
+        if (entry.state === "returned" && entry.plan.endpoint?.confinement) {
+          return { ...description, artifact: this.rows.broker.artifact(entry.child) };
+        }
+        return description;
+      });
     }
     const link = this.links.apply(command, actor);
     if (link.state === "running" && action === "trigger") {

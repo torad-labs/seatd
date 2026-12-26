@@ -4,10 +4,12 @@ import {
   type ManagedLaunch,
 } from "@seatd/protocol/managed-pipes";
 import type { Endpoint } from "@seatd/workflow/reactions";
+import { launchTemplate } from "./confined.adapter.ts";
 import { active, archiveAssignment, verifyAssignment } from "./endpoint-assignment.adapter.ts";
 import { payloadOf } from "./endpoint-evidence.policy.ts";
 import { catalog, Recording, reconcile } from "./endpoint-recording.adapter.ts";
 import { changed, checkTime, type Limit } from "./endpoint-wait.adapter.ts";
+import type { Live } from "./lifetime.types.ts";
 import { command, DaemonRefusal } from "./managed.adapter.ts";
 import type { Binding, Receipt, Request } from "./reactions.policy.ts";
 import type { Checker } from "./reactions.service.ts";
@@ -17,15 +19,6 @@ interface Spec {
   readonly key: string;
   readonly endpoint: Endpoint;
   readonly deadline: number;
-}
-
-interface Live {
-  readonly binding: Binding;
-  readonly source: string;
-  readonly child: number;
-  readonly attempt: number;
-  readonly episode: string;
-  readonly seat: string;
 }
 
 const SEAT_LENGTH = 16;
@@ -80,7 +73,7 @@ function ready(spec: Spec, row: ManagedLaunch): Omit<Live, "attempt"> {
 
 async function openEndpoint(root: string, spec: Spec, signal: AbortSignal): Promise<Live> {
   const { id, bundle, seat, session, launchKey } = identities(spec);
-  const { template } = spec.endpoint;
+  const template = launchTemplate(root, launchKey, spec.endpoint);
   const limit = { deadline: spec.deadline, signal };
   checkTime(limit);
   const reservation = await command(root, { op: "reserve", bundle, ids: [id] });
@@ -279,5 +272,6 @@ async function retireEndpoint(root: string, spec: Spec, signal: AbortSignal): Pr
   }
 }
 
-export type { Live, Spec };
+export type { Live } from "./lifetime.types.ts";
+export type { Spec };
 export { endpointChecker, openEndpoint, retireEndpoint };

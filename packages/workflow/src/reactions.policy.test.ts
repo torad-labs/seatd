@@ -4,6 +4,7 @@ import {
   type CheckObjective,
   compileProgram,
   compileReactions,
+  confinedEndpoint,
   type Endpoint,
   type Subscription,
   verifyBatch,
@@ -109,16 +110,20 @@ test("reject malformed launches, unbounded cleanup and missing or excess action 
   }
 });
 
-test("cleanup duties also need action coverage; ordinary requests cannot claim control actions", () => {
-  const duties = [{ id: "receipt", action: "archive", after: [] }];
-  expect(() => compileProgram(source, { ...objective, duties, endpoint })).toThrow("archive");
-  const rules: Subscription[] = [
-    { id: "start", when: "program.started", intent: "interrupt" },
+function checkRules(action: string): Subscription[] {
+  return [
+    { id: "start", when: "program.started", intent: action },
     { id: "ok", when: "check.passed", intent: "success" },
     { id: "bad", when: "check.failed", intent: "failure" },
     { id: "lost", when: "check.unknown", intent: "uncertain" },
     { id: "late", when: "check.expired", intent: "expired" },
   ];
+}
+
+test("cleanup duties also need action coverage; ordinary requests cannot claim control actions", () => {
+  const duties = [{ id: "receipt", action: "archive", after: [] }];
+  expect(() => compileProgram(source, { ...objective, duties, endpoint })).toThrow("archive");
+  const rules = checkRules("interrupt");
   const goal = { action: "interrupt", timeoutMs: 1000, endpoint: { ...endpoint, actions: ["interrupt"] } };
   expect(() => compileReactions("control", rules, { objective: goal })).toThrow("reserved");
 });
@@ -136,4 +141,27 @@ test("reserve the full contract for every slot, not just concurrent slots", () =
   };
   expect(verifyBatch(plan, batch)).toEqual(batch);
   expect(() => verifyBatch(plan, { ...batch, maxActions: 3 })).toThrow("4 actions");
+});
+
+test("module size is bounded in bytes at authoring and when reading external plans", () => {
+  const limit = 32_768;
+  const input = { id: "convert", bytes: new Uint8Array(limit), cleanupMs: 10 };
+  const endpointAtLimit = confinedEndpoint(input);
+  const transform = { action: "transform", timeoutMs: 100 };
+  const goal = { ...transform, endpoint: endpointAtLimit };
+  const plan = compileReactions("convert", checkRules(transform.action), { objective: goal });
+  expect(verifyReactions(plan, plan.objective)).toEqual(plan);
+  for (const size of [0, limit + 1]) {
+    const moduleBytes = new Uint8Array(size);
+    expect(() => confinedEndpoint({ ...input, bytes: moduleBytes })).toThrow();
+    const confinement = {
+      provider: "wasm-v1",
+      hex: moduleBytes.toHex(),
+      digest: Bun.CryptoHasher.hash("sha256", moduleBytes, "hex"),
+    } as const;
+    const altered = { ...endpointAtLimit, confinement };
+    const changed = { ...transform, endpoint: altered };
+    const proposal = { ...plan, objective: changed, endpoint: altered };
+    expect(() => verifyReactions(proposal, changed)).toThrow();
+  }
 });
