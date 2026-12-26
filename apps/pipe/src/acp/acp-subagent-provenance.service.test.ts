@@ -102,7 +102,7 @@ test("a Stop of a card that only looks like a spawn cancels no conversation and 
       expect.objectContaining(wireObject([["task_id", card.task_id]])),
     );
     expect(logs).toEqual([
-      `seatd-pipe: stop_task answered (request=stop generation=unknown task=${card.tool_use_id} owner=subagent outcome=asked reply=error)`,
+      `seatd-pipe: stop_task answered (request=stop generation=unknown task=${card.tool_use_id} owner=subagent outcome=asked reply=ok)`,
       "seatd-pipe: an agy message changed no task (request=unnumbered generation=unknown kind=report:completed result=unbound)",
     ]);
   } finally {

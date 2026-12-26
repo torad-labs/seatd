@@ -155,12 +155,13 @@ describe("entry past a dialog", () => {
 
 test("a terminal out of reach as typing resumes holds the message with its earlier pieces, and it goes once back", async () => {
   const world = await bridgeWorld();
-  world.program.afterInput((): void => world.program.showDialog(true));
+  let isInterrupting = true;
+  world.program.afterInput((): void => world.program.showDialog(isInterrupting));
   const paused = await enterText(world, LONG_TEXT);
   expect(typedPiecesOf(paused)).toBeGreaterThan(0);
   const prefix = world.program.box();
+  isInterrupting = false;
   world.program.showDialog(false);
-  world.program.afterInput((): void => undefined);
   const terminal = world.features.launcher.processes.at(-1);
   terminal?.refuseInput("holderUnreachable");
   const held = await enterText(world, LONG_TEXT, typedPiecesOf(paused));

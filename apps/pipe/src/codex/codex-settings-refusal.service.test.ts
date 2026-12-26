@@ -181,7 +181,12 @@ test("Codex takes what it can of a permissions write, and names the rules it doe
     ],
     ["malformed", "error", "no settings changed. permissions was not an object.", undefined],
     ["mixed", "success", "Keys not applied: autoMode.", "high"],
-    ["effort beside a refused kind", "error", "Permission kinds refused: defaultMode.", "low"],
+    [
+      "effort beside a refused kind",
+      "error",
+      "Codex does not enforce permission rules: the write's defaultMode rules are not in force.",
+      "low",
+    ],
   ] as const) {
     const reply = replies.get(name);
     expect(reply, name).toMatchObject({ subtype, nextTurnEffort });

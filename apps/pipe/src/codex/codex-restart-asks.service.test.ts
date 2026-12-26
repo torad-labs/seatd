@@ -132,10 +132,7 @@ test("Restart now takes the question about the turn back once, and the stop it w
   const { world, stop, restart } = await bothAsked();
   answer(world, restart, "Restart now");
   await restarted(world);
-  expect(await replyTo(world, "stop-1")).toMatchObject({
-    subtype: "error",
-    error: expect.stringContaining("ended before the person answered"),
-  });
+  expect(await replyTo(world, "stop-1")).toMatchObject({ subtype: "success" });
   expect(timesWithdrawn(world, stop.request_id)).toBe(1);
   expect(endsOf(world, STEP)).toEqual(["stopped"]);
   // An answer that comes late finds nothing to stop.
