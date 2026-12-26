@@ -81,11 +81,11 @@ seatd workflow --root "$ROOT" annotate lot42 grade.json
 
 Use a positive version and scalar fields. A pending dispatch is not an accepted receipt. The first annotation adds an observation. Repeating identical data for the same run, key, version, operation and kind does not add another. Conflicting fields for that identity retract the accepted observation once and record a dispute. Apply negative signs as removals rather than counting every delta as a new sample. Use a new version for an intentionally separate assessment.
 
-Annotations never replace a verdict or satisfy a mandatory check. The [observer scenarios](https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/observer.e2e.test.ts) illustrate conflicting reports, independent readers and permission boundaries.
+Annotations never replace a verdict or satisfy a mandatory check. For downstream consumers that derive labels or credit allocations from tap streams without touching `workflows.sqlite`, use `@seatd/signals` (`SignalSubscriber` over `deltas`/`ack`, handling `sign: -1` contradiction retractions) or `@seatd/gym/views` (`GymViewProjector`). See [Portable programs](Portability.md) and the [observer scenarios](https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/observer.e2e.test.ts) for conflicting reports, independent readers and permission boundaries.
 
 ## Offer a bounded choice
 
-Unlike a subscription, a policy is part of the independent objective. Build a standalone Program v2 program. For example, let a reducer copy `clear` from `sampled` into Boolean state initialized to `false`. Give the controller two verified requests:
+Unlike a subscription, a policy is part of the independent objective. Build a standalone Program v2 program using either binary `choose(field, { yes, no })` or multi-option `chooseMenu(port, { context, options, defaultOption? })`. For example, let a reducer copy `clear` from `sampled` into Boolean state initialized to `false`. Give the controller two verified requests:
 
 ```ts
 on({ id: "next", when: "sampled" }, ({ choose, request }) =>
@@ -111,10 +111,13 @@ Declare both effects with empty inputs in this example. The `sample` result supp
 }
 ```
 
-`rule` names the controller, not the event. Both branches must request work, not stop. List at most 64 distinct initial state keys for context. The policy limit is 1–64 and is separate from the contract's request budget.
+`rule` names the controller, not the event. For binary `choose`, both branches must request work, not stop; `chooseMenu` requires at least two named options. List at most 64 distinct initial state keys for context. The policy limit is 1–64 and is separate from the contract's request budget.
 
-- **Control:** the program pauses at a committed choice after applying the reducer. Only the named role can supply the live selection. A `yes` can request certification even when `clear` is false; it cannot assert certification succeeded.
-- **Shadow:** the Boolean still chooses the actual request. A policy answer is recorded separately for comparison. Use this to assess a proposed policy without steering the run.
+Supported `policy.mode` values are `"rule"`, `"control"`, `"shadow"`, `"human"`, and `"model"`:
+
+- **Control / human / model:** the program pauses at a committed choice after applying the reducer. Only the named role can supply the live selection. A selection can choose any offered branch; it cannot assert the chosen action succeeded.
+- **Shadow:** the program's own rule still chooses the actual request. A policy answer is recorded separately for comparison. Use this to assess a proposed policy without steering the run.
+- **Rule:** evaluates the program's own choice directly without waiting on an external role.
 
 ```sh
 seatd workflow --root "$ROOT" menu lot42 --role supervisor
@@ -133,7 +136,7 @@ seatd workflow --root "$ROOT" decisions lot42
 
 The host reads `decisions`. The selecting role gets an acknowledgement, not a dispatch. Managed endpoints continue automatically; for a local outbox the host uses `recover lot42` to obtain the pending request. Retry an identical selection after a lost reply. A conflicting answer cannot replace it. For a stale revision, fetch the current menu. Cancellation, expiry or an exhausted allowance closes the choice.
 
-Host routes can forbid an action or redirect an intermediate request to a declared binding with identical inputs and outcomes. A prohibition wins. Redirects cannot replace proof or settlement, form cycles or offer multiple destinations for one action. A selection cannot bypass these rules.
+Host routes (`forbid`, `redirect`, or `intercept`) can prohibit an action or reroute an intermediate request to a declared binding with identical inputs and outcomes. A prohibition wins. Redirects and intercepts cannot replace proof or settlement, form cycles or offer multiple destinations for one action. A selection cannot bypass these rules.
 
 Simulation uses an ordered fixture array such as `"selections": ["yes"]` for control choices. Replay consumes recorded decisions without contacting a policy. See the [policy example](https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/policy.e2e.test.ts) for selection across restart, stale revisions and prohibited requests.
 

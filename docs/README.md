@@ -6,7 +6,8 @@ For a guided introduction, start in the [repository wiki](../wiki/Home.md). To s
 
 | Starting point | Needs | Read next |
 | --- | --- | --- |
-| Compile and rehearse | Matching CLI, trusted source, caller's objective | [Workflow SDK](workflow-sdk.md), [examples](../examples/workflows/portable/README.md) |
+| Compile and rehearse | Matching CLI, trusted source, caller's objective | [Language](../wiki/Language.md), [Workflow SDK](workflow-sdk.md), [examples](../examples/workflows/portable/README.md) |
+| Compose capabilities, confinement and Layer-2 packages | `caps`/`cluster`, `isolate` (`bwrap`/`sandbox-exec`), `@seatd/signals`, `@seatd/gym` | [Portable programs](../wiki/Portability.md), [Security policy](../SECURITY.md) |
 | Execute locally | Private offline root, adapter that applies new dispatches | [First run](../wiki/First-Run.md), [recovery](../wiki/Operations.md) |
 | Serve programs | Daemon, coordinator on a program root, current credentials | [Coordinator setup](deployment.md#workflow-coordinator), [managed lab](../wiki/Managed-Lab.md) |
 | Operate existing graph runs | Their original graph writer and database | [Graph SDK](workflow-sdk.md#graph-workflows), [deployment](deployment.md) |
