@@ -1,4 +1,4 @@
-import type { CheckObjective, Criterion, Duty, EvidencePort } from "./reactions.policy.ts";
+import type { CheckObjective, Criterion, Duty, EvidencePort } from "./program.types.ts";
 
 const identifier = /^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$/u;
 

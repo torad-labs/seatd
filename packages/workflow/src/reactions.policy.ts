@@ -1,36 +1,7 @@
 import { indexProgram } from "./program.policy.ts";
-import type { Contract, Controller, Fields, Reducer, Source } from "./program.types.ts";
+import type { CheckObjective, Controller, Fields, Reducer, Source } from "./program.types.ts";
 import { certify, evidence, named, ordered } from "./requirements.policy.ts";
 import { isRecord } from "./schema.policy.ts";
-
-/** The launcher's contract, supplied independently of the program being checked. */
-interface Duty {
-  readonly id: string;
-  readonly action: string;
-  readonly after: readonly string[];
-}
-
-interface EvidencePort {
-  readonly id: string;
-  readonly producer: string;
-  readonly generation: number;
-  readonly after: readonly string[];
-  readonly anyOf?: readonly string[];
-}
-
-interface Criterion {
-  readonly fields: readonly string[];
-  readonly limit: number;
-}
-
-interface CheckObjective {
-  readonly contract?: Contract;
-  readonly criterion?: Criterion;
-  readonly requires?: readonly EvidencePort[];
-  readonly duties?: readonly Duty[];
-  readonly action: string;
-  readonly timeoutMs: number;
-}
 
 const exits = {
   "check.passed": "success",
@@ -183,6 +154,6 @@ function verifyReactions(value: unknown, objective: CheckObjective): ReactionPla
   return plan;
 }
 
-export type { Controller, Fields, Source } from "./program.types.ts";
-export type { CheckObjective, Criterion, Duty, EventName, EvidencePort, Outcome, ReactionPlan, Subscription };
+export type { CheckObjective, Controller, Duty, EvidencePort, Fields, Source } from "./program.types.ts";
+export type { EventName, Outcome, ReactionPlan, Subscription };
 export { compileProgram, compileReactions, verifyReactions };

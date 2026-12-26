@@ -11,6 +11,35 @@ interface Contract {
   readonly effects: Readonly<Record<string, Effect>>;
   readonly proof: string;
 }
+/** The launcher's contract, supplied independently of the program being checked. */
+interface Duty {
+  readonly id: string;
+  readonly action: string;
+  readonly after: readonly string[];
+}
+
+interface EvidencePort {
+  readonly id: string;
+  readonly producer: string;
+  readonly generation: number;
+  readonly after: readonly string[];
+  readonly anyOf?: readonly string[];
+}
+
+interface Criterion {
+  readonly fields: readonly string[];
+  readonly limit: number;
+}
+
+interface CheckObjective {
+  readonly contract?: Contract;
+  readonly criterion?: Criterion;
+  readonly requires?: readonly EvidencePort[];
+  readonly duties?: readonly Duty[];
+  readonly action: string;
+  readonly timeoutMs: number;
+}
+
 interface RequestIntent {
   readonly kind: "request";
   readonly action: string;
@@ -77,5 +106,20 @@ function spec(contract: Contract): Contract {
   return contract;
 }
 
-export type { Choice, Contract, Controller, Effect, Exit, Fields, Reducer, Scalar, Shape, Source };
+export type {
+  CheckObjective,
+  Choice,
+  Contract,
+  Controller,
+  Criterion,
+  Duty,
+  Effect,
+  EvidencePort,
+  Exit,
+  Fields,
+  Reducer,
+  Scalar,
+  Shape,
+  Source,
+};
 export { on, program, reduce, spec };
