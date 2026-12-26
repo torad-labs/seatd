@@ -209,7 +209,7 @@ function fleetReportOf(
 }
 
 function createDesktopOutputFacade(
-  deps: Pick<PipeRunDeps, "desktop" | "err" | "programFacts" | "startRecords" | "now" | "sleep">,
+  deps: Pick<PipeRunDeps, "desktop" | "err" | "programFacts" | "startRecords" | "now" | "sleep" | "timer">,
   registration: Registration,
   firstChild: PipeChild,
   extraSuffix: readonly string[],
@@ -239,6 +239,7 @@ function createDesktopOutputFacade(
   const calls = createDesktopCalls({
     writeToDesktop: (line: string): void => stdout.insertLine(line),
     onError: deps.err,
+    timer: deps.timer,
   });
   const args = programArgsOf(registration);
   // The seat's one permission-mode watch: the switch starts a replacement in what it holds, the gate only reads it.
