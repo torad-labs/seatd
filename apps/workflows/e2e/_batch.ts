@@ -138,7 +138,7 @@ function completed(daemon: PlainDaemon): Promise<Batch> {
 
 // Wait for both sides of a contradiction to reach the actual pipe before the new writer looks.
 async function recorded(directory: string): Promise<void> {
-  await changed(directory, limit(), async () => {
+  await changed(`${directory}/journal.ndjson`, limit(), async () => {
     const frames = await readFrames(directory, 0);
     const facts = frames.filter(({ frame }) => frame.kind === "fact" && frame.fact === "application");
     if (facts.length === 2) {

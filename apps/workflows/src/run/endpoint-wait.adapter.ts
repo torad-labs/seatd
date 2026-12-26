@@ -37,9 +37,10 @@ async function changed<T>(directory: string, limit: Limit, read: () => Promise<T
       return value;
     }
     await wake.promise;
-    stop();
-    stop = watchEndpoint(directory, notify);
     wake = Promise.withResolvers<void>();
+    const previous = stop;
+    stop = watchEndpoint(directory, notify);
+    previous();
     return await next();
   }
 

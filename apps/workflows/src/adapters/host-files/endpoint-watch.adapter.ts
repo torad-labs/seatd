@@ -1,19 +1,31 @@
-import { existsSync, watch } from "node:fs";
+import { existsSync, readdirSync, realpathSync, statSync, watch } from "node:fs";
+import { journalSegmentsOf } from "@seatd/protocol/pipe-journal-segments";
 
+// A directory notification covers creation and rotation. On Darwin a write to an
+// existing inode need not change its directory. Subscribe to the live segment too.
 export function watchEndpoint(directory: string, changed: (error?: unknown) => void): () => void {
-  if (!existsSync(directory)) {
-    const parent = watch(directory.slice(0, directory.lastIndexOf("/")), { persistent: false }, () => {
-      if (existsSync(directory)) {
-        changed();
-      }
-    });
-    parent.on("error", changed);
-    if (!existsSync(directory)) {
-      return (): void => parent.close();
-    }
-    parent.close();
+  using resources = new DisposableStack();
+  function subscribe(path: string): void {
+    const watcher = watch(realpathSync(path), { persistent: false }, () => changed());
+    resources.defer(() => watcher.close());
+    watcher.on("error", changed);
   }
-  const watcher = watch(directory, { persistent: false }, () => changed());
-  watcher.on("error", changed);
-  return (): void => watcher.close();
+  if (!existsSync(directory)) {
+    subscribe(directory.slice(0, directory.lastIndexOf("/")));
+  }
+  if (existsSync(directory)) {
+    subscribe(directory);
+    if (statSync(directory).isDirectory()) {
+      const names = readdirSync(directory);
+      const tail = journalSegmentsOf(names).at(-1);
+      if (tail) {
+        subscribe(`${directory}/${tail.name}`);
+      }
+      if (names.includes("workflows.sqlite-wal")) {
+        subscribe(`${directory}/workflows.sqlite-wal`);
+      }
+    }
+  }
+  const open = resources.move();
+  return (): void => open.dispose();
 }

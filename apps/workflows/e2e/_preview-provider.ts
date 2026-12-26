@@ -68,9 +68,10 @@ async function provide(unix: string, served: string, owner: string): Promise<voi
   const completed: string[] = [];
   const active = new Map<string, PromiseWithResolvers<Response>>();
   const events = new Map<string, PromiseWithResolvers<Job>>();
-  const server = Bun.serve({
+  const listener = Bun.serve({
     unix,
-    async fetch(message: Request): Promise<Response> {
+    async fetch(message: Request, server: Bun.Server<undefined>): Promise<Response> {
+      server.timeout(message, 0);
       if (message.method === "GET") {
         if (message.headers.get("authorization") !== owner) {
           return new Response("Private ledger", { status: 403 });
@@ -102,7 +103,7 @@ async function provide(unix: string, served: string, owner: string): Promise<voi
   });
   await Bun.stdout.write("ready\n");
   await finish({ arrivals, active, completed }, served);
-  await server.stop(true);
+  await listener.stop(true);
 }
 
 interface Provider extends AsyncDisposable {
