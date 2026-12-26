@@ -54,7 +54,7 @@ describe("a message to a seat whose program has not drawn its input box yet", ()
 });
 
 describe("a message to a seat whose terminal holder is out of reach", () => {
-  test("waits its turn and goes once the holder is back, and fails only for a terminal that is closed", async () => {
+  test("waits, says what for, and goes once the holder is back, and fails only for a terminal that is closed", async () => {
     for (const refusal of ["holderUnreachable", "holderBacklogged", "holderDetached"] as const) {
       const world = await createMessagingWorld(["builder-a"]);
       const process = world.features.processOf(seatName("builder-a"));
@@ -63,7 +63,7 @@ describe("a message to a seat whose terminal holder is out of reach", () => {
       await world.pumpThrough();
       const waiting = world.messaging.deliveryStatus(messageId);
       expect(waiting, refusal).toMatchObject({ state: "queued", failureReason: undefined });
-      expect(waiting && world.messaging.waitReasonOf(waiting), refusal).toBeUndefined();
+      expect(waiting && world.messaging.waitReasonOf(waiting), refusal).toBe("terminal-unreachable");
       expect(world.pasted, refusal).toEqual([]);
 
       process.refuseInput(undefined);

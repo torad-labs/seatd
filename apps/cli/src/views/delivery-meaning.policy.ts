@@ -98,6 +98,10 @@ function waitingMeaning(row: DeliveryFacts): DeliveryMeaning | undefined {
       return only(
         `the session is switching or clearing, or takes another line first: ${NOTHING_SENT} once that is through`,
       );
+    case "terminal-unreachable":
+      return only(
+        `seatd cannot reach the holder of the seat's terminal, or it is behind with its input: ${NOTHING_SENT} once that is over`,
+      );
     case "launcher-not-asking":
     case "seat-reconnecting":
       return only(

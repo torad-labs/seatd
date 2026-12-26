@@ -229,7 +229,7 @@ function heldFailureOf(failure: LoopFailure, attempts: number | undefined): Held
       return {
         kind: "inputNotTaken",
         reason: `the terminal took no key (${failure.reason}), so nothing was typed`,
-        isPassing: isPassingRefusal(failure.reason),
+        ...(isPassingRefusal(failure.reason) && { wait: "terminal-unreachable" }),
       };
     }
     return { kind: "actuationUncertain", attempts: attempts ?? 0 };

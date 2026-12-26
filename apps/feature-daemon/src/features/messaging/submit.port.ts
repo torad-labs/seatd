@@ -17,10 +17,11 @@ export interface SeatGone {
 export interface InputNotTaken {
   readonly kind: "inputNotTaken";
   readonly reason: string;
-  /** Set when the launcher may take the line later, so the message waits instead of failing. */
-  readonly wait?: LauncherWait["wait"] | undefined;
-  /** True when a terminal's holder was out of reach, which passes, so the message waits instead of failing. */
-  readonly isPassing?: boolean | undefined;
+  /**
+   * Set when the launcher or the terminal may take it later, so the message waits instead of failing.
+   * `terminal-unreachable`: the terminal's holder was out of reach or behind with its input, which passes.
+   */
+  readonly wait?: LauncherWait["wait"] | "terminal-unreachable" | undefined;
 }
 
 /**

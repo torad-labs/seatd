@@ -133,7 +133,7 @@ function createServerSubmit(
           submitPipeTurn({ inputs, harnessOf: choice.harnessOf }, seat, turn),
         );
         if (!handed.ok) {
-          return handed;
+          return err({ kind: handed.error.kind, reason: handed.error.reason });
         }
         const { outcome, screenHash } = handed.value;
         if (outcome.kind === "written") {

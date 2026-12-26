@@ -205,8 +205,9 @@ export type DeliveryFailureKind = OrUnknown<(typeof DELIVERY_FAILURE_KINDS)[numb
 /**
  * What a message the daemon has not sent yet waits for, with nothing typed or handed over meanwhile. It goes by itself
  * once a dialog closes (`modal-held`, or `modal-probe-failed` while the screen cannot be read), the text in the seat's
- * input goes (`draft-in-input`, `draft-in-composer`, `screen-holds-text`), the input is drawn (`input-not-shown`), or
- * the seat's launcher can take it (`launcher-busy`, `launcher-not-asking`, `seat-reconnecting`).
+ * input goes (`draft-in-input`, `draft-in-composer`, `screen-holds-text`), the input is drawn (`input-not-shown`), the
+ * seat's launcher can take it (`launcher-busy`, `launcher-not-asking`, `seat-reconnecting`), or the holder of the seat's
+ * terminal can be reached (`terminal-unreachable`).
  */
 export const DELIVERY_WAITS = [
   "modal-held",
@@ -218,6 +219,7 @@ export const DELIVERY_WAITS = [
   "launcher-busy",
   "launcher-not-asking",
   "seat-reconnecting",
+  "terminal-unreachable",
 ] as const;
 
 /** One of these, or `"unknown"`: the message waits only its turn, was sent or is settled, or the daemon is older. */

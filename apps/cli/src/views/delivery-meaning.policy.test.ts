@@ -93,7 +93,13 @@ describe("a message that was not typed", () => {
 
 describe("a message that waits", () => {
   test("says nothing was sent, that it goes by itself, and never to send it again", () => {
-    for (const waitsFor of ["modal-held", "draft-in-input", "draft-in-composer", "input-not-shown"]) {
+    for (const waitsFor of [
+      "modal-held",
+      "draft-in-input",
+      "draft-in-composer",
+      "input-not-shown",
+      "terminal-unreachable",
+    ]) {
       const { means, next } = meaningOf({ state: "queued", waitsFor });
       expect(means, waitsFor).toContain("nothing was sent, and the message goes by itself");
       expect(`${means} ${next}`, waitsFor).not.toContain("again");

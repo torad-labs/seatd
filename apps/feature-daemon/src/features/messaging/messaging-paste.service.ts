@@ -35,10 +35,6 @@ function writeSubmitFailure(state: MessagingState, ready: StoredDelivery, failur
     waitFor(state, ready, failure.wait);
     return "waiting";
   }
-  if (failure.kind === "inputNotTaken" && failure.isPassing === true) {
-    defer(state, ready);
-    return "waiting";
-  }
   if (failure.kind === "actuationUncertain") {
     advance(state, ready, {
       to: transitionDelivery({ kind: "actuating" }, { kind: failure.kind }).state,

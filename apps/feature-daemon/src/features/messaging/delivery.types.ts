@@ -22,7 +22,8 @@ export type WaitReason =
   | "input-not-shown"
   | "launcher-busy"
   | "launcher-not-asking"
-  | "seat-reconnecting";
+  | "seat-reconnecting"
+  | "terminal-unreachable";
 
 /** Wall ms from the daemon's Clock. */
 export type WallMs = number;
