@@ -5,6 +5,7 @@ import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import type { ProtocolVersion } from "./protocol-version.ts";
 import type { OrUnknown } from "./result-field-readers.ts";
 import type { SeatEnd } from "./seat-end.ts";
+import type { RealmRefusal } from "./verb-spec.ts";
 import type { ViewportInput, ViewportPaintPhase } from "./viewport-input.ts";
 
 /* ── what a client sends ─────────────────────────────────────────────────────────────────────── */
@@ -39,6 +40,8 @@ export interface ErrorResponseFrame {
   readonly reason: string;
   /** How the seat the refusal names last ended, when the daemon sent it. Absent from a daemon that does not. */
   readonly ended?: SeatEnd;
+  /** Structured K2 realm refusal detail when a scoped realm boundary rejected the request. */
+  readonly realmRefusal?: RealmRefusal;
 }
 
 export type ResponseFrame = OkResponseFrame | ErrorResponseFrame;

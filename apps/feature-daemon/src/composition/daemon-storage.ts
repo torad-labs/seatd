@@ -90,7 +90,9 @@ function memoryStorage(now: () => number): Storage {
   return {
     launchers: {
       scoped(): readonly LauncherBinding[] {
-        return [...launchers.values()].filter((row) => row.managedSource !== undefined);
+        return [...launchers.values()].filter(
+          (row) => row.managedSource !== undefined || row.realmPolicy !== undefined,
+        );
       },
       forPid(pid: number): readonly LauncherBinding[] {
         return [...launchers.values()].filter((row) => row.childPid === pid || row.launcherPid === pid);

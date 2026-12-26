@@ -117,7 +117,13 @@ function coverageOf(coverage: string): SessionInspection["coverage"] {
 }
 
 const SESSION_INSPECT_VERB: VerbSpec<SeatArguments, SessionInspection> = {
-  access: { callers: "everyone", attach: "never", web: "watch" },
+  access: {
+    callers: "everyone",
+    attach: "never",
+    web: "watch",
+    mode: "observe",
+    targetRelations: ["self", "owned-child", "granted"],
+  },
   waits: false,
   targetArgument: "seat",
   capability: SESSION_IDENTITY_CAPABILITY,
@@ -126,7 +132,13 @@ const SESSION_INSPECT_VERB: VerbSpec<SeatArguments, SessionInspection> = {
   readResult: readSessionInspection,
 };
 const SESSION_BIND_VERB: VerbSpec<SessionBindArguments, SessionInspection> = {
-  access: { callers: "everyone", attach: "never", web: "control" },
+  access: {
+    callers: "everyone",
+    attach: "never",
+    web: "control",
+    mode: "exclusive",
+    targetRelations: ["self", "owned-child", "granted"],
+  },
   waits: false,
   targetArgument: "seat",
   capability: SESSION_IDENTITY_CAPABILITY,
@@ -134,7 +146,13 @@ const SESSION_BIND_VERB: VerbSpec<SessionBindArguments, SessionInspection> = {
   readResult: readSessionInspection,
 };
 const SESSION_CLEAR_VERB: VerbSpec<SessionClearArguments, SessionInspection> = {
-  access: { callers: "everyone", attach: "never", web: "control" },
+  access: {
+    callers: "everyone",
+    attach: "never",
+    web: "control",
+    mode: "exclusive",
+    targetRelations: ["self", "owned-child", "granted"],
+  },
   waits: false,
   targetArgument: "seat",
   capability: SESSION_IDENTITY_CAPABILITY,

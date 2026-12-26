@@ -17,7 +17,7 @@ function hostOnlyExtension(effects: string[]): VerbExtension {
     return ok({ by: caller.kind });
   };
   const ledger: ExtensionVerb = {
-    access: { callers: "hostOnly", attach: "never" },
+    access: { callers: "hostOnly", attach: "never", mode: "admin", targetRelations: ["host"] },
     targetOf: (): undefined => undefined,
     parse: (args: JsonObject | undefined): Result<ExtensionCall, string> => {
       if (args?.bad === true) {

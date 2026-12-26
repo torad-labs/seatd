@@ -196,7 +196,13 @@ function readResources(result: JsonValue): ParseResult<JsonObject> {
 }
 
 const hostOnly = {
-  access: { callers: "hostOnly", attach: "never", web: "never" },
+  access: {
+    callers: "hostOnly",
+    attach: "never",
+    web: "never",
+    mode: "admin",
+    targetRelations: ["host"],
+  },
   waits: false,
   targetArgument: undefined,
   capability: ISOLATED_SEATS_CAPABILITY,

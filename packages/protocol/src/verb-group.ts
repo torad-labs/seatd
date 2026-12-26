@@ -214,7 +214,13 @@ function readGroupStatusResult(result: JsonValue): ParseResult<GroupStatusResult
 
 /** The host and the roles set a group's caps; it names no seat. It adds `seat-groups` to the hello. */
 const GROUP_SET_VERB: VerbSpec<GroupSetArguments, GroupSetResult> = {
-  access: { callers: "everyone", attach: "never", web: "control" },
+  access: {
+    callers: "everyone",
+    attach: "never",
+    web: "control",
+    mode: "partitioned",
+    targetRelations: ["granted", "host"],
+  },
   waits: false,
   targetArgument: undefined,
   capability: SEAT_GROUPS_CAPABILITY,
@@ -225,7 +231,13 @@ const GROUP_SET_VERB: VerbSpec<GroupSetArguments, GroupSetResult> = {
 
 /** The host and the roles read a group's use; it names no seat. */
 const GROUP_STATUS_VERB: VerbSpec<GroupStatusArguments, GroupStatusResult> = {
-  access: { callers: "everyone", attach: "never", web: "control" },
+  access: {
+    callers: "everyone",
+    attach: "never",
+    web: "control",
+    mode: "observe",
+    targetRelations: ["self", "owned-child", "granted"],
+  },
   waits: false,
   targetArgument: undefined,
   capability: SEAT_GROUPS_CAPABILITY,

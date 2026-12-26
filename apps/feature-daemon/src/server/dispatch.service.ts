@@ -7,6 +7,7 @@ import { createInFlightTracker, type InFlightTracker } from "#features/daemon/in
 import type { Clock } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { Principal } from "#kernel/principal.ts";
+import type { CallerRealm } from "#kernel/realm.types.ts";
 import { returnUnclaimed } from "#kernel/reply-handover.ts";
 import { checkExtensionVerb, parseCoreVerb, targetSpellingOf } from "./dispatch-checks.service.ts";
 import type { DispatchOutcome, DispatchRequest } from "./dispatch-outcome.types.ts";
@@ -54,12 +55,12 @@ function executeExtensionVerb(
   request: DispatchRequest,
 ): DispatchOutcome | Promise<DispatchOutcome> {
   const { features, gates, inFlight } = runtime;
-  const { principal, verb, args } = request;
+  const { principal, realm, verb, args } = request;
   const extensionVerb = extensionVerbOf(features.extensions, verb);
   if (extensionVerb === undefined) {
     return { kind: "refused", failure: unknownVerbFailure(verb) };
   }
-  const checked = checkExtensionVerb({ features, principal, verb, extensionVerb, args });
+  const checked = checkExtensionVerb({ features, principal, realm, verb, extensionVerb, args });
   if (!checked.ok) {
     return { kind: "refused", failure: checked.error };
   }
@@ -152,8 +153,8 @@ async function executeCoreVerb<Name extends VerbName>(
 ): Promise<DispatchOutcome> {
   const { features, inFlight } = runtime;
   const { verb, request } = call;
-  const { principal, args } = request;
-  const parsed = parseCoreVerb({ features, principal, verb, args });
+  const { principal, realm, args } = request;
+  const parsed = parseCoreVerb({ features, principal, realm, verb, args });
   if (!parsed.ok) {
     return { kind: "refused", failure: parsed.error };
   }
@@ -172,7 +173,12 @@ async function executeCoreVerb<Name extends VerbName>(
   const leave = inFlight.enter(verb);
   let ran: DispatchOutcome;
   try {
-    ran = await handler.run({ principal, args: parsed.value, connectionLost: request.connectionLost });
+    ran = await handler.run({
+      principal,
+      ...(realm !== undefined && { realm }),
+      args: parsed.value,
+      connectionLost: request.connectionLost,
+    });
   } catch (error) {
     leave();
     throw error;
@@ -267,22 +273,23 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
 export function precheckVerb(request: {
   readonly features: FeaturePorts;
   readonly principal: Principal;
+  readonly realm?: CallerRealm | undefined;
   readonly verb: string;
   readonly args: JsonObject | undefined;
 }): WireFailure | undefined {
-  const { features, principal, verb, args } = request;
+  const { features, principal, realm, verb, args } = request;
   if (!isVerbName(verb)) {
     const extensionVerb = extensionVerbOf(features.extensions, verb);
     if (extensionVerb === undefined) {
       return unknownVerbFailure(verb);
     }
-    const checked = checkExtensionVerb({ features, principal, verb, extensionVerb, args });
+    const checked = checkExtensionVerb({ features, principal, realm, verb, extensionVerb, args });
     if (checked.ok) {
       return undefined;
     }
     return checked.error;
   }
-  const parsed = parseCoreVerb({ features, principal, verb, args });
+  const parsed = parseCoreVerb({ features, principal, realm, verb, args });
   if (parsed.ok) {
     return undefined;
   }

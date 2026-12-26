@@ -18,6 +18,7 @@ import type { ActionReceipt, PipeAction } from "./pipe-actions.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { isTerminalTurn, type TerminalTurnReading } from "./terminal-turn.ts";
 import { isPositiveSafePid, isProcStart } from "./verb-seat-process-check.ts";
+import { type RealmRefusal, readRealmRefusal } from "./verb-spec.ts";
 
 /** The adapter a template asks for to get the one its program's harness profile names (`pipeAdapter`). */
 const PROFILE_ADAPTER = "profile";
@@ -112,7 +113,7 @@ type ManagedReply<K extends Op = Op> = K extends "launch" | "inspect" | "retire"
           : K extends "terminalTurn"
             ? TerminalTurnReading
             : K extends "peerAuthority"
-              ? { readonly isAllowed: boolean }
+              ? { readonly isAllowed: boolean; readonly realmRefusal?: RealmRefusal }
               : { readonly task: FleetTask };
 
 const MANAGED_LAUNCH_SCOPED_CAPABILITY = "managed-launch-scoped-v1";
@@ -243,7 +244,10 @@ function parseManagedRequest(value: JsonObject | undefined): ParseResult<Managed
 function isReply<K extends Op>(op: K, row: JsonObject): row is JsonObject & ManagedReply<K> {
   switch (op) {
     case "peerAuthority":
-      return typeof row.isAllowed === "boolean";
+      return (
+        typeof row.isAllowed === "boolean" &&
+        (row.realmRefusal === undefined || readRealmRefusal(row) !== undefined)
+      );
     case "launch":
     case "inspect":
     case "retire":

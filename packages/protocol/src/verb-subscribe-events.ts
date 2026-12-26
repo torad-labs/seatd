@@ -106,7 +106,13 @@ function readSubscribeEventsAck(result: JsonValue): ParseResult<SubscribeEventsA
 }
 
 const SUBSCRIBE_EVENTS_VERB: VerbSpec<SubscribeEventsArguments, SubscribeEventsAck> = {
-  access: { callers: "everyone", attach: "never", web: "watch" },
+  access: {
+    callers: "everyone",
+    attach: "never",
+    web: "watch",
+    mode: "observe",
+    targetRelations: ["self", "owned-child", "granted"],
+  },
   waits: false,
   targetArgument: undefined,
   capability: SUBSCRIBE_EVENTS_CAPABILITY,

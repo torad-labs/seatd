@@ -200,7 +200,13 @@ function optionalJson(key: string, value: string | undefined): JsonObject {
 }
 
 const RESOLVE_SESSION_VERB: VerbSpec<ResolveSessionArguments, ResolveSessionResult> = {
-  access: { callers: "everyone", attach: "never", web: "control" },
+  access: {
+    callers: "everyone",
+    attach: "never",
+    web: "control",
+    mode: "observe",
+    targetRelations: ["self", "owned-child", "granted"],
+  },
   waits: false,
   targetArgument: undefined,
   capability: DURABLE_INBOX_CAPABILITY,

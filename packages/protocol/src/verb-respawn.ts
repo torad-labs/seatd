@@ -89,7 +89,13 @@ export function parseRespawn(args: JsonObject | undefined): ParseResult<RespawnA
 
 /** As `spawn`: the host, a role and a seat may call it; an attach principal may not. */
 export const RESPAWN_VERB: VerbSpec<RespawnArguments, SpawnResult> = {
-  access: { callers: "everyone", attach: "never", web: "control" },
+  access: {
+    callers: "everyone",
+    attach: "never",
+    web: "control",
+    mode: "exclusive",
+    targetRelations: ["owned-child", "granted"],
+  },
   waits: false,
   targetArgument: "seat",
   capability: SPAWN_OPTIONS_CAPABILITY,

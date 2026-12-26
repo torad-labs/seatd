@@ -1,3 +1,5 @@
+import type { RealmPolicy } from "./realm.types.ts";
+
 export interface RealmReference {
   readonly run: string;
   readonly id: string;
@@ -26,8 +28,10 @@ export interface SenderEvidence {
 export interface LauncherBinding {
   readonly seat: string;
   readonly lineage?: LaunchLineage;
-  /** The daemon launched this receiver itself. Its descendants have no daemon grant. */
+  /** The daemon launched this receiver itself. Its descendants have no daemon grant unless `realmPolicy` grants one. */
   readonly managedSource?: string;
+  /** Explicit K2 realm grants, owned children, and workspace boundary for a scoped child realm. */
+  readonly realmPolicy?: RealmPolicy;
   readonly tokenDigest: string;
   readonly secret: string;
   readonly scope: string | null;

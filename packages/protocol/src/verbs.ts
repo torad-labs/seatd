@@ -42,7 +42,7 @@ import { SESSION_BIND_VERB, SESSION_CLEAR_VERB, SESSION_INSPECT_VERB } from "./v
 import type { VerbArgumentMap, VerbName, VerbResultMap, VerbWaitsMap } from "./verb-set.types.ts";
 import { SIGNAL_LEADER_VERB } from "./verb-signal-leader.ts";
 import { ISOLATED_SPAWN, ISOLATION_RECONCILE, ISOLATION_STATUS } from "./verb-spawn-isolated.ts";
-import type { AddedCapability, VerbSpec } from "./verb-spec.ts";
+import { type AddedCapability, CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 import { READ_STYLED_SCREEN_VERB } from "./verb-styled-screen.ts";
 import { SUBMIT_DRAFT_VERB } from "./verb-submit-draft.ts";
 import { SUBSCRIBE_EVENTS_VERB } from "./verb-subscribe-events.ts";
@@ -99,7 +99,7 @@ export type VerbTable = {
  */
 export const VERB_TABLE: VerbTable = {
   spawn: {
-    access: { callers: "everyone", attach: "never", web: "control" },
+    access: CORE_VERB_ACCESS.partitionedChild,
     waits: false,
     targetArgument: undefined,
     capability: undefined,
@@ -108,7 +108,7 @@ export const VERB_TABLE: VerbTable = {
     readResult: readSpawnResult,
   },
   write: {
-    access: { callers: "everyone", attach: "ownSeat", web: "control" },
+    access: CORE_VERB_ACCESS.exclusiveOwn,
     waits: false,
     targetArgument: "seat",
     capability: undefined,
@@ -116,7 +116,7 @@ export const VERB_TABLE: VerbTable = {
     readResult: readEmptyResult,
   },
   submit: {
-    access: { callers: "everyone", attach: "never", web: "control" },
+    access: CORE_VERB_ACCESS.exclusiveSelf,
     waits: false,
     targetArgument: "seat",
     capability: undefined,
@@ -124,7 +124,7 @@ export const VERB_TABLE: VerbTable = {
     readResult: readSubmitResult,
   },
   readScreen: {
-    access: { callers: "everyone", attach: "ownSeat", web: "watch" },
+    access: CORE_VERB_ACCESS.observeOwn,
     waits: false,
     targetArgument: "seat",
     capability: undefined,
@@ -132,7 +132,7 @@ export const VERB_TABLE: VerbTable = {
     readResult: readReadScreenResult,
   },
   resize: {
-    access: { callers: "everyone", attach: "ownSeat", web: "control" },
+    access: CORE_VERB_ACCESS.exclusiveOwn,
     waits: false,
     targetArgument: "seat",
     capability: undefined,
@@ -140,7 +140,7 @@ export const VERB_TABLE: VerbTable = {
     readResult: readResizeResult,
   },
   signal: {
-    access: { callers: "everyone", attach: "never", web: "control" },
+    access: CORE_VERB_ACCESS.exclusiveChild,
     waits: false,
     targetArgument: "seat",
     capability: undefined,
@@ -148,7 +148,7 @@ export const VERB_TABLE: VerbTable = {
     readResult: readEmptyResult,
   },
   kill: {
-    access: { callers: "everyone", attach: "never", web: "control" },
+    access: CORE_VERB_ACCESS.exclusiveChild,
     waits: false,
     targetArgument: "seat",
     capability: undefined,
@@ -156,7 +156,7 @@ export const VERB_TABLE: VerbTable = {
     readResult: readKillResult,
   },
   attach: {
-    access: { callers: "everyone", attach: "ownSeat", web: "control" },
+    access: CORE_VERB_ACCESS.exclusiveOwn,
     waits: false,
     targetArgument: "seat",
     capability: undefined,
@@ -164,7 +164,7 @@ export const VERB_TABLE: VerbTable = {
     readResult: readAttachAck,
   },
   subscribe: {
-    access: { callers: "everyone", attach: "never", web: "watch" },
+    access: CORE_VERB_ACCESS.observeWatch,
     waits: false,
     targetArgument: "seat",
     capability: undefined,
@@ -176,7 +176,7 @@ export const VERB_TABLE: VerbTable = {
     readResult: readSubscribeAck,
   },
   list: {
-    access: { callers: "everyone", attach: "never", web: "watch" },
+    access: CORE_VERB_ACCESS.observeWatch,
     waits: false,
     targetArgument: undefined,
     capability: undefined,
@@ -184,7 +184,7 @@ export const VERB_TABLE: VerbTable = {
     readResult: readListResult,
   },
   alive: {
-    access: { callers: "everyone", attach: "never", web: "watch" },
+    access: CORE_VERB_ACCESS.observeWatch,
     waits: false,
     targetArgument: "seat",
     capability: undefined,
@@ -194,7 +194,7 @@ export const VERB_TABLE: VerbTable = {
   quiesce: QUIESCE_VERB,
   whoami: WHOAMI_VERB,
   [ATTACH_TOKEN_MINT]: {
-    access: { callers: "everyone", attach: "never", web: "control" },
+    access: CORE_VERB_ACCESS.exclusiveChild,
     waits: false,
     targetArgument: "seat",
     capability: undefined,
@@ -205,7 +205,7 @@ export const VERB_TABLE: VerbTable = {
   ...FLEET_LIFECYCLE_VERBS,
   /** Behind `seat-messaging`. A seat may send too, and its message is stamped with its own name. */
   sendMessage: {
-    access: { callers: "everyone", attach: "never", web: "control" },
+    access: CORE_VERB_ACCESS.sharedSelf,
     waits: false,
     targetArgument: "seat",
     capability: CAPABILITY.seatMessaging,
@@ -214,7 +214,7 @@ export const VERB_TABLE: VerbTable = {
     readResult: readSendMessageResult,
   },
   deliveryStatus: {
-    access: { callers: "everyone", attach: "never", web: "watch" },
+    access: CORE_VERB_ACCESS.observeWatch,
     waits: true,
     targetArgument: undefined,
     capability: CAPABILITY.seatMessaging,
@@ -224,7 +224,7 @@ export const VERB_TABLE: VerbTable = {
   },
   /** Behind `seat-status`. Any principal but an attach one, on any seat. */
   status: {
-    access: { callers: "everyone", attach: "never", web: "watch" },
+    access: CORE_VERB_ACCESS.observeWatch,
     waits: false,
     targetArgument: "seat",
     capability: CAPABILITY.seatStatus,

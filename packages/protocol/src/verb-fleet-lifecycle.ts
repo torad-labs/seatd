@@ -22,7 +22,13 @@ export const FLEET_LIFECYCLE_VERBS: {
   readonly [Name in FleetLifecycleName]: VerbSpec<VerbArgumentMap[Name], VerbResultMap[Name]>;
 } = {
   declare: {
-    access: { callers: "everyone", attach: "never", web: "control" },
+    access: {
+      callers: "everyone",
+      attach: "never",
+      web: "control",
+      mode: "exclusive",
+      targetRelations: ["owned-child", "granted"],
+    },
     waits: false,
     targetArgument: "seat",
     capability: CAPABILITY.seatLifecycle,
@@ -34,7 +40,13 @@ export const FLEET_LIFECYCLE_VERBS: {
     readResult: readDeclareResult,
   },
   undeclare: {
-    access: { callers: "everyone", attach: "never", web: "control" },
+    access: {
+      callers: "everyone",
+      attach: "never",
+      web: "control",
+      mode: "exclusive",
+      targetRelations: ["owned-child", "granted"],
+    },
     waits: false,
     targetArgument: "seat",
     capability: CAPABILITY.seatLifecycle,
@@ -42,7 +54,13 @@ export const FLEET_LIFECYCLE_VERBS: {
     readResult: readUndeclareResult,
   },
   start: {
-    access: { callers: "everyone", attach: "never", web: "control" },
+    access: {
+      callers: "everyone",
+      attach: "never",
+      web: "control",
+      mode: "exclusive",
+      targetRelations: ["owned-child", "granted"],
+    },
     waits: false,
     targetArgument: "seat",
     capability: CAPABILITY.seatLifecycle,
@@ -50,7 +68,13 @@ export const FLEET_LIFECYCLE_VERBS: {
     readResult: readStartResult,
   },
   stop: {
-    access: { callers: "everyone", attach: "never", web: "control" },
+    access: {
+      callers: "everyone",
+      attach: "never",
+      web: "control",
+      mode: "exclusive",
+      targetRelations: ["owned-child", "granted"],
+    },
     waits: false,
     targetArgument: "seat",
     capability: CAPABILITY.seatLifecycle,
@@ -58,7 +82,13 @@ export const FLEET_LIFECYCLE_VERBS: {
     readResult: readStopResult,
   },
   resume: {
-    access: { callers: "everyone", attach: "never", web: "control" },
+    access: {
+      callers: "everyone",
+      attach: "never",
+      web: "control",
+      mode: "exclusive",
+      targetRelations: ["owned-child", "granted"],
+    },
     waits: false,
     targetArgument: "seat",
     capability: CAPABILITY.seatLifecycle,
@@ -66,7 +96,13 @@ export const FLEET_LIFECYCLE_VERBS: {
     readResult: readStartResult,
   },
   restart: {
-    access: { callers: "everyone", attach: "never", web: "control" },
+    access: {
+      callers: "everyone",
+      attach: "never",
+      web: "control",
+      mode: "exclusive",
+      targetRelations: ["owned-child", "granted"],
+    },
     waits: false,
     targetArgument: "seat",
     capability: CAPABILITY.seatLifecycle,
@@ -74,7 +110,13 @@ export const FLEET_LIFECYCLE_VERBS: {
     readResult: readStartResult,
   },
   recover: {
-    access: { callers: "everyone", attach: "never", web: "control" },
+    access: {
+      callers: "everyone",
+      attach: "never",
+      web: "control",
+      mode: "admin",
+      targetRelations: ["host"],
+    },
     waits: false,
     targetArgument: undefined,
     capability: CAPABILITY.seatLifecycle,

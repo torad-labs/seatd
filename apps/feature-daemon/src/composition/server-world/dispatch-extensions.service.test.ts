@@ -63,7 +63,12 @@ function probeCall(effects: string[], text: string): ExtensionCall {
 
 function probeVerb(effects: string[], targetOf: ExtensionVerb["targetOf"]): ExtensionVerb {
   return {
-    access: { callers: "everyone", attach: "never" },
+    access: {
+      callers: "everyone",
+      attach: "never",
+      mode: "observe",
+      targetRelations: ["self", "owned-child", "granted"],
+    },
     targetOf,
     parse: (args: JsonObject | undefined): Result<ExtensionCall, string> => {
       const text = textOf(args);
@@ -101,7 +106,12 @@ function probed(): { readonly world: Harness; readonly effects: string[] } {
 /** An extension that names a core verb, which the core's own handler still answers. */
 function shadowExtension(effects: string[]): VerbExtension {
   const shadow: ExtensionVerb = {
-    access: { callers: "everyone", attach: "never" },
+    access: {
+      callers: "everyone",
+      attach: "never",
+      mode: "observe",
+      targetRelations: ["self", "owned-child", "granted"],
+    },
     targetOf: noTarget,
     parse: (): Result<ExtensionCall, string> =>
       ok({

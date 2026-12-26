@@ -151,7 +151,13 @@ export type SeatResult =
 
 /** Any principal reads any seat's runs; an attach token, only its own seat's. */
 export const RESULT_VERB: VerbSpec<ResultArguments, SeatResult> = {
-  access: { callers: "everyone", attach: "ownSeat", web: "control" },
+  access: {
+    callers: "everyone",
+    attach: "ownSeat",
+    web: "control",
+    mode: "observe",
+    targetRelations: ["self", "owned-child", "granted"],
+  },
   waits: false,
   targetArgument: "seat",
   capability: SEAT_DONE_CAPABILITY,

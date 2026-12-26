@@ -68,7 +68,13 @@ function readBuildsResult(result: JsonValue): ParseResult<BuildsResult> {
  * gateway forwards it only under a control grant, as it does `harnessProfilesCheck`: a viewer needs no build.
  */
 const BUILDS_VERB: VerbSpec<NoArguments, BuildsResult> = {
-  access: { callers: "everyone", attach: "never", web: "control" },
+  access: {
+    callers: "everyone",
+    attach: "never",
+    web: "control",
+    mode: "observe",
+    targetRelations: ["granted", "host"],
+  },
   waits: false,
   targetArgument: undefined,
   capability: BUILDS_CAPABILITY,

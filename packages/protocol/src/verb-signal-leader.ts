@@ -94,7 +94,13 @@ export function readSignalLeaderResult(result: JsonValue): ParseResult<SignalLea
  * principal may not.
  */
 export const SIGNAL_LEADER_VERB: VerbSpec<SignalLeaderArguments, SignalLeaderResult> = {
-  access: { callers: "everyone", attach: "never", web: "control" },
+  access: {
+    callers: "everyone",
+    attach: "never",
+    web: "control",
+    mode: "exclusive",
+    targetRelations: ["owned-child", "granted"],
+  },
   waits: false,
   targetArgument: "seat",
   capability: SIGNAL_LEADER_CAPABILITY,

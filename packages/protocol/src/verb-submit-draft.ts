@@ -165,7 +165,13 @@ function readSubmitDraftResult(result: JsonValue): ParseResult<SubmitDraftResult
  * id is one more Enter, so after `notCleared` the caller looks again rather than repeating the call.
  */
 const SUBMIT_DRAFT_VERB: VerbSpec<SubmitDraftArguments, SubmitDraftResult> = {
-  access: { callers: "everyone", attach: "never", web: "control" },
+  access: {
+    callers: "everyone",
+    attach: "never",
+    web: "control",
+    mode: "exclusive",
+    targetRelations: ["self", "owned-child", "granted"],
+  },
   waits: false,
   targetArgument: "seat",
   capability: SUBMIT_DRAFT_CAPABILITY,

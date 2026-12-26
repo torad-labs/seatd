@@ -11,17 +11,16 @@ import type { ClientPrincipal, Principal } from "#kernel/principal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { parseSeatGroup } from "#kernel/seat-group.ts";
 import type { ExtensionCall, ExtensionVerb, VerbExtension } from "#server/verb-extension.port.ts";
-import { isManager } from "./fleet-access.policy.ts";
+import { isManager, MANAGED_VERB_ACCESS } from "./fleet-access.policy.ts";
 import type { Registration } from "./managed.port.ts";
 import { assign, bundle } from "./managed-bundle.service.ts";
 import { fleetReceipt } from "./managed-delivery.service.ts";
 import { busy, intercept, message } from "./managed-dispatch.service.ts";
 import { retire } from "./managed-launch.service.ts";
 import { isRunning } from "./managed-loss.service.ts";
-import { allowsNumericControl } from "./managed-numeric.service.ts";
 import { observe } from "./managed-observation.service.ts";
 import { type Ensure, openings } from "./managed-openings.service.ts";
-import { identify, lineage, lookup } from "./managed-queries.service.ts";
+import { identify, lineage, lookup, peerAuthority } from "./managed-queries.service.ts";
 import { managedRecord, reserveLaunch, sameLaunch } from "./managed-reservation.service.ts";
 import { progressed } from "./managed-restore.policy.ts";
 import { endRestoring, withRestore } from "./managed-restore.service.ts";
@@ -199,7 +198,7 @@ function groupProblem(request: ManagedRequest): string | undefined {
 }
 function managedVerb(run: (caller: Principal, request: ManagedRequest) => Promise<Reply>): ExtensionVerb {
   return {
-    access: { callers: "everyone", attach: "never" },
+    access: MANAGED_VERB_ACCESS,
     targetOf: () => undefined,
     parse(args: JsonObject | undefined): Result<ExtensionCall, string> {
       const parsed = parseManagedRequest(args);
@@ -213,19 +212,6 @@ function managedVerb(run: (caller: Principal, request: ManagedRequest) => Promis
       return ok({ wait: (caller: Principal) => run(caller, parsed.value) });
     },
   };
-}
-function peerAuthority(
-  deps: ManagedDeps,
-  caller: Principal,
-  request: Extract<ManagedRequest, { op: "peerAuthority" }>,
-): Reply {
-  if (caller.kind !== "host") {
-    return DENIED;
-  }
-  if (request.numeric === true) {
-    return ok({ isAllowed: allowsNumericControl(deps) });
-  }
-  return ok({ isAllowed: deps.allowsPeer(request.pid, request.start) });
 }
 
 function createManaged(deps: ManagedDeps): ManagedService {

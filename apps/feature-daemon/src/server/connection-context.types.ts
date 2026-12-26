@@ -9,6 +9,7 @@ import type { Clock, TimerId } from "#kernel/clock.port.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { Principal } from "#kernel/principal.ts";
+import type { CallerRealm } from "#kernel/realm.types.ts";
 import type { ReplyHandover } from "#kernel/reply-handover.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { ConnectionInput, ConnectionState } from "./connection.types.ts";
@@ -213,6 +214,7 @@ export interface ConnectionContext extends ServerConnectionDeps {
   hasReleased: boolean;
   isDestroyed: boolean;
   principal: Principal | undefined;
+  realm?: CallerRealm | undefined;
   boundToken: string | undefined;
   isPumping: boolean;
   activeEntry: VerbEntry | undefined;

@@ -114,7 +114,12 @@ describe("a spawn's labels through the frame guard (17-evaluation-layer.md secti
 /** One extension verb, which notes the text it is given and answers it. */
 function noteVerb(effects: string[]): ExtensionVerb {
   return {
-    access: { callers: "everyone", attach: "never" },
+    access: {
+      callers: "everyone",
+      attach: "never",
+      mode: "observe",
+      targetRelations: ["self", "owned-child", "granted"],
+    },
     targetOf: () => undefined,
     parse: (args: JsonObject | undefined): Result<ExtensionCall, string> => {
       const given = args?.text;
@@ -153,7 +158,12 @@ function probeExtensions(effects: string[]): VerbExtensionFactory[] {
 function orderingExtension(): { readonly extension: VerbExtension; release(): void } {
   const released = Promise.withResolvers<void>();
   const held: ExtensionVerb = {
-    access: { callers: "everyone", attach: "never" },
+    access: {
+      callers: "everyone",
+      attach: "never",
+      mode: "observe",
+      targetRelations: ["self", "owned-child", "granted"],
+    },
     targetOf: () => undefined,
     parse: (): Result<ExtensionCall, string> =>
       ok({
@@ -164,7 +174,12 @@ function orderingExtension(): { readonly extension: VerbExtension; release(): vo
       }),
   };
   const broken: ExtensionVerb = {
-    access: { callers: "everyone", attach: "never" },
+    access: {
+      callers: "everyone",
+      attach: "never",
+      mode: "observe",
+      targetRelations: ["self", "owned-child", "granted"],
+    },
     targetOf: () => undefined,
     parse: (): never => {
       throw new Error("the extension's parser broke");

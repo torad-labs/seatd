@@ -7,7 +7,13 @@ import { type NoArguments, parseNothing } from "./verbs-seat-or-nothing.ts";
  * on. The host and the configured roles call it; it takes nothing and names no seat.
  */
 export const QUIESCE_VERB: VerbSpec<NoArguments, QuiesceResult> = {
-  access: { callers: "everyone", attach: "never", web: "control" },
+  access: {
+    callers: "everyone",
+    attach: "never",
+    web: "control",
+    mode: "admin",
+    targetRelations: ["host"],
+  },
   waits: false,
   targetArgument: undefined,
   capability: undefined,

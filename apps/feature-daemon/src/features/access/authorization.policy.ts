@@ -6,6 +6,7 @@ import type {
   CallAccess,
   Denial,
 } from "./authorization.types.ts";
+import { authorizeScopedRealm } from "./realm-authority.policy.ts";
 
 function outsideAttachVerbs(verb: string): AuthorizationDecision {
   return denied(
@@ -100,17 +101,27 @@ function denied(denial: Denial, reason: string): AuthorizationDecision {
  * spelling and a seat as `seat:<name>`.
  */
 export function authorize(request: AuthorizationRequest): AuthorizationDecision {
-  const { principal, verb, access, target } = request;
+  const { principal, verb, access, target, realm, outputPath, partition } = request;
+  let base: AuthorizationDecision;
   switch (principal.kind) {
     case "attach":
-      return authorizeAttach(principal.seat, { verb, target, access });
+      base = authorizeAttach(principal.seat, { verb, target, access });
+      break;
     case "host":
     case "role":
     case "seat":
-      return authorizeHostRights(principal, { verb, access });
+      base = authorizeHostRights(principal, { verb, access });
+      break;
     default: {
       const unreachable: never = principal;
       throw new Error(`unknown principal ${JSON.stringify(unreachable)}`);
     }
   }
+  if (base.kind === "denied") {
+    return base;
+  }
+  if (realm?.kind === "scoped") {
+    return authorizeScopedRealm({ realm, verb, access, target, outputPath, partition });
+  }
+  return base;
 }

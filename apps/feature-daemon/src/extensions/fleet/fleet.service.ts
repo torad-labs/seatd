@@ -17,7 +17,7 @@ import type {
   ExtensionWaits,
   VerbExtension,
 } from "#server/verb-extension.port.ts";
-import { isManager, workerAction } from "./fleet-access.policy.ts";
+import { FLEET_VERB_ACCESS, isManager, workerAction } from "./fleet-access.policy.ts";
 import { dispatch, type Outbox, withReceipt } from "./fleet-dispatch.service.ts";
 import { meterVerb } from "./fleet-meter.service.ts";
 import type { Attempt, createFleetObserver, Usage } from "./fleet-observer.service.ts";
@@ -198,7 +198,7 @@ function manage(
 
 function tasksVerb(deps: Deps): ExtensionVerb {
   return {
-    access: { callers: "everyone", attach: "never" },
+    access: FLEET_VERB_ACCESS,
     targetOf: () => undefined,
     parse(args: JsonObject | undefined): Result<ExtensionCall, string> {
       const parsed = parseFleetRequest(args);

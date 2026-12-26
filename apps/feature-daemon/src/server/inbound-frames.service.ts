@@ -6,12 +6,15 @@ import {
   MAX_QUEUED_VERB_FRAMES,
 } from "@seatd/protocol/limits";
 import type { AuthenticationFailure } from "#features/access/access.service.ts";
+import type { Principal } from "#kernel/principal.ts";
+import { ROOT_REALM } from "#kernel/realm.types.ts";
+import { parseSeatName } from "#kernel/seat-name.ts";
 import type { TokenRefusal } from "./connection.types.ts";
 import type { ConnectionContext } from "./connection-context.types.ts";
 import { destroyForLimit } from "./connection-limit.service.ts";
 import { clearTimerNamed } from "./connection-timers.service.ts";
 import { textFieldOf } from "./frame-fields.policy.ts";
-import { isScopedPeer } from "./launch-lineage.service.ts";
+import { effectiveRealmOf, hasZeroSocketGrant } from "./launch-realm.service.ts";
 import { pump, queueVerbFrame } from "./verb-pump.service.ts";
 
 /**
@@ -56,6 +59,17 @@ function refuseToken(
   ctx.steer.feed({ kind: "tokenFrame", outcome: { kind: "refused", refusal } });
 }
 
+function attenuatePrincipal(principal: Principal, realmSeat: string): Principal {
+  if (principal.kind === "attach") {
+    return principal;
+  }
+  const parsed = parseSeatName(realmSeat);
+  if (parsed.ok) {
+    return { kind: "seat", seat: parsed.value };
+  }
+  return principal;
+}
+
 const LAUNCH_KEY = /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/u;
 function handleTokenFrame(ctx: ConnectionContext, payload: JsonValue): void {
   const token = textFieldOf(payload, "token");
@@ -64,10 +78,7 @@ function handleTokenFrame(ctx: ConnectionContext, payload: JsonValue): void {
     return;
   }
   const { launchControl } = ctx.features;
-  if (
-    launchControl !== undefined &&
-    (launchControl.isScopedToken?.(token) === true || isScopedPeer(launchControl, ctx.transport))
-  ) {
+  if (launchControl !== undefined && hasZeroSocketGrant(launchControl, ctx.transport, token)) {
     refuseToken(ctx, "invalidToken", "scopedEndpoint");
     return;
   }
@@ -76,7 +87,14 @@ function handleTokenFrame(ctx: ConnectionContext, payload: JsonValue): void {
     refuseToken(ctx, "invalidToken", authenticated.error.kind);
     return;
   }
-  const principal = authenticated.value;
+  let realm = ROOT_REALM;
+  if (launchControl !== undefined) {
+    realm = effectiveRealmOf(launchControl, ctx.transport, token);
+  }
+  let principal = authenticated.value;
+  if (realm.kind === "scoped") {
+    principal = attenuatePrincipal(authenticated.value, realm.seat);
+  }
   if (!ctx.host.bindSession({ token, principal, control: ctx.control })) {
     refuseToken(ctx, "alreadyConnected", "alreadyConnected");
     return;
@@ -87,6 +105,7 @@ function handleTokenFrame(ctx: ConnectionContext, payload: JsonValue): void {
     ctx.launcherChallenge = ctx.transport.challenge;
   }
   ctx.principal = principal;
+  ctx.realm = realm;
   ctx.boundToken = token;
   ctx.steer.feed({ kind: "tokenFrame", outcome: { kind: "resolved", principal, token } });
 }

@@ -1,6 +1,7 @@
 import { buildScopedEventFrame } from "@seatd/protocol/frame-builders";
 import type { DeliveryOutcome, ScopedSeatEvent } from "#features/events/event.types.ts";
 import { signalNumberOf } from "#features/seats/seat-signal.policy.ts";
+import { isSeatVisibleToRealm } from "#kernel/realm.policy.ts";
 import type { ConnectionContext, ScopedStream } from "./connection-context.types.ts";
 import { enqueueCounted, enqueueUncounted } from "./outbound-queue.service.ts";
 
@@ -81,9 +82,25 @@ function requesterOf(ctx: ConnectionContext, event: ScopedSeatEvent): string | n
   return ctx.features.seats.summary(event.seat)?.launch?.requester;
 }
 
-export interface ScopedStreamDelivery {
+interface ScopedStreamDelivery {
   readonly stream: ScopedStream;
   readonly event: ScopedSeatEvent;
+}
+
+function isExcludedFromStream(
+  ctx: ConnectionContext,
+  stream: ScopedStream,
+  event: ScopedSeatEvent,
+  meta: ScopedMeta,
+): boolean {
+  if (event.kind !== "diverged" && !isSeatVisibleToRealm(ctx.realm, event.seat)) {
+    return true;
+  }
+  if (stream.flavor.scope === "group" && meta.group !== stream.flavor.group) {
+    return true;
+  }
+  const wanted = stream.flavor.filter?.requester;
+  return wanted !== undefined && event.kind !== "diverged" && requesterOf(ctx, event) !== wanted;
 }
 
 export function deliverScopedToStream(
@@ -95,13 +112,7 @@ export function deliverScopedToStream(
     return "queued";
   }
   const meta = scopedMetaOf(ctx, event);
-  if (stream.flavor.scope === "group" && meta.group !== stream.flavor.group) {
-    return "queued";
-  }
-  // After the scope: a requester filter only leaves out seats the scope would show. A diverged notice always passes,
-  // as it does the kinds filter: it says what this stream lost, whichever seat it names.
-  const wanted = stream.flavor.filter?.requester;
-  if (wanted !== undefined && event.kind !== "diverged" && requesterOf(ctx, event) !== wanted) {
+  if (isExcludedFromStream(ctx, stream, event, meta)) {
     return "queued";
   }
   if (event.kind === "diverged") {
@@ -148,3 +159,5 @@ export function deliverScopedToStream(
     }),
   });
 }
+
+export type { ScopedStreamDelivery };

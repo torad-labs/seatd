@@ -31,7 +31,13 @@ function readPipeModelSwitches(result: JsonValue): ParseResult<readonly PipeMode
 
 /** The routing part of pipeSpawn alone: no seat allocation, adoption or launch side effects. */
 const PIPE_MODEL_SWITCHES_VERB: VerbSpec<PipeModelSwitchArguments, readonly PipeModelSwitch[]> = {
-  access: { callers: "everyone", attach: "never", web: "control" },
+  access: {
+    callers: "everyone",
+    attach: "never",
+    web: "control",
+    mode: "observe",
+    targetRelations: ["granted", "host"],
+  },
   waits: false,
   targetArgument: undefined,
   capability: PIPE_MODEL_SWITCHES_CAPABILITY,

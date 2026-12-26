@@ -3,6 +3,7 @@ import type { SubscribeEventsFilter } from "@seatd/protocol/subscribe-events-fil
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { Principal } from "#kernel/principal.ts";
+import type { CallerRealm } from "#kernel/realm.types.ts";
 import type { HandedReply } from "#kernel/reply-handover.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
@@ -49,6 +50,7 @@ export type DispatchOutcome =
 /** One verb call as the connection hands it over: who called, the verb as sent, and its raw arguments. */
 export interface DispatchRequest {
   readonly principal: Principal;
+  readonly realm?: CallerRealm | undefined;
   readonly verb: string;
   readonly args: JsonObject | undefined;
   /**

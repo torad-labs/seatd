@@ -1,4 +1,5 @@
 import type { Principal } from "./principal.ts";
+import type { CallerRealm } from "./realm.types.ts";
 
 /**
  * The mark of a waiting verb's handler. It is not exported, so only `waitingHandlerOf` makes a handler that bears
@@ -12,6 +13,7 @@ export const CLOSED_AS_IDLE: unique symbol = Symbol("connection closed as idle")
 /** One call a verb's handler answers: who called, and the arguments the protocol's parser produced. */
 export interface VerbCall<Arguments> {
   readonly principal: Principal;
+  readonly realm?: CallerRealm | undefined;
   readonly args: Arguments;
   /**
    * Aborts when the caller's connection closes, with `CLOSED_AS_IDLE` as the reason when the daemon closed it for
@@ -45,6 +47,7 @@ export interface VerbHandler<Arguments, Answer> {
 export interface VerbContext<Ports> {
   readonly features: Ports;
   readonly principal: Principal;
+  readonly realm?: CallerRealm | undefined;
   readonly connectionLost?: AbortSignal | undefined;
 }
 
@@ -82,7 +85,15 @@ export function handlerOf<Ports, Arguments, Answer>(
       return isSeatLaunch === true;
     },
     run: (call: VerbCall<Arguments>): Promise<Answer> =>
-      verb.run({ features, principal: call.principal, connectionLost: call.connectionLost }, call.args),
+      verb.run(
+        {
+          features,
+          principal: call.principal,
+          ...(call.realm !== undefined && { realm: call.realm }),
+          connectionLost: call.connectionLost,
+        },
+        call.args,
+      ),
   };
 }
 
@@ -99,6 +110,14 @@ export function waitingHandlerOf<Ports, Arguments, Answer>(
     launchesSeat: (): boolean => false,
     endsHandedWork: (): boolean => false,
     run: (call: VerbCall<Arguments>): Promise<Answer> =>
-      verb.run({ features, principal: call.principal, connectionLost: call.connectionLost }, call.args),
+      verb.run(
+        {
+          features,
+          principal: call.principal,
+          ...(call.realm !== undefined && { realm: call.realm }),
+          connectionLost: call.connectionLost,
+        },
+        call.args,
+      ),
   };
 }
