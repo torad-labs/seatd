@@ -1,13 +1,12 @@
 import { placeRoot } from "@seatd/client/root-finder";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { describeRootRefusal } from "@seatd/protocol/root-folder";
-import { buildWorkflow } from "@seatd/workflow/compiler";
 import type { WorkflowCase, WorkflowPlan } from "@seatd/workflow/plan";
 import { verifyPlan } from "@seatd/workflow/verify";
-import { publish } from "../adapters/host-files/workflow-files.adapter.ts";
 import type { Command } from "../composition/programs.ts";
 import { compareDecisions } from "../run/replay.service.ts";
 import { simulate } from "../run/simulation.service.ts";
+import { author } from "./author.adapter.ts";
 import { credential } from "./authority.adapter.ts";
 import { verified } from "./commands.service.ts";
 import { LINK_ARITY, linkRequest, programClient, TAP_ARITY, tapRequest } from "./program.adapter.ts";
@@ -15,7 +14,7 @@ import { exchange } from "./socket.adapter.ts";
 import { requireFit } from "./workflow-frames.policy.ts";
 
 const USAGE =
-  "seatd workflow build FILE [-o PLAN] | check PLAN | test PLAN [CASE] | replay PLAN CASE [EDITED] | run PLAN [--id ID] | list | show ID | case-event ID CURSOR | resolve ID CASE ANSWER_JSON | steer ID EFFECT TEXT | cancel ID | migrate ID PLAN --from DIGEST | build/check/test/replay --spec FILE | batch PLAN WORK --spec FILE --id ID --root DIR | withdraw ID SLOT | abandon ID SLOT RUN | cursors ID [--slot SLOT] | project ID FILE [--slot SLOT] | observe ID FACT [--slot SLOT] | show ID --slot SLOT | replay ID [--slot SLOT] | attach ID PORT TRIGGER REVISION PLAN | links ID | trigger ID PORT TRIGGER 1 | prepare ID PORT TRIGGER 1 | ready ID PORT TRIGGER 1 --role ROLE | barrier ID PORT TRIGGER 1 | activate ID PORT TRIGGER 2 --role ROLE | trigger ID PORT TRIGGER 2 --role ROLE | --root DIR subscribe ID PROFILE / annotate ID RECORD / revoke ID SUBSCRIBER REVISION / deltas ID SUBSCRIBER REVISION AFTER LIMIT [--role ROLE] / ack ID SUBSCRIBER REVISION THROUGH [--role ROLE] / menu ID [--role ROLE] / select ID SELECTION [--role ROLE] | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
+  "seatd workflow build FILE [-o PLAN] [--modules FILE] [--map PATH] | check PLAN | test PLAN [CASE] | replay PLAN CASE [EDITED] | run PLAN [--id ID] | list | show ID | case-event ID CURSOR | resolve ID CASE ANSWER_JSON | steer ID EFFECT TEXT | cancel ID | migrate ID PLAN --from DIGEST | build/check/test/replay --spec FILE | batch PLAN WORK --spec FILE --id ID --root DIR | withdraw ID SLOT | abandon ID SLOT RUN | cursors ID [--slot SLOT] | project ID FILE [--slot SLOT] | observe ID FACT [--slot SLOT] | show ID --slot SLOT | replay ID [--slot SLOT] | attach ID PORT TRIGGER REVISION PLAN | links ID | trigger ID PORT TRIGGER 1 | prepare ID PORT TRIGGER 1 | ready ID PORT TRIGGER 1 --role ROLE | barrier ID PORT TRIGGER 1 | activate ID PORT TRIGGER 2 --role ROLE | trigger ID PORT TRIGGER 2 --role ROLE | --root DIR subscribe ID PROFILE / annotate ID RECORD / revoke ID SUBSCRIBER REVISION / allocations ID SUBSCRIBER REVISION AFTER LIMIT [--role ROLE] / deltas ID SUBSCRIBER REVISION AFTER LIMIT [--role ROLE] / ack ID SUBSCRIBER REVISION THROUGH [--role ROLE] / menu ID [--role ROLE] / select ID SELECTION [--role ROLE] | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
 
 function flag(args: string[], key: string): string | undefined {
   const matches = (word: string): boolean => word === key || word.startsWith(`${key}=`);
@@ -77,17 +76,8 @@ async function testCase(plan: WorkflowPlan, name: string): Promise<WorkflowCase>
   return fixture;
 }
 
-async function local(args: string[], output: string | undefined): Promise<unknown> {
+async function local(args: string[]): Promise<unknown> {
   const [action, file, name, edited] = args;
-  if (action === "build") {
-    const plan = await buildWorkflow(need(file));
-    runnable(plan);
-    if (output !== undefined) {
-      publish(Bun.fileURLToPath(Bun.pathToFileURL(output)), `${JSON.stringify(plan)}\n`);
-      return { built: output };
-    }
-    return plan;
-  }
   const plan = await load(file);
   if (action === "check") {
     runnable(plan);
@@ -202,6 +192,8 @@ async function client(argv: readonly string[]): Promise<unknown> {
   const programRoot = flag(args, "--program-root");
   const spec = flag(args, "--spec");
   const slotId = flag(args, "--slot");
+  const modules = flag(args, "--modules");
+  const map = flag(args, "--map");
   const words = args.filter((word) => word !== "--json");
   const [action] = words;
   if (action === undefined || action === "--help" || action === "-h") {
@@ -210,14 +202,23 @@ async function client(argv: readonly string[]): Promise<unknown> {
   if (words.some((word) => word.startsWith("--"))) {
     throw new Error("unrecognized workflow option");
   }
+  if (action === "build") {
+    if (role !== undefined || slotId !== undefined || words.length !== 2) {
+      throw new Error(USAGE);
+    }
+    return author(need(words[1]), { modules, map, spec, output, runnable });
+  }
+  if (modules !== undefined || map !== undefined) {
+    throw new Error("Authoring modules and maps are build-only");
+  }
   if (slotId !== undefined) {
     selectSlot(words, spec);
   }
   if (slotId !== undefined || programRoot !== undefined || spec !== undefined || served(words, spec)) {
     return await routeProgram(words, { role, path, programRoot, spec, id, output, slotId });
   }
-  if (["build", "check", "test", "replay"].includes(action)) {
-    return local(words, output);
+  if (["check", "test", "replay"].includes(action)) {
+    return local(words);
   }
   return await remote(words, { id, output, from, path, role });
 }

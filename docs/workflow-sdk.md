@@ -731,3 +731,63 @@ Each direction is limited to 4096 bytes. The VM and its memory are single use.
 Read the artifact ID, content and digest in the authenticated host’s show response. For a child, use links on the parent after the port has returned.
 Cancellation fences writes before retirement. An interrupted claim without a committed
 artifact is quarantined; recovery never transforms the subject a second time.
+
+## Portable authoring libraries
+
+Import `fragment`, `compose` and `effectPort` from `@seatd/workflow/fragments`.
+A fragment scopes a snapshot of a program's declarations. Composition prefixes private state
+and rule names, but preserves public events, actions and payload keys. A nested declaration
+does not start another interpreter. The host objective still sets the legal outcomes and
+proof. See the [lamp examples](../examples/workflows/portable/README.md) for a plain host,
+two wrappers, and equivalent interactive and native trials.
+
+Only build accepts `--modules FILE`: an array of `{name, abi: 1, source}` entries, where
+source is trusted TypeScript text. The program, workflow and fragments SDK paths are
+reserved. The resolver does not install missing modules. The same optional array is the
+second argument to buildSource and buildWorkflow. Workspace libraries expose their source
+types to editors. The optional `@seatd/gym` library constructs an ordinary program, objective
+and batch. It supplies no executor. Use `--map PATH` to inspect the plan digest, implementation
+pins, generated identities, reads and assumptions. The map carries no authority.
+
+## Evidence and allocation pages
+
+A host may add `signals` to the observation profile. Each channel pins the action, a granted
+receipt field or host annotation kind, an exact scalar mapping and units. For example:
+
+```json
+{
+  "id":"meter","revision":1,"reader":"auditor","retention":128,
+  "fields":["receipt.fields.lit","annotation.fields.id","annotation.fields.actor",
+            "annotation.fields.role","annotation.fields.checkpoint"],
+  "signals":[{"id":"light","action":"inspect","source":"receipt","field":"receipt.fields.lit",
+    "values":[{"when":true,"label":"bright","value":1},{"when":false,"label":"dark","value":0}],
+    "units":"marks","decision":{"kind":"assignment","role":"operator","checkpoint":"v1"},"required":true}]
+}
+```
+
+Use a verified application receipt, not inferred output. For a receipt channel the host
+annotates the same operation and input version with key `app:` followed by the lowercase SHA-256 hex digest of the UTF-8 JSON string encoding of the application identifier,
+with kind `assignment` in this example, and fields `id`, `actor`, `role` and `checkpoint`.
+For a delayed report, set source to `annotation`, declare a distinct kind and grant
+`annotation.fields.NAME`. Use the same key for that report and its decision.
+A host annotation is an attestation by the host, not a credential passed by the program.
+
+```sh
+seatd workflow --root "$ROOT" allocations RUN meter 1 0 32 --role auditor
+```
+
+Pass the last `through` as the next offset. The response contains `head`, `through`,
+`changes`, `gaps` and `ready`. A catching-up page may advance the source frontier without
+producing a change. Store each page with its cursor. A negative sign withdraws membership;
+it is not a negative score. A zero value is still an allocation. Use the semantic ID, not
+the subscriber, to deduplicate deliveries. A disputed label does not count as a loss.
+
+Readiness belongs to this evidence objective. A required allocation waits for its decision;
+the work and other subscribers do not. Missing evidence is not a verdict. Revoking the
+subscription stops delivery without deleting the evidence or repeating an operation.
+
+The first host approval pins the channel meaning for the run, including the mapping, units
+and recipient contract. Give a new interpretation a different channel ID. A revision may
+change its delivery or readiness requirements, not revalue the same channel. Allocation
+pages replace operation addresses with SHA-256 digests unless `operation` is explicitly granted.
+The receipt-derived subject in those pages is the exact key to use for its decision annotation.

@@ -1,13 +1,6 @@
-import { buildSource } from "@seatd/workflow/compiler";
-import {
-  type CheckObjective,
-  compileProgram,
-  type ReactionPlan,
-  type Source,
-  verifyReactions,
-} from "@seatd/workflow/reactions";
+import { type CheckObjective, type ReactionPlan, verifyReactions } from "@seatd/workflow/reactions";
 import { validOutput } from "@seatd/workflow/verify";
-import { publish } from "../adapters/host-files/workflow-files.adapter.ts";
+
 import { type Command, programs, simulateProgram } from "../composition/programs.ts";
 import { type History, type Receipt, replay } from "../run/reactions.policy.ts";
 import { MAX_PLAN_BYTES, requireFit } from "./workflow-frames.policy.ts";
@@ -33,14 +26,6 @@ async function json<T>(path: string | undefined): Promise<T> {
   return await file.json();
 }
 
-async function build(path: string, objective: CheckObjective): Promise<ReactionPlan> {
-  const raw = await buildSource(path);
-  const source: Source = JSON.parse(JSON.stringify(raw));
-  const plan = compileProgram(source, objective);
-  requireFit(plan);
-  return plan;
-}
-
 async function submit(options: Options, request: Command): Promise<unknown> {
   if (options.send) {
     return await options.send(request);
@@ -51,14 +36,6 @@ async function submit(options: Options, request: Command): Promise<unknown> {
 async function local(words: string[], options: Options): Promise<unknown> {
   const [action, file, fixture] = words;
   const objective = await json<CheckObjective>(options.spec);
-  if (action === "build") {
-    const plan = await build(required(file), objective);
-    if (options.output !== undefined) {
-      publish(Bun.fileURLToPath(Bun.pathToFileURL(options.output)), `${JSON.stringify(plan)}\n`);
-      return { built: options.output };
-    }
-    return plan;
-  }
   const plan = verifyReactions(await json(file), objective);
   requireFit(plan);
   if (action === "check") {
@@ -137,7 +114,6 @@ async function command(words: string[]): Promise<Command> {
 async function programClient(words: string[], options: Options): Promise<unknown> {
   const [action] = words;
   if (
-    action === "build" ||
     action === "batch" ||
     action === "check" ||
     action === "test" ||
@@ -192,6 +168,7 @@ const TAP_ARITY: Readonly<Record<string, number>> = {
   subscribe: 3,
   annotate: 3,
   deltas: 6,
+  allocations: 6,
   ack: 5,
   revoke: 4,
   menu: 2,
@@ -210,7 +187,7 @@ function position(word: string | undefined, name: string, minimum = 0): number {
 async function tapRequest(words: string[], role: string | undefined): Promise<Record<string, unknown>> {
   const [action = "", run, argument, version, cursor, count] = words;
   const id = required(run);
-  if (role !== undefined && !["menu", "select", "deltas", "ack"].includes(action)) {
+  if (role !== undefined && !["menu", "select", "deltas", "allocations", "ack"].includes(action)) {
     throw new Error(`Use host credentials without --role for ${action}`);
   }
   if (action === "menu" || action === "decisions") {
@@ -226,7 +203,7 @@ async function tapRequest(words: string[], role: string | undefined): Promise<Re
     return { id, record: await json(argument) };
   }
   const key = { id, subscriber: required(argument), revision: position(version, "revision") };
-  if (action === "deltas") {
+  if (action === "deltas" || action === "allocations") {
     return { ...key, after: position(cursor, "after"), limit: position(count, "limit", 1) };
   }
   if (action === "ack") {

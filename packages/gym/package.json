@@ -1,0 +1,11 @@
+{
+  "name": "@seatd/gym",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@seatd/workflow": "workspace:*"
+  },
+  "exports": {
+    ".": "./src/gym.ts"
+  }
+}

@@ -105,6 +105,12 @@
         "@seatd/protocol": "workspace:*",
       },
     },
+    "packages/gym": {
+      "name": "@seatd/gym",
+      "dependencies": {
+        "@seatd/workflow": "workspace:*",
+      },
+    },
     "packages/holder-protocol": {
       "name": "@seatd/holder-protocol",
       "dependencies": {
@@ -268,6 +274,8 @@
     "@seatd/client": ["@seatd/client@workspace:packages/client"],
 
     "@seatd/feature-daemon": ["@seatd/feature-daemon@workspace:apps/feature-daemon"],
+
+    "@seatd/gym": ["@seatd/gym@workspace:packages/gym"],
 
     "@seatd/holder-protocol": ["@seatd/holder-protocol@workspace:packages/holder-protocol"],
 
