@@ -5,6 +5,7 @@ import type { PromptOpenedFact, PromptSettledFact } from "../../acp/acp-interact
 import { drawnCallOf } from "../../acp/acp-interaction-calls.policy.ts";
 import type { Conversation } from "../acp/rpc-turns.service.ts";
 import type { DriverAction } from "../pipe-adapter.types.ts";
+import { DESKTOP_CATALOG } from "./agy-catalog.policy.ts";
 
 interface Card {
   readonly identity: {
@@ -21,28 +22,33 @@ interface Card {
   actor: string | undefined;
 }
 
-function decisionIn(name: string, payload: Fields): Fields | undefined {
-  if (name === "question") {
-    if (isObject(payload.answers)) {
-      if (payload.decision === "deny") {
-        return { decision: "deny", answers: {} };
-      }
-      if (payload.decision !== undefined && payload.decision !== "allow") {
-        return undefined;
-      }
-      return {
-        answers: payload.answers,
-        ...(isObject(payload.annotations) && { annotations: payload.annotations }),
-        ...(typeof payload.response === "string" && { response: payload.response }),
-      };
-    }
+function answersIn(payload: Fields): Fields | undefined {
+  if (!isObject(payload.answers)) {
     return undefined;
   }
+  if (payload.decision === "deny") {
+    return { decision: "deny", answers: {} };
+  }
+  if (payload.decision !== undefined && payload.decision !== "allow") {
+    return undefined;
+  }
+  return {
+    answers: payload.answers,
+    ...(isObject(payload.annotations) && { annotations: payload.annotations }),
+    ...(typeof payload.response === "string" && { response: payload.response }),
+  };
+}
+
+/** Only the Desktop that serves a tool may put its own arguments in a call of it (`acp-card-decision.policy.ts`). */
+function decisionIn(payload: Fields, isDesktops: boolean): Fields | undefined {
   if (payload.decision === "deny") {
     return { decision: "deny", ...(isObject(payload.refusal) && { refusal: payload.refusal }) };
   }
   if (payload.decision === "allow") {
-    return { decision: "allow" };
+    return {
+      decision: "allow",
+      ...(isDesktops && isObject(payload.updatedInput) && { input: payload.updatedInput }),
+    };
   }
   return undefined;
 }
@@ -116,7 +122,10 @@ class AgyCards {
     ) {
       return undefined;
     }
-    const decided = decisionIn(name, payload);
+    let decided = answersIn(payload);
+    if (name !== "question") {
+      decided = decisionIn(payload, this.turns.source.catalog === DESKTOP_CATALOG);
+    }
     if (decided === undefined) {
       return undefined;
     }

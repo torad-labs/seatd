@@ -6,7 +6,7 @@ import type { LiveSession } from "./acp-open.service.ts";
 import { noteContextSize } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
-import { observeTurnUpdate } from "./acp-turn-steer.service.ts";
+import { observeTurnUpdate, TERMINAL_TOOL_STATUSES } from "./acp-turn-steer.service.ts";
 
 /* What `agy` said, drawn in the person's turn it belongs to, or given to the turn `agy` begins on its own. */
 
@@ -33,6 +33,11 @@ function handleSessionUpdate(
     return;
   }
   observeToolUpdate(state, update);
+  const callId = stringField(update, "toolCallId");
+  if (callId !== undefined && TERMINAL_TOOL_STATUSES.has(stringField(update, "status") ?? "")) {
+    // The leave of a call that ended without reaching the bridge is not left for a later call to use.
+    state.desktopGrants.retireCall(callId);
+  }
   if (!state.isTurnRunning) {
     wakeup.onUnsolicitedUpdate(update);
     return;

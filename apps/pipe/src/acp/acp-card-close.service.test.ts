@@ -13,7 +13,6 @@ const CARD: PendingPermission = {
   isSubagents: false,
   inputKey: "key",
   toolUseId: "tool-1",
-  placeKey: undefined,
 };
 
 test("open cards expose the same frozen read-only view even to forEach and borrowed Map methods", () => {

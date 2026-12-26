@@ -9,7 +9,7 @@ function failure(text: string): JsonRecord {
   return { result: { isError: true, content: [{ type: "text", text }] } };
 }
 
-test("parallel folder decisions return to their own callers, even when answered in reverse", async () => {
+test("parallel folder decisions return to their own callers, each with the arguments Desktop allowed", async () => {
   const world = await openWorld();
   try {
     const first = world.call();
@@ -18,10 +18,16 @@ test("parallel folder decisions return to their own callers, even when answered 
     await waitUntil(() => requests(world.emitted, "can_use_tool").length === 2);
     const [one, two] = requests(world.emitted, "can_use_tool");
     world.stdin.push(reply(two, { behavior: "deny", message: "Folder not authorized." }));
-    world.stdin.push(reply(one, { behavior: "allow", updatedInput: { ...INPUT, cwd: "/changed" } }));
-    expect(await first).toMatchObject(failure("Desktop approved different session arguments."));
-    const reason = "Desktop declined the session location: Folder not authorized.";
+    const changed = { ...INPUT, cwd: "/changed" };
+    world.stdin.push(reply(one, { behavior: "allow", updatedInput: changed }));
+    const reason = "Desktop declined the call: Folder not authorized.";
     expect(await second).toMatchObject(failure(reason));
+    await waitUntil(() => requests(world.emitted, "mcp_message").length === 1);
+    const [forwarded] = requests(world.emitted, "mcp_message");
+    completeMcp(world, forwarded);
+    expect(await first).toMatchObject({ result: OK_RESULT });
+    const sent = recordField(recordField(recordField(forwarded, "request"), "message"), "params");
+    expect(sent?.arguments).toEqual(changed);
     const cards = world.emitted
       .flatMap((line) => arrayField(recordField(line, "message"), "content"))
       .filter(isJsonRecord)
@@ -34,7 +40,7 @@ test("parallel folder decisions return to their own callers, even when answered 
         ["is_error", true],
       ]),
     );
-    expect(requests(world.emitted, "mcp_message")).toHaveLength(0);
+    expect(requests(world.emitted, "mcp_message")).toHaveLength(1);
   } finally {
     await world.close();
   }
@@ -54,7 +60,7 @@ test("a failed request and a replacement typed over the next request each cancel
         ["error", "Unavailable"],
       ]),
     });
-    expect(await calling).toMatchObject(failure("Desktop session approval failed: Unavailable"));
+    expect(await calling).toMatchObject(failure("Desktop approval failed: Unavailable"));
     expect(requests(world.emitted, "mcp_message")).toHaveLength(0);
     const replacement = world.call();
     await waitUntil(() => requests(world.emitted, "can_use_tool").length === 2);
@@ -70,9 +76,9 @@ test("a failed request and a replacement typed over the next request each cancel
 
 test("an unanswered approval expires without dispatching a session", async () => {
   const expiryMs = 25;
-  const world = await openWorld(expiryMs);
+  const world = await openWorld({ mcpCallTimeoutMs: expiryMs });
   try {
-    expect(await world.call()).toMatchObject(failure("Desktop session approval timed out."));
+    expect(await world.call()).toMatchObject(failure("Desktop approval timed out."));
     expect(requests(world.emitted, "mcp_message")).toHaveLength(0);
   } finally {
     await world.close();
@@ -138,7 +144,7 @@ test("a failure after approval reaches the caller without becoming an approval f
 const START = "mcp__ccd_session__start_session";
 
 test("a launch rule governs suggested sessions too, and a deny supersedes an outstanding ask", async () => {
-  const world = await openWorld();
+  const world = await openWorld({ hook: () => ({}) });
   try {
     const set = async (id: string, permissions: JsonRecord): Promise<unknown> => {
       world.stdin.push(controlLine(id, { subtype: "apply_flag_settings", settings: { permissions } }));
@@ -197,7 +203,7 @@ test("dontAsk withdraws the open card, ignores late approval and refuses the nex
     expect(await calling).toMatchObject({ result: { isError: true } });
     expect(requests(world.emitted, "mcp_message")).toHaveLength(0);
     expect(await world.call()).toMatchObject(
-      failure("Session location requires Desktop approval, but dontAsk prevents a request."),
+      failure("This call requires Desktop approval, but dontAsk prevents a request."),
     );
     expect(requests(world.emitted, "can_use_tool")).toHaveLength(1);
     expect(requests(world.emitted, "mcp_message")).toHaveLength(0);

@@ -1,6 +1,7 @@
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
+import type { CardOwner } from "../acp/acp-card-decision.policy.ts";
 import { canUseToolRequest } from "../acp/acp-control-frames.policy.ts";
 import { isJsonRecord } from "../acp/acp-json.policy.ts";
 import type { CanUseToolMcpMetadata } from "../acp/acp-mcp-cards.policy.ts";
@@ -130,6 +131,14 @@ function serverPolicyOf({ server, isAskOnly, cause }: Fields): CanUseToolMcpMeta
   };
 }
 
+/** Whether the card is about a tool Desktop serves itself. */
+function toolOwnerOf(policy: unknown): CardOwner {
+  if (isObject(policy) && isObject(policy.server) && policy.server.source === "sdk") {
+    return "desktop";
+  }
+  return "other";
+}
+
 function canUseToolFrame(options: {
   readonly requestId: string;
   readonly toolUseId: string;
@@ -154,6 +163,7 @@ function canUseToolFrame(options: {
         card: { name: toolName, title, input, trackedTask: undefined },
         ...serverPolicyOf(policy),
         isRuleAsk: policy.isRuleAsk === true,
+        ...(typeof policy.hookReason === "string" && { hookReason: policy.hookReason }),
       }),
     );
   }
@@ -195,4 +205,5 @@ export {
   parseDesktopClear,
   sessionStateFrame,
   systemInitFrame,
+  toolOwnerOf,
 };

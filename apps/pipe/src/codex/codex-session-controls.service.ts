@@ -29,7 +29,7 @@ function handleCodexControlResponse(state: CodexState, line: JsonRecord): void {
   }
   const approval = state.pendingApprovals.get(requestId);
   if (approval !== undefined) {
-    settleApproval(state, requestId, cardOutcomeOf(response, approval));
+    settleApproval(state, requestId, cardOutcomeOf(response, approval, "other"));
     return;
   }
   const { restartQuestion } = state;
