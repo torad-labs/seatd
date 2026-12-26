@@ -1,3 +1,4 @@
+import type { JsonObject } from "@seatd/protocol/json-value.types";
 import {
   MANAGED_UNKNOWN_BUNDLE,
   MANAGED_UNKNOWN_LAUNCH,
@@ -6,7 +7,7 @@ import {
 import type { Endpoint } from "@seatd/workflow/reactions";
 import { launchTemplate } from "./confined.adapter.ts";
 import { active, archiveAssignment, verifyAssignment } from "./endpoint-assignment.adapter.ts";
-import { payloadOf } from "./endpoint-evidence.policy.ts";
+import { agentTurnPayloadOf, bareActionName, payloadOf } from "./endpoint-evidence.policy.ts";
 import { catalog, Recording, reconcile } from "./endpoint-recording.adapter.ts";
 import { changed, checkTime, type Limit } from "./endpoint-wait.adapter.ts";
 import type { Live } from "./lifetime.types.ts";
@@ -152,22 +153,27 @@ async function send(root: string, recording: Recording, limit: Limit): Promise<v
   }
   await verifyAssignment(root, launch, assignment.id, assignment.attempt);
   checkTime(limit);
-  const payload = payloadOf(evidence.request);
+  const envelope = payloadOf(evidence.request);
+  const actionKind = bareActionName(evidence.request.action);
+  let actionPayload: JsonObject = envelope;
+  if (evidence.isAgentTurn) {
+    actionPayload = agentTurnPayloadOf(evidence.request);
+  }
   const { receipt } = await command(root, {
     op: "action",
     launchKey,
     episode,
     task: assignment,
     action: {
-      id: payload.id,
+      id: envelope.id,
       source,
       sender: seat,
       expectedGeneration: generation,
       expectedChild: child,
       workId: `${assignment.id}:${assignment.attempt}`,
       class: "ordinary",
-      kind: evidence.request.action,
-      payload,
+      kind: actionKind,
+      payload: actionPayload,
     },
   });
   if (receipt === null) {
@@ -187,10 +193,11 @@ async function endpointChecker(root: string, spec: Spec, live: Live, signal: Abo
 
   function recording(request: Request, launch: ManagedLaunch): Recording {
     checkTime(limit);
+    const bare = bareActionName(request.action);
     if (
       request.run !== spec.run ||
       JSON.stringify(request.binding) !== JSON.stringify(live.binding) ||
-      !spec.endpoint.actions.includes(request.action)
+      !(spec.endpoint.actions.includes(request.action) || spec.endpoint.actions.includes(bare))
     ) {
       throw new Error("Wrong endpoint request");
     }

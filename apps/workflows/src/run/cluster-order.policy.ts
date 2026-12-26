@@ -1,0 +1,170 @@
+import type { Capability, ClusterSpec } from "@seatd/workflow/capabilities";
+import type { Lifetime } from "./lifetime.types.ts";
+import type { Receipt, Request } from "./reactions.policy.ts";
+import { digest } from "./values.policy.ts";
+
+const CAP_KEY_LENGTH = 32;
+const UUID_P1_END = 8;
+const UUID_P2_END = 12;
+const UUID_P3_END = 15;
+const UUID_P4_END = 18;
+const UUID_P5_END = 30;
+
+function capLaunchKey(runKey: string, capId: string): string {
+  return digest([runKey, capId]).slice(0, CAP_KEY_LENGTH);
+}
+
+/** Deterministic UUIDv4-formatted identifier for shared mutable attempt-lease environments. */
+function deterministicUuidV4(parts: readonly string[]): string {
+  const hex = digest(parts);
+  const p1 = hex.slice(0, UUID_P1_END);
+  const p2 = hex.slice(UUID_P1_END, UUID_P2_END);
+  const p3 = `4${hex.slice(UUID_P2_END, UUID_P3_END)}`;
+  const p4 = `8${hex.slice(UUID_P3_END, UUID_P4_END)}`;
+  const p5 = hex.slice(UUID_P4_END, UUID_P5_END);
+  return `${p1}-${p2}-${p3}-${p4}-${p5}`;
+}
+
+interface ResolvedCapabilityAction {
+  readonly capability: Capability;
+  readonly action: string;
+}
+
+function capabilityActions(cap: Capability): readonly string[] {
+  if (cap.kind === "service") {
+    return cap.actions;
+  }
+  if (cap.kind === "daemon-stream") {
+    return [];
+  }
+  return cap.endpoint.actions;
+}
+
+/**
+ * Routes `capId.action` or a unique unqualified `action` name to its owning capability in `caps`.
+ */
+function resolveCapabilityAction(
+  caps: readonly Capability[],
+  actionName: string,
+): ResolvedCapabilityAction | undefined {
+  const dot = actionName.indexOf(".");
+  if (dot > 0) {
+    const capId = actionName.slice(0, dot);
+    const bare = actionName.slice(dot + 1);
+    const cap = caps.find((entry) => entry.id === capId);
+    if (cap === undefined) {
+      return undefined;
+    }
+    const actions = capabilityActions(cap);
+    if (actions.includes(bare) || actions.includes(actionName)) {
+      return { capability: cap, action: bare };
+    }
+    return undefined;
+  }
+  const matches: ResolvedCapabilityAction[] = [];
+  for (const cap of caps) {
+    if (capabilityActions(cap).includes(actionName)) {
+      matches.push({ capability: cap, action: actionName });
+    }
+  }
+  if (matches.length === 1) {
+    return matches[0];
+  }
+  return undefined;
+}
+
+/** Topological startup order: dependencies start before dependents. */
+function startupOrder(caps: readonly Capability[]): Capability[] {
+  const byId = new Map(caps.map((cap) => [cap.id, cap]));
+  const visited = new Set<string>();
+  const visiting = new Set<string>();
+  const ordered: Capability[] = [];
+
+  function visit(id: string): void {
+    if (visited.has(id)) {
+      return;
+    }
+    if (visiting.has(id)) {
+      throw new Error(`Cyclic capability dependency involving ${id}`);
+    }
+    visiting.add(id);
+    const cap = byId.get(id);
+    if (cap !== undefined) {
+      for (const dep of [...(cap.dependsOn ?? [])].toSorted()) {
+        visit(dep);
+      }
+      ordered.push(cap);
+    }
+    visiting.delete(id);
+    visited.add(id);
+  }
+
+  for (const id of [...byId.keys()].toSorted()) {
+    visit(id);
+  }
+  return ordered;
+}
+
+/** Reverse-dependency teardown order: explicit `cluster.drainOrder` first, then reverse startup order. */
+function teardownOrder(caps: readonly Capability[], clusters?: readonly ClusterSpec[]): Capability[] {
+  const byId = new Map(caps.map((cap) => [cap.id, cap]));
+  const orderedIds: string[] = [];
+  const seen = new Set<string>();
+
+  for (const cluster of clusters ?? []) {
+    for (const id of cluster.drainOrder) {
+      if (byId.has(id) && !seen.has(id)) {
+        seen.add(id);
+        orderedIds.push(id);
+      }
+    }
+  }
+  for (const cap of startupOrder(caps).toReversed()) {
+    if (!seen.has(cap.id)) {
+      seen.add(cap.id);
+      orderedIds.push(cap.id);
+    }
+  }
+  return orderedIds.map((id) => byId.get(id)).filter((cap): cap is Capability => cap !== undefined);
+}
+
+function projectContractReceipt(row: Lifetime, request: Request, receipt: Receipt): Receipt {
+  const effect = row.plan.objective.contract?.effects[request.action];
+  if (effect === undefined) {
+    return { ...receipt, request };
+  }
+  const outcomeNames = Object.keys(effect.outcomes);
+  let { outcome } = receipt;
+  if (!Object.hasOwn(effect.outcomes, outcome) && outcome === "check.passed" && outcomeNames.length > 0) {
+    const [firstOutcome] = outcomeNames;
+    if (firstOutcome !== undefined) {
+      outcome = firstOutcome;
+    }
+  }
+  const shape = effect.outcomes[outcome];
+  if (shape === undefined) {
+    return { ...receipt, outcome, request };
+  }
+  const requiredKeys = Object.keys(shape);
+  if (requiredKeys.length === 0) {
+    return { ...receipt, outcome, request, fields: {} };
+  }
+  const projected: Record<string, NonNullable<Receipt["fields"]>[string]> = {};
+  for (const key of requiredKeys) {
+    const value = receipt.fields?.[key];
+    if (value !== undefined) {
+      projected[key] = value;
+    }
+  }
+  return { ...receipt, outcome, request, fields: projected };
+}
+
+export type { ResolvedCapabilityAction };
+export {
+  capLaunchKey,
+  deterministicUuidV4,
+  projectContractReceipt,
+  resolveCapabilityAction,
+  startupOrder,
+  teardownOrder,
+};

@@ -25,7 +25,7 @@ function self(): string[] {
 }
 
 function launchTemplate(root: string, key: string, endpoint: Endpoint): EndpointTemplate {
-  if (!endpoint.confinement) {
+  if (endpoint.confinement?.provider !== "wasm-v1") {
     return endpoint.template;
   }
   const prefix = self();
