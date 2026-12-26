@@ -4,7 +4,7 @@ import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.t
 import { applications, receiver } from "../adapters/sqlite/_checker.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
-import { type Admission, replay } from "../run/reactions.policy.ts";
+import { type Admission, type Receipt, replay } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
 import { admission, binding, objective, plan, rules, run } from "./_inspection.ts";
 
