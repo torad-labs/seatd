@@ -26,6 +26,9 @@ interface RestartWorld extends RestartFakes {
   readonly running: Promise<void>;
   /** The folders there are; any other path names none. */
   readonly folders: Set<string>;
+  /** Where the session's files were moved, each time; none can be while `unmovable` says why. */
+  readonly filesMovedTo: string[];
+  unmovable: string | undefined;
   /** The lines of the session's transcript. */
   readonly transcript: string[];
   /** Codex cannot be started while this is set, for the reason it gives. */
@@ -55,6 +58,12 @@ function depsOf(world: Omit<RestartWorld, "running">, args: readonly string[]): 
     writeLine: (line: JsonRecord): unknown => world.emitted.push(line),
     log: (): void => undefined,
     realFolderOf: (path: string): string | undefined => [...world.folders].find((folder) => folder === path),
+    moveSession: (_sessionId: string, folder: string): void => {
+      if (world.unmovable !== undefined) {
+        throw new Error(world.unmovable);
+      }
+      world.filesMovedTo.push(folder);
+    },
     startCodex: async ({ mcpServers }: CodexStartOptions): ReturnType<CodexSessionDeps["startCodex"]> => {
       if (world.failure !== undefined) {
         return { connection: undefined, reason: world.failure };
@@ -99,6 +108,8 @@ async function openRestartWorld(args: readonly string[] = []): Promise<RestartWo
     emitted: [],
     stdin: createLineStream(),
     folders: new Set<string>(),
+    filesMovedTo: [],
+    unmovable: undefined,
     transcript: [],
     failure: undefined,
     opening: undefined,

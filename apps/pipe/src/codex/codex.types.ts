@@ -58,6 +58,8 @@ interface CodexSessionDeps {
   log(line: string): void;
   /** The real place of the folder at the absolute `path`; undefined when no folder is there. */
   realFolderOf(path: string): string | undefined;
+  /** As `WorkFolders.moveSession` (`acp-session-deps.types.ts`). */
+  moveSession(sessionId: string, folder: string): void;
   startCodex(
     options: CodexStartOptions,
   ): Promise<{ readonly connection: CodexConnection | undefined; readonly reason: string }>;

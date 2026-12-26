@@ -209,16 +209,16 @@ interface AcpSessionDeps extends AcpSessionEdges, DeliveryEdges {
   writeLine(line: JsonRecord): void;
   log(line: string): void;
   /** The session's connection to `agy`, which runs once a conversation is opened; or why there is none. */
-  startAgy(
-    launch: ClaudeLaunchArgs,
-    options: { readonly hookEnv: Readonly<Record<string, string>> },
-  ): { readonly connection: AgyConnection | undefined; readonly reason: string };
+  startAgy(options: { readonly hookEnv: Readonly<Record<string, string>> }): {
+    readonly connection: AgyConnection | undefined;
+    readonly reason: string;
+  };
   startSdkBridge(options: SdkBridgeOptions): Promise<SdkBridgeHandle>;
   openTranscript(sessionId: string): TranscriptStore;
   openSessionRecord(sessionId: string): SessionRecordStore;
   readonly sessionMap?: AcpSessionMapStore;
-  /** The models `agy` serves, by its own names for them. */
-  readAgyRoster(): Promise<AgyRoster>;
+  /** The models `agy` serves, by its own names for them; `isFresh` for those it serves now, not when first asked. */
+  readAgyRoster(options?: { readonly isFresh: boolean }): Promise<AgyRoster>;
   readAgyUsage?(agySessionId: string): Promise<TurnUsage | undefined>;
   /**
    * A path's real form, symbolic links followed through its longest existing part; undefined when it cannot be read.

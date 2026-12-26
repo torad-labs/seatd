@@ -19,7 +19,7 @@ import { stringField } from "./acp-json.policy.ts";
  *   - `drain`: held for the launcher until the queue has run (`acp-action-drain.service.ts`).
  *   `shouldKeepOrder` says whether a message Desktop sent after it, while it is still queued, keeps its place behind it.
  *   Only a change the person made before writing the message, which the message is written for, does: model, effort,
- *   MCP servers and permission mode. Anything else that waits holds no message out of a running turn.
+ *   folders, MCP servers and permission mode. Anything else that waits holds no message out of a running turn.
  * - `not-on-agy`: `agy` offers no way to do it. Refused at once with `unsupported_request` and the reason, as Claude Code
  *   refuses a request it does not serve, so Desktop never takes an empty success for data or an action.
  * - `nothing-to-do`: its native effect does not exist on `agy` (telemetry, Claude's read-before-edit state, prompt
@@ -87,6 +87,9 @@ const DECISION_ROWS = decisionRows([
   ["apply_flag_settings", served("with-agy", KEEPS_ORDER)],
   ["mcp_set_servers", served("with-agy", KEEPS_ORDER)],
   ["mcp_reconnect", served("with-agy", KEEPS_ORDER)],
+  ["mcp_toggle", served("with-agy", KEEPS_ORDER)],
+  ["add_directory", served("with-agy", KEEPS_ORDER)],
+  ["set_cwd", served("in-queue", KEEPS_ORDER)],
   ["get_settings", served("with-agy", ANY_ORDER)],
   ["list_permission_rules", served("with-agy", ANY_ORDER)],
   ["set_permission_mode", served("at-once", KEEPS_ORDER)],
@@ -113,8 +116,6 @@ const DECISION_ROWS = decisionRows([
   ["submit_feedback", done("telemetry")],
   ["submit_survey_feedback", done("telemetry")],
 
-  ["add_directory", refuse("agy's working folders are fixed for the session")],
-  ["set_cwd", refuse("agy's working folder is fixed for the session")],
   ["rewind_conversation", refuse("agy cannot drop messages from its own conversation")],
   ["fork_conversation", refuse("agy cannot copy its conversation into a new session")],
   ["export_conversation", refuse("the conversation is Desktop's own transcript file")],
@@ -133,7 +134,6 @@ const DECISION_ROWS = decisionRows([
   ["reload_plugins", refuse(NO_PLUGINS)],
   ["set_account_disabled_plugins", refuse(NO_PLUGINS)],
   ["reload_output_styles", refuse("agy does not apply Claude Code's output styles")],
-  ["mcp_toggle", refuse("agy keeps the MCP servers it was given for the session")],
   ["mcp_message", refuse("agy is given only the replies to calls it made, not what Desktop's servers start")],
   ["mcp_call", refuse("Desktop cannot call agy's MCP tools through this session")],
   ["mcp_app_servers", refuse("this session has no offline MCP app catalog")],
@@ -278,12 +278,17 @@ function keepsOrderWithMessages(request: JsonRecord): boolean {
   return decision.kind === "served" && decision.shouldKeepOrder;
 }
 
-/** The changes of model or effort, sent to `agy` one behind another (`configureSession`). */
-const SETTINGS_CHANGES: ReadonlySet<string> = new Set(["set_model", "apply_flag_settings"]);
+/** The changes of what `agy` takes only as it starts (`AgySettings`) that are served while it runs. */
+const SETTINGS_CHANGES: ReadonlySet<string> = new Set([
+  "set_model",
+  "apply_flag_settings",
+  "add_directory",
+  "mcp_toggle",
+]);
 
 /**
- * Whether a request is a change of model or effort the messages sent after it are written for: one that reaches `agy`
- * only once the change before it was answered, so it keeps its place ahead of them until `agy` was sent it.
+ * Whether a request is a change of `agy`'s settings the messages sent after it are written for: one that takes a while
+ * to be served, so it keeps its place ahead of them until `agy` was given it.
  */
 function isSettingsChange(request: JsonRecord): boolean {
   return keepsOrderWithMessages(request) && SETTINGS_CHANGES.has(requestNameOf(request) ?? "");

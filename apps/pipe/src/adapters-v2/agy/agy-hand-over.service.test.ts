@@ -61,6 +61,22 @@ test("an effort chosen while a command runs is taken in the same way", async () 
   expect(programAt(agy, 0)).toMatchObject({ isInterrupted: false, isKilled: false });
 });
 
+test("folders and turned off servers chosen while a command runs are taken in the same way, once each", async () => {
+  const { agy } = await leftRunning();
+  const moved = { cwd: "/work/other", folders: ["/data/notes"], serversOff: ["docs"] };
+  agy.pipe.configure(moved);
+  agy.give("and now?");
+  await settled();
+  expect(programAt(agy, 1).settings).toMatchObject(moved);
+  expect(programAt(agy, 0)).toMatchObject({ isInterrupted: false, isKilled: false });
+  // The same again starts no other.
+  agy.pipe.configure({ ...moved, folders: [...moved.folders] });
+  await agy.say(DONE);
+  agy.give("go on");
+  await settled();
+  expect(agy.programs).toHaveLength(2);
+});
+
 test("the new agy is told what still runs, since agy itself says that all of it was stopped", async () => {
   const agy = await handedOver("and now?");
   expect(JSON.stringify((await agy.hook("PreInvocation")).reply)).toContain(TASK);

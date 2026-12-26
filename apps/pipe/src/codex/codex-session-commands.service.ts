@@ -3,7 +3,7 @@ import { controlError, controlOk } from "../acp/acp-control-frames.policy.ts";
 import { unsupportedReplyOf } from "../acp/acp-desktop-commands.policy.ts";
 import { flagWriteOf, settingsAnswerOf } from "../acp/acp-flag-settings.policy.ts";
 import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
-import { settingsRefusalOf } from "../acp/acp-refusal-names.policy.ts";
+import { appliedReplyOf, settingsRefusalOf } from "../acp/acp-refusal-names.policy.ts";
 import { appendUserSessionTitle } from "../acp/acp-session-title.service.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
 import { declineApprovals } from "./codex-asks.service.ts";
@@ -120,28 +120,26 @@ function setCodexModel(state: CodexState, { requestId, request }: CodexAsked): v
 }
 
 /**
- * A settings write is answered as the agy translator answers one (`acp-flag-settings.policy.ts`): an effort is
- * applied, alone or with the Ultracode setting Desktop pushes beside it, and every other write is refused whole by the
- * names of its keys and permission kinds, never their values. Codex has no Ultracode, which `get_settings` tells
- * Desktop; the key is taken as asked and changes nothing. Of a permissions write Codex takes the folders and none of
- * the rules (`applyCodexPermissions`).
+ * A settings write is answered as the agy translator answers one (`acp-settings-write.service.ts`): an effort is applied
+ * whatever rides along, the reply names what is not, by key and permission kind and never by value, and a write of which
+ * nothing is taken is refused. Codex has no Ultracode, which `get_settings` tells Desktop; the key is taken as asked and
+ * changes nothing. Of a permissions write Codex takes the folders and none of the rules (`applyCodexPermissions`).
  */
 function applyCodexFlags(state: CodexState, { requestId, request }: CodexAsked): void {
   const settings = recordField(request, "settings");
+  const write = flagWriteOf(settings);
+  if (write.effort !== undefined) {
+    state.effort = write.effort;
+  }
   if (settings?.permissions !== undefined) {
     applyCodexPermissions(state, requestId, settings);
     return;
   }
-  const write = flagWriteOf(settings);
-  if (write === undefined) {
+  if (!write.isTaken) {
     state.deps.writeLine(unsupportedReplyOf(requestId, settingsRefusalOf(request.settings)));
     return;
   }
-  // Ultracode alone changes nothing Codex holds: it has none.
-  if (write.effort !== undefined) {
-    state.effort = write.effort;
-  }
-  state.deps.writeLine(controlOk(requestId));
+  state.deps.writeLine(controlOk(requestId, appliedReplyOf({ keys: write.notTaken })));
 }
 
 function writeCodexSettings(state: CodexState, { requestId }: CodexAsked): void {

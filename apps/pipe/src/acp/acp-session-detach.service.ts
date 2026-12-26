@@ -200,6 +200,22 @@ function waitForFinalization(state: AcpSessionState): Promise<void> {
   return state.finalizationDone.promise;
 }
 
+/** Settles once no `agy` is being opened or let go of, so what follows is asked of the one that stays, if any. */
+async function untilNoOpen(state: AcpSessionState): Promise<void> {
+  let opening: Promise<unknown> | undefined = state.liveOpening;
+  if (state.pendingDeadConnection !== undefined) {
+    opening = waitForFinalization(state);
+  }
+  if (state.isClosed || opening === undefined) {
+    return;
+  }
+  await opening.catch((error: unknown): void => {
+    // The open's own callers answer its failure; what waited is then done to whatever the open left.
+    state.deps.log(`seatd-pipe: a change waited for an open of agy that failed: ${describeError(error)}`);
+  });
+  await untilNoOpen(state);
+}
+
 /** Detaches any dead `agy` connection whose exit arrived while the user turn was finalizing asynchronously. */
 function flushPendingDeadAcpSession(state: AcpSessionState): void {
   const dead = state.pendingDeadConnection;
@@ -223,6 +239,7 @@ export {
   dropPendingPermissions,
   flushPendingDeadAcpSession,
   interruptAgyTurn,
+  untilNoOpen,
   waitForFinalization,
   withdrawAgentRequest,
 };

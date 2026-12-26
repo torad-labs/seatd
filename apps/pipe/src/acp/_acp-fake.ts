@@ -31,6 +31,13 @@ const CLOCK_STEP_MS = 100;
 /** Long enough for a look at the fake transcript, and short enough that no test waits on it. */
 const FAKE_READ_SETTLE_MS = 5;
 
+/** Every path is a real folder the person trusts, unless a test says otherwise. */
+const EVERY_FOLDER: AcpSessionDeps["workFolders"] = {
+  find: (path: string) => Promise.resolve(path),
+  isTrusted: () => Promise.resolve(true),
+  moveSession: (): void => undefined,
+};
+
 interface LineStream {
   readonly iterable: AsyncIterable<string>;
   push(line: JsonRecord): void;
@@ -128,6 +135,7 @@ function createSessionHarness(options: HarnessOptions): SessionHarness {
       reason: "",
     }),
     hooksListing: hooksListingOf([]),
+    workFolders: EVERY_FOLDER,
     agyRegistration: {
       write: (servers: readonly AcpMcpServer[]): void => {
         registrations.push(servers);

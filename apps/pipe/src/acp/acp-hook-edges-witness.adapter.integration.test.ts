@@ -3,7 +3,6 @@ import { foldersUnder } from "./_acp-carried-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgyConnection } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
-import { parseClaudeArgs } from "./acp-args.policy.ts";
 import { parseAcpBridgeConfig } from "./acp-bridge-config.policy.ts";
 import { createConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
 import { hookEdgesOf } from "./acp-hook-edges.adapter.ts";
@@ -108,13 +107,13 @@ async function startedWith(scene: Scene, hookPath: string | undefined): Promise<
   if (hookPath !== undefined) {
     hookEnv.PATH = hookPath;
   }
-  const { connection } = edges.startAgy(parseClaudeArgs([]), { hookEnv });
+  const { connection } = edges.startAgy({ hookEnv });
   if (connection === undefined) {
     throw new Error("the agent was not started");
   }
   open.push(connection);
   // It opens no conversation: the opening is over once the connection is closed.
-  openings.push(connection.open({ conversation: undefined, model: undefined, effort: undefined }));
+  openings.push(connection.open({ conversation: undefined, cwd: root }));
   await waitUntil(() => exists(`${root}/ready`), "the agent having asked for bash");
   const under = foldersUnder(runtime);
   const [witnessFolder] = [

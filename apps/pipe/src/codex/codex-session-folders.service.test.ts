@@ -30,6 +30,7 @@ test("a session moved to another folder works there from the next turn, and stil
   await endTurn(world);
   const again = await ask(world, { subtype: "set_cwd", path: "/work/second" });
   expect(again.response).toMatchObject({ status: "ok", changed: false });
+  expect(world.filesMovedTo).toEqual(["/work/second"]);
 
   expect(await runTurn(world, "There")).toMatchObject({
     cwd: "/work/second",
@@ -50,6 +51,22 @@ test("a move to a folder that is not there is answered as one, and the session s
   const answer = await ask(world, { subtype: "set_cwd", path: "/work/gone" });
   expect(answer.response).toMatchObject({ status: "rejected", reason: "not_found" });
   expect((await runTurn(world, "Here")).cwd).toBeUndefined();
+  await closeWorld(world);
+});
+
+test("a session whose transcript cannot be moved stays where it is, and is told why", async () => {
+  const world = await openRestartWorld();
+  world.folders.add("/work/second");
+  world.unmovable = "a transcript is already there";
+  const move = { subtype: "set_cwd", path: "/work/second" };
+  expect(await ask(world, move)).toMatchObject({
+    subtype: "error",
+    error: "set_cwd: a transcript is already there",
+  });
+  expect((await runTurn(world, "Here")).cwd).toBeUndefined();
+  world.unmovable = undefined;
+  expect((await ask(world, move)).response).toMatchObject({ status: "ok", changed: true });
+  expect((await runTurn(world, "There")).cwd).toBe("/work/second");
   await closeWorld(world);
 });
 
@@ -110,10 +127,11 @@ test("a permissions write's folders replace the ones before, and a rule Codex do
     expect(JSON.stringify(answer), named).not.toContain("key.pem");
     expect((await runTurn(world, named)).sandboxPolicy, named).toEqual(sandboxWith(folder));
   }
-  // A folder that names no absolute place is refused with the whole write.
-  const unread = await allow({ additionalDirectories: ["data"] });
-  expect([unread.subtype, unread[FOLDERS_APPLIED]]).toEqual(["error", undefined]);
-  expect((await runTurn(world, "Unchanged")).sandboxPolicy).toBeUndefined();
+  // A folder that names no absolute place is left out, named in the reply by its kind, and the one beside it applied.
+  const partly = await allow({ additionalDirectories: ["data", "/data/d"] });
+  expect(partly).toMatchObject({ subtype: "success" });
+  expect(JSON.stringify(partly)).toContain("not applied as written inside: additionalDirectories.");
+  expect((await runTurn(world, "Readable")).sandboxPolicy).toEqual(sandboxWith("/data/d"));
   await allow({ additionalDirectories: [] });
   expect((await runTurn(world, "None")).sandboxPolicy).toEqual({ type: "workspaceWrite" });
   await closeWorld(world);

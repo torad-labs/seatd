@@ -14,9 +14,9 @@ import type { AgyTurn } from "./agy-pipe-turn.service.ts";
 import { type AgyWord, isWordOf } from "./agy-words.policy.ts";
 
 /*
- * What the conversation runs in the background, and in which of its processes. `agy` takes a model and an effort only
- * as it starts, and what it left running would end with it. So a process with work left when either changes is parked:
- * it stays, waiting in its `Stop` hook, and another takes the conversation up.
+ * What the conversation runs in the background, and in which of its processes. `agy` takes its settings only
+ * as it starts, and what it left running would end with it. So a process with work left when one changes is parked: it
+ * stays, waiting in its `Stop` hook, and another takes the conversation up.
  *
  * What ends in a parked process leaves its word in the conversation's folder, where the newest process reads it before
  * its next model call (agy 1.6.4). That folder is looked in for as long as a process is parked, and `agy` is woken for
@@ -26,7 +26,7 @@ import { type AgyWord, isWordOf } from "./agy-words.policy.ts";
 
 const QUIET_LOOKS = 10;
 
-interface AgyHandOverOptions extends Pick<AgyPipeDeps, "unreadWords" | "nextLook" | "log"> {
+interface AgyHandOverOptions extends Pick<AgyPipeDeps, "unreadWords" | "nextLook" | "onLost" | "log"> {
   readonly runner: AgyRunner;
   readonly turn: AgyTurn;
   readonly intake: AgyIntake;
@@ -166,9 +166,18 @@ class AgyHandOver {
     }
   }
 
-  /** `agy` says as it starts that all it ran was stopped, which is not so of what a parked process runs. */
-  started(): void {
-    const running = [...this.parked.values()].flatMap(({ background }) => background.names());
+  /**
+   * `agy` says as it starts that all it ran was stopped, which is not so of what a parked process runs. A task whose
+   * word lies in the conversation's folder is over, though the process may say so only later.
+   */
+  async started(conversation: string): Promise<void> {
+    if (this.parked.size === 0) {
+      return;
+    }
+    const words = await this.options.unreadWords(conversation);
+    const running = [...this.parked.values()].flatMap(({ background }) =>
+      background.namesBut((task) => words.some((word) => isWordOf(word, task))),
+    );
     if (running.length > 0) {
       this.options.intake.tell({ text: stillRunningOf(running) });
     }
@@ -252,6 +261,7 @@ class AgyHandOver {
     }
     this.parked.clear();
     this.lost = [];
+    this.options.onLost();
   }
 
   /** The session is over, and every process with what it runs. */

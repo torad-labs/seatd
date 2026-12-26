@@ -61,7 +61,12 @@ class AgyBackground {
 
   /** What still runs, by the names `agy` gave it. */
   names(): readonly string[] {
-    return [...this.running.values(), ...this.subagents.running];
+    return this.namesBut(() => false);
+  }
+
+  /** The same without each task that `isOver`. A subagent goes on after what it tells the conversation. */
+  namesBut(isOver: (task: string) => boolean): readonly string[] {
+    return [...[...this.running.values()].filter((task) => !isOver(task)), ...this.subagents.running];
   }
 
   /** From here on `agy` stays in its hook, and another reads the word of what ends; whose word that may be. */

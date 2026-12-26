@@ -18,8 +18,8 @@ const ADD_DIR = "--add-dir";
 
 interface AgyProcessOptions {
   readonly binary: string;
-  readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
+  /** The folders it is given beside the session's own. */
   readonly folders: readonly string[];
   /** Where the process is held until its exit is seen. */
   readonly children: AgyChildren;
@@ -48,14 +48,15 @@ function startAgyProcess(
     throw new Error("agy was not started: the launcher is gone");
   }
   const id = crypto.randomUUID();
+  const { settings } = started;
   const proc = Bun.spawn({
     cmd: [
       Bun.which(options.binary) ?? options.binary,
-      ...pipeArgsOf(started.settings, started.conversation),
+      ...pipeArgsOf(settings, started.conversation),
       ASKS_ONLY_THE_HOOK,
-      ...options.folders.flatMap((folder) => [ADD_DIR, folder]),
+      ...[...(settings.folders ?? []), ...options.folders].flatMap((folder) => [ADD_DIR, folder]),
     ],
-    cwd: options.cwd,
+    ...(settings.cwd !== undefined && { cwd: settings.cwd }),
     env: { ...stripChildCredentials(options.env), [SEATD_VARIABLE.agyProcess.current]: id },
     stdin: "pipe",
     stdout: "pipe",

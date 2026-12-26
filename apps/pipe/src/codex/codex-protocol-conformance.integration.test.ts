@@ -93,6 +93,7 @@ function createCodexConformanceHarness(...codexes: FakeRpc[]): {
     cwd: "/workspace/project",
     prefix: CODEX_MODEL_PREFIX,
     realFolderOf: (path: string): string => path,
+    moveSession: (): void => undefined,
     pid: SYNTHETIC_PID,
     launch: parseClaudeArgs([
       "--stands-in-for=/opt/claude/2.1.330/claude",

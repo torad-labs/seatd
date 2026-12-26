@@ -10,7 +10,7 @@ const READS_ON: JsonRecord = { decision: "continue", reason: WORD_CAME };
 const ENDED_WITH_AGY = "The process that ran this subagent ended unexpectedly, and the subagent with it.";
 
 function stillRunningOf(names: readonly string[]): string {
-  return `The model or effort was changed. The notice that all background tasks and subagents were stopped is wrong for these, which still run: ${names.join(", ")}. Do not start them again. Each task still writes its log file, and you get a message when it ends.`;
+  return `The session's settings were changed, so agy was started again. The notice that all background tasks and subagents were stopped is wrong for these, which still run: ${names.join(", ")}. Do not start them again. Each task still writes its log file, and you get a message when it ends.`;
 }
 
 function endedWithAgyOf(names: readonly string[]): string {

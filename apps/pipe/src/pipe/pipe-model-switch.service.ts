@@ -41,7 +41,7 @@ import { stopHeldMessages } from "./pipe-model-switch-wait.service.ts";
 import { USER_LINE_PREFIX } from "./pipe-open-turn.service.ts";
 import type { ControlDecision, RelayOptions, SwapResult } from "./pipe-relay.types.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
-import { prepareReplayLine, rememberFolders } from "./pipe-replay-line.service.ts";
+import { prepareReplayLine, rememberAddedFolder, rememberFolders } from "./pipe-replay-line.service.ts";
 import type {
   ChildExit,
   ModelSwitchController,
@@ -188,11 +188,12 @@ function relayOptionsOf(state: SwitchState): RelayOptions {
       }
       return replayedStateKeysOf(line);
     },
-    prepareReplayLine: (line: string): string => prepareReplayLine(state, line),
+    prepareReplayLine: (line: string): string | undefined => prepareReplayLine(state, line),
     onRemembered: (key: string, line: string): void => {
       if (key === PERMISSIONS_KEY) {
         rememberFolders(state, line);
       }
+      rememberAddedFolder(state, line);
     },
     afterAcceptance: () => state.openTurn?.onAccepted,
     userPrefix: USER_LINE_PREFIX,
@@ -262,6 +263,7 @@ function createModelSwitchController(input: ControllerInput): ModelSwitchControl
     childId,
     sessionId: sessionIdOf(initial.plainArgs),
     modes: modeWatchOf(launchModes(initial.plainArgs, input.extraSuffix ?? []), input),
+    addedPlaces: new Map(),
     firstLaunchSuffix: input.extraSuffix ?? [],
     isNoSessionSaid: false,
     failedExit: undefined,

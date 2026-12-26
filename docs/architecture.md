@@ -333,11 +333,14 @@ credential takes effect on relaunch.
 `seatd-pipe --agy` applies Desktop mode changes in order. A message, including a peer message,
 waits for its preceding change. `agy` is told nothing of a mode: seatd decides each call by the mode
 it is asked in, except that a plan-mode message says so.
-`agy` reads its model and effort only as it starts, so either change is taken at once and the next
-message starts a new `agy` on the same conversation. A message sent into a turn ends that turn's
+`agy` reads its model, its effort, the folder it works in and its other folders only as it starts, and
+keeps an MCP server it connected until it ends (`AgySettings`). So a change of any is taken at once and
+the next message starts a new `agy` on the same conversation. A message sent into a turn ends that turn's
 `agy` at its next model call, and the new one answers it. An `agy` with work running in the background
 is kept beside the new one until that work ends. What ends there leaves its message in the
-conversation's folder, and the new `agy` is woken once it lies there (`agy-hand-over.service.ts`).
+conversation's folder, and the new `agy` is woken once it lies there (`agy-hand-over.service.ts`). As the
+new `agy` starts it is told what still runs. A task whose message already lies there is over, whatever the
+`agy` that ran it has said so far.
 Approval replies and interrupts are still read while a change is pending.
 
 Stop (Desktop's `interrupt`) during a turn stops that turn, and the messages waiting behind it run
@@ -357,6 +360,32 @@ its place in the queue, saying it was stopped as a stopped turn's does (stop rea
 and `agy` is never given it, even when the open fails after the Stop. A message sent after the Stop
 runs. A model, effort or mode change is not a message: one waiting for the open is made of the `agy`
 that opens.
+
+A model may be named to a running session by Desktop's name, by `agy`'s own id, or by no name, which is
+the model the session was launched with, else `agy`'s own default. Before a model or an effort is refused
+as one `agy` does not offer, `agy` is asked again what it serves (`acp-session-change.service.ts`).
+`get_settings` answers from what the session holds, whether or not an `agy` runs, with the reason in
+`errors` when the last one could not be started.
+
+The person can give a running session one more folder (`add_directory`) or move it to another
+(`set_cwd`, `acp-session-folders.service.ts`). A move waits for the turn to end. It is answered as Claude
+Code answers it: moved, `rejected` with why, or `needs_trust` for a folder the person has not trusted in
+Claude Code, which Desktop asks them about before it asks for the move again. The transcript, the skills
+and Claude's memory of the project move with the session, and a transcript that cannot be moved leaves it
+where it is. The settings hooks stay those of the folder it was launched in. When `agy` does not find the
+conversation from the new folder, the session goes on in a new one that is handed the transcript.
+
+`mcp_toggle` turns one MCP server off or on (`acp-mcp-refresh.service.ts`). From then on every call of a
+server that is off is refused, in an `agy` that still has it too, and the next message goes to an `agy`
+started without it. It stays off when Desktop sends its servers again. A server that `agy`'s own settings
+turn off is turned on there.
+
+A model switch starts the next program in the folder the session was moved to. It is given each folder
+added, unless that folder is somewhere else by then, and each server as the person last switched it, told
+after the servers themselves (`pipe-control-replay.policy.ts`).
+
+A document or an image attached to a message is kept in a folder `agy` may read, and `agy` is told its
+path; one given as a link is told as the link (`acp-prompt-blocks.policy.ts`).
 
 The translator's queue of waiting work (`queuedActions`) has one writer, `acp-scheduler.service.ts`.
 Everything else reads it as a read-only list and asks the scheduler to admit an action (at the back or
@@ -480,8 +509,8 @@ except in `codexRequestNameOf` and the check of Desktop's answers to the session
 A Codex session takes changes to its folders and connectors while it runs. Codex takes a folder
 with a turn, so a moved working folder (`set_cwd`), one more folder (`add_directory`, or
 `--add-dir` at launch) and the folders of a permissions write go out with the next `turn/start`,
-once, as a permission mode's sandbox does (`codex-session-folders.service.ts`). The transcript
-stays where the session began. Codex itself is started in the folder the session works in then, since
+once, as a permission mode's sandbox does (`codex-session-folders.service.ts`). A move takes the
+transcript with it, as on `agy`. Codex itself is started in the folder the session works in then, since
 the one it began in may be gone. Codex takes its MCP servers only as launch flags, so
 `mcp_set_servers`, `mcp_reconnect` and `mcp_toggle` change what the session holds and Codex is
 restarted on the same thread (`codex-restart.service.ts`). What it is owed is the difference
@@ -559,8 +588,11 @@ Codex names is told from one numbered alike on another connection.
 
 For `apply_flag_settings`, a `permissions` write is Desktop's whole permission scope and replaces
 the one before (`acp-permission-scope.policy.ts`). It may hold `allow`, `deny`, `ask` and
-`additionalDirectories`; a write with any other key, or a rule the bridge cannot read, is refused
-whole with `unsupported_request`, and nothing of it is applied. An accepted write clears the
+`additionalDirectories`; with any other key none of it is applied, since that key may forbid what the
+rules beside it allow. A rule or a folder the bridge cannot read costs the write nothing else and never
+widens it: an `allow` or a folder is left out, so the person is asked, and a `deny` or an `ask` becomes an
+`ask` of every call of its tool, or of every call when its tool cannot be read either. The person is told
+in the session of each rule not applied as written, once. An accepted write clears the
 leave waiting for calls of Desktop's own tools and binds each granted folder to its real place at that moment.
 The rules then decide each call `agy` asks leave for (`acp-permission-rules.policy.ts`), deny
 first, then ask, then allow, as Claude Code does. A deny answers `agy` no without a card, an ask
@@ -599,9 +631,11 @@ separate from effort changes. An effort write is `{ effortLevel }`, alone or wit
 beside it, as Desktop pushes an effort with the session's Ultracode setting; `ultracode` alone is
 taken too. `agy` has no Ultracode, so the key is taken as Claude Code takes it for a model that
 cannot run it, asked and not in effect, and `get_settings` reports `ultracode: false` and
-`ultracodeAvailable: false`, which Desktop reads to stop offering it. Any other settings write
-that is not a permission write is refused whole. A refusal names what it did not apply: the write's top-level keys,
-the permission kinds, and whether a kind or a rule inside an accepted kind was refused. It gives
+`ultracodeAvailable: false`, which Desktop reads to stop offering it. A write that mixes keys is
+applied as far as the session can take it (`acp-settings-write.service.ts`), and its one reply names the
+rest: the top-level keys, the permission kinds with a rule not applied as written, and why an effort beside
+permissions was not taken. It is an error when nothing was taken, and when its permissions were not,
+because Desktop takes a success as its deny rules holding; the error says that the rest was applied. It gives
 names only, sorted, cut and capped; stripping can make two keys print alike, so the list is not a
 count of distinct keys. No rule text, folder or setting value is in the reply, because Desktop logs
 it. Codex enforces no permission rule, so of a permission write it takes the folders, whatever rules

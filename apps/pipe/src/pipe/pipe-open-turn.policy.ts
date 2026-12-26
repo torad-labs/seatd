@@ -36,14 +36,15 @@ interface DesktopRequest {
   readonly line?: string;
   /** Another request was still owed an answer under this id: no answer can be told to be this one's own. */
   readonly isIdShared?: boolean;
-  onAccepted?(): void;
+  onAccepted?(folder?: string): void;
   /** The program answered the request with an error. */
   onRefused?(): void;
 }
 
 /** What is done once the program answers a request of Desktop's: on success, and on an error. */
 interface RequestAnswer {
-  accept(): void;
+  /** `folder` is the one the program says the session works in now, in its answer to a move (`set_cwd`). */
+  accept(folder?: string): void;
   refuse?(): void;
 }
 
@@ -58,6 +59,8 @@ type SeatLine =
       readonly requestId: string;
       readonly isCancelled?: true;
       readonly withdrawn?: string | undefined;
+      /** The folder the program says the session works in now, once it moved it. */
+      readonly folder?: string | undefined;
     }
   | { readonly kind: "cancel"; readonly requestId: string }
   | { readonly kind: "sessionState"; readonly state: "running" | "idle" }
@@ -138,7 +141,7 @@ function controlLineOf(record: Readonly<Record<string, unknown>>): SeatLine {
     const isSuccess =
       (response?.subtype === "success" && answer?.status !== "rejected") ||
       response?.[FOLDERS_APPLIED] === true;
-    return { kind: "response", requestId, isSuccess };
+    return { kind: "response", requestId, isSuccess, folder: stringOf(answer, "cwd") };
   }
   const requestId = stringOf(record, "request_id");
   if (requestId === undefined) {

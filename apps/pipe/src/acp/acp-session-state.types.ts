@@ -111,7 +111,18 @@ interface WakeupCoordinator extends WakeupHooks {
   close(): void;
 }
 
+/** Where the session's folders are, each as spelled and as it really was when it was bound. */
+interface BoundPlaces {
+  /** The folder it works in: bound as it is first asked for, and again when the person moves the session. */
+  work?: readonly string[];
+  /** The folders it was launched with and those added since. */
+  given?: readonly string[];
+  /** Those of Desktop's last `permissions` write. */
+  granted?: readonly string[];
+}
+
 export type {
+  BoundPlaces,
   PendingHookCall,
   PendingMcpCall,
   PendingPermission,

@@ -176,7 +176,21 @@ interface OwnedScheduleClock {
   armAt(at: number, wake: () => void): () => void;
 }
 
+/** The folders on disk a session can be moved to or given, and Claude's own files of the session, which move with it. */
+interface WorkFolders {
+  /** The real folder `path` names, `~` the home folder and a relative one from `from`; none when it names no folder. */
+  find(path: string, from: string): Promise<string | undefined>;
+  /** Whether the person trusts the folder, as Claude Code keeps it. */
+  isTrusted(folder: string): Promise<boolean>;
+  /**
+   * From here on Claude's files of the session are those of `folder`, its transcript moved there. Throws, moving
+   * nothing, when that cannot be done.
+   */
+  moveSession(sessionId: string, folder: string): void;
+}
+
 interface AcpSessionEdges extends PeerEdges {
+  readonly workFolders: WorkFolders;
   readonly ownedScheduleClock?: OwnedScheduleClock | undefined;
   /** The commands that outlived their connection; none where launches are not witnessed. */
   readonly carriedLaunches?: CarriedLaunches | undefined;
@@ -255,4 +269,5 @@ export type {
   ConnectionLaunches,
   OwnedScheduleClock,
   RowPlace,
+  WorkFolders,
 };

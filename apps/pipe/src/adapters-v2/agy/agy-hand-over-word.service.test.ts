@@ -113,6 +113,31 @@ test("the end of a later command is brought up though the pipe holds it back beh
   await settled();
   expect(programAt(agy, 1).said).toEqual([WORD_CAME]);
   expect(programAt(agy, 0).isKilled).toBe(false);
+  // Its word is its end, though the old agy has yet to say so: only the earlier one still runs.
+  const told = JSON.stringify((await agy.hook("PreInvocation")).reply);
+  expect([told.includes(TASK), told.includes(LATER_TASK)]).toEqual([true, false]);
+  // The old agy says it at last: nothing is brought up a second time.
+  await sayFrom(agy, 0, over(COMMAND_STEP));
+  await sayFrom(agy, 0, over(LATER_STEP));
+  agy.words = [];
+  await agy.say(DONE);
+  await agy.look(QUIET);
+  expect(programAt(agy, 1).said).toEqual([WORD_CAME]);
+  expect(programAt(agy, 0).isKilled).toBe(true);
+});
+
+test("a subagent that wrote to the conversation still runs, and the next agy is told so", async () => {
+  const agy = new AgyWorld({ model: NEON });
+  await agy.pipe.open(undefined);
+  agy.give("ask a helper");
+  await agy.hook("PreInvocation", { conversation: CHILD });
+  await agy.hook("Stop");
+  agy.pipe.configure({ model: CARBON });
+  agy.words = [{ id: "report", sender: CHILD, content: "Half of it is done." }];
+  await agy.look();
+  await settled();
+  expect(programAt(agy, 1).said).toEqual([WORD_CAME]);
+  expect(JSON.stringify((await agy.hook("PreInvocation")).reply)).toContain(CHILD);
 });
 
 test("a new agy that gives up the turn a word began does not take the conversation, or the old one, with it", async () => {

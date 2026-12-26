@@ -154,6 +154,7 @@ async function deskOver(made: DeskWorld, translator: StageTranslator): Promise<D
       made.ids += 1;
       return `uuid-${made.ids}`;
     },
+    cwd: over.cwd,
     startAgy: over.startAgy,
     carriedLaunches: over.witnesses.carried,
   };

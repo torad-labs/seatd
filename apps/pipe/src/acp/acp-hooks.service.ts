@@ -22,13 +22,13 @@ function payloadBaseOf(state: AcpSessionState, hooks: SettingsHooks): HookPayloa
   const sessionId = state.live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId;
   return {
     sessionId,
-    cwd: state.deps.cwd,
+    cwd: state.cwd,
     permissionMode: state.permissionMode,
     transcriptPath: hooks.transcriptPathOf?.(sessionId),
   };
 }
 
-/** What every hook is given in its environment: the project folder, and SessionStart's exports. */
+/** What every hook is given in its environment: the project folder, whose hooks run, and SessionStart's exports. */
 function hookEnvOf(state: AcpSessionState): Readonly<Record<string, string>> {
   return { ...state.hookEnv, ...Object.fromEntries([["CLAUDE_PROJECT_DIR", state.deps.cwd]]) };
 }
