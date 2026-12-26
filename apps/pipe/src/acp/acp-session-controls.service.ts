@@ -77,7 +77,7 @@ async function handleInitializeControl(
   requestId: string,
   request: JsonRecord,
 ): Promise<void> {
-  state.desktopHooks = preToolHooksOf(request);
+  state.desktopHooks = preToolHooksOf(request, state.deps.log);
   const requested = parseInitializeMcpRequest(request);
   // An `initialize` answer has no place for these, as an `mcp_set_servers` answer does.
   for (const line of leftOutServerLines("Desktop", requested)) {

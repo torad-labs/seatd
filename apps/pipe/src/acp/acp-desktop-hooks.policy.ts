@@ -1,5 +1,14 @@
 import type { JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { nonEmpty } from "./acp-card-decision.policy.ts";
+import { describeError } from "./acp-error.policy.ts";
+import {
+  arrayField,
+  isJsonRecord,
+  numberField,
+  recordField,
+  stringField,
+  wireObject,
+} from "./acp-json.policy.ts";
 
 /*
  * The PreToolUse hooks Desktop registers in its `initialize` and answers itself (`hook_callback`). Claude Code runs them
@@ -8,16 +17,20 @@ import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "
  * tool-use id. A call that never went through them is refused by Desktop's own server.
  */
 
-interface DesktopHook {
-  takes(tool: string): boolean;
-  readonly callbackIds: readonly string[];
+interface HookTerms {
   /** Desktop says a call this hook could not answer for must not run. */
   readonly isBlockedOnFailure: boolean;
+  /** How long Desktop gives the hook to answer, in seconds; none when it names no limit. */
+  readonly timeout: number | undefined;
 }
 
-interface HookCallback {
+interface DesktopHook extends HookTerms {
+  takes(tool: string): boolean;
+  readonly callbackIds: readonly string[];
+}
+
+interface HookCallback extends HookTerms {
   readonly id: string;
-  readonly isBlockedOnFailure: boolean;
 }
 
 /** What Desktop's hooks decided of one call, and the input they gave it in place of the caller's. */
@@ -31,8 +44,14 @@ const NO_VERDICT: HookVerdict = { decision: "none", reason: undefined, input: un
 /** The strictest answer among a call's hooks decides it. */
 const STRICTNESS: readonly HookVerdict["decision"][] = ["none", "allow", "ask", "deny"];
 
-/** A plain list of names (`A|B`) or none at all, which Claude Code compares whole; anything else is a pattern. */
-const NAME_LIST = /^[\w|]*$/u;
+/** What a call is told when the check of it ended first: its turn was stopped, or its `agy` or session is gone. */
+const CHECK_ENDED = "The turn ended before Desktop had checked this call, so it was not run.";
+/** The `subtype` of the answer a check ended here gets; Desktop never sends it. */
+const ENDED = "ended";
+
+/** A plain list of names (`A|B`, `A, B`), which Claude Code compares whole; anything else is a pattern. */
+const NAME_LIST = /^[\w|, -]*$/u;
+const NAME_BREAK = /[|,]/u;
 
 /** Reads a matcher as Claude Code does. */
 function takerOf(matcher: string): DesktopHook["takes"] {
@@ -40,7 +59,7 @@ function takerOf(matcher: string): DesktopHook["takes"] {
     return () => true;
   }
   if (NAME_LIST.test(matcher)) {
-    const names = new Set(matcher.split("|"));
+    const names = new Set(matcher.split(NAME_BREAK).map((name) => name.trim()));
     return (tool: string): boolean => names.has(tool);
   }
   const pattern = new RegExp(matcher, "u");
@@ -52,19 +71,33 @@ function hookOf(entry: JsonRecord): DesktopHook {
     takes: takerOf(stringField(entry, "matcher") ?? ""),
     callbackIds: arrayField(entry, "hookCallbackIds").filter((id) => typeof id === "string"),
     isBlockedOnFailure: entry.onFailure === "block",
+    timeout: numberField(entry, "timeout"),
   };
 }
 
-/** The PreToolUse hooks of Desktop's `initialize` request. */
-function preToolHooksOf(request: JsonRecord): readonly DesktopHook[] {
-  return arrayField(recordField(request, "hooks"), "PreToolUse").filter(isJsonRecord).map(hookOf);
+/** The PreToolUse hooks of Desktop's `initialize` request. One whose matcher is no pattern takes no call, as in Claude Code. */
+function preToolHooksOf(request: JsonRecord, log: (line: string) => void): readonly DesktopHook[] {
+  return arrayField(recordField(request, "hooks"), "PreToolUse")
+    .filter(isJsonRecord)
+    .flatMap((entry) => {
+      try {
+        return [hookOf(entry)];
+      } catch (error: unknown) {
+        log(
+          `seatd-pipe: a hook of Desktop's was left out, its matcher cannot be read: ${describeError(error)}`,
+        );
+        return [];
+      }
+    });
 }
 
 /** The callbacks that take a call of the tool `name`, in the order Desktop registered them. */
 function callbacksFor(hooks: readonly DesktopHook[], name: string): readonly HookCallback[] {
   return hooks
     .filter((hook) => hook.takes(name))
-    .flatMap(({ callbackIds, isBlockedOnFailure }) => callbackIds.map((id) => ({ id, isBlockedOnFailure })));
+    .flatMap(({ callbackIds, isBlockedOnFailure, timeout }) =>
+      callbackIds.map((id) => ({ id, isBlockedOnFailure, timeout })),
+    );
 }
 
 function decisionOf(value: unknown): HookVerdict["decision"] {
@@ -74,8 +107,11 @@ function decisionOf(value: unknown): HookVerdict["decision"] {
   return "none";
 }
 
-/** Desktop's `control_response` to one callback. */
+/** Desktop's `control_response` to one callback, or what stands for it when the check ended first, which allows nothing. */
 function verdictOfAnswer(response: JsonRecord, isBlockedOnFailure: boolean): HookVerdict {
+  if (response.subtype === ENDED) {
+    return { decision: "deny", reason: CHECK_ENDED, input: undefined };
+  }
   if (response.subtype !== "success") {
     const failure = stringField(response, "error") ?? "Desktop's check of this call failed.";
     if (isBlockedOnFailure) {
@@ -85,12 +121,12 @@ function verdictOfAnswer(response: JsonRecord, isBlockedOnFailure: boolean): Hoo
   }
   const answer = recordField(response, "response");
   if (answer?.decision === "block") {
-    return { decision: "deny", reason: stringField(answer, "reason"), input: undefined };
+    return { decision: "deny", reason: nonEmpty(stringField(answer, "reason")), input: undefined };
   }
   const output = recordField(answer, "hookSpecificOutput");
   return {
     decision: decisionOf(output?.permissionDecision),
-    reason: stringField(output, "permissionDecisionReason"),
+    reason: nonEmpty(stringField(output, "permissionDecisionReason")),
     input: recordField(output, "updatedInput"),
   };
 }
@@ -127,5 +163,13 @@ function hookCallbackRequest(
   ]);
 }
 
-export type { DesktopHook, HookVerdict };
-export { callbacksFor, combinedVerdict, hookCallbackRequest, NO_VERDICT, preToolHooksOf, verdictOfAnswer };
+export type { DesktopHook, HookCallback, HookVerdict };
+export {
+  callbacksFor,
+  combinedVerdict,
+  ENDED,
+  hookCallbackRequest,
+  NO_VERDICT,
+  preToolHooksOf,
+  verdictOfAnswer,
+};

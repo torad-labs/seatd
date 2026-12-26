@@ -173,6 +173,8 @@ test("interrupt withdraws the pending place prompt and a late allow cannot start
       ]),
     );
     started.stdin.push(reply(approval, { behavior: "allow", updatedInput: INPUT }));
+    started.endTurn();
+    await waitUntil(() => started.emitted.some((line) => line.type === "result"));
     const next = started.call();
     await waitUntil(() => requests(started.emitted, "can_use_tool").length === 2);
     started.stdin.push(reply(requests(started.emitted, "can_use_tool")[1], { behavior: "deny" }));

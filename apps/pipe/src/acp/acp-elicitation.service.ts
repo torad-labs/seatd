@@ -110,7 +110,7 @@ function askQuestions(
   }
   const ask = (): void => emitElicitationBatch(state, live, { plan, batchIndex: 0, summaries: [] });
   const refuse = (): void => live.connection.reply(question.id, UNANSWERED);
-  if (!holdAsk(state, { callId: question.id, ask, refuse })) {
+  if (!holdAsk(state, { callId: question.id, isSubagents: false, ask, refuse })) {
     ask();
   }
 }

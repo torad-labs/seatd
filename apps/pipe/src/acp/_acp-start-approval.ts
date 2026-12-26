@@ -86,11 +86,14 @@ async function openWorld({
   servers = [SERVER],
   mode = "bypassPermissions",
   hook = asksThePerson,
+  hooks = DESKTOP_HOOKS,
 }: {
   readonly servers?: readonly string[];
   readonly mode?: string;
   /** Desktop's answer to its hook; `asksThePerson` unless a test says otherwise, and never when it answers nothing. */
   readonly hook?: HookAnswer | "silent";
+  /** The hooks Desktop registers. */
+  readonly hooks?: JsonRecord;
 } = {}): Promise<ApprovalWorld> {
   let bridge: SdkBridgeHandle | undefined;
   let turn = Promise.withResolvers<void>();
@@ -117,7 +120,7 @@ async function openWorld({
   stdin.push(
     controlLine("init", {
       subtype: "initialize",
-      hooks: DESKTOP_HOOKS,
+      hooks,
       sdkMcpServers: [...servers],
       sdkMcpServerManifests: manifestsOf(servers),
     }),
