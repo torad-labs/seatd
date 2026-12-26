@@ -337,7 +337,8 @@ seatd stop SEAT [--episode-label LABEL]
 
 Terminates the seat's process. The declaration survives, so `seatd start SEAT` brings it back. `stop` can return
 before the process has exited; a `start`, `resume`, `restart`, `respawn` or `spawn` of the same name
-waits for that exit. The last command wins: a `stop` sent while such a launch waits also ends the launch.
+waits for that exit. `restart` and `respawn` wait however long the seat they stopped takes; the others wait up to 20
+seconds. The last command wins: a `stop` sent while such a launch waits also ends the launch.
 
 - `--episode-label` returns `{"killed":false}` if the current generation differs or the seat is absent. A daemon that
   cannot honor the guard refuses.
@@ -450,7 +451,8 @@ seatd rename SEAT TO
 Changes the display name. A running process keeps its launch identity (`launchedAs` in `list`), and that name still
 reaches the seat while the process runs. On exit, the daemon
 moves the declaration to the new name unless another declaration already holds that name; in that case it keeps the
-old declaration and logs a warning. A declaration with no tracked seat moves immediately. `sessionNamed` is `true` only if naming the
+old declaration and logs a warning. A declaration with no tracked seat moves immediately, and so does that of a seat that ended and is
+still listed, whose old row then goes from `list`. A seat that is still starting is renamed once it runs. `sessionNamed` is `true` only if naming the
 program's session succeeded. JSON result: `{"seat":"...","from":"...","launchedAs":"...","sessionNamed":true}`.
 
 A running [pipe seat](#pipe-seats-seatd-pipe) is renamed the same way (daemons whose `hello` lists
@@ -507,6 +509,9 @@ options (`cols`, `rows`, `unsetEnv`, `remainOnExit`, `outputLog`, `outputLogMaxB
 launch request is available, omitted settings keep their prior values, except that the old episode label is dropped
 and the CLI defaults `detached`, which changes nothing, to `true`. If it is unavailable, supply `argv` and the settings you need. Pipe seats
 cannot be respawned.
+
+After a restart seatd may not know yet how many seats of the last daemon still run. A launch waits for that count
+until the caller goes, a `stop` of that seat, or the daemon stops.
 
 A launch at the seat ceiling (`SEATD_MAX_SEATS`) is refused, exit 4, with `BACKEND_DENIED` and a reason that begins
 `SEAT_CAPACITY_EXHAUSTED:` and counts the slots taken. A program reads that prefix to tell the ceiling from any other

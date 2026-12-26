@@ -186,7 +186,7 @@ function seatEnded(queue: PipeQueueParts, reason: string): void {
     message.phase = "done";
     message.cancel = undefined;
     message.nowAsker = undefined;
-    cancel?.answer(refusal(cancel.intent, message.id, { reason }));
+    cancel?.answer(refusal(message.cancelIntent, message.id, { reason }));
     nowAsker?.answer(refusal("now", message.id, { reason }));
   }
   queue.actions.ended(reason);

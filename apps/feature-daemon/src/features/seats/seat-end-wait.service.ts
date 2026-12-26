@@ -21,6 +21,12 @@ const END_DEADLINE_MS = 20_000;
 /** How often the seat's leader is asked after, since one that ended with no exit reported announces it to no one. */
 const LOOK_AGAIN_MS = 500;
 
+/** A deadline that never comes, for a caller that ended the seat itself and owes it a start however long it takes. */
+const UNTIL_IT_ENDS: number = Number.POSITIVE_INFINITY;
+
+/** How long after a survivor scan that failed a launch waiting for the count asks for another. */
+const COUNT_AGAIN_MS = 5000;
+
 /** What ends the wait before the seat has. */
 interface EndWaitOptions {
   /** A stop asked for after the launch. */
@@ -29,13 +35,54 @@ interface EndWaitOptions {
   readonly connectionLost?: AbortSignal | undefined;
   /** Whether a seat whose scope would not stop is waited for too, for a caller that can use no other name. */
   readonly isStuckAwaited?: boolean | undefined;
-  /** When to give up on the clock's monotonic time, for a caller that starts several seats within one deadline. */
+  /**
+   * When to give up on the clock's monotonic time: for a caller that starts several seats within one deadline, or, as
+   * `UNTIL_IT_ENDS`, one that ended the seat itself.
+   */
   readonly deadline?: number | undefined;
 }
 
+/** Whether the seat was told to stop, or its program ended, and nothing has proven yet that all of it is gone. */
 function isEnding(core: SeatCore, seat: SeatName, isStuckAwaited: boolean): boolean {
   const kind = core.deps.registry.get(seat)?.state.kind;
   return kind === "killing" || kind === "exitedAwaitingScope" || (isStuckAwaited && kind === "stuck");
+}
+
+/** What ends a wait at once: a stop, the quiesce, or the caller's connection closing. */
+function overOf(core: SeatCore, { stopped, connectionLost }: EndWaitOptions): AbortSignal {
+  return AbortSignal.any(
+    [stopped, core.quiesced.signal, connectionLost].filter((signal) => signal !== undefined),
+  );
+}
+
+/**
+ * Waits until the survivors may have been counted: for the scan in flight, however long it takes, or after one that
+ * failed until it is time for the next. The seats that run are not known until then, so nothing can be admitted.
+ */
+async function untilCountedAgain(
+  core: SeatCore,
+  name: SeatName,
+  options: EndWaitOptions,
+): Promise<Result<void, SpawnFailure>> {
+  const over = overOf(core, options);
+  if (!over.aborted) {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const wake = (): void => resolve();
+    over.addEventListener("abort", wake, { once: true });
+    if (core.survivorScan === undefined) {
+      const timer = core.deps.clock.setTimer(COUNT_AGAIN_MS, wake);
+      await promise;
+      core.deps.clock.clearTimer(timer);
+    } else {
+      await Promise.race([core.survivorScan, promise]);
+    }
+    over.removeEventListener("abort", wake);
+  }
+  const interruption = interruptionOf(core, name, options);
+  if (interruption !== undefined) {
+    return err(interruption);
+  }
+  return ok();
 }
 
 /** Resolves at the next change of any seat, the next look, or once `over` aborts. */
@@ -110,20 +157,18 @@ async function untilEnded(
   name: SeatName,
   options: EndWaitOptions,
 ): Promise<Result<void, SpawnFailure>> {
-  const { stopped, connectionLost } = options;
-  if (stopped.aborted) {
+  if (options.stopped.aborted) {
     return err(stoppedFailure(name));
   }
   if (!isEnding(core, seatKeyOf(core, name), options.isStuckAwaited === true)) {
     return ok();
   }
-  const signals = [stopped, core.quiesced.signal, connectionLost].filter((signal) => signal !== undefined);
   return await lookUntilEnded(core, name, {
     ...options,
     deadline: options.deadline ?? core.deps.clock.monotonicMs() + END_DEADLINE_MS,
-    over: AbortSignal.any(signals),
+    over: overOf(core, options),
   });
 }
 
 export type { EndWaitOptions };
-export { untilEnded };
+export { isEnding, UNTIL_IT_ENDS, untilCountedAgain, untilEnded };

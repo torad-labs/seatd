@@ -53,9 +53,6 @@ export function isCapacityOpen(count: CapacityCount): boolean {
 
 /** The refusal's journal detail, which names the reclaim command for survivors (`server/Dispatch.kt:893-911`). */
 export function describeCapacityRefusal(count: CapacityCount, reclaim: ReclaimCommand): string {
-  if (count.isSurvivorSetKnown === false) {
-    return "SEAT_CAPACITY_EXHAUSTED: survivor scope count is unknown; retry when the scope scan succeeds";
-  }
   const live = count.occupied.filter(
     (state) => state.kind !== "exitedAwaitingScope" && state.kind !== "stuck",
   ).length;

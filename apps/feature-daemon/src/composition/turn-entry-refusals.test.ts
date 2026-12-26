@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import type { InputRefusal } from "#kernel/input-refusal.ts";
 import { type BridgeWorld, bridgeWorld, enterText } from "./_turn-bridge-world.ts";
 
 describe("a terminal that takes no input while the seat lives on", () => {
   function terminalOf(world: BridgeWorld): {
-    refuseInput(reason: "holderUnreachable" | "holderLost" | undefined): void;
+    refuseInput(reason: InputRefusal | undefined): void;
   } {
     const process = world.features.launcher.processes.at(-1);
     if (process === undefined) {
@@ -28,15 +29,24 @@ describe("a terminal that takes no input while the seat lives on", () => {
     expect(world.program.escapes()).toBe(0);
   });
 
-  test("refusal before any key is safe to retry; after the first accepted key it is uncertain", async () => {
+  test("a terminal out of reach before any key holds the message; after the first accepted key it is uncertain", async () => {
     const world = await bridgeWorld();
     const terminal = terminalOf(world);
-    terminal.refuseInput("holderUnreachable");
-    expect(await enterText(world, "hello")).toMatchObject({
-      kind: "refused",
-      reason: "terminal-input-refused",
-    });
+    for (const passing of ["holderUnreachable", "holderBacklogged", "holderDetached"] as const) {
+      terminal.refuseInput(passing);
+      expect(await enterText(world, "hello"), passing).toMatchObject({
+        kind: "held",
+        reason: "terminal-unreachable",
+      });
+    }
     expect(world.program.received()).toEqual([]);
+    for (const lasting of ["terminalClosed", "tooLarge"] as const) {
+      terminal.refuseInput(lasting);
+      expect(await enterText(world, "hello"), lasting).toMatchObject({
+        kind: "refused",
+        reason: "terminal-input-refused",
+      });
+    }
     terminal.refuseInput(undefined);
     world.program.afterInput((): void => terminal.refuseInput("holderUnreachable"));
 

@@ -33,7 +33,6 @@ export interface PipeAsker {
 
 /** A cancel or a Send now written for a message, being judged, and the action's answer once it is. */
 export interface PipeCancel extends PipeAsker {
-  readonly intent: "cancel" | "now";
   /** When the program has had time to show what it did: silence counts as withdrawn only for a native child. */
   readonly judgeAt: number;
 }
@@ -77,8 +76,10 @@ export interface PipeMessage extends AnsweredMessage {
   write: PipeLineWrite;
   /** Where the transcript ended before its line was handed over; undefined while none was. */
   handedAt: PipeMark | undefined;
-  /** What the cancel being written for it asks, while it is `cancelling`. */
+  /** What the cancel written for it asks, while it is `cancelling`: a cancel that joins a Send now takes it over. */
   cancelIntent: "cancel" | "now";
+  /** What the action that asked it back came to, which an action asked meanwhile waits for. */
+  takenBack: Promise<InboxActionAnswer> | undefined;
 }
 
 export interface PipeQueueDeps extends StoringDeps {
@@ -116,7 +117,7 @@ export function pipeFactsOf(message: PipeMessage): PipeFacts {
   let cancel: PipeFacts["cancel"];
   if (message.phase === "cancelling") {
     cancel = {
-      intent: message.cancel?.intent ?? message.cancelIntent,
+      intent: message.cancelIntent,
       isWritten: message.cancel !== undefined,
       judgeAt: message.cancel?.judgeAt,
     };

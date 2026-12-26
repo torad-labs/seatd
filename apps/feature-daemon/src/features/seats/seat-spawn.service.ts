@@ -7,7 +7,7 @@ import { admit, prepareAdmission } from "./seat-admission.service.ts";
 import { isCurrent, type SeatCore, type SeatGeneration, type SeatRuntime } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
 import { stopForDrain } from "./seat-drain.service.ts";
-import { type EndWaitOptions, untilEnded } from "./seat-end-wait.service.ts";
+import { type EndWaitOptions, untilCountedAgain, untilEnded } from "./seat-end-wait.service.ts";
 import { bindIsolatedProcess, isolatedProcess } from "./seat-isolated-launch.service.ts";
 import { type LaunchContext, prepareLaunch } from "./seat-launch-preparation.service.ts";
 import type { ProcessSpec, SeatProcess } from "./seat-launcher.port.ts";
@@ -228,6 +228,29 @@ function requesterOf(runtime: SeatRuntime): string | null {
 }
 
 /**
+ * Everything a launch waits for before it is judged: the seat of its name to end, and the survivors of an earlier daemon
+ * to be counted. A scan that has not answered, or that failed, says nothing of whether there is room, so it is waited
+ * for and asked again rather than told to the caller as a full host.
+ */
+async function untilJudgeable(
+  core: SeatCore,
+  request: SpawnRequest,
+  options: AttemptOptions,
+): Promise<Result<void, SpawnFailure>> {
+  const { external, stopped, connectionLost } = options;
+  await prepareAdmission(core, request.seat, { adoptedScope: external?.scope?.scope });
+  const ended = await untilEnded(core, request.seat, { stopped, connectionLost });
+  if (!ended.ok || core.isSurvivorSetKnown) {
+    return ended;
+  }
+  const counted = await untilCountedAgain(core, request.seat, { stopped, connectionLost });
+  if (!counted.ok) {
+    return counted;
+  }
+  return await untilJudgeable(core, request, options);
+}
+
+/**
  * One launch, tracked by its caller. It waits for a seat of its name that is ending, after the host was asked whether
  * that one's leader is gone and before anything is admitted.
  */
@@ -236,7 +259,7 @@ export async function spawnOnce(
   request: SpawnRequest,
   options: AttemptOptions,
 ): Promise<Result<SpawnedSeat, SpawnFailure>> {
-  const { external, stopped, connectionLost } = options;
+  const { external } = options;
   if (core.isDraining) {
     return refused(core, request, { kind: "shuttingDown" }, external);
   }
@@ -254,10 +277,9 @@ export async function spawnOnce(
   if (capRefusal !== undefined) {
     return refused(core, request, capRefusal, external);
   }
-  await prepareAdmission(core, request.seat, { adoptedScope: external?.scope?.scope });
-  const ended = await untilEnded(core, request.seat, { stopped, connectionLost });
-  if (!ended.ok) {
-    return refused(core, request, ended.error, external);
+  const judgeable = await untilJudgeable(core, request, options);
+  if (!judgeable.ok) {
+    return refused(core, request, judgeable.error, external);
   }
   const admitted = admit(core, request, { external });
   if (!admitted.ok) {
