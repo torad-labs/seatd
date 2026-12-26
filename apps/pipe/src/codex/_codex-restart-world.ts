@@ -106,6 +106,7 @@ async function openRestartWorld(args: readonly string[] = []): Promise<RestartWo
     forward: undefined,
     ending: undefined,
     interrupting: undefined,
+    isStopRefused: false,
     terminalEnd: "ended",
     next: undefined,
     running: Promise.resolve(),

@@ -41,10 +41,10 @@ const CATALOG: AdapterCatalog = {
   },
   actions: {
     input: { ...INPUT, properties: { ...TEXT, turn: { type: "string" } } },
+    // With `answers`, or with a `decision` of `deny` from somebody who gives none.
     question: {
       ...ANSWER,
-      required: [...ANSWER.required, "answers"],
-      properties: { ...ANSWER.properties, answers: { type: "object" } },
+      properties: { ...ANSWER.properties, answers: { type: "object" }, decision: { type: "string" } },
     },
     permission: {
       ...ANSWER,

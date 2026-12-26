@@ -2221,7 +2221,8 @@ keeps trying, and the `fault` goes once that works. With `--json` the output is 
 
 A host inspecting a managed run also sees open permission and question requests in each effect's
 `prompts`. Use the exact `prompt:…` ID as the case in `resolve`. A permission takes
-`{"decision":"allow"}` or `{"decision":"deny"}`; a question takes `{"answers":{...}}`. The coordinator
+`{"decision":"allow"}` or `{"decision":"deny"}`; a question takes `{"answers":{...}}`, or
+`{"decision":"deny"}` to decline it. The coordinator
 stores that answer before sending it, and binds it to the originating action, generation, child,
 prompt and call. A definite refusal allows a corrected answer under a fresh action ID.
 An uncertain or accepted delivery does not. Neither a role nor the worker can answer a managed prompt through the coordinator.

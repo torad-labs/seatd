@@ -88,6 +88,13 @@ function wasWithdrawn(world: RestartWorld, question: JsonRecord): boolean {
   );
 }
 
+/** The turns Codex was asked to stop. */
+function stoppedTurns(world: RestartWorld): readonly unknown[] {
+  return world.started.flatMap(({ codex }) =>
+    codex.calls.filter(({ method }) => method === "turn/interrupt").map(({ params }) => params.turnId),
+  );
+}
+
 function startCommand(world: RestartWorld, command: RunningCommand): void {
   runCommand(lastStarted(world), command);
 }
@@ -111,16 +118,28 @@ function endAgent(world: RestartWorld, id = AGENT_TURN): void {
   lastCodex(world).emit(notice("turn/completed", { threadId: AGENT_ID, turn }));
 }
 
+/** Codex says the subagent `agent` started its turn `id`. */
+function startAgentTurn(world: RestartWorld, agent = AGENT_ID, id = AGENT_TURN): void {
+  lastCodex(world).emit(notice("turn/started", { threadId: agent, turn: { id } }));
+}
+
+/** Codex says it spawned the subagent `agent` for `prompt`, which can come before its turn starts and after. */
+function spawnAgent(world: RestartWorld, prompt: string, agent = AGENT_ID): void {
+  const spawned = {
+    id: `give-${agent}-${prompt}`,
+    type: "collabAgentToolCall",
+    tool: "spawnAgent",
+    status: "completed",
+    prompt,
+    receiverThreadIds: [agent],
+  };
+  lastCodex(world).emit(notice("item/completed", { threadId: THREAD_ID, item: spawned }));
+}
+
 /** The session's turn gives the subagent `prompt` to do, in the subagent's turn `id`. */
 function giveAgent(world: RestartWorld, prompt: string, id = AGENT_TURN): void {
-  lastCodex(world).emit(notice("turn/started", { threadId: AGENT_ID, turn: { id } }));
-  const given = { id: `give-${id}`, type: "collabAgentToolCall", tool: "spawnAgent", status: "completed" };
-  lastCodex(world).emit(
-    notice("item/completed", {
-      threadId: THREAD_ID,
-      item: { ...given, prompt, receiverThreadIds: [AGENT_ID] },
-    }),
-  );
+  startAgentTurn(world, AGENT_ID, id);
+  spawnAgent(world, prompt);
 }
 
 /** A turn that leaves a subagent working on `prompt`. */
@@ -144,8 +163,11 @@ export {
   questionAfter,
   questionsOf,
   setServers,
+  spawnAgent,
+  startAgentTurn,
   startCommand,
   startedWith,
+  stoppedTurns,
   TWO,
   terminalsEnded,
   wasWithdrawn,

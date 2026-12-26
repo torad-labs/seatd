@@ -230,7 +230,7 @@ async function openCodex(state: CodexState): Promise<LiveCodex | undefined> {
 
 /**
  * Returns the live thread, starting `codex app-server` when there is none, and restarting it when a change to what it
- * is started with is due. Called only while no turn runs. A failed start is reported for this turn and retried on the
+ * is started with is due and all it runs may be ended. Called only while no turn runs. A failed start is reported for this turn and retried on the
  * next, and it stops the child it started so no process or stream reader outlives the attempt.
  */
 async function ensureLiveCodex(state: CodexState): Promise<LiveCodex | undefined> {
@@ -240,7 +240,7 @@ async function ensureLiveCodex(state: CodexState): Promise<LiveCodex | undefined
     }
     await endCodexToRestart(state, state.live);
   }
-  return await openCodex(state);
+  return state.live ?? (await openCodex(state));
 }
 
 /**

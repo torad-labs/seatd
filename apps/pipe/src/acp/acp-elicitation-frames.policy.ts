@@ -15,6 +15,8 @@ interface Elicitation {
   readonly secretFields?: readonly string[] | undefined;
   /** The subagent whose connector asks, which may go on after the turn. */
   readonly agentId?: string | undefined;
+  /** Asked while no turn runs, so the turns that come meanwhile leave it open. */
+  readonly isBetweenTurns?: true | undefined;
 }
 
 function elicitationRequest(requestId: string, elicitation: Elicitation): JsonRecord {
@@ -33,6 +35,7 @@ function elicitationRequest(requestId: string, elicitation: Elicitation): JsonRe
         ["requested_schema", elicitation.requestedSchema],
         ["secret_fields", elicitation.secretFields],
         ["agent_id", elicitation.agentId],
+        ["is_between_turns", elicitation.isBetweenTurns],
       ]),
     ],
   ]);

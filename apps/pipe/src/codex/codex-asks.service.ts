@@ -15,7 +15,7 @@ import { unpromptedDecisionOf } from "./codex-permission.policy.ts";
  *
  * A subagent goes on after the turn that started it, and so does what it asks: only what the turn's own thread asked
  * is withdrawn as the turn ends or is stopped. Codex says when a subagent no longer waits (`serverRequest/resolved`),
- * as it does when that subagent's own turn ends.
+ * as it does when that subagent's own turn ends. A connector can also ask between turns, which is no turn's either.
  *
  * The session's own questions (`codex-own-questions.policy.ts`) are asked and answered the same way.
  */
@@ -38,9 +38,15 @@ function putToPerson(state: CodexLineState, live: LiveCodex, ask: CodexAsk, aske
   const questionId = state.deps.uuid();
   const callId = asker.callId ?? questionId;
   const { shown } = ask;
+  let isBetweenTurns: true | undefined;
+  if (!isOfTurn && agent === undefined) {
+    isBetweenTurns = true;
+  }
   if (shown.kind === "elicitation") {
     state.pendingAsks.set(questionId, { request, agent, isOfTurn, ask, toolUseId: callId, reply });
-    state.deps.writeLine(elicitationRequest(questionId, { ...shown.elicitation, agentId: agent }));
+    state.deps.writeLine(
+      elicitationRequest(questionId, { ...shown.elicitation, agentId: agent, isBetweenTurns }),
+    );
     return questionId;
   }
   let pending: PendingCodexAsk = { request, agent, isOfTurn, ask, toolUseId: callId, reply };
@@ -54,12 +60,8 @@ function putToPerson(state: CodexLineState, live: LiveCodex, ask: CodexAsk, aske
   }
   state.pendingAsks.set(questionId, pending);
   const { toolUseId } = pending;
-  const shownAs = { toolUseId, card: shown.card, agentId: agent };
-  if (isOfTurn || agent !== undefined) {
-    state.deps.writeLine(canUseToolRequest(questionId, shownAs));
-  } else {
-    state.deps.writeLine(canUseToolRequest(questionId, { ...shownAs, isBetweenTurns: true }));
-  }
+  const shownAs = { toolUseId, card: shown.card, agentId: agent, isBetweenTurns };
+  state.deps.writeLine(canUseToolRequest(questionId, shownAs));
   return questionId;
 }
 
@@ -86,7 +88,7 @@ function askPerson(state: CodexLineState, line: LiveLine, id: JsonValue, ask: Co
   putToPerson(state, line.live, ask, {
     request: { connection, rpcId: id },
     agent: line.agent,
-    isOfTurn: line.agent === undefined,
+    isOfTurn: line.agent === undefined && state.activeTurnDone !== undefined,
     callId: stringField(line.params, "itemId"),
     reply: (answer: JsonRecord | undefined): void => {
       connection.respond(id, answer ?? ask.unanswered);

@@ -32,6 +32,8 @@ interface CodexAgent {
   task: string | undefined;
   /** The turn it works in, once Codex has said it started; none while it does not work. */
   turn: StartedTurn | undefined;
+  /** Whether Codex has spawned it and not said its first turn started; undefined until Codex says either. */
+  isStarting: boolean | undefined;
   /** The stop of that turn under way, if any: why it was not stopped, or nothing once it was. */
   stopping: Promise<string | undefined> | undefined;
 }

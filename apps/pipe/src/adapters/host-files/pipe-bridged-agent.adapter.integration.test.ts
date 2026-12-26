@@ -1,7 +1,18 @@
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
-import { brief, framesOf, launch, parent, registered, send, source, until } from "./_managed-launch.ts";
+import { fingerprint } from "../../actions-v2/action-fingerprint.service.ts";
+import {
+  brief,
+  framesOf,
+  launch,
+  parent,
+  registered,
+  send,
+  sender,
+  source,
+  until,
+} from "./_managed-launch.ts";
 
 test("codex runs behind its bridge, and its turn reads like any other agent's", async () => {
   const root = parent();
@@ -38,7 +49,7 @@ function holding(root: string, text: string): readonly string[] {
     .filter((name) => readFileSync(`${root}/${name}`).includes(text));
 }
 
-test("a secret given to codex reaches it and is in no file, and the answers beside it are on record", async () => {
+test("a secret given to codex reaches it and is in no file, however the answer was addressed", async () => {
   const root = parent();
   const dir = `${root}/run`;
   const child = launch(root, "codex", "secret");
@@ -60,7 +71,12 @@ test("a secret given to codex reaches it and is in no file, and the answers besi
       kind: "answer_question",
       targetEntity: { kind: "prompt", id: prompt },
       payload: { native, call, prompt, answers: { host: "db.test", token: "s3cret-token" } },
-    };
+    } as const;
+    // Named by the program's own id, or by none, it is refused, and is a secret all the same.
+    const { targetEntity, ...untargeted } = answer;
+    const misnamed = { ...answer, targetEntity: { ...targetEntity, id: native } };
+    expect(await send(dir, token, { ...misnamed, id: "misnamed" })).toMatchObject({ outcome: "refused" });
+    expect(await send(dir, token, { ...untargeted, id: "untargeted" })).toMatchObject({ outcome: "refused" });
     expect(await send(dir, token, { ...answer, id: "answer" })).toMatchObject({ outcome: "accepted" });
     const ended = await until(() =>
       framesOf(dir).find((frame) => frame.kind === "fact" && frame.fact === "turnEnded"),
@@ -71,9 +87,12 @@ test("a secret given to codex reaches it and is in no file, and the answers besi
     child.kill("SIGTERM");
     await child.exited;
     expect(holding(root, "s3cret-token")).toEqual([]);
+    // Nor is a digest of the answer, which a short secret could be guessed from.
+    const whole = { ...answer, source, sender, id: "answer" };
+    expect(holding(root, fingerprint({ ...whole, expectedGeneration: 1, expectedChild: 1 }))).toEqual([]);
     const actions = framesOf(dir).filter((frame) => frame.kind === "action");
     expect(actions.find(({ actionId }) => actionId === "answer")).toMatchObject({
-      args: { answers: { host: "db.test", token: "[secret]" } },
+      args: { answers: { host: "[secret]", token: "[secret]" } },
     });
   } finally {
     child.kill("SIGKILL");

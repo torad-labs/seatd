@@ -1,4 +1,3 @@
-import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { PipeAction, TargetEntity } from "@seatd/protocol/pipe-actions.types";
 import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isCoreFact, isName } from "@seatd/protocol/pipe-interfaces-core";
@@ -14,16 +13,13 @@ interface InputWord {
   readonly reason?: string | undefined;
 }
 
-/** What stands in a record for an answer that is a secret. */
-const SECRET = "[secret]";
-
 // One active generation. An unresolved ordinary action fences its lane, but never the
 // stream of replies or the control lane. A protocol write is not evidence of entry.
 class DriverState {
   readonly actions: StreamV2ManagedActions;
   readonly entities = new Map<string, CurrentEntity>();
-  /** The secret answers each prompt asked for, by name: also of a prompt that is over, whose answer may come late. */
-  readonly secrets = new Map<string, readonly string[]>();
+  /** Whether each prompt asked for a secret: also one that is over, whose answer may come late. */
+  readonly secrecy = new Map<string, boolean>();
   readonly dispatched = new Map<string, PipeAction>();
   readonly controls: DriverControls;
   /** Actions whose write is under way, and what was said of them since. */
@@ -70,19 +66,8 @@ class DriverState {
     return this.entities.get(`${target.kind}:${target.id}`);
   }
 
-  recorded(action: PipeAction): PipeAction {
-    const { payload, targetEntity } = action;
-    const secrets = this.secrets.get(targetEntity?.id ?? "");
-    if (secrets === undefined || !isJsonObjectValue(payload) || !isJsonObjectValue(payload.answers)) {
-      return action;
-    }
-    const answers = Object.entries(payload.answers).map(([name, answer]) => {
-      if (secrets.includes(name)) {
-        return [name, SECRET];
-      }
-      return [name, answer];
-    });
-    return { ...action, payload: { ...payload, answers: Object.fromEntries(answers) } };
+  asksNoSecret(prompt: string): boolean {
+    return this.secrecy.get(prompt) === false;
   }
 
   activity(): DrainState {
@@ -232,9 +217,7 @@ class DriverState {
         break;
       case "promptOpened": {
         const { prompt, kind, callFingerprint, secretAnswers } = fact.payload;
-        if (secretAnswers !== undefined) {
-          this.secrets.set(prompt, secretAnswers);
-        }
+        this.secrecy.set(prompt, secretAnswers !== undefined);
         this.entities.set(`prompt:${prompt}`, {
           kind: "prompt",
           id: prompt,

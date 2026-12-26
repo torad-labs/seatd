@@ -17,8 +17,11 @@ import {
   questionAfter,
   questionsOf,
   setServers,
+  spawnAgent,
+  startAgentTurn,
   startCommand,
   startedWith,
+  stoppedTurns,
   TWO,
   terminalsEnded,
   wasWithdrawn,
@@ -31,16 +34,8 @@ import {
   endTurn,
   lastCodex,
   openRestartWorld,
-  type RestartWorld,
   runTurn,
 } from "./_codex-restart-world.ts";
-
-/** The turns Codex was asked to stop. */
-function stoppedTurns(world: RestartWorld): readonly unknown[] {
-  return world.started.flatMap(({ codex }) =>
-    codex.calls.filter(({ method }) => method === "turn/interrupt").map(({ params }) => params.turnId),
-  );
-}
 
 /*
  * A change to a Codex session's connectors while a command still runs, or a subagent still works, that restarting
@@ -183,6 +178,35 @@ test("Restart now never ends what a subagent was given to do after the question 
   answer(world, third, "Restart now");
   await waitUntil(() => world.started.length === 2, "Codex restarted");
   expect(stoppedTurns(world)).toEqual(["agent-turn-3"]);
+  await closeWorld(world);
+});
+
+test("a subagent that was spawned and has not started its turn yet is asked about, and waited for", async () => {
+  const world = await openRestartWorld();
+  await beginTurn(world, "Delegate");
+  spawnAgent(world, "Rewrite the parser");
+  await ask(world, setServers({ desk: DESK }));
+  await endTurn(world);
+  const question = await questionAfter(world);
+  expect(JSON.stringify(question)).toContain("a subagent (Rewrite the parser)");
+  expect(world.started).toHaveLength(1);
+
+  startAgentTurn(world);
+  endAgent(world);
+  await waitUntil(() => world.started.length === 2, "Codex restarted once the subagent was done");
+  await closeWorld(world);
+});
+
+test("a subagent whose turn was over before Codex said it was spawned keeps nothing waiting", async () => {
+  const world = await openRestartWorld();
+  await beginTurn(world, "Delegate");
+  startAgentTurn(world);
+  endAgent(world);
+  spawnAgent(world, "Rewrite the parser");
+  await endTurn(world);
+  await ask(world, setServers({ desk: DESK }));
+  await waitUntil(() => world.started.length === 2, "Codex restarted");
+  expect(questionsOf(world)).toEqual([]);
   await closeWorld(world);
 });
 

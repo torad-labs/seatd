@@ -23,10 +23,10 @@ interface Card {
 
 function decisionIn(name: string, payload: Fields): Fields | undefined {
   if (name === "question") {
+    if (payload.decision === "deny") {
+      return { decision: "deny", answers: {} };
+    }
     if (isObject(payload.answers)) {
-      if (payload.decision === "deny") {
-        return { decision: "deny", answers: {} };
-      }
       if (payload.decision !== undefined && payload.decision !== "allow") {
         return undefined;
       }

@@ -51,12 +51,20 @@ function noteCommandStarted({ live, params, agent }: LiveLine, id: string): bool
 }
 
 function agentOf(live: LiveCodex, threadId: string): CodexAgent {
-  const agent = live.agents.get(threadId) ?? { task: undefined, turn: undefined, stopping: undefined };
+  const agent = live.agents.get(threadId) ?? {
+    task: undefined,
+    turn: undefined,
+    isStarting: undefined,
+    stopping: undefined,
+  };
   live.agents.set(threadId, agent);
   return agent;
 }
 
-/** Notes what a finished step gave a subagent to do, by its prompt or, where Codex gives none, the subagent's name. */
+/**
+ * Notes what a finished step gave a subagent to do, by its prompt or, where Codex gives none, the subagent's name. One
+ * it spawned works from then on: its first turn can start after the step ends, and can also be over by then.
+ */
 function noteAgentTask(live: LiveCodex, step: JsonRecord): void {
   const task = stringField(step, "prompt") ?? stringField(step, "agentPath");
   if (task === undefined) {
@@ -64,26 +72,34 @@ function noteAgentTask(live: LiveCodex, step: JsonRecord): void {
   }
   for (const threadId of [...arrayField(step, "receiverThreadIds"), step.agentThreadId]) {
     if (typeof threadId === "string") {
-      agentOf(live, threadId).task = task.replace(/\s+/gu, " ").trim();
+      const agent = agentOf(live, threadId);
+      agent.task = task.replace(/\s+/gu, " ").trim();
+      if (step.tool === "spawnAgent" || step.kind === "started") {
+        agent.isStarting ??= true;
+      }
     }
   }
 }
 
 /** Notes the `turn` the subagent `threadId` started, or that its turn is over. */
 function noteAgentTurn(live: LiveCodex, threadId: string, turn: StartedTurn | undefined): void {
-  agentOf(live, threadId).turn = turn;
+  const agent = agentOf(live, threadId);
+  agent.turn = turn;
+  agent.isStarting = false;
 }
 
 /**
- * What ending Codex would end, each by an id of its own and as the person is told it: the turns subagents work in, and
- * the commands Codex has not said are over, those of such a turn left out as part of its work. A subagent given more to
- * do works in another turn, which is other work.
+ * What ending Codex would end, each by an id of its own and as the person is told it: the turns subagents work in or
+ * are about to start, and the commands Codex has not said are over, those of such a turn left out as part of its work. A
+ * subagent given more to do works in another turn, which is other work.
  */
 function runningWorkOf(live: LiveCodex): ReadonlyMap<string, string> {
   const turns = new Map<string, string>();
-  for (const [threadId, { turn, task }] of live.agents) {
+  for (const [threadId, { turn, isStarting, task }] of live.agents) {
     if (turn !== undefined) {
       turns.set(`${threadId}/${turn.id}`, agentShownAs(task));
+    } else if (isStarting === true) {
+      turns.set(`${threadId}/first`, agentShownAs(task));
     }
   }
   const commands = [...live.commands].filter(

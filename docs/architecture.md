@@ -463,11 +463,12 @@ new Codex is opened only once the old one has gone, and a command left running, 
 still working, would end with it. Then the change waits for them to end, and the person is asked,
 as an `AskUserQuestion` that names them, whether to end them and restart now. "Restart now" ends
 only what the question named: if Codex runs something else by then, a subagent's next task included, the
-person is asked again.
-"Wait" holds for that change, and a later one asks again. Ending goes in rounds
-(`codex-restart-end.service.ts`): the working subagents are interrupted first, as each could start
-another command, then the commands are ended, and one that started meanwhile takes another round, up
-to a fixed number. Codex is closed in the same step as the last look at what it runs. A command not
+person is asked again. A subagent Codex spawned counts as working before its first turn starts.
+"Wait" holds for that change, and a later one asks again. To end the work
+(`codex-restart-end.service.ts`), the working subagents are interrupted first, as each could start
+another command, then the commands are ended. What runs is looked at again after each wait, the last
+time in the same step that closes Codex: with anything running that the question did not name, that
+goes on, Codex is kept and the person is asked again. A command not
 seen to end, also because Codex went before it answered, is told to the person, in its task's row or
 as a warning. A command or a subagent already being stopped is stopped once, for the person's Stop and the
 restart alike. Whatever the Codex being ended or its subagents still ask is answered to it as unanswered
@@ -510,9 +511,10 @@ after the turn is drawn nowhere else. A question from Codex or from a connector,
 person in every mode, since no mode can answer it. Codex's choices are a question card; a question to be
 answered in words, one for a secret, or more questions than a card holds are a form, and what is typed there is
 drawn nowhere. The form names the fields that hold a secret, and the journal and ledger of a driven seat keep
-`[secret]` in place of their answers. A note beside a choice reaches Codex apart from the choice. When Codex goes on without the answer, or the turn that asked ends, the question is taken
+`[secret]` in place of what such a form is answered, with no digest of it (`action-record.service.ts`). A note beside a choice reaches Codex apart from the choice. When Codex goes on without the answer, or the turn that asked ends, the question is taken
 back and a late answer does nothing. What a subagent asks names it (`agent_id`) and stays open when the session's
-turn ends or is stopped, since the subagent goes on; Codex says when it no longer waits. The session's own
+turn ends or is stopped, since the subagent goes on; Codex says when it no longer waits. What a connector asks
+between turns belongs to no turn, and stays open the same way. The session's own
 questions, whether to stop a turn and whether to restart Codex, are asked the same way
 (`codex-own-questions.policy.ts`); both can be open at once, and each answer is for the question it names.
 

@@ -39,6 +39,8 @@ interface RestartFakes {
   ending: Gate | undefined;
   /** A subagent's turn being stopped waits here. */
   interrupting: Gate | undefined;
+  /** Codex refuses to stop a turn, and goes on with it. */
+  isStopRefused: boolean;
   /**
    * What becomes of a command Codex is asked to end: it ends, it had just ended by itself, it outlives that, or Codex
    * goes before it answers.
@@ -111,6 +113,20 @@ function answerTerminate(
   return { kind: "result", result: { terminated: terminate(world, fake, params) } };
 }
 
+async function answerInterrupt(
+  world: RestartFakes,
+  { codex, stopped }: { readonly codex: FakeCodex; readonly stopped: Set<unknown> },
+  { threadId = "", turnId = "" }: JsonRecord,
+): Promise<CodexAnswer> {
+  await world.interrupting?.wait();
+  if (world.isStopRefused) {
+    return { kind: "refused", code: -32_600, message: "no active turn to interrupt" };
+  }
+  stopped.add(threadId);
+  codex.emit(notice("turn/completed", { threadId, turn: { id: turnId, status: "interrupted" } }));
+  return { kind: "result", result: {} };
+}
+
 function startFakeCodex(
   lock: Lock,
   world: RestartFakes,
@@ -134,14 +150,7 @@ function startFakeCodex(
       return answerTerminate(world, { codex: self, commands, stopped }, params);
     }
     if (method === "turn/interrupt") {
-      await world.interrupting?.wait();
-      stopped.add(params.threadId);
-      self.emit(
-        notice("turn/completed", {
-          threadId: params.threadId ?? "",
-          turn: { id: params.turnId ?? "", status: "interrupted" },
-        }),
-      );
+      return await answerInterrupt(world, { codex: self, stopped }, params);
     }
     return { kind: "result", result: {} };
   });

@@ -39,6 +39,29 @@ test("a refused answer can be corrected; a late refusal cannot reopen its succes
   expect(() => answerPrompt(run, request.id, answer)).toThrow("not open");
 });
 
+test("a question can be declined instead of answered, and nothing else stands for either", () => {
+  const run = running("question");
+  const [effect] = run.effects;
+  if (effect === undefined) {
+    throw new Error("missing worker");
+  }
+  fence(run, effect.id);
+  effect.state = "actuated";
+  const request = {
+    id: "q",
+    prompt: "p",
+    native: "w",
+    fact: "opened",
+    call: "ask",
+    kind: "question",
+  } as const;
+  effect.proof.prompts.push(request);
+  const by = { actor: { kind: "host" }, at: 1 } as const;
+  expect(() => answerPrompt(run, "q", { ...by, answer: { decision: "allow" } })).toThrow("answers");
+  answerPrompt(run, "q", { ...by, answer: { decision: "deny" } });
+  expect(pendingAnswer(effect)?.answer).toEqual({ decision: "deny" });
+});
+
 test("a frozen case cannot import a result outcome outside the new graph", () => {
   const gate = {
     ...WAIT,

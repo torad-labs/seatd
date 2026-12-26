@@ -15,7 +15,7 @@ import {
   withdrawnIn,
   working,
 } from "./_codex-asks-world.ts";
-import { notifyFrom, resultsOf } from "./_codex-events-world.ts";
+import { notifyFrom, resultsOf, userLine } from "./_codex-events-world.ts";
 
 /*
  * What a connector asks through Codex: its own questions, a sign-in link, and leave to run one of its tools. Each
@@ -177,6 +177,7 @@ test("a mode that declines approvals leaves a question open", async () => {
 test("a program that drives Codex through its adapter is asked a connector's question and can answer it", async () => {
   for (const [params, name, payload, result] of [
     [FORM, "question", { answers: { space: "home" } }, { action: "accept", content: { space: "home" } }],
+    [FORM, "question", { decision: "deny" }, { action: "decline" }],
     [TOOL_APPROVAL, "permission", { decision: "deny" }, { action: "decline" }],
     [TOOL_APPROVAL, "permission", { decision: "allow" }, { action: "accept" }],
   ] as const) {
@@ -258,5 +259,42 @@ test("a subagent's question outlives the turn that started it, for Desktop and f
       await close(scene);
       expect(scene.server.replies, method).toEqual([{ id: ASK_ID, result }]);
     }
+  }
+});
+
+test("what a connector asks between turns outlives the turn that comes meanwhile, and is answered as it was asked", async () => {
+  for (const [params, response, result] of [
+    [
+      FORM,
+      { action: "accept", content: { space: "home" } },
+      { action: "accept", content: { space: "home" } },
+    ],
+    [TOOL_APPROVAL, { action: "accept" }, { action: "accept" }],
+  ] as const) {
+    const scene = await working();
+    const { server, world } = scene;
+    const over = { turn: { id: "turn-1", status: "completed" } };
+    notifyFrom(server, "turn/completed", over);
+    await waitUntil(() => resultsOf(world).length === 1, "turn over");
+    ask(scene, "mcpServer/elicitation/request", { ...params, turnId: null });
+    const { id } = await onlyAsk(scene);
+    const turnsGiven = (): number => server.calls.filter(({ method }) => method === "turn/start").length;
+    world.stdin.push(userLine("u-2", "Something else"));
+    await waitUntil(() => turnsGiven() === 2, "the next turn given to Codex");
+    notifyFrom(server, "turn/completed", over);
+    await waitUntil(() => resultsOf(world).length === 2, "the next turn over");
+    expect(withdrawnIn(scene)).toEqual([]);
+    expect(server.replies).toEqual([]);
+    const adapter = claudeStreamAdapter("owner", "codex");
+    await adapter.driver.initialize(1);
+    const lines = world.emitted.map((line) => `${JSON.stringify(line)}\n`).join("");
+    const names = (await observe(adapter, lines)).map(({ name }) => name);
+    expect(names).toContain("promptOpened");
+    expect(names).not.toContain("promptSettled");
+    answer(scene, id, response);
+    await waitUntil(() => server.replies.length > 0, "Codex answered");
+    world.stdin.end();
+    await world.running;
+    expect(server.replies).toEqual([{ id: ASK_ID, result }]);
   }
 });

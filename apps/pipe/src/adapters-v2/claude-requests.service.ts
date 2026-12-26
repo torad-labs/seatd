@@ -91,14 +91,14 @@ function messageLine(id: string, content: unknown): string {
   });
 }
 function elicitationAnswerOf(card: Card, payload: Fields): Fields | undefined {
+  if (payload.decision === "deny") {
+    return { action: "decline" };
+  }
   if (card.identity.kind === "question") {
     if (!isObject(payload.answers)) {
       return undefined;
     }
     return { action: "accept", content: payload.answers };
-  }
-  if (payload.decision === "deny") {
-    return { action: "decline" };
   }
   if (payload.decision === "allow") {
     return { action: "accept" };
@@ -111,6 +111,9 @@ function answerOf(card: Card, payload: Fields): Fields | undefined {
   }
   const tool = Object.fromEntries([["toolUseID", card.identity.call]]);
   if (card.identity.kind === "question") {
+    if (payload.decision === "deny") {
+      return { ...tool, behavior: "deny", message: "Declined to answer" };
+    }
     if (!isObject(payload.answers)) {
       return undefined;
     }
@@ -124,15 +127,19 @@ function answerOf(card: Card, payload: Fields): Fields | undefined {
   }
   return undefined;
 }
-/** What an answer on the program's wire comes to. */
-function outcomeOf({ identity }: Card, reply: Fields): "allowed" | "answered" | "denied" {
-  if (reply.behavior !== "allow" && reply.action !== "accept") {
-    return "denied";
-  }
+/** What an answer on the program's wire comes to. Nobody answers a question they decline, so it is withdrawn. */
+function outcomeOf({ identity }: Card, reply: Fields): "allowed" | "answered" | "denied" | "withdrawn" {
+  const isGiven = reply.behavior === "allow" || reply.action === "accept";
   if (identity.kind === "question") {
-    return "answered";
+    if (isGiven) {
+      return "answered";
+    }
+    return "withdrawn";
   }
-  return "allowed";
+  if (isGiven) {
+    return "allowed";
+  }
+  return "denied";
 }
 class ClaudeRequests {
   readonly cards = new Map<string, Card>();
@@ -277,7 +284,8 @@ class ClaudeRequests {
         response: reply,
       },
     });
-    return accepted([wire], [this.settle(card, { outcome: outcomeOf(card, reply), actor })]);
+    const outcome = outcomeOf(card, reply);
+    return accepted([wire], [this.settle(card, { outcome, ...(outcome !== "withdrawn" && { actor }) })]);
   }
 }
 

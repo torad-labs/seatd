@@ -88,8 +88,8 @@ such mark. A `usage` fact may name its `model`, the `limit` of what it measures 
 A `promptOpened` fact names the `agent` when a subagent asked. Such a prompt can stay open after its turn ended, since
 a background subagent goes on, so it neither keeps the turn open nor puts the turn's reply in doubt.
 So can one asked while no turn ran, as whether to restart `codex` is: it carries `isBetweenTurns`. `secretAnswers`
-names the answers the program asked for as secrets. The program is given them, and the journal and the action ledger
-keep `[secret]` in their place. A workflow's own run record keeps the answer it was told to give.
+names the answers the program asked for as secrets. The program is given them. The journal and the action ledger
+keep `[secret]` for every answer to such a prompt, and for one that names no prompt the program is known to have asked. A workflow's own run record keeps the answer it was told to give.
 
 A message is in one turn. A program that is lost before it did anything with it gives it back: `requeued`, also
 when it had `entered` or was `absorbed`, and its turn ends `requeued` too. The turn that runs it next answers it.
@@ -156,7 +156,8 @@ does not by itself prove a turn stopped.
 Answer a question with `answer_question` and a permission with `answer_prompt`.
 These are control actions; include the generation and live prompt target and copy
 `native`, `prompt`, `call` and `callFingerprint` from the open card. Supply either
-`answers` or a `decision` of `allow` or `deny`. The owner can grant delivery of one
+`answers` or a `decision` of `allow` or `deny`. A question takes `answers`, or `deny` from somebody who gives none: it
+is then `withdrawn`, since nobody answered it. The owner can grant delivery of one
 exact decision; the delegate cannot choose a different call or decision. Use
 `interrupt` with the live turn target and `{"turn":"…"}`. A `drain` returns transport,
 settlement and handover independently. Partial process coverage prevents asserting

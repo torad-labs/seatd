@@ -66,14 +66,16 @@ function answerPrompt(
     throw new Error("prompt not open");
   }
   const { decision, answers } = options.answer;
-  if (prompt.kind === "permission") {
-    if (decision !== "allow" && decision !== "deny") {
+  if (decision === "deny") {
+    prompt.answer = { decision };
+  } else if (prompt.kind === "permission") {
+    if (decision !== "allow") {
       throw new Error("permission requires allow or deny");
     }
     prompt.answer = { decision };
   } else {
     if (!isJsonObjectValue(answers)) {
-      throw new Error("missing question answers");
+      throw new Error("question requires answers, or a decision of deny");
     }
     prompt.answer = { answers };
   }

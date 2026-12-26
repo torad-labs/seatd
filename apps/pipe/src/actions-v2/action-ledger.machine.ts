@@ -6,6 +6,8 @@ import type { Grant, PipeIdentity } from "./pipe-capability.policy.ts";
 interface Entry {
   readonly action: PipeAction;
   readonly fingerprint: string;
+  /** Its answer may be a secret, so it is written down without it (`action-record.service.ts`). */
+  readonly isWithheld?: boolean;
   readonly receipt: ActionReceipt;
   readonly admission: number;
   readonly grant?: Grant;
@@ -18,10 +20,7 @@ interface Ledger extends PipeIdentity {
   readonly cancelled: readonly string[];
   readonly isRetired: boolean;
 }
-interface Admission {
-  readonly action: PipeAction;
-  readonly fingerprint: string;
-  readonly grant?: Grant;
+interface Admission extends Pick<Entry, "action" | "fingerprint" | "isWithheld" | "grant"> {
   readonly refusal?: ActionReason | undefined;
   readonly activity?: DrainState;
   /** Why nothing is taken any more, for a ledger that is retired. */
@@ -125,7 +124,7 @@ function disposition(state: Ledger, request: Admission): { ledger: Ledger; patch
 }
 // A cancellation and all the rows it withdraws form one store transaction.
 function admit(state: Ledger, request: Admission): { ledger: Ledger; receipt: ActionReceipt } {
-  const { action, fingerprint } = request;
+  const { action, fingerprint, isWithheld } = request;
   const prior = lookup(state, action);
   if (prior !== undefined) {
     if (prior.fingerprint === fingerprint) {
@@ -156,6 +155,7 @@ function admit(state: Ledger, request: Admission): { ledger: Ledger; receipt: Ac
     fingerprint,
     receipt,
     admission: seq,
+    ...(isWithheld !== undefined && { isWithheld }),
     ...(request.grant !== undefined && { grant: request.grant }),
   };
   return { ledger: { ...ledger, seq, rows: [...ledger.rows, row] }, receipt };
@@ -232,6 +232,26 @@ function replaceGeneration(state: Ledger, pipe: PipeIdentity): Ledger {
     cancelled: [],
   };
 }
+/** What a new receiver goes on with. An answer that was withheld from the record cannot be given any more. */
+function resumed(state: Ledger, pipe: PipeIdentity): Ledger {
+  let next: Ledger = { ...replaceGeneration(state, pipe) };
+  for (const row of next.rows) {
+    if (row.isWithheld === true && row.receipt.outcome === "accepted") {
+      next = changed(next, row, retired("the answer was not kept; give it again"));
+    }
+  }
+  return next;
+}
 
 export type { Entry, Evidence, Ledger };
-export { admit, fence, initialLedger, lookup, reconcile, recoveredLedger, replaceGeneration, retire };
+export {
+  admit,
+  fence,
+  initialLedger,
+  lookup,
+  reconcile,
+  recoveredLedger,
+  replaceGeneration,
+  resumed,
+  retire,
+};
