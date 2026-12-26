@@ -20,7 +20,8 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS reaction_ready ON reaction_runs(phase,deadline);
   CREATE TABLE IF NOT EXISTS reaction_entries(
     run TEXT NOT NULL REFERENCES reaction_runs(run), seq INTEGER NOT NULL,
-    entry TEXT NOT NULL, PRIMARY KEY(run,seq));`;
+    entry TEXT NOT NULL, PRIMARY KEY(run,seq));
+  CREATE INDEX IF NOT EXISTS reaction_receipts ON reaction_entries(run,json_extract(entry, '$.input.receipt.request.operation'));`;
 
 function receiptBytes(receipt: Receipt): string {
   const { findings, ...proof } = receipt;
@@ -31,20 +32,6 @@ function receiptBytes(receipt: Receipt): string {
     .toSorted((left, right) => Number(left > right) - Number(left < right))
     .map((key) => [key, findings[key]]);
   return JSON.stringify({ ...proof, findings: entries });
-}
-
-function accepted(before: Cut, incoming: Receipt): boolean {
-  const previous =
-    before.assessments?.find((receipt) => receipt.request.operation === incoming.request.operation) ??
-    before.proofs?.find((proof) => proof.receipt.request.operation === incoming.request.operation)?.receipt ??
-    before.receipt;
-  if (!previous) {
-    return false;
-  }
-  if (receiptBytes(previous) !== receiptBytes(incoming)) {
-    throw new Error("Conflicting receipt for settled operation");
-  }
-  return true;
 }
 
 interface Row {
@@ -101,6 +88,22 @@ class ReactionStore {
     }).immediate();
   }
 
+  private accepted(run: string, incoming: Receipt): boolean {
+    const prior = this.db
+      .query<{ proof: string }, [string, string]>(
+        `SELECT json_extract(entry, '$.input.receipt') AS proof FROM reaction_entries
+      WHERE run=? AND json_extract(entry, '$.input.receipt.request.operation')=?`,
+      )
+      .get(run, incoming.request.operation);
+    if (!prior) {
+      return false;
+    }
+    if (receiptBytes(JSON.parse(prior.proof)) !== receiptBytes(incoming)) {
+      throw new Error("Conflicting receipt for settled operation");
+    }
+    return true;
+  }
+
   read(run: string): { revision: number; cut: Cut } {
     const row = this.current(run);
     return { revision: row.revision, cut: JSON.parse(row.snapshot) };
@@ -116,7 +119,7 @@ class ReactionStore {
     if (input.kind === "observe" && duplicate(before.frontier, input.fact)) {
       return before;
     }
-    if (input.kind === "receipt" && accepted(before, input.receipt)) {
+    if (input.kind === "receipt" && this.accepted(run, input.receipt)) {
       return before;
     }
     const { db } = this;

@@ -100,7 +100,7 @@ function propose(admission: Admission, before: Cut, options: { rule: Controller;
   const intent = resolve(rule, values);
   const next: Cut = { ...before, values, ...(reducer && { reducer: reducer.id }), selected: rule.id };
   if (intent.kind === "request") {
-    if (before.remaining <= 0) {
+    if (before.remaining <= (plan.objective.duties?.length ?? 0)) {
       return { ...next, phase: "closed", disposition: "exhausted", owner: admission.principal };
     }
     return issue(admission, next, {

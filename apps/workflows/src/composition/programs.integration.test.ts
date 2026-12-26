@@ -148,3 +148,37 @@ test("the new writer cannot claim a graph root or a copied unfinished graph", as
   await expect(client(["list", ...root])).rejects.toThrow("Drain");
   expect(graph.scheduled()).toEqual(["legacy"]);
 });
+
+test("ordinary reports cannot use the reserved settlement budget, including after a duplicate", async () => {
+  using dir = replayDirectory();
+  const plan = await build(dir.path);
+  const root = ["--program-root", dir.path];
+  await client(["init", ...root]);
+  const first = operation(await client(["run", ...plan, "blue", "--id", "lot", ...root]));
+  const file = `${dir.path}/answer.json`;
+  await Bun.write(file, "null");
+  await expect(client(["recover", "lot", file, ...root])).rejects.toThrow("Expected application receipt");
+  const answer = ["answer", "lot", file, ...root];
+  await Bun.write(file, JSON.stringify({ ...wet, request: first }));
+  const second = operation(await client(answer));
+  expect(await client(answer)).not.toHaveProperty("dispatch");
+  await Bun.write(file, JSON.stringify({ ...dry, request: first }));
+  await expect(client(answer)).rejects.toThrow("Conflicting");
+  await Bun.write(file, JSON.stringify({ ...wet, application: "second", request: second }));
+  const third = operation(await client(answer));
+  await Bun.write(file, JSON.stringify({ ...wet, application: "third", request: third }));
+  expect(await client(answer)).toMatchObject({ cut: { phase: "closed", disposition: "exhausted" } });
+  expect(await client(["replay", "lot", ...root])).toMatchObject({ disposition: "exhausted" });
+});
+
+test("a history larger than its plan still replays against the original plan", async () => {
+  using dir = replayDirectory();
+  const plan = await build(dir.path);
+  const fixture = `${dir.path}/case.json`;
+  const trace = `${dir.path}/trace.json`;
+  const size = 200_000;
+  await Bun.write(fixture, JSON.stringify({ subject: "w".repeat(size), reports: [dry, complete] }));
+  const history = await client(["test", ...plan, fixture]);
+  await Bun.write(trace, JSON.stringify(history));
+  expect(await client(["replay", ...plan, trace])).toMatchObject({ disposition: "success" });
+});

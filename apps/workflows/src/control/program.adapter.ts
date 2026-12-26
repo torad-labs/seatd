@@ -1,3 +1,4 @@
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { buildSource } from "@seatd/workflow/compiler";
 import {
   type CheckObjective,
@@ -8,7 +9,7 @@ import {
 } from "@seatd/workflow/reactions";
 import { publish } from "../adapters/host-files/workflow-files.adapter.ts";
 import { type Command, programs, simulateProgram } from "../composition/programs.ts";
-import { type History, replay } from "../run/reactions.policy.ts";
+import { type History, type Receipt, replay } from "../run/reactions.policy.ts";
 import { MAX_PLAN_BYTES, requireFit } from "./workflow-frames.policy.ts";
 
 interface Options {
@@ -66,7 +67,7 @@ async function local(words: string[], options: Options): Promise<unknown> {
   if (action === "test") {
     return await simulateProgram(plan, await json(fixture));
   }
-  const history = await json<History>(fixture);
+  const history: History = await Bun.file(required(fixture)).json();
   if (JSON.stringify(history.admission.plan) !== JSON.stringify(plan)) {
     throw new Error("Replay plan mismatch");
   }
@@ -80,7 +81,18 @@ async function command(words: string[]): Promise<Command> {
   }
   const base = { action: required(action), id: required(id) };
   if (action === "answer" || (action === "recover" && argument !== undefined)) {
-    return { ...base, receipt: await json(argument) };
+    const receipt: Receipt | null = await Bun.file(required(argument)).json();
+    if (
+      !receipt ||
+      typeof receipt !== "object" ||
+      !isJsonObjectValue(receipt.request) ||
+      typeof receipt.request.operation !== "string" ||
+      typeof receipt.application !== "string" ||
+      typeof receipt.outcome !== "string"
+    ) {
+      throw new Error("Expected application receipt with its original operation");
+    }
+    return { ...base, receipt };
   }
   if (action === "observe") {
     return { ...base, observation: await json(argument) };
