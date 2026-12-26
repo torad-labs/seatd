@@ -1,11 +1,11 @@
-import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { compileReactions, type Subscription, verifyReactions } from "@seatd/workflow/reactions";
-import { type Admission, type Receipt, type Request, replay } from "../../run/reactions.policy.ts";
-import { type Checker, progress } from "../../run/reactions.service.ts";
-import { replayDirectory } from "../host-files/workflow-files.adapter.ts";
-import { reactions } from "./reactions.sqlite.ts";
-import { WorkflowStore } from "./workflows.sqlite.ts";
+import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
+import { applications, receiver } from "../adapters/sqlite/_checker.ts";
+import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import { type Admission, replay } from "../run/reactions.policy.ts";
+import { progress } from "../run/reactions.service.ts";
 
 const rules: Subscription[] = [
   { id: "open", when: "program.started", intent: "inspect" },
@@ -33,55 +33,6 @@ const admission: Admission = {
   objective,
 };
 
-function applications(path: string): number {
-  using db = new Database(path, { readonly: true });
-  return db.query<{ total: number }, []>("SELECT total FROM counter").get()?.total ?? 0;
-}
-
-/** The counter is the mutation, independent of the evidence available through lookup. */
-function receiver(path: string, shouldLoseProof: boolean): Checker {
-  function lookup(request: Request): Receipt | undefined {
-    using db = new Database(path);
-    const row = db
-      .query<{ receipt: string }, [string, string]>("SELECT receipt FROM proofs WHERE run=? AND operation=?")
-      .get(request.run, request.operation);
-    if (!row) {
-      return;
-    }
-    const receipt: Receipt = JSON.parse(row.receipt);
-    if (JSON.stringify(receipt.request) !== JSON.stringify(request)) {
-      throw new Error("Mutation key reused with changed request");
-    }
-    return receipt;
-  }
-
-  return {
-    current: () => binding,
-    lookup: (request: Request) => Promise.resolve(lookup(request)),
-    send(request: Request): Promise<Receipt> {
-      using db = new Database(path);
-      db.run(`CREATE TABLE IF NOT EXISTS counter(total INTEGER);
-        CREATE TABLE IF NOT EXISTS proofs(run TEXT, operation TEXT, receipt TEXT, PRIMARY KEY(run,operation));`);
-      db.transaction(() => {
-        if (lookup(request)) {
-          return;
-        }
-        db.run("INSERT INTO counter SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM counter)");
-        db.run("UPDATE counter SET total=total+1");
-        if (!shouldLoseProof) {
-          const receipt: Receipt = { request, application: "inspection-1", outcome: "check.passed" };
-          db.run("INSERT INTO proofs VALUES (?,?,?)", [
-            request.run,
-            request.operation,
-            JSON.stringify(receipt),
-          ]);
-        }
-      }).immediate();
-      return Promise.reject(new Error("connection lost"));
-    },
-  };
-}
-
 test("admission verifies the independent outcome family even if a rule and its subscription disappear", () => {
   expect(compileReactions("inspection", rules.toReversed(), { objective })).toEqual(plan);
   const reduced = {
@@ -99,7 +50,7 @@ test("admission verifies the independent outcome family even if a rule and its s
 test("duplicate admission and a stale proposal cannot debit the budget twice", async () => {
   using dir = replayDirectory();
   const path = `${dir.path}/workflows.sqlite`;
-  const checker = receiver(`${dir.path}/other.sqlite`, false);
+  const checker = receiver(`${dir.path}/other.sqlite`, { binding, shouldLoseProof: false });
   using store = new WorkflowStore(path);
   const journal = reactions(store);
   journal.admit(admission, 1);
@@ -127,27 +78,27 @@ for (const [shouldLoseProof, expected] of [
       using store = new WorkflowStore(path);
       const journal = reactions(store);
       journal.admit(admission, 1);
-      await progress(journal, run, { checker: receiver(remote, shouldLoseProof), now });
+      await progress(journal, run, { checker: receiver(remote, { binding, shouldLoseProof }), now });
     }
     {
       using store = new WorkflowStore(path);
       const journal = reactions(store);
       await expect(
-        progress(journal, run, { checker: receiver(remote, shouldLoseProof), now }),
+        progress(journal, run, { checker: receiver(remote, { binding, shouldLoseProof }), now }),
       ).rejects.toThrow("connection lost");
       expect(applications(remote)).toBe(1);
     }
     {
       using store = new WorkflowStore(path);
       const journal = reactions(store);
-      const checker = receiver(remote, shouldLoseProof);
+      const checker = receiver(remote, { binding, shouldLoseProof });
       await progress(journal, run, { checker, now });
       expect(journal.read(run).cut.phase).toBe("answered");
     }
     {
       using store = new WorkflowStore(path);
       const journal = reactions(store);
-      await progress(journal, run, { checker: receiver(remote, shouldLoseProof), now });
+      await progress(journal, run, { checker: receiver(remote, { binding, shouldLoseProof }), now });
       const { cut, revision } = journal.read(run);
       expect(cut.disposition).toBe(expected);
       if (cut.receipt) {
@@ -182,7 +133,7 @@ test("receiver refuses different bytes under the same operation", async () => {
   using store = new WorkflowStore(":memory:");
   const journal = reactions(store);
   journal.admit(admission, 1);
-  const checker = receiver(`${dir.path}/app.sqlite`, false);
+  const checker = receiver(`${dir.path}/app.sqlite`, { binding, shouldLoseProof: false });
   const { request } = journal.commit(run, 0, { input: { kind: "reduce" }, at: 2 }) ?? {};
   if (!request) {
     throw new Error("missing durable request");
