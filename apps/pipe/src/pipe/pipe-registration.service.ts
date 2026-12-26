@@ -167,19 +167,12 @@ async function sendAdopt(
   return "refused";
 }
 
-/**
- * Registers the running program again with a seatd that no longer holds its seat, or refreshes the authenticated
- * report connection on a daemon that still holds it, in the group it was first asked for. Retries transient daemon
- * states; stops on permanent refusals or shutdown.
- */
-async function adoptAgain(
+/** One registration of the program that runs now; "retry" when its replacement began before seatd was told of it. */
+async function adoptRunning(
   deps: PipeRunDeps,
   registration: Registration,
   client: SeatdClient,
 ): Promise<AdoptOutcome> {
-  if (registration.swapInFlight !== undefined) {
-    await registration.swapInFlight;
-  }
   if (registration.isDone) {
     return "stopped";
   }
@@ -187,6 +180,9 @@ async function adoptAgain(
   const known = await client.identify(plan.token);
   if (registration.isDone) {
     return "stopped";
+  }
+  if (registration.swapInFlight !== undefined) {
+    return "retry";
   }
   const isHeld = known.ok && known.value.seat === plan.seat;
   // Refresh held-seat reportConnection via authenticated pipeSpawn adopt on daemons supporting `pipes.again`.
@@ -196,7 +192,11 @@ async function adoptAgain(
       await reportFailure(
         client,
         plan,
-        { kind: "replaced", pid: registration.pid },
+        {
+          kind: "replaced",
+          pid: registration.pid,
+          conversationSince: registration.conversationSince ?? 0,
+        },
         registration.replacement,
       );
     }
@@ -206,6 +206,29 @@ async function adoptAgain(
     return "retry";
   }
   return await sendAdopt(deps, registration, client, isHeld);
+}
+
+/**
+ * Registers the running program again with a seatd that no longer holds its seat, or refreshes the authenticated
+ * report connection on a daemon that still holds it, in the group it was first asked for. Retries transient daemon
+ * states; stops on permanent refusals or shutdown. A replacement under way is waited for. One that begins meanwhile has
+ * no connection to be reported on, so once it is over the program that runs then is registered.
+ */
+async function adoptAgain(
+  deps: PipeRunDeps,
+  registration: Registration,
+  client: SeatdClient,
+): Promise<AdoptOutcome> {
+  if (registration.swapInFlight !== undefined) {
+    await registration.swapInFlight;
+    return await adoptAgain(deps, registration, client);
+  }
+  const { replacement } = registration;
+  const outcome = await adoptRunning(deps, registration, client);
+  if (registration.swapInFlight !== undefined || registration.replacement !== replacement) {
+    return await adoptAgain(deps, registration, client);
+  }
+  return outcome;
 }
 
 /** One reconnect: a new connection that holds the seat, or retry, refused, or stopped on shutdown. */

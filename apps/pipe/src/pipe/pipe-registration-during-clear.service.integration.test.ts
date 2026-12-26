@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { JsonValue } from "@seatd/protocol/json-value.types";
 import {
   answerDrain,
   answerInitialize,
@@ -15,77 +16,85 @@ import { UNKNOWN_TOKEN } from "./_pipe-stand-in.ts";
 import { switchPlan } from "./_pipe-switch-scene.ts";
 
 /*
- * A clear that starts while the launcher registers its seat with a seatd that restarted. seatd goes by what it is told
- * last of the program and of the replacement its conversation began in, so that must be true of the program that runs.
+ * A clear that begins while the launcher registers its seat with a seatd that restarted. The launcher has no connection
+ * to report the clear on, and seatd goes by the last registration: the program that runs, and the replacement its
+ * conversation began in. Told of the old conversation under the new replacement's number, seatd would hand a message
+ * sent before the clear to the conversation after it.
  */
 
 const ARGS = launchArgsOn(GEMINI);
 const PLANNED = switchPlan(PROGRAM, ARGS);
+/** How long a launcher is given to send a registration it should not. */
+const PAUSE_MS = 100;
 
 type Session = Parameters<Parameters<typeof onSession>[1]>[0];
 
-/** The session's launcher has lost seatd, and the next one leaves its `verb` unanswered. */
-async function registeringWith(session: Session, verb: "identify" | "pipeSpawn"): Promise<void> {
-  const { daemon, first } = session;
+/** The launcher registers with the next seatd, which leaves its `verb` unanswered until the test calls what this answers. */
+async function registering(
+  { daemon, first }: Session,
+  verb: "identify" | "pipeSpawn",
+): Promise<{ answer(): void }> {
   first?.say(initOf(OLD_ID, GEMINI));
-  const held = { pipeSpawn: PLANNED, identify: UNKNOWN_TOKEN, [verb]: "never" as const };
+  const answers = { identify: UNKNOWN_TOKEN, pipeSpawn: PLANNED };
+  const script: Record<"identify" | "pipeSpawn", JsonValue> = { ...answers };
+  script[verb] = "never";
   const before = daemon.sent(verb).length;
-  daemon.restart(held);
+  daemon.restart(script);
   await until(() => daemon.sent(verb).length > before, `the launcher sent ${verb}`);
+  return {
+    answer: (): void => {
+      script[verb] = answers[verb];
+      daemon.offer(answers[verb], verb);
+    },
+  };
 }
 
-async function clears({ host, first }: Session): Promise<void> {
-  host.send(`${typed("/clear")}\n`);
-  await answerDrain(first);
-  await until(() => host.started.length === 2, "the fresh program was started");
-  await until(() => inputOf(host.started[1]).includes('"initialize"'), "the fresh program took over");
-  answerInitialize(host.started[1]);
+/** The fresh program took over, and seatd's last registration is of it and of the conversation it began. */
+async function endsRegisteredFresh({ daemon, host, running }: Session): Promise<void> {
+  const [, fresh] = host.started;
+  await until(
+    () => JSON.stringify(daemon.sent("pipeSpawn").at(-1)?.adopt ?? null).includes(`"pid":${fresh?.pid},`),
+    "the fresh program was registered",
+  );
+  expect(daemon.sent("pipeSpawn").at(-1)?.adopt).toMatchObject({ replacement: 1, conversationSince: 1 });
+  fresh?.end({ code: 0, signal: undefined });
+  expect(await running).toBe(0);
 }
 
-/** What seatd was told last of the program that runs, by a registration. */
-function lastRegistered({ daemon }: Session): unknown {
-  return daemon.sent("pipeSpawn").at(-1)?.adopt;
+async function takesOver({ host }: Session): Promise<void> {
+  const [, fresh] = host.started;
+  await until(() => inputOf(fresh).includes('"initialize"'), "the fresh program took over");
+  answerInitialize(fresh);
 }
 
-for (const verb of ["identify", "pipeSpawn"] as const) {
-  test(`a clear while seatd has not answered the launcher's ${verb} is told once it has`, async () => {
-    await onSession(ARGS, async (session) => {
-      const { daemon, host, running } = session;
-      await registeringWith(session, verb);
-      await clears(session);
-      const [, fresh] = host.started;
-      daemon.offer({ pipeSpawn: PLANNED, identify: UNKNOWN_TOKEN }[verb], verb);
-      await Bun.sleep(300);
-      console.log(verb, JSON.stringify(daemon.sent("pipeSpawn").map((a) => a.adopt)), JSON.stringify(daemon.reports()), fresh?.pid);
-      expect(lastRegistered(session)).toMatchObject({ pid: fresh?.pid ?? 0, replacement: 1, conversationSince: 1 });
-      fresh?.end({ code: 0, signal: undefined });
-      expect(await running).toBe(0);
-    });
-  });
-}
-
-test("a registration asked for while a clear is under way tells nothing until the clear is over", async () => {
+test("a clear made while seatd has not answered a registration is told in the next one", async () => {
   await onSession(ARGS, async (session) => {
-    const { daemon, host, first, running } = session;
-    await registeringWith(session, "identify");
-    host.holdLooks();
-    host.onStart(() => undefined);
+    const { host, first } = session;
+    const seatd = await registering(session, "pipeSpawn");
     host.send(`${typed("/clear")}\n`);
     await answerDrain(first);
     await until(() => host.started.length === 2, "the fresh program was started");
-    daemon.offer(UNKNOWN_TOKEN, "identify");
-    await Bun.sleep(300);
-    console.log("under way", JSON.stringify(daemon.sent("pipeSpawn").map((a) => a.adopt)), JSON.stringify(daemon.reports()));
+    await takesOver(session);
+    seatd.answer();
+    await endsRegisteredFresh(session);
+  });
+});
+
+test("a clear that begins once the registration has looked for one is registered only when it is over", async () => {
+  await onSession(ARGS, async (session) => {
+    const { daemon, host, first } = session;
+    const seatd = await registering(session, "identify");
+    // The fresh program does not reach its scope yet, so the clear stays under way.
+    host.onStart((): void => host.holdLooks());
+    host.send(`${typed("/clear")}\n`);
+    await answerDrain(first);
+    await until(() => host.started.length === 2, "the fresh program was started");
+    seatd.answer();
+    await Bun.sleep(PAUSE_MS);
     expect(daemon.sent("pipeSpawn")).toHaveLength(1);
     host.started[1]?.moveTo(SCOPE);
     host.releaseLooks();
-    await until(() => daemon.sent("pipeSpawn").length === 2, "registered after the clear");
-    expect(lastRegistered(session)).toMatchObject({
-      pid: host.started[1]?.pid ?? 0,
-      replacement: 1,
-      conversationSince: 1,
-    });
-    host.started[1]?.end({ code: 0, signal: undefined });
-    expect(await running).toBe(0);
+    await takesOver(session);
+    await endsRegisteredFresh(session);
   });
 });
