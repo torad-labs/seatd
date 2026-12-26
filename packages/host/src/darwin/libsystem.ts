@@ -262,6 +262,19 @@ export function keventRead(
   return ok(count);
 }
 
+/** A live numeric PID can belong to another task by the time proc_pidinfo answers. */
+export function peerVersionStatus(token: Uint32Array, unique: Uint8Array): "exited" | "numeric" | "live" {
+  // proc_uniqidentifierinfo: 16-byte UUID, two uint64 identifiers, then p_idversion.
+  const versionOffset = 32;
+  if (token.length !== TOKEN_WORDS || unique.byteLength < versionOffset + Uint32Array.BYTES_PER_ELEMENT) {
+    return "numeric";
+  }
+  if (new DataView(unique.buffer, unique.byteOffset).getUint32(versionOffset, true) !== token[7]) {
+    return "exited";
+  }
+  return "live";
+}
+
 /** SOL_LOCAL, LOCAL_PEERTOKEN: the connecting task's audit_token_t. */
 export function peerToken(fd: number): Uint32Array | undefined {
   const token = new Uint32Array(TOKEN_WORDS);
