@@ -77,36 +77,30 @@ jobs:
           git cat-file -e "${PULL_HEAD_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --filter=blob:none origin "$PULL_HEAD_SHA"
           bun scripts/ci-workflow-scope-check.ts
 
-  packaged:
+  native:
     needs: scope
     if: ${{ needs.scope.outputs.packaged != 'skip' }}
-    name: Packaged (${{ matrix.label }})
+    name: Packaged (darwin-arm64)
     runs-on: macos-15
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: darwin-arm64
-            label: darwin-arm64
-          - platform: darwin-x86_64
-            label: darwin-x86_64, Rosetta
-    defaults:
+    defaults: &defaults
       run:
         shell: bash
     env:
       NO_COLOR: "1"
-      PLATFORM: ${{ matrix.platform }}
-
+      PLATFORM: darwin-arm64
+      FORM: both
     steps:
-      - name: Check out
+      - &checkout
+        name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       # Every line a reviewer audits is printed by `say`, which also keeps it in audit.log for the logs artifact.
-      - name: Name the commit and the host
+      - &host
+        name: Name the commit and the host
         id: commit
         env:
           PULL_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -142,17 +136,10 @@ jobs:
           fi
           printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
 
-      - name: Ensure Rosetta 2 for Intel macOS smoke
-        if: ${{ matrix.platform == 'darwin-x86_64' }}
-        shell: bash
-        run: |
-          if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
-            sudo softwareupdate --install-rosetta --agree-to-license
-          fi
-
       # The build of release.yml's "Build and verify release archives" step, with the commit where that step has the
       # version: the same script, flags and environment, and the Intel target built the same way.
-      - name: Build and pack the archives
+      - &build
+        name: Build and pack the archives
         env:
           COMMIT: ${{ steps.commit.outputs.commit }}
         run: |
@@ -175,7 +162,8 @@ jobs:
       # what it runs as is asked of the program itself, started under the name the check will start it by: on this
       # Apple silicon host an x86_64 program that says it is translated ran under Rosetta 2, and an arm64 one that
       # says it is not ran natively.
-      - name: Unpack the archives and identify the programs under test
+      - &unpack
+        name: Unpack the archives and identify the programs under test
         id: programs
         env:
           COMMIT: ${{ steps.commit.outputs.commit }}
@@ -254,56 +242,53 @@ jobs:
               fail "the $label form runs as '$ran', where $PLATFORM on this runner is '$want_ran'"
             fi
           }
-          # First launch under Rosetta can cost half a minute per binary. Join both probes before
-          # using either result. Each background shell inherits errexit; a failed probe fails the job.
-          identify slim "$slim_launcher" "$slim_launcher" &
-          slim_probe=$!
-          identify full "$full_launcher" "$multicall" &
-          full_probe=$!
-          probe_status=0
-          wait "$slim_probe" || probe_status=$?
-          wait "$full_probe" || probe_status=$?
-          if [ "$probe_status" != 0 ]; then
-            fail "a packaged launcher failed identification"
+          case "$FORM" in
+            slim) identify slim "$slim_launcher" "$slim_launcher" ;;
+            full) identify full "$full_launcher" "$multicall" ;;
+            both)
+              identify slim "$slim_launcher" "$slim_launcher"
+              identify full "$full_launcher" "$multicall"
+              ;;
+            *) fail "unknown launcher form: $FORM" ;;
+          esac
+          if [ "$FORM" != slim ]; then
+            # An Intel seatd on Apple silicon says so in doctor, and the Mac's own says nothing of it. No daemon runs here,
+            # so doctor's own exit is a failure and is not what is read.
+            doctor="$(env -i HOME="$proof/home" SEATD_ROOT="$proof/root" "$multicall" --json doctor || true)"
+            case "$doctor" in
+              *'"command":"doctor"'*'"name":"rosetta"'*) said=translated ;;
+              *'"command":"doctor"'*) said=native ;;
+              *) fail "doctor printed no checks: $doctor" ;;
+            esac
+            say "full: doctor says it is $said"
+            case "$PLATFORM/$said" in
+              darwin-x86_64/translated | darwin-arm64/native) ;;
+              *) fail "doctor says the $PLATFORM build is $said on this runner" ;;
+            esac
           fi
-          # An Intel seatd on Apple silicon says so in doctor, and the Mac's own says nothing of it. No daemon runs here,
-          # so doctor's own exit is a failure and is not what is read.
-          doctor="$(env -i HOME="$proof/home" SEATD_ROOT="$proof/root" "$multicall" --json doctor || true)"
-          case "$doctor" in
-            *'"command":"doctor"'*'"name":"rosetta"'*) said=translated ;;
-            *'"command":"doctor"'*) said=native ;;
-            *) fail "doctor printed no checks: $doctor" ;;
-          esac
-          say "full: doctor says it is $said"
-          case "$PLATFORM/$said" in
-            darwin-x86_64/translated | darwin-arm64/native) ;;
-            *) fail "doctor says the $PLATFORM build is $said on this runner" ;;
-          esac
           {
             printf 'slim=%s\n' "$slim_launcher"
             printf 'full=%s\n' "$full_launcher"
           } >> "$GITHUB_OUTPUT"
 
-      # Both uploads carry evidence away; neither is a check. GitHub's artifact endpoint is reachable or it is not,
-      # and an `Unable to make request: ENOTFOUND` from it failed a job whose every real step had passed, which sends
-      # the next reader looking for a packaging defect that is not there. The archives' own existence is asserted by
-      # the unpack step above, which read both of them to identify the programs and fails the job when either is
-      # missing, truncated or wrong inside, so this upload is never what holds that. A failed upload also used to
-      # skip the packaged product check below, hiding the step that is the real check behind a network blip.
+
+      # Only evidence leaves this runner. The native check reads the local archives.
       - name: Upload the archives
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: macos-packaged-archives-${{ matrix.platform }}
+          name: macos-packaged-archives-darwin-arm64
           path: dist/rig-archive/*.tar.gz
           if-no-files-found: error
           retention-days: 7
 
-      # scripts/product-check.ts runs all five acp-stop-product files against each form, one form at a time
+      # scripts/product-check.ts runs all five acp-stop-product files against the assigned forms
       # with separate reports, and exits 1 unless, for each, the launcher is there, each file ran, and exactly
       # the check's scenarios ran, all passing and none skipped (scripts/product-check-verdict.ts). The scenarios run
-      # on the Bun the build pinned, which is this host's own; each starts the form's seatd-pipe as it was unpacked.
-      - name: Packaged product check, slim and full
+      # on the same pinned native Bun as the build; each starts the form's seatd-pipe as it was unpacked.
+      - &product
+        name: Packaged product check
+        id: verdict
         env:
           SLIM_LAUNCHER: ${{ steps.programs.outputs.slim }}
           FULL_LAUNCHER: ${{ steps.programs.outputs.full }}
@@ -320,15 +305,33 @@ jobs:
           fi
           pin="$(sh scripts/bun-pin.sh)"
           bun="$PWD/.toolchain/bun-${pin}/bin/bun"
+          if [ "$PLATFORM" = darwin-x86_64 ]; then
+            bun="$(command -v bun)"
+          fi
           bun_version="$("$bun" --version)"
           bun_archs="$(lipo -archs "$bun" | tr -d '[:space:]')"
           say "harness: $bun (bun $bun_version, lipo -archs: $bun_archs)"
-          "$bun" scripts/product-check.ts "slim=$SLIM_LAUNCHER" "full=$FULL_LAUNCHER" \
+          test "$bun_version" = "$pin"
+          test "$bun_archs" = arm64
+          case "$FORM" in
+            slim) forms=(slim) ;;
+            full) forms=(full) ;;
+            both) forms=(slim full) ;;
+            *) fail "unknown launcher form: $FORM" ;;
+          esac
+          args=()
+          for form in "${forms[@]}"; do
+            case "$form" in
+              slim) args+=("slim=$SLIM_LAUNCHER") ;;
+              full) args+=("full=$FULL_LAUNCHER") ;;
+            esac
+          done
+          "$bun" scripts/product-check.ts "${args[@]}" \
             2>&1 | tee "$logs/product-check.log"
           # The script's exit above is the verdict. Its line for each form is what a reviewer reads, so a run in
           # which it is not there, passing, fails too, and the line is kept with the rest of the audit.
           counts='\([0-9]+ scenarios: [0-9]+ passed, 0 failed, 0 left out\)'
-          for form in slim full; do
+          for form in "${forms[@]}"; do
             passed="^product check \\[${form}\\]: passed ${counts} against "
             line="$(grep -E "$passed" "$logs/product-check.log" || true)"
             if [ -z "$line" ]; then
@@ -336,8 +339,10 @@ jobs:
             fi
             say "$line"
           done
+          echo "form=$FORM" >> "$GITHUB_OUTPUT"
 
-      - name: Summarize what was checked
+      - &summary
+        name: Summarize what was checked
         if: ${{ !cancelled() }}
         run: |
           audit="$RUNNER_TEMP/macos-packaged-logs/audit.log"
@@ -348,13 +353,149 @@ jobs:
               printf '```\n'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
-
-      - name: Upload the logs
+      - &logs
+        name: Upload the logs
         if: ${{ !cancelled() }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: macos-packaged-logs-${{ matrix.platform }}
+          name: macos-packaged-logs-${{ env.PLATFORM }}-${{ env.FORM }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/macos-packaged-logs
           if-no-files-found: warn
           retention-days: 7
+
+  intel-build:
+    needs: scope
+    if: ${{ needs.scope.outputs.packaged != 'skip' }}
+    name: Build Intel archives
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults: *defaults
+    env:
+      NO_COLOR: "1"
+      PLATFORM: darwin-x86_64
+      FORM: build
+    outputs:
+      artifact: ${{ steps.transfer.outputs.artifact-id }}
+      slim: ${{ steps.hash.outputs.slim }}
+      full: ${{ steps.hash.outputs.full }}
+      commit: ${{ steps.commit.outputs.commit }}
+    steps:
+      - *checkout
+      - *host
+      - &rosetta
+        name: Ensure Rosetta 2 for Intel macOS smoke
+        shell: bash
+        run: |
+          if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            sudo softwareupdate --install-rosetta --agree-to-license
+          fi
+      - *build
+      - name: Bind both archives to the build
+        id: hash
+        env:
+          COMMIT: ${{ steps.commit.outputs.commit }}
+        run: |
+          set -euo pipefail
+          cd dist/rig-archive
+          slim=$(shasum -a 256 "seatd-pipe-${COMMIT:0:7}-$PLATFORM.tar.gz" | cut -d' ' -f1)
+          full=$(shasum -a 256 "seatd-${COMMIT:0:7}-$PLATFORM.tar.gz" | cut -d' ' -f1)
+          printf 'slim=%s\nfull=%s\n' "$slim" "$full" >> "$GITHUB_OUTPUT"
+
+      # This is transport, not an optional evidence upload. Pass the immutable ID, not a name
+      # another attempt could reuse. The digests travel separately, through job outputs.
+      - name: Transfer Intel archives
+        id: transfer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-packaged-archives-darwin-x86_64-${{ github.run_attempt }}
+          path: dist/rig-archive/*.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - *summary
+      - *logs
+
+  intel-slim:
+    name: Intel slim proof
+    needs: intel-build
+    outputs:
+      form: ${{ steps.verdict.outputs.form }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults: *defaults
+    env:
+      NO_COLOR: "1"
+      PLATFORM: darwin-x86_64
+      FORM: slim
+      SLIM_SHA: ${{ needs.intel-build.outputs.slim }}
+      FULL_SHA: ${{ needs.intel-build.outputs.full }}
+    steps: &intel-proof
+      - *checkout
+      - *host
+      - *rosetta
+      - name: Verify source and read the Bun pin
+        id: pin
+        env:
+          SOURCE: ${{ needs.intel-build.outputs.commit }}
+          COMMIT: ${{ steps.commit.outputs.commit }}
+          ARTIFACT: ${{ needs.intel-build.outputs.artifact }}
+        run: |
+          set -euo pipefail
+          test "$SOURCE" = "$COMMIT"
+          test -n "$ARTIFACT"
+          version=$(sh scripts/bun-pin.sh)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Install the pinned harness
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ steps.pin.outputs.version }}
+          no-cache: true
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Fetch this build's archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.intel-build.outputs.artifact }}
+          merge-multiple: true
+          path: dist/rig-archive
+      - name: Verify both archives before extraction
+        env:
+          COMMIT: ${{ steps.commit.outputs.commit }}
+        run: bash scripts/check-packaged-inputs.sh "$COMMIT" "$SLIM_SHA" "$FULL_SHA"
+      - *unpack
+      - *product
+      - *summary
+      - *logs
+
+  intel-full:
+    name: Intel full proof
+    needs: intel-build
+    outputs:
+      form: ${{ steps.verdict.outputs.form }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults: *defaults
+    env:
+      NO_COLOR: "1"
+      PLATFORM: darwin-x86_64
+      FORM: full
+      SLIM_SHA: ${{ needs.intel-build.outputs.slim }}
+      FULL_SHA: ${{ needs.intel-build.outputs.full }}
+    steps: *intel-proof
+
+  packaged:
+    name: Packaged (darwin-x86_64, Rosetta)
+    needs: [scope, intel-build, intel-slim, intel-full]
+    if: ${{ !cancelled() && needs.scope.outputs.packaged != 'skip' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Both forms passed on separate hosts
+        env:
+          BUILD: ${{ needs.intel-build.result }}
+          SLIM: ${{ needs.intel-slim.result }}:${{ needs.intel-slim.outputs.form }}
+          FULL: ${{ needs.intel-full.result }}:${{ needs.intel-full.outputs.form }}
+        run: |
+          test "$BUILD" = success
+          test "$SLIM" = success:slim
+          test "$FULL" = success:full

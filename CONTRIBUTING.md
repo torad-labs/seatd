@@ -280,6 +280,14 @@ forms of each archive's `seatd-pipe`, the Intel programs under Rosetta 2. It
 builds the pull request's head commit and publishes nothing: its logs and
 the archives it checked are the run's artifacts.
 
+The native runner tests both launchers locally. The Intel build uploads both
+archives once; two fresh macOS runners each download that artifact by ID.
+Both verify the head commit and the two SHA-256 digests supplied separately
+by the build before extraction. One runs the slim launcher, the other the
+full archive's symlink. The Intel check requires both distinct passing
+verdicts. A transfer failure fails that check, unlike a log upload failure.
+This split is for pull-request and manual checks only, not release builds.
+
 The full test suite needs two more programs installed:
 
 - **tmux**, found on `PATH`. The legacy compatibility integration tests
@@ -498,8 +506,7 @@ in the tree and replaces `dist/rig-archive/`.
 `scripts/product-check.ts` runs the same files once for each form named,
 in separate Bun processes with separate JUnit reports. The two forms run
 serially on a host: each already runs concurrent Stop scenarios, and two
-such sets under Rosetta can exceed a real Stop deadline. The architecture
-probes still run in parallel before those scenarios. It prints one line
+such sets under Rosetta can exceed a real Stop deadline. It prints one line
 per form in argument order after all finish, even when one fails. It
 exits 1 unless, for every form, the launcher named is there, each of the
 check's files is, and exactly its 27 scenarios ran, all passing and none
