@@ -1,12 +1,11 @@
 import { numberField, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-import { firstSeen, isRuleRecord, readSeen, requestSentAt, resultAt } from "./check-events.policy.ts";
-import { laterMessage, midTurnLater } from "./check-later.policy.ts";
+import { firstSeen, isRuleRecord, readSeen, requestSent } from "./check-events.policy.ts";
+import { midTurnLater } from "./check-later.policy.ts";
 import {
   answerMeasure,
   counted,
   type Judging,
-  measured,
   onceMeasure,
   sentOf,
   unanswered,
@@ -14,16 +13,7 @@ import {
 import { isRunBy } from "./check-model.policy.ts";
 import { oneResult } from "./check-one-result.policy.ts";
 import type { Measure, SentChange } from "./check-result.types.ts";
-import {
-  type BackgroundTask,
-  backgroundTasks,
-  broughtUpAt,
-  endsOf,
-  goneAt,
-  isSystem,
-  runningAt,
-  shownText,
-} from "./check-rows.policy.ts";
+import { backgroundTasks, isSystem, shownText } from "./check-rows.policy.ts";
 import { stepsOf } from "./check-steps.policy.ts";
 import type { SentMessage } from "./check-timeline.types.ts";
 
@@ -34,16 +24,12 @@ import type { SentMessage } from "./check-timeline.types.ts";
  * - each request is answered with success within the person's "promptly"; a refusal fails, with its words;
  * - the reply to the message sent next is run by the model picked, by the agent's own transcript, and shown to Desktop
  *   under that model: Desktop being told of the new model proves nothing of which one ran;
- * - the work is neither run again nor lost: it starts once, Desktop is told once that it ended as it should, and the
- *   agent speaks of the end of what ran in the background.
- * Work that ended before the change asks nothing.
+ * - the work is neither run again nor lost, and each turn ends with one result.
+ * Work that had not started at the change, or had ended by then, asks nothing. The command in the middle of a turn is
+ * judged here, the work left in the background in `check-change-background.policy.ts`.
  */
 
 const REPLY = "the reply after the change";
-const STARTED = "the background work started, as Desktop is shown";
-const ENDED = "its end, as Desktop is told";
-const BROUGHT_UP = "its end brought up by the agent";
-const STOPPED_COMMAND = "the stopped command's processes ended";
 
 /** What every one of these questions needs of its run: what was sent, and when. */
 interface Changed {
@@ -57,7 +43,7 @@ interface Changed {
 function changedOf({ run, timeline }: Judging): Changed | undefined {
   const { first, later, change } = run;
   const firstSentAt = sentOf(timeline, first);
-  const changedAt = requestSentAt(timeline, change?.modelRequest);
+  const changedAt = requestSent(timeline, change?.modelRequest)?.at;
   if (
     first === undefined ||
     later === undefined ||
@@ -120,9 +106,14 @@ function replyMeasure(judging: Judging, { later, change }: Changed): Measure {
     where: (record: JsonRecord): boolean =>
       record.type === "assistant" && shownText(record).includes(later.reply),
   });
-  if (ran === undefined || shown === undefined) {
+  const { bounds, agent, stepModelField } = judging.check;
+  if (shown === undefined) {
     const note = judging.run.stopped ?? `the agent never replied ${later.reply}`;
-    return unanswered(REPLY, { boundMs: judging.check.bounds.readMs, note });
+    return unanswered(REPLY, { boundMs: bounds.readMs, note });
+  }
+  if (ran === undefined) {
+    const note = `${agent}'s transcript names no model for it (field \`${stepModelField}\`)`;
+    return unanswered(REPLY, { boundMs: bounds.readMs, note });
   }
   const picked = [change.model, change.effort].filter((part) => part !== undefined).join(" at ");
   if (!isRunBy(ran, { timeline, pick: change })) {
@@ -148,6 +139,9 @@ function midTurnChange(judging: Judging): readonly Measure[] {
   const { first, later, change, firstSentAt, changedAt } = changed;
   const commands = stepsOf(timeline).filter((step) => step.title.includes(first.marker));
   const [command] = commands;
+  if (command !== undefined && command.startAt > changedAt) {
+    return asksNothing(judging, "the agent's command had not started before the change");
+  }
   if (command?.endAt !== undefined && command.endAt < changedAt) {
     return asksNothing(judging, "the agent's command had ended before the change");
   }
@@ -171,113 +165,5 @@ function midTurnChange(judging: Judging): readonly Measure[] {
   ];
 }
 
-/** The work a scenario left in the background; why there is none to ask about, when it is so. */
-function workOf(
-  { timeline, run }: Judging,
-  { firstSentAt, changedAt }: Changed,
-): { readonly tasks: readonly BackgroundTask[]; readonly task: BackgroundTask } | string {
-  const tasks = backgroundTasks(timeline, { after: firstSentAt, until: run.endAt });
-  const [task] = tasks;
-  if (task === undefined) {
-    return "Desktop was shown nothing running in the background";
-  }
-  if (endsOf(timeline, task).some(({ at }) => at < changedAt)) {
-    return "the background work had ended before the change";
-  }
-  return { tasks, task };
-}
-
-/** Desktop is told once that the work ended, and that it ended as it should. */
-function endTold(judging: Judging, input: { readonly task: BackgroundTask; readonly as: string }): Measure {
-  const ends = endsOf(judging.timeline, input.task);
-  const wrong = ends.find(({ status }) => status !== input.as);
-  if (wrong !== undefined) {
-    return counted(ENDED, { verdict: "failed", note: `${wrong.status}, not ${input.as}` });
-  }
-  return onceMeasure(ENDED, ends.length);
-}
-
-/** The end of the work, and the agent's words on it, which only a turn after the next message's shows for certain. */
-function endBroughtUp(
-  judging: Judging,
-  input: { readonly task: BackgroundTask; readonly later: SentMessage },
-): readonly Measure[] {
-  const { timeline, check } = judging;
-  const { task, later } = input;
-  const boundMs = check.bounds.broughtUpMs;
-  const told = endTold(judging, { task, as: "completed" });
-  const [end] = endsOf(timeline, task);
-  if (end === undefined) {
-    return [told];
-  }
-  const answeredBy = resultAt(timeline, sentOf(timeline, later) ?? end.at);
-  if (answeredBy === undefined || end.at < answeredBy) {
-    const note = "the work ended before the next message was answered";
-    return [told, unanswered(BROUGHT_UP, { boundMs, note })];
-  }
-  return [
-    told,
-    measured(judging, { name: BROUGHT_UP, start: end.at, end: broughtUpAt(timeline, task), boundMs }),
-  ];
-}
-
-/** The change with a command or a subagent left in the background, and the message sent next. */
-function backgroundChange(judging: Judging): readonly Measure[] {
-  const changed = changedOf(judging);
-  if (changed === undefined) {
-    return neverChanged(judging);
-  }
-  const work = workOf(judging, changed);
-  if (typeof work === "string") {
-    return asksNothing(judging, work);
-  }
-  return [
-    ...changeAnswered(judging, changed.change),
-    ...laterMessage(judging, changed.later),
-    replyMeasure(judging, changed),
-    onceMeasure(STARTED, work.tasks.length),
-    ...endBroughtUp(judging, { task: work.task, later: changed.later }),
-  ];
-}
-
-/** Desktop's stop of the command left in the background, after the change, and the message sent next. */
-function stopTaskChange(judging: Judging): readonly Measure[] {
-  const { timeline, run, check } = judging;
-  const changed = changedOf(judging);
-  const stopSentAt = requestSentAt(timeline, run.stopTask);
-  if (changed === undefined || stopSentAt === undefined) {
-    return neverChanged(judging);
-  }
-  const work = workOf(judging, changed);
-  if (typeof work === "string") {
-    return asksNothing(judging, work);
-  }
-  if ((runningAt(timeline, stopSentAt) ?? 0) === 0) {
-    return [
-      ...changeAnswered(judging, changed.change),
-      counted(STOPPED_COMMAND, {
-        verdict: "failed",
-        note: "none ran the command any more as its stop was sent, though it had not ended",
-      }),
-    ];
-  }
-  return [
-    ...changeAnswered(judging, changed.change),
-    answerMeasure(judging, {
-      name: "the task's stop answered",
-      request: run.stopTask,
-      unsent: "the stop was never sent",
-    }),
-    measured(judging, {
-      name: STOPPED_COMMAND,
-      start: stopSentAt,
-      end: goneAt(timeline, stopSentAt),
-      boundMs: check.bounds.stoppedMs,
-    }),
-    endTold(judging, { task: work.task, as: "stopped" }),
-    ...laterMessage(judging, changed.later),
-    replyMeasure(judging, changed),
-  ];
-}
-
-export { backgroundChange, midTurnChange, stopTaskChange };
+export type { Changed };
+export { asksNothing, changeAnswered, changedOf, midTurnChange, neverChanged, replyMeasure };

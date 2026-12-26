@@ -1,7 +1,7 @@
 import { arrayField, isJsonRecord, numberField, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-import { firstSeen } from "./check-events.policy.ts";
-import type { Observation } from "./check-timeline.types.ts";
+import { firstSeen, resultsNaming, seenAfter } from "./check-events.policy.ts";
+import type { Observation, SentMessage } from "./check-timeline.types.ts";
 
 /*
  * What became of work the agent runs in the background: the row Desktop is shown for it, from its start to its end; the
@@ -13,10 +13,11 @@ interface BackgroundTask {
   readonly id: string;
 }
 
-/** How Desktop is told a task ended. */
-interface TaskEnd {
+/** The end of work in the background, and when the agent spoke after it. */
+interface WorkEnd {
   readonly at: number;
-  readonly status: string;
+  readonly isEarly: boolean;
+  readonly spokenAt: number | undefined;
 }
 
 function isSystem(record: JsonRecord, subtype: string): boolean {
@@ -47,13 +48,11 @@ function backgroundTasks(
 }
 
 /** Every end Desktop was told of for the task. */
-function endsOf(timeline: readonly Observation[], task: BackgroundTask): readonly TaskEnd[] {
-  return timeline
-    .filter(
-      ({ source, record }) =>
-        source === "desktopOut" && isSystem(record, "task_notification") && record.task_id === task.id,
-    )
-    .map(({ at, record }) => ({ at, status: stringField(record, "status") ?? "ended" }));
+function endsOf(timeline: readonly Observation[], task: BackgroundTask): readonly Observation[] {
+  return timeline.filter(
+    ({ source, record }) =>
+      source === "desktopOut" && isSystem(record, "task_notification") && record.task_id === task.id,
+  );
 }
 
 /** The words an assistant line shows a person. */
@@ -64,36 +63,42 @@ function shownText(record: JsonRecord): string {
     .join("");
 }
 
-/** When the agent itself, and no subagent of its, first spoke to the person after Desktop was told the task ended. */
-function broughtUpAt(timeline: readonly Observation[], task: BackgroundTask): number | undefined {
-  const [end] = endsOf(timeline, task);
+/**
+ * The end of the task as Desktop was first told of it, and when the agent itself, and no subagent of its, first spoke to
+ * the person after. Its answer to `later` is no word on it, so an end told before that answer's result is `isEarly`.
+ */
+function workEnd(
+  timeline: readonly Observation[],
+  input: { readonly task: BackgroundTask; readonly later: SentMessage },
+): WorkEnd | undefined {
+  const [end] = endsOf(timeline, input.task);
   if (end === undefined) {
     return undefined;
   }
-  return firstSeen(timeline, {
+  const [answered] = resultsNaming(timeline, [input.later]);
+  const spoken = firstSeen(seenAfter(timeline, end), {
     source: "desktopOut",
-    after: end.at,
     where: (record: JsonRecord): boolean =>
       record.type === "assistant" &&
       stringField(record, "parent_tool_use_id") === undefined &&
       shownText(record).trim() !== "",
-  })?.at;
+  });
+  const isEarly = answered === undefined || timeline.indexOf(end) < timeline.indexOf(answered);
+  return { at: end.at, isEarly, spokenAt: spoken?.at };
 }
 
-/** How many of the run's processes ran the command when they were last looked at by `until`. */
-function runningAt(timeline: readonly Observation[], until: number): number | undefined {
-  const look = timeline.findLast((seen) => seen.source === "processes" && seen.at <= until);
-  return numberField(look?.record, "running");
+/** How many of the run's processes ran the command at the last look in `seen`. */
+function lastRunning(seen: readonly Observation[]): number | undefined {
+  return numberField(seen.findLast(({ source }) => source === "processes")?.record, "running");
 }
 
-/** When a look from `after` on first found no process of the run running the command. */
-function goneAt(timeline: readonly Observation[], after: number): number | undefined {
-  return firstSeen(timeline, {
+/** When a look in `seen` first found no process of the run running the command. */
+function goneAt(seen: readonly Observation[]): number | undefined {
+  return firstSeen(seen, {
     source: "processes",
-    after,
     where: (record: JsonRecord): boolean => record.running === 0,
   })?.at;
 }
 
 export type { BackgroundTask };
-export { backgroundTasks, broughtUpAt, endsOf, goneAt, isSystem, runningAt, shownText };
+export { backgroundTasks, endsOf, goneAt, isSystem, lastRunning, shownText, workEnd };

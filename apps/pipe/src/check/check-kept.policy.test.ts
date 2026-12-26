@@ -33,6 +33,12 @@ const RUNS: readonly ScenarioRun[] = [
     endAt: 15_000,
   },
   { ...NOTHING_SENT, name: "changeSubagent", endAt: 16_000, notApplicable: "agy offers no other model" },
+  {
+    ...NOTHING_SENT,
+    name: "changeBackground",
+    endAt: 17_000,
+    trouble: { verdict: "failed", note: "no rest" },
+  },
 ];
 
 test("kept runs round-trip recognized scenarios, ignoring obsolete names and rejecting a missing harness", () => {

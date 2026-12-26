@@ -8,7 +8,8 @@ import type { Observation } from "./check-timeline.types.ts";
  * The models a run changes between, read from the run itself and never named here: those the translator offered Desktop
  * when the session opened, which is what the person's picker shows, and the one in force, which is the launch's (the
  * check data's `launch`) until a change of it is answered with success. A change goes to the first model offered that is
- * not the one in force, so an agent that offers one model has none to change to.
+ * not the one in force. An agent that offers exactly the one in force has none to change to; any other list with nothing
+ * to pick, such as an empty one, is a picker that is broken.
  */
 
 /** A model as Desktop is offered it: its picker value, and the efforts it takes. */
@@ -96,6 +97,12 @@ function nextPick(
   return { model: other.model, effort };
 }
 
+/** Whether Desktop is offered the model in force and no other. */
+function isOnlyInForce(timeline: readonly Observation[], check: AgentCheck): boolean {
+  const offered = offeredModels(timeline) ?? [];
+  return offered.length === 1 && offered[0]?.model === settingsInForce(timeline, check).model;
+}
+
 /** Whether `ran`, the agent's own name for what ran a step, is the model picked, at the effort picked with it. */
 function isRunBy(
   ran: string,
@@ -111,4 +118,4 @@ function isRunBy(
 }
 
 export type { Pick };
-export { isRunBy, nextPick, offeredModels };
+export { isOnlyInForce, isRunBy, nextPick, offeredModels };

@@ -1,9 +1,9 @@
 import { wireObject } from "../acp/acp-json.policy.ts";
 import type { ScenarioName } from "./check-data.types.ts";
-import { answeredAt, resultAt, sentAt } from "./check-events.policy.ts";
-import { nextPick, offeredModels, type Pick } from "./check-model.policy.ts";
+import { answeredAt, requestSent, resultsNaming, seenAfter, sentAt } from "./check-events.policy.ts";
+import { isOnlyInForce, nextPick, offeredModels, type Pick } from "./check-model.policy.ts";
 import type { ScenarioRun, SentChange } from "./check-result.types.ts";
-import { backgroundTasks, broughtUpAt, goneAt } from "./check-rows.policy.ts";
+import { type BackgroundTask, backgroundTasks, goneAt, workEnd } from "./check-rows.policy.ts";
 import {
   anchorOf,
   type Driving,
@@ -16,14 +16,15 @@ import {
   sendMidTurn,
   sendRequest,
 } from "./check-send.service.ts";
-import type { SentMessage } from "./check-timeline.types.ts";
+import type { SentMessage, SentRequest } from "./check-timeline.types.ts";
 import { pause, waitFor } from "./check-waits.service.ts";
 
 /*
  * Plays the scenarios in which the person changes the model while the agent has work running: a command in the middle of
  * a turn, or, once the turn ended, a command or a subagent in the background. Each sends what Desktop sends for the
  * change and goes on as the person does, with a message; one stops the command with Desktop's own request first. An
- * agent that offers Desktop one model has nothing to change to, so its scenarios do not apply, and nothing is sent.
+ * agent that offers Desktop the model in force alone has nothing to change to, so its scenarios do not apply, and
+ * nothing is sent. Nor is anything sent for any other list with nothing to pick, which fails them.
  */
 
 type ChangeScenario = Extract<ScenarioName, `change${string}`>;
@@ -65,12 +66,13 @@ async function sendChange(driving: Driving, pick: Pick): Promise<SentChange> {
   return { ...pick, modelRequest: model, effortRequest: effort };
 }
 
-/** Waits for the result of the turn `message` goes in. */
-async function waitForResult(driving: Driving, message: SentMessage): Promise<void> {
+/** Waits for the result that names one of the messages: the turn's before may come as they are sent. */
+async function waitForResult(driving: Driving, messages: readonly SentMessage[]): Promise<void> {
   const { session, check } = driving;
-  const timeline = session.timeline();
-  const sent = sentAt(timeline, message) ?? session.now();
-  await waitFor(session, { ms: check.times.scenarioMs, find: () => resultAt(timeline, sent) });
+  await waitFor(session, {
+    ms: check.times.scenarioMs,
+    find: () => resultsNaming(session.timeline(), messages)[0],
+  });
 }
 
 /** The change while the turn's own command runs, and a message sent into that turn. */
@@ -80,26 +82,46 @@ async function playMidTurnChange(driving: Driving, pick: Pick): Promise<Scenario
   const first = firstOf(driving, name);
   const anchorAt = await anchorOf(driving, { name, first });
   if (anchorAt === undefined) {
-    const stopped = `the agent ${NEVER_CAME.firstCommand} within ${seconds(check.times.scenarioMs)}`;
+    const stopped = `the agent ${NEVER_CAME.ownCommand} within ${seconds(check.times.scenarioMs)}`;
     return runOf(driving, { name, first, stopped });
   }
   await pause(anchorAt + check.scenarios[name].delayMs - session.now());
   const change = await sendChange(driving, pick);
   const later = await sendMidTurn(driving, check.next);
-  await waitForResult(driving, later);
+  await waitForResult(driving, [first, later]);
   return runOf(driving, { name, first, later, change, anchorAt });
 }
 
 /** Looks at the run's processes until none runs the background command, for as long as a stopped one may take. */
-async function lookUntilGone(driving: Driving, stoppedAt: number): Promise<void> {
+async function lookUntilGone(
+  driving: Driving,
+  stop: { readonly at: number; readonly request: SentRequest },
+): Promise<void> {
   const { session, check } = driving;
   await session.look(check.backgroundCommand);
-  const isGone = goneAt(session.timeline(), stoppedAt) !== undefined;
-  if (isGone || session.now() > stoppedAt + check.bounds.stoppedMs) {
+  const timeline = session.timeline();
+  const sent = requestSent(timeline, stop.request);
+  const isGone = sent !== undefined && goneAt(seenAfter(timeline, sent)) !== undefined;
+  if (isGone || session.now() > stop.at + check.bounds.stoppedMs) {
     return;
   }
   await pause(LOOK_MS);
-  await lookUntilGone(driving, stoppedAt);
+  await lookUntilGone(driving, stop);
+}
+
+/** Stops the task as Desktop does, looking at the run's processes before and until they are gone. */
+async function sendStop(driving: Driving, task: BackgroundTask): Promise<SentRequest> {
+  const { session, check } = driving;
+  await session.look(check.backgroundCommand);
+  const request = sendRequest(driving, {
+    label: "the task's stop",
+    request: wireObject([
+      ["subtype", "stop_task"],
+      ["task_id", task.id],
+    ]),
+  });
+  await lookUntilGone(driving, { at: session.now(), request });
+  return request;
 }
 
 /** The change once the turn ended with work in the background, then the next message, or that work's stop first. */
@@ -114,28 +136,32 @@ async function playBackgroundChange(
   if (stopped !== undefined) {
     return runOf(driving, { name, first, stopped });
   }
-  const after = sentAt(timeline, first) ?? session.now();
-  const [task] = backgroundTasks(timeline, { after, until: session.now() });
+  const firstSentAt = sentAt(timeline, first) ?? session.now();
+  const [task] = backgroundTasks(timeline, { after: firstSentAt, until: session.now() });
   if (task === undefined) {
     return runOf(driving, { name, first, stopped: "Desktop was shown nothing running in the background" });
   }
   const change = await sendChange(driving, pick);
   let stopTask: ScenarioRun["stopTask"];
   if (name === "changeStopTask") {
-    await session.look(check.backgroundCommand);
-    stopTask = sendRequest(driving, {
-      label: "the task's stop",
-      request: wireObject([
-        ["subtype", "stop_task"],
-        ["task_id", task.id],
-      ]),
-    });
-    await lookUntilGone(driving, session.now());
+    stopTask = await sendStop(driving, task);
   }
   const later = sendMessage(driving, { label: "the next message", words: check.next });
-  await waitForResult(driving, later);
+  await waitForResult(driving, [later]);
   if (stopTask === undefined) {
-    await waitFor(session, { ms: check.times.scenarioMs, find: () => broughtUpAt(timeline, task) });
+    await waitFor(session, {
+      ms: check.times.scenarioMs,
+      find: () => {
+        const end = workEnd(timeline, { task, later });
+        if (end?.isEarly === true) {
+          return end.at;
+        }
+        return end?.spokenAt;
+      },
+    });
+  } else {
+    // The message after the change is what starts the agent again, and with it whatever that brings back.
+    await session.look(check.backgroundCommand);
   }
   return runOf(driving, { name, first, later, change, stopTask });
 }
@@ -148,8 +174,13 @@ async function playChange(driving: Driving, name: ChangeScenario): Promise<Scena
     return runOf(driving, { name, stopped: "Desktop was never told which models it is offered" });
   }
   const pick = nextPick(timeline, { check, isEffortToo: name === "changeStopTask" });
-  if (pick === undefined) {
+  if (pick === undefined && isOnlyInForce(timeline, check)) {
     return runOf(driving, { name, notApplicable: `${check.agent} offers no other model to change to` });
+  }
+  if (pick === undefined) {
+    const listed = JSON.stringify(offered.map(({ model }) => model));
+    const note = `Desktop is offered no model to change to: its list is ${listed}`;
+    return runOf(driving, { name, trouble: { verdict: "failed", note } });
   }
   if (name === "changeMidTurn") {
     return await playMidTurnChange(driving, pick);

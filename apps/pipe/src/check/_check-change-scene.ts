@@ -40,6 +40,7 @@ const AT = {
   gone: 7400,
   later: 7500,
   commandEnded: 10_000,
+  afterPong: 14_500,
   read: 11_000,
   pong: 14_000,
   ended: 29_000,
@@ -131,6 +132,11 @@ function shown(at: number, text: string, model = PICKED): Observation {
   return seen(at, "desktopOut", { type: "assistant", message: { model, content: [{ type: "text", text }] } });
 }
 
+/** A look at the run's processes that found `running` of them running the background command. */
+function looked(at: number, running: number): Observation {
+  return seen(at, "processes", { command: CHECK.backgroundCommand, running });
+}
+
 /** The agent's read of the later message, and the model step that answers it, run by `model`. */
 function readAndAnswered(model: string): readonly Observation[] {
   const read = [
@@ -168,10 +174,11 @@ const MID_TURN: Parts = {
   result: [desktopResult(AT.pong, { uuid: FIRST.uuid })],
 };
 
+/** The first message's result comes before the next message, so it stays before it where both have one time. */
 const BACKGROUND: Parts = {
-  ...TAKEN,
   started: [taskStarted(AT.started)],
   firstResult: [desktopResult(AT.replied, { uuid: FIRST.uuid })],
+  ...TAKEN,
   result: [desktopResult(AT.pong, { uuid: LATER.uuid })],
   ended: [taskEnded(AT.ended, "completed")],
   spoken: [shown(AT.spoken, "It has finished.")],
@@ -185,11 +192,12 @@ const STOPPED: Parts = {
     answered(AT.change, MODEL),
     answered(AT.change, EFFORT),
   ],
-  look: [seen(AT.look, "processes", { command: "sleep 45", running: 1 })],
+  look: [looked(AT.look, 1)],
   stop: [asked(AT.stop, STOP), answered(AT.stop, STOP)],
-  gone: [seen(AT.gone, "processes", { command: "sleep 45", running: 0 })],
+  gone: [looked(AT.gone, 0)],
   ended: [taskEnded(AT.stop, "stopped")],
   spoken: [],
+  lookAgain: [looked(AT.afterPong, 0)],
 };
 
 type ChangeName = Extract<ScenarioName, `change${string}`>;
@@ -244,6 +252,7 @@ export {
   FIRST,
   failuresOf,
   LATER,
+  looked,
   MODEL,
   NAMES,
   PICKED,

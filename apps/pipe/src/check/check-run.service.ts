@@ -3,7 +3,7 @@ import { playScenario } from "./check-driver.service.ts";
 import { resultAt, sentAt } from "./check-events.policy.ts";
 import { unanswered } from "./check-measure.policy.ts";
 import { answerQuestion, QUESTIONS } from "./check-questions.policy.ts";
-import type { QuestionResult, ScenarioRun } from "./check-result.types.ts";
+import type { QuestionResult, ScenarioRun, Trouble } from "./check-result.types.ts";
 import { type Driving, sendRequest } from "./check-send.service.ts";
 import type { CheckSession } from "./check-session.port.ts";
 import { pause, waitFor, waitForQuiet } from "./check-waits.service.ts";
@@ -13,8 +13,8 @@ import { pause, waitFor, waitForQuiet } from "./check-waits.service.ts";
  * agent conversation, and between scenarios let the agent come to rest: its turn ended, every background command it
  * was asked to start, and that was not stopped, has had time to finish, and nothing has moved for a while. A turn that
  * will not end is stopped as Desktop stops one; a session that will not come to rest ends the run, and the scenarios
- * not played are said to be unanswered, never passed. A scenario that does not apply to the agent sent nothing to rest
- * from.
+ * not played are said to be unanswered, never passed. What keeps the agent from its rest counts against the scenario it
+ * comes after, the last one too. A scenario that sent no message leaves nothing to rest from.
  */
 
 const MS_PER_SECOND = 1000;
@@ -31,23 +31,50 @@ interface RunResult {
   readonly runs: readonly ScenarioRun[];
 }
 
-/** Waits for the agent to come to rest after a scenario; says why it did not, when it did not. */
-async function settle(driving: Driving, run: ScenarioRun): Promise<string | undefined> {
+/** How the agent came to rest after a scenario: what was wrong with it, and whether the run cannot go on. */
+interface Rest {
+  readonly trouble: Trouble | undefined;
+  readonly isOver: boolean;
+}
+
+function neverRested(note: string): Rest {
+  return { trouble: { verdict: "failed", note }, isOver: true };
+}
+
+/** Waits for the turn of the last message sent to end, stopping it as Desktop does when it does not by itself. */
+async function endTurn(driving: Driving, name: ScenarioName): Promise<Rest> {
   const { session, check } = driving;
   const timeline = session.timeline();
-  const lastSent = timeline.findLast((seen) => seen.source === "desktopIn" && seen.record.type === "user");
-  const since = lastSent?.at ?? session.now();
-  let ended = await waitFor(session, { ms: check.times.scenarioMs, find: () => resultAt(timeline, since) });
-  if (ended === undefined) {
-    sendRequest(driving, { label: "Stop", request: { subtype: "interrupt" } });
-    ended = await waitFor(session, { ms: check.times.stopMs, find: () => resultAt(timeline, since) });
+  const lastSent = timeline.findLastIndex(
+    (seen) => seen.source === "desktopIn" && seen.record.type === "user",
+  );
+  const find = (): number | undefined => resultAt(timeline.slice(lastSent + 1), 0);
+  if ((await waitFor(session, { ms: check.times.scenarioMs, find })) !== undefined) {
+    return { trouble: undefined, isOver: false };
   }
-  if (ended === undefined) {
-    return `the agent's turn in ${run.name} did not end, even after Stop`;
+  sendRequest(driving, { label: "Stop", request: { subtype: "interrupt" } });
+  if ((await waitFor(session, { ms: check.times.stopMs, find })) === undefined) {
+    return neverRested(`the agent's turn in ${name} did not end, even after Stop`);
+  }
+  return {
+    trouble: {
+      verdict: "unanswered",
+      note: `the agent's turn in ${name} ended only once the check stopped it`,
+    },
+    isOver: false,
+  };
+}
+
+/** Waits for the agent to come to rest after a scenario. */
+async function settle(driving: Driving, run: ScenarioRun): Promise<Rest> {
+  const { session, check } = driving;
+  const ended = await endTurn(driving, run.name);
+  if (ended.isOver) {
+    return ended;
   }
   let firstSent = session.now();
   if (run.first !== undefined) {
-    firstSent = sentAt(timeline, run.first) ?? firstSent;
+    firstSent = sentAt(session.timeline(), run.first) ?? firstSent;
   }
   const isBackgroundLeft =
     check.scenarios[run.name].prompt.includes("{background}") && run.stopTask === undefined;
@@ -56,9 +83,11 @@ async function settle(driving: Driving, run: ScenarioRun): Promise<string | unde
   }
   const isQuiet = await waitForQuiet(session, { quietMs: check.times.quietMs, ms: check.times.scenarioMs });
   if (!isQuiet) {
-    return `the agent kept working after ${run.name} for ${check.times.scenarioMs / MS_PER_SECOND} s`;
+    return neverRested(
+      `the agent kept working after ${run.name} for ${check.times.scenarioMs / MS_PER_SECOND} s`,
+    );
   }
-  return undefined;
+  return ended;
 }
 
 /** Plays the scenarios from `index` on, one after another; stops at the first the agent does not come to rest from. */
@@ -71,14 +100,14 @@ async function playFrom(
     return undefined;
   }
   const run = await playScenario(driving, name);
-  if (run.notApplicable !== undefined) {
+  if (run.first === undefined) {
     input.runs.push(run);
     return await playFrom(driving, { ...input, index: input.index + 1 });
   }
-  const problem = await settle(driving, run);
-  input.runs.push({ ...run, endAt: driving.session.now() });
-  if (problem !== undefined) {
-    return problem;
+  const { trouble, isOver } = await settle(driving, run);
+  input.runs.push({ ...run, trouble, endAt: driving.session.now() });
+  if (isOver) {
+    return trouble?.note;
   }
   return await playFrom(driving, { ...input, index: input.index + 1 });
 }

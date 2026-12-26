@@ -5,13 +5,14 @@ import { readAgentChecks } from "./check-data.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
 import builtIn from "./check-defaults.json" with { type: "json" };
 import { nextPick } from "./check-model.policy.ts";
+import type { QuestionResult } from "./check-result.types.ts";
 import { runScenarios } from "./check-run.service.ts";
 import type { Observation } from "./check-timeline.types.ts";
 
 /*
  * Which model a run changes to. This protects that it is always one the session offered Desktop and not the one in
- * force, so that a change changes something; that a refused change does not count as made; and that an agent with one
- * model is reported as one the question does not apply to, with nothing sent, never as passed.
+ * force, so that a change changes something; that a refused change does not count as made; and that nothing is sent where
+ * there is none to pick: the questions do not apply to an agent with one model, and fail for an empty list.
  */
 
 const ONE = "claude-antigravity--gem-4-carbon";
@@ -69,28 +70,45 @@ test("an effort asked for with the model is another than the one in force", () =
   expect(pick).toEqual({ model: OTHER, effort: "low" });
 });
 
-test("an agent that offers one model is asked nothing, and its questions do not apply", async () => {
-  const timeline: Observation[] = [offering([ONE])];
+/** Plays two of the questions over a session that offers `models` and runs no agent, and says what it was sent. */
+async function askedOf(
+  models: readonly string[],
+): Promise<{ readonly questions: readonly QuestionResult[]; readonly sent: readonly Observation[] }> {
+  const timeline: Observation[] = [offering(models)];
   const session = {
-    timeline: () => timeline,
+    timeline: (): readonly Observation[] => timeline,
     write: (record: JsonRecord): void => {
       timeline.push({ at: 1, source: "desktopIn", record });
     },
-    watch: () => (): void => undefined,
-    now: () => 1,
-    endAgent: () => "sent",
-    look: () => Promise.resolve(),
-    conversation: () => "c-1",
+    watch: (): (() => void) => (): void => undefined,
+    now: (): number => 1,
+    endAgent: (): "sent" => "sent",
+    look: (): Promise<void> => Promise.resolve(),
+    conversation: (): string => "c-1",
   };
-
   const { questions } = await runScenarios(session, {
     check: CHECK,
     names: ["changeMidTurn", "changeBackground"],
     runId: "sc-1",
     newId: () => "id",
   });
+  return { questions, sent: timeline.filter(({ record }) => record.type === "user") };
+}
+
+test("an agent that offers the model in force alone is asked nothing, and its questions do not apply", async () => {
+  const { questions, sent } = await askedOf([ONE]);
 
   expect(questions.map(({ verdict }) => verdict)).toEqual(["notApplicable", "notApplicable"]);
   expect(questions[0]?.measures[0]?.note).toBe("agy offers no other model to change to");
-  expect(timeline.filter(({ record }) => record.type === "user")).toEqual([]);
+  expect(sent).toEqual([]);
+});
+
+test("an empty list of models fails the questions: the person has nothing to pick", async () => {
+  const { questions, sent } = await askedOf([]);
+
+  expect(questions.map(({ verdict }) => verdict)).toEqual(["failed", "failed"]);
+  expect(questions[0]?.measures.at(-1)?.note).toBe(
+    "Desktop is offered no model to change to: its list is []",
+  );
+  expect(sent).toEqual([]);
 });

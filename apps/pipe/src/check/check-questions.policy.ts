@@ -1,4 +1,5 @@
-import { backgroundChange, midTurnChange, stopTaskChange } from "./check-change.policy.ts";
+import { midTurnChange } from "./check-change.policy.ts";
+import { backgroundChange, stopTaskChange } from "./check-change-background.policy.ts";
 import type { AgentCheck, ScenarioName } from "./check-data.types.ts";
 import { repliedAt, resultAt } from "./check-events.policy.ts";
 import { exitHoldingMeasures, heldAtStopMeasures } from "./check-held-stop.policy.ts";
@@ -199,6 +200,14 @@ function notApplicable(why: string): Measure {
   return counted("nothing asked", { verdict: "notApplicable", note: why });
 }
 
+/** What went wrong with the session itself, which its question alone may not show. */
+function troubleOf({ trouble }: ScenarioRun): readonly Measure[] {
+  if (trouble === undefined) {
+    return [];
+  }
+  return [counted("the session", trouble)];
+}
+
 /** The question a scenario run asks, answered from the timeline. */
 function answerQuestion(
   timeline: readonly Observation[],
@@ -212,7 +221,8 @@ function answerQuestion(
   const messages = [run.first, run.steered, run.later].filter(
     (message): message is SentMessage => message !== undefined,
   );
-  const measures = MEASURES[run.name]({ timeline, check: input.check, run, messages });
+  const asked = MEASURES[run.name]({ timeline, check: input.check, run, messages });
+  const measures = [...asked, ...troubleOf(run)];
   return { id, asks, verdict: judgedVerdictOf(measures), measures };
 }
 

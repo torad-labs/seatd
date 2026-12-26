@@ -34,6 +34,14 @@ interface ScenarioRun {
   readonly stopped: string | undefined;
   /** Why the scenario asks nothing of this agent, when it does not: nothing was sent then. */
   readonly notApplicable: string | undefined;
+  /** What went wrong with the session itself in the scenario, or as it came to rest after it. */
+  readonly trouble: Trouble | undefined;
+}
+
+/** What a scenario found wrong beside what its question asks: it never passes then. */
+interface Trouble {
+  readonly verdict: "failed" | "unanswered";
+  readonly note: string;
 }
 
 /**
@@ -81,4 +89,4 @@ interface QuestionResult {
   readonly measures: readonly Measure[];
 }
 
-export type { Measure, QuestionId, QuestionResult, ScenarioRun, SentChange, Verdict };
+export type { Measure, QuestionId, QuestionResult, ScenarioRun, SentChange, Trouble, Verdict };

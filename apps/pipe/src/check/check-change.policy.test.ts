@@ -12,6 +12,7 @@ import {
   FIRST,
   failuresOf,
   LATER,
+  looked,
   MODEL,
   NAMES,
   PICKED,
@@ -31,8 +32,9 @@ import { answeredAgainLines } from "./check-report.policy.ts";
 /*
  * A change of model while the agent has work running. This protects that a build that breaks it fails its check, however
  * it breaks: the change refused, its words then in the report; the message after it answered by the model before, while
- * Desktop is told of the new one; the work run a second time; or the work, its end or the agent's word on it lost. And
- * that work which ended before the change asks nothing, so it passes nothing.
+ * Desktop is told of the new one; the work run a second time; the next message's result lost, doubled or an error; or
+ * the work, its end or the agent's word on it lost. And that work which had not started at the change, or had ended by
+ * then, asks nothing, so it passes nothing.
  */
 
 const REFUSAL = "Stop that work or let it finish first.";
@@ -135,12 +137,16 @@ test("a stop after the change that is refused, or leaves the command running, fa
   expect(failuresOf(refused)).toEqual([["the task's stop answered", `refused: "${REFUSAL}"`]]);
 
   const running = answerOf("changeStopTask", {
-    gone: [seen(AT.gone, "processes", { command: "sleep 45", running: 1 })],
+    gone: [looked(AT.gone, 1)],
+    lookAgain: [looked(AT.afterPong, 1)],
   });
-  expect(failuresOf(running)).toEqual([["the stopped command's processes ended", undefined]]);
+  expect(failuresOf(running)).toEqual([
+    ["the stopped command's processes ended", undefined],
+    ["the stopped command after the next message", "1 running it again"],
+  ]);
 
   const lost = answerOf("changeStopTask", {
-    look: [seen(AT.look, "processes", { command: "sleep 45", running: 0 })],
+    look: [looked(AT.look, 0)],
   });
   expect(lost.verdict).toBe("failed");
 });
@@ -148,7 +154,82 @@ test("a stop after the change that is refused, or leaves the command running, fa
 test("a session that no longer answers after the stop fails", () => {
   const silent = answerOf("changeStopTask", { model: [], reply: [], result: [] });
 
-  expect(failuresOf(silent)).toEqual([["read by the agent", undefined]]);
+  expect(failuresOf(silent)).toEqual([
+    ["read by the agent", undefined],
+    ["one result for the next message", "no result named a message"],
+  ]);
+});
+
+test("the message after the change left with no result, given two, or an error for one, fails", () => {
+  const named = "one result for the next message";
+  for (const name of NAMES.filter((one) => one !== "changeMidTurn")) {
+    expect(failuresOf(answerOf(name, { result: [] })), name).toEqual([[named, "no result named a message"]]);
+
+    const twice = answerOf(name, { second: [desktopResult(AT.ended, { uuid: LATER.uuid })] });
+    expect(failuresOf(twice), name).toEqual([[named, "2 results named the messages"]]);
+
+    const error = answerOf(name, { result: [desktopResult(AT.pong, { uuid: LATER.uuid, isError: true })] });
+    expect(failuresOf(error), name).toEqual([[named, "the result was an error"]]);
+  }
+});
+
+test("the result before, given as the next message is sent, is no answer to it", () => {
+  for (const name of ["changeBackground", "changeSubagent"] as const) {
+    const answer = answerOf(name, {
+      firstResult: [desktopResult(AT.later, { uuid: FIRST.uuid })],
+      ended: [taskEnded(AT.read, "completed")],
+      spoken: [],
+    });
+
+    expect(answer.verdict, name).toBe("unanswered");
+    expect(answer.measures.at(-1)?.note, name).toBe("the work ended before the next message was answered");
+  }
+});
+
+test("a command that runs again after the change fails, in the background or in a turn", () => {
+  const rerun = [["its command run again after the change", "1 more started"]] as const;
+  for (const name of ["changeBackground", "changeSubagent"] as const) {
+    const again = { index: STEP.again, command: `sleep 45 && echo ${FIRST.marker}` };
+    expect(failuresOf(answerOf(name, { again: [stepStarted(AT.pong, again)] })), name).toEqual([...rerun]);
+  }
+  const again = { index: STEP.again, command: "sleep 45" };
+  expect(failuresOf(answerOf("changeStopTask", { again: [stepStarted(AT.pong, again)] }))).toEqual([
+    ...rerun,
+  ]);
+});
+
+test("a stopped command that the next message brings back fails", () => {
+  const back = answerOf("changeStopTask", { lookAgain: [looked(AT.afterPong, 1)] });
+  expect(failuresOf(back)).toEqual([["the stopped command after the next message", "1 running it again"]]);
+
+  const row = answerOf("changeStopTask", { again: [taskStarted(AT.pong, "task-2")] });
+  expect(failuresOf(row)).toEqual([["the background work started, as Desktop is shown", "2 times"]]);
+
+  expect(answerOf("changeStopTask", { lookAgain: [] }).verdict).toBe("unanswered");
+});
+
+test("a reply whose model the transcript does not name says so, and does not pass", () => {
+  for (const name of NAMES) {
+    const renamed = readAndAnswered(PICKED).map((one) => {
+      const { model, ...record } = one.record;
+      return { ...one, record: { ...record, ...wireObject([["model_name", model]]) } };
+    });
+    const answer = answerOf(name, { model: renamed });
+
+    expect(answer.verdict, name).toBe("unanswered");
+    expect(
+      answer.measures.map(({ note }) => note),
+      name,
+    ).toContain("agy's transcript names no model for it (field `model`)");
+  }
+});
+
+test("a reply run by a model whose name only begins as the picked one's fails", () => {
+  for (const name of NAMES) {
+    const [failure] = failuresOf(answerOf(name, { model: readAndAnswered("gemini-4-neon-lite-high") }));
+
+    expect(failure?.[1], name).toStartWith("run by gemini-4-neon-lite-high, where ");
+  }
 });
 
 test("an effort change that is refused, or not run at, fails", () => {
@@ -168,7 +249,13 @@ test("an effort change that is refused, or not run at, fails", () => {
   ]);
 });
 
-test("work that ended before the change asks nothing", () => {
+test("work that had not started at the change, or had ended by then, asks nothing", () => {
+  const notYet = answerOf("changeMidTurn", {
+    command: [stepStarted(AT.look, COMMAND), stepEnded(AT.commandEnded, COMMAND)],
+  });
+  expect(notYet.verdict).toBe("unanswered");
+  expect(notYet.measures[0]?.note).toBe("the agent's command had not started before the change");
+
   const early = answerOf("changeMidTurn", {
     command: [stepStarted(AT.started, COMMAND), stepEnded(AT.replied, COMMAND)],
   });

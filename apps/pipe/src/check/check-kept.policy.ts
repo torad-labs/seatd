@@ -8,7 +8,7 @@ import {
 } from "../acp/acp-json.policy.ts";
 import type { JsonRecord, JsonValue } from "../acp/acp-json.types.ts";
 import { SCENARIO_NAMES } from "./check-data.policy.ts";
-import type { ScenarioRun, SentChange } from "./check-result.types.ts";
+import type { ScenarioRun, SentChange, Trouble } from "./check-result.types.ts";
 import type { Observation, ObservationSource, SentMessage, SentRequest } from "./check-timeline.types.ts";
 
 /*
@@ -28,6 +28,8 @@ const SOURCES: readonly ObservationSource[] = [
   "driver",
   "processes",
 ];
+
+const TROUBLE_VERDICTS: readonly Trouble["verdict"][] = ["failed", "unanswered"];
 
 interface KeptRuns {
   readonly harness: string;
@@ -60,6 +62,13 @@ function changeJson(change: SentChange | undefined): JsonValue {
   };
 }
 
+function troubleJson(trouble: Trouble | undefined): JsonValue {
+  if (trouble === undefined) {
+    return null;
+  }
+  return { ...trouble };
+}
+
 function keptRunsText(kept: KeptRuns): string {
   const runs = kept.runs.map(
     (run): JsonRecord => ({
@@ -74,6 +83,7 @@ function keptRunsText(kept: KeptRuns): string {
       endAt: run.endAt,
       stopped: run.stopped ?? null,
       notApplicable: run.notApplicable ?? null,
+      trouble: troubleJson(run.trouble),
     }),
   );
   return `${JSON.stringify({ harness: kept.harness, runs })}\n`;
@@ -112,6 +122,16 @@ function changeOf(raw: JsonRecord): SentChange | undefined {
   return { model, effort: stringField(change, "effort"), modelRequest, effortRequest };
 }
 
+function troubleOf(raw: JsonRecord): Trouble | undefined {
+  const trouble = recordField(raw, "trouble");
+  const verdict = TROUBLE_VERDICTS.find((known) => known === stringField(trouble, "verdict"));
+  const note = stringField(trouble, "note");
+  if (verdict === undefined || note === undefined) {
+    return undefined;
+  }
+  return { verdict, note };
+}
+
 function runOf(raw: JsonRecord): ScenarioRun | undefined {
   const name = SCENARIO_NAMES.find((known) => known === stringField(raw, "name"));
   const endAt = numberField(raw, "endAt");
@@ -130,6 +150,7 @@ function runOf(raw: JsonRecord): ScenarioRun | undefined {
     endAt,
     stopped: stringField(raw, "stopped"),
     notApplicable: stringField(raw, "notApplicable"),
+    trouble: troubleOf(raw),
   };
 }
 

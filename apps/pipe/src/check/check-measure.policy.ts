@@ -1,6 +1,6 @@
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
-import { answerSeen, requestSentAt, sentAt } from "./check-events.policy.ts";
+import { answerSeen, requestSent, sentAt } from "./check-events.policy.ts";
 import type { Measure, ScenarioRun, Verdict } from "./check-result.types.ts";
 import type { Observation, SentMessage, SentRequest } from "./check-timeline.types.ts";
 import { waitingBehind } from "./check-waiting.policy.ts";
@@ -128,7 +128,7 @@ function answerMeasure(
   const { timeline } = judging;
   const { name, request } = input;
   const boundMs = judging.check.bounds.answerMs;
-  const sent = requestSentAt(timeline, request);
+  const sent = requestSent(timeline, request)?.at;
   if (request === undefined || sent === undefined) {
     return unanswered(name, { boundMs, note: judging.run.stopped ?? input.unsent });
   }

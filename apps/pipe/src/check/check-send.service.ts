@@ -21,6 +21,7 @@ const NEVER_CAME: Readonly<Record<Anchor, string>> = {
   firstCommand: "started no command",
   background: "started no background command",
   afterBackground: "sent no command to the background",
+  ownCommand: "did not start the command it was asked for",
 };
 
 interface Driving {
@@ -109,6 +110,7 @@ const NOTHING_SENT: Omit<ScenarioRun, "name" | "endAt"> = {
   anchorAt: undefined,
   stopped: undefined,
   notApplicable: undefined,
+  trouble: undefined,
 };
 
 function runOf(driving: Driving, run: Partial<ScenarioRun> & Pick<ScenarioRun, "name">): ScenarioRun {
@@ -143,8 +145,8 @@ async function playFirstTurn(
 }
 
 /**
- * Waits for the moment a mid-turn message is about: the agent's first command, its background one, or the moment that
- * one gives it back its turn, when it goes on to think.
+ * Waits for the moment a mid-turn message is about: the agent's first command, its background one, the moment that one
+ * gives it back its turn, when it goes on to think, or the command that holds the first message's marker.
  */
 async function anchorOf(
   driving: Driving,
@@ -157,6 +159,8 @@ async function anchorOf(
   let text: string | undefined;
   if (anchor === "background" || anchor === "afterBackground") {
     text = check.backgroundCommand;
+  } else if (anchor === "ownCommand") {
+    text = input.first.marker;
   }
   return await waitFor(session, {
     ms: check.times.scenarioMs,

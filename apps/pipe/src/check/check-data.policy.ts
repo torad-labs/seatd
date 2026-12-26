@@ -46,7 +46,7 @@ const SCENARIO_NAMES: readonly ScenarioName[] = [
   "changeSubagent",
   "changeStopTask",
 ];
-const ANCHORS: readonly Anchor[] = ["firstCommand", "background", "afterBackground"];
+const ANCHORS: readonly Anchor[] = ["firstCommand", "background", "afterBackground", "ownCommand"];
 const UNSAFE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 
 /** Every agent check that reads whole, by harness id, and what made any other one unusable. */

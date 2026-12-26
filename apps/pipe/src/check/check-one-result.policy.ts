@@ -1,21 +1,10 @@
+import { resultsNaming } from "./check-events.policy.ts";
 import { counted, type Judging } from "./check-measure.policy.ts";
 import type { Measure } from "./check-result.types.ts";
 import { shownText } from "./check-rows.policy.ts";
 import type { Observation, SentMessage } from "./check-timeline.types.ts";
 
 /* Whether the messages of one turn got one result, as Desktop is told it, with the agent's answer shown before it. */
-
-function namedResults(
-  timeline: readonly Observation[],
-  messages: readonly SentMessage[],
-): readonly Observation[] {
-  return timeline.filter(
-    (seen) =>
-      seen.source === "desktopOut" &&
-      seen.record.type === "result" &&
-      messages.some((message) => message.uuid === seen.record.user_message_uuid),
-  );
-}
 
 /** Whether Desktop was shown text of the agent's in the turn `result` ends, after the result before it. */
 function isAnswerShown(timeline: readonly Observation[], result: Observation): boolean {
@@ -49,7 +38,7 @@ function oneResult(
   if (messages.length === 1) {
     named = "naming it, with its reply";
   }
-  const results = namedResults(judging.timeline, messages);
+  const results = resultsNaming(judging.timeline, messages);
   const [ended] = results;
   const result = ended?.record;
   if (ended === undefined || result === undefined) {

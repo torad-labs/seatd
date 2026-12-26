@@ -13,10 +13,10 @@ interface RecordRule {
 }
 
 /**
- * What a mid-turn message waits for before it is sent: the agent's first command, its background one, or the moment
- * the background one gave the agent back its turn.
+ * What a mid-turn message waits for before it is sent: the agent's first command, its background one, the moment the
+ * background one gave the agent back its turn, or the command that holds the first message's marker.
  */
-type Anchor = "firstCommand" | "background" | "afterBackground";
+type Anchor = "firstCommand" | "background" | "afterBackground" | "ownCommand";
 
 /** One scenario's agent-facing words: the prompt, the reply word that ends it, and, mid-turn, when to send. */
 interface ScenarioWords {

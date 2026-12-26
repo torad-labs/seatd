@@ -65,10 +65,7 @@ function firstAt(timeline: readonly Observation[], look: Look): number | undefin
 
 /** When the check, as Desktop, wrote the message. */
 function sentAt(timeline: readonly Observation[], message: SentMessage): number | undefined {
-  return firstAt(timeline, {
-    source: "desktopIn",
-    where: (record: JsonRecord): boolean => record.type === "user" && record.uuid === message.uuid,
-  });
+  return messageSent(timeline, message)?.at;
 }
 
 /** When the translator gave the agent the message. */
@@ -122,18 +119,47 @@ function resultAt(timeline: readonly Observation[], after: number): number | und
   });
 }
 
-/** When the check, as Desktop, wrote the control request. */
-function requestSentAt(
+/**
+ * What was seen after `seen`, by its place: Desktop sends in the very millisecond it was given a result, so a time does
+ * not tell which of the two came first.
+ */
+function seenAfter(timeline: readonly Observation[], seen: Observation): readonly Observation[] {
+  return timeline.slice(timeline.indexOf(seen) + 1);
+}
+
+/** The check, as Desktop, writing the message. */
+function messageSent(timeline: readonly Observation[], message: SentMessage): Observation | undefined {
+  return firstSeen(timeline, {
+    source: "desktopIn",
+    where: (record: JsonRecord): boolean => record.type === "user" && record.uuid === message.uuid,
+  });
+}
+
+/** The check, as Desktop, writing the control request. */
+function requestSent(
   timeline: readonly Observation[],
   request: SentRequest | undefined,
-): number | undefined {
+): Observation | undefined {
   if (request === undefined) {
     return undefined;
   }
-  return firstAt(timeline, {
+  return firstSeen(timeline, {
     source: "desktopIn",
     where: (record: JsonRecord): boolean => record.request_id === request.requestId,
   });
+}
+
+/** Desktop's results that name one of the messages. */
+function resultsNaming(
+  timeline: readonly Observation[],
+  messages: readonly SentMessage[],
+): readonly Observation[] {
+  return timeline.filter(
+    (seen) =>
+      seen.source === "desktopOut" &&
+      seen.record.type === "result" &&
+      messages.some((message) => message.uuid === seen.record.user_message_uuid),
+  );
 }
 
 /** The answer to Desktop's control request. */
@@ -168,11 +194,14 @@ export {
   firstSeen,
   givenAt,
   isRuleRecord,
+  messageSent,
   pathText,
   readAt,
   readSeen,
   repliedAt,
-  requestSentAt,
+  requestSent,
   resultAt,
+  resultsNaming,
+  seenAfter,
   sentAt,
 };
