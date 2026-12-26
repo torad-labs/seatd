@@ -65,7 +65,22 @@ test("capture ahead of the predecessor, reopen and release one request after exa
   expect(cut.frontier?.consumed.map((c) => c.fact.isPositive)).toEqual([true, false, true]);
   expect(cut.request).toBeUndefined();
   journal.commit(run, revision, { input: { kind: "reduce" }, at: 2 });
-  journal.capture(run, observation("third", true));
+  const { fact } = observation("third", true).input;
+  journal.capture(run, {
+    at: 2,
+    input: {
+      kind: "observe",
+      fact: {
+        reference: fact.reference,
+        id: fact.id,
+        isPositive: fact.isPositive,
+        generation: fact.generation,
+        producer: fact.producer,
+        subject: fact.subject,
+        version: fact.version,
+      },
+    },
+  });
   expect(journal.read(run).revision).toBe(revision + 1);
   expect(() => journal.capture(run, observation("third", false))).toThrow("Conflicting");
   const claimed = journal.commit(run, revision + 1, { input: { kind: "dispatch", binding }, at: 2 });

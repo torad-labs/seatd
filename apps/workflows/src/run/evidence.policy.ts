@@ -21,12 +21,22 @@ interface Frontier {
   readonly consumed: readonly Captured[];
 }
 
+/** The typed port, not the transport object's insertion order, defines the payload bytes. */
+function observationBytes(fact: Observation): string {
+  const { id, producer, generation, subject, version, reference, isPositive } = fact;
+  const record = { id, producer, generation, subject, version, reference, isPositive };
+  if (Object.keys(record).length !== Object.keys(fact).length) {
+    throw new Error("Unexpected evidence fields");
+  }
+  return JSON.stringify(record);
+}
+
 function duplicate(frontier: Frontier | undefined, fact: Observation): boolean {
   const prior = frontier?.mailbox.find((record) => record.fact.id === fact.id);
   if (!prior) {
     return false;
   }
-  if (JSON.stringify(prior.fact) !== JSON.stringify(fact)) {
+  if (observationBytes(prior.fact) !== observationBytes(fact)) {
     throw new Error(`Conflicting evidence for ${fact.id}`);
   }
   return true;
@@ -37,6 +47,7 @@ function capture(
   fact: Observation,
   options: { subject: string; version: number; ordinal: number },
 ): Frontier {
+  observationBytes(fact);
   const port = frontier.ports.find((candidate) => candidate.id === fact.id);
   if (
     !port ||
