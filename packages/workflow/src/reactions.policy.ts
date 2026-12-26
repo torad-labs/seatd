@@ -1,9 +1,18 @@
 import { type Admission, type Batch, type Demand, manifest, schedule } from "./batch.policy.ts";
 import { endpointFor } from "./endpoint.policy.ts";
+import { controlFields, cost, extensionFor } from "./extension.policy.ts";
 import { indexProgram } from "./program.policy.ts";
-import type { CheckObjective, Controller, Endpoint, Fields, Reducer, Source } from "./program.types.ts";
+import type {
+  CheckObjective,
+  Controller,
+  Endpoint,
+  Extension,
+  Fields,
+  Reducer,
+  Source,
+} from "./program.types.ts";
 import { certify, evidence, named, ordered } from "./requirements.policy.ts";
-import { isRecord } from "./schema.policy.ts";
+import { isRecord, json } from "./schema.policy.ts";
 
 const exits = {
   "check.passed": "success",
@@ -30,11 +39,32 @@ interface ProgramData {
 }
 
 const managedVersion = 3;
+const attachedVersion = 4;
 
 type ReactionPlan = ProgramData &
-  ({ readonly version: 2; readonly endpoint?: never } | { readonly version: 3; readonly endpoint: Endpoint });
+  (
+    | { readonly version: 2; readonly endpoint?: never }
+    | { readonly version: 3; readonly endpoint: Endpoint }
+    | {
+        readonly version: 4;
+        readonly endpoint: Endpoint;
+        readonly objective: CheckObjective & { readonly extension: Extension };
+      }
+  );
 
-function serialize(details: ProgramData, endpoint: Endpoint | undefined): ReactionPlan {
+function serialize(
+  details: ProgramData,
+  endpoint: Endpoint | undefined,
+  original: CheckObjective,
+): ReactionPlan {
+  if (original.extension !== undefined) {
+    if (!endpoint) {
+      throw new Error("Attachments require a managed endpoint");
+    }
+    const parent = { ...details.objective, endpoint };
+    const objective = { ...parent, extension: extensionFor(parent, original) };
+    return { version: attachedVersion, ...details, objective, endpoint };
+  }
   if (!endpoint) {
     return { version: 2, ...details };
   }
@@ -102,7 +132,7 @@ function compileReactions(
     pinned = { ...pinned, requires: evidence(objective.requires) };
   }
   const endpoint = endpointFor(objective, new Set([action]));
-  return serialize({ name, subscriptions, bank, objective: pinned }, endpoint);
+  return serialize({ name, subscriptions, bank, objective: pinned }, endpoint, objective);
 }
 
 function compileProgram(source: Source, objective: CheckObjective): ReactionPlan {
@@ -113,6 +143,9 @@ function compileProgram(source: Source, objective: CheckObjective): ReactionPlan
     objective.criterion !== undefined
   ) {
     throw new Error("Invalid program objective");
+  }
+  if (objective.extension !== undefined) {
+    controlFields(source.rules, source.reducers);
   }
   const { interests, controllers, reducers, actions } = indexProgram(source, contract);
   const start = Object.values(controllers).find((rule) => rule.when === "program.started")?.intent;
@@ -131,17 +164,19 @@ function compileProgram(source: Source, objective: CheckObjective): ReactionPlan
     objective: pinned,
   } as const;
   if (!objective.requires) {
-    return serialize(plan, endpoint);
+    return serialize(plan, endpoint, objective);
   }
   const requires = evidence(objective.requires);
-  return serialize({ ...plan, objective: { ...pinned, requires } }, endpoint);
+  return serialize({ ...plan, objective: { ...pinned, requires } }, endpoint, objective);
 }
 
 /** Rebuild both indexes from details, with the host's objective, before reserving anything. */
 function verifyReactions(value: unknown, objective: CheckObjective): ReactionPlan {
   const managed = objective.endpoint !== undefined;
   let version = 2;
-  if (managed) {
+  if (objective.extension !== undefined) {
+    version = attachedVersion;
+  } else if (managed) {
     version = managedVersion;
   }
   if (
@@ -160,7 +195,7 @@ function verifyReactions(value: unknown, objective: CheckObjective): ReactionPla
     const rebuilt = compileProgram(
       {
         name: candidate.name,
-        ...(candidate.version === managedVersion && { endpoint: candidate.endpoint }),
+        ...(candidate.version !== 2 && { endpoint: candidate.endpoint }),
         initial: candidate.initial ?? {},
         rules: Object.values(candidate.bank).filter(
           (rule): rule is Controller => typeof rule.intent !== "string",
@@ -194,6 +229,27 @@ function simulateBatch(plan: ReactionPlan, batch: unknown, demands: readonly Dem
   return schedule(plan.objective, verifyBatch(plan, batch), demands);
 }
 
+function linkCost(plan: ReactionPlan): number {
+  return cost(plan.objective);
+}
+
+/** The port, not the proposal, supplies the objective and the launch authority. */
+function verifyLink(parent: ReactionPlan, port: string, child: unknown): ReactionPlan {
+  const verified = verifyReactions(parent, parent.objective);
+  const grant = verified.objective.extension?.ports.find((entry) => entry.id === port);
+  if (!(grant && json(child, new Set()))) {
+    throw new Error("Expected a declared attachment port and a data-only child plan");
+  }
+  const plan = verifyReactions(child, grant.child);
+  if (plan.objective.contract) {
+    const rules = Object.values(plan.bank).filter(
+      (rule): rule is Controller => typeof rule.intent !== "string",
+    );
+    controlFields(rules, Object.values(plan.reducers ?? {}));
+  }
+  return plan;
+}
+
 export type { Batch, Ticket } from "./batch.policy.ts";
 export type {
   CheckObjective,
@@ -203,8 +259,18 @@ export type {
   EndpointCatalog,
   EndpointTemplate,
   EvidencePort,
+  Extension,
+  ExtensionPort,
   Fields,
   Source,
 } from "./program.types.ts";
 export type { EventName, Outcome, ReactionPlan, Subscription };
-export { compileProgram, compileReactions, simulateBatch, verifyBatch, verifyReactions };
+export {
+  compileProgram,
+  compileReactions,
+  linkCost,
+  simulateBatch,
+  verifyBatch,
+  verifyLink,
+  verifyReactions,
+};

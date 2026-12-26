@@ -621,3 +621,38 @@ its program host. If the proof is still disputed after retirement, the host may 
 abandon the result with `seatd workflow --root DIR abandon ID SLOT RUN`. Use the original
 member run from show. This frees capacity only after verified retirement, preserves the
 uncertain disposition and issues no replacement request.
+
+## Attached programs
+
+A version 4 managed objective declares an `extension` with `maxProposals`, `maxActions`,
+`maxChildren`, `maxDepth` and a list of `ports`. Each port pins an `id`, a child objective,
+the allowed `actions`, a positive `reserveMs` for the parent and optionally a successor role.
+Declare the corresponding required evidence with the same id and producer and generation 1.
+The parent remains responsible for checking the returned application reference. The child gets
+the original subject and its own scoped endpoint, never the parent's control authority.
+See the [printer example](../apps/workflows/e2e/_attachment.ts).
+
+Use the authenticated program service. The host checks the proposed plan against the declared
+objective and reserves its subtree. Registration does not launch it. Here the parent is still
+waiting at journal revision zero. Retry with the same trigger and plan after a lost response.
+
+```sh
+seatd workflow --root "$ROOT" attach edition sheet first-print 0 print.json
+seatd workflow --root "$ROOT" links edition
+seatd workflow --root "$ROOT" trigger edition sheet first-print 1
+```
+
+To transfer the right to trigger **instead** of starting the child directly:
+
+```sh
+seatd workflow --root "$ROOT" prepare edition sheet first-print 1
+seatd workflow --root "$ROOT" ready edition sheet first-print 1 --role editor
+seatd workflow --root "$ROOT" barrier edition sheet first-print 1
+seatd workflow --root "$ROOT" activate edition sheet first-print 2 --role editor
+seatd workflow --root "$ROOT" trigger edition sheet first-print 2 --role editor
+```
+
+The incumbent freezes at preparation. The durable barrier fences epoch 1 even across restart.
+Only the named role can activate. This transfers an unstarted obligation at its sole receiver,
+not ownership of a remote process already writing. Cancel the root to withdraw its subtree.
+A nested attachment names the child ID from links, not a guessed seat or process ID.

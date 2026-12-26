@@ -242,4 +242,4 @@ function indexProgram(source: Source, spec: Contract): Indexes {
 }
 
 export type { Indexes };
-export { indexProgram };
+export { indexProgram, vocabulary };

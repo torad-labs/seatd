@@ -149,4 +149,43 @@ async function programClient(words: string[], options: Options): Promise<unknown
   return await submit(options, await command(words));
 }
 
-export { programClient };
+const LINK_ARITY: Readonly<Record<string, number>> = {
+  attach: 6,
+  links: 2,
+  trigger: 5,
+  prepare: 5,
+  ready: 5,
+  barrier: 5,
+  activate: 5,
+};
+
+async function linkRequest(words: string[], role: string | undefined): Promise<Record<string, unknown>> {
+  const [action, parent, port, trigger, version, file] = words;
+  const id = required(parent);
+  const transferred = action === "trigger" && version === "2";
+  const successor = action === "ready" || action === "activate" || transferred;
+  if (successor !== (role !== undefined)) {
+    throw new Error("Use --role only for ready, activate and trigger at epoch 2");
+  }
+  if (action === "links") {
+    return { id };
+  }
+  const link = { id, port: required(port), trigger: required(trigger) };
+  if (action === "attach") {
+    const revision = Number(version);
+    if (!Number.isSafeInteger(revision) || revision < 0 || String(revision) !== version) {
+      throw new Error("Expected a nonnegative parent revision");
+    }
+    return { ...link, revision, child: await json<ReactionPlan>(file) };
+  }
+  let epoch = 1;
+  if (action === "activate" || transferred) {
+    epoch = 2;
+  }
+  if (String(epoch) !== version) {
+    throw new Error("Expected epoch 1 through barrier and epoch 2 after barrier");
+  }
+  return { ...link, epoch };
+}
+
+export { LINK_ARITY, linkRequest, programClient };

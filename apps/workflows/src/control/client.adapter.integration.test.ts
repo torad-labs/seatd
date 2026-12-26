@@ -1,11 +1,61 @@
 import { expect, test } from "bun:test";
 import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
-import { standIn } from "../run/_daemon-stand-in.ts";
+import { HOST_TOKEN, standIn } from "../run/_daemon-stand-in.ts";
 import { planOf, worker } from "../run/_fixtures.ts";
 import { client } from "./client.adapter.ts";
 import { exchange, serve } from "./socket.adapter.ts";
 import { MAX_PLAN_BYTES } from "./workflow-frames.policy.ts";
+
+test("attaching sends the child as a plan, separate from starting it or inspecting its own links", async () => {
+  using dir = replayDirectory();
+  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {});
+  using _service = serve(`${dir.path}/workflows.sock`, (request) => Promise.resolve(request));
+  const root = ["--root", dir.path];
+  const file = `${dir.path}/child.json`;
+  const child = { version: 3, objective: { name: "lint" } };
+  await Bun.write(file, JSON.stringify(child));
+  const link = { id: "release", port: "check", trigger: "tag", token: HOST_TOKEN };
+  const key = [link.id, link.port, link.trigger];
+  expect(await client([...root, "attach", ...key, "7", file])).toEqual({
+    action: "attach",
+    ...link,
+    revision: 7,
+    child,
+  });
+  expect(await client([...root, "trigger", ...key, "1"])).toEqual({ action: "trigger", ...link, epoch: 1 });
+  const id = `child:${crypto.randomUUID()}`;
+  expect(await client([...root, "links", id])).toEqual({ action: "links", id, token: HOST_TOKEN });
+  await expect(client([...root, "attach", ...key, "1.5", file])).rejects.toThrow("revision");
+  await expect(client(["links", id, "--program-root", dir.path])).rejects.toThrow();
+});
+
+test("handoff uses the successor credential only for readiness, activation and later triggers", async () => {
+  using dir = replayDirectory();
+  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {});
+  using _service = serve(`${dir.path}/workflows.sock`, (request) => Promise.resolve(request));
+  const role = "builder";
+  const token = "b".repeat(HOST_TOKEN.length);
+  await Bun.write(`${dir.path}/${role}.token`, token);
+  const link = { id: "release", port: "check", trigger: "tag" };
+  const key = [link.id, link.port, link.trigger];
+  const root = ["--root", dir.path];
+  const successor = [...root, "--role", role];
+  const host = { ...link, token: HOST_TOKEN, epoch: 1 };
+  const next = { ...link, role, token };
+  for (const action of ["prepare", "barrier"]) {
+    expect(await client([...root, action, ...key, "1"])).toEqual({ action, ...host });
+    await expect(client([...successor, action, ...key, "1"])).rejects.toThrow("--role");
+  }
+  expect(await client([...successor, "ready", ...key, "1"])).toEqual({ action: "ready", ...next, epoch: 1 });
+  for (const action of ["activate", "trigger"]) {
+    expect(await client([...successor, action, ...key, "2"])).toEqual({ action, ...next, epoch: 2 });
+    await expect(client([...root, action, ...key, "2"])).rejects.toThrow("--role");
+  }
+  await expect(client([...successor, "ready", ...key, "2"])).rejects.toThrow("epoch");
+  await expect(client([...successor, "trigger", ...key, "1"])).rejects.toThrow("--role");
+  await expect(client([...successor, "links", link.id])).rejects.toThrow("--role");
+});
 
 const GONE = /^workflow service disconnected$/u;
 

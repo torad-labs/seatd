@@ -50,8 +50,25 @@ interface Endpoint {
   readonly cleanupMs: number;
 }
 
+interface ExtensionPort {
+  readonly id: string;
+  readonly child: CheckObjective;
+  readonly actions: readonly string[];
+  readonly successor?: string;
+  readonly reserveMs: number;
+}
+
+interface Extension {
+  readonly maxProposals: number;
+  readonly maxActions: number;
+  readonly maxChildren: number;
+  readonly maxDepth: number;
+  readonly ports: readonly ExtensionPort[];
+}
+
 /** The launchers' contract, supplied independently of the program being checked. */
 interface CheckObjective {
+  readonly extension?: Extension;
   readonly endpoint?: Endpoint;
   readonly contract?: Contract;
   readonly criterion?: Criterion;
@@ -141,6 +158,8 @@ export type {
   EndpointTemplate,
   EvidencePort,
   Exit,
+  Extension,
+  ExtensionPort,
   Fields,
   Reducer,
   Scalar,

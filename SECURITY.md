@@ -397,3 +397,7 @@ program. Known scoped connectors cannot become host by presenting another token.
 and web control require daemon verification of the live connector. Upgrade the daemon before
 these services. Keep adapter executables trusted: same-account process attribution is not an
 OS sandbox. The ordinary terminal and unscoped launch contracts are unchanged.
+
+Transfer of an attachment is limited to starting one verified child. A successor role cannot
+inspect the parent or select new executable bytes. The parent host fixes the child launch and
+action envelope at admission. No delegation extends the authority of a scoped process.
