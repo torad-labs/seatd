@@ -148,6 +148,12 @@ async function advanceSingle(
   return advanceSingle(ctx, spec, live, signal);
 }
 
+function isExclusiveSharedSingle(row: Lifetime, endpoint: Spec["endpoint"]): boolean {
+  return (
+    endpoint.template.workspace === "shared" && row.ticket === undefined && !row.run.startsWith("child:")
+  );
+}
+
 async function driveSingle(
   ctx: SingleDriveContext,
   spec: Spec,
@@ -163,7 +169,7 @@ async function driveSingle(
   if (Date.now() >= spec.deadline) {
     return;
   }
-  const isShared = spec.endpoint.template.workspace === "shared";
+  const isShared = isExclusiveSharedSingle(row, spec.endpoint);
   const workspace = canonicalWorkspace(spec.endpoint.template.cwd);
   let acquiredLock = false;
   if (isShared) {
@@ -241,7 +247,7 @@ async function settleSingle(
       retireFailure = error;
     }
   }
-  if (plan.endpoint.template.workspace === "shared") {
+  if (isExclusiveSharedSingle(row, plan.endpoint)) {
     const clean = options.isClean && finalizerError === undefined && retireFailure === undefined;
     ctx.rows.releaseWorkspaceLock(canonicalEnvironmentId(plan.endpoint.template.cwd), run, clean);
   }

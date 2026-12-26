@@ -128,7 +128,7 @@ function deniedPathsFor(root: string, endpoint: Endpoint): readonly string[] {
 function resolveLaunchWorkspace(
   endpoint: Endpoint,
   isolatedWorkspace: string | undefined,
-): { readonly workspace: string; readonly scratchDir?: string } {
+): { readonly workspace: string } {
   if (isolatedWorkspace === undefined) {
     return { workspace: endpoint.template.cwd };
   }
@@ -137,7 +137,7 @@ function resolveLaunchWorkspace(
     .slice(1)
     .some((arg) => arg.startsWith(`${baseCwd}/`) || arg.startsWith(`${endpoint.template.cwd}/`));
   if (argvReferencesBase) {
-    return { workspace: endpoint.template.cwd, scratchDir: isolatedWorkspace };
+    return { workspace: endpoint.template.cwd };
   }
   return { workspace: isolatedWorkspace };
 }
