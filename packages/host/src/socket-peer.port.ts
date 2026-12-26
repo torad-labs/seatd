@@ -6,4 +6,4 @@ export type SocketPeer =
   | { readonly kind: "numeric" | "exited"; readonly pid: number }
   | { readonly kind: "live"; readonly identity: ProcessIdentity; readonly version?: number };
 
-export type InspectPeer = (fd: number) => SocketPeer;
+export type InspectPeer = (fd: number, original?: SocketPeer) => SocketPeer;

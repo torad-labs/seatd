@@ -28,14 +28,16 @@ type OpenPeer = Bun.Socket<undefined>;
 type ListenRequest = Parameters<SocketListener["listen"]>[0];
 
 function transportOf(peer: OpenPeer, socketPath: string, inspector?: InspectPeer): Transport {
+  let connector: SocketPeer | undefined;
   const inspect = (): SocketPeer => {
     if (inspector === undefined || !("fd" in peer) || typeof peer.fd !== "number" || peer.fd < 0) {
       return { kind: "unknown" };
     }
-    return inspector(peer.fd);
+    return inspector(peer.fd, connector);
   };
+  connector = inspect();
   return {
-    ...(inspector !== undefined && { connector: inspect(), inspect, challenge: crypto.randomUUID() }),
+    ...(inspector !== undefined && { connector, inspect, challenge: crypto.randomUUID() }),
     write: (bytes: Uint8Array): number => {
       const taken = peer.write(bytes);
       if (taken < 0) {

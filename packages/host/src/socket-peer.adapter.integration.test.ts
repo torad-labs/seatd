@@ -74,7 +74,7 @@ test("a transferred descriptor still names its connector, never its surviving wr
     await child.exited;
     gate.write("still open");
     await survived.promise;
-    expect(inspect(fd)).not.toMatchObject({ kind: "live" });
+    expect(inspect(fd, first)).not.toMatchObject({ kind: "live" });
   } finally {
     child.kill();
     signal.stop(true);
