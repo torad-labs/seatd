@@ -141,3 +141,14 @@ test("stale and inferred facts cannot answer the operation", () => {
   expect(() => recording().observe({ ...fact, payload })).toThrow("Conflicting");
   expect(() => recording().evidence.confirmed({ ...transport, sender: "other" })).toThrow("transport");
 });
+
+test("the pre-write fence is not an application or a final refusal", () => {
+  const journal = new Recording(launch, { frame: catalogOf(endpoint, catalog), offset: 0 }, request);
+  journal.observe(action);
+  journal.observe({ ...applied, status: "uncertain" });
+  expect(journal.evidence.confirmed({ ...transport, outcome: "uncertain" })).toBeUndefined();
+  journal.observe(fact);
+  expect(journal.evidence.confirmed(transport)).toBeUndefined();
+  journal.observe({ ...applied, seq: 5 });
+  expect(journal.evidence.confirmed(transport)).toEqual(receipt);
+});

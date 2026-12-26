@@ -102,7 +102,7 @@ class Evidence {
       this.admitted = true;
     }
     if (frame.kind === "outcome" && frame.actionId === this.id) {
-      if (!(this.admitted && ["accepted", "entered", "applied"].includes(frame.status))) {
+      if (!(this.admitted && ["accepted", "uncertain", "entered", "applied"].includes(frame.status))) {
         throw new Error("Unconfirmed endpoint transport");
       }
       this.applied ||= frame.status === "applied";
@@ -129,7 +129,7 @@ class Evidence {
       transport.id !== this.id ||
       transport.sender !== this.sender ||
       transport.generation !== this.request.binding.generation ||
-      !["accepted", "entered", "applied"].includes(transport.outcome)
+      !["accepted", "uncertain", "entered", "applied"].includes(transport.outcome)
     ) {
       throw new Error("Wrong endpoint transport receipt");
     }
