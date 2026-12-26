@@ -184,4 +184,4 @@ function createPipeControl(options: PipeControlOptions): PipeControlRunner {
 }
 
 export type { PipeControlOptions, PipeControlRunner };
-export { createPipeControl };
+export { createPipeControl, DESKTOP_SET_MODEL_TIMEOUT_MS };

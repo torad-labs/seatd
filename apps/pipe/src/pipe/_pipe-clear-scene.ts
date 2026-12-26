@@ -9,6 +9,7 @@ import { wireHost } from "./_pipe-switch-scene.ts";
 import { DESKTOP_SESSION } from "./_pipe-turn-scene.ts";
 import { runPipe } from "./pipe-run.service.ts";
 import type { PipeRunDeps } from "./pipe-run.types.ts";
+import type { PipeTimer } from "./pipe-timer.service.ts";
 
 /*
  * A Desktop session on a translator, Gemini or GPT, where the person types a clear (32-pipe-seats.md section 2.1):
@@ -154,6 +155,8 @@ async function onSession(
     beforeOutput?(bytes: Uint8Array): Promise<void> | undefined;
     onStart?(started: FakeProcess, index: number): void;
     sleep?(ms: number, scene: (ms: number) => Promise<void>): Promise<void>;
+    /** The clock its control commands and seatd's routes are waited for by. */
+    readonly timer?: PipeTimer;
     /** Which process the launcher is, as its host answers it; a launcher with none tells its translators nothing. */
     readonly launcher?: LauncherIdentity;
     onSignal?(forward: (signal: string) => void): void;
@@ -196,7 +199,10 @@ async function onSession(
         },
       };
     }
-    const { sleep, launcher, onSignal } = options ?? {};
+    const { sleep, launcher, onSignal, timer } = options ?? {};
+    if (timer !== undefined) {
+      launched = { ...launched, timer };
+    }
     if (launcher !== undefined) {
       launched = { ...launched, launcher };
     }
