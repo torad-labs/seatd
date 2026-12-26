@@ -339,6 +339,10 @@ jobs:
         if: ${{ !cancelled() && matrix.part == 'static' }}
         run: bun scripts/ci-shards-check.ts
 
+      - name: Tests that catch nothing, and dead ends
+        if: ${{ !cancelled() && matrix.part == 'static' && steps.install.outcome == 'success' }}
+        run: bun scripts/worth-check.ts
+
       # Repeat the quick regression pass on the proposed merge, not just the author's candidate.
       - name: Pre-review unit regressions
         if: ${{ !cancelled() && matrix.part == 'static' && runner.os == 'Linux' && steps.install.outcome == 'success' }}

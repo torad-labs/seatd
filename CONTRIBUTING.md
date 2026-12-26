@@ -333,6 +333,13 @@ bun --bun x --no-install tsc --noEmit -p packages/tsconfig.json
 
 ### Tests
 
+`bun scripts/worth-check.ts` refuses a new test that asserts nothing, expects back only
+what it handed over, counts calls on its own stand-in, or never enters the product by a
+request, a socket, a process or a command. It also refuses a new message that turns the
+person away or leaves the next step to them; one that names the `--flag` which does it
+anyway passes. `--list` names the older ones, and their baseline only shrinks
+(`--shrink`). It runs in `check:changed`, `check` and CI.
+
 `bun run check:changed` runs the tests a change needs. To run the whole suite without
 the static checks, as when reproducing a CI failure, use the command below; it builds the native library itself, before the workers start, so that
 a stale library does not have each of them start cargo on the same folder:
