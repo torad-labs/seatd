@@ -2,12 +2,14 @@ import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { verifyBatch, verifyReactions } from "@seatd/workflow/reactions";
 import { fenced, inventory } from "../adapters/sqlite/drain.sqlite.ts";
+import type { LinkCommand } from "../adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { authenticate } from "../control/authority.adapter.ts";
 import { serve } from "../control/socket.adapter.ts";
 import { requireFit } from "../control/workflow-frames.policy.ts";
 import { programWakes } from "../run/program-wakes.service.ts";
+import { Attachments, linkCommand } from "./attachments.ts";
 import { endpoints } from "./endpoints.ts";
 import { Groups } from "./groups.ts";
 import { type Command, execute, IDENTIFIER } from "./programs.ts";
@@ -109,19 +111,35 @@ function expand(journal: Journal, payload: JsonObject): JsonObject {
   }
   return { ...payload, receipt: { ...receipt, request: JSON.parse(JSON.stringify(request)) } };
 }
+type Authorized = { command: Command } | { link: LinkCommand; actor: string };
 async function authorized(
   root: string,
   payload: JsonValue,
   { journal }: { journal: Journal },
-): Promise<Command> {
-  if (!isJsonObjectValue(payload) || typeof payload.token !== "string" || payload.role !== undefined) {
+): Promise<Authorized> {
+  if (!isJsonObjectValue(payload) || typeof payload.token !== "string") {
     throw new Error("Program command requires host credentials");
   }
-  const actor = await authenticate(root, { token: payload.token });
+  const { token, role } = payload;
+  const link = linkCommand(payload);
+  if (role !== undefined) {
+    if (!link || typeof role !== "string" || !["ready", "activate", "trigger"].includes(link.action)) {
+      throw new Error("Program command requires host credentials");
+    }
+    const actor = await authenticate(root, { token, role });
+    if (actor.kind !== "role") {
+      throw new Error("Only the declared successor may receive a handoff");
+    }
+    return { link, actor: actor.role };
+  }
+  const actor = await authenticate(root, { token });
   if (actor.kind !== "host") {
     throw new Error("Only the host may drive this program root");
   }
-  return parse(expand(journal, payload));
+  if (link) {
+    return { link, actor: "host" };
+  }
+  return { command: parse(expand(journal, payload)) };
 }
 
 /** This host and the graph coordinator are mutually exclusive under the same writer lease. */
@@ -153,27 +171,39 @@ function programHost(
     }
     return result;
   }
+  const children = new Attachments(store, managed, { signal: lifetime.signal, failed: options.failed });
+  children.restore();
   const groups = new Groups(store, managed, lifetime.signal);
+  async function dispatch(command: Command): Promise<unknown> {
+    const guarded = children.guard(command);
+    if (guarded !== undefined) {
+      return await guarded;
+    }
+    const group = groups.submit(command);
+    if (group !== undefined) {
+      return await group;
+    }
+    if (command.projection) {
+      return journal.project(command.id, command.projection.consumer, command.projection.through);
+    }
+    if (command.action === "cursors") {
+      return journal.cursors(command.id);
+    }
+    const endpoint = managed.submit(command);
+    if (endpoint !== undefined) {
+      return await endpoint;
+    }
+    return await ordinary(command);
+  }
   resources.use(
     serve(`${root}/workflows.sock`, async (payload, authenticated) => {
-      const command = await authorized(root, payload, { journal });
+      const request = await authorized(root, payload, { journal });
       lifetime.signal.throwIfAborted();
       authenticated().throwIfAborted();
-      const group = groups.submit(command);
-      if (group !== undefined) {
-        return await group;
+      if ("link" in request) {
+        return children.submit(request.link, request.actor);
       }
-      if (command.projection) {
-        return journal.project(command.id, command.projection.consumer, command.projection.through);
-      }
-      if (command.action === "cursors") {
-        return journal.cursors(command.id);
-      }
-      const endpoint = managed.submit(command);
-      if (endpoint !== undefined) {
-        return await endpoint;
-      }
-      return await ordinary(command);
+      return dispatch(request.command);
     }),
   );
   resources.defer(() => lifetime.abort());

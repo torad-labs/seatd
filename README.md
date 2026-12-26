@@ -215,6 +215,8 @@ the launcher keeps the turn open and asks the same conversation to continue. Sto
 
 ## Project workflows
 
+Use [extension ports](docs/workflow-sdk.md#attached-programs) to request a dependency without letting its producer approve the result.
+
 Build a TypeScript workflow into a portable plan, verify it without executing project code, and simulate
 its recorded cases before launching workers. The optional `seatd-workflows` service stores each live
 run in SQLite and uses the daemon's [managed pipes](docs/managed-pipes.md) for its sessions.

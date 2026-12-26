@@ -38,7 +38,7 @@ const MAX_DELAY = 2_147_483_647;
 function schedule(ctx: Context, spec: Spec): void {
   const { run, deadline } = spec;
   const delay = deadline - Date.now();
-  if (run.startsWith("batch:") || delay <= 0 || ctx.timers.has(run)) {
+  if (run.startsWith("batch:") || run.startsWith("child:") || delay <= 0 || ctx.timers.has(run)) {
     return;
   }
   const timer = setTimeout(
@@ -210,7 +210,7 @@ function resume(ctx: Context, row: Lifetime): Promise<unknown> {
 }
 
 function wake(ctx: Context, id: string): void {
-  if (id.startsWith("batch:") || ctx.host.signal.aborted || ctx.active.has(id)) {
+  if (id.startsWith("batch:") || id.startsWith("child:") || ctx.host.signal.aborted || ctx.active.has(id)) {
     return;
   }
   const row = ctx.rows.read(id);

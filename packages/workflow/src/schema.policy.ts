@@ -295,4 +295,4 @@ function shape(value: unknown): asserts value is WorkflowPlan {
   }
 }
 
-export { checkArtifact, isRecord, matches, reject, shape, text, Violation, validOutput };
+export { checkArtifact, isRecord, json, matches, positive, reject, shape, text, Violation, validOutput };

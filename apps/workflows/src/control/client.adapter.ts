@@ -10,12 +10,12 @@ import { compareDecisions } from "../run/replay.service.ts";
 import { simulate } from "../run/simulation.service.ts";
 import { credential } from "./authority.adapter.ts";
 import { verified } from "./commands.service.ts";
-import { programClient } from "./program.adapter.ts";
+import { LINK_ARITY, linkRequest, programClient } from "./program.adapter.ts";
 import { exchange } from "./socket.adapter.ts";
 import { requireFit } from "./workflow-frames.policy.ts";
 
 const USAGE =
-  "seatd workflow build FILE [-o PLAN] | check PLAN | test PLAN [CASE] | replay PLAN CASE [EDITED] | run PLAN [--id ID] | list | show ID | case-event ID CURSOR | resolve ID CASE ANSWER_JSON | steer ID EFFECT TEXT | cancel ID | migrate ID PLAN --from DIGEST | build/check/test/replay --spec FILE | batch PLAN WORK --spec FILE --id ID --root DIR | withdraw ID SLOT | abandon ID SLOT RUN | cursors ID [--slot SLOT] | project ID FILE [--slot SLOT] | observe ID FACT [--slot SLOT] | show ID --slot SLOT | replay ID [--slot SLOT] | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
+  "seatd workflow build FILE [-o PLAN] | check PLAN | test PLAN [CASE] | replay PLAN CASE [EDITED] | run PLAN [--id ID] | list | show ID | case-event ID CURSOR | resolve ID CASE ANSWER_JSON | steer ID EFFECT TEXT | cancel ID | migrate ID PLAN --from DIGEST | build/check/test/replay --spec FILE | batch PLAN WORK --spec FILE --id ID --root DIR | withdraw ID SLOT | abandon ID SLOT RUN | cursors ID [--slot SLOT] | project ID FILE [--slot SLOT] | observe ID FACT [--slot SLOT] | show ID --slot SLOT | replay ID [--slot SLOT] | attach ID PORT TRIGGER REVISION PLAN | links ID | trigger ID PORT TRIGGER 1 | prepare ID PORT TRIGGER 1 | ready ID PORT TRIGGER 1 --role ROLE | barrier ID PORT TRIGGER 1 | activate ID PORT TRIGGER 2 --role ROLE | trigger ID PORT TRIGGER 2 --role ROLE | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
 
 function flag(args: string[], key: string): string | undefined {
   const matches = (word: string): boolean => word === key || word.startsWith(`${key}=`);
@@ -127,6 +127,7 @@ function validateCommand(
 ): void {
   const { id, output, from } = options;
   const arity: Record<string, number> = {
+    ...LINK_ARITY,
     list: 1,
     run: 2,
     show: 2,
@@ -265,9 +266,10 @@ async function remote(
   const { id, output, from, path, role } = options;
   validateCommand(words, action, { id, output, from });
   const root = await rootOf(path);
-  const proof = await credential(root, role);
   let request: Record<string, unknown> = { id: first };
-  if (action === "run") {
+  if (Object.hasOwn(LINK_ARITY, action)) {
+    request = await linkRequest(words, role);
+  } else if (action === "run") {
     request = { id: id ?? crypto.randomUUID(), plan: runnable(await load(first)) };
   } else if (action === "migrate") {
     request = { id: first, plan: runnable(await load(second)), digest: need(from) };
@@ -278,6 +280,7 @@ async function remote(
   } else if (action === "resolve") {
     request = { id: first, caseId: need(second), answer: JSON.parse(need(third)) };
   }
+  const proof = await credential(root, role);
   const response = await exchange(`${root}/workflows.sock`, { action, ...proof, ...request });
   if (!isJsonObjectValue(response) || response.ok !== true) {
     if (isJsonObjectValue(response) && typeof response.message === "string") {

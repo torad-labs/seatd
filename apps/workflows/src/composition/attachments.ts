@@ -1,0 +1,247 @@
+import type { JsonObject } from "@seatd/protocol/json-value.types";
+import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
+import { type Link, type LinkCommand, Links } from "../adapters/sqlite/links.sqlite.ts";
+import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import type { endpoints } from "./endpoints.ts";
+import type { Command } from "./programs.ts";
+
+const OPERATIONS = new Set(["attach", "prepare", "ready", "barrier", "activate", "trigger", "links"]);
+const MAX_DELAY = 2_147_483_647;
+
+function linkCommand(payload: JsonObject): LinkCommand | undefined {
+  const { action, id } = payload;
+  if (typeof action !== "string" || !OPERATIONS.has(action)) {
+    return;
+  }
+  if (typeof id !== "string") {
+    throw new Error("Missing parent identity");
+  }
+  const { port, trigger, revision, epoch, child } = payload;
+  return JSON.parse(JSON.stringify({ id, action, port, trigger, revision, epoch, child }));
+}
+
+function summary(link: Link): Pick<Link, "id" | "child" | "trigger" | "epoch" | "state" | "port" | "digest"> {
+  const { id, child, trigger, epoch, state, port, digest } = link;
+  return { id, child, trigger, epoch, state, port, digest };
+}
+
+class Attachments {
+  private readonly store: WorkflowStore;
+  private readonly managed: ReturnType<typeof endpoints>;
+  private readonly links: Links;
+  private readonly journal: ReturnType<typeof reactions>;
+  private readonly rows: Endpoints;
+  private readonly signal: AbortSignal;
+  private readonly pending = new Map<string, Promise<void>>();
+  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly failed: (error: unknown) => void;
+
+  constructor(
+    store: WorkflowStore,
+    managed: ReturnType<typeof endpoints>,
+    options: { signal: AbortSignal; failed(error: unknown): void },
+  ) {
+    this.store = store;
+    this.managed = managed;
+    this.links = new Links(store);
+    this.journal = reactions(store);
+    this.rows = new Endpoints(store);
+    this.signal = options.signal;
+    this.failed = options.failed;
+    this.signal.addEventListener("abort", () => {
+      for (const timer of this.timers.values()) {
+        clearTimeout(timer);
+      }
+    });
+  }
+
+  private report(error: unknown): void {
+    if (!this.signal.aborted) {
+      this.failed(error);
+    }
+  }
+
+  restore(): void {
+    for (const row of this.rows.pending()) {
+      if (row.run.startsWith("child:") && row.cancelled) {
+        void this.managed
+          .submit({ id: row.run, action: "cancel" })
+          ?.catch((error: unknown) => this.report(error));
+      }
+    }
+    for (const link of this.links.pending()) {
+      this.schedule(link);
+      if (link.state === "running") {
+        void this.drive(link).catch((error: unknown) => this.report(error));
+      }
+    }
+  }
+
+  private schedule(link: Link): void {
+    const { child, deadline } = link;
+    if (this.timers.has(child)) {
+      return;
+    }
+    const timer = setTimeout(
+      () => {
+        this.timers.delete(child);
+        const current = this.links.parent(child);
+        if (!current || ["returned", "cancelled", "failed"].includes(current.state)) {
+          return;
+        }
+        if (Date.now() < deadline) {
+          this.schedule(current);
+          return;
+        }
+        void this.fail(current).catch((error: unknown) => this.report(error));
+      },
+      Math.min(MAX_DELAY, Math.max(0, deadline - Date.now())),
+    );
+    this.timers.set(child, timer);
+  }
+
+  async submit(command: LinkCommand, actor: string): Promise<unknown> {
+    const { action, id, port } = command;
+    if (action === "links" && actor === "host") {
+      return this.links.list(id).map(summary);
+    }
+    const link = this.links.apply(command, actor);
+    if (link.state === "running" && action === "trigger") {
+      await this.drive(link);
+    } else if (link.state !== "returned" && link.state !== "cancelled" && link.state !== "failed") {
+      this.schedule(link);
+    }
+    this.signal.throwIfAborted();
+    return summary(this.links.read(id, port) ?? link);
+  }
+
+  guard(command: Command): Promise<unknown> | undefined {
+    const { id, action } = command;
+    const row = this.rows.read(id);
+    if (!row?.plan.objective.extension) {
+      return;
+    }
+    if (command.observation) {
+      throw new Error("Only a settled attachment may return to an extension port");
+    }
+    if (action === "cancel") {
+      return this.cancel(id);
+    }
+  }
+
+  private drive(link: Link): Promise<void> {
+    const { child } = link;
+    const prior = this.pending.get(child);
+    if (prior !== undefined) {
+      return prior;
+    }
+    const work = this.start(link).finally(() => this.pending.delete(child));
+    this.pending.set(child, work);
+    return work;
+  }
+
+  private async start(link: Link): Promise<void> {
+    const { child, id, plan, deadline } = link;
+    const { cut } = this.journal.read(id);
+    const { admission } = this.journal.history(id);
+    const now = Date.now();
+    if (
+      cut.phase !== "waiting" ||
+      now >= deadline ||
+      (!this.rows.read(child) && now + plan.objective.timeoutMs > deadline)
+    ) {
+      return this.fail(link);
+    }
+    try {
+      await this.managed.submit({ id: child, action: "run", plan, subject: admission.input });
+    } catch (error) {
+      this.signal.throwIfAborted();
+      await this.fail(link);
+      throw error;
+    }
+    this.signal.throwIfAborted();
+    await this.deliver(link);
+  }
+
+  private async deliver(link: Link): Promise<void> {
+    const { id, child, port, deadline } = link;
+    const current = this.links.parent(child);
+    if (current?.state !== "running") {
+      return;
+    }
+    const row = this.rows.read(child);
+    if (!row?.settled) {
+      this.schedule(link);
+      return;
+    }
+    if (!row.live || row.cancelled || Date.now() >= deadline) {
+      return this.fail(link);
+    }
+    const { cut } = this.journal.read(child);
+    const reference = cut.proof ?? cut.proofs?.[0]?.receipt.application;
+    if (cut.disposition !== "success" || !reference || this.journal.read(id).cut.phase !== "waiting") {
+      return this.fail(link);
+    }
+    const { input: subject, version } = this.journal.history(id).admission;
+    const fact = { id: port, producer: port, generation: 1, subject, version, reference, isPositive: true };
+    this.store.db
+      .transaction(() => {
+        this.journal.capture(id, { at: Date.now(), input: { kind: "observe", fact } });
+        this.links.complete(child, "returned");
+      })
+      .immediate();
+    this.unschedule(child);
+    await this.managed.submit({ action: "recover", id });
+    this.signal.throwIfAborted();
+    const upstream = this.links.parent(id);
+    if (upstream) {
+      await this.deliver(upstream);
+    }
+  }
+
+  private unschedule(child: string): void {
+    clearTimeout(this.timers.get(child));
+    this.timers.delete(child);
+  }
+
+  private freeze(id: string, stops: string[]): void {
+    for (const link of this.links.list(id)) {
+      this.unschedule(link.child);
+      this.freeze(link.child, stops);
+    }
+    this.links.cancel(id);
+    const row = this.rows.read(id);
+    if (row && !row.settled) {
+      this.rows.cancel(row, this.journal);
+      stops.push(id);
+    }
+  }
+
+  private async cancel(id: string, failedChild?: string): Promise<unknown> {
+    const stops: string[] = [];
+    this.store.db
+      .transaction(() => {
+        if (failedChild !== undefined) {
+          this.links.complete(failedChild, "failed");
+        }
+        this.freeze(id, stops);
+      })
+      .immediate();
+    await Promise.all(stops.map((run) => this.managed.submit({ id: run, action: "cancel" })));
+    this.signal.throwIfAborted();
+    return this.managed.submit({ action: "show", id });
+  }
+
+  private async fail(link: Link): Promise<void> {
+    let root = link.id;
+    let ancestor = this.links.parent(root);
+    while (ancestor) {
+      root = ancestor.id;
+      ancestor = this.links.parent(root);
+    }
+    await this.cancel(root, link.child);
+  }
+}
+
+export { Attachments, linkCommand };

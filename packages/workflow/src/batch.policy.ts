@@ -158,4 +158,4 @@ function schedule(objective: CheckObjective, batch: Batch, demands: readonly Dem
 }
 
 export type { Admission, Batch, Demand, Ticket };
-export { manifest, schedule };
+export { manifest, requests, schedule };

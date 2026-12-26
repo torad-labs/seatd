@@ -1407,3 +1407,21 @@ projection checkpoints. A blocked source cannot hide an eligible predecessor on 
 | Active or withdrawing | Uncertain result after retirement | Quarantined, still charged |
 | Quarantined | Host abandons the exact retired run | Release capacity without a verdict |
 | Settled or cancelled | Delayed completion | Unchanged |
+
+### Extension ports
+
+Each attachment belongs to a waiting program and a named port. The writer records proposal debits
+even on refusal. An accepted digest reserves the entire descendant envelope. Only the coordinator
+can deliver a settled child reference to the corresponding evidence port. The parent runs its own
+checker before accepting a result. Ledger replay consumes the recorded reference without launching.
+
+| State | Accepted operation | Result |
+| --- | --- | --- |
+| Waiting | Attach a verified plan | Immutable registration; no process |
+| Attached | Host trigger | One child intent and continuation |
+| Attached | Prepare | Freeze the old owner before any launch |
+| Prepared | Successor ready | Retain the incumbent without start permission |
+| Ready | Host barrier | Advance epoch; neither owner may start |
+| Fenced | Successor activates | Only the successor may trigger |
+| Running | Verified child settlement | Commit the return with the parent observation |
+| Open | Cancel or expire | Fence descendants and retire owned endpoints |

@@ -61,7 +61,7 @@ function programWakes(
   }
   function restore(): void {
     for (const run of journal.unfinished()) {
-      if (!run.startsWith("batch:")) {
+      if (!(run.startsWith("batch:") || run.startsWith("child:"))) {
         changed(run);
       }
     }
