@@ -107,6 +107,14 @@ test("after draining queued work a stop belongs only to the new turn, not a repl
   expect((await scene.act("drain", { barrier: "handover" })).outcome).toBe("accepted");
   expect(await scene.verify()).toEqual({ ok: true, unchecked: [] });
 });
+test("the modes an ACP agent offers are told with its session", async () => {
+  const scene = new Scene(createAcpAdapter(OPTIONS));
+  await scene.start();
+  await scene.read(result(1, { protocolVersion: 1 }));
+  const modes = { currentModeId: "ask", availableModes: [{ id: "ask", name: "Ask" }] };
+  await scene.read(result(2, { sessionId: SESSION, modes }));
+  expect(last(scene.facts, "session")).toEqual({ status: "ready", session: SESSION, modes });
+});
 test("a question an ACP agent asks can be declined without answers, and then nobody answered it", async () => {
   const scene = await opened();
   await scene.act("input", { text: "work" });

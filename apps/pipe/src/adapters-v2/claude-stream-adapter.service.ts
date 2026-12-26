@@ -8,6 +8,7 @@ import { CATALOG, catalogOf } from "./claude-catalog.policy.ts";
 import { answeredBy, assistantText, isAnothersResult, streamText } from "./claude-observations.policy.ts";
 import { ClaudeRequests, messageLine } from "./claude-requests.service.ts";
 import { ClaudeSessionFacts } from "./claude-session-facts.service.ts";
+import { ClaudeSettings, SETTING_OF } from "./claude-settings.service.ts";
 import { ClaudeTasks } from "./claude-tasks.service.ts";
 import { ClaudeTools } from "./claude-tools.service.ts";
 import type { ActiveTurn, Unbound } from "./claude-turn.types.ts";
@@ -26,6 +27,7 @@ class ClaudeStream implements Protocol {
   readonly tools: ClaudeTools;
   readonly tasks: ClaudeTasks;
   readonly session: ClaudeSessionFacts;
+  readonly settings: ClaudeSettings;
   readonly usage: ClaudeUsage;
   readonly caller: ClaudeCaller;
   readonly pending = new Map<string, string>();
@@ -43,6 +45,7 @@ class ClaudeStream implements Protocol {
     this.tools = new ClaudeTools(source);
     this.tasks = new ClaudeTasks(source, owner);
     this.session = new ClaudeSessionFacts(source);
+    this.settings = new ClaudeSettings(source, this.session);
     this.results = results;
     this.usage = new ClaudeUsage(source);
     const { requests, usage, pending, interrupts } = this;
@@ -83,6 +86,10 @@ class ClaudeStream implements Protocol {
     }
     if (name === "stop_task") {
       return this.tasks.stop(action);
+    }
+    const setting = SETTING_OF.get(name);
+    if (setting !== undefined) {
+      return this.settings.change(setting, action);
     }
     return this.requests.answer(action);
   }
@@ -238,6 +245,7 @@ class ClaudeStream implements Protocol {
       case "control_response":
         return [
           ...this.tasks.answered(frame.response),
+          ...this.settings.answered(frame.response),
           ...this.acknowledge(frame.response),
           ...this.caller.replied(frame.response, active),
         ];
@@ -260,7 +268,7 @@ class ClaudeStream implements Protocol {
     if (this.active !== undefined) {
       facts.push(this.finish(this.active, { status: "replaced", reply: null }));
     }
-    facts.push(...this.tasks.lost());
+    facts.push(...this.tasks.lost(), ...this.settings.lost());
     return facts;
   }
 }

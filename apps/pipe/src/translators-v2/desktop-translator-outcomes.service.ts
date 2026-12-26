@@ -10,14 +10,16 @@ import { framedWire, refusalOf } from "./translator-wire.policy.ts";
 
 /* What became of what Desktop asked or sent, told to it once: whatever got no further is said to have not. */
 
-/** A `/clear` that will not happen ends as any message no turn ran. */
+/** A `/clear` that will not happen ends as any message no turn ran, and so does each that joined it. */
 function refusedClear(host: DesktopHost, error: string): string[] {
   const { pendingClear } = host;
   if (pendingClear === undefined) {
     return [];
   }
   host.pendingClear = undefined;
-  return [unrunMessageFrame(host.sessionId, { uuid: pendingClear.uuid, error }, { uuid: host.nextUuid() })];
+  return [pendingClear, ...host.joinedClears.splice(0)].map(({ uuid }) =>
+    unrunMessageFrame(host.sessionId, { uuid, error }, { uuid: host.nextUuid() }),
+  );
 }
 
 /** Everything Desktop asked that has no answer yet is answered, as nobody will answer it later. */

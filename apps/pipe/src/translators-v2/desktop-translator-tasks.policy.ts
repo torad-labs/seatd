@@ -147,6 +147,16 @@ function clearHandshakeFrames(
       permissionMode: options.permissionMode,
       capabilities: options.capabilities,
     }),
+    ...clearedFrames(clear, options),
+  ];
+}
+
+/** The answer to one `/clear`: its echo in the new conversation and a result of no turn. */
+function clearedFrames(
+  clear: DesktopClearRequest,
+  options: { readonly newSessionId: string; nextUuid(): string },
+): string[] {
+  return [
     userEchoFrame(options.newSessionId, clear.line, { uuid: clear.uuid }),
     framedWire(
       wireObject([
@@ -168,6 +178,7 @@ function clearHandshakeFrames(
 export type { DesktopTaskRecord };
 export {
   backgroundTasksChangedFrame,
+  clearedFrames,
   clearHandshakeFrames,
   taskLostFrame,
   taskNotificationFrame,

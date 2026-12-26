@@ -32,8 +32,11 @@ import { DesktopMessages, inputOf } from "./desktop-translator-messages.service.
 import { noticesOf } from "./desktop-translator-notices.service.ts";
 import { handleDesktopControlOutcome, refusePendingControls } from "./desktop-translator-outcomes.service.ts";
 import { noteSettings, UNSET } from "./desktop-translator-settings.service.ts";
-import { clearHandshakeFrames, type DesktopTaskRecord } from "./desktop-translator-tasks.policy.ts";
-import { unrunMessageFrame } from "./desktop-translator-turn.policy.ts";
+import {
+  clearedFrames,
+  clearHandshakeFrames,
+  type DesktopTaskRecord,
+} from "./desktop-translator-tasks.policy.ts";
 import { endAbandoned, heldInterruptOf } from "./desktop-translator-turns.service.ts";
 import type {
   ClientRefusal,
@@ -81,6 +84,7 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
   activeTurn: OpenTurn | undefined;
   hookReply: DesktopHost["hookReply"];
   pendingClear: DesktopClearRequest | undefined;
+  readonly joinedClears: DesktopClearRequest[] = [];
   readonly messages = new DesktopMessages();
   readonly openCalls = new Set<string>();
   toldState: SessionStateTold = "idle";
@@ -152,17 +156,12 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
       generation: this.generation,
     });
     if (clear !== undefined && this.hasAction("clear")) {
-      if (this.pendingClear?.uuid === clear.uuid) {
-        return emptyTranslatorOutput();
-      }
       if (this.pendingClear !== undefined) {
-        const error = "another /clear is still under way";
-        const frame = unrunMessageFrame(
-          this.sessionId,
-          { uuid: clear.uuid, error },
-          { uuid: this.nextUuid() },
-        );
-        return { frames: [frame], actions: [] };
+        const isKnown = [this.pendingClear, ...this.joinedClears].some(({ uuid }) => uuid === clear.uuid);
+        if (!isKnown) {
+          this.joinedClears.push(clear);
+        }
+        return emptyTranslatorOutput();
       }
       this.pendingClear = clear;
       const actionId = this.nextActionId("clear");
@@ -266,15 +265,16 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
         this.pendingClear = undefined;
         this.tasks.clear();
         this.sessionId = `${clear.oldSessionId}:g${notice.generation}`;
+        const session = { newSessionId: this.sessionId, nextUuid: (): string => this.nextUuid() };
         frames.push(
           ...clearHandshakeFrames(clear, {
-            newSessionId: this.sessionId,
+            ...session,
             model: this.model,
             permissionMode: this.permissionMode,
             capabilities: notice.negotiation.available.actions,
             timestamp: this.options.timestamp?.() ?? "1970-01-01T00:00:00.000Z",
-            nextUuid: (): string => this.nextUuid(),
           }),
+          ...this.joinedClears.splice(0).flatMap((joined) => clearedFrames(joined, session)),
         );
       }
     }
