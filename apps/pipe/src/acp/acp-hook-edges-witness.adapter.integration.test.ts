@@ -176,10 +176,12 @@ test("an agy asked aside runs in a folder of its own that the mirror passes over
   const place = await readText(`${scene.root}/place`);
   const given = await readText(`${scene.root}/given`);
   const isMirrored = await isMirroredWorkspace(place, (): void => undefined);
+  const witness = binDir.slice(0, -"/bin".length);
+  // Where it really is, as `pwd` says it: on macOS the temporary folder is behind a link.
+  const real = run("realpath", witness);
   connection.close();
 
-  const witness = binDir.slice(0, -"/bin".length);
-  expect(place).toBe(`${witness}/aside`);
+  expect(place).toBe(`${real}/aside`);
   expect(given).toContain(`--add-dir ${witness}`);
   expect(given).not.toContain(`${scene.root}/mcp`);
   expect(given).not.toContain(`${scene.root}/extra`);
