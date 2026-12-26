@@ -76,7 +76,7 @@ function isUntypedSubmit(result: Result<SubmitReceipt, SubmitFailure>): boolean 
     return kind === "inputNotEmpty" || kind === "inputUnavailable";
   }
   // `inputRefused` on `submit` does not say whether an earlier paste landed before Enter was refused.
-  return result.error.kind === "pasteMarkerInText";
+  return result.error.kind === "pasteMarkerInText" || result.error.kind === "inputNotTaken";
 }
 
 function isUntypedDraftSubmit(result: Result<DraftSubmitReceipt, DraftSubmitFailure>): boolean {

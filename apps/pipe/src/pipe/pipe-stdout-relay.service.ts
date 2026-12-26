@@ -1,17 +1,13 @@
-import {
-  authoritativeSessionIdFromJsonLine,
-  controlResponseRequestIdOf,
-  sessionIdFromJsonLine,
-} from "./pipe-control-replay.policy.ts";
-import { createModeSaidBuffer, type ModeSaidBuffer } from "./pipe-mode-said.service.ts";
-import type { AttachOptions, OnAbsorbed, SessionIdSaid, StdoutRelay } from "./pipe-relay.types.ts";
+import { controlResponseRequestIdOf } from "./pipe-control-replay.policy.ts";
+import { createProgramSaid, type ProgramSaid } from "./pipe-program-said.service.ts";
+import type { AttachOptions, OnAbsorbed, StdoutRelay } from "./pipe-relay.types.ts";
 import { describeError, joined } from "./pipe-relay-framing.policy.ts";
 import { createStdoutQueue, type StdoutQueue } from "./pipe-stdout-queue.service.ts";
 import { readStreamWithDrain } from "./pipe-stream-drain.service.ts";
 import { createTaskRoster, type TaskRoster } from "./pipe-task-roster.service.ts";
 
 /*
- * Newline-safe stdout serializer with async write backpressure, session learning, synthetic response absorption,
+ * Newline-safe stdout serializer with async write backpressure, synthetic response absorption, what the program says,
  * and a hold on the lines the launcher answers or rewrites itself before Claude Desktop reads them.
  */
 
@@ -33,10 +29,7 @@ interface RelayBuffer {
   pendingByteCount: number;
   isStreamingOversized: boolean;
   isAtBoundary: boolean;
-  learnedSessionId: string | undefined;
-  sessionIdSaid: string | undefined;
-  readonly priorSessionIds: Set<string>;
-  readonly modeSaid: ModeSaidBuffer;
+  readonly said: ProgramSaid;
   readonly decoder: TextDecoder;
   lineBuffer: string;
 }
@@ -46,19 +39,9 @@ function processLine(buffer: RelayBuffer, rawLine: string): void {
   if (trimmed.length === 0) {
     return;
   }
-  const authoritative = authoritativeSessionIdFromJsonLine(trimmed);
-  if (authoritative === undefined) {
-    buffer.learnedSessionId ??= sessionIdFromJsonLine(trimmed);
-  } else {
-    if (buffer.sessionIdSaid !== undefined && buffer.sessionIdSaid !== authoritative) {
-      buffer.priorSessionIds.add(buffer.sessionIdSaid);
-    }
-    buffer.priorSessionIds.delete(authoritative);
-    buffer.learnedSessionId = authoritative;
-    buffer.sessionIdSaid = authoritative;
-  }
-  buffer.modeSaid.note(trimmed);
+  buffer.said.note(trimmed);
   buffer.onLine?.(trimmed);
+  buffer.said.noteWork(trimmed);
 }
 
 function writeInserted(buffer: RelayBuffer, line: string): void {
@@ -211,10 +194,7 @@ async function attachStream(
   attachOptions?: AttachOptions,
 ): Promise<void> {
   buffer.roster.replaceProgram();
-  buffer.sessionIdSaid = undefined;
-  buffer.priorSessionIds.clear();
-  // What the program before it said of its mode was the word of that program: a replacement starts said nothing.
-  buffer.modeSaid.restart();
+  buffer.said.restart();
   try {
     await readStreamWithDrain(source, {
       onChunk: (chunk: Uint8Array): Promise<void> => writeChunk(buffer, chunk),
@@ -248,6 +228,8 @@ function createStdoutRelay(
     /** Asked of each whole line before it is written: true keeps it from Desktop, for the asker to write or answer. */
     readonly takeLine?: ((line: string) => boolean) | undefined;
     readonly onError?: ((line: string) => void) | undefined;
+    /** Called when what the running program runs beside its turns has changed. */
+    readonly onWorkChanged?: (() => void) | undefined;
   },
 ): StdoutRelay {
   const buffer: RelayBuffer = {
@@ -262,10 +244,10 @@ function createStdoutRelay(
     pendingByteCount: 0,
     isStreamingOversized: false,
     isAtBoundary: true,
-    learnedSessionId: options?.initialSessionId,
-    sessionIdSaid: undefined,
-    priorSessionIds: new Set(),
-    modeSaid: createModeSaidBuffer(),
+    said: createProgramSaid({
+      initialSessionId: options?.initialSessionId,
+      onWorkChanged: options?.onWorkChanged,
+    }),
     decoder: new TextDecoder(),
     lineBuffer: "",
   };
@@ -283,18 +265,11 @@ function createStdoutRelay(
       };
     },
     flush: (): Promise<void> => buffer.out.done(),
-    sessionId: (): string | undefined => buffer.learnedSessionId,
-    takeSessionIdSaid: (): SessionIdSaid | undefined => {
-      if (buffer.sessionIdSaid === undefined) {
-        return undefined;
-      }
-      const said: SessionIdSaid = { id: buffer.sessionIdSaid, priorIds: new Set(buffer.priorSessionIds) };
-      buffer.sessionIdSaid = undefined;
-      buffer.priorSessionIds.clear();
-      return said;
-    },
-    takeModeSaid: (): string | undefined => buffer.modeSaid.take(),
-    endModeSaid: (): void => buffer.modeSaid.end(),
+    sessionId: buffer.said.sessionId,
+    takeSessionIdSaid: buffer.said.takeSessionId,
+    takeModeSaid: buffer.said.take,
+    runningWork: buffer.said.runningWork,
+    endProgramSaid: buffer.said.end,
   };
 }
 

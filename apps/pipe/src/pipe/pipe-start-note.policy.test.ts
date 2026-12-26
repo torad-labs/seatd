@@ -34,14 +34,23 @@ test("a missing claim is pending until the first-launch mark, then reports Deskt
   expect(pending).toContain(`"${OPUS}" at high effort`);
   expect(pending).toContain("get_session");
 
-  const started = { claim: undefined, hasStarted: true };
+  const started = { claim: undefined, hasStarted: true, canApply: true };
   const note = startNoteOf(asked, started);
-  expect(note).toContain("left on what Desktop chose");
+  expect(note).toContain("started on what Desktop chose");
   expect(note).toContain(`not "${OPUS}" at high effort`);
   expect(note).toContain("had started before");
   expect(note).not.toContain("not confirmed");
   const named = startNoteOf(asked, { ...started, ranOn: { model: FABLE, effort: "high" } });
-  expect(named).toContain(`left on what Desktop chose ("${FABLE}" at high effort), not "${OPUS}"`);
+  expect(named).toContain(`started on what Desktop chose ("${FABLE}" at high effort), not "${OPUS}"`);
+  expect(named).toContain(`It moves to "${OPUS}" by itself once its first turn is over`);
+  const window = startNoteOf(
+    { model: `${OPUS}[1m]`, effort: undefined },
+    { ...started, ranOn: { model: OPUS, effort: "high" } },
+  );
+  expect(window).toContain("keeps the context window Desktop launched it with");
+  const unauthorized = startNoteOf(asked, { ...started, canApply: false });
+  expect(unauthorized).toContain("not in bypass permissions mode");
+  expect(unauthorized).not.toContain("by itself");
 });
 
 test("confirmed claims name just what was asked, even across dates or after the start mark", () => {

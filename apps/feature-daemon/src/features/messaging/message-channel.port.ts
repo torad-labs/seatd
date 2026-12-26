@@ -1,18 +1,19 @@
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
+import type { LauncherWait } from "./submit.port.ts";
 
 /** A completed native write still needs transcript confirmation; ambiguous writes are never replayed. */
 export type MessageChannelOutcome =
   /** Bytes were written, but this protocol has no synchronous receipt: the transcript must confirm. */
   | { readonly kind: "sent" }
-  /** `isHandedBack`: the recipient's session runs on and gave the message back until it can take it. */
-  | {
-      readonly kind: "refused";
-      readonly reason: string;
-      readonly retryable?: true;
-      readonly isHandedBack?: true;
-    }
+  | { readonly kind: "refused"; readonly reason: string; readonly retryable?: true }
+  | ChannelWait
   | { readonly kind: "uncertain"; readonly reason: string };
+
+/** No bytes were written: a pipe seat's launcher takes no line now, though it may later. */
+export interface ChannelWait extends LauncherWait {
+  readonly kind: "waits";
+}
 
 export interface ChannelMessage {
   readonly recipient: SeatName;
@@ -31,6 +32,7 @@ export interface NativeConfirmationTarget {
 export type PreparedMessage =
   | { readonly kind: "deferred" }
   | { readonly kind: "refused"; readonly reason: string; readonly retryable?: true }
+  | ChannelWait
   | {
       readonly kind: "ready";
       readonly target: NativeConfirmationTarget;

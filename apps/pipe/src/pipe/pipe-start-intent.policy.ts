@@ -15,7 +15,8 @@ import { parsedObject, trimmed } from "./pipe-start-model.policy.ts";
  * until the card goes, beside the model its proposer runs on, which is what Desktop starts the card's session on
  * when it drops the one asked. The new session's launcher leaves a claim saying what it started on, which the caller's
  * launcher reads to tell its program and to have Desktop record the model, and a mark that its first launch is
- * over: only a session's first launch takes what was left for it, so no session changes model later in its life.
+ * over: only a session's first launch starts on what was left for it. What reaches its launcher after that program
+ * started is put in place through Desktop once the first turn is over (`pipe-start-late.service.ts`).
  */
 
 const RECORD_SUFFIX = ".json";
@@ -36,7 +37,7 @@ type RecordKind = keyof typeof PREFIXES;
  */
 const NOTICE_TTL_MS = 600_000;
 const DAY_MS = 86_400_000;
-/** How long what is addressed to one session waits for it: only that session's first launch ever takes it. */
+/** How long what is addressed to one session waits for it: only the launcher that makes that session's first launch takes it. */
 const ADDRESSED_TTL_MS: number = DAY_MS;
 /** How long a claim waits for the caller's launcher to read it. */
 const CLAIM_TTL_MS: number = DAY_MS;

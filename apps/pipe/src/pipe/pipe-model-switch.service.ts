@@ -5,7 +5,9 @@ import {
   createAcceptedSettings,
   launchSettings,
 } from "./pipe-accepted-settings.service.ts";
+import { watchChild } from "./pipe-child-watch.service.ts";
 import { PERMISSIONS_KEY, replayedStateKeysOf } from "./pipe-control-replay.policy.ts";
+import { isStopLine } from "./pipe-held-stop.policy.ts";
 import { fixedChildController } from "./pipe-intercept-only.service.ts";
 import { launchModes, type ModeWatch, modeWatchOf } from "./pipe-mode-watch.service.ts";
 import { usesAgyMode, wrapperOf } from "./pipe-model-launch.policy.ts";
@@ -22,7 +24,6 @@ import {
   decideAnswered,
   finishUnlessUnanswered,
   forgetAnswer,
-  goBackOnEnd,
   goBackOnWriteFailure,
   settleHeldUnwritten,
   untilAnswered,
@@ -30,7 +31,12 @@ import {
 import { type ClearEnding, type ClearHooks, decideTypedClear } from "./pipe-model-switch-clear.service.ts";
 import { settleFailedSwap, whileNotSwitching } from "./pipe-model-switch-span.service.ts";
 import { executeModelSwap } from "./pipe-model-switch-swap.service.ts";
-import type { ChildStartedOptions, SwitchOpenTurn, SwitchState } from "./pipe-model-switch-swap.types.ts";
+import type {
+  ChildStartedOptions,
+  SwitchOpenTurn,
+  SwitchState,
+  SwitchWork,
+} from "./pipe-model-switch-swap.types.ts";
 import { stopHeldMessages } from "./pipe-model-switch-wait.service.ts";
 import { USER_LINE_PREFIX } from "./pipe-open-turn.service.ts";
 import type { ControlDecision, RelayOptions, SwapResult } from "./pipe-relay.types.ts";
@@ -46,11 +52,13 @@ import type {
 import { seatEnvOf } from "./pipe-seat-env.policy.ts";
 import { prepareSwap } from "./pipe-session-learn.service.ts";
 import type { SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
+import { heldChangeWords, leaveUnanswered, lookAgain } from "./pipe-switch-consent.service.ts";
 import { routeModel } from "./pipe-switch-routes.service.ts";
 
 // A model change can replace the child, but keeps the Desktop session, scope, and seat (doc 32 section 2.1).
 interface ControllerInput {
   refreshSwitches?(): Promise<readonly PipeModelSwitch[] | undefined>;
+  mapRouteOf?(model: string): Promise<PipeModelSwitch | undefined>;
   readonly deps: ModelSwitchDeps;
   readonly plan: PipeSpawnResult;
   readonly executable: string;
@@ -65,6 +73,7 @@ interface ControllerInput {
   onInterceptControl?(line: string): boolean;
   readonly openTurn?: SwitchOpenTurn | undefined;
   readonly stdoutRelay?: SwitchStdoutRelay | undefined;
+  readonly work?: SwitchWork | undefined;
   /** The seat's one permission-mode watch, where the launcher keeps one; its own otherwise. */
   readonly modes?: ModeWatch | undefined;
   /** The seat's one record of the model and effort accepted, where the launcher keeps one; its own otherwise. */
@@ -79,31 +88,6 @@ function newCancelScope(
     return crypto.randomUUID();
   }
   return undefined;
-}
-
-function watchChild(state: SwitchState, child: PipeChild): void {
-  void child.exited.then(
-    (exit) => {
-      const isRunning = (): boolean => child === state.current && !state.isSwitching;
-      const end = (): void => {
-        if (isRunning()) {
-          state.onTerminal?.();
-          state.finished.resolve(exit);
-        }
-      };
-      // A replacement that ends before it answers its switch is taken as refusing it.
-      if (isRunning() && !goBackOnEnd(state, end)) {
-        end();
-      }
-    },
-    (error: unknown) => {
-      state.deps.err(`seatd-pipe: child exit watch failed: ${describeError(error)}`);
-      if (child === state.current && !state.isSwitching) {
-        state.onTerminal?.();
-        state.finished.reject(error);
-      }
-    },
-  );
 }
 
 function sayNoSession(state: SwitchState, model: string): void {
@@ -153,6 +137,9 @@ function decideControl(state: SwitchState, line: string): ControlDecision | Prom
     state.openTurn?.onControlLine(line, true);
     state.modes.noteAsked(line, isAskedAgain);
     state.settings.noteAsked(line);
+    if (isStopLine(line)) {
+      leaveUnanswered(state);
+    }
     return stopHeldMessages(state, line) ?? "pass";
   }
   return routeModel(state, line, model, switchDecision);
@@ -274,8 +261,14 @@ function createModelSwitchController(input: ControllerInput): ModelSwitchControl
     firstLaunchSuffix: input.extraSuffix ?? [],
     isNoSessionSaid: false,
     failedExit: undefined,
+    passedOver: new Set(),
   };
+  input.work?.onChanged((): void => lookAgain(state));
   watchChild(state, firstChild);
+  return controllerOf(state);
+}
+
+function controllerOf(state: SwitchState): ModelSwitchController {
   return {
     relayOptions: relayOptionsOf(state),
     exited: state.finished.promise,
@@ -289,6 +282,7 @@ function createModelSwitchController(input: ControllerInput): ModelSwitchControl
       state.current.signal(signal);
     },
     allowSwaps: (): void => state.swapsAllowed.resolve(),
+    heldChange: (): string | undefined => heldChangeWords(state),
   };
 }
 

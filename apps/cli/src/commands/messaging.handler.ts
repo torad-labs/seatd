@@ -15,7 +15,7 @@ import { type Spinner, startSpinner } from "../cli/spinner.service.ts";
 import { deliveryRowWire, sendMessageWire } from "../cli/wire-json.policy.ts";
 import { deliveryMeaning } from "../views/delivery-meaning.policy.ts";
 import { deliveryBlock } from "../views/delivery-view.policy.ts";
-import { deliveredBlock, queuedBlock } from "../views/message-view.policy.ts";
+import { deliveredBlock, queuedBlock, withdrawnBlock } from "../views/message-view.policy.ts";
 
 /** The message's text, or why the command cannot send it. */
 type MessageTextOutcome = { readonly text: string } | { readonly failure: CliFailure };
@@ -237,6 +237,22 @@ export async function deliveryStatusCommand(
       viewOf({
         wire: deliveryRowWire(row),
         out: deliveryBlock(row, { look: context.report.looks.out, now: Date.now() }),
+      }),
+  });
+}
+
+/** `withdrawMessage`: takes back a message nothing was sent of yet. */
+export async function withdrawMessageCommand(
+  command: CommandOf<"withdrawMessage">,
+  context: CommandContext,
+): Promise<number> {
+  const outcome = await context.client.withdrawMessage(command.messageId);
+  return reportOutcome(context.report, {
+    outcome,
+    view: ({ messageId }: { readonly messageId: string }) =>
+      viewOf({
+        wire: { messageId, withdrawn: true },
+        out: withdrawnBlock(messageId, context.report.looks.out),
       }),
   });
 }

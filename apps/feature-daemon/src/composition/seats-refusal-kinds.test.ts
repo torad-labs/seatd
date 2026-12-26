@@ -132,7 +132,7 @@ describe("the occupancy a capacity refusal tells", () => {
     if (!adopted.ok) {
       throw new Error(adopted.error);
     }
-    await world.seats.spawn(spawnRequest(SEAT), adopted.value.external);
+    await world.seats.spawn(spawnRequest(SEAT), { external: adopted.value.external });
     expect(fieldsOf(world)).toEqual([{ kind: "capacityExhausted", requester: "gym", occupancy: "3/3" }]);
   });
 });

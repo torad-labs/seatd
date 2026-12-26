@@ -3,7 +3,7 @@ import {
   collapseWhitespace,
   DRAFT_IN_COMPOSER,
   DRAFT_IN_INPUT,
-  draftReasonOf,
+  draftWaitOf,
   failureKindOf,
   messageBody,
   normalizedHash,
@@ -32,44 +32,28 @@ test("normalizedHash is the normalized stamped text", () => {
   expect(normalizedHash("host:  first   second  ")).toBe("host: first second");
 });
 
-describe("the reason a message that found text in its seat's input fails with, and the kind it is named by", () => {
-  test("each place the text was read from has its own reason and kind, and every kind says nothing was pasted", () => {
-    const cases = [
-      ["box", "draft-in-input"],
-      ["composer", "draft-in-composer"],
-      ["screen", "screen-holds-text"],
+describe("what a message that found text in its seat's input waits for", () => {
+  test("is named by where the text was read, and an unknown place is the box, as the loop reads by default", () => {
+    expect(draftWaitOf("box")).toBe("draft-in-input");
+    expect(draftWaitOf(undefined)).toBe("draft-in-input");
+    expect(draftWaitOf("composer")).toBe("draft-in-composer");
+    expect(draftWaitOf("screen")).toBe("screen-holds-text");
+  });
+});
+
+describe("the kind a failed message is named by", () => {
+  test("every reason that sent the seat nothing has one", () => {
+    const kinds = [
+      [SCREEN_HOLDS_TEXT, "screen-holds-text"],
+      [DRAFT_IN_INPUT, "draft-in-input"],
+      [UNSTYLED_INPUT_BOX, "draft-in-input"],
+      [DRAFT_IN_COMPOSER, "draft-in-composer"],
+      [UNSTYLED_COMPOSER, "draft-in-composer"],
     ] as const;
-    for (const [input, kind] of cases) {
-      const reason = draftReasonOf(input);
+    for (const [reason, kind] of kinds) {
       expect(reason).toEndWith("nothing pasted");
       expect(failureKindOf(reason)).toBe(kind);
     }
-    expect(new Set(cases.map(([input]) => draftReasonOf(input))).size).toBe(cases.length);
-  });
-
-  test("a seat whose input kind is not known is read as the box, which is what the loop reads by default", () => {
-    expect(draftReasonOf(undefined)).toBe(DRAFT_IN_INPUT);
-    expect(draftReasonOf(undefined, { hasScreenStyles: true })).toBe(DRAFT_IN_INPUT);
-    expect(draftReasonOf(undefined, { hasScreenStyles: false })).toBe(UNSTYLED_INPUT_BOX);
-    expect(draftReasonOf(undefined, { hasScreenStyles: undefined })).toBe(DRAFT_IN_INPUT);
-  });
-
-  test("an unstyled screen says a suggestion and a draft look alike while keeping its failure kind", () => {
-    const cases = [
-      ["box", DRAFT_IN_INPUT, UNSTYLED_INPUT_BOX, "draft-in-input"],
-      ["composer", DRAFT_IN_COMPOSER, UNSTYLED_COMPOSER, "draft-in-composer"],
-    ] as const;
-    for (const [input, styledReason, unstyledReason, kind] of cases) {
-      expect(draftReasonOf(input, { hasScreenStyles: true })).toBe(styledReason);
-      expect(draftReasonOf(input, { hasScreenStyles: undefined })).toBe(styledReason);
-      expect(draftReasonOf(input, { hasScreenStyles: false })).toBe(unstyledReason);
-      expect(unstyledReason).toContain("no styles");
-      expect(unstyledReason).toContain("suggestion and a draft look alike");
-      expect(unstyledReason).toEndWith("nothing pasted");
-      expect(failureKindOf(unstyledReason)).toBe(kind);
-    }
-    expect(draftReasonOf("screen", { hasScreenStyles: false })).toBe(SCREEN_HOLDS_TEXT);
-    expect(draftReasonOf("screen", { hasScreenStyles: true })).toBe(SCREEN_HOLDS_TEXT);
   });
 
   test("a failure that may have typed something has no kind", () => {

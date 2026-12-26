@@ -55,7 +55,9 @@ test("only established generations emit activity and a pipe replacement changes 
   expect(subscription.ok).toBe(true);
   const pipeSeat = seatNamed("pipe-repl");
   const launch = world.features.seats.pipes.launch();
-  const spawnRequested = world.features.seats.spawn(grouped(pipeSeat, "workers"), { ...launch.external });
+  const spawnRequested = world.features.seats.spawn(grouped(pipeSeat, "workers"), {
+    external: launch.external,
+  });
   const plan = await launch.planned;
   expect(plan.seat).toBe(pipeSeat);
   await world.features.status.activityStateOf(pipeSeat);

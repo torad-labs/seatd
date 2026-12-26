@@ -97,7 +97,7 @@ test("a pipe seat with no scope, whose program exits on the hang-up its kill beg
   const world = createSeatWorld();
   const name = seatNamed("desk-1");
   const launch = world.seats.pipes.launch();
-  const spawning = world.seats.spawn(spawnRequest("desk-1"), launch.external);
+  const spawning = world.seats.spawn(spawnRequest("desk-1"), { external: launch.external });
   const { token } = await launch.planned;
   world.pids.run(PIPE_PID);
   world.seats.pipes.report(name, { token, event: { kind: "started", pid: PIPE_PID } });

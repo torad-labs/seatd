@@ -15,7 +15,11 @@ import {
   startCommand,
   undeclareCommand,
 } from "../commands/lifecycle.handler.ts";
-import { deliveryStatusCommand, sendMessageCommand } from "../commands/messaging.handler.ts";
+import {
+  deliveryStatusCommand,
+  sendMessageCommand,
+  withdrawMessageCommand,
+} from "../commands/messaging.handler.ts";
 import { renameCommand } from "../commands/rename.handler.ts";
 import { screenStateCommand } from "../commands/screen-state.handler.ts";
 import { sessionIdentityCommand } from "../commands/session-identity.handler.ts";
@@ -131,7 +135,15 @@ function runGroups(
 type MessagingCommand = Extract<
   ConnectedCommand,
   {
-    readonly name: "sendMessage" | "deliveryStatus" | "done" | "result" | "rename" | "setModel" | "setEffort";
+    readonly name:
+      | "sendMessage"
+      | "deliveryStatus"
+      | "withdrawMessage"
+      | "done"
+      | "result"
+      | "rename"
+      | "setModel"
+      | "setEffort";
   }
 >;
 
@@ -141,6 +153,8 @@ function runMessaging(command: MessagingCommand, context: CommandContext): Promi
       return sendMessageCommand(command, context);
     case "deliveryStatus":
       return deliveryStatusCommand(command, context);
+    case "withdrawMessage":
+      return withdrawMessageCommand(command, context);
     case "done":
       return doneCommand(command, context);
     case "result":
@@ -157,6 +171,7 @@ function runMessaging(command: MessagingCommand, context: CommandContext): Promi
 const MESSAGING_COMMANDS: ReadonlySet<ConnectedCommand["name"]> = new Set([
   "sendMessage",
   "deliveryStatus",
+  "withdrawMessage",
   "done",
   "result",
   "rename",

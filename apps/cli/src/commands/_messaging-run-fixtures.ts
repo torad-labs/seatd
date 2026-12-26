@@ -76,6 +76,7 @@ export const ACTUATED_RESULT: JsonObject = {
   lastCheck: null,
   route: "terminal",
   failureKind: null,
+  waitsFor: null,
 };
 
 export const ACTUATED_ROW: JsonValue = { ok: true, result: ACTUATED_RESULT };

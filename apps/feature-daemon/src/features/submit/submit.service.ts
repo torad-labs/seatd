@@ -1,5 +1,5 @@
 import type { Clock } from "#kernel/clock.port.ts";
-import { refusalEffect, type SeatInputRefused } from "#kernel/input-refusal.ts";
+import { isPassingRefusal, refusalEffect, type SeatInputRefused } from "#kernel/input-refusal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
@@ -8,6 +8,7 @@ import type { ScreenObserver } from "./screen-observer.port.ts";
 import type { SeatKeyboard } from "./seat-keyboard.port.ts";
 import { attemptOf, transitionSubmit } from "./submit.machine.ts";
 import type {
+  InputNotTaken,
   SeatClosing,
   SeatGone,
   SubmitEffect,
@@ -213,8 +214,6 @@ async function runLoop(
 /** A held turn can lose its screen or throw after writing. Neither proves the program missed the input. */
 type HeldTurnFailure =
   | Exclude<SubmitFailure, SeatInputRefused | SeatClosing>
-  /** The terminal took no key and the seat lives: nothing was typed, so a resend is safe. */
-  | { readonly kind: "inputNotTaken"; readonly reason: string }
   | { readonly kind: "actuationUncertain"; readonly attempts: number; readonly cause?: unknown };
 
 type HeldTurnResult = Result<SubmitReceipt, HeldTurnFailure>;
@@ -230,6 +229,7 @@ function heldFailureOf(failure: LoopFailure, attempts: number | undefined): Held
       return {
         kind: "inputNotTaken",
         reason: `the terminal took no key (${failure.reason}), so nothing was typed`,
+        ...(isPassingRefusal(failure.reason) && { wait: "terminal-unreachable" }),
       };
     }
     return { kind: "actuationUncertain", attempts: attempts ?? 0 };
@@ -256,13 +256,14 @@ export type { SubmitReceipt } from "./submit.types.ts";
 
 /**
  * The outcomes that are not a submit reply: the seat is gone, its live run recorded its Done and is ending, its
- * terminal refused a write while the seat lives (keys taken before that stay typed), or the text would break out of
- * paste mode.
+ * terminal refused a write while the seat lives (keys taken before that stay typed), its input took nothing, or the
+ * text would break out of paste mode.
  */
 export type SubmitFailure =
   | SeatGone
   | SeatClosing
   | SeatInputRefused
+  | InputNotTaken
   | { readonly kind: "pasteMarkerInText" };
 
 export interface SubmitService {

@@ -21,6 +21,14 @@ interface TerminalDeps {
   /** Told once a session's launcher has ended, and its terminal with it. */
   onEnded?(launchKey: string): void;
 }
+/** What reading a message's fate takes of the daemon. */
+interface TurnDeps extends Pick<ManagedDeps, "failureKindOf"> {
+  readonly features: {
+    readonly messaging: Pick<ManagedDeps["features"]["messaging"], "deliveryStatus">;
+    readonly seats: Summaries;
+  };
+  readonly io: Pick<ManagedDeps["io"], "terminalRules" | "terminalTurn">;
+}
 type Session = Pick<Registration, "seat" | "source" | "adapter" | "request">;
 
 const TERMINAL_ADAPTER = "terminal";
@@ -120,17 +128,22 @@ function unbound(reason: string): TerminalTurnReading {
   return { ...UNREAD, state: "unbound", reason };
 }
 
-/** Whether no key of a failed message reached the terminal, so that offering it again says nothing twice. */
-function isUntyped(deps: ManagedDeps, sent: StoredDelivery): boolean {
+/**
+ * Whether no key of a failed message reached the terminal, so that offering it again says nothing twice. A message
+ * somebody withdrew is not to be offered again.
+ */
+function isUntyped(deps: TurnDeps, sent: StoredDelivery): boolean {
   const { failureKind, failureReason, holdReason } = sent;
+  // Earlier daemons failed a message held for a dialog with the hold as its reason. Their stored rows are still read.
   if (holdReason !== undefined && failureReason === holdReason) {
     return true;
   }
-  return (failureKind ?? deps.failureKindOf(failureReason)) !== null;
+  const kind = failureKind ?? deps.failureKindOf(failureReason);
+  return kind !== null && kind !== "withdrawn";
 }
 
 /** What became of one message sent to a terminal seat. `unbound`: no record will ever say, so nothing may be claimed. */
-function terminalTurn(deps: ManagedDeps, messageId: string): TerminalTurnReading {
+function terminalTurn(deps: TurnDeps, messageId: string): TerminalTurnReading {
   const { messaging, seats } = deps.features;
   const sent = messaging.deliveryStatus(messageId);
   if (sent === undefined) {

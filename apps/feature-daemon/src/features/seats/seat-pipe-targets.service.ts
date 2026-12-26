@@ -1,9 +1,10 @@
 import type { PipeTarget } from "#kernel/pipe-target.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type {
+  BeginningOptions,
+  EndedOptions,
   PipeTargetLookup,
   PipeTargetSnapshot,
-  ReplacementOptions,
   TargetLookupOptions,
 } from "./seat-pipe-input.types.ts";
 import type { TargetAsk, TargetState } from "./seat-pipe-targets.policy.ts";
@@ -30,9 +31,9 @@ interface TargetBook {
   lookup(seat: SeatName, token: string | undefined, options: TargetLookupOptions): PipeTargetLookup;
   isPending(seat: SeatName, token: string | undefined): boolean;
   pendingSince(seat: SeatName, token: string | undefined): number | undefined;
-  adoptedReplace(seat: SeatName, token: string, options: ReplacementOptions): void;
-  beganReplace(seat: SeatName, token: string, options: ReplacementOptions): void;
-  endedReplace(seat: SeatName, token: string, options: ReplacementOptions): void;
+  adoptedReplace(seat: SeatName, token: string, options: EndedOptions): void;
+  beganReplace(seat: SeatName, token: string, options: BeginningOptions): void;
+  endedReplace(seat: SeatName, token: string, options: EndedOptions): void;
   clearedReplace(seat: SeatName, token: string): void;
 }
 
@@ -65,12 +66,12 @@ function createTargetBook(now: () => number): TargetBook {
     isPending: (seat: SeatName, token: string | undefined): boolean => isPendingIn(stateOf(seat, token)),
     pendingSince: (seat: SeatName, token: string | undefined): number | undefined =>
       pendingSinceIn(stateOf(seat, token)),
-    adoptedReplace: (seat: SeatName, token: string, options: ReplacementOptions): void =>
-      adoptedReplaceIn(stateFor(seat, token), options.replacement, now()),
-    beganReplace: (seat: SeatName, token: string, options: ReplacementOptions): void =>
-      beganReplaceIn(stateFor(seat, token), options.replacement, now()),
-    endedReplace: (seat: SeatName, token: string, options: ReplacementOptions): void =>
-      endedReplaceIn(stateFor(seat, token), options.replacement, now()),
+    adoptedReplace: (seat: SeatName, token: string, options: EndedOptions): void =>
+      adoptedReplaceIn(stateFor(seat, token), options, now()),
+    beganReplace: (seat: SeatName, token: string, options: BeginningOptions): void =>
+      beganReplaceIn(stateFor(seat, token), options, now()),
+    endedReplace: (seat: SeatName, token: string, options: EndedOptions): void =>
+      endedReplaceIn(stateFor(seat, token), options, now()),
     clearedReplace: (seat: SeatName, token: string): void => {
       const state = stateOf(seat, token);
       if (state !== undefined) {

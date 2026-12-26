@@ -11,6 +11,7 @@ import {
 import { awaitAnswer } from "./pipe-model-switch-answer.service.ts";
 import {
   abortIfSignalled,
+  beginReplacing,
   inSwap,
   isFreshSessionFor,
   nextLaunchOf,
@@ -174,7 +175,8 @@ async function commitChild(
     committed.onTakenOver?.();
   }
   committed.watch(child);
-  await tellDaemon(state, { kind: "replaced", pid: child.pid });
+  const { conversationSince = 0 } = state.registration;
+  await tellDaemon(state, { kind: "replaced", pid: child.pid, conversationSince });
   return { sink: input, isRolledBack: committed.isRolledBack, replayable };
 }
 
@@ -279,8 +281,7 @@ async function goBack(
   previous: PreviousProgram,
 ): Promise<SwapResult> {
   return await inSwap(state, async () => {
-    await abortIfSignalled(state);
-    await tellDaemon(state, { kind: "replacing" });
+    await beginReplacing(state, request.cause);
     await stopOutgoingChild(state.deps, state.current);
     // What the replacement accepted, said or left unanswered counts for the program started again.
     state.modes.carry();
@@ -298,8 +299,7 @@ async function goBack(
 async function executeModelSwap(state: SwitchState, request: SwapRequest): Promise<SwapResult> {
   const previousSwitch = state.activeSwitch;
   return await inSwap(state, async () => {
-    await abortIfSignalled(state);
-    await tellDaemon(state, { kind: "replacing" });
+    await beginReplacing(state, request.cause);
     const oldExit = await stopOutgoingChild(state.deps, state.current);
     await abortIfSignalled(state);
     await releaseStoppedScope(state);

@@ -126,6 +126,7 @@ function buildCommand(name: BuiltName, tokens: CommandTokens, cwd: string): Resu
     case "sessionClear":
       return ok(buildSessionIdentityCommand(name, tokens));
     case "deliveryStatus":
+    case "withdrawMessage":
       return ok({ name, messageId: first });
     case "bypassOnFirstLaunch":
       return ok({ name, sessionId: first });
@@ -226,6 +227,7 @@ type ParsedCommand =
   | DoneCommand
   | ResultCommand
   | { readonly name: "deliveryStatus"; readonly messageId: string }
+  | { readonly name: "withdrawMessage"; readonly messageId: string }
   | { readonly name: "status"; readonly seat: string }
   | { readonly name: "seatInfo"; readonly seat: string }
   | ScreenStateCommand

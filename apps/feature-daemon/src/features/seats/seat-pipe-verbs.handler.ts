@@ -161,7 +161,10 @@ async function runPipeSpawn(context: PipeContext, args: PipeSpawnArguments): Pro
   if (!("external" in launch.value)) {
     return { kind: "reply", result: planResult(launch.value, NOT_BYPASSED) };
   }
-  const spawning = seats.spawn(request.value, { ...launch.value.external, hostSession: args.hostSession });
+  const spawning = seats.spawn(request.value, {
+    external: { ...launch.value.external, hostSession: args.hostSession },
+    connectionLost: context.connectionLost,
+  });
   if (args.adopt !== undefined) {
     // The process runs already, so the seat is up once the spawn answers.
     const spawned = await spawning;
@@ -271,6 +274,10 @@ export function pipeVerbs(features: PipeVerbPorts): PipeVerbs {
         !isRegisteringHeld(ports.seats.pipes, args),
     }),
     pipeReport: handlerOf(features, { run: runPipeReport }),
-    pipeInput: handlerOf(features, { run: runPipeInput }),
+    pipeInput: handlerOf(features, {
+      run: runPipeInput,
+      endsHandedWork: ({ written, unwritten, controlResult }: PipeInputArguments): boolean =>
+        written !== undefined || unwritten !== undefined || controlResult !== undefined,
+    }),
   };
 }

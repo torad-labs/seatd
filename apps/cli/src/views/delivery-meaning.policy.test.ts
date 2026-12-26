@@ -11,6 +11,7 @@ function meaningOf(input: Partial<Facts> & Pick<Facts, "state">): {
     attempts: 0,
     route: "terminal",
     failureKind: "unknown",
+    waitsFor: "unknown",
     recipient: "worker-1",
     ...input,
   });
@@ -90,6 +91,37 @@ describe("a message that was not typed", () => {
   });
 });
 
+describe("a message that waits", () => {
+  test("says nothing was sent, that it goes by itself, and never to send it again", () => {
+    for (const waitsFor of [
+      "modal-held",
+      "draft-in-input",
+      "draft-in-composer",
+      "input-not-shown",
+      "terminal-unreachable",
+    ]) {
+      const { means, next } = meaningOf({ state: "queued", waitsFor });
+      expect(means, waitsFor).toContain("nothing was sent, and the message goes by itself");
+      expect(`${means} ${next}`, waitsFor).not.toContain("again");
+    }
+    for (const waitsFor of ["launcher-busy", "launcher-not-asking"]) {
+      const { means, next } = meaningOf({ state: "queued", route: "pipe", waitsFor });
+      expect(means, waitsFor).toContain("nothing was sent");
+      expect(next, waitsFor).toBe("");
+    }
+    expect(meaningOf({ state: "actuating", waitsFor: "modal-held" }).means).toContain("dialog");
+    expect(meaningOf({ state: "queued", waitsFor: "draft-in-input" }).next).toContain(
+      "seatd submit-draft worker-1",
+    );
+  });
+
+  test("a screen with no known input says the message fails if its text stays, and how to type instead", () => {
+    const { means, next } = meaningOf({ state: "queued", waitsFor: "screen-holds-text" });
+    expect(means).toContain("fails if the text stays");
+    expect(next).toContain("seatd type worker-1");
+  });
+});
+
 describe("why a message failed", () => {
   test("only a real input draft offers submit-draft; text in a composer or an unrecognized input is left alone", () => {
     const input = meaningOf({ state: "failed", failureKind: "draft-in-input" });
@@ -110,6 +142,12 @@ describe("why a message failed", () => {
     expect(means).not.toContain("draft");
     expect(next).toContain("seatd type worker-1");
     expect(next).not.toContain("submit-draft");
+  });
+
+  test("a message somebody took back is said to be over, and nobody is told to send it again", () => {
+    const { means, next } = meaningOf({ state: "failed", route: "pipe", failureKind: "withdrawn" });
+    expect(means).toContain("taken back before anything of it was sent");
+    expect(`${means} ${next}`).not.toContain("again");
   });
 
   test("a launcher not asking or an input not shown makes another send safe", () => {

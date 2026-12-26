@@ -113,6 +113,7 @@ function attachRelayedProgram(deps: PipeRunDeps, input: RelayedInput): RelayedPr
       stdout: facade.stdout,
       openTurn: facade.openTurn,
       questions: facade.questions,
+      heldChange: program.heldChange,
     });
   }
   return {

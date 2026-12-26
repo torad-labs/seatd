@@ -66,7 +66,7 @@ export function readingOf(count: CapacityCount, waiters: number): CapacityReadin
  * spawns. A draining or quiesced daemon refuses every spawn, so no slot it frees is one a waiter could take.
  */
 export function isAdmissibleNow(core: SeatCore, count: CapacityCount): boolean {
-  return !(core.isDraining || core.isCapacityWaitClosed) && isCapacityOpen(count);
+  return !(core.isDraining || core.quiesced.signal.aborted) && isCapacityOpen(count);
 }
 
 /**

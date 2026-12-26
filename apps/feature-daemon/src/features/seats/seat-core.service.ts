@@ -91,6 +91,13 @@ export interface SeatRuntime {
 
 export type Admission = Result<{ readonly runtime: SeatRuntime }, SpawnFailure>;
 
+/** A launch from its call to its answer. */
+export interface LaunchAttempt {
+  readonly answered: Promise<unknown>;
+  /** Aborted by a stop asked for while the launch is to follow the seat's current generation. */
+  readonly stop: AbortController;
+}
+
 /** An episode's terminal stamp as the service decided it, kept until its write lands. */
 export interface DecidedStamp {
   readonly seat: SeatName;
@@ -131,8 +138,10 @@ export interface SeatCore {
    * (17-evaluation-layer.md section 4).
    */
   readonly winningEnds: Map<EpisodeId, EpisodeEnd>;
-  /** Every spawn not yet answered, by seat: what `awaitSpawns` waits on. */
-  readonly spawnsInFlight: Map<SeatName, Set<Promise<unknown>>>;
+  /** Every launch not yet answered, by the name it was asked for: what `awaitSpawns` waits on. */
+  readonly spawnsInFlight: Map<SeatName, Set<LaunchAttempt>>;
+  /** Aborted once no spawn is taken any more, at the quiesce or a handover: it ends every wait that would hold either. */
+  readonly quiesced: AbortController;
   /** The last survivors a scan that answered found. A failed scan leaves them standing. */
   survivors: readonly ScopeName[];
   /**
@@ -163,8 +172,6 @@ export interface SeatCore {
   isCapacityAskDue: boolean;
   /** When the host last answered the callers' question, on the monotonic clock; an arrival within a period reuses it. */
   capacityAnsweredAtMs: number | undefined;
-  /** Set at the quiesce: every caller waiting for a slot is answered `quiesced`, held or arriving. */
-  isCapacityWaitClosed: boolean;
   isDraining: boolean;
   /**
    * Whether the drain under way hands the seats to the terminal holder for the next daemon instead
@@ -210,7 +217,8 @@ export function createSeatCore(deps: SeatServiceDeps): SeatCore {
     settleWaiters: new Set<() => void>(),
     pendingStamps: new Map<EpisodeId, DecidedStamp>(),
     winningEnds: new Map<EpisodeId, EpisodeEnd>(),
-    spawnsInFlight: new Map<SeatName, Set<Promise<unknown>>>(),
+    spawnsInFlight: new Map<SeatName, Set<LaunchAttempt>>(),
+    quiesced: new AbortController(),
     survivors: [],
     isSurvivorSetKnown: false,
     survivorScan: undefined,
@@ -220,7 +228,6 @@ export function createSeatCore(deps: SeatServiceDeps): SeatCore {
     capacityAsk: undefined,
     isCapacityAskDue: false,
     capacityAnsweredAtMs: undefined,
-    isCapacityWaitClosed: false,
     isDraining: false,
     isHandingOver: false,
     stampRetry: undefined,

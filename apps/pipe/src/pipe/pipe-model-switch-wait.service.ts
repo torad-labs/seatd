@@ -23,25 +23,24 @@ function behindSwap(state: Pick<WaitState, "waitingSwap">, line: string): Later 
   return undefined;
 }
 
-/** A lone active turn may be interrupted. A switch waiting for queued work leaves the relay free for controls. */
-function afterQueuedTurns(state: SwitchState, line: string): Later | "consume" | undefined {
+/**
+ * What a model switch waits for before the program is replaced. A lone active turn may be interrupted, unless the
+ * switch may not. A switch waiting for queued work leaves the relay free for controls.
+ */
+function afterQueuedTurns(
+  state: SwitchState,
+  line: string,
+  { canInterrupt }: { readonly canInterrupt: boolean },
+): Later | undefined {
   if (state.activeSwitch !== undefined && state.stdoutRelay !== undefined) {
     const drain = state.waitingSwap?.drain;
     if (drain === undefined) {
-      return askForDrain(state, line, SWITCH_RUNS_FIRST, true);
+      return askForDrain(state, line, SWITCH_RUNS_FIRST, canInterrupt);
     }
-    if (drain.boundary === "unconfirmed") {
-      state.openTurn?.rejectControl(
-        line,
-        "The model was not changed: the running program did not confirm it was safe to stop.",
-      );
-      finishSwapWait(state, line);
-      return "consume";
-    }
-    if (drain.boundary === "drained") {
-      state.openTurn?.confirmDrained();
-    }
-    return undefined;
+    return afterDrain(state, drain.boundary);
+  }
+  if (!canInterrupt) {
+    return untilStill(state, line);
   }
   const watch = state.openTurn;
   if (watch === undefined || !watch.isTurnOpen()) {
@@ -55,19 +54,56 @@ function afterQueuedTurns(state: SwitchState, line: string): Later | "consume" |
 }
 
 /**
+ * Waits for a plain program to run no turn. One whose background work has just ended begins a turn by itself to say
+ * so, which it has done once it answers something asked after that.
+ */
+function untilStill(state: SwitchState, line: string): Later | undefined {
+  const { openTurn, waitingSwap } = state;
+  if (waitingSwap === undefined) {
+    const answered = Promise.withResolvers<void>();
+    state.waitingSwap = { line, reason: SWITCH_RUNS_FIRST, done: Promise.withResolvers<void>() };
+    return { ...askWhatIsRead(state, answered.resolve), later: answered.promise };
+  }
+  if (openTurn?.isTurnOpen() === true || openTurn?.hasTurnStarted() === true) {
+    return { later: openTurn.waitUntilStill() };
+  }
+  return undefined;
+}
+
+/**
+ * What a replacement still waits for once the translator answered the drain request. One that cannot confirm, such as
+ * an older or external translator, answers the same each time, so it is replaced as plain Claude is: once the launcher
+ * itself has read the end of every turn it was given.
+ */
+function afterDrain(state: Pick<SwitchState, "openTurn">, boundary: Boundary): Later | undefined {
+  const watch = state.openTurn;
+  if (boundary === "drained") {
+    watch?.confirmDrained();
+  } else if (boundary === "unconfirmed" && watch?.isTurnOpen() === true) {
+    return { later: watch.waitUntilIdle() };
+  }
+  return undefined;
+}
+
+/**
  * A message can be over without the launcher having seen its echo or its result, and nothing more would come of it.
  * So the program is asked something harmless: it answers in the order it reads, and once it has, whatever was written
  * before is either still running or over.
  */
-function askWhatIsRead(state: Pick<SwitchState, "stdoutRelay" | "openTurn">): {
-  readonly inquiry?: Uint8Array;
-} {
+function askWhatIsRead(
+  state: Pick<SwitchState, "stdoutRelay" | "openTurn">,
+  onAnswered?: () => void,
+): { readonly inquiry?: Uint8Array } {
   const { stdoutRelay, openTurn } = state;
   if (stdoutRelay === undefined || openTurn === undefined) {
     return {};
   }
   const id = crypto.randomUUID();
-  stdoutRelay.absorbResponse(id, openTurn.onceRead());
+  const noteRead = openTurn.onceRead();
+  stdoutRelay.absorbResponse(id, () => {
+    noteRead();
+    onAnswered?.();
+  });
   const line = `{"type":"control_request","request_id":"${id}","request":{"subtype":"cancel_async_message","message_uuid":"${crypto.randomUUID()}"}}\n`;
   return { inquiry: new TextEncoder().encode(line) };
 }
@@ -82,7 +118,9 @@ function askForDrain(
   const id = crypto.randomUUID();
   const reply = Promise.withResolvers<void>();
   const drain: { boundary: Boundary; cancel(): void } = { boundary: "unconfirmed", cancel: reply.resolve };
-  state.waitingSwap = { line, reason, done: Promise.withResolvers<void>(), drain };
+  // A clear that waited for the program's work keeps the lines held behind it.
+  const done = state.waitingSwap?.done ?? Promise.withResolvers<void>();
+  state.waitingSwap = { line, reason, done, drain };
   state.stdoutRelay?.absorbResponse(id, (answer: string): void => {
     drain.boundary = boundaryOf(answer);
     reply.resolve();
@@ -156,4 +194,4 @@ function stopHeldMessages(state: WaitState, line: string): ControlDecision | und
 }
 
 export type { WaitState };
-export { afterQueuedTurns, askForDrain, behindSwap, finishSwapWait, stopHeldMessages };
+export { afterDrain, afterQueuedTurns, askForDrain, behindSwap, finishSwapWait, stopHeldMessages };

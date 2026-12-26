@@ -166,6 +166,7 @@ export function deliveryRowWire(row: DeliveryStatusResult): JsonObject {
     lastCheck: orNull(row.lastCheck),
     route: namedOrNull(row.route),
     failureKind: namedOrNull(row.failureKind),
+    waitsFor: namedOrNull(row.waitsFor),
   };
 }
 

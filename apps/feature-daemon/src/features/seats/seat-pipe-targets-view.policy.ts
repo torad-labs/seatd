@@ -11,6 +11,7 @@ function newTargetState(token: string): TargetState {
   return {
     token,
     generation: 0,
+    conversationSince: 0,
     freshGeneration: undefined,
     hasReplaced: false,
     isReplacing: false,
@@ -27,13 +28,20 @@ function newTargetState(token: string): TargetState {
 function lookupIn(state: TargetState | undefined, generation: number): PipeTargetLookup {
   if (state === undefined) {
     if (generation === 0) {
-      return { kind: "target", target: undefined };
+      return { kind: "target", target: undefined, generation };
     }
+    return { kind: "waiting" };
+  }
+  if (generation < state.generation && generation >= state.conversationSince) {
+    return lookupIn(state, state.generation);
+  }
+  if (generation < state.generation && state.isReplacing) {
+    // A clear that cannot start its program goes back to the conversation, and only the end of the replacement says so.
     return { kind: "waiting" };
   }
   const fresh = state.freshTargets.get(generation);
   if (fresh !== undefined) {
-    return { kind: "target", target: fresh };
+    return { kind: "target", target: fresh, generation };
   }
   if (generation > state.generation) {
     return { kind: "waiting" };
@@ -42,7 +50,7 @@ function lookupIn(state: TargetState | undefined, generation: number): PipeTarge
     if (state.isAwaitingFresh) {
       return { kind: "waiting" };
     }
-    return { kind: "target", target: state.lastTarget };
+    return { kind: "target", target: state.lastTarget, generation };
   }
   return { kind: "gone" };
 }

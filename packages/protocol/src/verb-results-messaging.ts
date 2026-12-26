@@ -47,6 +47,7 @@ type DeliveryProgress = Pick<
   | "lastCheck"
   | "route"
   | "failureKind"
+  | "waitsFor"
 >;
 
 function readDeliveryIdentity(result: JsonObject): ParseResult<DeliveryIdentity> {
@@ -128,6 +129,7 @@ function readDeliveryProgress(result: JsonObject): ParseResult<DeliveryProgress>
     lastCheck: lastCheck.value,
     route: memberOrUnknown(result, "route", { members: DELIVERY_ROUTES }),
     failureKind: memberOrUnknown(result, "failureKind", { members: DELIVERY_FAILURE_KINDS }),
+    waitsFor: memberOrUnknown(result, "waitsFor", { members: DELIVERY_WAITS }),
   });
 }
 
@@ -178,12 +180,11 @@ export const DELIVERY_ROUTES = ["terminal", "channel", "pipe"] as const;
 export type DeliveryRoute = OrUnknown<(typeof DELIVERY_ROUTES)[number]>;
 
 /**
- * The failures after which the daemon knows it sent the seat nothing. What it reads as the seat's input held text when
- * the wait for it began and still held text when it ended, and that text was left as it was: the input box its
- * profile names (`draft-in-input`), the composer of a program that draws no box (`draft-in-composer`), or the whole
- * screen of a program with neither (`screen-holds-text`). Or the input was not drawn at the message's turn, or was
- * not drawn on any look the daemon had of it. Or a pipe seat's launcher was not asking for input when the turn was
- * offered (`launcher-not-asking`), so nothing of the line was handed over.
+ * The failures after which the daemon knows it sent the seat nothing. The whole screen of a program with no input box
+ * or composer in its profile kept its text (`screen-holds-text`), or a pipe seat's launcher asked for no input for as
+ * long as the message waited (`launcher-not-asking`), or its sender or the host took it back (`withdrawn`). The others
+ * are from an earlier daemon, which failed a message whose input held text (`draft-in-input`, `draft-in-composer`) or
+ * was not drawn (`input-hidden`, `input-not-shown`) where a message now waits.
  */
 export const DELIVERY_FAILURE_KINDS = [
   "draft-in-input",
@@ -192,6 +193,7 @@ export const DELIVERY_FAILURE_KINDS = [
   "input-hidden",
   "input-not-shown",
   "launcher-not-asking",
+  "withdrawn",
 ] as const;
 
 /**
@@ -199,6 +201,29 @@ export const DELIVERY_FAILURE_KINDS = [
  * something, or a daemon built before the field. Only a named kind is ground for saying nothing was sent.
  */
 export type DeliveryFailureKind = OrUnknown<(typeof DELIVERY_FAILURE_KINDS)[number]>;
+
+/**
+ * What a message the daemon has not sent yet waits for, with nothing typed or handed over meanwhile. It goes by itself
+ * once a dialog closes (`modal-held`, or `modal-probe-failed` while the screen cannot be read), the text in the seat's
+ * input goes (`draft-in-input`, `draft-in-composer`, `screen-holds-text`), the input is drawn (`input-not-shown`), the
+ * seat's launcher can take it (`launcher-busy`, `launcher-not-asking`, `seat-reconnecting`), or the holder of the seat's
+ * terminal can be reached (`terminal-unreachable`).
+ */
+export const DELIVERY_WAITS = [
+  "modal-held",
+  "modal-probe-failed",
+  "draft-in-input",
+  "draft-in-composer",
+  "screen-holds-text",
+  "input-not-shown",
+  "launcher-busy",
+  "launcher-not-asking",
+  "seat-reconnecting",
+  "terminal-unreachable",
+] as const;
+
+/** One of these, or `"unknown"`: the message waits only its turn, was sent or is settled, or the daemon is older. */
+export type DeliveryWait = OrUnknown<(typeof DELIVERY_WAITS)[number]>;
 
 /** One outbox row (§4.1), in the wire's camelCase. Times are the daemon's wall milliseconds. */
 export interface DeliveryStatusResult {
@@ -225,6 +250,7 @@ export interface DeliveryStatusResult {
   readonly lastCheck: DeliveryCheck | undefined;
   readonly route: DeliveryRoute;
   readonly failureKind: DeliveryFailureKind;
+  readonly waitsFor: DeliveryWait;
 }
 
 export function readSendMessageResult(result: JsonValue): ParseResult<SendMessageResult> {

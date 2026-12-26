@@ -30,13 +30,15 @@ interface StdoutRelay {
   sessionId(): string | undefined;
   takeSessionIdSaid(): SessionIdSaid | undefined;
   takeModeSaid(): string | undefined;
-  /** The program whose stream is read has been replaced: it says no more of the session's mode while it drains. */
-  endModeSaid(): void;
+  /** What the running program goes on running beside its turns, by id, as the person is told it. */
+  runningWork(): ReadonlyMap<string, string>;
+  /** The program whose stream is read has been replaced: what it says of its mode and its work counts no more. */
+  endProgramSaid(): void;
 }
 
 type SwitchStdoutRelay = Pick<
   StdoutRelay,
-  "sessionId" | "takeSessionIdSaid" | "takeModeSaid" | "endModeSaid" | "absorbResponse" | "insertLine"
+  "sessionId" | "takeSessionIdSaid" | "takeModeSaid" | "endProgramSaid" | "absorbResponse" | "insertLine"
 >;
 
 /** Where the program's input goes: its standard input's write end. A write rejects once the program closed it. */

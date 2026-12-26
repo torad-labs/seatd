@@ -1,4 +1,3 @@
-import { DELIVERY_FAILURE_KINDS } from "@seatd/protocol/verb-results-messaging";
 import type {
   DeliveryCheck,
   DeliveryClaim,
@@ -55,6 +54,14 @@ const DELIVERY_CHECKS: readonly DeliveryCheck[] = [
   "no-new-match",
   "claims-unreadable",
 ];
+const FAILURE_KINDS: readonly StoredFailureKind[] = [
+  "draft-in-input",
+  "draft-in-composer",
+  "screen-holds-text",
+  "input-hidden",
+  "input-not-shown",
+  "launcher-not-asking",
+];
 
 function isDeliveryState(value: string): value is DeliveryStateKind {
   return DELIVERY_STATES.some((state) => state === value);
@@ -107,7 +114,7 @@ function readDeliveryChoice(row: DeliveryRow): "terminal" | "channel" | undefine
 }
 
 function readFailureKind(messageId: string, value: string): StoredFailureKind {
-  const found = DELIVERY_FAILURE_KINDS.find((kind) => kind === value);
+  const found = FAILURE_KINDS.find((kind) => kind === value);
   if (found === undefined) {
     throw new Error(`delivery ${messageId} has an unknown failure_kind: ${value}`);
   }

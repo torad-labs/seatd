@@ -152,7 +152,7 @@ test("a killed pipe seat in no scope has the program its launcher starts next ki
   const lives = createProcessSignalsMemory();
   const world = createSeatWorld({ lives });
   const launch = world.seats.pipes.launch();
-  const spawning = world.seats.spawn(spawnRequest(SEAT), launch.external);
+  const spawning = world.seats.spawn(spawnRequest(SEAT), { external: launch.external });
   const { token } = await launch.planned;
   world.pids.run(CALLER_PID);
   world.seats.pipes.report(SEAT, { token, event: { kind: "started", pid: CALLER_PID } });
@@ -224,12 +224,12 @@ describe("a killed pipe seat whose program is found ended while its scope is bei
     world.scopes.failNextStops(1);
     await stop.answer();
     await killed;
-    expect((await world.seats.spawn(spawnRequest(SEAT))).ok).toBe(false);
+    const again = world.seats.spawn(spawnRequest(SEAT));
     await runStopRetries(world, 2);
+    expect((await again).ok).toBe(true);
     expect(seat.isRunning(NEXT_PID)).toBe(false);
-    expect(world.scopes.running).toEqual([]);
+    expect(world.scopes.running).not.toContain(pipe.scope);
     expect(world.stampOf(pipe.spawned.episode)?.reason).toBe("killed");
-    await world.spawned(spawnRequest(SEAT));
   });
 
   test("ends what the next program started too, though both have left the scope", async () => {

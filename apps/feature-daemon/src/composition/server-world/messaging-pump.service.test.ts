@@ -20,7 +20,7 @@ const BACKOFF_MS: readonly number[] = [
   CEILING_MS,
 ];
 
-test("a slow paste holds the next cycle, and shutdown waits for the last paste", async () => {
+test("a slow paste holds back its own seat alone, and shutdown waits for every paste begun", async () => {
   const world = await createMessagingWorld(["builder-a", "builder-b"]);
   // Advance only the scheduler: do not time out the terminal's held echo.
   const clock = createManualClock();
@@ -36,30 +36,28 @@ test("a slow paste holds the next cycle, and shutdown waits for the last paste",
   pump.arm();
   clock.advance(INTERVAL_MS);
   await settle();
-  const second = accepted(world.messaging, { recipient: "builder-b", text: "ok" });
-  clock.advance(INTERVAL_MS * 2);
-  await settle();
-  expect(pastes(world)).toEqual(["builder-a: host: hi"]);
-  releaseA();
-  await pump.settled();
-  expect(world.outbox.get(first.messageId)?.state).toBe("confirmed");
+  const behind = accepted(world.messaging, { recipient: "builder-a", text: "later" });
+  const other = accepted(world.messaging, { recipient: "builder-b", text: "ok" });
   clock.advance(INTERVAL_MS - 1);
   await settle();
-  expect(world.outbox.get(second.messageId)?.state).toBe("queued");
+  expect(pastes(world)).toEqual(["builder-a: host: hi"]);
   clock.advance(1);
   await settle();
   expect(pastes(world)).toEqual(["builder-a: host: hi", "builder-b: host: ok"]);
+  expect(world.outbox.get(behind.messageId)?.state).toBe("queued");
 
   pump.stop();
   let stopped = false;
   const shutdown = pump.settled().then(() => {
     stopped = true;
   });
-  await settle();
-  expect(stopped).toBe(false);
   releaseB();
+  await settle();
+  expect(world.outbox.get(other.messageId)?.state).toBe("confirmed");
+  expect(stopped).toBe(false);
+  releaseA();
   await shutdown;
-  expect(world.outbox.get(second.messageId)?.state).toBe("confirmed");
+  expect(world.outbox.get(first.messageId)?.state).toBe("confirmed");
   expect(clock.pendingTimers).toBe(0);
 });
 

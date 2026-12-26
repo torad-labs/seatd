@@ -14,11 +14,14 @@ export interface PipeTargetSnapshot {
   readonly isPending: boolean;
 }
 
-/** What a replacement generation's target is now: ready, still awaited, or gone before a child named it. */
+/**
+ * What a replacement generation's target is now: ready, still awaited, or gone before a child named it. `generation` is
+ * the one that answers, a later one than asked for while the conversation went on through every replacement since.
+ */
 export type PipeTargetLookup =
   | { readonly kind: "waiting" }
   | { readonly kind: "gone" }
-  | { readonly kind: "target"; readonly target: PipeTarget | undefined };
+  | { readonly kind: "target"; readonly target: PipeTarget | undefined; readonly generation: number };
 
 export interface PipeSession {
   /** The current launcher has asked for relayed input. */
@@ -80,16 +83,26 @@ export interface PipeMessageLine {
   readonly target?: PipeTarget | undefined;
 }
 
+/** What a line no launcher took yet waits for. */
+export type PipeLineWait = "launcher-busy" | "launcher-not-asking";
+
 /**
  * What became of a line. `written`: the launcher wrote it; `unconfirmed`: it was handed over and the launcher never
  * said, so it may have gone; both carry how long the program takes to show what it did with a line, and how long its
  * words must wait untaken in the program's queue before they count as queued mid-turn. `notTaken`: no
- * launcher took it, so nothing reached the program. `noLine`: the program's profile names no such line.
+ * launcher took it, so nothing reached the program; with `wait`, the same line may go in later, and the wait says what
+ * for (`launcher-busy`, `launcher-not-asking`). `noLine`: the program's profile names no such line.
  */
 export type PipeWrite =
   | { readonly kind: "written"; readonly settleMs: number; readonly queuedAfterMs: number }
   | { readonly kind: "unconfirmed"; readonly settleMs: number; readonly queuedAfterMs: number }
-  | { readonly kind: "notTaken"; readonly reason: string }
+  | {
+      readonly kind: "notTaken";
+      readonly reason: string;
+      readonly wait?: PipeLineWait | undefined;
+      /** The launcher gave the line back until what runs before it is through, so it goes in after that. */
+      readonly isHandedBack?: true | undefined;
+    }
   | { readonly kind: "noLine" };
 
 /**

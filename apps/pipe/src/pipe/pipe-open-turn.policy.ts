@@ -254,7 +254,7 @@ interface AnonymousInput {
   readonly signature: bigint | undefined;
 }
 
-type InputKey = string | AnonymousInput | symbol;
+type InputKey = string | AnonymousInput;
 
 function signatureOf(frame: Readonly<Record<string, unknown>> | undefined): bigint | undefined {
   if (frame?.message === undefined) {

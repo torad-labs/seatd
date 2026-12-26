@@ -30,6 +30,9 @@ function fromActuating(state: DeliveryState, event: DeliveryEvent): DeliveryTran
   if (event.kind === "actuationUncertain") {
     return { state: { kind: "unverifiable" }, effects: [] };
   }
+  if (event.kind === "actuationDeferred") {
+    return { state: { kind: "queued" }, effects: [] };
+  }
   if (event.kind === "actuationOk") {
     return { state: { kind: "actuated" }, effects: [] };
   }

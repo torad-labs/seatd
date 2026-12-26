@@ -35,6 +35,7 @@ function rowIn(state: DeliveryState): DeliveryStatusResult {
     lastCheck: undefined,
     route: "terminal",
     failureKind: "unknown",
+    waitsFor: "unknown",
   };
 }
 

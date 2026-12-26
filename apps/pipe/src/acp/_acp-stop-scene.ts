@@ -174,13 +174,30 @@ async function conversationOf(session: Session): Promise<string> {
   return stringField(await agyState(session), "conversation") ?? "";
 }
 
-/** The person allows every call Desktop asks about, once. */
+/**
+ * What the person picks on the launcher's own card about a change that would end what still runs: its last choice,
+ * which makes the change now. An ordinary call's input asks nothing.
+ */
+function picksIn(input: JsonRecord): JsonRecord {
+  const picked = arrayField(input, "questions")
+    .filter(isJsonRecord)
+    .map((asked) => {
+      const now = arrayField(asked, "options").filter(isJsonRecord).at(-1);
+      return [stringField(asked, "question") ?? "", stringField(now, "label") ?? ""] as const;
+    });
+  if (picked.length === 0) {
+    return input;
+  }
+  return { ...input, answers: Object.fromEntries(picked) };
+}
+
+/** The person allows every call Desktop asks about, once, and has a change made now. */
 function allow(session: Session, frame: JsonRecord): void {
   const request = recordField(frame, "request");
   if (frame.type !== "control_request" || request?.subtype !== "can_use_tool") {
     return;
   }
-  const allowed = { behavior: "allow", updatedInput: recordField(request, "input") ?? {} };
+  const allowed = { behavior: "allow", updatedInput: picksIn(recordField(request, "input") ?? {}) };
   session.world.send(
     wireObject([
       ["type", "control_response"],

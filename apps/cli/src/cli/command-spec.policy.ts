@@ -124,6 +124,7 @@ const SPEC_TABLE = {
     tail: "words",
   }),
   deliveryStatus: spec({ operands: ["messageId"] }),
+  withdrawMessage: spec({ operands: ["messageId"] }),
   status: spec({ operands: ["seat"] }),
   seatInfo: spec({ operands: ["seat"] }),
   seatProcessCheck: spec({ operands: ["seat", "pid", "procStart"] }),

@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
+import { REFUSAL_REASON } from "@seatd/protocol/error-codes";
 import { VERB_TABLE } from "@seatd/protocol/verbs";
 import { createDaemonServerMemory } from "#features/daemon/daemon-server.memory.ts";
 import {
@@ -16,8 +18,11 @@ import {
   refusalOf,
   replyOf,
   reviewer,
+  seatNamed,
+  stringAt,
 } from "./_dispatch-world.ts";
 
+const PIPE_PID = 7100;
 const LAUNCHING_VERBS: readonly string[] = ["start", "resume", "restart", "recover"];
 const LAUNCH_CALLS = FLEET_CALLS.filter((call) => LAUNCHING_VERBS.includes(call.verb));
 
@@ -118,6 +123,38 @@ describe("the quiesce and refused-verb gates", () => {
     expect(world.features.launcher.processes).toEqual([]);
     expect(outbox(world)).toEqual([]);
     await world.dispatcher.inFlightSettled();
+  });
+});
+
+describe("a line a pipe seat's launcher was handed before the quiesce", () => {
+  const HandedBack = { unwrittenReason: "a /clear runs first" };
+
+  test("is settled by the launcher's word on it, and no other line is asked for", async () => {
+    for (const [word, more, outcome] of [
+      ["written", {}, { kind: "written" }],
+      ["unwritten", HandedBack, { kind: "notTaken", isHandedBack: true, wait: "launcher-busy" }],
+    ] as const) {
+      const world = harness({ isCapping: true, lives: createProcessSignalsMemory() });
+      const seat = "desk-1";
+      const plan = replyOf(
+        await world.run("pipeSpawn", { seat, provider: "/bin/bash", workDir: "/home/m/x", extraArgs: [] }),
+      );
+      const token = stringAt(plan, "token");
+      world.features.pids.run(PIPE_PID);
+      replyOf(await world.run("pipeReport", { seat, token, event: "started", pid: PIPE_PID }));
+      const { inputs } = world.features.seats.pipes;
+      const name = seatNamed(seat);
+      const asking = world.run("pipeInput", { seat, token });
+      const offered = inputs.offer(name, "{}", { session: inputs.sessionOf(name) });
+      const id = stringAt(replyOf(await asking), "id");
+
+      world.dispatcher.refuseVerbs();
+      expect(replyOf(await world.run("pipeInput", { seat, token, [word]: id, ...more }))).toEqual({});
+      expect(await offered, word).toMatchObject(outcome);
+      expect(refusalOf(await world.run("pipeInput", { seat, token })).reason, word).toBe(
+        REFUSAL_REASON.quiesced,
+      );
+    }
   });
 });
 

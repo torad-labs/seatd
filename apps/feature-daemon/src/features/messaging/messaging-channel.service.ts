@@ -2,19 +2,8 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import { transitionDelivery } from "./delivery.machine.ts";
 import type { StoredDelivery } from "./delivery.types.ts";
 import type { MessageChannelOutcome, PreparedMessage } from "./message-channel.port.ts";
-import { actuating, advance, commit, refuse, settleActuated } from "./messaging-outbox.service.ts";
-import type { MessagingState } from "./messaging-state.service.ts";
-
-/**
- * When a refused message's hold window starts: a session that handed the message back runs on and takes it once what
- * it waits for is through, so each hand-back starts the window again and the window counts only after they stop.
- */
-function holdSinceOf(outcome: MessageChannelOutcome, heldSince: number | undefined): number | undefined {
-  if (outcome.kind === "refused" && outcome.isHandedBack === true) {
-    return undefined;
-  }
-  return heldSince;
-}
+import { actuating, advance, commit, defer, refuse, settleActuated } from "./messaging-outbox.service.ts";
+import { type MessagingState, waitFor } from "./messaging-state.service.ts";
 
 /**
  * Freeze the actual route before enqueue: a later default change cannot alter a user turn. A message to a pipe seat
@@ -65,6 +54,7 @@ export function holdNative(
     refuse(state, row, { reason: options.reason });
     return "passed";
   }
+  state.waits.delete(row.messageId);
   advance(state, row, {
     to: actuating(row),
     changes: { heldAt: since, holdReason: undefined, updatedAt: now },
@@ -94,11 +84,13 @@ export async function deliverOverChannel(
     outcome = { kind: "uncertain", reason: "message channel threw after intent" };
   }
   try {
+    if (outcome.kind === "waits") {
+      defer(state, ready);
+      waitFor(state, ready, outcome.wait);
+      return "waiting";
+    }
     if (outcome.kind === "refused" && outcome.retryable === true) {
-      return holdNative(state, ready, {
-        since: holdSinceOf(outcome, options.heldSince),
-        reason: outcome.reason,
-      });
+      return holdNative(state, ready, { since: options.heldSince, reason: outcome.reason });
     }
     if (outcome.kind === "sent") {
       commit(

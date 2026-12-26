@@ -8,11 +8,12 @@ import {
 import { accepted, cycleFailures } from "./_messaging-world.ts";
 import { startUnawaited } from "./_unawaited.ts";
 
-const MODAL_HOLD_WINDOW_MS = 20_000;
+/** Far longer than any wait of the daemon's own: a person answers a dialog when they are back. */
+const AN_HOUR_MS = 3_600_000;
 
 function describeMessagingModalHold(daemons: DurabilityDaemons): void {
   describe("messaging modal hold", () => {
-    test("opening one seat's modal queue releases it in order without moving the other seat's deadline", async () => {
+    test("a modal holds its seat's queue for as long as it shows, and closing it releases that queue in order", async () => {
       const world = await daemons.boot(["builder-a", "builder-b"]);
       world.terminal("builder-b").showModal();
       const blocked = accepted(world.messaging, { recipient: "builder-b", text: "ping" });
@@ -32,23 +33,23 @@ function describeMessagingModalHold(daemons: DurabilityDaemons): void {
       expect(world.outbox.get(sent.messageId)?.state).toBe("actuated");
       expect(world.outbox.get(sent.messageId)?.heldAt).toBeUndefined();
       expect(world.pasted.map((paste) => paste.text)).toEqual(["host: first", "host: second"]);
-      const elapsed = world.clock.now() - WORLD_START_MS;
-      world.clock.advance(MODAL_HOLD_WINDOW_MS - elapsed - 1);
+      world.clock.advance(AN_HOUR_MS);
       await world.pump();
-      expect(world.outbox.get(blocked.messageId)?.state).toBe("actuating");
-
-      world.clock.advance(1);
+      expect(world.outbox.get(blocked.messageId)).toMatchObject({
+        state: "actuating",
+        holdReason: "modal-held",
+      });
+      world.terminal("builder-b").clearModal();
       await world.pump();
-      expect(world.outbox.get(blocked.messageId)?.state).toBe("failed");
-      expect(world.outbox.get(blocked.messageId)?.failureReason).toBe("modal-held");
-      expect(world.pasted.map((paste) => paste.text)).toEqual(["host: first", "host: second"]);
+      expect(world.outbox.get(blocked.messageId)?.state).toBe("actuated");
+      expect(world.pasted.map((paste) => paste.text)).toEqual(["host: first", "host: second", "host: ping"]);
     });
   });
 }
 
 function describeMessagingModalHoldRestart(daemons: DurabilityDaemons): void {
   describe("messaging modal hold across a stopping daemon", () => {
-    test("the 20 s window runs from the first hold and survives a restart", async () => {
+    test("a hold survives a restart, still says what it waits for, and is pasted once when the modal closes", async () => {
       const first = await daemons.boot();
       first.terminal("builder-a").showModal();
       const sent = accepted(first.messaging, { recipient: "builder-a", text: "ping" });
@@ -58,19 +59,22 @@ function describeMessagingModalHoldRestart(daemons: DurabilityDaemons): void {
         holdReason: "modal-held",
       });
 
-      const restarted = await first.restart({ afterMs: MODAL_HOLD_WINDOW_MS - 1 });
+      const restarted = await first.restart({ afterMs: AN_HOUR_MS });
+      const stored = restarted.messaging.deliveryStatus(sent.messageId);
+      expect(stored && restarted.messaging.waitReasonOf(stored)).toBe("modal-held");
       restarted.terminal("builder-a").showModal();
       await restarted.pump();
       expect(restarted.outbox.get(sent.messageId)?.state).toBe("actuating");
-
-      restarted.clock.advance(1);
-      await restarted.pump();
-      expect(restarted.outbox.get(sent.messageId)?.state).toBe("failed");
-      expect(restarted.outbox.get(sent.messageId)?.failureReason).toBe("modal-held");
       expect(pastedUnder(first, restarted)).toEqual([]);
+
+      restarted.terminal("builder-a").clearModal();
+      await restarted.pump();
+      await restarted.pump();
+      expect(restarted.outbox.get(sent.messageId)?.state).toBe("actuated");
+      expect(pastedUnder(first, restarted)).toHaveLength(1);
     });
 
-    test("a daemon that is stopping starts no paste and stamps no hold, so the next daemon's modal hold gets its whole 20 s", async () => {
+    test("a daemon that is stopping starts no paste and stamps no hold, and the next daemon holds the message for its own modal", async () => {
       const stopping = await daemons.boot();
       const sent = accepted(stopping.messaging, { recipient: "builder-a", text: "ping" });
 
@@ -81,15 +85,11 @@ function describeMessagingModalHoldRestart(daemons: DurabilityDaemons): void {
       expect(stopping.outbox.get(sent.messageId)?.heldAt).toBeUndefined();
       expect(stopping.pasted).toHaveLength(0);
 
-      const next = await stopping.restart({ afterMs: MODAL_HOLD_WINDOW_MS * 2 });
+      const next = await stopping.restart({ afterMs: AN_HOUR_MS });
       next.terminal("builder-a").showModal();
       await next.pump();
       expect(next.outbox.get(sent.messageId)?.state).toBe("actuating");
       expect(next.outbox.get(sent.messageId)?.heldAt).toBe(next.clock.now());
-
-      next.clock.advance(MODAL_HOLD_WINDOW_MS - 1);
-      await next.pump();
-      expect(next.outbox.get(sent.messageId)?.state).toBe("actuating");
 
       next.terminal("builder-a").clearModal();
       await next.pump();
@@ -144,7 +144,7 @@ function describeMessagingModalHoldOrder(daemons: DurabilityDaemons): void {
 
 function describeMessagingModalProbes(daemons: DurabilityDaemons): void {
   describe("messaging modal hold over a frame that cannot be read", () => {
-    test("a frame that cannot be read holds the paste, every failed probe is reported, and the hold gives up as modal-probe-failed", async () => {
+    test("a frame that cannot be read holds the paste, every failed probe is reported, and the paste goes once the frame can be read", async () => {
       const world = await daemons.boot();
       world.features.engines.breakFrameReads();
       const sent = accepted(world.messaging, { recipient: "builder-a", text: "ping" });
@@ -154,14 +154,21 @@ function describeMessagingModalProbes(daemons: DurabilityDaemons): void {
       expect(world.outbox.get(sent.messageId)?.heldAt).toBe(WORLD_START_MS);
       expect(world.pasted).toHaveLength(0);
 
-      world.clock.advance(MODAL_HOLD_WINDOW_MS);
+      world.clock.advance(AN_HOUR_MS);
       expect(await cycleFailures(world.pump())).toEqual([FRAME_UNREADABLE]);
-      expect(world.outbox.get(sent.messageId)?.state).toBe("failed");
-      expect(world.outbox.get(sent.messageId)?.failureReason).toBe("modal-probe-failed");
+      expect(world.outbox.get(sent.messageId)).toMatchObject({
+        state: "actuating",
+        holdReason: "modal-probe-failed",
+      });
       expect(world.pasted).toHaveLength(0);
+
+      world.features.engines.repairFrameReads();
+      await world.pump();
+      expect(world.outbox.get(sent.messageId)?.state).toBe("actuated");
+      expect(world.pasted).toHaveLength(1);
     });
 
-    test("a failed probe upgraded to modal-held stays so through restart and later failures", async () => {
+    test("the hold says what the last probe saw, through a restart, and keeps when it began", async () => {
       const world = await daemons.boot();
       world.features.engines.breakFrameReads();
       const sent = accepted(world.messaging, { recipient: "builder-a", text: "ping" });
@@ -176,10 +183,14 @@ function describeMessagingModalProbes(daemons: DurabilityDaemons): void {
         heldAt: WORLD_START_MS,
         holdReason: "modal-held",
       });
-      const restarted = await world.restart({ afterMs: MODAL_HOLD_WINDOW_MS - 1 });
+      const restarted = await world.restart({ afterMs: AN_HOUR_MS });
       restarted.features.engines.breakFrameReads();
       expect(await cycleFailures(restarted.pump())).toEqual([FRAME_UNREADABLE]);
-      expect(restarted.outbox.get(sent.messageId)?.failureReason).toBe("modal-held");
+      expect(restarted.outbox.get(sent.messageId)).toMatchObject({
+        state: "actuating",
+        heldAt: WORLD_START_MS,
+        holdReason: "modal-probe-failed",
+      });
     });
   });
 }

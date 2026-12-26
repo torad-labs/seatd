@@ -1,12 +1,7 @@
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { StoredDeclaration } from "./declaration.types.ts";
-import {
-  REAP_DEADLINE_MS,
-  sendWake,
-  startWhenSettled,
-  waitUntilReaped,
-} from "./declarations-admission.service.ts";
+import { sendWake, startDeclared, waitUntilStartable } from "./declarations-admission.service.ts";
 import { admissionFailure, type DeclarationsFailure } from "./declarations-failure.service.ts";
 import { plannedLaunch, resumeLaunch } from "./declarations-launch.service.ts";
 import { type DeclarationsState, withRunningSession } from "./declarations-state.service.ts";
@@ -71,28 +66,25 @@ function restartBasis(
 }
 
 /**
- * Kills the seat if it was live, then waits for its exit. A stop answers after the first scope stop, while
- * the seat stays alive until its process exit is seen, and a start in that gap is refused alreadyLive. A
- * seatGone answer means the seat left on its own, which is what restart wants; a stop refused fails the restart, the
- * seat still running. Answers the deadline the start that follows waits to.
+ * Kills the seat if it was live, and waits until nothing ends under its name. The wait begins with the kill, not once
+ * the kill has answered, so a stop asked for from then on ends the restart. A seatGone answer means the seat left on
+ * its own, which is what restart wants; a stop refused fails the restart, the seat still running.
  */
 async function stopForRestart(
   state: DeclarationsState,
   seat: SeatName,
   isLive: boolean,
-): Promise<Result<number, DeclarationsFailure>> {
-  const pid = state.seats.pidOf(seat);
-  if (isLive) {
-    const stopped = await state.seats.stop(seat);
-    if (!stopped.ok && stopped.error.kind === "stopRefused") {
-      return err({ kind: "launchFailed", reason: stopped.error.reason });
-    }
+): Promise<Result<void, DeclarationsFailure>> {
+  if (!isLive) {
+    return await state.seats.untilEnded(seat);
   }
-  const deadline = state.clock.monotonicMs() + REAP_DEADLINE_MS;
-  if (isLive && !(await waitUntilReaped(state, seat, { deadline, pid }))) {
-    return err({ kind: "launchFailed", reason: `seat ${seat} did not exit after stop` });
+  const stopping = state.seats.stop(seat);
+  const ending = state.seats.untilEnded(seat);
+  const stopped = await stopping;
+  if (!stopped.ok && stopped.error.kind === "stopRefused") {
+    return err({ kind: "launchFailed", reason: stopped.error.reason });
   }
-  return ok(deadline);
+  return await ending;
 }
 
 export async function resume(
@@ -104,8 +96,9 @@ export async function resume(
     return found;
   }
   const { seat, existing } = found.value;
-  if (state.seats.isAlive(seat)) {
-    return err({ kind: "alreadyLive", seat });
+  const startable = await waitUntilStartable(state, seat, { connectionLost: input.connectionLost });
+  if (!startable.ok) {
+    return startable;
   }
 
   const planned = resumeLaunch(state, existing, { requestedSessionId: input.sessionId, mode: "resume" });
@@ -123,10 +116,7 @@ export async function resume(
     }
   }
 
-  const result = await startWhenSettled(state, seat, {
-    deadline: state.clock.monotonicMs() + REAP_DEADLINE_MS,
-    launchFrom: plannedLaunch(planned.value, "resume"),
-  });
+  const result = await startDeclared(state, seat, { launchFrom: plannedLaunch(planned.value, "resume") });
   if (!result.ok) {
     return err(admissionFailure(result.error, { seat, name: "resume" }));
   }
@@ -161,12 +151,9 @@ export async function restart(
     return stopped;
   }
 
-  // The row is read again before each attempt, the first one too: the kill is awaited, and a row
-  // undeclared or re-declared meanwhile is not restarted from the plan made before it.
-  const result = await startWhenSettled(state, seat, {
-    deadline: stopped.value,
-    launchFrom: plannedLaunch(planned.value, "restart"),
-  });
+  // The row is read again: the kill is awaited, and a row undeclared or re-declared meanwhile is not restarted from
+  // the plan made before it.
+  const result = await startDeclared(state, seat, { launchFrom: plannedLaunch(planned.value, "restart") });
   if (!result.ok) {
     return err(admissionFailure(result.error, { seat, name: "restart" }));
   }

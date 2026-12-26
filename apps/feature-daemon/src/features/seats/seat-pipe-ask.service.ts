@@ -3,6 +3,8 @@ import type { PipeTarget } from "#kernel/pipe-target.ts";
 import { ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type {
+  BeginningOptions,
+  EndedOptions,
   PipeAsk,
   PipeTakeResult,
   PipeTargetLookup,
@@ -50,13 +52,9 @@ interface AskWaiters {
   ): PipeTargetLookup;
   isTargetPending(seat: SeatName, token: string | undefined): boolean;
   pendingSince(seat: SeatName, token: string | undefined): number | undefined;
-  adoptedReplacing(
-    seat: SeatName,
-    token: string,
-    options: { readonly replacement?: number | undefined },
-  ): void;
-  beganReplacing(seat: SeatName, token: string, options: { readonly replacement?: number | undefined }): void;
-  endedReplacing(seat: SeatName, token: string, options: { readonly replacement?: number | undefined }): void;
+  adoptedReplacing(seat: SeatName, token: string, options: EndedOptions): void;
+  beganReplacing(seat: SeatName, token: string, options: BeginningOptions): void;
+  endedReplacing(seat: SeatName, token: string, options: EndedOptions): void;
   clearedReplacing(seat: SeatName, token: string): void;
   hasAsked(seat: SeatName, token: string): boolean;
   isReady(seat: SeatName, options: { readonly token: string; readonly goneAfterMs: number }): boolean;
@@ -192,29 +190,17 @@ function targetWaitersOf(
     isTargetPending: (seat: SeatName, token: string | undefined): boolean => targets.isPending(seat, token),
     pendingSince: (seat: SeatName, token: string | undefined): number | undefined =>
       targets.pendingSince(seat, token),
-    adoptedReplacing: (
-      seat: SeatName,
-      token: string,
-      options: { readonly replacement?: number | undefined },
-    ): void => {
+    adoptedReplacing: (seat: SeatName, token: string, options: EndedOptions): void => {
       targets.adoptedReplace(seat, token, options);
       if (targets.isPending(seat, token)) {
         retireAskingIn(ctx, seat, token);
       }
     },
-    beganReplacing: (
-      seat: SeatName,
-      token: string,
-      options: { readonly replacement?: number | undefined },
-    ): void => {
+    beganReplacing: (seat: SeatName, token: string, options: BeginningOptions): void => {
       targets.beganReplace(seat, token, options);
       retireAskingIn(ctx, seat, token);
     },
-    endedReplacing: (
-      seat: SeatName,
-      token: string,
-      options: { readonly replacement?: number | undefined },
-    ): void => {
+    endedReplacing: (seat: SeatName, token: string, options: EndedOptions): void => {
       targets.endedReplace(seat, token, options);
       if (targets.isPending(seat, token)) {
         retireAskingIn(ctx, seat, token);

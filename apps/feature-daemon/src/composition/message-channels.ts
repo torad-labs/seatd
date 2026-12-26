@@ -7,6 +7,7 @@ import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
 import { createChannelPacer } from "#features/messaging/channel-pacing.policy.ts";
 import type {
   ChannelMessage,
+  ChannelWait,
   MessageChannel,
   MessageChannelOutcome,
   PreparedMessage,
@@ -15,14 +16,14 @@ import type { PipeInputs } from "#features/seats/seat-pipe-input.service.ts";
 import type { SessionIdentity, SessionTarget } from "#features/sessions/session-identity.port.ts";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import { type PipeFallback, selectPipeBridgeFallback, sendOverPipeInput } from "./message-channel-pipe.ts";
+import { launcherWait, type PipeFallback, selectPipePeer, sendOverPipe } from "./message-channel-pipe.ts";
 
 interface MessageChannelDeps {
   readonly clock: Pick<Clock, "now">;
   readonly homeDir: string;
   readonly observer: ProcessObserver;
   readonly sessions: Pick<SessionIdentity, "sessionTarget">;
-  readonly pipeInputs?: Pick<PipeInputs, "offer" | "isReady"> | undefined;
+  readonly pipeInputs?: Pick<PipeInputs, "offer" | "refusalOf"> | undefined;
   harnessOf(seat: SeatName): HarnessProfile | undefined;
   isPipeSeat(seat: SeatName): boolean;
   processOf(seat: SeatName): ProcessOwner | undefined;
@@ -106,10 +107,9 @@ function fallbackOrRefuse(
   },
 ): SelectedPeer {
   return (
-    selectPipeBridgeFallback(message, {
+    selectPipePeer(message, {
       observer: deps.observer,
       pidDomain: deps.pidDomain,
-      pipeInputs: deps.pipeInputs,
       isPipeSeat: deps.isPipeSeat(message.recipient),
       pipeTurn: deps.harnessOf(message.recipient)?.pipeTurn,
       owner: context.owner,
@@ -188,6 +188,15 @@ function selectPeer(deps: MessageChannelDeps, message: ChannelMessage): Selected
   };
 }
 
+/** How a message goes now: to the program's own socket, or through its launcher, once that takes a line. */
+function selectRoute(deps: MessageChannelDeps, message: ChannelMessage): SelectedPeer | ChannelWait {
+  const selected = selectPeer(deps, message);
+  if (selected.kind !== "selected" && deps.isPipeSeat(message.recipient)) {
+    return launcherWait(message, deps.pipeInputs, deps.harnessOf(message.recipient)?.pipeTurn) ?? selected;
+  }
+  return selected;
+}
+
 function escapedReceipt(
   receipt: { readonly text: string; readonly at: number } | undefined,
 ): { readonly text: string; readonly at: number } | undefined {
@@ -224,13 +233,13 @@ function readyChannelMessage(
       used = true;
       let outcome: MessageChannelOutcome;
       if (selected.kind === "pipe" && deps.pipeInputs !== undefined) {
-        outcome = await sendOverPipeInput(deps.pipeInputs, context.recipient, { fallback: selected });
+        outcome = await sendOverPipe(deps.pipeInputs, context.recipient, { fallback: selected });
       } else if (selected.kind === "selected") {
         outcome = await context.sender.send(selected.request);
       } else {
         outcome = { kind: "refused", reason: "pipe seat launcher is unavailable", retryable: true };
       }
-      if (outcome.kind === "refused") {
+      if (outcome.kind === "refused" || outcome.kind === "waits") {
         context.pacer.cancel(selected.key, context.reservedAt);
       }
       return outcome;
@@ -262,8 +271,8 @@ function createMessageChannels(deps: MessageChannelDeps): MessageChannel {
       if (outstanding >= limits.maxOutstanding || pacer.isColdStarting(reservedAt, limits)) {
         return { kind: "deferred" };
       }
-      const selected = selectPeer(deps, message);
-      if (selected.kind === "refused") {
+      const selected = selectRoute(deps, message);
+      if (selected.kind === "refused" || selected.kind === "waits") {
         return selected;
       }
       if (

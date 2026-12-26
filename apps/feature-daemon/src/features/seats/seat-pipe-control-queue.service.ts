@@ -1,5 +1,6 @@
 import type { Clock, TimerId } from "#kernel/clock.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
+import { controlSpecOf } from "./seat-pipe-control-spec.policy.ts";
 import type {
   PipeControlCapabilityName,
   PipeControlCommandDraft,
@@ -12,10 +13,6 @@ import type {
  * `seat-pipe-input.service.ts`. Keeps control traffic isolated from user-turn lines while sharing the same
  * `pipeInput` poll channel.
  */
-
-const DESKTOP_CONTROL_WINDOW_MS = 20_000;
-const PIPE_CONTROL_WINDOW_MS = 35_000;
-const QUESTION_CONTROL_WINDOW_MS = 10_000;
 
 interface CapabilityRecord {
   readonly token: string;
@@ -74,28 +71,6 @@ interface QueueState {
   lastId: number;
 }
 
-function controlSpecOf(kind: PipeControlCommandDraft["kind"]): {
-  readonly capability: PipeControlCapabilityName;
-  readonly resultWindowMs: number;
-} {
-  if (kind === "desktopSetModel") {
-    return { capability: "desktop-set-model", resultWindowMs: DESKTOP_CONTROL_WINDOW_MS };
-  }
-  if (kind === "pipeSetModel") {
-    return { capability: "pipe-set-model", resultWindowMs: PIPE_CONTROL_WINDOW_MS };
-  }
-  if (kind === "desktopSetEffort") {
-    return { capability: "desktop-set-effort", resultWindowMs: DESKTOP_CONTROL_WINDOW_MS };
-  }
-  if (kind === "pipeSetEffort") {
-    return { capability: "pipe-set-effort", resultWindowMs: PIPE_CONTROL_WINDOW_MS };
-  }
-  if (kind === "stopTask") {
-    return { capability: "stop-task", resultWindowMs: PIPE_CONTROL_WINDOW_MS };
-  }
-  return { capability: "answer-question", resultWindowMs: QUESTION_CONTROL_WINDOW_MS };
-}
-
 function transportFailure(id: string, reason: string): PipeControlOutcomeIn {
   return { id, ok: false, reason, errorKind: "transport" };
 }
@@ -126,14 +101,7 @@ function enqueueControl(
   seat: SeatName,
   options: EnqueueControlOptions,
 ): Promise<PipeControlOutcomeIn> {
-  const spec = controlSpecOf(options.command.kind);
-  const recorded = state.capabilities.get(seat);
-  if (!(recorded?.token === options.token && recorded.capabilities.has(spec.capability))) {
-    // As a launcher that cannot be reached: one just restarted says what it can do only once it can.
-    return Promise.resolve(
-      transportFailure("", `pipe seat ${seat} launcher does not advertise ${spec.capability}`),
-    );
-  }
+  const { resultWindowMs } = controlSpecOf(options.command.kind);
   state.lastId += 1;
   const id = `ctrl-${state.generation}-${state.lastId}`;
   const command: PipeControlCommandOut = { ...options.command, id };
@@ -150,7 +118,7 @@ function enqueueControl(
       }
     });
     const list = state.queued.get(seat) ?? [];
-    list.push({ token: options.token, command, resultWindowMs: spec.resultWindowMs, timer, settle });
+    list.push({ token: options.token, command, resultWindowMs, timer, settle });
     state.queued.set(seat, list);
     options.onWake?.();
   });
@@ -174,6 +142,35 @@ function startInFlight(state: QueueState, seat: SeatName, entry: QueuedControl):
   return entry.command;
 }
 
+/**
+ * Why the asking launcher cannot take a queued command, if it cannot. What it can do is read here, on its ask, and not
+ * when the command is queued: a launcher that just restarted says it only then.
+ */
+function untakenReason(
+  state: QueueState,
+  seat: SeatName,
+  taking: { readonly entry: QueuedControl; readonly token: string },
+): string | undefined {
+  const { entry, token } = taking;
+  if (entry.token !== token) {
+    return "the seat's session ended before taking the command";
+  }
+  const { capability } = controlSpecOf(entry.command.kind);
+  if (!hasCapability(state, seat, { token, capability })) {
+    return `pipe seat ${seat} launcher does not advertise ${capability}`;
+  }
+  return undefined;
+}
+
+function hasCapability(
+  state: QueueState,
+  seat: SeatName,
+  options: { readonly token: string; readonly capability: PipeControlCapabilityName },
+): boolean {
+  const recorded = state.capabilities.get(seat);
+  return recorded?.token === options.token && recorded.capabilities.has(options.capability);
+}
+
 function takeNextControl(
   state: QueueState,
   seat: SeatName,
@@ -189,13 +186,14 @@ function takeNextControl(
       break;
     }
     state.clock.clearTimer(next.timer);
-    if (next.token === token) {
+    const refusal = untakenReason(state, seat, { entry: next, token });
+    if (refusal === undefined) {
       if (list.length === 0) {
         state.queued.delete(seat);
       }
       return startInFlight(state, seat, next);
     }
-    next.settle(transportFailure(next.command.id, "the seat's session ended before taking the command"));
+    next.settle(transportFailure(next.command.id, refusal));
   }
   state.queued.delete(seat);
   return undefined;
@@ -273,10 +271,7 @@ function createPipeControlQueue(
     hasCapability: (
       seat: SeatName,
       options: { readonly token: string; readonly capability: PipeControlCapabilityName },
-    ): boolean => {
-      const recorded = state.capabilities.get(seat);
-      return recorded?.token === options.token && recorded.capabilities.has(options.capability);
-    },
+    ): boolean => hasCapability(state, seat, options),
     enqueue: (seat: SeatName, options: EnqueueControlOptions): Promise<PipeControlOutcomeIn> =>
       enqueueControl(state, seat, options),
     takeNext: (seat: SeatName, token: string): PipeControlCommandOut | undefined =>

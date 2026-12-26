@@ -61,14 +61,17 @@ flowchart LR
   under its token and scope, is answered with the plan it runs (`PipeLaunches.again`, which checks that a new pid is
   the seat's process), so a wrapper whose `identify` hears the new name after a lost connection keeps the seat as it is.
   Such a re-registration launches nothing, so the admission a stopping daemon closes does not refuse it (a verb's
-  `launchesSeat` judges each call). The stored rename is marked as a pipe seat's: the next daemon's takeover leaves
+  `launchesSeat` judges each call). A quiesced daemon refuses the launcher's asks too, but takes its word on a line or a
+  command it was handed before (`endsHandedWork`), so a message it handed back is offered by the next daemon and is not
+  told as one that may have gone in. The stored rename is marked as a pipe seat's: the next daemon's takeover leaves
   it waiting while the episode's process still runs, and drops it otherwise; the episode a
   re-registration opens takes it up again when it continues the renamed process (`seat-pipe-names.service.ts`); any
   other episode under the launch name drops it.
   For a typed clear on a translator, the wrapper sends a private drain request at the clear's
   position on stdin. The translator acknowledges only after its action queue has finished. A peer's
   replay, a withdrawal, or a single turn result is not that acknowledgement. Permission answers
-  still pass while the clear waits; a translator that refuses the request is not replaced.
+  still pass while the clear waits. A translator that cannot acknowledge, as an external one may not, is
+  replaced once the launcher has read the end of every turn it gave it.
   The launcher owns the clear until the replacement can start, including while it reads the old
   session record. If input closes first, it reports the clear and later held messages as unexecuted.
   A terminal child exit closes input before its remaining stdout is drained: real replies still reach
@@ -77,11 +80,38 @@ flowchart LR
   A launcher asks a capable daemon for the current profile's routes on each model selection
   (`pipeModelSwitches`), without spawning or adopting a seat. A standalone launcher rereads its
   map. Older daemons supply only launch-time routes. A route change does not move a running
-  conversation until a model is selected.
+  conversation until a model is selected. With the daemon away, a selection waits for it once, for up to 2 s, and
+  then goes by the last plan, or by the route Splice's local map has turned on for a model that plan has none for.
+  A model neither has a route for runs on plain Claude, as in the daemon's own plan; a route that only the daemon's
+  profile turned on since is not known until it is back.
+  What seatd still holds for a seat when a switch replaces its program goes to the program that takes over: the
+  launcher's `replacing` report carries `keepsConversation` for a switch and leaves it out for a clear, which ends
+  the conversation the message was sent to. A daemon that missed that report, as one that was away or has restarted
+  since, learns it from the program's `replaced` report or its registration: `conversationSince` is the replacement
+  the running conversation began in, and an older launcher, which sends none, is taken to have begun a new one. A
+  clear whose program cannot start goes back to the conversation, and the `replaced` report says so, so until that
+  report seatd keeps what was sent before the clear. A launcher that takes no line yet keeps nothing: seatd holds the
+  message and offers it again once the launcher asks.
   A switch waits until the running program has finished the messages it was given. The program says so
   itself for each message, and a launcher still waiting for one while the program is idle asks it
   something harmless: the answer comes after everything written before it, so a message not heard of
   by then is over. When the wait does run out, Desktop is told that messages were still waiting to run.
+  Replacing the program for another program's model or a clear ends the background commands and subagents it still
+  runs, so the launcher first asks the person on Desktop's question card, on every route: "Wait" or "Switch now"
+  ("Clear now" for a clear). It names what runs. With "Wait", or no answer, the change is made by itself once that
+  work has ended, and it then stops no turn either. "Switch now" is for the work the question named: with other work
+  running by then, the person is asked again. The question goes when the work ends, on Stop, on a newer pick and when
+  the session closes; after a Stop the change still waits, and the next message or change held behind it brings the
+  question back. While a switch waits so, messages go on to the running program; those after a clear wait for the new
+  conversation. A newer pick takes the place of one that waits, whose request is answered as not made; the same model
+  picked again after "Wait" asks again. A clear runs before a switch that waits. With nothing running, or for a model
+  the same program serves, nothing is asked.
+  The launcher knows only what the program lists to Desktop in `background_tasks_changed`: a program that lists
+  nothing is taken to run nothing. On plain Claude a typed clear is Claude Code's own, and nothing is asked.
+  A model that another session's `start_session` asked for, and that came too late for the launch, is set once the
+  first turn is over. Nobody at the session picked it, so it asks nothing and ends nothing: for another program's
+  model it waits for that work to end, and for a turn begun meanwhile. The effort asked with it is not set if
+  Desktop refuses the model.
   A model switch stands once the program started for it accepts the switch. Until it answers, messages
   and other switches wait while Desktop's other requests and answers go on to it. With no turn running,
   Stop cancels the person's messages held behind a switch or a typed `/clear`. Each gets one stopped
@@ -1030,6 +1060,11 @@ commit. A conditional read compares and subscribes in the same turn; it returns 
 if the row moved, otherwise on the next committed change or deadline. Disconnect disarms
 the watch. Managed receipts outside the outbox return `canWait: false`. Without the
 capability the CLI keeps the original 500 ms delivery and 2.5 s live-state clocks.
+
+`message-withdrawal-v1` enables `withdrawMessage {messageId}`: the message's sender or the host takes back an outbox row
+nothing was sent of, queued or held before its paste, and it settles `failed`. Every lane reads a row again as its turn
+begins, so a row withdrawn while the one ahead of it is being typed is never typed. A row at its seat is waited for: a
+pipe seat's launcher may hand it back, and it is then taken back before it is offered again.
 
 ## Process events
 

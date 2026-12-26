@@ -7,9 +7,11 @@ import { admit, prepareAdmission } from "./seat-admission.service.ts";
 import { isCurrent, type SeatCore, type SeatGeneration, type SeatRuntime } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
 import { stopForDrain } from "./seat-drain.service.ts";
+import { type EndWaitOptions, untilEnded } from "./seat-end-wait.service.ts";
 import { bindIsolatedProcess, isolatedProcess } from "./seat-isolated-launch.service.ts";
 import { type LaunchContext, prepareLaunch } from "./seat-launch-preparation.service.ts";
 import type { ProcessSpec, SeatProcess } from "./seat-launcher.port.ts";
+import { trackLaunch } from "./seat-launches.service.ts";
 import { recordLeader } from "./seat-leader-life.service.ts";
 import { nativeProcess } from "./seat-native-launch.service.ts";
 import type { ExternalLaunch } from "./seat-pipe.port.ts";
@@ -25,18 +27,15 @@ import {
 import { listen } from "./seat-spawn-output.service.ts";
 import { capRefusalOf } from "./seat-spawn-scope.service.ts";
 
-function trackSpawn(core: SeatCore, seat: SeatName, attempt: Promise<unknown>): void {
-  const pending = core.spawnsInFlight.get(seat) ?? new Set<Promise<unknown>>();
-  core.spawnsInFlight.set(seat, pending);
-  pending.add(attempt);
-  const forget = (): void => {
-    pending.delete(attempt);
-    if (pending.size === 0 && core.spawnsInFlight.get(seat) === pending) {
-      core.spawnsInFlight.delete(seat);
-    }
-  };
-  void attempt.then(forget, forget);
+/** What a launch is given beside what it asks for. */
+interface LaunchOptions {
+  readonly external?: ExternalLaunch | undefined;
+  /** The caller's connection: a launch that waits for the seat before it ends with its caller. */
+  readonly connectionLost?: AbortSignal | undefined;
 }
+
+/** What one attempt of a launch is given: its options, and the stop that ends it while it waits. */
+type AttemptOptions = LaunchOptions & Pick<EndWaitOptions, "stopped">;
 
 /**
  * Starts the seat's process in its scope. The seat stays `spawning` until the launcher answers, which a
@@ -216,11 +215,28 @@ function refused(
   return err(failure);
 }
 
-async function spawnOnce(
+/**
+ * Who asked for this generation's launch, as a scoped subscriber's requester filter names it. A process its caller
+ * registers again after a restart carries the token it ran with: that caller did not launch it, so who did is unknown.
+ */
+function requesterOf(runtime: SeatRuntime): string | null {
+  const requester = runtime.request?.requester;
+  if (requester === undefined || runtime.external?.token !== undefined) {
+    return null;
+  }
+  return formatPrincipal(requester);
+}
+
+/**
+ * One launch, tracked by its caller. It waits for a seat of its name that is ending, after the host was asked whether
+ * that one's leader is gone and before anything is admitted.
+ */
+export async function spawnOnce(
   core: SeatCore,
   request: SpawnRequest,
-  external: ExternalLaunch | undefined,
+  options: AttemptOptions,
 ): Promise<Result<SpawnedSeat, SpawnFailure>> {
+  const { external, stopped, connectionLost } = options;
   if (core.isDraining) {
     return refused(core, request, { kind: "shuttingDown" }, external);
   }
@@ -239,6 +255,10 @@ async function spawnOnce(
     return refused(core, request, capRefusal, external);
   }
   await prepareAdmission(core, request.seat, { adoptedScope: external?.scope?.scope });
+  const ended = await untilEnded(core, request.seat, { stopped, connectionLost });
+  if (!ended.ok) {
+    return refused(core, request, ended.error, external);
+  }
   const admitted = admit(core, request, { external });
   if (!admitted.ok) {
     return refused(core, request, admitted.error, external);
@@ -252,36 +272,18 @@ async function spawnOnce(
 }
 
 /**
- * Who asked for this generation's launch, as a scoped subscriber's requester filter names it. A process its caller
- * registers again after a restart carries the token it ran with: that caller did not launch it, so who did is unknown.
- */
-function requesterOf(runtime: SeatRuntime): string | null {
-  const requester = runtime.request?.requester;
-  if (requester === undefined || runtime.external?.token !== undefined) {
-    return null;
-  }
-  return formatPrincipal(requester);
-}
-
-/**
  * Runs one spawn and tracks it until it answers, so `awaitSpawns` can wait on it. With `options.external` the seat is a
  * pipe seat, whose process its caller starts (32-pipe-seats.md).
  */
 export function startSpawn(
   core: SeatCore,
   request: SpawnRequest,
-  options: { readonly external?: ExternalLaunch | undefined } = {},
+  options: LaunchOptions = {},
 ): Promise<Result<SpawnedSeat, SpawnFailure>> {
-  const attempt = spawnOnce(core, request, options.external);
-  trackSpawn(core, request.seat, attempt);
-  return attempt;
+  return trackLaunch(core, {
+    seat: request.seat,
+    launch: (stopped: AbortSignal) => spawnOnce(core, request, { ...options, stopped }),
+  });
 }
 
-export async function awaitSpawns(core: SeatCore, seat: SeatName): Promise<boolean> {
-  const pending = core.spawnsInFlight.get(seat);
-  if (pending === undefined || pending.size === 0) {
-    return false;
-  }
-  await Promise.allSettled([...pending]);
-  return true;
-}
+export type { LaunchOptions };

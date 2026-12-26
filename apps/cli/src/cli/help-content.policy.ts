@@ -64,6 +64,7 @@ const SHORT_SUMMARIES: Readonly<Record<HelpTopic, string>> = {
   attach: "attach to a seat's terminal",
   sendMessage: "queue a message for a seat",
   deliveryStatus: "track a queued message",
+  withdrawMessage: "take back an unsent message",
   status: "show seat status",
   seatInfo: "a seat's process and viewers",
   seatProcessCheck: "check a PID belongs to a seat",
@@ -130,17 +131,24 @@ const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
     "The answer queued means seatd accepted the message, not that the seat got it: it can still fail at the seat. " +
     "--wait or delivery-status gives the verdict, and only confirmed is delivered. " +
     "It types only into an input it read as empty: text already there (a draft, or a message the program moved " +
-    "back) is left as it is and the message waits; text still there after the wait (20 s by default) fails the " +
-    "message with nothing typed. Where the program draws an input box, submit-draft shows such text and submits " +
-    "it only when you say so. inbox send waits for the input instead of failing. inbox pending does not list " +
-    "these messages. " +
+    "back) is left as it is, and the message waits for as long as it stays, as it does for an open dialog; " +
+    "delivery-status says what it waits for, and withdraw-message takes it back. Where the program draws an input box, submit-draft shows such text " +
+    "and submits it only when you say so. inbox pending does not list these messages. " +
     "For a plain shell, use type: it types raw input now, with no queue.",
   deliveryStatus:
     "queued: accepted, nothing sent yet. actuating: at the seat. actuated: its turn at the seat is over, and the " +
     "seat's transcript does not show it yet. confirmed: delivered. unverifiable: never seen in the transcript; " +
     "it may or may not have reached the seat, so read the seat's screen before sending again. failed: not delivered; the means line says so when nothing was sent, and " +
-    "--json names that failure in failureKind (draft-in-input, draft-in-composer, screen-holds-text, " +
-    "input-hidden, input-not-shown, launcher-not-asking; null for any other).",
+    "--json names that failure in failureKind (screen-holds-text, launcher-not-asking, withdrawn, and from an earlier daemon " +
+    "draft-in-input, draft-in-composer, input-hidden, input-not-shown; null for any other). While nothing was sent, " +
+    "waitsFor names what the message waits for (modal-held, draft-in-input, input-not-shown, launcher-busy and " +
+    "others; null for its turn alone).",
+  withdrawMessage:
+    "Only the message's sender and the host may take it back, and only while nothing of it was sent: queued, or held " +
+    "for a dialog. It then ends as failed with a reason that says it was withdrawn, and the messages behind it go on. " +
+    "One being typed or handed over is waited for, and taken back if it comes back unsent. One sent already cannot be " +
+    "taken back, and the refusal says so. " +
+    "For a turn inbox message, use inbox cancel.",
   type:
     "type sends raw input now, which is what a plain shell understands. " +
     "To queue a turn for an agent seat and follow its delivery, use send-message.",

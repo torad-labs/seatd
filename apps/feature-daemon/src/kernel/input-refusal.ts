@@ -24,6 +24,14 @@ export type InputRefusal =
   | "tooLarge";
 
 /**
+ * Whether the terminal may take the same bytes later: only its holder was out of reach. A closed terminal and text no
+ * frame can hold stay refused.
+ */
+export function isPassingRefusal(reason: InputRefusal): boolean {
+  return reason === "holderUnreachable" || reason === "holderBacklogged" || reason === "holderDetached";
+}
+
+/**
  * The seat is live but its terminal did not take the bytes, and nothing will send them later. Writes the terminal took
  * before this one stay typed; `refusalEffect` says whether any of the request may be in the terminal.
  */

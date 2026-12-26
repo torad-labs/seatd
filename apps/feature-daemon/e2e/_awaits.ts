@@ -65,6 +65,25 @@ export function awaitDelivery(
   );
 }
 
+/** Waits until the message, not sent yet, says it waits for `waitsFor`, and answers its row. */
+export function awaitHold(
+  daemon: WaitedDaemon,
+  messageId: string,
+  options: { readonly waitsFor: DeliveryStatusResult["waitsFor"] },
+): Promise<DeliveryStatusResult> {
+  return awaitValue(
+    daemon,
+    async (): Promise<DeliveryStatusResult | undefined> => {
+      const row = unwrap(await daemon.host.deliveryStatus(messageId));
+      if (row.waitsFor === options.waitsFor) {
+        return row;
+      }
+      return undefined;
+    },
+    { what: `message ${messageId} waiting for ${options.waitsFor}` },
+  );
+}
+
 /** Waits until the daemon no longer holds the seat alive. `what` says so in the error if it never happens. */
 export async function awaitSeatGone(
   daemon: WaitedDaemon,

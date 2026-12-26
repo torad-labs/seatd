@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { listenerOf, message } from "#features/messaging/_turn-queue-world.ts";
 import { PIPE_GONE_AFTER_MS, PIPE_HOLD_MS } from "#features/seats/seat-pipe-input.service.ts";
+import type { PipeLineOut } from "#features/seats/seat-pipe-input.types.ts";
 import { PIPE_FIRST_TARGET_WAIT_MS } from "#features/seats/seat-pipe-input-targets.service.ts";
 import type { PipeTarget } from "#kernel/pipe-target.ts";
 import { pipeInboxOf, type Rig, WORDS, withRig } from "./_pipe-inbox-rig.ts";
@@ -8,7 +9,7 @@ import { SEAT } from "./_pipe-seat-world.ts";
 
 /*
  * A pipe inbox message across adoptions: the launcher's replacement generation is carried into adoption, a fresh
- * target from that generation survives it, and a message awaiting a fresh target is refused once its launcher is gone.
+ * target from that generation survives it, and a message awaiting a fresh target is held while its launcher is silent.
  */
 
 const TARGET_A = { childId: "child-a", cancelScope: "scope-a" };
@@ -55,6 +56,14 @@ function askLauncher(
   });
 }
 
+/** The line the launcher's ask was answered with. */
+function lineIn(answer: Awaited<ReturnType<typeof askLauncher>>): PipeLineOut {
+  if (!answer.ok || answer.value === undefined) {
+    throw new Error("the launcher was handed no line");
+  }
+  return answer.value;
+}
+
 test("an adopted process waits for its own fresh target and receives the message pinned to it", async () => {
   await withRig(async (rig) => {
     const { inputs } = rig.again.next.seats.pipes;
@@ -85,12 +94,9 @@ test("an adopted process waits for its own fresh target and receives the message
 
     const asking = askLauncher(rig, TARGET_C, { replacement: 2 });
     const sending = inbox.tick();
-    const taken = await asking;
-    if (!taken.ok || taken.value === undefined) {
-      throw new Error("the launcher was handed no line");
-    }
-    expect(taken.value).toMatchObject({ line: expect.stringContaining(WORDS), isPinned: true });
-    const acking = askLauncher(rig, TARGET_C, { written: taken.value.id, replacement: 2 });
+    const taken = lineIn(await asking);
+    expect(taken).toMatchObject({ line: expect.stringContaining(WORDS), isPinned: true });
+    const acking = askLauncher(rig, TARGET_C, { written: taken.id, replacement: 2 });
     await sending;
     rig.again.next.clock.advance(PIPE_HOLD_MS);
     expect(await acking).toEqual({ ok: true, value: undefined });
@@ -110,12 +116,9 @@ test("a message admitted before the first poll after a restart reaches the survi
 
       const asking = askLauncher(rig, TARGET_B, { replacement: 1 });
       const sending = inbox.tick();
-      const taken = await asking;
-      if (!taken.ok || taken.value === undefined) {
-        throw new Error("the launcher was handed no line");
-      }
-      expect(taken.value).toMatchObject({ line: expect.stringContaining(WORDS), isPinned: true });
-      const acking = askLauncher(rig, TARGET_B, { written: taken.value.id, replacement: 1 });
+      const taken = lineIn(await asking);
+      expect(taken).toMatchObject({ line: expect.stringContaining(WORDS), isPinned: true });
+      const acking = askLauncher(rig, TARGET_B, { written: taken.id, replacement: 1 });
       await sending;
       rig.again.next.clock.advance(PIPE_HOLD_MS);
       expect(await acking).toEqual({ ok: true, value: undefined });
@@ -179,19 +182,16 @@ test("a fresh target asked before its generation's adoption is preserved by the 
 
     inbox.queue.receive(message("m1", WORDS), caller);
     const sending = inbox.tick();
-    const taken = await askB;
-    if (!taken.ok || taken.value === undefined) {
-      throw new Error("the launcher was handed no line");
-    }
-    expect(taken.value).toMatchObject({ line: expect.stringContaining(WORDS), isPinned: true });
-    const acking = askLauncher(rig, TARGET_B, { written: taken.value.id, replacement: 1 });
+    const taken = lineIn(await askB);
+    expect(taken).toMatchObject({ line: expect.stringContaining(WORDS), isPinned: true });
+    const acking = askLauncher(rig, TARGET_B, { written: taken.id, replacement: 1 });
     await sending;
     rig.again.next.clock.advance(PIPE_HOLD_MS);
     expect(await acking).toEqual({ ok: true, value: undefined });
   });
 });
 
-test("a message waiting for a fresh target is refused once its launcher is gone", async () => {
+test("a message waiting for a fresh target is held while its launcher is silent, and reaches it once it asks", async () => {
   for (const askAfterRestart of [true, false]) {
     await withRig(async (rig) => {
       const { inputs } = rig.again.next.seats.pipes;
@@ -213,7 +213,18 @@ test("a message waiting for a fresh target is refused once its launcher is gone"
 
       rig.again.next.clock.advance(LAUNCHER_GONE_WAIT_MS);
       await inbox.tick();
-      expect(caller.heard.at(-1)).toMatchObject({ id: "m1", receipt: "refused" });
+      await inbox.tick();
+      expect(caller.receiptsOf("m1")).toEqual(["accepted", "held"]);
+      expect(caller.heard.at(-1)).toMatchObject({ id: "m1", reason: "launcher-not-asking" });
+
+      const asking = askLauncher(rig, TARGET_B, { replacement: 1 });
+      const sending = inbox.tick();
+      const taken = lineIn(await asking);
+      expect(taken).toMatchObject({ line: expect.stringContaining(WORDS), isPinned: true });
+      const acking = askLauncher(rig, TARGET_B, { written: taken.id, replacement: 1 });
+      await sending;
+      rig.again.next.clock.advance(PIPE_HOLD_MS);
+      expect(await acking).toEqual({ ok: true, value: undefined });
     });
   }
 });
@@ -255,12 +266,9 @@ test("a previous child's stale poll does not shorten the new adoption's first-ta
       rig.again.next.clock.advance(1);
       const asking = askLauncher(rig, TARGET_B, { replacement: 1 });
       const sending = inbox.tick();
-      const taken = await asking;
-      if (!taken.ok || taken.value === undefined) {
-        throw new Error("the launcher was handed no line");
-      }
-      expect(taken.value).toMatchObject({ line: expect.stringContaining(WORDS), isPinned: true });
-      const acking = askLauncher(rig, TARGET_B, { written: taken.value.id, replacement: 1 });
+      const taken = lineIn(await asking);
+      expect(taken).toMatchObject({ line: expect.stringContaining(WORDS), isPinned: true });
+      const acking = askLauncher(rig, TARGET_B, { written: taken.id, replacement: 1 });
       await sending;
       rig.again.next.clock.advance(PIPE_HOLD_MS);
       expect(await acking).toEqual({ ok: true, value: undefined });
@@ -268,7 +276,7 @@ test("a previous child's stale poll does not shorten the new adoption's first-ta
   }
 });
 
-test("the first-target wait is bounded from the completed replacement", async () => {
+test("a message says it waits once the first target is late, counted from the completed replacement", async () => {
   await withRig(async (rig) => {
     const { inputs } = rig.again.next.seats.pipes;
     const inbox = pipeInboxOf(rig);
@@ -286,6 +294,6 @@ test("the first-target wait is bounded from the completed replacement", async ()
     expect(inputs.launcherRefusal(SEAT)?.failureKind).toBe("launcher-not-asking");
     inbox.queue.tick();
     await inbox.settle();
-    expect(caller.heard.at(-1)).toMatchObject({ id: "m1", receipt: "refused" });
+    expect(caller.heard.at(-1)).toMatchObject({ id: "m1", receipt: "held", reason: "launcher-not-asking" });
   });
 });

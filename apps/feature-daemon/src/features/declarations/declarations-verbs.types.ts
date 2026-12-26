@@ -41,11 +41,15 @@ export interface StartInput extends WorkLabelChange {
   readonly harnessSessionId?: string | undefined;
   /** The group the seat starts in, this time and from now on (28-seat-groups.md); absent keeps the stored one. */
   readonly group?: SeatGroup | undefined;
+  /** Aborts when the caller's connection closes, which ends the start while it waits for the seat before it to end. */
+  readonly connectionLost?: AbortSignal | undefined;
 }
 
 export interface ResumeInput {
   readonly seat: string;
   readonly sessionId?: string | undefined;
+  /** As a start's; a restart ignores it, since it has stopped the seat already and must bring it back. */
+  readonly connectionLost?: AbortSignal | undefined;
 }
 
 /** A seat `recover` started, and whether its wake turn reached it, as a start's answer says (§3.3). */

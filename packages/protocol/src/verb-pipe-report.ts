@@ -10,8 +10,10 @@ type PipeReportEvent =
   | { readonly kind: "started"; readonly pid: number }
   | { readonly kind: "failed"; readonly reason: string }
   | { readonly kind: "exited"; readonly code: number | undefined; readonly signal: string | undefined }
-  | { readonly kind: "replacing" }
-  | { readonly kind: "replaced"; readonly pid: number };
+  /** `keepsConversation`: the program that comes goes on with the same conversation, as after a model switch. */
+  | { readonly kind: "replacing"; readonly keepsConversation?: true }
+  /** `conversationSince`: the replacement generation the running conversation began in; absent from older launchers. */
+  | { readonly kind: "replaced"; readonly pid: number; readonly conversationSince?: number };
 
 interface PipeReportArguments {
   readonly seat: string;
@@ -33,6 +35,31 @@ function optionalString(value: JsonValue | undefined, refusal: string): ParseRes
     return malformed(refusal);
   }
   return ok(value);
+}
+
+/** A replacement generation: a count, absent from a launcher that sends none. */
+function optionalGeneration(value: JsonValue | undefined, refusal: string): ParseResult<number | undefined> {
+  if (value === undefined || value === null) {
+    return ok(undefined);
+  }
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    return malformed(refusal);
+  }
+  return ok(value);
+}
+
+function parseReplaced(fields: JsonObject, pid: number): ParseResult<PipeReportEvent> {
+  const conversationSince = optionalGeneration(
+    fields.conversationSince,
+    "pipeReport conversationSince must be a non-negative safe integer",
+  );
+  if (!conversationSince.ok) {
+    return conversationSince;
+  }
+  if (conversationSince.value === undefined) {
+    return ok({ kind: "replaced", pid });
+  }
+  return ok({ kind: "replaced", pid, conversationSince: conversationSince.value });
 }
 
 function parseExitCode(value: JsonValue | undefined): ParseResult<number | undefined> {
@@ -66,7 +93,10 @@ function parsePipeReportEvent(fields: JsonObject): ParseResult<PipeReportEvent> 
     if (!isPid(fields.pid)) {
       return malformed(`pipeReport ${event.value} needs a positive safe integer pid`);
     }
-    return ok({ kind: event.value, pid: fields.pid });
+    if (event.value === "replaced") {
+      return parseReplaced(fields, fields.pid);
+    }
+    return ok({ kind: "started", pid: fields.pid });
   }
   if (event.value === "failed") {
     const reason = requireStringField(fields, "reason");
@@ -79,10 +109,10 @@ function parsePipeReportEvent(fields: JsonObject): ParseResult<PipeReportEvent> 
     return parseExited(fields);
   }
   if (event.value === "replacing") {
-    return ok({ kind: "replacing" });
+    return ok({ kind: "replacing", ...(fields.keepsConversation === true && { keepsConversation: true }) });
   }
   return malformed(`unknown pipeReport event: ${event.value}`);
 }
 
 export type { PipeReportArguments, PipeReportEvent };
-export { isPid, optionalString, parsePipeReportEvent };
+export { isPid, optionalGeneration, optionalString, parsePipeReportEvent };

@@ -59,13 +59,29 @@ function nextPumpLook(
   return { consecutiveFailures, retryInMs: pumpDelayMs(consecutiveFailures) };
 }
 
+/**
+ * Notes how many looks in a row could not read the outbox. The next look is armed already, so a change of that count
+ * arms it anew, further off or back at the interval.
+ */
+function countFailures(deps: MessagingPumpDeps, state: PumpState, failures: number): void {
+  if (failures === state.failures) {
+    return;
+  }
+  state.failures = failures;
+  if (state.timer !== undefined) {
+    deps.clock.clearTimer(state.timer);
+    state.timer = undefined;
+  }
+  armPump(deps, state);
+}
+
 function notePumpFailure(deps: MessagingPumpDeps, state: PumpState, pumpError: unknown): void {
   if (state.isStopped) {
     deps.logger.warn("messaging pump ended with an error during teardown", pumpFailureFields(pumpError));
     return;
   }
   const next = nextPumpLook(state.failures, pumpError);
-  state.failures = next.consecutiveFailures;
+  countFailures(deps, state, next.consecutiveFailures);
   deps.logger.error("messaging pump cycle failed; looking again later", {
     ...pumpFailureFields(pumpError),
     ...next,
@@ -74,9 +90,7 @@ function notePumpFailure(deps: MessagingPumpDeps, state: PumpState, pumpError: u
 
 function runPumpCycle(deps: MessagingPumpDeps, state: PumpState): void {
   const cycle = deps.messaging.pump().then(
-    (): void => {
-      state.failures = 0;
-    },
+    (): void => countFailures(deps, state, 0),
     (pumpError: unknown): void => notePumpFailure(deps, state, pumpError),
   );
   const tracked = cycle
@@ -85,7 +99,6 @@ function runPumpCycle(deps: MessagingPumpDeps, state: PumpState): void {
     })
     .finally((): void => {
       state.cycles.delete(tracked);
-      armPump(deps, state);
     });
   state.cycles.add(tracked);
   void tracked.catch((error: unknown): void => {
@@ -93,17 +106,20 @@ function runPumpCycle(deps: MessagingPumpDeps, state: PumpState): void {
   });
 }
 
+/**
+ * Arms the next look. A look does not wait for the one before it, which lasts as long as its slowest seat: a lane still
+ * being driven keeps its rows, and every other seat's go on.
+ */
 function armPump(deps: MessagingPumpDeps, state: PumpState): void {
-  if (state.isStopped || state.timer !== undefined || state.cycles.size > 0) {
+  if (state.isStopped || state.timer !== undefined) {
     return;
   }
   state.timer = deps.clock.setTimer(pumpDelayMs(state.failures), (): void => {
     state.timer = undefined;
-    if (!deps.isReady()) {
-      armPump(deps, state);
-      return;
+    armPump(deps, state);
+    if (deps.isReady()) {
+      runPumpCycle(deps, state);
     }
-    runPumpCycle(deps, state);
   });
 }
 

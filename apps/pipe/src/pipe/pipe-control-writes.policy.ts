@@ -29,6 +29,8 @@ interface LocalWrite {
    * cannot: it was that program's own, and a replacement is given only the settings a program accepted.
    */
   readonly canOutliveProgram: boolean;
+  /** The launcher itself may hold it, until what the program still runs has ended. */
+  readonly isModelChange?: true;
   readonly request: Readonly<Record<string, unknown>>;
   readonly note?: string;
 }
@@ -40,6 +42,7 @@ function setModelWrite(command: PipeLocalSetModelCommand): LocalWrite {
     unchanged: "the model is unchanged",
     may: "; the switch may still take effect",
     canOutliveProgram: false,
+    isModelChange: true,
     request: { subtype: "set_model", model: command.model },
     note: PIPE_FALLBACK_NOTE,
   };

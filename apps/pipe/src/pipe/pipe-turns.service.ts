@@ -41,7 +41,7 @@ interface Asker {
 interface PendingAck {
   readonly written: string | undefined;
   readonly unwritten: string | undefined;
-  /** Why `unwritten` was handed back while the program's input was open; absent when the input closed. */
+  /** Why `unwritten` was handed back; absent when the input closed or the program it was for was replaced. */
   readonly unwrittenReason?: string | undefined;
   readonly controlResult?: PipeControlOutcome | undefined;
 }
@@ -264,7 +264,8 @@ async function afterInsertion(
     };
   }
   if (insertion === "replaced") {
-    // Carry the unwritten ack into the next poll so neither the ack nor seatd's next line is dropped.
+    // Carry the unwritten ack into the next poll so neither the ack nor seatd's next line is dropped. That poll names
+    // the program that took over, by which seatd tells the line from one whose program's input closed.
     return { kind: "continue", next: { written: undefined, unwritten: id } };
   }
   if (insertion === "unwritten") {

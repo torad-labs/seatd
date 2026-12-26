@@ -42,6 +42,7 @@ describe("submit service: a refused key in a held turn", () => {
       error: {
         kind: "inputNotTaken",
         reason: "the terminal took no key (holderUnreachable), so nothing was typed",
+        wait: "terminal-unreachable",
       },
     });
     expect(world.keyboard.sent(seat)).toEqual([]);

@@ -58,6 +58,20 @@ const rows: readonly Row[] = [
     effects: [],
   },
   {
+    name: "actuating actuationDeferred -> queued, since nothing was sent",
+    from: actuating,
+    event: { kind: "actuationDeferred" },
+    to: queued,
+    effects: [],
+  },
+  {
+    name: "actuated actuationDeferred is rejected: a message that was sent never goes back",
+    from: actuated,
+    event: { kind: "actuationDeferred" },
+    to: actuated,
+    effects: rejectedState(actuated, { kind: "actuationDeferred" }),
+  },
+  {
     name: "actuated tooShort, its submit seen -> confirmed",
     from: actuated,
     event: { kind: "tooShort", isSubmitSeen: true },

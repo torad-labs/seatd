@@ -145,7 +145,7 @@ test("a zero-byte refusal keeps its place through pacing and retries before late
 
 test("an expired fresh native refusal settles its row and lets the next row take its turn", async () => {
   const rig = world({
-    prepareRefusal: { reason: "inbox still unreachable", retryable: true },
+    prepareRefusal: { kind: "refused", reason: "inbox still unreachable", retryable: true },
   });
   const first = rig.send("first unreachable note");
   const next = rig.send("later note must not lose a cycle after the first settles");

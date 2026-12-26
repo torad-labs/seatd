@@ -17,9 +17,6 @@ async function runSubmit(context: SubmitContext, args: SubmitArguments): Promise
   if (!seat.ok) {
     return { kind: "refused", failure: invalidSeatNameFailure(args.seat) };
   }
-  if (features.seats.isPipeSeat(seat.value)) {
-    return { kind: "refused", failure: pipeSeatSubmitFailure(seat.value) };
-  }
   if (features.seats.isShellSeat(seat.value)) {
     return { kind: "refused", failure: shellSeatFailure() };
   }
@@ -52,6 +49,12 @@ function submitFailureOf(failure: SubmitFailure, seat: string): WireFailure {
       reason: `submit refused: the terminal of seat ${seat} did not take input (${failure.reason}); keys sent before this one may already be in its input`,
     };
   }
+  if (failure.kind === "inputNotTaken") {
+    return {
+      code: "BACKEND_DENIED",
+      reason: `submit refused: ${failure.reason}; nothing was sent, and send-message queues a turn that waits for the seat`,
+    };
+  }
   // `submit/ClosedLoop.kt`: the `require` falls through to `errorCodeFor`, which maps it to
   // `SPAWN_FAILED`. This contradicts the earlier MALFORMED note; kept as the code does.
   return {
@@ -69,20 +72,12 @@ function shellSeatFailure(): WireFailure {
   };
 }
 
-/** A pipe seat has no screen to type into: its input belongs to the program that started it (32-pipe-seats.md). */
-function pipeSeatSubmitFailure(seat: SeatName): WireFailure {
-  return {
-    code: "BACKEND_DENIED",
-    reason: `submit refused: seat ${seat} is a pipe seat, whose input and output belong to the program that started it`,
-  };
-}
-
 /**
- * The submit block: text typed into a seat and confirmed on its screen. It needs the closed loop, and
+ * The submit block: a turn put into a seat, typed into a terminal and confirmed on its screen. It needs the closed loop, and
  * whether a seat runs a login shell, which submit refuses before it types.
  */
 interface SubmitVerbPorts {
-  readonly seats: { isShellSeat(seat: SeatName): boolean; isPipeSeat(seat: SeatName): boolean };
+  readonly seats: { isShellSeat(seat: SeatName): boolean };
   readonly submit: { submit(seat: SeatName, text: string): Promise<Result<SubmitReceipt, SubmitFailure>> };
 }
 

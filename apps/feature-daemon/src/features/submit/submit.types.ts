@@ -36,6 +36,14 @@ export interface SeatClosing {
   readonly episode: EpisodeId;
 }
 
+/** The terminal, or a pipe seat's launcher, took nothing and the seat lives: nothing was sent, so a resend is safe. */
+export interface InputNotTaken {
+  readonly kind: "inputNotTaken";
+  readonly reason: string;
+  /** Set when a terminal's holder was out of reach or behind with its input, which passes. */
+  readonly wait?: "terminal-unreachable" | undefined;
+}
+
 /** The outcomes the verb answers with `ok: true` and its `submitted` flag (`server/Dispatch.kt:990-996`). */
 export interface SubmitReceiptOutcome extends SubmitOutcome {
   readonly kind: Exclude<SubmitOutcome["kind"], "seatGone" | "pasteMarkerInText">;

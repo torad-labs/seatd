@@ -1,8 +1,11 @@
 import type { PipeTarget } from "#kernel/pipe-target.ts";
+import type { EndedOptions } from "./seat-pipe-input.types.ts";
 
 /*
  * Which child of a pipe seat's running program a line belongs to, and which replacement generation an ask came from.
- * A replacement retires the target before it, and no line is pinned until a fresh target asks. An ask from an earlier
+ * A replacement retires the target before it, and no line is pinned until a fresh target asks. What was sent to an
+ * earlier generation may go to a later one only when the launcher said each replacement between them kept the
+ * conversation, or since when the one that runs has gone on. An ask from an earlier
  * generation cannot restore its old target, even when it arrives after the replacement's reports.
  */
 
@@ -15,6 +18,8 @@ interface TargetAsk {
 interface TargetState {
   readonly token: string;
   generation: number;
+  /** The first generation of the conversation that runs now: what was sent to it or a later one is for this program. */
+  conversationSince: number;
   freshGeneration: number | undefined;
   hasReplaced: boolean;
   isReplacing: boolean;
@@ -48,6 +53,11 @@ function retire(state: TargetState, target: PipeTarget | undefined): void {
 function clearRestorable(state: TargetState): void {
   state.hasRestorable = false;
   state.restorableTarget = undefined;
+}
+/** Moves to a generation, whose conversation began there unless the launcher says it began before. */
+function startConversationAt(state: TargetState, generation: number, since = generation): void {
+  state.generation = generation;
+  state.conversationSince = since;
 }
 function acceptFresh(state: TargetState, target: PipeTarget | undefined): void {
   state.lastTarget = target;
@@ -130,24 +140,42 @@ function recordGenerated(
   }
   if (replacement > state.generation) {
     const hasFresh = state.freshGeneration === state.generation;
-    state.generation = replacement;
+    startConversationAt(state, replacement);
     markReplacing(state, hasFresh, now);
   }
   return recordTarget(state, ask, key);
 }
-function endGenerated(state: TargetState, replacement: number, now: number): void {
+/** The program that ended says no more: its target is retired, and the next program's awaited. */
+function retireCurrent(state: TargetState, now: number): void {
+  clearRestorable(state);
+  retire(state, state.lastTarget);
+  state.freshTargets.delete(state.generation);
+  state.freshGeneration = undefined;
+  state.hasReplaced = true;
+  state.isReplacing = false;
+  state.isAwaitingFresh = true;
+  state.isAwaitingBefore = true;
+  state.pendingSince = now;
+}
+function endGenerated(
+  state: TargetState,
+  ended: { readonly replacement: number; readonly conversationSince?: number | undefined },
+  now: number,
+): void {
+  const { replacement, conversationSince } = ended;
   if (replacement < state.generation) {
     return;
   }
   const hasFresh = state.freshGeneration === state.generation;
   if (replacement > state.generation) {
-    state.generation = replacement;
+    startConversationAt(state, replacement, conversationSince);
     markReplacing(state, hasFresh, now);
     state.isReplacing = false;
     clearRestorable(state);
     state.isAwaitingBefore = true;
     return;
   }
+  state.conversationSince = conversationSince ?? state.conversationSince;
   state.isReplacing = false;
   if (state.freshGeneration === state.generation && state.freshGeneration !== undefined) {
     clearRestorable(state);
@@ -155,14 +183,7 @@ function endGenerated(state: TargetState, replacement: number, now: number): voi
     state.pendingSince = undefined;
     return;
   }
-  clearRestorable(state);
-  retire(state, state.lastTarget);
-  state.freshTargets.delete(state.generation);
-  state.freshGeneration = undefined;
-  state.hasReplaced = true;
-  state.isAwaitingFresh = true;
-  state.isAwaitingBefore = true;
-  state.pendingSince = now;
+  retireCurrent(state, now);
 }
 function endLegacy(state: TargetState, now: number): void {
   if (state.isReplacing) {
@@ -173,20 +194,17 @@ function endLegacy(state: TargetState, now: number): void {
       return;
     }
   }
-  clearRestorable(state);
-  retire(state, state.lastTarget);
-  state.freshTargets.delete(state.generation);
-  state.freshGeneration = undefined;
-  state.hasReplaced = true;
-  state.isReplacing = false;
-  state.isAwaitingFresh = true;
-  state.isAwaitingBefore = true;
-  state.pendingSince = now;
+  retireCurrent(state, now);
 }
-function beganIn(state: TargetState, replacement: number | undefined, now: number): void {
+function beganIn(
+  state: TargetState,
+  began: { readonly replacement?: number | undefined; readonly keepsConversation?: boolean | undefined },
+  now: number,
+): void {
+  const { replacement, keepsConversation } = began;
   const hasFresh = state.freshGeneration === state.generation;
   if (replacement === undefined) {
-    state.generation += 1;
+    startConversationAt(state, state.generation + 1);
     markReplacing(state, hasFresh, now);
     return;
   }
@@ -196,7 +214,11 @@ function beganIn(state: TargetState, replacement: number | undefined, now: numbe
   if (replacement === state.generation && (state.isReplacing || state.freshGeneration === state.generation)) {
     return;
   }
-  state.generation = replacement;
+  if (keepsConversation === true) {
+    state.generation = replacement;
+  } else {
+    startConversationAt(state, replacement);
+  }
   markReplacing(state, hasFresh, now);
 }
 function clearedIn(state: TargetState): void {
@@ -234,7 +256,8 @@ function clearedIn(state: TargetState): void {
 function recordAskIn(state: TargetState, ask: TargetAsk, now: number): "fresh" | "stale" {
   return recordGenerated(state, ask, keyOf(targetOfAsk(ask)), now);
 }
-function adoptIn(state: TargetState, replacement: number | undefined, now: number): void {
+function adoptIn(state: TargetState, adopted: EndedOptions, now: number): void {
+  const { replacement, conversationSince } = adopted;
   if (replacement !== undefined && replacement < state.generation) {
     return;
   }
@@ -243,6 +266,7 @@ function adoptIn(state: TargetState, replacement: number | undefined, now: numbe
     replacement === state.generation &&
     state.freshGeneration === state.generation
   ) {
+    state.conversationSince = conversationSince ?? state.conversationSince;
     state.isReplacing = false;
     state.hasReplaced = true;
     state.isAwaitingBefore = false;
@@ -251,9 +275,7 @@ function adoptIn(state: TargetState, replacement: number | undefined, now: numbe
     clearRestorable(state);
     return;
   }
-  if (replacement !== undefined) {
-    state.generation = replacement;
-  }
+  startConversationAt(state, replacement ?? state.generation, conversationSince);
   retire(state, state.lastTarget);
   state.lastTarget = undefined;
   state.freshTargets.clear();
@@ -265,12 +287,13 @@ function adoptIn(state: TargetState, replacement: number | undefined, now: numbe
   state.pendingSince = now;
   clearRestorable(state);
 }
-function endedReplaceIn(state: TargetState, replacement: number | undefined, now: number): void {
+function endedReplaceIn(state: TargetState, ended: EndedOptions, now: number): void {
+  const { replacement, conversationSince } = ended;
   if (replacement === undefined) {
     endLegacy(state, now);
     return;
   }
-  endGenerated(state, replacement, now);
+  endGenerated(state, { replacement, conversationSince }, now);
 }
 
 export type { TargetAsk, TargetState };

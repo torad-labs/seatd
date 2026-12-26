@@ -52,9 +52,7 @@ function channelState(
     seatInput: createSeatInputGate(),
     claims: createClaimStore(repository, 10),
     baselinePaths: new Map(),
-    inputWaitSince: new Map(),
-    draftWaitSince: new Map(),
-    clearSinceHold: new Set(),
+    waits: new Map(),
   };
 }
 

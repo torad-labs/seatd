@@ -1051,9 +1051,9 @@ both set to different values, the daemon refuses to start (the CLI reports `NAME
 | `SEATD_SUBMIT_WAIT_MS` | `2000` | Each wait for the input box to change. |
 | `SEATD_SUBMIT_POLL_MS` | `5` | How often the input box is checked. |
 | `SEATD_PASTE_CONFIRM_WINDOW_MS` | `180000` | Time to confirm a message in the program's transcript. |
-| `SEATD_DIALOG_HOLD_WINDOW_MS` | `20000` | Time to wait for a dialog to clear. |
-| `SEATD_INPUT_WAIT_WINDOW_MS` | `60000` | Time a message waits for an input box or an episode-addressed message waits for a surviving launcher to reconnect. |
-| `SEATD_DRAFT_WAIT_WINDOW_MS` | `20000` | Time a message waits for text already in the input to go before it fails with nothing typed. |
+| `SEATD_DIALOG_HOLD_WINDOW_MS` | `20000` | Time a native message the program refused is offered again before it fails. A dialog is waited for without a limit. |
+| `SEATD_INPUT_WAIT_WINDOW_MS` | `60000` | Time a message waits for a pipe seat's launcher that asks for no input, or for a surviving launcher to reconnect, before it fails with nothing sent. |
+| `SEATD_DRAFT_WAIT_WINDOW_MS` | `20000` | Time a message waits for text on the screen of a program with no known input box or composer before it fails with nothing typed. Text in a known input is waited for without a limit. |
 | `SEATD_WATCHDOG_TIMEOUT_MS` | `15000` | Retry budget for readiness and watchdog notifications (minimum 15000). |
 
 ### Holder
