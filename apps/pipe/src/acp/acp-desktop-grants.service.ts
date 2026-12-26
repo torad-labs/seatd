@@ -14,7 +14,9 @@ import { permissionInputKey } from "./acp-card-decision.policy.ts";
  * - a grant whose call ended without reaching the bridge is retired with that call;
  * - a change of the permission mode, the launch rules or the model drops every grant waiting, and still remembers
  *   which calls were granted or ended: a card left open across the change banks nothing for such a call;
- * - the turn's end withdraws every card, so only then are the calls forgotten with the grants.
+ * - the turn's end withdraws every card, so only then are the calls forgotten, and the grants with them; a subagent
+ *   works on past that end, so the leave it was given waits on for its call;
+ * - a Stop, and the end of the `agy` the calls came from, forget everything.
  */
 
 interface DesktopGrant {
@@ -26,6 +28,8 @@ interface DesktopGrant {
   readonly callId: string;
   /** The arguments Desktop put in place of `agy`'s; none when it changed nothing. */
   readonly input?: JsonRecord | undefined;
+  /** A subagent made the call. */
+  readonly isSubagents: boolean;
 }
 
 interface DesktopGrants {
@@ -37,7 +41,9 @@ interface DesktopGrants {
   retireCall(callId: string): void;
   /** A change inside the turn: no grant waits any more, and the calls granted or ended stay closed. */
   drop(): void;
-  /** The turn ended, its cards withdrawn with it: no grant waits, and no call is remembered. */
+  /** The turn ended, its cards withdrawn with it: only a subagent's grant waits on, and no call is remembered. */
+  endTurn(): void;
+  /** The turn was stopped, or its `agy` is gone: no grant waits, and no call is remembered. */
   clear(): void;
 }
 
@@ -73,6 +79,10 @@ function createDesktopGrants(): DesktopGrants {
     },
     drop: (): void => {
       waiting = [];
+    },
+    endTurn: (): void => {
+      waiting = waiting.filter((grant) => grant.isSubagents);
+      closedCalls.clear();
     },
     clear: (): void => {
       waiting = [];

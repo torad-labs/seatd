@@ -53,10 +53,19 @@ interface PendingMcpCall {
   readonly timer?: (() => void) | undefined;
 }
 
+/** A call of a hook of Desktop's that it has not answered yet (`acp-desktop-check.service.ts`). */
+interface PendingHookCall {
+  /** The call the hook checks, by the id Desktop knows it by. */
+  readonly toolUseId: string;
+  settle(response: JsonRecord): void;
+}
+
 /** What `agy` asked the person while a turn's end was being written, and how it leaves (`acp-waiting-asks.service.ts`). */
 interface WaitingAsk {
   /** The call `agy` asks about, by which it may withdraw the question. */
   readonly callId: string;
+  /** A subagent made the call. */
+  readonly isSubagents: boolean;
   ask(): void;
   /** Tells `agy` that nobody will answer. */
   refuse(): void;
@@ -114,6 +123,7 @@ interface BoundPlaces {
 
 export type {
   BoundPlaces,
+  PendingHookCall,
   PendingMcpCall,
   PendingPermission,
   RelayedListing,

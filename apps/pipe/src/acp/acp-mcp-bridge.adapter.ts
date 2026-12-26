@@ -125,6 +125,11 @@ async function forwardPost(
   options: { readonly state: BridgeState; readonly serverName: string; readonly signal: AbortSignal },
 ): Promise<Response> {
   const { state, serverName, signal } = options;
+  // Refused before anyone is asked about it: Desktop could not run the call as `agy` made it.
+  const asMade = prepareDesktopToolCall(serverName, parsed, state.bridge.hostSessionId);
+  if (asMade.kind === "refused") {
+    return jsonResponse(asMade.reply);
+  }
   const observe = state.bridge.observeAppCall?.(serverName, parsed);
   let rpc = parsed;
   let toolUseId: string | undefined;

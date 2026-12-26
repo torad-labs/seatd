@@ -42,6 +42,16 @@ function answerLine(action: string, refusal: string | undefined, response?: Json
 /** The client's answer to a call of a tool it serves, or of a hook it registered. */
 type SdkReply = "reply_mcp" | "reply_hook";
 
+function hookCallLine(id: string, request: JsonRecord): JsonRecord {
+  return wireObject([
+    ["kind", "hookCall"],
+    ["id", id],
+    ["callback", request.callback_id],
+    ["call", request.tool_use_id],
+    ["input", request.input],
+  ]);
+}
+
 /** SDK exchanges are scoped to the requests the session made. No client-supplied frame is dispatched. */
 function displays(write: Edges["writeLine"]): {
   present(line: JsonRecord): void;
@@ -49,6 +59,18 @@ function displays(write: Edges["writeLine"]): {
 } {
   const mcp = new Set<string>();
   const hooks = new Set<string>();
+  /** Whether `id` was a call the client had not answered, which it is now told to drop. */
+  function isCancelled(id: string): boolean {
+    if (mcp.delete(id)) {
+      write({ kind: "mcpCancelled", id });
+      return true;
+    }
+    if (hooks.delete(id)) {
+      write({ kind: "hookCancelled", id });
+      return true;
+    }
+    return false;
+  }
   function present(line: JsonRecord): void {
     const request = recordField(line, "request");
     const id = stringField(line, "request_id");
@@ -63,19 +85,10 @@ function displays(write: Edges["writeLine"]): {
     }
     if (line.type === "control_request" && request?.subtype === "hook_callback" && id !== undefined) {
       hooks.add(id);
-      write(
-        wireObject([
-          ["kind", "hookCall"],
-          ["id", id],
-          ["callback", request.callback_id],
-          ["call", request.tool_use_id],
-          ["input", request.input],
-        ]),
-      );
+      write(hookCallLine(id, request));
       return;
     }
-    if (line.type === "control_cancel_request" && id !== undefined && mcp.delete(id)) {
-      write({ kind: "mcpCancelled", id });
+    if (line.type === "control_cancel_request" && id !== undefined && isCancelled(id)) {
       return;
     }
     const display = displayOf(line);

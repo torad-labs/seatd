@@ -24,14 +24,11 @@ const REFUSED = "The user did not allow this call, so it was not run.";
 
 type PermissionCard = Extract<PendingPermission, { readonly kind: "permission" }>;
 
-/**
- * Banks the approval of a call to a tool Desktop serves for the MCP call that follows (`acp-desktop-grants.service.ts`).
- * Nothing is banked outside a running turn, whose end drops every grant.
- */
+/** Banks the approval of a call to a tool Desktop serves for the MCP call that follows (`acp-desktop-grants.service.ts`). */
 function bankGrant(state: AcpSessionState, pending: PermissionCard, input: JsonRecord | undefined): void {
-  const { desktopCallKey: callKey, callId, toolUseId } = pending;
-  if (state.isTurnRunning && callKey !== undefined) {
-    state.desktopGrants.bank({ callKey, toolUseId, callId, input });
+  const { desktopCallKey: callKey, callId, toolUseId, isSubagents } = pending;
+  if (callKey !== undefined) {
+    state.desktopGrants.bank({ callKey, toolUseId, callId, input, isSubagents });
   }
 }
 

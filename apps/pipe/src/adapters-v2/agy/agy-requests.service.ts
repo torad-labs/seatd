@@ -16,7 +16,7 @@ class AgyRequests {
   readonly #used = new Map<string, string>();
   readonly #asked = new Map<string, SessionRequest>();
   readonly #mcp = new Map<string, string>();
-  readonly #hooks = new Set<string>();
+  readonly #hooks = new Map<string, string>();
 
   constructor(turns: Conversation) {
     this.turns = turns;
@@ -112,18 +112,21 @@ class AgyRequests {
     }
     if (kind === "hookCall" && isName(callback) && isName(call) && isObject(input)) {
       if (!this.#hooks.has(id)) {
-        this.#hooks.add(id);
-        this.turns.emit("hookCall", { id, callback, call, input });
+        this.#hooks.set(id, this.turns.emit("hookCall", { id, callback, call, input }));
       }
       return true;
     }
-    if (kind !== "mcpCancelled") {
+    if (kind !== "mcpCancelled" && kind !== "hookCancelled") {
       return false;
     }
-    const parent = this.#mcp.get(id);
+    let asked = this.#mcp;
+    if (kind === "hookCancelled") {
+      asked = this.#hooks;
+    }
+    const parent = asked.get(id);
     if (parent !== undefined) {
-      this.#mcp.delete(id);
-      this.turns.emit("mcpCancelled", { id }, [parent]);
+      asked.delete(id);
+      this.turns.emit(kind, { id }, [parent]);
     }
     return true;
   }

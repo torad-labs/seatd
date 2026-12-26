@@ -511,7 +511,11 @@ request is answered with a bare allow. So `agy`'s call is held while the hooks r
 follows is forwarded with the same tool-use id and Desktop's arguments (`acp-desktop-grants.service.ts`).
 A deny is told to `agy` in Desktop's words, an ask draws the card whatever an allow rule says, and
 otherwise the rules and the mode decide. A call that reaches the bridge with no leave waiting is checked
-there (`acp-desktop-approval.service.ts`). Only Desktop may change a call's arguments, and only for a tool
+there (`acp-desktop-approval.service.ts`). A check ends with the call it is for: when the turn is stopped, or
+`agy` or the session goes, the call is refused and Desktop is told to drop the check, so a late answer runs
+nothing. The end of a turn ends no check of a subagent's call, which works on past it. A hook that does not
+answer in the time Desktop gave it counts as failed, which refuses the call only where Desktop registered it
+so (`onFailure`). Only Desktop may change a call's arguments, and only for a tool
 it serves.
 
 The launch tool `mcp__ccd_session__start_session` has rules of its own: its exact-name deny and ask rules are launch rules, deny winning

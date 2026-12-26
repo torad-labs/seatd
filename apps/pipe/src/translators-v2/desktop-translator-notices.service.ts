@@ -87,6 +87,13 @@ function sdkCall(host: DesktopHost, { name, generation, payload }: AdapterFact):
   if (name === "hookCall") {
     return hookCall(host, generation, payload);
   }
+  if (name === "hookCancelled") {
+    const asked = JSON.stringify([generation, "hook", id]);
+    if (host.sdkCalls.delete(asked)) {
+      return [cancelCardFrame(asked)];
+    }
+    return [];
+  }
   if (!(isName(id) && host.hasAction("reply_mcp"))) {
     return [];
   }
