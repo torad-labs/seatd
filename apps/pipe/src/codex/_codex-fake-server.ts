@@ -101,5 +101,30 @@ function createFakeCodex(respond: Responder, options?: FakeCodexOptions): FakeCo
   return codex;
 }
 
+/** A Codex that answers its one turn with `text`, after a word of what it is about to do. */
+function answeringCodex(text: string): FakeCodex {
+  return createFakeCodex((method, _params, self): CodexAnswer => {
+    if (method === "thread/start") {
+      return { kind: "result", result: { thread: { id: "thread-aside" } } };
+    }
+    if (method === "turn/start") {
+      for (const said of ["Let me look.", text]) {
+        self.emit({
+          jsonrpc: "2.0",
+          method: "item/agentMessage/delta",
+          params: { threadId: "thread-aside", turnId: "turn-aside", itemId: said, delta: said },
+        });
+      }
+      self.emit({
+        jsonrpc: "2.0",
+        method: "turn/completed",
+        params: { threadId: "thread-aside", turn: { id: "turn-aside", status: "completed" } },
+      });
+      return { kind: "result", result: { turn: { id: "turn-aside" } } };
+    }
+    return { kind: "result", result: {} };
+  });
+}
+
 export type { FakeCodex };
-export { createFakeCodex, NO_ACTIVE_TURN };
+export { answeringCodex, createFakeCodex, NO_ACTIVE_TURN };

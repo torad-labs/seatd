@@ -102,11 +102,20 @@ function buildName(build: BuildMark): string {
 }
 
 function checkCommand(harness: string): string {
-  return `run \`seatd-pipe --check ${harness}\` (about ten minutes, one agent conversation)`;
+  return `run \`seatd-pipe --check ${harness}\` (about fourteen minutes, one agent conversation)`;
 }
 
 function agentName(record: CheckRecord): string {
   return `${record.agent.name} ${record.agent.version ?? "(version not reported)"}`;
+}
+
+/** The questions of a run that did not apply to the agent, so a pass is not taken for theirs. */
+function notApplied(record: CheckRecord): string {
+  const ids = record.questions.filter(({ verdict }) => verdict === "notApplicable").map(({ id }) => id);
+  if (ids.length === 0) {
+    return "";
+  }
+  return `; ${ids.join(", ")} did not apply`;
 }
 
 function outcomeLine(record: CheckRecord): StatusLine {
@@ -115,7 +124,7 @@ function outcomeLine(record: CheckRecord): StatusLine {
     return {
       name: "agent-check",
       status: "ok",
-      detail: `${agentName(record)} passed ${on}`,
+      detail: `${agentName(record)} passed ${on}${notApplied(record)}`,
       remediation: undefined,
     };
   }
@@ -133,7 +142,7 @@ function outcomeLine(record: CheckRecord): StatusLine {
   return {
     name: "agent-check",
     status: "warn",
-    detail: `${agentName(record)} ${said} ${named.join(", ")} ${on}`,
+    detail: `${agentName(record)} ${said} ${named.join(", ")} ${on}${notApplied(record)}`,
     remediation: `${checkCommand(record.harness)} to see what each message waited behind`,
   };
 }

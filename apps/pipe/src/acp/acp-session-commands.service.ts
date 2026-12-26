@@ -1,4 +1,4 @@
-import type { DiscoveredSkills, JsonRecord } from "./acp.types.ts";
+import type { DiscoveredSkills, JsonRecord, TranscriptStore } from "./acp.types.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
@@ -31,15 +31,23 @@ function skillsRefreshNoteOf(discovered: DiscoveredSkills): string {
   return `<skills_refreshed>\nLocal skills were reloaded on disk. Available local skills: ${names.join(", ")}.\n</skills_refreshed>`;
 }
 
+/** The session's transcript, with an `agy` open or none. */
+function sessionTranscriptOf(state: AcpSessionState): {
+  readonly sessionId: string;
+  readonly transcript: TranscriptStore;
+} {
+  const { live } = state;
+  const sessionId = live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId;
+  return { sessionId, transcript: live?.transcript ?? state.deps.openTranscript(sessionId) };
+}
+
 async function renameSession(state: AcpSessionState, requestId: string, request: JsonRecord): Promise<void> {
   const title = stringField(request, "title")?.trim() ?? "";
   if (title.length === 0) {
     state.deps.writeLine(controlError(requestId, "rename_session: title must be a non-empty string"));
     return;
   }
-  const { live } = state;
-  const sessionId = live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId;
-  const transcript = live?.transcript ?? state.deps.openTranscript(sessionId);
+  const { sessionId, transcript } = sessionTranscriptOf(state);
   const userTitle = { name: title, since: state.deps.now() };
   try {
     await appendUserSessionTitle(transcript, { sessionId, title: userTitle });
@@ -57,24 +65,29 @@ async function renameSession(state: AcpSessionState, requestId: string, request:
   }
 }
 
+/** Reads the skills on disk again; `agy` is told of a change with its next message. */
+async function rediscoverSkills(state: AcpSessionState): Promise<void> {
+  if (state.deps.discoverSkills === undefined) {
+    return;
+  }
+  const previousSignature = skillsSignatureOf(state.discovered);
+  const reloaded = await state.deps.discoverSkills();
+  state.discovered = reloaded;
+  if (state.live !== undefined && skillsSignatureOf(reloaded) !== previousSignature) {
+    state.pendingSkillsRefresh = skillsRefreshNoteOf(reloaded);
+  }
+}
+
 async function reloadSkills(state: AcpSessionState, requestId: string): Promise<void> {
-  if (state.deps.discoverSkills !== undefined) {
-    const previousSignature = skillsSignatureOf(state.discovered);
-    let reloaded: DiscoveredSkills;
-    try {
-      reloaded = await state.deps.discoverSkills();
-    } catch (error: unknown) {
-      const message = describeError(error);
-      state.deps.log(`seatd-pipe: could not reload skills: ${message}`);
-      if (!state.isClosed) {
-        state.deps.writeLine(controlError(requestId, `reload_skills: ${message}`));
-      }
-      return;
+  try {
+    await rediscoverSkills(state);
+  } catch (error: unknown) {
+    const message = describeError(error);
+    state.deps.log(`seatd-pipe: could not reload skills: ${message}`);
+    if (!state.isClosed) {
+      state.deps.writeLine(controlError(requestId, `reload_skills: ${message}`));
     }
-    state.discovered = reloaded;
-    if (state.live !== undefined && skillsSignatureOf(reloaded) !== previousSignature) {
-      state.pendingSkillsRefresh = skillsRefreshNoteOf(reloaded);
-    }
+    return;
   }
   if (state.isClosed) {
     return;
@@ -93,4 +106,4 @@ function answerRewindFiles(state: AcpSessionState, requestId: string): void {
   );
 }
 
-export { answerRewindFiles, reloadSkills, renameSession };
+export { answerRewindFiles, rediscoverSkills, reloadSkills, renameSession, sessionTranscriptOf };

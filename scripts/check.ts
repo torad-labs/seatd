@@ -13,7 +13,6 @@ import { staticStepsAtOnceOn } from "./host-sizing.ts";
 import { BIOME_FLAGS, noneLinted } from "./lint-scope/biome-run.ts";
 import { drawnScope } from "./lint-scope/drawn-scope.ts";
 import { folderOf } from "./lint-scope/tree-texts.ts";
-import { affectedPlan } from "./review-scope.ts";
 import { testCommand, testReportVerdict } from "./test-command.ts";
 import { toolCommand } from "./tool-command.ts";
 
@@ -30,7 +29,6 @@ interface Step {
 type StepPlan = Step | (() => Promise<Step>);
 
 const root = Bun.fileURLToPath(new URL("..", import.meta.url));
-const isPreReview = Bun.argv.includes("--pre-review");
 
 if (!(await isOnPinnedBun(root, "check", Bun.argv.slice(2)))) {
   process.exit(UNPINNED_EXIT);
@@ -145,17 +143,13 @@ const install: Step = {
   command: ["bun", "install", "--frozen-lockfile", "--ignore-scripts"],
 };
 
-// Full plans. Pre-review can narrow them after the install. The release check builds native before every worker.
+// The build of the native library comes before every worker that loads it.
 const independent: StepPlan[] = [];
-if (isPreReview) {
-  independent.push(wholeTree("biome, the whole tree"));
-} else {
-  if (await Bun.file(`${root}packages/screen-engine/native/Cargo.toml`).exists()) {
-    independent.push({ name: "build-native", command: ["bun", "scripts/build-native.ts"] });
-  }
-  independent.push(biomeStep);
+if (await Bun.file(`${root}packages/screen-engine/native/Cargo.toml`).exists()) {
+  independent.push({ name: "build-native", command: ["bun", "scripts/build-native.ts"] });
 }
 independent.push(
+  biomeStep,
   {
     name: "dependency-cruiser",
     command: toolCommand("depcruise", "--config", ".dependency-cruiser.mjs", "apps", "packages", "scripts"),
@@ -177,16 +171,14 @@ independent.push(
 
 const testsThenParity: StepPlan[] = [];
 const testReport = `${TEMP_FOLDER}/seatd-check-tests-${crypto.randomUUID()}.xml`;
-if (isPreReview) {
-  testsThenParity.push({ name: "pre-review units", command: ["bun", "scripts/pre-review-tests.ts"] });
-} else if (await hasTests()) {
+if (await hasTests()) {
   testsThenParity.push({
     name: "bun test",
     command: testCommand(testReport),
     afterwards: (): Promise<string | undefined> => testReportVerdict(testReport),
   });
 }
-if (!isPreReview && (await Bun.file(`${root}scripts/parity.ts`).exists())) {
+if (await Bun.file(`${root}scripts/parity.ts`).exists()) {
   testsThenParity.push({ name: "parity", command: ["bun", "scripts/parity.ts"] });
 }
 
@@ -280,29 +272,21 @@ async function runPlans(plans: readonly StepPlan[], width: number): Promise<(str
 const failed: string[] = [];
 const installFailure: string | undefined = await runStep(install);
 if (installFailure === undefined) {
-  let plan: Awaited<ReturnType<typeof affectedPlan>>;
-  if (isPreReview) {
-    plan = await affectedPlan(root, STEP_ENV);
-  }
-  const findings = await runPlans(plan?.independent ?? independent, staticStepsAtOnce());
+  const findings = await runPlans(independent, staticStepsAtOnce());
   failed.push(...findings.filter((name) => name !== undefined));
   if (failed.includes("build-native")) {
     console.error("Not running tests or parity against a missing or stale screen library.");
   } else {
-    const results = await runPlans(plan?.tests ?? testsThenParity, 1);
+    const results = await runPlans(testsThenParity, 1);
     failed.push(...results.filter((name) => name !== undefined));
   }
 } else {
   failed.push(installFailure);
 }
 
-let label = "check";
-if (isPreReview) {
-  label = "pre-review";
-}
 if (failed.length === 0) {
-  console.log(`\n${label} passed`);
+  console.log("\ncheck passed");
 } else {
-  console.log(`\n${label} failed: ${failed.join(", ")}`);
+  console.log(`\ncheck failed: ${failed.join(", ")}`);
   process.exitCode = 1;
 }

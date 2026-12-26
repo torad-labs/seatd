@@ -1,32 +1,25 @@
 import { expect, test } from "bun:test";
 import { ARGON, loseAgy, NEON } from "./_acp-adopt-helpers.ts";
 import { askedOf } from "./_acp-config-scene.ts";
-import {
-  controlLine,
-  createLineStream,
-  createSessionHarness,
-  findControlReply,
-  findMcpRequestId,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { countedWakeup } from "./_acp-interaction-edges.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpMcpServer, AcpSessionDeps, AgentAnswer, SdkMessageForwarder } from "./acp.types.ts";
-import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
+import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
- * Self-healing tests for `seatd-pipe --agy`: bounded SDK MCP forward timeouts, manifest rollback on a server change
+ * Self-healing tests for `seatd-pipe --agy`: SDK MCP calls nobody waits for any more, manifest rollback on a server change
  * that could not be made, and another `agy` started when one is lost, for messages, controls (`set_model`) and MCP
  * operations (`mcp_set_servers`, `mcp_reconnect`).
  */
 
 const JSON_RPC_INTERNAL_ERROR = -32_603;
 const NEON_ARG = `--model=${NEON}`;
-const SHORT_MCP_TIMEOUT_MS = 25;
 const MCP_RPC_ID = 19;
 
-test("an MCP call Desktop never answers fails as timed out, and Desktop is told to drop it", async () => {
+test("an MCP call waits for Desktop as long as it takes, and is taken back once its caller hangs up or the person stops the turn, whatever Desktop answers late", async () => {
   let forward: SdkMessageForwarder | undefined;
   const agy = recoveringAgent("none");
   const harness = createSessionHarness({
@@ -37,31 +30,44 @@ test("an MCP call Desktop never answers fails as timed out, and Desktop is told 
     },
   });
   const stdin = createLineStream();
-  const running = runAcpSession({ ...harness.deps, mcpCallTimeoutMs: SHORT_MCP_TIMEOUT_MS }, stdin.iterable);
+  const running = runAcpSession(harness.deps, stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize", sdkMcpServers: ["ccd_turn"] }));
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined && forward !== undefined);
-  const pending = forward?.("ccd_turn", {
-    jsonrpc: "2.0",
+  const caller = new AbortController();
+  const call = { jsonrpc: "2.0", id: MCP_RPC_ID, method: "tools/call", params: {} };
+  const abandoned = forward?.("ccd_turn", call, { session: undefined, signal: caller.signal });
+  const stopped = forward?.("ccd_turn", call, { session: undefined, signal: new AbortController().signal });
+  const cancelled = (): readonly unknown[] =>
+    harness.emitted.filter((line) => line.type === "control_cancel_request").map((line) => line.request_id);
+  const [first, second] = harness.emitted
+    .filter((line) => recordField(line, "request")?.subtype === "mcp_message")
+    .map((line) => String(line.request_id));
+  expect(cancelled()).toEqual([]);
+
+  caller.abort();
+  expect(await abandoned).toMatchObject({
     id: MCP_RPC_ID,
-    method: "tools/call",
-    params: {},
+    error: { code: JSON_RPC_INTERNAL_ERROR, message: expect.stringContaining("the caller disconnected") },
   });
-  const reply = await pending;
-  const forwardedId = findMcpRequestId(harness.emitted);
+  expect(cancelled()).toEqual([first]);
+  // Desktop answers the call it was told to drop: nobody hears it, and the other call goes on waiting.
+  const late = { jsonrpc: "2.0", id: MCP_RPC_ID, result: { content: [] } };
+  stdin.push({
+    type: "control_response",
+    response: wireObject([
+      ["subtype", "success"],
+      ["request_id", first],
+      ["response", wireObject([["mcp_response", late]])],
+    ]),
+  });
+  stdin.push(controlLine("stop", { subtype: "interrupt" }));
+  expect(await stopped).toMatchObject({
+    id: MCP_RPC_ID,
+    error: { message: expect.stringContaining("the user stopped the turn") },
+  });
   stdin.end();
   await running;
-
-  expect(reply).toMatchObject({
-    jsonrpc: "2.0",
-    id: MCP_RPC_ID,
-    error: { code: JSON_RPC_INTERNAL_ERROR, message: expect.stringContaining("timed out") },
-  });
-  expect(harness.emitted).toContainEqual(
-    wireObject([
-      ["type", "control_cancel_request"],
-      ["request_id", forwardedId],
-    ]),
-  );
+  expect(cancelled()).toEqual([first, second]);
 });
 
 /** An `agy` that answers each message, or is lost with the first one it is given. */

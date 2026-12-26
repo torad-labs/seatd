@@ -130,3 +130,27 @@ test(
   },
   TIMEOUT_MS,
 );
+
+test(
+  "a busy pane whose status loses its activity stays unknown while the next read is awaited",
+  async () => {
+    using daemon = streamingDaemon(startWorkspaceDaemon(), "working");
+    const viewer = await openViewer(daemon);
+    try {
+      await until(() => shows(viewer, "left | working") && shows(viewer, "right | working"), "first reads");
+      await until(() => daemon.scopedStreams === 1, "the activity stream");
+      // Past the reads the stream's opening makes, so the viewer holds left's word before its status loses it.
+      await Bun.sleep(QUIET_MS);
+      daemon.activities.delete("left");
+      await until(() => shows(viewer, "left | unknown"), "the read without activity");
+      daemon.state.shouldHoldStatuses = true;
+      await until(() => daemon.heldStatuses.length > 1, "the next tick's reads");
+      daemon.publish({ event: "activity", seat: "right", activity: "waiting", seq: 1 });
+      await until(() => shows(viewer, "right | waiting"), "a frame drawn after that tick");
+      expect(shows(viewer, "left | unknown")).toBe(true);
+    } finally {
+      await closeViewer(viewer);
+    }
+  },
+  TIMEOUT_MS,
+);

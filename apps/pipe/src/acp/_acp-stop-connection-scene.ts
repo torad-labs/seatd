@@ -18,12 +18,8 @@ import type { AgyNews } from "./agy-connection.types.ts";
  */
 
 const ARGV = ["--model=claude-antigravity--gem-4-neon"];
-/** A subagent stop given this long answers a subagent `agy` has not ended as not confirmed, at once. */
+/** A subagent stop given this long asks the person at once about a subagent `agy` has not ended. */
 const UNCONFIRMED_AT_ONCE_MS = 20;
-/** What a subagent stop says once its cancel was sent and `agy` has not told the subagent's end. */
-const STOP_NOT_CONFIRMED =
-  "stop_task: the subagent's cancellation was requested and agy has not confirmed its end yet, " +
-  "so it stays listed until it ends";
 
 function stopLine(requestId: string, taskId: string): JsonRecord {
   return controlLine(
@@ -141,14 +137,4 @@ function cancelsOf(agent: FakeAgy): readonly unknown[] {
 }
 
 export type { Replaced };
-export {
-  cancelsOf,
-  endsOf,
-  openingAgy,
-  repliesTo,
-  resultsOf,
-  STOP_NOT_CONFIRMED,
-  sessionOver,
-  stopLine,
-  UNCONFIRMED_AT_ONCE_MS,
-};
+export { cancelsOf, endsOf, openingAgy, repliesTo, resultsOf, sessionOver, stopLine, UNCONFIRMED_AT_ONCE_MS };

@@ -61,7 +61,12 @@ class AgyBackground {
 
   /** What still runs, by the names `agy` gave it. */
   names(): readonly string[] {
-    return [...this.running.values(), ...this.subagents.running];
+    return this.namesBut(() => false);
+  }
+
+  /** The same without each task that `isOver`. A subagent goes on after what it tells the conversation. */
+  namesBut(isOver: (task: string) => boolean): readonly string[] {
+    return [...[...this.running.values()].filter((task) => !isOver(task)), ...this.subagents.running];
   }
 
   /** From here on `agy` stays in its hook, and another reads the word of what ends; whose word that may be. */
@@ -91,12 +96,14 @@ class AgyBackground {
     this.#held = undefined;
     this.#unread = [];
     this.running.clear();
-    this.subagents.running.clear();
-    this.subagents.stopping.clear();
+    this.subagents.lost();
   }
 
   /** A hook that a subagent runs. */
   hook(run: AgyHookRun): void {
+    if (run.event === "PreInvocation" || run.event === "Stop") {
+      this.subagents.callsOver(run.conversation);
+    }
     const ending = this.subagents.hook(run);
     if (ending === "stopped") {
       this.options.output.stopped(run.conversation, SUBAGENT_STOPPED);
@@ -113,6 +120,8 @@ class AgyBackground {
       this.#read(step);
     } else if (step.kind === "tool_result" && step.status === "RUNNING") {
       this.#left(step.stepIndex, step.backgroundTaskId);
+    } else if (step.kind === "tool_result" && step.stepIndex !== undefined) {
+      this.subagents.over(step.stepIndex, step.status === "DONE");
     }
   }
 

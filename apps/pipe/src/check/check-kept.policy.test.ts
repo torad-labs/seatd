@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { keptRunsText, observationsOf, readKeptRuns } from "./check-kept.policy.ts";
 import type { ScenarioRun } from "./check-result.types.ts";
+import { NOTHING_SENT } from "./check-send.service.ts";
 
 /*
  * What a kept run holds so its questions can be answered again later. This protects that every scenario run reads
@@ -9,24 +10,34 @@ import type { ScenarioRun } from "./check-result.types.ts";
 
 const RUNS: readonly ScenarioRun[] = [
   {
+    ...NOTHING_SENT,
     name: "sendNow",
     first: { label: "the first message", uuid: "u-1", marker: "sc-1", reply: "DONE" },
     steered: { label: "the steered message", uuid: "u-2", marker: "sc-2", reply: "ALPHA" },
-    later: undefined,
     sendNow: { label: "Send now", requestId: "r-1" },
     anchorAt: 1200,
     endAt: 9000,
     stopped: "the agent did not reply DONE within 300 s",
   },
+  { ...NOTHING_SENT, name: "parallelCommands", endAt: 12_000 },
   {
-    name: "parallelCommands",
-    first: undefined,
-    steered: undefined,
-    later: undefined,
-    sendNow: undefined,
-    anchorAt: undefined,
-    endAt: 12_000,
-    stopped: undefined,
+    ...NOTHING_SENT,
+    name: "changeStopTask",
+    change: {
+      model: "claude-antigravity--gem-4-neon",
+      effort: "low",
+      modelRequest: { label: "the model change", requestId: "r-2" },
+      effortRequest: { label: "the effort change", requestId: "r-3" },
+    },
+    stopTask: { label: "the task's stop", requestId: "r-4" },
+    endAt: 15_000,
+  },
+  { ...NOTHING_SENT, name: "changeSubagent", endAt: 16_000, notApplicable: "agy offers no other model" },
+  {
+    ...NOTHING_SENT,
+    name: "changeBackground",
+    endAt: 17_000,
+    trouble: { verdict: "failed", note: "no rest" },
   },
 ];
 

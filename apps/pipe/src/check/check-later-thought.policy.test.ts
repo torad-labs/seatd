@@ -5,6 +5,7 @@ import type { AgentCheck } from "./check-data.types.ts";
 import builtIn from "./check-defaults.json" with { type: "json" };
 import { answerQuestion } from "./check-questions.policy.ts";
 import type { QuestionResult } from "./check-result.types.ts";
+import { NOTHING_SENT } from "./check-send.service.ts";
 import type { Observation, SentMessage } from "./check-timeline.types.ts";
 
 /*
@@ -70,7 +71,7 @@ function answerOf(givenAt: number, after: readonly Observation[]): QuestionResul
     ...given(givenAt, LATER),
     ...after,
   ].toSorted((one, other) => one.at - other.at);
-  const run = { first: FIRST, steered: undefined, later: LATER, sendNow: undefined, stopped: undefined };
+  const run = { ...NOTHING_SENT, first: FIRST, later: LATER };
   return answerQuestion(timeline, {
     check: CHECK,
     run: { ...run, name: "midTurnWaiting", anchorAt: AT.backgroundStart, endAt: AT.end },

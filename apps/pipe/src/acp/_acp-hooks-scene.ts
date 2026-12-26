@@ -7,13 +7,7 @@ import {
   type SessionHarness,
 } from "./_acp-fake.ts";
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
-import type {
-  AcpSessionDeps,
-  AgentAnswer,
-  ClaudeLaunchArgs,
-  JsonRecord,
-  WakeupWatchPort,
-} from "./acp.types.ts";
+import type { AcpSessionDeps, AgentAnswer, JsonRecord, WakeupWatchPort } from "./acp.types.ts";
 import type {
   HookEnvFile,
   HookRunInput,
@@ -167,9 +161,9 @@ function startHooksScene(options: SceneOptions): HooksScene {
     hooksListing: hooksListingOf([
       { origin: "user", isManaged: false, scope: "user", settings: options.settings },
     ]),
-    startAgy: (launch: ClaudeLaunchArgs, started: { readonly hookEnv: Readonly<Record<string, string>> }) => {
+    startAgy: (started: { readonly hookEnv: Readonly<Record<string, string>> }) => {
       agyEnvs.push(started.hookEnv);
-      return harness.deps.startAgy(launch, started);
+      return harness.deps.startAgy(started);
     },
   };
   const stdin = createLineStream();

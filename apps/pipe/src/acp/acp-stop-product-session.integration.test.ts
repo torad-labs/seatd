@@ -26,8 +26,8 @@ import {
   promptsOf,
   schedule,
   spawnSubagent,
-  stopOnceKnown,
   subagentSteps,
+  subagentStepsToItsEnd,
   toolDone,
   toolInFlight,
 } from "./_acp-stop-session-scene.ts";
@@ -62,11 +62,9 @@ test("Stop of a subagent whose conversation is not known yet waits for it, ends 
     expect(toldOf(session, row)).toEqual([]);
 
     await nameSubagent(session, { step, conversation: SUBAGENT, prompt: REVIEW });
-    const reply = await stopOnceKnown(session, { row, requestId });
-    // Answered with success once it has ended; otherwise its end is its own to tell, at its next step.
-    expect(["stopped", "requested"]).toContain(reply.kind);
-    expect(reply.kind === "requested" && toldOf(session, row).length > 0).toBe(false);
-    await subagentSteps(session, SUBAGENT);
+    await subagentStepsToItsEnd(session, SUBAGENT);
+    // Answered as still to be made, or once it was: which of the two is a matter of when the name came.
+    expect(refusalIn(await stopReply(session, requestId))).toBe("");
     await rowEnded(session, row);
     expect(await cancelsOf(session)).toEqual([SUBAGENT]);
     expect(await heldPromptsOf(session)).toHaveLength(1);

@@ -59,7 +59,7 @@ test("test-only Linux changes may skip packaging but runtime helpers and Desktop
     textEntry("apps/feature-daemon/e2e/turn-inbox-restart.e2e.test.ts"),
     textEntry("packaging/systemd/seatd.service"),
     textEntry("scripts/test-timings.json"),
-    textEntry("scripts/review-scope.ts"),
+    textEntry("scripts/check-changed.ts"),
     textEntry(".github/workflows/ci.yml"),
   ];
   expect(classifyWorkflowEntries(entries)).toMatchObject({

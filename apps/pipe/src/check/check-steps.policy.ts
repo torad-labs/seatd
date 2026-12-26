@@ -22,7 +22,7 @@ import type { Observation } from "./check-timeline.types.ts";
 interface AgentStep {
   /** The place in the transcript of the record its end writes. */
   readonly index: number;
-  /** The command it runs, the tool it calls, or the type of the record when it calls none. */
+  /** The command it runs, the MCP tool or the agent's own it calls, or the type of the record when it calls none. */
   readonly title: string;
   readonly startAt: number;
   readonly endAt: number | undefined;
@@ -32,7 +32,12 @@ interface AgentStep {
 
 function titleOf(call: JsonRecord): string {
   const input = normalizeTranscriptArgs(recordField(call, "args") ?? {});
-  return stringField(input, "CommandLine") ?? stringField(call, "name") ?? "a command";
+  return (
+    stringField(input, "CommandLine") ??
+    stringField(input, "ToolName") ??
+    stringField(call, "name") ??
+    "a command"
+  );
 }
 
 /** Every step the agent took, in the order they started. */

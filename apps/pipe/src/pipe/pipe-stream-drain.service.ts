@@ -256,31 +256,5 @@ async function readStreamWithDrain(
 
 type TimeoutOutcome<Value> = { readonly kind: "value"; readonly value: Value } | { readonly kind: "timeout" };
 
-/** Races `pending` against a bounded timeout, tracking the timer in `activeTimers` for cleanup on stop. */
-async function raceWithTimeout<Value>(
-  pending: Promise<Value>,
-  timeoutMs: number,
-  activeTimers?: Set<ReturnType<typeof setTimeout>>,
-): Promise<TimeoutOutcome<Value>> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<TimeoutOutcome<Value>>((resolve) => {
-    timer = setTimeout(() => {
-      resolve({ kind: "timeout" });
-    }, timeoutMs);
-    activeTimers?.add(timer);
-  });
-  try {
-    return await Promise.race([
-      pending.then((value): TimeoutOutcome<Value> => ({ kind: "value", value })),
-      timeout,
-    ]);
-  } finally {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      activeTimers?.delete(timer);
-    }
-  }
-}
-
 export type { DrainTrigger, LoopStep, TimeoutOutcome };
-export { createDrainTrigger, raceWithTimeout, readStreamWithDrain, readWithTicks, runUntilDone };
+export { createDrainTrigger, readStreamWithDrain, readWithTicks, runUntilDone };

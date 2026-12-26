@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { inputOf } from "./_pipe-clear-scene.ts";
 import {
   answerLine,
   askLine,
@@ -14,7 +15,8 @@ import { until } from "./_pipe-scene.ts";
 /*
  * The permission mode a replacement program is started in follows what became of each mode Desktop asked for, not
  * the asking. A mode the program refused, or never answered before it was replaced, is not handed to the program
- * after it, unless it could only restrict the session: moving to plan, or off bypass. Each case reads two edges:
+ * after it as its seed, unless it could only restrict the session: moving to plan, or off bypass. One never answered is
+ * asked of that program, which answers it itself. Each case reads two edges:
  * what Desktop was told of each request, and the mode on the replacement's argv. That argv is a seed, not a reading
  * of the mode the replacement runs in.
  */
@@ -249,6 +251,18 @@ test("each replacement seed reflects the last effective mode, with every request
         const answers = await requestModes({ host, seen }, row.steps);
         const seeded = await modesAfterSwitch(host);
         const ids = [...answers.keys()];
+        const [, replacement] = host.started;
+        // What the first program left unanswered is the replacement's to answer. A request a later one overtook is not
+        // asked again, and is answered for the first program.
+        for (const id of ids) {
+          await until(
+            () => toldOf(seen(), id).length > 0 || inputOf(replacement).includes(`"${id}"`),
+            `${label}: ${id} answered or asked again`,
+          );
+          if (toldOf(seen(), id).length === 0) {
+            replacement?.say(answerLine(id, "error"));
+          }
+        }
         await until(
           () => ids.every((id) => toldOf(seen(), id).length > 0),
           `${label}: every request answered`,
@@ -261,4 +275,16 @@ test("each replacement seed reflects the last effective mode, with every request
       }
     }
   }
+});
+
+test("a mode a later accepted one overtook is not asked of the replacement, which would undo the later one", async () => {
+  await inModeScene("default", async ({ host, seen }) => {
+    await requestModes({ host, seen }, [
+      { ask: "acceptEdits", answer: "none" },
+      { ask: "plan", answer: "success" },
+    ]);
+    expect(await modesAfterSwitch(host)).toEqual(["plan"]);
+    expect(inputOf(host.started[1])).not.toContain('"m1"');
+    expect(toldOf(seen(), "m1")).toEqual(["error"]);
+  });
 });

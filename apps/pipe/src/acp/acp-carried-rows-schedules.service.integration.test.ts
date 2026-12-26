@@ -5,6 +5,7 @@ import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { inReconnectScene } from "./_acp-reconnect-scene.ts";
 import { sceneSchedules } from "./_acp-reconnect-schedules.ts";
+import { cameTo } from "./_acp-stop-outcome.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { SessionFact } from "./acp-interaction-work.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
@@ -43,7 +44,7 @@ test(
           await intentLeftIn(old.dir);
 
           const reply = await scene.stop(row, "stop-uncertain");
-          expect(recordField(reply, "response")).toMatchObject({ subtype: "error" });
+          expect(reply).toMatchObject(cameTo("uncertain"));
           const listed = listedNow(scene);
           expect(listed).toContain(row);
           expect(listed).toContain(ownedRow() ?? "no schedule");

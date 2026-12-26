@@ -6,7 +6,6 @@ import {
   endsOf,
   openingAgy,
   resultsOf,
-  STOP_NOT_CONFIRMED,
   sessionOver,
   stopLine,
 } from "./_acp-stop-connection-scene.ts";
@@ -20,8 +19,8 @@ import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
  * A background subagent `agy` answered the spawn of but has not named yet is running, whatever the search for its
- * conversation found. The search giving up ends the search, not the subagent: the row stays, the stops asked in the
- * meantime are answered as not made, and the name `agy` gives it later is followed and can be stopped. Run through the
+ * conversation found. The search giving up ends the search, not the subagent: the row stays, a stop asked in the
+ * meantime is answered as waiting for the name, and the name `agy` gives it later is followed and stopped. Run through the
  * real watcher over a brain, and over an `agy` whose files are not read.
  */
 
@@ -32,8 +31,6 @@ const SEARCH_MS = 120;
 const PAST_SEARCH_FACTOR = 4;
 /** Long enough that the search has given up and, were it going to, a false end has been drawn. */
 const PAST_SEARCH_MS: number = SEARCH_MS * PAST_SEARCH_FACTOR;
-const NOT_STOPPED =
-  "stop_task: the subagent's conversation is not known, so it was not stopped; ask Gemini to stop it";
 
 function spawn(): AgyNews {
   return updateOf({
@@ -100,7 +97,7 @@ test("a subagent agy answered but never named is not ended when the search gives
   await waitUntil(() => repliesOf(emitted, "stop-unnamed").length > 0, "the stop's answer");
   expect(repliesOf(emitted, "stop-unnamed")).toHaveLength(1);
   expect(findControlReply(emitted, "stop-unnamed")).toMatchObject({
-    response: { subtype: "error", error: NOT_STOPPED },
+    response: { subtype: "success" },
   });
   expect(cancelsOf(agy)).toEqual([]);
 
@@ -109,12 +106,9 @@ test("a subagent agy answered but never named is not ended when the search gives
   agy.emit(named());
   await waitUntil(() => progressOf(emitted, NAMED_STEP).length > 0, "the named conversation's progress");
   expect(progressOf(emitted, NAMED_STEP).map((line) => line.task_id)).toEqual([row]);
-  session.ask(stopLine("stop-named", row));
-  await waitUntil(() => findControlReply(emitted, "stop-named") !== undefined, "the second stop's answer");
-  expect(findControlReply(emitted, "stop-named")).toMatchObject({
-    response: { subtype: "error", error: STOP_NOT_CONFIRMED },
-  });
+  await waitUntil(() => cancelsOf(agy).length > 0, "the stop asked before the name");
   expect(cancelsOf(agy)).toEqual([NAMED]);
+  expect(repliesOf(emitted, "stop-unnamed")).toHaveLength(1);
   expect(endsOf(emitted, row)).not.toContain("completed");
 
   turn.resolve({ kind: "result", result: { stopReason: "end_turn" } });
@@ -141,7 +135,7 @@ test("where no agy file can be found, a subagent agy answered but never named st
   session.ask(stopLine("stop-named", row));
   await waitUntil(() => findControlReply(emitted, "stop-named") !== undefined, "the stop's answer");
   expect(findControlReply(emitted, "stop-named")).toMatchObject({
-    response: { subtype: "error", error: STOP_NOT_CONFIRMED },
+    response: { subtype: "success" },
   });
   expect(cancelsOf(agy)).toEqual([NAMED]);
   expect(endsOf(emitted, row)).not.toContain("completed");

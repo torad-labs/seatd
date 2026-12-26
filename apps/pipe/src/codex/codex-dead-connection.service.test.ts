@@ -1,6 +1,15 @@
 import { expect, test } from "bun:test";
+import { findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import { notifyFrom, openCodexWorld, resultsOf, userLine } from "./_codex-events-world.ts";
+import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
+import {
+  type CodexEventsWorld,
+  launchCodexWorld,
+  notifyFrom,
+  openCodexWorld,
+  resultsOf,
+  userLine,
+} from "./_codex-events-world.ts";
 import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexAnswer } from "./codex-connection.types.ts";
@@ -10,8 +19,8 @@ import type { CodexAnswer } from "./codex-connection.types.ts";
  * its lines are still being read (a compaction it reported holds the reader on a rollout read); the session opens a
  * second Codex for the next message; then the reader goes on with the first Codex's lines. Desktop must be shown none
  * of them: no text drawn into the new turn, and no approval card whose answer would go to the new Codex under the old
- * Codex's request id. A request Codex sends while it is still being started, before its thread is open, is refused
- * as just that, never as coming from a Codex the session let go. Codex's app-servers are the fakes at the edge.
+ * Codex's request id. What a Codex asks while it is still being started, before its thread is open, is put to the
+ * person all the same, since the thread may wait for the answer. Codex's app-servers are the fakes at the edge.
  */
 
 const GHOST_APPROVAL_ID = 77;
@@ -96,27 +105,79 @@ test("nothing a lost Codex sent reaches the Codex that replaced it, nor Desktop"
   await world.running;
 });
 
-test("a request Codex sends while it is still starting is refused as one from a starting Codex", async () => {
-  const startupRequestId = 5;
-  const starting = createFakeCodex(async (method, _params, self): Promise<CodexAnswer> => {
+const STARTUP_REQUEST_ID = 5;
+
+/** A Codex whose connector asks for a sign-in while the thread opens, which goes on once `opens` lets it. */
+function codexAskingAsItOpens(opens: (self: FakeRpc) => Promise<CodexAnswer>): FakeRpc {
+  return createFakeCodex(async (method, _params, self): Promise<CodexAnswer> => {
     if (method === "thread/start") {
       self.emit({
         jsonrpc: "2.0",
-        id: startupRequestId,
+        id: STARTUP_REQUEST_ID,
         method: "mcpServer/elicitation/request",
-        params: { threadId: "thread-a", serverName: "docs", message: "Sign in to docs" },
+        params: { threadId: "thread-a", serverName: "docs", message: "Sign in to docs", mode: "form" },
       });
-      await waitUntil(() => self.replies.length > 0, "the startup request answered");
-      return { kind: "result", result: { thread: { id: "thread-a" } } };
+      return await opens(self);
     }
     return { kind: "result", result: {} };
   });
-  const world = await openCodexWorld([starting]);
+}
+
+/** A session whose Codex is asking as it opens, and the id Desktop was asked by. */
+async function askedAsItOpens(starting: FakeRpc): Promise<{
+  readonly world: CodexEventsWorld;
+  readonly questionId: string;
+  /** What the person is asked. */
+  readonly question: unknown;
+}> {
+  const world = launchCodexWorld([starting]);
+  await waitUntil(
+    () => world.emitted.some((line) => line.type === "control_request"),
+    "the connector's question put to the person",
+  );
+  const asked = world.emitted.find((line) => line.type === "control_request");
+  return {
+    world,
+    questionId: stringField(asked, "request_id") ?? "",
+    question: recordField(asked, "request")?.message,
+  };
+}
+
+test("what a connector asks while Codex opens its thread reaches the person, and their answer opens it", async () => {
+  const starting = codexAskingAsItOpens(async (self) => {
+    await waitUntil(() => self.replies.length > 0, "the startup request answered");
+    return { kind: "result", result: { thread: { id: "thread-a" } } };
+  });
+  const { world, questionId, question } = await askedAsItOpens(starting);
+  world.stdin.push({
+    type: "control_response",
+    response: {
+      subtype: "success",
+      response: { action: "accept", content: {} },
+      ...wireObject([["request_id", questionId]]),
+    },
+  });
+  await waitUntil(() => findControlReply(world.emitted, "init-1") !== undefined, "the session opened");
+  world.stdin.end();
+  await world.running;
+  expect(question).toBe("Sign in to docs");
+  expect(starting.replies).toEqual([{ id: STARTUP_REQUEST_ID, result: { action: "accept", content: {} } }]);
+});
+
+test("a question asked by a Codex that then fails to open does not stay on the person's screen", async () => {
+  const fails = Promise.withResolvers<void>();
+  const starting = codexAskingAsItOpens(async () => {
+    await fails.promise;
+    return { kind: "refused", code: -32_603, message: "no thread for you" };
+  });
+  const { world, questionId } = await askedAsItOpens(starting);
+  fails.resolve();
+  const withdrawn = (): readonly unknown[] =>
+    world.emitted.filter((line) => line.type === "control_cancel_request").map((line) => line.request_id);
+  await waitUntil(() => withdrawn().length > 0, "the question withdrawn");
+  const withdrawnBeforeLeaving = withdrawn();
   world.stdin.end();
   await world.running;
 
-  const [reply] = starting.replies;
-  expect(reply?.id).toBe(startupRequestId);
-  expect(JSON.stringify(reply)).toContain("still starting");
-  expect(JSON.stringify(reply)).not.toContain("no longer the session's");
+  expect(withdrawnBeforeLeaving).toEqual([questionId]);
 });

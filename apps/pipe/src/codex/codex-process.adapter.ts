@@ -9,6 +9,7 @@ import {
   createSessionMapStore,
   translatorFilesOf,
 } from "../acp/acp-files.adapter.ts";
+import { forkedLaunchOf } from "../acp/acp-fork.service.ts";
 import { fetchGatewayModelIds } from "../acp/acp-gateway-models.adapter.ts";
 import { startSdkMcpBridge } from "../acp/acp-mcp-bridge.adapter.ts";
 import { createSessionRecordStore } from "../acp/acp-session-record.adapter.ts";
@@ -52,7 +53,7 @@ function startCodexProcess(
   },
 ): { readonly connection: CodexConnection | undefined; readonly reason: string } {
   const codexBinary = Bun.which(options.binary) ?? options.binary;
-  const mcpLaunch = codexMcpLaunchOf(start.mcpServers, options.env);
+  const mcpLaunch = codexMcpLaunchOf(start.mcpServers, options.env, start.desktopServers);
   const cmd: string[] = [codexBinary, "app-server", ...mcpLaunch.args];
   let proc: CodexProcess;
   try {
@@ -136,7 +137,7 @@ function sessionFiles(options: {
   readonly cwd: string;
   readonly version: string;
   readonly env: Record<string, string | undefined>;
-}): Pick<ReturnType<typeof translatorFilesOf>, "transcriptPathOf" | "openTranscript"> & {
+}): Pick<ReturnType<typeof translatorFilesOf>, "transcriptPathOf" | "openTranscript" | "moveSession"> & {
   readonly record: SessionRecordStore;
   readonly map: ReturnType<typeof createSessionMapStore>;
 } {
@@ -145,7 +146,9 @@ function sessionFiles(options: {
   const record = ownedRecord(
     createSessionRecordStore({
       path: claudeSessionRecordPathOf(files.sessionsDir, process.pid),
-      cwd,
+      get cwd(): string {
+        return files.cwd;
+      },
       version,
       hostSessionId: env.CLAUDE_CODE_HOST_SESSION_ID,
       // The Codex bridge serves no peer socket, so its record names none whatever holds its seat.
@@ -156,7 +159,8 @@ function sessionFiles(options: {
     filePrefix: "codex-map-",
     log: writeCodexStderr,
   });
-  return { record, map, transcriptPathOf: files.transcriptPathOf, openTranscript: files.openTranscript };
+  const { transcriptPathOf, openTranscript, moveSession } = files;
+  return { record, map, transcriptPathOf, openTranscript, moveSession };
 }
 
 interface BridgeRunOptions {
@@ -191,6 +195,7 @@ function sessionDeps(
     },
     log: writeCodexStderr,
     realFolderOf,
+    moveSession: files.moveSession,
     startCodex: (start: CodexStartOptions): ReturnType<CodexSessionDeps["startCodex"]> => {
       if (options.signal.aborted) {
         return Promise.resolve({ connection: undefined, reason: "codex bridge is stopping" });
@@ -221,7 +226,8 @@ async function runCodexBridge(argv: readonly string[], options: BridgeRunOptions
   if (options.signal.aborted) {
     return;
   }
-  await runCodexSession(sessionDeps({ bridge, launch }, options), options.lines);
+  const deps = sessionDeps({ bridge, launch }, options);
+  await runCodexSession({ ...deps, launch: await forkedLaunchOf(launch, deps) }, options.lines);
   if (options.signal.aborted) {
     await Promise.all([...options.resources.children].map((child) => child.exited));
   }

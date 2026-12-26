@@ -87,6 +87,9 @@ such mark. A `usage` fact may name its `model`, the `limit` of what it measures 
 
 A `promptOpened` fact names the `agent` when a subagent asked. Such a prompt can stay open after its turn ended, since
 a background subagent goes on, so it neither keeps the turn open nor puts the turn's reply in doubt.
+So can one asked while no turn ran, as whether to restart `codex` is: it carries `isBetweenTurns`. `secretAnswers`
+names the answers the program asked for as secrets. The program is given them. The journal and the action ledger
+keep `[secret]` for every answer to such a prompt, and for one that names no prompt the program is known to have asked. A workflow's own run record keeps the answer it was told to give.
 
 A message is in one turn. A program that is lost before it did anything with it gives it back: `requeued`, also
 when it had `entered` or was `absorbed`, and its turn ends `requeued` too. The turn that runs it next answers it.
@@ -106,6 +109,7 @@ spent, in the text of a turn that ends like any other; the `agy` adapter reports
 |---|---|
 | `plan` | The whole plan each time it changes: `steps`, each with a `title` and a `status`, and the `turn`. |
 | `settings` | What changed of the model, effort and permission mode (null for one held no more), and `from`: `session` for what the session was started with or told to use, `program` for what the program says it uses. |
+| `session` | What became of a setting asked of the program, by its `action`: `status` is `ready` once it is in force, or `failed` with the program's reason in `detail`. |
 | `compaction` | `status` (`started`, `finished`, `failed`, or `abandoned` when the turn ended first) and the `turn`. |
 | `taskStopRefused` | The `task` and `action` of a stop that did not happen, and the program's reason in `detail`. |
 
@@ -120,7 +124,10 @@ On resume, Desktop can ask the session to look up a row from before
 the reconnect. The session verifies the original command's ownership before acting. A missing or uncertain
 record never lets it signal a different command. Neither operation is available to a separate adapter client.
 
-A command `codex` leaves running after its turn is a task, and stopping it ends the processes it started. A workflow
+A command `codex` runs is a task, in its turn and when it is left running after it, and stopping it ends the
+processes it started and leaves the turn alone. A step of `codex`'s with no terminal, such as a wait on a subagent,
+stops only with its turn, so stopping it opens a `question` whether to stop that turn. A question from one of `codex`'s connectors opens a prompt like
+any other: with fields to fill in it is a `question`, and without, a `permission`. A workflow
 `agy` runs is a task of kind `workflow`; `agy` has no way to stop one alone, so that is refused.
 
 ### Managed contract
@@ -150,7 +157,8 @@ does not by itself prove a turn stopped.
 Answer a question with `answer_question` and a permission with `answer_prompt`.
 These are control actions; include the generation and live prompt target and copy
 `native`, `prompt`, `call` and `callFingerprint` from the open card. Supply either
-`answers` or a `decision` of `allow` or `deny`. The owner can grant delivery of one
+`answers` or a `decision` of `allow` or `deny`. A question takes `answers`, or `deny` from somebody who gives none: it
+is then `withdrawn`, since nobody answered it. The owner can grant delivery of one
 exact decision; the delegate cannot choose a different call or decision. Use
 `interrupt` with the live turn target and `{"turn":"…"}`. A `drain` returns transport,
 settlement and handover independently. Partial process coverage prevents asserting
@@ -165,6 +173,10 @@ Metering never decides whether an input entered or a reply succeeded.
 Set `pipeTranslator` to a name, object, or a stack (array, base first). Required
 interfaces and actions are negotiated together; failure names the missing capability.
 The `acp` translator serves an editor; `desktop` synthesizes Desktop protocol frames.
+An editor is told the modes it may set in the answer to `session/new`, and sets one with `session/set_mode`. The
+modes of an ACP agent are its own, so `session/new` is answered once that agent has opened its session.
+`set_model`, `set_effort` and `set_mode` reach every program of `claude-stream`, `codex`, `agy` and `acp`, and a
+refusal carries the program's own words.
 `desktop` lets a call run only when Desktop approved exactly the call its card showed: an edited argument, another
 call's id or an error refuses it. A refusal preserves the distinction between the person's decision, an unavailable
 card and a different call or input. None grants permission. A call whose `input` is missing or clipped is refused

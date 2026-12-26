@@ -10,7 +10,7 @@ import type { PipeLineOut, PipeOffer } from "./seat-pipe-input.types.ts";
 const PIPE_WRITE_WINDOW_MS = 4000;
 
 /**
- * How much longer one that is replacing its program may take. A replacement is at its longest when every limit of the
+ * How long a launcher that is replacing its program may take to say how that ended. A replacement is at its longest when every limit of the
  * launcher's passes and the program before is started again: 5 s for that one to end, twice 10 s to free its scope and
  * 20 s for a program to reach it, and 2 s for each of the two reports. The launcher says it is replacing only once the
  * person has answered what it asks first, so none of this counts the time a question stands.

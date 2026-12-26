@@ -38,7 +38,7 @@ const AT_ONCE_MS = 20;
 /** A carried row whose earlier Stop's history was lost. */
 const LOST_STATE = {
   kind: "unresolved",
-  words: "State unknown: what an earlier Stop did to it was lost, so it is not stopped again.",
+  words: "State unknown: what an earlier Stop did to it was lost.",
 } as const;
 
 function carriedOf(translator: Translator): Translator["witnesses"]["carried"] {

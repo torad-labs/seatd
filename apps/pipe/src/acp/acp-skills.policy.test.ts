@@ -23,6 +23,7 @@ function skillOf(markdown: string): LocalSkillItem {
     file: FILE,
     folder: FOLDER,
     root: ROOT,
+    source: "project",
     indexPath: FILE,
     unaccountedFile: undefined,
     fallbackName: "from-folder",
@@ -46,6 +47,7 @@ test("BOM and CRLF allow folded and escaped quotes in frontmatter without normal
   ].join("\r\n");
   expect(commandOfLocalSkill(skillOf(text))).toEqual({
     name: "campaign",
+    source: "project",
     description: "Astro middleware, API routes. It's SSR.",
     hint: 'Use "first" # kept in the quotes then C:\\work',
     body: "Body\r\nNext line\r\n",
@@ -76,6 +78,7 @@ test("a comment-only description keeps the same clipped heading fallback as a ba
   const bare = commandOfLocalSkill(skillOf(body));
   expect(bare).toEqual({
     name: "from-folder",
+    source: "project",
     description: `${lead}…`,
     hint: "",
     body,
@@ -170,6 +173,7 @@ test("discovery keeps the first of each name, file and folder, and a dropped or 
     file,
     folder,
     root: ROOT,
+    source: "project",
     indexPath: undefined,
     unaccountedFile,
     isUserInvocable: true,

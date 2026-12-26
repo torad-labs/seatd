@@ -47,6 +47,7 @@ export function capacityCount(
     survivors: core.survivors.filter((scope) => !owned.has(scope) && scope !== options.adoptedScope),
     maxSeats: core.deps.limits.maxSeats,
     isSurvivorSetKnown: core.isSurvivorSetKnown,
+    scanImpossible: core.survivorScanImpossible,
   };
 }
 

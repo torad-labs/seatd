@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { findControlReply } from "./_acp-fake.ts";
-import { STOP_NOT_CONFIRMED, UNCONFIRMED_AT_ONCE_MS } from "./_acp-stop-connection-scene.ts";
+import { UNCONFIRMED_AT_ONCE_MS } from "./_acp-stop-connection-scene.ts";
 import {
   CALL,
   CONVERSATION,
@@ -19,14 +19,14 @@ import { waitUntil } from "./_acp-wait.ts";
 import { recordField } from "./acp-json.policy.ts";
 
 /*
- * Desktop's `stop_task` of a subagent whose conversation `agy` has named. Desktop ends the row the moment it is told
- * success, so success is said only once `agy` confirmed that subagent's end, as the end of its spawn's own call. A
- * cancel that was only asked for is answered as not confirmed: the row is listed again at once, and ends once, when
- * `agy` says so. What a report read from the parent's transcript does to a stop is in
- * `acp-session-stop-subagent-report.service.test.ts`.
+ * Desktop's `stop_task` of a subagent whose conversation `agy` has named. The row ends only once `agy` confirmed that
+ * subagent's end, as the end of its spawn's own call. A Stop that is still being carried out when it is answered fails
+ * in nothing, so Desktop is told success and shown the row as running again at once; it ends once, when `agy` says so.
+ * What ends a subagent that goes on is in `acp-subagent-end.service.test.ts`, and what a report read from the parent's
+ * transcript does to a stop is in `acp-session-stop-subagent-report.service.test.ts`.
  */
 
-test("a subagent stop succeeds only once agy has confirmed the subagent's end, and that end is the stop", async () => {
+test("a subagent stop waits for agy to confirm the subagent's end, and that end is the stop", async () => {
   const scene = await namedSubagent(UNTIL_TOLD_MS);
   try {
     scene.press("stop-1");
@@ -53,14 +53,14 @@ test("a subagent stop succeeds only once agy has confirmed the subagent's end, a
   }
 });
 
-test("a subagent agy has not confirmed ended when the wait runs out is not called stopped: it is listed again at once, no report ends it, and it ends once when agy says so", async () => {
+test("a Stop of a subagent agy has not confirmed ended is no failure, and the row is not ended by it: it is listed again at once, no report ends it, and it ends once when agy says so", async () => {
   const scene = await namedSubagent(UNCONFIRMED_AT_ONCE_MS);
   try {
     scene.press("stop-1");
     expect(await replyTo(scene, "stop-1")).toEqual({
-      subtype: "error",
+      subtype: "success",
+      response: {},
       ...requestIdOf("stop-1"),
-      error: STOP_NOT_CONFIRMED,
     });
     expect(listedAfter(scene, "stop-1")).toEqual([scene.row]);
     expect(scene.cancels()).toEqual([CONVERSATION]);
@@ -81,7 +81,7 @@ test("a subagent agy has not confirmed ended when the wait runs out is not calle
     await waitUntil(() => stopLogs(scene).length > 1, "the late end's line");
     expect(scene.ends()).toEqual(["stopped"]);
     expect(stopLogs(scene)).toEqual([
-      `seatd-pipe: stop_task answered (request=stop-1 generation=unknown task=${CALL} owner=subagent outcome=pending reply=error)`,
+      `seatd-pipe: stop_task answered (request=stop-1 generation=unknown task=${CALL} owner=subagent outcome=pending reply=ok)`,
       `seatd-pipe: stop_task settled (request=stop-1 generation=unknown task=${CALL} owner=subagent outcome=told_ended)`,
     ]);
     // What the subagent was asked, and what it wrote, are in no line of the log.
@@ -112,13 +112,13 @@ test("a second Stop of a subagent whose end is still waited for joins the wait: 
   }
 });
 
-test("a Stop pressed again after the wait ran out asks agy again, and still says nothing has ended", async () => {
+test("a Stop pressed again after the wait ran out tells agy again, and still ends no row", async () => {
   const scene = await namedSubagent(UNCONFIRMED_AT_ONCE_MS);
   try {
     scene.press("stop-1");
-    expect(await replyTo(scene, "stop-1")).toMatchObject({ subtype: "error", error: STOP_NOT_CONFIRMED });
+    expect(await replyTo(scene, "stop-1")).toMatchObject({ subtype: "success" });
     scene.press("stop-2");
-    expect(await replyTo(scene, "stop-2")).toMatchObject({ subtype: "error", error: STOP_NOT_CONFIRMED });
+    expect(await replyTo(scene, "stop-2")).toMatchObject({ subtype: "success" });
     expect(listedAfter(scene, "stop-2")).toEqual([scene.row]);
     expect(scene.cancels()).toEqual([CONVERSATION, CONVERSATION]);
     expect(scene.ends()).toEqual([]);
@@ -127,14 +127,14 @@ test("a Stop pressed again after the wait ran out asks agy again, and still says
   }
 });
 
-test("a Stop that names no running row is refused with no code, and no row is listed for it", async () => {
+test("a Stop of a row nothing runs under lets the row go, one that names no row is an error, and no row is listed for either", async () => {
   const scene = await namedSubagent(UNCONFIRMED_AT_ONCE_MS);
   try {
     scene.press("stop-none", "nothing-here");
     expect(await replyTo(scene, "stop-none")).toEqual({
-      subtype: "error",
+      subtype: "success",
       ...requestIdOf("stop-none"),
-      error: "stop_task: no running task nothing-here",
+      response: {},
     });
     scene.ask("stop-unnamed", { subtype: "stop_task" });
     expect(await replyTo(scene, "stop-unnamed")).toEqual({
@@ -146,7 +146,7 @@ test("a Stop that names no running row is refused with no code, and no row is li
     expect(listedAfter(scene, "stop-unnamed")).toBeUndefined();
     expect(scene.cancels()).toEqual([]);
     expect(stopLogs(scene)).toEqual([
-      "seatd-pipe: stop_task answered (request=stop-none generation=unknown task=none owner=none outcome=not_found reply=error)",
+      "seatd-pipe: stop_task answered (request=stop-none generation=unknown task=none owner=none outcome=not_found reply=ok)",
       "seatd-pipe: stop_task answered (request=stop-unnamed generation=unknown task=none owner=none outcome=malformed reply=error)",
     ]);
   } finally {

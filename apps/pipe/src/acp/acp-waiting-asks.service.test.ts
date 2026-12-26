@@ -12,7 +12,7 @@ import { createFakeAgy } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import { minimalSessionState } from "./_acp-wakeup-detach-harness.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { recordField, stringField } from "./acp-json.policy.ts";
+import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { moveTurn } from "./acp-turn-phase.service.ts";
 import { holdAsk, UNANSWERED } from "./acp-waiting-asks.service.ts";
 import { createWakeupCoordinator } from "./acp-wakeup.service.ts";
@@ -192,4 +192,33 @@ test("what agy asked as a turn ended with no result, its message given back, is 
   state.wakeup.onUserTurnEnded();
   expect(heard).toEqual(["asked"]);
   expect(holdAsk(state, ask)).toBe(false);
+});
+
+test("what a subagent asked as a turn ended is still asked when writing that end fails", async () => {
+  let hasFailed = false;
+  const world = await startHeldPollReply("", (line) => {
+    if (line.type === "result" && !hasFailed) {
+      hasFailed = true;
+      throw new Error("the end could not be written");
+    }
+  });
+  emitPlannerReply(world.wakeup, REPLY);
+  await world.wakeup.pollStarted;
+  world.agy.emit({
+    kind: "ask",
+    id: ASK_ID,
+    call: { toolCallId: ASK_ID, name: "run_command", rawInput: wireObject([["CommandLine", "ls"]]) },
+    subagent: "conversation-of-a-subagent",
+  });
+  await waitQuiet(world.harness, world.agy);
+  world.wakeup.releasePoll();
+  await waitUntil(() => shown(world).includes("card Bash"), "the subagent's card");
+  await waitQuiet(world.harness, world.agy);
+  expect(hasFailed).toBe(true);
+  expect(shown(world).slice(-2)).toEqual(["result", "card Bash"]);
+  expect(answersOf(world)).toEqual([]);
+  world.stdin.end();
+  world.firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+  await world.running;
+  expect(answersOf(world)).toEqual([true]);
 });

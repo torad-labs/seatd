@@ -1,9 +1,14 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { closeCard } from "./acp-card-close.service.ts";
-import { type CancelledBy, type CardOutcome, cardOutcomeOf } from "./acp-card-decision.policy.ts";
+import {
+  type CancelledBy,
+  type CardOutcome,
+  cardOutcomeOf,
+  declinedResultOf,
+} from "./acp-card-decision.policy.ts";
 import { controlCancelRequest } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
-import { settleElicitationCard, settleElicitationResponse } from "./acp-elicitation.service.ts";
+import { answersOf, settleElicitationCard, settleElicitationResponse } from "./acp-elicitation.service.ts";
 import type { PromptOutcome } from "./acp-interaction.types.ts";
 import { stringField } from "./acp-json.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -13,7 +18,7 @@ import { UNANSWERED } from "./acp-waiting-asks.service.ts";
 
 /*
  * The one way an open card is settled: Desktop answered it (`answerCard`), or the translator closed it first
- * (`withdrawCard`: it expired, its turn or session ended, the person typed instead, `agy` withdrew it, or Desktop
+ * (`withdrawCard`: its caller hung up, its turn or session ended, the person typed instead, `agy` withdrew it, or Desktop
  * switched to dontAsk). Either way the card leaves the open set through `closeCard` before anything is written, so a
  * card is settled once: a late, repeated or unknown answer finds no card and settles nothing. What closed it is a typed
  * outcome (`acp-card-decision.policy.ts`); this file alone encodes that outcome for whoever waits on the card.
@@ -26,9 +31,9 @@ type PermissionCard = Extract<PendingPermission, { readonly kind: "permission" }
 
 /** Banks the approval of a call to a tool Desktop serves for the MCP call that follows (`acp-desktop-grants.service.ts`). */
 function bankGrant(state: AcpSessionState, pending: PermissionCard, input: JsonRecord | undefined): void {
-  const { desktopCallKey: callKey, callId, toolUseId, isSubagents } = pending;
+  const { desktopCallKey: callKey, callId, toolUseId, subagent } = pending;
   if (callKey !== undefined) {
-    state.desktopGrants.bank({ callKey, toolUseId, callId, input, isSubagents });
+    state.desktopGrants.bank({ callKey, toolUseId, callId, input, subagent });
   }
 }
 
@@ -58,32 +63,25 @@ function settlePermission(state: AcpSessionState, pending: PermissionCard, outco
     state.live?.drawer.noteLeaveGiven(pending.toolUseId);
     state.live?.connection.allow(pending.callId);
   } else {
-    state.live?.drawer.noteLeaveRefused(pending.toolUseId);
+    state.live?.drawer.noteLeaveRefused(pending.toolUseId, declinedResultOf(outcome));
     let reason = REFUSED;
     // A card withdrawn without the person's word is unanswered; one they typed over is refused.
-    if (outcome.kind === "expired" || (outcome.kind === "cancelled" && outcome.by !== "typed-over")) {
+    if (outcome.kind === "cancelled" && outcome.by !== "typed-over") {
       reason = UNANSWERED;
     } else if (outcome.kind === "denied" && outcome.reason !== undefined) {
       reason = `${REFUSED} ${outcome.reason}`;
     }
     state.live?.connection.refuse(pending.callId, reason);
   }
-  if (pending.isSubagents) {
+  if (pending.subagent !== undefined) {
     endSubagentCall(state, pending, isAllowed);
   }
   return isAllowed;
 }
 
 /** Settles a card the translator closed for `by`, without an answer from Desktop. */
-function settleWithdrawn(
-  state: AcpSessionState,
-  pending: PendingPermission,
-  by: CancelledBy | "expired",
-): void {
-  let outcome: CardOutcome = { kind: "expired" };
-  if (by !== "expired") {
-    outcome = { kind: "cancelled", by };
-  }
+function settleWithdrawn(state: AcpSessionState, pending: PendingPermission, by: CancelledBy): void {
+  const outcome: CardOutcome = { kind: "cancelled", by };
   if (pending.kind === "elicitation") {
     let note = UNANSWERED;
     if (by === "typed-over") {
@@ -93,6 +91,8 @@ function settleWithdrawn(
     state.live?.connection.reply(pending.plan.toolCallId, note);
   } else if (pending.kind === "permission") {
     settlePermission(state, pending, outcome);
+  } else if (pending.kind === "own_question") {
+    pending.resolve(undefined);
   } else {
     pending.resolve(outcome);
   }
@@ -121,6 +121,14 @@ function answerCard(state: AcpSessionState, questionId: string, response: JsonRe
       outcome = "allowed";
     }
     state.interaction.settlePrompt(questionId, outcome);
+  } else if (pending.kind === "own_question") {
+    const answer = answersOf(response, pending)?.[0]?.answer;
+    let outcome: PromptOutcome = "denied";
+    if (answer !== undefined) {
+      outcome = "answered";
+    }
+    state.interaction.settlePrompt(questionId, outcome);
+    pending.resolve(answer);
   } else {
     const decided = cardOutcomeOf(response, pending, "desktop");
     let outcome: PromptOutcome = "denied";
@@ -137,7 +145,7 @@ function answerCard(state: AcpSessionState, questionId: string, response: JsonRe
 }
 
 /** Closes the card `questionId` for `by`, if it is still open, settles it so, and tells Desktop to drop it. */
-function withdrawCard(state: AcpSessionState, questionId: string, by: CancelledBy | "expired"): boolean {
+function withdrawCard(state: AcpSessionState, questionId: string, by: CancelledBy): boolean {
   const pending = closeCard(state, questionId);
   if (pending === undefined) {
     return false;

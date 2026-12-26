@@ -40,6 +40,12 @@ function isStrippedStdioEnv(name: string, denylist: readonly string[]): boolean 
   return isDenied(name, denylist) || isInSeatdNamespace(name) || name.startsWith(SLOT_PREFIX);
 }
 
+/**
+ * How long Codex waits for a call on one of Desktop's own servers: a year, as Codex has a limit for every call and no
+ * word for none. Such a call can wait for the person, and ends when they answer, or stop the turn.
+ */
+const DESKTOP_CALL_SECONDS = 31_536_000;
+
 interface CodexMcpLaunch {
   readonly args: string[];
   readonly env: Record<string, string>;
@@ -113,8 +119,14 @@ function encodeStdioMcpServer(
  * (`shell_environment_policy.set.<slot>=""`). A `set` entry is one key added to the user's own policy: their
  * `exclude` and `set`, from whichever config layer, stay as they wrote them, where an `exclude` override would
  * replace their list. Codex itself still reads the slots from its own environment.
+ *
+ * `desktopServers` names those of `servers` that are Desktop's own, whose calls may wait for the person.
  */
-function codexMcpLaunchOf(servers: readonly AcpMcpServer[], env: Environment = {}): CodexMcpLaunch {
+function codexMcpLaunchOf(
+  servers: readonly AcpMcpServer[],
+  env: Environment = {},
+  desktopServers: readonly string[] = [],
+): CodexMcpLaunch {
   const state: McpEncodeState = {
     denylist: stdioDenylistOf(env),
     args: [],
@@ -129,6 +141,9 @@ function codexMcpLaunchOf(servers: readonly AcpMcpServer[], env: Environment = {
     } else {
       encodeStdioMcpServer(base, server, state);
     }
+  }
+  for (const name of desktopServers) {
+    state.args.push("-c", `mcp_servers.${tomlKey(name)}.tool_timeout_sec=${DESKTOP_CALL_SECONDS}`);
   }
   for (const [slot] of state.envEntries) {
     state.args.push("-c", `shell_environment_policy.set.${slot}=""`);

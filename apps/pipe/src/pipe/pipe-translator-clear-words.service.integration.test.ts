@@ -73,7 +73,7 @@ test("a clear on a translator that cannot confirm its queue is empty runs once i
   );
 });
 
-test("a request of Desktop's the program never answered before a clear is said not done because the conversation was cleared", async () => {
+test("a request of Desktop's the program never answered before a clear is asked of the fresh program, whose answer Desktop gets", async () => {
   await onSession(launchArgsOn(GEMINI), async ({ host, running, first, seen }) => {
     first?.say(initOf(OLD_ID, GEMINI));
     host.send(`${CONTEXT_ASK}\n`);
@@ -82,11 +82,12 @@ test("a request of Desktop's the program never answered before a clear is said n
     host.send(`${typed("/clear")}\n`);
     await answerDrain(first);
     await until(() => host.started.length === SECOND, "a fresh translator for the clear");
+    await until(() => inputOf(host.started[1]).includes(CONTEXT_ASK), "the fresh translator was asked");
+    const answer =
+      '{"type":"control_response","response":{"subtype":"success","request_id":"ctx-1","response":{"tokens":0}}}';
+    host.started[1]?.say(answer);
     await until(() => seen().some((line) => line.includes('"ctx-1"')), "the request answered");
-    const answered = wordsOf(seen().find((line) => line.includes('"ctx-1"')));
-    expect(answered).toContain('"subtype":"error"');
-    expect(answered).toContain("conversation was cleared");
-    expect(answered).not.toContain("model was changed");
+    expect(seen().filter((line) => line.includes('"ctx-1"'))).toEqual([answer]);
     host.started.at(-1)?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });

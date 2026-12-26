@@ -4,6 +4,7 @@ import { withdrawCard } from "./acp-card-settle.service.ts";
 import { endHookCalls } from "./acp-desktop-check.service.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { describeError } from "./acp-error.policy.ts";
+import { cancelMcpCalls } from "./acp-mcp-forward.service.ts";
 import { warningFrame } from "./acp-notifications.policy.ts";
 import { resetAgyMcp } from "./acp-session-bridge.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
@@ -17,14 +18,26 @@ import { refuseHeld } from "./acp-waiting-asks.service.ts";
  */
 
 /**
- * Why the cards are withdrawn: the turn ended; everything `agy` was at is over, as it was stopped or let go, or nobody
- * can answer any more; or Desktop switched to dontAsk.
+ * Why cards are withdrawn: the turn ended; the person stopped it; everything `agy` was at is over, as it was let go or
+ * nobody can answer any more; or Desktop switched to dontAsk.
  */
-type CardsEnd = "turn-end" | "all-over" | "mode-change";
+type CardsEnd = "turn-end" | "stopped" | "all-over" | "mode-change";
 
 /**
- * Withdraws every open card; a switch to dontAsk withdraws every card but the questions, which ask the person something
- * no mode answers for them. A turn's end leaves a subagent's call that Desktop still checks, which works on past it.
+ * A card that outlives `end`: what the translator asks the person about work beside the turn is not the turn's, nor
+ * agy's call, and no mode answers a question for the person.
+ */
+function isKept(card: PendingPermission, end: CardsEnd): boolean {
+  return (
+    (end !== "all-over" && card.kind === "own_question") ||
+    (end === "mode-change" && card.kind === "elicitation")
+  );
+}
+
+/**
+ * Withdraws every open card that `end` does not keep. A turn's end leaves a subagent's call that Desktop still checks,
+ * which works on past it, and what a subagent asked meanwhile, which is asked once the end is written
+ * (`askAllHeld`).
  */
 function dropPendingPermissions(state: AcpSessionState, end: CardsEnd = "turn-end"): void {
   const isModeChange = end === "mode-change";
@@ -33,7 +46,7 @@ function dropPendingPermissions(state: AcpSessionState, end: CardsEnd = "turn-en
     by = "dont-ask";
   }
   for (const [questionId, pending] of [...state.pendingPermissions.entries()]) {
-    if (!isModeChange || pending.kind !== "elicitation") {
+    if (!isKept(pending, end)) {
       withdrawCard(state, questionId, by);
     }
   }
@@ -46,7 +59,11 @@ function dropPendingPermissions(state: AcpSessionState, end: CardsEnd = "turn-en
   } else {
     refuseHeld(state);
     endHookCalls(state);
-    state.desktopGrants.clear();
+    if (end === "stopped") {
+      state.desktopGrants.stop();
+    } else {
+      state.desktopGrants.clear();
+    }
   }
 }
 
@@ -78,7 +95,7 @@ function withdrawAgentRequest(state: AcpSessionState, callId: string): void {
   }
 }
 
-/** Drops every card and tells Desktop the state that leaves, while the session can still tell it. */
+/** Drops the cards and tells Desktop the state that leaves, while the session can still tell it. */
 function dropCards(state: AcpSessionState, end: CardsEnd = "turn-end"): void {
   const hasCards = state.pendingPermissions.size > 0;
   dropPendingPermissions(state, end);
@@ -92,7 +109,9 @@ function dropCards(state: AcpSessionState, end: CardsEnd = "turn-end"): void {
  * prompt, and resets wakeup state.
  */
 function interruptAgyTurn(state: AcpSessionState): void {
-  dropCards(state, "all-over");
+  dropCards(state, "stopped");
+  // A call that Desktop still answers would hold `agy` in the turn, and may be waiting for the person.
+  cancelMcpCalls(state);
   state.steer.replied = undefined;
   if (!state.isTurnRunning && state.steer.heldPrompt !== undefined) {
     const cancelling = state.steer.heldPrompt.answer;
@@ -200,6 +219,22 @@ function waitForFinalization(state: AcpSessionState): Promise<void> {
   return state.finalizationDone.promise;
 }
 
+/** Settles once no `agy` is being opened or let go of, so what follows is asked of the one that stays, if any. */
+async function untilNoOpen(state: AcpSessionState): Promise<void> {
+  let opening: Promise<unknown> | undefined = state.liveOpening;
+  if (state.pendingDeadConnection !== undefined) {
+    opening = waitForFinalization(state);
+  }
+  if (state.isClosed || opening === undefined) {
+    return;
+  }
+  await opening.catch((error: unknown): void => {
+    // The open's own callers answer its failure; what waited is then done to whatever the open left.
+    state.deps.log(`seatd-pipe: a change waited for an open of agy that failed: ${describeError(error)}`);
+  });
+  await untilNoOpen(state);
+}
+
 /** Detaches any dead `agy` connection whose exit arrived while the user turn was finalizing asynchronously. */
 function flushPendingDeadAcpSession(state: AcpSessionState): void {
   const dead = state.pendingDeadConnection;
@@ -223,6 +258,7 @@ export {
   dropPendingPermissions,
   flushPendingDeadAcpSession,
   interruptAgyTurn,
+  untilNoOpen,
   waitForFinalization,
   withdrawAgentRequest,
 };

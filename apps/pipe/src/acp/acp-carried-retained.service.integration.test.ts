@@ -13,6 +13,7 @@ import {
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { inReconnectScene } from "./_acp-reconnect-scene.ts";
+import { cameTo } from "./_acp-stop-outcome.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import { recordField, wireObject } from "./acp-json.policy.ts";
 
@@ -32,12 +33,10 @@ const OPEN_TO_OTHERS = "644";
 const OWNER_ONLY = "600";
 /** Long enough for a signal that was sent to have ended the shell, and for what a step would draw to be drawn. */
 const SETTLE_MS = 300;
-const UNVERIFIED =
-  "stop_task: seatd-pipe could not verify which processes are this command's, so nothing was stopped";
 const UNKNOWN = "State unknown: it could not be verified whether this command still runs.";
 
 test(
-  "a row whose record could not be read when its connection was lost stays listed and unknown: its Stop is refused, also once the record reads again, until a translator that takes the folder over stops it",
+  "a row whose record could not be read when its connection was lost stays listed and unknown: its Stop signals nothing, also once the record reads again, until a translator that takes the folder over stops it",
   async () => {
     await inReconnectScene(async (scene) => {
       const started: End[] = [];
@@ -48,7 +47,7 @@ test(
         await lose(scene, old);
 
         const refused = await scene.stop(row, "stop-unread");
-        expect(recordField(refused, "response")).toMatchObject({ subtype: "error", error: UNVERIFIED });
+        expect(refused).toMatchObject(cameTo("unverified"));
         expect(listedNow(scene)).toContain(row);
         const asked = await scene.control(
           "background-1",
@@ -61,7 +60,7 @@ test(
 
         await Bun.$`chmod ${OWNER_ONLY} ${record}`.quiet();
         const again = await scene.stop(row, "stop-read");
-        expect(recordField(again, "response")).toMatchObject({ subtype: "error", error: UNVERIFIED });
+        expect(again).toMatchObject(cameTo("unverified"));
         expect(listedNow(scene)).toContain(row);
         await Bun.sleep(SETTLE_MS);
         expect(isProcessRunning(shell.pid)).toBe(true);
@@ -75,9 +74,7 @@ test(
 
         // Another translator resumes the session, takes the folder over and reads it whole: the row is its to stop.
         const resumed = await scene.resumed();
-        expect(recordField(await resumed.stop(row, "resumed"), "response")).toMatchObject({
-          subtype: "success",
-        });
+        expect(await resumed.stop(row, "resumed")).toMatchObject(cameTo("stopped"));
         await shell.exited;
         expect(shell.signalCode).toBe("SIGTERM");
       } finally {

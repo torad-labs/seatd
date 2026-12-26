@@ -6,7 +6,7 @@ import {
   type SubagentJoin,
   type TranscriptScope,
 } from "./acp-subagent-join.policy.ts";
-import { abandonAwaitedStops } from "./acp-subagent-stop.service.ts";
+import { tellAwaitedStops } from "./acp-subagent-stop.service.ts";
 import { lifecycleOfName } from "./acp-task-lifecycle.service.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 
@@ -114,7 +114,7 @@ function attribute(state: DrawerState, join: SubagentJoin): void {
   }
   state.subagentTaskByConversationId.set(conversationId, taskId);
   acknowledgedOf(state).attributed.set(conversationId, join);
-  abandonAwaitedStops(state, taskId);
+  tellAwaitedStops(state, taskId);
   if (typeof drawnUnder === "string" && drawnUnder !== taskId) {
     state.subagentWatchers.get(drawnUnder)?.bindConversationId(undefined);
   }

@@ -85,25 +85,69 @@ test("chunks >4 questions, deduplicates question texts, caps options at 4, and p
     {
       question: "Which layout leads?",
       answer: "Balanced three-way hero (Recommended); Keep hero compact",
+      said: ["Balanced three-way hero (Recommended)"],
+      note: "Keep hero compact",
     },
     {
       question: "Which qualities matter?",
       answer: "Fast, lean, and simple, Bold, rich, and visual, Custom polish",
+      said: ["Fast, lean, and simple", "Bold, rich, and visual", "Custom polish"],
+      note: undefined,
     },
-    { question: "Pick one of five", answer: "Five" },
-    { question: "Which layout leads? (2)", answer: "Custom fourth note" },
+    { question: "Pick one of five", answer: "Five", said: ["Five"], note: undefined },
+    {
+      question: "Which layout leads? (2)",
+      answer: "Custom fourth note",
+      said: ["Custom fourth note"],
+      note: undefined,
+    },
   ]);
   expect(formatAskUserQuestionResult(parsed.summaries)).toContain("Balanced three-way hero (Recommended)");
 
   // The visible label "1" belongs to the second choice, not the one whose internal id is "1".
   const last = parseElicitationBatchAnswer(secondBatch, { answers: { "Pick a number label": "1" } });
-  expect(last).toEqual({ isComplete: true, summaries: [{ question: "Pick a number label", answer: "1" }] });
+  expect(last).toEqual({
+    isComplete: true,
+    summaries: [{ question: "Pick a number label", answer: "1", said: ["1"], note: undefined }],
+  });
   expect(parseElicitationBatchAnswer(secondBatch, undefined).isComplete).toBe(false);
 });
 
-test("a question with fewer than 2 options cannot be shown, nor can those asked with it", () => {
+test("a question with one option or none is shown with choices that take none, and the questions asked with it stay", () => {
   const solo = { question: "Only one?", options: ["Solo"] };
-  expect(askQuestionToolCardOf({ questions: [solo] })).toBeUndefined();
-  expect(elicitationPlanOf("call_1", { questions: [LAYOUT_QUESTION, solo] })).toBeUndefined();
+  const open = { question: "What should it be called?" };
+  const plan = elicitationPlanOf("call_1", { questions: [LAYOUT_QUESTION, solo, open] });
+  const [batch] = plan?.batches ?? [];
+  if (batch === undefined) {
+    throw new Error("the questions were not shown");
+  }
+  expect(batch.questions).toHaveLength(BATCH_CAP - 1);
+  expect(batch.questions[1]?.cardQuestion).toMatchObject({
+    options: [{ label: "Solo" }, { label: "Skip this question" }],
+  });
+  expect(batch.questions[2]?.cardQuestion).toMatchObject({
+    options: [{ label: "Skip this question" }, { label: "I will answer in the chat" }],
+  });
+
+  // Words of the person's own reach `agy` as they are, and a filler picked reads as no choice of `agy`'s.
+  const answered = parseElicitationBatchAnswer(batch, {
+    answers: {
+      "Which layout leads?": "Balanced three-way hero (Recommended)",
+      "Only one?": "Skip this question",
+      "What should it be called?": "Harbour",
+    },
+  });
+  expect(answered.isComplete).toBe(true);
+  expect(answered.summaries.slice(1)).toMatchObject([
+    { question: "Only one?", answer: "Skip this question" },
+    { question: "What should it be called?", answer: "Harbour" },
+  ]);
+});
+
+test("only a call that holds no question at all is not shown", () => {
   expect(elicitationPlanOf("call_1", {})).toBeUndefined();
+  expect(
+    elicitationPlanOf("call_1", { questions: [{ question: " ", options: [] }, "text"] }),
+  ).toBeUndefined();
+  expect(askQuestionToolCardOf({ questions: [] })).toBeUndefined();
 });

@@ -3,7 +3,9 @@ import type { PipeModelSwitch } from "@seatd/protocol/verb-pipe-seat-results";
 import { stopOutgoingChild } from "./pipe-child-stop.service.ts";
 import { replayedStateKeysOf } from "./pipe-control-replay.policy.ts";
 import { EXIT_REPORT_MS, report } from "./pipe-exit-report.service.ts";
-import type { SwapRequest, SwitchState } from "./pipe-model-switch-swap.types.ts";
+import { withLauncherFlags } from "./pipe-model-launch.policy.ts";
+import { isMoveLine } from "./pipe-model-switch.policy.ts";
+import type { ChildStart, SwapRequest, SwitchState } from "./pipe-model-switch-swap.types.ts";
 import type { UnstartedEnding } from "./pipe-open-turn-words.policy.ts";
 import { boundLaunchOf } from "./pipe-permission-replay.policy.ts";
 import type { SwapResult } from "./pipe-relay.types.ts";
@@ -39,6 +41,14 @@ function nextLaunchOf(
     permissionMode: state.modes.carried(),
     sessionId: freshSessionId ?? state.sessionId,
   };
+}
+
+/** `argv` with what an `agy` translator is told: which launcher starts it, and at a clear the conversation left. */
+function toldArgvOf(state: SwitchState, start: ChildStart): readonly string[] {
+  const { wrapper, deps } = state;
+  const switches = [start.targetSwitch].filter((entry) => entry !== undefined);
+  const told = { wrapper, switches, self: deps.self(), launcher: deps.launcher, succeeds: start.succeeds };
+  return withLauncherFlags(start.argv, told);
 }
 
 async function tellDaemon(state: SwitchState, event: PipeReportEvent): Promise<void> {
@@ -93,16 +103,25 @@ function untilReplayable(state: SwitchState): Promise<void> | undefined {
   return state.openTurn?.untilAnswersRead((line) => replayedStateKeysOf(line).length > 0);
 }
 
+/**
+ * Where the next program is started: the folder Desktop moved the session to, or the one it was launched in. The
+ * stopped program's answer to a move is read first, when it owes one.
+ */
+async function workFolderOf(state: SwitchState): Promise<string> {
+  await state.openTurn?.untilAnswersRead(isMoveLine);
+  return state.settings.folder() ?? state.deps.cwd;
+}
+
 /** Whether a program started for `targetSwitch` begins a conversation of its own: native, on a session never saved. */
 async function isFreshSessionFor(
   state: SwitchState,
   targetSwitch: PipeModelSwitch | undefined,
 ): Promise<boolean> {
-  return (
-    targetSwitch === undefined &&
-    state.sessionId !== undefined &&
-    (await state.deps.hasTranscript?.(state.sessionId, state.env)) === false
-  );
+  if (targetSwitch !== undefined || state.sessionId === undefined) {
+    return false;
+  }
+  const at = { cwd: await workFolderOf(state), env: state.env };
+  return (await state.deps.hasTranscript?.(state.sessionId, at)) === false;
 }
 
 /** Runs `swap` as the seat's one swap: switching until it is over, however it ends. */
@@ -156,6 +175,8 @@ export {
   releaseStoppedScope,
   settleFailedSwap,
   tellDaemon,
+  toldArgvOf,
   untilReplayable,
   whileNotSwitching,
+  workFolderOf,
 };

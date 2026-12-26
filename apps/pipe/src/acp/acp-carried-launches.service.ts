@@ -27,8 +27,8 @@ import type { ActiveTaskSummary } from "./acp-task.types.ts";
  *   as failed once an earlier Stop's signal had reached it, and the row ends as failed. A row whose earlier Stop's
  *   signal reached the command with no result accepted says instead that its outcome is not available here. Neither
  *   is said to have stopped: that is never inferred from an earlier Stop alone;
- * - anything else: the row is listed and says its state is unknown, and its Stop is refused with the reason and
- *   signals nothing.
+ * - anything else: the row is listed and says its state is unknown, and its Stop signals nothing and asks the person
+ *   whether `agy` is to look for the command and end it (`acp-carried-stop.service.ts`).
  *
  * A carried row is known by its row id alone. It is never found by a call's id or a task's name, so a call or task
  * of the new connection that bears the same one is another row with another command, and neither's Stop or end
@@ -88,7 +88,7 @@ function descriptionOf(row: CarriedRow): string {
  * yet ended, drawn on a connection or not. Desktop replaces its list with each one it is given, so a list short of a
  * row would tell it the row had ended.
  */
-function relist(state: AcpSessionState, port: CarriedLaunches): void {
+function relist(state: AcpSessionState): void {
   if (state.live !== undefined) {
     state.live.drawer.relistBackgroundTasks();
     return;
@@ -98,7 +98,8 @@ function relist(state: AcpSessionState, port: CarriedLaunches): void {
     taskType: "local_bash",
     description: task.description ?? "Scheduled wakeup",
   }));
-  state.deps.writeLine(backgroundTasksChangedFrame(contextOf(state), [...schedules, ...port.listed()]));
+  const carried = state.deps.carriedLaunches?.listed() ?? [];
+  state.deps.writeLine(backgroundTasksChangedFrame(contextOf(state), [...schedules, ...carried]));
 }
 
 /** The one end of a carried command a Stop of this session ended. */
@@ -175,7 +176,7 @@ function endRow(state: AcpSessionState, port: CarriedLaunches, row: CarriedRow):
       taskProgressFrame(contextOf(state), { ...named, description: descriptionOf(row), summary }),
     );
   }
-  relist(state, port);
+  relist(state);
   return true;
 }
 
@@ -319,9 +320,9 @@ async function showCarriedRows(state: AcpSessionState): Promise<void> {
     }
   }
   if (hasShown) {
-    relist(state, port);
+    relist(state);
   }
 }
 
 export type { CarriedView };
-export { endRow, relist, showCarriedRows, UNAVAILABLE_SUMMARY, viewOf };
+export { descriptionOf, endRow, relist, showCarriedRows, UNAVAILABLE_SUMMARY, viewOf };

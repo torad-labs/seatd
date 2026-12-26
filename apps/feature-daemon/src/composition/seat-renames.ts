@@ -20,7 +20,8 @@ import { newSeatNameRefusal, newSeatNameRefusalReason, type SeatName } from "#ke
  * A seat's rename and everything that follows its name (33-session-names.md sections 3 to 5): the seat service
  * calls a running seat by its new name, the workspace panes that show it are rewritten, a caller's rename names the
  * seat's harness session too, and once a renamed seat's process ends its declaration moves to the new name, so its
- * next episode runs under it. A declared seat that is not running is renamed in its declaration.
+ * next episode runs under it. A declared seat that is not running is renamed in its declaration, one whose process has
+ * exited and whose row `list` still shows included. A seat that is still starting is renamed once it has started.
  */
 
 interface SeatRenamesParts {
@@ -106,17 +107,19 @@ function savePanes(
 }
 
 /**
- * Every workspace pane that shows `from` shows `to`, each workspace saved at its next revision. A workspace the store
- * will not read or save keeps the old name, and is logged.
+ * Every workspace pane that shows `from`, or `seat`, the name a running seat was launched under, shows `to`, each
+ * workspace saved at its next revision. A workspace the store will not read or save keeps the old name, and is logged.
  */
 function renamePanes(
   parts: Pick<SeatRenamesParts, "workspaces" | "logger">,
-  rename: { readonly from: SeatName; readonly to: SeatName },
+  change: { readonly seat: SeatName; readonly from: SeatName; readonly to: SeatName },
 ): void {
+  const { seat, from, to } = change;
+  const rename = { from, to };
   const workspaces =
     afterRename(parts, { what: "workspaces", rename, run: () => parts.workspaces.list() }) ?? [];
   for (const workspace of workspaces) {
-    const renamed = workspaceWithSeatRenamed(workspace, rename);
+    const renamed = workspaceWithSeatRenamed(workspace, { from: [seat, from], to });
     if (renamed !== undefined) {
       savePanes(parts, { workspace, renamed, rename });
     }
@@ -125,9 +128,14 @@ function renamePanes(
 
 function renameDeclared(
   parts: SeatRenamesParts,
-  rename: { readonly from: SeatName; readonly to: SeatName },
+  rename: {
+    readonly from: SeatName;
+    readonly to: SeatName;
+    /** The seat of an exited process whose row `list` still shows, which goes once the rename is kept. */
+    readonly exited?: SeatName | undefined;
+  },
 ): Result<SeatRenameOutcome, SeatRenameFailure> {
-  const { from, to } = rename;
+  const { from, to, exited } = rename;
   if (!parts.declarations.has(from)) {
     return err({ kind: "seatGone", seat: from });
   }
@@ -138,10 +146,15 @@ function renameDeclared(
   if (from === to) {
     return ok({ seat: to, from, to, isSessionNamed: false });
   }
-  if (parts.seats.isNameTaken(to) || !moveDeclaration(parts, rename)) {
+  // The exited seat's own names are free to it: its row still answers to them.
+  const isTaken = parts.seats.isNameTaken(to) && (exited === undefined || parts.seats.seatOf(to) !== exited);
+  if (isTaken || !moveDeclaration(parts, rename)) {
     return err({ kind: "nameTaken", name: to });
   }
-  renamePanes(parts, rename);
+  if (exited !== undefined) {
+    parts.seats.forgetExited(exited);
+  }
+  renamePanes(parts, { seat: exited ?? from, from, to });
   return ok({ seat: to, from, to, isSessionNamed: false });
 }
 
@@ -168,7 +181,7 @@ function renameRunning(
     return ok({ seat, from, to, isSessionNamed: false });
   }
   afterRename(parts, { what: "observers", rename: { from, to }, run: () => parts.renamed?.(seat) });
-  renamePanes(parts, { from, to });
+  renamePanes(parts, { seat, from, to });
   // A rename the session asked for keeps the person's own wording in the session (section 4).
   let isSessionNamed = false;
   if (cause === "caller" && !isPipe) {
@@ -208,15 +221,26 @@ function foldRenamedSeat(
 /** Seat renames, by a caller or by a person who renamed the seat's session. */
 function createSeatRenames(parts: SeatRenamesParts): SeatRenaming {
   return {
-    rename: (
+    rename: async (
       name: SeatName,
       change: { readonly to: SeatName; readonly cause: RenameCause },
     ): Promise<Result<SeatRenameOutcome, SeatRenameFailure>> => {
+      const asked = parts.seats.seatOf(name);
+      // A seat that is ending may have a restart waiting on it, which starts from the declaration as it stands.
+      if (!parts.seats.isEnding(asked)) {
+        await parts.seats.awaitSpawns(asked);
+      }
       const seat = parts.seats.seatOf(name);
       if (parts.seats.summary(seat) === undefined) {
-        return Promise.resolve(renameDeclared(parts, { from: name, to: change.to }));
+        return renameDeclared(parts, { from: name, to: change.to });
       }
-      return Promise.resolve(renameRunning(parts, { seat, ...change }));
+      // A seat renamed while it ran is declared under the name it was called by.
+      const declared = parts.seats.nameOf(seat);
+      const hasSettled = !(parts.seats.isAlive(seat) || parts.seats.isEnding(seat));
+      if (hasSettled && parts.declarations.has(declared)) {
+        return renameDeclared(parts, { from: declared, to: change.to, exited: seat });
+      }
+      return renameRunning(parts, { seat, ...change });
     },
   };
 }

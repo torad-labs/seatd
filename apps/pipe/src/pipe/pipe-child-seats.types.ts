@@ -12,6 +12,7 @@ interface ChildSeatClient {
 
 interface ChildSeatSource {
   readonly parentSeat: string;
+  /** No client comes any more: the program ended, or seatd refused its seat for good. */
   readonly isDone: boolean;
   client(): ChildSeatClient | undefined;
 }
@@ -30,6 +31,13 @@ interface ChildSeatWatcher extends ChildSeatNews {
   stop(): void;
 }
 
+/** Desktop's Stop of one episode, which no other seat can ever be. */
+interface EpisodeStop {
+  readonly requestId: string;
+  readonly seat: string;
+  readonly episodeId: string;
+}
+
 interface WatcherState {
   readonly parentRequester: string;
   readonly parentSeat: string;
@@ -38,6 +46,8 @@ interface WatcherState {
   readonly active: Map<string, TrackedChildSeat>;
   /** Tasks with a Stop whose answer is awaited, by how many: their row leaving says nothing until it comes. */
   readonly stopsInFlight: Map<string, number>;
+  /** Stops pressed while seatd was away, sent once it is back. */
+  readonly heldStops: EpisodeStop[];
   /** Tasks whose exit a Stop's answer told, until the roster stops listing them as running. */
   readonly endedByAnswer: Set<string>;
   readonly onError: ((line: string) => void) | undefined;
@@ -52,4 +62,4 @@ interface WatcherState {
   isCaughtUp: boolean;
 }
 
-export type { ChildSeatClient, ChildSeatNews, ChildSeatSource, ChildSeatWatcher, WatcherState };
+export type { ChildSeatClient, ChildSeatNews, ChildSeatSource, ChildSeatWatcher, EpisodeStop, WatcherState };

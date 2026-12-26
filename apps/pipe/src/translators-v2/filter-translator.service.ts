@@ -18,6 +18,7 @@ import {
   framedWire,
   parseTargetEntity,
   parseWireLine,
+  refusalOf,
 } from "./translator-wire.policy.ts";
 
 interface FilterTranslatorOptions {
@@ -120,8 +121,7 @@ class FilterTranslatorState implements PipeTranslator {
       return { frames: [framedWire(event)], actions: [] };
     }
     if (event.kind === "outcome" && event.receipt.outcome === "refused") {
-      const { id, detail, reason } = event.receipt;
-      return refusedOutput({ id, reason: detail ?? reason ?? "refused" });
+      return refusedOutput({ id: event.receipt.id, reason: refusalOf(event.receipt) });
     }
     return emptyTranslatorOutput();
   }

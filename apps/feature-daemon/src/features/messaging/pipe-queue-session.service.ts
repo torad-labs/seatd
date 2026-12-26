@@ -35,7 +35,7 @@ function enter(state: PipeState, message: PipeMessage, isSeatIdle: boolean): voi
   emit(state, message, { id: message.id, receipt: "settled" });
   const { cancel } = message;
   message.cancel = undefined;
-  cancel?.answer(refusal(cancel.intent, message.id, { reason: ALREADY_ENTERED }));
+  cancel?.answer(refusal(message.cancelIntent, message.id, { reason: ALREADY_ENTERED }));
 }
 
 function endCancelled(state: PipeState, message: PipeMessage, detail?: string): void {
@@ -54,15 +54,15 @@ function endUnconfirmed(state: PipeState, message: PipeMessage, detail: string):
   message.cancel = undefined;
   message.dequeue = "none";
   emit(state, message, { id: message.id, receipt: "uncertain", reason: WRITE_UNCONFIRMED, detail });
-  cancel?.answer(refusal(cancel.intent, message.id, { reason: WRITE_UNCONFIRMED, detail }));
+  cancel?.answer(refusal(message.cancelIntent, message.id, { reason: WRITE_UNCONFIRMED, detail }));
 }
 
 function dropped(state: PipeState, message: PipeMessage): void {
   endCancelled(state, message, "the session dropped it from its queue unrun");
   const { cancel } = message;
   message.cancel = undefined;
-  if (cancel?.intent === "cancel") {
-    cancel.answer({ cancel: message.id, receipt: "done" });
+  if (message.cancelIntent === "cancel") {
+    cancel?.answer({ cancel: message.id, receipt: "done" });
   } else {
     cancel?.answer(refusal("now", message.id, { reason: ALREADY_FINAL }));
   }
@@ -80,7 +80,7 @@ function judgeCancel(state: PipeState, message: PipeMessage): void {
   }
   message.cancel = undefined;
   message.dequeue = "none";
-  if (cancel.intent === "cancel") {
+  if (message.cancelIntent === "cancel") {
     endCancelled(state, message);
     cancel.answer({ cancel: message.id, receipt: "done" });
     return;

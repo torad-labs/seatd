@@ -28,7 +28,8 @@ import { runPipe } from "./pipe-run.service.ts";
  * A Desktop session whose model is changed to another translator's while a turn runs (32-pipe-seats.md section 2.1),
  * driven through the whole launcher: Desktop sees the stopped program's lines, one `result` that ends the turn, and
  * then the replacement's own output, and its next message reaches the replacement. What the stopped program left open
- * is closed: Desktop's requests it never answered are answered, and its own requests to Desktop are withdrawn. A line
+ * is closed: Desktop's requests it never answered are asked of the replacement when it can answer them as well and are
+ * answered otherwise, and its own requests to Desktop are withdrawn. A line
  * seatd puts in before the replacement answers the switch is handed back, and reaches the replacement once it has; it
  * is said unwritten when no replacement takes over. A second switch waits for the replacement's answer to the first.
  */
@@ -54,11 +55,12 @@ function answer(requestId: string): string {
   return `{"type":"control_response","response":{"subtype":"success","request_id":"${requestId}","response":{}}}`;
 }
 
+const MODE_ASK = desktopAsk("mode-1", "set_permission_mode");
 // Desktop answered the second permission and asked three questions, of which only context was answered.
-const DESKTOP_REQUESTS = [
+const DESKTOP_REQUESTS: readonly string[] = [
   answer("perm-2"),
   desktopAsk("int-1", "interrupt"),
-  desktopAsk("mode-1", "set_permission_mode"),
+  MODE_ASK,
   desktopAsk("ctx-1", "get_context_usage"),
 ];
 
@@ -87,6 +89,9 @@ test("a swap resolves outstanding control requests and ends the old turn once be
     await until(() => host.started.length === 2, "the translator started");
     const [, translator] = host.started;
     translator?.say(NEW_INIT);
+    // The mode the stopped program never answered is asked of the translator, and Desktop hears its answer alone.
+    await until(() => translator?.read?.join("").includes('"mode-1"') === true, "the mode asked again");
+    translator?.say(answer("mode-1"));
     await acceptSwitch(translator, "r1");
     await until(() => desktop.seen().includes(answer("r1")), "the translator's answer to the switch");
     host.send(`${NEXT}\n`);
@@ -94,20 +99,18 @@ test("a swap resolves outstanding control requests and ends the old turn once be
     const seen = desktop.seen();
     const prefix = [...opening, answer("ctx-1")];
     expect(seen.slice(0, prefix.length)).toEqual(prefix);
-    const replacement = [NEW_INIT, answer("r1")];
+    const replacement = [NEW_INIT, answer("mode-1"), answer("r1")];
     expect(seen.slice(-replacement.length)).toEqual(replacement);
     const closed = seen.slice(prefix.length, -replacement.length);
     expect(closed.map(summaryOf)).toEqual([
       "control_response success int-1",
-      "control_response error mode-1",
       "control_cancel_request perm-1",
       `result error_during_execution ${SESSION_ID}`,
       `system session_state_changed idle ${SESSION_ID}`,
     ]);
-    expect(closed[1]).toContain("The session was switching models before the program answered");
-
     expect(closed.at(-2)).toContain("This turn was stopped to switch models.");
-    expect(replayedLinesMatch(desktopInputOf(translator), INITIALIZE, [SET_TRANSLATOR, NEXT])).toBe(true);
+    const given = [MODE_ASK, SET_TRANSLATOR, NEXT];
+    expect(replayedLinesMatch(desktopInputOf(translator), INITIALIZE, given)).toBe(true);
     expect(first?.read?.join("")).not.toContain(NEXT);
 
     translator?.end({ code: 0, signal: undefined });

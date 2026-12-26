@@ -22,6 +22,8 @@ interface CheckSession {
    * for a person.
    */
   endAgent(): string;
+  /** Counts the run's processes whose command line holds `command`, and puts the count on the timeline. */
+  look(command: string): Promise<void>;
 }
 
 export type { CheckSession };

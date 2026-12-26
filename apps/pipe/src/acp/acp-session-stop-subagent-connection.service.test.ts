@@ -9,7 +9,6 @@ import {
   type Replaced,
   repliesTo,
   resultsOf,
-  STOP_NOT_CONFIRMED,
   sessionOver,
   stopLine,
 } from "./_acp-stop-connection-scene.ts";
@@ -19,9 +18,9 @@ import { arrayField, isJsonRecord, wireObject } from "./acp-json.policy.ts";
 import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
- * A Desktop `stop_task` of a subagent is answered once, and never as stopped for an `agy` that was not asked: a stop
- * waiting for the subagent's conversation when the connection is replaced is given up, and `agy` running no subagent in
- * that conversation is not a stop.
+ * A Desktop `stop_task` of a subagent is answered once, and reaches no `agy` but the one that runs it: a stop waiting
+ * for the subagent's conversation when the connection is replaced finds the subagent gone with it, and the row of one
+ * `agy` runs no more is closed.
  */
 
 const SUBAGENT_CALL = "sub-1";
@@ -73,7 +72,7 @@ async function waitingSubagentStop(): Promise<SubagentStop> {
   return { session, watch, old, next, oldTurn, nextTurn };
 }
 
-test("a subagent stop waiting for its conversation when the connection is replaced is answered once as not stopped, and cancels nothing in the new one", async () => {
+test("a subagent stop waiting for its conversation when the connection is replaced is answered once, as the subagent is gone with it, and cancels nothing in the new one", async () => {
   const { session, watch, old, next, oldTurn, nextTurn } = await waitingSubagentStop();
   const { emitted } = session.harness;
 
@@ -92,7 +91,7 @@ test("a subagent stop waiting for its conversation when the connection is replac
   await session.finish();
 
   expect(repliesTo(emitted, "stop-sub")).toHaveLength(1);
-  expect(findControlReply(emitted, "stop-sub")).toMatchObject({ response: { subtype: "error" } });
+  expect(findControlReply(emitted, "stop-sub")).toMatchObject({ response: { subtype: "success" } });
   expect(cancelsOf(old)).toEqual([]);
   expect(cancelsOf(next)).toEqual([]);
   expect(endsOf(emitted, taskRowId(emitted, SUBAGENT_CALL))).not.toContain("stopped");
@@ -108,7 +107,7 @@ function spawnNamed(): AgyNews {
   });
 }
 
-test("a deferred Stop of a subagent agy no longer runs is answered once as an error, without ending the task", async () => {
+test("a deferred Stop of a subagent agy no longer runs closes its row", async () => {
   const turn = Promise.withResolvers<AgentAnswer>();
   const agent = openingAgy({ updates: [subagentSpawn()], end: turn.promise });
   const running: FakeAgy = {
@@ -129,12 +128,9 @@ test("a deferred Stop of a subagent agy no longer runs is answered once as an er
     await waitUntil(() => findControlReply(emitted, "stop-sub") !== undefined);
     expect(repliesTo(emitted, "stop-sub")).toHaveLength(1);
     expect(findControlReply(emitted, "stop-sub")).toMatchObject({
-      response: {
-        subtype: "error",
-        error: "stop_task: agy runs no such subagent just now, so nothing was stopped",
-      },
+      response: { subtype: "success" },
     });
-    expect(endsOf(emitted, row)).toEqual([]);
+    expect(endsOf(emitted, row)).toEqual(["stopped"]);
   } finally {
     turn.resolve({ kind: "result", result: { stopReason: "end_turn" } });
     await session.finish();
@@ -174,7 +170,7 @@ test("after reconnect only the new row can stop a subagent whose call id was reu
 
     session.ask(stopLine("stale", stale));
     await waitUntil(() => findControlReply(emitted, "stale") !== undefined);
-    expect(findControlReply(emitted, "stale")).toMatchObject({ response: { subtype: "error" } });
+    expect(findControlReply(emitted, "stale")).toMatchObject({ response: { subtype: "success" } });
     expect(cancelsOf(resumed)).toEqual([]);
     expect(endsOf(emitted, fresh)).toEqual([]);
     expect(fresh).not.toBe(stale);
@@ -183,7 +179,7 @@ test("after reconnect only the new row can stop a subagent whose call id was reu
     await waitUntil(() => findControlReply(emitted, "fresh") !== undefined);
     // The cancel was sent to the new connection alone, and is not an end: `agy` has told none.
     expect(findControlReply(emitted, "fresh")).toMatchObject({
-      response: { subtype: "error", error: STOP_NOT_CONFIRMED },
+      response: { subtype: "success" },
     });
     expect(cancelsOf(old)).toEqual([]);
     expect(cancelsOf(resumed)).toEqual([SUBAGENT_CONVERSATION]);

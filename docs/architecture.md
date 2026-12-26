@@ -124,8 +124,8 @@ flowchart LR
   launcher tells Desktop the session ended and exits 1. If a replacement accepts but the launcher
   cannot publish its ownership, queued messages fail and the launcher exits nonzero even when
   the child exits cleanly. No holder or screen parser is involved.
-  Between the two programs the seat keeps its name and its slot, for up to 30 seconds after the
-  launcher said it is switching. A kill in that time ends the next program too, and so does one that
+  Between the two programs the seat keeps its name and its slot, for up to 69 seconds after the
+  launcher said it is switching, the longest that takes with the way back to the program before. A kill in that time ends the next program too, and so does one that
   lands while the daemon stops the scope of a program it found ended. No kill reaches the launcher,
   which runs outside the seat and starts that program anyway. While the daemon holds the killed seat,
   the program the launcher reports becomes the one the kill has to end
@@ -139,6 +139,11 @@ flowchart LR
   replaced, is not: the replacement starts in the mode before it, unless the request could only
   restrict the session (to plan, or off bypass), which is still asked of the replacement. The mode
   on a replacement's argv is a seed, not a reading of the mode it runs in.
+  What Desktop asked and the program had not answered when it was replaced is asked of the replacement under the
+  same id, when it only reads or sets a value (`pipe-asked-again.policy.ts`): the context usage,
+  the settings, a mode, an effort, the MCP servers. It goes in after the settings already accepted, and the
+  replacement gives its own yes or no. A `set_model`, a request about a turn, and a value a later accepted one
+  overtook are answered as not done.
   The model and effort a replacement runs on follow the answers too: each is the one asked last among those a
   program accepted, in whatever order the answers came, or the launch's own. One refused, or not answered
   when the program was replaced, counts for nothing, and the sessions this one starts are told the same
@@ -181,6 +186,10 @@ finished turn a program shows again, an echo the launch has seen before and then
 it leaves no turn open, so replacing that program adds nothing for Desktop. An echo not seen before, or any sign
 of work after it, is a turn that runs, and an earlier result coming by again leaves it open.
 
+A Stop of a child seat pressed while seatd is away is held, and sent once the launcher is connected again
+(`pipe-child-seats-stop.service.ts`): it names one episode, so it can reach no other seat. It is answered as failed
+only when the launcher ends or seatd refuses the seat for good.
+
 The `agy` translator takes news from the driver of one connection, never by the most recent prompt.
 What it says beside an answer goes in informational frames and is never a Desktop control request. Model and effort readback reports the session's
 applied values, not host configuration files.
@@ -207,6 +216,19 @@ one after it only while the launcher still asks; once it has asked and names no 
 asking, the line's bridge was replaced.
 The daemon uses the target launcher's own Desktop capability for a model change. A missing answer is
 uncertain, not permission to switch again on a different connection.
+
+### Starting agy signed in
+
+`agy` reads its sign-in from the password store. When the store does not answer within 5 seconds, `agy`
+writes `~/.gemini/antigravity-cli/cache/antigravity-keyring-unavailable`, and every `agy` started in the
+next hour skips the store and says that it is signed out (agy 1.6.4). `agy-sign-in.service.ts` is the
+one way the translator starts `agy`: for its models, for a conversation, for each process after it, and
+for an answer aside. When `agy` says that it is signed out and that file is there, the file is removed
+and `agy` started again, four starts in all. The file is left alone otherwise: an `agy` that keeps its
+sign-in in a file runs with it there. A sign-out is believed once `agy` said it twice in a row with no
+file there, since another session may have removed the file in between. The person is then told to sign
+in, or, when the store never answered, that the store may be locked or busy. The next message in the
+same session starts `agy` anew.
 
 ### Recovering an interrupted agy turn
 
@@ -333,11 +355,14 @@ credential takes effect on relaunch.
 `seatd-pipe --agy` applies Desktop mode changes in order. A message, including a peer message,
 waits for its preceding change. `agy` is told nothing of a mode: seatd decides each call by the mode
 it is asked in, except that a plan-mode message says so.
-`agy` reads its model and effort only as it starts, so either change is taken at once and the next
-message starts a new `agy` on the same conversation. A message sent into a turn ends that turn's
+`agy` reads its model, its effort, the folder it works in and its other folders only as it starts, and
+keeps an MCP server it connected until it ends (`AgySettings`). So a change of any is taken at once and
+the next message starts a new `agy` on the same conversation. A message sent into a turn ends that turn's
 `agy` at its next model call, and the new one answers it. An `agy` with work running in the background
 is kept beside the new one until that work ends. What ends there leaves its message in the
-conversation's folder, and the new `agy` is woken once it lies there (`agy-hand-over.service.ts`).
+conversation's folder, and the new `agy` is woken once it lies there (`agy-hand-over.service.ts`). As the
+new `agy` starts it is told what still runs. A task whose message already lies there is over, whatever the
+`agy` that ran it has said so far.
 Approval replies and interrupts are still read while a change is pending.
 
 Stop (Desktop's `interrupt`) during a turn stops that turn, and the messages waiting behind it run
@@ -357,6 +382,32 @@ its place in the queue, saying it was stopped as a stopped turn's does (stop rea
 and `agy` is never given it, even when the open fails after the Stop. A message sent after the Stop
 runs. A model, effort or mode change is not a message: one waiting for the open is made of the `agy`
 that opens.
+
+A model may be named to a running session by Desktop's name, by `agy`'s own id, or by no name, which is
+the model the session was launched with, else `agy`'s own default. Before a model or an effort is refused
+as one `agy` does not offer, `agy` is asked again what it serves (`acp-session-change.service.ts`).
+`get_settings` answers from what the session holds, whether or not an `agy` runs, with the reason in
+`errors` when the last one could not be started.
+
+The person can give a running session one more folder (`add_directory`) or move it to another
+(`set_cwd`, `acp-session-folders.service.ts`). A move waits for the turn to end. It is answered as Claude
+Code answers it: moved, `rejected` with why, or `needs_trust` for a folder the person has not trusted in
+Claude Code, which Desktop asks them about before it asks for the move again. The transcript, the skills
+and Claude's memory of the project move with the session, and a transcript that cannot be moved leaves it
+where it is. The settings hooks stay those of the folder it was launched in. When `agy` does not find the
+conversation from the new folder, the session goes on in a new one that is handed the transcript.
+
+`mcp_toggle` turns one MCP server off or on (`acp-mcp-refresh.service.ts`). From then on every call of a
+server that is off is refused, in an `agy` that still has it too, and the next message goes to an `agy`
+started without it. It stays off when Desktop sends its servers again. A server that `agy`'s own settings
+turn off is turned on there.
+
+A model switch starts the next program in the folder the session was moved to. It is given each folder
+added, unless that folder is somewhere else by then, and each server as the person last switched it, told
+after the servers themselves (`pipe-control-replay.policy.ts`).
+
+A document or an image attached to a message is kept in a folder `agy` may read, and `agy` is told its
+path; one given as a link is told as the link (`acp-prompt-blocks.policy.ts`).
 
 The translator's queue of waiting work (`queuedActions`) has one writer, `acp-scheduler.service.ts`.
 Everything else reads it as a read-only list and asks the scheduler to admit an action (at the back or
@@ -419,9 +470,52 @@ the card closes. A message sent "later" waits for the card's answer; one typed i
 answer closes the cards as it comes, even while it waits for a mode change, and Send now on one
 waiting does the same, so its `applied` is true; and once Desktop's input is closed, a card left
 open between turns, which no one can answer now, is refused. However a card closes (answered,
-typed over, withdrawn by `agy`, timed out or aborted, lost with `agy`, refused), it leaves the open
+typed over, withdrawn by `agy` or as its caller hung up, lost with `agy`, refused), it leaves the open
 set through `closeCard`, called only by the settlement (`acp-card-settle.service.ts`), which wakes what waits for it; the ast-grep rule
-`cards-leave-from-one-place` refuses any other way.
+`cards-leave-from-one-place` refuses any other way. No clock closes a card, and none ends a call to one of
+Desktop's own tools (`acp-mcp-forward.service.ts`): both wait for the person as long as they need. Such a call
+ends with Desktop's answer, when its caller hangs up, when the person stops the turn, or with the session, and
+one ended without an answer is taken back from Desktop.
+
+The same request with priority `next` or `later` changes when a waiting message goes: in the running turn, or
+after it. It keeps the message's place and its hooks' admission, stops nothing, and is `too_late` once the
+message no longer waits.
+
+Desktop's card needs two options, so a question `agy` asks with one or none is shown with choices that say the
+person takes none; the card always takes the person's own words as well.
+
+A Stop seatd cannot make itself is never refused for that. A command a Stop did not end, or whose processes
+cannot be proven to be its, is put to the person on a question card (`acp-command-stop-ask.service.ts`): ask it to
+end again, end it now, or leave it running, or, where nothing may be signalled, have `agy` end it. The Stop is
+answered once they chose, or after 18 s if they have not; the question stays, and what they choose later is done
+then. `agy` is told to end what only it can, a schedule of its own, a workflow run or a subagent it names no
+conversation for (`acp-stop-by-agy.service.ts`). What each kind of task gets is in `wiki/Desktop-Pipe-Seats.md`.
+
+Desktop shows every error to a Stop as a lost connection. So each Stop that was looked into is answered with success,
+whatever it came to (`acp-session-stop.policy.ts`), and a row whose task still runs is listed again at once. Only a
+Stop that names no row, one of a row that could not be looked up, and one of a command another session holds are
+errors. Whether a Stop ended its task is in the log's `outcome` alone.
+
+A subagent is told by its hooks to end at its next step, and one in the middle of a long answer or command takes none
+for minutes. So a Stop does not wait for it (`acp-subagent-end.service.ts`, `agy-hand-over.service.ts`). When nothing
+else runs in the subagent's `agy` process and no turn does, the process is ended at once and the conversation goes on
+in the next. Otherwise `agy`'s model is told to kill that one with `manage_subagents`, which leaves the others alone.
+Such a kill runs no hook of the subagent's, so the driver reads the end from the call's result. Where the model has not
+done it in 14 s, or the process was parked and has no conversation to be told in, the person is asked whether the work
+beside the subagent ends with it. Desktop drops a Stop it has no answer to in 20 s and says that the connection failed,
+so a Stop still being carried out is answered within 18 s.
+
+What Desktop asks a session to show is read from what the session holds (`acp-session-views.service.ts`): what a
+background task printed, from the log `agy` keeps of it, also after its row ended; the conversation as text; and
+the skills and memory files in use. What it asks of the model outside the conversation, a side question or a
+title, is answered by another `agy` started for that one answer (`acp-aside.service.ts`), with none of the
+session's folders or servers, no tool allowed, and the transcript told to it as words. The session's own `agy`,
+its turn and its transcript are not touched. It runs in a marked folder that goes with it, which the `--sync-agy`
+mirror leaves out. A title is kept only when Desktop asks for that, as a generated one, so a person's title stands
+before it. Desktop's own recaps (`by: "app"`) are refused, since nobody asked for the start and model call each
+costs. A Codex session answers both the same way (`codex-aside.service.ts`), with a Codex of its own on a read-only
+thread that Codex does not keep. That Codex reads the person's own Codex settings, their connectors included, and
+whatever it asks is refused.
 
 Desktop offers a request that sits behind a feature only to a program whose initialize answer or
 `system/init` lists that feature in `capabilities`, and it keeps every feature a session's process
@@ -435,10 +529,10 @@ before changing the table.
 
 The Codex translator decides the same names in a table of its own
 (`codex-request-decisions.policy.ts`), so a name Desktop gains does not build until both
-translators decide it. A request is served at once (Stop, Send now, withdrawal, tasks, mode,
-usage, version, checkpoints), at once once `initialize` is answered (context, connectors, folders,
-model, effort, settings), in its place in the queue (`initialize`, rename) or by the drain; anything
-else is refused
+translators decide it. A request is served at once (Stop, Send now, withdrawal, tasks and their
+output, mode, usage, version, checkpoints), at once once `initialize` is answered (context, connectors,
+folders, model, effort, settings), in its place in the queue (`initialize`, rename) or by the drain;
+anything else is refused
 at once or answered done. Codex runs one message at a time, so a message sent during a turn waits
 for that turn; a request waits only when it is queued, and then holds the messages sent after it
 until it is answered. Send now, and a message sent at priority "now", is decided by
@@ -446,29 +540,42 @@ until it is answered. Send now, and a message sent at priority "now", is decided
 moment before the message starts, a turn running, the ended turn being
 recorded, Codex restarting with a message waiting, idle with or without waiting work) and where the
 message stands (being given, next,
-behind messages only, behind a request, unknown). It is answered `applied` only when the message
-becomes the next one Codex is given; a running turn is stopped for it, and a message still being
-prepared is stopped as soon as Codex names its own turn. A message that would
-still follow another message is answered `too_late`, keeps its place and stops nothing. Stop is
+behind messages only, behind a request, unknown). Any message still waiting is answered `applied` and
+becomes the next one Codex is given; requests sent before it move up with it, so they are still served
+first and in their order. A running turn is stopped for it, and a message still being
+prepared is stopped as soon as Codex names its own turn. Only a message that is no longer waiting is
+answered `too_late`, and nothing is stopped. Stop is
 decided by the same phases (`codex-stop.policy.ts`): a running turn is stopped, and ends as Claude
 Code ends a stopped turn (`acp-stop-reason.policy.ts`): an `error_during_execution` result with
 `errors` starting `[ede_diagnostic]`, `terminal_reason` `aborted_tools` or `aborted_streaming`, and stop
 reason `cancelled`. A message being prepared (Codex starting, the moment before its
 turn) is answered cancelled at once and is never given to Codex as a turn; while Codex is restarted
-between turns, so is the next message waiting. Codex receives history and new input in one visible,
+between turns, so is the next message waiting. Either way Stop pressed again before Codex is open ends
+no other message. Codex receives history and new input in one visible,
 interruptible turn.
 After the history, the next turn carries any stopped message, marked `[Request interrupted by
 user]` as Claude Code marks one, so Codex's conversation holds what Desktop shows. With nothing
 running Stop changes nothing. Until the stop a Send now owes is sent, which is once Codex names the
-turn, withdrawing the message it was pressed for takes it back. The ast-grep rule
+turn, withdrawing the message it was pressed for takes it back. A message being prepared can be withdrawn too
+until Desktop is told it started, while Codex is started for it as while the one before is ended: it is never
+given to Codex, and the next one waiting is.
+
+Stopping one task ends that command's terminal and leaves the turn running, in the turn it runs in as
+after it (`codex-background.service.ts`); a second stop of it waits for the first and gets the same answer. The
+stop goes to the thread that runs the command, which is a subagent's for a subagent's command. The row ends as
+stopped only once the command's processes were seen gone, whatever Codex reports meanwhile. A
+step Codex runs that has no terminal of its own stops only with its turn, so the person is asked whether to stop
+that turn, the session's own or the subagent's that runs the step (`codex-stop-step.service.ts`). A command's
+output is kept as Codex prints it, its last 8 KiB, and Desktop can read it while the command runs and
+once it is over, also after Codex was restarted (`codex-command-output.service.ts`). The ast-grep rule
 `codex-requests-by-table` refuses the word `subtype` in code anywhere in `apps/pipe/src/codex/`
 except in `codexRequestNameOf` and the check of Desktop's answers to the session's own questions.
 
 A Codex session takes changes to its folders and connectors while it runs. Codex takes a folder
 with a turn, so a moved working folder (`set_cwd`), one more folder (`add_directory`, or
 `--add-dir` at launch) and the folders of a permissions write go out with the next `turn/start`,
-once, as a permission mode's sandbox does (`codex-session-folders.service.ts`). The transcript
-stays where the session began. Codex itself is started in the folder the session works in then, since
+once, as a permission mode's sandbox does (`codex-session-folders.service.ts`). A move takes the
+transcript with it, as on `agy`. Codex itself is started in the folder the session works in then, since
 the one it began in may be gone. Codex takes its MCP servers only as launch flags, so
 `mcp_set_servers`, `mcp_reconnect` and `mcp_toggle` change what the session holds and Codex is
 restarted on the same thread (`codex-restart.service.ts`). What it is owed is the difference
@@ -479,46 +586,89 @@ restarted during a turn: the change is answered at once, `mcp_status` shows the 
 new Codex is opened only once the old one has gone, and a command left running, or a subagent
 still working, would end with it. Then the change waits for them to end, and the person is asked,
 as an `AskUserQuestion` that names them, whether to end them and restart now. "Restart now" ends
-only what the question named: if Codex runs something else by then, the person is asked again.
-"Wait" holds for that change, and a later one asks again. Ending goes in rounds
-(`codex-restart-end.service.ts`): the working subagents are interrupted first, as each could start
-another command, then the commands are ended, and one that started meanwhile takes another round, up
-to a fixed number. A command not seen to end is told to the person, in its task's row or as a
-warning. An approval still open is declined and its card withdrawn, as its Codex is gone. A change
+only what the question named: if Codex runs something else by then, a subagent's next task included, the
+person is asked again. A subagent Codex spawned counts as working before its first turn starts, until Codex says it was ended.
+"Wait" holds for that change, and a later one asks again. To end the work
+(`codex-restart-end.service.ts`), the working subagents are interrupted first, as each could start
+another command, then the commands are ended. What runs is looked at again after each wait, the last
+time in the same step that closes Codex: with anything running that the question did not name, that
+goes on, Codex is kept and the person is asked again. Subagents that go on starting work would have
+them asked for ever, so the third choice, "End everything", is for whatever Codex runs, also what it
+starts meanwhile, which takes another round, up to a fixed number. A command not
+seen to end, also because Codex went before it answered, is told to the person, in its task's row or
+as a warning. A command or a subagent already being stopped is stopped once, for the person's Stop and the
+restart alike. Whatever the Codex being ended or its subagents still ask is answered to it as unanswered
+and its card withdrawn, and their calls on Desktop's servers are cancelled, each once. A change
 that can be made at once is answered when the new Codex is open, or with why it could not be; one
 that a message or the end of Desktop's input overtakes is answered then, as held. The open question
 is withdrawn when Desktop closes its input.
 
-For MCP Apps, a Gemini session advertises page reads and UI metadata in both initializations; a
-Codex session does not. Only a tool listed on the session's active SDK or opted-in HTTP route can
-offer a `ui://` page. Desktop reads it through that same connection, ahead of a message still
-waiting, since the turn that opened the page is running. The bridge observes the original tool
-response before `agy` reduces it to text, in the person's turn and in one `agy` begins on its own, and carries
-the server's own content, structured content, `_meta` and resource links beside the message and in the
-transcript, for the page alone. The message itself stays the text `agy` gave the model. `_meta` keys that
-begin with `claude/` are left out: they are orders to Claude Code that `agy` does not follow, and Desktop
-draws a turn as ended on `claude/endTurn`. `agy`'s call ids and MCP request ids are independent. Identical
-concurrent inputs need a distinguishing result; an ambiguous call stays text-only. No tool is
-run again to draw a page.
+Desktop goes back to an earlier message, or forks a session, by starting another one from it (`--resume` with
+`--fork-session`, and `--resume-session-at` for the last message kept). On `agy` and Codex alike that session begins
+with a copy of the transcript under its own id (`acp-fork.service.ts`), and its agent is told the copy as text; the
+session it came from is not touched. A Codex fork of the whole conversation copies Codex's own thread instead
+(`thread/fork`). A message the transcript does not hold ends the start with an error naming it. A running Codex session
+also takes `rewind_conversation` (`codex-rewind.service.ts`), after the turn that runs: a mark in the transcript says
+where the conversation goes on from, no reader is given what it took back (`acp-transcript-rewind.policy.ts`), and a
+new thread is told the rest. What no longer fits, or a command still running, is answered `rewound: false` with why,
+and Desktop starts the session again instead. Files stay as they are.
+
+For MCP Apps, a Gemini session advertises page reads and UI metadata in both initializations; a Codex session
+does not, and reads a page only when one drawn before the session was switched to Codex is opened again: Codex
+reads it from the server (`codex-mcp-page.service.ts`). On a Gemini session, only a tool listed on the session's
+active SDK or opted-in HTTP route can offer a `ui://` page. Desktop reads it through that same connection, ahead
+of a message still waiting, since the turn that opened the page is running. The bridge observes the original
+tool response before `agy` reduces it to text, in the person's turn and in one `agy` begins on its own, and
+carries the server's own content, structured content, `_meta` and resource links beside the message and in the
+transcript, for the page alone. The message itself stays the text `agy` gave the model. `_meta` keys that begin
+with `claude/` are left out: they are orders to Claude Code that `agy` does not follow, and Desktop draws a turn
+as ended on `claude/endTurn`. `agy`'s call ids and MCP request ids are independent. Identical concurrent inputs
+need a distinguishing result; an ambiguous call stays text-only. No tool is run again to draw a page.
 
 Desktop owns its SDK servers. An explicit session location requires Desktop's approval even in
 bypass mode. Approval is for the exact arguments shown, once. An edited or mismatched reply
-does not run the original call. A cancellation, timeout or failed approval is not a user denial.
+does not run the original call. A cancellation or failed approval is not a user denial.
 Desktop's answer to an approval card is read once, by `cardOutcomeOf` in
 `acp-card-decision.policy.ts`, into a typed outcome: approved, denied, unavailable (Desktop could
-not ask), invalid, mismatched (another call or changed input), prohibited, cancelled (and by what)
-or expired. Both translators settle from that outcome. For `agy`, `acp-card-settle.service.ts` is
+not ask), invalid, mismatched (another call or changed input), prohibited or cancelled (and by
+what). Both translators settle from that outcome. For `agy`, `acp-card-settle.service.ts` is
 the one settlement: Desktop's answer (`answerCard`) or the translator's own closure (`withdrawCard`)
 takes the card out through `closeCard` before anything is written, so a late or repeated answer
 settles nothing. A card the translator asks on its own, for a call of a Desktop tool that reached the
-bridge with no leave waiting, goes through one helper, `acp-own-card.service.ts`. Codex settles in `settleApproval` (`codex-events.service.ts`): only an
+bridge with no leave waiting, goes through one helper, `acp-own-card.service.ts`. Codex settles in
+`settleAsk` (`codex-asks.service.ts`): only an
 approval of the exact call shown is accepted, answered to the Codex that asked. Codex cannot run
 edited input, so an edited approval is declined.
 
+Whatever Codex asks the person goes to Desktop, and `codex-asks.policy.ts` says how each kind is shown and how
+its answer reads to Codex (`codex-questions.policy.ts` for its own questions). Leave for a command, a file change,
+more access or a connector's tool call follows the permission mode, also once Desktop has closed its input, when only
+what still needs the person goes unanswered. A connector's call is shown with what it was given, since a subagent's
+after the turn is drawn nowhere else. A question from Codex or from a connector, and a connector's sign-in link, is put to the
+person in every mode, since no mode can answer it. Codex's choices are a question card; a question to be
+answered in words, one for a secret, or more questions than a card holds are a form, and what is typed there is
+drawn nowhere. The form names the fields that hold a secret, and the journal and ledger of a driven seat keep
+`[secret]` in place of what such a form is answered, with no digest of it (`action-record.service.ts`). A note beside a choice reaches Codex apart from the choice. When Codex goes on without the answer, or the turn that asked ends, the question is taken
+back and a late answer does nothing. What a subagent asks names it (`agent_id`) and stays open when the session's
+turn ends or is stopped, since the subagent goes on; Codex says when it no longer waits. What a connector asks
+between turns belongs to no turn, and stays open the same way. So does what one asks while Codex is still opening the
+session's thread, which may wait for the answer; if that Codex ends without opening, the question is taken back. The session's own
+questions, whether to stop a turn and whether to restart Codex, are asked the same way
+(`codex-own-questions.policy.ts`); both can be open at once, and each answer is for the question it names.
+
+Desktop's own servers may be asking the person too, so Codex's calls on them have no time limit: Codex is
+started with one of a year for those servers alone, and the session sets none. When Codex gives a call up (it says so,
+hangs up or dies), Desktop is told that the call is cancelled. Stopping a turn cancels only the calls Codex then
+drops, and a subagent's goes on. Each of Codex's connections is an MCP session of its own on the bridge, so the call
+Codex names is told from one numbered alike on another connection.
+
 For `apply_flag_settings`, a `permissions` write is Desktop's whole permission scope and replaces
 the one before (`acp-permission-scope.policy.ts`). It may hold `allow`, `deny`, `ask` and
-`additionalDirectories`; a write with any other key, or a rule the bridge cannot read, is refused
-whole with `unsupported_request`, and nothing of it is applied. An accepted write clears the
+`additionalDirectories`; with any other key none of it is applied, since that key may forbid what the
+rules beside it allow. A rule or a folder the bridge cannot read costs the write nothing else and never
+widens it: an `allow` or a folder is left out, so the person is asked, and a `deny` or an `ask` becomes an
+`ask` of every call of its tool, or of every call when its tool cannot be read either. The person is told
+in the session of each rule not applied as written, once. An accepted write clears the
 leave waiting for calls of Desktop's own tools and binds each granted folder to its real place at that moment.
 The rules then decide each call `agy` asks leave for (`acp-permission-rules.policy.ts`), deny
 first, then ask, then allow, as Claude Code does. A deny answers `agy` no without a card, an ask
@@ -530,7 +680,9 @@ folder to the next program only while its real place is the one it was granted f
 (`pipe-permission-replay.policy.ts`). A deny is generous: either form of a place, a command's parts with quoting, spacing and
 wrappers set aside (`acp-permission-command.policy.ts`), and a command the shell would rewrite is
 asked wherever a deny or an ask names commands. A deny Desktop writes while a card is open refuses
-the call even if Desktop approves the card.
+the call even if Desktop approves the card. A call the person declines is shown with the result Claude Code
+gives one, which is how Desktop knows it was declined, and its row ends without a word of a failed task: it
+never ran (`endRefusedCall`, `acp-turn-leave.service.ts`).
 
 A tool Desktop serves itself goes through Desktop's own check first (`acp-desktop-check.service.ts`).
 Desktop registers `PreToolUse` hooks in its `initialize`, and Claude Code runs them before each call.
@@ -541,12 +693,15 @@ request is answered with a bare allow. So `agy`'s call is held while the hooks r
 follows is forwarded with the same tool-use id and Desktop's arguments (`acp-desktop-grants.service.ts`).
 A deny is told to `agy` in Desktop's words, an ask draws the card whatever an allow rule says, and
 otherwise the rules and the mode decide. A call that reaches the bridge with no leave waiting is checked
-there (`acp-desktop-approval.service.ts`). A check ends with the call it is for: when the turn is stopped, or
+there (`acp-desktop-approval.service.ts`). One whose leave a Stop took back is refused, in a turn or between two.
+A check ends with the call it is for: when the turn is stopped, the caller hangs up, or
 `agy` or the session goes, the call is refused and Desktop is told to drop the check, so a late answer runs
 nothing. The end of a turn ends no check of a subagent's call, which works on past it. A hook that does not
 answer in the time Desktop gave it counts as failed, which refuses the call only where Desktop registered it
 so (`onFailure`). Only Desktop may change a call's arguments, and only for a tool
-it serves.
+it serves. The agent check holds a real `agy` to this: its stand-in for Desktop registers the hook, serves a
+`start_session` that starts nothing, and refuses a call its hook did not see
+(`check-desktop-tools.policy.ts`, judged in `check-starts-session.policy.ts`).
 
 The launch tool `mcp__ccd_session__start_session` has rules of its own: its exact-name deny and ask rules are launch rules, deny winning
 and ask also covering suggestions with no location. Desktop's `disableBypassPermissionsMode` and
@@ -555,16 +710,21 @@ separate from effort changes. An effort write is `{ effortLevel }`, alone or wit
 beside it, as Desktop pushes an effort with the session's Ultracode setting; `ultracode` alone is
 taken too. `agy` has no Ultracode, so the key is taken as Claude Code takes it for a model that
 cannot run it, asked and not in effect, and `get_settings` reports `ultracode: false` and
-`ultracodeAvailable: false`, which Desktop reads to stop offering it. Any other settings write
-that is not a permission write is refused whole. A refusal names what it did not apply: the write's top-level keys,
-the permission kinds, and whether a kind or a rule inside an accepted kind was refused. It gives
+`ultracodeAvailable: false`, which Desktop reads to stop offering it. A write that mixes keys is
+applied as far as the session can take it (`acp-settings-write.service.ts`), and its one reply names the
+rest: the top-level keys, the permission kinds with a rule not applied as written, and why an effort beside
+permissions was not taken. It is an error when nothing was taken, and when its permissions were not,
+because Desktop takes a success as its deny rules holding; the error says that the rest was applied. It gives
 names only, sorted, cut and capped; stripping can make two keys print alike, so the list is not a
 count of distinct keys. No rule text, folder or setting value is in the reply, because Desktop logs
 it. Codex enforces no permission rule, so of a permission write it takes the folders, whatever rules
 come with them (`applyCodexPermissions`). `allow` rules alone are answered as success: without them
 Codex only asks more. A write with a `deny` or `ask` rule is answered with an error that names those
 kinds as not in force and says the folders were applied, because Desktop takes a success as its deny
-rules holding, and on an error leaves a mode that asks nothing.
+rules holding, and on an error leaves a mode that asks nothing. That answer also carries
+`folders_applied`, by which the launcher knows the write was taken: it keeps the write whole, rules
+included, for the program that comes next. The launcher goes by the program's answer to each write, not
+by its own reading of the rules.
 
 The bridge does not turn a suggestion into a saved rule or a standing grant for a single approval.
 
@@ -688,7 +848,7 @@ reading again.
 
 | Reader | Follows | Re-reads by key | Why that clock stays |
 | --- | --- | --- | --- |
-| Workspace viewer, pane activity (`apps/cli/src/workspace/workspace-activity.service.ts`) | One `subscribe-events` stream for all seats: `activity`, `spawned`, `output` and `exit` carry each pane seat's word. The pane shows the daemon's assessed word, as `status` and `seatd list` do; the stream's `idle`, `waiting` and `dead` are shown as they come | A pane seat's `status` once when it appears or the stream opens; every pane seat after a `diverged` notice, and on the next tick; a seat the stream calls `working`, once when it says so and then every 5 s while it does | The stream carries no snapshot. It reports an `unknown` assessment as `working` and sends a word only when it changes, so it cannot tell a busy seat from a quiet one: that seat waits for the 5 s read, until the daemon publishes its assessed state on the stream. The daemon assesses a seat when it is read or on its 5 s sweep, so a change reaches the stream up to 7.5 s late. Each viewer holds one of the daemon's scoped observers, which `seatd subscribe` shares; a refused stream is not asked for again until the viewer reconnects. Without `subscribe-events`, or while the stream is down, every pane's status is read each second, as before |
+| Workspace viewer, pane activity (`apps/cli/src/workspace/workspace-activity.service.ts`) | One `subscribe-events` stream for all seats, without `output` events: `activity` carries the daemon's assessed word (`subscribe-events-assessed`), which the pane shows as `status` and `seatd list` do, and `exit` says `dead` | A pane seat's `status` once when it appears, its program starts or the stream opens; every pane seat after a `diverged` notice, and on the next tick | The stream carries no snapshot, and a start says nothing of what the program does. While this stream is live, the 5 s clock reads only a pane whose last read failed or brought no activity. The daemon assesses a seat when it is read or on its 5 s sweep, so a change reaches the stream up to 7.5 s late. Each viewer holds one of the daemon's 256 places for subscribers that leave `output` out, counted apart from the 64 a plain `seatd subscribe` takes; a refused stream is not asked for again until the viewer reconnects. A daemon without `subscribe-events-assessed` reports an `unknown` assessment as `working`, so a seat its stream calls `working` is read once when it says so and then every 5 s while it does; the viewer takes its `output` too, and so one of the 64 places. Without `subscribe-events`, or while the stream is down, every pane's status is read each second |
 | Workspace viewer, layout | Nothing: the daemon publishes no workspace change | `workspaceGet` every 5 s while the stream is live, every second without it; a closed connection is reopened on the same tick | Another client's layout edit has no event; the viewer's own edits apply from their reply at once |
 | Browser page (`apps/web/src/browser/browser-session.service.ts`) | Nothing but the attach streams of the panes it shows | `list`, the workspaces, and the `status` of each pane shown, every 5 s and when it connects | A program that [changed scope](#a-program-that-changes-scope) has no event: the daemon stores nothing of it and learns it by asking the host when a seat is read. Nor has a renamed or removed seat, or an edited workspace. `subscribe-events` would tell the page only of a seat's start, activity and exit, and the page would still need this clock for the rest |
 
@@ -957,6 +1117,8 @@ store keeps it across a rename.
 
 ## Waiting for a seat slot
 
+A spawn that comes before the daemon knows which scopes of the last one still run waits for that count, and asks
+again five seconds after a listing that failed. Its caller going, a stop of the seat and the quiesce end the wait.
 A spawn at the seat ceiling is refused `SEAT_CAPACITY_EXHAUSTED`. `waitCapacity` (capability `capacity-wait`, the CLI's
 `seatd wait --capacity`) lets the refused program wait for a slot instead of retrying on a timer. The seats feature
 owns it: `seat-capacity.service.ts` counts and releases, `seat-capacity-wait.service.ts` holds the callers.
@@ -1187,6 +1349,6 @@ frozen terminal cases through the real screen engine.
 | TypeScript | Type checking. |
 
 Install the pre-commit hook with `ln -sf ../../scripts/pre-commit.sh .git/hooks/pre-commit`.
-It runs Biome and ast-grep on staged files. Use `bun test <paths>` for focused tests and
-`bun run test` for the full parallel suite. `bun run check` runs the tools, native build,
-test suite and parity corpus. Running the full Linux suite requires a systemd user manager.
+It runs Biome and ast-grep on staged files. Check a finished change once with
+`bun run check:changed`, which covers only the files that changed. CI runs `bun run check`'s
+steps: the tools, native build, test suite and parity corpus. Running the full Linux suite requires a systemd user manager.

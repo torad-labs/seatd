@@ -37,6 +37,12 @@ interface MemoryFileText {
   readonly text: string;
 }
 
+/** The end of what a task printed, and how much it printed in all. */
+interface TaskPrinted {
+  readonly tail: string;
+  readonly bytes: number;
+}
+
 /** Each `agy` conversation's measured baseline, kept beside the session map and keyed by its conversation id. */
 interface ContextBaselineStore {
   read(agySessionId: string): Promise<number | undefined>;
@@ -89,4 +95,5 @@ export type {
   ContextUsageInput,
   MemoryFileText,
   MemoryFileType,
+  TaskPrinted,
 };

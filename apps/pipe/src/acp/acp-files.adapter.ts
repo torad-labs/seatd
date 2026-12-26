@@ -1,15 +1,12 @@
 import type { AgyState } from "../adapters/agy-state/agy-state.adapter.ts";
-import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.ts";
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
+import { moveSessionFilesSync } from "../adapters/host-files/session-files-move.adapter.ts";
 import type { AcpSessionMapping, AcpSessionMapStore, TranscriptStore } from "./acp.types.ts";
 import { claudeProjectFolderOf } from "./acp-args.policy.ts";
 import { describeError, errorCode } from "./acp-error.policy.ts";
 import { mappingAfterWrite, sessionMappingOf } from "./acp-pinned-servers.policy.ts";
-import {
-  mendTranscriptBeforeRead,
-  type TranscriptMendPlaces,
-  transcriptRepairRootsOf,
-} from "./acp-transcript-repair.adapter.ts";
+import { type TranscriptMendPlaces, transcriptRepairRootsOf } from "./acp-transcript-repair.adapter.ts";
+import { createTranscriptStore } from "./acp-transcript-store.adapter.ts";
 
 /*
  * Bun-native file adapters for `seatd-pipe --agy`: Claude-format JSONL transcripts under
@@ -19,24 +16,7 @@ import {
 
 const SAFE_ID_PATTERN = /[^a-zA-Z0-9._-]/gu;
 const TRAILING_SLASHES = /\/+$/u;
-const TRANSIENT_APPEND_CODES = new Set(["EINTR", "EBUSY", "EAGAIN"]);
-
-function appendTextWithRetry(
-  path: string,
-  text: string,
-  appendText: (filePath: string, content: string) => void,
-): void {
-  try {
-    appendText(path, text);
-  } catch (error: unknown) {
-    const code = errorCode(error);
-    if (code !== undefined && TRANSIENT_APPEND_CODES.has(code)) {
-      appendText(path, text);
-      return;
-    }
-    throw error;
-  }
-}
+const TRANSCRIPT_SUFFIX = ".jsonl";
 
 function absoluteConfigDirOf(value: string | undefined, home: string | undefined): string | undefined {
   if (value === undefined || value.length === 0) {
@@ -80,60 +60,6 @@ function transcriptMendPlacesOf(
     sessionsDir: claudeSessionsDirOf(claudeConfigDirOf(env)),
     log: (line: string): void => {
       process.stderr.write(`${line}\n`);
-    },
-  };
-}
-
-function createTranscriptStore(
-  path: string | undefined,
-  mend: TranscriptMendPlaces,
-  storeOptions?: { appendText?(filePath: string, text: string): void },
-): TranscriptStore {
-  let writeChain: Promise<void> = Promise.resolve();
-  let isMended = false;
-  const appendText = storeOptions?.appendText ?? appendFileTextSync;
-  return {
-    readExisting: async (): Promise<string | undefined> => {
-      if (path === undefined) {
-        return undefined;
-      }
-      if (!isMended) {
-        isMended = true;
-        await mendTranscriptBeforeRead(path, mend);
-      }
-      const file = Bun.file(path);
-      if (!(await file.exists())) {
-        return undefined;
-      }
-      try {
-        return await file.text();
-      } catch (error: unknown) {
-        if (errorCode(error) !== "ENOENT") {
-          mend.log(`seatd-pipe: could not read transcript ${path}: ${describeError(error)}`);
-        }
-        return undefined;
-      }
-    },
-    appendLine: (line: string, options?: { readonly isRequired?: boolean }): Promise<void> => {
-      if (path === undefined) {
-        if (options?.isRequired === true) {
-          return Promise.reject(new Error("no transcript path for a required record"));
-        }
-        return Promise.resolve();
-      }
-      const previous = writeChain;
-      const done = Promise.withResolvers<void>();
-      writeChain = done.promise;
-      return previous.then(() => {
-        try {
-          appendTextWithRetry(path, `${line}\n`, appendText);
-        } catch (error: unknown) {
-          mend.log(`seatd-pipe: could not append transcript line to ${path}: ${describeError(error)}`);
-          throw error;
-        } finally {
-          done.resolve();
-        }
-      });
     },
   };
 }
@@ -193,7 +119,7 @@ function claudeTranscriptPathOf(
 ): string | undefined {
   if (configDir !== undefined && configDir.length > 0) {
     const safeId = options.sessionId.replace(SAFE_ID_PATTERN, "_");
-    return `${configDir}/projects/${options.projectSlug}/${safeId}.jsonl`;
+    return `${configDir}/projects/${options.projectSlug}/${safeId}${TRANSCRIPT_SUFFIX}`;
   }
   return undefined;
 }
@@ -256,27 +182,47 @@ function createSessionMapStore(
 }
 
 function translatorFilesOf(
-  cwd: string,
+  launchFolder: string,
   options: { readonly env: Record<string, string | undefined>; readonly agyState: AgyState },
 ): {
   readonly configDir: string | undefined;
   readonly sessionsDir: string | undefined;
+  /** The folder the session works in, whose project these files are of. */
+  readonly cwd: string;
   transcriptPathOf(sessionId: string): string | undefined;
   openTranscript(sessionId: string): TranscriptStore;
+  /** As `WorkFolders.moveSession`. */
+  moveSession(sessionId: string, folder: string): void;
 } {
   const { env, agyState } = options;
   const configDir = claudeConfigDirOf(env);
   const sessionsDir = claudeSessionsDirOf(configDir);
-  const projectSlug = claudeProjectFolderOf(cwd);
+  let cwd = launchFolder;
   const mend = transcriptMendPlacesOf(env, agyState);
   const transcriptPathOf = (sessionId: string): string | undefined =>
-    claudeTranscriptPathOf(configDir, { projectSlug, sessionId });
+    claudeTranscriptPathOf(configDir, { projectSlug: claudeProjectFolderOf(cwd), sessionId });
   return {
     configDir,
     sessionsDir,
+    get cwd(): string {
+      return cwd;
+    },
     transcriptPathOf,
     openTranscript: (sessionId: string): TranscriptStore =>
-      createTranscriptStore(transcriptPathOf(sessionId), mend),
+      createTranscriptStore(() => transcriptPathOf(sessionId), mend),
+    moveSession: (sessionId: string, folder: string): void => {
+      const projectSlug = claudeProjectFolderOf(folder);
+      const from = transcriptPathOf(sessionId);
+      const to = claudeTranscriptPathOf(configDir, { projectSlug, sessionId });
+      if (from !== undefined && to !== undefined && from !== to) {
+        // Beside the transcript lies a folder of its name, with those of its subagents.
+        moveSessionFilesSync(`${configDir}/projects/${projectSlug}`, [
+          { from, to },
+          { from: from.slice(0, -TRANSCRIPT_SUFFIX.length), to: to.slice(0, -TRANSCRIPT_SUFFIX.length) },
+        ]);
+      }
+      cwd = folder;
+    },
   };
 }
 
@@ -287,7 +233,6 @@ export {
   claudeSessionsDirOf,
   claudeTranscriptPathOf,
   createSessionMapStore,
-  createTranscriptStore,
   linesOfBytes,
   translatorFilesOf,
 };

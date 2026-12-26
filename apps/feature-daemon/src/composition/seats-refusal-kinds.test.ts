@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { SESSION_CAPABILITIES } from "#adapters/session-containment/seat-scopes.adapter.ts";
 import { launchOf } from "#features/seats/seat-pipe-launch.handler.ts";
-import { REFUSAL_LOG_WINDOW_MS } from "#features/seats/seat-refusal-log.service.ts";
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { CALLER_PID, SEAT, scopeNamed, started } from "./_pipe-seat-world.ts";
 import { createSeatWorld, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
@@ -99,20 +98,14 @@ describe("the refusals the log tells", () => {
 });
 
 describe("the occupancy a capacity refusal tells", () => {
-  test("unknown occupancy gives way to an exact count including survivors after a successful scan", async () => {
+  test("a full host is told by an exact count including survivors, once a scan has answered", async () => {
     const world = createSeatWorld({ isCapping: true, maxSeats: 2 });
     world.scopes.seedSurvivor(OLD_SCOPE);
-    world.scopes.failNextScans(2);
-    await world.seats.spawn(spawnRequest("eli-1"));
-    expect(fieldsOf(world)).toEqual([{ kind: "capacityExhausted", requester: "gym", occupancy: "unknown" }]);
+    world.scopes.failNextScans(1);
     await world.seats.scanForeignScopes();
     await world.spawned(spawnRequest("eli-1"));
-    world.clock.advance(REFUSAL_LOG_WINDOW_MS);
     await world.seats.spawn(spawnRequest("eli-2"));
-    expect(fieldsOf(world)).toEqual([
-      { kind: "capacityExhausted", requester: "gym", occupancy: "unknown" },
-      { kind: "capacityExhausted", requester: "gym", occupancy: "2/2" },
-    ]);
+    expect(fieldsOf(world)).toEqual([{ kind: "capacityExhausted", requester: "gym", occupancy: "2/2" }]);
   });
 
   test("leaves out the scope a launch would take over, which holds its slot already", async () => {

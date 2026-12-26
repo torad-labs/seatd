@@ -51,6 +51,8 @@ interface AgyState extends TranscriptSource {
   /** The transcript that shortens nothing, which `agy` writes right after the other. */
   readonly whole: TranscriptSource;
   readFullTranscriptTail(id: string, length: number): Promise<TranscriptSlice | undefined>;
+  /** The end of what the task printed, by `agy`'s name for it. */
+  readTaskLogTail(task: string, length: number): Promise<TranscriptSlice | undefined>;
   /** What tasks and subagents told the conversation and it has not read, each as the JSON text `agy` keeps. */
   readUnreadMessages(id: string): Promise<readonly string[]>;
   listTranscriptIds(): Promise<readonly string[]>;
@@ -60,6 +62,8 @@ interface AgyState extends TranscriptSource {
   ruleRealPath(name: AgyRuleName): Promise<string | undefined>;
   readRule(name: AgyRuleName): Promise<RuleFile | undefined>;
   resolveOutside(path: string): Promise<string | undefined>;
+  /** Has the next `agy` read the password store again; false when none had given up on it. */
+  retryPasswordStore(): Promise<boolean>;
 }
 
 interface Files {

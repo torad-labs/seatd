@@ -21,7 +21,6 @@ describe("seat capacity", () => {
   test("an unknown survivor count never grants a new slot, even with no previously observed survivors", () => {
     const count = { occupied: [], survivors: [], maxSeats: 1, isSurvivorSetKnown: false };
     expect(isCapacityOpen(count)).toBe(false);
-    expect(describeCapacityRefusal(count, byHand)).toContain("survivor scope count is unknown");
   });
 
   test("the refusal names the occupancy and how to reclaim survivors", () => {

@@ -11,7 +11,6 @@ import {
 import { taskRowId } from "./_acp-fake.ts";
 import {
   broughtTo,
-  errorOf,
   type FirstLaunch,
   firstUseLaunched,
   laterUseAnswered,
@@ -34,6 +33,7 @@ import { commandRun } from "./_acp-launch-session-scene.ts";
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { COMMAND, inReconnectScene, OPEN_CALL } from "./_acp-reconnect-scene.ts";
+import { cameTo } from "./_acp-stop-outcome.ts";
 import { waitUntil } from "./_acp-wait.ts";
 
 /*
@@ -54,10 +54,7 @@ import { waitUntil } from "./_acp-wait.ts";
 
 afterAll(endOwned);
 
-const DISPUTED = {
-  subtype: "error",
-  error: "stop_task: more than one command could belong to this task, so nothing was stopped",
-};
+const DISPUTED = cameTo("ambiguous");
 
 const FIRST_LAUNCHES: readonly [FirstLaunch, "read" | "unread"][] = [
   ["witnessed_first", "read"],
@@ -82,7 +79,7 @@ test(
           expect(await recordedLaunchOf(witness, disputed), label).toBe("conflict");
           const later = await usedAgainAndLeftRunning(scene, started);
           const desktop = await broughtTo("resumed", scene, { witness, rows: [disputed, later.row] });
-          expect(errorOf(await desktop.stop(disputed, "disputed-before")), label).toEqual(DISPUTED);
+          expect(await desktop.stop(disputed, "disputed-before"), label).toMatchObject(DISPUTED);
           expect(endsOf(desktop, disputed), label).toEqual([]);
           expect(listedNow(desktop), label).toContain(disputed);
           expect(listedNow(desktop), label).toContain(later.row);
@@ -92,7 +89,7 @@ test(
           expect(await stopOf(desktop, { ...later, requestId: "later" }), label).toEqual(STOPPED);
 
           // Losing the legitimate row must not give a launch to the disputed row.
-          expect(errorOf(await desktop.stop(disputed, "disputed-after")), label).toEqual(DISPUTED);
+          expect(await desktop.stop(disputed, "disputed-after"), label).toMatchObject(DISPUTED);
           expect(endsOf(desktop, disputed), label).toEqual([]);
           expect(listedNow(desktop), label).toContain(disputed);
           await Bun.sleep(SETTLE_MS);
@@ -190,7 +187,7 @@ test(
 
         // Asked on its own connection, before `agy` has said a word of the other call: the launch its task's name
         // finds was recorded for another call, so the row is of no launch, and its record says so from here on.
-        expect(errorOf(await scene.stop(named, "named-live"))).toEqual(DISPUTED);
+        expect(await scene.stop(named, "named-live")).toMatchObject(DISPUTED);
         expect(await recordedLaunchOf(witness, named)).toBe("conflict");
         await Bun.sleep(SETTLE_MS);
         expect(isProcessRunning(shell.pid)).toBe(true);
@@ -201,7 +198,7 @@ test(
         await scene.begin("go on");
 
         const desktop = await broughtTo("resumed", scene, { witness, rows: [named, other.row] });
-        expect(errorOf(await desktop.stop(named, "named"))).toEqual(DISPUTED);
+        expect(await desktop.stop(named, "named")).toMatchObject(DISPUTED);
         expect(endsOf(desktop, named)).toEqual([]);
         expect(listedNow(desktop)).toContain(named);
         await Bun.sleep(SETTLE_MS);

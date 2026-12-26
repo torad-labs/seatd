@@ -1,17 +1,10 @@
 import type { WakeupTranscriptStep } from "../../acp/acp.types.ts";
 import { wireObject } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
-import type { AgyContext } from "../../acp/agy-connection.types.ts";
+import type { AgyContext, AgySettings } from "../../acp/agy-connection.types.ts";
 import { FakeProgram } from "./_agy-fake-program.ts";
 import { AgyPipe } from "./agy-pipe.service.ts";
-import type {
-  AgyCall,
-  AgyEvent,
-  AgyHookEvent,
-  AgyPipeDeps,
-  AgyProgram,
-  AgySettings,
-} from "./agy-pipe.types.ts";
+import type { AgyCall, AgyEvent, AgyHookEvent, AgyPipeDeps, AgyProgram } from "./agy-pipe.types.ts";
 import type { AgyWord } from "./agy-words.policy.ts";
 
 /* An `agy` that is only its lines, its hooks and its transcript, for the driver of its pipe. */
@@ -73,6 +66,7 @@ class AgyWorld {
           queueMicrotask((): void => greet(program, options));
           return program;
         },
+        retryPasswordStore: (): Promise<boolean> => Promise.resolve(false),
         readTranscript: (): Promise<void> => {
           for (const step of this.unread.splice(0)) {
             this.pipe.step(step);

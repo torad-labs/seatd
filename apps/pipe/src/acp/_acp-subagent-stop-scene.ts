@@ -15,12 +15,12 @@ import {
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, wireObject } from "./acp-json.policy.ts";
-import type { AgyNews } from "./agy-connection.types.ts";
+import type { AgyNews, SubagentPlace } from "./agy-connection.types.ts";
 
 /*
  * The scene of Desktop's `stop_task` of a subagent whose conversation `agy` has named
- * (`acp-session-stop-subagent.service.test.ts`, `acp-session-stop-subagent-report.service.test.ts`): a real session
- * in a turn that spawned one subagent. `agy`, its transcript and the subagent's are the fakes at the edge.
+ * (`acp-session-stop-subagent*.service.test.ts`, `acp-subagent-end.service.test.ts`): a real session in a turn
+ * that spawned one subagent. `agy`, its transcript and the subagent's are the fakes at the edge.
  */
 
 const CALL = "sub-1";
@@ -85,6 +85,9 @@ interface Seen {
 }
 
 interface Scene extends Asks, Tells, Seen {
+  readonly agy: FakeAgy;
+  /** Desktop's line to the session. */
+  send(line: JsonRecord): void;
   readonly emitted: readonly JsonRecord[];
   readonly logs: readonly string[];
   /** The subagent's row, as Desktop was shown it. */
@@ -158,10 +161,20 @@ function seenOf(agy: FakeAgy, emitted: readonly JsonRecord[], row: string): Seen
   };
 }
 
+/** How a subagent goes on after its Stop, when a test is about that. */
+interface GoingOn {
+  readonly place: SubagentPlace;
+  /** How long `agy`'s model has to end it. */
+  readonly subagentKillMs?: number;
+}
+
 /** A session whose one subagent runs in a conversation `agy` has named, its stops given `stopConfirmMs`. */
-async function namedSubagent(stopConfirmMs: number): Promise<Scene> {
+async function namedSubagent(stopConfirmMs: number, goingOn?: GoingOn): Promise<Scene> {
   const turnEnd = Promise.withResolvers<AgentAnswer>();
   const agy = servingAgy(turnEnd.promise);
+  if (goingOn !== undefined) {
+    agy.subagents.place = goingOn.place;
+  }
   const subagent = createFakeSubagentWatch();
   const transcript = createFakeWakeupWatch();
   const harness = createSessionHarness({
@@ -175,7 +188,8 @@ async function namedSubagent(stopConfirmMs: number): Promise<Scene> {
     logs.push(line);
   };
   const stdin = createLineStream();
-  const running = runAgyDesktop({ ...harness.deps, stopConfirmMs, log }, stdin.iterable);
+  const deps = { ...harness.deps, stopConfirmMs, subagentKillMs: goingOn?.subagentKillMs, log };
+  const running = runAgyDesktop(deps, stdin.iterable);
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Have it reviewed" } });
   const { emitted } = harness;
   await waitUntil(
@@ -183,11 +197,14 @@ async function namedSubagent(stopConfirmMs: number): Promise<Scene> {
     "the named subagent",
   );
   const row = taskRowId(emitted, CALL);
+  const send = (line: JsonRecord): void => stdin.push(line);
   return {
+    agy,
+    send,
     emitted,
     logs,
     row,
-    ...asksOf((line: JsonRecord): void => stdin.push(line), row),
+    ...asksOf(send, row),
     ...tellsOf(agy, transcript, subagent),
     ...seenOf(agy, emitted, row),
     finish: async (): Promise<void> => {

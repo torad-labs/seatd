@@ -70,11 +70,27 @@ function acp(line: string): void {
 }
 
 function codex(line: string): void {
-  const { method, id, params } = JSON.parse(line);
+  const { method, id, params, result } = JSON.parse(line);
   if (method === "initialize" || method === "model/list") {
     write({ id, result: {} });
   } else if (method === "thread/start") {
     write({ id, result: { thread: { id: threadId } } });
+  } else if (method === "turn/start" && (gate === "secret" || gate === "form")) {
+    const turn = { id: turnId, status: "inProgress" };
+    write({ id, result: { turn } });
+    write({ method: "turn/started", params: { threadId, turn } });
+    const questions = [
+      { id: "host", header: "Host", question: "Which host?", options: null },
+      { id: "token", header: "Token", question: "Which token?", isSecret: gate === "secret", options: null },
+    ];
+    const asked = { threadId, turnId, itemId: "ask", isBlocking: true, questions };
+    write({ id: request, method: "item/tool/requestUserInput", params: asked });
+  } else if (id === request) {
+    // Says how long the token it was given is, which shows it had the token and not what that is.
+    const { host, token } = result.answers;
+    const delta = `${host.answers[0]} ${token.answers[0].length}`;
+    write({ method: "item/agentMessage/delta", params: { threadId, turnId, delta } });
+    write({ method: "turn/completed", params: { threadId, turn: { id: turnId, status: "completed" } } });
   } else if (method === "turn/start") {
     const turn = { id: turnId, status: "completed" };
     write({ method: "turn/completed", params: { threadId, turn: { ...turn, id: "retired" } } });
@@ -108,6 +124,16 @@ function stray(line: string): void {
   process.stdin.pause();
 }
 
+/** Takes any setting but the model called `unknown`. */
+function settings(line: string): void {
+  const { request_id: id, request: asked } = JSON.parse(line);
+  let answer: Readonly<Record<string, unknown>> = { subtype: "success", response: {} };
+  if (asked.model === "unknown") {
+    answer = { subtype: "error", error: "no such model" };
+  }
+  write({ type: "control_response", response: { ...Object.fromEntries([["request_id", id]]), ...answer } });
+}
+
 function handover(line: string): void {
   const frame = JSON.parse(line);
   if (frame.uuid === "second") {
@@ -129,6 +155,8 @@ function receive(line: string): void {
     codex(line);
   } else if (gate === "handover" || gate === "open") {
     handover(line);
+  } else if (gate === "settings") {
+    settings(line);
   } else if (gate === "stray") {
     stray(line);
   } else {

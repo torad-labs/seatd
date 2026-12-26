@@ -10,7 +10,6 @@ import { keep, keepOrLog, STORE_FAILED } from "./turn-queue-store.service.ts";
 
 const ALREADY_ENTERED = "already-entered";
 const ALREADY_FINAL = "already-final";
-const CANCEL_IN_PROGRESS = "cancel-in-progress";
 const NO_INTERRUPT = "no-interrupt";
 
 /** Waits for the pass in flight, so an action is decided on what its writes came to. */
@@ -56,25 +55,23 @@ async function sendCancel(state: PipeState, message: PipeMessage): Promise<PipeW
 function cancelNotWritten(
   state: PipeState,
   message: PipeMessage,
-  failed: {
-    readonly intent: "cancel" | "now";
-    readonly written: Exclude<PipeWrite, { readonly settleMs: number }>;
-  },
+  written: Exclude<PipeWrite, { readonly settleMs: number }>,
 ): InboxActionAnswer {
+  const { cancelIntent } = message;
   if (message.dequeue === "seen") {
     message.dequeue = "none";
     dropped(state, message);
-    return refusal(failed.intent, message.id, { reason: ALREADY_FINAL });
+    return refusal(cancelIntent, message.id, { reason: ALREADY_FINAL });
   }
   if (message.target?.cancelScope !== undefined) {
-    const detail = unwritten(failed.written).detail ?? "the cancel did not reach the original bridge";
+    const detail = unwritten(written).detail ?? "the cancel did not reach the original bridge";
     endUnconfirmed(state, message, detail);
-    return refusal(failed.intent, message.id, { reason: "write-unconfirmed", detail });
+    return refusal(cancelIntent, message.id, { reason: "write-unconfirmed", detail });
   }
   message.phase = "inSession";
   message.dequeue = "none";
   keepOrLog(state, message);
-  return refusal(failed.intent, message.id, unwritten(failed.written));
+  return refusal(cancelIntent, message.id, unwritten(written));
 }
 
 /**
@@ -102,6 +99,46 @@ function storeChange(
   }
 }
 
+/** What an action came to, as the answer of one of `intent` that waited for it: a message taken back is sent no more. */
+function answerAs(
+  intent: "cancel" | "now",
+  message: PipeMessage,
+  answer: InboxActionAnswer,
+): InboxActionAnswer {
+  if (answer.receipt === "refused") {
+    return refusal(intent, message.id, { reason: answer.reason, detail: answer.detail });
+  }
+  if (intent === "now" && "cancel" in answer) {
+    return refusal("now", message.id, { reason: ALREADY_FINAL });
+  }
+  return answer;
+}
+
+/**
+ * Asks the program for a message in its queue back, for a cancel or a Send now. While that is judged a second action on
+ * the message joins it rather than being refused. A cancel takes a Send now over, so a message taken back ends there
+ * and is not sent again; a Send now leaves a cancel as it is, and hears the message is final once it took effect.
+ */
+async function takeBack(
+  state: PipeState,
+  message: PipeMessage,
+  intent: "cancel" | "now",
+): Promise<InboxActionAnswer> {
+  if (message.phase !== "cancelling") {
+    message.takenBack = writeCancel(state, message, intent);
+  } else if (
+    intent === "cancel" &&
+    message.cancelIntent === "now" &&
+    !storeChange(state, message, { cancelIntent: "cancel" })
+  ) {
+    return refusal(intent, message.id, { reason: STORE_FAILED });
+  }
+  if (message.takenBack === undefined) {
+    throw new Error("a message is being taken back by no action");
+  }
+  return answerAs(intent, message, await message.takenBack);
+}
+
 /**
  * Writes the program's cancel for a message in its queue. The answer waits until the transcript is judged: a message
  * the program shows taken is refused `already-entered`; one it shows leave its queue, or never shows taken within the
@@ -125,16 +162,16 @@ async function writeCancel(
     message.dequeue = "none";
     const last = message.answers.at(-1);
     if (last?.receipt === "uncertain") {
-      return refusal(intent, message.id, { reason: last.reason, detail: last.detail });
+      return refusal(message.cancelIntent, message.id, { reason: last.reason, detail: last.detail });
     }
-    return refusal(intent, message.id, { reason: tooLate(message) });
+    return refusal(message.cancelIntent, message.id, { reason: tooLate(message) });
   }
   if (written.kind !== "written" && written.kind !== "unconfirmed") {
-    return cancelNotWritten(state, message, { intent, written });
+    return cancelNotWritten(state, message, written);
   }
   const judgeAt = state.clock.now() + written.settleMs;
   return await new Promise((answer: (answered: InboxActionAnswer) => void) => {
-    message.cancel = { intent, judgeAt, answer };
+    message.cancel = { judgeAt, answer };
     // Preserve that the cancel may have reached the program; recovery never resends a cancelling row.
     keepOrLog(state, message);
     state.lookSoon();
@@ -149,6 +186,9 @@ function cancelWaiting(
   message.status = "final";
   message.hold = undefined;
   emit(state, message, { id: message.id, receipt: "cancelled", left: "none" });
+  const { nowAsker } = message;
+  message.nowAsker = undefined;
+  nowAsker?.answer(refusal("now", message.id, { reason: ALREADY_FINAL }));
   return { cancel: message.id, receipt: "done" };
 }
 
@@ -166,10 +206,10 @@ async function cancelOf(state: PipeState, id: string): Promise<InboxActionAnswer
     case "waiting":
       return cancelWaiting(state, message);
     case "inSession":
-      return await writeCancel(state, message, "cancel");
-    case "sending":
     case "cancelling":
-      return refusal("cancel", id, { reason: CANCEL_IN_PROGRESS });
+      return await takeBack(state, message, "cancel");
+    case "sending":
+      throw new Error("a message is handed over only during a pass, and the pass was waited for");
     case "done":
       return refusal("cancel", id, { reason: tooLate(message) });
     default: {
@@ -199,10 +239,10 @@ async function nowOf(state: PipeState, id: string): Promise<InboxActionAnswer> {
       }
       return { now: id, receipt: "done" };
     case "inSession":
-      return await writeCancel(state, message, "now");
-    case "sending":
     case "cancelling":
-      return refusal("now", id, { reason: CANCEL_IN_PROGRESS });
+      return await takeBack(state, message, "now");
+    case "sending":
+      throw new Error("a message is handed over only during a pass, and the pass was waited for");
     case "done":
       return refusal("now", id, { reason: tooLate(message) });
     default: {

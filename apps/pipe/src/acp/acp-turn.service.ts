@@ -30,7 +30,7 @@ import { endCallLate, endUnconfirmedCommand } from "./acp-task-unconfirmed.servi
 import { toolCardOf } from "./acp-tool-cards.policy.ts";
 import { compactTranscript, endCompactingShown, showCompacting } from "./acp-turn-compaction.service.ts";
 import type { DrawerState, TurnDrawerDeps } from "./acp-turn-drawer.types.ts";
-import { type DrawerLeaveMethods, leaveMethodsOf } from "./acp-turn-leave.service.ts";
+import { type DrawerLeaveMethods, endRefusedCall, leaveMethodsOf } from "./acp-turn-leave.service.ts";
 import { breakOff, endOpenWork } from "./acp-turn-open-work.service.ts";
 import { type DrawerRecordMethods, recordMethodsOf } from "./acp-turn-records.service.ts";
 import { tellResult } from "./acp-turn-result.service.ts";
@@ -138,6 +138,9 @@ function handleToolUpdate(state: DrawerState, update: JsonRecord, source?: "driv
   }
   // Only `agy` says which call a result is of; one drawn from its transcript for a call it is not of draws nothing.
   if (source === undefined && isResultOfAnotherCall(state, { toolCallId: faceOf(state, callId), text })) {
+    return;
+  }
+  if (endRefusedCall(state, toolCallId, text)) {
     return;
   }
   if (keepLocalAgentAlive(state, toolCallId, { status, text, isOutsideTurn })) {

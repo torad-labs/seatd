@@ -9,7 +9,7 @@ import type { SeatExit, SeatGone, SeatRunsDaemon, SeatState, SpawnRequest } from
 import { isLedByDaemon, type SeatCore, type SeatGeneration } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
 import { closeOutputLog } from "./seat-effects.service.ts";
-import { untilEnded } from "./seat-end-wait.service.ts";
+import { UNTIL_IT_ENDS, untilEnded } from "./seat-end-wait.service.ts";
 import type { SeatForegroundProcess } from "./seat-foreground.port.ts";
 import { awaitSpawns, trackLaunch } from "./seat-launches.service.ts";
 import { hasChangedScope } from "./seat-leader-life.service.ts";
@@ -39,7 +39,10 @@ function infoStateOf(state: SeatState): SeatInfo["state"] | undefined {
   }
 }
 
-/** Ends the seat's current generation, if it runs, and starts `request` once it has settled. */
+/**
+ * Ends the seat's current generation, if it runs, and starts `request` once it has settled. seatd ended it for this
+ * start, so the start waits as long as that takes: only a stop or the daemon's own end leaves the seat down.
+ */
 async function replaceGeneration(
   core: SeatCore,
   request: SpawnRequest,
@@ -50,7 +53,11 @@ async function replaceGeneration(
   if (core.deps.registry.get(seat)?.state.kind === "live" && runtime !== undefined) {
     dispatch({ core, seat, runtime }, { kind: "killRequested" });
   }
-  const ended = await untilEnded(core, seat, { stopped, isStuckAwaited: true });
+  const ended = await untilEnded(core, seat, {
+    stopped,
+    isStuckAwaited: true,
+    deadline: UNTIL_IT_ENDS,
+  });
   if (!ended.ok) {
     return ended;
   }

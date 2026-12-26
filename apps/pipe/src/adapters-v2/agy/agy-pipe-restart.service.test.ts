@@ -56,6 +56,18 @@ test("one process alone takes the conversation up, however many messages were st
   expect(givenTo(agy)).toEqual(["four"]);
 });
 
+test("a conversation agy does not find from the folder it is started in now is lost, and its message is not given", async () => {
+  const agy = new AgyWorld();
+  await agy.pipe.open(undefined);
+  agy.pipe.runner.deps.start = (): never => {
+    throw new Error('conversation "conversation-1" not found');
+  };
+  agy.pipe.configure({ cwd: "/work/other" });
+  expect(await agy.pipe.send({ text: "go on" })).toMatchObject({ kind: "lost" });
+  expect(agy.losses).toBe(1);
+  expect(givenTo(agy)).toEqual([]);
+});
+
 test("a session closed while its process ends starts no other", async () => {
   const agy = await changing();
   const turn = agy.pipe.send({ text: "too late" });

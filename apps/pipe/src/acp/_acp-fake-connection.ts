@@ -2,7 +2,15 @@ import { createAsyncQueue } from "./_acp-fake-queue.ts";
 import type { AgentAnswer, AgyConnection, AgyRoster, JsonRecord } from "./acp.types.ts";
 import { stringField, wireObject } from "./acp-json.policy.ts";
 import type { ConnectionLaunches } from "./acp-session-deps.types.ts";
-import type { AgyContext, AgyNews, AgyOpened, AgyOpening, AgyPrompt } from "./agy-connection.types.ts";
+import type {
+  AgyContext,
+  AgyNews,
+  AgyOpened,
+  AgyOpening,
+  AgyPrompt,
+  AttachedFile,
+  SubagentPlace,
+} from "./agy-connection.types.ts";
 
 /* A session's `agy` that is only what the session asks of it and what it is told, for tests of the session. */
 
@@ -15,7 +23,7 @@ type AgentReply =
 
 /**
  * What the translator asked of `agy`, by name: `open` a new conversation, `reopen` one, give a `prompt`, `configure` a
- * model or effort, `stop` the turn, `stopSubagent`.
+ * model or effort, `stop` the turn, `stopSubagent`, `endSubagentProcess`, `act` on what the person did.
  */
 interface AgyCallRecord {
   readonly method: string;
@@ -31,6 +39,11 @@ interface FakeAgy {
   readonly briefs: (string | undefined)[];
   /** Whether `agy` gets as far as a model call, which is when it takes in what it is told beside a message. */
   readonly modelCalls: { isReached: boolean };
+  /**
+   * Where a subagent runs, nothing for an `agy` that runs none: in a process its model does not reach, unless the test
+   * says otherwise, which only the person can have ended.
+   */
+  readonly subagents: { place: SubagentPlace | undefined };
   emit(news: AgyNews): void;
   /** Whether the translator has taken in all that `agy` said. */
   isHeard(): boolean;
@@ -50,7 +63,7 @@ const ROSTER: AgyRoster = {
 };
 
 /** Where the pictures a person attached are kept. */
-const IMAGES = "/images";
+const ATTACHED = "/attached";
 
 type Responder = (method: string, params: JsonRecord, agy: FakeAgy) => Promise<AgentAnswer> | AgentAnswer;
 
@@ -103,15 +116,15 @@ function connectionOf(
 ): AgyConnection {
   const { ask, ...rest } = edges;
   const asked = async (method: string, params: JsonRecord): Promise<AgentAnswer> => await ask(method, params);
-  let images = 0;
+  let files = 0;
   const untold = new Map<string, AgyContext>();
   return {
     ...rest,
     open: (opening: AgyOpening): Promise<AgyOpened> => openWith(asked, opening),
-    images: IMAGES,
-    saveImage: (): string => {
-      images += 1;
-      return `${IMAGES}/${images}.png`;
+    attached: ATTACHED,
+    saveAttached: ({ mediaType }: AttachedFile): string => {
+      files += 1;
+      return `${ATTACHED}/${files}.${mediaType.split("/")[1]}`;
     },
     prompt: ({ blocks, context, isPlan }: AgyPrompt): Promise<AgentAnswer> => {
       for (const told of context) {
@@ -131,6 +144,16 @@ function connectionOf(
     stopSubagent: (conversation: string): boolean => {
       fake.calls.push({ method: "stopSubagent", params: { sessionId: conversation } });
       return true;
+    },
+    placeOfSubagent: (): SubagentPlace | undefined => fake.subagents.place,
+    endSubagentProcess: (conversation: string, ended: (task: string) => void): void => {
+      fake.calls.push({ method: "endSubagentProcess", params: { sessionId: conversation } });
+      for (const name of fake.subagents.place?.beside ?? []) {
+        ended(name);
+      }
+    },
+    act: (text: string): void => {
+      fake.calls.push({ method: "act", params: { text } });
     },
     configure: (settings: AgyChange): void => {
       asked("configure", { ...settings }).catch((error: unknown): void => {
@@ -163,6 +186,7 @@ function createFakeAgy(responder: Responder, launches?: ConnectionLaunches): Fak
     replies: [],
     briefs: [],
     modelCalls: { isReached: true },
+    subagents: { place: { beside: ["conv/task-9"], isInTurn: false, isParked: true } },
     emit: channel.push,
     isHeard: channel.isRead,
     closeIncoming: channel.end,
@@ -180,6 +204,17 @@ function createFakeAgy(responder: Responder, launches?: ConnectionLaunches): Fak
     }),
   };
   return fake;
+}
+
+/** An `agy` asked something beside the session's own: it answers each message with `words`. */
+function asideAgy(words: string): FakeAgy {
+  return createFakeAgy((method: string, _params: JsonRecord, fake: FakeAgy): AgentAnswer => {
+    if (method === "open") {
+      return { kind: "result", result: { sessionId: "agy-aside", model: "gemini-4-neon" } };
+    }
+    fake.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: words } }));
+    return { kind: "result", result: { stopReason: "end_turn" } };
+  });
 }
 
 /** `agy` says something of its turn. */
@@ -205,4 +240,4 @@ function questionOf(id: string, questions: readonly JsonRecord[]): AgyNews {
 }
 
 export type { AgentReply, FakeAgy };
-export { askOf, createFakeAgy, questionOf, ROSTER, ROSTER_RESULT, ROSTER_SESSION_ID, updateOf };
+export { asideAgy, askOf, createFakeAgy, questionOf, ROSTER, ROSTER_RESULT, ROSTER_SESSION_ID, updateOf };

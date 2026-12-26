@@ -1,4 +1,6 @@
+import { FOLDERS_APPLIED } from "../acp/acp-desktop-commands.policy.ts";
 import { topLevelStringOf } from "./pipe-json-field.policy.ts";
+import type { InputKey, SeatFrame, SeatLine } from "./pipe-open-turn.types.ts";
 
 /*
  * What one stream-json line says about what a pipe seat's program has open with Desktop (32-pipe-seats.md section
@@ -25,47 +27,7 @@ const CONTROL_MARKER = '"control_';
 const PARENT_MARKER = '"parent_tool_use_id"';
 const SIDECHAIN_MARKER = '"isSidechain"';
 
-/** One line as the ledger reads it. */
-interface DesktopRequest {
-  readonly kind: "request";
-  readonly requestId: string;
-  readonly subtype: string;
-  readonly withdraws?: string | undefined;
-  /** The line that asked, for a request the program was given. */
-  readonly line?: string;
-  /** Another request was still owed an answer under this id: no answer can be told to be this one's own. */
-  readonly isIdShared?: boolean;
-  onAccepted?(): void;
-  /** The program answered the request with an error. */
-  onRefused?(): void;
-}
-
-/** What is done once the program answers a request of Desktop's: on success, and on an error. */
-interface RequestAnswer {
-  accept(): void;
-  refuse?(): void;
-}
-
-type SeatLine =
-  | { readonly kind: "turn"; readonly isUser?: true }
-  | { readonly kind: "result" }
-  | DesktopRequest
-  | {
-      readonly kind: "response";
-      /** Whether the program did what was asked. */
-      readonly isSuccess?: boolean;
-      readonly requestId: string;
-      readonly isCancelled?: true;
-      readonly withdrawn?: string | undefined;
-    }
-  | { readonly kind: "cancel"; readonly requestId: string }
-  | { readonly kind: "sessionState"; readonly state: "running" | "idle" }
-  | { readonly kind: "message"; readonly uuid: string; readonly state: "waiting" | "begun" | "over" }
-  | { readonly kind: "other" };
-
 const OTHER: SeatLine = { kind: "other" };
-
-type SeatFrame = Readonly<Record<string, unknown>>;
 
 function isRecord(value: unknown): value is SeatFrame {
   return typeof value === "object" && value !== null;
@@ -132,9 +94,12 @@ function controlLineOf(record: Readonly<Record<string, unknown>>): SeatLine {
     if (response?.subtype === "success" && answer?.cancelled === true) {
       return { kind: "response", requestId, isCancelled: true, withdrawn: stringOf(answer, "message_uuid") };
     }
-    // A folder that is not there (`set_cwd`) is answered success with this status, and the program stays where it was.
-    const isSuccess = response?.subtype === "success" && answer?.status !== "rejected";
-    return { kind: "response", requestId, isSuccess };
+    // A folder that is not there (`set_cwd`) is answered success with this status, and the program stays where it was. A
+    // permissions write whose rules the program does not enforce is answered with an error, and taken all the same.
+    const isSuccess =
+      (response?.subtype === "success" && answer?.status !== "rejected") ||
+      response?.[FOLDERS_APPLIED] === true;
+    return { kind: "response", requestId, isSuccess, folder: stringOf(answer, "cwd") };
   }
   const requestId = stringOf(record, "request_id");
   if (requestId === undefined) {
@@ -249,13 +214,6 @@ function uuidOfUserLine(text: string | undefined): string | undefined {
   return topLevelStringOf(text, "uuid");
 }
 
-/** Each UUID-less admission gets its own place even when two messages have identical content. */
-interface AnonymousInput {
-  readonly signature: bigint | undefined;
-}
-
-type InputKey = string | AnonymousInput;
-
 function signatureOf(frame: Readonly<Record<string, unknown>> | undefined): bigint | undefined {
   if (frame?.message === undefined) {
     return undefined;
@@ -289,7 +247,14 @@ function forgetAsked(asked: { delete(requestId: string): boolean }, line: string
   }
 }
 
-export type { AnonymousInput, DesktopRequest, InputKey, RequestAnswer, SeatFrame, SeatLine };
+export type {
+  AnonymousInput,
+  DesktopRequest,
+  InputKey,
+  RequestAnswer,
+  SeatFrame,
+  SeatLine,
+} from "./pipe-open-turn.types.ts";
 export {
   forgetAsked,
   inputKeyOf,

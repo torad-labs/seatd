@@ -10,4 +10,9 @@ function fixtureBrainOf(home: string): string {
   return agyFixturePathOf(home, "antigravity-cli/brain");
 }
 
-export { agyFixturePathOf, agyFixtureRootOf, fixtureBrainOf };
+/** The file that keeps every `agy` from reading the password store. */
+function fixtureStoreNoteOf(home: string): string {
+  return agyFixturePathOf(home, "antigravity-cli/cache/antigravity-keyring-unavailable");
+}
+
+export { agyFixturePathOf, agyFixtureRootOf, fixtureBrainOf, fixtureStoreNoteOf };

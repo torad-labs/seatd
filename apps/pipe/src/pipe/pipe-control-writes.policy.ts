@@ -26,7 +26,7 @@ interface LocalWrite {
   readonly may: string;
   /**
    * Whether it may have happened, or still happen, once the program asked has stopped without answering. A setting
-   * cannot: it was that program's own, and a replacement is given only the settings a program accepted.
+   * cannot: it was that program's own, and a replacement that is asked it again answers it itself.
    */
   readonly canOutliveProgram: boolean;
   /** The launcher itself may hold it, until what the program still runs has ended. */

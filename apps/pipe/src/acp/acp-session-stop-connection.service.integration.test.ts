@@ -12,6 +12,8 @@ import {
 import { type End, endEach, endOwned, waitFor } from "./_acp-owned-processes.ts";
 import { CONVERSATION, inReconnectScene, OPEN_CALL, type ReconnectScene } from "./_acp-reconnect-scene.ts";
 import { startedUnder } from "./_acp-reconnect-shells.ts";
+import { listedRowsOf } from "./_acp-stop-frames.ts";
+import { cameTo } from "./_acp-stop-outcome.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 
@@ -28,14 +30,7 @@ afterAll(endOwned);
 /** Says each stop signal it is sent, and goes on. */
 const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
 const STOP_TEST_MS = 30_000;
-const NOT_YET_STOPPED = {
-  response: {
-    subtype: "error",
-    error:
-      "stop_task: the command was sent SIGTERM and has not exited yet; " +
-      "its end comes with the call's result, and seatd-pipe does not force it",
-  },
-};
+const NOT_YET_STOPPED = cameTo("pending");
 
 function rowsShownFor(scene: ReconnectScene, toolUseId: string): readonly unknown[] {
   return scene.emitted
@@ -52,7 +47,7 @@ function repliesTo(scene: ReconnectScene, row: string): readonly JsonRecord[] {
 }
 
 test(
-  "a Stop still waiting to see its command end when agy is lost is answered once and not as a success, signals once, and ends nothing of the call the next agy runs under the same id",
+  "a Stop still waiting to see its command end when agy is lost is answered once with its row listed again, signals once, and ends nothing of the call the next agy runs under the same id",
   async () => {
     await inReconnectScene(async (scene) => {
       const started: End[] = [];
@@ -82,6 +77,8 @@ test(
           "the dead connection's hook go",
           () => scene.isOver(),
         );
+        // Desktop ends the row on success, and its command runs on without its connection.
+        expect(listedRowsOf(scene.emitted)).toContain(row);
 
         // The conversation goes on in a new `agy`, which runs a call under the very id the old one stopped.
         await scene.begin("second");
@@ -93,7 +90,7 @@ test(
         const next = taskRowId(scene.emitted, OPEN_CALL);
         expect(next).not.toBe(row);
         // Pressing Stop on that new call's row, which no shell runs yet, reaches nothing of the old command.
-        expect(await scene.stop(next)).toMatchObject({ response: { subtype: "error" } });
+        expect(await scene.stop(next)).toMatchObject(cameTo("unidentified"));
 
         expect(repliesTo(scene, row)).toHaveLength(1);
         expect(endsOf(scene, next)).toEqual([]);

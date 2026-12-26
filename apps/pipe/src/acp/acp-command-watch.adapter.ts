@@ -221,16 +221,21 @@ async function unsignalledAnswer(
 
 /**
  * The answer of a stop whose launch has been signalled: it joins the launch's one watch, and looks for the end itself
- * as well while it waits (`isSeenWithinWait`). Unseen when the wait is over, it is `pending` on the watch.
+ * as well while it waits (`isSeenWithinWait`). Unseen when the wait is over, it is `pending` on the watch. `isEarlier`
+ * when the signal was an earlier stop's, and this one sent none.
  */
-async function joinedAnswer(stops: Stops, group: LaunchGroup): Promise<CommandStopResult> {
+async function joinedAnswer(
+  stops: Stops,
+  group: LaunchGroup,
+  { isEarlier }: { readonly isEarlier: boolean },
+): Promise<CommandStopResult> {
   const signalled = watch(stops, group);
   signalled.isSignalled = true;
   group.noteDelivered?.();
   if (await isSeenWithinWait(stops, group, signalled.ended)) {
     return { outcome: "stopped" };
   }
-  return { outcome: "pending", ended: signalled.ended };
+  return { outcome: "pending", ended: signalled.ended, isEarlier };
 }
 
 /**

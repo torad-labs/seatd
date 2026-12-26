@@ -23,6 +23,8 @@ import { createMemoryFeatures } from "./feature-ports.memory.ts";
 
 /** How long after the restart's kill the killed seat's process exit is seen. */
 const EXIT_SEEN_AFTER_MS = 300;
+/** Longer than a launch waits for a seat it did not stop itself. */
+const SLOW_EXIT_MS = 35_000;
 const NOT_ENDED = "seat builder-a has not ended yet; run it again once `seatd list` no longer shows it";
 
 describe("resume refuses a seat it cannot resume", () => {
@@ -153,18 +155,17 @@ describe("restart waits for the killed seat's process to leave", () => {
     expect(isAlive(world, "builder-a")).toBe(true);
   });
 
-  test("restart fails as launchFailed when the killed seat never leaves, and starts nothing", async () => {
-    // systemd stopped the scope, yet the process exit is never seen: the seat is killing for good.
+  test("restart starts the seat however long the killed one takes to leave", async () => {
     const world = createMemoryFeatures({ isCapping: true });
     world.declarations.declare({ seat: "builder-a", provider: "claude", workDir: "/x" });
-    await runningAdHoc(world, "builder-a");
-    const startedAt = world.clock.monotonicMs();
+    const running = await runningAdHoc(world, "builder-a");
+    world.clock.setTimer(SLOW_EXIT_MS, () => running.exit({ code: 137, signal: "SIGKILL" }));
 
     const result = await world.drive(world.declarations.restart({ seat: "builder-a" }));
 
-    expect(result).toEqual(err({ kind: "launchFailed", reason: NOT_ENDED }));
-    expect(launchesOf(world, "builder-a")).toHaveLength(1);
-    expect(world.clock.monotonicMs() - startedAt).toBeGreaterThanOrEqual(SETTLE_DEADLINE_MS);
+    expect(result.ok).toBe(true);
+    expect(launchesOf(world, "builder-a")).toHaveLength(2);
+    expect(isAlive(world, "builder-a")).toBe(true);
   });
 });
 

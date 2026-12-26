@@ -3,30 +3,20 @@ import { describeError } from "../acp/acp-error.policy.ts";
 import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexConnection, CodexLineState, CodexState } from "./codex.types.ts";
-import {
-  endCommand,
-  noteAgentTask,
-  noteAgentTurn,
-  noteCommandStarted,
-  releaseCommands,
-} from "./codex-background.service.ts";
+import { retireResolvedAsk } from "./codex-asks.service.ts";
+import { endCommand, noteAgentStep, noteCommandStarted } from "./codex-background.service.ts";
+import { addCommandOutput, openCommandOutput, settleCommandOutput } from "./codex-command-output.service.ts";
 import { compactCodexThread } from "./codex-compaction.service.ts";
-import { detachDeadCodexSession, retireResolvedApproval } from "./codex-events.service.ts";
+import { detachDeadCodexSession } from "./codex-events.service.ts";
 import { readIncoming } from "./codex-incoming-order.service.ts";
 import { handleCodexRequest } from "./codex-incoming-request.service.ts";
-import { sendOwedStop } from "./codex-interrupt.service.ts";
+import { endNamedTurn, startNamedTurn } from "./codex-incoming-turns.service.ts";
 import { itemShownOf } from "./codex-items.policy.ts";
-import type { LiveLine } from "./codex-live-line.service.ts";
+import type { LiveLine, RequestLine } from "./codex-live-line.service.ts";
 import { loggedNoticeLineOf, type NoticeDecision, noticeDecisionOf } from "./codex-notifications.policy.ts";
-import type { StartedTurn } from "./codex-running-turn.policy.ts";
+import { endStep, noteStepStarted } from "./codex-stop-step.service.ts";
 import { planToldOf, settingsToldOf } from "./codex-told.policy.ts";
-import {
-  completeNamedTurn,
-  markTurnStarted,
-  noteTurnError,
-  startedAgentTurnOf,
-} from "./codex-turn-completion.service.ts";
-import { turnOutcomeOf } from "./codex-turn-outcomes.policy.ts";
+import { noteTurnError } from "./codex-turn-completion.service.ts";
 import { codexUsageOf, contextTokensOf } from "./codex-usage.policy.ts";
 
 /*
@@ -40,13 +30,18 @@ function itemOf(line: LiveLine): JsonRecord {
   return recordField(line.params, "item") ?? {};
 }
 
-function startItem(line: LiveLine): void {
+function startItem(state: CodexLineState, line: LiveLine): void {
   const entry = itemOf(line);
   const shown = itemShownOf(entry);
   const id = stringField(entry, "id");
   if (shown.kind === "card" && id !== undefined) {
     line.live.drawer.onUpdate(shown.cardOf(id, entry));
-    noteCommandStarted(line.live, stringField(line.params, "threadId"), entry);
+    if (shown.isCommand) {
+      openCommandOutput(state, entry);
+    }
+    if (!(shown.isCommand && noteCommandStarted(line, id))) {
+      noteStepStarted(line, id);
+    }
   }
 }
 
@@ -57,8 +52,16 @@ function finishItem(state: CodexLineState, line: LiveLine): void {
   if (shown.kind !== "card" || id === undefined) {
     return;
   }
-  noteAgentTask(line.live, entry);
+  endStep(state, line.live, id);
+  const printed = stringField(entry, "aggregatedOutput");
+  if (shown.isCommand && printed !== undefined) {
+    settleCommandOutput(state, id, printed);
+  }
   const done = shown.resultOf(entry);
+  if (noteAgentStep(line.live, entry, done.isError)) {
+    // A restart may have waited for the subagent (`codex-restart.service.ts`).
+    state.wake();
+  }
   if (endCommand(line.live, id, done)) {
     // A restart may have waited for the command to end (`codex-restart.service.ts`).
     state.wake();
@@ -77,8 +80,7 @@ function finishItem(state: CodexLineState, line: LiveLine): void {
 }
 
 function updateUsage(state: CodexLineState, line: LiveLine): void {
-  const { threadId } = line.params;
-  if (threadId !== undefined && threadId !== line.live.threadId) {
+  if (line.agent !== undefined) {
     return;
   }
   const { usage, contextWindow, isCompactedSize } = codexUsageOf(line.params);
@@ -104,38 +106,6 @@ function noteError(state: CodexLineState, line: LiveLine): void {
   if (line.params.willRetry !== true && turnId !== undefined && message !== undefined) {
     noteTurnError(state, turnId, message);
   }
-}
-
-function readAgentTurn(state: CodexLineState, line: LiveLine, turn: StartedTurn | undefined): void {
-  if (noteAgentTurn(line.live, stringField(line.params, "threadId"), turn)) {
-    // A restart may wait for the subagent, or have to ask about it (`codex-restart.service.ts`).
-    state.wake();
-  }
-}
-
-/** Codex started the turn it names: a stop owed to it is sent now, on the Codex that runs it. */
-function startNamedTurn(state: CodexLineState, line: LiveLine): void {
-  const turnId = stringField(recordField(line.params, "turn"), "id");
-  if (turnId === undefined) {
-    state.deps.log("seatd-pipe --codex: ignoring a turn start that names no turn");
-    return;
-  }
-  readAgentTurn(state, line, startedAgentTurnOf(turnId));
-  markTurnStarted(state, turnId);
-  sendOwedStop(state, line.live);
-}
-
-function endNamedTurn(state: CodexLineState, line: LiveLine): void {
-  const { turnId, outcome } = turnOutcomeOf(line.params);
-  if (turnId === undefined) {
-    state.deps.log("seatd-pipe --codex: ignoring a turn completion that names no turn");
-    return;
-  }
-  readAgentTurn(state, line, undefined);
-  if (state.activeTurnId?.value === turnId) {
-    releaseCommands(line.live);
-  }
-  completeNamedTurn(state, turnId, outcome);
 }
 
 type Handler = (state: CodexLineState, line: LiveLine, decision: NoticeDecision) => Promise<void> | undefined;
@@ -171,8 +141,8 @@ const HANDLERS = readerOf<NoticeDecision["kind"], Handler>(
     ],
     [
       "item-started",
-      (_state: CodexLineState, line: LiveLine): undefined => {
-        startItem(line);
+      (state: CodexLineState, line: LiveLine): undefined => {
+        startItem(state, line);
       },
     ],
     [
@@ -183,6 +153,16 @@ const HANDLERS = readerOf<NoticeDecision["kind"], Handler>(
         }
         finishItem(state, line);
         return undefined;
+      },
+    ],
+    [
+      "command-output",
+      (state: CodexLineState, line: LiveLine): undefined => {
+        const id = stringField(line.params, "itemId");
+        const delta = stringField(line.params, "delta");
+        if (id !== undefined && delta !== undefined) {
+          addCommandOutput(state, id, delta);
+        }
       },
     ],
     [
@@ -245,7 +225,7 @@ const HANDLERS = readerOf<NoticeDecision["kind"], Handler>(
     [
       "request-resolved",
       (state: CodexLineState, line: LiveLine): undefined => {
-        retireResolvedApproval(state, line.live.connection, line.params.requestId);
+        retireResolvedAsk(state, line.live.connection, line.params.requestId);
       },
     ],
     ["not-shown", (): undefined => undefined],
@@ -264,10 +244,19 @@ function dispatchCodexLine(state: CodexLineState, line: LiveLine): Promise<void>
   return HANDLERS(decision.kind)(state, line, decision);
 }
 
+/** A line of a Codex still being started: what it asks is asked, and what it asks no longer is withdrawn. */
+function takeStartingLine(state: CodexLineState, line: RequestLine): void {
+  if (line.id !== undefined) {
+    handleCodexRequest(state, line, line.id);
+  } else if (noticeDecisionOf(line.method).kind === "request-resolved") {
+    retireResolvedAsk(state, line.connection, line.params.requestId);
+  }
+}
+
 function drainCodexIncoming(state: CodexState, connection: CodexConnection): void {
   void (async (): Promise<void> => {
     try {
-      await readIncoming(state, connection, dispatchCodexLine);
+      await readIncoming(state, connection, { dispatch: dispatchCodexLine, takeStarting: takeStartingLine });
     } catch (error: unknown) {
       state.deps.log(`seatd-pipe --codex: incoming stream failed: ${describeError(error)}`);
     }

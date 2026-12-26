@@ -1,4 +1,5 @@
 import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
+import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { JsonRecord } from "../../acp/acp.types.ts";
 import { bridgeClientInfoOf } from "../../acp/acp-client-info.policy.ts";
@@ -34,6 +35,8 @@ function permission(params: JsonRecord, payload: Fields): Fields | undefined {
 class AcpSession extends Session {
   readonly adoption: Adoption;
   observations = new AcpObservations(this);
+  /** The modes the agent offers, in its own words. */
+  modes: JsonRecord | undefined;
   readonly stop: { requestedFor: string | undefined } = { requestedFor: undefined };
   constructor(source: Evidence, life: Lifetime, ledger: SettingsLedger) {
     super(source, life);
@@ -64,6 +67,7 @@ class AcpSession extends Session {
     if (isName(resume)) {
       this.request("session/resume", { ...params, sessionId: resume }, (result, error) => {
         if (result !== undefined) {
+          this.modes = recordField(result, "modes");
           this.adoption.apply(resume);
         } else if (error?.code === AUTH_REQUIRED_CODE) {
           this.adoption.fail("authentication required");
@@ -82,6 +86,7 @@ class AcpSession extends Session {
         this.adoption.fail(stringField(error, "message") ?? "missing session id");
         return;
       }
+      this.modes = recordField(result, "modes");
       this.adoption.apply(session);
     });
   }
@@ -89,7 +94,7 @@ class AcpSession extends Session {
     if (session !== this.session) {
       this.observations = new AcpObservations(this);
     }
-    super.ready(session, settings);
+    super.ready(session, { ...settings, ...(this.modes !== undefined && { modes: this.modes }) });
   }
   override configure(action: DriverAction): boolean {
     return this.adoption.configure(action);
@@ -155,10 +160,7 @@ class AcpSession extends Session {
       const call = recordField(params, "toolCall")?.toolCallId;
       this.entities.ask(id, call, { kind: "permission", params }, (payload) => permission(params, payload));
     } else if (method === "elicitation/create") {
-      this.entities.ask(id, params.toolCallId, { kind: "question", params }, (payload) => ({
-        action: "accept",
-        content: payload.answers,
-      }));
+      this.entities.ask(id, params.toolCallId, { kind: "question", params }, elicited);
     } else {
       this.unsupported(id);
     }
@@ -168,6 +170,16 @@ class AcpSession extends Session {
     this.adoption.close();
     return super.retire();
   }
+}
+/** The answer to a question, or that nobody gives one. */
+function elicited({ decision, answers }: Fields): Fields | undefined {
+  if (decision === "deny") {
+    return { action: "decline" };
+  }
+  if (isObject(answers)) {
+    return { action: "accept", content: answers };
+  }
+  return undefined;
 }
 function createAcpAdapter(options: ConnectionOptions): RpcAdapter {
   const ledger: SettingsLedger = { number: 0, active: {} };

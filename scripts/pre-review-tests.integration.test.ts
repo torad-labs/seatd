@@ -10,14 +10,12 @@ const imports = 'import { expect, test } from "bun:test";';
 const slow = `${imports}\ntest("not in the quick run", () => expect(true).toBe(false));`;
 
 const example = "apps/example.service.test.ts";
-const unrelated = "apps/unrelated.test.ts";
 
-async function review(unit: string, selected: string[] = []): Promise<{ exit: number; output: string }> {
+async function review(unit: string): Promise<{ exit: number; output: string }> {
   const files = {
     [timings]: '{"version":1,"files":{}}',
     ".env.test": "ACP_MODEL_PATH=0:0\n",
     [example]: `${imports}\n${unit}\n`,
-    ...(selected.length > 0 && { [unrelated]: slow, "apps/empty.test.ts": "" }),
     "apps/edge.integration.test.ts": slow,
     "apps/browser.e2e.test.ts": slow,
   };
@@ -29,7 +27,7 @@ async function review(unit: string, selected: string[] = []): Promise<{ exit: nu
         ["ACP_MODEL_RUNS", "999999"],
       ]),
     };
-    const result = await runToEnd([process.execPath, script, ...selected], { cwd, env });
+    const result = await runToEnd([process.execPath, script], { cwd, env });
     return { exit: result.exit, output: result.stdout + result.stderr };
   });
 }
@@ -47,22 +45,6 @@ test("pre-review runs unit regressions without inheriting replay limits or runni
   );
   expect(run.exit, run.output).toBe(0);
   expect(run.output).toContain("tests reported: 1, skipped or todo: 0, failed: 0");
-});
-
-test("only the selected file runs, and its own failure still blocks review", async () => {
-  const good = 'test("chosen", () => expect(1).toBe(1));';
-  const run = await review(good, [example]);
-  expect(run.exit, run.output).toBe(0);
-  expect(run.output).toContain("tests reported: 1, skipped or todo: 0, failed: 0");
-  const failed = await review(good, [unrelated]);
-  expect(failed.exit).not.toBe(0);
-  expect(failed.output).toContain("not in the quick run");
-});
-
-test("one green file cannot cover for another selected file that reported nothing", async () => {
-  const run = await review('test("chosen", () => {});', [example, "apps/empty.test.ts"]);
-  expect(run.exit).not.toBe(0);
-  expect(run.output).toContain("apps/empty.test.ts");
 });
 
 test("the quick run rejects both failures and skips and names the exact offending case", async () => {

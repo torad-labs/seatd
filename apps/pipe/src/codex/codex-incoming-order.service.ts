@@ -2,10 +2,14 @@ import type { JsonRecord } from "../acp/acp.types.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
 import type { CodexConnection, CodexLineState, CodexState } from "./codex.types.ts";
 import { detachDeadCodexSession } from "./codex-events.service.ts";
-import { type LiveLine, liveLineOf } from "./codex-live-line.service.ts";
+import { type LiveLine, liveLineOf, type RequestLine } from "./codex-live-line.service.ts";
 import { noticeDecisionOf } from "./codex-notifications.policy.ts";
 
-type Dispatch = (state: CodexLineState, line: LiveLine) => Promise<void> | undefined;
+/** What takes the lines: those of the session's Codex, and those of one still being started. */
+interface LineTakers {
+  dispatch(state: CodexLineState, line: LiveLine): Promise<void> | undefined;
+  takeStarting(state: CodexLineState, line: RequestLine): void;
+}
 
 /**
  * Keep reading during a compaction. A resolution can withdraw a visible card immediately or cancel
@@ -26,10 +30,14 @@ function defer(queued: JsonRecord[], message: JsonRecord, line: LiveLine): boole
 async function readIncoming(
   state: CodexState,
   connection: CodexConnection,
-  dispatch: Dispatch,
+  { dispatch, takeStarting }: LineTakers,
 ): Promise<void> {
   const queued: JsonRecord[] = [];
-  const from = { connection, hasBeenLive: false };
+  const from = {
+    connection,
+    hasBeenLive: false,
+    takeStarting: (line: RequestLine): void => takeStarting(state, line),
+  };
   let writing: Promise<void> | undefined;
 
   /** Recheck ownership at dispatch: another Codex may have replaced this one while the rollout was read. */

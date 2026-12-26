@@ -11,6 +11,8 @@ import { builder, type Harness, harness, host, refusalOf, settle } from "./_disp
  */
 
 const EXIT_SEEN_AFTER_MS = 300;
+/** Longer than a launch waits for a seat it did not end itself. */
+const SLOW_EXIT_MS = 35_000;
 const SPAWN: JsonObject = { seat: builder, provider: "claude" };
 const SEAT: JsonObject = { seat: builder };
 
@@ -49,6 +51,19 @@ test("a spawn refuses when the stopped seat never ends, and at once when the sea
   const running = harness({ isCapping: true });
   await running.features.spawnSeat(builder);
   expect(refusalOf(await running.run("spawn", SPAWN)).reason).toBe(`seat already spawned: ${builder}`);
+});
+
+test("a restart or respawn starts the seat it ended however long that seat takes to leave", async () => {
+  for (const { verb, args } of STARTS.filter(({ isEndingIt }) => isEndingIt)) {
+    const world = harness({ isCapping: true });
+    await world.run("declare", { seat: builder, provider: "claude", workDir: "/x" });
+    const { process } = await world.features.spawnSeat(builder);
+    world.features.clock.setTimer(SLOW_EXIT_MS, () => process.exit({ code: 137, signal: "SIGKILL" }));
+    const answer = await world.features.drive(world.run(verb, args));
+    expect(answer, verb).toMatchObject({ kind: "reply", result: { seat: builder } });
+    expect(world.features.launcher.processes, verb).toHaveLength(2);
+    expect(world.features.seats.isAlive(builder), verb).toBe(true);
+  }
 });
 
 describe("a stop asked for while a launch waits for the seat before it", () => {

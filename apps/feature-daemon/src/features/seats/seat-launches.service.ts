@@ -40,12 +40,14 @@ export async function awaitSpawns(core: SeatCore, seat: SeatName): Promise<boole
 
 /**
  * Ends every launch that is to follow the seat's current generation, under any name that reaches the seat: a stop asked
- * for after the launch wins over it. A seat that is still starting, or that nothing runs under, leaves them alone.
+ * for after the launch wins over it. A launch that waits for the survivors to be counted ends too, however long the host
+ * would take. A seat that is still starting, or that nothing runs under, otherwise leaves them alone.
  */
 export function stopLaunches(core: SeatCore, name: SeatName): void {
   const seat = seatKeyOf(core, name);
   const kind = core.deps.registry.get(seat)?.state.kind;
-  if (kind === undefined || kind === "spawning" || kind === "settled") {
+  const isNothingEnding = kind === undefined || kind === "settled";
+  if (kind === "spawning" || (isNothingEnding && core.isSurvivorSetKnown)) {
     return;
   }
   for (const [asked, pending] of core.spawnsInFlight) {

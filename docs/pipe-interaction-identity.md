@@ -65,9 +65,10 @@ with no reply. The native Desktop session keeps the reply in its transcript and 
 an empty `result` string. A turn the agent started on its own names `null` as its user message.
 
 A hook may answer a message before the agent gets it. The input ends `dropped`, with `hookReply` for the
-answer the hook showed. It never enters an agent turn. The embedded Desktop client can reuse the UUID
-of an input blocked by a hook or withdrawn before dispatch. That does not reopen a dispatched input
-or a separate client's delivery receipt.
+answer the hook showed. It never enters an agent turn. An input whose agent did not start ends `dropped` too, in
+the turn it opened if it had one. The embedded Desktop client can reuse the UUID of an input that was blocked by a
+hook, withdrawn before dispatch, or never given to an agent that did not start: Try again sends it once more. That
+does not reopen an input that may have run, or a separate client's delivery receipt.
 
 ### Generations
 

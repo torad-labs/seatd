@@ -27,10 +27,9 @@ import {
  */
 
 const NOT_A_MODEL = 7;
-/** Each name Desktop starts on the caller's model with nothing said, so each is refused here. */
+/** Names of no listed model. Desktop starts each on the caller's model with nothing said, so each is refused here. */
 const DROPPED_BY_DESKTOP = [
   ["a family word", "opus"],
-  ["a listed id in another case", "Claude-Opus-5-5"],
   ["a short name", "gem-4-neon"],
   ["a form Desktop once registered", "claude--claude-opus-5-5"],
   ["a model the list does not hold", "claude-haiku-4-5"],
@@ -38,7 +37,7 @@ const DROPPED_BY_DESKTOP = [
   ["an invented id", "claude-invented-9"],
   ["a blank", "   "],
 ] as const;
-test("picker lookup resolves dates and windows without accepting a different spelling", () => {
+test("picker lookup resolves dates, windows and letter case, and guesses at no other spelling", () => {
   const dated = "claude-opus-5-5-20261001";
   for (const [name, expected] of [
     [FABLE, FABLE],
@@ -47,10 +46,15 @@ test("picker lookup resolves dates and windows without accepting a different spe
     [`${NEON}[200k]`, NEON],
     [dated, OPUS],
     [`${dated}[1m]`, OPUS],
+    ["Claude-Opus-5-5", OPUS],
+    ["CLAUDE-OPUS-5-5-20261001[1M]", OPUS],
   ] as const) {
     expect(listedIdOf(name, PICKER), name).toBe(expected);
   }
   expect(listedIdOf(OPUS, [dated, FABLE])).toBe(dated);
+  // Two listed ids that differ only in case: the one written as listed is taken, and any other could be either.
+  expect(listedIdOf("Neon", ["neon", "Neon"])).toBe("Neon");
+  expect(listedIdOf("NEON", ["neon", "Neon"])).toBeUndefined();
   for (const [what, name] of DROPPED_BY_DESKTOP) {
     expect(listedIdOf(name, PICKER), `${what}: "${name}"`).toBeUndefined();
   }

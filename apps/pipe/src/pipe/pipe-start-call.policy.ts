@@ -85,6 +85,16 @@ function toolErrorLineOf(call: ToolCall, text: string): string {
   return JSON.stringify({ type: "control_response", response });
 }
 
+/** `call` with `model` as the model it asks for, and nothing else changed. */
+function withModelAsked(call: ToolCall, model: string): ToolCall {
+  const request = recordIn(call.frame, "request");
+  const message = recordIn(request, "message");
+  const args = { ...call.args, model };
+  const params = { ...recordIn(message, "params"), arguments: args };
+  const frame = { ...call.frame, request: { ...request, message: { ...message, params } } };
+  return { ...call, args, frame };
+}
+
 /** What a `start_session` call's arguments ask for. */
 function startAskOf(args: JsonObject): StartAsk {
   const taskId = trimmed(args, "proposal_id");
@@ -207,4 +217,5 @@ export {
   toolCallOf,
   toolErrorLineOf,
   withAnswerNote,
+  withModelAsked,
 };

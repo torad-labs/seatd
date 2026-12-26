@@ -1,7 +1,7 @@
 import { describeError } from "../../acp/acp-error.policy.ts";
-import type { AgyAnswer, AgyMessage, AgyMessageAnswer } from "./agy-pipe.types.ts";
+import type { AgyAnswer, AgyMessage, AgyMessageAnswer, AgyPipeDeps } from "./agy-pipe.types.ts";
 import type { AgyIntake } from "./agy-pipe-intake.service.ts";
-import { messageLineOf } from "./agy-pipe-lines.policy.ts";
+import { isUnknownConversation, messageLineOf } from "./agy-pipe-lines.policy.ts";
 import type { AgyRunner } from "./agy-pipe-runner.service.ts";
 
 /*
@@ -9,11 +9,15 @@ import type { AgyRunner } from "./agy-pipe-runner.service.ts";
  * turn's end, whether `agy` was given the message or not.
  */
 
+interface AgyTurnEdges extends Pick<AgyPipeDeps, "tell"> {
+  /** `agy` does not find the conversation from where it is started now, so no later message can go on with it. */
+  lost(): void;
+}
+
 class AgyTurn {
   readonly intake: AgyIntake;
   readonly runner: AgyRunner;
-  /** Says to the person what no turn of theirs waits for. */
-  readonly tell: (text: string) => void;
+  readonly edges: AgyTurnEdges;
   current: PromiseWithResolvers<AgyAnswer> | undefined;
   /**
    * `idle` while `agy` waits for a message on its pipe, with nothing under way; `saying` while a message is on its way
@@ -21,10 +25,10 @@ class AgyTurn {
    */
   phase: "idle" | "saying" | "busy";
 
-  constructor(intake: AgyIntake, runner: AgyRunner, tell: (text: string) => void) {
+  constructor(intake: AgyIntake, runner: AgyRunner, edges: AgyTurnEdges) {
     this.intake = intake;
     this.runner = runner;
-    this.tell = tell;
+    this.edges = edges;
     this.phase = "idle";
   }
 
@@ -64,8 +68,14 @@ class AgyTurn {
     } catch (error: unknown) {
       this.phase = "idle";
       const reason = describeError(error);
+      if (isUnknownConversation(reason)) {
+        this.finish({ kind: "lost" });
+        this.edges.lost();
+        return;
+      }
       if (current === undefined) {
-        this.tell(reason);
+        // No turn of the person's waits for it.
+        this.edges.tell({ kind: "text", text: reason });
       }
       this.finish({ kind: "failed", message: reason, canRetry: this.runner.canRetry });
       return;

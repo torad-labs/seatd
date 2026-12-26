@@ -8,7 +8,7 @@
 #
 # SEATD_CHECK_COMMIT       check this commit of TREE's repository: the machine's tree is the commit's tracked files
 #                          alone, made in the run's folder before it starts, so nothing done in TREE meanwhile reaches
-#                          it (the pre-push hook's commit). Without it the machine checks TREE as it is, live.
+#                          it (a commit). Without it the machine checks TREE as it is, live.
 # SEATD_CHECK_CPUS         CPUs the machine may use, as its CPUQuota (default below)
 # SEATD_CHECK_MEMORY_MIB   memory the machine may hold, as its MemoryMax (default below)
 # SEATD_CHECK_COMMAND      what runs in TREE (default: bun run check)

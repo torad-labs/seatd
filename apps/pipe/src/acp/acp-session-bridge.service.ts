@@ -5,10 +5,7 @@ import type {
   RemoteMcpServer,
   SdkBridgeHandle,
 } from "./acp.types.ts";
-import { controlCancelRequest, mcpMessageRequest } from "./acp-control-frames.policy.ts";
 import { approveDesktopCall } from "./acp-desktop-approval.service.ts";
-import { endHookCalls } from "./acp-desktop-check.service.ts";
-import { recordField, stringField } from "./acp-json.policy.ts";
 import { agyMcpServersOf } from "./acp-mcp.policy.ts";
 import { observeAppCall } from "./acp-mcp-app-route.service.ts";
 import {
@@ -16,7 +13,9 @@ import {
   externalHttpTargetAt,
   externalHttpTargetsOf,
 } from "./acp-mcp-external.policy.ts";
+import { forwardSdkMessage, settlePendingMcpCalls } from "./acp-mcp-forward.service.ts";
 import { noteToolsListed } from "./acp-mcp-listing.service.ts";
+import type { McpShare } from "./acp-mcp-share.types.ts";
 import {
   handleOwnedScheduleMcp,
   OWNED_SCHEDULE_SERVER,
@@ -25,71 +24,17 @@ import {
 } from "./acp-owned-schedule-mcp.service.ts";
 import type { ListedPage } from "./acp-sdk-bridge.types.ts";
 import { type AcpSessionState, storeManifests } from "./acp-session-mcp.service.ts";
-import { timerOf } from "./acp-timer.service.ts";
 
 /*
  * Loopback SDK MCP bridge lifecycle and request forwarding for `seatd-pipe --agy`: starts the single-flight
- * loopback HTTP server, fetches gateway model IDs with retry on transient misses, forwards `mcp_message` calls
- * to Desktop with bounded timeouts, and settles pending calls on response, expiry or teardown.
+ * loopback HTTP server, fetches gateway model IDs with retry on transient misses, and hands each call `agy` makes to
+ * Desktop (`acp-mcp-forward.service.ts`) or to the session's own schedules.
  */
-
-const JSON_RPC_INTERNAL_ERROR = -32_603;
-const DEFAULT_MCP_CALL_TIMEOUT_MS = 120_000;
-
-function forwardSdkMessage(
-  state: AcpSessionState,
-  serverName: string,
-  message: JsonRecord,
-): Promise<JsonRecord | undefined> {
-  if (state.isClosed) {
-    return Promise.resolve(undefined);
-  }
-  if (state.isTurnRunning) {
-    state.hasTurnDrawnOutput = true;
-  }
-  const requestId = state.deps.uuid();
-  const deferred = Promise.withResolvers<JsonRecord | undefined>();
-  const timeoutMs = state.deps.mcpCallTimeoutMs ?? DEFAULT_MCP_CALL_TIMEOUT_MS;
-  const timer = timerOf(state.deps).after(timeoutMs, (): void => {
-    const pending = state.pendingMcpCalls.get(requestId);
-    if (pending === undefined) {
-      return;
-    }
-    state.pendingMcpCalls.delete(requestId);
-    if (!state.isClosed) {
-      state.deps.writeLine(controlCancelRequest(requestId));
-    }
-    const timeoutMessage = `Desktop MCP call to ${serverName} timed out after ${timeoutMs}ms`;
-    state.deps.log(`seatd-pipe: ${timeoutMessage}`);
-    if (pending.rpcId !== undefined) {
-      pending.deferred.resolve({
-        jsonrpc: "2.0",
-        id: pending.rpcId,
-        error: { code: JSON_RPC_INTERNAL_ERROR, message: timeoutMessage },
-      });
-      return;
-    }
-    pending.deferred.resolve(undefined);
-  });
-  state.pendingMcpCalls.set(requestId, { rpcId: message.id, deferred, timer });
-  state.deps.writeLine(mcpMessageRequest(requestId, { serverName, message }));
-  return deferred.promise;
-}
 
 /** Closes and clears the session's loopback SDK MCP bridge if one is open. */
 function closeSdkBridge(state: AcpSessionState): void {
   state.bridge?.close();
   state.bridge = undefined;
-}
-
-/** Answers every SDK MCP call and check still waiting on Desktop with nothing, so the bridge never holds one open. */
-function settlePendingMcpCalls(state: AcpSessionState): void {
-  endHookCalls(state);
-  for (const pending of state.pendingMcpCalls.values()) {
-    pending.timer?.();
-    pending.deferred.resolve(undefined);
-  }
-  state.pendingMcpCalls.clear();
 }
 
 /** Listings and proxy sessions belong to one agy process, even if it never opened. */
@@ -114,11 +59,11 @@ async function openSdkBridgeOnce(state: AcpSessionState): Promise<SdkBridgeHandl
       options?: { target: RemoteMcpServer },
     ): ((reply: JsonRecord) => void) | undefined =>
       observeAppCall(state, { name, rpc, target: options?.target }),
-    forward: (serverName: string, message: JsonRecord) => {
+    forward: (serverName: string, message: JsonRecord, options?: { readonly signal: AbortSignal }) => {
       if (serverName === OWNED_SCHEDULE_SERVER && state.ownedSchedules !== undefined) {
         return Promise.resolve(handleOwnedScheduleMcp(state, message));
       }
-      return forwardSdkMessage(state, serverName, message);
+      return forwardSdkMessage(state, { serverName, message, signal: options?.signal });
     },
     manifestOf: (serverName: string) => {
       if (serverName === OWNED_SCHEDULE_SERVER && state.ownedSchedules !== undefined) {
@@ -129,7 +74,9 @@ async function openSdkBridgeOnce(state: AcpSessionState): Promise<SdkBridgeHandl
     externalHttpOf: (serverName: string, routeId: string) =>
       externalHttpTargetAt(state.externalHttpTargets, serverName, routeId) ??
       externalHttpTargetAt(state.previousExternalHttpTargets, serverName, routeId),
-    share: state.deps.mcpShare,
+    get share(): McpShare {
+      return state.mcpShare;
+    },
     onInitialized: (serverName: string, initializeResult: JsonRecord): void => {
       state.relayedInitializes.set(serverName, initializeResult);
     },
@@ -167,44 +114,13 @@ async function ensureSdkBridge(state: AcpSessionState): Promise<SdkBridgeHandle 
   }
 }
 
-function settleMcpResponse(state: AcpSessionState, requestId: string, response: JsonRecord): void {
-  const mcpCall = state.pendingMcpCalls.get(requestId);
-  if (mcpCall === undefined) {
-    return;
-  }
-  state.pendingMcpCalls.delete(requestId);
-  mcpCall.timer?.();
-  let message = stringField(response, "error") ?? "Desktop MCP call failed";
-  if (stringField(response, "subtype") === "success") {
-    const reply = recordField(recordField(response, "response"), "mcp_response");
-    if (
-      reply !== undefined &&
-      reply.id === mcpCall.rpcId &&
-      (reply.result !== undefined || reply.error !== undefined)
-    ) {
-      mcpCall.deferred.resolve(reply);
-      return;
-    }
-    message = "Desktop returned an unmatched or incomplete MCP response";
-  }
-  if (mcpCall.rpcId !== undefined) {
-    mcpCall.deferred.resolve({
-      jsonrpc: "2.0",
-      id: mcpCall.rpcId,
-      error: { code: JSON_RPC_INTERNAL_ERROR, message },
-    });
-    return;
-  }
-  mcpCall.deferred.resolve(undefined);
-}
-
 /** Every server the session hands the agent for `parsed`, whichever road each then takes. */
 async function resolveAgyServers(
   state: AcpSessionState,
   parsed: ParsedMcpServers,
 ): Promise<readonly AcpMcpServer[]> {
   storeManifests(state, parsed.manifests);
-  const targets = externalHttpTargetsOf(parsed, state.deps.mcpShare, state.ownMcpServers);
+  const targets = externalHttpTargetsOf(parsed, state.mcpShare, state.ownMcpServers);
   // Only a same-process resume can reuse route identities.
   state.externalHttpTargets = bindExternalHttpTargets(
     targets,
@@ -214,7 +130,7 @@ async function resolveAgyServers(
   if (parsed.sdkNames.length > 0 || targets.size > 0 || state.ownedSchedules !== undefined) {
     await ensureSdkBridge(state);
   }
-  const servers = agyMcpServersOf(parsed, state.bridge, state.deps.mcpShare, state.externalHttpTargets);
+  const servers = agyMcpServersOf(parsed, state.bridge, state.mcpShare, state.externalHttpTargets);
   const owned = ownedScheduleServerOf(state);
   if (owned !== undefined) {
     return [...servers.filter((server) => server.name !== OWNED_SCHEDULE_SERVER), owned];
@@ -222,11 +138,4 @@ async function resolveAgyServers(
   return servers;
 }
 
-export {
-  closeSdkBridge,
-  forwardSdkMessage,
-  resetAgyMcp,
-  resolveAgyServers,
-  settleMcpResponse,
-  settlePendingMcpCalls,
-};
+export { closeSdkBridge, resetAgyMcp, resolveAgyServers };

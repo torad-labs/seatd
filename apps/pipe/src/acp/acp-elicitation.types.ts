@@ -2,16 +2,20 @@ import type { JsonRecord } from "./acp.types.ts";
 
 /*
  * Shapes for bridging `agy`'s `ask_question` to Claude Desktop's `AskUserQuestion`
- * `can_use_tool` interactive cards.
+ * `can_use_tool` interactive cards. The Codex translator asks with the same cards.
  */
 
 interface RawChoiceSpec {
   readonly constValue: string;
   readonly rawTitle: string;
+  /** What the card says under the choice. */
+  readonly description?: string | undefined;
 }
 
 interface RawQuestionSpec {
   readonly rawQuestion: string;
+  /** The short name the program gives the question; with none it is numbered. */
+  readonly header?: string;
   readonly isMultiSelect: boolean;
   readonly choices: readonly RawChoiceSpec[];
 }
@@ -19,6 +23,7 @@ interface RawQuestionSpec {
 interface NormalizedChoice {
   readonly constValue: string;
   readonly rawTitle: string;
+  readonly description: string;
   readonly label: string;
 }
 
@@ -43,7 +48,12 @@ interface ElicitationPlan {
 
 interface AnsweredQuestionSummary {
   readonly question: string;
+  /** All the person gave, in words. */
   readonly answer: string;
+  /** The choices they made and what they wrote in place of one. */
+  readonly said: readonly string[];
+  /** What they wrote beside it. */
+  readonly note: string | undefined;
 }
 
 interface PendingElicitation {
@@ -56,6 +66,15 @@ interface PendingElicitation {
   readonly summaries: readonly AnsweredQuestionSummary[];
 }
 
+/** A question of the translator's own, about what the person asked of it (`acp-own-question.service.ts`). */
+interface PendingOwnQuestion {
+  readonly kind: "own_question";
+  readonly batch: ElicitationBatch;
+  readonly toolUseId: string;
+  /** What the person chose or wrote; nothing when the question was closed without an answer. */
+  resolve(answer: string | undefined): void;
+}
+
 export type {
   AnsweredQuestionSummary,
   ElicitationBatch,
@@ -63,6 +82,7 @@ export type {
   NormalizedChoice,
   NormalizedQuestion,
   PendingElicitation,
+  PendingOwnQuestion,
   RawChoiceSpec,
   RawQuestionSpec,
 };

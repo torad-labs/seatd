@@ -21,7 +21,7 @@ function programOf(root: string, adapter: string, gate: string): string[] {
     return [process.execPath, PEER, adapter, gate];
   }
   const path = `${root}/codex`;
-  writeFileSync(path, `#!/bin/sh\nexec "${process.execPath}" "${PEER}" codex\n`, { mode: RUNNABLE });
+  writeFileSync(path, `#!/bin/sh\nexec "${process.execPath}" "${PEER}" codex ${gate}\n`, { mode: RUNNABLE });
   return [path];
 }
 function launch(root: string, adapter: string, gate = "run"): Bun.Subprocess<"pipe", "pipe", "pipe"> {

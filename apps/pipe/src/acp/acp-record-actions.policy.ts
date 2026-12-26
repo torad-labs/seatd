@@ -47,6 +47,7 @@ function inputBlocksOf(blocks: readonly unknown[]): JsonRecord[] {
           ["type", stringField(source, "type")],
           ["media_type", stringField(source, "media_type")],
           ["data", stringField(source, "data")],
+          ["url", stringField(source, "url")],
         ]),
       },
     ];
@@ -135,7 +136,7 @@ function questionOf(payload: JsonRecord): AskedLine | undefined {
 
 function settingOf({ id, name, payload }: RecordAction): AskedLine | undefined {
   const value = stringField(payload, "value");
-  if (value === undefined) {
+  if (value === undefined && name !== "set_model") {
     return undefined;
   }
   switch (name) {
@@ -184,10 +185,19 @@ const REQUEST_FIELDS: ReadonlyMap<SessionRequest, readonly string[]> = new Map<
   ["mcp_read_resource", ["serverName", "uri"]],
   ["mcp_set_servers", SERVERS],
   ["mcp_reconnect", ["serverName"]],
+  ["mcp_toggle", ["serverName", "enabled"]],
+  ["add_directory", ["mount_path"]],
+  ["set_cwd", ["path", "trust_accepted", "trusted_directory"]],
   ["apply_flag_settings", ["settings"]],
   ["get_binary_version", []],
   ["background_tasks", ["tool_use_id"]],
   ["reload_skills", []],
+  ["get_task_output", ["task_id"]],
+  ["get_skills_dialog", []],
+  ["get_memory_dialog", []],
+  ["export_conversation", []],
+  ["side_question", ["question", "history", "by"]],
+  ["generate_session_title", ["description", "persist"]],
   ["rewind_files", []],
   ["host_sleep_notice", []],
   ["set_message_waiting", ["waiting"]],

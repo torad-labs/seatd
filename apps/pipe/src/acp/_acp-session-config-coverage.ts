@@ -56,7 +56,7 @@ function requestTextOf(reply: PickerReply): string {
   if (reply.subtype !== "get_settings") {
     return "";
   }
-  if (reply.isSuccess) {
+  if (reply.holding !== undefined) {
     return "settings read while agy runs";
   }
   return "settings read with no agy running";

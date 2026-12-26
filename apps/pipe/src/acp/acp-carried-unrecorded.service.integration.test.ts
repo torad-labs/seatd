@@ -14,8 +14,6 @@ import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { inReconnectScene, type ReconnectScene } from "./_acp-reconnect-scene.ts";
 import type { Launched } from "./_acp-reconnect-shells.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { JsonRecord } from "./acp.types.ts";
-import { recordField } from "./acp-json.policy.ts";
 
 /*
  * What Desktop is told of a command whose row its connection's folder did not record, once that connection is lost:
@@ -30,16 +28,7 @@ afterAll(endOwned);
 
 /** Long enough for a signal that was sent to have ended the shell. */
 const SETTLE_MS = 400;
-const UNVERIFIED = {
-  subtype: "error",
-  error: "stop_task: seatd-pipe could not verify which processes are this command's, so nothing was stopped",
-};
 const UNKNOWN = "State unknown: it could not be verified whether this command still runs.";
-
-function errorOf(reply: JsonRecord | undefined): unknown {
-  const response = recordField(reply, "response");
-  return { subtype: response?.subtype, error: response?.error };
-}
 
 /**
  * What Desktop is told of the lost row: by a Stop with no `agy` open, by the next `agy` opening, and by a Stop on
@@ -51,12 +40,12 @@ async function toldOf(
 ): Promise<Record<string, unknown>> {
   const { row } = lost;
   const detached = {
-    stop: errorOf(await scene.stop(row, "detached")),
+    stop: await scene.stop(row, "detached"),
     isListed: listedNow(scene).includes(row),
   };
   await reopened(scene);
   await waitUntil(() => saidOf(scene, row).length > 0, "the row to say what is known of it");
-  const stop = errorOf(await scene.stop(row, "reopened"));
+  const stop = await scene.stop(row, "reopened");
   await Bun.sleep(SETTLE_MS);
   return {
     detached,
@@ -69,12 +58,12 @@ async function toldOf(
   };
 }
 
-/** The row listed and of a state not known throughout, its Stop refused each time, and its command running on. */
+/** The row listed and of a state not known throughout, no Stop signalling anything, and its command running on. */
 const UNRESOLVED: Record<string, unknown> = {
-  detached: { stop: UNVERIFIED, isListed: true },
+  detached: { stop: expect.objectContaining({ outcome: "unverified" }), isListed: true },
   said: [UNKNOWN],
   shown: 2,
-  stop: UNVERIFIED,
+  stop: expect.objectContaining({ outcome: "unverified" }),
   isListed: true,
   ends: [],
   isRunning: true,

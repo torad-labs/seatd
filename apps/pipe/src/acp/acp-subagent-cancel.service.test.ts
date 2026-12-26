@@ -8,12 +8,10 @@ import {
   nameByDriver,
   spawn,
 } from "./_acp-subagent-drawer-scene.ts";
-import { type SubagentStop, stopReplyOf } from "./acp-session-stop.policy.ts";
 
 /*
  * A stop made of a subagent through the drawer that shows its row (`drawer.cancelSubagent`): `agy` is told to end it,
- * is waited on to confirm the subagent's end up to a deadline, and the stop is answered once. Success is said of a
- * confirmed end alone.
+ * is waited on to confirm the subagent's end up to a deadline, and what came of it is told once.
  */
 
 const CALL = "sub-1";
@@ -38,11 +36,6 @@ function report(scene: DrawerScene, status: "completed" | "failed"): boolean {
   return scene.drawer.completeExternalTask(CONVERSATION, { status, summary: "A report" });
 }
 
-/** Whether Desktop is answered with success, which ends the row there, for a stop that came to `outcome`. */
-function isSuccess(outcome: SubagentStop): boolean {
-  return stopReplyOf("stop-1", { owner: "subagent", outcome }, CALL).kind === "ok";
-}
-
 test("an end agy confirms after it was told is a stop: no report ends the row before it, and it ends once, as stopped", async () => {
   const { scene, row } = running();
   const made = scene.drawer.cancelSubagent(CALL, { tell: takesIt, withinMs: UNTIL_SETTLED_MS });
@@ -55,14 +48,12 @@ test("an end agy confirms after it was told is a stop: no report ends the row be
   endByDriver(scene, CALL, "cancelled");
   expect(await made).toEqual({ outcome: "stopped" });
   expect(endsOf(scene, CALL)).toEqual(["stopped"]);
-  expect(isSuccess("stopped")).toBe(true);
 });
 
 test("a stop agy did not confirm in time is pending: the row stays, no report ends it, and it ends once when agy says so", async () => {
   const { scene, row } = running();
   const made = await scene.drawer.cancelSubagent(CALL, { tell: takesIt, withinMs: SOON_MS });
   expect(made.outcome).toBe("pending");
-  expect(isSuccess("pending")).toBe(false);
   expect(endsOf(scene, CALL)).toEqual([]);
   expect(listed(scene)).toEqual([row]);
 
@@ -75,7 +66,7 @@ test("a stop agy did not confirm in time is pending: the row stays, no report en
   expect(endsOf(scene, CALL)).toEqual(["stopped"]);
 });
 
-test("the drawer closing ends the wait at once, and it is no success", async () => {
+test("the drawer closing ends the wait at once, with no end seen", async () => {
   const { scene } = running();
   const waiting = scene.drawer.cancelSubagent(CALL, { tell: takesIt, withinMs: UNTIL_SETTLED_MS });
   scene.drawer.close();
@@ -93,7 +84,6 @@ test("a subagent agy does not run is told nothing: no stop was made, so the suba
   const { scene } = running();
   const made = await scene.drawer.cancelSubagent(CALL, { tell: () => false, withinMs: UNTIL_SETTLED_MS });
   expect(made).toEqual({ outcome: "unsent" });
-  expect(isSuccess("unsent")).toBe(false);
 
   expect(report(scene, "failed")).toBe(true);
   expect(endsOf(scene, CALL)).toEqual(["failed"]);
@@ -111,6 +101,5 @@ test("a subagent that had already ended is gone, and agy is told nothing", async
     outcome: "gone",
   });
   expect(told).toBe(0);
-  expect(isSuccess("gone")).toBe(false);
   expect(endsOf(scene, CALL)).toEqual(["failed"]);
 });

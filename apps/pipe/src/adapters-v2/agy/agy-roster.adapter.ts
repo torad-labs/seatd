@@ -1,13 +1,15 @@
-import type { AgyRoster } from "../../acp/acp.types.ts";
+import type { AcpSessionDeps, AgyRoster } from "../../acp/acp.types.ts";
 import type { AgyChildren } from "../../acp/acp-agy-children.adapter.ts";
 import { describeError } from "../../acp/acp-error.policy.ts";
+import type { AgyState } from "../../adapters/agy-state/agy-state.adapter.ts";
 import { stripChildCredentials } from "../../child-credentials.policy.ts";
 import { killedReasonOf } from "./agy-ended-early.policy.ts";
 import { agyRosterOf } from "./agy-roster.policy.ts";
+import { startSignedIn } from "./agy-sign-in.service.ts";
 
 /* Asks `agy` which models it serves. */
 
-interface RosterOptions {
+interface RosterOptions extends Pick<AgyState, "retryPasswordStore"> {
   readonly binary: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly children: AgyChildren;
@@ -39,11 +41,17 @@ async function readRoster(options: RosterOptions): Promise<AgyRoster> {
   return roster;
 }
 
-/** The models, asked for at once so a session need not wait for them; asked again after a failure. */
-function agyRosterReader(options: RosterOptions): () => Promise<AgyRoster> {
+/**
+ * The models, asked for at once so a session need not wait for them; asked again after a failure, or when the caller
+ * wants what `agy` serves now, which later callers are then given too.
+ */
+function agyRosterReader(options: RosterOptions): AcpSessionDeps["readAgyRoster"] {
   let reading: Promise<AgyRoster> | undefined;
-  const read = (): Promise<AgyRoster> => {
-    reading ??= readRoster(options).catch((error: unknown): never => {
+  const read: AcpSessionDeps["readAgyRoster"] = (wanted?: { readonly isFresh: boolean }) => {
+    if (wanted?.isFresh === true) {
+      reading = undefined;
+    }
+    reading ??= startSignedIn(() => readRoster(options), options).catch((error: unknown): never => {
       reading = undefined;
       throw error;
     });

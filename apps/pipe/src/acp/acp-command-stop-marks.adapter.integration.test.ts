@@ -8,8 +8,8 @@ import { counting, type Stopping } from "./_acp-stopping-job.ts";
 import { forgetIntent, markOf, noteIntent } from "./acp-command-stop-markers.adapter.ts";
 
 /*
- * A command is sent its stop signal at most once, whichever connection or translator is asked: what a stop did is
- * read from the launch's own folder. A stop of which the folder does not say that its signal was sent is uncertain:
+ * A press of Stop sends a command its signal at most once, whichever connection or translator is asked: what a stop
+ * did is read from the launch's own folder. Only the signal a person chose (`again`) is sent after it. A stop of which the folder does not say that its signal was sent is uncertain:
  * it is neither sent again nor claimed. And that no stop was begun is read from the folder too, by the record the
  * launch's announcement made: a launch whose mark is missing, and which has no such record, has lost what was done
  * to it, and is sent nothing. So has one whose mark says a signal was sent while that record is still there: no stop
@@ -75,17 +75,45 @@ test("a mark that cannot be read is not taken for none, nor for a signal sent: t
   });
 });
 
-test("a stop that cannot first be written down sends nothing", async () => {
+test("a stop that cannot be written down is made all the same: the command is signalled once on this connection, and the log says that a later one will not know", async () => {
   await inScene(PLAIN, async (scene) => {
     const stopping = await counting(scene, "call-unwritten");
     // A file where the marks' folder should be: no mark can be written beside it.
     await Bun.write(`${scene.witness.dir}/signalled`, "");
     const lines: string[] = [];
     const stops = stopping.stops(lines);
-    expect(await stopNamed(stops, "call-unwritten")).toEqual({ outcome: "unverified" });
+    expect(await stopNamed(stops, "call-unwritten")).toMatchObject({ outcome: "pending", isEarlier: false });
+    expect(await stopNamed(stops, "call-unwritten")).toMatchObject({ outcome: "pending", isEarlier: true });
     expect(isProcessRunning(stopping.child.pid)).toBe(true);
-    expect(await signalsOf(stopping)).toBe(0);
-    expect(lines.join("\n")).toContain("could not be recorded first");
+    expect(await signalsOf(stopping)).toBe(1);
+    expect(lines.join("\n")).toContain("a later stop will not know that this one was made");
+    stops.close();
+  });
+});
+
+test("what the person chose is sent to a command that may have been signalled before, each time they choose it, and to its group alone", async () => {
+  await inScene(PLAIN, async (scene) => {
+    const stopping = await counting(scene, "call-chosen");
+    const beside = await counting(scene, "call-beside");
+    const mark = `${scene.witness.dir}/signalled/${stopping.token}`;
+    await Bun.write(mark, "intent\n");
+    await Bun.$`chmod ${OWNER_ONLY} ${mark}`.quiet();
+    const stops = stopping.stops();
+    const target = { taskId: "call-chosen", token: stopping.token };
+    expect(await stops.stopCommand({ ...target, again: "SIGTERM" })).toMatchObject({ outcome: "pending" });
+    // From here on the signal is known to have been sent, so the command's end is this stop's.
+    expect(await Bun.file(mark).text()).toBe("sent\n");
+    const second = await stops.stopCommand({ ...target, again: "SIGTERM" });
+    if (second.outcome !== "pending") {
+      throw new Error(`the second stop was ${second.outcome}, not pending`);
+    }
+    expect(await signalsOf(stopping)).toBe(2);
+    // The whole group, since what the shell started may outlive it for a moment.
+    expect(await second.ended).toBe(true);
+    // A choice that lands late, on a command that has ended by then, reaches nothing.
+    expect(await stops.stopCommand({ ...target, again: "SIGKILL" })).toEqual({ outcome: "none" });
+    expect(isProcessRunning(beside.child.pid)).toBe(true);
+    expect(await signalsOf(beside)).toBe(0);
     stops.close();
   });
 });

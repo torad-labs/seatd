@@ -19,7 +19,7 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *   one until Desktop asks for another (`_acp-session-config-shown.ts`);
  * - no answer claims what `agy` refused or does not hold: a `set_model` or effort change answered success is what
  *   the running `agy` holds when the reply is written, and `get_settings` names the model and effort it holds, and
- *   Ultracode off and unavailable, since `agy` has none. A
+ *   Ultracode off and unavailable, since `agy` has none; with no `agy` running, what the next one starts with. A
  *   change answered while no `agy` holds settings (before `initialize`, when it is a launch flag, or while an open is
  *   in flight) is judged by `agy`'s answer the next time it is asked for that value: refused, the success claimed
  *   what `agy` refused (see the exceptions);
@@ -69,16 +69,13 @@ function takenViolations(replies: readonly PickerReply[]): readonly Violation[] 
 const CLAIM = "no answer claims a model or an effort agy refused or does not hold";
 
 type UnheldClaim =
-  | "settings answered with no agy running"
   | "a change answered before initialize, which agy then refused"
   | "a change answered while no agy held settings, which agy then refused";
 
 /** A change answered success with no `agy` holding settings: judged by what `agy` does when next asked. */
 function unheldClaimOf(trace: Trace, reply: PickerReply): UnheldClaim | undefined {
-  if (reply.subtype === "get_settings") {
-    return "settings answered with no agy running";
-  }
-  if (!isRefusedWhenAsked(trace, reply)) {
+  // A read names what the session starts agy with, held to the change taken last by `takenShownViolations`.
+  if (reply.subtype === "get_settings" || !isRefusedWhenAsked(trace, reply)) {
     return undefined;
   }
   if (reply.isLaunchFlag) {

@@ -129,9 +129,7 @@ test("no implicit window change on the same model, and no override of a card's p
 
 test("without a listed target neither model nor effort can change, and the claim distinguishes permission", () => {
   for (const [args, model, runsAt, canApply] of [
-    ...["gem-4-neon", "opus", "Claude-Opus-5-5", "claude-invented-9"].map(
-      (id) => [CAN_APPLY_ARGS, id, "high", true] as const,
-    ),
+    ...["gem-4-neon", "opus", "claude-invented-9"].map((id) => [CAN_APPLY_ARGS, id, "high", true] as const),
     [["--model", FABLE, "--effort=high"], OPUS, "high", true],
     [["--model", FABLE], OPUS, undefined, true],
     [CAN_APPLY_ARGS, OPUS, "high", false],

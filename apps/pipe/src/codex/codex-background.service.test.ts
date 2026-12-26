@@ -13,7 +13,7 @@ import {
   userLine,
 } from "./_codex-events-world.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
-import type { TerminalEnd } from "./codex.types.ts";
+import type { TerminalEnd } from "./codex-running.types.ts";
 
 /*
  * A command that outlives the turn Codex started it in: Codex 0.170.0 ends the turn while the command is still in
@@ -131,14 +131,10 @@ test("a command outliving its turn stays a background task until completion, eve
 
 test("Stop and the task's final fact agree with the observed terminal exit, never just the request", async () => {
   for (const [end, response, expected] of [
-    [
-      "refused",
-      { subtype: "error", error: "stop_task: Codex says the command is no longer running" },
-      ["succeeded"],
-    ],
+    ["refused", { subtype: "success" }, ["succeeded"]],
     ["ended", { subtype: "success" }, ["stopped"]],
-    ["running", { subtype: "error", error: expect.stringContaining("still running") }, []],
-    ["unseen", { subtype: "error", error: expect.stringContaining("could not be seen to be gone") }, []],
+    ["running", { subtype: "success" }, []],
+    ["unseen", { subtype: "success" }, []],
   ] as const) {
     const scene = await leftRunning(end);
     expect(await stopped(scene), end).toMatchObject({ response });

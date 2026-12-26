@@ -65,7 +65,7 @@ test.each(STATES)(
     // connection history fixed and vary only which use the hook saw.
     const evidence = [
       ["another step", [...WAITING, NEXT_USES_LAUNCH], "refused", 0, 1],
-      ["the waiting use's own step", LAUNCHED_LATE, "success", 1, 0],
+      ["the waiting use's own step", LAUNCHED_LATE, "stopped", 1, 0],
     ] as const;
     for (const [label, uses, answer, ended, running] of evidence) {
       expect(await cameOf([...uses, ...after, stopped(1)]), label).toEqual({

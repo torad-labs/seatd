@@ -10,16 +10,17 @@ import {
 } from "./_acp-launch-session-scene.ts";
 import { heard, isProcessRunning, ownGroup, STEP, waitReady } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
+import { cameTo } from "./_acp-stop-outcome.ts";
 import { untilGroupGone } from "./_acp-unreaped-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
-import { arrayField, isJsonRecord, recordField, wireObject } from "./acp-json.policy.ts";
+import { arrayField, isJsonRecord, recordField } from "./acp-json.policy.ts";
 
 /*
  * What Desktop is told of a `stop_task` that ended nothing, with nothing given in place of any part of it: the
  * session, the drawer, the connection's real stop, the real hook and shims, and real shells. Desktop ends a row on
- * success and guesses it stopped until told otherwise, so each refusal here is held to three things: the kind of
- * reply, the row listed again at once, and the row's one end being what the command itself did.
+ * success until told otherwise, so each Stop here is held to three things: what the log says it came to, the row listed
+ * again at once, and the row's one end being what the command itself did.
  */
 
 // A scene whose test Bun timed out never reached its `finally`: the file's own scope ends what it left.
@@ -34,15 +35,10 @@ const DRAWN_MS = 20;
 const FAILURE_CODE = 3;
 /** Long enough that what `agy` reports right after a stop comes before the row would be retired unreported. */
 const AGY_FIRST_MS = 5000;
-/** The id each reply carries of the one stop these tests ask. */
-const STOP_1 = wireObject([["request_id", "stop-1"]]);
 /** Words of the command these tests run that no log line may carry. */
 const COMMAND_WORDS = /trap|sleep 0\.05/u;
 const ROW_FRAME = /^task_|^background_tasks_changed$/u;
 const NAMES_A_PID = /pid/iu;
-const NOT_YET_STOPPED =
-  "stop_task: the command was sent SIGTERM and has not exited yet, so it stays listed until it ends; " +
-  "seatd-pipe does not force it";
 
 /** The body of the reply to `requestId`. */
 function replied(world: SessionScene, requestId: string): JsonRecord | undefined {
@@ -75,51 +71,39 @@ function logLine(said: { readonly event: string; readonly rest: string }): strin
   return `seatd-pipe: stop_task ${said.event} (request=stop-1 generation=unknown task=${taskOf(STEP)} owner=command ${said.rest})`;
 }
 
-test("a stop of a command no hook announced is refused with no code, listed again at once, and ends as agy reports", async () => {
+test("a stop of a command no hook announced ends nothing, has its row listed again at once, and ends as agy reports", async () => {
   await inSessionScene(async (world) => {
     // `agy` made a task of a call the hook never saw: nothing says which process, if any, is its command.
     await backgrounded(world, "call-a", STEP);
     const row = taskRowId(world.emitted, taskOf(STEP));
-    await world.stop(row, "stop-1");
-    expect(replied(world, "stop-1")).toEqual({
-      subtype: "error",
-      ...STOP_1,
-      error: "stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped",
-    });
+    expect(await world.stop(row, "stop-1")).toMatchObject(cameTo("unidentified"));
     expect(listedAfter(world, "stop-1")).toEqual([row]);
     expect(world.ends(STEP)).toEqual([]);
     world.endTask(STEP);
     expect(world.ends(STEP)).toEqual(["completed"]);
     expect(stopLogs(world, "stop-1")).toEqual([
-      logLine({ event: "answered", rest: "outcome=unidentified reply=error" }),
+      logLine({ event: "answered", rest: "outcome=unidentified reply=ok" }),
     ]);
   });
 });
 
-test("a stop of a command whose processes cannot be told apart is refused as unsupported, signals nothing, and keeps the row", async () => {
+test("a stop of a command whose processes cannot be told apart signals nothing, and keeps the row once the person closes its question unanswered", async () => {
   await inSessionScene(async (world) => {
     // In the test runner's own group: a signal to "its group" would end the runner and every test with it.
     const shell = await served(world, { callId: "call-a", step: STEP, command: COMMAND, isUngrouped: true });
     await waitReady(shell);
     const row = taskRowId(world.emitted, taskOf(STEP));
-    await world.stop(row, "stop-1");
-    expect(replied(world, "stop-1")).toEqual({
-      subtype: "error",
-      ...STOP_1,
-      ...wireObject([["error_code", "unsupported_request"]]),
-      error:
-        "stop_task: seatd-pipe could not verify which processes are this command's, so nothing was stopped",
-    });
+    expect(await world.stop(row, "stop-1")).toMatchObject(cameTo("unverified"));
     expect(listedAfter(world, "stop-1")).toEqual([row]);
     expect(isProcessRunning(shell.pid)).toBe(true);
     expect(world.ends(STEP)).toEqual([]);
     expect(stopLogs(world, "stop-1")).toEqual([
-      logLine({ event: "answered", rest: "outcome=unverified reply=unsupported_request" }),
+      logLine({ event: "answered", rest: "outcome=unverified reply=ok" }),
     ]);
   });
 });
 
-test("a stop of a command that had failed by itself says it is no longer running, and the row ends once, as agy then reports it failed, never as stopped", async () => {
+test("a stop of a command that had failed by itself finds it gone, and the row ends once, as agy then reports it failed, never as stopped", async () => {
   const body = async (world: SessionScene): Promise<void> => {
     const shell = await served(world, {
       callId: "call-a",
@@ -128,12 +112,7 @@ test("a stop of a command that had failed by itself says it is no longer running
     });
     expect(await shell.exited).toBe(FAILURE_CODE);
     const row = taskRowId(world.emitted, taskOf(STEP));
-    await world.stop(row, "stop-1");
-    expect(replied(world, "stop-1")).toEqual({
-      subtype: "error",
-      ...STOP_1,
-      error: "stop_task: the command is no longer running",
-    });
+    expect(await world.stop(row, "stop-1")).toMatchObject(cameTo("none"));
     // `agy` has not said how it ended: the row stays, and is shown running until it does.
     expect(listedAfter(world, "stop-1")).toEqual([row]);
     expect(world.ends(STEP)).toEqual([]);
@@ -142,7 +121,7 @@ test("a stop of a command that had failed by itself says it is no longer running
     expect(world.ends(STEP)).toEqual(["failed"]);
     expect(shell.signalCode).toBeNull();
     expect(stopLogs(world, "stop-1")).toEqual([
-      logLine({ event: "answered", rest: "outcome=none reply=error" }),
+      logLine({ event: "answered", rest: "outcome=none reply=ok" }),
     ]);
   };
   // `agy` is left long enough to report: with no report at all the row is retired unreported
@@ -163,12 +142,7 @@ test.each([
         try {
           await heard(shell).until("ready");
           const row = taskRowId(world.emitted, taskOf(STEP));
-          await world.stop(row, "stop-1");
-          expect(replied(world, "stop-1")).toEqual({
-            subtype: "error",
-            ...STOP_1,
-            error: NOT_YET_STOPPED,
-          });
+          expect(await world.stop(row, "stop-1")).toMatchObject(cameTo("pending"));
           expect(listedAfter(world, "stop-1")).toEqual([row]);
           world.endTask(STEP, status);
           expect(world.ends(STEP)).toEqual(immediate);
@@ -180,7 +154,7 @@ test.each([
           await Bun.sleep(DRAWN_MS);
           expect(world.ends(STEP)).toEqual([reads]);
           expect(stopLogs(world, "stop-1")).toEqual([
-            logLine({ event: "answered", rest: "outcome=pending reply=error" }),
+            logLine({ event: "answered", rest: "outcome=pending reply=ok" }),
             logLine({ event: "settled", rest: "outcome=seen_ended" }),
           ]);
           // What the command was is in no line of the log.
@@ -201,8 +175,8 @@ test("a stop whose connection closed before the command was seen to end never en
       const endGroup = ownGroup(process, shell);
       try {
         await heard(shell).until("ready");
-        await world.stop(taskRowId(world.emitted, taskOf(STEP)), "stop-1");
-        expect(replied(world, "stop-1")).toMatchObject({ subtype: "error", error: NOT_YET_STOPPED });
+        const row = taskRowId(world.emitted, taskOf(STEP));
+        expect(await world.stop(row, "stop-1")).toMatchObject(cameTo("pending"));
         world.closeStops();
         await waitUntil(() => stopLogs(world, "stop-1").length > 1, "the watch ending with its connection");
         endGroup();

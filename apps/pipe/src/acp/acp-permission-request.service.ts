@@ -1,4 +1,3 @@
-import { isRead, reachOf } from "../adapters-v2/agy/agy-leave.policy.ts";
 import { openCard } from "./acp-card-close.service.ts";
 import { permissionInputKey } from "./acp-card-decision.policy.ts";
 import { canUseToolRequest } from "./acp-control-frames.policy.ts";
@@ -9,22 +8,14 @@ import { type HookVerdict, NO_VERDICT } from "./acp-desktop-hooks.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
-import type { JsonRecord } from "./acp-json.types.ts";
 import { START_SESSION } from "./acp-launch-rules.policy.ts";
 import { canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { isDenied, ownAnswerOf, type Ruling } from "./acp-permission-answer.policy.ts";
 import { type CallFacts, callFactsOf } from "./acp-permission-call.policy.ts";
-import { unpromptedAnswerOf } from "./acp-permission-mode.policy.ts";
-import {
-  folderPlacesOf,
-  isInsideFolders,
-  type RuleVerdict,
-  ruleVerdictOf,
-} from "./acp-permission-rules.policy.ts";
+import { isServerOff, unpromptedOf, verdictOf } from "./acp-permission-ruling.service.ts";
 import { promptAskedOf } from "./acp-prompt-asked.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
-import { sessionPlacesOf } from "./acp-session-places.service.ts";
 import type { WaitingAsk } from "./acp-session-state.types.ts";
 import type { ToolCard } from "./acp-subagent.types.ts";
 import { holdAsk, UNANSWERED } from "./acp-waiting-asks.service.ts";
@@ -38,15 +29,9 @@ import type { AgyNews } from "./agy-connection.types.ts";
 
 type AgyAsk = Extract<AgyNews, { readonly kind: "ask" }>;
 
-/** A call as `agy` makes it, and what the permission rules read of it. */
-interface AskedCall {
-  readonly tool: string;
-  readonly input: JsonRecord;
-  readonly facts: CallFacts;
-}
-
 /** What `agy` reads as the result of a call it was not let run. */
 const REFUSED = "The user's settings do not allow this call, so it was not run.";
+const SERVER_OFF = "The user turned this MCP server off, so the call was not run.";
 
 /** All that decides one ask of `agy`'s. */
 interface Asked extends Ruling {
@@ -61,68 +46,19 @@ interface DesktopSide {
   readonly verdict: HookVerdict;
 }
 
-/** What Desktop's last `permissions` write says of the call; nothing when it sent none. */
-function verdictOf(state: AcpSessionState, facts: CallFacts): RuleVerdict | undefined {
-  const { permissionScope: scope } = state;
-  if (scope === undefined) {
-    return undefined;
-  }
-  return ruleVerdictOf(facts, {
-    scope,
-    mode: state.permissionMode,
-    cwd: state.deps.cwd,
-    folders: sessionPlacesOf(state),
-    realPlaceOf: state.deps.realPlaceOf,
-  });
-}
-
-/** Whether the call goes only where it may go with nobody asked (`reachOf`). */
-function staysInReach(state: AcpSessionState, live: LiveSession, asked: AskedCall): boolean {
-  const { facts } = asked;
-  const { cwd, home, realPlaceOf } = state.deps;
-  const reach = reachOf(asked, { mode: state.permissionMode, conversation: live.agySessionId });
-  let kind: "read" | "edit" = "edit";
-  if (isRead(asked.tool)) {
-    kind = "read";
-  }
-  if (reach === "anywhere" || (kind === "read" && facts.paths.length === 0)) {
-    return true;
-  }
-  const own = reach.own.map((folder) => `${home}/${folder}`);
-  if (kind === "read") {
-    own.push(live.connection.images);
-  }
-  const folders = [...folderPlacesOf(own, realPlaceOf)];
-  if (reach.isSessionOpen) {
-    folders.push(...sessionPlacesOf(state));
-  }
-  return isInsideFolders(facts, { cwd, folders, realPlaceOf }, kind);
-}
-
-/** What is answered of the call with nobody asked. */
-function unpromptedOf(
-  state: AcpSessionState,
-  live: LiveSession,
-  asked: AskedCall,
-): "allow" | "reject" | undefined {
-  if (staysInReach(state, live, asked)) {
-    return "allow";
-  }
-  return unpromptedAnswerOf(state.permissionMode);
-}
-
 /**
- * Answers `agy`'s ask with no card, and tells the drawer what `agy` was told of the call: it runs the call only when
- * told it may, so a refused call was never run, and its turn's end ends its row (`DrawerLeaveMethods`).
+ * Answers `agy`'s ask with no card, refused when there is a reason to, and tells the drawer what `agy` was told of the
+ * call: it runs the call only when told it may, so a refused call was never run, and its turn's end ends its row
+ * (`DrawerLeaveMethods`).
  */
-function answerItself(live: LiveSession, ask: AgyAsk, answer: "allow" | "reject"): void {
+function answerItself(live: LiveSession, ask: AgyAsk, refusal: string | undefined): void {
   if (ask.subagent === undefined) {
-    live.drawer.noteLeaveAnswered(ask.id, answer === "allow");
+    live.drawer.noteLeaveAnswered(ask.id, refusal === undefined);
   }
-  if (answer === "allow") {
+  if (refusal === undefined) {
     live.connection.allow(ask.id);
   } else {
-    live.connection.refuse(ask.id, REFUSED);
+    live.connection.refuse(ask.id, refusal);
   }
 }
 
@@ -146,6 +82,10 @@ function handlePermissionRequest(state: AcpSessionState, live: LiveSession, ask:
     state.wakeup?.onAgentAsk();
   }
   const asked = askedOf(state, live, ask);
+  if (isServerOff(state, asked.card.mcpServerName)) {
+    answerItself(live, ask, SERVER_OFF);
+    return;
+  }
   const serverName = desktopServerOf(state, asked.card.mcpServerName);
   if (serverName !== undefined && !isDenied(asked)) {
     if (!isHeld(state, live, ask)) {
@@ -238,10 +178,14 @@ function decide(state: AcpSessionState, live: LiveSession, asked: Asked, desktop
       toolUseId: desktop.toolUseId,
       callId: ask.id,
       input: checked.input,
-      isSubagents: ask.subagent !== undefined,
+      subagent: ask.subagent,
     });
   }
-  answerItself(live, ask, own);
+  let refusal: string | undefined;
+  if (own === "reject") {
+    refusal = REFUSED;
+  }
+  answerItself(live, ask, refusal);
 }
 
 /** Draws the card on Desktop and waits there for the person's answer to `agy`'s request. */
@@ -273,7 +217,7 @@ function askDesktop(
   openCard(state, questionId, {
     kind: "permission",
     callId: ask.id,
-    isSubagents: ask.subagent !== undefined,
+    subagent: ask.subagent,
     inputKey: permissionInputKey(card.input),
     toolUseId,
     desktopCallKey: callKey,

@@ -27,6 +27,8 @@ import { BYPASS_MODE, permissionModeOfArgs } from "./pipe-start-model.policy.ts"
 interface ModeAnswer {
   accept(): void;
   refuse(): void;
+  /** The program stopped before it answered, and the one that replaced it is asked for the same mode. */
+  askedAgain(): void;
 }
 
 /** What the watch is told, and what it reads of the program's answers. Both are absent where nobody reads them. */
@@ -100,7 +102,7 @@ function createModeWatch(launched: ModeRecord, edges: ModeWatchEdges = {}): Mode
     }
     const { requestId } = asked;
     record = modeRequested(record, requestId, mode);
-    const { program } = record;
+    let { program } = record;
     const answered = (isAccepted: boolean): void => {
       // A replaced program's output may still be read after its replacement started: it settles nothing here.
       if (record.program !== program) {
@@ -112,6 +114,10 @@ function createModeWatch(launched: ModeRecord, edges: ModeWatchEdges = {}): Mode
     edges.onAccepted(line, {
       accept: (): void => answered(true),
       refuse: (): void => answered(false),
+      askedAgain: (): void => {
+        record = modeRequested(record, requestId, mode);
+        ({ program } = record);
+      },
     });
   };
   return {

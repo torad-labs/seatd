@@ -6,6 +6,9 @@ import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
 import { binaryVersionResponse, sessionUsageResponse } from "../acp/acp-frames.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
+import { answerCodexSideQuestion, writeCodexGeneratedTitle } from "./codex-aside.service.ts";
+import { answerCodexTaskOutput } from "./codex-command-output.service.ts";
+import { writeCodexMcpPage } from "./codex-mcp-page.service.ts";
 import {
   type CodexQueuedRequest,
   type CodexServedOn,
@@ -14,6 +17,7 @@ import {
   isCodexQueued,
   isCodexServedOn,
 } from "./codex-request-decisions.policy.ts";
+import { rewindCodexConversation } from "./codex-rewind.service.ts";
 import { sendCodexMessageNow } from "./codex-send-now.service.ts";
 import {
   answerCodexBackgroundTasks,
@@ -79,9 +83,12 @@ const AT_ONCE = readerOf<CodexServedOn<"at-once">, Served>(
     ["cancel_async_message", cancelQueuedCodexMessage],
     ["update_queued_message", sendCodexMessageNow],
     ["stop_task", stopCodexTask],
+    ["get_task_output", answerCodexTaskOutput],
     ["background_tasks", answerCodexBackgroundTasks],
     ["set_permission_mode", setCodexPermissionMode],
     ["rewind_files", answerCodexRewindFiles],
+    ["side_question", answerCodexSideQuestion],
+    ["generate_session_title", writeCodexGeneratedTitle],
   ]),
 );
 
@@ -89,6 +96,7 @@ const ONCE_INITIALIZED = readerOf<CodexServedOn<"once-initialized">, Served>(
   namingEvery<CodexServedOn<"once-initialized">, Served>()([
     ["get_context_usage", writeCodexContext],
     ["mcp_status", writeCodexMcpStatus],
+    ["mcp_read_resource", writeCodexMcpPage],
     ["set_model", setCodexModel],
     ["apply_flag_settings", applyCodexFlags],
     ["get_settings", writeCodexSettings],
@@ -104,6 +112,7 @@ const IN_QUEUE = readerOf<CodexServedOn<"in-queue">, FromQueue>(
   namingEvery<CodexServedOn<"in-queue">, FromQueue>()([
     ["initialize", handleInitializeCodex],
     ["rename_session", renameCodexSession],
+    ["rewind_conversation", rewindCodexConversation],
   ]),
 );
 

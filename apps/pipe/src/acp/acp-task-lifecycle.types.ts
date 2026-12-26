@@ -74,6 +74,8 @@ interface TaskLifecycle {
    * for a call `agy` asked no leave for here: that call may be running, as far as anything shows.
    */
   leave: "asked" | "refused" | "given" | undefined;
+  /** What Desktop is shown as the result of a call `refused` because the person declined it. */
+  declined?: string | undefined;
   /**
    * The launch the connection's witness recorded for the invocation, by that launch's own token
    * (`acp-task-launch.service.ts`). Once it is a token it is never looked up again; `conflict` when what the witness

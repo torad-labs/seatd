@@ -2,7 +2,6 @@ import { afterAll, expect, test } from "bun:test";
 import { CARRIED_TEST_MS, endsOf, listedNow } from "./_acp-carried-rows-scene.ts";
 import {
   broughtTo,
-  errorOf,
   firstUseLaunched,
   openCallShown,
   recordedOf,
@@ -28,6 +27,7 @@ import {
   type ReconnectScene,
 } from "./_acp-reconnect-scene.ts";
 import { type Launched, startedUnder } from "./_acp-reconnect-shells.ts";
+import { cameTo } from "./_acp-stop-outcome.ts";
 
 /*
  * A command whose turn ends over its open call before `agy` named its task, by an interrupt or by itself, takes by
@@ -41,10 +41,7 @@ import { type Launched, startedUnder } from "./_acp-reconnect-shells.ts";
 
 afterAll(endOwned);
 
-const UNIDENTIFIED = {
-  subtype: "error",
-  error: "stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped",
-};
+const UNIDENTIFIED = cameTo("unidentified");
 
 /** The step `agy` uses the call's id again at, and the task it would make of that use: a name that is its alone. */
 const NEXT_STEP = 9;
@@ -85,13 +82,13 @@ test(
         // A refusal leaves the shell untouched, so it is stopped again once the connection is lost.
         for (const state of ["live", "detached"] as const) {
           const desktop = await broughtTo(state, scene, { witness, rows: [open] });
-          expect(errorOf(await desktop.stop(open, `open-${state}`)), state).toEqual(UNIDENTIFIED);
+          expect(await desktop.stop(open, `open-${state}`), state).toMatchObject(UNIDENTIFIED);
           expect(endsOf(desktop, open), state).toEqual([]);
           expect(listedNow(desktop), state).toContain(open);
           await Bun.sleep(SETTLE_MS);
           expect(isProcessRunning(next.pid), state).toBe(true);
 
-          expect(errorOf(await desktop.stop(open, `open-again-${state}`)), state).toEqual(UNIDENTIFIED);
+          expect(await desktop.stop(open, `open-again-${state}`), state).toMatchObject(UNIDENTIFIED);
           await Bun.sleep(SETTLE_MS);
           expect(isProcessRunning(next.pid), state).toBe(true);
           expect(next.signalCode, state).toBeNull();

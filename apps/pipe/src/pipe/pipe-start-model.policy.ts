@@ -5,8 +5,8 @@ import { isPlainRecord, stringProperty } from "./pipe-child-seats.policy.ts";
  * ranks a requested model by the family word in its name (haiku, sonnet, opus, fable) and starts the session on the
  * caller's own model, saying nothing, whenever either name has none, as every gateway model's does. So the launcher
  * checks the model itself against the picker's own list, which Desktop hands every launch in `--managed-settings`,
- * and refuses a name the list does not hold with the list, as `set_session_model` does. It never rewrites a call:
- * what a session asked for is what Desktop reads, and the new session is launched on the listed id it names.
+ * and refuses a name the list does not hold with the list, as `set_session_model` does. A name that is a listed id in
+ * another letter case reaches Desktop as the listed id; any other call reaches it as the session wrote it.
  */
 
 /** The mode in which Desktop changes a session's model at another session's word without asking the user. */
@@ -123,10 +123,11 @@ function pickerModelsOf(args: readonly string[]): readonly string[] {
 /**
  * The listed id `asked` names, by the two comparisons Claude Desktop itself makes when it places a session's model
  * (`childModel` and `set_session_model` in its bundle): the name is on the list exactly as written, or it is a
- * listed id with a date after it (`claude-opus-5-5-20261001`), which Desktop takes for that id. Nothing else is a
- * listed model to Desktop: a family word (`opus`), another case (`Claude-Opus-5-5`), a short name (`gem-4-neon`)
- * or a form it once registered each start the session on the caller's model, with nothing said. So those are the
- * names refused, and no name is guessed at. A context-window tag is not part of the name: the list holds none.
+ * listed id with a date after it (`claude-opus-5-5-20261001`), which Desktop takes for that id. A name in another
+ * letter case (`Claude-Opus-5-5`) is the one listed id it can be, though Desktop has to be given that id. Nothing
+ * else is a listed model: a family word (`opus`), a short name (`gem-4-neon`) or a form Desktop once registered each
+ * start the session on the caller's model, with nothing said. So those are the names refused, and no name is guessed
+ * at. A context-window tag is not part of the name: the list holds none.
  * Nothing when the list does not hold the model; a launch that was given no list has nothing to check a name
  * against, so there every name is its own id, for Desktop to judge.
  */
@@ -136,7 +137,15 @@ function listedIdOf(asked: string, models: readonly string[]): string | undefine
     return plain;
   }
   const undated = plain.replace(DATE_TAG, "");
-  return models.find((model) => model.replace(DATE_TAG, "") === undated);
+  const written = models.find((model) => model.replace(DATE_TAG, "") === undated);
+  if (written !== undefined) {
+    return written;
+  }
+  const [only, ...others] = models.filter((model) => isSameModel(model, plain));
+  if (others.length > 0) {
+    return undefined;
+  }
+  return only;
 }
 
 /** The context-window tag a model's name ends with, such as `[1m]`; empty when it has none. */

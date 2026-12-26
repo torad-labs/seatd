@@ -7,11 +7,27 @@ import type { LaunchBindings } from "./acp-task-lifecycle.types.ts";
  * two speak is the adapter's (`adapters-v2/agy/agy-connection.service.ts`).
  */
 
-interface AgyOpening {
+/** What `agy` takes only as it starts: a change of any holds in the process the next message starts. */
+interface AgySettings {
+  readonly model?: string | undefined;
+  readonly effort?: string | undefined;
+  /** The folder it works in; the translator's own when none is given. */
+  readonly cwd?: string | undefined;
+  /** The other folders the session may work in. */
+  readonly folders?: readonly string[] | undefined;
+  /** The servers turned off: `agy` keeps its connection to one it was given until it ends. */
+  readonly serversOff?: readonly string[] | undefined;
+}
+
+interface AgyOpening extends AgySettings {
   /** The conversation to go on with; a new one when there is none, or `agy` does not know it. */
   readonly conversation: string | undefined;
-  readonly model: string | undefined;
-  readonly effort: string | undefined;
+}
+
+/** A file the person attached, as Desktop sends it. */
+interface AttachedFile {
+  readonly mediaType: string;
+  readonly base64: string;
 }
 
 type AgyOpened =
@@ -66,22 +82,49 @@ type AgyNews =
   /** `agy` waits for the person's answer to the questions of the call (`reply`, `refuse`). */
   | { readonly kind: "question"; readonly id: string; readonly call: JsonRecord }
   /** `agy` waits for no answer to that `ask` or `question` any more. */
-  | { readonly kind: "withdrawn"; readonly id: string };
+  | { readonly kind: "withdrawn"; readonly id: string }
+  /** Every call the subagent made is over: it goes on to its next step, or ended. */
+  | { readonly kind: "calls_over"; readonly subagent: string };
+
+/** Where a subagent runs: `agy` ends one from outside only with its process, and all else that runs. */
+interface SubagentPlace {
+  /** What else that process runs in the background, by the names `agy` gave it. */
+  readonly beside: readonly string[];
+  /** Whether that process is in a turn. */
+  readonly isInTurn: boolean;
+  /** The process no longer has the conversation: nothing said to `agy` reaches it. */
+  readonly isParked: boolean;
+}
 
 interface AgyConnection {
   open(opening: AgyOpening): Promise<AgyOpened>;
-  /** The folder of the images the person attached. */
-  readonly images: string;
-  /** Puts an image there for `agy` to read; answers with its path. */
-  saveImage(image: JsonRecord): string;
+  /** The folder of the files the person attached. */
+  readonly attached: string;
+  /** Puts a file there for `agy` to read; answers with its path. */
+  saveAttached(file: AttachedFile): string;
   /** Settled with the end of the turn the message goes in: a new one, or the one `agy` is in. */
   prompt(prompt: AgyPrompt): Promise<AgentAnswer>;
   /** Ends the turn `agy` is in, and nothing it left running in the background. */
   stop(): void;
-  /** Whether `agy` runs a subagent in that conversation, which then ends at its next step. */
+  /**
+   * Whether `agy` runs a subagent in that conversation, which then ends: at once with its process when that runs
+   * nothing else, and otherwise at its next step.
+   */
   stopSubagent(conversation: string): boolean;
+  /** Where the subagent of that conversation runs; nothing when `agy` runs none there. */
+  placeOfSubagent(conversation: string): SubagentPlace | undefined;
+  /**
+   * Ends the process that runs the subagent, with all it runs. The conversation goes on in the next one. `ended` is
+   * told each background command, by the name `agy` gave it, once it is seen to have ended.
+   */
+  endSubagentProcess(conversation: string, ended: (task: string) => void): void;
+  /**
+   * Has `agy` act on what the person did in Desktop, told to it as no words of theirs: in the turn it is in, or in one
+   * of its own when it is in none.
+   */
+  act(text: string): void;
   /** Holds from the next message on, whatever `agy` runs. It answers nothing: a change is never refused here. */
-  configure(settings: { readonly model?: string; readonly effort?: string }): void;
+  configure(settings: AgySettings): void;
   /** The session's instructions as they are now; `agy` is given what of them it does not hold. */
   instruct(brief: string | undefined): void;
   allow(ask: string): void;
@@ -110,4 +153,15 @@ interface AgyConnection {
   close(): void;
 }
 
-export type { AgentAnswer, AgyConnection, AgyContext, AgyNews, AgyOpened, AgyOpening, AgyPrompt };
+export type {
+  AgentAnswer,
+  AgyConnection,
+  AgyContext,
+  AgyNews,
+  AgyOpened,
+  AgyOpening,
+  AgyPrompt,
+  AgySettings,
+  AttachedFile,
+  SubagentPlace,
+};

@@ -28,7 +28,7 @@ const SESSION = "seated-1";
 /** An `agy` that answers whatever it is given. */
 const ANSWERS: FakeAgyPlan = { reply: "Understood." };
 /** An `agy` that is signed out: it opens no conversation. */
-const SIGNED_OUT: FakeAgyPlan = { refusal: "Authentication required" };
+const SIGNED_OUT: FakeAgyPlan = { isSignedOut: true };
 
 interface Bridge {
   readonly root: string;

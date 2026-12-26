@@ -1,4 +1,6 @@
+import { isAskedAgain, settingKeysOf } from "./pipe-asked-again.policy.ts";
 import {
+  type DesktopRequest,
   type InputKey,
   type RequestAnswer,
   resultOwnerOfFrame,
@@ -54,15 +56,66 @@ function rememberOnSuccess(ledger: Ledger, line: string, answer: RequestAnswer):
   ledger.desktopAsked.set(read.requestId, {
     ...read,
     line,
-    onAccepted: (): void => {
-      open?.onAccepted?.();
-      answer.accept();
+    onAccepted: (folder?: string): void => {
+      open?.onAccepted?.(folder);
+      answer.accept(folder);
     },
     onRefused: (): void => {
       open?.onRefused?.();
       answer.refuse?.();
     },
+    onAskedAgain: (): void => {
+      open?.onAskedAgain?.();
+      answer.askedAgain?.();
+    },
   });
+}
+
+/** The program took `taken`: what was asked before it to set the same thing, and is still open, is an older word. */
+function overtakeEarlier(ledger: Ledger, taken: DesktopRequest): void {
+  const keys = settingKeysOf(taken.line ?? "");
+  if (keys.length === 0) {
+    return;
+  }
+  for (const [requestId, open] of ledger.desktopAsked) {
+    if (open === taken) {
+      return;
+    }
+    if (settingKeysOf(open.line ?? "").some((key) => keys.includes(key))) {
+      ledger.desktopAsked.set(requestId, { ...open, isOvertaken: true });
+    }
+  }
+}
+
+/**
+ * The line to ask the next program when this one stops without answering `request`. None for a request the next one
+ * cannot answer as well, one whose id another shared, since no answer could be told to be its own, and one a later
+ * request overtook.
+ */
+function lineAskedAgain({ line, isIdShared, isOvertaken }: DesktopRequest): string | undefined {
+  if (line === undefined || isIdShared === true || isOvertaken === true || !isAskedAgain(line)) {
+    return undefined;
+  }
+  return line;
+}
+
+function owesAskedAgain(ledger: Ledger): boolean {
+  return [...ledger.desktopAsked.values()].some((request) => lineAskedAgain(request) !== undefined);
+}
+
+/** Moves what the next program is asked again from `left` to `next`, and answers its lines in the order asked. */
+function moveAskedAgain(left: Ledger, next: Ledger): readonly string[] {
+  const lines: string[] = [];
+  for (const [requestId, request] of left.desktopAsked) {
+    const line = lineAskedAgain(request);
+    if (line !== undefined) {
+      left.desktopAsked.delete(requestId);
+      next.desktopAsked.set(requestId, request);
+      request.onAskedAgain?.();
+      lines.push(line);
+    }
+  }
+  return lines;
 }
 
 /**
@@ -189,9 +242,12 @@ function forgetReplayedTurn(ledger: Ledger): boolean {
 /** The program's answer to Desktop. True when it gave back a message, which then keeps no turn open. */
 function readResponse(ledger: Ledger, read: Extract<SeatLine, { readonly kind: "response" }>): boolean {
   const asked = ledger.desktopAsked.get(read.requestId);
+  if (asked !== undefined && read.isSuccess === true) {
+    overtakeEarlier(ledger, asked);
+  }
   ledger.desktopAsked.delete(read.requestId);
   if (read.isSuccess === true) {
-    asked?.onAccepted?.();
+    asked?.onAccepted?.(read.folder);
   } else if (read.isSuccess === false) {
     asked?.onRefused?.();
   }
@@ -234,4 +290,4 @@ function readOutput(ledger: Ledger, frame: SeatFrame, read: SeatLine, echoes: Se
   return false;
 }
 
-export { forgetReplayedTurn, noteAsked, readOutput, rememberOnSuccess };
+export { forgetReplayedTurn, moveAskedAgain, noteAsked, owesAskedAgain, readOutput, rememberOnSuccess };

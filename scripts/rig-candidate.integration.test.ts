@@ -9,10 +9,6 @@ const rig = `#!/usr/bin/env bash
 set -eu
 case "$OUTCOME" in
   queued) echo queued ;;
-  fail) echo 'pre-review passed'; exit 23 ;;
-  dirty) echo 'pre-review passed'; echo changed > "$CANDIDATE/change" ;;
-  moved) echo 'pre-review passed'; git -C "$CANDIDATE" checkout -q main ;;
-  ready) echo 'pre-review passed' ;;
   *)
     count=\${!#}
     for ((i=1; i<=count; i++)); do
@@ -25,9 +21,8 @@ case "$OUTCOME" in
 esac
 `;
 
-async function gate(
+async function sweep(
   outcome: string,
-  name = "pre-review",
 ): Promise<{ exit: number; stdout: string; stderr: string; sha: string }> {
   const pin = await Bun.file(`${scripts}../.tool-versions`).text();
   return await withTree({ "bin/rig": rig, ".tool-versions": pin }, async (cwd) => {
@@ -46,29 +41,16 @@ async function gate(
         ["CANDIDATE", cwd],
       ]),
     };
-    const result = await runToEnd(["bash", `${scripts}${name}-rig.sh`], { cwd, env });
+    const result = await runToEnd(["bash", `${scripts}sweep-acp-model-rig.sh`], { cwd, env });
     return { ...result, sha };
   });
 }
 
-test("only a clean, current candidate gets a review handoff with the checked SHA", async () => {
-  const clean = await gate("ready");
-  expect(clean.exit, clean.stdout + clean.stderr).toBe(0);
-  expect(clean.stdout).toContain(`Ready for independent review: pre-review passed on ${clean.sha}`);
-  const invalid = await Promise.all(["queued", "fail", "dirty", "moved"].map((outcome) => gate(outcome)));
-  for (const result of invalid) {
-    expect(result.exit, result.stdout + result.stderr).not.toBe(0);
-    expect(result.stdout).not.toContain("Ready for independent review");
-  }
-});
-
 test("twenty distinct seed results and successful workers are both necessary for a sweep", async () => {
-  const run = await gate("complete", "sweep-acp-model");
+  const run = await sweep("complete");
   expect(run.exit, run.stdout + run.stderr).toBe(0);
   expect(run.stdout).toContain(`Session model sweep passed on ${run.sha}`);
-  const invalid = await Promise.all(
-    ["repeated", "lost", "queued"].map((outcome) => gate(outcome, "sweep-acp-model")),
-  );
+  const invalid = await Promise.all(["repeated", "lost", "queued"].map((outcome) => sweep(outcome)));
   for (const result of invalid) {
     expect(result.exit, result.stdout + result.stderr).not.toBe(0);
     expect(result.stdout).not.toContain("Session model sweep passed");

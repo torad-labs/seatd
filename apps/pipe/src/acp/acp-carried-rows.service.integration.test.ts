@@ -15,6 +15,7 @@ import {
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { inReconnectScene, OPEN_CALL } from "./_acp-reconnect-scene.ts";
+import { cameTo } from "./_acp-stop-outcome.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import { launchIdentityOf } from "./acp-launch-identity.policy.ts";
 
@@ -51,8 +52,8 @@ test(
         expect(listedNow(scene)).toContain(later.row);
         expect(endsOf(scene, row)).toEqual([]);
 
-        expect(await scene.stop(row)).toMatchObject({ response: { subtype: "success" } });
-        // Success was said of an exit already seen, and of that command's alone.
+        expect(await scene.stop(row)).toMatchObject(cameTo("stopped"));
+        // The Stop was said to have ended it of an exit already seen, and of that command's alone.
         expect(isProcessRunning(shell.pid)).toBe(false);
         await shell.exited;
         expect(shell.signalCode).toBe("SIGTERM");
@@ -64,14 +65,14 @@ test(
         expect(listedNow(scene)).not.toContain(row);
         expect(listedNow(scene)).toContain(later.row);
         // The row is over: a second Stop of it finds no task, and still reaches nothing.
-        expect(await scene.stop(row, "stop-again")).toMatchObject({ response: { subtype: "error" } });
+        expect(await scene.stop(row, "stop-again")).toMatchObject(cameTo("not_found"));
         // Nor does the id the two commands share name either of them: a Stop is of a row, never of a call or task.
-        expect(await scene.stop(TASK, "stop-by-name")).toMatchObject({ response: { subtype: "error" } });
+        expect(await scene.stop(TASK, "stop-by-name")).toMatchObject(cameTo("not_found"));
         expect(endsOf(scene, row)).toHaveLength(1);
         expect(endsOf(scene, later.row)).toEqual([]);
         expect(isProcessRunning(later.shell.pid)).toBe(true);
 
-        expect(await scene.stop(later.row)).toMatchObject({ response: { subtype: "success" } });
+        expect(await scene.stop(later.row)).toMatchObject(cameTo("stopped"));
         await later.shell.exited;
         expect(later.shell.signalCode).toBe("SIGTERM");
       } finally {
@@ -114,12 +115,7 @@ test(
         expect(rowsShownFor(scene, TASK)).toEqual([row, row]);
         expect(listedNow(scene)).toContain(row);
 
-        expect(await scene.stop(row)).toMatchObject({
-          response: {
-            subtype: "error",
-            error: "stop_task: unknown, record from an older build, so nothing was stopped",
-          },
-        });
+        expect(await scene.stop(row)).toMatchObject(cameTo("unversioned"));
         expect(isProcessRunning(shell.pid)).toBe(true);
         expect(endsOf(scene, row)).toEqual([]);
         expect(listedNow(scene)).toContain(row);

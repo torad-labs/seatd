@@ -1,4 +1,4 @@
-import { CONTROL_VARIABLE, FAKE_AGY_PROGRAM } from "./_acp-fake-agy.adapter.ts";
+import { CONTROL_VARIABLE, FAKE_AGY_PROGRAM, STALLS } from "./_acp-fake-agy.adapter.ts";
 import type { FakeAgyCue, FakeAgyPlan } from "./_acp-fake-agy-wire.adapter.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
@@ -38,6 +38,16 @@ async function layFakeAgy(root: string, plan: FakeAgyPlan): Promise<string> {
   );
   Bun.spawnSync(["/bin/chmod", "700", agy]);
   return agy;
+}
+
+/** The password store leaves the next `times` that `agy` asks it without an answer. */
+async function stallStore(root: string, times: number): Promise<void> {
+  await Bun.write(`${controlOf(root)}/${STALLS}`, String(times));
+}
+
+/** How many `agy` processes started from the folder found no account. */
+async function signedOutIn(root: string): Promise<number> {
+  return (await agyLogIn(root)).filter((entry) => entry.event === "found no account").length;
 }
 
 async function cueOf(port: number, cue: FakeAgyCue): Promise<JsonRecord> {
@@ -139,4 +149,14 @@ async function messagesGivenIn(root: string): Promise<readonly GivenMessage[]> {
 }
 
 export type { FakeAgy, GivenMessage };
-export { agyLogIn, agysIn, agysStartedIn, hasAgyDone, layFakeAgy, messagesGivenIn, removeAgyFolder };
+export {
+  agyLogIn,
+  agysIn,
+  agysStartedIn,
+  hasAgyDone,
+  layFakeAgy,
+  messagesGivenIn,
+  removeAgyFolder,
+  signedOutIn,
+  stallStore,
+};

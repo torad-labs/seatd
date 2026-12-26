@@ -12,6 +12,7 @@ import {
 import { ownGroup } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, endOwned, waitFor } from "./_acp-owned-processes.ts";
 import { inReconnectScene, type ReconnectScene } from "./_acp-reconnect-scene.ts";
+import { cameTo } from "./_acp-stop-outcome.ts";
 import { untilGroupGone } from "./_acp-unreaped-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
@@ -76,7 +77,7 @@ test(
       const started: End[] = [];
       try {
         const { old, row, kill, reply } = await stoppedPending(scene, started);
-        expect(reply).toMatchObject({ response: { subtype: "error" } });
+        expect(reply).toMatchObject(cameTo("pending"));
         expect(listedNow(scene)).toContain(row);
         scene.transcriptSays({
           kind: "wakeup_message",
@@ -122,7 +123,7 @@ test(
         await lose(scene, old);
         await reopened(scene);
         // The signal was sent before the handoff: this Stop joins it, and sends nothing more.
-        expect(await scene.stop(row, "stop-again")).toMatchObject({ response: { subtype: "error" } });
+        expect(await scene.stop(row, "stop-again")).toMatchObject(cameTo("pending"));
         await kill();
         await waitUntil(() => endsOf(scene, row).length > 0, "the row's end");
         expect(endsOf(scene, row).map((line) => [line.status, line.summary])).toEqual([
@@ -143,7 +144,7 @@ test(
       const started: End[] = [];
       try {
         const { old, row, kill, reply } = await stoppedPending(scene, started);
-        expect(reply).toMatchObject({ response: { subtype: "error" } });
+        expect(reply).toMatchObject(cameTo("pending"));
         await recordedStop(scene, old, row, "signalled");
         await lose(scene, old);
         await kill();

@@ -146,3 +146,26 @@ test("what an agy that died had left running is not waited for in the next one",
   expect(held.reply).toEqual(GOES_ON);
   expect(JSON.stringify((await agy.hook("PreInvocation")).reply)).not.toContain(SERVER);
 });
+
+test("a subagent's calls are told to be over as it takes its next step, ends, or is lost with agy, and not as it calls", async () => {
+  const agy = new AgyWorld();
+  const oversOf = (): readonly string[] =>
+    agy.events.flatMap((event) => {
+      if (event.kind === "calls_over") {
+        return [event.subagent];
+      }
+      return [];
+    });
+  await agy.pipe.open(undefined);
+  agy.give("ask two helpers");
+  await agy.hook("PreToolUse", { conversation: CHILD, call: LATER, step: 1 });
+  await agy.hook("PreToolUse", { conversation: HELPER, call: { ...LATER, id: "call-3" }, step: 1 });
+  expect(oversOf()).toEqual([]);
+  await agy.hook("PreInvocation", { conversation: CHILD });
+  expect(oversOf()).toEqual([CHILD]);
+  await agy.hook("Stop", { conversation: CHILD, isIdle: true });
+  expect(oversOf()).toEqual([CHILD, CHILD]);
+  agy.programs[0]?.close();
+  await settled();
+  expect(oversOf()).toEqual([CHILD, CHILD, HELPER]);
+});

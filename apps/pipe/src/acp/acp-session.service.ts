@@ -10,6 +10,7 @@ import { fromClient, readAgyInput } from "./acp-input-admission.service.ts";
 import { sessionInteractionTrace } from "./acp-interaction.service.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { leftOutLaunchServerLines } from "./acp-mcp.policy.ts";
+import { EMPTY_SHARE } from "./acp-mcp-share.policy.ts";
 import { ownedSchedulesOf } from "./acp-owned-schedule-mcp.service.ts";
 import type { PeerDelivery, PeerWireMessage } from "./acp-peer.types.ts";
 import { peerUserLine } from "./acp-peer-wire.policy.ts";
@@ -147,6 +148,9 @@ function createAcpSessionState(
   return {
     ...createSessionCollections(),
     deps,
+    cwd: deps.cwd,
+    addedFolders: [],
+    mcpShare: deps.mcpShare ?? EMPTY_SHARE,
     handedServers: [],
     desktopPrompt: undefined,
     modelIds: undefined,

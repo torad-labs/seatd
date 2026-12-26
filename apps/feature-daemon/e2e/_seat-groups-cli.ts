@@ -219,7 +219,7 @@ async function cpuUsageUsec(folder: string): Promise<number> {
 
 /**
  * A slice's IO weight: the kernel's `io.weight`, else, on a kernel built without iocost and BFQ, which has no such file
- * (Docker's machine on a Mac, where the pre-push check runs), the weight systemd holds for the slice and would apply.
+ * (Docker's machine on a Mac, where scripts/remote-check.sh may run), the weight systemd holds for the slice and would apply.
  */
 async function ioWeightOf(folder: string): Promise<string> {
   if (await Bun.file(`${folder}/io.weight`).exists()) {

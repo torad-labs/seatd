@@ -148,15 +148,31 @@ test("a call that came without its input is refused, with no card to approve, an
   });
 });
 
-test("during /clear a retry waits for the same answer and a distinct request is answered separately", async () => {
-  const session = await openDesktop();
-  await session.onClient(user("c-1", "/clear"));
-  const second = await session.onClient(user("c-2", "/clear"));
-  expect(second.actions).toEqual([]);
-  expect(parseFrames(second.frames)[0]?.user_message_uuid).toBe("c-2");
-  expect(await session.onClient(user("c-1", "/clear"))).toMatchObject({ frames: [], actions: [] });
-  const frames = parseFrames((await session.close()).frames);
-  expect(frames.map((frame) => frame.user_message_uuid)).toEqual(["c-1"]);
+test("a /clear asked while one is under way joins it, and each gets the answer of that one under its own id", async () => {
+  for (const end of ["cleared", "closed"]) {
+    const session = await openDesktop();
+    const clear = requireAction((await session.onClient(user("c-1", "/clear"))).actions);
+    for (const id of ["c-2", "c-1", "c-2"]) {
+      expect(await session.onClient(user(id, "/clear")), end).toMatchObject({ frames: [], actions: [] });
+    }
+    let output: TranslatorOutput;
+    if (end === "cleared") {
+      const receipt = { sender: "desktop", id: clear.id, generation: 1, seq: 1, outcome: "applied" } as const;
+      await session.onStream({ kind: "outcome", child: 1, seq: 1, at: 1, receipt });
+      output = await session.replace(2, DESKTOP_FULL_CATALOG);
+    } else {
+      output = await session.close();
+    }
+    const results = parseFrames(output.frames).filter((frame) => frame.type === "result");
+    expect(
+      results.map((frame) => [frame.user_message_uuid, frame.subtype === "success"]),
+      end,
+    ).toEqual([
+      ["c-1", end === "cleared"],
+      ["c-2", end === "cleared"],
+    ]);
+    await session.close();
+  }
 });
 
 test("what did not go through is answered under its own id, or said in the transcript when it has none", async () => {

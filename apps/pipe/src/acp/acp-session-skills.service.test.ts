@@ -47,7 +47,7 @@ test("a skill typed beside attachments expands where it was typed, and they keep
   await userTurnIn(world, userLine("u-1", [IMAGE, document, { type: "text", text: "/deploy prod" }]));
   await finishSkills(world);
   expect(blocksOfPrompt(promptCallsOf(agy)[0])).toEqual([
-    { type: "text", text: expect.stringContaining("/images/1.png") },
+    { type: "text", text: expect.stringContaining("/attached/1.jpeg") },
     { type: "text", text: expect.stringContaining("[Attached document]\nRelease notes") },
     { type: "text", text: DEPLOY_EXPANSION },
   ]);

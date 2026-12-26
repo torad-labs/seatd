@@ -14,6 +14,8 @@ function createSessionCollections(): Pick<
   | "sdkManifests"
   | "relayedListings"
   | "relayedInitializes"
+  | "places"
+  | "serversOff"
 > {
   return {
     pendingPermissions: createOpenCards(),
@@ -25,6 +27,8 @@ function createSessionCollections(): Pick<
     sdkManifests: new Map(),
     relayedListings: new Map(),
     relayedInitializes: new Map(),
+    places: {},
+    serversOff: new Set(),
   };
 }
 

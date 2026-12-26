@@ -1,6 +1,6 @@
 import type { TurnUsage } from "../../acp/acp.types.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
-import type { AgyContext } from "../../acp/agy-connection.types.ts";
+import type { AgyContext, AgySettings } from "../../acp/agy-connection.types.ts";
 import type { AgyWord } from "./agy-words.policy.ts";
 
 /*
@@ -30,11 +30,6 @@ interface AgyHookRun {
   /** Settled once `agy` waits for this run no more, answered or not. */
   readonly gone: Promise<void>;
   answer(reply: JsonRecord): void;
-}
-
-interface AgySettings {
-  readonly model?: string | undefined;
-  readonly effort?: string | undefined;
 }
 
 interface AgyMessage {
@@ -84,6 +79,8 @@ type AgyEvent =
   | { readonly kind: "ask"; readonly call: AgyCall; readonly subagent: string | undefined }
   /** `agy` waits for no leave to run the call any more, and nobody gave it. */
   | { readonly kind: "withdrawn"; readonly id: string }
+  /** Every call the subagent made is over: it goes on to its next step, or ended. */
+  | { readonly kind: "calls_over"; readonly subagent: string }
   /** What the newest model call held, which is how full the conversation is. */
   | { readonly kind: "usage"; readonly usage: TurnUsage };
 
@@ -106,6 +103,8 @@ interface AgyPipeDeps {
     readonly settings: AgySettings;
     onLine(line: string): void;
   }): AgyProgram;
+  /** Has the next `agy` read the password store again; false when none had given up on it. */
+  retryPasswordStore(): Promise<boolean>;
   /** Reads what the transcript holds by now, each step given to `step` before this resolves. */
   readTranscript(): Promise<void>;
   /** Ends the commands of the calls the turn waits on, and none left in the background. */
@@ -136,5 +135,4 @@ export type {
   AgyMessageAnswer,
   AgyPipeDeps,
   AgyProgram,
-  AgySettings,
 };

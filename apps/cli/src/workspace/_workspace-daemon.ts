@@ -1,10 +1,16 @@
 import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import {
+  readSubscribeEventsFilter,
+  type SubscribeEventsFilter,
+  writeSubscribeEventsFilter,
+} from "@seatd/protocol/subscribe-events-filter";
 import { parseWorkspaceEdit } from "@seatd/protocol/verb-workspace";
 import type { Workspace } from "@seatd/protocol/workspace.types";
 import { editWorkspace } from "@seatd/protocol/workspace-edit";
 import { fieldsOf, textOf } from "../session/_stand-in-wire.ts";
+import { statusReply } from "./_workspace-status-reply.ts";
 
 const TOKEN_LENGTH = 64;
 const ACCEPTED: JsonValue = { ok: true, result: {} };
@@ -33,6 +39,8 @@ interface Peer {
   readonly socket: Bun.Socket<undefined>;
   seat: string | undefined;
   isScoped: boolean;
+  /** What the peer's `subscribe-events` stream asked for beside its scope. */
+  filter: SubscribeEventsFilter | undefined;
 }
 function send(peer: Peer, payload: JsonValue): void {
   const frame = encodeFrame(payload);
@@ -55,46 +63,6 @@ function paint(peer: Peer): void {
     viewportInput: { col: 0, row: 0, mouseEncoding: "sgr" },
     // The client associates the acknowledged local viewport generation with this event.
   });
-}
-/**
- * A status reply whose activity says `assessed` the way the daemon does: the evidence carries the assessed word,
- * and protocol 1's `state` reports an unknown assessment as working.
- */
-function status(seat: string, assessed: string | undefined): JsonValue {
-  let activity: JsonValue = null;
-  if (assessed !== undefined) {
-    let state = assessed;
-    if (assessed === "unknown") {
-      state = "working";
-    }
-    const evidence = {
-      state: assessed,
-      reason: "the test said so",
-      coverage: "tree",
-      sampledAt: Date.now(),
-      processCount: 1,
-      cpuDeltaTicks: null,
-      terminalInputCount: 0,
-      uncertainties: [],
-    };
-    activity = { state, source: "process", observedAt: Date.now(), lastOutputAt: null, evidence };
-  }
-  return {
-    ok: true,
-    result: {
-      seat,
-      activity,
-      process: { pid: 1, hasExited: false, exitCode: null, signal: null },
-      processSource: "process",
-      screen: null,
-      screenSource: "none",
-      episode: null,
-      episodeSource: "none",
-      declaration: null,
-      declarationSource: "none",
-      lastAssistant: { text: "", source: "none" },
-    },
-  };
 }
 /**
  * A multi-connection socket edge with ordered status/edit replies that can share one read. It offers
@@ -122,7 +90,13 @@ class WorkspaceDaemon implements Disposable {
     socket: {
       binaryType: "uint8array",
       open: (socket: Bun.Socket<undefined>): void => {
-        this.peers.set(socket, { socket, decoder: new FrameDecoder(), seat: undefined, isScoped: false });
+        this.peers.set(socket, {
+          socket,
+          decoder: new FrameDecoder(),
+          seat: undefined,
+          isScoped: false,
+          filter: undefined,
+        });
       },
       data: (socket: Bun.Socket<undefined>, bytes: Uint8Array): void => {
         const peer = this.peers.get(socket);
@@ -176,10 +150,12 @@ class WorkspaceDaemon implements Disposable {
   get scopedStreams(): number {
     return [...this.peers.values()].filter((peer) => peer.isScoped).length;
   }
-  /** Sends one scoped event to every `subscribe-events` stream. */
+  /** Sends one scoped event to every `subscribe-events` stream that wants its kind, a `diverged` one to each. */
   publish(event: JsonObject): void {
     for (const peer of this.peers.values()) {
-      if (peer.isScoped) {
+      const kinds: readonly string[] | undefined = peer.filter?.kinds;
+      const isWanted = event.event === "diverged" || kinds?.includes(textOf(event.event)) !== false;
+      if (peer.isScoped && isWanted) {
         send(peer, { type: "event", ...event });
       }
     }
@@ -218,11 +194,11 @@ class WorkspaceDaemon implements Disposable {
         send(peer, { ok: true, result: { workspace: snapshot(this.workspace) } });
         break;
       case "subscribeEvents":
-        this.subscribe(peer);
+        this.subscribe(peer, args);
         break;
       case "status": {
         const seat = textOf(args.seat);
-        const reply = (): void => send(peer, status(seat, this.activities.get(seat)));
+        const reply = (): void => send(peer, statusReply(seat, this.activities.get(seat)));
         if (this.state.shouldHoldStatuses) {
           this.heldStatuses.push(reply);
         } else {
@@ -245,7 +221,7 @@ class WorkspaceDaemon implements Disposable {
         send(peer, { ok: false, error: "MALFORMED", reason: "unsupported test request" });
     }
   }
-  private subscribe(peer: Peer): void {
+  private subscribe(peer: Peer, args: JsonObject): void {
     if (this.state.subscribes === "disconnect") {
       this.state.subscribes = "answer";
       peer.socket.end();
@@ -255,9 +231,17 @@ class WorkspaceDaemon implements Disposable {
       send(peer, { ok: false, error: "BACKEND_DENIED", reason: "scoped observer limit reached" });
       return;
     }
+    const filter = readSubscribeEventsFilter(args, "subscribeEvents");
+    if (!filter.ok) {
+      throw new Error(filter.error.reason);
+    }
     const reply = (): void => {
       peer.isScoped = true;
-      send(peer, { ok: true, result: { subscribed: true, scope: "all" } });
+      peer.filter = filter.value;
+      send(peer, {
+        ok: true,
+        result: { subscribed: true, scope: "all", ...writeSubscribeEventsFilter(filter.value) },
+      });
     };
     if (this.state.subscribes === "hold") {
       this.heldSubscribes.push(reply);

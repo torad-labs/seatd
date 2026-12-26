@@ -4,12 +4,14 @@ import type { CodexRoster } from "./codex.types.ts";
 
 /*
  * Pure protocol translation between Claude Desktop stream-json and `codex app-server` v2: model naming
- * (`claude-oai--6.2-sol` <-> `gpt-6.2-sol`) and `model/list` roster parsing. How Codex's steps are drawn is
- * `codex-items.policy.ts`.
+ * (`claude-oai--6.2-sol` <-> `gpt-6.2-sol`), `model/list` roster parsing and the code a request is refused with. How
+ * Codex's steps are drawn is `codex-items.policy.ts`.
  */
 
 const CODEX_MODEL_PREFIX = "claude-oai--";
 const CODEX_DEFAULT_CONTEXT_WINDOW = 272_000;
+/** What the session refuses a JSON-RPC request with. */
+const JSON_RPC_INTERNAL_ERROR = -32_603;
 const MODEL_TIER_SUFFIX = /\[\d+[mk]\]$/iu;
 const GPT_PREFIX = /^gpt-/iu;
 const LEADING_DIGIT = /^\d/u;
@@ -93,5 +95,6 @@ export {
   CODEX_MODEL_PREFIX,
   codexRosterOf,
   desktopCodexModelOf,
+  JSON_RPC_INTERNAL_ERROR,
   upstreamCodexModelOf,
 };

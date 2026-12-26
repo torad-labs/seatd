@@ -11,13 +11,18 @@ interface ActionDriver {
   activity(): DrainState;
   /** Whether what comes after this action waits until the program is known to have taken it. */
   holdsLane?(action: PipeAction): boolean;
+  /** Whether the program is known to have asked this prompt, open or over, and to have asked for nothing secret in it. */
+  asksNoSecret?(prompt: string): boolean;
   actuate(action: PipeAction): Promise<{
     outcome: "applied" | "entered" | "refused" | "uncertain";
     detail?: string;
     failure?: NonNullable<ActionReceipt["failure"]>;
   }>;
 }
-type ActionReply = ActionReceipt | { readonly error: "forbidden" | "invalid" | "missing" | "unavailable" };
+/** `busy`: a line at the boundary cannot wait behind the action that holds the lane, so its sender offers it again. */
+type ActionReply =
+  | ActionReceipt
+  | { readonly error: "busy" | "forbidden" | "invalid" | "missing" | "unavailable" };
 interface DaemonBridge {
   pipeInput(request: JsonValue): ActionReply;
   /** The caller already owns the relay. Do not enqueue behind another writer. */

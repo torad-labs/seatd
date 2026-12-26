@@ -19,8 +19,10 @@ interface FakeAgyPlan {
   readonly failure?: string;
   /** It reads none of the messages it is given, and says nothing of them. */
   readonly isStuck?: boolean;
-  /** Why it opens no conversation, as when it is signed out. */
+  /** Why it opens no conversation. */
   readonly refusal?: string;
+  /** The person has no account, which it finds out from a password store that answers. */
+  readonly isSignedOut?: boolean;
   /** It starts and never says that it is ready. */
   readonly isMute?: boolean;
   /** It ignores SIGTERM and goes on after its input ended: only a kill ends it. */
@@ -75,6 +77,8 @@ type FakeAgyCue =
     }
   /** The subagent takes its next step, or says once more that it ended. */
   | { readonly cue: "subagentStep"; readonly conversation: string }
+  /** `agy`'s own tool killed the subagent: it takes no step again, and runs no hook of its end. */
+  | { readonly cue: "subagentKilled"; readonly conversation: string }
   /** Its backend drops the call it makes, so that it gives the turn up and ends. */
   | { readonly cue: "giveUp"; readonly message: string; readonly canRetry: boolean }
   | { readonly cue: "exit"; readonly code: number };

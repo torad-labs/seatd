@@ -58,6 +58,7 @@ type SwitchOpenTurn = Pick<
   | "onceRead"
   | "waitUntilIdle"
   | "waitUntilStill"
+  | "askedAgain"
   | "payOwed"
   | "untilOutputRead"
   | "untilAnswersRead"
@@ -147,6 +148,8 @@ interface SwitchState {
   readonly modes: ModeWatch;
   /** The folders of the permissions write kept for replay, bound when it was taken (`pipe-permission-replay`). */
   folderBinding?: FolderBinding | undefined;
+  /** Each folder Desktop added to the session, and its real place when a program took it. */
+  readonly addedPlaces: Map<string, string | undefined>;
   readonly firstLaunchSuffix: readonly string[];
   isNoSessionSaid: boolean;
   failedExit: ChildExit | undefined;

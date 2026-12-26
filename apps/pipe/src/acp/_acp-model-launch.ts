@@ -1,11 +1,11 @@
-import { createFakeAgy, type FakeAgy } from "./_acp-fake-connection.ts";
+import { asideAgy, createFakeAgy, type FakeAgy } from "./_acp-fake-connection.ts";
 import { ENDED, START_FAILURE } from "./_acp-model-answers.ts";
 import { answerChange, answerOpen, dropUnofferedEffort, startingHeld } from "./_acp-model-config.ts";
 import type { HeldOpen, Launch, LaunchWorld, OpenPrompt } from "./_acp-model-launch.types.ts";
 import { noteReply, readUnread, readUnreadAtClose } from "./_acp-model-questions.ts";
 import { forgetUnread, noteTaken } from "./_acp-model-reads.ts";
 import { endingOf, promptMessagesOf } from "./_acp-model-trace.ts";
-import type { AcpSessionDeps, AgentAnswer, AgyConnection, JsonRecord } from "./acp.types.ts";
+import type { AcpSessionDeps, AgentAnswer, JsonRecord } from "./acp.types.ts";
 
 /*
  * Each launch of `agy` in the session model. A prompt given while it runs one joins that turn, and all the prompts of a
@@ -167,7 +167,11 @@ function launchAgy(world: LaunchWorld): FakeAgy {
 }
 
 function startAgyIn(world: LaunchWorld): AcpSessionDeps["startAgy"] {
-  return (): { readonly connection: AgyConnection | undefined; readonly reason: string } => {
+  return ({ isAside }: Parameters<AcpSessionDeps["startAgy"]>[0]) => {
+    // One asked aside answers at once, and is no part of the session's own run.
+    if (isAside === true) {
+      return { connection: asideAgy("Said aside").connection, reason: "" };
+    }
     if (!world.canStart) {
       world.trace.push({ kind: "start_failed" });
       return { connection: undefined, reason: START_FAILURE };

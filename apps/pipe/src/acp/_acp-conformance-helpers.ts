@@ -12,71 +12,48 @@ import type { OwnMcpServer } from "./acp-mcp-status.types.ts";
 /** A server `agy` has of its own, which a session given it can be asked to reconnect. */
 const OWN_SERVER: OwnMcpServer = { name: "qown", transport: "http", isDisabled: false };
 
-/** The requests about connectors and folders: `sdkServer` is the one of Desktop's own the session has, if any. */
-function placeBodyOf(subtype: string, sdkServer: string | undefined): JsonRecord | undefined {
-  const serverName = sdkServer ?? OWN_SERVER.name;
-  if (subtype === "mcp_set_servers") {
-    const names = [sdkServer ?? []].flat();
-    return { subtype, servers: Object.fromEntries(names.map((name) => [name, { type: "sdk", name }])) };
-  }
-  if (subtype === "mcp_reconnect") {
-    return { subtype, serverName };
-  }
-  if (subtype === "mcp_toggle") {
-    return { subtype, serverName, enabled: true };
-  }
-  if (subtype === "set_cwd") {
-    return { subtype, path: "/workspace/other" };
-  }
-  return undefined;
+interface RequestNames {
+  readonly model?: string;
+  readonly taskId?: string;
+  /** The server of Desktop's own the session has, if any. */
+  readonly sdkServer?: string;
 }
 
-function requestBodyForSubtype(
-  subtype: string,
-  options?: { readonly model?: string; readonly taskId?: string; readonly sdkServer?: string },
-): JsonRecord {
-  if (subtype === "set_model") {
-    return { subtype, model: options?.model ?? "claude-antigravity--gem-4-argon" };
-  }
-  if (subtype === "set_permission_mode") {
-    return { subtype, mode: "acceptEdits" };
-  }
-  if (subtype === "cancel_async_message") {
-    return wireObject([
-      ["subtype", subtype],
-      ["message_uuid", "msg-none"],
-    ]);
-  }
-  if (subtype === "stop_task") {
-    return wireObject([
-      ["subtype", subtype],
-      ["task_id", options?.taskId ?? "task-live-1"],
-    ]);
-  }
-  if (subtype === "update_queued_message") {
-    return wireObject([
-      ["subtype", subtype],
-      ["message_uuid", "msg-none"],
-      ["priority", "now"],
-    ]);
-  }
-  if (subtype === "background_tasks") {
-    return wireObject([
-      ["subtype", subtype],
-      ["tool_use_id", "toolu-none"],
-    ]);
-  }
-  if (subtype === "set_message_waiting") {
-    return { subtype, waiting: true };
-  }
-  if (subtype === "rename_session") {
-    return { subtype, title: "Conformance Check" };
-  }
-  if (subtype === "apply_flag_settings") {
+/** What a request of each subtype carries besides it; a subtype not here carries nothing. */
+function requestFieldsBySubtype(names: RequestNames): ReadonlyMap<string, JsonRecord> {
+  const serverName = names.sdkServer ?? OWN_SERVER.name;
+  const servers = [names.sdkServer ?? []].flat().map((name) => [name, { type: "sdk", name }]);
+  return new Map<string, JsonRecord>([
+    ["set_model", { model: names.model ?? "claude-antigravity--gem-4-argon" }],
+    ["set_permission_mode", { mode: "acceptEdits" }],
+    ["cancel_async_message", wireObject([["message_uuid", "msg-none"]])],
+    ["stop_task", wireObject([["task_id", names.taskId ?? "task-live-1"]])],
+    ["get_task_output", wireObject([["task_id", names.taskId ?? "task-live-1"]])],
+    [
+      "update_queued_message",
+      wireObject([
+        ["message_uuid", "msg-none"],
+        ["priority", "now"],
+      ]),
+    ],
+    ["background_tasks", wireObject([["tool_use_id", "toolu-none"]])],
+    ["set_message_waiting", { waiting: true }],
+    ["rename_session", { title: "Conformance Check" }],
+    ["rewind_conversation", wireObject([["target_message_uuid", "msg-none"]])],
+    ["side_question", { question: "What runs now?" }],
+    ["generate_session_title", { description: "Check the wire" }],
+    ["mcp_set_servers", { servers: Object.fromEntries(servers) }],
+    ["mcp_reconnect", { serverName }],
+    ["mcp_toggle", { serverName, enabled: true }],
+    ["add_directory", wireObject([["mount_path", "/workspace/added"]])],
+    ["set_cwd", { path: "/workspace/other" }],
     // As Desktop pushes an effort: with the session's Ultracode setting beside it.
-    return { subtype, settings: { effortLevel: "high", ultracode: false } };
-  }
-  return placeBodyOf(subtype, options?.sdkServer) ?? { subtype };
+    ["apply_flag_settings", { settings: { effortLevel: "high", ultracode: false } }],
+  ]);
+}
+
+function requestBodyForSubtype(subtype: string, names: RequestNames = {}): JsonRecord {
+  return { subtype, ...requestFieldsBySubtype(names).get(subtype) };
 }
 
 function frameSummaryOf(frame: JsonRecord): string {

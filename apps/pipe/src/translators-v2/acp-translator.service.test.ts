@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import { readPipeAction } from "@seatd/protocol/pipe-actions";
 import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
+import { acceptsPayload } from "@seatd/protocol/pipe-interfaces-catalog";
 import { claudeStreamAdapter } from "../adapters-v2/claude-stream-adapter.service.ts";
 import {
+  DESKTOP_FULL_CATALOG,
   factEvent,
   fieldOfFirst,
   INCOMPATIBLE_CATALOG,
@@ -173,6 +175,36 @@ test("acpTranslator drives claudeStreamAdapter end to end over @1 facts and acti
     expect(frames2[1]).toEqual({ jsonrpc: "2.0", id: RPC_PROMPT_ID, result: { stopReason: "end_turn" } });
     expect(ACP_REQUIREMENTS.requiredActions).toEqual(["input"]);
   } finally {
+    await session.close();
+    await adapter.driver.close();
+  }
+});
+
+test("an editor that declines a question, or fails at it, declines it for the program, and an empty form is an answer", async () => {
+  for (const [reply, outcome] of [
+    [{ result: { action: "decline" } }, "withdrawn"],
+    [{ result: { action: "cancel" } }, "withdrawn"],
+    [{ error: { code: -32_600, message: "no forms here" } }, "withdrawn"],
+    [{ result: { action: "accept" } }, "answered"],
+  ] as const) {
+    const adapter = claudeStreamAdapter("editor");
+    await adapter.driver.initialize(1);
+    const { catalog } = adapter;
+    const at = { source: "pipe:acp-form", sessionId: "s", actor: "editor", generation: 1, catalog };
+    const opened = await openTranslator(acpTranslator(), at);
+    if (!opened.ok) {
+      throw new Error(opened.negotiation.reason);
+    }
+    const { session } = opened;
+    const chunk = claudePermissionChunk("i").replace('"Bash"', '"AskUserQuestion"');
+    const { facts } = await adapter.driver.receive({ generation: 1, chunk });
+    const [asked] = await feedFacts(session, facts, { seq: 0 });
+    const line = JSON.stringify({ jsonrpc: "2.0", id: asked?.id, ...reply });
+    const action = requireAction((await session.onClient(line)).actions);
+    // An adapter may ask for `answers` in its catalog, also of an answer that gives none.
+    expect(acceptsPayload(DESKTOP_FULL_CATALOG.actions, "question", action.payload)).toBe(true);
+    const settled = await adapter.driver.act(action);
+    expect(settled.facts).toMatchObject([{ name: "promptSettled", payload: { outcome } }]);
     await session.close();
     await adapter.driver.close();
   }

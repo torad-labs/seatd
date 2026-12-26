@@ -7,6 +7,7 @@ import {
   type ToolCall,
   toolCallOf,
   toolErrorLineOf,
+  withModelAsked,
 } from "./pipe-start-call.policy.ts";
 import type { GateState, PendingStart, StartGate, StartGateOptions } from "./pipe-start-gate.types.ts";
 import type { StartIntent } from "./pipe-start-intent.policy.ts";
@@ -21,14 +22,21 @@ import {
   saySelf,
   withdraw,
 } from "./pipe-start-intents.service.ts";
-import { listedIdOf, pickerModelsOf, unknownModelTextOf } from "./pipe-start-model.policy.ts";
+import {
+  isExactModel,
+  listedIdOf,
+  pickerModelsOf,
+  unknownModelTextOf,
+  windowTagOf,
+} from "./pipe-start-model.policy.ts";
 
 /*
  * What a Desktop pipe seat's launcher does with its program's `ccd_session.start_session` calls
  * (32-pipe-seats.md section 2.1), whatever program runs under it: Claude, or a translator for another provider's
  * model. Before Claude Desktop sees a call it checks the model asked against the picker's list and answers a name
- * the list does not hold itself, with the list; a listed one passes as the program wrote it, with a notice left that
- * a session of its family may be about to start. When Desktop's answer names the new session it addresses what was asked to that session, whose launcher
+ * the list does not hold itself, with the list; a listed one passes as the program wrote it, or with the listed id in
+ * place of the same name in another letter case, with a notice left that a session of its family may be about to
+ * start. When Desktop's answer names the new session it addresses what was asked to that session, whose launcher
  * starts on it before its first turn (`pipe-start-intent.policy.ts`), and tells the program what the session
  * started on (`pipe-start-follow.service.ts`), or plainly why not. What a proposal asked is kept under its card.
  * Nothing here stops, clears or resends a turn, and nothing here can stop a line: whatever fails is said, and the
@@ -81,26 +89,38 @@ function pendingFor(state: GateState, ask: StartAsk): PendingStart {
 
 /**
  * A program's `start_session` call, before Desktop reads it: refused here when it names a model the picker does
- * not list, else left to pass exactly as the program wrote it.
+ * not list, given Desktop with the listed id when the name differs from it in letter case, else left to pass exactly
+ * as the program wrote it.
  */
 function takeStartCall(state: GateState, call: ToolCall): boolean {
   const ask = startAskOf(call.args);
   const models = pickerModelsOf(state.options.args);
-  if (
-    ask.model !== undefined &&
-    listedIdOf(ask.model, models) === undefined &&
-    state.insertToChild !== undefined
-  ) {
+  const { model } = ask;
+  let listed: string | undefined;
+  if (model !== undefined) {
+    listed = listedIdOf(model, models);
+  }
+  if (model !== undefined && listed === undefined && state.insertToChild !== undefined) {
     // The call's own line is still read by whoever tracks what the program has open: told once that is done.
     queueMicrotask(() => state.options.onAnsweredHere(call.requestId));
-    writeToProgram(state, toolErrorLineOf(call, unknownModelTextOf(ask.model, models)));
+    writeToProgram(state, toolErrorLineOf(call, unknownModelTextOf(model, models)));
     return true;
   }
+  if (model !== undefined && listed !== undefined && !isExactModel(model, listed)) {
+    const renamed = withModelAsked(call, `${listed}${windowTagOf(model).toLowerCase()}`);
+    keepPending(state, call.requestId, startAskOf(renamed.args));
+    state.options.writeToDesktop(JSON.stringify(renamed.frame));
+    return true;
+  }
+  keepPending(state, call.requestId, ask);
+  return false;
+}
+
+function keepPending(state: GateState, requestId: string, ask: StartAsk): void {
   // A session elsewhere has no launcher here: its call and its answer are Desktop's alone.
   if (ask.isLocal) {
-    state.pending.set(call.requestId, pendingFor(state, ask));
+    state.pending.set(requestId, pendingFor(state, ask));
   }
-  return false;
 }
 
 function takeChildLine(state: GateState, line: string): boolean {

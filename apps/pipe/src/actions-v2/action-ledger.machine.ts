@@ -6,6 +6,8 @@ import type { Grant, PipeIdentity } from "./pipe-capability.policy.ts";
 interface Entry {
   readonly action: PipeAction;
   readonly fingerprint: string;
+  /** Its answer may be a secret, so it is written down without it (`action-record.service.ts`). */
+  readonly isWithheld?: boolean;
   readonly receipt: ActionReceipt;
   readonly admission: number;
   readonly grant?: Grant;
@@ -18,10 +20,7 @@ interface Ledger extends PipeIdentity {
   readonly cancelled: readonly string[];
   readonly isRetired: boolean;
 }
-interface Admission {
-  readonly action: PipeAction;
-  readonly fingerprint: string;
-  readonly grant?: Grant;
+interface Admission extends Pick<Entry, "action" | "fingerprint" | "isWithheld" | "grant"> {
   readonly refusal?: ActionReason | undefined;
   readonly activity?: DrainState;
   /** Why nothing is taken any more, for a ledger that is retired. */
@@ -125,7 +124,7 @@ function disposition(state: Ledger, request: Admission): { ledger: Ledger; patch
 }
 // A cancellation and all the rows it withdraws form one store transaction.
 function admit(state: Ledger, request: Admission): { ledger: Ledger; receipt: ActionReceipt } {
-  const { action, fingerprint } = request;
+  const { action, fingerprint, isWithheld } = request;
   const prior = lookup(state, action);
   if (prior !== undefined) {
     if (prior.fingerprint === fingerprint) {
@@ -156,6 +155,7 @@ function admit(state: Ledger, request: Admission): { ledger: Ledger; receipt: Ac
     fingerprint,
     receipt,
     admission: seq,
+    ...(isWithheld !== undefined && { isWithheld }),
     ...(request.grant !== undefined && { grant: request.grant }),
   };
   return { ledger: { ...ledger, seq, rows: [...ledger.rows, row] }, receipt };
@@ -209,29 +209,91 @@ function retired(detail: string | undefined): Partial<ActionReceipt> {
   return { outcome: "refused", reason: "retired", ...(detail !== undefined && { detail }) };
 }
 function retire(state: Ledger, detail?: string): Ledger {
+  return { ...withdraw(state, () => true, detail), isRetired: true };
+}
+/** Refuses what still waits and `isWithdrawn`. */
+function withdraw(state: Ledger, isWithdrawn: (row: Entry) => boolean, detail?: string): Ledger {
   let next = state;
   for (const row of state.rows) {
-    if (row.receipt.outcome === "accepted") {
+    if (row.receipt.outcome === "accepted" && isWithdrawn(row)) {
       next = changed(next, row, retired(detail));
     }
   }
-  return { ...next, isRetired: true };
+  return next;
+}
+const REPLACED = "the program was replaced";
+/**
+ * Whether the next program is given what the last one never was: a setting its owner asked for of whichever program
+ * runs. A message, an answer, and what names a target or a child were meant for the last one. A guest's grant went
+ * with it.
+ */
+function isCarried({ owner }: Ledger, { action, receipt }: Entry): boolean {
+  return (
+    receipt.outcome === "accepted" &&
+    configKey(action.kind) !== undefined &&
+    action.sender === owner &&
+    action.targetEntity === undefined &&
+    action.expectedChild === undefined
+  );
+}
+/** `row` as the next program's. The grant it came with was the last one's; its fingerprint still tells a retry. */
+function carried(row: Entry, generation: number): Entry {
+  const { grant, ...rest } = row;
+  const { action, receipt } = row;
+  return {
+    ...rest,
+    action: { ...action, ...(action.expectedGeneration !== undefined && { expectedGeneration: generation }) },
+    receipt: { ...receipt, generation },
+  };
 }
 function replaceGeneration(state: Ledger, pipe: PipeIdentity): Ledger {
   if (pipe.source !== state.source || pipe.generation <= state.generation) {
     return state;
   }
-  const next = retire(state);
+  const { generation } = pipe;
+  const next = withdraw(state, (row) => !isCarried(state, row), REPLACED);
   return {
     ...next,
+    rows: next.rows.map((row) => {
+      if (row.receipt.outcome === "accepted") {
+        return carried(row, generation);
+      }
+      return row;
+    }),
     source: pipe.source,
     child: pipe.child,
-    generation: pipe.generation,
+    generation,
     seq: next.seq + 1,
     isRetired: false,
     cancelled: [],
   };
 }
+/**
+ * What a new receiver goes on with. Whoever asked the last one for something has been told it is gone, so a new program
+ * is given none of it. An answer that was withheld from the record cannot be given any more.
+ */
+function resumed(state: Ledger, pipe: PipeIdentity): Ledger {
+  let next: Ledger = { ...state };
+  if (pipe.generation > state.generation) {
+    next = replaceGeneration(retire(state, REPLACED), pipe);
+  }
+  for (const row of next.rows) {
+    if (row.isWithheld === true && row.receipt.outcome === "accepted") {
+      next = changed(next, row, retired("the answer was not kept; give it again"));
+    }
+  }
+  return next;
+}
 
 export type { Entry, Evidence, Ledger };
-export { admit, fence, initialLedger, lookup, reconcile, recoveredLedger, replaceGeneration, retire };
+export {
+  admit,
+  fence,
+  initialLedger,
+  lookup,
+  reconcile,
+  recoveredLedger,
+  replaceGeneration,
+  resumed,
+  retire,
+};

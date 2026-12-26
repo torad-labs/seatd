@@ -1,7 +1,7 @@
 import type { SeatName } from "#kernel/seat-name.ts";
 import { killSeat } from "./seat-control.service.ts";
 import type { SeatCore } from "./seat-core.service.ts";
-import { awaitSpawns } from "./seat-launches.service.ts";
+import { awaitSpawns, stopLaunches } from "./seat-launches.service.ts";
 import { seatKeyOf } from "./seat-names.service.ts";
 
 interface Controls {
@@ -24,6 +24,7 @@ export function isolationControls(core: SeatCore): Controls {
         if (owner !== undefined && owner.request?.isolation?.resourceId !== id) {
           return killSeat(core, { seat, episodeLabel: undefined }).then((outcome) => outcome.ok);
         }
+        stopLaunches(core, seat);
         return awaitSpawns(core, seat).then(async () => {
           if (core.runtimes.get(seat)?.request?.isolation?.resourceId === id) {
             await killSeat(core, { seat, episodeLabel: undefined });

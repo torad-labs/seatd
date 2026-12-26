@@ -18,6 +18,8 @@ interface InputWord {
 class DriverState {
   readonly actions: StreamV2ManagedActions;
   readonly entities = new Map<string, CurrentEntity>();
+  /** Whether each prompt asked for a secret: also one that is over, whose answer may come late. */
+  readonly secrecy = new Map<string, boolean>();
   readonly dispatched = new Map<string, PipeAction>();
   readonly controls: DriverControls;
   /** Actions whose write is under way, and what was said of them since. */
@@ -62,6 +64,10 @@ class DriverState {
       return { ...target, state: "active" };
     }
     return this.entities.get(`${target.kind}:${target.id}`);
+  }
+
+  asksNoSecret(prompt: string): boolean {
+    return this.secrecy.get(prompt) === false;
   }
 
   activity(): DrainState {
@@ -145,7 +151,7 @@ class DriverState {
     }
   }
 
-  session({ status, detail }: Fields): void {
+  session({ status, detail, reason }: Fields): void {
     if (status !== "failed" && status !== "ready") {
       return;
     }
@@ -155,6 +161,7 @@ class DriverState {
     const action = this.configuration;
     if (action !== undefined) {
       this.configuration = undefined;
+      const words = detail ?? reason;
       let outcome: "refused" | "applied" = "refused";
       if (status === "ready") {
         outcome = "applied";
@@ -164,7 +171,7 @@ class DriverState {
         id: action.id,
         generation: this.generation,
         outcome,
-        ...(outcome === "refused" && isName(detail) && { detail }),
+        ...(outcome === "refused" && isName(words) && { detail: words }),
       });
     }
     this.ready();
@@ -210,7 +217,8 @@ class DriverState {
         this.controls.taskEnded(fact.payload.task, fact.payload.status);
         break;
       case "promptOpened": {
-        const { prompt, kind, callFingerprint } = fact.payload;
+        const { prompt, kind, callFingerprint, secretAnswers = [] } = fact.payload;
+        this.secrecy.set(prompt, secretAnswers.length > 0);
         this.entities.set(`prompt:${prompt}`, {
           kind: "prompt",
           id: prompt,

@@ -91,11 +91,8 @@ function requesterOf(principal: Principal): string {
   return formatPrincipal(principal);
 }
 
-/** The slots held against the ceiling, `N/M`, or `unknown` while the survivor scan has not answered how many are. */
+/** The slots held against the ceiling, `N/M`. */
 function occupancyOf(count: CapacityCount): string {
-  if (count.isSurvivorSetKnown === false) {
-    return "unknown";
-  }
   return `${count.occupied.length + count.survivors.length}/${count.maxSeats}`;
 }
 

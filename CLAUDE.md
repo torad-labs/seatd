@@ -62,12 +62,14 @@ proven separately; and live messaging and the watchdog are verified under load.
 - Every change leaves the tree working. `scripts/pre-commit.sh` is the pre-commit hook: it runs Biome and ast-grep on the
   staged files only, through `bun --bun x --no-install`, so commits stay fast. Git does not track `.git/hooks/`, so link it
   with the command in that file's header.
-- Quick check, while working: `rig-check`, on the committed change. It runs `bun run pre-review:rig` on a free machine,
-  and answers at once when any session already checked the same content. Run it once when the change is ready, and
-  again only after a fix. Without Rig, run `bun run pre-review`.
-- Full check, once per change: the PR's CI, on Linux and macOS. Nobody runs the whole suite by hand, here or through
-  `rig run`. A PR that reaches none of the command-ownership tests leaves them to `main`'s run
-  (`scripts/ci-ownership-tests.ts`). `main` runs nothing again on content a PR's run passed with no test left out.
+- **Write all the code first.** While any of it is unwritten, nobody runs a test, a type check, a lint, a build or a
+  review: not the author, not a subagent. A brief to a subagent says so.
+- **Then check once:** `bun run check:changed` (`rig-check` runs the same thing, so never both). It lints and tests only
+  the files that changed, plus the type check. On a branch that carries other work too, name your files after it. If
+  something fails, fix it and run it again: what passed is not repeated.
+- **Never by hand:** `bun run check`, `bun run test`, the session model sweep, tests of files you didn't change, or a
+  second run of anything that passed. The whole suite is the PR's CI and nothing else. The sweep
+  (`bun run sweep:acp-model:rig`) runs once before a release, if the session model changed since the last one.
 - Unit and integration tests check behavior, never which function was called or how often. They never mock the project's own
   code: the `.memory.ts` implementations are real, and fakes sit only at the edges (the PTY, systemd, the clock and the
   socket). Each state machine's transition table is its test table (`docs/architecture.md`). A test that can't say what
@@ -80,23 +82,16 @@ proven separately; and live messaging and the watchdog are verified under load.
 
 - Commit only your own files, by name: `git add -- <paths> && git commit -m "<subject>" -- <paths>`. Never commit
   unrelated changes in the tree.
-- Work lands on `main` by a pull request, with the whole check green and a fresh, independent review resolved.
-- **Aim for under ten minutes from code written to merge.** Start the clock when the first candidate is
-  ready, not after the last correction. Record both times if it takes another round. Keep fixes small.
-- Start the push/PR, `bun run pre-review:rig` and (when applicable) `bun run sweep:acp-model:rig` in
-  parallel on that clean commit, as separate background jobs. Never wait for the sweep or CI to request
-  review. Use the host's CI completion signal; in a terminal without one use `bun run land:ci <PR-URL>`.
-  Each result is independent. Don't pipe the checks through a log filter or wait on an open event stream.
-- **Before requesting or starting review**, require a green `bun run pre-review` on the clean candidate
-  commit. On Rig use `bun run pre-review:rig` so the worker gets the actual diff; `rig-check` is that same check, and
-  its pass on that commit is the same evidence. Give the reviewer the
-  SHA and result. Fix failures or stale evidence first. CI checks the merge, not the candidate; don't wait
-  for it to finish before starting review.
-- For state changes, test a late or repeated event against the next owner. For a checker or readiness test,
-  prove it rejects the broken case. A passing happy path alone does not cover either.
-- One owner drives the PR through merge. Ask for all reproducible blockers together; batch related fixes
-  and review the delta and affected behavior. Hand unrelated issues to their owner with evidence. Don't
-  re-run a green suite on the same inputs, refresh an unrelated base or repush for optional polish.
-- On each completion, land the reviewed head as soon as the required checks and applicable proofs pass,
-  before taking other work. Match the head SHA when merging. If blocked, name the blocker and work it
-  immediately. Ten minutes is never permission to merge red, skip review or time out a running test.
+- **The main folder stays on `main`, clean and current.** Work in a worktree, never in it. Whoever merges a pull request
+  pulls it there at once. `scripts/session-main.sh` pulls it when a session starts, and names what stands in the way.
+- **A small fix never gets a pull request of its own.** Commit it to the branch already open, or keep it for the next one.
+  One piece of work is one branch and one pull request, however many fixes it holds. Parts written side by side are
+  merged into that branch; none gets its own pull request.
+- **At most one review, on the finished change.** Only a change to security, the wire protocol, or how a seat starts,
+  is replaced or stops needs one. Give the reviewer the whole diff once and fix what it finds. The fixes get no second
+  review. A reviewer reads; it runs nothing.
+- Push once, when the change is finished and `check:changed` passes. Merge when the two required CI checks pass. If CI
+  fails, fix everything it names in one push.
+- `scripts/agent-checks.ts` holds agents to these rules: a hook that refuses any other check, any check by a subagent,
+  and a pull request under 50 lines. `CHECKS_ASKED_FOR=1` before a command is only for a run the person asked for.
+- A test for a state change covers a late or repeated event. A test for a checker covers the case it must reject.

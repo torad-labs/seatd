@@ -179,8 +179,7 @@ ln -sf ../../scripts/pre-commit.sh .git/hooks/pre-commit
 The hook runs Biome and ast-grep on the staged files alone, so a commit stays
 fast. It installs nothing: when either tool is missing from
 `node_modules/.bin`, it says the staged files went unchecked and lets the
-commit through, since `bun run check` is the merge bar and CI runs its checks
-on every pull request. When both are there it runs them through `bun`, so it
+commit through, since CI runs the whole check on every pull request. When both are there it runs them through `bun`, so it
 then needs `bun` on `PATH`.
 
 ## Running the checks
@@ -190,44 +189,32 @@ the project's runner, `bun --bun x --no-install <tool>`, so a package's `node`
 shebang runs on Bun and a tool missing from `node_modules` fails instead of
 being fetched at an unpinned version.
 
-### Before independent review
+### The one local check
 
-Run `bun run pre-review` from the clean candidate commit before requesting
-or starting review. Include the checked SHA and passing result in the
-handoff; don't repeat it on identical inputs. A failed, missing or stale
-result blocks review. The Linux CI job checks the proposed merge, not the
-candidate alone, so it is not a substitute for the candidate check.
+Write all the code first. Then run this once:
 
-On Rig, use `bun run pre-review:rig`. It sends the committed candidate and
-merge-base trees, not the history. An ordinary Rig snapshot lacks the
-comparison and would run the whole gate. The two-minute estimate admits
-the job to Rig's short lane; it is not a timeout. The final handoff names
-the checked commit and refuses a checkout that changed while checking.
+```sh
+bun run check:changed
+```
 
-After the frozen install, the check uses the diff from the merge base
-with `origin/main` (or local `main`) and follows imports through callers,
-including type imports and re-exports. For app and package TypeScript it
-runs Biome, ast-grep, dependency-cruiser and TypeScript on that set, knip
-on affected workspaces and only the unit files reached. Each selected
-file must report cases. Edits confined to integration or end-to-end test
-files still run those scoped static and type checks without running
-unrelated unit suites; integration and end-to-end execution stays in CI.
+It runs Biome, ast-grep and dependency-cruiser on the files that differ from
+`main`, committed or not, and the tests of those files: each changed test file,
+and the `*.test.ts`, `*.integration.test.ts` and `*.e2e.test.ts` files named
+after each changed source. It never follows a change to the files that import
+it, and no kind of change makes it check the whole tree. The type check is the
+one step that reads the whole program, since a changed type can break a file
+that didn't change; it is incremental, so it repeats only what the change
+reaches.
 
-Markdown guides alone get a whitespace check. Missing history, deletions,
-renames, global types, configuration, tooling or no identifiable unit
-tests keep the whole pre-review gate, including the CI shard check.
-No native build, browser or system services are needed.
+To check only some of what a branch holds, name the files:
 
-Selected session models use 50 orderings per generated property at a fixed
-seed alongside their pinned cases. Linux CI still runs the entire quick
-unit pass, and both platforms run the full checks with the normal generated
-draws, less the command-ownership tests when the change reaches none of them.
-Any required deep sweep runs separately.
+```sh
+bun run check:changed apps/pipe/src/acp/agy-sign-in.service.ts
+```
 
-For a state change, exercise a late or duplicate event after replacement
-or close. For a checker, remove or duplicate the expected event and show
-that the test catches it. For a readiness test, show that the condition
-stays false without the action. These are behavioral checks, not lint.
+If something fails, fix it and run the command again. A test file that passed
+isn't run again until it or its source changes. Knip, tests elsewhere,
+the native build and the other platform are CI's.
 
 ### The full check
 
@@ -235,8 +222,8 @@ stays false without the action. These are behavioral checks, not lint.
 bun run check
 ```
 
-Use this to reproduce the full check. There is no need to run it before
-opening a pull request: the two required CI checks run the suite on both
+This is what CI runs. Use it only to reproduce a CI failure that nothing
+smaller shows. Don't run it before opening a pull request: the two required CI checks run the suite on both
 platforms, less the command-ownership tests when the change reaches none of
 them. While editing, use the individual tools and focused tests below.
 After the frozen install,
@@ -247,11 +234,13 @@ library. A failed install stops the check. If the library fails to build,
 the independent tools still report their findings, but tests and parity
 do not run against a missing or stale library.
 
-`bun run build`, `bun run check` and `bun run pre-review` run only on the Bun
-`.tool-versions` pins: on any other each stops before doing anything, names
-both versions and says how to install the pinned one, since a compiled program
-carries the Bun that compiled it and a pass on another Bun clears nothing.
-Every bun they start is the one running them, never another found on `PATH`.
+`bun run build` and `bun run check` run only on the Bun `.tool-versions` pins: on
+any other each stops before doing anything, names both versions and says how to
+install the pinned one, since a compiled program carries the Bun that compiled it
+and a pass on another Bun clears nothing. `bun run check:changed` needs nothing
+installed: on another Bun it fetches the pinned one into your cache, once, and
+goes on with it. Every bun they start is the one running them, never another found
+on `PATH`.
 
 CI (`.github/workflows/ci.yml`) runs the same gates on Linux and macOS,
 with whole-tree Biome on both. Each platform splits the suite across runners.
@@ -337,8 +326,8 @@ bun --bun x --no-install tsc --noEmit -p packages/tsconfig.json
 
 ### Tests
 
-After installing dependencies, run the whole suite without repeating the static
-checks; it builds the native library itself, before the workers start, so that
+`bun run check:changed` runs the tests a change needs. To run the whole suite without
+the static checks, as when reproducing a CI failure, use the command below; it builds the native library itself, before the workers start, so that
 a stale library does not have each of them start cargo on the same folder:
 
 ```sh
@@ -477,7 +466,7 @@ Desktop was told from the stream, neither on the other's word. Without
 `SEATD_PIPE_UNDER_TEST` each file builds the launcher once; set it to the path
 of a built `seatd-pipe` to check that program instead. The stand-in is not
 `agy` and nothing here starts Desktop, so a pass proves neither. Run it after
-changing anything under `apps/pipe/src/acp`; `bun run check` runs it with
+changing what Stop does there; CI runs it with
 every other test. The behavior it holds is described in the wiki's
 [Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats#background-tasks-and-stop-with-agy).
 
@@ -600,12 +589,13 @@ the code under test may fail one it drew before. The quiet model
 the background-turn model (`ACP_BACKGROUND_MODEL_RUNS`, 200) work the same
 way.
 
-**Sweeping before merge.** One check draws a few thousand orderings, and the
+**Sweeping before a release.** One check draws a few thousand orderings, and the
 defects the model has found showed up about once in several hundred thousand.
 A change to the session model, or to anything under `apps/pipe/src/acp` that
-it drives, is swept before it merges: `bun run sweep:acp-model` runs 20 fresh
+it drives, is swept once before the next release, not on each pull request:
+`bun run sweep:acp-model` runs 20 fresh
 seeds of 50,000 orderings each (`ACP_SWEEP_SEEDS` and `ACP_SWEEP_RUNS` change
-them). Start it alongside CI and review. It runs independent seeds in
+them). It runs independent seeds in
 parallel, bounded by the host's CPU count and the test worker budget.
 It prints the failing seeds and replay commands and exits non-zero on
 failure. Preserve that exit status; piping the run into a log filter can
@@ -768,12 +758,9 @@ and [`sgconfig.yml`](sgconfig.yml) for the exact rules.
 ### The pull request
 
 - Fill in the pull request template and link the issue it closes.
-- Aim for under ten minutes from code written to merge. Count from the
-  first candidate, including corrections, not just the last push. Start
-  pre-review and any required session model sweep as separate jobs while pushing
-  the clean commit and opening the PR. Don't join those jobs: start the
-  independent review on the passing pre-review SHA immediately. Request
-  blockers together and review corrections as a delta on a checked SHA.
+- One piece of work is one pull request. A small fix goes into the branch already
+  open, or waits for the next one, instead of getting its own.
+- Push once, when the code is finished and `bun run check:changed` passes.
 - The full check must pass on Linux and macOS in CI; a second local pass
   isn't required. Use your host's CI completion notice. If none is available,
   run `bun run land:ci <PR-URL>` in the background from that checkout
@@ -786,13 +773,14 @@ and [`sgconfig.yml`](sgconfig.yml) for the exact rules.
   events is used and kept. An account holds at most 100. At that limit it
   says that no subscription could be made and CI was not judged. It does not
   push, approve, check other workflows or merge.
-- Resolve review findings and any required model sweep before merging the
-  reviewed head. Don't wait for unrelated work. If a check fails, fix or
-  diagnose that failure immediately; the budget never overrides a gate.
+- A change to security, the wire protocol, or how a seat starts, is replaced or
+  stops gets one independent review of the finished diff. Other changes need
+  none, and fixes to findings aren't reviewed again. If CI fails, fix everything
+  it names in one push.
 - Update the documentation the change moves: `README.md` and the relevant guide
   in `docs/` for user-facing or architectural changes, and state-machine test
   tables for machine changes.
-- Expect review to check the change against the rules above, especially: no
+- The rules above hold with or without a review, especially: no
   new runtime dependencies, no rule suppressions, no program-specific
   knowledge outside profile data, and no weakening of a security invariant.
 

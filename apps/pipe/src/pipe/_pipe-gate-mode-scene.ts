@@ -55,6 +55,13 @@ interface GateModeSeat {
   release(awaited?: string): Promise<void>;
   /** Desktop sets `model`, which starts a replacement; gives it once it has read the switch request. */
   switchTo(id: string, model: string): Promise<FakeProcess | undefined>;
+  /**
+   * Desktop sets `model` while an answer the running program owes is still draining. Waits until the
+   * replacement is started, which is told nothing until that answer was read.
+   */
+  switchBehind(id: string, model: string): Promise<void>;
+  /** Waits until the newest program has read `text`. */
+  reads(text: string): Promise<void>;
   /** Desktop sets `model` where the running program is a translator, which answers the drain inquiry first. */
   switchFromTranslator(id: string, model: string): Promise<FakeProcess | undefined>;
   /** The program accepts the switch request `id`. */
@@ -178,10 +185,13 @@ function seatOf(input: {
   const { host, seen, stalled, store } = input;
   const newest = (): FakeProcess | undefined => host.started.at(-1);
   /** Desktop sets `model`; gives the program started in the running one's place once it has read the request. */
-  const replaced = async (id: string, model: string): Promise<FakeProcess | undefined> => {
+  const started = async (id: string, model: string): Promise<void> => {
     const before = host.started.length;
     host.send(`${desktopControl(id, { subtype: "set_model", model })}\n`);
     await until(() => host.started.length > before, "the replacement started");
+  };
+  const replaced = async (id: string, model: string): Promise<FakeProcess | undefined> => {
+    await started(id, model);
     await untilRead(newest(), `"${id}"`);
     return newest();
   };
@@ -209,6 +219,8 @@ function seatOf(input: {
     },
     ...stallsOf({ say: (line: string): void => newest()?.say(line), stalled, answered: toDesktop }),
     switchTo: (id: string, model: string): Promise<FakeProcess | undefined> => replaced(id, model),
+    switchBehind: started,
+    reads: (text: string): Promise<void> => untilRead(newest(), text),
     switchFromTranslator: async (id: string, model: string): Promise<FakeProcess | undefined> => {
       const outgoing = newest();
       const replacement = replaced(id, model);

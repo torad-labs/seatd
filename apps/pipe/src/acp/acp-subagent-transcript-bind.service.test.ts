@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { controlLine, findControlReply, taskRowId } from "./_acp-fake.ts";
-import { STOP_NOT_CONFIRMED } from "./_acp-stop-connection-scene.ts";
 import {
   acknowledged,
   GENERATION,
@@ -21,11 +20,9 @@ import { arrayField, isJsonRecord, wireObject } from "./acp-json.policy.ts";
  * key of the join (the conversation and connection it was read for, its step, and the one row that could own it) and
  * never by the order rows or acknowledgements came in. Rows whose conversations cannot be told apart, or whose
  * acknowledgement is missing a part of its key, stay unresolved: no report that names one of those conversations ends
- * either, and a stop of one is refused, saying why, with nothing cancelled.
+ * either, and a stop of one waits for the name with nothing cancelled, its row still listed.
  */
 
-const NOT_STOPPED =
-  "stop_task: the subagent's conversation is not known, so it was not stopped; ask Gemini to stop it";
 /** The steps of the parent's transcript the scenes' acknowledgements are written at, in the order they are read. */
 const STEP = 11;
 const NEXT_STEP = 12;
@@ -59,7 +56,7 @@ test("the one subagent without a conversation takes the one acknowledged: its re
 
     scene.stop("stop-a", "sub-a");
     await waitUntil(() => findControlReply(scene.emitted, "stop-a") !== undefined);
-    expect(findControlReply(scene.emitted, "stop-a")).toMatchObject({ response: { subtype: "error" } });
+    expect(findControlReply(scene.emitted, "stop-a")).toMatchObject({ response: { subtype: "success" } });
     expect(scene.cancels()).toEqual([]);
 
     scene.wake.emit(reported(SUB_A, "A done"));
@@ -73,9 +70,10 @@ test("the one subagent without a conversation takes the one acknowledged: its re
     expect(scene.watch.boundId("sub-c")).toBeUndefined();
     scene.wake.emit(acknowledged(SUB_C, LAST_STEP));
     expect(scene.watch.boundId("sub-c")).toBe(SUB_C);
-    // No report went unplaced: the one line is the refused stop's own.
+    // No report went unplaced: the lines are the stop's own, which waited for `agy`'s name until the row ended.
     expect(scene.logs).toEqual([
-      `seatd-pipe: stop_task answered (request=stop-a generation=${GENERATION} task=sub-a owner=subagent outcome=unnamed reply=error)`,
+      `seatd-pipe: stop_task answered (request=stop-a generation=${GENERATION} task=sub-a owner=subagent outcome=waiting reply=ok)`,
+      `seatd-pipe: stop_task settled (request=stop-a generation=${GENERATION} task=sub-a owner=subagent outcome=gone)`,
     ]);
   } finally {
     await scene.end();
@@ -145,7 +143,7 @@ test("an early stop of a pending subagent cancels nothing on an acknowledgement 
     scene.agy.emit(namedByDriver("sub-a", SUB_A));
     await waitUntil(() => findControlReply(scene.emitted, "stop-a") !== undefined);
     expect(findControlReply(scene.emitted, "stop-a")).toMatchObject({
-      response: { subtype: "error", error: STOP_NOT_CONFIRMED },
+      response: { subtype: "success" },
     });
     expect(scene.cancels()).toEqual([SUB_B, SUB_A]);
     // A cancel is a request: only what agy says of the subagent ends its row, and neither stop is called done.
@@ -156,7 +154,7 @@ test("an early stop of a pending subagent cancels nothing on an acknowledgement 
   }
 });
 
-test("an early stop of the only pending subagent is answered as not made when its conversation is only acknowledged", async () => {
+test("an early stop of the only pending subagent is answered as waiting for its name when its conversation is only acknowledged, and is made once agy names it", async () => {
   const scene = await openScene({ isResumed: true, spawns: ["sub-a"] });
   try {
     scene.stop("stop-a", "sub-a");
@@ -166,16 +164,20 @@ test("an early stop of the only pending subagent is answered as not made when it
 
     scene.wake.emit(acknowledged(SUB_A, STEP));
     await waitUntil(() => findControlReply(scene.emitted, "stop-a") !== undefined);
-    expect(findControlReply(scene.emitted, "stop-a")).toMatchObject({ response: { subtype: "error" } });
+    expect(findControlReply(scene.emitted, "stop-a")).toMatchObject({ response: { subtype: "success" } });
     expect(scene.cancels()).toEqual([]);
     expect(scene.endsOf("sub-a")).toEqual([]);
     expect(scene.isRunning("sub-a")).toBe(true);
+
+    scene.agy.emit(namedByDriver("sub-a", SUB_A));
+    await waitUntil(() => scene.cancels().length > 0, "the kept stop made");
+    expect(scene.cancels()).toEqual([SUB_A]);
   } finally {
     await scene.end();
   }
 });
 
-test("a subagent bound only by its acknowledgement is unresolved to a stop: refused saying why, nothing cancelled, never confirmed and never left pending", async () => {
+test("a subagent bound only by its acknowledgement is unresolved to a stop: it waits for the name, nothing is cancelled, and the row is listed again", async () => {
   const scene = await openScene({ isResumed: true, spawns: ["sub-a"] });
   try {
     scene.wake.emit(acknowledged(SUB_A, STEP));
@@ -183,16 +185,16 @@ test("a subagent bound only by its acknowledgement is unresolved to a stop: refu
 
     scene.stop("stop-a", "sub-a");
     await waitUntil(() => findControlReply(scene.emitted, "stop-a") !== undefined);
-    // Refused with a plain error, so a later Stop is still offered, and listed again at once as still running.
+    // The stop is kept for the name, and the row Desktop ends on this answer is listed again at once as running.
     expect(findControlReply(scene.emitted, "stop-a")).toEqual({
       type: "control_response",
-      response: { subtype: "error", ...wireObject([["request_id", "stop-a"]]), error: NOT_STOPPED },
+      response: { subtype: "success", response: {}, ...wireObject([["request_id", "stop-a"]]) },
     });
     expect(listedAfter(scene.emitted, "stop-a")).toEqual([taskRowId(scene.emitted, "sub-a")]);
     expect(scene.cancels()).toEqual([]);
     expect(scene.endsOf("sub-a")).toEqual([]);
     expect(scene.logs).toEqual([
-      `seatd-pipe: stop_task answered (request=stop-a generation=${GENERATION} task=sub-a owner=subagent outcome=unnamed reply=error)`,
+      `seatd-pipe: stop_task answered (request=stop-a generation=${GENERATION} task=sub-a owner=subagent outcome=waiting reply=ok)`,
     ]);
 
     // No stop was made, so none is left on the row: the end agy reports is the subagent's own, whatever it is.
@@ -242,7 +244,7 @@ test("an incomplete acknowledgement cannot bind, finish or authorize stopping it
       scene.stop("stop-a", "sub-a");
       await waitUntil(() => findControlReply(scene.emitted, "stop-a") !== undefined);
       expect(findControlReply(scene.emitted, "stop-a"), name).toMatchObject({
-        response: { subtype: "error", error: NOT_STOPPED },
+        response: { subtype: "success" },
       });
       expect(scene.cancels(), name).toEqual([]);
       expect(scene.endsOf("sub-a"), name).toEqual([]);

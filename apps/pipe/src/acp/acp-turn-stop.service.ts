@@ -11,7 +11,12 @@ import {
   type SubagentCancelRequest,
 } from "./acp-subagent-cancel.service.ts";
 import type { SubagentAcknowledgement } from "./acp-subagent-join.policy.ts";
-import { abandonAwaitedStops, awaitSubagentStop, closeEndWatches } from "./acp-subagent-stop.service.ts";
+import {
+  awaitSubagentStop,
+  closeEndWatches,
+  tellAwaitedStops,
+  whenTaskEnds,
+} from "./acp-subagent-stop.service.ts";
 import { type LaunchBinding, launchOf, recordStopOf } from "./acp-task-launch.service.ts";
 import { isOwnRow, lifecycleOfName, lifecycleOfRow, siblingRowOf } from "./acp-task-lifecycle.service.ts";
 import type { TaskLifecycle } from "./acp-task-lifecycle.types.ts";
@@ -42,9 +47,19 @@ import {
 /** What a Desktop `stop_task` names before choosing how to stop it. */
 type StopTarget =
   | { readonly kind: "not_found" }
-  | { readonly kind: "native_schedule"; readonly taskId: string }
-  | { readonly kind: "workflow"; readonly taskId: string }
-  | { readonly kind: "subagent"; readonly taskId: string; readonly conversationId: string | undefined }
+  | {
+      readonly kind: "native_schedule" | "workflow";
+      readonly taskId: string;
+      readonly description: string;
+    }
+  | {
+      readonly kind: "subagent";
+      readonly taskId: string;
+      readonly description: string;
+      readonly conversationId: string | undefined;
+      /** Whether `agy` names the conversation of a subagent of its kind, sooner or later. */
+      readonly isNamed: boolean;
+    }
   | {
       readonly kind: "command";
       readonly taskId: string;
@@ -53,7 +68,9 @@ type StopTarget =
        * the same one, and it is never found by the id Desktop knows either row by.
        */
       readonly launch: LaunchBinding;
-      readonly command: string | undefined;
+      readonly description: string;
+      /** Whether `agy` let go of it; otherwise a call of the running turn holds it. */
+      readonly isBackgrounded: boolean;
     };
 
 function stopTargetOf(state: DrawerState, rowId: string): StopTarget {
@@ -62,6 +79,7 @@ function stopTargetOf(state: DrawerState, rowId: string): StopTarget {
     return { kind: "not_found" };
   }
   const [resolvedId, tracked] = entry;
+  const { description, isBackgrounded } = tracked;
   if (tracked.taskType === "local_agent") {
     let conversationId: string | undefined;
     for (const [conversation, mappedTaskId] of state.subagentTaskByConversationId.entries()) {
@@ -69,16 +87,23 @@ function stopTargetOf(state: DrawerState, rowId: string): StopTarget {
         conversationId = conversation;
       }
     }
-    return { kind: "subagent", taskId: resolvedId, conversationId };
+    const { isNamedSpawn } = tracked;
+    return {
+      kind: "subagent",
+      taskId: resolvedId,
+      description,
+      conversationId,
+      isNamed: isNamedSpawn === true,
+    };
   }
   if (tracked.taskType === "local_workflow") {
-    return { kind: "workflow", taskId: resolvedId };
+    return { kind: "workflow", taskId: resolvedId, description };
   }
   if (tracked.isNativeSchedule === true) {
-    return { kind: "native_schedule", taskId: resolvedId };
+    return { kind: "native_schedule", taskId: resolvedId, description };
   }
   const launch = launchOf(state, lifecycleOfRow(state, rowId));
-  return { kind: "command", taskId: resolvedId, launch, command: tracked.command };
+  return { kind: "command", taskId: resolvedId, launch, description, isBackgrounded };
 }
 
 /**
@@ -123,12 +148,6 @@ function trackedCommandOf(state: DrawerState, record: TaskLifecycle, token: stri
   return undefined;
 }
 
-/** Whether the command's tracked row is listed in Desktop's background list (false for a foreground call). */
-function isCommandListed(state: DrawerState, record: TaskLifecycle, token: string): boolean {
-  const id = trackedCommandOf(state, record, token);
-  return id !== undefined && state.trackedTasks.get(id)?.isBackgrounded === true;
-}
-
 /**
  * Ends a task Desktop stopped, once its command was seen to have ended, as a native session does. Every row of the
  * invocation ends as stopped: at once, or, for a row whose tool result is still to come from `agy`, once `agy`
@@ -152,6 +171,19 @@ function endStoppedTask(state: DrawerState, taskId: string): void {
  */
 function noteStopUnconfirmed(state: DrawerState, taskId: string): void {
   markStop(state, taskId, { isStopped: false, isStopPending: true });
+}
+
+/** Settles as `whenTaskEnds`, and follows a call `agy` lets go of to the row of the task it left. */
+async function taskEnds(state: DrawerState, taskId: string): Promise<boolean> {
+  const record = lifecycleOfName(state, taskId);
+  if (!(await whenTaskEnds(state, taskId))) {
+    return false;
+  }
+  const next = record?.alias;
+  if (next === undefined || next === taskId || !state.trackedTasks.has(next)) {
+    return true;
+  }
+  return await taskEnds(state, next);
 }
 
 /** The drawers that have closed: what becomes of their rows is the close's to say. */
@@ -211,9 +243,14 @@ interface DrawerTaskMethods {
   /** What `stop_task` names; the session stops it, and completes it as stopped once its end was seen. */
   taskToStop(taskId: string): StopTarget;
   trackedCommandOf(record: TaskLifecycle, token: string): string | undefined;
-  isCommandListed(record: TaskLifecycle, token: string): boolean;
+  /** What a row is of, after its end too, with the name `agy` gave its task if it gave one. */
+  workOfRow(rowId: string): Pick<TaskLifecycle, "kind" | "alias"> | undefined;
+  /** `true` once the task's row has ended, `false` when the drawer closes first. */
+  taskEnds(taskId: string): Promise<boolean>;
   /** The task's command was signalled and not seen to end: it stays running until an end is reported. */
   noteStopPending(taskId: string): void;
+  /** What the row of a task is called, by the task's own name or a subagent's conversation. */
+  descriptionOf(name: string): string | undefined;
   endStoppedTask(taskId: string): void;
   /**
    * Makes a stop of a subagent and waits, up to a deadline, for the driver to confirm the subagent's end. Success is
@@ -227,7 +264,7 @@ interface DrawerTaskMethods {
    * the guess back only when it is told the row still runs.
    */
   relistBackgroundTasks(): void;
-  /** Stops a subagent once its conversation is known, or gives the stop up when the task ends first. */
+  /** Stops a subagent once `agy` names its conversation, or gives the stop up when the task ends first. */
   stopSubagentWhenKnown(taskId: string, waiter: SubagentStopWaiter): void;
   backgroundTasks(toolUseId: string | undefined): boolean;
   registerExternalTask(task: ExternalTaskRegistration): void;
@@ -253,8 +290,11 @@ function taskMethodsOf(state: DrawerState): DrawerTaskMethods {
     taskToStop: (taskId: string): StopTarget => stopTargetOf(state, taskId),
     trackedCommandOf: (record: TaskLifecycle, token: string): string | undefined =>
       trackedCommandOf(state, record, token),
-    isCommandListed: (record: TaskLifecycle, token: string): boolean => isCommandListed(state, record, token),
+    workOfRow: (rowId: string) => lifecycleOfRow(state, rowId),
+    taskEnds: (taskId: string): Promise<boolean> => taskEnds(state, taskId),
     noteStopPending: (taskId: string): void => noteStopPending(state, taskId),
+    descriptionOf: (name: string): string | undefined =>
+      state.trackedTasks.get(resolveTrackedTaskId(state, name) ?? "")?.description,
     endStoppedTask: (taskId: string): void => endStoppedTask(state, taskId),
     cancelSubagent: (taskId: string, cancel: SubagentCancelRequest): Promise<SubagentCancelled> =>
       cancelSubagent(state, taskId, {
@@ -281,17 +321,17 @@ function taskMethodsOf(state: DrawerState): DrawerTaskMethods {
 }
 
 /**
- * Nothing looks for the subagent's conversation any more: a stop waiting for it is given up, and one asked later is
- * answered as not made. The subagent is not ended: that the search found nothing says nothing of whether it still
- * runs, and its watcher stays so that a name `agy` gives it later is followed and can be stopped. Only what `agy`
- * says of the task, or Desktop's stop of a named one, ends it.
+ * Nothing looks for the subagent's conversation any more: a stop waiting for it is answered as still to be made, and
+ * is made once `agy` names it, as one asked later is. The subagent is not ended: that the search found nothing says
+ * nothing of whether it still runs, and its watcher stays so that a name `agy` gives it later is followed and can be
+ * stopped. Only what `agy` says of the task, or Desktop's stop of a named one, ends it.
  */
 function subagentDiscoveryTimedOut(state: DrawerState, taskId: string): void {
   if (!state.trackedTasks.has(taskId)) {
     return;
   }
   state.unfoundSubagents.add(taskId);
-  abandonAwaitedStops(state, taskId);
+  tellAwaitedStops(state, taskId);
 }
 
 export type { DrawerTaskMethods, StopTarget };

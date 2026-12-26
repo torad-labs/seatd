@@ -4,6 +4,22 @@ import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { noteCloseAnswer } from "./acp-session-pending-controls.service.ts";
 import { tellSettings } from "./acp-session-settings-told.service.ts";
 
+/** How a change is answered, once. */
+interface ChangeAnswer {
+  readonly requestId: string;
+  taken(): void;
+  refused(reason: string): void;
+}
+
+/** A change answered as itself: done, or an error that says why. */
+function answerOf(state: AcpSessionState, requestId: string): ChangeAnswer {
+  return {
+    requestId,
+    taken: (): void => state.deps.writeLine(controlOk(requestId)),
+    refused: (reason: string): void => state.deps.writeLine(controlError(requestId, reason)),
+  };
+}
+
 /** A model or effort the session now holds, for an `agy` that has yet to be started with it. */
 interface StagedChange {
   /** Puts back what the session held before the change. */
@@ -12,7 +28,11 @@ interface StagedChange {
   refusalAfterOpen?(): string | undefined;
 }
 
-async function openAndAnswer(state: AcpSessionState, requestId: string, staged: StagedChange): Promise<void> {
+async function openAndAnswer(
+  state: AcpSessionState,
+  answer: ChangeAnswer,
+  staged: StagedChange,
+): Promise<void> {
   let revived: Awaited<ReturnType<AcpSessionState["ensureLive"]>>;
   try {
     revived = await state.ensureLive(state.lastParsedMcp);
@@ -22,7 +42,7 @@ async function openAndAnswer(state: AcpSessionState, requestId: string, staged: 
     const refusal = staged.refusalAfterOpen?.();
     staged.restore();
     if (state.isClosed) {
-      state.deps.writeLine(controlError(requestId, refusal ?? CLOSED_BEFORE_ANSWER));
+      answer.refused(refusal ?? CLOSED_BEFORE_ANSWER);
       return;
     }
     throw error;
@@ -30,20 +50,20 @@ async function openAndAnswer(state: AcpSessionState, requestId: string, staged: 
   if (state.isClosed) {
     // A level `agy` already refused is answered with what it said, even when the close cut the rest of the open
     // short: the answer is known, and "closed before agy answered" would hide it.
-    state.deps.writeLine(controlError(requestId, staged.refusalAfterOpen?.() ?? CLOSED_BEFORE_ANSWER));
+    answer.refused(staged.refusalAfterOpen?.() ?? CLOSED_BEFORE_ANSWER);
     return;
   }
   if (revived === undefined) {
     staged.restore();
-    state.deps.writeLine(controlError(requestId, state.unusableReason ?? "agy is unavailable"));
+    answer.refused(state.unusableReason ?? "agy is unavailable");
     return;
   }
   const refusal = staged.refusalAfterOpen?.();
   if (refusal !== undefined) {
-    state.deps.writeLine(controlError(requestId, refusal));
+    answer.refused(refusal);
     return;
   }
-  state.deps.writeLine(controlOk(requestId));
+  answer.taken();
 }
 
 /**
@@ -53,12 +73,14 @@ async function openAndAnswer(state: AcpSessionState, requestId: string, staged: 
  */
 async function answerByOpening(
   state: AcpSessionState,
-  requestId: string,
+  answer: ChangeAnswer,
   staged: StagedChange,
 ): Promise<void> {
-  const release = noteCloseAnswer(state, requestId, (): string | undefined => staged.refusalAfterOpen?.());
+  const release = noteCloseAnswer(state, answer.requestId, (): string | undefined =>
+    staged.refusalAfterOpen?.(),
+  );
   try {
-    await openAndAnswer(state, requestId, staged);
+    await openAndAnswer(state, answer, staged);
   } finally {
     release();
   }
@@ -73,15 +95,15 @@ async function answerByOpening(
  */
 async function applyWithoutAgent(
   state: AcpSessionState,
-  requestId: string,
+  answer: ChangeAnswer,
   staged: StagedChange,
 ): Promise<void> {
   if (state.unusableReason === undefined && !state.hasEmittedSystemInit) {
     tellSettings(state);
-    state.deps.writeLine(controlOk(requestId));
+    answer.taken();
     return;
   }
-  await answerByOpening(state, requestId, staged);
+  await answerByOpening(state, answer, staged);
 }
 
 /** The session holds `model` from now; the change returned puts back the one before. */
@@ -117,5 +139,5 @@ function stageEffort(state: AcpSessionState, effort: string): StagedChange {
   };
 }
 
-export type { StagedChange };
-export { applyWithoutAgent, stageEffort, stageModel };
+export type { ChangeAnswer, StagedChange };
+export { answerOf, applyWithoutAgent, stageEffort, stageModel };

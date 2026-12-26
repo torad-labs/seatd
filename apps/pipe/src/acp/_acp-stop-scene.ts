@@ -2,9 +2,11 @@ import { messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
 import { isGroupAlive } from "./_acp-job-probe.adapter.ts";
 import { type End, endEach } from "./_acp-owned-processes.ts";
 import { openWorld, type ProductWorld, type WorldOptions } from "./_acp-product-world.adapter.ts";
-import { endsOf, replyTo, resultsIn, type StopReply, stopReplyOf } from "./_acp-stop-frames.ts";
+import { answerToCard } from "./_acp-stop-cards.ts";
+import { endsOf, isSuccess, replyTo, resultsIn, type StopReply, stopReplyOf } from "./_acp-stop-frames.ts";
+import { stopOutcomeIn } from "./_acp-stop-outcome.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
  * One Desktop session on Gemini as a product test drives it (`acp-stop-product*.integration.test.ts`): Desktop's
@@ -145,12 +147,17 @@ async function turnEnd(session: Session, before: number): Promise<void> {
   });
 }
 
-/** `agy` says `text` and ends the prompt it holds; Desktop is told the turn ended. */
-async function answer(session: Session, text: string): Promise<void> {
-  const before = resultsIn(session.world.frames);
+/** `agy` says `text` and is done, unless its hook has it go on. */
+async function endsTurn(session: Session, text: string): Promise<void> {
   const agy = await session.world.agy();
   await agy.cue({ cue: "say", text });
   await agy.cue({ cue: "endTurn" });
+}
+
+/** `agy` says `text` and ends the prompt it holds; Desktop is told the turn ended. */
+async function answer(session: Session, text: string): Promise<void> {
+  const before = resultsIn(session.world.frames);
+  await endsTurn(session, text);
   await turnEnd(session, before);
 }
 
@@ -174,45 +181,6 @@ async function conversationOf(session: Session): Promise<string> {
   return stringField(await agyState(session), "conversation") ?? "";
 }
 
-/**
- * What the person picks on the launcher's own card about a change that would end what still runs: its last choice,
- * which makes the change now. An ordinary call's input asks nothing.
- */
-function picksIn(input: JsonRecord): JsonRecord {
-  const picked = arrayField(input, "questions")
-    .filter(isJsonRecord)
-    .map((asked) => {
-      const now = arrayField(asked, "options").filter(isJsonRecord).at(-1);
-      return [stringField(asked, "question") ?? "", stringField(now, "label") ?? ""] as const;
-    });
-  if (picked.length === 0) {
-    return input;
-  }
-  return { ...input, answers: Object.fromEntries(picked) };
-}
-
-/** The person allows every call Desktop asks about, once, and has a change made now. */
-function allow(session: Session, frame: JsonRecord): void {
-  const request = recordField(frame, "request");
-  if (frame.type !== "control_request" || request?.subtype !== "can_use_tool") {
-    return;
-  }
-  const allowed = { behavior: "allow", updatedInput: picksIn(recordField(request, "input") ?? {}) };
-  session.world.send(
-    wireObject([
-      ["type", "control_response"],
-      [
-        "response",
-        wireObject([
-          ["subtype", "success"],
-          ["request_id", stringField(frame, "request_id") ?? ""],
-          ["response", allowed],
-        ]),
-      ],
-    ]),
-  );
-}
-
 /** Opens the session as Desktop does and gives `agy` the person's first message, which it holds. */
 async function openSession(ends: End[], options: WorldOptions = {}): Promise<Session> {
   const world = await openWorld(ends, options);
@@ -228,7 +196,10 @@ async function openSession(ends: End[], options: WorldOptions = {}): Promise<Ses
   };
   world.observe((frame: JsonRecord): void => {
     witness(session, frame);
-    allow(session, frame);
+    const picked = answerToCard(frame);
+    if (picked !== undefined) {
+      world.send(picked);
+    }
   });
   await control(session, { subtype: "initialize", sdkMcpServers: [], mcpServers: {} });
   await say(session, "Start the work.");
@@ -259,8 +230,18 @@ function requestStop(session: Session, row: string): string {
   );
 }
 
+/** What a Stop came to, once Desktop was answered with success and the translator's log names its outcome. */
 async function stopReply(session: Session, requestId: string): Promise<StopReply> {
-  return stopReplyOf(await controlReply(session, requestId));
+  const { world } = session;
+  const reply = await controlReply(session, requestId);
+  if (!isSuccess(reply)) {
+    throw new Error(`the Stop ${requestId} was answered with an error: ${JSON.stringify(reply)}`);
+  }
+  await world.until({
+    what: `the logged outcome of ${requestId}`,
+    settled: () => stopOutcomeIn(world.stderr, requestId) !== undefined,
+  });
+  return stopReplyOf(stopOutcomeIn(world.stderr, requestId) ?? "");
 }
 
 /** Desktop's Stop of a row, answered. */
@@ -288,6 +269,7 @@ export {
   closeSession,
   control,
   conversationOf,
+  endsTurn,
   held,
   heldPromptsOf,
   inSession,
@@ -299,4 +281,5 @@ export {
   stopReply,
   turn,
   turnEnd,
+  userLine,
 };

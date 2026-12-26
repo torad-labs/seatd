@@ -214,7 +214,7 @@ testsOn("linux", () => {
           });
           expect(refused).toMatchObject({
             ok: false,
-            error: { kind: "refused", reason: expect.stringContaining("SEAT_CAPACITY_EXHAUSTED") },
+            error: { kind: "refused", reason: expect.stringContaining("SEATD_ALLOW_UNCAPPED=1") },
           });
         },
       );

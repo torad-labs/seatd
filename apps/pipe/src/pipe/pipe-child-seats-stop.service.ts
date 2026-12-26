@@ -1,53 +1,92 @@
 import { err as errOf, type Result } from "@seatd/protocol/protocol-result";
 import type { ObservedExit } from "@seatd/protocol/verb-kill-episode";
 import { parseStopSeatRequest, stopTaskAckLine, stopTaskErrorLine } from "./pipe-child-seats.policy.ts";
-import type { WatcherState } from "./pipe-child-seats.types.ts";
+import type { ChildSeatClient, EpisodeStop, WatcherState } from "./pipe-child-seats.types.ts";
 import { endTaskByAnswer } from "./pipe-child-seats-end.service.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
 
 /*
  * Desktop's `stop_task` for a child seat, sent to the daemon as a Stop of that exact episode. Delivery is acknowledged
- * to Desktop; what ends the task is an exit, which the daemon's answer carries when it saw one.
+ * to Desktop; what ends the task is an exit, which the daemon's answer carries when it saw one. A Stop pressed while
+ * the daemon is away is held and sent once it is back: it names one episode, so it can never reach another seat.
  */
 
-async function stopChildSeat(
+const AWAY = "seatd is not there";
+
+function stopChildSeat(
   state: WatcherState,
-  stop: { readonly requestId: string; readonly seat: string },
-): Promise<void> {
-  const entry = state.active.get(stop.seat);
-  if (state.isStopped || entry?.episodeId === undefined) {
+  { requestId, seat }: { readonly requestId: string; readonly seat: string },
+): void {
+  const episodeId = state.active.get(seat)?.episodeId;
+  if (state.isStopped || episodeId === undefined) {
     state.stdout.insertLine(
-      stopTaskErrorLine(stop.requestId, "Child seat invocation could not be identified; nothing was stopped"),
+      stopTaskErrorLine(requestId, "Child seat invocation could not be identified; nothing was stopped"),
     );
     return;
   }
+  const stop = { requestId, seat, episodeId };
   const client = state.source.client();
   if (client === undefined) {
-    const reason = "seatd daemon is unavailable";
-    state.onError?.(`seatd-pipe: failed to stop child seat ${stop.seat}: ${reason}`);
-    state.stdout.insertLine(
-      stopTaskErrorLine(stop.requestId, `Failed to stop child seat ${stop.seat}: ${reason}`),
-    );
-    return;
+    holdStop(state, stop);
+  } else {
+    sendStop(state, client, stop);
   }
+}
+
+function holdStop(state: WatcherState, stop: EpisodeStop): void {
+  if (state.isStopped || state.source.isDone) {
+    refuseStop(state, stop, AWAY);
+  } else {
+    state.heldStops.push(stop);
+  }
+}
+
+/** Sends the Stops held while seatd was away. The roster was just read: a seat it no longer lists needs no Stop. */
+function sendHeldStops(state: WatcherState, client: ChildSeatClient): void {
+  for (const stop of state.heldStops.splice(0)) {
+    if (state.active.has(stop.seat)) {
+      sendStop(state, client, stop);
+    } else {
+      state.stdout.insertLine(stopTaskAckLine(stop.requestId));
+    }
+  }
+}
+
+/** Answers the Stops still held, once seatd will not be back for them. */
+function refuseHeldStops(state: WatcherState): void {
+  for (const stop of state.heldStops.splice(0)) {
+    refuseStop(state, stop, AWAY);
+  }
+}
+
+function refuseStop(state: WatcherState, { requestId, seat }: EpisodeStop, reason: string): void {
+  state.onError?.(`seatd-pipe: failed to stop child seat ${seat}: ${reason}`);
+  state.stdout.insertLine(stopTaskErrorLine(requestId, `Failed to stop child seat ${seat}: ${reason}`));
+}
+
+function sendStop(state: WatcherState, client: ChildSeatClient, stop: EpisodeStop): void {
+  void deliverStop(state, client, stop).catch((error: unknown) => {
+    state.onError?.(`seatd-pipe: failed to stop child seat ${stop.seat}: ${describeError(error)}`);
+  });
+}
+
+async function deliverStop(state: WatcherState, client: ChildSeatClient, stop: EpisodeStop): Promise<void> {
+  const { requestId, seat, episodeId } = stop;
   let outcome: Result<ObservedExit | undefined, string>;
-  state.stopsInFlight.set(stop.seat, (state.stopsInFlight.get(stop.seat) ?? 0) + 1);
+  state.stopsInFlight.set(seat, (state.stopsInFlight.get(seat) ?? 0) + 1);
   try {
-    outcome = await client.killEpisode(entry.episodeId);
+    outcome = await client.killEpisode(episodeId);
   } catch (error: unknown) {
     outcome = errOf(describeError(error));
   } finally {
-    releaseStopInFlight(state, stop.seat);
+    releaseStopInFlight(state, seat);
   }
   if (!outcome.ok) {
-    state.onError?.(`seatd-pipe: failed to stop child seat ${stop.seat}: ${outcome.error}`);
-    state.stdout.insertLine(
-      stopTaskErrorLine(stop.requestId, `Failed to stop child seat ${stop.seat}: ${outcome.error}`),
-    );
+    refuseStop(state, stop, outcome.error);
     return;
   }
-  state.stdout.insertLine(stopTaskAckLine(stop.requestId));
-  endTaskByAnswer(state, { key: stop.seat, exit: outcome.value });
+  state.stdout.insertLine(stopTaskAckLine(requestId));
+  endTaskByAnswer(state, { key: seat, exit: outcome.value });
 }
 
 function releaseStopInFlight(state: WatcherState, key: string): void {
@@ -64,10 +103,8 @@ function interceptStopSeat(state: WatcherState, line: string): boolean {
   if (stop === undefined) {
     return false;
   }
-  void stopChildSeat(state, stop).catch((error: unknown) => {
-    state.onError?.(`seatd-pipe: failed to stop child seat ${stop.seat}: ${describeError(error)}`);
-  });
+  stopChildSeat(state, stop);
   return true;
 }
 
-export { interceptStopSeat };
+export { interceptStopSeat, refuseHeldStops, sendHeldStops };

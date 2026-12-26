@@ -1,3 +1,4 @@
+import { INBOX_HOLD } from "@seatd/protocol/inbox";
 import type {
   TurnActivity,
   TurnEntry,
@@ -8,7 +9,7 @@ import type {
   TurnInterrupt,
   TurnLook,
 } from "#features/messaging/turn-entry.port.ts";
-import { type InputRefusal, refusalEffect } from "#kernel/input-refusal.ts";
+import { type InputRefusal, isPassingRefusal, refusalEffect } from "#kernel/input-refusal.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { Bridge, TurnEntryBridgeDeps } from "./turn-bridge-state.ts";
 import { eraseExact, interruptNow, serviceFor } from "./turn-entry-actions.ts";
@@ -46,7 +47,7 @@ function hasProgramDrawn(bridge: Bridge, seat: SeatName, turn: TurnFrame): boole
 }
 
 /** A hold met before typing, which keeps what an earlier attempt left in the box: the pieces the caller says are there. */
-function heldBefore(reason: string, resumeAt: number): TurnEntryAnswer {
+function heldBefore(reason: string, resumeAt: number): Extract<TurnEntryAnswer, { kind: "held" }> {
   if (resumeAt > 0) {
     return { kind: "held", reason, typedPieces: resumeAt };
   }
@@ -106,12 +107,24 @@ function hiddenPrefixOf(turn: TurnFrame, text: string): string {
 }
 
 /**
- * The terminal refused a key while the seat lived on (its holder is away or not reading). With no key taken nothing is
- * typed and a resend is safe: refused. After some were taken, or when the connection failed while a key was handed
+ * The terminal refused a key while the seat lived on (its holder is away or not reading). `accepted` counts the keys it
+ * took on this attempt, `resumeAt` the pieces an earlier one left in the box. A terminal that took no key on this
+ * attempt and will take them again by itself leaves the box as it was, so the message is held there. With nothing typed
+ * at all it is refused when the terminal never will. Otherwise, or when the connection failed while a key was handed
  * over (`holderLost`), part of the message may sit in the box and none of it is sent again: uncertain, never replayed.
  */
-function keysRefusedAnswer(reason: InputRefusal, hasTyped: boolean): TurnEntryAnswer {
-  if (refusalEffect(reason, hasTyped) === "untyped") {
+function keysRefusedAnswer(
+  reason: InputRefusal,
+  typed: { readonly accepted: number; readonly resumeAt: number },
+): TurnEntryAnswer {
+  const { accepted, resumeAt } = typed;
+  if (accepted === 0 && isPassingRefusal(reason)) {
+    return {
+      ...heldBefore(INBOX_HOLD.terminalUnreachable, resumeAt),
+      detail: `the terminal takes no key for now (${reason}); the message is typed once it does`,
+    };
+  }
+  if (refusalEffect(reason, resumeAt > 0 || accepted > 0) === "untyped") {
     return {
       kind: "refused",
       reason: "terminal-input-refused",
@@ -157,7 +170,7 @@ async function enterTyped(
     };
   }
   if (taken.refusal !== undefined && outcome.kind === "seatGone") {
-    return keysRefusedAnswer(taken.refusal, request.resumeAt > 0 || taken.accepted > 0);
+    return keysRefusedAnswer(taken.refusal, { accepted: taken.accepted, resumeAt: request.resumeAt });
   }
   return settledOf(outcome, isSeatIdle);
 }

@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { CARRIED_TEST_MS, endsOf, listedNow, recordedRows } from "./_acp-carried-rows-scene.ts";
 import { updateOf } from "./_acp-fake-connection.ts";
-import { errorOf, openCallShown, turnEnded, witnessOf } from "./_acp-launch-reuse-scene.ts";
+import { openCallShown, turnEnded, witnessOf } from "./_acp-launch-reuse-scene.ts";
 import {
   commandAllowedBySession,
   commandCall,
@@ -12,23 +12,13 @@ import {
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { CONVERSATION, inReconnectScene, OPEN_CALL, type ReconnectScene } from "./_acp-reconnect-scene.ts";
 import { type Launched, startedUnder } from "./_acp-reconnect-shells.ts";
+import { cameTo } from "./_acp-stop-outcome.ts";
 import { waitUntil } from "./_acp-wait.ts";
 
 afterAll(endOwned);
 
 const RESISTANT = "trap '' TERM; echo ready; exec sleep 60";
-const PENDING = {
-  subtype: "error",
-  error:
-    "stop_task: the command was sent SIGTERM and has not exited yet, so it stays listed until it ends; " +
-    "seatd-pipe does not force it",
-};
-const PENDING_FOREGROUND = {
-  subtype: "error",
-  error:
-    "stop_task: the command was sent SIGTERM and has not exited yet; " +
-    "its end comes with the call's result, and seatd-pipe does not force it",
-};
+const PENDING = cameTo("pending");
 
 interface Pending {
   readonly scene: ReconnectScene;
@@ -51,7 +41,7 @@ async function reportedAfterStop(
       const shell = startedUnder(witness, started, { command });
       await waitReady(shell);
       await recorded(witness, OPEN_CALL);
-      const reply = errorOf(await scene.stop(row, "initial"));
+      const reply = await scene.stop(row, "initial");
 
       const sent = scene.emitted.length;
       scene.agySays(updateOf({ sessionUpdate: "tool_call_update", toolCallId: OPEN_CALL, status }));
@@ -70,13 +60,13 @@ test(
   "a failed foreground call after a pending Stop stays listed and stoppable until its real group exits, then reads stopped",
   async () => {
     await reportedAfterStop("failed", async ({ scene, row, shell, started, reply }) => {
-      expect(reply).toEqual(PENDING_FOREGROUND);
+      expect(reply).toMatchObject(PENDING);
       await turnEnded(scene, "end_turn");
       expect(isProcessRunning(shell.pid)).toBe(true);
       expect(endsOf(scene, row)).toEqual([]);
       expect(listedNow(scene)).toContain(row);
       expect(await recordedRows(witnessOf(scene))).toContain(row);
-      expect(errorOf(await scene.stop(row, "again"))).toEqual(PENDING);
+      expect(await scene.stop(row, "again")).toMatchObject(PENDING);
       expect(isProcessRunning(shell.pid)).toBe(true);
       endEach(started);
       await shell.exited;
@@ -93,7 +83,7 @@ test(
   "an explicit cancellation from agy confirms a pending Stop without waiting for the exit watch",
   async () => {
     await reportedAfterStop("cancelled", async ({ scene, row, shell, reply }) => {
-      expect(reply).toEqual(PENDING_FOREGROUND);
+      expect(reply).toMatchObject(PENDING);
       await waitUntil(() => endsOf(scene, row).length > 0, "the reported cancellation");
       expect(endsOf(scene, row).map((end) => end.status)).toEqual(["stopped"]);
       expect(await recordedRows(witnessOf(scene))).not.toContain(row);

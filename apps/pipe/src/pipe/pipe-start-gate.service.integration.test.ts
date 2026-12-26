@@ -30,30 +30,20 @@ import { acceptSwitch } from "./_pipe-switch-scene.ts";
 /*
  * What a session's launcher does with its program's `start_session` call before Claude Desktop reads it
  * (32-pipe-seats.md section 2.1), whatever program runs under it: a model the picker does not list is answered
- * here with the list, a listed one reaches Desktop exactly as the program wrote it, and a notice is left for the new
- * session's launcher before Desktop can start it.
+ * here with the list, a listed one reaches Desktop exactly as the program wrote it, or as the listed id when only its
+ * letter case differs, and a notice is left for the new session's launcher before Desktop can start it.
  */
 
 /**
  * Names Desktop starts on the caller's own model with nothing said: an invented id, a short name, a family word,
- * a listed id in another case, an unlisted model, and a form Desktop used to register.
+ * an unlisted model, and a form Desktop used to register.
  */
 const INVENTED = "gemini-3-pro-high";
-const UNLISTED = [
-  INVENTED,
-  "gem-4-neon",
-  "opus",
-  "Claude-Opus-5-5",
-  "claude-haiku-4-5",
-  "claude--claude-opus-5-5",
-] as const;
+const UNLISTED = [INVENTED, "gem-4-neon", "opus", "claude-haiku-4-5", "claude--claude-opus-5-5"] as const;
 const CALLERS = [
   [FABLE_LAUNCH, UNLISTED],
   [NEON_LAUNCH, UNLISTED],
   [SOL, UNLISTED],
-  // Asking for the caller's own model in different case is still an unlisted request.
-  [OPUS, ["Claude-Opus-5-5"]],
-  [OPUS_TAGGED, ["Claude-Opus-5-5"]],
 ] as const;
 /** Longer than the 512 KiB a line was once read whole up to. */
 const LONG_PROMPT_BYTES = 600_000;
@@ -77,6 +67,30 @@ test("unlisted models are refused locally with the picker list on both native an
       expect(callsOn(seen(), SESSION_SERVER), caller).toEqual([]);
       expect(leftIn(store), caller).toEqual([]);
     });
+  }
+});
+
+test("a listed id in another letter case reaches Desktop as the listed id, whoever may apply it", async () => {
+  for (const mode of ["bypassPermissions", "default"]) {
+    for (const [asked, given] of [
+      ["Claude-Opus-5-5", OPUS],
+      ["CLAUDE-OPUS-5-5[1M]", OPUS_TAGGED],
+    ] as const) {
+      await inAskerScene({ model: NEON_LAUNCH, mode }, async ({ program, host, store, seen }) => {
+        const label = `${asked} in ${mode}`;
+        program.say(startCall("ask-1", { model: asked, effort: "low" }));
+        await until(() => callsOn(seen(), SESSION_SERVER).length === 1, `${label}: Desktop read the call`);
+        expect(callsOn(seen(), SESSION_SERVER)[0], label).toMatchObject({
+          requestId: "ask-1",
+          args: { model: given, effort: "low", title: TITLE },
+        });
+        expect(kept(store, "n"), label).toMatchObject([{ model: given, effort: "low" }]);
+        const answer = errorAnswer("ask-1", "not started");
+        host.send(`${answer}\n`);
+        await until(() => answersRead(program, "ask-1").length === 1, `${label}: answered`);
+        expect(answersRead(program, "ask-1")[0]?.line, label).toBe(answer);
+      });
+    }
   }
 });
 

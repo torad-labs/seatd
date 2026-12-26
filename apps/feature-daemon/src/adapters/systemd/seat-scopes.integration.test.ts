@@ -211,6 +211,12 @@ describe("systemd seat scopes: systemd's commands", () => {
   });
 });
 
+/** What a scan answers where there is no systemctl to ask: no later one can answer either. */
+const NO_SCAN_EVER = {
+  kind: "unknown" as const,
+  impossible: expect.stringContaining("systemctl is not installed"),
+};
+
 describe("systemd seat scopes: without systemd", () => {
   test("without any systemd tools a seat may run uncapped, but stopping and scanning cannot succeed", async () => {
     const { scopes, lines } = newScopes({
@@ -222,13 +228,13 @@ describe("systemd seat scopes: without systemd", () => {
     expect(scopes.prepare(seatNamed("eli"), LIMITS)).toBeUndefined();
     expect(lines).toMatchObject([{ level: "warn", message: expect.stringContaining("SECURITY WARNING") }]);
     expect(await scopes.stop(scopeNamed("seatd-spawn-eli-00000000.scope"))).toBe("failed");
-    expect(await scopes.listSurvivors(SHORT_SCAN_TIMEOUT_MS)).toEqual({ kind: "unknown" });
+    expect(await scopes.listSurvivors(SHORT_SCAN_TIMEOUT_MS)).toMatchObject(NO_SCAN_EVER);
   });
 
   test("systemd-run without systemctl can prepare a scope but cannot prove that no old scopes exist", async () => {
     const folder = await scratch.folderWith(["systemd-run", "true"]);
     const { scopes } = newScopes({ binaryDirectories: [folder] });
     expect(scopes.prepare(seatNamed("eli"), LIMITS)).toBeDefined();
-    expect(await scopes.listSurvivors(SHORT_SCAN_TIMEOUT_MS)).toEqual({ kind: "unknown" });
+    expect(await scopes.listSurvivors(SHORT_SCAN_TIMEOUT_MS)).toMatchObject(NO_SCAN_EVER);
   });
 });

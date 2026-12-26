@@ -13,10 +13,10 @@ import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { DESKTOP_REQUEST_NAMES } from "../acp/acp-desktop-request-names.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { parseProtocolContract } from "../pipe/pipe-protocol-corpus.policy.ts";
+import { createConformanceCodex } from "./_codex-conformance-server.ts";
 import type { FakeRpc } from "./_codex-fake-rpc.ts";
-import { createFakeCodex } from "./_codex-fake-server.ts";
-import type { CodexSessionDeps } from "./codex.types.ts";
-import type { CodexAnswer } from "./codex-connection.types.ts";
+import { answeringCodex } from "./_codex-fake-server.ts";
+import type { CodexSessionDeps, CodexStartOptions } from "./codex.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { CODEX_DECISION_ROWS } from "./codex-request-decisions.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
@@ -24,7 +24,7 @@ import { runCodexSession } from "./codex-session.service.ts";
 /*
  * Desktop <-> CLI protocol conformance suite for `seatd-pipe --codex`:
  * - partitions all 62 mapped app->CLI `control_request` subtypes into explicit capability tiers
- *   (`supported`, `rewind_files` partial, `noop`, `unsupported_request` including `stop_task`), and a name Desktop
+ *   (`supported`, `rewind_files` partial, `noop`, `unsupported_request`), and a name Desktop
  *   never sends into `broken_line`,
  *   verifying both response shapes and mutated session state on a follow-up turn;
  * - verifies pre-init control ordering and mid-turn `set_model` usage attribution (`result.modelUsage`).
@@ -38,8 +38,6 @@ const SWITCHED_CODEX_MODEL = "claude-oai--6.2-astra";
 const CLOCK_START = 1_700_000_000_000;
 const CLOCK_STEP = 25;
 const DESKTOP_SERVER = "ccd_turn";
-const SAMPLE_INPUT_TOKENS = 400;
-const SAMPLE_OUTPUT_TOKENS = 50;
 
 const CODEX_TIERS: RunnerTierSets = {
   supported: new Set([
@@ -47,6 +45,8 @@ const CODEX_TIERS: RunnerTierSets = {
     "interrupt",
     "cancel_async_message",
     "background_tasks",
+    "stop_task",
+    "get_task_output",
     "set_model",
     "set_permission_mode",
     "apply_flag_settings",
@@ -60,6 +60,10 @@ const CODEX_TIERS: RunnerTierSets = {
     "get_usage",
     "get_binary_version",
     "rename_session",
+    "side_question",
+    "rewind_conversation",
+    "mcp_read_resource",
+    "generate_session_title",
   ]),
   noop: new Set([
     "end_session",
@@ -80,74 +84,7 @@ const NOTHING_TO_DO_ON_CODEX: readonly string[] = CODEX_DECISION_ROWS.filter(
   ([, decision]) => decision.kind === "nothing-to-do",
 ).map(([name]) => name);
 
-function createConformanceCodex(turnGate?: Promise<void>): FakeRpc {
-  let turnCount = 0;
-  return createFakeCodex(async (method, _params, self): Promise<CodexAnswer> => {
-    if (method === "initialize") {
-      return { kind: "result", result: { userAgent: "codex/0.170.0" } };
-    }
-    if (method === "model/list") {
-      return {
-        kind: "result",
-        result: {
-          data: [
-            {
-              id: "gpt-6.2-sol",
-              model: "gpt-6.2-sol",
-              displayName: "GPT-6.2-Sol",
-              isDefault: true,
-              supportedReasoningEfforts: [{ reasoningEffort: "medium" }, { reasoningEffort: "high" }],
-            },
-            {
-              id: "gpt-6.2-astra",
-              model: "gpt-6.2-astra",
-              displayName: "GPT-6.2-Astra",
-              isDefault: false,
-              supportedReasoningEfforts: [{ reasoningEffort: "medium" }, { reasoningEffort: "high" }],
-            },
-          ],
-        },
-      };
-    }
-    if (method === "thread/start" || method === "thread/resume") {
-      return { kind: "result", result: { thread: { id: "thread-conformance-1" } } };
-    }
-    if (method === "turn/start") {
-      turnCount += 1;
-      if (turnCount === 1 && turnGate !== undefined) {
-        self.emit({
-          jsonrpc: "2.0",
-          method: "item/started",
-          params: { item: { id: "task-live-1", type: "commandExecution", command: "sleep 30" } },
-        });
-        await turnGate;
-      }
-      self.emit({
-        jsonrpc: "2.0",
-        method: "thread/tokenUsage/updated",
-        params: {
-          tokenUsage: {
-            last: {
-              inputTokens: SAMPLE_INPUT_TOKENS,
-              cachedInputTokens: 0,
-              cacheWriteInputTokens: 0,
-              outputTokens: SAMPLE_OUTPUT_TOKENS,
-            },
-          },
-        },
-      });
-      self.emit({
-        jsonrpc: "2.0",
-        method: "turn/completed",
-        params: { turn: { id: `t-${turnCount}`, status: "completed" } },
-      });
-      return { kind: "result", result: { turn: { id: `t-${turnCount}` } } };
-    }
-    return { kind: "result", result: {} };
-  });
-}
-
-/** Each start is the next of `codexes`. */
+/** Each start is the next of `codexes`, but for one with none of the session's servers beside it: that answers an aside. */
 function createCodexConformanceHarness(...codexes: FakeRpc[]): {
   readonly deps: CodexSessionDeps;
   readonly emitted: JsonRecord[];
@@ -161,6 +98,7 @@ function createCodexConformanceHarness(...codexes: FakeRpc[]): {
     cwd: "/workspace/project",
     prefix: CODEX_MODEL_PREFIX,
     realFolderOf: (path: string): string => path,
+    moveSession: (): void => undefined,
     pid: SYNTHETIC_PID,
     launch: parseClaudeArgs([
       "--stands-in-for=/opt/claude/2.1.330/claude",
@@ -179,7 +117,12 @@ function createCodexConformanceHarness(...codexes: FakeRpc[]): {
       emitted.push(line);
     },
     log: (): void => undefined,
-    startCodex: () => Promise.resolve({ connection: codexes.shift()?.connection, reason: "" }),
+    startCodex: ({ desktopServers }: CodexStartOptions) => {
+      if (emitted.length > 0 && desktopServers.length === 0) {
+        return Promise.resolve({ connection: answeringCodex("Check the wire").connection, reason: "" });
+      }
+      return Promise.resolve({ connection: codexes.shift()?.connection, reason: "" });
+    },
     startSdkBridge: () =>
       Promise.resolve({
         urlPrefix: "http://127.0.0.1:42100/mcp",
@@ -206,9 +149,10 @@ async function runCodexTierSweep(subtypes: readonly string[]): Promise<{
   readonly sent: readonly { readonly id: string; readonly subtype: string }[];
 }> {
   const firstTurnGate = Promise.withResolvers<void>();
+  const first = createConformanceCodex(firstTurnGate.promise);
   // Reconnecting a server restarts Codex, so the last turn runs on a second one.
   const restarted = createConformanceCodex();
-  const harness = createCodexConformanceHarness(createConformanceCodex(firstTurnGate.promise), restarted);
+  const harness = createCodexConformanceHarness(first, restarted);
   const stdin = createLineStream();
   const session = runCodexSession(harness.deps, stdin.iterable);
 

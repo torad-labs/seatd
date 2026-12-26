@@ -14,6 +14,7 @@ import {
   startTurn,
   wasDrawn,
 } from "./_acp-steer-scene.ts";
+import { stopOutcomeIn } from "./_acp-stop-outcome.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
@@ -225,12 +226,12 @@ test("Desktop gets its next turn while an agy cron is still scheduled", async ()
 
     await requestNativeScheduleStop(world);
     expect(findControlReply(world.harness.emitted, "stop-cron")).toMatchObject({
-      response: {
-        subtype: "error",
-        error: expect.stringContaining(`Ask Gemini to stop schedule ${CRON_TASK_ID}`),
-        ...wireObject([["error_code", "unsupported_request"]]),
-      },
+      response: { subtype: "success" },
     });
+    expect(stopOutcomeIn(world.harness.logs, "stop-cron")).toBe("asked");
+    expect(agy.calls.filter((call) => call.method === "act")).toEqual([
+      { method: "act", params: { text: expect.stringContaining(`TaskId "${CRON_TASK_ID}"`) } },
+    ]);
     expect(cronCompletionOf(world)).toBeUndefined();
 
     queueFollowUp(world);

@@ -179,7 +179,11 @@ interface HeldPollWorld {
   readonly running: Promise<void>;
 }
 
-async function startHeldPollReply(initialText = "Suite started."): Promise<HeldPollWorld> {
+/** `onLine` hears each line before Desktop is sent it; one it throws on is a line that could not be written. */
+async function startHeldPollReply(
+  initialText = "Suite started.",
+  onLine?: (line: JsonRecord) => void,
+): Promise<HeldPollWorld> {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createFakeAgy((method, _params, self) => {
     if (method === "open") {
@@ -207,8 +211,12 @@ async function startHeldPollReply(initialText = "Suite started."): Promise<HeldP
     unsolicitedIdleMs: HELPER_IDLE_MS,
   });
   const stdin = createLineStream();
+  const writeLine = (line: JsonRecord): void => {
+    onLine?.(line);
+    harness.deps.writeLine(line);
+  };
   const running = runAcpSession(
-    { ...harness.deps, replySettleMs: HELPER_SETTLE_MS, turnTimer },
+    { ...harness.deps, writeLine, replySettleMs: HELPER_SETTLE_MS, turnTimer },
     stdin.iterable,
   );
   stdin.push(controlLine("init-1", { subtype: "initialize" }));

@@ -1,8 +1,7 @@
 #!/bin/sh
 # Pre-commit: Biome and ast-grep on the staged files, through the project's runner, `bun --bun x --no-install`, the
-# path every run of a tool takes here. It is fast feedback, not a gate: the whole check, `bun run check`, is the merge
-# bar, and CI runs its checks on every pull request. So a checkout without the tools, as every new worktree is,
-# commits with a line naming what went unchecked. Refusing would stop work in every checkout not set up, and
+# path every run of a tool takes here. It is fast feedback, not a gate: CI runs the whole check on every
+# pull request. So a checkout without the tools, as every new worktree is, commits with a line naming what went unchecked. Refusing would stop work in every checkout not set up, and
 # installing to avoid that is what made the hook expensive, so it installs nothing.
 # Install: ln -sf ../../scripts/pre-commit.sh .git/hooks/pre-commit
 # It runs under any POSIX shell with bun beside it, and needs mktemp and xargs -0, which GNU, BSD and macOS all
@@ -39,7 +38,7 @@ missing=
 [ -e node_modules/.bin/ast-grep ] || missing="${missing:+$missing and }ast-grep"
 if [ -n "$missing" ]; then
   echo "pre-commit: not installed in this checkout: $missing, so neither tool checked the staged files." >&2
-  echo "pre-commit: run bun install to have them checked at commit time; bun run check checks them before a merge." >&2
+  echo "pre-commit: run bun install to have them checked at commit time; CI checks them before a merge." >&2
   exit 0
 fi
 

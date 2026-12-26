@@ -1,8 +1,8 @@
+import { catalogOf, catalogServersOf } from "./agy-catalog-files.adapter.ts";
 import {
-  dirMtimeOf,
   entriesOf,
+  isRemoved,
   sliceOf,
-  statOf,
   type TranscriptRange,
   type TranscriptSlice,
   type TranscriptStat,
@@ -12,7 +12,6 @@ import {
   type AgyRuleName,
   agyRootOf,
   BRAIN_DIR,
-  CATALOG_DIR,
   FULL_TRANSCRIPT_NAME,
   isSessionId,
   isWithinRoot,
@@ -21,14 +20,14 @@ import {
   messagesDirOf,
   pathUnderRoot,
   ruleRelativeOf,
+  STORE_SILENT_NOTE,
   SUMMARIES_DB,
-  serverDirOf,
   TRANSCRIPT_NAME,
+  taskLogOf,
 } from "./agy-paths.policy.ts";
 import type {
   AgyState,
   CatalogFiles,
-  CatalogToolFile,
   Files,
   ResolvePath,
   RuleFile,
@@ -115,49 +114,6 @@ function transcriptRelative(id: string, name: string): string | undefined {
     return undefined;
   }
   return `${dir}/${name}`;
-}
-
-async function readTool(
-  files: Files,
-  relative: string,
-  entry: string,
-  isDescribed: boolean,
-): Promise<CatalogToolFile | undefined> {
-  const path = await files.path(`${relative}/${entry}`);
-  const stat = await statOf(path);
-  if (stat === undefined) {
-    return undefined;
-  }
-  let text: string | undefined;
-  if (isDescribed) {
-    text = await textOf(path);
-  }
-  return { name: entry.slice(0, -".json".length), size: stat.size, mtimeMs: stat.mtimeMs, text };
-}
-
-async function catalogOf(
-  files: Files,
-  server: string,
-  isDescribed: boolean,
-): Promise<CatalogFiles | undefined> {
-  const relative = serverDirOf(server);
-  const dir = await files.path(relative);
-  if (relative === undefined || dir === undefined) {
-    return undefined;
-  }
-  const mtimeMs = await dirMtimeOf(dir);
-  if (mtimeMs === undefined) {
-    return undefined;
-  }
-  const names = await entriesOf(dir, "*.json");
-  const entries = await Promise.all(names.map((name) => readTool(files, relative, name, isDescribed)));
-  return { mtimeMs, tools: entries.filter((entry) => entry !== undefined) };
-}
-
-async function catalogServersOf(files: Files): Promise<readonly string[]> {
-  const names = await entriesOf(await files.path(CATALOG_DIR), "*");
-  const catalogs = await Promise.all(names.map((name) => catalogOf(files, name, false)));
-  return names.filter((_name, index) => (catalogs[index]?.tools.length ?? 0) > 0).sort();
 }
 
 async function resolveOutside(
@@ -268,6 +224,8 @@ function createAgyState(options: StateOptions): AgyState {
     async readFullTranscriptTail(id: string, length: number): Promise<TranscriptSlice | undefined> {
       return sliceOf(await files.path(transcriptRelative(id, FULL_TRANSCRIPT_NAME)), { tail: length });
     },
+    readTaskLogTail: async (task: string, length: number): Promise<TranscriptSlice | undefined> =>
+      sliceOf(await files.path(taskLogOf(task)), { tail: length }),
     readUnreadMessages: (id: string): Promise<readonly string[]> => unreadMessagesOf(files, id),
     async listTranscriptIds(): Promise<readonly string[]> {
       return (await entriesOf(await files.path(BRAIN_DIR), "*")).filter(isSessionId);
@@ -286,6 +244,7 @@ function createAgyState(options: StateOptions): AgyState {
       }
     },
     resolveOutside: (path: string): Promise<string | undefined> => resolveOutside(files, options, path),
+    retryPasswordStore: async (): Promise<boolean> => isRemoved(await files.path(STORE_SILENT_NOTE)),
   };
 }
 

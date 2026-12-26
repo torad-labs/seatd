@@ -20,7 +20,7 @@ import type { FolderOrigin } from "./acp-carried-records.policy.ts";
 /** What a run came to: its violations, and what each of its Stops did. */
 interface Played {
   readonly violations: readonly Violation[];
-  /** Each Stop in order: its answer, and how many commands of the row's own invocation its signal ended. */
+  /** Each Stop in order: what it came to, and how many commands of the row's own invocation its signal ended. */
   readonly stops: readonly { readonly answer: Answer; readonly ended: number }[];
   /** How many of the run's commands still run at its end. */
   readonly running: number;

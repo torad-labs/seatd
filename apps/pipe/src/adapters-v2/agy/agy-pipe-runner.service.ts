@@ -1,14 +1,16 @@
 import { describeError } from "../../acp/acp-error.policy.ts";
+import type { AgySettings } from "../../acp/agy-connection.types.ts";
 import { AgyEndedEarly } from "./agy-ended-early.policy.ts";
-import type { AgyLine, AgyPipeDeps, AgyProgram, AgySettings } from "./agy-pipe.types.ts";
+import type { AgyLine, AgyPipeDeps, AgyProgram } from "./agy-pipe.types.ts";
 import { agyLinesOf, isEffortRefusal } from "./agy-pipe-lines.policy.ts";
+import { startSignedIn } from "./agy-sign-in.service.ts";
 
 /*
- * The process that runs the conversation, and the next one after it: `agy` takes a model and an effort only as it
- * starts, and an interrupt ends it. The conversation goes on in the next process where it was.
+ * The process that runs the conversation, and the next one after it: `agy` takes its settings only as it starts,
+ * and an interrupt ends it. The conversation goes on in the next process where it was.
  */
 
-type RunnerDeps = Pick<AgyPipeDeps, "start" | "onEffortRefused" | "log"> & {
+type RunnerDeps = Pick<AgyPipeDeps, "start" | "retryPasswordStore" | "onEffortRefused" | "log"> & {
   onLine(program: AgyProgram, line: AgyLine): void;
   onExit(program: AgyProgram): void;
 };
@@ -40,8 +42,9 @@ class AgyRunner {
 
   /** Starts a process on the conversation, or on a new one; rejects with `agy`'s own words when it ends first. */
   async start(): Promise<void> {
+    const run = (): Promise<void> => this.run();
     try {
-      await this.run();
+      await startSignedIn(run, this.deps);
     } catch (error: unknown) {
       const message = describeError(error);
       const { effort } = this.settings;
@@ -50,7 +53,7 @@ class AgyRunner {
       }
       this.settings = { ...this.settings, effort: undefined };
       this.deps.onEffortRefused({ effort, message });
-      await this.run();
+      await startSignedIn(run, this.deps);
     }
   }
 

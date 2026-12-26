@@ -44,7 +44,6 @@ async function agyThat(script: string, env: Readonly<Record<string, string>> = {
   const process = startAgyProcess(
     {
       binary,
-      cwd: folder,
       env: { ...Object.fromEntries([["PATH", Bun.env.PATH ?? "/usr/bin:/bin"]]), ...env },
       folders: [],
       children,
@@ -54,7 +53,7 @@ async function agyThat(script: string, env: Readonly<Record<string, string>> = {
     },
     {
       conversation: undefined,
-      settings: {},
+      settings: { cwd: folder },
       onLine: (line: string): void => {
         lines.push(line);
       },

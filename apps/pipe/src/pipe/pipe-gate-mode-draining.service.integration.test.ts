@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { inGateModeSeat } from "./_pipe-gate-mode-scene.ts";
-import { answerLine, modesOn, saidLine } from "./_pipe-mode-scene.ts";
+import { answerLine, askLine, modesOn, saidLine } from "./_pipe-mode-scene.ts";
 import { until } from "./_pipe-scene.ts";
 import { FABLE_LAUNCH, NEON, OPUS } from "./_pipe-start-scene.ts";
 
@@ -23,14 +23,16 @@ test("a draining success cannot grant bypass, under its original id or a reused 
       await seat.ask(id, asked);
       await seat.stall();
       seat.queue(answerLine(id, "success"));
-      await seat.switchTo(SWITCH, NEON);
+      await seat.switchBehind(SWITCH, NEON);
       expect(seat.startedIn(), id).toEqual(["default"]);
       if (reuse) {
-        await seat.ask(id, BYPASS);
+        seat.host.send(`${askLine(id, BYPASS)}\n`);
       }
       await seat.release(id);
+      await seat.reads(SWITCH);
       await seat.accepts(SWITCH);
       if (reuse) {
+        await seat.reads(BYPASS);
         await seat.answer(id, "error");
       }
       expect(await seat.canApply(), id).toBe(false);

@@ -31,8 +31,11 @@ interface AgyRoster {
 
 interface ClaudeLaunchArgs {
   readonly model: string | undefined;
+  /** The session it goes on with; none for one that forks, until its copy is made (`acp-fork.service.ts`). */
   readonly resume: string | undefined;
   readonly sessionId: string | undefined;
+  /** The session it begins another from, and the last message it keeps of it; all of them when none is named. */
+  readonly fork?: { readonly from: string; readonly through: string | undefined } | undefined;
   readonly permissionMode: string;
   readonly effort: string | undefined;
   readonly addDirs: readonly string[];
@@ -208,17 +211,20 @@ interface AcpSessionDeps extends AcpSessionEdges, DeliveryEdges {
   uuid(): string;
   writeLine(line: JsonRecord): void;
   log(line: string): void;
-  /** The session's connection to `agy`, which runs once a conversation is opened; or why there is none. */
-  startAgy(
-    launch: ClaudeLaunchArgs,
-    options: { readonly hookEnv: Readonly<Record<string, string>> },
-  ): { readonly connection: AgyConnection | undefined; readonly reason: string };
+  /**
+   * A connection to `agy`, which runs once a conversation is opened; or why there is none. One that `isAside` answers
+   * beside the session's own, with none of its folders or MCP servers and in a folder that goes with it.
+   */
+  startAgy(options: { readonly hookEnv: Readonly<Record<string, string>>; readonly isAside?: boolean }): {
+    readonly connection: AgyConnection | undefined;
+    readonly reason: string;
+  };
   startSdkBridge(options: SdkBridgeOptions): Promise<SdkBridgeHandle>;
   openTranscript(sessionId: string): TranscriptStore;
   openSessionRecord(sessionId: string): SessionRecordStore;
   readonly sessionMap?: AcpSessionMapStore;
-  /** The models `agy` serves, by its own names for them. */
-  readAgyRoster(): Promise<AgyRoster>;
+  /** The models `agy` serves, by its own names for them; `isFresh` for those it serves now, not when first asked. */
+  readAgyRoster(options?: { readonly isFresh: boolean }): Promise<AgyRoster>;
   readAgyUsage?(agySessionId: string): Promise<TurnUsage | undefined>;
   /**
    * A path's real form, symbolic links followed through its longest existing part; undefined when it cannot be read.

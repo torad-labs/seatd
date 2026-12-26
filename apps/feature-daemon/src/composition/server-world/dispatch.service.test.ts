@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { REFUSAL_REASON } from "@seatd/protocol/error-codes";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { JournalBody } from "#kernel/journal.repository.ts";
 import type { LabelMap } from "#kernel/label-map.ts";
@@ -141,7 +142,7 @@ describe("stop", () => {
 });
 
 describe("stop while the seat's spawn is in flight", () => {
-  test("a seat still waiting for its spawn is waited for, then killed, and never comes up behind the answer", async () => {
+  test("a spawn still waiting for the count of running seats is ended, and never comes up behind the answer", async () => {
     const world = harness();
     const release = world.features.scopes.holdSurvivorScans();
     const spawning = world.run("spawn", { seat: "builder-a", provider: "claude" });
@@ -153,24 +154,37 @@ describe("stop while the seat's spawn is in flight", () => {
     // Nothing has answered: the stop waits on the spawn rather than calling a seat with no record gone.
     expect(stopReply).toBeUndefined();
     release();
-    expect((await spawning).kind).toBe("reply");
+    expect(refusalOf(await spawning).reason).toContain(REFUSAL_REASON.stoppedWhileWaiting);
     await stopping;
     if (stopReply === undefined) {
       throw new Error("stop never answered");
     }
-    expect(replyOf(stopReply)).toEqual({ killed: true });
-    // The seat the spawn brought up is not left running behind the answer.
+    expect(replyOf(stopReply)).toEqual({ killed: false });
+    expect(world.features.seats.isAlive(builder)).toBe(false);
+    expect(world.features.launcher.processes).toEqual([]);
+  });
+
+  test("a seat whose program is starting is waited for, then killed", async () => {
+    const world = harness();
+    const launch = world.features.launcher.holdNextSpawn();
+    const spawning = world.run("spawn", { seat: "builder-a", provider: "claude" });
+    await settle();
+    const stopping = world.run("stop", { seat: "builder-a" });
+    launch.answer();
+    expect((await spawning).kind).toBe("reply");
+    expect(replyOf(await stopping)).toEqual({ killed: true });
     expect(world.features.seats.isAlive(builder)).toBe(false);
     expect(world.features.processOf(builder).hasExited).toBe(true);
   });
 
   test("a spawn that fails while the stop waits leaves killed false, even for a seat never declared", async () => {
     const world = harness();
-    const release = world.features.scopes.holdSurvivorScans();
-    world.features.launcher.failNextSpawn("exec format error");
+    const launch = world.features.launcher.holdNextSpawn();
     const spawning = world.run("spawn", { seat: "builder-a", provider: "claude" });
+    await settle();
     const stopping = world.run("stop", { seat: "builder-a" });
-    release();
+    world.features.launcher.failNextSpawn("exec format error");
+    launch.answer();
     expect(refusalOf(await spawning).code).toBe("SPAWN_FAILED");
     expect(replyOf(await stopping)).toEqual({ killed: false });
   });

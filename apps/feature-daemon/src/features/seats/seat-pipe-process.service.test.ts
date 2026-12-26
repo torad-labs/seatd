@@ -4,12 +4,8 @@ import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { createPidControlMemory, type PidControlMemory } from "./pid-control.memory.ts";
 import type { SeatExit } from "./seat.types.ts";
-import {
-  PIPE_REPLACE_GRACE_MS,
-  type PipeProcessDeps,
-  type RunningPipe,
-  startPipeProcess,
-} from "./seat-pipe-process.service.ts";
+import { PIPE_REPLACE_WINDOW_MS } from "./seat-pipe-line.service.ts";
+import { type PipeProcessDeps, type RunningPipe, startPipeProcess } from "./seat-pipe-process.service.ts";
 
 /*
  * A pipe seat's process holds only its leader's pid. It ends when its caller reports the exit or when its leader
@@ -20,9 +16,9 @@ const LEADER_PID = 4000;
 const POLL_MS = 1000;
 /**
  * Long enough for a process still being watched to have found its leader gone, even one that waited out the
- * replacement grace first. Every case that expects a silence passes this long beside a case that expects the exit.
+ * replacement window first. Every case that expects a silence passes this long beside a case that expects the exit.
  */
-const NOTICE_MS: number = PIPE_REPLACE_GRACE_MS + POLL_MS * 2;
+const NOTICE_MS: number = PIPE_REPLACE_WINDOW_MS + POLL_MS * 2;
 
 interface Running {
   readonly clock: ManualClock;

@@ -14,8 +14,8 @@ import {
 } from "./_codex-send-now-world.ts";
 
 /*
- * A settings write on a Codex session gets the answer the agy translator gives: an effort is applied, alone or with
- * the Ultracode setting Desktop pushes beside it, and every other write is refused whole by the names of its keys and
+ * A settings write on a Codex session gets the answer the agy translator gives: an effort is applied whatever rides
+ * along, the keys not taken named in the reply, and a write with nothing to take is refused by the names of its keys and
  * permission kinds, never their values. Codex enforces none of Claude Code's permission rules, so the start-session
  * launch rule the agy translator takes is said here not to be in force, naming its kind. Issue #135: Desktop is never
  * told rules are in force when nothing applies them. What a permissions write does change is
@@ -60,7 +60,7 @@ async function codexAnswers<T extends string>(
     const started = world.codex.calls.filter((entry) => entry.method === "turn/start").at(-1);
     answers.set(name, {
       subtype: stringField(response, "subtype"),
-      text: stringField(response, "error") ?? "",
+      text: stringField(response, "error") ?? stringField(recordField(response, "response"), "message") ?? "",
       code: stringField(response, "error_code"),
       nextTurnEffort: started?.params.effort,
     });
@@ -92,14 +92,8 @@ const REFUSED_WRITES = [
     "other keys a program setting carries",
     { model: SETTING_VALUE, autoMode: { rules: [RULE_TEXT] }, [ODD_KEY]: 1 },
   ],
-  ["effort beside other keys", { effortLevel: "high", autoMode: { rules: [RULE_TEXT] } }],
   ["an effort value that is not text", { effortLevel: 7 }],
   ["an effort value of only spaces", { effortLevel: "  " }],
-  ["an Ultracode that is not true or false beside an effort", { effortLevel: "high", ultracode: "false" }],
-  [
-    "another key beside an effort and Ultracode",
-    { effortLevel: "high", ultracode: false, model: SETTING_VALUE },
-  ],
   ["many keys", MANY_KEY_SETTINGS],
 ] as const;
 test("Codex and agy refuse the same unsupported settings without applying effort or exposing values", async () => {
@@ -141,7 +135,30 @@ test("boolean Ultracode preserves the requested effort and cannot set one on its
   }
 });
 
-test("Codex names the rules it does not enforce, even one agy accepts, and refuses a write it cannot take whole", async () => {
+test("an effort beside keys Codex and agy do not take is applied, and the reply names those keys alone", async () => {
+  const writes = [
+    ["another key", { effortLevel: "high", autoMode: { rules: [RULE_TEXT] } }, "Keys not applied: autoMode."],
+    ["a malformed Ultracode", { effortLevel: "low", ultracode: "false" }, "Keys not applied: ultracode."],
+    [
+      "another key and Ultracode",
+      { effortLevel: "high", ultracode: false, model: SETTING_VALUE },
+      "Keys not applied: model.",
+    ],
+    ["the same again", { effortLevel: "high", model: SETTING_VALUE }, "Keys not applied: model."],
+  ] as const;
+  const answers = await codexAnswers(writes.map(([name, settings]) => [name, settings] as const));
+  for (const [name, settings, text] of writes) {
+    const agy = await agyAnswerTo(settings);
+    expect(agy, name).toMatchObject({ subtype: "success", text });
+    expect(answers.get(name), name).toMatchObject({
+      subtype: "success",
+      text,
+      nextTurnEffort: settings.effortLevel,
+    });
+  }
+});
+
+test("Codex takes what it can of a permissions write, and names the rules it does not enforce", async () => {
   const launch = { permissions: { ask: [START_SESSION_RULE] } };
   expect((await agyAnswerTo(launch)).subtype).not.toBe("error");
   const mixed = {
@@ -151,24 +168,31 @@ test("Codex names the rules it does not enforce, even one agy accepts, and refus
   };
   const replies = await codexAnswers([
     ["launch", launch],
-    ["mixed", mixed],
     ["malformed", { permissions: SETTING_VALUE }],
+    ["mixed", mixed],
+    ["effort beside a refused kind", { permissions: { defaultMode: SETTING_VALUE }, effortLevel: "low" }],
   ]);
-  for (const [name, note] of [
-    ["launch", "Codex does not enforce permission rules: the write's ask rules are not in force."],
-    ["mixed", "Other settings keys in the write, none applied: autoMode, effortLevel."],
-    ["malformed", "permissions was not an object."],
+  for (const [name, subtype, note, nextTurnEffort] of [
+    [
+      "launch",
+      "error",
+      "Codex does not enforce permission rules: the write's ask rules are not in force.",
+      undefined,
+    ],
+    ["malformed", "error", "no settings changed. permissions was not an object.", undefined],
+    ["mixed", "success", "Keys not applied: autoMode.", "high"],
+    [
+      "effort beside a refused kind",
+      "error",
+      "Codex does not enforce permission rules: the write's defaultMode rules are not in force.",
+      "low",
+    ],
   ] as const) {
     const reply = replies.get(name);
-    expect(reply, name).toMatchObject({
-      subtype: "error",
-      code: "unsupported_request",
-      nextTurnEffort: undefined,
-    });
+    expect(reply, name).toMatchObject({ subtype, nextTurnEffort });
     const text = reply?.text ?? "";
     expect(text, name).toContain(note);
     expect(text, name).not.toContain(START_SESSION_RULE);
     expect(leaksIn(text), name).toEqual([]);
-    expect(text.startsWith("Unsupported permissions; no settings changed."), name).toBe(name !== "launch");
   }
 });

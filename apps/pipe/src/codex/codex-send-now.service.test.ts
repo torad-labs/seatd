@@ -26,7 +26,7 @@ import {
  * nor wait in a session that is idle with nothing waiting, so those pairs have no row.
  */
 
-type Position = "next" | "behind-messages" | "behind-requests" | "behind-request-and-message";
+type Position = "next" | "behind-messages" | "behind-requests" | "behind-requests-among-messages";
 
 /**
  * The lines that put the named message in its place, the message Send now names, and what Codex is given after the
@@ -50,12 +50,12 @@ const PLACEMENTS: readonly (readonly [Position, Placement])[] = [
     { lines: [renameLine("rename-1"), userLine("u-2")], named: "u-2", givenAfter: [RENAME, "u-2"] },
   ],
   [
-    "behind-request-and-message",
+    "behind-requests-among-messages",
     {
       lines: [userLine("u-2"), renameLine("rename-1"), userLine("u-3"), userLine("u-4")],
       named: "u-4",
-      // Answered too_late, it keeps its place: nothing is moved part of the way.
-      givenAfter: ["u-2", RENAME, "u-3", "u-4"],
+      // The rename goes up with it: it is still served first, and the messages keep their order.
+      givenAfter: [RENAME, "u-4", "u-2", "u-3"],
     },
   ],
 ];
@@ -112,18 +112,13 @@ test("Send now cannot stop a turn or reorder work for an unknown or already take
   }
 });
 
-test("Send now promotes a queued message only if it can run next, without crossing a request", async () => {
+test("Send now makes any waiting message the next one, without crossing a request", async () => {
   for (const [phase, active] of PHASES.filter(([name]) => name !== "idle-empty")) {
     for (const [position, placement] of PLACEMENTS) {
       const label = `${phase}: ${position}`;
-      const applied = position !== "behind-request-and-message";
       let stopped: string | undefined;
-      let outcome = "too_late";
-      if (applied) {
-        outcome = "applied";
-        if (active === "preparing" || active === "running") {
-          stopped = "u-1";
-        }
+      if (active === "preparing" || active === "running") {
+        stopped = "u-1";
       }
       const hold = holdOf(phase);
       const expected = [...hold.before, ...placement.givenAfter];
@@ -133,9 +128,11 @@ test("Send now promotes a queued message only if it can run next, without crossi
         world.stdin.push(line);
       }
       world.stdin.push(sendNowLine("send-now", placement.named));
-      await waitUntil(() => findControlReply(world.emitted, "send-now") !== undefined, label);
+      // Pressed twice, it is where the first press put it.
+      world.stdin.push(sendNowLine("send-again", placement.named));
+      await waitUntil(() => findControlReply(world.emitted, "send-again") !== undefined, label);
       const reply = recordField(findControlReply(world.emitted, "send-now"), "response");
-      expect(recordField(reply, "response"), label).toEqual({ outcome });
+      expect(recordField(reply, "response"), label).toEqual({ outcome: "applied" });
       expect(
         interruptedTurns(world).filter(() => active !== "running"),
         label,

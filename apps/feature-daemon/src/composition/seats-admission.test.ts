@@ -2,7 +2,14 @@ import { describe, expect, test } from "bun:test";
 import type { EpisodeExtensions, ReplyFields } from "#features/seats/episode-extensions.port.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import { settle } from "./_pipe-seat-world.ts";
-import { createSeatWorld, exitsHeard, seatNamed, spawnRequest, until } from "./_seat-world.ts";
+import {
+  createSeatWorld,
+  exitsHeard,
+  type SeatWorld,
+  seatNamed,
+  spawnRequest,
+  until,
+} from "./_seat-world.ts";
 import {
   episodeId,
   LABELS,
@@ -19,8 +26,19 @@ import {
  * of a previous run that count against it, and a kill that waits on a spawn still in flight.
  */
 
-/** One explicit scan and both spawns fail before the host answers again. */
+/** An explicit scan, the spawns' own and the next one they ask for all fail before the host answers again. */
 const FAILED_SCANS = 3;
+/** How long after a failed scan a waiting spawn asks for another. */
+const COUNT_AGAIN_MS = 5000;
+
+/** Turns the clock past each failed scan's wait, until `pending` answers. */
+async function countingAgain<Answer>(world: SeatWorld, pending: Promise<Answer>): Promise<Answer> {
+  for (let scan = 0; scan < FAILED_SCANS; scan += 1) {
+    await settle();
+    world.clock.advance(COUNT_AGAIN_MS);
+  }
+  return await pending;
+}
 
 describe("the running extensions (17-evaluation-layer.md section 6.3)", () => {
   test("the spawn reply carries the extension's fields for labeled and unlabeled episodes", async () => {
@@ -104,17 +122,15 @@ describe("capacity", () => {
 });
 
 describe("capacity and the survivor scans", () => {
-  test("an unknown boot scan and failed retries launch nothing until survivors can be counted", async () => {
+  test("a spawn waits through failed scans, launches nothing meanwhile, and starts once survivors are counted", async () => {
     const world = createSeatWorld({ isCapping: true, maxSeats: 2 });
     world.scopes.seedSurvivor(OLD_SCOPE);
     world.scopes.failNextScans(FAILED_SCANS);
     await world.seats.scanForeignScopes();
-    const first = await world.seats.spawn(spawnRequest("eli-1"));
-    const second = await world.seats.spawn(spawnRequest("eli-2"));
-    expect(first.ok === false && first.error.kind).toBe("capacityExhausted");
-    expect(second.ok === false && second.error.kind).toBe("capacityExhausted");
+    const waiting = world.seats.spawn(spawnRequest("eli-1"));
+    await settle();
     expect(world.launcher.processes).toEqual([]);
-    await world.spawned(spawnRequest("eli-1"));
+    expect((await countingAgain(world, waiting)).ok).toBe(true);
     const refused = await world.seats.spawn(spawnRequest("eli-2"));
     expect(refused.ok === false && refused.error.kind).toBe("capacityExhausted");
     expect(world.seats.liveCount()).toBe(1);
@@ -126,17 +142,34 @@ describe("capacity and the survivor scans", () => {
     await world.seats.scanForeignScopes();
     world.scopes.failNextScans(FAILED_SCANS);
     await world.seats.scanForeignScopes();
-    const unknown = await world.seats.spawn(spawnRequest("eli-1"));
-    expect(unknown.ok === false && unknown.error.kind).toBe("capacityExhausted");
+    expect((await countingAgain(world, world.seats.spawn(spawnRequest("eli-1")))).ok).toBe(true);
     const refused = await world.seats.spawn(spawnRequest("eli-2"));
     expect(refused.ok === false && refused.error.kind).toBe("capacityExhausted");
-    await world.spawned(spawnRequest("eli-1"));
+  });
+
+  test("a spawn waiting for the count ends with its caller, a stop or the quiesce, and starts nothing", async () => {
+    for (const end of ["caller", "stop", "quiesce"] as const) {
+      const world = createSeatWorld({ isCapping: true });
+      world.scopes.failNextScans(FAILED_SCANS);
+      const connection = new AbortController();
+      const waiting = world.seats.spawn(spawnRequest("eli-1"), { connectionLost: connection.signal });
+      await settle();
+      if (end === "caller") {
+        connection.abort();
+      } else if (end === "stop") {
+        world.seats.stopLaunches(seatNamed("eli-1"));
+      } else {
+        world.seats.endWaits();
+      }
+      expect((await waiting).ok, end).toBe(false);
+      expect(world.launcher.processes, end).toEqual([]);
+    }
   });
 });
 
 describe("a survivor scan slower than its callers wait", () => {
-  test("lets the daemon's start go on and refuses the spawn, and the next spawn joins it and is admitted when it answers", async () => {
-    const world = createSeatWorld({ isCapping: true, maxSeats: 2 });
+  test("lets the daemon's start go on, and every spawn waits for the same scan and is admitted by its answer", async () => {
+    const world = createSeatWorld({ isCapping: true, maxSeats: 3 });
     world.scopes.seedSurvivor(OLD_SCOPE);
     const scan = world.scopes.holdNextScan();
     const timersBefore = world.clock.pendingTimers;
@@ -145,13 +178,12 @@ describe("a survivor scan slower than its callers wait", () => {
     await until(() => world.clock.pendingTimers === timersBefore + 2);
     world.clock.advance(SCAN_WAIT_MS);
     await starting;
-    const refused = await early;
-    expect(refused.ok === false && refused.error.kind).toBe("capacityExhausted");
+    await settle();
     expect(world.launcher.processes).toEqual([]);
-    const timersAfter = world.clock.pendingTimers;
     const joining = world.seats.spawn(spawnRequest("eli-2"));
-    await until(() => world.clock.pendingTimers === timersAfter + 1);
+    await settle();
     scan.answer();
+    expect((await early).ok).toBe(true);
     expect((await joining).ok).toBe(true);
     expect(world.scopes.asked.scans).toBe(1);
   });

@@ -1,5 +1,4 @@
 import type { JsonRecord } from "../acp/acp.types.ts";
-import { cardOutcomeOf } from "../acp/acp-card-decision.policy.ts";
 import { contextUsageResponse } from "../acp/acp-context-usage.policy.ts";
 import { initializedResponse, mcpStatusResponse } from "../acp/acp-control-frames.policy.ts";
 import { gatewayModelsNoteOf } from "../acp/acp-gateway-models.policy.ts";
@@ -7,11 +6,10 @@ import { desktopGuidanceOf } from "../acp/acp-guidance.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { leftOutServerLines, parseInitializeMcpRequest } from "../acp/acp-mcp.policy.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
-import { JSON_RPC_INTERNAL_ERROR, settleApproval } from "./codex-events.service.ts";
+import { settleAsk } from "./codex-asks.service.ts";
 import { codexMcpRowsOf } from "./codex-mcp-servers.policy.ts";
 import { ensureLiveCodex } from "./codex-open.service.ts";
-import { desktopCodexModelOf } from "./codex-protocol.policy.ts";
-import { settleRestartQuestion } from "./codex-restart.service.ts";
+import { desktopCodexModelOf, JSON_RPC_INTERNAL_ERROR } from "./codex-protocol.policy.ts";
 import { takeCodexMcpServers } from "./codex-session-servers.service.ts";
 import { codexContextInputOf } from "./codex-usage.policy.ts";
 
@@ -27,14 +25,7 @@ function handleCodexControlResponse(state: CodexState, line: JsonRecord): void {
   if (response === undefined || requestId === undefined) {
     return;
   }
-  const approval = state.pendingApprovals.get(requestId);
-  if (approval !== undefined) {
-    settleApproval(state, requestId, cardOutcomeOf(response, approval, "other"));
-    return;
-  }
-  const { restartQuestion } = state;
-  if (requestId === restartQuestion?.requestId) {
-    settleRestartQuestion(state, restartQuestion, response);
+  if (settleAsk(state, requestId, response)) {
     return;
   }
   const mcp = state.pendingMcp.get(requestId);
@@ -42,11 +33,13 @@ function handleCodexControlResponse(state: CodexState, line: JsonRecord): void {
     return;
   }
   state.pendingMcp.delete(requestId);
-  if (mcp.timer !== undefined) {
-    clearTimeout(mcp.timer);
-  }
   if (stringField(response, "subtype") === "success") {
-    mcp.deferred.resolve(recordField(recordField(response, "response"), "mcp_response"));
+    const reply = recordField(recordField(response, "response"), "mcp_response");
+    if (reply !== undefined && mcp.rpcId !== undefined) {
+      mcp.deferred.resolve({ ...reply, id: mcp.rpcId });
+      return;
+    }
+    mcp.deferred.resolve(reply);
     return;
   }
   const message = stringField(response, "error") ?? "Desktop MCP call failed";

@@ -3,13 +3,15 @@ import { createDeclarationRepositoryMemory } from "#features/declarations/declar
 import type { StoredDeclaration } from "#features/declarations/declaration.types.ts";
 import { createWorkspaceRepositoryMemory } from "#features/workspaces/workspace.repository.memory.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import { createSeatWorld, type SeatWorld, seatNamed, spawnRequest } from "./_seat-world.ts";
+import { createSeatWorld, type SeatWorld, seatNamed, spawnRequest, until } from "./_seat-world.ts";
+import { NATURAL_EXIT } from "./_seats-fixtures.ts";
 import { createSeatRenames } from "./seat-renames.ts";
 
 /*
  * A running seat renamed through the daemon's renaming (33-session-names.md sections 3 to 5), against the names the
  * daemon has declared: a name a declared seat holds is taken even while that seat does not run, and a seat may always
- * be called by the name it was launched under, whose declaration stays until its process ends.
+ * be called by the name it was launched under, whose declaration stays until its process ends. A declared seat whose
+ * process exited is renamed in its declaration, and one still starting once it runs.
  */
 
 const LAUNCHED = seatNamed("eli-1");
@@ -33,14 +35,15 @@ function declarationOf(seat: SeatName): StoredDeclaration {
   };
 }
 
-/** `eli-1` running, and the declarations of `declared`, with the daemon's renaming over both. */
-async function runningSeat(declared: readonly SeatName[]): Promise<{
+interface RenamingWorld {
   readonly world: SeatWorld;
   readonly declarations: ReturnType<typeof createDeclarationRepositoryMemory>;
   readonly renames: ReturnType<typeof createSeatRenames>;
-}> {
+}
+
+/** A seat world and the declarations of `declared`, with the daemon's renaming over both. */
+function renamingWorld(declared: readonly SeatName[]): RenamingWorld {
   const world = createSeatWorld();
-  await world.spawned(spawnRequest("eli-1"));
   const declarations = createDeclarationRepositoryMemory();
   for (const seat of declared) {
     declarations.put(declarationOf(seat));
@@ -53,6 +56,13 @@ async function runningSeat(declared: readonly SeatName[]): Promise<{
     now: () => NOW_MS,
   });
   return { world, declarations, renames };
+}
+
+/** The renaming world with `eli-1` running. */
+async function runningSeat(declared: readonly SeatName[]): Promise<RenamingWorld> {
+  const made = renamingWorld(declared);
+  await made.world.spawned(spawnRequest("eli-1"));
+  return made;
 }
 
 describe("a running seat renamed through the daemon's renaming", () => {
@@ -72,5 +82,38 @@ describe("a running seat renamed through the daemon's renaming", () => {
 
     expect(back.ok).toBe(true);
     expect(world.seats.nameOf(LAUNCHED)).toBe(LAUNCHED);
+  });
+});
+
+describe("a declared seat that is not running steadily", () => {
+  test("is renamed after its process exited by itself, and a refused rename leaves its row", async () => {
+    const { world, declarations, renames } = renamingWorld([LAUNCHED, IDLE]);
+    const spawned = await world.spawned(spawnRequest("eli-1"));
+    world.processOf(spawned).exit(NATURAL_EXIT);
+    await until(() => !world.seats.isAlive(LAUNCHED));
+
+    expect(await renames.rename(LAUNCHED, { to: IDLE, cause: "caller" })).toEqual({
+      ok: false,
+      error: { kind: "nameTaken", name: IDLE },
+    });
+    expect(world.seats.list().map((row) => row.seat)).toEqual([LAUNCHED]);
+
+    expect((await renames.rename(LAUNCHED, { to: RENAMED, cause: "caller" })).ok).toBe(true);
+    expect(declarations.has(RENAMED)).toBe(true);
+    expect(declarations.has(LAUNCHED)).toBe(false);
+    expect(world.seats.list()).toEqual([]);
+  });
+
+  test("is renamed once it has started, when asked while it is starting", async () => {
+    const { world, renames } = renamingWorld([LAUNCHED]);
+    const launch = world.launcher.holdNextSpawn();
+    const spawning = world.seats.spawn(spawnRequest("eli-1"));
+    await until(() => world.seats.isAlive(LAUNCHED));
+    const renaming = renames.rename(LAUNCHED, { to: RENAMED, cause: "caller" });
+    launch.answer();
+
+    expect((await spawning).ok).toBe(true);
+    expect((await renaming).ok).toBe(true);
+    expect(world.seats.nameOf(LAUNCHED)).toBe(RENAMED);
   });
 });

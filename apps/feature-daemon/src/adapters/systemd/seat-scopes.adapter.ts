@@ -40,6 +40,11 @@ const USER_BUS_UNNAMED =
   "are both unset and this user has no folder in /run/user; start seatd from its user unit, or set " +
   "XDG_RUNTIME_DIR to the user's runtime folder";
 
+/** Why no scan can count the seats of an earlier daemon, and what runs seats here all the same. */
+const SYSTEMCTL_MISSING =
+  "systemctl is not installed, so install systemd, or start seatd with " +
+  `${SEATD_VARIABLE.allowUncapped.current}=1 to run seats without their memory and CPU limits`;
+
 /**
  * The variables `systemd-run --user` finds the user's manager by: the manager's private socket under the runtime dir
  * when that is set, with no fallback, and the bus address only when it is not (systemd 257, traced on this host). A
@@ -149,7 +154,7 @@ async function scanSurvivors(context: ScopeContext, timeoutMs: number): Promise<
   if (systemctl === undefined) {
     // An unavailable control binary says nothing about scopes a previous daemon left behind.
     deps.logger.error("scope scan impossible: systemctl is unavailable; the survivors are unknown");
-    return { kind: "unknown" };
+    return { kind: "unknown", impossible: SYSTEMCTL_MISSING };
   }
   const outcome = await runControlCommand({
     argv: [systemctl, ...LIST_SCOPES_ARGS],

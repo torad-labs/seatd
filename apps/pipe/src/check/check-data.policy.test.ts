@@ -47,6 +47,8 @@ test("profile overrides merge into shipped agent checks and keep the other field
     readAfterUpdateMs: 5000,
     echoMs: 2000,
     answerMs: 3000,
+    broughtUpMs: 120_000,
+    stoppedMs: 10_000,
   });
 
   const profiles = [
