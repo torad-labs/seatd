@@ -1,5 +1,7 @@
 # Migration from tmux
 
+This page covers the terminal part of Seatd. If the script driving your sessions is also deciding which jobs may run next, keep the terminal interactions here and move the decisions into [a program](Programming.md). Use [receipts](Evidence.md) rather than a changing prompt to prove work finished.
+
 seatd does the job people use tmux for when they run long-lived programs: keep them alive after you disconnect, let
 you reattach, and let scripts type into them and read them. It is built for programs that drive programs, so the
 model is a little different. This page maps tmux commands to seatd, then explains the differences.
@@ -188,7 +190,7 @@ different tmux executable. seatd never falls back to tmux on its own.
 
 ## See also
 
-- [CLI Cheat Sheet](CLI-Cheat-Sheet)
-- [Agent Fleet Recipes](Agent-Fleet-Recipes)
+- [CLI Cheat Sheet](CLI-Cheat-Sheet.md)
+- [Agent Fleet Recipes](Agent-Fleet-Recipes.md)
 - [CLI reference](https://github.com/torad-labs/seatd/blob/main/docs/cli-reference.md)
 - [Architecture](https://github.com/torad-labs/seatd/blob/main/docs/architecture.md)

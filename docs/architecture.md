@@ -1,5 +1,29 @@
 # seatd architecture
 
+Seatd has two related responsibilities: supervise processes and coordinate decisions about their work. A run can wait without a process, and a process can serve many requests. Keeping these identities separate is what makes recovery possible.
+
+## From an event to an effect
+
+```mermaid
+flowchart TD
+    Source[Trusted TypeScript] --> Build[Build and verify]
+    Goal[Caller objective] --> Build
+    Build --> Plan[Portable plan]
+    Plan --> Run[Admit run and subject]
+    Run --> Journal[(Program journal)]
+    Journal --> Rules[Reducer then controller]
+    Rules -->|request| Claim[Commit and claim]
+    Rules -->|stop| Settle[Settle duties and close]
+    Claim --> Local[Caller adapter]
+    Claim --> Managed[Managed endpoint]
+    Local -->|receipt| Journal
+    Managed -->|application evidence| Journal
+```
+
+A reducer updates scalar state from an event. The controller selects an intent against that updated state. The journal records the operation before external delivery. A lost reply requires reconciliation by the original identity; replay evaluates the record without dispatching again. In the managed case the host also tracks registration and retirement. The two delivery paths above are alternatives, not a broadcast.
+
+Use [the SDK](workflow-sdk.md) for plan versions, [design recipes](../wiki/Patterns.md) for child programs and [deployment](deployment.md#workflow-coordinator) for the boundary between the graph and program writers. The next diagram focuses on process supervision.
+
 seatd keeps a program running independently of the terminal or agent that launched it. A
 **seat** is a running program and the identity clients use to inspect or control it.
 A terminal seat has a PTY and a modeled screen; a pipe seat is driven over its caller's pipes

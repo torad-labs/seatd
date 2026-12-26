@@ -1,5 +1,7 @@
 # Orchestrating programs with Seatd
 
+[Handbook home](Home.md) · [Run two executables](Dispatch.md) · [System design recipes](Patterns.md)
+
 A label arrives. A scanner checks it. Should the shipment proceed? Write the decision in TypeScript, give Seatd a separate contract for acceptable evidence, and let a worker do the scanning. The journal can explain the decision later without asking the worker to repeat it.
 
 [Start with a local check](First-Run.md) or [run the managed route lab](Managed-Lab.md).

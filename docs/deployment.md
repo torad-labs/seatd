@@ -1,5 +1,17 @@
 # Deployment
 
+## Choose what to deploy
+
+| Workload | Long-lived components | State to preserve |
+| --- | --- | --- |
+| Offline adapter | None between calls | Private program root and destination receipts |
+| Interactive terminal | Daemon and independent terminal holder | Daemon root and the running holder for live PTYs |
+| Pipe application | Launcher with its child; daemon for seat registration | Stream journal where enabled and the process owner |
+| Served program | Daemon and program coordinator; matching scoped launcher for managed work | Program store, endpoint journals and application records |
+| Existing graph workload | Its graph coordinator and daemon | Original store and external workspaces |
+
+A surviving process, an accepted operation and a completed business outcome are different recovery questions. For a new program deployment, start with the [private lab](../wiki/Managed-Lab.md) and [writer selection](../wiki/Operations.md). The terminal units below do not by themselves enable subscription programs.
+
 This guide covers running seatd as a long-lived service: the systemd user units on Linux, the launchd agents on
 macOS, what survives a restart, a crash or a reboot, resource limits, where state lives, every setting, and the
 security model.

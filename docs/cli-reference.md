@@ -1,6 +1,8 @@
 # CLI reference
 
-This is the complete reference for seatd's command-line programs. For a guided first run, start with
+Use [the command desk](../wiki/Operations.md) for subscription programs, [the cheat sheet](../wiki/CLI-Cheat-Sheet.md) for common tasks, or [Dispatch](../wiki/Dispatch.md) for a complete session.
+
+This reference covers Seatd’s command-line programs. For a guided first run, start with
 [getting-started.md](getting-started.md). For programs that drive seatd, see
 [agent-integration.md](agent-integration.md).
 
@@ -2253,6 +2255,12 @@ A run can also be started by something other than a person, for as long as its s
 
 ## Workflows
 
+### Subscription programs
+
+Build and verify with `--spec FILE`. A local run takes `PLAN SUBJECT --id ID --spec FILE --program-root DIR` after `seatd workflow run`. For served execution replace `--program-root` with `--root` and use a coordinator in program mode. See [command forms](../wiki/Operations.md) and [the SDK](workflow-sdk.md) for receipts, batches, attachments, readers and policy choices.
+
+### Graph workflows
+
 ```
 seatd workflow build FILE [-o PLAN]
 seatd workflow check PLAN
@@ -2269,7 +2277,7 @@ seatd workflow migrate ID PLAN --from DIGEST
 
 Start with `seatd help workflow` or `seatd workflow --help`. The singular `workflow` runs the **client**.
 The plural `seatd workflows` in a multi-call build runs the **coordinator**, as does `seatd-workflows`
-without arguments. The client uses the sibling `seatd-workflows client` from the same install. It inherits
+without arguments. The multi-call client embeds the workflow applet; a standalone client uses the sibling `seatd-workflows client` from the same install. It inherits
 standard input, output and error, and `seatd` returns its exit status. Put `--remote DEST` **before**
 `workflow` to run on another machine; file names then refer to files on that machine.
 

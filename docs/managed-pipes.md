@@ -1,5 +1,7 @@
 # Managed pipes on wire 1
 
+This is the low-level session interface. If you want a Seatd program to launch a worker and advance on its results, use the [managed endpoint tutorial](../wiki/Managed-Lab.md). If you only need to observe, start with [Pipe Events](pipe-events.md).
+
 Use `managed(client, request)` from `@seatd/client/seatd-client`. `ManagedRequest`,
 `ManagedReply<Op>`, `ManagedLaunch` and the capability map `MANAGED_CAPABILITY`
 are in `@seatd/protocol/managed-pipes`. The client checks the capability for

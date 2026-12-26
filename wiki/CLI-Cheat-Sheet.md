@@ -1,7 +1,24 @@
 # CLI Cheat Sheet
 
+## Pick a command family
+
+| Task | Command pattern |
+| --- | --- |
+| Compile trusted source | `seatd workflow build FILE --spec SPEC -o PLAN` |
+| Check the contract | `seatd workflow check PLAN --spec SPEC` |
+| Simulate, then replay | `seatd workflow test PLAN CASE --spec SPEC >history.json` then `seatd workflow replay PLAN history.json --spec SPEC` |
+| Start an offline run | `seatd workflow run PLAN SUBJECT --spec SPEC --id ID --program-root DIR` |
+| Inspect that local run | `seatd workflow show ID --program-root DIR` |
+| Inspect a served run | `seatd workflow show ID --root DIR` |
+| Read an individual batch item | `seatd workflow show BATCH --slot SLOT --root DIR` |
+| Check a seat, not a run | `seatd --json status NAME` |
+
+Uppercase words are placeholders. The singular workflow command is a client. The plural workflows command starts a coordinator. For a real session see [Dispatch](Dispatch.md); for mode selection and lost replies use [Operations](Operations.md).
+
+## Seat commands
+
 The commands and keys you'll use most. Full details: [docs/cli-reference.md](https://github.com/torad-labs/seatd/blob/main/docs/cli-reference.md).
-New here? Start with [Quickstart](Quickstart). Coming from tmux? See [Migration from tmux](Migration-from-tmux).
+New here? Start with [Quickstart](Quickstart.md). Coming from tmux? See [Migration from tmux](Migration-from-tmux.md).
 
 Command names are case-sensitive camelCase (`readScreen`, not `read-screen`). For machine output, put `--json`
 before the command: `seatd --json status worker-1`. Ordinary commands print one envelope; help stays text and
@@ -130,7 +147,7 @@ focus, `c` new window, `n/p` windows, `z` zoom, `s/r` save/restore layout, `x` c
 | Who am I | `seatd whoami` |
 | Help | `seatd help` · `seatd help status` |
 
-More: [Troubleshooting](Troubleshooting) · [FAQ](FAQ).
+More: [Troubleshooting](Troubleshooting.md) · [FAQ](FAQ.md).
 
 ## Exit codes
 
@@ -142,5 +159,5 @@ More: [Troubleshooting](Troubleshooting) · [FAQ](FAQ).
 | 4 | Refused or daemon unreachable |
 | 5 | `wait` timed out; delivery failed, was unverifiable, or did not settle; or inbox send reported `uncertain` |
 
-See also: [Agent Fleet Recipes](Agent-Fleet-Recipes) · [Desktop Pipe Seats](Desktop-Pipe-Seats) ·
+See also: [Agent Fleet Recipes](Agent-Fleet-Recipes.md) · [Desktop Pipe Seats](Desktop-Pipe-Seats.md) ·
 [Agent integration guide](https://github.com/torad-labs/seatd/blob/main/docs/agent-integration.md)

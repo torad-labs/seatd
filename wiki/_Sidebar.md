@@ -1,35 +1,31 @@
-**[seatd](Home)**
+**Start here**
+- [Home](Home.md)
+- [Dispatch lab](Dispatch.md)
+- [Setup and terminals](Quickstart.md)
 
-**Start**
-- [Home](Home)
-- [Quickstart](Quickstart)
-- [CLI Cheat Sheet](CLI-Cheat-Sheet)
+**Write programs**
+- [Programming model](Programming.md)
+- [First run and recovery](First-Run.md)
+- [Language](Language.md)
+- [Evidence](Evidence.md)
+- [Managed lab](Managed-Lab.md)
 
-**Guides**
-- [Migration from tmux](Migration-from-tmux)
-- [Agent Fleet Recipes](Agent-Fleet-Recipes)
-- [Desktop Pipe Seats](Desktop-Pipe-Seats)
+**Compose systems**
+- [Design recipes](Patterns.md)
+- [Concurrency](Concurrency.md)
+- [Delegation](Delegation.md)
+- [Observers and choices](Observers.md)
+- [Portable programs](Portability.md)
 
-**Programming**
-- [Overview](Programming)
-- [First run](First-Run)
-- [Language](Language)
-- [Evidence](Evidence)
-- [Managed lab](Managed-Lab)
-- [Concurrency](Concurrency)
-- [Delegation](Delegation)
-- [Observers and choices](Observers)
-- [Portability](Portability)
-- [Operations](Operations)
+**Operate and debug**
+- [Operations](Operations.md)
+- [CLI cheat sheet](CLI-Cheat-Sheet.md)
+- [Troubleshooting](Troubleshooting.md)
+- [FAQ](FAQ.md)
 
-**Help**
-- [Troubleshooting](Troubleshooting)
-- [FAQ](FAQ)
+**Connect tools**
+- [Agent fleets](Agent-Fleet-Recipes.md)
+- [Desktop pipes](Desktop-Pipe-Seats.md)
+- [From tmux](Migration-from-tmux.md)
 
-**Reference (repo docs)**
-- [Getting started](https://github.com/torad-labs/seatd/blob/main/docs/getting-started.md)
-- [Deployment](https://github.com/torad-labs/seatd/blob/main/docs/deployment.md)
-- [CLI reference](https://github.com/torad-labs/seatd/blob/main/docs/cli-reference.md)
-- [Agent integration](https://github.com/torad-labs/seatd/blob/main/docs/agent-integration.md)
-- [Harness profiles](https://github.com/torad-labs/seatd/blob/main/docs/harness-profiles.md)
-- [Architecture](https://github.com/torad-labs/seatd/blob/main/docs/architecture.md)
+[Technical reference](https://github.com/torad-labs/seatd/blob/main/docs/README.md)

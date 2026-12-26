@@ -1,5 +1,31 @@
 # FAQ
 
+## Choosing a runtime
+
+### When should I use a workflow instead of a script?
+
+Use a script for a simple pipeline. Use a program when the next action needs evidence, several readers need the history or a restart must not cause a blind retry. [Dispatch](Dispatch.md) shows the difference with two ordinary commands.
+
+### Does a workflow need a seat or an agent?
+
+No. Build, check, simulate and replay files locally. An offline caller can run a checker directly. A managed endpoint uses a program coordinator and a registered execution path. A terminal or pipe seat is a way to supervise a process, not a requirement for every decision.
+
+### Can a program start other Seatd programs?
+
+A managed parent can accept a verified child plan on an extension port. That child can have ports of its own within the declared bounds. A reusable fragment instead becomes part of one plan. Neither arrangement schedules machines automatically. See [design recipes](Patterns.md).
+
+### Can I switch an existing graph run to subscriptions?
+
+No in-place conversion. Leave existing work with its writer. A fresh coordinator root defaults to graphs without the programs option. See [modes and drain rehearsal](Operations.md).
+
+### Does replay run my commands a second time?
+
+No. Replay recomputes decisions from recorded inputs. It does not reconstruct a missing external receipt. [Try both recovery outcomes](First-Run.md).
+
+### Is a verified plan safe to run from anyone?
+
+Verification checks declarations against an objective. Build-time code and native executables still require trust. An ephemeral home is not confinement. See the [Wasm boundary](Portability.md).
+
 ## General
 
 ### What is a "seat"?
@@ -7,13 +33,13 @@
 One long-lived program running in its own PTY, managed by seatd: an agent CLI, a dev server, a shell, anything.
 seatd keeps a live model of its screen, its process facts, and (for declared seats) a durable record of how to start
 it again. A *pipe seat* is the exception: it keeps its caller's stdin/stdout and has no screen (see [Desktop Pipe
-Seats](Desktop-Pipe-Seats)).
+Seats](Desktop-Pipe-Seats.md)).
 
 ### Is seatd a tmux replacement?
 
 For running long-lived programs, yes: detach/attach, send keys, capture the screen, layouts of several seats
 (workspaces). It doesn't try to be a full terminal multiplexer with status lines, hooks and per-pane key bindings. See
-[Migration from tmux](Migration-from-tmux).
+[Migration from tmux](Migration-from-tmux.md).
 
 ### Do I need Bun or Rust to run it?
 
@@ -46,7 +72,7 @@ which is why each seat is capped.
 With the default separate holder running, nothing: the terminal holder (`seatd-holder`) owns the PTYs, the daemon
 hands seats over on a stop, and the next daemon takes them back. Programs never notice. With the holder disabled
 (`SEATD_TERMINAL_HOLDER=off`), a daemon stop ends its directly owned PTYs. Pipe seats have no PTY: their launchers
-keep the processes running and can re-register them if the daemon admits them. See "Why seats survive" in [Migration from tmux](Migration-from-tmux).
+keep the processes running and can re-register them if the daemon admits them. See "Why seats survive" in [Migration from tmux](Migration-from-tmux.md).
 
 ### And when the holder restarts?
 
@@ -115,7 +141,7 @@ seatd never runs a shell for you. Arguments are argv, so that asks for a program
 
 `type`/`sendKeys` type immediately. `sendMessage` queues a tracked message that the daemon delivers through the
 terminal or the program's native messaging channel; `--wait` waits for confirmation. `inbox send` queues a whole turn
-until the agent finishes its current one. See [Agent Fleet Recipes](Agent-Fleet-Recipes).
+until the agent finishes its current one. See [Agent Fleet Recipes](Agent-Fleet-Recipes.md).
 
 ### How do I know when an agent is done?
 
@@ -141,7 +167,7 @@ loopback behind a private HTTPS reverse proxy, then `seatd-web link` prints a on
 ### Can I have tmux-style splits?
 
 Yes, with workspaces: `seatd workspace create`, `pane-split`, `attach`. See [Migration from
-tmux](Migration-from-tmux).
+tmux](Migration-from-tmux.md).
 
 ## Security and resources
 
@@ -169,7 +195,7 @@ separate exceptions. The default (`any`) runs whatever an authorized caller name
 
 For daemon-launched PTY seats, the default environment denylist strips `LD_*`, `DYLD_*` and `BASH_FUNC_*`. Change
 it with `SEATD_ENV_DENYLIST` (a JSON array that replaces the default). The denylist does not apply to pipe wrappers
-(`seatd-pipe`), which remove only seatd's own authority and identity variables. See [Troubleshooting](Troubleshooting).
+(`seatd-pipe`), which remove only seatd's own authority and identity variables. See [Troubleshooting](Troubleshooting.md).
 
 ### How are seats resource-limited?
 
