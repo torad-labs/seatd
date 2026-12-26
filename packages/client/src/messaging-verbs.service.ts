@@ -1,6 +1,10 @@
-import type { JsonValue } from "@seatd/protocol/json-value.types";
-import { ok, type ParseResult, type Result } from "@seatd/protocol/protocol-result";
-import { objectOf, requireString } from "@seatd/protocol/result-field-readers";
+import {
+  readWithdrawMessageResult,
+  WITHDRAW_MESSAGE_CAPABILITY,
+  WITHDRAW_MESSAGE_VERB,
+  type WithdrawMessageResult,
+} from "@seatd/protocol/message-withdrawal";
+import type { Result } from "@seatd/protocol/protocol-result";
 import { SEAT_DONE_CAPABILITY } from "@seatd/protocol/verb-done";
 import type { DeliveryStatusResult, SendMessageResult } from "@seatd/protocol/verb-results-messaging";
 import { readDeliveryStatusResult } from "@seatd/protocol/verb-results-messaging";
@@ -18,25 +22,6 @@ type MessagingVerbs = Pick<
   SeatdClient,
   "sendMessage" | "deliveryStatus" | "withdrawMessage" | "status" | "identify"
 >;
-
-/** What a daemon that serves `withdrawMessage` lists in its hello. */
-const WITHDRAW_MESSAGE_CAPABILITY = "message-withdrawal-v1";
-
-interface WithdrawMessageResult {
-  readonly messageId: string;
-}
-
-function readWithdrawMessageResult(value: JsonValue): ParseResult<WithdrawMessageResult> {
-  const result = objectOf(value);
-  if (!result.ok) {
-    return result;
-  }
-  const messageId = requireString(result.value, "messageId");
-  if (!messageId.ok) {
-    return messageId;
-  }
-  return ok({ messageId: messageId.value });
-}
 
 /** The client's messaging verbs: a message, its delivery, a seat's status and who a token is. */
 export function messagingVerbsOf(connection: SeatdConnection): MessagingVerbs {
@@ -78,7 +63,7 @@ export function messagingVerbsOf(connection: SeatdConnection): MessagingVerbs {
       if (!connection.hello.capabilities.includes(WITHDRAW_MESSAGE_CAPABILITY)) {
         return Promise.resolve({ ok: false, error: unadvertisedFailure(WITHDRAW_MESSAGE_CAPABILITY) });
       }
-      return connection.sendVerbReadBy("withdrawMessage", {
+      return connection.sendVerbReadBy(WITHDRAW_MESSAGE_VERB, {
         args: { messageId },
         read: readWithdrawMessageResult,
       });

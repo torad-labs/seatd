@@ -96,6 +96,7 @@ test("route and failure kind are independent and tolerate old and future senders
     ["terminal", null, "terminal", "unknown"],
     [null, "screen-holds-text", "unknown", "screen-holds-text"],
     ["terminal", "launcher-not-asking", "terminal", "launcher-not-asking"],
+    ["pipe", "withdrawn", "pipe", "withdrawn"],
     ["carrier pigeon", "lost in flight", "unknown", "unknown"],
   ] as const) {
     expect<unknown>(readDeliveryStatusResult({ ...row, route, failureKind })).toEqual(

@@ -1,4 +1,5 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
+import { WITHDRAW_MESSAGE_CAPABILITY, WITHDRAW_MESSAGE_VERB } from "@seatd/protocol/message-withdrawal";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
 import type { StoredDelivery } from "#features/messaging/delivery.types.ts";
 import type { Principal } from "#kernel/principal.ts";
@@ -7,13 +8,7 @@ import { parseSeatName } from "#kernel/seat-name.ts";
 import type { FeatureServices } from "#server/feature-ports.port.ts";
 import type { ExtensionCall, VerbExtension } from "#server/verb-extension.port.ts";
 
-/*
- * `withdrawMessage {messageId}`: its sender, or the host, takes back a `sendMessage` nothing was sent of yet. A daemon
- * without it answers the verb as an unknown one, and a client reads the capability before it asks.
- */
-
-const WITHDRAW_MESSAGE_CAPABILITY = "message-withdrawal-v1";
-const WITHDRAW_MESSAGE_VERB = "withdrawMessage";
+/* Who may take a message back, and until when (`@seatd/protocol/message-withdrawal`). */
 
 interface WithdrawalDeps {
   readonly features: Pick<FeatureServices, "managedMessage"> & {
@@ -107,4 +102,4 @@ function createMessageWithdrawal(deps: WithdrawalDeps): VerbExtension {
   };
 }
 
-export { createMessageWithdrawal, WITHDRAW_MESSAGE_CAPABILITY, WITHDRAW_MESSAGE_VERB };
+export { createMessageWithdrawal };

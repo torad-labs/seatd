@@ -138,6 +138,12 @@ describe("why a message failed", () => {
     expect(next).not.toContain("submit-draft");
   });
 
+  test("a message somebody took back is said to be over, and nobody is told to send it again", () => {
+    const { means, next } = meaningOf({ state: "failed", route: "pipe", failureKind: "withdrawn" });
+    expect(means).toContain("taken back before anything of it was sent");
+    expect(`${means} ${next}`).not.toContain("again");
+  });
+
   test("a launcher not asking or an input not shown makes another send safe", () => {
     const { means, next } = meaningOf({ state: "failed", failureKind: "launcher-not-asking" });
     expect(means).toContain("nothing was written");

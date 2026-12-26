@@ -56,6 +56,8 @@ function failedMeaning(row: DeliveryFacts): DeliveryMeaning {
       return only(
         "the seat's launcher was not asking for input, so nothing was written and sending again is safe",
       );
+    case "withdrawn":
+      return only("it was taken back before anything of it was sent, and does not go");
     default:
       // Any other failure may have left text in the seat, and only the daemon's reason says what happened.
       return NO_MEANING;

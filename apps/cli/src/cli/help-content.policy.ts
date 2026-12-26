@@ -139,7 +139,7 @@ const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
     "queued: accepted, nothing sent yet. actuating: at the seat. actuated: its turn at the seat is over, and the " +
     "seat's transcript does not show it yet. confirmed: delivered. unverifiable: never seen in the transcript; " +
     "it may or may not have reached the seat, so read the seat's screen before sending again. failed: not delivered; the means line says so when nothing was sent, and " +
-    "--json names that failure in failureKind (screen-holds-text, launcher-not-asking, and from an earlier daemon " +
+    "--json names that failure in failureKind (screen-holds-text, launcher-not-asking, withdrawn, and from an earlier daemon " +
     "draft-in-input, draft-in-composer, input-hidden, input-not-shown; null for any other). While nothing was sent, " +
     "waitsFor names what the message waits for (modal-held, draft-in-input, input-not-shown, launcher-busy and " +
     "others; null for its turn alone).",

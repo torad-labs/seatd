@@ -1595,7 +1595,7 @@ non-TTY stdin. Blank text is a usage error. Put options first, and option-like t
 States: `queued` (accepted, nothing sent yet; `waitsFor` names what it waits for beyond its turn), `actuating` (at the seat), `actuated` (its turn at the seat is over
 and the seat's transcript does not show it yet), `confirmed` (delivered), `unverifiable` (never seen in the
 transcript; it may or may not have reached the seat, so read the seat's screen before sending again) and `failed` (not delivered; `failureKind` names the failures that sent the seat nothing,
-`screen-holds-text` and `launcher-not-asking`, and from an older daemon `draft-in-input`, `draft-in-composer`, `input-hidden` and `input-not-shown`, and is `null` for any
+`screen-holds-text`, `launcher-not-asking` and `withdrawn`, and from an older daemon `draft-in-input`, `draft-in-composer`, `input-hidden` and `input-not-shown`, and is `null` for any
 other). `route` is `terminal`, `channel` or `pipe`, or `null` when the seat is not running and seatd cannot tell. The text output adds a `means` line for the state and, where one step settles what it
 leaves open, a `next` line. Timestamps are milliseconds since the epoch. An unknown message id is exit 3.
 
@@ -1610,8 +1610,9 @@ seatd withdraw-message MESSAGE_ID
 ```
 
 Takes back a `sendMessage` nothing was sent of yet, however long it has waited (needs the `message-withdrawal-v1`
-capability). The message ends as `failed`, its `failureReason` says who withdrew it and that nothing was sent, and the
-messages behind it go on. Result: `{"messageId":"...","withdrawn":true}`; asking again answers the same.
+capability). The message ends as `failed` with `failureKind` `withdrawn`, its `failureReason` says who withdrew it and
+that nothing was sent, and the messages behind it go on. Result: `{"messageId":"...","withdrawn":true}`; asking again
+answers the same.
 
 - Only the message's sender and the host may withdraw it. Anyone else is refused with `PRINCIPAL_DENIED` (exit 4).
 - A message that is being typed or handed over, was sent, or failed already cannot be taken back (exit 4), and the

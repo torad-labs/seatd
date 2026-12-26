@@ -7,6 +7,7 @@ import {
   MANAGED_LAUNCH_RESTORE_CAPABILITY,
   MANAGED_VERB_CAPABILITIES,
 } from "./managed-pipes.ts";
+import { WITHDRAW_MESSAGE_CAPABILITY } from "./message-withdrawal.ts";
 import { PROCESS_EVENTS_CAPABILITY } from "./process-events.ts";
 import { TASK_SIGNALS_CAPABILITY } from "./task-signals.ts";
 import { VERB_CAPABILITIES } from "./verbs.ts";
@@ -22,4 +23,5 @@ export const BUILD_HELLO_CAPABILITIES: readonly string[] = helloCapabilities([
   MANAGED_LAUNCH_GROUP_CAPABILITY,
   MANAGED_LAUNCH_RESTORE_CAPABILITY,
   FLEET_CURRENT_CAPABILITY,
+  WITHDRAW_MESSAGE_CAPABILITY,
 ]);

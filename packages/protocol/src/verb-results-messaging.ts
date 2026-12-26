@@ -182,9 +182,9 @@ export type DeliveryRoute = OrUnknown<(typeof DELIVERY_ROUTES)[number]>;
 /**
  * The failures after which the daemon knows it sent the seat nothing. The whole screen of a program with no input box
  * or composer in its profile kept its text (`screen-holds-text`), or a pipe seat's launcher asked for no input for as
- * long as the message waited (`launcher-not-asking`). The others are from an earlier daemon, which failed a message
- * whose input held text (`draft-in-input`, `draft-in-composer`) or was not drawn (`input-hidden`, `input-not-shown`)
- * where a message now waits.
+ * long as the message waited (`launcher-not-asking`), or its sender or the host took it back (`withdrawn`). The others
+ * are from an earlier daemon, which failed a message whose input held text (`draft-in-input`, `draft-in-composer`) or
+ * was not drawn (`input-hidden`, `input-not-shown`) where a message now waits.
  */
 export const DELIVERY_FAILURE_KINDS = [
   "draft-in-input",
@@ -193,6 +193,7 @@ export const DELIVERY_FAILURE_KINDS = [
   "input-hidden",
   "input-not-shown",
   "launcher-not-asking",
+  "withdrawn",
 ] as const;
 
 /**
