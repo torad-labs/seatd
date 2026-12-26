@@ -6,8 +6,9 @@ import { adoptionOf, launcherContext } from "@seatd/protocol/launcher-proof";
 import { isVerbName, VERB_TABLE } from "@seatd/protocol/verbs";
 import type { LauncherBinding } from "#kernel/launcher.repository.ts";
 import type { ConnectionContext } from "./connection-context.types.ts";
+import { targetSpellingOf } from "./dispatch-checks.service.ts";
 import type { DispatchOutcome, DispatchRequest } from "./dispatch-outcome.types.ts";
-import { matchesLife, registration } from "./launcher-peer.policy.ts";
+import { childOf, matchesLife, registration } from "./launcher-peer.policy.ts";
 import { extensionVerbOf } from "./verb-extensions.policy.ts";
 
 const UNRESOLVED: DispatchOutcome = {
@@ -35,29 +36,6 @@ function publicArguments(args: JsonObject | undefined): JsonObject | undefined {
   }
   const { launcherProof, launcherGeneration, ...rest } = args;
   return rest;
-}
-
-function childOf(
-  facts: ProcessFacts,
-  binding: LauncherBinding,
-  pid: number,
-  generation: number,
-): LauncherBinding | undefined {
-  const child = facts.identity(pid);
-  if (
-    child.kind !== "known" ||
-    (binding.launcherPid !== null && child.value.parent !== binding.launcherPid)
-  ) {
-    return undefined;
-  }
-  if (
-    generation === binding.generation &&
-    binding.childPid !== null &&
-    (binding.childPid !== pid || binding.childStart !== child.value.start)
-  ) {
-    return undefined;
-  }
-  return { ...binding, childPid: pid, childStart: child.value.start, generation };
 }
 
 function nextBinding(
@@ -196,6 +174,26 @@ async function bindingOf(
   return undefined;
 }
 
+async function legacyCall(
+  ctx: ConnectionContext,
+  request: DispatchRequest,
+  seat: string,
+  isFresh: boolean,
+): Promise<DispatchOutcome> {
+  const { launchControl } = ctx.features;
+  if (ctx.launcherKey !== undefined || launchControl === undefined) {
+    return UNRESOLVED;
+  }
+  if (!isFresh && launchControl.bindings.get(seat) !== undefined) {
+    return UNRESOLVED;
+  }
+  const outcome = await ctx.dispatcher.execute(request);
+  if (isFresh && outcome.kind === "reply") {
+    launchControl.bindings.remove(seat);
+  }
+  return outcome;
+}
+
 async function dispatchWithLauncher(
   ctx: ConnectionContext,
   request: DispatchRequest,
@@ -213,13 +211,14 @@ async function dispatchWithLauncher(
   }
   const isFresh = operation === "register" && args.adopt === undefined;
   const { launcherProof: envelope, ...fields } = args;
-  if (envelope === undefined) {
-    if (ctx.launcherKey === undefined && (isFresh || launchControl.bindings.get(args.seat) === undefined)) {
-      return ctx.dispatcher.execute(request);
-    }
-    return UNRESOLVED;
+  let { seat } = args;
+  if (isVerbName(verb)) {
+    seat = targetSpellingOf({ features: ctx.features, verb, args })?.seat ?? seat;
   }
-  const binding = await bindingOf(ctx, args.seat, args, isFresh);
+  if (envelope === undefined) {
+    return legacyCall(ctx, request, seat, isFresh);
+  }
+  const binding = await bindingOf(ctx, seat, args, isFresh);
   if (binding === undefined) {
     return UNRESOLVED;
   }
@@ -253,6 +252,12 @@ async function executeSigned(
     return UNRESOLVED;
   }
   const next = nextBinding(binding, facts, operation, fields);
+  if (operation === "input" && (next === undefined || !isCurrent(bindings.get(binding.seat), binding))) {
+    return {
+      kind: "refused",
+      failure: { code: "UNKNOWN_SEAT", reason: "launcher generation changed; refresh registration" },
+    };
+  }
   if (
     next === undefined ||
     request.connectionLost.aborted ||
@@ -269,7 +274,10 @@ async function executeSigned(
   if (isFresh) {
     bindings.put(await withPlan(next, outcome.result));
   } else if (!isCurrent(bindings.get(binding.seat), binding)) {
-    return UNRESOLVED;
+    return {
+      kind: "refused",
+      failure: { code: "UNKNOWN_SEAT", reason: "launcher generation changed; refresh registration" },
+    };
   } else if (next !== binding) {
     bindings.put(next);
   }

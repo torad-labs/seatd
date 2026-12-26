@@ -89,6 +89,9 @@ function memoryStorage(now: () => number): Storage {
   const launchers = new Map<string, LauncherBinding>();
   return {
     launchers: {
+      remove(seat: string): void {
+        launchers.delete(seat);
+      },
       get: (seat: string): LauncherBinding | undefined => launchers.get(seat),
       put: (binding: LauncherBinding): void => {
         launchers.set(binding.seat, binding);

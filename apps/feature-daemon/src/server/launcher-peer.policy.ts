@@ -1,3 +1,4 @@
+import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { SocketPeer } from "@seatd/host/socket-peer.port";
 import type { LauncherBinding } from "#kernel/launcher.repository.ts";
 
@@ -47,4 +48,27 @@ function registration(seat: string, secret: string, peer: SocketPeer): LauncherB
   };
 }
 
-export { matchesLife, registration };
+function childOf(
+  facts: ProcessFacts,
+  binding: LauncherBinding,
+  pid: number,
+  generation: number,
+): LauncherBinding | undefined {
+  const child = facts.identity(pid);
+  if (
+    child.kind !== "known" ||
+    (binding.launcherPid !== null && child.value.parent !== binding.launcherPid)
+  ) {
+    return undefined;
+  }
+  if (
+    generation === binding.generation &&
+    binding.childPid !== null &&
+    (binding.childPid !== pid || binding.childStart !== child.value.start)
+  ) {
+    return undefined;
+  }
+  return { ...binding, childPid: pid, childStart: child.value.start, generation };
+}
+
+export { childOf, matchesLife, registration };

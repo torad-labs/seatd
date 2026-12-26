@@ -17,7 +17,7 @@ interface Receipt {
 interface Controller {
   fd: number;
   next(): Promise<JsonObject>;
-  request(verb: string, fields: JsonObject): Promise<Receipt>;
+  request(verb: string, fields: JsonObject, options?: { generation: number }): Promise<Receipt>;
 }
 async function controller(socketPath: string, token: string, secret: string): Promise<Controller> {
   const incoming = createRawPayloads();
@@ -48,7 +48,7 @@ async function controller(socketPath: string, token: string, secret: string): Pr
   return {
     fd: socket.fd,
     next: async (): Promise<JsonObject> => objectOf(await incoming.next()),
-    async request(verb: string, fields: JsonObject, generation = 0): Promise<Receipt> {
+    async request(verb: string, fields: JsonObject, { generation } = { generation: 0 }): Promise<Receipt> {
       const args = { ...fields, launcherGeneration: generation };
       serial += 1;
       const context = launcherContext(challenge, { serial, verb, args });
@@ -71,15 +71,16 @@ async function controller(socketPath: string, token: string, secret: string): Pr
   };
 }
 
+const alias = "renamed";
+const seat = "shared-control";
 test("a wrapped program holding the authenticated descriptor and seat token cannot speak for its launcher", async () => {
   const daemon = await cleanups.startDaemon();
-  const seat = "shared-control";
   const secret = privateKeyText();
-  const path = daemon.root.config.socketPath;
-  const owner = await controller(path, daemon.hostToken, secret);
+  const owner = await controller(daemon.root.config.socketPath, daemon.hostToken, secret);
   const launch = { seat, provider: "/bin/cat", workDir: daemon.home.dir, extraArgs: [] };
-  const plan = (await owner.request("pipeSpawn", launch)).result;
-  const { token } = plan;
+  const {
+    result: { token, scope },
+  } = await owner.request("pipeSpawn", launch);
   if (typeof token !== "string") {
     throw new Error("missing plan token");
   }
@@ -93,9 +94,20 @@ test("a wrapped program holding the authenticated descriptor and seat token cann
   const start = await owner.request("pipeReport", { seat, token, pid, event: "started" });
   const adoption = {
     ...launch,
-    adopt: { pid, token, ...(plan.scope !== undefined && { scope: plan.scope }) },
+    adopt: { pid, token, ...(scope !== undefined && { scope }) },
   };
+
+  expect(
+    (
+      await daemon.host.call("seatRename", {
+        args: { seat, to: alias },
+        read: () => ({ ok: true, value: true }),
+      })
+    ).ok,
+  ).toBe(true);
   const attempts = [
+    frameObject({ verb: "pipeInput", args: { seat: alias, token } }),
+    frameObject({ verb: "pipeReport", args: { seat: alias, token, event: "exited", code: 0 } }),
     start.frame,
     frameObject({ verb: "pipeSpawn", args: adoption }),
     frameObject({ verb: "pipeReport", args: { seat, token, event: "exited", code: 0 } }),
@@ -115,7 +127,50 @@ test("a wrapped program holding the authenticated descriptor and seat token cann
   expect(
     await other.call("pipeSpawn", { args: adoption, read: () => ({ ok: true, value: true }) }),
   ).toMatchObject({ ok: false });
-  const rejoined = await controller(path, daemon.hostToken, secret);
+  const rejoined = await controller(daemon.root.config.socketPath, daemon.hostToken, secret);
   expect((await rejoined.request("pipeSpawn", adoption)).result.token).toBe(token);
-  await rejoined.request("pipeReport", { seat, token, event: "exited", code: 0 });
+  await replaceChild(owner, rejoined, token);
+});
+
+async function replaceChild(owner: Controller, rejoined: Controller, token: string): Promise<void> {
+  const next = Bun.spawn(["/bin/cat"], { stdin: "pipe", stdout: "ignore" });
+  cleanups.add(async () => {
+    await next.stdin.end();
+    await next.exited;
+  });
+  await rejoined.request("pipeReport", { seat, token, event: "replacing", replacement: 1 });
+  await rejoined.request(
+    "pipeReport",
+    { seat, token, event: "replaced", replacement: 1, pid: next.pid },
+    { generation: 1 },
+  );
+  // The other connection still has the last generation when the replacement acknowledgement is lost.
+  await expect(owner.request("pipeInput", { seat, token })).rejects.toThrow("launcher generation changed");
+  await rejoined.request("pipeReport", { seat, token, event: "exited", code: 0 }, { generation: 1 });
+}
+
+test("a new legacy launch can report after a protected plan of the same name failed", async () => {
+  const daemon = await cleanups.startDaemon();
+  const legacyName = "reusable";
+  const owner = await controller(daemon.root.config.socketPath, daemon.hostToken, privateKeyText());
+  const args = { seat: legacyName, provider: "/bin/cat", workDir: daemon.home.dir, extraArgs: [] };
+  const { result } = await owner.request("pipeSpawn", args);
+  await owner.request("pipeReport", {
+    seat,
+    token: result.token ?? "",
+    event: "failed",
+    reason: "program unavailable",
+  });
+  const plan = await daemon.host.call("pipeSpawn", {
+    args,
+    read: (value: JsonObject[keyof JsonObject]) => ({ ok: true, value }),
+  });
+  if (!(plan.ok && isJsonObjectValue(plan.value))) {
+    throw new Error("second launch refused");
+  }
+  const reported = await daemon.host.call("pipeReport", {
+    args: { seat: legacyName, token: plan.value.token ?? "", event: "failed", reason: "program unavailable" },
+    read: () => ({ ok: true, value: true }),
+  });
+  expect(reported.ok).toBe(true);
 });

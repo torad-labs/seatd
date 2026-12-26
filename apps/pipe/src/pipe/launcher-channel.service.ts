@@ -112,6 +112,10 @@ async function callLauncher<Value>(
     return err(protocolFailure("launcher binding missing; reconnect the original launcher"));
   }
   const request = await enqueue(channel, verb, args, launch);
+  // The process has changed before its report goes out. An unanswered report must not roll the poller back.
+  if (launch !== undefined && verb === "pipeReport" && args.event === "replaced") {
+    launch.generation = Math.max(launch.generation, request.generation);
+  }
   const answer = await receive(request);
   if (!answer.ok) {
     return answer;

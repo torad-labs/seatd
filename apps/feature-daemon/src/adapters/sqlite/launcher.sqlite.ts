@@ -8,7 +8,11 @@ export function sqliteLaunchers(database: Database): LauncherRepository {
   const write = database.query<unknown, [string, string]>(
     "INSERT INTO pipe_launchers(seat, binding) VALUES (?, ?) ON CONFLICT(seat) DO UPDATE SET binding=excluded.binding",
   );
+  const remove = database.query<unknown, [string]>("DELETE FROM pipe_launchers WHERE seat = ?");
   return {
+    remove(seat: string): void {
+      remove.run(seat);
+    },
     get(seat: string): LauncherBinding | undefined {
       const row = read.get(seat);
       if (row === null) {

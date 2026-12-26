@@ -15,4 +15,5 @@ export interface LauncherBinding {
 export interface LauncherRepository {
   get(seat: string): LauncherBinding | undefined;
   put(binding: LauncherBinding): void;
+  remove(seat: string): void;
 }
