@@ -1,5 +1,6 @@
 import { type ManualPipeTimer, manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
 import { OWN_SERVER } from "./_acp-conformance-helpers.ts";
+import { asksThePerson, playHook } from "./_acp-desktop-hook.ts";
 import {
   controlLine,
   createLineStream,
@@ -132,6 +133,7 @@ function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionEx
       writeLine: (line: JsonRecord): void => {
         harness.deps.writeLine(line);
         core.trace.push({ kind: "frame", line });
+        playHook(stdin, line, asksThePerson);
       },
       log: (line: string): void => {
         logs.push(line);

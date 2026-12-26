@@ -3,7 +3,9 @@ import { holdDrain } from "./acp-action-drain.service.ts";
 import { desktopPromptOf } from "./acp-brief.policy.ts";
 import { answerCard } from "./acp-card-settle.service.ts";
 import { initializedResponse } from "./acp-control-frames.policy.ts";
+import { settleHookCall } from "./acp-desktop-check.service.ts";
 import { brokenLineReplyOf, unservedReplyOf } from "./acp-desktop-commands.policy.ts";
+import { preToolHooksOf } from "./acp-desktop-hooks.policy.ts";
 import { namingEvery, readerOf } from "./acp-every-name.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import {
@@ -75,6 +77,7 @@ async function handleInitializeControl(
   requestId: string,
   request: JsonRecord,
 ): Promise<void> {
+  state.desktopHooks = preToolHooksOf(request);
   const requested = parseInitializeMcpRequest(request);
   // An `initialize` answer has no place for these, as an `mcp_set_servers` answer does.
   for (const line of leftOutServerLines("Desktop", requested)) {
@@ -118,7 +121,7 @@ function handleControlResponse(state: AcpSessionState, line: JsonRecord): void {
   if (response === undefined || requestId === undefined) {
     return;
   }
-  if (!answerCard(state, requestId, response)) {
+  if (!(answerCard(state, requestId, response) || settleHookCall(state, requestId, response))) {
     settleMcpResponse(state, requestId, response);
   }
 }

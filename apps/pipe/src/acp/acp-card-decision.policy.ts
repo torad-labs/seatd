@@ -6,14 +6,16 @@ import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
  * Desktop's answer is read once here (`cardOutcomeOf`); the translator's own reasons for closing a card (the
  * session ended, the person typed instead) are outcomes of their own. Only `approved` runs the call, and only for
  * the exact call the card showed: Desktop approving another call or changed arguments is a refusal, never a grant of
- * what was asked. Each program's settlement encodes the outcome its own way (`agy`'s hook decision, Codex
- * accept/decline).
+ * what was asked. A tool Desktop serves itself is the exception: Desktop may put its own arguments in place of the
+ * caller's, and the call then goes to Desktop with those. Each program's settlement encodes the outcome its own way
+ * (`agy`'s hook decision, Codex accept/decline).
  */
 
 type CancelledBy = "session-ended" | "typed-over" | "turn-ended" | "dont-ask" | "withdrawn";
 
 type CardOutcome =
-  | { readonly kind: "approved" }
+  /** `input` is what Desktop put in place of the arguments of a call to a tool it serves itself. */
+  | { readonly kind: "approved"; readonly input?: JsonRecord | undefined }
   /** The person declined, with the reason Desktop gave, if any. */
   | { readonly kind: "denied"; readonly reason: string | undefined }
   /** Desktop could not put the card to the person. */
@@ -31,6 +33,9 @@ interface CardCall {
   readonly inputKey: string;
   readonly toolUseId: string;
 }
+
+/** Whose tool the card is about: Desktop's own, whose arguments Desktop may change, or another's. */
+type CardOwner = "desktop" | "other";
 
 function sortedJsonValue(_key: string, value: unknown): unknown {
   if (!isJsonRecord(value)) {
@@ -74,7 +79,7 @@ function refusedCard(body: JsonRecord): Exclude<CardOutcome, { kind: "approved" 
 }
 
 /** Desktop's `control_response` to a card showing `call`, read once into the outcome it decides. */
-function cardOutcomeOf(response: JsonRecord, call: CardCall): CardOutcome {
+function cardOutcomeOf(response: JsonRecord, call: CardCall, owner: CardOwner): CardOutcome {
   if (response.subtype === "error") {
     return { kind: "unavailable", reason: nonEmpty(stringField(response, "error")) };
   }
@@ -90,8 +95,12 @@ function cardOutcomeOf(response: JsonRecord, call: CardCall): CardOutcome {
   }
   if (body.updatedInput !== undefined) {
     const updated = recordField(body, "updatedInput");
-    if (updated === undefined || permissionInputKey(updated) !== call.inputKey) {
+    const isAsShown = updated !== undefined && permissionInputKey(updated) === call.inputKey;
+    if (updated === undefined || !(isAsShown || owner === "desktop")) {
       return { kind: "mismatched", what: "input" };
+    }
+    if (!isAsShown) {
+      return { kind: "approved", input: updated };
     }
   }
   return { kind: "approved" };
@@ -105,28 +114,6 @@ const CANCELLED_WORDS: Readonly<Record<CancelledBy, string>> = {
   withdrawn: "Session approval cancelled: the requesting session is no longer active.",
 };
 
-interface SubjectWords {
-  readonly failed: string;
-  readonly declined: string;
-  readonly invalid: string;
-  readonly otherInput: string;
-}
-
-const SUBJECT_WORDS: Readonly<Record<"place" | "change", SubjectWords>> = {
-  place: {
-    failed: "Desktop session approval failed",
-    declined: "Desktop declined the session location",
-    invalid: "Desktop returned an invalid session approval.",
-    otherInput: "Desktop approved different session arguments.",
-  },
-  change: {
-    failed: "Desktop approval failed",
-    declined: "Desktop declined the change",
-    invalid: "Desktop returned an invalid approval.",
-    otherInput: "Desktop approved different arguments.",
-  },
-};
-
 function withReason(words: string, reason: string | undefined): string {
   if (reason === undefined) {
     return `${words}.`;
@@ -134,24 +121,20 @@ function withReason(words: string, reason: string | undefined): string {
   return `${words}: ${reason}`;
 }
 
-/** The words for a card the translator asked about a place (`start_session`) or a change, and refused. */
-function refusalWordsOf(
-  outcome: Exclude<CardOutcome, { kind: "approved" }>,
-  subject: "place" | "change",
-): string {
-  const words = SUBJECT_WORDS[subject];
+/** The words for a card of the translator's own, about a call of a tool Desktop serves, that was refused. */
+function refusalWordsOf(outcome: Exclude<CardOutcome, { kind: "approved" }>): string {
   switch (outcome.kind) {
     case "unavailable":
-      return withReason(words.failed, outcome.reason);
+      return withReason("Desktop approval failed", outcome.reason);
     case "denied":
-      return withReason(words.declined, outcome.reason);
+      return withReason("Desktop declined the call", outcome.reason);
     case "invalid":
-      return words.invalid;
+      return "Desktop returned an invalid approval.";
     case "mismatched":
       if (outcome.what === "call") {
         return "Desktop answered a different tool call.";
       }
-      return words.otherInput;
+      return "Desktop returned arguments that cannot be read.";
     case "prohibited":
       return "Desktop permissions prohibit starting a session.";
     case "cancelled":
@@ -161,5 +144,5 @@ function refusalWordsOf(
   }
 }
 
-export type { CancelledBy, CardCall, CardOutcome };
+export type { CancelledBy, CardCall, CardOutcome, CardOwner };
 export { cardOutcomeOf, permissionInputKey, refusalWordsOf };

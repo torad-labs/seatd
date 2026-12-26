@@ -47,9 +47,9 @@ function dropPendingPermissions(state: AcpSessionState, kept: CardsKept = "own-q
   }
   // A mode change is inside the turn, whose calls stay closed; a turn's end leaves no card and no call.
   if (isModeChange) {
-    state.approvedSessionPlaces.drop();
+    state.desktopGrants.drop();
   } else {
-    state.approvedSessionPlaces.clear();
+    state.desktopGrants.clear();
   }
 }
 

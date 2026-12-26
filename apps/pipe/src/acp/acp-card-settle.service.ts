@@ -25,17 +25,14 @@ const REFUSED = "The user did not allow this call, so it was not run.";
 type PermissionCard = Extract<PendingPermission, { readonly kind: "permission" }>;
 
 /**
- * Banks the approval of a Desktop launch for the MCP call it was given for (`acp-place-grants.service.ts`). Another
- * server's card of the same name funds no launch, and nothing is banked outside a running turn, whose end drops every
- * grant.
+ * Banks the approval of a call to a tool Desktop serves for the MCP call that follows (`acp-desktop-grants.service.ts`).
+ * Nothing is banked outside a running turn, whose end drops every grant.
  */
-function bankLaunchGrant(state: AcpSessionState, pending: PermissionCard): void {
-  const { placeKey, callId, toolUseId } = pending;
-  const isGranted = state.isTurnRunning && pending.isDesktopLaunch === true;
-  if (!isGranted || placeKey === undefined) {
-    return;
+function bankGrant(state: AcpSessionState, pending: PermissionCard, input: JsonRecord | undefined): void {
+  const { desktopCallKey: callKey, callId, toolUseId } = pending;
+  if (state.isTurnRunning && callKey !== undefined) {
+    state.desktopGrants.bank({ callKey, toolUseId, callId, input });
   }
-  state.approvedSessionPlaces.bank({ placeKey, toolUseId, callId });
 }
 
 /** A subagent's call is over for the turn it was asked in: what it does next is its own conversation's. */
@@ -57,12 +54,9 @@ function endSubagentCall(state: AcpSessionState, pending: PermissionCard, isAllo
  * deny Desktop wrote while the card was open (`isDeniedNow`), allows it. True when `agy` was told it may run the call.
  */
 function settlePermission(state: AcpSessionState, pending: PermissionCard, outcome: CardOutcome): boolean {
-  const isForbidden =
-    (pending.placeKey !== undefined && state.launchRules?.isDenied === true) ||
-    pending.isDeniedNow?.() === true;
-  const isAllowed = outcome.kind === "approved" && !isForbidden;
+  const isAllowed = outcome.kind === "approved" && pending.isDeniedNow?.() !== true;
   if (isAllowed) {
-    bankLaunchGrant(state, pending);
+    bankGrant(state, pending, outcome.input ?? pending.desktopInput);
     // `agy` is told it may run the call: from here the command may be running, whatever more is heard of it.
     state.live?.drawer.noteLeaveGiven(pending.toolUseId);
     state.live?.connection.allow(pending.callId);
@@ -117,7 +111,11 @@ function answerCard(state: AcpSessionState, questionId: string, response: JsonRe
     state.interaction.settlePrompt(questionId, "withdrawn");
   } else if (pending.kind === "permission") {
     let outcome: PromptOutcome = "denied";
-    if (settlePermission(state, pending, cardOutcomeOf(response, pending))) {
+    let owner: "desktop" | "other" = "other";
+    if (pending.desktopCallKey !== undefined) {
+      owner = "desktop";
+    }
+    if (settlePermission(state, pending, cardOutcomeOf(response, pending, owner))) {
       outcome = "allowed";
     }
     state.interaction.settlePrompt(questionId, outcome);
@@ -130,7 +128,7 @@ function answerCard(state: AcpSessionState, questionId: string, response: JsonRe
     state.interaction.settlePrompt(questionId, outcome);
     pending.resolve(answer);
   } else {
-    const decided = cardOutcomeOf(response, pending);
+    const decided = cardOutcomeOf(response, pending, "desktop");
     let outcome: PromptOutcome = "denied";
     if (decided.kind === "approved") {
       outcome = "allowed";
@@ -181,7 +179,7 @@ function canHumanAnswerOpenCard(line: JsonRecord): boolean {
 /**
  * The person typed instead of answering: every open card is closed so their message goes into the turn at once, as
  * `agy` takes no message while one is open. A question is cancelled ("Answered in chat."), a tool permission is
- * denied, and a place approval is refused. "later" leaves the cards open, and so does a message from an agent here.
+ * denied, and a card of the translator's own is refused. "later" leaves the cards open, and so does a message from an agent here.
  */
 function closeOpenCardsForHuman(state: AcpSessionState, line: JsonRecord): void {
   if (!canHumanAnswerOpenCard(line) || state.pendingPermissions.size === 0) {

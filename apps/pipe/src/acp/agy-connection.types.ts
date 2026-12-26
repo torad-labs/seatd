@@ -56,7 +56,13 @@ type AgyNews =
   /** The model does not take the effort asked for; it runs at its usual one. */
   | { readonly kind: "effort_refused"; readonly effort: string; readonly message: string }
   /** `agy` waits for leave to run the call (`allow`, `refuse`). A subagent's call is drawn in no turn. */
-  | { readonly kind: "ask"; readonly id: string; readonly call: JsonRecord; readonly isSubagents: boolean }
+  | {
+      readonly kind: "ask";
+      readonly id: string;
+      readonly call: JsonRecord;
+      /** The subagent whose call it is; none for the session's own. */
+      readonly subagent: string | undefined;
+    }
   /** `agy` waits for the person's answer to the questions of the call (`reply`, `refuse`). */
   | { readonly kind: "question"; readonly id: string; readonly call: JsonRecord }
   /** `agy` waits for no answer to that `ask` or `question` any more. */

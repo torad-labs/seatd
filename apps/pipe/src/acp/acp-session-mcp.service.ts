@@ -14,6 +14,8 @@ import type {
 import type { BriefModelIds } from "./acp-brief.policy.ts";
 import type { AcpContextState } from "./acp-context.types.ts";
 import { controlError } from "./acp-control-frames.policy.ts";
+import type { DesktopGrants } from "./acp-desktop-grants.service.ts";
+import type { DesktopHook } from "./acp-desktop-hooks.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type { HookSessionState } from "./acp-hooks.types.ts";
 import { controlKeyOf } from "./acp-input-admission.service.ts";
@@ -28,7 +30,6 @@ import type { EffortRefusal } from "./acp-open.types.ts";
 import type { Handoff } from "./acp-open-handoff.policy.ts";
 import type { OwnedSchedules } from "./acp-owned-schedules.service.ts";
 import type { PermissionScope } from "./acp-permission-scope.policy.ts";
-import type { PlaceGrants } from "./acp-place-grants.service.ts";
 import type {
   PendingMcpCall,
   PendingPermission,
@@ -66,8 +67,8 @@ interface AcpSessionState {
   readonly pendingPermissions: ReadonlyMap<string, PendingPermission>;
   /** What `agy` asked while a turn's end was being written, not asked of Desktop yet (`acp-waiting-asks.service.ts`). */
   readonly waitingAsks: Set<WaitingAsk>;
-  /** The approvals of a Desktop launch given on `agy`'s permission cards, each waiting for its MCP call. */
-  readonly approvedSessionPlaces: PlaceGrants;
+  /** The leave `agy` was given for calls of Desktop's own tools, each waiting for its MCP call. */
+  readonly desktopGrants: DesktopGrants;
   launchRules?: LaunchRules;
   /** Desktop's last `permissions` write, which decides `agy`'s permission requests before a card is drawn. */
   permissionScope?: PermissionScope | undefined;
@@ -75,6 +76,10 @@ interface AcpSessionState {
   permissionPlaces?: readonly string[] | undefined;
   /** The working directory and the launch folders, bound at the first write taken and kept through every later one. */
   launchPlaces?: readonly string[] | undefined;
+  /** The PreToolUse hooks Desktop registered at its last `initialize` (`acp-desktop-check.service.ts`). */
+  desktopHooks: readonly DesktopHook[];
+  /** The hook calls Desktop has not answered yet, by request id, each with what takes its answer. */
+  readonly pendingHookCalls: Map<string, (response: JsonRecord) => void>;
   readonly pendingMcpCalls: Map<string, PendingMcpCall>;
   readonly sdkManifests: Map<string, SdkMcpManifest>;
   previousSdkManifests?: ReadonlyMap<string, SdkMcpManifest> | undefined;

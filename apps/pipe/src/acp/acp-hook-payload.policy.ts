@@ -19,11 +19,11 @@ interface HookPayloadBase {
   readonly transcriptPath: string | undefined;
 }
 
-function payloadOf(
+function payloadRecordOf(
   base: HookPayloadBase,
   event: string,
   fields: readonly (readonly [string, JsonValue | undefined])[],
-): string {
+): JsonRecord {
   const common: readonly (readonly [string, JsonValue | undefined])[] = [
     ["session_id", base.sessionId],
     ["transcript_path", base.transcriptPath ?? ""],
@@ -31,7 +31,15 @@ function payloadOf(
     ["permission_mode", base.permissionMode],
     ["hook_event_name", event],
   ];
-  return JSON.stringify(wireObject([...common, ...fields]));
+  return wireObject([...common, ...fields]);
+}
+
+function payloadOf(
+  base: HookPayloadBase,
+  event: string,
+  fields: readonly (readonly [string, JsonValue | undefined])[],
+): string {
+  return JSON.stringify(payloadRecordOf(base, event, fields));
 }
 
 /** SessionStart, from `startup` (a new conversation) or `resume` (one Desktop resumed). */
@@ -51,6 +59,27 @@ function preToolPayload(
     ["tool_name", call.card.name],
     ["tool_input", call.card.input],
     ["tool_use_id", call.id],
+  ]);
+}
+
+/** PreToolUse for a tool Desktop serves, as Desktop's own hook reads it (`acp-desktop-check.service.ts`). */
+function desktopToolInput(
+  base: HookPayloadBase,
+  call: {
+    readonly toolUseId: string;
+    readonly name: string;
+    readonly input: JsonRecord;
+    readonly serverName: string;
+    /** The subagent that makes the call; none for the session's own. */
+    readonly subagent: string | undefined;
+  },
+): JsonRecord {
+  return payloadRecordOf(base, "PreToolUse", [
+    ["tool_name", call.name],
+    ["tool_input", call.input],
+    ["tool_use_id", call.toolUseId],
+    ["mcp_server", { name: call.serverName, source: "sdk" }],
+    ["agent_id", call.subagent],
   ]);
 }
 
@@ -91,6 +120,7 @@ function sessionEndPayload(base: HookPayloadBase): string {
 
 export type { HookPayloadBase };
 export {
+  desktopToolInput,
   postToolPayload,
   preToolPayload,
   sessionEndPayload,

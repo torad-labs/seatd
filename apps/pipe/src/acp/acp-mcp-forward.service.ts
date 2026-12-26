@@ -1,5 +1,6 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { controlCancelRequest, mcpMessageRequest } from "./acp-control-frames.policy.ts";
+import { endHookCalls } from "./acp-desktop-check.service.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 
@@ -73,8 +74,9 @@ function cancelMcpCalls(state: AcpSessionState): void {
   }
 }
 
-/** Answers every SDK MCP call still waiting on Desktop with nothing, so the bridge never holds one open. */
+/** Answers every SDK MCP call and check still waiting on Desktop with nothing, so the bridge never holds one open. */
 function settlePendingMcpCalls(state: AcpSessionState): void {
+  endHookCalls(state);
   for (const pending of state.pendingMcpCalls.values()) {
     pending.deferred.resolve(undefined);
   }
