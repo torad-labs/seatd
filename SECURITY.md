@@ -420,3 +420,8 @@ Module validation, capability checks and signature linking precede delivery. A m
 incompatible provider does not select native execution. Only the broker can commit an artifact.
 Its receipt proves storage, never correctness. Treat the contents as untrusted. This does not
 sandbox native terminals, authoring code, approved adapters, or other workflow activities.
+
+Optional author modules are trusted build inputs, not a mechanism for sandboxing source.
+Do not grant a projection private fields on the assumption that a mapping will hide them:
+the same reader can read the underlying granted fields. Only the host attests auxiliary
+observations. An allocation is evidence, not authorization to export data or train a model.

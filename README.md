@@ -215,6 +215,8 @@ the launcher keeps the turn open and asks the same conversation to continue. Sto
 
 ## Project workflows
 
+[Compose portable programs](examples/workflows/portable/README.md) with build-only libraries, then run the verified plan without them.
+
 A [confined transform](docs/workflow-sdk.md#confined-transforms) accepts a bounded input without giving the guest access to host services.
 
 [Field-granted subscribers](docs/workflow-sdk.md#program-observations) read independently of the programs they follow.

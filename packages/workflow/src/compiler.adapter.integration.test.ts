@@ -232,3 +232,53 @@ test("a checker must exist and all its imports must be static", async () => {
     await expect(buildWorkflow(entry)).rejects.toThrow("static imports");
   });
 });
+
+const LIBRARY = {
+  name: "@local/tiles",
+  abi: 1,
+  source: `export { workflow } from "@seatd/workflow";
+    export { program } from "@seatd/workflow/program";
+    export { fragment } from "@seatd/workflow/fragments";`,
+} as const;
+
+test("a supplied library shares all three embedded APIs without a package installation", async () => {
+  const entry = `import { workflow } from "@seatd/workflow";
+    import { program } from "@seatd/workflow/program";
+    import { fragment } from "@seatd/workflow/fragments";
+    import * as api from "@local/tiles";
+    export default workflow === api.workflow && program === api.program && fragment === api.fragment;`;
+  await withTree({ "flow.ts": entry }, async (tree) => {
+    const path = `${tree}/flow.ts`;
+    expect(await buildSource(path, [LIBRARY])).toBe(true);
+    await expect(buildSource(path)).rejects.toThrow("@local/tiles");
+  });
+});
+
+test("a named implementation pins transitive module source into a standalone plan", async () => {
+  const entry = ENTRY.replace("./worker.ts", "worker");
+  const worker = { name: "worker", source: WORKER.replace("./value.ts", "value"), abi: 1 } as const;
+  const value = { name: "value", source: 'export const revision="red"', abi: 1 } as const;
+  const plan = await withTree({ "flow.ts": entry }, (tree) =>
+    buildWorkflow(`${tree}/flow.ts`, [worker, value]),
+  );
+  expect(invoke(pinned(plan, "run"), { id: "tile", inputs: [{}] })).toMatchObject({
+    output: { revision: "red" },
+  });
+});
+
+test("module names, ABI and transitive imports are checked before construction", async () => {
+  const entry = 'import "@local/tiles"; export default true;';
+  await withTree({ "flow.ts": entry, "other.ts": "export default true;" }, async (tree) => {
+    const path = `${tree}/flow.ts`;
+    const newer: typeof LIBRARY = JSON.parse(JSON.stringify({ ...LIBRARY, abi: 2 }));
+    await expect(buildSource(path, [newer])).rejects.toThrow("ABI");
+    await expect(buildSource(path, [LIBRARY, LIBRARY])).rejects.toThrow("Duplicate");
+    for (const name of ["@seatd/workflow", "@seatd/workflow/program", "@seatd/workflow/fragments"]) {
+      await expect(buildSource(path, [{ ...LIBRARY, name }])).rejects.toThrow("Reserved");
+    }
+    const load = (source: string): Promise<unknown> => buildSource(path, [{ ...LIBRARY, source }]);
+    await expect(load('import "unlisted";')).rejects.toThrow("unlisted");
+    await expect(load('import "../../other.ts";')).rejects.toThrow("other.ts");
+    await expect(load('await import("@seatd/workflow");')).rejects.toThrow("static imports");
+  });
+});

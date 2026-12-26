@@ -2,11 +2,11 @@ import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { Fields } from "@seatd/workflow/reactions";
 import type { Entry } from "../../run/reactions.types.ts";
+import { readIdentifier, type SignalRule, signalRules } from "./signal-rules.sqlite.ts";
 
 const MAX_FIELDS = 32;
 const MAX_RETENTION = 4096;
-const PROFILE_SIZE = 5;
-const validId = /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/u;
+const profileKeys = ["id", "revision", "reader", "fields", "retention", "signals"];
 const validReader = /^[a-z][a-z0-9-]{0,127}$/u;
 
 interface TapProfile {
@@ -15,18 +15,16 @@ interface TapProfile {
   readonly reader: string;
   readonly fields: readonly string[];
   readonly retention: number;
+  readonly signals?: readonly SignalRule[];
+}
+
+function identifier(value: unknown): string {
+  return readIdentifier(value, "observation identifier");
 }
 
 function numberIn(value: unknown, min: number, max = Number.MAX_SAFE_INTEGER): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max) {
     throw new Error("Invalid observation range");
-  }
-  return value;
-}
-
-function identifier(value: unknown): string {
-  if (typeof value !== "string" || !validId.test(value)) {
-    throw new Error("Invalid observation identifier");
   }
   return value;
 }
@@ -70,10 +68,11 @@ function paths(fields: unknown): string[] {
 }
 
 function profile(value: JsonValue | undefined): TapProfile {
-  if (!isJsonObjectValue(value) || Object.keys(value).length !== PROFILE_SIZE) {
+  if (!isJsonObjectValue(value) || Object.keys(value).some((key) => !profileKeys.includes(key))) {
     throw new Error("Expected an observation profile");
   }
-  const { reader, fields } = value;
+  const { reader, signals } = value;
+  const fields = paths(value.fields);
   if (typeof reader !== "string" || !validReader.test(reader)) {
     throw new Error("Expected a workflow reader role");
   }
@@ -81,8 +80,9 @@ function profile(value: JsonValue | undefined): TapProfile {
     id: identifier(value.id),
     revision: numberIn(value.revision, 1),
     reader,
-    fields: paths(fields),
+    fields,
     retention: numberIn(value.retention, 1, MAX_RETENTION),
+    ...(signals !== undefined && { signals: signalRules(signals, fields) }),
   };
 }
 

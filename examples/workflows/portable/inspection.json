@@ -1,0 +1,12 @@
+{
+  "action": "inspect",
+  "timeoutMs": 20000,
+  "contract": {
+    "scope": "bench",
+    "limit": 1,
+    "proof": "measured",
+    "effects": {
+      "inspect": { "input": { "lamp": "string" }, "outcomes": { "measured": { "lit": "boolean" } } }
+    }
+  }
+}
