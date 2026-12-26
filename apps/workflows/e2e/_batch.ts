@@ -104,8 +104,7 @@ function failed(error: unknown): never {
 
 function writer(root: string): Disposable {
   using resources = new DisposableStack();
-  const store = resources.use(new WorkflowStore(`${root}/workflows.sqlite`));
-  resources.use(programHost(store, root, { failed }));
+  resources.use(programHost(resources.use(new WorkflowStore(`${root}/workflows.sqlite`)), root, { failed }));
   return resources.move();
 }
 

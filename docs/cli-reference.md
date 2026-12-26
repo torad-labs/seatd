@@ -2289,7 +2289,7 @@ plan. It does not run external activities to fill missing receipts. Build, test,
 code as your user; use only trusted sources and plans.
 
 ```sh
-seatd workflow build workflow.ts -o plan.json
+seatd workflow build workflow.ts --spec spec.json -o plan.json
 seatd workflow check plan.json
 ```
 

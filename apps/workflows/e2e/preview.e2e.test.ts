@@ -143,9 +143,12 @@ interface Printer {
 }
 
 async function connect(host: Host, resources: AsyncDisposableStack, revision: string): Promise<Printer> {
-  const store = resources.use(new WorkflowStore(`${host.root}/workflows.sqlite`));
-  resources.use(programHost(store, host.root, { failed }));
-  return { service: resources.use(await provider(host.home, revision)), store };
+  const printer = {
+    store: resources.use(new WorkflowStore(`${host.root}/workflows.sqlite`)),
+    service: resources.use(await provider(host.home, revision)),
+  };
+  resources.use(programHost(printer.store, host.root, { failed }));
+  return printer;
 }
 
 function snapshot(host: Host): Promise<unknown[]> {

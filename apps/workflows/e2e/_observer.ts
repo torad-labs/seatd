@@ -57,9 +57,8 @@ async function fixture(resources: AsyncDisposableStack): Promise<PlainDaemon> {
 
 function open({ place: { root } }: PlainDaemon): Disposable {
   using resources = new DisposableStack();
-  const store = resources.use(new WorkflowStore(`${root}/workflows.sqlite`));
   resources.use(
-    programHost(store, root, {
+    programHost(resources.use(new WorkflowStore(`${root}/workflows.sqlite`)), root, {
       failed(error: unknown): never {
         throw error;
       },
