@@ -74,7 +74,7 @@ function newsOf(event: AgyEvent): AgyNews {
   if (call.name === QUESTION) {
     return { kind: "question", id: call.id, call: callRecordOf(call) };
   }
-  return { kind: "ask", id: call.id, call: callRecordOf(call), isSubagents: event.subagent !== undefined };
+  return { kind: "ask", id: call.id, call: callRecordOf(call), subagent: event.subagent };
 }
 
 function endingOf(answer: AgyAnswer): AgentAnswer {

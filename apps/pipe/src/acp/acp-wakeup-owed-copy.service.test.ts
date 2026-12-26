@@ -38,7 +38,7 @@ function thought(text: string): AgyNews {
 const CALL = { toolCallId: "ask-1", title: "run_command", kind: "execute", rawInput: { command: "ls" } };
 const ASK = askOf(CALL);
 /** A subagent asks for the same. */
-const SUBAGENTS_ASK: AgyNews = { kind: "ask", id: "ask-1", call: CALL, isSubagents: true };
+const SUBAGENTS_ASK: AgyNews = { kind: "ask", id: "ask-1", call: CALL, subagent: "subagent-1" };
 
 async function askedAtRest(world: SteerWorld, ask: AgyNews = ASK): Promise<void> {
   world.agy.emit(ask);

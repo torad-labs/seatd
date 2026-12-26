@@ -21,6 +21,7 @@ import type {
   OpenPromptCard,
   OpenTurn,
   PendingControl,
+  SdkCall,
   SessionStateTold,
   TurnUse,
 } from "./desktop-translator.types.ts";
@@ -60,6 +61,7 @@ const DESKTOP_REQUIREMENTS: TranslatorRequirements = {
     "interrupt_session",
     ...SESSION_REQUESTS,
     "reply_mcp",
+    "reply_hook",
   ],
 };
 
@@ -83,7 +85,7 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
   readonly openCalls = new Set<string>();
   toldState: SessionStateTold = "idle";
   readonly openCards = new Map<string, OpenPromptCard>();
-  readonly mcpCalls = new Map<string, string>();
+  readonly sdkCalls = new Map<string, SdkCall>();
   readonly tasks = new Map<string, DesktopTaskRecord>();
   readonly pendingControls = new Map<string, PendingControl>();
   spendUsd = 0;
@@ -232,10 +234,10 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
   }
 
   onReplacement(notice: ReplacementNotice): TranslatorOutput {
-    const frames = [...this.openCards.keys(), ...this.mcpCalls.keys()].map(cancelCardFrame);
+    const frames = [...this.openCards.keys(), ...this.sdkCalls.keys()].map(cancelCardFrame);
     this.openCards.clear();
     this.hookReply = undefined;
-    this.mcpCalls.clear();
+    this.sdkCalls.clear();
     this.openCalls.clear();
     if (Object.hasOwn(notice.catalog.facts, "notice")) {
       this.hasEmittedInit = false;
@@ -281,10 +283,10 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
   }
 
   close(): TranslatorOutput {
-    const frames = [...this.openCards.keys(), ...this.mcpCalls.keys()].map(cancelCardFrame);
+    const frames = [...this.openCards.keys(), ...this.sdkCalls.keys()].map(cancelCardFrame);
     this.openCards.clear();
     this.hookReply = undefined;
-    this.mcpCalls.clear();
+    this.sdkCalls.clear();
     const error = "the session closed before this was finished";
     frames.push(...endAbandoned(this, { error, hasSuccessor: false }), ...refusePendingControls(this, error));
     return { frames, actions: [] };

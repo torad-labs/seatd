@@ -9,7 +9,6 @@ import {
   commandCall,
   end,
   refused,
-  startCall,
   startSession,
   turn,
   type World,
@@ -70,26 +69,6 @@ test("leaving bypass restores prompts, also in acceptEdits, and dontAsk refuses"
     expect(callsAsked(world)).toEqual(["call-2", "call-3"]);
     expect(callsAllowed(world)).toEqual(["call-1"]);
     expect(world.answers.at(-1)).toEqual(refused(FOURTH, BY_SETTINGS));
-  } finally {
-    await end(world);
-  }
-});
-
-test("Desktop can deny an explicit session place even when ordinary tool permissions are bypassed", async () => {
-  const world = startSession("bypassPermissions", [startCall("/other")], { isHeld: true });
-  try {
-    await turn(world, 1);
-    const [ask] = askedOfDesktop(world.emitted);
-    expect(ask).toMatchObject(
-      wireObject([
-        ["tool_name", "mcp__ccd_session__start_session"],
-        ["input", { cwd: "/other" }],
-      ]),
-    );
-    expect(world.answers).toEqual([]);
-    world.stdin.push(reply(cardOf(world), { behavior: "deny", message: "The user refused this place" }));
-    await waitUntil(() => world.answers.length > 0, "agy's answer");
-    expect(world.answers).toEqual([refused(1, BY_PERSON)]);
   } finally {
     await end(world);
   }

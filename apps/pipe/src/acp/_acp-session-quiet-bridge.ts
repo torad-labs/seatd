@@ -1,10 +1,11 @@
+import { DESKTOP_HOOKS } from "./_acp-desktop-hook.ts";
 import type { JsonRecord, SdkBridgeHandle, SdkBridgeOptions } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
 
 /*
  * Desktop's SDK bridge as the quiet model's `agy` reaches it: the session starts the bridge with Desktop's
  * `ccd_session` server, and `agy` calling `start_session` on it is the bridge asking the session to approve the call
- * (`approveCall`, `approveStartPlace`), with the call's abort signal, which aborts when `agy` hangs up. That is the
+ * (`approveCall`, `approveDesktopCall`), with the call's abort signal, which aborts when `agy` hangs up. That is the
  * edge the loopback HTTP server (`acp-mcp-bridge.adapter.ts`) stands at, so the model calls it there and goes no
  * further: what Desktop's server then does with an approved call is not the session's state.
  */
@@ -48,9 +49,10 @@ function createQuietBridge(): QuietBridge {
   return bridge;
 }
 
-/** What Desktop's `initialize` says of its SDK servers: `ccd_session`, with the manifest it captured ahead. */
+/** What Desktop's `initialize` says of its SDK servers: `ccd_session`, with the manifest it captured ahead, and its hook. */
 function sdkServersOfInitialize(): JsonRecord {
   return {
+    hooks: DESKTOP_HOOKS,
     sdkMcpServers: [SERVER],
     sdkMcpServerManifests: {
       [SERVER]: {

@@ -5,8 +5,9 @@ import type {
   RemoteMcpServer,
   SdkBridgeHandle,
 } from "./acp.types.ts";
-import { approveRefusedCall } from "./acp-change-approval.service.ts";
 import { controlCancelRequest, mcpMessageRequest } from "./acp-control-frames.policy.ts";
+import { approveDesktopCall } from "./acp-desktop-approval.service.ts";
+import { endHookCalls } from "./acp-desktop-check.service.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import { agyMcpServersOf } from "./acp-mcp.policy.ts";
 import { observeAppCall } from "./acp-mcp-app-route.service.ts";
@@ -24,7 +25,6 @@ import {
 } from "./acp-owned-schedule-mcp.service.ts";
 import type { ListedPage } from "./acp-sdk-bridge.types.ts";
 import { type AcpSessionState, storeManifests } from "./acp-session-mcp.service.ts";
-import { approveStartPlace } from "./acp-start-session-approval.service.ts";
 import { timerOf } from "./acp-timer.service.ts";
 
 /*
@@ -82,8 +82,9 @@ function closeSdkBridge(state: AcpSessionState): void {
   state.bridge = undefined;
 }
 
-/** Answers every SDK MCP call still waiting on Desktop with nothing, so the bridge never holds one open. */
+/** Answers every SDK MCP call and check still waiting on Desktop with nothing, so the bridge never holds one open. */
 function settlePendingMcpCalls(state: AcpSessionState): void {
+  endHookCalls(state);
   for (const pending of state.pendingMcpCalls.values()) {
     pending.timer?.();
     pending.deferred.resolve(undefined);
@@ -106,16 +107,13 @@ async function openSdkBridgeOnce(state: AcpSessionState): Promise<SdkBridgeHandl
   const bridge = await state.deps.startSdkBridge({
     hostSessionId: state.deps.hostSessionId,
     approveCall: (serverName: string, message: JsonRecord, options: { readonly signal: AbortSignal }) =>
-      approveStartPlace(state, { serverName, message, signal: options.signal }),
+      approveDesktopCall(state, { serverName, message, signal: options.signal }),
     observeAppCall: (
       name: string,
       rpc: JsonRecord,
       options?: { target: RemoteMcpServer },
     ): ((reply: JsonRecord) => void) | undefined =>
       observeAppCall(state, { name, rpc, target: options?.target }),
-    isIntendedServer: (serverName: string): boolean => state.sdkManifests.has(serverName),
-    onApprovalRefusal: (serverName: string, message: JsonRecord, options: { readonly signal: AbortSignal }) =>
-      approveRefusedCall(state, { serverName, message, signal: options.signal }),
     forward: (serverName: string, message: JsonRecord) => {
       if (serverName === OWNED_SCHEDULE_SERVER && state.ownedSchedules !== undefined) {
         return Promise.resolve(handleOwnedScheduleMcp(state, message));
