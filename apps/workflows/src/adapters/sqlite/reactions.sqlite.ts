@@ -9,6 +9,7 @@ import {
   initial,
   type Receipt,
 } from "../../run/reactions.policy.ts";
+import { Broker } from "./broker.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 const SCHEMA = `
@@ -135,10 +136,12 @@ class ReactionStore {
       return before;
     }
     const { db } = this;
-    const step = { seq: revision + 1, at, input };
-    const cut = advance(JSON.parse(row.admission), before, step);
+    const admission: Admission = JSON.parse(row.admission);
     return db
       .transaction(() => {
+        // A receiver may have committed after lookup started but lost its pipe reply.
+        const step = { seq: revision + 1, at, input: this.reconcile(input, admission, before) };
+        const cut = advance(admission, before, step);
         const changed = db.run(
           "UPDATE reaction_runs SET revision=?, phase=?, snapshot=? WHERE run=? AND revision=?",
           [step.seq, cut.phase, JSON.stringify(cut), run, revision],
@@ -154,6 +157,20 @@ class ReactionStore {
         return cut;
       })
       .immediate();
+  }
+
+  private reconcile(
+    input: CommitOptions["input"],
+    admission: Admission,
+    before: Cut,
+  ): CommitOptions["input"] {
+    if (input.kind === "unknown" && admission.plan.endpoint?.confinement && before.request) {
+      const receipt = new Broker(this.db).proof(admission.launchKey, before.request);
+      if (receipt) {
+        return { kind: "receipt", receipt };
+      }
+    }
+    return input;
   }
 
   /** Serialize capture with the terminal compare-and-swap, not the observer's last read. */

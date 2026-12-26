@@ -160,3 +160,18 @@ test("a durable sent request is not a grant beyond its deadline", () => {
   expect(() => broker.claim(key, delivery)).toThrow();
   expect(broker.artifact(run)).toBeUndefined();
 });
+
+test("recovery rechecks a claim committed during lookup before closing the operation as unknown", () => {
+  using store = new WorkflowStore(":memory:");
+  const { broker, delivery, send } = dispatch(store);
+  send();
+  broker.claim(key, delivery);
+  const resumed = reactions(store);
+  const { revision } = resumed.read(run);
+  expect(new Broker(store.db).proof(key, delivery.request)).toBeUndefined();
+  const receipt = broker.complete(key, delivery, "stored");
+  const recovered = resumed.commit(run, revision, { input: { kind: "unknown" }, at: Date.now() });
+  expect(recovered).toMatchObject({ phase: "answered", receipt });
+  expect(resumed.history(run).entries.at(-1)?.input).toEqual({ kind: "receipt", receipt });
+  expect(resumed.commit(run, revision, { input: { kind: "unknown" }, at: Date.now() })).toBeUndefined();
+});

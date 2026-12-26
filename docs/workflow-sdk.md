@@ -728,6 +728,6 @@ The guest imports only `seatd.memory` (one page, maximum one), exports only
 of UTF-8 bytes at offset zero. Return the byte count for UTF-8 output at the same offset.
 Each direction is limited to 4096 bytes. The VM and its memory are single use.
 
-Read the artifact ID, content and digest in the authenticated host's show response.
+Read the artifact ID, content and digest in the authenticated host’s show response. For a child, use links on the parent after the port has returned.
 Cancellation fences writes before retirement. An interrupted claim without a committed
 artifact is quarantined; recovery never transforms the subject a second time.

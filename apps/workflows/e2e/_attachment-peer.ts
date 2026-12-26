@@ -18,6 +18,9 @@ interface Copy {
 // The publisher reads the actual sheet by the reference carried on the parent's request.
 async function publish(home: string, copy: Copy): Promise<"check.passed" | "check.failed"> {
   const reference = copy.evidence?.[0]?.fact.reference;
+  if (reference?.startsWith("artifact:")) {
+    return "check.failed";
+  }
   const sheet = await Bun.file(`${home}/${reference}.sheet`).text();
   if (sheet === copy.subject.toUpperCase() && sheet.length <= WIDTH) {
     return "check.passed";

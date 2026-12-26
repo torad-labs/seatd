@@ -60,7 +60,7 @@ function publication(home: string, child: CheckObjective): CheckObjective {
       maxChildren: 1,
       maxActions: 2,
       maxDepth: 1,
-      ports: [{ id: PORT, child, actions: ["typeset"], successor: ROLE, reserveMs: 10_000 }],
+      ports: [{ id: PORT, child, actions: [child.action], successor: ROLE, reserveMs: 10_000 }],
     },
   };
 }
@@ -116,4 +116,4 @@ async function attach(daemon: PlainDaemon, subject: string): Promise<Record<stri
   return { started, forged, pinned, changed, parent };
 }
 
-export { attach, fixture, KEY, PORT, ROLE, send };
+export { attach, fixture, KEY, PORT, plan, publication, ROLE, send };
