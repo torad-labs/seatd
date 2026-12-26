@@ -577,18 +577,17 @@ where the conversation goes on from, no reader is given what it took back (`acp-
 new thread is told the rest. What no longer fits, or a command still running, is answered `rewound: false` with why,
 and Desktop starts the session again instead. Files stay as they are.
 
-For MCP Apps, a Gemini session advertises page reads and UI metadata in both initializations; a
-Codex session does not, and reads a page only when one drawn before the session was switched to Codex is opened
-again: Codex reads it from the server (`codex-mcp-page.service.ts`). On a Gemini session, only a tool listed on the session's active SDK or opted-in HTTP route can
-offer a `ui://` page. Desktop reads it through that same connection, ahead of a message still
-waiting, since the turn that opened the page is running. The bridge observes the original tool
-response before `agy` reduces it to text, in the person's turn and in one `agy` begins on its own, and carries
-the server's own content, structured content, `_meta` and resource links beside the message and in the
-transcript, for the page alone. The message itself stays the text `agy` gave the model. `_meta` keys that
-begin with `claude/` are left out: they are orders to Claude Code that `agy` does not follow, and Desktop
-draws a turn as ended on `claude/endTurn`. `agy`'s call ids and MCP request ids are independent. Identical
-concurrent inputs need a distinguishing result; an ambiguous call stays text-only. No tool is
-run again to draw a page.
+For MCP Apps, a Gemini session advertises page reads and UI metadata in both initializations; a Codex session
+does not, and reads a page only when one drawn before the session was switched to Codex is opened again: Codex
+reads it from the server (`codex-mcp-page.service.ts`). On a Gemini session, only a tool listed on the session's
+active SDK or opted-in HTTP route can offer a `ui://` page. Desktop reads it through that same connection, ahead
+of a message still waiting, since the turn that opened the page is running. The bridge observes the original
+tool response before `agy` reduces it to text, in the person's turn and in one `agy` begins on its own, and
+carries the server's own content, structured content, `_meta` and resource links beside the message and in the
+transcript, for the page alone. The message itself stays the text `agy` gave the model. `_meta` keys that begin
+with `claude/` are left out: they are orders to Claude Code that `agy` does not follow, and Desktop draws a turn
+as ended on `claude/endTurn`. `agy`'s call ids and MCP request ids are independent. Identical concurrent inputs
+need a distinguishing result; an ambiguous call stays text-only. No tool is run again to draw a page.
 
 Desktop owns its SDK servers. An explicit session location requires Desktop's approval even in
 bypass mode. Approval is for the exact arguments shown, once. An edited or mismatched reply
