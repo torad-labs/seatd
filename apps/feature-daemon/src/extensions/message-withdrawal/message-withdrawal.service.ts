@@ -25,6 +25,8 @@ interface WithdrawalDeps {
 }
 
 type Reply = Result<JsonObject, WireFailure>;
+/** Whose request takes the message back. */
+type Withdrawer = Parameters<WithdrawalDeps["features"]["messaging"]["withdraw"]>[1];
 
 /** Whether the row was sent by the caller, by the name its daemon stamped it with. */
 function isSender(deps: WithdrawalDeps, caller: Principal, row: StoredDelivery): boolean {
@@ -65,19 +67,23 @@ async function notInOutbox(deps: WithdrawalDeps, caller: Principal, messageId: s
 
 /** Takes the message back, once a turn it has at its seat is over; `ended` is when its caller stops waiting for that. */
 async function takenBack(
-  messaging: WithdrawalDeps["features"]["messaging"],
-  row: StoredDelivery,
-  options: { readonly by: Parameters<typeof messaging.withdraw>[1]; readonly ended: AbortSignal },
+  deps: WithdrawalDeps,
+  messageId: string,
+  options: { readonly by: Withdrawer; readonly ended: AbortSignal },
 ): Promise<Reply> {
-  const { messageId } = row;
-  if (messaging.withdraw(row, options.by)) {
+  const { messaging } = deps.features;
+  if (messaging.withdraw(messageId, options.by)) {
     return ok({ messageId, withdrawn: true });
+  }
+  const row = messaging.deliveryStatus(messageId);
+  if (row === undefined) {
+    return err(deps.unknownMessage());
   }
   if (row.state === "actuating" && !options.ended.aborted) {
     const change = { afterState: row.state, timeoutMs: MAX_WAIT_MS };
     const next = await messaging.waitDelivery({ messageId, change }, options.ended);
     if (next !== undefined) {
-      return await takenBack(messaging, next, options);
+      return await takenBack(deps, messageId, options);
     }
   }
   return err({ code: "BACKEND_DENIED", reason: tooLate(row) });
@@ -100,14 +106,14 @@ async function withdrawal(
       reason: `message ${messageId} was sent by ${row.sender}: only its sender and the host can withdraw it`,
     });
   }
-  let by: Parameters<typeof messaging.withdraw>[1] = "sender";
+  let by: Withdrawer = "sender";
   if (caller.kind === "host" && row.sender !== "host") {
     by = "host";
   }
   const over = new AbortController();
   const stopWaiting = (): void => over.abort();
   void waits.ended().then(stopWaiting, stopWaiting);
-  return await takenBack(messaging, row, { by, ended: over.signal });
+  return await takenBack(deps, messageId, { by, ended: over.signal });
 }
 
 function createMessageWithdrawal(deps: WithdrawalDeps): VerbExtension {

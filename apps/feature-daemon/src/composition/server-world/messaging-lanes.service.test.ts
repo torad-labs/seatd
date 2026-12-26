@@ -61,11 +61,20 @@ test("a message withdrawn while the one ahead of it is being typed is never type
   const last = accepted(world.messaging, { recipient: "builder-a", text: "last" });
   const look = world.pump();
   await settle();
-  const listed = world.messaging.deliveryStatus(messageId);
-  expect(listed && world.messaging.withdraw(listed, "sender")).toBe(true);
+  expect(world.messaging.withdraw(messageId, "sender")).toBe(true);
   release();
   await look;
   expect(world.pasted.map((paste) => paste.text)).toEqual(["host: first", "host: last"]);
   expect(world.outbox.get(messageId)?.state).toBe("failed");
   expect(world.outbox.get(last.messageId)?.state).not.toBe("queued");
+});
+
+test("a withdrawal goes by the message as it is now, not as its sender last read it", async () => {
+  const world = await createMessagingWorld(["builder-a"]);
+  const { messageId } = accepted(world.messaging, { recipient: "builder-a", text: "your task" });
+  expect(world.messaging.deliveryStatus(messageId)?.state).toBe("queued");
+  await world.pumpThrough();
+  expect(world.messaging.withdraw(messageId, "sender")).toBe(false);
+  expect(world.outbox.get(messageId)?.state).toBe("actuated");
+  expect(world.messaging.withdraw("no-such-message", "sender")).toBe(false);
 });

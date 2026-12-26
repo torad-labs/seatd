@@ -9,11 +9,15 @@ function isUnsent(row: StoredDelivery): boolean {
 }
 
 /**
- * Takes back a message nothing was sent of: it fails with `reason`, one `failureKindOf` names `withdrawn`, and its lane
- * goes on to the next. True once it is withdrawn, by an earlier call too, and false for one that is at its seat, was
- * sent or settled some other way, which stays as it is.
+ * Takes back a message nothing was sent of, as the outbox has it now: it fails with `reason`, one `failureKindOf` names
+ * `withdrawn`, and its lane goes on to the next. True once it is withdrawn, by an earlier call too, and false for one
+ * that is at its seat, was sent or settled some other way, which stays as it is, and for one the outbox does not hold.
  */
-function withdraw(state: MessagingState, row: StoredDelivery, reason: string): boolean {
+function withdraw(state: MessagingState, messageId: string, reason: string): boolean {
+  const row = state.repository.get(messageId);
+  if (row === undefined) {
+    return false;
+  }
   if (isUnsent(row)) {
     refuse(state, row, { reason });
     return true;

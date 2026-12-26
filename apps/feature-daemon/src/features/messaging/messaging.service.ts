@@ -263,9 +263,9 @@ export interface MessagingService {
   waitDelivery(args: DeliveryStatusArguments, signal: AbortSignal): Promise<StoredDelivery | undefined>;
   /**
    * Takes back a message nothing was sent of, for its sender or for the host: it fails as `withdrawn`. False for one
-   * that is being typed or handed over, was sent, or settled some other way.
+   * that is being typed or handed over, was sent, settled some other way, or is not in the outbox.
    */
-  withdraw(row: StoredDelivery, by: keyof typeof WITHDRAWN): boolean;
+  withdraw(messageId: string, by: keyof typeof WITHDRAWN): boolean;
   /** What a row that was not sent yet waits for; undefined for one that waits its turn, was sent or is settled. */
   waitReasonOf(row: StoredDelivery): WaitReason | undefined;
 }
@@ -298,8 +298,8 @@ export function createMessagingService(deps: MessagingServiceDeps): MessagingSer
     waitDelivery: (args: DeliveryStatusArguments, signal: AbortSignal): Promise<StoredDelivery | undefined> =>
       waitDelivery(state, args, { connectionLost: signal }),
     deliveryStatus: (messageId: string): StoredDelivery | undefined => deliveryStatus(state, messageId),
-    withdraw: (row: StoredDelivery, by: keyof typeof WITHDRAWN): boolean =>
-      withdraw(state, row, WITHDRAWN[by]),
+    withdraw: (messageId: string, by: keyof typeof WITHDRAWN): boolean =>
+      withdraw(state, messageId, WITHDRAWN[by]),
     waitReasonOf: (row: StoredDelivery): WaitReason | undefined => waitReasonOf(state, row),
   };
 }
