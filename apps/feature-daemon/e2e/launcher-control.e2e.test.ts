@@ -5,6 +5,7 @@ import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { launcherContext } from "@seatd/protocol/launcher-proof";
 import { createCleanups } from "./_cleanups.ts";
 import { objectOf } from "./_json-reading.ts";
+import { memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
 import { createRawPayloads, frameObject } from "./_raw-frames.ts";
 
 const cleanups = createCleanups();
@@ -173,4 +174,42 @@ test("a new legacy launch can report after a protected plan of the same name fai
     read: () => ({ ok: true, value: true }),
   });
   expect(reported.ok).toBe(true);
+});
+
+test("a nested launch rejoins from SQLite with its own proof, not the parent's credential", async () => {
+  const rig = memoryHolderRig(cleanups);
+  const home = await rig.freshHome();
+  const holder = memoryHolder();
+  const first = await rig.bootOver(home, holder);
+  const parent = await controller(first.root.config.socketPath, first.hostToken, privateKeyText());
+  const args = { seat: "outer", provider: "/bin/cat", workDir: home.dir, extraArgs: [] };
+  const outer = (await parent.request("pipeSpawn", args)).result;
+  const leader = Bun.spawn(["/bin/cat"], { stdin: "pipe", stdout: "ignore" });
+  const worker = Bun.spawn(["/bin/cat"], { stdin: "pipe", stdout: "ignore" });
+  cleanups.add(async () => {
+    await leader.stdin.end();
+    await worker.stdin.end();
+    await Promise.all([leader.exited, worker.exited]);
+  });
+  if (typeof outer.token !== "string") {
+    throw new Error("missing parent credential");
+  }
+  const started = { event: "started", seat: args.seat, token: outer.token, pid: leader.pid };
+  await parent.request("pipeReport", started);
+  const secret = privateKeyText();
+  const inner = await controller(first.root.config.socketPath, outer.token, secret);
+  const nested = { ...args, seat: "nested" };
+  const plan = (await inner.request("pipeSpawn", nested)).result;
+  if (typeof plan.token !== "string") {
+    throw new Error("missing nested credential");
+  }
+  await inner.request("pipeReport", { ...started, seat: nested.seat, pid: worker.pid, token: plan.token });
+  await first.stop();
+  const second = await rig.bootOver(home, holder);
+  const adoption = { ...nested, adopt: { token: plan.token, pid: worker.pid } };
+  const wrong = await controller(second.root.config.socketPath, second.hostToken, privateKeyText());
+  await expect(wrong.request("pipeSpawn", adoption)).rejects.toThrow("launcher not verified");
+  const restored = await controller(second.root.config.socketPath, second.hostToken, secret);
+  expect((await restored.request("pipeSpawn", adoption)).result.token).toBe(plan.token);
+  await restored.request("pipeReport", { seat: nested.seat, token: plan.token, event: "exited", code: 0 });
 });
