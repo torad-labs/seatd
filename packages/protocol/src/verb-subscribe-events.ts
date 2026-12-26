@@ -112,6 +112,7 @@ const SUBSCRIBE_EVENTS_VERB: VerbSpec<SubscribeEventsArguments, SubscribeEventsA
     web: "watch",
     mode: "observe",
     targetRelations: ["self", "owned-child", "granted"],
+    isRealmFiltered: true,
   },
   waits: false,
   targetArgument: undefined,

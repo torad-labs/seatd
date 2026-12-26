@@ -80,6 +80,7 @@ export const WHOAMI_VERB: VerbSpec<WhoamiArguments, WhoamiResult> = {
     web: "watch",
     mode: "observe",
     targetRelations: ["self"],
+    isRealmFiltered: true,
   },
   waits: false,
   targetArgument: undefined,

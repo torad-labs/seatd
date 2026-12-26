@@ -22,6 +22,7 @@ export type CallAccess =
       readonly attach: "never";
       readonly mode: BindingMode;
       readonly targetRelations: readonly TargetRelation[];
+      readonly isRealmFiltered?: true;
     }
   /**
    * The host, every configured role and every seat, on any seat. `ownSeat`: an attach principal may call it on
@@ -32,6 +33,7 @@ export type CallAccess =
       readonly attach: "ownSeat" | "never";
       readonly mode: BindingMode;
       readonly targetRelations: readonly TargetRelation[];
+      readonly isRealmFiltered?: true;
     };
 
 /** Whether a principal may call a verb on a target, by the access the verb's row gives it. */

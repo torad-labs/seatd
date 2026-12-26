@@ -153,7 +153,14 @@ function assertProbeResults(raw: JsonValue): void {
     error: "PRINCIPAL_DENIED",
     realmRefusal: { heldRealm: "run-k2:realm-child" },
   });
+  expect(raw.logSymlinkEscape).toMatchObject({
+    ok: false,
+    error: "PRINCIPAL_DENIED",
+    realmRefusal: { heldRealm: "run-k2:realm-child" },
+  });
   expect(raw.logInside).toMatchObject({ ok: true });
+  expect(raw.untargetedBuilds).toMatchObject({ ok: false, error: "PRINCIPAL_DENIED" });
+  expect(raw.untargetedProcesses).toMatchObject({ ok: false, error: "PRINCIPAL_DENIED" });
   expect(raw.isolationStatus).toMatchObject({ ok: false, error: "PRINCIPAL_DENIED" });
   expect(raw.attemptLeases).toMatchObject({ ok: false, error: "PRINCIPAL_DENIED" });
   expect(raw.taskSignals).toMatchObject({ ok: false, error: "PRINCIPAL_DENIED" });
@@ -219,6 +226,7 @@ test(
     cleanups.add(() => removePlace(place));
     const workspace = `${place.home}/realm-workspace`;
     await Bun.write(`${workspace}/.keep`, "");
+    await Bun.spawn(["ln", "-s", place.home, `${workspace}/escape-link`]).exited;
     const daemon = await bootPlainDaemon(place, settings);
     cleanups.add(() => daemon.close());
     const hostMessageId = await setupSeats(daemon, place, workspace);

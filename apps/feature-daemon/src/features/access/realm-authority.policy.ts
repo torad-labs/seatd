@@ -1,5 +1,11 @@
 import { bindingModeAllows, isPathInsideWorkspace } from "#kernel/realm.policy.ts";
-import type { RealmRefusal, RealmTargetGrant, ScopedRealm, TargetRelation } from "#kernel/realm.types.ts";
+import type {
+  BindingMode,
+  RealmRefusal,
+  RealmTargetGrant,
+  ScopedRealm,
+  TargetRelation,
+} from "#kernel/realm.types.ts";
 import type { AuthorizationDecision, CallAccess } from "./authorization.types.ts";
 
 interface ScopedRealmCheck {
@@ -22,14 +28,19 @@ function isHostOnlyRelation(relations: readonly TargetRelation[]): boolean {
 function matchingGrant(
   grants: readonly RealmTargetGrant[],
   target: string,
-  partition: string | undefined,
+  options: { readonly partition: string | undefined; readonly requiredMode: BindingMode },
 ): RealmTargetGrant | undefined {
   return grants.find((grant) => {
     if (grant.target !== target) {
       return false;
     }
-    if (grant.mode === "partitioned" && grant.partition !== undefined && partition !== undefined) {
-      return grant.partition === partition;
+    if (grant.mode === "partitioned" && grant.partition !== undefined) {
+      if (options.requiredMode === "partitioned") {
+        return options.partition === grant.partition;
+      }
+      if (options.partition !== undefined && options.partition !== grant.partition) {
+        return false;
+      }
     }
     return true;
   });
@@ -57,19 +68,14 @@ function checkOutputPath(check: ScopedRealmCheck): AuthorizationDecision | undef
 
 function checkUntargeted(check: ScopedRealmCheck): AuthorizationDecision {
   const { realm, verb, access, partition } = check;
-  const { mode, targetRelations } = access;
-  const allowsScopedObservation =
-    mode === "observe" &&
-    (targetRelations.includes("self") ||
-      targetRelations.includes("owned-child") ||
-      targetRelations.includes("granted"));
-  if (allowsScopedObservation) {
+  const { mode } = access;
+  if (access.callers !== "hostOnly" && mode === "observe" && access.isRealmFiltered === true) {
     return {
       kind: "allowed",
-      reason: `scoped realm ${realm.realmId} may observe permitted seats via ${verb}`,
+      reason: `scoped realm ${realm.realmId} may observe realm-filtered ${verb}`,
     };
   }
-  const wildcard = matchingGrant(realm.grants, "*", partition);
+  const wildcard = matchingGrant(realm.grants, "*", { partition, requiredMode: mode });
   if (wildcard !== undefined && bindingModeAllows(wildcard.mode, mode)) {
     return {
       kind: "allowed",
@@ -107,7 +113,7 @@ function checkSelfTarget(check: ScopedRealmCheck, target: string): Authorization
   if (mode === "observe" || mode === "shared-service") {
     return { kind: "allowed", reason: `scoped realm ${realm.realmId} may ${mode} self (${target})` };
   }
-  const explicit = matchingGrant(realm.grants, target, partition);
+  const explicit = matchingGrant(realm.grants, target, { partition, requiredMode: mode });
   if (explicit !== undefined && bindingModeAllows(explicit.mode, mode)) {
     return {
       kind: "allowed",
@@ -148,7 +154,7 @@ function checkChildTarget(check: ScopedRealmCheck, target: string): Authorizatio
   if (mode !== "admin") {
     return { kind: "allowed", reason: `scoped realm ${realm.realmId} owns child ${target}` };
   }
-  const explicit = matchingGrant(realm.grants, target, partition);
+  const explicit = matchingGrant(realm.grants, target, { partition, requiredMode: mode });
   if (explicit !== undefined && explicit.mode === "admin") {
     return { kind: "allowed", reason: `scoped realm ${realm.realmId} holds admin grant on ${target}` };
   }
@@ -168,7 +174,7 @@ function checkGrantedTarget(check: ScopedRealmCheck, target: string): Authorizat
   const { realm, verb, access, partition } = check;
   const { mode } = access;
   const targetRelations: readonly TargetRelation[] = access.targetRelations;
-  const grant = matchingGrant(realm.grants, target, partition);
+  const grant = matchingGrant(realm.grants, target, { partition, requiredMode: mode });
   if (grant === undefined || !targetRelations.includes("granted")) {
     const refusal: RealmRefusal = {
       heldRealm: realm.realmId,

@@ -165,10 +165,16 @@ try {
     seat: ownedChild,
     path: `${workspace}/../k2-escape.log`,
   });
+  const logSymlinkEscape = await conn.call("logOutput", {
+    seat: ownedChild,
+    path: `${workspace}/escape-link/outside.log`,
+  });
   const logInside = await conn.call("logOutput", {
     seat: ownedChild,
     path: `${workspace}/allowed.log`,
   });
+  const untargetedBuilds = await conn.call("builds", {});
+  const untargetedProcesses = await conn.call("processEvents", { root: process.pid });
   const isolationStatus = await conn.call("isolationStatus", {});
   const attemptLeases = await conn.call("attemptLeases", { action: "list" });
   const taskSignals = await conn.call("taskSignals", { action: "list" });
@@ -195,7 +201,10 @@ try {
       siblingSend,
       logOutside,
       logTraversal,
+      logSymlinkEscape,
       logInside,
+      untargetedBuilds,
+      untargetedProcesses,
       isolationStatus,
       attemptLeases,
       taskSignals,

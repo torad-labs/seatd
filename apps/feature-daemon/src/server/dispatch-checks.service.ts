@@ -72,7 +72,36 @@ function outputPathOf(args: unknown): string | undefined {
 }
 
 function partitionOf(args: unknown): string | undefined {
-  return stringPropertyOf(args, "group") ?? stringPropertyOf(args, "workspace");
+  return (
+    stringPropertyOf(args, "group") ??
+    stringPropertyOf(args, "workspace") ??
+    stringPropertyOf(args, "workspaceId") ??
+    stringPropertyOf(args, "name")
+  );
+}
+
+function resolvedRealmContext(
+  features: FeaturePorts,
+  realm: CallerRealm | undefined,
+  outputPath: string | undefined,
+): { readonly realm: CallerRealm | undefined; readonly outputPath: string | undefined } {
+  if (realm?.kind !== "scoped" || outputPath === undefined) {
+    return { realm, outputPath };
+  }
+  const resolvePath = features.launchControl?.resolvePath;
+  if (resolvePath === undefined) {
+    return { realm, outputPath };
+  }
+  const resolvedOutput = resolvePath(outputPath) ?? outputPath;
+  const { workspaceDir, ...rest } = realm;
+  let resolvedWorkspace: string | undefined;
+  if (workspaceDir !== undefined) {
+    resolvedWorkspace = resolvePath(workspaceDir);
+  }
+  return {
+    realm: { ...rest, ...(resolvedWorkspace !== undefined && { workspaceDir: resolvedWorkspace }) },
+    outputPath: resolvedOutput,
+  };
 }
 
 function refusalForRawVerb(request: {
@@ -84,13 +113,14 @@ function refusalForRawVerb(request: {
 }): WireFailure | undefined {
   const { features, principal, realm, verb, args } = request;
   const target = reachedSeatOf(features, { verb, seat: targetOf(verb, args ?? {}) });
+  const resolved = resolvedRealmContext(features, realm, outputPathOf(args));
   const authorization = features.access.authorize(
     coreAuthorizationOf({
       principal,
-      realm,
+      realm: resolved.realm,
       verb,
       target,
-      outputPath: outputPathOf(args),
+      outputPath: resolved.outputPath,
       partition: partitionOf(args),
     }),
   );
@@ -147,13 +177,14 @@ function refusalForParsedVerb(request: {
   if (isolation !== undefined) {
     return isolation;
   }
+  const resolved = resolvedRealmContext(features, realm, outputPathOf(parsed));
   const authorization = features.access.authorize(
     coreAuthorizationOf({
       principal,
-      realm,
+      realm: resolved.realm,
       verb,
       target,
-      outputPath: outputPathOf(parsed),
+      outputPath: resolved.outputPath,
       partition: partitionOf(parsed),
     }),
   );
@@ -190,13 +221,14 @@ export function checkExtensionVerb(request: {
   readonly args: JsonObject | undefined;
 }): Result<CheckedExtensionCall, WireFailure> {
   const { features, principal, realm, verb, extensionVerb, args } = request;
+  const resolved = resolvedRealmContext(features, realm, outputPathOf(args));
   const authorization = features.access.authorize({
     principal,
     verb,
     access: extensionVerb.access,
     target: extensionVerb.targetOf(principal, args),
-    ...(realm !== undefined && { realm }),
-    ...(outputPathOf(args) !== undefined && { outputPath: outputPathOf(args) }),
+    ...(resolved.realm !== undefined && { realm: resolved.realm }),
+    ...(resolved.outputPath !== undefined && { outputPath: resolved.outputPath }),
     ...(partitionOf(args) !== undefined && { partition: partitionOf(args) }),
   });
   if (authorization.kind === "denied") {

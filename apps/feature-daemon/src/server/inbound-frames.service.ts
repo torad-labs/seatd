@@ -59,7 +59,7 @@ function refuseToken(
   ctx.steer.feed({ kind: "tokenFrame", outcome: { kind: "refused", refusal } });
 }
 
-function attenuatePrincipal(principal: Principal, realmSeat: string): Principal {
+function attenuatePrincipal(principal: Principal, realmSeat: string): Principal | undefined {
   if (principal.kind === "attach") {
     return principal;
   }
@@ -67,7 +67,7 @@ function attenuatePrincipal(principal: Principal, realmSeat: string): Principal 
   if (parsed.ok) {
     return { kind: "seat", seat: parsed.value };
   }
-  return principal;
+  return undefined;
 }
 
 const LAUNCH_KEY = /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/u;
@@ -91,9 +91,13 @@ function handleTokenFrame(ctx: ConnectionContext, payload: JsonValue): void {
   if (launchControl !== undefined) {
     realm = effectiveRealmOf(launchControl, ctx.transport, token);
   }
-  let principal = authenticated.value;
+  let principal: Principal | undefined = authenticated.value;
   if (realm.kind === "scoped") {
     principal = attenuatePrincipal(authenticated.value, realm.seat);
+  }
+  if (principal === undefined) {
+    refuseToken(ctx, "invalidToken", "scopedEndpoint");
+    return;
   }
   if (!ctx.host.bindSession({ token, principal, control: ctx.control })) {
     refuseToken(ctx, "alreadyConnected", "alreadyConnected");

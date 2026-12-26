@@ -40,6 +40,7 @@ export type ExtensionAccess =
       readonly attach: "never";
       readonly mode: BindingMode;
       readonly targetRelations: readonly TargetRelation[];
+      readonly isRealmFiltered?: true;
     };
 
 export interface ExtensionVerb {

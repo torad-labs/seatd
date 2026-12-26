@@ -123,10 +123,14 @@ function intersectScoped(tokenRealm: ScopedRealm, peerRealm: ScopedRealm): Scope
   const ownedChildren = peerRealm.ownedChildren.filter((child) => tokenRealm.ownedChildren.includes(child));
   const grants = intersectGrants(tokenRealm.grants, peerRealm.grants);
   const workspaceDir = intersectWorkspace(tokenRealm.workspaceDir, peerRealm.workspaceDir);
+  let seat = "";
+  if (tokenRealm.seat === peerRealm.seat) {
+    ({ seat } = peerRealm);
+  }
   return {
     kind: "scoped",
     realmId: peerRealm.realmId,
-    seat: peerRealm.seat,
+    seat,
     revision: Math.max(tokenRealm.revision, peerRealm.revision),
     ...(workspaceDir !== undefined && { workspaceDir }),
     ownedChildren,

@@ -176,7 +176,7 @@ export const VERB_TABLE: VerbTable = {
     readResult: readSubscribeAck,
   },
   list: {
-    access: CORE_VERB_ACCESS.observeWatch,
+    access: CORE_VERB_ACCESS.observeWatchFiltered,
     waits: false,
     targetArgument: undefined,
     capability: undefined,

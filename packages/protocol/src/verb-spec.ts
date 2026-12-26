@@ -56,6 +56,8 @@ type VerbAccess =
       readonly web: "watch" | "control" | "never";
       readonly mode: BindingMode;
       readonly targetRelations: readonly TargetRelation[];
+      /** True only for untargeted observe verbs whose handler filters output to the caller's realm or self. */
+      readonly isRealmFiltered?: true;
     };
 
 const SELF_OR_GRANTED: readonly TargetRelation[] = ["self", "owned-child", "granted"];
@@ -64,6 +66,7 @@ const CHILD_OR_GRANTED: readonly TargetRelation[] = ["owned-child", "granted"];
 /** Shared K2 access presets used by inline verb rows in `verbs.ts`. */
 const CORE_VERB_ACCESS: {
   readonly observeWatch: VerbAccess;
+  readonly observeWatchFiltered: VerbAccess;
   readonly observeOwn: VerbAccess;
   readonly exclusiveOwn: VerbAccess;
   readonly exclusiveSelf: VerbAccess;
@@ -77,6 +80,14 @@ const CORE_VERB_ACCESS: {
     web: "watch",
     mode: "observe",
     targetRelations: SELF_OR_GRANTED,
+  },
+  observeWatchFiltered: {
+    callers: "everyone",
+    attach: "never",
+    web: "watch",
+    mode: "observe",
+    targetRelations: SELF_OR_GRANTED,
+    isRealmFiltered: true,
   },
   observeOwn: {
     callers: "everyone",

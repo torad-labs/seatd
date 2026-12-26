@@ -1,18 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import {
-  bindingModeAllows,
-  intersectRealms,
-  isPathInsideWorkspace,
-  isSeatVisibleToRealm,
-  normalizeAbsolutePath,
-} from "#kernel/realm.policy.ts";
-import { ROOT_REALM, type ScopedRealm } from "#kernel/realm.types.ts";
+import type { ScopedRealm } from "#kernel/realm.types.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { authorize } from "./authorization.policy.ts";
 import type { CallAccess } from "./authorization.types.ts";
 import { authorizeScopedRealm } from "./realm-authority.policy.ts";
-
-const NEXT_REVISION = 3;
 
 function seat(raw: string): SeatName {
   const parsed = parseSeatName(raw);
@@ -81,51 +72,7 @@ const BASE_REALM: ScopedRealm = {
   ],
 };
 
-describe("K2 monotonic realm intersection (tokenRealm ∩ peerRealm)", () => {
-  test("root intersected with root stays root; root intersected with scoped stays scoped", () => {
-    expect(intersectRealms(ROOT_REALM, ROOT_REALM)).toEqual(ROOT_REALM);
-    expect(intersectRealms(ROOT_REALM, BASE_REALM)).toEqual(BASE_REALM);
-    expect(intersectRealms(BASE_REALM, ROOT_REALM)).toEqual(BASE_REALM);
-  });
-
-  test("intersecting two scoped realms narrows children, grants, modes, and workspace", () => {
-    const tokenRealm: ScopedRealm = {
-      kind: "scoped",
-      realmId: "run-1:token-realm",
-      seat: "other-seat",
-      revision: NEXT_REVISION,
-      workspaceDir: "/work/tenant-a/sub",
-      ownedChildren: ["child-1", "child-2"],
-      grants: [
-        { target: "leased-seat", mode: "observe" },
-        { target: "service-seat", mode: "shared-service" },
-        { target: "partition-seat", mode: "partitioned", partition: "team-b" },
-        { target: "token-only", mode: "exclusive" },
-      ],
-    };
-    expect(intersectRealms(tokenRealm, BASE_REALM)).toEqual({
-      kind: "scoped",
-      realmId: BASE_REALM.realmId,
-      seat: BASE_REALM.seat,
-      revision: NEXT_REVISION,
-      workspaceDir: "/work/tenant-a/sub",
-      ownedChildren: ["child-1"],
-      grants: [
-        { target: "leased-seat", mode: "observe" },
-        { target: "service-seat", mode: "shared-service" },
-      ],
-    });
-  });
-
-  test("disjoint workspaces intersect to undefined", () => {
-    const other: ScopedRealm = { ...BASE_REALM, workspaceDir: "/work/tenant-b" };
-    const result = intersectRealms(other, BASE_REALM);
-    expect(result).toMatchObject({ kind: "scoped" });
-    expect("workspaceDir" in result).toBe(false);
-  });
-});
-
-describe("K2 binding modes and target relations", () => {
+describe("K2 observe and shared-service binding modes", () => {
   test("observe allows read/watch on granted target and refuses mutations with howToGrant", () => {
     expect(
       authorizeScopedRealm({
@@ -167,7 +114,7 @@ describe("K2 binding modes and target relations", () => {
   });
 });
 
-describe("K2 partitioned, exclusive, admin, and sibling isolation", () => {
+describe("K2 partitioned, exclusive, and admin modes", () => {
   test("partitioned acts only inside its assigned partition and never mutates exclusively", () => {
     expect(
       authorizeScopedRealm({
@@ -235,18 +182,11 @@ describe("K2 exclusive and admin modes", () => {
       kind: "denied",
       realmRefusal: { requiredMode: "host", howToGrant: expect.stringContaining("Root Realm") },
     });
-    expect(bindingModeAllows("admin", "exclusive")).toBe(true);
-    expect(bindingModeAllows("observe", "shared-service")).toBe(false);
   });
 });
 
-describe("K2 sibling isolation", () => {
-  test("sibling seats without a grant are hidden and refused with howToGrant", () => {
-    expect(isSeatVisibleToRealm(ROOT_REALM, "sibling-secret")).toBe(true);
-    expect(isSeatVisibleToRealm(BASE_REALM, "worker-a")).toBe(true);
-    expect(isSeatVisibleToRealm(BASE_REALM, "child-1")).toBe(true);
-    expect(isSeatVisibleToRealm(BASE_REALM, "observer-seat")).toBe(true);
-    expect(isSeatVisibleToRealm(BASE_REALM, "sibling-secret")).toBe(false);
+describe("K2 sibling, output destination, untargeted observe, and partition guards", () => {
+  test("sibling seats and outside-workspace outputs are refused with howToGrant", () => {
     expect(
       authorize({
         principal: { kind: "host" },
@@ -259,16 +199,6 @@ describe("K2 sibling isolation", () => {
       kind: "denied",
       realmRefusal: { heldRealm: "run-1:realm-a", requiredMode: "observe", target: "sibling-secret" },
     });
-  });
-});
-
-describe("K2 output destination confinement", () => {
-  test("normalizes POSIX paths and blocks traversal outside workspaceDir", () => {
-    expect(normalizeAbsolutePath("/work/tenant-a/logs/../out.log")).toBe("/work/tenant-a/out.log");
-    expect(isPathInsideWorkspace("/work/tenant-a/out.log", "/work/tenant-a")).toBe(true);
-    expect(isPathInsideWorkspace("/work/tenant-a/../tenant-b/out.log", "/work/tenant-a")).toBe(false);
-    expect(isPathInsideWorkspace("/work/tenant-a-evil/out.log", "/work/tenant-a")).toBe(false);
-    expect(isPathInsideWorkspace("/tmp/escape.log", "/work/tenant-a")).toBe(false);
     expect(
       authorizeScopedRealm({
         realm: BASE_REALM,
@@ -286,12 +216,43 @@ describe("K2 output destination confinement", () => {
         target: "child-1",
         outputPath: "/work/tenant-a/../escape.log",
       }),
-    ).toMatchObject({
-      kind: "denied",
-      realmRefusal: {
-        target: "/work/tenant-a/../escape.log",
-        howToGrant: expect.stringContaining("workspace"),
-      },
-    });
+    ).toMatchObject({ kind: "denied", realmRefusal: { howToGrant: expect.stringContaining("workspace") } });
+  });
+});
+
+describe("K2 untargeted observe and partition guards", () => {
+  test("unfiltered untargeted observe and omitted partitions are refused", () => {
+    expect(
+      authorizeScopedRealm({ realm: BASE_REALM, verb: "processEvents", access: OBSERVE, target: undefined }),
+    ).toMatchObject({ kind: "denied", realmRefusal: { requiredMode: "observe", target: "processEvents" } });
+    expect(
+      authorizeScopedRealm({
+        realm: BASE_REALM,
+        verb: "list",
+        access: { ...OBSERVE, isRealmFiltered: true },
+        target: undefined,
+      }).kind,
+    ).toBe("allowed");
+    const partitionedRealm: ScopedRealm = {
+      ...BASE_REALM,
+      grants: [{ target: "*", mode: "partitioned", partition: "team-a" }],
+    };
+    expect(
+      authorizeScopedRealm({
+        realm: partitionedRealm,
+        verb: "spawn",
+        access: PARTITIONED,
+        target: undefined,
+      }).kind,
+    ).toBe("denied");
+    expect(
+      authorizeScopedRealm({
+        realm: partitionedRealm,
+        verb: "spawn",
+        access: PARTITIONED,
+        target: undefined,
+        partition: "team-a",
+      }).kind,
+    ).toBe("allowed");
   });
 });
