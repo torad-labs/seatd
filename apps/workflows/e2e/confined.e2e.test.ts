@@ -171,7 +171,13 @@ async function claimed(
   const budget = { ...limit(), signal: controller.signal };
   using store = new WorkflowStore(`${root}/workflows.sqlite`);
   const rows = new Endpoints(store);
-  const waiting = changed(root, budget, () => Promise.resolve(rows.read(id))).then(async (row) => {
+  const waiting = changed(root, budget, () => {
+    const row = rows.read(id);
+    if (row?.live) {
+      return Promise.resolve(row);
+    }
+    return Promise.resolve(undefined);
+  }).then(async (row) => {
     const launch = await command(root, { op: "inspect", launchKey: row.key });
     return changed(launch.directory, budget, async () => {
       const frames = await readFrames(launch.directory, 0);
