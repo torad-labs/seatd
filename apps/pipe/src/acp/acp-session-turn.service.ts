@@ -125,7 +125,7 @@ async function dispatchTurnPrompt(
   }
   // What `agy` began on its own while the message waited ends here: from now on `agy` works on the person's turn.
   state.wakeup?.beforeUserTurn();
-  const joined = takeHeldBehind(state, pending);
+  const joined = takeHeldBehind(state, entry, pending);
   const answered = sendUserPrompt(state, live, entry, joined);
   if (pending !== undefined) {
     watchInboxResult(state, pending, { live, answered });
