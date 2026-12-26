@@ -2,15 +2,22 @@ import { Endpoints, type Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import {
-  endpointChecker,
-  type Live,
-  openEndpoint,
-  retireEndpoint,
-  type Spec,
-} from "../run/endpoint.adapter.ts";
-import { type Cut, type Journal, replay } from "../run/reactions.policy.ts";
+  drainClusterFinalizers,
+  fenceSupersededEpoch,
+  pollClusterStreams,
+  retireClusterCapabilities,
+} from "../run/cluster-lifecycle.service.ts";
+import {
+  type ClusterRuntimeContext,
+  clusterChecker,
+  openClusterCapabilities,
+} from "../run/cluster-runtime.service.ts";
+import type { Live } from "../run/endpoint.adapter.ts";
+import { replay } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
+import { ServicePool } from "../run/service-pool.service.ts";
 import { admit } from "./endpoint-admission.ts";
+import { driveSingle, guardedJournal, isReadyToRetire, settleSingle } from "./endpoint-single.ts";
 import type { Command } from "./programs.ts";
 
 interface Host {
@@ -18,15 +25,14 @@ interface Host {
   changed(run: string): void;
   failed(error: unknown): void;
 }
-
 interface Controller {
   submit(command: Command): Promise<unknown> | undefined;
   wake(id: string): void;
 }
-
 interface Context {
   store: WorkflowStore;
   rows: Endpoints;
+  servicePool: ServicePool;
   journal: ReturnType<typeof reactions>;
   root: string;
   host: Host;
@@ -36,8 +42,17 @@ interface Context {
 
 const MAX_DELAY = 2_147_483_647;
 
-function schedule(ctx: Context, spec: Spec): void {
-  const { run, deadline } = spec;
+function hasManagedCapabilities(plan: Command["plan"]): boolean {
+  return plan?.endpoint !== undefined || (plan?.caps !== undefined && plan.caps.length > 0);
+}
+function isMultiCap(row: Lifetime): boolean {
+  return row.plan.caps !== undefined && row.plan.caps.length > 0;
+}
+function clusterContext(ctx: Context, signal: AbortSignal): ClusterRuntimeContext {
+  return { root: ctx.root, rows: ctx.rows, broker: ctx.rows.broker, servicePool: ctx.servicePool, signal };
+}
+
+function scheduleDeadline(ctx: Context, run: string, deadline: number): void {
   const delay = deadline - Date.now();
   if (run.startsWith("batch:") || run.startsWith("child:") || delay <= 0 || ctx.timers.has(run)) {
     return;
@@ -52,67 +67,52 @@ function schedule(ctx: Context, spec: Spec): void {
   ctx.timers.set(run, timer);
 }
 
-// A transport reply can arrive after the host has disposed the database.
-function guarded(journal: Journal, signal: AbortSignal): Journal {
-  return {
-    read(run: string): { revision: number; cut: Cut } {
-      signal.throwIfAborted();
-      return journal.read(run);
-    },
-    commit(run: string, revision: number, options: Parameters<Journal["commit"]>[2]): Cut | undefined {
-      signal.throwIfAborted();
-      return journal.commit(run, revision, options);
-    },
-  };
-}
-
-async function advance(ctx: Context, spec: Spec, live: Live, signal: AbortSignal): Promise<void> {
+async function advanceCluster(
+  ctx: Context,
+  row: Lifetime,
+  primary: Live,
+  signal: AbortSignal,
+): Promise<void> {
   signal.throwIfAborted();
-  const { run } = spec;
+  const { run } = row;
   ctx.host.changed(run);
   const { cut } = ctx.journal.read(run);
+  const clusterCtx = clusterContext(ctx, signal);
+  const nextEpoch = fenceSupersededEpoch(ctx.rows.broker, row, cut);
+  let activeRow = row;
+  if (nextEpoch !== (row.activeEpoch ?? 1)) {
+    activeRow = { ...row, activeEpoch: nextEpoch };
+    ctx.rows.save(activeRow);
+  }
+  if ((cut.finalizers ?? []).some((entry) => entry.status === "draining")) {
+    await drainClusterFinalizers(clusterCtx, activeRow, {
+      journal: guardedJournal(ctx.journal, signal),
+      primary,
+    });
+  }
   if (cut.phase === "closed" || cut.phase === "waiting" || cut.phase === "choosing") {
     return;
   }
-  if (spec.endpoint.confinement && cut.phase === "sent" && cut.request) {
-    const receipt = ctx.rows.broker.proof(spec.key, cut.request);
-    if (receipt) {
-      ctx.journal.commit(run, ctx.journal.read(run).revision, {
-        input: { kind: "receipt", receipt },
-        at: Date.now(),
-      });
-      return advance(ctx, spec, live, signal);
-    }
-  }
-  const checker = await endpointChecker(ctx.root, spec, live, signal);
-  await progress(guarded(ctx.journal, signal), run, { checker, now: Date.now });
-  return advance(ctx, spec, live, signal);
+  await pollClusterStreams(clusterCtx, activeRow);
+  const checker = clusterChecker(clusterCtx, activeRow, primary);
+  await progress(guardedJournal(ctx.journal, signal), run, { checker, now: Date.now });
+  return advanceCluster(ctx, current(ctx, run), primary, signal);
 }
 
-async function drive(ctx: Context, spec: Spec, row: Lifetime, signal: AbortSignal): Promise<void> {
+async function driveCluster(ctx: Context, row: Lifetime, signal: AbortSignal): Promise<void> {
   if (row.cancelled) {
     return;
   }
-  if (row.live) {
-    return advance(ctx, spec, row.live, signal);
+  if (row.live && row.capLives !== undefined) {
+    return advanceCluster(ctx, row, row.live, signal);
   }
-  if (Date.now() >= spec.deadline) {
+  if (Date.now() >= row.started + row.plan.objective.timeoutMs) {
     return;
   }
-  const live = await openEndpoint(ctx.root, spec, signal);
+  const bound = await openClusterCapabilities(clusterContext(ctx, signal), row);
   signal.throwIfAborted();
-  ctx.rows.bind(row, live, ctx.journal);
-  return advance(ctx, spec, live, signal);
-}
-
-function readyToRetire(ctx: Context, spec: Spec, row: Lifetime): boolean {
-  if (row.cancelled) {
-    return true;
-  }
-  if (row.live) {
-    return ctx.journal.read(row.run).cut.phase === "closed";
-  }
-  return Date.now() >= spec.deadline;
+  const updated = ctx.rows.bindCluster(row, bound, ctx.journal);
+  return advanceCluster(ctx, updated, bound.primary, signal);
 }
 
 function current(ctx: Context, run: string): Lifetime {
@@ -124,16 +124,27 @@ function current(ctx: Context, run: string): Lifetime {
   return row;
 }
 
-async function settle(ctx: Context, spec: Spec): Promise<void> {
-  const { run } = spec;
-  if (!readyToRetire(ctx, spec, current(ctx, run))) {
+async function settleRun(ctx: Context, row: Lifetime, deadline: number): Promise<void> {
+  const { run } = row;
+  const latest = current(ctx, run);
+  if (!isReadyToRetire(ctx.journal, deadline, latest)) {
     return;
   }
   try {
-    if (spec.endpoint.confinement) {
-      ctx.rows.broker.revoke(spec.key);
+    if (isMultiCap(latest)) {
+      const clusterCtx = clusterContext(ctx, ctx.host.signal);
+      if (latest.live) {
+        await drainClusterFinalizers(clusterCtx, latest, {
+          journal: guardedJournal(ctx.journal, ctx.host.signal),
+          primary: latest.live,
+        });
+      }
+      await retireClusterCapabilities(clusterCtx, latest, {
+        isClean: latest.fault === undefined && latest.cancelled !== true,
+      });
+    } else {
+      await settleSingle(ctx, row, { deadline, signal: ctx.host.signal });
     }
-    await retireEndpoint(ctx.root, spec, ctx.host.signal);
   } catch (error) {
     ctx.rows.save({ ...current(ctx, run), fault: String(error) });
     throw error;
@@ -152,14 +163,16 @@ function outcome(ctx: Context, row: Lifetime): unknown {
 
 async function processLifetime(ctx: Context, row: Lifetime, signal: AbortSignal): Promise<unknown> {
   const { run: id, key, plan, started } = row;
-  const { endpoint } = plan;
-  if (!endpoint) {
-    throw new Error("Missing endpoint declaration");
-  }
-  const spec = { run: id, key, endpoint, deadline: started + plan.objective.timeoutMs };
-  schedule(ctx, spec);
+  const deadline = started + plan.objective.timeoutMs;
+  scheduleDeadline(ctx, id, deadline);
   try {
-    await drive(ctx, spec, row, signal);
+    if (isMultiCap(row)) {
+      await driveCluster(ctx, row, signal);
+    } else if (plan.endpoint) {
+      await driveSingle(ctx, { run: id, key, endpoint: plan.endpoint, deadline }, { row, signal });
+    } else {
+      throw new Error("Missing endpoint declaration");
+    }
   } catch (error) {
     if (!signal.aborted) {
       const latest = current(ctx, id);
@@ -171,7 +184,7 @@ async function processLifetime(ctx: Context, row: Lifetime, signal: AbortSignal)
     }
   } finally {
     if (!ctx.host.signal.aborted) {
-      await settle(ctx, spec);
+      await settleRun(ctx, row, deadline);
     }
   }
   return outcome(ctx, current(ctx, id));
@@ -210,7 +223,6 @@ async function cancel(ctx: Context, row: Lifetime): Promise<unknown> {
   const cancelled = ctx.rows.cancel(row, ctx.journal);
   ctx.active.get(row.run)?.stop.abort();
   const result = await resume(ctx, cancelled);
-  // An active drive may already have passed its retirement decision while waiting for evidence.
   const latest = current(ctx, row.run);
   if (!latest.settled) {
     return resume(ctx, latest);
@@ -222,7 +234,7 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
   ctx.host.signal.throwIfAborted();
   const { id, action } = command;
   let row = ctx.rows.read(id);
-  if (!(row || command.plan?.endpoint)) {
+  if (!(row || hasManagedCapabilities(command.plan))) {
     return;
   }
   if (command.receipt) {
@@ -239,7 +251,7 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
     if (!row.live) {
       return Promise.resolve({ endpoint: row });
     }
-    const artifact = ctx.rows.broker.artifact(id);
+    const artifact = ctx.rows.broker.artifact(id) ?? ctx.rows.broker.boundArtifact(id);
     return Promise.resolve({
       endpoint: row,
       history: journal.history(id),
@@ -261,11 +273,13 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
 
 function endpoints(store: WorkflowStore, root: string, host: Host): Controller {
   host.signal.throwIfAborted();
+  const rows = new Endpoints(store);
   const ctx: Context = {
     store,
     root,
     host,
-    rows: new Endpoints(store),
+    rows,
+    servicePool: new ServicePool(rows),
     journal: reactions(store),
     active: new Map(),
     timers: new Map(),
@@ -279,10 +293,7 @@ function endpoints(store: WorkflowStore, root: string, host: Host): Controller {
   for (const row of ctx.rows.pending()) {
     wake(ctx, row.run);
   }
-  return {
-    submit: (command: Command) => submit(ctx, command),
-    wake: (id: string) => wake(ctx, id),
-  };
+  return { submit: (command: Command) => submit(ctx, command), wake: (id: string) => wake(ctx, id) };
 }
 
 export { endpoints };

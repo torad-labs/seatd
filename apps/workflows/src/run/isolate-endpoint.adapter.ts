@@ -1,0 +1,122 @@
+import type { Endpoint, Fields } from "@seatd/workflow/reactions";
+import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
+import { startConfinedOs } from "./confined-os.adapter.ts";
+import type { IsolateLive } from "./lifetime.types.ts";
+import type { Checker } from "./reactions.service.ts";
+import type { Binding, Receipt, Request } from "./reactions.types.ts";
+import { digest } from "./values.policy.ts";
+
+const MAX_PREVIEW_BYTES = 2048;
+
+interface IsolateCheckerOptions {
+  readonly root: string;
+  readonly broker: Broker;
+  readonly endpoint: Endpoint;
+  readonly live: IsolateLive;
+  readonly deadline: number;
+  readonly signal: AbortSignal;
+}
+
+function buildArtifactReceipt(
+  request: Request,
+  artifact: { readonly id: string; readonly content: string; readonly digest: string; readonly kind: string },
+): Receipt {
+  const fields: Record<string, Fields[string]> = {
+    artifactId: artifact.id,
+    digest: artifact.digest,
+    kind: artifact.kind,
+    content: artifact.content.slice(0, MAX_PREVIEW_BYTES),
+  };
+  return {
+    request,
+    application: `artifact:${artifact.id}`,
+    outcome: "check.passed",
+    fields,
+    ...(request.ticket && { served: request.ticket.revision }),
+  };
+}
+
+async function runIsolatedRequest(
+  options: IsolateCheckerOptions,
+  receipts: Map<string, Receipt>,
+  request: Request,
+): Promise<Receipt | undefined> {
+  const { root, broker, endpoint, live, deadline, signal } = options;
+  const prior = receipts.get(request.operation);
+  if (prior !== undefined) {
+    return prior;
+  }
+  const opId = digest([request.run, request.operation]);
+  const existing = broker.boundArtifact(request.run, opId);
+  if (existing !== undefined) {
+    const receipt = buildArtifactReceipt(request, existing);
+    receipts.set(request.operation, receipt);
+    return receipt;
+  }
+  const session = await startConfinedOs(broker, {
+    binding: {
+      run: request.run,
+      realm: live.binding.realm.id,
+      launchKey: live.launchKey,
+      epoch: live.epoch,
+      action: request.action,
+      operationId: opId,
+      deadlineMs: deadline,
+    },
+    launch: {
+      argv: endpoint.template.argv,
+      workspace: endpoint.template.cwd,
+      deniedPaths: [root],
+      timeoutMs: Math.max(1, deadline - Date.now()),
+    },
+  });
+  const onAbort = (): void => session.revoke();
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    const result = await session.done;
+    if (result.artifact === undefined) {
+      return undefined;
+    }
+    const receipt = buildArtifactReceipt(request, result.artifact);
+    receipts.set(request.operation, receipt);
+    return receipt;
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
+/**
+ * Wires `endpoint.confinement.provider === "isolate"` directly to K3 OS confinement (`startConfinedOs`)
+ * with `(run, realm, launchKey, epoch)`-bound `SEATD_BROKER_FD` and immediate broker revocation on abort/retire.
+ */
+function isolateChecker(options: IsolateCheckerOptions): Checker {
+  const { broker, live, signal } = options;
+  const receipts = new Map<string, Receipt>();
+
+  return {
+    current(): Binding | undefined {
+      if (signal.aborted || broker.boundStatus(live.launchKey)?.isRevoked === true) {
+        return undefined;
+      }
+      return live.binding;
+    },
+    send: (request: Request): Promise<Receipt | undefined> => runIsolatedRequest(options, receipts, request),
+    lookup(request: Request): Promise<Receipt | undefined> {
+      const prior = receipts.get(request.operation);
+      if (prior !== undefined) {
+        return Promise.resolve(prior);
+      }
+      const opId = digest([request.run, request.operation]);
+      const existing = broker.boundArtifact(request.run, opId);
+      if (existing !== undefined) {
+        const receipt = buildArtifactReceipt(request, existing);
+        receipts.set(request.operation, receipt);
+        return Promise.resolve(receipt);
+      }
+      return Promise.resolve(undefined);
+    },
+  };
+}
+
+export type { IsolateCheckerOptions };
+export { isolateChecker };

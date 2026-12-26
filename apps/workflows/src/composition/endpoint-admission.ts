@@ -11,7 +11,8 @@ interface Context {
 
 function admit(ctx: Context, command: Command, existing: Lifetime | undefined): Lifetime {
   const { id, plan, subject, ticket } = command;
-  if (!plan?.endpoint || subject === undefined) {
+  const hasCapabilities = plan?.endpoint !== undefined || (plan?.caps !== undefined && plan.caps.length > 0);
+  if (!(plan && hasCapabilities) || subject === undefined) {
     throw new Error("Expected managed endpoint");
   }
   if (existing) {

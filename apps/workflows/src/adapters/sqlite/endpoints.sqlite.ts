@@ -1,18 +1,42 @@
-import type { Lifetime, Live } from "../../run/lifetime.types.ts";
+import { capLaunchKey } from "../../run/cluster-order.policy.ts";
+import type { CapabilityLive, LeaseFenceRecord, Lifetime, Live } from "../../run/lifetime.types.ts";
+import type { ServiceTicketRecord, ServiceTicketStore } from "../../run/service-pool.service.ts";
+import type { StreamCursorRecord, StreamCursorStore } from "../../run/stream-observer.adapter.ts";
 import { Broker } from "./broker.sqlite.ts";
 import type { reactions } from "./reactions.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 type Journal = ReturnType<typeof reactions>;
 
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS endpoints(run TEXT PRIMARY KEY, record TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS endpoint_stream_cursors(
+  run TEXT NOT NULL,
+  cap_id TEXT NOT NULL,
+  source TEXT NOT NULL,
+  watch TEXT,
+  cursor INTEGER NOT NULL,
+  PRIMARY KEY(run, cap_id)
+);
+CREATE TABLE IF NOT EXISTS service_tickets(
+  service_id TEXT NOT NULL,
+  run TEXT NOT NULL,
+  ticket_id TEXT NOT NULL,
+  revision TEXT NOT NULL,
+  state TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  PRIMARY KEY(service_id, run)
+);
+`;
+
 /** Durable before reserve. A restart can reconcile even an unanswered launch. */
-class Endpoints {
+class Endpoints implements StreamCursorStore, ServiceTicketStore {
   readonly broker: Broker;
   private readonly db: WorkflowStore["db"];
   constructor(store: WorkflowStore) {
     this.db = store.db;
     this.broker = new Broker(store.db);
-    this.db.run("CREATE TABLE IF NOT EXISTS endpoints(run TEXT PRIMARY KEY, record TEXT NOT NULL)");
+    this.db.run(SCHEMA);
   }
 
   read(run: string): Lifetime | undefined {
@@ -56,6 +80,47 @@ class Endpoints {
       .immediate();
   }
 
+  bindCluster(
+    row: Lifetime,
+    bound: {
+      readonly primary: Live;
+      readonly capLives: Readonly<Record<string, CapabilityLive>>;
+      readonly leaseBindings: Readonly<Record<string, LeaseFenceRecord>>;
+    },
+    journal: Journal,
+  ): Lifetime {
+    const { run, key, plan, subject, started } = row;
+    const updated: Lifetime = {
+      ...row,
+      live: bound.primary,
+      capLives: bound.capLives,
+      ...(Object.keys(bound.leaseBindings).length > 0 && { leaseBindings: bound.leaseBindings }),
+      activeEpoch: row.activeEpoch ?? 1,
+    };
+    this.db
+      .transaction(() => {
+        if (!journal.list().includes(run)) {
+          journal.admit(
+            {
+              run,
+              binding: bound.primary.binding,
+              principal: "host",
+              launchKey: key,
+              plan,
+              objective: plan.objective,
+              input: subject,
+              version: 1,
+              ...(row.ticket && { ticket: row.ticket }),
+            },
+            started,
+          );
+        }
+        this.save(updated);
+      })
+      .immediate();
+    return updated;
+  }
+
   cancel(row: Lifetime, journal: Journal): Lifetime {
     const cancelled: Lifetime = { ...row, cancelled: true };
     this.db
@@ -69,6 +134,11 @@ class Endpoints {
         if (row.plan.endpoint?.confinement) {
           this.broker.revoke(row.key);
         }
+        for (const cap of row.plan.caps ?? []) {
+          if (cap.kind !== "service" && cap.kind !== "daemon-stream" && cap.endpoint.confinement) {
+            this.broker.revoke(capLaunchKey(row.key, cap.id));
+          }
+        }
         this.save(cancelled);
       })
       .immediate();
@@ -80,6 +150,55 @@ class Endpoints {
       row.run,
       JSON.stringify(row),
     ]);
+  }
+
+  readStreamCursor(run: string, capId: string): StreamCursorRecord | undefined {
+    const row = this.db
+      .query<{ source: string; watch: string | null; cursor: number }, [string, string]>(
+        "SELECT source, watch, cursor FROM endpoint_stream_cursors WHERE run=? AND cap_id=?",
+      )
+      .get(run, capId);
+    if (row === null) {
+      return undefined;
+    }
+    return {
+      run,
+      capId,
+      source: row.source,
+      ...(row.watch !== null && { watch: row.watch }),
+      cursor: row.cursor,
+    };
+  }
+
+  saveStreamCursor(record: StreamCursorRecord): void {
+    this.db.run(
+      `INSERT INTO endpoint_stream_cursors(run, cap_id, source, watch, cursor)
+       VALUES(?,?,?,?,?)
+       ON CONFLICT(run, cap_id) DO UPDATE SET source=excluded.source, watch=excluded.watch, cursor=excluded.cursor`,
+      [record.run, record.capId, record.source, record.watch ?? null, record.cursor],
+    );
+  }
+
+  listServiceTickets(serviceId: string): ServiceTicketRecord[] {
+    return this.db
+      .query<ServiceTicketRecord, [string]>(
+        `SELECT service_id AS serviceId, run, ticket_id AS ticketId, revision, state, seq
+         FROM service_tickets WHERE service_id=? ORDER BY seq ASC`,
+      )
+      .all(serviceId);
+  }
+
+  saveServiceTicket(record: ServiceTicketRecord): void {
+    this.db.run(
+      `INSERT INTO service_tickets(service_id, run, ticket_id, revision, state, seq)
+       VALUES(?,?,?,?,?,?)
+       ON CONFLICT(service_id, run) DO UPDATE SET ticket_id=excluded.ticket_id, revision=excluded.revision, state=excluded.state, seq=excluded.seq`,
+      [record.serviceId, record.run, record.ticketId, record.revision, record.state, record.seq],
+    );
+  }
+
+  deleteServiceTicket(serviceId: string, run: string): void {
+    this.db.run("DELETE FROM service_tickets WHERE service_id=? AND run=?", [serviceId, run]);
   }
 }
 

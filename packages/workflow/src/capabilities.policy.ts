@@ -50,6 +50,49 @@ function pinServiceCapability(
   };
 }
 
+const AGENT_TURN_ACTIONS = new Set<string>(["prompt", "steer", "cancelTurn"]);
+const LAUNCHER_CONTROL_ACTIONS = new Set<string>([
+  "switchModel",
+  "pipeSetModel",
+  "desktopSetModel",
+  "set_model",
+  "set_effort",
+  "set_mode",
+  "open",
+  "adopt",
+  "replace",
+  "register",
+  "launcherTakeover",
+  "interrupt_session",
+  "stop_carried_task",
+  "reply_hook",
+  "permission",
+  "question",
+  "input",
+]);
+
+function pinEndpointCapability(
+  entry: Extract<Capability, { kind: "pipe-tool" | "pipe-agent" | "terminal" | "transform-wasm" }>,
+  timeoutMs: number,
+  deps: readonly string[] | undefined,
+): Capability {
+  const endpoint = pin(entry.endpoint, timeoutMs);
+  if (entry.kind === "pipe-agent") {
+    for (const action of endpoint.actions) {
+      if (isControlKind(action) || LAUNCHER_CONTROL_ACTIONS.has(action) || !AGENT_TURN_ACTIONS.has(action)) {
+        throw new Error(`${entry.id}: pipe-agent only permits prompt, steer, or cancelTurn (${action})`);
+      }
+    }
+  }
+  return {
+    id: entry.id,
+    kind: entry.kind,
+    mode: entry.mode,
+    endpoint,
+    ...(deps !== undefined && { dependsOn: deps }),
+  };
+}
+
 function pinCapability(entry: Capability, timeoutMs: number): Capability {
   if (!(named(entry.id) && BINDING_MODES.has(entry.mode))) {
     throw new Error(`Invalid capability declaration: ${entry.id}`);
@@ -81,25 +124,47 @@ function pinCapability(entry: Capability, timeoutMs: number): Capability {
       ...(deps !== undefined && { dependsOn: deps }),
     };
   }
-  return {
-    id: entry.id,
-    kind: entry.kind,
-    mode: entry.mode,
-    endpoint: pin(entry.endpoint, timeoutMs),
-    ...(deps !== undefined && { dependsOn: deps }),
-  };
+  return pinEndpointCapability(entry, timeoutMs, deps);
 }
 
-function collectCapabilityActions(cap: Capability, target: Set<string>): void {
+function actionsOf(cap: Capability): readonly string[] {
   if (cap.kind === "service") {
-    for (const action of cap.actions) {
-      target.add(action);
-    }
-  } else if (cap.kind !== "daemon-stream") {
-    for (const action of cap.endpoint.actions) {
-      target.add(action);
-    }
+    return cap.actions;
   }
+  if (cap.kind === "daemon-stream") {
+    return [];
+  }
+  return cap.endpoint.actions;
+}
+
+function collectCapabilityActions(
+  cap: Capability,
+  qualified: Set<string>,
+  unqualifiedCounts: Map<string, number>,
+): void {
+  for (const action of actionsOf(cap)) {
+    if (isControlKind(action) || (cap.kind === "pipe-agent" && LAUNCHER_CONTROL_ACTIONS.has(action))) {
+      throw new Error(`${cap.id}: reserved capability action ${action}`);
+    }
+    qualified.add(`${cap.id}.${action}`);
+    unqualifiedCounts.set(action, (unqualifiedCounts.get(action) ?? 0) + 1);
+  }
+}
+
+function isActionAuthorized(
+  action: string,
+  qualified: ReadonlySet<string>,
+  unqualifiedCounts: ReadonlyMap<string, number>,
+): boolean {
+  if (isControlKind(action)) {
+    return false;
+  }
+  if (qualified.has(action)) {
+    const dot = action.indexOf(".");
+    const bare = action.slice(dot + 1);
+    return !isControlKind(bare);
+  }
+  return unqualifiedCounts.get(action) === 1;
 }
 
 function collectRequiredActions(objective: CheckObjective, requests: ReadonlySet<string>): Set<string> {
@@ -130,7 +195,8 @@ function capsFor(
   }
   const ids = new Set<string>();
   const pinned: Capability[] = [];
-  const availableActions = new Set<string>();
+  const qualifiedActions = new Set<string>();
+  const unqualifiedCounts = new Map<string, number>();
   for (const entry of objective.caps) {
     const cap = pinCapability(entry, objective.timeoutMs);
     if (ids.has(cap.id)) {
@@ -138,7 +204,7 @@ function capsFor(
     }
     ids.add(cap.id);
     pinned.push(cap);
-    collectCapabilityActions(cap, availableActions);
+    collectCapabilityActions(cap, qualifiedActions, unqualifiedCounts);
   }
   const sorted = pinned.toSorted(compareCapId);
   if (declared !== undefined && declared.length > 0) {
@@ -150,7 +216,7 @@ function capsFor(
     }
   }
   for (const action of collectRequiredActions(objective, requests)) {
-    if (isControlKind(action) || !availableActions.has(action)) {
+    if (!isActionAuthorized(action, qualifiedActions, unqualifiedCounts)) {
       throw new Error(`Reserved or missing capability action: ${action}`);
     }
   }
