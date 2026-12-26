@@ -1,46 +1,53 @@
 import { expect, test } from "bun:test";
-import type { WorkflowPlan } from "@seatd/workflow/plan";
+import { on, program, reduce } from "@seatd/workflow/program";
+import { type CheckObjective, compileProgram } from "@seatd/workflow/reactions";
 import { bootPlainDaemon, plainPlace, removePlace } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
-import { respond } from "../src/control/commands.service.ts";
-import { exchange, serve } from "../src/control/socket.adapter.ts";
-import { MAX_PLAN_BYTES } from "../src/control/workflow-frames.policy.ts";
-import { planOf, WAIT } from "../src/run/_fixtures.ts";
-import { Coordinator } from "../src/run/coordinator.service.ts";
+import { programHost } from "../src/composition/program-host.ts";
+import { preparePrograms } from "../src/composition/programs.ts";
+import { exchange } from "../src/control/socket.adapter.ts";
+import type { Request } from "../src/run/reactions.policy.ts";
 
 const LIMIT_MS = 30_000;
-const AFTER_AUTH_MS = 6000;
-
-test(
-  "an authenticated case wake may cross the socket authentication deadline",
-  async () => {
-    const place = await plainPlace("private");
-    const daemon = await bootPlainDaemon(place);
-    const { root } = place;
-    const path = `${root}/workflows.sock`;
-    try {
-      using store = new WorkflowStore(`${root}/workflows.sqlite`);
-      const executor = new Coordinator(store, root);
-      using _server = serve(path, (request, authenticated) => respond(executor, request, authenticated));
-      const proof = { token: daemon.token, id: "waiting" };
-      expect(await exchange(path, { ...proof, action: "run", plan: gatedPlan() })).toMatchObject({
-        ok: true,
-      });
-      const wake = exchange(path, { ...proof, action: "case-event", cursor: 1 });
-      const cancel = Bun.sleep(AFTER_AUTH_MS).then(() => exchange(path, { ...proof, action: "cancel" }));
-      const [reply] = await Promise.all([wake, cancel]);
-      expect(reply).toMatchObject({ ok: true, reply: { cursor: 1, status: "cancelled" } });
-    } finally {
-      await daemon.close();
-      await removePlace(place);
-    }
-  },
-  LIMIT_MS,
-);
-const LARGE = 150_000;
-/** More than one frame of the wire holds, as a plan with several programs does. */
-const PROGRAM_PADDING = 600_000;
 const CLIENT = Bun.fileURLToPath(new URL("../src/main.ts", import.meta.url));
+
+const OBJECTIVE: CheckObjective = {
+  action: "check",
+  timeoutMs: LIMIT_MS,
+  contract: {
+    scope: "vertical",
+    limit: 2,
+    proof: "approved",
+    effects: {
+      check: { input: { item: "string" }, outcomes: { checked: { ok: "boolean" } } },
+      approve: { input: { item: "string" }, outcomes: { approved: {}, rejected: {} } },
+    },
+  },
+};
+
+const PLAN = compileProgram(
+  program({
+    name: "vertical",
+    initial: { item: "", ok: false },
+    reducers: [
+      reduce({ id: "load", when: "program.started" }, { item: "subject" }),
+      reduce({ id: "save", when: "checked" }, { ok: "ok" }),
+    ],
+    rules: [
+      on({ id: "start", when: "program.started" }, ({ request }) => request("check", { item: "item" })),
+      on({ id: "gate", when: "checked" }, ({ choose, request, stop }) =>
+        choose("ok", { yes: request("approve", { item: "item" }), no: stop("failure") }),
+      ),
+      on({ id: "pass", when: "approved" }, ({ stop }) => stop("success")),
+      on({ id: "fail", when: "rejected" }, ({ stop }) => stop("failure")),
+    ],
+  }),
+  OBJECTIVE,
+);
+
+function failed(error: unknown): never {
+  throw error;
+}
 
 async function asClient(root: string, ...args: string[]): Promise<number> {
   return await Bun.spawn([process.execPath, CLIENT, "client", ...args], {
@@ -50,170 +57,97 @@ async function asClient(root: string, ...args: string[]): Promise<number> {
     stderr: "ignore",
   }).exited;
 }
-const ARTIFACT = [
-  "const { inputs } = JSON.parse(await Bun.stdin.text());",
-  'const response = { outcome: "accepted", output: { ok: inputs[0] === true } };',
-  "await Bun.stdout.write(JSON.stringify(response));",
-].join("\n");
 
-function authorityResults(root: string, id: string): Promise<number[]> {
-  return Promise.all([
-    asClient(root, "show", id, `--root=${root}`),
-    asClient(root, "cancel", id, `--root=${root}/other`),
-    asClient(root, "cancel", id, "--role=unconfigured"),
-    asClient(root, "cancel", id, "--rooot=other"),
-  ]);
-}
-
-function gatedPlan(): WorkflowPlan {
-  const artifact = { code: ARTIFACT, sha256: Bun.CryptoHasher.hash("sha256", ARTIFACT, "hex") };
-  return planOf({
-    work: {
-      ...WAIT,
-      kind: "human",
-      role: "reviewer",
-      deadlineMs: LIMIT_MS,
-      protects: [],
-      result: { ready: "boolean" },
-      edges: [{ outcome: "accepted", target: "check" }],
+async function answerStep(
+  path: string,
+  token: string,
+  options: {
+    readonly id: string;
+    readonly request: Request;
+    readonly outcome: string;
+    readonly fields: Record<string, unknown>;
+  },
+): Promise<unknown> {
+  return await exchange(path, {
+    action: "answer",
+    token,
+    id: options.id,
+    receipt: {
+      request: options.request,
+      application: `${options.id}:${options.outcome}`,
+      outcome: options.outcome,
+      fields: options.fields,
     },
-    check: {
-      ...WAIT,
-      kind: "activity",
-      deadlineMs: LIMIT_MS,
-      artifact,
-      outcomes: ["accepted"],
-      reads: [{ node: "work", field: "ready" }],
-      result: { ok: "boolean" },
-      edges: [{ outcome: "accepted", target: "approval" }],
-    },
-    approval: {
-      ...WAIT,
-      kind: "human",
-      role: "reviewer",
-      deadlineMs: LIMIT_MS,
-      protects: [{ node: "check", field: "ok" }],
-      result: { approved: "boolean" },
-      edges: [
-        { outcome: "approved", target: "done" },
-        { outcome: "rejected", target: "declined" },
-      ],
-    },
-    declined: { kind: "abort", result: {}, reads: [], edges: [], requires: [] },
   });
 }
 
+async function startVertical(
+  path: string,
+  token: string,
+): Promise<{ ok: true; reply: { dispatch: Request } }> {
+  return JSON.parse(
+    JSON.stringify(
+      await exchange(path, {
+        action: "run",
+        token,
+        id: "vertical",
+        plan: PLAN,
+        objective: OBJECTIVE,
+        subject: "build-1",
+      }),
+    ),
+  );
+}
+
 test(
-  "a live daemon, workflow socket and isolated checker survive rotation without accepting an old token",
+  "a live daemon and unified program host survive credential rotation and enforce host authority",
   async () => {
     const place = await plainPlace("private");
     let daemon = await bootPlainDaemon(place);
     const { root } = place;
     const path = `${root}/workflows.sock`;
     try {
+      await preparePrograms(`${root}/workflows.sqlite`);
       using store = new WorkflowStore(`${root}/workflows.sqlite`);
-      const executor = new Coordinator(store, root);
-      using _server = serve(path, (request, authenticated) => respond(executor, request, authenticated));
-      const id = "vertical";
-      const { token } = daemon;
-      const start = await exchange(path, { action: "run", token, id, plan: gatedPlan() });
-      expect(start).toMatchObject({ ok: true, reply: { status: "running" } });
-      expect(await authorityResults(root, id)).toEqual([0, 1, 1, 1]);
-      const first = await exchange(path, {
-        action: "resolve",
-        token,
-        id,
-        caseId: "0:0",
-        answer: { ready: true },
-      });
-      expect(first).toMatchObject({ ok: true });
-      executor.tick();
-      await Promise.all(executor.tasks);
-      const run = store.read(id);
-      expect(run.accepted.at(-1)).toMatchObject({ node: "check", output: { ok: true } });
+      using _host = programHost(store, root, { failed });
+      const { token: oldToken } = daemon;
+      const started = await startVertical(path, oldToken);
+      expect(started.reply.dispatch.action).toBe("check");
       await daemon.close();
       daemon = await bootPlainDaemon(place);
-      expect(await exchange(path, { action: "show", token, id })).toMatchObject({ ok: false });
-      const migration = {
-        token: daemon.token,
-        id,
-        action: "migrate",
-        digest: run.digest,
-        plan: { ...gatedPlan(), name: "revised" },
-      };
-      expect(await exchange(path, migration)).toMatchObject({ ok: true });
-      expect(await exchange(path, { ...migration, plan: gatedPlan() })).toMatchObject({ ok: false });
-      const answer = {
-        action: "resolve",
-        token: daemon.token,
-        id,
-        caseId: "2:1",
-        answer: { approved: false },
-      };
-      expect(await exchange(path, answer)).toMatchObject({ ok: true, reply: { status: "abort" } });
-      expect(await exchange(path, answer)).toMatchObject({ ok: false });
-      await executor.stop();
-    } finally {
-      await daemon.close();
-      await removePlace(place);
-    }
-  },
-  LIMIT_MS,
-);
-
-test(
-  "a plan and protected results larger than a frame survive run, show and a committed cancellation without oversize frames",
-  async () => {
-    const place = await plainPlace("private");
-    const daemon = await bootPlainDaemon(place);
-    const { root } = place;
-    const path = `${root}/workflows.sock`;
-    try {
-      using store = new WorkflowStore(`${root}/workflows.sqlite`);
-      const executor = new Coordinator(store, root);
-      using _server = serve(path, (payload, authenticated) => respond(executor, payload, authenticated));
-      const proof = { id: "large", token: daemon.token };
-      const code = `await Bun.write(Bun.stdout, JSON.stringify({outcome:"accepted", output:{ok:"x".repeat(${LARGE})}}));
-//${"-".repeat(PROGRAM_PADDING)}`;
-      const gate = Object.values(gatedPlan().nodes).find(
-        (node) => node.kind === "human" && node.protects.length > 0,
+      const { token: newToken } = daemon;
+      expect(newToken).not.toBe(oldToken);
+      expect(await exchange(path, { action: "list", token: oldToken })).toMatchObject({ ok: false });
+      expect(await exchange(path, { action: "list", token: newToken })).toEqual({
+        ok: true,
+        reply: ["vertical"],
+      });
+      const codes = await Promise.all([
+        asClient(root, "show", "vertical", `--root=${root}`),
+        asClient(root, "cancel", "vertical", `--root=${root}/other`),
+        asClient(root, "cancel", "vertical", "--role=unconfigured"),
+        asClient(root, "cancel", "vertical", "--rooot=other"),
+      ]);
+      expect(codes[0]).toBe(0);
+      expect(codes.slice(1).every((code) => code !== 0)).toBe(true);
+      const step2: { ok: true; reply: { dispatch: Request } } = JSON.parse(
+        JSON.stringify(
+          await answerStep(path, newToken, {
+            id: "vertical",
+            request: started.reply.dispatch,
+            outcome: "checked",
+            fields: { ok: true },
+          }),
+        ),
       );
-      if (gate?.kind !== "human") {
-        throw new Error("missing gate");
-      }
-      const plan = planOf({
-        work: {
-          ...WAIT,
-          kind: "activity",
-          deadlineMs: LIMIT_MS,
-          outcomes: ["accepted"],
-          artifact: { code, sha256: Bun.CryptoHasher.hash("sha256", code, "hex") },
-          result: { ok: "string" },
-          edges: [{ outcome: "accepted", target: "approval" }],
-        },
-        approval: { ...gate, protects: [{ node: "work", field: "ok" }] },
-        declined: { kind: "abort", result: {}, reads: [], edges: [], requires: [] },
+      expect(step2.reply.dispatch.action).toBe("approve");
+      const done = await answerStep(path, newToken, {
+        id: "vertical",
+        request: step2.reply.dispatch,
+        outcome: "approved",
+        fields: {},
       });
-      // The client refuses this one itself; whoever writes to the socket is told the same.
-      const spare = MAX_PLAN_BYTES - JSON.stringify(plan).length;
-      const over = { ...plan, name: `${plan.name}${"n".repeat(spare + 1)}` };
-      expect(await exchange(path, { action: "run", ...proof, plan: over })).toMatchObject({
-        ok: false,
-        message: expect.stringContaining(`a run takes at most ${MAX_PLAN_BYTES}`),
-      });
-      expect(await exchange(path, { action: "run", ...proof, plan })).toMatchObject({ ok: true });
-      executor.tick();
-      await Promise.all(executor.tasks);
-      const value = "x".repeat(LARGE);
-      expect(await exchange(path, { action: "show", ...proof })).toMatchObject({
-        ok: true,
-        reply: { cases: [{ inputs: [value] }], accepted: [{ output: { ok: value } }] },
-      });
-      expect(await exchange(path, { action: "cancel", ...proof })).toMatchObject({
-        ok: true,
-        reply: { status: "cancelled" },
-      });
-      await executor.stop();
+      expect(done).toMatchObject({ ok: true, reply: { cut: { phase: "closed", disposition: "success" } } });
     } finally {
       await daemon.close();
       await removePlace(place);

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { MAX_FRAME_BYTES } from "@seatd/protocol/limits";
-import { planOf, worker } from "../run/_fixtures.ts";
+import { on, program } from "@seatd/workflow/program";
+import { compileProgram } from "@seatd/workflow/reactions";
 import {
   MAX_PLAN_BYTES,
   MAX_REQUEST_BYTES,
@@ -46,12 +47,32 @@ test("nothing may follow a message", () => {
 });
 
 test("a plan that fits is one a request can carry, and one that does not is refused with both sizes", () => {
-  const plan = planOf({ work: worker("done") });
+  const plan = compileProgram(
+    program({
+      name: "fit",
+      initial: {},
+      reducers: [],
+      rules: [
+        on({ id: "start", when: "program.started" }, ({ request }) => request("work", {})),
+        on({ id: "done", when: "done" }, ({ stop }) => stop("success")),
+      ],
+    }),
+    {
+      action: "work",
+      timeoutMs: 1000,
+      contract: {
+        scope: "desk",
+        limit: 1,
+        proof: "done",
+        effects: { work: { input: {}, outcomes: { done: {} } } },
+      },
+    },
+  );
   const room = MAX_PLAN_BYTES - new TextEncoder().encode(JSON.stringify(plan)).byteLength;
   const largest = { ...plan, name: plan.name + "x".repeat(room) };
   requireFit(largest);
-  const request = { action: "run", id: "i".repeat(WORD), token: "t".repeat(WORD), plan: largest };
-  expect(received(messageFrames(request))).toEqual({ message: request, isLast: true });
+  const message = { action: "run", id: "i".repeat(WORD), token: "t".repeat(WORD), plan: largest };
+  expect(received(messageFrames(message))).toEqual({ message, isLast: true });
   expect(() => requireFit({ ...largest, name: `${largest.name}x` })).toThrow(
     `the plan is ${MAX_PLAN_BYTES + 1} bytes, and a run takes at most ${MAX_PLAN_BYTES}`,
   );

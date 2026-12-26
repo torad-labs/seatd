@@ -5,7 +5,12 @@ import type { CampaignSpec } from "../../src/contracts/index.ts";
 import { GitWorkspace } from "../../src/git/index.ts";
 import { Ledger } from "../../src/ledger/index.ts";
 import { SeatMcpServer } from "../../src/seat-mcp/index.ts";
-import { SeatdWorkflowClient, workflowMode, type Resolution, type WorkflowClient } from "../../src/workflow/client.ts";
+import {
+  SeatdWorkflowClient,
+  workflowMode,
+  type ProgramAnswer,
+  type WorkflowClient,
+} from "../../src/workflow/client.ts";
 import type { CampaignPlan, Fact } from "../../src/workflow/plan.ts";
 import { digest } from "../../src/workflow/receipt.ts";
 import { invoiceSpec } from "../fixtures/invoice.ts";
@@ -37,22 +42,18 @@ export async function withPrivateCoordinator(source: string, use: (ctx: PrivateC
   const load = (path: string) => import(join(source, path));
   const { bootPlainDaemon, plainPlace, removePlace } = await load("apps/feature-daemon/e2e/_plain-daemon.ts");
   const { WorkflowStore } = await load("apps/workflows/src/adapters/sqlite/workflows.sqlite.ts");
-  const { Coordinator } = await load("apps/workflows/src/run/coordinator.service.ts");
-  const { respond } = await load("apps/workflows/src/control/commands.service.ts");
-  const { serve } = await load("apps/workflows/src/control/socket.adapter.ts");
+  const { preparePrograms } = await load("apps/workflows/src/composition/programs.ts");
+  const { programHost } = await load("apps/workflows/src/composition/program-host.ts");
   const place = await plainPlace("private");
   try {
     const daemon = await bootPlainDaemon(place);
     try {
-      using store = new WorkflowStore(join(place.root, "workflows.sqlite"));
-      const executor = new Coordinator(store, place.root);
-      using server = serve(join(place.root, "workflows.sock"), (request: unknown) => respond(executor, request));
-      try {
-        const command = [process.execPath, join(source, "apps/cli/src/cli/seatd-entry.ts"), "--root", place.root, "workflow"];
-        await use({ client: new SeatdWorkflowClient(place.dir, command), command, dir: place.dir, host: daemon.host });
-      } finally {
-        await executor.stop();
-      }
+      const dbPath = join(place.root, "workflows.sqlite");
+      await preparePrograms(dbPath);
+      using store = new WorkflowStore(dbPath);
+      using _host = programHost(store, place.root, { failed(error: unknown) { throw error; } });
+      const command = [process.execPath, join(source, "apps/cli/src/cli/seatd-entry.ts"), "--root", place.root, "workflow"];
+      await use({ client: new SeatdWorkflowClient(place.dir, command), command, dir: place.dir, host: daemon.host });
     } finally {
       await daemon.close();
     }
@@ -67,21 +68,35 @@ class FixtureClient implements WorkflowClient {
   async run(id: string, plan: CampaignPlan) {
     if (!this.runs.has(id)) this.runs.set(id, { plan, facts: [] });
     const { facts } = this.runs.get(id)!;
-    const steps = plan.nodes.publish ? ["build", "review", "publish", "check", "land"] : ["build", "review", "check", "land"];
+    const isPr = "publish" in plan.objective.contract.effects;
+    const steps = isPr ? ["build", "review", "publish", "check", "land"] : ["build", "review", "check", "land"];
     const rejected = facts.some(f => f.output.approved === false || f.output.passed === false);
-    const status = rejected ? "abort" : facts.length === steps.length ? "end" : "running";
+    const closed = rejected || facts.length === steps.length;
+    const nextAction = steps[facts.length];
     return structuredClone({
-      id, digest: digest(plan), status, effects: [],
-      accepted: facts.map(f => ({ ...f, outcome: f.node, actor: { kind: "host" } })),
-      cases: status === "running" ? [{
-        id: String(facts.length), outcomes: [steps[facts.length]], inputs: facts.map(f => f.output),
-      }] : [],
+      history: {
+        admission: { binding: { realm: { run: id } }, plan },
+        entries: facts.map((f, index) => ({
+          input: {
+            kind: "receipt",
+            receipt: {
+              request: { operation: `${id}:${index}`, action: f.node, payload: "{}" },
+              application: digest([id, f.node, f.output]),
+              outcome: `stage.${f.node}`,
+              fields: f.output,
+            },
+          },
+        })),
+      },
+      cut: closed
+        ? { phase: "closed", disposition: rejected ? "failure" : "success" }
+        : { phase: "sent", request: { operation: `${id}:${facts.length}`, action: nextAction, payload: "{}" } },
     });
   }
 
-  async resolve(id: string, { caseId, fact }: Resolution) {
+  async answer(id: string, { request, fact }: ProgramAnswer) {
     const { plan, facts } = this.runs.get(id)!;
-    expect(caseId).toBe(String(facts.length));
+    expect(request.operation).toBe(`${id}:${facts.length}`);
     facts.push(fact);
     return this.run(id, plan);
   }

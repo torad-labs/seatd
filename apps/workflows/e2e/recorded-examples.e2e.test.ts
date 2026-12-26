@@ -1,105 +1,161 @@
 import { expect, test } from "bun:test";
-import { buildWorkflow } from "@seatd/workflow/compiler";
-import type { WorkflowCase, WorkflowFact, WorkflowPlan } from "@seatd/workflow/plan";
-import { replayDirectory } from "../src/adapters/host-files/workflow-files.adapter.ts";
-import type { Effect, Graph } from "../src/run/graph.types.ts";
-import { brief } from "../src/run/managed.adapter.ts";
-import { compareDecisions } from "../src/run/replay.service.ts";
-import { simulate, start, supply } from "../src/run/simulation.service.ts";
+import { cap, type EndpointCapability, type ServiceCapability } from "@seatd/workflow/capabilities";
+import { buildProgram } from "@seatd/workflow/compiler";
+import type { CheckObjective } from "@seatd/workflow/reactions";
+import { simulateProgram } from "../src/composition/programs.ts";
+import { replay } from "../src/run/reactions.policy.ts";
 
-const PIPE = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
-const PEER = `${import.meta.dir}/_journal-peer.ts`;
 const EXAMPLES = `${import.meta.dir}/../../../examples/workflows`;
 const LIMIT_MS = 60_000;
 
-async function capture(run: Graph, effect: Effect, fact: WorkflowFact): Promise<WorkflowFact> {
-  using dir = replayDirectory();
-  const path = `${dir.path}/pipe`;
-  const actionId = "acp-input:1:1";
-  const text = brief(run, { ...effect, id: actionId });
-  const params = { prompt: [{ type: "text", text }] };
-  const request = { jsonrpc: "2.0", id: 1, method: "session/prompt", params };
-  const cmd = [
-    process.execPath,
-    PIPE,
-    "--check",
-    "--v2",
-    path,
-    "--adapter",
-    "acp",
-    "--translator",
-    "acp",
-    "--",
-    process.execPath,
-    PEER,
-    JSON.stringify(fact.output),
-  ];
-  const env: Record<string, string> = {};
-  env.PATH = "/bin:/usr/bin";
-  env.HOME = dir.path;
-  const child = Bun.spawnSync(cmd, {
-    env,
-    stdin: new TextEncoder().encode(`${JSON.stringify(request)}\n`),
-    stdout: "pipe",
-    stderr: "pipe",
+function agentCap(name: string, actions: readonly string[]): EndpointCapability {
+  return cap.endpoint(name, {
+    kind: "pipe-agent",
+    mode: "exclusive",
+    endpoint: {
+      template: { id: name, adapter: "agy", argv: ["agy"], cwd: "/work", workspace: "isolated" },
+      catalog: { adapter: "agy", revision: "1" },
+      actions,
+      cleanupMs: 5000,
+    },
   });
-  if (!child.success) {
-    throw new Error(child.stderr.toString());
-  }
-  const { source } = await Bun.file(`${path}/identity.json`).json();
-  const ndjson = await Bun.file(`${path}/journal.ndjson`).text();
-  const journal = { ndjson, source, sender: "host", generation: 1, actionId };
-  return { ...fact, journal };
 }
 
-async function record(plan: WorkflowPlan, scenario: WorkflowCase): Promise<WorkflowCase> {
-  const run = start(plan, scenario);
-  const jobs: Promise<WorkflowFact>[] = [];
-  for (const [index, fact] of scenario.facts.entries()) {
-    const effect = run.effects.find((e) => e.node === fact.node && e.state === "intended");
-    if (effect?.session === undefined) {
-      jobs.push(Promise.resolve(fact));
-    } else {
-      jobs.push(capture(run, effect, fact));
-    }
-    if (supply(run, fact, { at: index + 1, expected: undefined }) === undefined) {
-      throw new Error(`unreachable fact: ${fact.node}`);
-    }
-  }
-  return { ...scenario, facts: await Promise.all(jobs) };
-}
-
-test("fresh lock and measure workers receive the approved revision, not the rejected draft", async () => {
-  const plan = await buildWorkflow(`${EXAMPLES}/research.ts`);
-  const scenario = plan.cases.find((example) => example.name === "revise after a finding and a rejection");
-  if (scenario === undefined) {
-    throw new Error("missing revised draft scenario");
-  }
-  const run = start(plan, scenario);
-  for (const [index, fact] of scenario.facts.entries()) {
-    supply(run, fact, { at: index + 1, expected: undefined });
-  }
-  const inputs = run.effects
-    .filter((effect) => effect.node === "lock" || effect.node === "measure")
-    .map((effect) => JSON.parse(brief(run, effect)).inputs);
-  expect(inputs).toEqual([[{ text: "V3" }], [{ text: "V3" }]]);
+const CHECKER_CAP: ServiceCapability = cap.service("receipt-checker", {
+  mode: "shared-service",
+  revision: "1",
+  capacity: 2,
+  queue: 8,
+  actions: ["receipt", "questions"],
 });
 
-test.each(["research", "closeout"])(
-  "the %s workflow simulates all sealed ACP recordings and replays the pinned pure decisions",
-  async (name) => {
-    const plan = await buildWorkflow(`${EXAMPLES}/${name}.ts`);
-    expect(plan.cases.length).toBeGreaterThan(0);
-    await Promise.all(
-      plan.cases.map(async (scenario) => {
-        const fixture = await record(plan, scenario);
-        expect(simulate(plan, fixture).status).toBe(scenario.terminal);
-        expect(await compareDecisions(plan, fixture, plan)).toMatchObject({
-          status: scenario.terminal,
-          changes: [],
-        });
-      }),
-    );
+const RESEARCHER_CAP: EndpointCapability = agentCap("researcher", [
+  "draft",
+  "approval",
+  "lock",
+  "measure",
+  "wrapup",
+  "answer",
+]);
+const ASTRA_CAP: EndpointCapability = agentCap("astra", ["review"]);
+const CARBON_CAP: EndpointCapability = agentCap("carbon", ["review"]);
+const BRAINSTORMER_CAP: EndpointCapability = agentCap("brainstormer", ["brainstorm"]);
+
+const RESEARCH_OBJECTIVE: CheckObjective = {
+  action: "draft",
+  timeoutMs: 21_600_000,
+  caps: [RESEARCHER_CAP, ASTRA_CAP, CARBON_CAP, CHECKER_CAP],
+  contract: {
+    scope: "research-study",
+    limit: 16,
+    proof: "receipt.checked",
+    effects: {
+      draft: { input: { topic: "string" }, outcomes: { "draft.done": { text: "string" } } },
+      review: {
+        input: { draft: "string" },
+        outcomes: { "review.done": { hasBlockingFindings: "boolean" } },
+      },
+      approval: { input: { draft: "string" }, outcomes: { "approval.done": { approved: "boolean" } } },
+      lock: { input: { draft: "string" }, outcomes: { "lock.done": {} } },
+      measure: { input: { draft: "string" }, outcomes: { "measure.done": { channel: "string" } } },
+      receipt: { input: { channel: "string" }, outcomes: { "receipt.checked": { ok: "boolean" } } },
+    },
+  },
+};
+
+const CLOSEOUT_OBJECTIVE: CheckObjective = {
+  action: "measure",
+  timeoutMs: 21_600_000,
+  caps: [RESEARCHER_CAP, BRAINSTORMER_CAP, CHECKER_CAP],
+  contract: {
+    scope: "closeout-desk",
+    limit: 12,
+    proof: "draft.done",
+    effects: {
+      measure: { input: { study: "string" }, outcomes: { "measure.done": { channel: "string" } } },
+      receipt: { input: { channel: "string" }, outcomes: { "receipt.checked": { ok: "boolean" } } },
+      wrapup: { input: { study: "string" }, outcomes: { "wrapup.done": { hasQuestions: "boolean" } } },
+      brainstorm: { input: { study: "string" }, outcomes: { "brainstorm.done": { ideas: "string" } } },
+      answer: { input: { study: "string" }, outcomes: { "answer.done": { answers: "string" } } },
+      draft: { input: { ideas: "string", answers: "string" }, outcomes: { "draft.done": {} } },
+    },
+  },
+};
+
+test(
+  "the research example compiles to unified v2, revises after findings and rejection, and replays cleanly",
+  async () => {
+    const plan = await buildProgram(`${EXAMPLES}/research.ts`, RESEARCH_OBJECTIVE);
+    expect(plan).toMatchObject({ version: 2, name: "research" });
+
+    const revised = await simulateProgram(plan, {
+      subject: "study-005",
+      reports: [
+        { application: "d1", outcome: "draft.done", fields: { text: "V1" } },
+        { application: "r1", outcome: "review.done", fields: { hasBlockingFindings: true } },
+        { application: "d2", outcome: "draft.done", fields: { text: "V2" } },
+        { application: "r2", outcome: "review.done", fields: { hasBlockingFindings: false } },
+        { application: "a1", outcome: "approval.done", fields: { approved: false } },
+        { application: "d3", outcome: "draft.done", fields: { text: "V3" } },
+        { application: "r3", outcome: "review.done", fields: { hasBlockingFindings: false } },
+        { application: "a2", outcome: "approval.done", fields: { approved: true } },
+        { application: "l1", outcome: "lock.done", fields: {} },
+        { application: "m1", outcome: "measure.done", fields: { channel: "receipts/005.json" } },
+        { application: "c1", outcome: "receipt.checked", fields: { ok: true } },
+      ],
+    });
+    const replayed = replay(revised);
+    expect(replayed).toMatchObject({ disposition: "success", values: { draft: "V3" } });
+    const lockDispatches = revised.entries
+      .filter((entry) => entry.input.kind === "dispatch" && entry.cut.request?.action === "lock")
+      .map((entry) => JSON.parse(entry.cut.request?.payload ?? "{}"));
+    expect(lockDispatches).toEqual([{ subject: "study-005", arguments: { draft: "V3" } }]);
+  },
+  LIMIT_MS,
+);
+
+test(
+  "the closeout example compiles to unified v2 and handles open questions, no questions, and failed receipts",
+  async () => {
+    const plan = await buildProgram(`${EXAMPLES}/closeout.ts`, CLOSEOUT_OBJECTIVE);
+    expect(plan).toMatchObject({ version: 2, name: "closeout" });
+
+    const withQuestions = await simulateProgram(plan, {
+      subject: "005",
+      reports: [
+        { application: "m1", outcome: "measure.done", fields: { channel: "receipts/005.json" } },
+        { application: "c1", outcome: "receipt.checked", fields: { ok: true } },
+        { application: "w1", outcome: "wrapup.done", fields: { hasQuestions: true } },
+        { application: "b1", outcome: "brainstorm.done", fields: { ideas: "test at full scale" } },
+        { application: "a1", outcome: "answer.done", fields: { answers: "full" } },
+        { application: "d1", outcome: "draft.done", fields: {} },
+      ],
+    });
+    expect(replay(withQuestions)).toMatchObject({
+      disposition: "success",
+      values: { ideas: "test at full scale", answers: "full" },
+    });
+
+    const noQuestions = await simulateProgram(plan, {
+      subject: "005",
+      reports: [
+        { application: "m1", outcome: "measure.done", fields: { channel: "receipts/005.json" } },
+        { application: "c1", outcome: "receipt.checked", fields: { ok: true } },
+        { application: "w1", outcome: "wrapup.done", fields: { hasQuestions: false } },
+        { application: "b1", outcome: "brainstorm.done", fields: { ideas: "ship" } },
+        { application: "d1", outcome: "draft.done", fields: {} },
+      ],
+    });
+    expect(replay(noQuestions)).toMatchObject({ disposition: "success", values: { ideas: "ship" } });
+
+    const failedReceipt = await simulateProgram(plan, {
+      subject: "005",
+      reports: [
+        { application: "m1", outcome: "measure.done", fields: { channel: "receipts/005.json" } },
+        { application: "c1", outcome: "receipt.checked", fields: { ok: false } },
+      ],
+    });
+    expect(replay(failedReceipt)).toMatchObject({ disposition: "failure" });
   },
   LIMIT_MS,
 );

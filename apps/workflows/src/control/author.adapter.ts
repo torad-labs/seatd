@@ -1,5 +1,4 @@
-import { type AuthorModule, buildSource, buildWorkflow } from "@seatd/workflow/compiler";
-import type { WorkflowPlan } from "@seatd/workflow/plan";
+import { type AuthorModule, buildSource } from "@seatd/workflow/compiler";
 import {
   type CheckObjective,
   compileProgram,
@@ -14,7 +13,6 @@ interface Options {
   map: string | undefined;
   spec: string | undefined;
   output: string | undefined;
-  runnable(plan: WorkflowPlan): WorkflowPlan;
 }
 
 function hash(source: string): string {
@@ -39,18 +37,7 @@ async function libraries(path: string | undefined): Promise<readonly AuthorModul
   return sources;
 }
 
-function lowering(plan: WorkflowPlan | ReactionPlan): unknown {
-  if (plan.version === 1) {
-    return {
-      sessions: Object.keys(plan.sessions),
-      nodes: Object.entries(plan.nodes).map(([id, node]) => ({
-        id,
-        kind: node.kind,
-        ...("artifact" in node && { implementation: node.artifact.sha256 }),
-        ...("reads" in node && { reads: node.reads }),
-      })),
-    };
-  }
+function lowering(plan: ReactionPlan): unknown {
   const rules = Object.values(plan.bank).map(({ id, when, intent }) => {
     const names = id.split(".");
     const local = names.pop();
@@ -71,17 +58,14 @@ function pathOf(path: string): string {
 
 async function author(path: string, options: Options): Promise<unknown> {
   const { spec, output, map } = options;
-  const modules = await libraries(options.modules);
-  let plan: WorkflowPlan | ReactionPlan;
   if (spec === undefined) {
-    plan = await buildWorkflow(path, modules);
-    options.runnable(plan);
-  } else {
-    const objective = await read<CheckObjective>(spec);
-    const source: Source = JSON.parse(JSON.stringify(await buildSource(path, modules)));
-    plan = compileProgram(source, objective);
-    requireFit(plan);
+    throw new Error("Expected --spec FILE for program build");
   }
+  const modules = await libraries(options.modules);
+  const objective = await read<CheckObjective>(spec);
+  const source: Source = JSON.parse(JSON.stringify(await buildSource(path, modules)));
+  const plan = compileProgram(source, objective);
+  requireFit(plan);
   const bytes = JSON.stringify(plan);
   if (map !== undefined) {
     if (output !== undefined && pathOf(output) === pathOf(map)) {
@@ -92,7 +76,7 @@ async function author(path: string, options: Options): Promise<unknown> {
       version: plan.version,
       digest: hash(bytes),
       entry: hash(await Bun.file(path).text()),
-      modules: modules.map(({ name, abi, source }) => ({ name, abi, digest: hash(source) })),
+      modules: modules.map(({ name, abi, source: code }) => ({ name, abi, digest: hash(code) })),
       lowering: lowering(plan),
     };
     publish(pathOf(map), `${JSON.stringify(manifest, null, 2)}\n`);

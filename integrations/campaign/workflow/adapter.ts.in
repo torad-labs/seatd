@@ -5,20 +5,38 @@ import { isReviewFor, type CheckedTree, type Receipt } from "../contracts/index.
 import { candidateRefName, type GitWorkspace } from "../git/index.ts";
 import type { Ledger, LedgerCard } from "../ledger/index.ts";
 import type { PrCardState, PrSnapshot } from "../pr/watch/types.ts";
-import { SeatdWorkflowClient, type WorkflowClient, type WorkflowMode } from "./client.ts";
+import { SeatdWorkflowClient, type ProgramRequest, type WorkflowClient, type WorkflowMode } from "./client.ts";
 import { campaignPlan, type Fact, type Stage } from "./plan.ts";
 import { assertReceipt, checkId, digest } from "./receipt.ts";
 
 type Next = Stage | "end" | "abort";
-type Graph = {
-  id: string; digest: string; status: string; effects: unknown[];
-  accepted: { node: string; outcome: string; output: Record<string, unknown>; actor?: { kind: string } }[];
-  cases: { id: string; outcomes: string[]; inputs: unknown[]; answer?: unknown;
-    isWithdrawn?: boolean; isExpired?: boolean; deadline?: number }[];
+type ReceiptEntry = {
+  input: {
+    kind: "receipt";
+    receipt: { request: ProgramRequest; application: string; outcome: string; fields: Record<string, unknown> };
+  };
+};
+type ProgramRun = {
+  history: {
+    admission: { binding: { realm: { run: string } }; plan: unknown };
+    entries: ({ input: { kind: string } } | ReceiptEntry)[];
+  };
+  cut: { phase: string; disposition?: string; request?: ProgramRequest };
 };
 
 function requireMatch(valid: boolean, reason: string): asserts valid {
   if (!valid) throw new Error("Workflow mismatch: " + reason);
+}
+
+function acceptedOf(run: ProgramRun): { node: string; output: Record<string, unknown> }[] {
+  const result: { node: string; output: Record<string, unknown> }[] = [];
+  for (const entry of run.history.entries) {
+    if (entry.input.kind !== "receipt") continue;
+    const { receipt } = (entry as ReceiptEntry).input;
+    const node = receipt.outcome.startsWith("stage.") ? receipt.outcome.slice(6) : receipt.outcome;
+    result.push({ node, output: receipt.fields });
+  }
+  return result;
 }
 
 // Only verified data crosses the adapter. In particular, no model text, PR
@@ -53,15 +71,20 @@ export class CampaignWorkflow {
       const facts = project();
       for (let retry = 0; ; retry++) {
         if (retry > 0) id = "campaign-" + digest([...key, retry]);
-        const run = await this.client.run(id, this.plan) as Graph;
-        // A rejected detached check closes its graph. The watchdog already
-        // budgets rechecks; never reuse an approval from a failed graph.
-        if (run.status === "abort" && run.accepted.some(a => a.node === "check" && a.output.passed === false)) {
+        const run = await this.client.run(id, this.plan) as ProgramRun;
+        const accepted = acceptedOf(run);
+        // A rejected detached check closes its run. The watchdog already
+        // budgets rechecks; never reuse an approval from a failed run.
+        if (
+          run.cut.phase === "closed" &&
+          run.cut.disposition === "failure" &&
+          accepted.some(a => a.node === "check" && a.output.passed === false)
+        ) {
           requireMatch(retry < 3, "verification attempts exhausted");
           continue;
         }
         if (reconcileOnly) {
-          requireMatch(run.accepted.some(a => a.node === "check"), "no prior check acceptance");
+          requireMatch(accepted.some(a => a.node === "check"), "no prior check acceptance");
         }
         await this.advance(id, run, facts, next);
         break;
@@ -75,11 +98,15 @@ export class CampaignWorkflow {
     }
   }
 
-  private async advance(id: string, run: Graph, facts: Fact[], next: Next) {
+  private async advance(id: string, run: ProgramRun, facts: Fact[], next: Next) {
     for (let i = 0; i <= facts.length; i++) {
-      requireMatch(run.id === id && run.digest === digest(this.plan) && run.effects.length === 0, "run or plan");
-      const accepted = run.accepted.filter(a => a.node !== "approved" && a.node !== "passed");
-      // A lost resolve reply may leave check accepted while no Git write
+      requireMatch(
+        run.history.admission.binding.realm.run === id &&
+          digest(run.history.admission.plan) === digest(this.plan),
+        "run or plan",
+      );
+      const accepted = acceptedOf(run);
+      // A lost answer reply may leave check accepted while no Git write
       // happened. Reverify on retry, but never mint a second approval.
       if (next === "check" && accepted.length === facts.length + 1 && accepted.at(-1)?.node === "check") {
         const { commitSha, baseSha, treeSha, checkId } = facts[0].output;
@@ -88,23 +115,28 @@ export class CampaignWorkflow {
       }
       for (const [index, result] of accepted.entries()) {
         const fact = facts[index];
-        requireMatch(result.actor?.kind === "host" && result.node === fact?.node &&
-          result.outcome === fact.node && same(result.output, fact.output), "accepted " + (fact?.node ?? "extra receipt"));
+        requireMatch(
+          result.node === fact?.node && same(result.output, fact.output),
+          "accepted " + (fact?.node ?? "extra receipt"),
+        );
       }
-      const pending = run.cases.filter(c => !c.answer && !c.isWithdrawn);
       const fact = facts.at(accepted.length);
       const action = fact?.node ?? next;
       if (action === "end" || action === "abort") {
-        requireMatch(run.status === action && !pending.length, "expected " + action);
+        const expectedDisposition = action === "end" ? "success" : "failure";
+        requireMatch(
+          run.cut.phase === "closed" && run.cut.disposition === expectedDisposition,
+          "expected " + action,
+        );
         return;
       }
-      const [step] = pending;
-      requireMatch(run.status === "running" && pending.length === 1 && !step.isExpired &&
-        (step.deadline === undefined || step.deadline > Date.now()) &&
-        same(step.outcomes, [action]), "expected " + action);
-      requireMatch(same(step.inputs, accepted.map(a => a.output)), "stale " + action + " inputs");
+      const request = run.cut.request;
+      requireMatch(
+        run.cut.phase === "sent" && request !== undefined && request.action === action,
+        "expected " + action,
+      );
       if (!fact) return;
-      run = await this.client.resolve(id, { caseId: step.id, fact }) as Graph;
+      run = await this.client.answer(id, { request, fact }) as ProgramRun;
     }
     throw Error("Workflow mismatch: missing acceptance");
   }

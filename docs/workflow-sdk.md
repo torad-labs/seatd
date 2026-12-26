@@ -69,11 +69,11 @@ program writer refuses legacy roots. Never point a live service at a rehearsal d
 ### Serving a program root
 
 An offline run creates a missing private program directory and store. Explicit `init` is safe to repeat.
-For live runs start `seatd workflows --programs` from the owner's login shell with the daemon running.
+For live runs start `seatd workflows` from the owner's login shell with the daemon running.
 This initializes a missing store under the writer lease or reopens a program store without converting
 a graph database. In another shell run `seatd workflow run stock.plan P42 --id shelf1 --spec stock.json`,
 then `seatd workflow show shelf1`. On restart use the same ID to reconcile instead of reissuing work.
-Without `--programs`, `seatd workflows` keeps its original default for an empty root.
+When `workflows.sqlite` does not yet exist at `--root`, `seatd workflows` initializes the program store automatically; an un-drained historical graph store fails closed read-only.
 The coordinator takes the same writer lease as the offline client. A fenced database
 runs only the program host. A legacy database still runs the graph coordinator.
 The program host resumes pending reductions and arms persisted deadlines on startup.
@@ -577,7 +577,7 @@ an exact list of ordinary `actions` including duties, and a positive `cleanupMs`
 Build again to switch between version 2 (local outbox) and 3 (managed). Verify the plan and
 objective together. Simulation uses the same rules and fixture reports, without starting a process.
 
-Run version 3 through the authenticated program host, not the offline writer. The host saves a
+Run managed batches through the authenticated program host, not the offline writer. The host saves a
 launch key before reserving capacity. It requires a scoped launcher and a ready registration
 before assigning work. The executable adapter must declare each action with required fields
 `id: string` and `request: object`. The ID hashes the JSON pair of run and logical operation.
@@ -632,7 +632,7 @@ uncertain disposition and issues no replacement request.
 
 ## Attached programs
 
-A version 4 managed objective declares an `extension` with `maxProposals`, `maxActions`,
+A managed Program v2 objective declares an `extension` with `maxProposals`, `maxActions`,
 `maxChildren`, `maxDepth` and a list of `ports`. Each port pins an `id`, a child objective,
 the allowed `actions`, a positive `reserveMs` for the parent and optionally a successor role.
 Declare the corresponding required evidence with the same id and producer and generation 1.
@@ -702,7 +702,7 @@ It does not replace the operational verdict. A mandatory result belongs in a che
 
 ## Bounded choices
 
-A version 5 objective may pin a policy at a named choose rule with two verified requests.
+A Program v2 objective may pin a policy at a named choose rule with verified requests, composing freely with batches, extensions, and confinement.
 Declare `rule`, `role`, `checkpoint`, a list of `visible` state keys, `limit` and `mode`.
 In control mode the host waits at a durable menu until the deadline. In shadow mode the
 ordinary boolean decides and a policy answer is recorded separately for comparison.
@@ -725,7 +725,7 @@ for standalone programs, not a child or a batch template.
 
 ## Confined transforms
 
-Use a version 6 objective with the single action `transform` and no additional duties.
+Use a Program v2 objective with a confined endpoint (`confinedEndpoint` or OS-level confinement).
 Supply `endpoint: confinedEndpoint({id, bytes, cleanupMs})` from
 `@seatd/workflow/reactions`. The host pins up to 32 KiB of Core WebAssembly in the plan.
 Use the scoped managed service, not a local outbox. A parent can offer this objective at an

@@ -1,89 +1,93 @@
-import {
-  abort, activity, agent, back, branch, decide, end, flow, human, implementation, loop, not, parallel, workflow,
-} from "@seatd/workflow";
-import type { WorkflowFact } from "@seatd/workflow/plan";
+import { on, program, reduce, spec } from "@seatd/workflow";
+import { cluster } from "@seatd/workflow/cluster";
+import { expr } from "@seatd/workflow/expr";
+import { receiptChecker } from "./checks.ts";
 import { astra, carbon, researcher } from "./sessions.ts";
 
-const draft = agent("draft", {
-  session: researcher, prompt: "Draft the measurement plan.", result: { text: "string" }, attempts: 2, deadline: "30m",
-});
-function review(seat: typeof astra, input: typeof draft.output) {
-  return agent(seat.name, {
-    session: seat, reads: [input], prompt: "Review this plan for blocking findings.",
-    result: { hasBlockingFindings: "boolean" }, deadline: "1h",
-  });
-}
-const panel = parallel("review", [review(astra, draft.output), review(carbon, draft.output)], { deadline: "1h" });
-const approval = human("approval", { role: "approver", protects: [draft.output, panel.output], deadline: "48h" });
-const lock = agent("lock", {
-  session: researcher, requires: [approval.receipt], reads: [draft.output],
-  prompt: "Lock the approved plan.", deadline: "15m",
-});
-const measure = agent("measure", {
-  session: researcher, requires: [approval.receipt], reads: [draft.output],
-  prompt: "Measure the locked plan and report the receipt channel.",
-  result: { channel: "string" }, deadline: "6h",
-});
-const receipt = activity("receipt", {
-  reads: [measure.output.channel], run: implementation("./checks.ts", "readReceipt"),
-  result: { ok: "boolean" }, deadline: "10m", effect: "read",
+const studyCluster = cluster("research-study", {
+  caps: [researcher, astra, carbon, receiptChecker],
+  wires: [
+    { from: "researcher", to: "astra", port: "draft.done" },
+    { from: "researcher", to: "carbon", port: "draft.done" },
+    { from: "researcher", to: "receipt-checker", port: "measure.done" },
+  ],
+  budget: { maxActions: 16, timeoutMs: 21_600_000 },
 });
 
-const study = flow(
-  loop([draft, panel], {
-    until: not(panel.output.hasBlockingFindings),
-    max: 3,
-    exhausted: decide({ id: "review-exhausted", deadline: "24h" }),
-  }),
-  approval,
-  branch(approval.passed, { yes: lock, no: back(draft, { max: 2, exhausted: abort() }) }),
-  measure,
-  receipt,
-  branch(receipt.output.ok, { yes: end(), no: decide({ id: "missing-receipt", deadline: "24h" }) }),
-);
+const approvalAndReceipt = spec("approval-and-receipt", {
+  observes: ["program.started", "lock.done", "receipt.checked"],
+  state: { isApproved: false },
+  initial: "idle",
+  successStates: ["passed"],
+  isSealed: true,
+  states: {
+    idle: { kind: "cold", on: { "program.started": "awaiting_approval" } },
+    awaiting_approval: {
+      kind: "hot",
+      on: {
+        "lock.done": {
+          to: "awaiting_receipt",
+          patch: { isApproved: expr.lit(true) },
+        },
+      },
+    },
+    awaiting_receipt: {
+      kind: "hot",
+      on: {
+        "receipt.checked": [
+          { to: "passed", guard: expr.eq(expr.event("ok"), expr.lit(true)) },
+          { to: "failed" },
+        ],
+      },
+    },
+    passed: { kind: "cold" },
+    failed: { kind: "cold" },
+  },
+});
 
-function round(text: string, hasBlockingFindings: boolean): WorkflowFact[] {
-  return [
-    { node: "draft", outcome: "accepted", output: { text } },
-    { node: "astra", outcome: "accepted", output: { hasBlockingFindings } },
-    { node: "carbon", outcome: "accepted", output: { hasBlockingFindings: false } },
-  ];
-}
-const reviewEffects = ["draft", "astra", "carbon"];
-const accepted: WorkflowFact[] = [
-  { node: "approval", role: "approver", outcome: "approved", output: { approved: true } },
-  { node: "lock", outcome: "accepted", output: {} },
-  { node: "measure", outcome: "accepted", output: { channel: "receipts/005.json" } },
-  { node: "receipt", outcome: "accepted", output: { ok: true } },
-];
-const finish = ["lock", "measure", "receipt"];
-
-export default workflow("research", study, {
-  cases: [
-    {
-      name: "approved first pass",
-      facts: [...round("V1", false), ...accepted],
-      effects: [...reviewEffects, ...finish],
-      terminal: "end",
-    },
-    {
-      name: "revise after a finding and a rejection",
-      facts: [
-        ...round("V1", true), ...round("V2", false),
-        { node: "approval", role: "approver", outcome: "rejected", output: { approved: false } },
-        ...round("V3", false), ...accepted,
-      ],
-      effects: [...reviewEffects, ...reviewEffects, ...reviewEffects, ...finish],
-      terminal: "end",
-    },
-    {
-      name: "bounded panel corrections",
-      facts: [
-        ...round("V1", true), ...round("V2", true), ...round("V3", true),
-        { node: "review-exhausted", outcome: "abort", output: {} },
-      ],
-      effects: [...reviewEffects, ...reviewEffects, ...reviewEffects],
-      terminal: "abort",
-    },
+export default program({
+  name: "research",
+  caps: studyCluster.caps,
+  clusters: [studyCluster.spec],
+  specs: [approvalAndReceipt],
+  initial: { topic: "", draft: "", channel: "", hasFindings: false, approved: false },
+  reducers: [
+    reduce({ id: "load-topic", when: "program.started" }, { topic: "subject" }),
+    reduce({ id: "save-draft", when: "draft.done" }, { draft: "text" }),
+    reduce({ id: "save-review", when: "review.done" }, { hasFindings: "hasBlockingFindings" }),
+    reduce({ id: "save-approval", when: "approval.done" }, { approved: "approved" }),
+    reduce({ id: "save-channel", when: "measure.done" }, { channel: "channel" }),
+  ],
+  rules: [
+    on({ id: "draft", when: "program.started" }, ({ request }) =>
+      request("draft", { topic: "topic" }),
+    ),
+    on({ id: "review", when: "draft.done" }, ({ request }) =>
+      request("review", { draft: "draft" }),
+    ),
+    on({ id: "after-review", when: "review.done" }, ({ choose, request }) =>
+      choose("hasFindings", {
+        yes: request("draft", { topic: "topic" }),
+        no: request("approval", { draft: "draft" }),
+      }),
+    ),
+    on({ id: "after-approval", when: "approval.done" }, ({ choose, request }) =>
+      choose("approved", {
+        yes: request("lock", { draft: "draft" }),
+        no: request("draft", { topic: "topic" }),
+      }),
+    ),
+    on({ id: "measure", when: "lock.done" }, ({ request }) =>
+      request("measure", { draft: "draft" }),
+    ),
+    on({ id: "verify-receipt", when: "measure.done" }, ({ request }) =>
+      request("receipt", { channel: "channel" }),
+    ),
+    on({ id: "finish", when: "receipt.checked" }, ({ match, stop }) =>
+      match([
+        { guard: expr.eq(expr.event("ok"), expr.lit(true)), intent: stop("success") },
+        { intent: stop("failure") },
+      ]),
+    ),
   ],
 });

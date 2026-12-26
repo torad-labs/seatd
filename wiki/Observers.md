@@ -85,7 +85,7 @@ Annotations never replace a verdict or satisfy a mandatory check. The [observer 
 
 ## Offer a bounded choice
 
-Unlike a subscription, a policy is part of the independent objective. Build a standalone version 5 program. For example, let a reducer copy `clear` from `sampled` into Boolean state initialized to `false`. Give the controller two verified requests:
+Unlike a subscription, a policy is part of the independent objective. Build a standalone Program v2 program. For example, let a reducer copy `clear` from `sampled` into Boolean state initialized to `false`. Give the controller two verified requests:
 
 ```ts
 on({ id: "next", when: "sampled" }, ({ choose, request }) =>

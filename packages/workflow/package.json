@@ -6,7 +6,7 @@
     "@seatd/protocol": "workspace:*"
   },
   "exports": {
-    ".": "./src/workflow.ts",
+    ".": "./src/program.types.ts",
     "./compiler": "./src/compiler.adapter.ts",
     "./requirements": "./src/requirements.policy.ts",
     "./program": "./src/program.types.ts",
@@ -15,14 +15,11 @@
     "./reactions": "./src/reactions.policy.ts",
     "./authority": "./src/authority.policy.ts",
     "./monitor": "./src/monitor-runtime.policy.ts",
+    "./schema": "./src/schema.policy.ts",
     "./schema-v2": "./src/schema-v2.policy.ts",
     "./schema-match": "./src/schema-match.policy.ts",
     "./expr": "./src/expr.policy.ts",
     "./expr-eval": "./src/expr-eval.policy.ts",
-    "./capabilities": "./src/capabilities.types.ts",
-    "./plan": "./src/plan.types.ts",
-    "./selection": "./src/selection.policy.ts",
-    "./verification": "./src/verified-output.policy.ts",
-    "./verify": "./src/verify.policy.ts"
+    "./capabilities": "./src/capabilities.types.ts"
   }
 }

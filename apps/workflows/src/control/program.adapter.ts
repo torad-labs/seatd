@@ -1,5 +1,5 @@
 import { type CheckObjective, type ReactionPlan, verifyReactions } from "@seatd/workflow/reactions";
-import { validOutput } from "@seatd/workflow/verify";
+import { validOutput } from "@seatd/workflow/schema";
 
 import { type Command, programs, simulateProgram } from "../composition/programs.ts";
 import { type History, type Receipt, replay } from "../run/reactions.policy.ts";
@@ -168,7 +168,6 @@ const TAP_ARITY: Readonly<Record<string, number>> = {
   subscribe: 3,
   annotate: 3,
   deltas: 6,
-  allocations: 6,
   ack: 5,
   revoke: 4,
   menu: 2,
@@ -187,7 +186,7 @@ function position(word: string | undefined, name: string, minimum = 0): number {
 async function tapRequest(words: string[], role: string | undefined): Promise<Record<string, unknown>> {
   const [action = "", run, argument, version, cursor, count] = words;
   const id = required(run);
-  if (role !== undefined && !["menu", "select", "deltas", "allocations", "ack"].includes(action)) {
+  if (role !== undefined && !["menu", "select", "deltas", "ack"].includes(action)) {
     throw new Error(`Use host credentials without --role for ${action}`);
   }
   if (action === "menu" || action === "decisions") {
@@ -203,7 +202,7 @@ async function tapRequest(words: string[], role: string | undefined): Promise<Re
     return { id, record: await json(argument) };
   }
   const key = { id, subscriber: required(argument), revision: position(version, "revision") };
-  if (action === "deltas" || action === "allocations") {
+  if (action === "deltas") {
     return { ...key, after: position(cursor, "after"), limit: position(count, "limit", 1) };
   }
   if (action === "ack") {

@@ -130,7 +130,7 @@ Build runs trusted source. Keep executable placement and adapter configuration s
 
 ## Use a confined transform for a bounded text operation
 
-When the work itself must travel with the plan, a version 6 objective can pin a Core WebAssembly module. The host uses `confinedEndpoint` from the reactions API, not an extra import in the portable entry. Here `bytes` is a `Uint8Array` of compiled module bytes:
+When the work itself must travel with the plan, a Program v2 objective can pin a Core WebAssembly module or OS confinement. The host uses `confinedEndpoint` from the reactions API, not an extra import in the portable entry. Here `bytes` is a `Uint8Array` of compiled module bytes:
 
 ```ts
 import { confinedEndpoint } from "@seatd/workflow/reactions";

@@ -847,7 +847,7 @@ const plan = compileReactions(&quot;inspection&quot;, rules, { objective });
 <h2 id="Managed-Lab-1">What you need</h2>
 <p>Use a fresh Bash session in your own Linux login, <strong>outside a seat</strong>, with a working systemd user manager, <code>XDG_RUNTIME_DIR</code> set, and writable <code>/tmp</code>. Run the shell blocks in order in that same session. The shell exits on error, so don't use a shell with other jobs.</p>
 <ul>
-<li>Put the current packaged <code>seatd</code> on PATH. Keep its matching <code>seatd-pipe</code> and <code>libseatd_screen.so</code> beside the real binary. The package must support <code>workflows --programs</code> and managed endpoints. Use the Linux build for your architecture with libstdc++ and glibc 2.39+ on x86_64 or 2.41+ on aarch64.</li>
+<li>Put the current packaged <code>seatd</code> on PATH. Keep its matching <code>seatd-pipe</code> and <code>libseatd_screen.so</code> beside the real binary. The package must support <code>seatd workflows</code> and managed endpoints. Use the Linux build for your architecture with libstdc++ and glibc 2.39+ on x86_64 or 2.41+ on aarch64.</li>
 <li>Have Bun 1.4.5 on PATH for the worker, adapter and example scripts. The workflow builder supplies the SDK import. No checkout, package install or network access is needed.</li>
 <li>Use GNU coreutils (including <code>realpath</code>, <code>mktemp</code>, <code>sort</code> and <code>wc</code>), <code>cmp</code> from diffutils, <code>systemd-run</code>, <code>systemctl</code> and util-linux <code>flock</code> in the usual system directories.</li>
 </ul>
@@ -1044,7 +1044,7 @@ ready &quot;$holder&quot; holder test -S &quot;$root/holder.sock&quot;
 daemon=$!
 ready &quot;$daemon&quot; daemon sd list
 
-&quot;${private[@]}&quot; &quot;$cli&quot; workflows --programs --root &quot;$root&quot; &gt;&quot;$lab/coordinator.log&quot; 2&gt;&amp;1 &amp;
+&quot;${private[@]}&quot; &quot;$cli&quot; workflows --root &quot;$root&quot; &gt;&quot;$lab/coordinator.log&quot; 2&gt;&amp;1 &amp;
 coordinator=$!
 ready &quot;$coordinator&quot; coordinator sd workflow inventory --root &quot;$root&quot;
 </code></pre>
@@ -1150,7 +1150,7 @@ rm -r -- &quot;${lab:?}&quot;
 <h1>Concurrency</h1>
 <p>Use a batch when several subjects need the same managed program but each needs its own result. A batch of three scans with capacity two can finish the second and third scans while the first is still running. It does not wait for a whole group to finish before admitting more work.</p>
 <h2 id="Concurrency-1">Size a worklist</h2>
-<p>Suppose a scanner can request up to two operations per sample and has one settlement duty. Use a version 3 managed plan and its matching objective. Save this worklist as <code>samples.json</code>:</p>
+<p>Suppose a scanner can request up to two operations per sample and has one settlement duty. Use a managed Program v2 plan and its matching objective. Save this worklist as <code>samples.json</code>:</p>
 <pre><code class="language-json">{
   &quot;version&quot;: 1,
   &quot;capacity&quot;: 2,
@@ -1257,7 +1257,7 @@ const packing: CheckObjective = {
   },
 };
 </code></pre>
-<p>Build the parent against <code>packing</code> (version 4) and the candidate child against <code>weighing</code>. The parent needs a matching required evidence entry for every port: <code>id</code> and <code>producer</code> both equal the port name, <code>generation</code> is 1. Here <code>after: []</code> means no earlier sibling evidence is required.</p>
+<p>Build the parent against <code>packing</code> (Program v2) and the candidate child against <code>weighing</code>. The parent needs a matching required evidence entry for every port: <code>id</code> and <code>producer</code> both equal the port name, <code>generation</code> is 1. Here <code>after: []</code> means no earlier sibling evidence is required.</p>
 <p>The program service supplies the child with the original parcel subject and its own scoped endpoint. It does not hand over parent control. The action grant must contain every child endpoint action, including duties. Use distinct ordinary actions, not control verbs. Further grants can narrow this set but cannot expand it.</p>
 <h2 id="Delegation-2">Budget for time and descendants</h2>
 <p>At declaration, the child's timeout plus cleanup plus the parent's reserve must fit the parent timeout. Here that is <code>15 + 3 + 8 = 26</code> seconds. The service checks remaining time at admission too. Waiting 25 seconds before proposing the child leaves only 20 seconds, even though the declaration was valid.</p>
@@ -1378,7 +1378,7 @@ seatd workflow --root &quot;$ROOT&quot; deltas lot42 display 1 7 16 --role viewe
 <p>Use a positive version and scalar fields. A pending dispatch is not an accepted receipt. The first annotation adds an observation. Repeating identical data for the same run, key, version, operation and kind does not add another. Conflicting fields for that identity retract the accepted observation once and record a dispute. Apply negative signs as removals rather than counting every delta as a new sample. Use a new version for an intentionally separate assessment.</p>
 <p>Annotations never replace a verdict or satisfy a mandatory check. The <a href="https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/observer.e2e.test.ts">observer scenarios</a> illustrate conflicting reports, independent readers and permission boundaries.</p>
 <h2 id="Observers-4">Offer a bounded choice</h2>
-<p>Unlike a subscription, a policy is part of the independent objective. Build a standalone version 5 program. For example, let a reducer copy <code>clear</code> from <code>sampled</code> into Boolean state initialized to <code>false</code>. Give the controller two verified requests:</p>
+<p>Unlike a subscription, a policy is part of the independent objective. Build a standalone Program v2 program. For example, let a reducer copy <code>clear</code> from <code>sampled</code> into Boolean state initialized to <code>false</code>. Give the controller two verified requests:</p>
 <pre><code class="language-ts">on({ id: &quot;next&quot;, when: &quot;sampled&quot; }, ({ choose, request }) =&gt;
   choose(&quot;clear&quot;, {
     yes: request(&quot;certify&quot;, {}),
@@ -1526,7 +1526,7 @@ seatd workflow replay shipping.plan shipping.history --spec labels.json
 <p>If resolution fails, match the entire import string, including any subpath. Use ABI 1, supply each name once and do not override <code>@seatd/workflow</code> or its subpaths. Project-relative imports must stay under the entry directory and outside <code>node_modules</code>. Supplied modules should import dependencies by their exact registered names. Dynamic imports and runtime <code>require</code> are not supported. The builder does not install missing packages.</p>
 <p>Build runs trusted source. Keep executable placement and adapter configuration separate: moving the plan does not install programs or make a host-specific endpoint portable. The <a href="https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/README.md">portable recipes</a> show how to supply <code>@seatd/gym</code> at build time. That library constructs ordinary declarations and worklists; it does not run the world.</p>
 <h2 id="Portability-4">Use a confined transform for a bounded text operation</h2>
-<p>When the work itself must travel with the plan, a version 6 objective can pin a Core WebAssembly module. The host uses <code>confinedEndpoint</code> from the reactions API, not an extra import in the portable entry. Here <code>bytes</code> is a <code>Uint8Array</code> of compiled module bytes:</p>
+<p>When the work itself must travel with the plan, a Program v2 objective can pin a Core WebAssembly module or OS confinement. The host uses <code>confinedEndpoint</code> from the reactions API, not an extra import in the portable entry. Here <code>bytes</code> is a <code>Uint8Array</code> of compiled module bytes:</p>
 <pre><code class="language-ts">import { confinedEndpoint } from &quot;@seatd/workflow/reactions&quot;;
 
 const objective = {
@@ -1564,7 +1564,7 @@ const objective = {
 <article id="Operations" data-group="Operate and debug" data-title="Operations">
 <h1>Operations and recovery</h1>
 <h2 id="Operations-1">Identify the writer</h2>
-<p>Run <code>seatd workflow --help</code>. Look for the note about <code>workflows --programs</code>; the short help emphasizes graph commands and does not enumerate every subscription flag. This identifies the client, not the running service. Use a matching package set. Never select a production root just to see what happens.</p>
+<p>Run <code>seatd workflow --help</code>. This identifies the client, not the running service. Use a matching package set. Never select a production root just to see what happens.</p>
 <table>
 <thead>
 <tr><th>Task</th><th>Selection</th><th>What runs automatically</th></tr>
@@ -1576,8 +1576,8 @@ const objective = {
 <tr><td>Served, endpoint handles effects</td><td>Same service, objective pins an endpoint</td><td>The host arranges launch, checks registration, routes actions, collects evidence and retires the assignment. Supply the adapter and worker.</td></tr>
 </tbody>
 </table>
-<p>With a daemon on a <strong>fresh private</strong> root, start <code>seatd workflows --programs --root &quot;$root&quot;</code> from the owner's login. Use <code>seatd workflow inventory --root &quot;$root&quot;</code> in another shell. A program inventory reports <code>plans</code>, <code>archived</code> and <code>blockers</code>. If it fails, check credentials, socket and logs before inferring mode. The service checks current credentials on <code>workflows.sock</code>. A role name does not create a credential. Never put tokens in a plan.</p>
-<p>Without <code>--programs</code> a missing store defaults to graphs. An existing fenced program store selects the program host. Explicit program startup refuses a graph database. Never combine the two root flags or run an offline writer beside the service.</p>
+<p>With a daemon on a <strong>fresh private</strong> root, start <code>seatd workflows --root &quot;$root&quot;</code> from the owner's login. Use <code>seatd workflow inventory --root &quot;$root&quot;</code> in another shell. A program inventory reports <code>plans</code>, <code>archived</code> and <code>blockers</code>. If it fails, check credentials, socket and logs before inferring mode. The service checks current credentials on <code>workflows.sock</code>. A role name does not create a credential. Never put tokens in a plan.</p>
+<p>When <code>workflows.sqlite</code> does not exist yet, <code>seatd workflows</code> initializes a fenced Program v2 store automatically. An un-drained historical graph database fails closed read-only (<code>archive</code> and <code>inventory</code> stay available for inspection). Never combine the two root flags or run an offline writer beside the service.</p>
 <h2 id="Operations-2">Read the plan version</h2>
 <p>Look at the top-level <code>version</code> in the built JSON. This is not a release or wire number. Rebuild with the independent objective rather than editing the number.</p>
 <table>

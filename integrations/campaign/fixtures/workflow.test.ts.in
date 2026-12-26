@@ -12,8 +12,10 @@ const source = process.env.CAMPAIGN_TEST_SEATD_SOURCE;
 if (source) test("explicit seat and attach credentials cannot fall back to the readable host file", () =>
   withPrivateCoordinator(source, async ({ client, command, dir, host }) => {
     const plan = campaignPlan("branch");
-    const path = join(dir, "plan.json");
-    writeFileSync(path, JSON.stringify(plan));
+    const planPath = join(dir, "plan.json");
+    const specPath = join(dir, "spec.json");
+    writeFileSync(planPath, JSON.stringify(plan));
+    writeFileSync(specPath, JSON.stringify(plan.objective));
     const seat = "campaign-auth";
     const spawned = await host.spawn({ seat, provider: "/bin/sleep", extraArgs: ["60"] });
     expect(spawned.ok).toBe(true);
@@ -31,7 +33,7 @@ if (source) test("explicit seat and attach credentials cannot fall back to the r
         clear();
         Object.assign(process.env, credentials);
         const id = "denied-" + i;
-        const direct = Bun.spawn([...command, "run", path, "--id", id, "--json"], {
+        const direct = Bun.spawn([...command, "run", planPath, id, "--spec", specPath, "--id", id, "--json"], {
           env: { PATH: process.env.PATH, ...credentials }, stdin: "ignore", stdout: "ignore", stderr: "ignore",
         });
         expect(await direct.exited).not.toBe(0);
@@ -42,7 +44,7 @@ if (source) test("explicit seat and attach credentials cannot fall back to the r
       await expect(client.run("empty", plan)).rejects.toThrow("Empty workflow credential");
       clear();
       // The same root and plan work as host, so a broken CLI cannot pass.
-      expect(await client.run("authorized", plan)).toMatchObject({ status: "running" });
+      expect(await client.run("authorized", plan)).toMatchObject({ cut: { phase: "sent" } });
     } finally {
       clear();
       for (const [key, value] of saved) if (value !== undefined) process.env[key] = value;
@@ -87,7 +89,7 @@ test("one campaign: observe, switch at review, land once, reconcile after restar
     expect(repo.git("reflog", "show", "--format=%H", result.receipt.branch)).toBe(checked.commitSha);
   }));
 
-test("a declined review aborts that graph; the repair gets a new build case", () =>
+test("a declined review aborts that run; the repair gets a new build run", () =>
   fixture(async ctx => {
     const { ledger, git, client } = ctx;
     const workflow = new CampaignWorkflow("seatd", ledger, git, client);
@@ -105,7 +107,7 @@ test("lost coordinator: observe reports divergence, cutover refuses, explicit re
   fixture(async ctx => {
     const { ledger, git, repo } = ctx;
     const unavailable = async () => { throw Error("private detail"); };
-    const client = { run: unavailable, resolve: unavailable };
+    const client = { run: unavailable, answer: unavailable };
     const observer = new CampaignWorkflow("observe", ledger, git, client);
     await observer.before(ledger.card("price"), "build");
     expect(log(git.runDir)[0].match).toBe(false);
@@ -127,10 +129,15 @@ for (const field of ["commitSha", "baseSha", "treeSha", "checkId"]) {
       review(ctx);
       const client: WorkflowClient = {
         run: ctx.client.run.bind(ctx.client),
-        async resolve(id, answer) {
-          const reply = await ctx.client.resolve(id, answer) as { accepted: { node: string; output: Record<string, unknown> }[] };
-          if (answer.fact.node === "check") reply.accepted.find(a => a.node === "check")!.output[field] = "0".repeat(40);
-          return reply;
+        async answer(id, reply) {
+          const run = await ctx.client.answer(id, reply) as {
+            history: { entries: { input: { kind: string; receipt?: { outcome: string; fields: Record<string, unknown> } } }[] };
+          };
+          if (reply.fact.node === "check") {
+            const entry = run.history.entries.find(e => e.input.kind === "receipt" && e.input.receipt?.outcome === "stage.check");
+            entry!.input.receipt!.fields[field] = "0".repeat(40);
+          }
+          return run;
         },
       };
       const workflow = new CampaignWorkflow("seatd", ledger, git, client);
@@ -147,13 +154,13 @@ for (const moved of ["base", "candidate"]) {
       review(ctx);
       const client: WorkflowClient = {
         run: ctx.client.run.bind(ctx.client),
-        async resolve(id, answer) {
-          const reply = await ctx.client.resolve(id, answer);
-          if (answer.fact.node === "check") {
+        async answer(id, reply) {
+          const run = await ctx.client.answer(id, reply);
+          if (reply.fact.node === "check") {
             const sameTree = repo.git("commit-tree", checked.treeSha, "-p", repo.base, "-m", "other commit");
             repo.git("update-ref", moved === "base" ? "refs/heads/main" : ledger.card("price").candidate!.ref, sameTree);
           }
-          return reply;
+          return run;
         },
       };
       const workflow = new CampaignWorkflow("seatd", ledger, git, client);
@@ -162,7 +169,7 @@ for (const moved of ["base", "candidate"]) {
     }));
 }
 
-test("an accepted check with a lost reply is reconciled on restart, not resolved twice", () =>
+test("an accepted check with a lost reply is reconciled on restart, not answered twice", () =>
   fixture(async ctx => {
     const { ledger, git, repo, client } = ctx;
     await submit(ctx);
@@ -170,10 +177,10 @@ test("an accepted check with a lost reply is reconciled on restart, not resolved
     let checks = 0;
     const unreliable: WorkflowClient = {
       run: client.run.bind(client),
-      async resolve(id, answer) {
-        const reply = await client.resolve(id, answer);
-        if (answer.fact.node === "check" && ++checks === 1) throw Error("lost response");
-        return reply;
+      async answer(id, reply) {
+        const run = await client.answer(id, reply);
+        if (reply.fact.node === "check" && ++checks === 1) throw Error("lost response");
+        return run;
       },
     };
     const restart = () => new BranchIntegrator(ledger, git, {
@@ -208,11 +215,11 @@ test("a stale decision is diagnostic only in observation, but cutover does not d
   fixture(async ({ ledger, git, client }) => {
     const wrong: WorkflowClient = {
       async run(id, plan) {
-        const run = await client.run(id, plan) as { cases: { outcomes: string[] }[] };
-        run.cases[0].outcomes = ["land"];
+        const run = await client.run(id, plan) as { cut: { request?: { action: string } } };
+        run.cut.request!.action = "land";
         return run;
       },
-      async resolve() { throw Error("no resolution expected"); },
+      async answer() { throw Error("no resolution expected"); },
     };
     const card = ledger.card("price");
     await new CampaignWorkflow("observe", ledger, git, wrong).before(card, "build");

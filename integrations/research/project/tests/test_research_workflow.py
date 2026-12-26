@@ -62,16 +62,16 @@ class WorkflowTests(unittest.TestCase):
         root = self.root
         exp, binding, _ = framing(root, PROTOCOL, {})
         self.assertTrue(exp["human_decision_pending"])
-        case = dict(id="2:0", role="research-lead", inputs=[binding], reason="approval")
-        run = dict(id="synthetic", cases=[case])
+        run = dict(id="synthetic", cut=dict(phase="sent", request=dict(operation="op1", action="framing")))
+        meta = dict(binding=binding)
         verdict(root, True)
         with self.assertRaisesRegex(ValueError, "uncommitted"):
-            workflow.resolve(root, run, "sync_approval", PROTOCOL)
+            workflow.resolve(root, run, "sync_approval", PROTOCOL, meta=meta)
         with self.assertRaisesRegex(ValueError, "only a paused"):
-            workflow.resolve(root, run, "resume", PROTOCOL)
+            workflow.resolve(root, run, "resume", PROTOCOL, meta=meta)
         commit(root, APPROVAL)
         with patch.object(workflow, "cli") as cli:
-            workflow.resolve(root, run, "sync_approval", PROTOCOL)
+            workflow.resolve(root, run, "sync_approval", PROTOCOL, meta=meta)
             answer = json.loads(cli.call_args.args[-1])
             self.assertIs(answer["approved"], True)
         prior = {"valid": True, "approval": answer["approval_sha256"]}
@@ -80,7 +80,7 @@ class WorkflowTests(unittest.TestCase):
         path.write_text(path.read_text().replace("Synthetic hypotheses", "Changed hypotheses"))
         self.assertTrue(framing(root, PROTOCOL, prior)[0]["human_decision_pending"])
         with self.assertRaisesRegex(ValueError, "framing changed"):
-            workflow.resolve(root, run, "sync_approval", PROTOCOL)
+            workflow.resolve(root, run, "sync_approval", PROTOCOL, meta=meta)
 
     def test_delegation_and_refusal_on_disk_or_head(self):
         path = f"research/review-policy/{FIXTURE_EXP_ID.partition('/')[0]}.json"
@@ -110,17 +110,12 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid completion"):
             snapshot(self.root, PROTOCOL, {**turn, "channel": "../../elsewhere"}, {})
 
-    def test_cutover_refuses_running_or_retiring_seat_in_checkout(self):
+    def test_cutover_refuses_running_run_in_checkout(self):
         args = dict(action="start", session="fixture", run_id="trial", execute=True, protocol_path=PROTOCOL)
         prefix = "research-" + rt.state_db_path(self.root).parent.name + "-"
-        row = {"id": prefix + "another-run", "status": "running"}
-        with patch.object(workflow, "cli", return_value=[row]) as cli:
+        other = prefix + "another-run"
+        with patch.object(workflow, "cli", side_effect=[[other], {"cut": {"phase": "sent"}}]) as cli:
             with self.assertRaisesRegex(ValueError, "already running"):
-                workflow.client(self.root, "loop", args)
-            self.assertEqual(cli.call_count, 1)
-        row["status"] = "cancelled"
-        with patch.object(workflow, "cli", side_effect=[[row], {"effects": [{"cleanup": "required"}]}]) as cli:
-            with self.assertRaisesRegex(ValueError, "still retiring"):
                 workflow.client(self.root, "loop", args)
             self.assertEqual(cli.call_count, 2)
 
