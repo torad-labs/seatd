@@ -1,58 +1,66 @@
-import { existsSync } from "node:fs";
+import { createProcessSignals } from "../posix/process-signals.adapter.ts";
+import type { ProcessFacts } from "../process-facts.port.ts";
+import type { ExactProcess, GroupLeader, ProcessSignals } from "../process-signals.port.ts";
+import { createDarwinProcessFacts } from "./process-facts.adapter.ts";
 
-const WHITESPACE = /\s+/u;
-const TRACK_INTERVAL_MS = 40;
+const TRACK_INTERVAL_MS = 25;
 
-function parsePids(output: Uint8Array): number[] {
-  const result: number[] = [];
-  for (const token of new TextDecoder().decode(output).trim().split(WHITESPACE)) {
-    const parsed = Number(token);
-    if (Number.isSafeInteger(parsed) && parsed > 0) {
-      result.push(parsed);
+interface DarwinRuntime {
+  readonly facts: ProcessFacts;
+  readonly signals: ProcessSignals;
+}
+
+let cachedRuntime: DarwinRuntime | undefined;
+
+function runtime(): DarwinRuntime {
+  if (cachedRuntime === undefined) {
+    const facts = createDarwinProcessFacts();
+    cachedRuntime = { facts, signals: createProcessSignals({ facts }) };
+  }
+  return cachedRuntime;
+}
+
+function pushUnseen(
+  pids: readonly number[],
+  seen: Set<number>,
+  descendants: number[],
+  queue: number[],
+): void {
+  for (const pid of pids) {
+    if (!seen.has(pid)) {
+      seen.add(pid);
+      descendants.push(pid);
+      queue.push(pid);
     }
   }
-  return result;
 }
 
-function queryPgrep(args: readonly string[]): number[] {
-  if (!existsSync("/usr/bin/pgrep")) {
-    return [];
-  }
-  const out = Bun.spawnSync(["/usr/bin/pgrep", ...args], {
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-  if (out.exitCode !== 0) {
-    return [];
-  }
-  return parsePids(out.stdout);
-}
-
-function collectDescendants(rootPid: number): number[] {
-  if (!existsSync("/usr/bin/pgrep")) {
-    return [];
-  }
+function collectDescendants(facts: ProcessFacts, rootPid: number): number[] {
   const descendants: number[] = [];
-  const queue: number[] = [rootPid, ...queryPgrep(["-g", String(rootPid)])];
   const seen = new Set<number>([rootPid]);
+  const queue: number[] = [rootPid];
+  const inGroup = facts.inGroup(rootPid);
+  if (inGroup.kind === "known") {
+    pushUnseen(inGroup.value, seen, descendants, queue);
+  }
   while (queue.length > 0) {
     const current = queue.shift();
     if (current !== undefined) {
-      if (current !== rootPid && !seen.has(current)) {
-        seen.add(current);
-        descendants.push(current);
-      }
-      for (const child of queryPgrep(["-P", String(current)])) {
-        if (!seen.has(child)) {
-          seen.add(child);
-          descendants.push(child);
-          queue.push(child);
-        }
+      const children = facts.children(current);
+      if (children.kind === "known") {
+        pushUnseen(children.value, seen, descendants, queue);
       }
     }
   }
   return descendants;
+}
+
+function resolveGroupLeader(signals: ProcessSignals, rootPid: number): GroupLeader {
+  const rootLife = signals.lifeOf(rootPid);
+  if (rootLife.kind === "known") {
+    return { kind: "life", start: rootLife.value.start };
+  }
+  return { kind: "child", isReaped: false };
 }
 
 interface DarwinProcessTracker {
@@ -60,48 +68,38 @@ interface DarwinProcessTracker {
   stop(): void;
 }
 
-function isPidAlive(pid: number): boolean {
-  const probe = Bun.spawnSync(["/bin/kill", "-0", String(pid)], {
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr: "ignore",
-  });
-  return probe.exitCode === 0;
-}
-
-function killTarget(target: number): void {
-  if (!existsSync("/bin/kill")) {
-    return;
-  }
-  Bun.spawnSync(["/bin/kill", "-KILL", String(target)], {
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr: "ignore",
-  });
-}
-
 /**
- * Tracks live descendants and process-group members while `rootPid` is alive (pruning exited PIDs
- * to avoid PID-recycling hazards) so background children are terminated reliably on exit or kill.
+ * Tracks live descendants via native libproc/sysctl calls (zero subprocess spawns) and terminates
+ * both the confined process group (`-rootPid`) and any tracked descendants that left the group.
  */
 function trackDarwinProcessTree(
   rootPid: number,
   options?: { readonly hasOwnProcessGroup?: boolean },
 ): DarwinProcessTracker {
-  const observed = new Set<number>();
+  const { facts, signals } = runtime();
+  const groupLeader = resolveGroupLeader(signals, rootPid);
+  const observed = new Map<number, ExactProcess>();
   let isStopped = false;
+
   const sample = (): void => {
-    for (const existing of [...observed]) {
-      if (!isPidAlive(existing)) {
-        observed.delete(existing);
+    for (const [pid, life] of [...observed]) {
+      if (signals.presenceOf(life) === "gone") {
+        observed.delete(pid);
       }
     }
-    for (const pid of collectDescendants(rootPid)) {
-      observed.add(pid);
+    for (const pid of collectDescendants(facts, rootPid)) {
+      if (!observed.has(pid)) {
+        const life = signals.lifeOf(pid);
+        if (life.kind === "known") {
+          observed.set(pid, life.value);
+        }
+      }
     }
   };
+
   sample();
   const timer = setInterval(sample, TRACK_INTERVAL_MS);
+  timer.unref();
 
   const stop = (): void => {
     if (!isStopped) {
@@ -115,29 +113,28 @@ function trackDarwinProcessTree(
       return;
     }
     stop();
-    sample();
     if (options?.hasOwnProcessGroup === true) {
-      killTarget(-rootPid);
+      signals.signalGroup({ pgid: rootPid, leader: groupLeader }, "SIGKILL");
     }
-    const targets = [...observed].toReversed();
+    sample();
+    const targets = [...observed.values()].toReversed();
     observed.clear();
     for (const target of targets) {
-      killTarget(target);
+      signals.signal(target, "SIGKILL");
     }
   };
 
   return { killAll, stop };
 }
 
-/** Terminate every descendant process of `pid` bottom-up via `/bin/kill -KILL`. */
+/** Terminate every descendant process of `pid` bottom-up via `SIGKILL`. */
 function killDarwinDescendants(pid: number): void {
-  const descendants = collectDescendants(pid);
-  if (descendants.length > 0 && existsSync("/bin/kill")) {
-    Bun.spawnSync(["/bin/kill", "-KILL", ...descendants.toReversed().map(String)], {
-      stdin: "ignore",
-      stdout: "ignore",
-      stderr: "ignore",
-    });
+  const { facts, signals } = runtime();
+  for (const targetPid of collectDescendants(facts, pid).toReversed()) {
+    const life = signals.lifeOf(targetPid);
+    if (life.kind === "known") {
+      signals.signal(life.value, "SIGKILL");
+    }
   }
 }
 

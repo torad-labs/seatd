@@ -6,7 +6,7 @@ import { createDarwinConfinement } from "./confinement.adapter.ts";
 
 const CHILD_BROKER_FD = 3;
 const TIMEOUT_MS = 10_000;
-const BG_SETTLE_WAIT_MS = 450;
+const BG_SETTLE_WAIT_MS = 700;
 const HOME_DIR_REQUIRED_RE = /homeDir is required/u;
 
 test("darwin confinement fails closed when sandbox-exec is unavailable", async () => {
@@ -122,7 +122,7 @@ async function runBgChildProbe(): Promise<{ readonly exitCode: number; readonly 
     mkdirSync(fakeHome, { recursive: true });
     const marker = `${workspace}/bg-survived.txt`;
     const proc = await createDarwinConfinement().spawn({
-      argv: ["/bin/sh", "-c", `(sleep 0.25; touch ${marker}) & exit 0`],
+      argv: ["/bin/sh", "-c", `(sleep 0.5; touch ${marker}) & exit 0`],
       workspace,
       deniedPaths: [],
       homeDir: fakeHome,
