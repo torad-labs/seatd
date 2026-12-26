@@ -66,14 +66,20 @@ export interface ConfinementBackend {
   spawn(spec: ConfinementLaunchSpec): Promise<ConfinedProcess>;
 }
 
-/** Standard user credential directories excluded from every K3 confined child. */
+/** Standard user credential directories and files excluded from every K3 confined child. */
 export const DEFAULT_DENIED_HOME_SUBDIRS: readonly string[] = [
   ".claude",
+  ".codex",
+  ".gemini",
   ".splice",
   ".ssh",
   ".config",
   ".gnupg",
   ".aws",
+  ".netrc",
+  ".npmrc",
+  ".docker",
+  ".kube",
   "Library/Keychains",
 ];
 

@@ -142,6 +142,10 @@ interface WorkflowKeyedRequest {
   readonly payload: WorkflowJsonObject;
 }
 
+interface WorkflowResetWorkspaceRequest {
+  readonly workspace: string;
+}
+
 interface WorkflowStreamDeltasRequest {
   readonly id: string;
   readonly subscriber: string;
@@ -184,6 +188,10 @@ interface WorkflowProgramClient {
   revoke(request: WorkflowRevokeRequest, options?: WorkflowCallOptions): Promise<WorkflowJsonValue>;
   awakeable(request: WorkflowAwakeableRequest, options?: WorkflowCallOptions): Promise<WorkflowJsonValue>;
   keyed(request: WorkflowKeyedRequest, options?: WorkflowCallOptions): Promise<WorkflowJsonValue>;
+  resetWorkspace(
+    request: WorkflowResetWorkspaceRequest,
+    options?: WorkflowCallOptions,
+  ): Promise<WorkflowJsonValue>;
 }
 
 export type {
@@ -210,6 +218,7 @@ export type {
   WorkflowProgramClient,
   WorkflowRecoverRequest,
   WorkflowReplayRequest,
+  WorkflowResetWorkspaceRequest,
   WorkflowRevokeRequest,
   WorkflowRunRequest,
   WorkflowSelectRequest,

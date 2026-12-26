@@ -37,6 +37,7 @@ interface Command {
     readonly event: string;
     readonly payload: Fields;
   };
+  workspace?: string;
 }
 
 function initialize(path: string, source: string): unknown {
@@ -238,5 +239,26 @@ async function simulateProgram(plan: ReactionPlan, fixture: Fixture): Promise<Hi
   return journal.history(run);
 }
 
+async function runOrdinary(
+  store: WorkflowStore,
+  journal: Journal,
+  changed: (run: string) => void,
+  command: Command,
+): Promise<unknown> {
+  if (command.action === "show" || command.action === "replay") {
+    changed(command.id);
+    return await execute(store, command);
+  }
+  const result = await execute(store, command);
+  if (command.id && command.action !== "archive") {
+    changed(command.id);
+    const { cut } = journal.read(command.id);
+    if (cut.phase === "closed") {
+      return { cut };
+    }
+  }
+  return result;
+}
+
 export type { Command };
-export { execute, IDENTIFIER, preparePrograms, programs, simulateProgram };
+export { execute, IDENTIFIER, preparePrograms, programs, runOrdinary, simulateProgram };

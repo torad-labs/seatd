@@ -1,11 +1,20 @@
 import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
-import { drainClusterFinalizers, retireClusterCapabilities } from "../run/cluster-lifecycle.service.ts";
-import type { ClusterRuntimeContext } from "../run/cluster-service.service.ts";
+import {
+  drainClusterFinalizers,
+  fenceSupersededEpoch,
+  retireClusterCapabilities,
+} from "../run/cluster-lifecycle.service.ts";
+import { type ClusterRuntimeContext, canonicalWorkspace } from "../run/cluster-service.service.ts";
+import { LEASE_RENEW_INTERVAL_MS, verifyAndRenewLease } from "../run/lease-fence.adapter.ts";
+import { resetQuarantinedLease } from "../run/lease-reset.adapter.ts";
 import type { ServicePool } from "../run/service-pool.service.ts";
 import { guardedJournal, isReadyToRetire, settleSingle } from "./endpoint-single.ts";
+import type { Command } from "./programs.ts";
 
 const MAX_DELAY = 2_147_483_647;
+const MIN_LEASE_TTL_MS = 1000;
+const RESET_LEASE_TIMEOUT_MS = 10_000;
 
 interface SettlementContext {
   readonly root: string;
@@ -92,6 +101,16 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
   if (!isReadyToRetire(ctx.journal, deadline, latest)) {
     return;
   }
+  if (
+    latest.fault !== undefined &&
+    latest.live !== undefined &&
+    ctx.journal.read(run).cut.phase !== "closed"
+  ) {
+    ctx.journal.capture(run, {
+      input: { kind: "invalidate", reason: "cancelled", version: 1 },
+      at: Date.now(),
+    });
+  }
   let finalizerError: unknown;
   let isClean = isCleanDisposition(ctx, latest);
   if (isMultiCap(latest)) {
@@ -121,5 +140,98 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
   ctx.timers.delete(run);
 }
 
+function startLeaseRenewals(
+  ctx: SettlementContext,
+  runId: string,
+  deadline: number,
+  signal: AbortSignal,
+): ReturnType<typeof setInterval> {
+  return setInterval(() => {
+    if (signal.aborted) {
+      return;
+    }
+    const latest = ctx.rows.read(runId);
+    for (const lease of Object.values(latest?.leaseBindings ?? {})) {
+      void verifyAndRenewLease(ctx.root, lease, {
+        ttlMs: Math.max(MIN_LEASE_TTL_MS, deadline - Date.now()),
+        limit: { deadline, signal },
+      }).catch((error: unknown) => {
+        if (!signal.aborted) {
+          const current = ctx.rows.read(runId);
+          if (current !== undefined && !current.settled) {
+            ctx.rows.save({ ...current, fault: String(error) });
+          }
+        }
+      });
+    }
+  }, LEASE_RENEW_INTERVAL_MS);
+}
+
+async function resetWorkspace(
+  ctx: SettlementContext,
+  workspace: string,
+): Promise<{ readonly workspace: string; readonly environmentId: string; readonly isCleared: boolean }> {
+  const target = canonicalWorkspace(workspace);
+  const leaseCleared = await resetQuarantinedLease(ctx.root, target.environmentId, {
+    deadline: Date.now() + RESET_LEASE_TIMEOUT_MS,
+    signal: ctx.host.signal,
+  });
+  const lockCleared = ctx.rows.resetWorkspaceLock(target.environmentId);
+  return {
+    workspace: target.workspacePath,
+    environmentId: target.environmentId,
+    isCleared: lockCleared || leaseCleared,
+  };
+}
+
+function applyRunInput(ctx: SettlementContext, row: Lifetime, command: Command): Lifetime {
+  const { id, action } = command;
+  if (command.observation) {
+    ctx.journal.capture(id, { input: { kind: "observe", fact: command.observation }, at: Date.now() });
+  }
+  if (action === "awakeable" && command.awakeable !== undefined) {
+    const token = command.awakeable.callbackToken ?? command.awakeable.awakeableId;
+    const { revision } = ctx.journal.read(id);
+    ctx.journal.commit(id, revision, {
+      input: { kind: "awake", token, payload: command.awakeable.payload },
+      at: Date.now(),
+    });
+    ctx.host.changed(id);
+    return row;
+  }
+  if (action === "keyed" && command.keyed !== undefined) {
+    const { revision } = ctx.journal.read(id);
+    ctx.journal.commit(id, revision, {
+      input: {
+        kind: "keyed",
+        scope: command.keyed.scope,
+        key: command.keyed.key,
+        event: command.keyed.event,
+        payload: command.keyed.payload,
+      },
+      at: Date.now(),
+    });
+    const { cut } = ctx.journal.read(id);
+    const fenced = fenceSupersededEpoch(ctx.rows.broker, row, cut);
+    let updated = row;
+    if (fenced.epoch !== (row.activeEpoch ?? 1)) {
+      updated = { ...row, activeEpoch: fenced.epoch, ...(fenced.capLives && { capLives: fenced.capLives }) };
+      ctx.rows.save(updated);
+    }
+    ctx.host.changed(id);
+    return updated;
+  }
+  return row;
+}
+
 export type { SettlementContext };
-export { clusterContext, currentRow, isMultiCap, scheduleDeadline, settleRun };
+export {
+  applyRunInput,
+  clusterContext,
+  currentRow,
+  isMultiCap,
+  resetWorkspace,
+  scheduleDeadline,
+  settleRun,
+  startLeaseRenewals,
+};

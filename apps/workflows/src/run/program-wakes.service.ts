@@ -41,17 +41,22 @@ function ready(cut: Cut, at: number): CommitOptions["input"] | undefined {
   }
 }
 
-function resume(journal: Journal, run: string): number | undefined {
+function resume(journal: Journal, run: string): { readonly due?: number; readonly hasWorkToSend: boolean } {
+  let committed = false;
   for (;;) {
     const { cut, revision } = journal.read(run);
     const at = Date.now();
     const input = ready(cut, at);
     if (input) {
       journal.commit(run, revision, { input, at });
+      committed = true;
     } else if (cut.phase === "closed") {
-      return;
+      return { hasWorkToSend: false };
     } else {
-      return earliestDeadline(cut);
+      return {
+        due: earliestDeadline(cut),
+        hasWorkToSend: committed && (cut.phase === "committed" || cut.phase === "sent"),
+      };
     }
   }
 }
@@ -60,31 +65,34 @@ const MAX_DELAY = 2_147_483_647;
 function programWakes(
   journal: Pending,
   failed: (error: unknown) => void,
-  { resources }: { resources: DisposableStack },
+  { resources, onReady }: { resources: DisposableStack; onReady?(run: string): void },
 ): (run: string) => void {
   const alarm = new Alarm(() => {
     try {
-      restore();
+      restore(true);
     } catch (error) {
       failed(error);
     }
   });
-  function changed(run: string): void {
-    const due = resume(journal, run);
+  function changed(run: string, fromAlarm = false): void {
+    const { due, hasWorkToSend } = resume(journal, run);
     if (due !== undefined) {
       alarm.within(Math.min(MAX_DELAY, Math.max(0, due - Date.now())));
     }
+    if (fromAlarm && hasWorkToSend) {
+      onReady?.(run);
+    }
   }
-  function restore(): void {
+  function restore(fromAlarm = false): void {
     for (const run of journal.unfinished()) {
       if (!(run.startsWith("batch:") || run.startsWith("child:"))) {
-        changed(run);
+        changed(run, fromAlarm);
       }
     }
   }
   resources.defer(() => alarm.stop());
-  restore();
-  return changed;
+  restore(false);
+  return (run: string): void => changed(run, false);
 }
 
 export { programWakes };

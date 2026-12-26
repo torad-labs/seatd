@@ -3,16 +3,47 @@ import type { EndpointCapability, ServiceCapability } from "@seatd/workflow/capa
 import { canonicalWorkspacePath } from "../adapters/host-files/confined-path.adapter.ts";
 import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
 import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { deterministicUuidV4 } from "./cluster-order.policy.ts";
-import { endpointChecker, openEndpoint, type Spec } from "./endpoint.adapter.ts";
+import { capLaunchKey, deterministicUuidV4 } from "./cluster-order.policy.ts";
+import { endpointChecker, openEndpoint, retireEndpoint, type Spec } from "./endpoint.adapter.ts";
 import { acquireExclusiveLease, verifyAndRenewLease } from "./lease-fence.adapter.ts";
-import type { CapabilityLive, LeaseFenceRecord, Lifetime } from "./lifetime.types.ts";
+import type { CapabilityLive, IsolateLive, LeaseFenceRecord, Lifetime } from "./lifetime.types.ts";
 import type { Binding, Receipt, Request } from "./reactions.policy.ts";
 import type { Checker } from "./reactions.service.ts";
 import type { ServicePool } from "./service-pool.service.ts";
 import { openTerminalEndpoint, retireTerminalEndpoint } from "./terminal-endpoint.adapter.ts";
+import { digest } from "./values.policy.ts";
 
 const MIN_LEASE_TTL_MS = 1000;
+const serviceGates = new Map<string, Promise<void>>();
+
+/** Serializes open and retire operations per service ID so concurrent runs never race. */
+async function withServiceGate<T>(serviceId: string, fn: () => Promise<T>): Promise<T> {
+  const previous = serviceGates.get(serviceId) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const chained = previous.then(() => gate);
+  serviceGates.set(serviceId, chained);
+  await previous;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (serviceGates.get(serviceId) === chained) {
+      serviceGates.delete(serviceId);
+    }
+  }
+}
+
+function serviceEndpointDigest(cap: ServiceCapability): string {
+  return digest([
+    cap.revision,
+    JSON.stringify(cap.endpoint?.template ?? null),
+    JSON.stringify(cap.endpoint?.catalog ?? null),
+    JSON.stringify(cap.actions),
+  ]);
+}
 
 interface ClusterRuntimeContext {
   readonly root: string;
@@ -39,12 +70,16 @@ function serviceEndpointSpecFor(
 }
 
 /**
- * Computes the canonical attempt-lease environment ID from the real filesystem path alone
- * (never including `cap.id`), so two programs naming the same workspace contend on the same lease.
+ * Computes the canonical workspace path and attempt-lease environment ID from the real filesystem path alone
+ * (never including `cap.id`), so two programs naming the same workspace contend on the same lock/lease.
  */
+function canonicalWorkspace(cwd: string): { readonly workspacePath: string; readonly environmentId: string } {
+  const workspacePath = canonicalWorkspacePath(normalizeAbsolutePath(cwd));
+  return { workspacePath, environmentId: deterministicUuidV4(["workspace", workspacePath]) };
+}
+
 function canonicalEnvironmentId(cwd: string): string {
-  const normalized = normalizeAbsolutePath(cwd);
-  return deterministicUuidV4(["workspace", canonicalWorkspacePath(normalized)]);
+  return canonicalWorkspace(cwd).environmentId;
 }
 
 async function openServiceCap(
@@ -57,22 +92,31 @@ async function openServiceCap(
     throw new Error(`Shared service ${cap.id} requires a bound endpoint`);
   }
   const ticketLive = await ctx.servicePool.acquire(row.run, cap, { signal: ctx.signal, deadline });
-  let saved = ctx.rows.readServiceEndpoint(cap.id);
-  if (saved === undefined) {
-    const key = crypto.randomUUID();
+  const expectedDigest = serviceEndpointDigest(cap);
+  const saved = await withServiceGate(cap.id, async () => {
     try {
+      const existing = ctx.rows.readServiceEndpoint(cap.id);
+      if (existing !== undefined) {
+        if (existing.endpointDigest !== undefined && existing.endpointDigest !== expectedDigest) {
+          throw new Error(
+            `Shared service ${cap.id} is already bound to a different endpoint revision or argv`,
+          );
+        }
+        return existing;
+      }
+      const key = crypto.randomUUID();
       const endpointLive = await openEndpoint(
         ctx.root,
         serviceEndpointSpecFor(cap, { run: `service:${cap.id}`, key, deadline }),
         ctx.signal,
       );
-      ctx.rows.saveServiceEndpoint(cap.id, key, endpointLive);
-      saved = { key, live: endpointLive };
+      ctx.rows.saveServiceEndpoint(cap.id, key, endpointLive, expectedDigest);
+      return { key, live: endpointLive, endpointDigest: expectedDigest };
     } catch (error) {
       ctx.servicePool.release(cap.id, row.run, cap.capacity);
       throw error;
     }
-  }
+  });
   return {
     live: {
       ...ticketLive,
@@ -80,6 +124,30 @@ async function openServiceCap(
       endpointLive: saved.live,
     },
   };
+}
+
+async function retireServiceCap(
+  ctx: ClusterRuntimeContext,
+  row: Lifetime,
+  cap: ServiceCapability,
+): Promise<void> {
+  await withServiceGate(cap.id, async () => {
+    ctx.servicePool.release(cap.id, row.run, cap.capacity);
+    const saved = ctx.rows.readServiceEndpoint(cap.id);
+    if (
+      ctx.servicePool.activeRuns(cap.id).length === 0 &&
+      cap.endpoint !== undefined &&
+      saved !== undefined
+    ) {
+      const cleanupDeadline = Date.now() + cap.endpoint.cleanupMs;
+      await retireEndpoint(
+        ctx.root,
+        serviceEndpointSpecFor(cap, { run: `service:${cap.id}`, key: saved.key, deadline: cleanupDeadline }),
+        ctx.signal,
+      );
+      ctx.rows.deleteServiceEndpoint(cap.id);
+    }
+  });
 }
 
 async function serviceCheckerFor(
@@ -183,12 +251,31 @@ async function openTerminalWithLease(
   }
 }
 
+function isolateLiveOf(row: Lifetime, cap: EndpointCapability, profile: string): IsolateLive {
+  const launchKey = capLaunchKey(row.key, cap.id);
+  return {
+    kind: "isolate",
+    launchKey,
+    profile,
+    epoch: row.activeEpoch ?? 1,
+    binding: {
+      launch: launchKey,
+      realm: { run: row.run, id: cap.id, revision: 1 },
+      child: cap.id,
+      generation: 1,
+    },
+  };
+}
+
 export type { ClusterRuntimeContext };
 export {
   acquireLeaseIfExclusive,
   canonicalEnvironmentId,
+  canonicalWorkspace,
+  isolateLiveOf,
   openServiceCap,
   openTerminalWithLease,
+  retireServiceCap,
   serviceCheckerFor,
   serviceEndpointSpecFor,
 };

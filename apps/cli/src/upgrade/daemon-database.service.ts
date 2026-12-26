@@ -142,13 +142,19 @@ async function databaseNow(
       if (slash >= 0) {
         workflowsPath = `${dbPath.slice(0, slash)}/workflows.sqlite`;
       }
-      const runs = await activeLegacyWorkflowsAt(workflowsPath);
-      return { path: workflowsPath, runs };
+      const state = await activeLegacyWorkflowsAt(workflowsPath);
+      return { path: workflowsPath, state };
     }),
   );
-  const active = workflowChecks.find((entry) => entry.runs.length > 0);
-  if (active !== undefined) {
-    return { ...decided, activeWorkflows: active };
+  const blocked = workflowChecks.find((entry) => entry.state.kind !== "none");
+  if (blocked !== undefined && blocked.state.kind === "active") {
+    return { ...decided, activeWorkflows: { path: blocked.path, runs: blocked.state.runs } };
+  }
+  if (blocked !== undefined && blocked.state.kind === "unreadable") {
+    return {
+      ...decided,
+      activeWorkflows: { path: blocked.path, runs: [], unreadableReason: blocked.state.reason },
+    };
   }
   return decided;
 }

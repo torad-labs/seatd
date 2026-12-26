@@ -7,12 +7,15 @@ import { fenceDrainedInPlace, fenced } from "../adapters/sqlite/drain.sqlite.ts"
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
-import { canonicalEnvironmentId } from "../run/cluster-service.service.ts";
+import { fenceSupersededEpoch } from "../run/cluster-lifecycle.service.ts";
+import { canonicalEnvironmentId, canonicalWorkspace } from "../run/cluster-service.service.ts";
+import { isFinalizerSuccessOutcome } from "../run/finalizer-drain.service.ts";
 import { isolateChecker, revokeIsolateScope } from "../run/isolate-endpoint.adapter.ts";
 
 const TIMEOUT_MS = 60_000;
 const CHECKER_DEADLINE_MS = 5000;
 const CLEANUP_MS = 1000;
+const EXPECTED_EPOCH_AFTER_TWO_SCOPES = 4;
 
 function buildStreamPlan(): {
   readonly plan: ReturnType<typeof compileProgram>;
@@ -189,4 +192,99 @@ test("drained store fences in place, canonicalEnvironmentId resolves symlinks, a
   revokeIsolateScope(scopeKey, rows.broker, 1);
   expect(epoch1.current()).toBeUndefined();
   expect(epoch2.current()).toBeDefined();
+});
+
+test("workspace_locks enforces path overlap, quarantines dirty runs, and resets via resetWorkspaceLock", () => {
+  using store = new WorkflowStore(":memory:");
+  const rows = new Endpoints(store);
+  using dir = replayDirectory();
+  const subDir = `${dir.path}/nested`;
+  Bun.spawnSync(["mkdir", "-p", subDir]);
+  const parent = canonicalWorkspace(dir.path);
+  const nested = canonicalWorkspace(subDir);
+
+  rows.acquireWorkspaceLock(parent.environmentId, parent.workspacePath, "run-1", "world");
+  expect(() =>
+    rows.acquireWorkspaceLock(parent.environmentId, parent.workspacePath, "run-2", "term"),
+  ).toThrow("already locked by run run-1");
+  expect(() =>
+    rows.acquireWorkspaceLock(nested.environmentId, nested.workspacePath, "run-2", "term"),
+  ).toThrow("already locked by run run-1");
+  expect(() => rows.resetWorkspaceLock(parent.environmentId)).toThrow("currently locked");
+
+  rows.releaseWorkspaceLock(parent.environmentId, "run-1", false);
+  expect(() =>
+    rows.acquireWorkspaceLock(parent.environmentId, parent.workspacePath, "run-2", "world"),
+  ).toThrow("resetWorkspace");
+  expect(rows.resetWorkspaceLock(parent.environmentId)).toBe(true);
+  rows.acquireWorkspaceLock(parent.environmentId, parent.workspacePath, "run-2", "world");
+  rows.releaseWorkspaceLock(parent.environmentId, "run-2", true);
+});
+
+test("isFinalizerSuccessOutcome rejects turn.failed and custom failure outcomes", () => {
+  expect(isFinalizerSuccessOutcome("check.passed")).toBe(true);
+  expect(isFinalizerSuccessOutcome("terminal.exited")).toBe(true);
+  expect(isFinalizerSuccessOutcome("turn.completed")).toBe(true);
+  expect(isFinalizerSuccessOutcome("cleanup.ok")).toBe(true);
+  expect(isFinalizerSuccessOutcome("turn.failed")).toBe(false);
+  expect(isFinalizerSuccessOutcome("terminal.failed")).toBe(false);
+  expect(isFinalizerSuccessOutcome("cleanup.failed")).toBe(false);
+  expect(isFinalizerSuccessOutcome("world.broken")).toBe(false);
+});
+
+test("fenceSupersededEpoch advances across two keyed scopes and preserves stable binding generation", () => {
+  using store = new WorkflowStore(":memory:");
+  const rows = new Endpoints(store);
+  const isoEndpoint = {
+    template: {
+      id: "builder",
+      cwd: "/tmp",
+      workspace: "isolated" as const,
+      argv: ["/bin/true"],
+      adapter: "isolate",
+    },
+    catalog: { adapter: "isolate", revision: "1" },
+    actions: ["build"],
+    cleanupMs: CLEANUP_MS,
+    confinement: { provider: "isolate" as const, profile: "test", hasBrokerFd: true },
+  };
+  const { plan } = buildStreamPlan();
+  const baseBinding = {
+    launch: "k1",
+    realm: { run: "r1", id: "builder", revision: 1 },
+    child: "builder",
+    generation: 1,
+  };
+  const builderCap = cap.endpoint("builder", { kind: "pipe-tool", mode: "exclusive", endpoint: isoEndpoint });
+  const row = {
+    run: "r1",
+    key: "k1",
+    plan: { ...plan, endpoint: isoEndpoint, caps: [builderCap] },
+    subject: "s",
+    started: 1,
+    activeEpoch: 3,
+    capLives: {
+      builder: { kind: "isolate" as const, launchKey: "k1", profile: "test", epoch: 3, binding: baseBinding },
+    },
+  };
+  const cut = {
+    phase: "waiting" as const,
+    event: "program.started",
+    state: {},
+    values: {},
+    cause: 1,
+    remaining: 1,
+    deadline: Date.now() + TIMEOUT_MS,
+    keyedScopes: {
+      scopeA: { key: "a3", epoch: 3, supersededKeys: [] },
+      scopeB: { key: "b2", epoch: 2, supersededKeys: [] },
+    },
+  };
+  const fencedResult = fenceSupersededEpoch(rows.broker, row, cut);
+  expect(fencedResult.epoch).toBe(EXPECTED_EPOCH_AFTER_TWO_SCOPES);
+  expect(fencedResult.capLives?.builder).toMatchObject({
+    kind: "isolate",
+    epoch: EXPECTED_EPOCH_AFTER_TWO_SCOPES,
+    binding: { generation: 1 },
+  });
 });

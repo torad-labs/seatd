@@ -5,13 +5,15 @@ import {
   readAttemptLeaseReply,
 } from "@seatd/protocol/attempt-leases";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
-import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { withDaemon } from "./daemon-connection.adapter.ts";
 import { checkTime, type Limit } from "./endpoint-wait.adapter.ts";
 import type { LeaseFenceRecord } from "./lifetime.types.ts";
 
 const SEAT_GENERATION_RE = /^seat_[0-9]+$/u;
 const RENEW_WINDOW_MS = Math.floor(ATTEMPT_LEASE_MAX_TTL_MS / 2);
+const LEASE_RENEW_DIVISOR = 3;
+const LEASE_RENEW_INTERVAL_MS = Math.floor(ATTEMPT_LEASE_MAX_TTL_MS / LEASE_RENEW_DIVISOR);
 
 interface AcquireLeaseOptions {
   readonly seat: string;
@@ -97,7 +99,9 @@ async function acquireExclusiveLease(
     root,
     async (client) => {
       if (!client.hasCapability(ATTEMPT_LEASES_CAPABILITY)) {
-        return;
+        throw new Error(
+          `Daemon does not advertise ${ATTEMPT_LEASES_CAPABILITY}; exclusive mode requires attempt-leases support`,
+        );
       }
       const reply = await client.call(ATTEMPT_LEASES_VERB, {
         args: {
@@ -184,52 +188,6 @@ async function releaseExclusiveLease(
   );
 }
 
-function checkAvailabilityEntry(
-  entry: JsonValue,
-  environmentId: string,
-  owner: { readonly runId: string; readonly episodeId: string },
-): void {
-  if (!isJsonObjectValue(entry) || entry.environmentId !== environmentId) {
-    return;
-  }
-  if (entry.state === "quarantined") {
-    throw new Error(`Exclusive environment ${environmentId} is quarantined and requires reset`);
-  }
-  if (entry.state === "leased" && (entry.runId !== owner.runId || entry.episodeId !== owner.episodeId)) {
-    throw new Error(`Exclusive environment ${environmentId} is already leased by another run`);
-  }
-}
-
-/** Verifies `environmentId` is neither leased by another run nor quarantined before launching. */
-async function assertEnvironmentAvailable(
-  root: string,
-  environmentId: string,
-  options: { readonly runId: string; readonly episodeId: string; readonly limit?: Limit },
-): Promise<void> {
-  if (options.limit !== undefined) {
-    checkTime(options.limit);
-  }
-  await withDaemon(
-    root,
-    async (client) => {
-      if (!client.hasCapability(ATTEMPT_LEASES_CAPABILITY)) {
-        return;
-      }
-      const inspected = await client.call(ATTEMPT_LEASES_VERB, {
-        args: { action: "inspect", environmentId },
-        read: readAttemptLeaseReply,
-      });
-      if (!(inspected.ok && Array.isArray(inspected.value.environments))) {
-        throw new Error(`Unable to verify exclusive environment availability for ${environmentId}`);
-      }
-      for (const entry of inspected.value.environments) {
-        checkAvailabilityEntry(entry, environmentId, options);
-      }
-    },
-    options.limit,
-  );
-}
-
 /** Verifies a persisted exclusive lease is still active and renews it within the renewal window. */
 async function verifyAndRenewLease(
   root: string,
@@ -243,7 +201,9 @@ async function verifyAndRenewLease(
     root,
     async (client) => {
       if (!client.hasCapability(ATTEMPT_LEASES_CAPABILITY)) {
-        return;
+        throw new Error(
+          `Daemon does not advertise ${ATTEMPT_LEASES_CAPABILITY}; exclusive mode requires attempt-leases support`,
+        );
       }
       const inspected = await client.call(ATTEMPT_LEASES_VERB, {
         args: { action: "inspect", environmentId: lease.environmentId },
@@ -293,4 +253,4 @@ async function verifyAndRenewLease(
 }
 
 export type { AcquireLeaseOptions, ReleaseLeaseOptions };
-export { acquireExclusiveLease, assertEnvironmentAvailable, releaseExclusiveLease, verifyAndRenewLease };
+export { acquireExclusiveLease, LEASE_RENEW_INTERVAL_MS, releaseExclusiveLease, verifyAndRenewLease };
