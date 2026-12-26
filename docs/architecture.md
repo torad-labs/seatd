@@ -852,6 +852,23 @@ reading again.
 | Workspace viewer, layout | Nothing: the daemon publishes no workspace change | `workspaceGet` every 5 s while the stream is live, every second without it; a closed connection is reopened on the same tick | Another client's layout edit has no event; the viewer's own edits apply from their reply at once |
 | Browser page (`apps/web/src/browser/browser-session.service.ts`) | Nothing but the attach streams of the panes it shows | `list`, the workspaces, and the `status` of each pane shown, every 5 s and when it connects | A program that [changed scope](#a-program-that-changes-scope) has no event: the daemon stores nothing of it and learns it by asking the host when a seat is read. Nor has a renamed or removed seat, or an edited workspace. `subscribe-events` would tell the page only of a seat's start, activity and exit, and the page would still need this clock for the rest |
 
+### Launcher control
+
+The listener records the original Unix connector separately from the token principal. On Linux a socket pidfd
+pins a life during the process-table read; a PID alone is explicitly weaker evidence. On macOS the connector's
+audit token is compared with the current process's PID version. Passing a socket does not change its connector.
+
+The stock launcher negotiates a private channel in the token exchange. Its initial random key stays out of the
+child's environment and arguments. A new socket receives a new challenge. Registration, input, process reports
+and metering authenticate the verb, complete arguments, generation and increasing serial with AES-GCM. The reply
+is encrypted with a separate reply context. The daemon saves the binding before returning the plan. Reconnection
+uses the original launch key even if the connection presents another credential. The seat token still identifies
+the seat; it cannot substitute for the key. The registration, polling and final-report connections share no counters.
+
+An older client retains legacy wire behavior for unprotected seats. It cannot adopt or control a protected seat.
+The database now contains private launch material: protect it and its backups like the daemon's token files.
+This mechanism does not isolate mutually hostile programs sharing an OS account.
+
 ## A program that changes scope
 
 On Linux a seat's program starts in the seat's own systemd scope, and it may leave that scope while it runs:

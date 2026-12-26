@@ -192,6 +192,9 @@ export interface ConnectionSteering {
  * services beside this file run, and every one of them reads and writes this one record.
  */
 export interface ConnectionContext extends ServerConnectionDeps {
+  launcherSerial?: number;
+  launcherKey?: string;
+  launcherChallenge?: string | undefined;
   readonly control: ConnectionControl;
   readonly steer: ConnectionSteering;
   readonly decoder: FrameDecoder;

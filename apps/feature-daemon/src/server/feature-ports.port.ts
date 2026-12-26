@@ -1,3 +1,4 @@
+import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { Delivery } from "@seatd/host/process-signals.port";
 import type { DaemonBuilds } from "@seatd/protocol/verb-builds";
 import type { VerbArgumentMap, VerbName, WaitingVerbName } from "@seatd/protocol/verb-set.types";
@@ -66,6 +67,7 @@ import type { WorkspacesService } from "#features/workspaces/workspaces.service.
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
+import type { LauncherRepository } from "#kernel/launcher.repository.ts";
 import type { Principal } from "#kernel/principal.ts";
 import type { Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
@@ -337,6 +339,7 @@ export type ServerVerbContext = VerbContext<FeatureServices>;
 
 /** What the server takes: the feature services, the record of core verbs, and the extensions it runs. */
 export interface FeaturePorts extends FeatureServices {
+  readonly launchControl?: { readonly bindings: LauncherRepository; readonly facts: ProcessFacts };
   readonly verbs: CoreVerbHandlers;
   /** The extensions the daemon was configured to run, each serving its own verbs. */
   readonly extensions: readonly VerbExtension[];

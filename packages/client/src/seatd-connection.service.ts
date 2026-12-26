@@ -90,8 +90,12 @@ async function presentToken(
   state: ConnectionState,
   socket: SocketTransport,
   token: string,
+  launcherKey: string | undefined,
 ): Promise<Result<Greeting, ClientFailure>> {
-  const tokenReply = await exchange(state, buildTokenFrame(token));
+  const tokenReply = await exchange(state, {
+    ...buildTokenFrame(token),
+    ...(launcherKey !== undefined && { launcherKey }),
+  });
   if (!tokenReply.ok) {
     return err(tokenReply.error);
   }
@@ -128,7 +132,7 @@ async function handshake(
     opened.value.close();
     return err(state.failure);
   }
-  return presentToken(state, opened.value, options.token);
+  return presentToken(state, opened.value, options.token, options.launcherKey);
 }
 
 /** The handshake, held to its time: a daemon that does not answer in time is a transport failure. */
@@ -209,6 +213,7 @@ export interface VerbRead<Value> {
 
 /** What the daemon is asked for at connect time: where it listens, the token, and how long each wait may take. */
 export interface ConnectionOptions {
+  readonly launcherKey?: string | undefined;
   readonly socketPath: string;
   readonly token: string;
   readonly handshakeTimeoutMs: number;

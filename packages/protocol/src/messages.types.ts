@@ -139,6 +139,7 @@ export type InboundMessage =
  * heard of, and dropping it would hide from the caller what the daemon just offered.
  */
 export interface HelloMessage {
+  readonly launcherChallenge?: string;
   readonly isAuthenticated: true;
   readonly protocolVersion: ProtocolVersion;
   readonly capabilities: readonly string[];

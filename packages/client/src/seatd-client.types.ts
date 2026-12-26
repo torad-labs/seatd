@@ -53,6 +53,7 @@ export interface LocalViewport {
 export type ClientEvent = SeatEventMessage & { readonly localViewport?: LocalViewport };
 
 export interface SeatdClientOptions {
+  readonly launcherKey?: string | undefined;
   /** The daemon's unix socket. */
   readonly socketPath: string;
   /** 64 hex characters. The first frame on the connection, and the only authentication there is. */

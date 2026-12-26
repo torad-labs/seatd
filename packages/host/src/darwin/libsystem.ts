@@ -23,9 +23,15 @@ const PROC_LISTPIDS = "proc_listpids";
 const MACH_TIMEBASE_INFO = "mach_timebase_info";
 const PROC_PID_RUSAGE = "proc_pid_rusage";
 /** `<sys/fcntl.h>`: flush the drive's cache to its media, which fsync(2) on macOS does not ask for. */
+const TOKEN_WORDS = 8;
+const LOCAL_PEERTOKEN = 6;
 const F_FULLFSYNC = 51;
 
 const LIBSYSTEM_SYMBOLS = {
+  getsockopt: {
+    args: [FFIType.i32, FFIType.i32, FFIType.i32, FFIType.ptr, FFIType.ptr],
+    returns: FFIType.i32,
+  },
   /** `unsigned alarm(unsigned seconds)`: one pending alarm per process; 0 cancels it. */
   alarm: { args: [FFIType.u32], returns: FFIType.u32 },
   /** `int sysctlbyname(const char *name, void *old, size_t *oldlen, void *new, size_t newlen)`. */
@@ -254,4 +260,17 @@ export function keventRead(
     return err(errno());
   }
   return ok(count);
+}
+
+/** SOL_LOCAL, LOCAL_PEERTOKEN: the connecting task's audit_token_t. */
+export function peerToken(fd: number): Uint32Array | undefined {
+  const token = new Uint32Array(TOKEN_WORDS);
+  const length = new Uint32Array([token.byteLength]);
+  if (
+    symbols().getsockopt(fd, 0, LOCAL_PEERTOKEN, ptr(token), ptr(length)) !== 0 ||
+    length[0] !== token.byteLength
+  ) {
+    return undefined;
+  }
+  return token;
 }

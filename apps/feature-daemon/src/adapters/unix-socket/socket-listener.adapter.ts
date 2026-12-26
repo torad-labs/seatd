@@ -1,3 +1,4 @@
+import type { InspectPeer, SocketPeer } from "@seatd/host/socket-peer.port";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type {
   ConnectionHooks,
@@ -26,8 +27,15 @@ function readMessage(error: unknown): string {
 type OpenPeer = Bun.Socket<undefined>;
 type ListenRequest = Parameters<SocketListener["listen"]>[0];
 
-function transportOf(peer: OpenPeer, socketPath: string): Transport {
+function transportOf(peer: OpenPeer, socketPath: string, inspector?: InspectPeer): Transport {
+  const inspect = (): SocketPeer => {
+    if (inspector === undefined || !("fd" in peer) || typeof peer.fd !== "number" || peer.fd < 0) {
+      return { kind: "unknown" };
+    }
+    return inspector(peer.fd);
+  };
   return {
+    ...(inspector !== undefined && { connector: inspect(), inspect, challenge: crypto.randomUUID() }),
     write: (bytes: Uint8Array): number => {
       const taken = peer.write(bytes);
       if (taken < 0) {
@@ -45,7 +53,7 @@ function transportOf(peer: OpenPeer, socketPath: string): Transport {
 }
 
 /** Bun's callbacks for one listener, each peer's hooks held in a table private to the listener. */
-function socketHandlers(request: ListenRequest): Bun.SocketHandler<undefined> {
+function socketHandlers(request: ListenRequest, inspector?: InspectPeer): Bun.SocketHandler<undefined> {
   const hooksByPeer = new Map<OpenPeer, ConnectionHooks>();
   const closingDuringOpen = new Map<OpenPeer, () => void>();
   return {
@@ -54,7 +62,7 @@ function socketHandlers(request: ListenRequest): Bun.SocketHandler<undefined> {
       closingDuringOpen.set(peer, () => {
         isClosedInOpen = true;
       });
-      const hooks = request.handler.opened(transportOf(peer, request.socketPath));
+      const hooks = request.handler.opened(transportOf(peer, request.socketPath, inspector));
       closingDuringOpen.delete(peer);
       if (isClosedInOpen) {
         hooks.closed();
@@ -118,6 +126,7 @@ function stopBound(bound: { stop(): void }): Promise<void> {
  * the listen, since an unsealed daemon socket is wider authority than the root folder promises.
  */
 interface UnixSocketListenerOptions {
+  readonly inspect?: InspectPeer;
   seal?(socketPath: string): Result<void, ListenRefusal>;
 }
 
@@ -127,7 +136,7 @@ function bind(
 ): Result<RunningListener, ListenRefusal> {
   let bound: { stop(): void };
   try {
-    bound = Bun.listen({ unix: request.socketPath, socket: socketHandlers(request) });
+    bound = Bun.listen({ unix: request.socketPath, socket: socketHandlers(request, options.inspect) });
   } catch (error) {
     return err({ reason: `cannot listen on ${request.socketPath}: ${readMessage(error)}` });
   }

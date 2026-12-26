@@ -5,6 +5,7 @@ import { createDeliveryRepositorySqlite } from "#adapters/sqlite/delivery.sqlite
 import { createDoneRepositorySqlite } from "#adapters/sqlite/done.sqlite.ts";
 import { createEpisodeRepositorySqlite } from "#adapters/sqlite/episode.sqlite.ts";
 import { createJournalRepositorySqlite } from "#adapters/sqlite/journal.sqlite.ts";
+import { sqliteLaunchers } from "#adapters/sqlite/launcher.sqlite.ts";
 import { sqliteResources } from "#adapters/sqlite/seat-isolation.sqlite.ts";
 import { createSeatNameRepositorySqlite } from "#adapters/sqlite/seat-name.sqlite.ts";
 import { createSeatRecoveryRepositorySqlite } from "#adapters/sqlite/seat-recovery.sqlite.ts";
@@ -40,6 +41,7 @@ import type { WorkspaceRepository } from "#features/workspaces/workspace.reposit
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import { createJournalRepositoryMemory } from "#kernel/journal.repository.memory.ts";
 import type { JournalRepository } from "#kernel/journal.repository.ts";
+import type { LauncherBinding, LauncherRepository } from "#kernel/launcher.repository.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import { adoptStep } from "./disposal-steps.ts";
 
@@ -84,7 +86,14 @@ function memoryStorage(now: () => number): Storage {
   const seatNames = createSeatNameRepositoryMemory();
   const resources = memoryResources();
   const results = createDoneRepositoryMemory();
+  const launchers = new Map<string, LauncherBinding>();
   return {
+    launchers: {
+      get: (seat: string): LauncherBinding | undefined => launchers.get(seat),
+      put: (binding: LauncherBinding): void => {
+        launchers.set(binding.seat, binding);
+      },
+    },
     sessionBindings: createSessionBindingRepositoryMemory(),
     journal,
     runs: capturingRun(createDaemonRunRepositoryMemory(), run),
@@ -110,6 +119,7 @@ function sqliteStorage(seatd: SeatdDatabase, options: Pick<StorageOptions, "now"
   const { now, logger } = options;
   const run: StartedRun = { id: undefined };
   return {
+    launchers: sqliteLaunchers(seatd.database),
     sessionBindings: createSessionBindingRepositorySqlite(seatd.database),
     journal: createJournalRepositorySqlite({ database: seatd.database, now }),
     runs: capturingRun(createDaemonRunRepositorySqlite({ database: seatd.database }), run),
@@ -133,6 +143,7 @@ function sqliteStorage(seatd: SeatdDatabase, options: Pick<StorageOptions, "now"
 
 /** The repositories over one storage choice, built together so no graph mixes the two. */
 export interface Storage {
+  readonly launchers: LauncherRepository;
   readonly sessionBindings: SessionBindingRepository;
   readonly workspaces: WorkspaceRepository;
   readonly journal: JournalRepository;
