@@ -150,7 +150,10 @@ async function advanceSingle(
 
 function isExclusiveSharedSingle(row: Lifetime, endpoint: Spec["endpoint"]): boolean {
   return (
-    endpoint.template.workspace === "shared" && row.ticket === undefined && !row.run.startsWith("child:")
+    endpoint.template.workspace === "shared" &&
+    row.ticket === undefined &&
+    !row.run.startsWith("child:") &&
+    !row.run.startsWith("batch:")
   );
 }
 
