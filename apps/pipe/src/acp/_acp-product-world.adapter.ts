@@ -1,4 +1,5 @@
 import { agysIn, agysStartedIn, type FakeAgy, layFakeAgy } from "./_acp-fake-agy-control.adapter.ts";
+import type { FakeAgyPlan } from "./_acp-fake-agy-wire.adapter.ts";
 import { isPidAlive, ownGroup } from "./_acp-job-probe.adapter.ts";
 import { type End, own, ownFolder } from "./_acp-owned-processes.ts";
 import { type LaunchOptions, launchOf } from "./_acp-product-argv.ts";
@@ -69,6 +70,8 @@ const NAME_LENGTH = 8;
 interface WorldOptions extends LaunchOptions {
   /** A tree an earlier world of the same test left, to start a second launcher in (a restart). */
   readonly root?: string;
+  /** What `agy` does by itself in a new tree; a turn stays open until the test ends it when left out. */
+  readonly plan?: FakeAgyPlan;
 }
 
 /** A `claude` that must never run: the launcher stands in for it, and a run of it is a failure the test can see. */
@@ -76,7 +79,7 @@ function standInScript(root: string): string {
   return ["#!/bin/sh", `echo run >> '${root}/claude-was-run'`, "exit 97", ""].join("\n");
 }
 
-async function layTree(root: string): Promise<void> {
+async function layTree(root: string, plan: FakeAgyPlan): Promise<void> {
   const folders = ["home", "run", "config", "state", "tmp", "bin", "project", "jobs"];
   const made = Bun.spawnSync([
     "/bin/mkdir",
@@ -88,7 +91,7 @@ async function layTree(root: string): Promise<void> {
   if (made.exitCode !== 0) {
     throw new Error(`could not lay the world under ${root}`);
   }
-  await layFakeAgy(root, {});
+  await layFakeAgy(root, plan);
   await Bun.write(`${root}/bin/claude`, standInScript(root));
   await Bun.write(`${root}/lease`, "");
   Bun.spawnSync(["/bin/chmod", "700", `${root}/bin/claude`]);
@@ -161,7 +164,7 @@ async function openWorld(ends: End[], options: WorldOptions = {}): Promise<Produ
   const root = options.root ?? `/tmp/seatd-ap-${crypto.randomUUID().slice(0, NAME_LENGTH)}`;
   if (options.root === undefined) {
     ends.push(ownFolder(root));
-    await layTree(root);
+    await layTree(root, options.plan ?? {});
   }
   const { argv, eventsDir } = await launchOf(pipe, root, options);
   const child = startLauncher(ends, argv, root);

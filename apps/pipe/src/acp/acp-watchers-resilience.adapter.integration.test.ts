@@ -40,6 +40,7 @@ function stubAgy(overrides: {
     readUnreadMessages: () => Promise.resolve([]),
     listTranscriptIds: overrides.listTranscriptIds ?? ((): Promise<readonly string[]> => Promise.resolve([])),
     readFullTranscriptTail: () => Promise.resolve(undefined),
+    retryPasswordStore: () => Promise.resolve(false),
   };
 }
 

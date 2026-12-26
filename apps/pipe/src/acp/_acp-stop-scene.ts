@@ -299,4 +299,5 @@ export {
   stopReply,
   turn,
   turnEnd,
+  userLine,
 };

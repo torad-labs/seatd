@@ -208,6 +208,19 @@ asking, the line's bridge was replaced.
 The daemon uses the target launcher's own Desktop capability for a model change. A missing answer is
 uncertain, not permission to switch again on a different connection.
 
+### Starting agy signed in
+
+`agy` reads its sign-in from the password store. When the store does not answer within 5 seconds, `agy`
+writes `~/.gemini/antigravity-cli/cache/antigravity-keyring-unavailable`, and every `agy` started in the
+next hour skips the store and says that it is signed out (agy 1.6.4). `agy-sign-in.service.ts` is the
+one way the translator starts `agy`: for its models, for a conversation, for each process after it, and
+for an answer aside. When `agy` says that it is signed out and that file is there, the file is removed
+and `agy` started again, four starts in all. The file is left alone otherwise: an `agy` that keeps its
+sign-in in a file runs with it there. A sign-out is believed once `agy` said it twice in a row with no
+file there, since another session may have removed the file in between. The person is then told to sign
+in, or, when the store never answered, that the store may be locked or busy. The next message in the
+same session starts `agy` anew.
+
 ### Recovering an interrupted agy turn
 
 When its backend drops a call, `agy` tries again by itself for some minutes. It then gives the

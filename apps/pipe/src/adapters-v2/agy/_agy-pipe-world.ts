@@ -66,6 +66,7 @@ class AgyWorld {
           queueMicrotask((): void => greet(program, options));
           return program;
         },
+        retryPasswordStore: (): Promise<boolean> => Promise.resolve(false),
         readTranscript: (): Promise<void> => {
           for (const step of this.unread.splice(0)) {
             this.pipe.step(step);

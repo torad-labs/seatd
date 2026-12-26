@@ -10,8 +10,7 @@ import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts"
  * - It asks for the effort the session holds (`currentEffort`), so runtime effort changes survive `agy` reopens, and
  *   for none when the session holds none, not the launch's.
  * - An `agy` that exits or refuses what it is started with fails the open: its dead connection is closed and Desktop
- *   is never shown a session, which would run something other than what was chosen. The person is told why, and asked
- *   to sign in only when `agy` says that it has no account.
+ *   is never shown a session, which would run something other than what was chosen. The person is told why.
  */
 
 interface OpenAttemptOptions {
@@ -81,52 +80,31 @@ test("an open asks agy for the model and effort the session holds, over the laun
   expect(holdingNone.calls).toEqual([{ method: "open", params: { model: "gemini-4-neon" } }]);
 });
 
-const SIGN_IN = "signed in";
-
 const FAILED_OPENS = [
   {
     fate: "refuses the model",
     opened: { answer: { kind: "refused", message: "unsupported model" }, lastWords: "" },
     reason: "unsupported model",
-    isAskedToSignIn: false,
   },
   {
     fate: "dies as it opens, saying nothing",
     opened: { answer: { kind: "ended" }, lastWords: "" },
     reason: "killed or it crashed",
-    isAskedToSignIn: false,
   },
   {
     fate: "dies as it opens, saying why",
     opened: { answer: { kind: "ended" }, lastWords: "disk full" },
     reason: "disk full",
-    isAskedToSignIn: false,
-  },
-  {
-    fate: "waits in vain for a sign-in as it opens",
-    opened: { answer: { kind: "refused", message: "authentication failed or timed out" }, lastWords: "" },
-    reason: "authentication failed or timed out",
-    isAskedToSignIn: true,
-  },
-  {
-    fate: "lists no models for want of an account",
-    opened: {
-      rosterFailure:
-        "agy listed no models: Fetching available models...\nError: Please sign in to view available models. Launch the CLI without arguments to sign in.",
-    },
-    reason: "Please sign in",
-    isAskedToSignIn: true,
   },
   {
     fate: "is killed as it lists its models",
     opened: { rosterFailure: "agy listed no models: agy was killed (SIGKILL)" },
     reason: "killed",
-    isAskedToSignIn: false,
   },
 ] as const;
 
 test("an agy that refuses the model, dies as it opens or lists no models fails the open, is closed, and Desktop is shown no session", async () => {
-  for (const { fate, opened, reason, isAskedToSignIn } of FAILED_OPENS) {
+  for (const { fate, opened, reason } of FAILED_OPENS) {
     const attempt = await openWithFake({ argv: [], currentEffort: "high", ...opened });
     expect(attempt.result.live, fate).toBeUndefined();
     expect(attempt.result.unusableReason, fate).toContain(reason);
@@ -135,6 +113,5 @@ test("an agy that refuses the model, dies as it opens or lists no models fails t
       attempt.emitted.filter((line) => line.type === "system"),
       fate,
     ).toHaveLength(0);
-    expect(attempt.result.unusableReason?.includes(SIGN_IN), fate).toBe(isAskedToSignIn);
   }
 });

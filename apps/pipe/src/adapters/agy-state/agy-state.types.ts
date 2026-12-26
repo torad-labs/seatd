@@ -62,6 +62,8 @@ interface AgyState extends TranscriptSource {
   ruleRealPath(name: AgyRuleName): Promise<string | undefined>;
   readRule(name: AgyRuleName): Promise<RuleFile | undefined>;
   resolveOutside(path: string): Promise<string | undefined>;
+  /** Has the next `agy` read the password store again; false when none had given up on it. */
+  retryPasswordStore(): Promise<boolean>;
 }
 
 interface Files {

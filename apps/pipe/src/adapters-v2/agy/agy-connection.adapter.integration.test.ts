@@ -103,7 +103,9 @@ test("a file the person attached is kept as its kind says, and a kind that would
 
 test("the models agy serves are asked for once, and anew for a caller that wants those it serves now", async () => {
   const { root, binary } = await agyThat(`echo asked >> "$0.log"; echo 'gemini-4-neon'`);
-  const read = agyRosterReader({ binary, env: runtimeEnvOf(root), children, log: (): void => undefined });
+  const { retryPasswordStore } = createTranslatorAgyState(root);
+  const env = runtimeEnvOf(root);
+  const read = agyRosterReader({ binary, env, children, retryPasswordStore, log: (): void => undefined });
   const asked = async (): Promise<number> =>
     (await Bun.file(`${binary}.log`).text()).trim().split("\n").length;
   await Promise.allSettled([read(), read()]);
@@ -114,7 +116,9 @@ test("the models agy serves are asked for once, and anew for a caller that wants
 
 test("an agy killed as it lists its models is said to have been killed", async () => {
   const { root, binary } = await agyThat("echo 'Fetching available models...'; kill -9 $$");
-  const read = agyRosterReader({ binary, env: runtimeEnvOf(root), children, log: (): void => undefined });
+  const { retryPasswordStore } = createTranslatorAgyState(root);
+  const env = runtimeEnvOf(root);
+  const read = agyRosterReader({ binary, env, children, retryPasswordStore, log: (): void => undefined });
   // Not through `.rejects`, which can hang the cases that run beside it (oven-sh/bun#45365); remove when Bun > 1.4.5.
   expect(await read().then(() => "it listed its models", describeError)).toContain(KILLED);
 });
