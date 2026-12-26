@@ -363,6 +363,11 @@ gh run view <run id> --log | bun run test-timings
 
 Refresh them when one shard takes much longer than the others; a stale hint
 unbalances the shards but leaves no test out.
+Each shard summary compares measured file-seconds with the sum of its recorded
+hints and names the time spent in files with no hint. Compare those totals
+across shards of the same platform. They are not elapsed seconds: workers run
+in parallel. If the slowest shard repeatedly has substantial unhinted work,
+refresh from complete runs before adding more runners.
 
 A job's log carries each test's own time as well, and it is attributable: the
 logs show a file's finished tests arriving in `##[group]<file>:` blocks that

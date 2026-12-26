@@ -48,3 +48,23 @@ export function timingsFrom(log: string): { readonly lines: number; readonly tim
   const slowestFirst = [...longest].toSorted(([a, aMs], [b, bMs]) => bMs - aMs || a.localeCompare(b));
   return { lines, timings: { version: 1, files: Object.fromEntries(slowestFirst) } };
 }
+
+/** Compare file-seconds, not elapsed time: two workers run files at once. */
+export function describeHints(times: readonly FileTime[], hints: Timings): string {
+  let measured = 0;
+  let predicted = 0;
+  let missing = 0;
+  for (const { file, seconds } of times) {
+    measured += seconds;
+    const ms = hints.files[file];
+    if (ms === undefined) {
+      missing += seconds;
+    } else {
+      predicted += ms / MS_IN_SECOND;
+    }
+  }
+  return (
+    `file-seconds: ${measured.toFixed(1)} measured, ${predicted.toFixed(1)} hinted, ` +
+    `${missing.toFixed(1)} measured without hints`
+  );
+}
