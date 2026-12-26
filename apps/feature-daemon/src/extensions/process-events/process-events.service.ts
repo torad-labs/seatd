@@ -153,7 +153,12 @@ function createProcessEvents(deps: ProcessEventsDeps): VerbExtension {
       [
         PROCESS_EVENTS_VERB,
         {
-          access: { callers: "everyone", attach: "never" },
+          access: {
+            callers: "everyone",
+            attach: "never",
+            mode: "observe",
+            targetRelations: ["self", "owned-child", "granted"],
+          },
           targetOf: () => undefined,
           parse(args: JsonObject | undefined): Result<ExtensionCall, string> {
             const parsed = parseProcessEvents(args);

@@ -12,6 +12,7 @@ import type { InboundMessage, ResponseFrame } from "./messages.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { type OrUnknown, UNKNOWN_MEMBER } from "./result-field-readers.ts";
 import { readSeatEnd } from "./seat-end.ts";
+import { readRealmRefusal } from "./verb-spec.ts";
 
 /**
  * Reads one reply. `result` may be any JSON value, and is left unchecked here. A refusal's code that is not
@@ -31,14 +32,18 @@ export function readResponseFrame(frame: JsonObject): ParseResult<ResponseFrame>
     }
     const reason = stringOf(frame, "reason") ?? "";
     const ended = readSeatEnd(frame);
+    const realmRefusal = readRealmRefusal(frame);
     let code: OrUnknown<ErrorCode> = UNKNOWN_MEMBER;
     if (isErrorCode(wireError)) {
       code = wireError;
     }
-    if (ended === undefined) {
-      return ok({ ok: false, error: code, reason });
-    }
-    return ok({ ok: false, error: code, reason, ended });
+    return ok({
+      ok: false,
+      error: code,
+      reason,
+      ...(ended !== undefined && { ended }),
+      ...(realmRefusal !== undefined && { realmRefusal }),
+    });
   }
   return malformed("frame is neither a reply nor an event");
 }

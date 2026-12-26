@@ -20,7 +20,13 @@ async function requireManagementPeer(root: string, identity: () => ControlPeer):
   try {
     const result = await managed(link.value, { op: "peerAuthority", ...peer });
     if (!(result.ok && result.value.isAllowed)) {
-      throw new Error("Web management requires an unscoped caller; ask the owner to manage invitations");
+      let suffix = "";
+      if (result.ok && result.value.realmRefusal !== undefined) {
+        suffix = ` ${result.value.realmRefusal.howToGrant}`;
+      }
+      throw new Error(
+        `Web management requires an unscoped caller; ask the owner to manage invitations.${suffix}`,
+      );
     }
     identity();
   } finally {

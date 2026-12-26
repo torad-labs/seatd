@@ -142,7 +142,13 @@ function isSeatUsageGap(usage: SeatUsage): usage is SeatUsageGap {
 
 /** Names no seat it addresses, so an attach principal, which may act only on its own seat, is refused it. */
 const SEAT_USAGE_VERB: VerbSpec<SeatUsageArguments, SeatUsageResult> = {
-  access: { callers: "everyone", attach: "never", web: "control" },
+  access: {
+    callers: "everyone",
+    attach: "never",
+    web: "control",
+    mode: "observe",
+    targetRelations: ["self", "owned-child", "granted"],
+  },
   waits: false,
   targetArgument: undefined,
   capability: SEAT_USAGE_CAPABILITY,

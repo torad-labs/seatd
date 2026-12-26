@@ -113,7 +113,13 @@ export function readSignalChannelResult(result: JsonValue): ParseResult<SignalCh
  * waits for the host to signal it, as `tmux wait-for <channel> && exec ...` does in a pane.
  */
 export const WAIT_FOR_VERB: VerbSpec<WaitForArguments, WaitForResult, true> = {
-  access: { callers: "everyone", attach: "never", web: "control" },
+  access: {
+    callers: "everyone",
+    attach: "never",
+    web: "control",
+    mode: "observe",
+    targetRelations: ["self", "owned-child", "granted"],
+  },
   waits: true,
   targetArgument: undefined,
   capability: WAIT_FOR_CAPABILITY,
@@ -123,7 +129,13 @@ export const WAIT_FOR_VERB: VerbSpec<WaitForArguments, WaitForResult, true> = {
 };
 
 export const SIGNAL_CHANNEL_VERB: VerbSpec<ChannelArguments, SignalChannelResult> = {
-  access: { callers: "everyone", attach: "never", web: "control" },
+  access: {
+    callers: "everyone",
+    attach: "never",
+    web: "control",
+    mode: "shared-service",
+    targetRelations: ["self", "owned-child", "granted"],
+  },
   waits: false,
   targetArgument: undefined,
   capability: WAIT_FOR_CAPABILITY,

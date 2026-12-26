@@ -1,9 +1,12 @@
+import type { ManagedRequest } from "@seatd/protocol/managed-pipes";
 import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
+import type { Principal } from "#kernel/principal.ts";
 import { ok } from "#kernel/result.ts";
 import { formatSeatId, parseSeatId } from "#kernel/seat-id.ts";
 import type { Registration } from "./managed.port.ts";
+import { allowsNumericControl } from "./managed-numeric.service.ts";
 import { observe } from "./managed-observation.service.ts";
-import { type Context, type Reply, refuse } from "./managed-work.service.ts";
+import { type Context, DENIED, type Reply, refuse } from "./managed-work.service.ts";
 import type { ManagedDeps } from "./task-store.port.ts";
 
 /* What a managed session's callers may read of it, its earlier episodes included: nothing here changes a launch. */
@@ -90,4 +93,29 @@ function earlierReceipt({ store, deps }: Context, record: Registration, id: stri
   return null;
 }
 
-export { identify, lineage, lookup };
+function peerAuthority(
+  deps: ManagedDeps,
+  caller: Principal,
+  request: Extract<ManagedRequest, { op: "peerAuthority" }>,
+): Reply {
+  if (caller.kind !== "host") {
+    return DENIED;
+  }
+  if (request.numeric === true) {
+    return ok({ isAllowed: allowsNumericControl(deps) });
+  }
+  if (deps.allowsPeer(request.pid, request.start)) {
+    return ok({ isAllowed: true });
+  }
+  return ok({
+    isAllowed: false,
+    realmRefusal: {
+      heldRealm: `scoped:pid:${request.pid}`,
+      requiredMode: "host",
+      target: "control-socket",
+      howToGrant: "Run this control operation from the owner's Root Realm outside the scoped child.",
+    },
+  });
+}
+
+export { identify, lineage, lookup, peerAuthority };

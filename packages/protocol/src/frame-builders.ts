@@ -68,7 +68,13 @@ export function buildOkFrame(result: JsonValue): JsonObject {
 
 /** A refusal (`server/SocketServer.kt:445-448`). */
 export function buildErrorFrame(failure: WireFailure): JsonObject {
-  return { ok: false, error: failure.code, reason: failure.reason, ...seatEndFields(failure.ended) };
+  return {
+    ok: false,
+    error: failure.code,
+    reason: failure.reason,
+    ...seatEndFields(failure.ended),
+    ...(failure.realmRefusal !== undefined && { realmRefusal: { ...failure.realmRefusal } }),
+  };
 }
 
 /** The reply to the token frame (`server/SocketServer.kt:460-470`). */

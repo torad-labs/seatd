@@ -77,6 +77,53 @@ function isInOwnFolder(path: AbsolutePath, ownFolder: AbsolutePath | undefined):
   return holder === own || holder.startsWith(`${own}/`);
 }
 
+const TRAILING_SLASHES = /\/+$/u;
+
+function joinResolved(real: string, tail: readonly string[]): string {
+  if (tail.length === 0) {
+    return real;
+  }
+  if (real === "/") {
+    return `/${tail.join("/")}`;
+  }
+  return `${real}/${tail.join("/")}`;
+}
+
+function stepParent(cursor: string, tail: string[]): string | undefined {
+  if (cursor === "/") {
+    return undefined;
+  }
+  const slash = cursor.lastIndexOf("/");
+  tail.unshift(cursor.slice(slash + 1));
+  if (slash <= 0) {
+    return "/";
+  }
+  return cursor.slice(0, slash);
+}
+
+/**
+ * Resolves parent-directory symlinks on an absolute POSIX path by resolving the deepest existing
+ * ancestor via `realpathSync` and appending the remaining non-existent leaf segments.
+ */
+export function resolveExistingAncestor(rawPath: string): string | undefined {
+  if (!rawPath.startsWith("/")) {
+    return undefined;
+  }
+  const tail: string[] = [];
+  let cursor: string | undefined = rawPath.replace(TRAILING_SLASHES, "") || "/";
+  while (cursor !== undefined) {
+    try {
+      return joinResolved(realpathSync(cursor), tail);
+    } catch (error) {
+      if (!(error instanceof Error)) {
+        return undefined;
+      }
+      cursor = stepParent(cursor, tail);
+    }
+  }
+  return undefined;
+}
+
 /**
  * The append descriptor and owner-only creation mode require the confined node:fs adapter. `ownFolder` is the
  * daemon's root, which no log may be written into.

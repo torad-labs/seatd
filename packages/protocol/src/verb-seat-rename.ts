@@ -97,7 +97,13 @@ function readSeatRenameResult(result: JsonValue): ParseResult<SeatRenameResult> 
 }
 
 const SEAT_RENAME_VERB: VerbSpec<SeatRenameArguments, SeatRenameResult> = {
-  access: { callers: "everyone", attach: "never", web: "control" },
+  access: {
+    callers: "everyone",
+    attach: "never",
+    web: "control",
+    mode: "exclusive",
+    targetRelations: ["self", "owned-child", "granted"],
+  },
   waits: false,
   targetArgument: "seat",
   capability: SEAT_RENAME_CAPABILITY,

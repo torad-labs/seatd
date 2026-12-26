@@ -14,7 +14,9 @@ export function sqliteLaunchers(database: Database): LauncherRepository {
        OR json_extract(binding, '$.launcherPid') = ?`,
   );
   const scoped = database.query<{ binding: string }, []>(
-    "SELECT binding FROM pipe_launchers WHERE json_extract(binding, '$.managedSource') IS NOT NULL",
+    `SELECT binding FROM pipe_launchers
+    WHERE json_extract(binding, '$.managedSource') IS NOT NULL
+       OR json_extract(binding, '$.realmPolicy') IS NOT NULL`,
   );
   const remove = database.query<unknown, [string]>("DELETE FROM pipe_launchers WHERE seat = ?");
   return {

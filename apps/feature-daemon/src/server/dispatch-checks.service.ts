@@ -6,6 +6,7 @@ import { verbSpecOf } from "@seatd/protocol/verbs";
 import { parseWaitTimeout } from "@seatd/protocol/waits";
 import { invalidSeatNameFailure } from "@seatd/protocol/wire-refusals";
 import type { Principal } from "#kernel/principal.ts";
+import type { CallerRealm } from "#kernel/realm.types.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { FeaturePorts } from "./feature-ports.port.ts";
@@ -54,17 +55,79 @@ function withTarget<Arguments>(
  * shape of a verb outside its reach (15-fleet-commands.md section 3.4). A caller the verb is open
  * to goes on to the parse, which answers `MALFORMED` for bad arguments.
  */
+function stringPropertyOf(value: unknown, key: string): string | undefined {
+  if (typeof value !== "object" || value === null) {
+    return undefined;
+  }
+  for (const [entryKey, entryValue] of Object.entries(value)) {
+    if (entryKey === key && typeof entryValue === "string") {
+      return entryValue;
+    }
+  }
+  return undefined;
+}
+
+function outputPathOf(args: unknown): string | undefined {
+  return stringPropertyOf(args, "outputLog") ?? stringPropertyOf(args, "path");
+}
+
+function partitionOf(args: unknown): string | undefined {
+  return (
+    stringPropertyOf(args, "group") ??
+    stringPropertyOf(args, "workspace") ??
+    stringPropertyOf(args, "workspaceId") ??
+    stringPropertyOf(args, "name")
+  );
+}
+
+function resolvedRealmContext(
+  features: FeaturePorts,
+  realm: CallerRealm | undefined,
+  outputPath: string | undefined,
+): { readonly realm: CallerRealm | undefined; readonly outputPath: string | undefined } {
+  if (realm?.kind !== "scoped" || outputPath === undefined) {
+    return { realm, outputPath };
+  }
+  const resolvePath = features.launchControl?.resolvePath;
+  if (resolvePath === undefined) {
+    return { realm, outputPath };
+  }
+  const resolvedOutput = resolvePath(outputPath) ?? outputPath;
+  const { workspaceDir, ...rest } = realm;
+  let resolvedWorkspace: string | undefined;
+  if (workspaceDir !== undefined) {
+    resolvedWorkspace = resolvePath(workspaceDir);
+  }
+  return {
+    realm: { ...rest, ...(resolvedWorkspace !== undefined && { workspaceDir: resolvedWorkspace }) },
+    outputPath: resolvedOutput,
+  };
+}
+
 function refusalForRawVerb(request: {
   readonly features: FeaturePorts;
   readonly principal: Principal;
+  readonly realm?: CallerRealm | undefined;
   readonly verb: VerbName;
   readonly args: JsonObject | undefined;
 }): WireFailure | undefined {
-  const { features, principal, verb, args } = request;
+  const { features, principal, realm, verb, args } = request;
   const target = reachedSeatOf(features, { verb, seat: targetOf(verb, args ?? {}) });
-  const authorization = features.access.authorize(coreAuthorizationOf({ principal, verb, target }));
+  const resolved = resolvedRealmContext(features, realm, outputPathOf(args));
+  const authorization = features.access.authorize(
+    coreAuthorizationOf({
+      principal,
+      realm: resolved.realm,
+      verb,
+      target,
+      outputPath: resolved.outputPath,
+      partition: partitionOf(args),
+    }),
+  );
   if (authorization.kind === "denied") {
-    return denialFailure(authorization.denial, authorization.reason);
+    return denialFailure(authorization.denial, authorization.reason, {
+      realmRefusal: authorization.realmRefusal,
+    });
   }
   return undefined;
 }
@@ -100,10 +163,11 @@ function isolationRefusalOf(
 function refusalForParsedVerb(request: {
   readonly features: FeaturePorts;
   readonly principal: Principal;
+  readonly realm?: CallerRealm | undefined;
   readonly verb: VerbName;
   readonly parsed: unknown;
 }): WireFailure | undefined {
-  const { features, principal, verb, parsed } = request;
+  const { features, principal, realm, verb, parsed } = request;
   const named = targetOf(verb, parsed);
   if (named === undefined && needsSeatTarget(verb, parsed)) {
     return invalidSeatNameFailure(seatTextOf(verb, parsed));
@@ -113,9 +177,21 @@ function refusalForParsedVerb(request: {
   if (isolation !== undefined) {
     return isolation;
   }
-  const authorization = features.access.authorize(coreAuthorizationOf({ principal, verb, target }));
+  const resolved = resolvedRealmContext(features, realm, outputPathOf(parsed));
+  const authorization = features.access.authorize(
+    coreAuthorizationOf({
+      principal,
+      realm: resolved.realm,
+      verb,
+      target,
+      outputPath: resolved.outputPath,
+      partition: partitionOf(parsed),
+    }),
+  );
   if (authorization.kind === "denied") {
-    return denialFailure(authorization.denial, authorization.reason);
+    return denialFailure(authorization.denial, authorization.reason, {
+      realmRefusal: authorization.realmRefusal,
+    });
   }
   return undefined;
 }
@@ -139,19 +215,28 @@ export type CheckedExtensionCall =
 export function checkExtensionVerb(request: {
   readonly features: FeaturePorts;
   readonly principal: Principal;
+  readonly realm?: CallerRealm | undefined;
   readonly verb: string;
   readonly extensionVerb: ExtensionVerb;
   readonly args: JsonObject | undefined;
 }): Result<CheckedExtensionCall, WireFailure> {
-  const { features, principal, verb, extensionVerb, args } = request;
+  const { features, principal, realm, verb, extensionVerb, args } = request;
+  const resolved = resolvedRealmContext(features, realm, outputPathOf(args));
   const authorization = features.access.authorize({
     principal,
     verb,
     access: extensionVerb.access,
     target: extensionVerb.targetOf(principal, args),
+    ...(resolved.realm !== undefined && { realm: resolved.realm }),
+    ...(resolved.outputPath !== undefined && { outputPath: resolved.outputPath }),
+    ...(partitionOf(args) !== undefined && { partition: partitionOf(args) }),
   });
   if (authorization.kind === "denied") {
-    return err(denialFailure(authorization.denial, authorization.reason));
+    return err(
+      denialFailure(authorization.denial, authorization.reason, {
+        realmRefusal: authorization.realmRefusal,
+      }),
+    );
   }
   const parsed = extensionVerb.parse(args);
   if (!parsed.ok) {
@@ -178,13 +263,14 @@ export function checkExtensionVerb(request: {
 export function parseCoreVerb<Name extends VerbName>(request: {
   readonly features: FeaturePorts;
   readonly principal: Principal;
+  readonly realm?: CallerRealm | undefined;
   readonly verb: Name;
   readonly args: JsonObject | undefined;
 }): Result<VerbArgumentMap[Name], WireFailure> {
-  const { features, principal, verb, args } = request;
+  const { features, principal, realm, verb, args } = request;
   // Authorization runs before the parse, so a caller the verb is closed to hears PRINCIPAL_DENIED
   // whatever its arguments, never the MALFORMED that would teach it their shape.
-  const denial = refusalForRawVerb({ features, principal, verb, args });
+  const denial = refusalForRawVerb({ features, principal, realm, verb, args });
   if (denial !== undefined) {
     return err(denial);
   }
@@ -192,7 +278,7 @@ export function parseCoreVerb<Name extends VerbName>(request: {
   if (!parsed.ok) {
     return err({ code: "MALFORMED", reason: parsed.error.reason });
   }
-  const refusal = refusalForParsedVerb({ features, principal, verb, parsed: parsed.value });
+  const refusal = refusalForParsedVerb({ features, principal, realm, verb, parsed: parsed.value });
   if (refusal !== undefined) {
     return err(refusal);
   }

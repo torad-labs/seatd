@@ -12,7 +12,12 @@ import {
 
 function extensionOf(...names: string[]): VerbExtension {
   const verb: ExtensionVerb = {
-    access: { callers: "everyone", attach: "never" },
+    access: {
+      callers: "everyone",
+      attach: "never",
+      mode: "observe",
+      targetRelations: ["self", "owned-child", "granted"],
+    },
     targetOf: () => undefined,
     parse: () => err("never parsed here"),
   };

@@ -6,6 +6,7 @@ import { DEFAULT_SEAT_KIND, writeSeatClassificationFields } from "@seatd/protoco
 import { writeSeatLaunchSection } from "@seatd/protocol/seat-launch";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type { ActivityState } from "#kernel/activity-record.ts";
+import { isSeatVisibleToRealm } from "#kernel/realm.policy.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { VerbContext } from "#kernel/verb-handler.ts";
 import type { SeatService, SeatSummary } from "./seat.service.ts";
@@ -122,7 +123,7 @@ export interface SeatListPorts {
  */
 export async function runList(context: VerbContext<SeatListPorts>): Promise<VerbReply> {
   const { seats, status, inboxOf } = context.features;
-  const summaries = seats.list();
+  const summaries = seats.list().filter((row) => isSeatVisibleToRealm(context.realm, row.seat));
   const activities = await status.listedActivitiesOf(summaries.map((row) => row.seat));
   const baseRows = summaries.map((row, index) =>
     listRowBaseOf(row, activities[index] ?? NOT_READ, inboxOf?.(row.name)),

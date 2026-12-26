@@ -2,6 +2,7 @@ import type { VerbName } from "@seatd/protocol/verb-set.types";
 import { verbSpecOf } from "@seatd/protocol/verbs";
 import type { AuthorizationRequest } from "#features/access/authorization.types.ts";
 import type { Principal } from "#kernel/principal.ts";
+import type { CallerRealm } from "#kernel/realm.types.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 
 /** Whether a verb names a seat it addresses, which authorization judges, as the protocol's table says. */
@@ -54,7 +55,18 @@ export function coreAuthorizationOf(call: {
   readonly principal: Principal;
   readonly verb: VerbName;
   readonly target: SeatName | undefined;
+  readonly realm?: CallerRealm | undefined;
+  readonly outputPath?: string | undefined;
+  readonly partition?: string | undefined;
 }): AuthorizationRequest {
-  const { principal, verb, target } = call;
-  return { principal, verb, access: verbSpecOf(verb).access, target };
+  const { principal, verb, target, realm, outputPath, partition } = call;
+  return {
+    principal,
+    verb,
+    access: verbSpecOf(verb).access,
+    target,
+    ...(realm !== undefined && { realm }),
+    ...(outputPath !== undefined && { outputPath }),
+    ...(partition !== undefined && { partition }),
+  };
 }

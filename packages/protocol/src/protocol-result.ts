@@ -1,4 +1,5 @@
 import type { ErrorCode } from "./error-codes.ts";
+import type { RealmRefusal } from "./realm-access.types.ts";
 import type { SeatEnd } from "./seat-end.ts";
 
 /** A success. `ok` is the discriminant. The same shape as the daemon kernel's Result, so the two interchange. */
@@ -21,6 +22,8 @@ export interface WireFailure {
   readonly reason: string;
   /** How the seat the refusal names last ended, when the daemon recorded it: sent as optional fields beside `reason`. */
   readonly ended?: SeatEnd | undefined;
+  /** Structured K2 realm refusal detail when a scoped realm boundary rejected the request. */
+  readonly realmRefusal?: RealmRefusal | undefined;
 }
 
 export type ParseResult<T> = Result<T, WireFailure>;

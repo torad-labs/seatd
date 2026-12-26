@@ -164,7 +164,13 @@ function buildPending(ctx: ConnectionContext, payload: JsonValue): PendingEntry 
     verb,
     verbName: verb,
     args,
-    failure: precheckVerb({ features: ctx.features, principal: self, verb, args: publicArguments(args) }),
+    failure: precheckVerb({
+      features: ctx.features,
+      principal: self,
+      realm: ctx.realm,
+      verb,
+      args: publicArguments(args),
+    }),
   };
 }
 
@@ -289,6 +295,7 @@ export async function runActiveVerb(ctx: ConnectionContext, isStreamVerb: boolea
   try {
     outcome = await dispatchWithLauncher(ctx, {
       principal: self,
+      realm: ctx.realm,
       verb: entry.verbName,
       args: entry.args,
       connectionLost: ctx.lifetime.signal,

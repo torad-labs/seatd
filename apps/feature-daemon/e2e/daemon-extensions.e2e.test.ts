@@ -106,7 +106,12 @@ function noteCall(text: string, notes: string[]): ExtensionCall {
  */
 function probeExtensions(notes: string[], verbName = "note"): DaemonExtensions {
   const note: ExtensionVerb = {
-    access: { callers: "everyone", attach: "never" },
+    access: {
+      callers: "everyone",
+      attach: "never",
+      mode: "observe",
+      targetRelations: ["self", "owned-child", "granted"],
+    },
     targetOf: () => undefined,
     parse: (args: JsonObject | undefined): Result<ExtensionCall, string> => {
       const text = args?.text;

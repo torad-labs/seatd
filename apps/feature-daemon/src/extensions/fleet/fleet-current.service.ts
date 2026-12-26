@@ -126,7 +126,13 @@ function currentWorkOf(
  */
 function fleetCurrentVerb(deps: CurrentDeps): ExtensionVerb {
   return {
-    access: { callers: "seatOnly", attach: "never" },
+    access: {
+      callers: "seatOnly",
+      attach: "never",
+      mode: "observe",
+      targetRelations: ["self"],
+      isRealmFiltered: true,
+    },
     targetOf: (): undefined => undefined,
     parse(args: JsonObject | undefined): Result<ExtensionCall, string> {
       const parsed = parseFleetCurrentRequest(args);

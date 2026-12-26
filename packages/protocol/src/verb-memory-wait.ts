@@ -136,7 +136,13 @@ export function writeMemoryWait(args: MemoryWaitArguments): JsonObject {
 
 /** Any principal but an attach one may ask. It names no seat, and no browser has a use for it. */
 export const MEMORY_WAIT_VERB: VerbSpec<MemoryWaitArguments, MemoryWaitResult, true> = {
-  access: { callers: "everyone", attach: "never", web: "never" },
+  access: {
+    callers: "everyone",
+    attach: "never",
+    web: "never",
+    mode: "observe",
+    targetRelations: ["granted", "host"],
+  },
   waits: true,
   targetArgument: undefined,
   capability: MEMORY_WAIT_CAPABILITY,

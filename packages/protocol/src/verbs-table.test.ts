@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { helloCapabilities, PORT_CAPABILITIES } from "./capabilities.ts";
+import { isBindingMode } from "./verb-spec.ts";
 import { VERB_ADDED_CAPABILITIES, VERB_CAPABILITIES, VERB_NAMES, verbSpecOf } from "./verbs.ts";
 
 /**
@@ -172,6 +173,22 @@ test("every verb keeps its place, its seat argument, its capability, who may cal
     return row.join(" ");
   });
   expect(table).toEqual([...VERBS]);
+});
+
+test("every verb declares a valid K2 binding mode and non-empty target relations", () => {
+  for (const verb of VERB_NAMES) {
+    const { access } = verbSpecOf(verb);
+    expect(isBindingMode(access.mode)).toBe(true);
+    expect(access.targetRelations.length).toBeGreaterThan(0);
+  }
+  const hostOnly = VERB_NAMES.filter((verb) => verbSpecOf(verb).access.callers === "hostOnly");
+  expect(
+    hostOnly.map((verb) => ({
+      verb,
+      mode: verbSpecOf(verb).access.mode,
+      targetRelations: verbSpecOf(verb).access.targetRelations,
+    })),
+  ).toEqual(hostOnly.map((verb) => ({ verb, mode: "admin", targetRelations: ["host"] })));
 });
 
 test("the hello keeps every capability in its place and names the one each verb is behind", () => {

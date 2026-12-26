@@ -1,6 +1,7 @@
 import { REFUSAL_REASON } from "@seatd/protocol/error-codes";
 import type { GuardViolation } from "@seatd/protocol/frame-guard";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
+import type { RealmRefusal } from "@seatd/protocol/verb-spec";
 import type { Denial } from "#features/access/authorization.types.ts";
 import type { GridSizeFailure } from "#kernel/grid-size.ts";
 import type { TokenRefusal } from "./connection.types.ts";
@@ -25,13 +26,22 @@ export function tokenRefusalFailure(refusal: TokenRefusal): WireFailure {
  * Every refusal authorization gives is a principal's. A verb the table does not name never reaches
  * authorization: it is answered by `unknownVerbFailure`.
  */
-export function denialFailure(denial: Denial, reason: string): WireFailure {
+export function denialFailure(
+  denial: Denial,
+  reason: string,
+  options?: { readonly realmRefusal?: RealmRefusal | undefined },
+): WireFailure {
   switch (denial) {
     case "hostOnly":
     case "seatOnly":
     case "outsideAttachVerbs":
     case "attachOtherSeat":
-      return { code: "PRINCIPAL_DENIED", reason };
+    case "realmDenied":
+      return {
+        code: "PRINCIPAL_DENIED",
+        reason,
+        ...(options?.realmRefusal !== undefined && { realmRefusal: options.realmRefusal }),
+      };
     default: {
       const unreachable: never = denial;
       throw new Error(`unknown denial ${JSON.stringify(unreachable)}`);

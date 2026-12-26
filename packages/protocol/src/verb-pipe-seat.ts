@@ -261,7 +261,14 @@ function pipeReportArgumentsOf(args: PipeReportArguments): JsonObject {
  * The host, a role or a seat may call it.
  */
 const PIPE_SPAWN_VERB: VerbSpec<PipeSpawnArguments, PipeSpawnResult> = {
-  access: { callers: "everyone", attach: "never", web: "control", launcher: "register" },
+  access: {
+    callers: "everyone",
+    attach: "never",
+    web: "control",
+    launcher: "register",
+    mode: "partitioned",
+    targetRelations: ["owned-child", "granted"],
+  },
   waits: false,
   targetArgument: undefined,
   capability: PIPE_SEATS_CAPABILITY,
@@ -276,7 +283,14 @@ const PIPE_SPAWN_VERB: VerbSpec<PipeSpawnArguments, PipeSpawnResult> = {
 
 /** Behind `pipe-seats`: what became of a pipe seat's process, from the caller that runs it. */
 const PIPE_REPORT_VERB: VerbSpec<PipeReportArguments, PipeReportResult> = {
-  access: { callers: "everyone", attach: "never", web: "control", launcher: "report" },
+  access: {
+    callers: "everyone",
+    attach: "never",
+    web: "control",
+    launcher: "report",
+    mode: "exclusive",
+    targetRelations: ["self", "owned-child", "granted"],
+  },
   waits: false,
   targetArgument: "seat",
   capability: PIPE_SEATS_CAPABILITY,

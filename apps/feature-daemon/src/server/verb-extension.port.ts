@@ -1,6 +1,6 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
-import type { VerbAccess } from "@seatd/protocol/verb-spec";
+import type { BindingMode, TargetRelation, VerbAccess } from "@seatd/protocol/verb-spec";
 import type { ScreenHash } from "#features/screen/screen.types.ts";
 import type { SeatExit } from "#features/seats/seat.types.ts";
 import type { Principal } from "#kernel/principal.ts";
@@ -27,11 +27,21 @@ export interface VerbExtension {
  * asks about itself. No extension verb is open to an attach token, and the browser gateway, which forwards only verbs
  * of the protocol's table, never forwards one.
  */
-export interface ExtensionAccess {
-  readonly launcher?: "meter";
-  readonly callers: VerbAccess["callers"] | "seatOnly";
-  readonly attach: "never";
-}
+export type ExtensionAccess =
+  | {
+      readonly callers: "hostOnly";
+      readonly attach: "never";
+      readonly mode: "admin";
+      readonly targetRelations: readonly ["host"];
+    }
+  | {
+      readonly launcher?: "meter";
+      readonly callers: Exclude<VerbAccess["callers"], "hostOnly"> | "seatOnly";
+      readonly attach: "never";
+      readonly mode: BindingMode;
+      readonly targetRelations: readonly TargetRelation[];
+      readonly isRealmFiltered?: true;
+    };
 
 export interface ExtensionVerb {
   /** Who may call it. A caller it is closed to hears PRINCIPAL_DENIED before its arguments are parsed. */

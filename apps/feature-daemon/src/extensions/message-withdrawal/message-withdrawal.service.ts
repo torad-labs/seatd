@@ -123,7 +123,12 @@ function createMessageWithdrawal(deps: WithdrawalDeps): VerbExtension {
       [
         WITHDRAW_MESSAGE_VERB,
         {
-          access: { callers: "everyone", attach: "never" },
+          access: {
+            callers: "everyone",
+            attach: "never",
+            mode: "shared-service",
+            targetRelations: ["self", "owned-child", "granted"],
+          },
           targetOf: () => undefined,
           parse(args: JsonObject | undefined): Result<ExtensionCall, string> {
             const messageId = args?.messageId;

@@ -17,6 +17,9 @@ interface LaunchControl {
   readonly ids: IdSource;
   readonly boot: string | null;
   isScopedToken?(token: string): boolean;
+  tokenBinding?(token: string): LauncherBinding | undefined;
+  /** Resolves parent-directory symlinks on absolute paths for K2 workspace confinement. */
+  resolvePath?(path: string): string | undefined;
 }
 
 interface PeerSource {
@@ -153,10 +156,34 @@ function scopedBinding(control: PeerControl, { pid, start }: ProcessIdentity): L
     .forPid(pid)
     .find(
       (row) =>
-        row.managedSource !== undefined &&
+        (row.managedSource !== undefined || row.realmPolicy !== undefined) &&
         ((row.launcherPid === pid && row.launcherStart === start) ||
           (row.childPid === pid && row.childStart === start)),
     );
+}
+
+function scopedPeerBinding(
+  control: LaunchControl,
+  source: PeerSource,
+): LauncherBinding | "unresolved" | undefined {
+  const peer = lifeOf(source);
+  if (peer === undefined) {
+    if (hasScopedReceiver(control)) {
+      return "unresolved";
+    }
+    return undefined;
+  }
+  const origin = walk(control, peer, (life) => scopedBinding(control, life) ?? "outside");
+  if (origin === "unresolved") {
+    if (hasScopedReceiver(control)) {
+      return "unresolved";
+    }
+    return undefined;
+  }
+  if (origin === "outside") {
+    return undefined;
+  }
+  return origin;
 }
 
 /** A forwarding host supplies only the observed life. Resolve and recheck every edge here. */
@@ -232,4 +259,14 @@ function advanceChild(
   return { ...after, lineage: { ...before.lineage, child: control.ids.uuid() } };
 }
 
-export { advanceChild, allowsPeer, isOwnerPeer, isScopedPeer, type LaunchControl, newLineage, senderPeer };
+export {
+  advanceChild,
+  allowsPeer,
+  isOwnerPeer,
+  isScopedPeer,
+  type LaunchControl,
+  newLineage,
+  type PeerSource,
+  scopedPeerBinding,
+  senderPeer,
+};

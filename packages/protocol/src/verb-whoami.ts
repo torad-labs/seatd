@@ -74,7 +74,14 @@ export function readWhoamiResult(result: JsonValue): ParseResult<WhoamiResult> {
 
 /** Any principal but an attach grant may ask, and it names no seat: it answers the caller's own. */
 export const WHOAMI_VERB: VerbSpec<WhoamiArguments, WhoamiResult> = {
-  access: { callers: "everyone", attach: "never", web: "watch" },
+  access: {
+    callers: "everyone",
+    attach: "never",
+    web: "watch",
+    mode: "observe",
+    targetRelations: ["self"],
+    isRealmFiltered: true,
+  },
   waits: false,
   targetArgument: undefined,
   capability: undefined,

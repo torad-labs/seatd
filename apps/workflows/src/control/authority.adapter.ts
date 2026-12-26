@@ -4,6 +4,7 @@ import { createSeatdClient, managed } from "@seatd/client/seatd-client";
 import type { ControlPeer } from "@seatd/host/control-peer";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { readVariable } from "@seatd/protocol/variable-names";
+import type { RealmRefusal } from "@seatd/protocol/verb-spec";
 import type { Principal } from "../run/graph.types.ts";
 import { command } from "../run/managed.adapter.ts";
 
@@ -96,8 +97,20 @@ async function episode(root: string, token: string): Promise<Principal> {
   return { kind: "seat", seat: live.seat, episode: live.episode };
 }
 
+class WorkflowRealmError extends Error {
+  readonly realmRefusal: RealmRefusal;
+
+  constructor(refusal: RealmRefusal) {
+    super(
+      `Workflow control requires an unscoped caller and a daemon supporting peer checks (${refusal.heldRealm} lacks ${refusal.requiredMode} on ${refusal.target}; ${refusal.howToGrant})`,
+    );
+    this.name = "WorkflowRealmError";
+    this.realmRefusal = refusal;
+  }
+}
+
 export type { Credential, OwnerMatch };
-export { authenticate, credential, requireOwnerEnvironment };
+export { authenticate, credential, requireOwnerEnvironment, WorkflowRealmError };
 
 /** A coordinator credential authenticates the lookup, not the caller on workflows.sock. */
 export async function requireWorkflowPeer(root: string, peer: ControlPeer): Promise<OwnerMatch> {
@@ -109,7 +122,16 @@ export async function requireWorkflowPeer(root: string, peer: ControlPeer): Prom
   try {
     const decision = await managed(live.value, { op: "peerAuthority", ...peer });
     if (!(decision.ok && decision.value.isAllowed)) {
-      throw new Error("Workflow control requires an unscoped caller and a daemon supporting peer checks");
+      let refusal: RealmRefusal = {
+        heldRealm: `scoped:pid:${peer.pid}`,
+        requiredMode: "host",
+        target: "workflows.sock",
+        howToGrant: "Connect to workflows.sock from the owner's Root Realm outside the scoped child.",
+      };
+      if (decision.ok && decision.value.realmRefusal !== undefined) {
+        refusal = decision.value.realmRefusal;
+      }
+      throw new WorkflowRealmError(refusal);
     }
     // Bound to one exchange only. The host-only peer lookup validated this exact
     // credential. A different token still needs its own live episode lookup.

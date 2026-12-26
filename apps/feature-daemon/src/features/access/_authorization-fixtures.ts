@@ -13,13 +13,33 @@ function seatName(raw: string): SeatName {
 export type Verdict = "allowed" | Denial;
 
 /** A verb open to every caller but an attach one. */
-export const OPEN: CallAccess = { callers: "everyone", attach: "never" };
+export const OPEN: CallAccess = {
+  callers: "everyone",
+  attach: "never",
+  mode: "exclusive",
+  targetRelations: ["self", "owned-child", "granted"],
+};
 /** A verb open to every caller, an attach one on its own seat. */
-export const OWN_SEAT: CallAccess = { callers: "everyone", attach: "ownSeat" };
+export const OWN_SEAT: CallAccess = {
+  callers: "everyone",
+  attach: "ownSeat",
+  mode: "observe",
+  targetRelations: ["self", "owned-child", "granted"],
+};
 /** A verb open to the host alone. */
-export const HOST_ONLY: CallAccess = { callers: "hostOnly", attach: "never" };
+export const HOST_ONLY: CallAccess = {
+  callers: "hostOnly",
+  attach: "never",
+  mode: "admin",
+  targetRelations: ["host"],
+};
 /** A verb open to a running seat alone. */
-export const SEAT_ONLY: CallAccess = { callers: "seatOnly", attach: "never" };
+export const SEAT_ONLY: CallAccess = {
+  callers: "seatOnly",
+  attach: "never",
+  mode: "observe",
+  targetRelations: ["self"],
+};
 
 /** A configured role's principal, by the name `SEATD_ROLES` would give it. */
 export function roleOf(raw: string): Principal {

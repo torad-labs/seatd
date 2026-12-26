@@ -16,13 +16,21 @@ const UNRESOLVED: DispatchOutcome = {
   failure: { code: "PRINCIPAL_DENIED", reason: "launcher not verified; reconnect the original launcher" },
 };
 
-const UNRESOLVED_OWNER: DispatchOutcome = {
-  kind: "refused",
-  failure: {
-    code: "PRINCIPAL_DENIED",
-    reason: "host-only operation needs a verified owner connection; reconnect outside the seat",
-  },
-};
+function unresolvedOwner(verb: string, heldRealm: string): DispatchOutcome {
+  return {
+    kind: "refused",
+    failure: {
+      code: "PRINCIPAL_DENIED",
+      reason: "host-only operation needs a verified owner connection; reconnect outside the seat",
+      realmRefusal: {
+        heldRealm,
+        requiredMode: "host",
+        target: verb,
+        howToGrant: `Run ${verb} from the owner's Root Realm outside the seat.`,
+      },
+    },
+  };
+}
 
 function allowsOwner(ctx: ConnectionContext, verb: string): boolean {
   const { launchControl, extensions } = ctx.features;
@@ -38,7 +46,11 @@ function allowsOwner(ctx: ConnectionContext, verb: string): boolean {
 
 function operationOf(ctx: ConnectionContext, verb: string): Operation | undefined {
   if (!isVerbName(verb)) {
-    return extensionVerbOf(ctx.features.extensions, verb)?.access.launcher;
+    const ext = extensionVerbOf(ctx.features.extensions, verb)?.access;
+    if (ext !== undefined && ext.callers !== "hostOnly") {
+      return ext.launcher;
+    }
+    return undefined;
   }
   const { access } = VERB_TABLE[verb];
   if (access.callers === "everyone") {
@@ -166,7 +178,11 @@ async function dispatchWithLauncher(
 ): Promise<DispatchOutcome> {
   const { args, verb } = request;
   if (request.principal.kind === "host" && !allowsOwner(ctx, verb)) {
-    return UNRESOLVED_OWNER;
+    let heldRealm = "unverified-peer";
+    if (ctx.realm?.kind === "scoped") {
+      heldRealm = ctx.realm.realmId;
+    }
+    return unresolvedOwner(verb, heldRealm);
   }
   const operation = operationOf(ctx, verb);
   const { launchControl } = ctx.features;
