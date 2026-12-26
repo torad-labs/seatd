@@ -25,6 +25,21 @@ const checkerCatalog: AdapterCatalog = {
   },
 };
 
+const buildsCatalog: AdapterCatalog = {
+  adapter: "gate1-builds",
+  revision: "1",
+  interfaces: ["example/gate1-builds@1"],
+  evidenceKinds: ["protocol"],
+  actions: { compile: toolCommand },
+  facts: {
+    application: {
+      type: "object",
+      required: ["id", "receipt"],
+      properties: { id: { type: "string" }, receipt: { type: "object" } },
+    },
+  },
+};
+
 const agentCatalog: AdapterCatalog = {
   adapter: "agent-turn:gate1-agent",
   revision: "1",
@@ -93,8 +108,8 @@ async function readPriorText(path: string): Promise<string> {
   return "";
 }
 
-async function runCheckerAdapter(): Promise<void> {
-  await Bun.stdout.write(`${JSON.stringify(checkerCatalog)}\n`);
+async function runToolAdapter(catalog: AdapterCatalog, prefix: string): Promise<void> {
+  await Bun.stdout.write(`${JSON.stringify(catalog)}\n`);
   let tail = "";
   for await (const line of console) {
     const frame: ToolFrame = JSON.parse(line);
@@ -110,9 +125,9 @@ async function runCheckerAdapter(): Promise<void> {
       for (const result of lines) {
         const payload: unknown = JSON.parse(result);
         facts.push({
-          id: `checker-${sequence}-${facts.length}`,
+          id: `${prefix}-${sequence}-${facts.length}`,
           generation,
-          revision: checkerCatalog.revision,
+          revision: catalog.revision,
           parents: [],
           evidence: "protocol",
           name: "application",
@@ -124,14 +139,18 @@ async function runCheckerAdapter(): Promise<void> {
   }
 }
 
-async function runCheckerProcess(ledgerPath: string): Promise<void> {
+async function runToolProcess(
+  ledgerPath: string,
+  prefix: string,
+  outcomeFor: (action: string) => string,
+): Promise<void> {
   for await (const line of console) {
     const { id, request }: { readonly id: string; readonly request: Request } = JSON.parse(line);
-    const application = `chk-${crypto.randomUUID().slice(0, APP_ID_LEN)}`;
+    const application = `${prefix}-${crypto.randomUUID().slice(0, APP_ID_LEN)}`;
     const receipt: Receipt = {
       request,
       application,
-      outcome: "check.passed",
+      outcome: outcomeFor(request.action),
       fields: { checkedAction: request.action },
       ...(request.ticket && { served: request.ticket.revision }),
     };
@@ -250,9 +269,18 @@ async function runAgentProcess(ledgerPath: string): Promise<void> {
 if (Bun.main === PEER) {
   const [, , mode, ledgerPath] = process.argv;
   if (mode === "checker-adapter") {
-    await runCheckerAdapter();
+    await runToolAdapter(checkerCatalog, "checker");
   } else if (mode === "checker-proc" && ledgerPath !== undefined) {
-    await runCheckerProcess(ledgerPath);
+    await runToolProcess(ledgerPath, "chk", (action) => {
+      if (action.endsWith("closeChecker")) {
+        return "checker.closed";
+      }
+      return "checker.verified";
+    });
+  } else if (mode === "builds-adapter") {
+    await runToolAdapter(buildsCatalog, "builds");
+  } else if (mode === "builds-proc" && ledgerPath !== undefined) {
+    await runToolProcess(ledgerPath, "bld", () => "build.compiled");
   } else if (mode === "agent-adapter") {
     await runAgentAdapter();
   } else if (mode === "agent-proc" && ledgerPath !== undefined) {

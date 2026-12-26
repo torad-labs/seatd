@@ -19,10 +19,33 @@ interface Gate1Fixture {
   readonly keyedObjective: CheckObjective;
 }
 
+function buildBuildsService(cwd: string, buildsLedger: string): ServiceCapability {
+  return cap.service("builds", {
+    mode: "shared-service",
+    revision: "pool-v1",
+    capacity: 2,
+    queue: 1,
+    actions: ["compile"],
+    endpoint: {
+      template: {
+        id: "builds",
+        cwd: `${cwd}/builds-ws`,
+        workspace: "shared",
+        argv: [process.execPath, PEER, "builds-proc", buildsLedger],
+        adapter: JSON.stringify({ kind: "executable", argv: [process.execPath, PEER, "builds-adapter"] }),
+      },
+      catalog: { adapter: "gate1-builds", revision: "1" },
+      actions: ["compile"],
+      cleanupMs: CLEANUP_MS,
+    },
+  });
+}
+
 function buildCapabilities(
   cwd: string,
   checkerLedger: string,
   agentLedger: string,
+  buildsLedger = `${cwd}/builds.jsonl`,
 ): {
   readonly terminal: EndpointCapability;
   readonly agent: EndpointCapability;
@@ -35,7 +58,7 @@ function buildCapabilities(
     endpoint: {
       template: {
         id: "server",
-        cwd,
+        cwd: `${cwd}/server-ws`,
         workspace: "shared",
         argv: ["/bin/sh", "-c", "printf 'SERVER_READY\\n'; while true; do sleep 1; done"],
         adapter: "terminal",
@@ -52,7 +75,7 @@ function buildCapabilities(
     endpoint: {
       template: {
         id: "agent",
-        cwd,
+        cwd: `${cwd}/agent-ws`,
         workspace: "shared",
         argv: [process.execPath, PEER, "agent-proc", agentLedger],
         adapter: JSON.stringify({ kind: "executable", argv: [process.execPath, PEER, "agent-adapter"] }),
@@ -69,7 +92,7 @@ function buildCapabilities(
     endpoint: {
       template: {
         id: "checker",
-        cwd,
+        cwd: `${cwd}/checker-ws`,
         workspace: "shared",
         argv: [process.execPath, PEER, "checker-proc", checkerLedger],
         adapter: JSON.stringify({ kind: "executable", argv: [process.execPath, PEER, "checker-adapter"] }),
@@ -79,25 +102,18 @@ function buildCapabilities(
       cleanupMs: CLEANUP_MS,
     },
   });
-  const builds = cap.service("builds", {
-    mode: "shared-service",
-    revision: "pool-v1",
-    capacity: 2,
-    queue: 1,
-    actions: ["compile"],
-  });
-  return { terminal, agent, checker, builds };
+  return { terminal, agent, checker, builds: buildBuildsService(cwd, buildsLedger) };
 }
 
 const STEP_EFFECTS = {
-  "server.readScreen": { input: {}, outcomes: { "server.ready": {} } },
-  "agent.prompt": { input: { brief: "string" as const }, outcomes: { "agent.done": {} } },
+  "server.readScreen": { input: {}, outcomes: { "terminal.ok": {} } },
+  "agent.prompt": { input: { brief: "string" as const }, outcomes: { "turn.completed": {} } },
   "checker.verify": { input: {}, outcomes: { "checker.verified": {} } },
   "builds.compile": { input: {}, outcomes: { "build.compiled": {} } },
 };
 
 const KEYED_EFFECTS = {
-  "server.readScreen": { input: {}, outcomes: { "server.ready": {} } },
+  "server.readScreen": { input: {}, outcomes: { "terminal.ok": {} } },
 };
 
 function buildStepProgram(
@@ -130,8 +146,8 @@ function buildStepProgram(
           },
         ),
       ),
-      on({ id: "s1", when: "server.ready" }, ({ request }) => request("agent.prompt", { brief: "brief" })),
-      on({ id: "s2", when: "agent.done" }, ({ request }) => request("checker.verify", {})),
+      on({ id: "s1", when: "terminal.ok" }, ({ request }) => request("agent.prompt", { brief: "brief" })),
+      on({ id: "s2", when: "turn.completed" }, ({ request }) => request("checker.verify", {})),
       on({ id: "s3", when: "checker.verified" }, ({ request }) => request("builds.compile", {})),
       on({ id: "s4", when: "build.compiled" }, ({ stop }) => stop("success")),
     ],
@@ -152,7 +168,7 @@ function buildKeyedProgram(
     scopes,
     contract: {
       scope: "gate1",
-      proof: "server.ready",
+      proof: "terminal.ok",
       limit: STEP_LIMIT,
       effects: KEYED_EFFECTS,
       emits: { "rev.changed": { rev: "string" } },
@@ -168,14 +184,24 @@ function buildKeyedProgram(
     rules: [
       on({ id: "start", when: "program.started" }, ({ request }) => request("server.readScreen", {})),
       on({ id: "onRevChanged", when: "rev.changed" }, ({ request }) => request("server.readScreen", {})),
-      on({ id: "done", when: "server.ready" }, ({ stop }) => stop("success")),
+      on({ id: "done", when: "terminal.ok" }, ({ stop }) => stop("success")),
     ],
   });
   return { source, objective };
 }
 
-function buildGate1Fixture(cwd: string, checkerLedger: string, agentLedger: string): Gate1Fixture {
-  const { terminal, agent, checker, builds } = buildCapabilities(cwd, checkerLedger, agentLedger);
+function buildGate1Fixture(
+  cwd: string,
+  checkerLedger: string,
+  agentLedger: string,
+  buildsLedger?: string,
+): Gate1Fixture {
+  const { terminal, agent, checker, builds } = buildCapabilities(
+    cwd,
+    checkerLedger,
+    agentLedger,
+    buildsLedger,
+  );
   const composed = cluster("gate1", {
     caps: [terminal, agent, checker, builds],
     budget: { maxActions: CLUSTER_BUDGET_ACTIONS, timeoutMs: CLUSTER_LIMIT_MS },

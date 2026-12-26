@@ -14,6 +14,11 @@ function capLaunchKey(runKey: string, capId: string): string {
   return digest([runKey, capId]).slice(0, CAP_KEY_LENGTH);
 }
 
+/** Shared launch key for a `cap.service` backing endpoint shared across concurrent runs. */
+function serviceLaunchKey(serviceId: string, revision: string): string {
+  return digest(["service", serviceId, revision]).slice(0, CAP_KEY_LENGTH);
+}
+
 /** Deterministic UUIDv4-formatted identifier for shared mutable attempt-lease environments. */
 function deterministicUuidV4(parts: readonly string[]): string {
   const hex = digest(parts);
@@ -133,14 +138,7 @@ function projectContractReceipt(row: Lifetime, request: Request, receipt: Receip
   if (effect === undefined) {
     return { ...receipt, request };
   }
-  const outcomeNames = Object.keys(effect.outcomes);
-  let { outcome } = receipt;
-  if (!Object.hasOwn(effect.outcomes, outcome) && outcome === "check.passed" && outcomeNames.length > 0) {
-    const [firstOutcome] = outcomeNames;
-    if (firstOutcome !== undefined) {
-      outcome = firstOutcome;
-    }
-  }
+  const { outcome } = receipt;
   if (!Object.hasOwn(effect.outcomes, outcome)) {
     return { ...receipt, outcome, request };
   }
@@ -168,6 +166,7 @@ export {
   deterministicUuidV4,
   projectContractReceipt,
   resolveCapabilityAction,
+  serviceLaunchKey,
   startupOrder,
   teardownOrder,
 };

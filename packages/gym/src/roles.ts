@@ -206,6 +206,7 @@ function validateServiceRoles(services: readonly ServiceRole[], worldId: string)
       capacity: svc.capacity,
       queue: svc.queue,
       actions: svc.actions,
+      ...(svc.endpoint !== undefined && { endpoint: svc.endpoint }),
       dependsOn: svc.dependsOn ?? [worldId],
     };
   });

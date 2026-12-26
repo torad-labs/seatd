@@ -15,17 +15,21 @@ import type {
 import {
   checkChoiceContext,
   checkReads,
-  collectActions,
   destinations,
   maximum,
   name,
   possibleFromIntent,
   record,
-  seedQueue,
   validatePatch,
 } from "./program-checks.policy.ts";
 import { type SchemaRegistry, validateSchemaRegistry, validateShape } from "./schema-v2.policy.ts";
-import { checkEmitAcyclicity, validateClusters, validateScopes } from "./scopes.policy.ts";
+import {
+  checkEmitAcyclicity,
+  collectActions,
+  seedQueue,
+  validateClusters,
+  validateScopes,
+} from "./scopes.policy.ts";
 
 function registerPorts(
   ports: Readonly<Record<string, Shape>> | undefined,

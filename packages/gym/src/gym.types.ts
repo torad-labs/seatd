@@ -6,7 +6,6 @@ import type {
   Controller,
   Effect,
   Endpoint,
-  FanoutScopeSpec,
   Policy,
   Route,
   ScopeSpec,
@@ -132,6 +131,7 @@ interface ServiceRole {
   readonly capacity: number;
   readonly queue: number;
   readonly actions: readonly string[];
+  readonly endpoint?: Endpoint;
   readonly dependsOn?: readonly string[];
 }
 
@@ -193,7 +193,6 @@ interface TrialsConfig {
 
 interface TrialsPlan {
   readonly name: string;
-  readonly scope: FanoutScopeSpec;
   readonly batch: BatchManifest;
   readonly maxSteps: number;
   readonly timeoutMs: number;

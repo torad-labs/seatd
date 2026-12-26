@@ -5,12 +5,13 @@ import {
   readAttemptLeaseReply,
 } from "@seatd/protocol/attempt-leases";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
-import type { JsonObject } from "@seatd/protocol/json-value.types";
+import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { withDaemon } from "./daemon-connection.adapter.ts";
 import { checkTime, type Limit } from "./endpoint-wait.adapter.ts";
 import type { LeaseFenceRecord } from "./lifetime.types.ts";
 
 const SEAT_GENERATION_RE = /^seat_[0-9]+$/u;
+const RENEW_WINDOW_MS = Math.floor(ATTEMPT_LEASE_MAX_TTL_MS / 2);
 
 interface AcquireLeaseOptions {
   readonly seat: string;
@@ -189,5 +190,119 @@ async function releaseExclusiveLease(
   );
 }
 
+function checkAvailabilityEntry(
+  entry: JsonValue,
+  environmentId: string,
+  owner: { readonly runId: string; readonly episodeId: string },
+): void {
+  if (!isJsonObjectValue(entry) || entry.environmentId !== environmentId) {
+    return;
+  }
+  if (entry.state === "quarantined") {
+    throw new Error(`Exclusive environment ${environmentId} is quarantined and requires reset`);
+  }
+  if (entry.state === "leased" && (entry.runId !== owner.runId || entry.episodeId !== owner.episodeId)) {
+    throw new Error(`Exclusive environment ${environmentId} is already leased by another run`);
+  }
+}
+
+/**
+ * Verifies that `environmentId` is not currently leased by another run or quarantined
+ * BEFORE launching a new exclusive process.
+ */
+async function assertEnvironmentAvailable(
+  root: string,
+  environmentId: string,
+  options: { readonly runId: string; readonly episodeId: string; readonly limit?: Limit },
+): Promise<void> {
+  if (options.limit !== undefined) {
+    checkTime(options.limit);
+  }
+  await withDaemon(
+    root,
+    async (client) => {
+      if (!client.hasCapability(ATTEMPT_LEASES_CAPABILITY)) {
+        return;
+      }
+      const inspected = await client.call(ATTEMPT_LEASES_VERB, {
+        args: { action: "inspect", environmentId },
+        read: readAttemptLeaseReply,
+      });
+      if (!(inspected.ok && Array.isArray(inspected.value.environments))) {
+        return;
+      }
+      for (const entry of inspected.value.environments) {
+        checkAvailabilityEntry(entry, environmentId, options);
+      }
+    },
+    options.limit,
+  );
+}
+
+/**
+ * Verifies a persisted exclusive lease is still active (same `leaseId` and `fence`) and renews it
+ * if its expiry is within the renewal window. Fails closed if the lease expired, was revoked, or was superseded.
+ */
+async function verifyAndRenewLease(
+  root: string,
+  lease: LeaseFenceRecord,
+  options: { readonly ttlMs: number; readonly limit?: Limit },
+): Promise<void> {
+  if (options.limit !== undefined) {
+    checkTime(options.limit);
+  }
+  await withDaemon(
+    root,
+    async (client) => {
+      if (!client.hasCapability(ATTEMPT_LEASES_CAPABILITY)) {
+        return;
+      }
+      const inspected = await client.call(ATTEMPT_LEASES_VERB, {
+        args: { action: "inspect", environmentId: lease.environmentId },
+        read: readAttemptLeaseReply,
+      });
+      if (!(inspected.ok && Array.isArray(inspected.value.environments))) {
+        throw new Error(`Unable to verify exclusive lease for ${lease.environmentId}`);
+      }
+      const active = inspected.value.environments.find(
+        (entry): entry is JsonObject =>
+          isJsonObjectValue(entry) &&
+          entry.environmentId === lease.environmentId &&
+          entry.state === "leased" &&
+          entry.leaseId === lease.leaseId &&
+          entry.fence === lease.fence,
+      );
+      if (active === undefined) {
+        throw new Error(`Exclusive lease ${lease.leaseId} for ${lease.environmentId} is no longer active`);
+      }
+      let expiresAtMs = 0;
+      if (typeof active.expiresAtMs === "number") {
+        ({ expiresAtMs } = active);
+      }
+      const renewThreshold = Math.min(RENEW_WINDOW_MS, Math.floor(options.ttlMs / 2));
+      if (expiresAtMs - Date.now() <= renewThreshold) {
+        const renewReply = await client.call(ATTEMPT_LEASES_VERB, {
+          args: {
+            action: "renew",
+            environmentId: lease.environmentId,
+            leaseId: lease.leaseId,
+            generation: lease.generation,
+            fence: lease.fence,
+            ttlMs: Math.min(ATTEMPT_LEASE_MAX_TTL_MS, Math.max(1, options.ttlMs)),
+            requestId: crypto.randomUUID(),
+          },
+          read: readAttemptLeaseReply,
+        });
+        if (!renewReply.ok) {
+          throw new Error(
+            `Exclusive lease renewal refused for ${lease.environmentId}: ${renewReply.error.kind}`,
+          );
+        }
+      }
+    },
+    options.limit,
+  );
+}
+
 export type { AcquireLeaseOptions, ReleaseLeaseOptions };
-export { acquireExclusiveLease, releaseExclusiveLease };
+export { acquireExclusiveLease, assertEnvironmentAvailable, releaseExclusiveLease, verifyAndRenewLease };

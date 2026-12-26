@@ -1,6 +1,7 @@
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { Endpoint, Fields } from "@seatd/workflow/reactions";
+import { hostHomeDir } from "../adapters/host-files/confined-path.adapter.ts";
 import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
 import { startConfinedOs } from "./confined-os.adapter.ts";
 import type { IsolateLive } from "./lifetime.types.ts";
@@ -11,25 +12,48 @@ import { digest, isSafeFieldKey, isStateFieldValue } from "./values.policy.ts";
 const MAX_PREVIEW_BYTES = 2048;
 const GRANT_KEY_LENGTH = 32;
 const activeGrantKeys = new Map<string, Set<string>>();
-const revokedScopes = new Set<string>();
+/** Highest revoked epoch per scopeKey; epochs > revokedEpoch remain runnable after supersession. */
+const revokedEpochByScope = new Map<string, number>();
 
-function trackGrantKey(scopeKey: string, grantKey: string): void {
-  let keys = activeGrantKeys.get(scopeKey);
+function epochBucketKey(scopeKey: string, epoch: number): string {
+  return `${scopeKey}:${epoch}`;
+}
+
+function isEpochRevoked(scopeKey: string, epoch: number): boolean {
+  const revokedUpTo = revokedEpochByScope.get(scopeKey);
+  return revokedUpTo !== undefined && epoch <= revokedUpTo;
+}
+
+function trackGrantKey(scopeKey: string, epoch: number, grantKey: string): void {
+  const bucket = epochBucketKey(scopeKey, epoch);
+  let keys = activeGrantKeys.get(bucket);
   if (keys === undefined) {
     keys = new Set();
-    activeGrantKeys.set(scopeKey, keys);
+    activeGrantKeys.set(bucket, keys);
   }
   keys.add(grantKey);
 }
 
-/** Revokes all active per-(epoch, operation) K3 broker grants issued under `scopeKey`. */
-function revokeIsolateScope(scopeKey: string, broker: Broker): void {
-  revokedScopes.add(scopeKey);
-  const keys = activeGrantKeys.get(scopeKey);
-  if (keys !== undefined) {
-    activeGrantKeys.delete(scopeKey);
-    for (const grantKey of keys) {
-      broker.revokeGrant(grantKey);
+/**
+ * Revokes all active per-(epoch, operation) K3 broker grants issued under `scopeKey` up to `upToEpoch`.
+ * Omit `upToEpoch` when retiring the entire run so no future epoch can execute under `scopeKey`.
+ */
+function revokeIsolateScope(scopeKey: string, broker: Broker, upToEpoch?: number): void {
+  const ceiling = upToEpoch ?? Number.POSITIVE_INFINITY;
+  const previous = revokedEpochByScope.get(scopeKey) ?? 0;
+  if (ceiling > previous) {
+    revokedEpochByScope.set(scopeKey, ceiling);
+  }
+  const prefix = `${scopeKey}:`;
+  for (const [bucket, keys] of [...activeGrantKeys.entries()]) {
+    if (bucket.startsWith(prefix)) {
+      const epoch = Number(bucket.slice(prefix.length));
+      if (epoch <= ceiling) {
+        activeGrantKeys.delete(bucket);
+        for (const grantKey of keys) {
+          broker.revokeGrant(grantKey);
+        }
+      }
     }
   }
 }
@@ -116,11 +140,12 @@ async function runIsolatedRequest(
     receipts.set(request.operation, receipt);
     return receipt;
   }
-  if (signal.aborted || revokedScopes.has(live.launchKey)) {
+  if (signal.aborted || isEpochRevoked(live.launchKey, live.epoch)) {
     return undefined;
   }
   const grantKey = digest([live.launchKey, String(live.epoch), opId]).slice(0, GRANT_KEY_LENGTH);
-  trackGrantKey(live.launchKey, grantKey);
+  trackGrantKey(live.launchKey, live.epoch, grantKey);
+  const hostHome = hostHomeDir();
   const session = await startConfinedOs(broker, {
     binding: {
       run: request.run,
@@ -135,13 +160,14 @@ async function runIsolatedRequest(
       argv: endpoint.template.argv,
       workspace: endpoint.template.cwd,
       deniedPaths: deniedPathsFor(root, endpoint),
+      homeDir: hostHome,
       timeoutMs: Math.max(1, deadline - Date.now()),
     },
   });
   const onAbort = (): void => session.revoke();
   signal.addEventListener("abort", onAbort, { once: true });
   try {
-    if (signal.aborted || revokedScopes.has(live.launchKey)) {
+    if (signal.aborted || isEpochRevoked(live.launchKey, live.epoch)) {
       session.revoke();
       await session.done;
       return undefined;
@@ -171,7 +197,7 @@ function isolateChecker(options: IsolateCheckerOptions): Checker {
     current(): Binding | undefined {
       if (
         signal.aborted ||
-        revokedScopes.has(live.launchKey) ||
+        isEpochRevoked(live.launchKey, live.epoch) ||
         broker.boundStatus(live.launchKey)?.isRevoked === true
       ) {
         return undefined;

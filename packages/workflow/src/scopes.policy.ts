@@ -1,7 +1,13 @@
-import type { Capability, ClusterSpec, Controller, Reducer, ScopeSpec } from "./program.types.ts";
+import type {
+  Capability,
+  CleanupIntent,
+  ClusterSpec,
+  Controller,
+  Exit,
+  Reducer,
+  ScopeSpec,
+} from "./program.types.ts";
 import { named } from "./requirements.policy.ts";
-
-const MAX_CONCURRENCY = 64;
 
 /** Reject cycles composed solely of synchronous emit microsteps. */
 function checkEmitAcyclicity(
@@ -68,22 +74,6 @@ function checkKeyedScope(entry: Extract<ScopeSpec, { kind: "keyed" }>, events: R
   }
 }
 
-function checkFanoutScope(entry: Extract<ScopeSpec, { kind: "fanout" }>, events: ReadonlySet<string>): void {
-  if (
-    !Number.isSafeInteger(entry.concurrency) ||
-    entry.concurrency < 1 ||
-    entry.concurrency > MAX_CONCURRENCY ||
-    entry.order !== "manifest"
-  ) {
-    throw new Error(`${entry.id}: invalid fanout scope`);
-  }
-  for (const event of [entry.openEvent, entry.itemEvent, entry.closeEvent]) {
-    if (!events.has(event)) {
-      throw new Error(`${entry.id}: undeclared fanout event ${event}`);
-    }
-  }
-}
-
 function validateScopes(scopes: readonly ScopeSpec[] | undefined, events: ReadonlySet<string>): ScopeSpec[] {
   if (!scopes) {
     return [];
@@ -99,11 +89,7 @@ function validateScopes(scopes: readonly ScopeSpec[] | undefined, events: Readon
         throw new Error(`Duplicate scope: ${entry.id}`);
       }
     } else {
-      if (entry.kind === "keyed") {
-        checkKeyedScope(entry, events);
-      } else {
-        checkFanoutScope(entry, events);
-      }
+      checkKeyedScope(entry, events);
       byId.set(entry.id, entry);
     }
   }
@@ -158,4 +144,32 @@ function validateClusters(
   }
 }
 
-export { checkEmitAcyclicity, validateClusters, validateScopes };
+function addCleanups(cleanups: readonly CleanupIntent[] | undefined, actions: Set<string>): void {
+  for (const cleanup of cleanups ?? []) {
+    if (cleanup.cap !== undefined && !cleanup.action.startsWith(`${cleanup.cap}.`)) {
+      actions.add(`${cleanup.cap}.${cleanup.action}`);
+    } else {
+      actions.add(cleanup.action);
+    }
+  }
+}
+
+function collectActions(exits: readonly Exit[], actions: Set<string>): void {
+  for (const exit of exits) {
+    if (exit.kind !== "stop") {
+      addCleanups(exit.onExit, actions);
+    }
+    if (exit.kind === "request") {
+      actions.add(exit.action);
+    } else if (exit.kind === "awakeable") {
+      collectActions([exit.onExpire], actions);
+    }
+  }
+}
+
+function seedQueue(scopes: readonly ScopeSpec[]): { event: string; depth: number }[] {
+  const keyed = scopes.filter((entry) => entry.kind === "keyed").flatMap((entry) => entry.events);
+  return ["program.started", ...keyed].map((event) => ({ event, depth: 0 }));
+}
+
+export { checkEmitAcyclicity, collectActions, seedQueue, validateClusters, validateScopes };

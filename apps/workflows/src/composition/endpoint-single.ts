@@ -10,6 +10,8 @@ import {
 import { isolateChecker, revokeIsolateScope } from "../run/isolate-endpoint.adapter.ts";
 import type { Cut, Journal } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
+import type { FinalizerRecord } from "../run/reactions.types.ts";
+import { digest } from "../run/values.policy.ts";
 
 const SEAT_LENGTH = 16;
 
@@ -53,6 +55,56 @@ async function checkerForSingle(
   return await endpointChecker(ctx.root, spec, live, signal);
 }
 
+async function drainSingleFinalizers(
+  ctx: SingleDriveContext,
+  row: Lifetime,
+  options: { readonly live: Live; readonly signal: AbortSignal },
+): Promise<void> {
+  const { plan } = row;
+  if (!plan.endpoint) {
+    return;
+  }
+  const { live, signal } = options;
+  const cleanupSpec: Spec = {
+    run: row.run,
+    key: row.key,
+    endpoint: plan.endpoint,
+    deadline: Date.now() + plan.endpoint.cleanupMs,
+  };
+  const journal = guardedJournal(ctx.journal, signal);
+
+  async function drainTop(): Promise<void> {
+    const { revision, cut } = journal.read(row.run);
+    const draining = (cut.finalizers ?? []).filter((entry: FinalizerRecord) => entry.status === "draining");
+    const top = draining.at(-1);
+    if (top === undefined) {
+      return;
+    }
+    const checker = await checkerForSingle(ctx, cleanupSpec, live, signal);
+    const payload = JSON.stringify({
+      subject: row.subject,
+      ...(top.arguments !== undefined && { arguments: top.arguments }),
+    });
+    const receipt = await checker.send({
+      run: row.run,
+      operation: JSON.stringify(["onExit", top.id, top.epoch]),
+      binding: live.binding,
+      action: top.action,
+      payload,
+      fingerprint: digest([payload]),
+      inputVersion: 1,
+      family: top.action,
+    });
+    if (receipt === undefined || receipt.outcome === "check.failed" || receipt.outcome === "check.unknown") {
+      throw new Error(`Finalizer ${top.id} (${top.action}) did not succeed`);
+    }
+    journal.commit(row.run, revision, { input: { kind: "drainFinalizer", id: top.id }, at: Date.now() });
+    return await drainTop();
+  }
+
+  await drainTop();
+}
+
 async function advanceSingle(
   ctx: SingleDriveContext,
   spec: Spec,
@@ -63,6 +115,12 @@ async function advanceSingle(
   const { run } = spec;
   ctx.host.changed(run);
   const { cut } = ctx.journal.read(run);
+  if ((cut.finalizers ?? []).some((entry) => entry.status === "draining")) {
+    const row = ctx.rows.read(run);
+    if (row !== undefined) {
+      await drainSingleFinalizers(ctx, row, { live, signal });
+    }
+  }
   if (cut.phase === "closed" || cut.phase === "waiting" || cut.phase === "choosing") {
     return;
   }
@@ -124,6 +182,14 @@ async function settleSingle(
   if (!plan.endpoint) {
     return;
   }
+  let finalizerError: unknown;
+  if (row.live !== undefined) {
+    try {
+      await drainSingleFinalizers(ctx, row, { live: row.live, signal: options.signal });
+    } catch (error) {
+      finalizerError = error;
+    }
+  }
   if (plan.endpoint.confinement) {
     revokeIsolateScope(key, ctx.rows.broker);
     ctx.rows.broker.revoke(key);
@@ -134,6 +200,9 @@ async function settleSingle(
       { run, key, endpoint: plan.endpoint, deadline: options.deadline },
       options.signal,
     );
+  }
+  if (finalizerError !== undefined) {
+    throw finalizerError;
   }
 }
 

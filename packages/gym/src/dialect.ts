@@ -1,4 +1,4 @@
-import { type FanoutScopeSpec, on, program, reduce, spec } from "@seatd/workflow/program";
+import { on, program, reduce, spec } from "@seatd/workflow/program";
 import type {
   CaptureClass,
   CaptureSpec,
@@ -50,7 +50,7 @@ function prepare(name: string, config: PrepareConfig): PreparePlan {
   };
 }
 
-/** Declare an ordered multi-slot trial worklist with manifest-order fanout scope. */
+/** Declare an ordered multi-slot trial worklist executed by the batch scheduler. */
 function trials(name: string, config: TrialsConfig): TrialsPlan {
   const bounds = [config.concurrency, config.maxSteps, config.timeoutMs, config.trials.length];
   if (!(isPresent(name) && bounds.every(isPositive))) {
@@ -58,18 +58,8 @@ function trials(name: string, config: TrialsConfig): TrialsPlan {
   }
   const slots = slotsFor(name, config.trials, config.maxSteps);
   const maxActions = slots.length * (config.maxSteps + 1);
-  const fanout: FanoutScopeSpec = {
-    kind: "fanout",
-    id: `${name}.trials`,
-    concurrency: config.concurrency,
-    order: "manifest",
-    openEvent: config.openEvent ?? "program.started",
-    itemEvent: config.itemEvent ?? "closed",
-    closeEvent: config.closeEvent ?? "closed",
-  };
   return {
     name,
-    scope: fanout,
     batch: { version: 1, capacity: config.concurrency, slots, maxActions },
     maxSteps: config.maxSteps,
     timeoutMs: config.timeoutMs,

@@ -55,7 +55,7 @@ A **run** records a decision process. It may outlast a worker or wait for severa
 
 Author trusted TypeScript, build a portable plan, then check it against the caller's independent objective. The runtime consumes data. Compose reusable declarations at build time or attach separately running children with explicit budgets. A tree of programs is not a distributed scheduler. [Language](wiki/Language.md) · [Workflow SDK](docs/workflow-sdk.md)
 
-`seatd workflows` runs the single unified Program v2 engine alongside its daemon. Start a **fresh private** root with `seatd workflows`; historical un-drained graph stores fail closed read-only so they can be inspected with `inventory` or `archive`. [Modes and recovery](wiki/Operations.md)
+`seatd workflows` runs the single unified Program v2 engine alongside its daemon. Drained stores are fenced and accepted in place; stores with active pre-cutover workflows fail closed until drained, snapshotted via `seatd workflow drain-copy`, or moved to a fresh root. [Modes and recovery](wiki/Operations.md)
 
 ## Status and platforms
 

@@ -1,7 +1,11 @@
 import { capLaunchKey } from "../../run/cluster-order.policy.ts";
 import type { CapabilityLive, LeaseFenceRecord, Lifetime, Live } from "../../run/lifetime.types.ts";
 import type { ServiceTicketRecord, ServiceTicketStore } from "../../run/service-pool.service.ts";
-import type { StreamCursorRecord, StreamCursorStore } from "../../run/stream-observer.adapter.ts";
+import type {
+  StreamCursorRecord,
+  StreamCursorStore,
+  StreamObservation,
+} from "../../run/stream-observer.adapter.ts";
 import { Broker } from "./broker.sqlite.ts";
 import type { reactions } from "./reactions.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
@@ -26,6 +30,10 @@ CREATE TABLE IF NOT EXISTS service_tickets(
   state TEXT NOT NULL,
   seq INTEGER NOT NULL,
   PRIMARY KEY(service_id, run)
+);
+CREATE TABLE IF NOT EXISTS service_endpoints(
+  service_id TEXT PRIMARY KEY,
+  record TEXT NOT NULL
 );
 `;
 
@@ -199,6 +207,97 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
 
   deleteServiceTicket(serviceId: string, run: string): void {
     this.db.run("DELETE FROM service_tickets WHERE service_id=? AND run=?", [serviceId, run]);
+  }
+
+  readServiceEndpoint(serviceId: string): Live | undefined {
+    const row = this.db
+      .query<{ record: string }, [string]>("SELECT record FROM service_endpoints WHERE service_id=?")
+      .get(serviceId);
+    if (row === null) {
+      return undefined;
+    }
+    return JSON.parse(row.record);
+  }
+
+  saveServiceEndpoint(serviceId: string, live: Live): void {
+    this.db.run(
+      "INSERT INTO service_endpoints VALUES(?,?) ON CONFLICT(service_id) DO UPDATE SET record=excluded.record",
+      [serviceId, JSON.stringify(live)],
+    );
+  }
+
+  deleteServiceEndpoint(serviceId: string): void {
+    this.db.run("DELETE FROM service_endpoints WHERE service_id=?", [serviceId]);
+  }
+
+  commitStreamBatch(
+    run: string,
+    options: {
+      readonly observations: readonly StreamObservation[];
+      readonly cursorUpdate?: StreamCursorRecord;
+      readonly journal: Journal;
+      readonly subject: string;
+      readonly at: number;
+    },
+  ): void {
+    const { observations, cursorUpdate, journal, subject, at } = options;
+    if (observations.length === 0 && cursorUpdate === undefined) {
+      return;
+    }
+    this.db
+      .transaction(() => {
+        captureStreamObservations(run, { observations, journal, subject, at });
+        if (cursorUpdate !== undefined) {
+          this.saveStreamCursor(cursorUpdate);
+        }
+      })
+      .immediate();
+  }
+}
+
+function captureStreamObservations(
+  run: string,
+  options: {
+    readonly observations: readonly StreamObservation[];
+    readonly journal: Journal;
+    readonly subject: string;
+    readonly at: number;
+  },
+): void {
+  const { observations, journal, subject, at } = options;
+  const { cut } = journal.read(run);
+  if (cut.phase !== "waiting" || cut.frontier === undefined) {
+    return;
+  }
+  const { ports } = cut.frontier;
+  for (const obs of observations) {
+    const matched = ports.find((port) => port.producer === obs.capId || port.producer === obs.source);
+    if (matched !== undefined) {
+      let id = `stream:${obs.capId}:${obs.kind}`;
+      let sequence: number | undefined;
+      if (obs.kind === "gap") {
+        id = `stream:${obs.capId}:gap:${obs.fromCursor}:${obs.toCursor}`;
+      } else {
+        id = `stream:${obs.capId}:${obs.cursor}:${obs.eventKind}`;
+        sequence = obs.cursor;
+      }
+      journal.capture(run, {
+        input: {
+          kind: "observe",
+          fact: {
+            id: matched.id,
+            producer: matched.producer,
+            generation: matched.generation,
+            subject,
+            version: 1,
+            reference: `${id}:${JSON.stringify(obs)}`,
+            isPositive: obs.kind === "event",
+            ...(sequence !== undefined && { sequence }),
+          },
+        },
+        at,
+      });
+    }
   }
 }
 

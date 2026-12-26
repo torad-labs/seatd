@@ -82,14 +82,14 @@ function isReceipt(value: unknown, request: Request): value is Receipt {
   );
 }
 
-function mapTurnOutcome(outcome: string): "check.passed" | "check.unknown" | "check.failed" {
+function mapTurnOutcome(outcome: string): "turn.completed" | "check.unknown" | "turn.failed" {
   if (outcome === "completed") {
-    return "check.passed";
+    return "turn.completed";
   }
   if (outcome === "cancelled") {
     return "check.unknown";
   }
-  return "check.failed";
+  return "turn.failed";
 }
 
 function agentTurnReceiptOf(value: unknown, request: Request): Receipt | undefined {

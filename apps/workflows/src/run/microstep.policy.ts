@@ -63,6 +63,7 @@ function buildAwakeableCut(
     ...(scopeId !== undefined && { scopeId }),
     ...(activeScope?.activeKey !== undefined && { scopeKey: activeScope.activeKey }),
     deadline: Math.min(withCleanups.deadline, at + intent.deadlineMs),
+    onExpire: intent.onExpire,
     status: "pending",
   };
   return {

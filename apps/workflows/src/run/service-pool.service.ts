@@ -1,11 +1,6 @@
 import type { ServiceCapability } from "@seatd/workflow/capabilities";
-import type { Fields } from "@seatd/workflow/reactions";
 import type { ServiceLive } from "./lifetime.types.ts";
-import type { Binding, Receipt, Request } from "./reactions.policy.ts";
-import type { Checker } from "./reactions.service.ts";
-import { digest } from "./values.policy.ts";
-
-const APPLICATION_HASH_LENGTH = 12;
+import type { Binding } from "./reactions.policy.ts";
 
 interface ServiceTicketRecord {
   readonly serviceId: string;
@@ -157,57 +152,6 @@ class ServicePool {
     return this.store
       .listServiceTickets(serviceId)
       .some((entry) => entry.run === run && entry.ticketId === ticketId && entry.state === "active");
-  }
-
-  checkerFor(
-    capability: ServiceCapability,
-    live: ServiceLive,
-    options: { readonly run: string; readonly signal: AbortSignal },
-  ): Checker {
-    const receipts = new Map<string, Receipt>();
-    const verifyActive = (): boolean =>
-      !options.signal.aborted && this.isTicketActive(capability.id, options.run, live.ticketId);
-
-    const execute = (request: Request): Receipt => {
-      if (!verifyActive()) {
-        throw new Error(`Shared service ticket ${live.ticketId} is no longer active`);
-      }
-      const prior = receipts.get(request.operation);
-      if (prior !== undefined) {
-        return prior;
-      }
-      const parsed: { subject?: string; arguments?: Fields } = JSON.parse(request.payload);
-      const fields: Record<string, Fields[string]> = {
-        service: capability.id,
-        ticketId: live.ticketId,
-        revision: capability.revision,
-        ...(parsed.subject !== undefined && { subject: parsed.subject }),
-      };
-      const receipt: Receipt = {
-        request,
-        application: `service:${capability.id}:${digest([request.run, request.operation]).slice(0, APPLICATION_HASH_LENGTH)}`,
-        outcome: "check.passed",
-        fields,
-        ...(request.ticket && { served: request.ticket.revision }),
-      };
-      receipts.set(request.operation, receipt);
-      return receipt;
-    };
-
-    return {
-      current(): Binding | undefined {
-        if (!verifyActive()) {
-          return undefined;
-        }
-        return live.binding;
-      },
-      send(request: Request): Promise<Receipt | undefined> {
-        return Promise.resolve(execute(request));
-      },
-      lookup(request: Request): Promise<Receipt | undefined> {
-        return Promise.resolve(receipts.get(request.operation));
-      },
-    };
   }
 
   private promoteNext(serviceId: string, capacity: number): void {

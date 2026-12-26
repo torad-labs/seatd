@@ -8,6 +8,7 @@ import type {
   WorkflowDecisionsRequest,
   WorkflowJsonObject,
   WorkflowJsonValue,
+  WorkflowKeyedRequest,
   WorkflowMenuRequest,
   WorkflowObserveRequest,
   WorkflowProgramClient,
@@ -106,7 +107,7 @@ function buildGovernanceMethods(
   call: CallFn,
 ): Pick<
   WorkflowProgramClient,
-  "menu" | "select" | "decisions" | "subscribe" | "annotate" | "revoke" | "awakeable"
+  "menu" | "select" | "decisions" | "subscribe" | "annotate" | "revoke" | "awakeable" | "keyed"
 > {
   return {
     menu: (request: WorkflowMenuRequest, options?: WorkflowCallOptions): Promise<WorkflowJsonValue> =>
@@ -136,6 +137,18 @@ function buildGovernanceMethods(
           awakeableId: request.awakeableId,
           payload: request.payload,
           ...(request.callbackToken !== undefined && { callbackToken: request.callbackToken }),
+        },
+        options,
+      ),
+    keyed: (request: WorkflowKeyedRequest, options?: WorkflowCallOptions): Promise<WorkflowJsonValue> =>
+      call(
+        "keyed",
+        {
+          id: request.id,
+          scope: request.scope,
+          key: request.key,
+          event: request.event,
+          payload: request.payload,
         },
         options,
       ),

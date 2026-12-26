@@ -1,6 +1,6 @@
 import { isControlKind } from "@seatd/protocol/pipe-actions";
 import { pin } from "./endpoint.policy.ts";
-import type { BindingMode, Capability, CheckObjective } from "./program.types.ts";
+import type { BindingMode, Capability, CheckObjective, Endpoint } from "./program.types.ts";
 import { named } from "./requirements.policy.ts";
 import { text } from "./schema.policy.ts";
 
@@ -25,6 +25,7 @@ function compareCapId(left: Capability, right: Capability): Order {
 
 function pinServiceCapability(
   entry: Extract<Capability, { kind: "service" }>,
+  timeoutMs: number,
   deps: readonly string[] | undefined,
 ): Capability {
   const isValid =
@@ -38,6 +39,13 @@ function pinServiceCapability(
   if (!isValid) {
     throw new Error(`${entry.id}: invalid service capability`);
   }
+  let endpoint: Endpoint | undefined;
+  if (entry.endpoint !== undefined) {
+    endpoint = pin(entry.endpoint, timeoutMs);
+    if (!entry.actions.every((action) => endpoint?.actions.includes(action))) {
+      throw new Error(`${entry.id}: service endpoint does not provide all declared actions`);
+    }
+  }
   return {
     id: entry.id,
     kind: "service",
@@ -46,6 +54,7 @@ function pinServiceCapability(
     capacity: entry.capacity,
     queue: entry.queue,
     actions: entry.actions.toSorted(),
+    ...(endpoint !== undefined && { endpoint }),
     ...(deps !== undefined && { dependsOn: deps }),
   };
 }
@@ -102,7 +111,7 @@ function pinCapability(entry: Capability, timeoutMs: number): Capability {
     deps = [...new Set(entry.dependsOn)].toSorted();
   }
   if (entry.kind === "service") {
-    return pinServiceCapability(entry, deps);
+    return pinServiceCapability(entry, timeoutMs, deps);
   }
   if (entry.kind === "daemon-stream") {
     if (

@@ -194,6 +194,7 @@ async function placeReady(
     inPlace: DATABASE_SCHEMA,
     database: database.state,
     path: database.path,
+    ...(database.activeWorkflows !== undefined && { activeWorkflows: database.activeWorkflows }),
   });
   if (refused !== undefined) {
     return err(

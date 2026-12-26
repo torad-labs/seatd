@@ -95,12 +95,21 @@ function expireAwakeable(
     cause: options.seq,
     awakeables: { ...before.awakeables, [pending.token]: updated },
   };
-  if (rule && typeof rule.intent !== "string" && rule.intent.kind === "awakeable") {
+  let { onExpire: onExpireIntent } = pending;
+  if (
+    onExpireIntent === undefined &&
+    rule &&
+    typeof rule.intent !== "string" &&
+    rule.intent.kind === "awakeable"
+  ) {
+    onExpireIntent = rule.intent.onExpire;
+  }
+  if (onExpireIntent !== undefined) {
     return apply(admission, next, {
       seq: options.seq,
       at: options.at,
-      id: rule.id,
-      intent: rule.intent.onExpire,
+      id: pending.ruleId,
+      intent: onExpireIntent,
     });
   }
   const finalizers = drainFinalizers(next.finalizers);
@@ -135,8 +144,8 @@ function replaceKeyedScope(
       supersededKeys: [...current.supersededKeys, oldKey],
     },
   };
-  const finalizers = drainFinalizers(before.finalizers, oldKey);
-  const awakeables = cancelScopeAwakeables(before.awakeables, oldKey);
+  const finalizers = drainFinalizers(before.finalizers, oldKey, scopeId);
+  const awakeables = cancelScopeAwakeables(before.awakeables, oldKey, scopeId);
   const { request: _oldReq, receipt: _oldReceipt, choice: _oldChoice, ...clean } = before;
   return reduce(
     admission,

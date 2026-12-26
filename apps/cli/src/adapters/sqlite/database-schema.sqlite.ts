@@ -71,5 +71,45 @@ async function databaseSchemaAt(path: string, reservations?: SchemaReservations)
   }
 }
 
+/**
+ * Returns active v1 workflow run IDs in an unfenced `workflows.sqlite` beside `seatd.db`,
+ * or an empty array when absent, already fenced, or fully drained.
+ */
+async function activeLegacyWorkflowsAt(workflowsPath: string): Promise<readonly string[]> {
+  let reader: Database | undefined;
+  try {
+    await Bun.file(workflowsPath).stat();
+    reader = new Database(workflowsPath, { readonly: true });
+    reader.run("PRAGMA busy_timeout = 5000");
+    const hasFence =
+      reader
+        .query<{ name: string }, []>(
+          "SELECT name FROM sqlite_master WHERE type='trigger' AND name='drain_old_admission'",
+        )
+        .get() !== null;
+    if (hasFence) {
+      return [];
+    }
+    const hasRuns =
+      reader
+        .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name='runs'")
+        .get() !== null;
+    if (!hasRuns) {
+      return [];
+    }
+    return reader
+      .query<{ id: string }, []>("SELECT id FROM runs WHERE status = 'running' ORDER BY id")
+      .all()
+      .map((row) => row.id);
+  } catch (error: unknown) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return [];
+    }
+    return [];
+  } finally {
+    reader?.close();
+  }
+}
+
 export type { DatabaseSchema };
-export { databaseSchemaAt, SchemaReservations };
+export { activeLegacyWorkflowsAt, databaseSchemaAt, SchemaReservations };

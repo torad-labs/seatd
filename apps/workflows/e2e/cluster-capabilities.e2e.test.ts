@@ -35,26 +35,44 @@ async function readLedgerActions(path: string): Promise<string[]> {
     .map((entry) => entry.action);
 }
 
+function makeWorkspaces(home: string): void {
+  Bun.spawnSync([
+    "/bin/mkdir",
+    "-p",
+    `${home}/server-ws`,
+    `${home}/agent-ws`,
+    `${home}/checker-ws`,
+    `${home}/builds-ws`,
+  ]);
+}
+
+const DAEMON_ENV: Record<string, string> = {
+  [HOLDER_ENV]: "on",
+  [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
+  [SEATD_VARIABLE.allowUncapped.current]: "1",
+};
+
 test(
   "Gate 1a: cluster supervises holder PTY terminal, pipe-agent, pipe-tool, and shared service with reverse drainOrder and LIFO onExit",
   async () => {
     const place = await plainPlace("private");
     const { root, home } = place;
     const holder = await startRealHolder(root);
-    const daemon = await bootPlainDaemon(place, {
-      [HOLDER_ENV]: "on",
-      [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
-      [SEATD_VARIABLE.allowUncapped.current]: "1",
-    });
-    const checkerLedger = `${home}/checker.jsonl`;
-    const agentLedger = `${home}/agent.jsonl`;
-
+    const daemon = await bootPlainDaemon(place, DAEMON_ENV);
+    const [checkerLedger, agentLedger, buildsLedger] = [
+      `${home}/checker.jsonl`,
+      `${home}/agent.jsonl`,
+      `${home}/builds.jsonl`,
+    ];
     try {
-      await Bun.write(checkerLedger, "");
-      await Bun.write(agentLedger, "");
+      makeWorkspaces(home);
+      await Promise.all([
+        Bun.write(checkerLedger, ""),
+        Bun.write(agentLedger, ""),
+        Bun.write(buildsLedger, ""),
+      ]);
       await client(["init", "--program-root", root]);
-
-      const fixture = buildGate1Fixture(home, checkerLedger, agentLedger);
+      const fixture = buildGate1Fixture(home, checkerLedger, agentLedger, buildsLedger);
       const { drainOrder } = fixture.composedSpec;
       expect(drainOrder.indexOf("checker")).toBeLessThan(drainOrder.indexOf("agent"));
       expect(drainOrder.indexOf("agent")).toBeLessThan(drainOrder.indexOf("server"));
@@ -79,6 +97,7 @@ test(
       expect(reply).toMatchObject({ ok: true, reply: { cut: { phase: "closed", disposition: "success" } } });
       expect((await Bun.file(agentLedger).text()).trim().split("\n").filter(Boolean)).toHaveLength(1);
       expect(await readLedgerActions(checkerLedger)).toEqual(["checker.verify", "checker.closeChecker"]);
+      expect(await readLedgerActions(buildsLedger)).toEqual(["builds.compile"]);
       expect(pool.isTicketActive("builds", "concurrent-client-2", client2.ticketId)).toBe(true);
       pool.release("builds", "concurrent-client-2", fixture.builds.capacity);
     } finally {
@@ -96,14 +115,10 @@ test(
     const place = await plainPlace("private");
     const { root, home } = place;
     const holder = await startRealHolder(root);
-    const daemonEnv = {
-      [HOLDER_ENV]: "on",
-      [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
-      [SEATD_VARIABLE.allowUncapped.current]: "1",
-    };
-    let daemon = await bootPlainDaemon(place, daemonEnv);
+    let daemon = await bootPlainDaemon(place, DAEMON_ENV);
     try {
-      const fixture = buildGate1Fixture(home, `${home}/c.jsonl`, `${home}/a.jsonl`);
+      makeWorkspaces(home);
+      const fixture = buildGate1Fixture(home, `${home}/c.jsonl`, `${home}/a.jsonl`, `${home}/b.jsonl`);
       const termSpec = {
         run: "restart-proof",
         capId: "server",
@@ -127,12 +142,11 @@ test(
       expect(before?.fields?.screen).toContain("SERVER_READY");
 
       await daemon.kill();
-      daemon = await bootPlainDaemon(place, daemonEnv);
-
+      daemon = await bootPlainDaemon(place, DAEMON_ENV);
       const reconnected = await openTerminalEndpoint(root, termSpec, { signal, existing: liveTerm });
       expect(reconnected.seat).toBe(liveTerm.seat);
       const after = await terminalChecker(root, termSpec, { live: reconnected, signal }).lookup(req);
-      expect(after?.outcome).toBe("check.passed");
+      expect(after?.outcome).toBe("terminal.ok");
       expect(after?.fields?.pid).toBe(before?.fields?.pid);
 
       await retireTerminalEndpoint(root, reconnected, { cleanupMs: CLEANUP_MS, signal });

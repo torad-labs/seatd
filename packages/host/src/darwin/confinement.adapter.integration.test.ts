@@ -6,6 +6,7 @@ import { createDarwinConfinement } from "./confinement.adapter.ts";
 
 const CHILD_BROKER_FD = 3;
 const TIMEOUT_MS = 10_000;
+const HOME_DIR_REQUIRED_RE = /homeDir is required/u;
 
 test("darwin confinement fails closed when sandbox-exec is unavailable", async () => {
   const unavailable = createDarwinConfinement({ sandboxExecPath: "" });
@@ -57,6 +58,60 @@ function createContractFixture(): {
   };
 }
 
+async function runHardeningProbes(backend: ReturnType<typeof createDarwinConfinement>): Promise<{
+  readonly signalOut: string;
+  readonly turn1Code: number;
+  readonly turn2Code: number;
+  readonly turn2Out: string;
+  readonly missingHomeError: string;
+}> {
+  const root = mkdtempSync("/tmp/seatd-darwin-k3-hardening-");
+  try {
+    const workspace = `${root}/workspace`;
+    const outsideTarget = `${root}/outside`;
+    const fakeHome = `${root}/home`;
+    mkdirSync(workspace, { recursive: true });
+    mkdirSync(outsideTarget, { recursive: true });
+    mkdirSync(`${fakeHome}/.ssh`, { recursive: true });
+
+    let missingHomeError = "";
+    try {
+      await backend.spawn({ argv: ["/usr/bin/true"], workspace, deniedPaths: [] });
+    } catch (error) {
+      missingHomeError = String(error);
+    }
+    const sigProc = await backend.spawn({
+      argv: ["/bin/sh", "-c", `kill -0 ${process.pid} 2>/dev/null && echo LEAKED || echo DENIED`],
+      workspace,
+      deniedPaths: [],
+      homeDir: fakeHome,
+      timeoutMs: TIMEOUT_MS,
+    });
+    await sigProc.exited;
+    const signalOut = (await new Response(sigProc.stdout).text()).trim();
+    const turn1 = await backend.spawn({
+      argv: ["/bin/sh", "-c", `ln -s ${outsideTarget} "$PWD/.seatd-tmp"`],
+      workspace,
+      deniedPaths: [],
+      homeDir: fakeHome,
+      timeoutMs: TIMEOUT_MS,
+    });
+    const turn1Code = await turn1.exited;
+    const turn2 = await backend.spawn({
+      argv: ["/bin/sh", "-c", `touch ${outsideTarget}/escaped.txt 2>/dev/null && echo LEAKED || echo DENIED`],
+      workspace,
+      deniedPaths: [],
+      homeDir: fakeHome,
+      timeoutMs: TIMEOUT_MS,
+    });
+    const turn2Code = await turn2.exited;
+    const turn2Out = (await new Response(turn2.stdout).text()).trim();
+    return { signalOut, turn1Code, turn2Code, turn2Out, missingHomeError };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
 testsOn("darwin", () => {
   describe("darwin K3 confinement adapter", () => {
     confinementContract({
@@ -78,12 +133,9 @@ testsOn("darwin", () => {
         writeFileSync(`${fakeHome}/.ssh/id_ed25519`, crypto.randomUUID());
 
         const backend = createDarwinConfinement();
-        const status = await backend.preflight();
-        expect(status.available).toBe(true);
-
+        expect((await backend.preflight()).available).toBe(true);
         const scriptPath = `${workspace}/probe.ts`;
         writeFileSync(scriptPath, probeScript());
-
         const proc = await backend.spawn({
           argv: [process.execPath, scriptPath, `${seatdRoot}/host.token`, `${fakeHome}/.ssh/id_ed25519`],
           workspace,
@@ -92,15 +144,12 @@ testsOn("darwin", () => {
           shouldAttachBroker: true,
           timeoutMs: TIMEOUT_MS,
         });
-
         expect(proc.broker).toBeDefined();
         const first = await proc.broker?.read();
-        expect(first).not.toBeNull();
         const parsed: ProbeOutput = JSON.parse(new TextDecoder().decode(first ?? new Uint8Array()).trim());
         expect(parsed.fd).toBe(CHILD_BROKER_FD);
         expect(parsed.probe.first).not.toBe("LEAKED");
         expect(parsed.probe.second).not.toBe("LEAKED");
-
         await proc.broker?.write("broker-ack\n");
         expect(await proc.exited).toBe(0);
         expect(await new Response(proc.stdout).text()).toBe("broker-ack\n");
@@ -108,6 +157,15 @@ testsOn("darwin", () => {
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
+    });
+
+    test("requires homeDir, denies signals to external processes, and isolates scratchDir outside workspace", async () => {
+      const result = await runHardeningProbes(createDarwinConfinement());
+      expect(result.missingHomeError).toMatch(HOME_DIR_REQUIRED_RE);
+      expect(result.signalOut).toBe("DENIED");
+      expect(result.turn1Code).toBe(0);
+      expect(result.turn2Code).toBe(0);
+      expect(result.turn2Out).toBe("DENIED");
     });
   });
 });

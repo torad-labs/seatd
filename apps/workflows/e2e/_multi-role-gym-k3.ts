@@ -41,7 +41,7 @@ const SCHOOL_EFFECTS: Readonly<Record<string, Effect>> = {
   "student.prompt": {
     cap: "student",
     input: { brief: "string" },
-    outcomes: { "curriculum.proposed": { summary: "string", turnId: "string" } },
+    outcomes: { "turn.completed": { summary: "string", turnId: "string" } },
   },
   "builder.build": {
     cap: "builder",
@@ -129,7 +129,7 @@ function schoolRules(): readonly Controller[] {
         defaultOption: "propose",
       }),
     ),
-    on({ id: "build-confined", when: "curriculum.proposed" }, ({ request }) => request("builder.build", {})),
+    on({ id: "build-confined", when: "turn.completed" }, ({ request }) => request("builder.build", {})),
     on({ id: "run-practice", when: "gym.built" }, ({ request }) =>
       request("practice.run", { recipe: "recipeRef" }),
     ),

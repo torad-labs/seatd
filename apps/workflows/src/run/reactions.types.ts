@@ -1,5 +1,6 @@
 import type {
   CheckObjective,
+  Exit,
   Fields,
   MonitorRuntimeState,
   ReactionPlan,
@@ -70,6 +71,7 @@ interface FinalizerRecord {
   readonly seq: number;
   readonly action: string;
   readonly cap?: string;
+  readonly scopeId?: string;
   readonly scopeKey?: string;
   readonly epoch: number;
   readonly arguments?: Fields;
@@ -84,6 +86,7 @@ interface AwakeableRecord {
   readonly scopeId?: string;
   readonly scopeKey?: string;
   readonly deadline: number;
+  readonly onExpire?: Exit;
   readonly status: "pending" | "resolved" | "expired" | "cancelled";
   readonly payload?: Fields;
 }

@@ -13,20 +13,11 @@ Run `seatd workflow --help`. This identifies the client, not the running service
 
 With a daemon on a **fresh private** root, start `seatd workflows --root "$root"` from the owner's login. Use `seatd workflow inventory --root "$root"` in another shell. A program inventory reports `plans`, `archived` and `blockers`. If it fails, check credentials, socket and logs before inferring mode. The service checks current credentials on `workflows.sock`. A role name does not create a credential. Never put tokens in a plan.
 
-When `workflows.sqlite` does not exist yet, `seatd workflows` initializes a fenced Program v2 store automatically. An un-drained historical graph database fails closed read-only (`archive` and `inventory` stay available for inspection). Never combine the two root flags or run an offline writer beside the service.
+When `workflows.sqlite` does not exist yet, `seatd workflows` initializes a fenced Program v2 store automatically. A drained pre-cutover database is fenced and accepted in place; an un-drained database with active legacy runs fails closed until drained or copied with `drain-copy` (`archive` and `inventory` stay available for inspection). Never combine the two root flags or run an offline writer beside the service.
 
 ## Read the plan version
 
-Look at the top-level `version` in the built JSON. This is not a release or wire number. Rebuild with the independent objective rather than editing the number.
-
-| Plan | Selected by | Execution |
-| --- | --- | --- |
-| 1 | Graph SDK | Graph coordinator; graph interventions and migration are separate |
-| 2 | Subscriptions without endpoint or policy | Local outbox, offline or served |
-| 3 | Ordinary managed endpoint | Program service; also the batch template |
-| 4 | Extension objective | Managed parent with child ports |
-| 5 | Governed choices or routes | Standalone service; local delivery or managed endpoint |
-| 6 | Confined transform | Managed Wasm execution |
+Every built program uses the single unified `version: 2` `ProgramPlan` schema. Capabilities (`caps` / `cluster`), `specs` (`hot`/`cold` monitors), `scope.keyed`, `onExit` finalizers, `awakeable` callbacks, `chooseMenu` policies, `forbid`/`intercept` routes, child `attach` ports, and K3 `isolate` confinement all compose freely inside one `version: 2` plan. Rebuild with the independent objective rather than editing the JSON by hand.
 
 ## Command desk
 

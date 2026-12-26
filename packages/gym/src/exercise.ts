@@ -259,12 +259,7 @@ function exercise(name: string, config: TransferExerciseConfig): ExercisePlan {
     policy: "replace-by-key",
     events: ["exam.reported"],
   };
-  const fanoutScope: ScopeSpec = {
-    ...trialPlan.scope,
-    itemEvent: "practiced",
-    closeEvent: "exam.reported",
-  };
-  const scopes: readonly ScopeSpec[] = [fanoutScope, keyedScope];
+  const scopes: readonly ScopeSpec[] = [keyedScope];
   const { objective, limit } = buildExerciseObjective(name, config, {
     monitor,
     scopes,

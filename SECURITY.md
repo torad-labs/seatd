@@ -140,12 +140,12 @@ directory private, including the owner token, action ledger and any backup. The
 [default v2 journal](docs/pipe-stream-v2.md) can contain full command output, input
 and answers even without `--record`. Inspect and redact any recording before sharing it.
 
-The [workflow coordinator](docs/architecture.md#workflow-coordinator) holds the host
-credential and uses a separate private socket. A host may load, migrate or cancel a
-run and answer a managed prompt. Configured roles may resolve cases subject to the
-declared role. A live seat may inspect only runs in which its episode participates.
-Attach grants are not accepted here. Do not distribute the workflow database: it
-contains source artifacts, recorded facts and responses.
+The [workflow host](docs/architecture.md#workflow-coordinator) holds the host
+credential and serves the single Program v2 engine over a separate private socket (`workflows.sock`).
+A host may admit, inspect, answer, awake, drive keyed scopes, or cancel a run.
+Configured roles may answer policy choices (`menu`/`select`) and read authorized tap deltas
+(`deltas`/`ack`) subject to their granted role. Attach grants are not accepted here.
+Do not distribute the workflow database: it contains source artifacts, recorded facts and responses.
 
 A workflow observation reads only the journal bound to the specified source and private
 directory. It grants no control or participant identity. Selected facts can contain private
@@ -397,6 +397,16 @@ program. Known scoped connectors cannot become host by presenting another token.
 and web control require daemon verification of the live connector. Upgrade the daemon before
 these services. Keep adapter executables trusted: same-account process attribution is not an
 OS sandbox. The ordinary terminal and unscoped launch contracts are unchanged.
+
+**Current scope and limitations of K2 realms:**
+- Only zero-grant `scoped: true` managed endpoints are exposed on launch today. Per-realm
+  delegated `realmPolicy` grants (narrowed verb/target grants issued at launch or via a grant
+  operation) are not yet available; callers are either in the root realm or zero-grant scoped.
+- Parent-walk lineage identifies descendants whose process ancestry still chains back to the
+  recorded scoped launcher. A detached or reparented child whose parent is PID 1 is not
+  currently distinguished from root by parent-walk lineage alone. When running untrusted code
+  that must not reach `host.token`, `workflows.sqlite`, or `seatd.sock`, use K3 OS confinement
+  (`isolate`), not same-user process attribution.
 
 Transfer of an attachment is limited to starting one verified child. A successor role cannot
 inspect the parent or select new executable bytes. The parent host fixes the child launch and

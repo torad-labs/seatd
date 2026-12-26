@@ -82,4 +82,15 @@ function canonicalConfinedPath(workspace: string, candidate: string): string | u
   return undefined;
 }
 
-export { canonicalConfinedPath };
+function canonicalWorkspacePath(cwd: string): string {
+  return resolveCanonical(cwd) ?? cwd;
+}
+
+function hostHomeDir(): string {
+  if (process.env.HOME !== undefined && process.env.HOME.length > 0) {
+    return process.env.HOME;
+  }
+  return "/nonexistent-home";
+}
+
+export { canonicalConfinedPath, canonicalWorkspacePath, hostHomeDir };
