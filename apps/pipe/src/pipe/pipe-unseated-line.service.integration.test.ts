@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { ERROR_CODE, REFUSAL_REASON } from "@seatd/protocol/error-codes";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import {
   argvFor,
@@ -22,6 +23,8 @@ import { runPipe } from "./pipe-run.service.ts";
 
 const REFUSAL = "SEAT_CAPACITY_EXHAUSTED: 8/8 seats occupied";
 const REFUSED: JsonValue = { ok: false, error: "BACKEND_DENIED", reason: REFUSAL };
+const STOPPED = `seat ${SEAT} ${REFUSAL_REASON.stoppedWhileWaiting}, so nothing was started`;
+const SIGTERM_EXIT = 143;
 const WITHOUT_SEAT = "the program runs without a seat";
 const DEADLINE_LINE = `seatd-pipe: seatd did not admit the seat within ${ADMIT_DEADLINE_MS} ms; ${WITHOUT_SEAT}`;
 /** How long the tests give a launcher to write a line it should not, after the answer that would make it write one. */
@@ -41,6 +44,19 @@ describe("a launcher whose seatd refuses the seat", () => {
       expect(lines).toEqual([`seatd-pipe: seatd refused the seat ${SEAT}: ${REFUSAL}; ${WITHOUT_SEAT}`]);
       expect(daemon.sent("pipeSpawn")).toHaveLength(1);
       expect(daemon.reports()).toEqual([]);
+    });
+  });
+});
+
+describe("a launcher whose seat is stopped while it waits for the seat before it", () => {
+  test("says so, starts nothing, and ends as a program that was stopped", async () => {
+    await inScene({ pipeSpawn: "never" }, async ({ daemon, host, deps, lines }) => {
+      const running = runPipe(argvFor(daemon.root), deps);
+      await until(() => daemon.sent("pipeSpawn").length === 1, "the admission asked for");
+      daemon.offer({ ok: false, error: ERROR_CODE.spawnFailed, reason: STOPPED });
+      expect(await running).toBe(SIGTERM_EXIT);
+      expect(host.started).toHaveLength(0);
+      expect(lines).toEqual([`seatd-pipe: ${STOPPED}`]);
     });
   });
 });

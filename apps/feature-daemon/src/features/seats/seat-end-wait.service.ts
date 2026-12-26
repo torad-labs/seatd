@@ -1,3 +1,4 @@
+import { REFUSAL_REASON } from "@seatd/protocol/error-codes";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { reconcileVanished } from "./seat-admission.service.ts";
@@ -54,7 +55,7 @@ async function untilNextLook(core: SeatCore, over: AbortSignal): Promise<void> {
 function stoppedFailure(name: SeatName): SpawnFailure {
   return {
     kind: "launchFailed",
-    reason: `seat ${name} was stopped while this start waited for the seat before it to end, so nothing was started`,
+    reason: `seat ${name} ${REFUSAL_REASON.stoppedWhileWaiting}, so nothing was started`,
   };
 }
 

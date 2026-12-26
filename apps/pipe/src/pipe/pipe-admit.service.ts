@@ -1,5 +1,6 @@
 import type { ClientFailure } from "@seatd/client/client-failure";
 import type { SeatdClient } from "@seatd/client/seatd-client";
+import { REFUSAL_REASON } from "@seatd/protocol/error-codes";
 import type { Result } from "@seatd/protocol/protocol-result";
 import {
   SEAT_CLASSIFICATION_CAPABILITY,
@@ -22,7 +23,8 @@ import type { PipeRunDeps } from "./pipe-run.types.ts";
  * Seat admission for `seatd-pipe`: connects to `seatd` within `ADMIT_DEADLINE_MS` and asks for a `pipeSpawn` plan.
  * When `seatd` cannot admit a seat, returns undefined so the caller's program still runs unseated, and the launcher
  * says why in one plain line on its error output. It says it once: the deadline's line is the only one when seatd
- * answers after the program has started without a seat.
+ * answers after the program has started without a seat. A stop of the seat it waited for is no such case: the answer is
+ * "stopped", and nothing is to run.
  *
  * A name the launcher picked itself may be taken by another launcher that picked it in the same moment: it then picks
  * another and asks again, until the deadline. A name the caller gave is asked for once.
@@ -82,12 +84,17 @@ function isNameTaken(planned: Result<PipeSpawnResult, ClientFailure>, seat: stri
   return !planned.ok && planned.error.kind === "refused" && isNameTakenRefusal(planned.error, seat);
 }
 
+/** Whether a stop of the seat ended this launch, which waited for the seat before it. */
+function isStopped(failure: ClientFailure): boolean {
+  return failure.kind === "refused" && failure.reason.includes(REFUSAL_REASON.stoppedWhileWaiting);
+}
+
 /** Asks for the seat by its name, and by another when the launcher picked it and another seat has it by now. */
 async function planNamed(
   deps: PipeRunDeps,
   input: Admitting,
   refused: ReadonlySet<string>,
-): Promise<PipeSpawnResult | undefined> {
+): Promise<PipeSpawnResult | "stopped" | undefined> {
   const { options, executable, client, isLate } = input;
   const program = options.program ?? lastOf(executable);
   const seat = options.name ?? (await deps.nameFor({ program, client, refused }));
@@ -118,11 +125,15 @@ async function planNamed(
   if (planned.ok) {
     return planned.value;
   }
+  if (isStopped(planned.error) && !isLate()) {
+    deps.err(`seatd-pipe: ${planned.error.reason}`);
+    return "stopped";
+  }
   sayUnseated(deps, { isLate, because: `seatd refused the seat ${seat}: ${planned.error.reason}` });
   return undefined;
 }
 
-async function planOn(deps: PipeRunDeps, input: Admitting): Promise<PipeSpawnResult | undefined> {
+async function planOn(deps: PipeRunDeps, input: Admitting): Promise<PipeSpawnResult | "stopped" | undefined> {
   const { client, isLate } = input;
   if (!client.hasCapability(PIPE_SEATS_CAPABILITY)) {
     sayUnseated(deps, { isLate, because: "this seatd runs no pipe seats" });
@@ -138,7 +149,7 @@ async function planOn(deps: PipeRunDeps, input: Admitting): Promise<PipeSpawnRes
 async function admitSeat(
   deps: PipeRunDeps,
   input: AdmitInput & { isLate(): boolean },
-): Promise<Admitted | undefined> {
+): Promise<Admitted | "stopped" | undefined> {
   const connected = await deps.connect(input.options.root);
   if (!connected.ok) {
     sayUnseated(deps, { isLate: input.isLate, because: `seatd is not reachable (${connected.error})` });
@@ -150,21 +161,22 @@ async function admitSeat(
     return undefined;
   }
   const plan = await planOn(deps, { ...input, client });
-  if (plan === undefined) {
+  if (plan === undefined || plan === "stopped") {
     client.close();
-    return undefined;
+    return plan;
   }
   return { client, plan };
 }
 
 /**
- * The seat, if seatd admits it within `ADMIT_DEADLINE_MS`. One admitted after the deadline, when the program already
- * runs without it, is reported failed, so seatd frees its name and its scope at once.
+ * The seat, if seatd admits it within `ADMIT_DEADLINE_MS`, or "stopped" when a stop ended the launch. One admitted
+ * after the deadline, when the program already runs without it, is reported failed, so seatd frees its name and its
+ * scope at once.
  */
-async function admitWithin(deps: PipeRunDeps, input: AdmitInput): Promise<Admitted | undefined> {
+async function admitWithin(deps: PipeRunDeps, input: AdmitInput): Promise<Admitted | "stopped" | undefined> {
   let isLate = false;
   const admitting = admitSeat(deps, { ...input, isLate: () => isLate }).then(async (admitted) => {
-    if (isLate && admitted !== undefined) {
+    if (isLate && admitted !== undefined && admitted !== "stopped") {
       const reason = `seatd did not admit the seat within ${ADMIT_DEADLINE_MS} ms, so the program runs without it`;
       await report(admitted.client, admitted.plan, { kind: "failed", reason });
       admitted.client.close();

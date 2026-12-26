@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
+import { REFUSAL_REASON } from "@seatd/protocol/error-codes";
 import { createFirstLaunchBypass } from "#features/seats/first-launch-bypass.service.ts";
 import { pipeVerbs } from "#features/seats/seat-pipe-verbs.handler.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
@@ -105,7 +106,7 @@ test("a pipe launch that waits is refused once its seat is stopped again, or its
   const connection = new AbortController();
   const ends: readonly { readonly reason: string; by(world: SeatWorld): Promise<unknown> }[] = [
     {
-      reason: "was stopped while this start waited",
+      reason: REFUSAL_REASON.stoppedWhileWaiting,
       by: (world: SeatWorld): Promise<unknown> => world.seats.kill(SEAT),
     },
     { reason: "the caller disconnected", by: (): Promise<void> => Promise.resolve(connection.abort()) },

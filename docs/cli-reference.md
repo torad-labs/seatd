@@ -1917,6 +1917,8 @@ still runs.
 - A generated name that another seat took in the same moment is replaced by the next free one. A `--name` is not.
 - If admission fails or no plan arrives within 5 seconds, a warning goes to stderr and the program starts
   **unseated**. If the start report is refused, the already-started child runs on unseated.
+- A launch for a seat that is still ending waits for it. If that seat is stopped again meanwhile, the launcher says so,
+  starts nothing and exits 143. A program that runs unseated by then runs on.
 - If the seat's scope could not be made, a warning goes to stderr and the program starts unseated. This happens only
   on proof that the program has not run yet, so one that fails at once is never run a second time.
 - The seated child's environment is yours minus `SEATD_*`, `TORAD_FLEET_*` and old seat-identity variables, plus the
@@ -1935,7 +1937,7 @@ still runs.
 | Exit | Meaning |
 |---|---|
 | program's code | Normal exit |
-| 128 + n | Program died from signal n, or the launcher was sent it before the program started |
+| 128 + n | Program died from signal n, or the launcher was sent it before the program started. 143 too when its seat was stopped before it started |
 | 0 | Help (`-h`, `--help`, printed on stderr) |
 | 2 | Bad invocation |
 | 127 | Program not found, or could not be spawned unseated |

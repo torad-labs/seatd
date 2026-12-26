@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
+import { REFUSAL_REASON } from "@seatd/protocol/error-codes";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { DispatchOutcome } from "#server/dispatch.service.ts";
 import { builder, type Harness, harness, host, refusalOf, settle } from "./_dispatch-world.ts";
@@ -12,7 +13,6 @@ import { builder, type Harness, harness, host, refusalOf, settle } from "./_disp
 const EXIT_SEEN_AFTER_MS = 300;
 const SPAWN: JsonObject = { seat: builder, provider: "claude" };
 const SEAT: JsonObject = { seat: builder };
-const WAS_STOPPED = "was stopped while this start waited";
 
 /** Every verb that starts a seat once the one before it has ended, and whether it ends that one itself. */
 const STARTS: readonly { readonly verb: string; readonly args: JsonObject; readonly isEndingIt: boolean }[] =
@@ -72,7 +72,7 @@ describe("a stop asked for while a launch waits for the seat before it", () => {
         process.exit({ code: 137, signal: "SIGKILL" });
         const refusal = refusalOf(await world.features.drive(asked));
 
-        expect(refusal.reason).toContain(WAS_STOPPED);
+        expect(refusal.reason).toContain(REFUSAL_REASON.stoppedWhileWaiting);
         expect(world.features.seats.isAlive(builder)).toBe(false);
         expect(world.features.launcher.processes).toHaveLength(1);
       });

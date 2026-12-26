@@ -289,6 +289,10 @@ async function launch(asked: PipeOptions, deps: PipeRunDeps): Promise<number> {
   }
   const input = { options, executable };
   const admitted = await admitWithin(deps, input);
+  if (admitted === "stopped") {
+    // It ends as the program would have, had the stop come a moment later.
+    return exitCodeOf(deps, { code: undefined, signal: "SIGTERM" });
+  }
   if (admitted === undefined) {
     return await runLocal(deps, input);
   }
