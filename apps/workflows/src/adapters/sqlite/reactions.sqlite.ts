@@ -24,6 +24,7 @@ const SCHEMA = `
 
 function accepted(before: Cut, incoming: Receipt): boolean {
   const previous =
+    before.assessments?.find((receipt) => receipt.request.operation === incoming.request.operation) ??
     before.proofs?.find((proof) => proof.receipt.request.operation === incoming.request.operation)?.receipt ??
     before.receipt;
   if (!previous) {

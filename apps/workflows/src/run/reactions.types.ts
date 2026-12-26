@@ -30,6 +30,7 @@ interface Request {
 }
 
 interface Receipt {
+  readonly findings?: Readonly<Record<string, boolean>>;
   readonly request: Request;
   readonly application: string;
   readonly outcome: Extract<Outcome, "check.passed" | "check.failed">;
@@ -54,6 +55,7 @@ interface Proof {
   readonly receipt: Receipt;
 }
 interface Cut {
+  readonly assessments?: readonly Receipt[];
   readonly frontier?: Frontier;
   readonly proofs?: readonly Proof[];
   readonly finish?: number;

@@ -35,6 +35,15 @@ evidence too. Capture does not mean consumption: the least capture ordinal
 among ready observations wins. A missing input expires without a dispatch.
 The request contains the ordered evidence, not a count of arrivals.
 
+### Bounded assessments
+
+A caller can require a finite series of assessments with `criterion: { fields, limit }`.
+A completed check must supply exactly those boolean findings. All must be positive
+in the same report to request finish. Otherwise the next assessment consumes a
+slot and names the preceding application. Exhaustion ends without success.
+A missing or uncertain application is not a negative report and never authorizes
+a new assessment. Settlement duties do not restart this budget.
+
 ### Required evidence at finish
 
 A launch objective can add up to 64 required checks as `duties`. Each names a unique
