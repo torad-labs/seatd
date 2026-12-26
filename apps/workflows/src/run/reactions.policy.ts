@@ -130,9 +130,6 @@ function answer(before: Cut, receipt: Receipt, { seq, at }: { seq: number; at: n
   ) {
     throw new Error("Conflicting application evidence");
   }
-  if (before.phase !== "sent") {
-    return before;
-  }
   let event: Outcome = receipt.outcome;
   if (at >= before.deadline) {
     event = "check.unknown";
@@ -164,7 +161,7 @@ function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
   ) {
     return { ...before, phase: "sent", cause: seq };
   }
-  if (input.kind === "receipt" && before.phase !== "pending" && before.phase !== "committed") {
+  if (input.kind === "receipt" && before.phase === "sent") {
     return answer(before, input.receipt, { seq, at });
   }
   if (input.kind === "unknown" && before.phase === "sent") {

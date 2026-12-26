@@ -12,6 +12,9 @@ function receiver(
   path: string,
   { binding, shouldLoseProof }: { binding: Binding; shouldLoseProof: boolean },
 ): Checker {
+  using setup = new Database(path);
+  setup.run(`CREATE TABLE IF NOT EXISTS counter(total INTEGER);
+        CREATE TABLE IF NOT EXISTS proofs(run TEXT, operation TEXT, receipt TEXT, PRIMARY KEY(run,operation));`);
   function lookup(request: Request): Receipt | undefined {
     using db = new Database(path);
     const row = db
@@ -32,8 +35,7 @@ function receiver(
     lookup: (request: Request) => Promise.resolve(lookup(request)),
     send(request: Request): Promise<Receipt> {
       using db = new Database(path);
-      db.run(`CREATE TABLE IF NOT EXISTS counter(total INTEGER);
-        CREATE TABLE IF NOT EXISTS proofs(run TEXT, operation TEXT, receipt TEXT, PRIMARY KEY(run,operation));`);
+
       db.transaction(() => {
         if (lookup(request)) {
           return;

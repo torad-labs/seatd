@@ -141,3 +141,43 @@ test("receiver refuses different bytes under the same operation", async () => {
   await expect(checker.send(request)).rejects.toThrow("connection lost");
   expect(() => checker.lookup({ ...request, payload: "changed" })).toThrow("changed request");
 });
+
+test("reopening after claim but before send records uncertainty without applying anything", async () => {
+  using dir = replayDirectory();
+  const path = `${dir.path}/local.sqlite`;
+  const remote = `${dir.path}/app.sqlite`;
+  {
+    using store = new WorkflowStore(path);
+    const journal = reactions(store);
+    journal.admit(admission, 1);
+    journal.commit(run, 0, { input: { kind: "reduce" }, at: 2 });
+    journal.commit(run, 1, { input: { kind: "dispatch", binding }, at: 3 });
+  }
+  using store = new WorkflowStore(path);
+  const journal = reactions(store);
+  const checker = receiver(remote, { binding, shouldLoseProof: false });
+  const now = (): number => 10;
+  await progress(journal, run, { checker, now });
+  await progress(journal, run, { checker, now });
+  expect(replay(journal.history(run)).disposition).toBe("uncertain");
+  expect(applications(remote)).toBe(0);
+});
+
+test("replay rejects a contradictory result appended after closure", () => {
+  using store = new WorkflowStore(":memory:");
+  const journal = reactions(store);
+  journal.admit(admission, 1);
+  journal.commit(run, 0, { input: { kind: "reduce" }, at: 2 });
+  const { request } = journal.commit(run, 1, { input: { kind: "dispatch", binding }, at: 3 }) ?? {};
+  if (!request) {
+    throw new Error("missing request");
+  }
+  const receipt = { request, application: "proof", outcome: "check.passed" } as const;
+  journal.commit(run, 2, { input: { kind: "receipt", receipt }, at: 4 });
+  journal.commit(run, journal.read(run).revision, { input: { kind: "reduce" }, at: 5 });
+  const history = journal.history(run);
+  const input = { kind: "receipt", receipt: { ...receipt, outcome: "check.failed" } } as const;
+  const extra = { seq: 5, at: 6, input, cut: journal.read(run).cut };
+  expect(() => journal.commit(run, journal.read(run).revision, { input, at: 6 })).toThrow("Conflicting");
+  expect(() => replay({ ...history, entries: [...history.entries, extra] })).toThrow("Cannot");
+});
