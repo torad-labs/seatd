@@ -51,7 +51,7 @@ function endsPromptly(answer: Promise<CodexAnswer>, request: string): Promise<Co
 }
 
 /** The next of an ended channel's incoming stream, which is done: it settles within `ENDED_SETTLES_WITHIN_MS`. */
-function incomingEndsPromptly(connection: CodexRpc): Promise<IteratorResult<JsonRecord>> {
+function incomingEndsPromptly(connection: Pick<CodexRpc, "incoming">): Promise<IteratorResult<JsonRecord>> {
   return withinEndedBound(
     connection.incoming()[Symbol.asyncIterator]().next(),
     "the incoming stream of an ended channel never moved",
@@ -63,12 +63,12 @@ function settled(answer: Promise<CodexAnswer>, request: string): Promise<CodexAn
   return awaiting(answer, `request "${request}" to settle`);
 }
 
-function nextIncoming(connection: CodexRpc): Promise<IteratorResult<JsonRecord>> {
+function nextIncoming(connection: Pick<CodexRpc, "incoming">): Promise<IteratorResult<JsonRecord>> {
   return awaiting(connection.incoming()[Symbol.asyncIterator]().next(), "the incoming stream to move");
 }
 
 /** Reads the incoming stream as a session does, until it has seen `count` notifications or the stream ends. */
-async function readNotifications(connection: CodexRpc, count: number): Promise<number[]> {
+async function readNotifications(connection: Pick<CodexRpc, "incoming">, count: number): Promise<number[]> {
   const seen: number[] = [];
   while (seen.length < count) {
     const next = await nextIncoming(connection);

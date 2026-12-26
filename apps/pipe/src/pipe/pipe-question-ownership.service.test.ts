@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { askUserQuestionLine, createScene, desktopReplyLine, wireOf } from "./_pipe-question-scene.ts";
+import {
+  askUserQuestionLine,
+  createScene,
+  desktopReplyLine,
+  TURN_LINE,
+  wireOf,
+} from "./_pipe-question-scene.ts";
 
 function prompt(requestId: string): string {
   return askUserQuestionLine({ requestId, toolUseId: "shared", questions: [{ question: requestId }] });
@@ -88,6 +94,7 @@ function resultFor(uuid: string): string {
 test("a turn's result ends its own question and leaves a subagent's, until the program withdraws it", async () => {
   const scene = createScene();
   const ask = { toolUseId: "tool", questions: [{ question: "Color?" }] };
+  scene.openTurn.onChildLine(TURN_LINE);
   scene.openTurn.onChildLine(askUserQuestionLine({ ...ask, requestId: "main" }));
   scene.openTurn.onChildLine(askUserQuestionLine({ ...ask, requestId: "first", agentId: "agent-1" }));
   scene.openTurn.onChildLine(askUserQuestionLine({ ...ask, requestId: "second", agentId: "agent-2" }));
@@ -130,4 +137,14 @@ test("a result for another message leaves the running turn's question open; its 
   scene.openTurn.onChildLine(prompt("second"));
   scene.openTurn.onChildLine(resultFor("mine"));
   expect(await scene.tracker.answer(DENY)).toMatchObject({ errorKind: "not-pending" });
+});
+
+test("a question asked between turns stays open through the turns after it, even with a message already sent", async () => {
+  const scene = createScene();
+  scene.openTurn.onUserLine(SENT);
+  scene.openTurn.onChildLine(prompt("between"));
+  scene.openTurn.onChildLine(ECHO);
+  scene.openTurn.onChildLine(prompt("within"));
+  scene.openTurn.onChildLine(resultFor("mine"));
+  expect(await scene.tracker.answer(DENY)).toMatchObject({ ok: true, requestId: "between" });
 });

@@ -19,6 +19,7 @@ function sessionDeps(emitted: JsonRecord[], logs: string[]): CodexSessionDeps {
   return {
     cwd: "/workspace/project",
     prefix: CODEX_MODEL_PREFIX,
+    realFolderOf: (path: string): string => path,
     launch: parseClaudeArgs(["--model=claude-oai--6.2-sol"]),
     now: () => CLOCK_MS,
     uuid: (): string => {

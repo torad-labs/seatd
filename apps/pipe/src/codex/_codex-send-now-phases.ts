@@ -26,6 +26,7 @@ type Phase =
   | "before-turn"
   | "user-turn-running"
   | "after-turn"
+  | "codex-restarting"
   | "idle-with-queue"
   | "idle-empty";
 
@@ -137,6 +138,29 @@ function holdAfterTurn(): PhaseHold {
   };
 }
 
+function holdCodexRestarting(): PhaseHold {
+  const start = gate();
+  return {
+    edges: {
+      ...DEFAULT_EDGES,
+      startCodex: async (call: number, codex: FakeRpc): Promise<FakeRpc> => {
+        if (call > 1) {
+          await start.wait();
+        }
+        return codex;
+      },
+    },
+    before: [],
+    reach: async (world: World): Promise<void> => {
+      await initialized(world);
+      const servers = { one: { command: "/bin/one" } };
+      world.stdin.push(controlLine("servers-1", { subtype: "mcp_set_servers", servers }));
+      await waitUntil(start.isReached, "Codex being restarted for a connector");
+    },
+    release: start.open,
+  };
+}
+
 function holdIdleWithQueue(): PhaseHold {
   const rename = gate();
   return {
@@ -161,6 +185,7 @@ const HOLDS: readonly (readonly [Phase, () => PhaseHold])[] = [
   ["before-turn", holdBeforeTurn],
   ["user-turn-running", holdUserTurn],
   ["after-turn", holdAfterTurn],
+  ["codex-restarting", holdCodexRestarting],
   ["idle-with-queue", holdIdleWithQueue],
   ["idle-empty", holdIdleEmpty],
 ];

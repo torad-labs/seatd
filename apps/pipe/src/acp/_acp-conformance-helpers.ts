@@ -17,15 +17,32 @@ const FIXED_BODIES: ReadonlyMap<string, JsonRecord> = new Map([
   ["set_permission_mode", { mode: "acceptEdits" }],
   ["set_message_waiting", { waiting: true }],
   ["rename_session", { title: "Conformance Check" }],
-  ["mcp_set_servers", { servers: {} }],
-  ["mcp_reconnect", { serverName: OWN_SERVER.name }],
   ["side_question", { question: "What runs now?" }],
   ["generate_session_title", { description: "Check the wire" }],
 ]);
 
+/** The requests about connectors and folders: `sdkServer` is the one of Desktop's own the session has, if any. */
+function placeBodyOf(subtype: string, sdkServer: string | undefined): JsonRecord | undefined {
+  const serverName = sdkServer ?? OWN_SERVER.name;
+  if (subtype === "mcp_set_servers") {
+    const names = [sdkServer ?? []].flat();
+    return { subtype, servers: Object.fromEntries(names.map((name) => [name, { type: "sdk", name }])) };
+  }
+  if (subtype === "mcp_reconnect") {
+    return { subtype, serverName };
+  }
+  if (subtype === "mcp_toggle") {
+    return { subtype, serverName, enabled: true };
+  }
+  if (subtype === "set_cwd") {
+    return { subtype, path: "/workspace/other" };
+  }
+  return undefined;
+}
+
 function requestBodyForSubtype(
   subtype: string,
-  options?: { readonly model?: string; readonly taskId?: string },
+  options?: { readonly model?: string; readonly taskId?: string; readonly sdkServer?: string },
 ): JsonRecord {
   if (subtype === "set_model") {
     return { subtype, model: options?.model ?? "claude-antigravity--gem-4-argon" };
@@ -59,7 +76,7 @@ function requestBodyForSubtype(
     // As Desktop pushes an effort: with the session's Ultracode setting beside it.
     return { subtype, settings: { effortLevel: "high", ultracode: false } };
   }
-  return { subtype, ...FIXED_BODIES.get(subtype) };
+  return placeBodyOf(subtype, options?.sdkServer) ?? { subtype, ...FIXED_BODIES.get(subtype) };
 }
 
 function frameSummaryOf(frame: JsonRecord): string {

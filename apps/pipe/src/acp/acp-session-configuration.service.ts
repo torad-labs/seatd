@@ -4,7 +4,7 @@ import { CLOSED_BEFORE_ANSWER, unusableReasonOf } from "./acp-control.policy.ts"
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { unsupportedReplyOf } from "./acp-desktop-commands.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { flagWriteOf } from "./acp-flag-settings.policy.ts";
+import { flagWriteOf, settingsAnswerOf } from "./acp-flag-settings.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { permissionListingOf } from "./acp-permission-listing.policy.ts";
@@ -194,15 +194,7 @@ async function apply(state: AcpSessionState, requestId: string, request: JsonRec
     state.deps.writeLine(controlOk(requestId, listing));
   } else {
     const { currentModel: model, currentEffort: effort, permissionMode } = state;
-    state.deps.writeLine(
-      controlOk(requestId, {
-        // `agy` has no Ultracode: it is never in effect and cannot be turned on (`acp-flag-settings.policy.ts`).
-        applied: { model, effort, permissionMode, ultracode: false, ultracodeAvailable: false },
-        effective: { model, effortLevel: effort },
-        sources: [],
-        errors: [],
-      }),
-    );
+    state.deps.writeLine(controlOk(requestId, settingsAnswerOf({ model, effort, permissionMode })));
   }
 }
 
