@@ -263,7 +263,7 @@ test("a mapping without a decision remains a label even if an assignment exists"
   const { decision: _decision, required: _required, ...label } = signal;
   taps.submit(subscribe, "host");
   const fields = ["annotation.fields.present"];
-  const narrow: JsonObject = { ...profile, revision: 2, fields, signals: [label] };
+  const narrow: JsonObject = { ...profile, revision: 2, fields, signals: [{ ...label, id: "availability" }] };
   taps.submit({ ...subscribe, profile: narrow }, "host");
   taps.submit(note(operation, "assignment", recipient), "host");
   taps.submit(note(operation, "stock", { present: false }), "host");
