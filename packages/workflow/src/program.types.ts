@@ -66,8 +66,25 @@ interface Extension {
   readonly ports: readonly ExtensionPort[];
 }
 
+interface Policy {
+  readonly rule: string;
+  readonly role: string;
+  readonly checkpoint: string;
+  readonly visible: readonly string[];
+  readonly limit: number;
+  readonly mode: "control" | "shadow";
+}
+
+interface Route {
+  readonly action: string;
+  readonly redirect?: string;
+  readonly forbid?: true;
+}
+
 /** The launchers' contract, supplied independently of the program being checked. */
 interface CheckObjective {
+  readonly policy?: Policy;
+  readonly routes?: readonly Route[];
   readonly extension?: Extension;
   readonly endpoint?: Endpoint;
   readonly contract?: Contract;
@@ -161,9 +178,12 @@ export type {
   Extension,
   ExtensionPort,
   Fields,
+  Policy,
   Reducer,
+  Route,
   Scalar,
   Shape,
   Source,
 };
+
 export { on, program, reduce, spec };

@@ -401,3 +401,8 @@ OS sandbox. The ordinary terminal and unscoped launch contracts are unchanged.
 Transfer of an attachment is limited to starting one verified child. A successor role cannot
 inspect the parent or select new executable bytes. The parent host fixes the child launch and
 action envelope at admission. No delegation extends the authority of a scoped process.
+
+Program observation grants name one run, subscriber revision, reader role and exact fields.
+Treat annotation addresses, operation names and keys as visible metadata. Keep secrets out
+of them. Only the host installs or revokes grants and supplies auxiliary evidence. A policy
+role receives a projected menu and an acknowledgement, not the underlying effect payload.

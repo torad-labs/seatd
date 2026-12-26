@@ -139,6 +139,7 @@ async function programs(directory: string, command: Command): Promise<unknown> {
 }
 
 interface Fixture {
+  selections?: readonly ("yes" | "no")[];
   subject: string;
   observations?: readonly Observation[];
   reports: readonly Omit<Receipt, "request">[];
@@ -154,9 +155,20 @@ async function simulateProgram(plan: ReactionPlan, fixture: Fixture): Promise<Hi
     journal.capture(run, { input: { kind: "observe", fact }, at: 0 });
   }
   const options = { binding: admission.binding, now: (): number => 0, isRecovery: false };
+  const selections = [...(fixture.selections ?? [])];
   const reply = await fixture.reports.reduce(
     async (prior, report) => {
-      const current = await prior;
+      let current = await prior;
+      if (current.cut.phase === "choosing" && current.cut.choice) {
+        const { decision, checkpoint, revision } = current.cut.choice;
+        const option = selections.shift();
+        if (!option) {
+          throw new Error("Missing simulated selection");
+        }
+        const selection = { run, decision, checkpoint, revision, option };
+        journal.commit(run, revision, { input: { kind: "select", actor: "host", selection }, at: 0 });
+        current = await drive(journal, run, options);
+      }
       if (!current.dispatch) {
         throw new Error("Extra report with no matching operation");
       }
@@ -164,7 +176,7 @@ async function simulateProgram(plan: ReactionPlan, fixture: Fixture): Promise<Hi
     },
     drive(journal, run, options),
   );
-  if (reply.cut.phase !== "closed") {
+  if (reply.cut.phase !== "closed" || selections.length > 0) {
     throw new Error("Incomplete simulation");
   }
   return journal.history(run);

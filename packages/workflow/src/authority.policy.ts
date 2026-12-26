@@ -1,0 +1,168 @@
+import { isControlKind } from "@seatd/protocol/pipe-actions";
+import type { CheckObjective, Contract, Effect, Policy, Route, Shape, Source } from "./program.types.ts";
+import { named } from "./requirements.policy.ts";
+import { isRecord, json, positive } from "./schema.policy.ts";
+
+const maximum = 64;
+const policyFields = 6;
+const roleName = /^[a-z][a-z0-9-]{0,31}$/u;
+const checkpointName = /^[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,127}$/u;
+
+function governed(objective: CheckObjective): boolean {
+  return objective.policy !== undefined || objective.routes !== undefined;
+}
+
+function policyFor(source: Source, policy: Policy): Policy {
+  const { rule, role, checkpoint, visible, limit, mode } = policy;
+  const choice = source.rules.find((controller) => controller.id === rule)?.intent;
+  if (choice?.kind !== "choose" || choice.yes.kind !== "request" || choice.no.kind !== "request") {
+    throw new Error("Policy needs a choice between two requests");
+  }
+  if (
+    !isRecord(policy) ||
+    Object.keys(policy).length !== policyFields ||
+    typeof role !== "string" ||
+    !roleName.test(role) ||
+    ["host", "seat", "attach"].includes(role) ||
+    typeof checkpoint !== "string" ||
+    !checkpointName.test(checkpoint) ||
+    !positive(limit) ||
+    limit > maximum ||
+    (mode !== "control" && mode !== "shadow")
+  ) {
+    throw new Error("Expected a pinned policy role, checkpoint, mode and finite budget");
+  }
+  if (
+    !Array.isArray(visible) ||
+    visible.length > maximum ||
+    ![...visible].every((key) => named(key) && Object.hasOwn(source.initial, key)) ||
+    new Set(visible).size !== visible.length
+  ) {
+    throw new Error("Expected distinct visible state keys");
+  }
+  return { rule, role, checkpoint, visible: visible.toSorted(), limit, mode };
+}
+
+function sameShape(left: Shape, right: Shape): boolean {
+  return (
+    Object.keys(left).length === Object.keys(right).length &&
+    Object.entries(left).every(([key, type]) => Object.hasOwn(right, key) && right[key] === type)
+  );
+}
+
+function compatible(left: Effect, right: Effect): boolean {
+  if (!sameShape(left.input, right.input)) {
+    return false;
+  }
+  const outcomes = Object.entries(left.outcomes);
+  return (
+    outcomes.length === Object.keys(right.outcomes).length &&
+    outcomes.every(([event, shape]) => {
+      const target = right.outcomes[event];
+      return target !== undefined && sameShape(shape, target);
+    })
+  );
+}
+
+function redirectable(goal: CheckObjective, action: string): Effect {
+  const { contract } = goal;
+  const effect = contract?.effects[action];
+  if (
+    !(contract && effect && Object.hasOwn(contract.effects, action)) ||
+    Object.hasOwn(effect.outcomes, contract.proof) ||
+    goal.duties?.some((duty) => duty.action === action) ||
+    !named(action) ||
+    isControlKind(action)
+  ) {
+    throw new Error("Only declared non-proof requests may be redirected");
+  }
+  return effect;
+}
+
+function pinRoute(goal: CheckObjective, route: Route): Route {
+  const { action, redirect } = route;
+  const forbid: unknown = route.forbid;
+  const declared =
+    action === goal.action ||
+    Object.hasOwn(goal.contract?.effects ?? {}, action) ||
+    goal.duties?.some((duty) => duty.action === action);
+  if (
+    !(declared && named(action)) ||
+    isControlKind(action) ||
+    !isRecord(route) ||
+    Object.keys(route).some((key) => !["action", "redirect", "forbid"].includes(key)) ||
+    (forbid !== undefined && forbid !== true)
+  ) {
+    throw new Error("Invalid or undeclared action route");
+  }
+  if (redirect === undefined) {
+    if (forbid !== true) {
+      throw new Error("Expected a redirect or prohibition");
+    }
+    return { action, forbid };
+  }
+  if (!compatible(redirectable(goal, action), redirectable(goal, redirect))) {
+    throw new Error("Incompatible redirect input or outcomes");
+  }
+  return { action, redirect, ...(forbid === true && { forbid: true as const }) };
+}
+
+/** Follow the full chain even behind a veto so a dormant cycle cannot be admitted. */
+function routeAction(objective: CheckObjective, action: string): string | undefined {
+  const routes = objective.routes ?? [];
+  const visited = new Set<string>();
+  let current = action;
+  let forbidden = false;
+  while (!visited.has(current)) {
+    const proposed = current;
+    visited.add(proposed);
+    const matches = routes.filter((route) => route.action === proposed);
+    forbidden ||= matches.some((route) => route.forbid);
+    const redirects = matches.filter((route) => route.redirect !== undefined);
+    if (redirects.length > 1) {
+      throw new Error("Ambiguous action redirect");
+    }
+    const next = redirects[0]?.redirect;
+    if (next === undefined) {
+      if (forbidden) {
+        return undefined;
+      }
+      return current;
+    }
+    current = next;
+  }
+  throw new Error("Cyclic action redirect");
+}
+
+function routesFor(goal: CheckObjective, routes: readonly Route[]): Route[] {
+  if (!Array.isArray(routes) || routes.length > maximum || !json(routes, new Set())) {
+    throw new Error("Expected bounded action routes");
+  }
+  const pinned = routes.map((route: Route) => pinRoute(goal, route));
+  for (const { action } of pinned) {
+    routeAction({ ...goal, routes: pinned }, action);
+  }
+  return pinned.toSorted((a, b) => {
+    const left = JSON.stringify(a);
+    const right = JSON.stringify(b);
+    if (left === right) {
+      return 0;
+    }
+    if (left < right) {
+      return -1;
+    }
+    return 1;
+  });
+}
+
+/** Redirect targets are binding aliases, not additional events or author-selectable effects. */
+function authorContract(contract: Contract, routes: readonly Route[]): Contract {
+  if (routes.length === 0) {
+    return contract;
+  }
+  const aliases = new Set(routes.map((route) => route.redirect));
+  const entries = Object.entries(contract.effects).filter(([action]) => !aliases.has(action));
+  return { ...contract, effects: Object.fromEntries(entries) };
+}
+
+export { authorContract, governed, policyFor, routeAction, routesFor };

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import { buildWorkflow } from "./compiler.adapter.ts";
+import { buildSource, buildWorkflow } from "./compiler.adapter.ts";
 import type { Artifact, Invocation, WorkflowPlan } from "./plan.types.ts";
+import { type CheckObjective, compileProgram, type Source, verifyReactions } from "./reactions.policy.ts";
 import { verifyPlan } from "./verify.policy.ts";
 
 const EXAMPLES = `${import.meta.dir}/../../../examples/workflows`;
@@ -111,6 +112,45 @@ test("a standalone project needs no installation; replacing an import changes on
     ok: false,
     diagnostics: [{ code: "artifact" }],
   });
+});
+
+const PROGRAM = `import { on, program } from "@seatd/workflow/program";
+export default program({
+  name: "proofs", initial: {}, reducers: [],
+  rules: [
+    on({ id: "open", when: "program.started" }, ({ request }) => request("draft", {})),
+    on({ id: "check", when: "written" }, ({ request }) => request("inspect", {})),
+    on({ id: "close", when: "accepted" }, ({ stop }) => stop("success")),
+  ],
+});`;
+
+test("a standalone SDK build pins the host route without changing the declared request", async () => {
+  const raw = await withTree({ "plan.ts": PROGRAM }, (tree) => buildSource(`${tree}/plan.ts`));
+  const source: Source = JSON.parse(JSON.stringify(raw));
+  const objective: CheckObjective = {
+    action: "draft",
+    timeoutMs: 100,
+    contract: {
+      scope: "proof",
+      proof: "accepted",
+      limit: 2,
+      effects: {
+        draft: { input: {}, outcomes: { written: {} } },
+        local: { input: {}, outcomes: { written: {} } },
+        inspect: { input: {}, outcomes: { accepted: {} } },
+      },
+    },
+    routes: [{ action: "draft", redirect: "local" }],
+  };
+  const plan = compileProgram(source, objective);
+  const restored = verifyReactions(JSON.parse(JSON.stringify(plan)), plan.objective);
+  expect(restored).toEqual(plan);
+  expect(restored).toMatchObject({
+    version: 5,
+    bank: { "program.started": { intent: { action: "draft" } } },
+    objective: { routes: objective.routes },
+  });
+  expect(() => verifyReactions({ ...plan, version: 2 }, objective)).toThrow("rebuild");
 });
 
 const CHECKED = `import { agent, all, session, workflow, activity, implementation, flow } from "@seatd/workflow";

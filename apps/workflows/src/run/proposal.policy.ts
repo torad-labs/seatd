@@ -1,7 +1,9 @@
+import { routeAction } from "@seatd/workflow/authority";
 import type { Controller, Duty, Fields } from "@seatd/workflow/reactions";
 import { choose } from "@seatd/workflow/requirements";
 import { validOutput } from "@seatd/workflow/verify";
-import type { Admission, Cut, Receipt, Request } from "./reactions.types.ts";
+import { decide } from "./choice.policy.ts";
+import type { Admission, Cut, Receipt, Request, Selection } from "./reactions.types.ts";
 
 function settle(admission: Admission, before: Cut, { seq, rule }: { seq: number; rule: string }): Cut {
   const { plan } = admission;
@@ -28,6 +30,24 @@ interface IssueOptions extends Duty {
   readonly arguments?: Fields;
   seq: number;
 }
+function matchesReceipt(request: Cut["request"], receipt: unknown): boolean {
+  if (
+    !validOutput({ application: "string", outcome: "string", request: "object" }, receipt) ||
+    receipt.application === "" ||
+    receipt.outcome === "" ||
+    Object.keys(receipt).some(
+      (key) => !["application", "outcome", "request", "fields", "findings", "served"].includes(key),
+    ) ||
+    JSON.stringify(request) !== JSON.stringify(receipt.request)
+  ) {
+    return false;
+  }
+  if (request?.ticket) {
+    return receipt.served === request.ticket.revision;
+  }
+  return !("served" in receipt);
+}
+
 function fingerprint(payload: string, ticket: Admission["ticket"]): string {
   let bytes = payload;
   if (ticket) {
@@ -36,31 +56,58 @@ function fingerprint(payload: string, ticket: Admission["ticket"]): string {
   return Bun.CryptoHasher.hash("sha256", bytes, "hex");
 }
 
-function issue(admission: Admission, before: Cut, options: IssueOptions): Cut {
-  const { binding, version, input, ticket } = admission;
-  const { seq, id, action, after } = options;
-  const state = { ...before.state, subject: input };
+function bodyOf(before: Cut, options: IssueOptions, input: string): string {
+  const { after } = options;
   const dependencies = before.proofs
     ?.filter((proof, index) => index === 0 || after.includes(proof.id))
     .map((proof) => ({ id: proof.id, cause: proof.cause, application: proof.receipt.application }));
-  const payload = JSON.stringify({
-    subject: state.subject,
+  return JSON.stringify({
+    subject: input,
     arguments: options.arguments,
     prior: before.assessments?.at(-1)?.application,
     dependencies,
     evidence: before.frontier?.consumed,
   });
+}
+
+const routedVersion = 5;
+
+function issue(admission: Admission, before: Cut, options: IssueOptions): Cut {
+  const { binding, version, input, ticket } = admission;
+  const { seq, id, action: proposed } = options;
+  const routed = admission.plan.version === routedVersion;
+  const action = routeAction(admission.plan.objective, proposed);
+  if (action === undefined) {
+    const { request: _prior, ...base } = before;
+    return {
+      ...base,
+      phase: "closed",
+      disposition: "failure",
+      owner: admission.principal,
+      rule: id,
+      forbidden: proposed,
+    };
+  }
+  const state = { ...before.state, subject: input };
+  const payload = bodyOf(before, options, input);
   let family = "check";
   if (options.arguments !== undefined) {
     family = action;
   }
+  const operation = [admission.objective.contract?.scope ?? "root", before.cause, id, 0];
+  let content = payload;
+  if (routed) {
+    operation.push(proposed, action);
+    content = JSON.stringify([proposed, action, payload]);
+  }
   const request: Request = {
     run: admission.run ?? binding.realm.run,
-    operation: JSON.stringify([admission.objective.contract?.scope ?? "root", before.cause, id, 0]),
+    operation: JSON.stringify(operation),
     binding,
+    ...(routed && { proposed }),
     action,
     payload,
-    fingerprint: fingerprint(payload, ticket),
+    fingerprint: fingerprint(content, ticket),
     inputVersion: version,
     family,
     ...(ticket && { ticket }),
@@ -89,45 +136,63 @@ function project(fields: Fields, bindings: Readonly<Record<string, string>>): Fi
   );
 }
 
-function resolve(rule: Controller, values: Fields): Exclude<Controller["intent"], { kind: "choose" }> {
-  const { intent } = rule;
-  if (intent.kind !== "choose") {
-    return intent;
-  }
-  if (values[intent.field] === true) {
-    return intent.yes;
-  }
-  return intent.no;
-}
+type Exit = Exclude<Controller["intent"], { kind: "choose" }>;
 
 function propose(admission: Admission, before: Cut, options: { rule: Controller; seq: number }): Cut {
   const { rule, seq } = options;
-  const { plan } = admission;
-  const reducer = plan.reducers?.[before.event];
+  const reducer = admission.plan.reducers?.[before.event];
   const fields = before.receipt?.fields ?? { subject: admission.input };
   const values = Object.freeze({ ...before.values, ...project(fields, reducer?.patch ?? {}) });
-  const intent = resolve(rule, values);
-  const next: Cut = { ...before, values, ...(reducer && { reducer: reducer.id }), selected: rule.id };
+  const next = { ...before, values, ...(reducer && { reducer: reducer.id }), selected: rule.id };
+  const { intent } = rule;
+  if (intent.kind !== "choose") {
+    return apply(admission, next, { seq, id: rule.id, intent });
+  }
+  const decision = decide(admission, next, { rule, seq, field: intent.field });
+  if (decision.option === undefined) {
+    return decision.cut;
+  }
+  return apply(admission, decision.cut, { seq, id: rule.id, intent: intent[decision.option] });
+}
+
+function selected(
+  admission: Admission,
+  cut: Cut & { selection: Selection; values: Fields },
+  seq: number,
+): Cut {
+  const rule = admission.plan.bank[cut.event];
+  if (!rule || typeof rule.intent === "string" || rule.intent.kind !== "choose") {
+    throw new Error("Missing policy rule");
+  }
+  return apply(admission, cut, { seq, id: rule.id, intent: rule.intent[cut.selection.option] });
+}
+
+function apply(
+  admission: Admission,
+  next: Cut & { values: Fields },
+  { seq, id, intent }: { seq: number; id: string; intent: Exit },
+): Cut {
+  const { plan } = admission;
   if (intent.kind === "request") {
-    if (before.remaining <= (plan.objective.duties?.length ?? 0)) {
+    if (next.remaining <= (plan.objective.duties?.length ?? 0)) {
       return { ...next, phase: "closed", disposition: "exhausted", owner: admission.principal };
     }
     return issue(admission, next, {
       seq,
-      id: rule.id,
+      id,
       action: intent.action,
-      arguments: project(values, intent.reads),
+      arguments: project(next.values, intent.reads),
       after: [],
     });
   }
   if (intent.disposition === "failure") {
     return { ...next, phase: "closed", disposition: "failure", owner: admission.principal };
   }
-  if (before.event !== plan.objective.contract?.proof || !before.receipt) {
+  if (next.event !== plan.objective.contract?.proof || !next.receipt) {
     throw new Error("Required evidence missing");
   }
   const remaining = plan.objective.duties?.length ?? 0;
-  return settle(admission, { ...next, remaining, proof: before.receipt.application }, { seq, rule: rule.id });
+  return settle(admission, { ...next, remaining, proof: next.receipt.application }, { seq, rule: id });
 }
 
 function verifyOutcome(admission: Admission, before: Cut, receipt: Receipt): void {
@@ -156,4 +221,4 @@ function verifyOutcome(admission: Admission, before: Cut, receipt: Receipt): voi
   }
 }
 
-export { issue, propose, settle, verifyOutcome };
+export { issue, matchesReceipt, propose, selected, settle, verifyOutcome };

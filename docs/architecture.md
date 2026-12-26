@@ -1425,3 +1425,14 @@ checker before accepting a result. Ledger replay consumes the recorded reference
 | Fenced | Successor activates | Only the successor may trigger |
 | Running | Verified child settlement | Commit the return with the parent observation |
 | Open | Cancel or expire | Fence descendants and retire owned endpoints |
+
+### Policy decisions and optional readers
+
+The reducer publishes the bounded menu after committing its state patch. A control selection
+must match the live run, rule, role, checkpoint and revision. Acceptance and its resulting
+request commit together. Cancellation, expiry or budget exhaustion closes the choice.
+A shadow answer has its own record and never changes the operational cut.
+
+Observers pull from the reaction journal and a separate host annotation stream. Annotation
+ordinals and reaction revisions define a total order per run. Advancing a reader records its
+delivery frontier only; acknowledgement is separate. Neither path invokes a reducer.

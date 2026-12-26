@@ -101,7 +101,7 @@ async function advance(ctx: Context, spec: Spec, live: Live, signal: AbortSignal
   const { run } = spec;
   ctx.host.changed(run);
   const { cut } = ctx.journal.read(run);
-  if (cut.phase === "closed" || cut.phase === "waiting") {
+  if (cut.phase === "closed" || cut.phase === "waiting" || cut.phase === "choosing") {
     return;
   }
   const checker = await endpointChecker(ctx.root, spec, live, signal);

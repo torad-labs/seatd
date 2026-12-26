@@ -11,6 +11,7 @@
     "./requirements": "./src/requirements.policy.ts",
     "./program": "./src/program.types.ts",
     "./reactions": "./src/reactions.policy.ts",
+    "./authority": "./src/authority.policy.ts",
     "./plan": "./src/plan.types.ts",
     "./selection": "./src/selection.policy.ts",
     "./verification": "./src/verified-output.policy.ts",
