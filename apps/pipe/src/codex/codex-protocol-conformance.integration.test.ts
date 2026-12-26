@@ -37,6 +37,7 @@ const INITIAL_CODEX_MODEL = "claude-oai--6.2-sol";
 const SWITCHED_CODEX_MODEL = "claude-oai--6.2-astra";
 const CLOCK_START = 1_700_000_000_000;
 const CLOCK_STEP = 25;
+const DESKTOP_SERVER = "ccd_turn";
 const SAMPLE_INPUT_TOKENS = 400;
 const SAMPLE_OUTPUT_TOKENS = 50;
 
@@ -49,6 +50,11 @@ const CODEX_TIERS: RunnerTierSets = {
     "set_model",
     "set_permission_mode",
     "apply_flag_settings",
+    "get_settings",
+    "set_cwd",
+    "mcp_set_servers",
+    "mcp_reconnect",
+    "mcp_toggle",
     "mcp_status",
     "get_context_usage",
     "get_usage",
@@ -103,7 +109,7 @@ function createConformanceCodex(turnGate?: Promise<void>): FakeRpc {
         },
       };
     }
-    if (method === "thread/start") {
+    if (method === "thread/start" || method === "thread/resume") {
       return { kind: "result", result: { thread: { id: "thread-conformance-1" } } };
     }
     if (method === "turn/start") {
@@ -141,7 +147,8 @@ function createConformanceCodex(turnGate?: Promise<void>): FakeRpc {
   });
 }
 
-function createCodexConformanceHarness(codex: FakeRpc): {
+/** Each start is the next of `codexes`. */
+function createCodexConformanceHarness(...codexes: FakeRpc[]): {
   readonly deps: CodexSessionDeps;
   readonly emitted: JsonRecord[];
   readonly transcriptLines: string[];
@@ -153,6 +160,7 @@ function createCodexConformanceHarness(codex: FakeRpc): {
   const deps: CodexSessionDeps = {
     cwd: "/workspace/project",
     prefix: CODEX_MODEL_PREFIX,
+    realFolderOf: (path: string): string => path,
     pid: SYNTHETIC_PID,
     launch: parseClaudeArgs([
       "--stands-in-for=/opt/claude/2.1.330/claude",
@@ -171,7 +179,7 @@ function createCodexConformanceHarness(codex: FakeRpc): {
       emitted.push(line);
     },
     log: (): void => undefined,
-    startCodex: () => Promise.resolve({ connection: codex.connection, reason: "" }),
+    startCodex: () => Promise.resolve({ connection: codexes.shift()?.connection, reason: "" }),
     startSdkBridge: () =>
       Promise.resolve({
         urlPrefix: "http://127.0.0.1:42100/mcp",
@@ -198,13 +206,14 @@ async function runCodexTierSweep(subtypes: readonly string[]): Promise<{
   readonly sent: readonly { readonly id: string; readonly subtype: string }[];
 }> {
   const firstTurnGate = Promise.withResolvers<void>();
-  const codex = createConformanceCodex(firstTurnGate.promise);
-  const harness = createCodexConformanceHarness(codex);
+  // Reconnecting a server restarts Codex, so the last turn runs on a second one.
+  const restarted = createConformanceCodex();
+  const harness = createCodexConformanceHarness(createConformanceCodex(firstTurnGate.promise), restarted);
   const stdin = createLineStream();
   const session = runCodexSession(harness.deps, stdin.iterable);
 
   const initId = "codex-0-initialize";
-  stdin.push(controlLine(initId, { subtype: "initialize", sdkMcpServers: ["ccd_turn"] }));
+  stdin.push(controlLine(initId, { subtype: "initialize", sdkMcpServers: [DESKTOP_SERVER] }));
   await waitUntil(() => findControlReply(harness.emitted, initId) !== undefined);
   stdin.push({ type: "user", uuid: "u-task", message: { role: "user", content: "Start command" } });
   await waitUntil(() => JSON.stringify(harness.emitted).includes("task-live-1"));
@@ -214,7 +223,12 @@ async function runCodexTierSweep(subtypes: readonly string[]): Promise<{
   for (const [index, subtype] of others.entries()) {
     const id = `codex-${index + 1}-${subtype}`;
     sent.push({ id, subtype });
-    stdin.push(controlLine(id, requestBodyForSubtype(subtype, { model: SWITCHED_CODEX_MODEL })));
+    stdin.push(
+      controlLine(
+        id,
+        requestBodyForSubtype(subtype, { model: SWITCHED_CODEX_MODEL, sdkServer: DESKTOP_SERVER }),
+      ),
+    );
   }
   firstTurnGate.resolve();
   await waitUntil(() => sent.every((entry) => findControlReply(harness.emitted, entry.id) !== undefined));
@@ -228,7 +242,7 @@ async function runCodexTierSweep(subtypes: readonly string[]): Promise<{
     initPayload: recordField(recordField(findControlReply(harness.emitted, initId), "response"), "response"),
     emitted: harness.emitted,
     transcriptLines: harness.transcriptLines,
-    turnParams: codex.calls.filter((call) => call.method === "turn/start").at(-1)?.params,
+    turnParams: restarted.calls.filter((call) => call.method === "turn/start").at(-1)?.params,
     sent,
   };
 }
@@ -258,6 +272,7 @@ test("Codex classifies all 62 contract subtypes into exact support tiers with ve
   expect(actual).toEqual(expected);
   expect(sweep.turnParams?.model).toBe("gpt-6.2-astra");
   expect(sweep.turnParams?.effort).toBe("high");
+  expect(sweep.turnParams?.threadId).toBe("thread-conformance-1");
   expect(sweep.transcriptLines.some((line) => line.includes('"customTitle":"Conformance Check"'))).toBe(true);
 });
 

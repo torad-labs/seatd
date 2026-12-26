@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 
 /*
  * The real place an absolute path names, for deciding a permission rule or a folder grant by where a call lands
@@ -74,4 +74,16 @@ function realPlaceOf(path: string): string | undefined {
   return undefined;
 }
 
-export { realPlaceOf };
+/** The real place of the folder at the absolute `path`, or undefined when no folder can be reached there. */
+function realFolderOf(path: string): string | undefined {
+  if (!path.startsWith("/")) {
+    return undefined;
+  }
+  const real = existingRealOf(path);
+  if (real === undefined || real === "missing" || !statSync(real).isDirectory()) {
+    return undefined;
+  }
+  return real;
+}
+
+export { realFolderOf, realPlaceOf };

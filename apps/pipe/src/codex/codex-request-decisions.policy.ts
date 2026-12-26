@@ -59,11 +59,9 @@ function done(why: string): NothingToDo {
   return { kind: "nothing-to-do", why };
 }
 
-const ONE_FOLDER = "this session keeps Codex in the folder its thread opened in";
 const NO_PERMISSION_RULES = "codex does not apply Claude Code's permission rules";
 const NO_HOOKS = "codex does not run Claude Code's hooks";
 const NO_PLUGINS = "codex does not load Claude Code's plugins";
-const MCP_AT_LAUNCH = "this session gives Codex its MCP servers as launch flags when the thread opens";
 const NO_MCP_SIGN_IN = "codex signs in to its own MCP servers";
 const NO_CLAUDE_SIGN_IN = "codex signs in to its own account, not to Claude";
 const NO_CHROME = "codex does not drive Claude in Chrome";
@@ -83,6 +81,12 @@ const CODEX_DECISION_ROWS = decisionRows([
   ["mcp_status", served("once-initialized")],
   ["set_model", served("once-initialized")],
   ["apply_flag_settings", served("once-initialized")],
+  ["get_settings", served("once-initialized")],
+  ["set_cwd", served("once-initialized")],
+  ["add_directory", served("once-initialized")],
+  ["mcp_set_servers", served("once-initialized")],
+  ["mcp_reconnect", served("once-initialized")],
+  ["mcp_toggle", served("once-initialized")],
   ["set_permission_mode", served("at-once")],
   ["interrupt", served("at-once")],
   ["cancel_async_message", served("at-once")],
@@ -105,15 +109,12 @@ const CODEX_DECISION_ROWS = decisionRows([
   ["submit_feedback", done(TELEMETRY)],
   ["submit_survey_feedback", done(TELEMETRY)],
 
-  ["add_directory", refuse(ONE_FOLDER)],
-  ["set_cwd", refuse(ONE_FOLDER)],
   ["rewind_conversation", refuse("this session does not rewind Codex threads")],
   ["fork_conversation", refuse("this session does not fork Codex threads")],
   ["export_conversation", refuse("the conversation is Desktop's own transcript file")],
   ["side_question", refuse("this session has no way to ask Codex a question outside its thread")],
   ["generate_session_title", refuse("this session offers no title generation; rename the session instead")],
   ["set_max_thinking_tokens", refuse("codex sets reasoning by effort level, not by a token budget")],
-  ["get_settings", refuse("this session does not report Claude Code's settings")],
   ["update_settings", refuse("codex does not read Claude Code's settings files")],
   ["list_permission_rules", refuse(NO_PERMISSION_RULES)],
   ["set_mcp_permission_mode_override", refuse(NO_PERMISSION_RULES)],
@@ -123,9 +124,6 @@ const CODEX_DECISION_ROWS = decisionRows([
   ["set_account_disabled_plugins", refuse(NO_PLUGINS)],
   ["reload_skills", refuse("codex loads skills on its own rather than through Claude Code's skill table")],
   ["reload_output_styles", refuse("codex does not apply Claude Code's output styles")],
-  ["mcp_set_servers", refuse(MCP_AT_LAUNCH)],
-  ["mcp_reconnect", refuse(MCP_AT_LAUNCH)],
-  ["mcp_toggle", refuse(MCP_AT_LAUNCH)],
   ["mcp_read_resource", refuse("codex holds the connection to its MCP servers")],
   ["mcp_message", refuse("this session forwards only the replies to calls Codex made")],
   ["mcp_call", refuse("Desktop cannot call Codex's MCP tools through this session")],

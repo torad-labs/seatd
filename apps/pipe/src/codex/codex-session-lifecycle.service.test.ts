@@ -49,15 +49,14 @@ function createCodexWorld(options: {
   const deps: CodexSessionDeps = {
     cwd: "/workspace/project",
     prefix: CODEX_MODEL_PREFIX,
+    realFolderOf: (path: string): string => path,
     launch: parseClaudeArgs(options.argv),
     now: () => CLOCK_MS,
     uuid: () => {
       seq += 1;
       return `c-${seq}`;
     },
-    writeLine: (line: JsonRecord): void => {
-      emitted.push(line);
-    },
+    writeLine: (line: JsonRecord): unknown => emitted.push(line),
     log: (): void => undefined,
     startCodex: () => Promise.resolve({ connection: options.start(), reason: "codex not installed" }),
     startSdkBridge: (bridgeOptions: SdkBridgeOptions) => {

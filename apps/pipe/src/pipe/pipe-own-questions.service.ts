@@ -78,7 +78,7 @@ function askQuestion(state: OwnState, asked: LauncherQuestion, onAnswer: OnAnswe
   const { header, question, options } = asked;
   const requestId = `${OWN_ID_PREFIX}${crypto.randomUUID()}`;
   const input = { questions: [{ question, header, options, multiSelect: false }] };
-  const pending = { requestId, toolUseId: `toolu_${requestId}`, input, isAgents: false };
+  const pending = { requestId, toolUseId: `toolu_${requestId}`, input, isTurns: false };
   state.open.set(requestId, pending);
   state.onAnswer.set(requestId, onAnswer);
   state.stdout.insertLine(cardOf(state, pending));

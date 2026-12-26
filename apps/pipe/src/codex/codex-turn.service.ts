@@ -8,7 +8,8 @@ import { sendOwedStop } from "./codex-interrupt.service.ts";
 import { STOPPED_MARK } from "./codex-owed.policy.ts";
 import {
   approvalPolicyOf,
-  type CodexSandboxMode,
+  type CodexPlace,
+  isSandboxMoved,
   sandboxModeOf,
   sandboxPolicyOf,
 } from "./codex-permission.policy.ts";
@@ -38,28 +39,37 @@ function userInputBlocksOf(content: JsonValue | undefined): JsonRecord[] {
   return parts;
 }
 
+/** Where the session's next turn works: by the permission mode, working folder and added folders it holds now. */
+function placeOf(state: CodexState): CodexPlace {
+  return {
+    sandbox: sandboxModeOf(state.permissionMode),
+    cwd: state.cwd,
+    folders: [...new Set([...state.addedFolders, ...state.permissionFolders])],
+  };
+}
+
 /**
- * The `sandboxPolicy` that moves the thread to the sandbox of the permission mode set since its last turn, or
- * undefined when it is already there. The workspace sandbox is sent with the user's own settings, asked of Codex
- * (`config/read`, every config layer applied); a Codex that does not answer leaves the strict one.
+ * What `turn/start` carries to move the thread to `place`, from this turn on: nothing of what it already has. The
+ * workspace sandbox is sent with the user's own settings, asked of Codex (`config/read`, every config layer applied);
+ * a Codex that does not answer leaves the strict one.
  */
-async function sandboxMoveOf(
-  state: CodexState,
-  live: LiveCodex,
-  sandbox: CodexSandboxMode,
-): Promise<JsonRecord | undefined> {
-  if (sandbox === live.sandbox) {
-    return undefined;
+async function moveOf(live: LiveCodex, place: CodexPlace): Promise<JsonRecord> {
+  const move: Record<string, JsonValue> = {};
+  if (place.cwd !== live.place.cwd) {
+    move.cwd = place.cwd;
   }
-  if (sandbox !== "workspace-write") {
-    return sandboxPolicyOf(sandbox);
+  if (!isSandboxMoved(live.place, place)) {
+    return move;
   }
-  const read = await live.connection.request("config/read", { cwd: state.deps.cwd });
   let workspace: JsonRecord | undefined;
-  if (read.kind === "result") {
-    workspace = recordField(recordField(read.result, "config"), "sandbox_workspace_write");
+  if (place.sandbox === "workspace-write") {
+    const read = await live.connection.request("config/read", { cwd: place.cwd });
+    if (read.kind === "result") {
+      workspace = recordField(recordField(read.result, "config"), "sandbox_workspace_write");
+    }
   }
-  return sandboxPolicyOf(sandbox, workspace);
+  move.sandboxPolicy = sandboxPolicyOf(place, workspace);
+  return move;
 }
 
 /**
@@ -101,16 +111,15 @@ async function runTurnOnCodex(
   }
   try {
     live.drawer.beginTurn({ model: options.turnModel, isSilent: false });
-    // A permission mode set since the thread's last turn moves the thread to that mode's sandbox, from this turn on.
-    const sandbox = sandboxModeOf(state.permissionMode);
-    const sandboxPolicy = await sandboxMoveOf(state, live, sandbox);
+    const place = placeOf(state);
+    const move = await moveOf(live, place);
     const started = await live.connection.request("turn/start", {
       threadId: live.threadId,
       input: options.input,
       model: upstreamCodexModelOf(options.turnModel, live.roster, state.deps.prefix),
       ...(state.effort !== undefined && { effort: state.effort }),
       approvalPolicy: approvalPolicyOf(state.permissionMode),
-      ...(sandboxPolicy !== undefined && { sandboxPolicy }),
+      ...move,
     });
     if (started.kind !== "result") {
       if (started.kind === "ended") {
@@ -125,7 +134,7 @@ async function runTurnOnCodex(
     // Once accepted, even an interrupted turn is in this thread. A refused start received nothing.
     state.pendingHandoff = undefined;
     state.stoppedAhead = [];
-    live.sandbox = sandbox;
+    live.place = place;
     if (state.activeTurnDone === done) {
       nameStartedTurn(state, stringField(recordField(started.result, "turn"), "id"));
       if (state.activeTurnDone === undefined) {

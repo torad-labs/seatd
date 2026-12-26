@@ -12,9 +12,28 @@ import type { OwnMcpServer } from "./acp-mcp-status.types.ts";
 /** A server `agy` has of its own, which a session given it can be asked to reconnect. */
 const OWN_SERVER: OwnMcpServer = { name: "qown", transport: "http", isDisabled: false };
 
+/** The requests about connectors and folders: `sdkServer` is the one of Desktop's own the session has, if any. */
+function placeBodyOf(subtype: string, sdkServer: string | undefined): JsonRecord | undefined {
+  const serverName = sdkServer ?? OWN_SERVER.name;
+  if (subtype === "mcp_set_servers") {
+    const names = [sdkServer ?? []].flat();
+    return { subtype, servers: Object.fromEntries(names.map((name) => [name, { type: "sdk", name }])) };
+  }
+  if (subtype === "mcp_reconnect") {
+    return { subtype, serverName };
+  }
+  if (subtype === "mcp_toggle") {
+    return { subtype, serverName, enabled: true };
+  }
+  if (subtype === "set_cwd") {
+    return { subtype, path: "/workspace/other" };
+  }
+  return undefined;
+}
+
 function requestBodyForSubtype(
   subtype: string,
-  options?: { readonly model?: string; readonly taskId?: string },
+  options?: { readonly model?: string; readonly taskId?: string; readonly sdkServer?: string },
 ): JsonRecord {
   if (subtype === "set_model") {
     return { subtype, model: options?.model ?? "claude-antigravity--gem-4-argon" };
@@ -53,17 +72,11 @@ function requestBodyForSubtype(
   if (subtype === "rename_session") {
     return { subtype, title: "Conformance Check" };
   }
-  if (subtype === "mcp_set_servers") {
-    return { subtype, servers: {} };
-  }
-  if (subtype === "mcp_reconnect") {
-    return { subtype, serverName: OWN_SERVER.name };
-  }
   if (subtype === "apply_flag_settings") {
     // As Desktop pushes an effort: with the session's Ultracode setting beside it.
     return { subtype, settings: { effortLevel: "high", ultracode: false } };
   }
-  return { subtype };
+  return placeBodyOf(subtype, options?.sdkServer) ?? { subtype };
 }
 
 function frameSummaryOf(frame: JsonRecord): string {

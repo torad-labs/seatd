@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { askUserQuestionLine, createScene, desktopReplyLine, wireOf } from "./_pipe-question-scene.ts";
+import {
+  askUserQuestionLine,
+  createScene,
+  desktopReplyLine,
+  TURN_LINE,
+  wireOf,
+} from "./_pipe-question-scene.ts";
 import { createRelay } from "./pipe-relay.service.ts";
 
 describe("QuestionTracker allow flow", () => {
@@ -119,6 +125,7 @@ describe("QuestionTracker not-pending transitions", () => {
       }),
     ).toMatchObject({ ok: false, errorKind: "not-pending" });
 
+    scene.openTurn.onChildLine(TURN_LINE);
     scene.tracker.onChildLine(
       askUserQuestionLine({ requestId: "req-desk", toolUseId: "toolu_desk", questions: [{ question: "Q" }] }),
     );

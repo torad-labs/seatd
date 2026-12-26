@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { hostProcesses, signalsOver } from "../composition/platform.ts";
-import { endTerminal } from "./codex-terminal-stop.adapter.ts";
+import { createTerminalEnder } from "./codex-terminal-stop.adapter.ts";
 
 /*
  * Ending a background command of Codex, on real processes. The stand-in for Codex starts a command the way Codex
@@ -12,7 +12,7 @@ const DEADLINE_MS = 5000;
 const POLL_MS = 20;
 const roots: Bun.Subprocess[] = [];
 
-function host(): Parameters<typeof endTerminal>[0] {
+function host(): Parameters<typeof createTerminalEnder>[0] {
   const facts = hostProcesses();
   if (facts === undefined) {
     throw new Error("this platform's processes cannot be read");
@@ -91,19 +91,29 @@ test("a command that outlives the wrapper Codex killed is ended too, and nothing
   const [other = 0] = commandsUnder([kept]);
   const { signals } = host();
   const life = signals.lifeOf(command);
-  expect(await endTerminal(host(), root, kill([ended]))).toBe("ended");
+  expect(await createTerminalEnder(host(), root)(kill([ended]))).toBe("ended");
   expect(life.kind).toBe("known");
   expect(signals.lifeOf(command).kind).toBe("absent");
   expect(signals.lifeOf(other).kind).toBe("known");
+});
+
+test("commands asked to end together are each ended, with what outlived their wrappers", async () => {
+  const { root, children } = await codexWith(2);
+  const commands = commandsUnder(children);
+  const { signals } = host();
+  const end = createTerminalEnder(host(), root);
+  expect(await Promise.all(children.map((child) => end(kill([child]))))).toEqual(["ended", "ended"]);
+  expect(commands.map((pid) => signals.lifeOf(pid).kind)).toEqual(["absent", "absent"]);
 });
 
 test("nothing is ended when whose the leftovers are cannot be told, or Codex ended nothing", async () => {
   const { root, children } = await codexWith(2);
   const commands = commandsUnder(children);
   const { signals } = host();
-  expect(await endTerminal(host(), root, () => Promise.resolve(false))).toBe("refused");
-  expect(await endTerminal(host(), root, () => Promise.resolve(true))).toBe("unseen");
-  expect(await endTerminal(host(), root, kill(children))).toBe("unseen");
+  const end = createTerminalEnder(host(), root);
+  expect(await end(() => Promise.resolve(false))).toBe("refused");
+  expect(await end(() => Promise.resolve(true))).toBe("unseen");
+  expect(await end(kill(children))).toBe("unseen");
   expect(commands.map((pid) => signals.lifeOf(pid).kind)).toEqual(["known", "known"]);
   await kill(commands)();
 });

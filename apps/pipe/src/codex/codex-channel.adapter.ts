@@ -94,6 +94,7 @@ function connectionOfChannel(channel: CodexChannel): CodexRpc {
     }),
     lastWords: (): string => channel.stderrTail,
     close: (): void => closeCodexChannel(channel),
+    exited: channel.edges.exited,
   };
 }
 

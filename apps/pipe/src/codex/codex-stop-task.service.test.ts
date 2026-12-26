@@ -20,6 +20,7 @@ function codexDeps(emitted: JsonRecord[], codex: ReturnType<typeof createFakeCod
   return {
     cwd: "/workspace/project",
     prefix: CODEX_MODEL_PREFIX,
+    realFolderOf: (path: string): string => path,
     launch: parseClaudeArgs(["--model=claude-oai--6.2-sol", "--session-id=desktop-codex-stop"]),
     now: () => Date.now(),
     uuid: (): string => {

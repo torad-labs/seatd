@@ -13,7 +13,8 @@ import type { SendNowPhase } from "./codex-send-now.policy.ts";
  *   turn), and no turn of its own exists to stop. It ends cancelled at once, in the same pass, and its own turn is never
  *   started (`turn/start` is never sent for it), so Codex never begins on a message the person stopped. The stopped
  *   message is given to Codex at the start of the next message's turn, marked stopped as Claude Code marks one
- *   (`codex-turn.service.ts`), so Codex's conversation holds what Desktop shows.
+ *   (`codex-turn.service.ts`), so Codex's conversation holds what Desktop shows. While Codex is restarted with no
+ *   message in hand, it is the next waiting message that ends so: it is the one the person sees being prepared.
  * - `nothing-running`: no person's turn is running or being prepared (before `initialize`, while the ended turn is
  *   recorded, after the message being prepared was stopped, while a request is served, or idle). Stop is answered and
  *   changes nothing; waiting messages stay.
@@ -36,6 +37,7 @@ const STOPS = readerOf<SendNowPhase, StopDecision>(
     ["before-turn", "end-before-turn"],
     ["user-turn-running", "stop-running"],
     ["after-turn", "nothing-running"],
+    ["codex-restarting", "end-before-turn"],
     ["idle-with-queue", "nothing-running"],
     ["idle-empty", "nothing-running"],
   ]),
@@ -48,6 +50,7 @@ const WITHDRAWS = readerOf<SendNowPhase, WithdrawDecision>(
     ["before-turn", "drop-owed-stop"],
     ["user-turn-running", "drop-owed-stop"],
     ["after-turn", "nothing-owed"],
+    ["codex-restarting", "nothing-owed"],
     ["idle-with-queue", "nothing-owed"],
     ["idle-empty", "nothing-owed"],
   ]),

@@ -31,7 +31,7 @@ const COMMAND = { id: "cmd-1", type: "commandExecution", command: "sleep 60", pr
 /** Codex names a turn only after it has said all of it, as it may for one that is over at once. */
 function sayWholeTurn(server: ReturnType<typeof createFakeCodex>): void {
   notifyFrom(server, "turn/started", { turn: { id: "turn-1" } });
-  notifyFrom(server, "item/started", { item: { ...COMMAND, status: "inProgress" } });
+  notifyFrom(server, "item/started", { threadId: "thread-1", item: { ...COMMAND, status: "inProgress" } });
   notifyFrom(server, "turn/completed", { turn: { id: "turn-1", status: "completed" } });
 }
 
@@ -70,7 +70,7 @@ async function leftRunning(end: TerminalEnd = "ended", isNamedLast = false): Pro
   world.stdin.push(userLine("u-1", "Start the server"));
   if (!isNamedLast) {
     await waitUntil(() => server.hasStarted("turn-1"), "turn started");
-    notifyFrom(server, "item/started", { item: { ...COMMAND, status: "inProgress" } });
+    notifyFrom(server, "item/started", { threadId: "thread-1", item: { ...COMMAND, status: "inProgress" } });
     notifyFrom(server, "turn/completed", { turn: { id: "turn-1", status: "completed" } });
   }
   await waitUntil(() => resultsOf(world).length === 1, "turn over");

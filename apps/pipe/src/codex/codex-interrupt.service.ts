@@ -31,24 +31,35 @@ import { noteStopRefused } from "./codex-turn-completion.service.ts";
  * whose end says it did not complete and gives no reason of its own (`codex-turn-outcomes.policy.ts`).
  */
 
-/** Sends `turn/interrupt` for `turn`, which Codex has started, to the Codex `live` that runs it. */
-function interruptStartedTurn(state: CodexLineState, live: LiveCodex, turn: StartedTurn): void {
-  const turnId = turn.id;
-  void live.connection.request("turn/interrupt", { threadId: live.threadId, turnId }).then(
-    (answer) => {
-      if (answer.kind === "refused") {
-        const why = `codex refused to stop the turn (${answer.code}): ${answer.message}`;
-        state.deps.log(
-          `seatd-pipe --codex: turn/interrupt for ${turnId} refused (${answer.code}): ${answer.message}`,
-        );
-        noteStopRefused(state, turn, why);
-      } else if (answer.kind === "ended" && !state.isClosed) {
-        state.deps.log(`seatd-pipe --codex: turn/interrupt for ${turnId} ended before reply`);
+/**
+ * Sends `turn/interrupt` for `turn`, which Codex has started on `threadId`, to the Codex `live` that runs it, and waits
+ * for its answer.
+ */
+async function interruptStartedTurn(
+  state: CodexLineState,
+  live: LiveCodex,
+  { threadId, turn }: { readonly threadId: string; readonly turn: StartedTurn },
+): Promise<void> {
+  const answer = await live.connection.request("turn/interrupt", { threadId, turnId: turn.id });
+  if (answer.kind === "refused") {
+    const why = `codex refused to stop the turn (${answer.code}): ${answer.message}`;
+    state.deps.log(
+      `seatd-pipe --codex: turn/interrupt for ${turn.id} refused (${answer.code}): ${answer.message}`,
+    );
+    noteStopRefused(state, turn, why);
+  } else if (answer.kind === "ended" && !state.isClosed) {
+    state.deps.log(`seatd-pipe --codex: turn/interrupt for ${turn.id} ended before reply`);
+  }
+}
+
+/** Stops every subagent that works, each in its own thread, and waits until Codex has answered for all of them. */
+async function stopAgents(state: CodexLineState, live: LiveCodex): Promise<void> {
+  await Promise.all(
+    [...live.agents].map(async ([threadId, { turn }]) => {
+      if (turn !== undefined) {
+        await interruptStartedTurn(state, live, { threadId, turn });
       }
-    },
-    (error: unknown) => {
-      state.deps.log(`seatd-pipe --codex: turn/interrupt request failed: ${describeError(error)}`);
-    },
+    }),
   );
 }
 
@@ -67,7 +78,9 @@ function sendOwedStop(state: CodexLineState, live: LiveCodex): void {
   if (isSentNowOwed) {
     inFlight?.sentNowAhead.clear();
   }
-  interruptStartedTurn(state, live, turn);
+  void interruptStartedTurn(state, live, { threadId: live.threadId, turn }).catch((error: unknown) => {
+    state.deps.log(`seatd-pipe --codex: turn/interrupt request failed: ${describeError(error)}`);
+  });
 }
 
 /** The person's Stop, or a signal, on the turn Codex runs: its open questions are declined and the turn is stopped. */
@@ -90,4 +103,4 @@ function stopForSentNow(state: CodexState): void {
   }
 }
 
-export { sendOwedStop, stopForSentNow, stopRunningTurn };
+export { sendOwedStop, stopAgents, stopForSentNow, stopRunningTurn };
