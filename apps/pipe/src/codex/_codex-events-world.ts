@@ -78,11 +78,11 @@ function codexDeps(
   };
 }
 
-/** A Codex session that has answered `initialize`, with `servers` to start in order and `desktopServers` of Desktop's. */
-async function openCodexWorld(
+/** A Codex session given `initialize`, with `servers` to start in order and `desktopServers` of Desktop's. */
+function launchCodexWorld(
   servers: readonly FakeRpc[],
   desktopServers: readonly string[] = [],
-): Promise<CodexEventsWorld> {
+): CodexEventsWorld {
   const emitted: JsonRecord[] = [];
   const started: FakeRpc[] = [];
   const logs: string[] = [];
@@ -94,7 +94,6 @@ async function openCodexWorld(
     stdin.iterable,
   );
   stdin.push(controlLine("init-1", { subtype: "initialize", sdkMcpServers: desktopServers }));
-  await waitUntil(() => emitted.some((line) => line.type === "control_response"), "initialize answered");
   return {
     emitted,
     logs,
@@ -104,6 +103,19 @@ async function openCodexWorld(
     forward: async (...call) => await (await bridged.promise).forward(...call),
     releaseRolloutRead: rollout.resolve,
   };
+}
+
+/** The same, once it has answered `initialize`. */
+async function openCodexWorld(
+  servers: readonly FakeRpc[],
+  desktopServers: readonly string[] = [],
+): Promise<CodexEventsWorld> {
+  const world = launchCodexWorld(servers, desktopServers);
+  await waitUntil(
+    () => world.emitted.some((line) => line.type === "control_response"),
+    "initialize answered",
+  );
+  return world;
 }
 
 function userLine(uuid: string, content: string): JsonRecord {
@@ -119,4 +131,4 @@ function notifyFrom(server: FakeRpc, method: string, params: JsonRecord): void {
 }
 
 export type { CodexEventsWorld };
-export { notifyFrom, openCodexWorld, resultsOf, userLine };
+export { launchCodexWorld, notifyFrom, openCodexWorld, resultsOf, userLine };

@@ -1,7 +1,7 @@
 import type { JsonValue } from "../acp/acp.types.ts";
 import type { CodexLineState } from "./codex.types.ts";
 import { askPerson } from "./codex-asks.service.ts";
-import type { LiveLine } from "./codex-live-line.service.ts";
+import type { RequestLine } from "./codex-live-line.service.ts";
 import { JSON_RPC_INTERNAL_ERROR } from "./codex-protocol.policy.ts";
 import { requestDecisionOf } from "./codex-server-requests.policy.ts";
 
@@ -10,13 +10,13 @@ import { requestDecisionOf } from "./codex-server-requests.policy.ts";
  * (`codex-server-requests.policy.ts`).
  */
 
-function handleCodexRequest(state: CodexLineState, line: LiveLine, id: JsonValue): void {
+function handleCodexRequest(state: CodexLineState, line: RequestLine, id: JsonValue): void {
   const decision = requestDecisionOf(line.method);
   if (decision.kind === "ask") {
     askPerson(state, line, id, decision.askOf(line.params));
     return;
   }
-  line.live.connection.refuse(id, {
+  line.connection.refuse(id, {
     code: JSON_RPC_INTERNAL_ERROR,
     message: `${line.method}: ${decision.why}`,
   });
