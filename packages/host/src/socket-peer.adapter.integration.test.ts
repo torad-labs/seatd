@@ -13,7 +13,7 @@ const inspect = ofThisPlatform<() => InspectPeer>({
 
 test("a transferred descriptor still names its connector, never its surviving writer", async () => {
   const path = `/tmp/peer-${crypto.randomUUID()}.sock`;
-  const opened = Promise.withResolvers<{ fd: number; socket: Bun.Socket<undefined> }>();
+  const opened = Promise.withResolvers<number>();
   const transferred = Promise.withResolvers<void>();
   const survived = Promise.withResolvers<void>();
   const server = Bun.listen({
@@ -21,7 +21,7 @@ test("a transferred descriptor still names its connector, never its surviving wr
     socket: {
       open(peer: Bun.Socket<undefined>): void {
         if ("fd" in peer && typeof peer.fd === "number") {
-          opened.resolve({ fd: peer.fd, socket: peer });
+          opened.resolve(peer.fd);
         } else {
           opened.reject(new Error("missing Unix socket descriptor"));
         }
@@ -35,16 +35,31 @@ test("a transferred descriptor still names its connector, never its surviving wr
       },
     },
   });
+  const control = Promise.withResolvers<Bun.Socket<undefined>>();
+  const controlPath = `${path}.control`;
+  const signal = Bun.listen({
+    unix: controlPath,
+    socket: {
+      open(socket: Bun.Socket<undefined>): void {
+        control.resolve(socket);
+      },
+      data(): void {
+        // This gate only sends to the writer.
+      },
+    },
+  });
+  const writer = `
+    const signal = await Bun.connect({unix:process.argv[1],socket:{data(){process.stdout.write(Uint8Array.of(2));},close(){process.exit(0)}}});
+    process.stdout.write(Uint8Array.of(1));
+  `;
   const script = `
-    const peer = await Bun.connect({unix:process.argv[1],socket:{data(){process.exit(0)}}});
-    const writer = Bun.spawn([process.execPath, "-e",
-      "process.stdout.write(Uint8Array.of(1));process.stdin.once('data',()=>process.stdout.write(Uint8Array.of(2)));process.stdin.on('end',()=>process.exit(0))"
-    ],{stdout:peer.fd,stdin:"inherit"});
+    const peer = await Bun.connect({unix:process.argv[1],socket:{data(){}}});
+    const writer = Bun.spawn([process.execPath,"-e",process.argv[2],process.argv[3]],{stdout:peer.fd,stdin:"ignore"});
     writer.unref();
   `;
-  const child = Bun.spawn([process.execPath, "-e", script, path], { stdin: "pipe" });
+  const child = Bun.spawn([process.execPath, "-e", script, path, writer, controlPath]);
   try {
-    const { fd, socket } = await opened.promise;
+    const fd = await opened.promise;
     const first = inspect(fd);
     let pid: number | undefined;
     if (first.kind === "live") {
@@ -54,15 +69,15 @@ test("a transferred descriptor still names its connector, never its surviving wr
     }
     expect(pid).toBe(child.pid);
     await transferred.promise;
-    socket.write("exit");
-    expect(await child.exited).toBe(0);
-    child.stdin.write("still open");
-    await child.stdin.flush();
+    const gate = await control.promise;
+    child.kill("SIGKILL");
+    await child.exited;
+    gate.write("still open");
     await survived.promise;
     expect(inspect(fd)).not.toMatchObject({ kind: "live" });
   } finally {
     child.kill();
-    await child.stdin.end();
+    signal.stop(true);
     server.stop(true);
   }
 });
