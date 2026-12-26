@@ -156,7 +156,7 @@ test("a new legacy launch can report after a protected plan of the same name fai
   const args = { seat: legacyName, provider: "/bin/cat", workDir: daemon.home.dir, extraArgs: [] };
   const { result } = await owner.request("pipeSpawn", args);
   await owner.request("pipeReport", {
-    seat,
+    seat: legacyName,
     token: result.token ?? "",
     event: "failed",
     reason: "program unavailable",
