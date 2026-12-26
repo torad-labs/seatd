@@ -20,7 +20,7 @@
       "sent": "while agy thinks, with the estimated count of its thinking; held by acp-session-controls.service.test.ts"
     },
     "control_cancel_request": {
-      "sent": "when a card the translator opened is closed by something other than its answer; held by acp-elicitation.service.test.ts and acp-change-approval.adapter.integration.test.ts"
+      "sent": "when a card the translator opened is closed by something other than its answer, or a call to one of Desktop's tools ends without one; held by acp-elicitation.service.test.ts, acp-start-outcome.adapter.integration.test.ts and acp-session-self-healing.service.test.ts"
     },
     "system/api_retry": {
       "withheld": "Claude Code's report that it is retrying its own request to the model API. The translator sends the model no request of its own; agy calls its model, and says nothing of its retries."
