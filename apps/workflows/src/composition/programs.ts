@@ -1,4 +1,4 @@
-import type { ReactionPlan } from "@seatd/workflow/reactions";
+import type { Batch, ReactionPlan, Ticket } from "@seatd/workflow/reactions";
 import { verifyRoot } from "../adapters/host-files/workflow-files.adapter.ts";
 import { fenced, historical, inventory } from "../adapters/sqlite/drain.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
@@ -12,6 +12,10 @@ import { acquire } from "./platform.ts";
 
 type Journal = ReturnType<typeof reactions>;
 interface Command {
+  batch?: Batch;
+  ticket?: Ticket;
+  slotId?: string;
+  projection?: { consumer: string; through: number };
   action: string;
   id: string;
   plan?: ReactionPlan;
@@ -64,6 +68,9 @@ async function execute(store: WorkflowStore, command: Command): Promise<unknown>
   const journal = reactions(store);
   if (action === "list") {
     return journal.list();
+  }
+  if (command.batch || command.slotId !== undefined || command.projection || command.action === "cursors") {
+    throw new Error("Use the authenticated program host");
   }
   if (command.plan?.endpoint || new Endpoints(store).read(id)) {
     throw new Error("Managed endpoints require the authenticated program host");

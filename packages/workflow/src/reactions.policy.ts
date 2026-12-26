@@ -1,3 +1,4 @@
+import { type Admission, type Batch, type Demand, manifest, schedule } from "./batch.policy.ts";
 import { endpointFor } from "./endpoint.policy.ts";
 import { indexProgram } from "./program.policy.ts";
 import type { CheckObjective, Controller, Endpoint, Fields, Reducer, Source } from "./program.types.ts";
@@ -181,6 +182,19 @@ function verifyReactions(value: unknown, objective: CheckObjective): ReactionPla
   return plan;
 }
 
+/** Accept only an independently verified managed template. Items cannot override its scope or authority. */
+function verifyBatch(plan: ReactionPlan, batch: unknown): Batch {
+  if (plan.version !== managedVersion) {
+    throw new Error("Batch admission requires a version 3 endpoint plan");
+  }
+  return manifest(plan.objective, batch);
+}
+
+function simulateBatch(plan: ReactionPlan, batch: unknown, demands: readonly Demand[]): Admission[] {
+  return schedule(plan.objective, verifyBatch(plan, batch), demands);
+}
+
+export type { Batch, Ticket } from "./batch.policy.ts";
 export type {
   CheckObjective,
   Controller,
@@ -193,4 +207,4 @@ export type {
   Source,
 } from "./program.types.ts";
 export type { EventName, Outcome, ReactionPlan, Subscription };
-export { compileProgram, compileReactions, verifyReactions };
+export { compileProgram, compileReactions, simulateBatch, verifyBatch, verifyReactions };

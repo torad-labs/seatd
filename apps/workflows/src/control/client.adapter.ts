@@ -15,7 +15,7 @@ import { exchange } from "./socket.adapter.ts";
 import { requireFit } from "./workflow-frames.policy.ts";
 
 const USAGE =
-  "seatd workflow build FILE [-o PLAN] | check PLAN | test PLAN [CASE] | replay PLAN CASE [EDITED] | run PLAN [--id ID] | list | show ID | case-event ID CURSOR | resolve ID CASE ANSWER_JSON | steer ID EFFECT TEXT | cancel ID | migrate ID PLAN --from DIGEST | build/check/test/replay --spec FILE | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
+  "seatd workflow build FILE [-o PLAN] | check PLAN | test PLAN [CASE] | replay PLAN CASE [EDITED] | run PLAN [--id ID] | list | show ID | case-event ID CURSOR | resolve ID CASE ANSWER_JSON | steer ID EFFECT TEXT | cancel ID | migrate ID PLAN --from DIGEST | build/check/test/replay --spec FILE | batch PLAN WORK --spec FILE --id ID --root DIR | withdraw ID ITEM | cursors ID | project ID FILE | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
 
 function flag(args: string[], key: string): string | undefined {
   const matches = (word: string): boolean => word === key || word.startsWith(`${key}=`);
@@ -177,7 +177,17 @@ function served(words: string[], spec: string | undefined): boolean {
   const [action = ""] = words;
   return (
     (action === "run" && spec !== undefined) ||
-    ["answer", "recover", "observe", "archive", "inventory"].includes(action) ||
+    [
+      "batch",
+      "withdraw",
+      "cursors",
+      "project",
+      "answer",
+      "recover",
+      "observe",
+      "archive",
+      "inventory",
+    ].includes(action) ||
     (action === "replay" && words.length === 2)
   );
 }

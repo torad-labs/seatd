@@ -38,7 +38,7 @@ const MAX_DELAY = 2_147_483_647;
 function schedule(ctx: Context, spec: Spec): void {
   const { run, deadline } = spec;
   const delay = deadline - Date.now();
-  if (delay <= 0 || ctx.timers.has(run)) {
+  if (run.startsWith("batch:") || delay <= 0 || ctx.timers.has(run)) {
     return;
   }
   const timer = setTimeout(
@@ -52,12 +52,16 @@ function schedule(ctx: Context, spec: Spec): void {
 }
 
 function admit(ctx: Context, command: Command, existing: Lifetime | undefined): Lifetime {
-  const { id, plan, subject } = command;
+  const { id, plan, subject, ticket } = command;
   if (!plan?.endpoint || subject === undefined) {
     throw new Error("Expected managed endpoint");
   }
   if (existing) {
-    if (existing.subject !== subject || JSON.stringify(existing.plan) !== JSON.stringify(plan)) {
+    if (
+      existing.subject !== subject ||
+      JSON.stringify(existing.plan) !== JSON.stringify(plan) ||
+      JSON.stringify(existing.ticket) !== JSON.stringify(ticket)
+    ) {
       throw new Error("Conflicting endpoint admission");
     }
     return existing;
@@ -66,7 +70,14 @@ function admit(ctx: Context, command: Command, existing: Lifetime | undefined): 
   if (store.isRemoved(id) || store.list().some((entry) => entry.id === id) || journal.list().includes(id)) {
     throw new Error("Run ID already in use");
   }
-  const row = { run: id, key: crypto.randomUUID(), plan, subject, started: Date.now() };
+  const row = {
+    run: id,
+    key: crypto.randomUUID(),
+    plan,
+    subject,
+    started: Date.now(),
+    ...(ticket && { ticket }),
+  };
   ctx.rows.save(row);
   return row;
 }
@@ -99,10 +110,13 @@ async function advance(ctx: Context, spec: Spec, live: Live, signal: AbortSignal
 }
 
 async function drive(ctx: Context, spec: Spec, row: Lifetime, signal: AbortSignal): Promise<void> {
+  if (row.cancelled) {
+    return;
+  }
   if (row.live) {
     return advance(ctx, spec, row.live, signal);
   }
-  if (row.cancelled || Date.now() >= spec.deadline) {
+  if (Date.now() >= spec.deadline) {
     return;
   }
   const live = await openEndpoint(ctx.root, spec, signal);
@@ -196,7 +210,7 @@ function resume(ctx: Context, row: Lifetime): Promise<unknown> {
 }
 
 function wake(ctx: Context, id: string): void {
-  if (ctx.host.signal.aborted || ctx.active.has(id)) {
+  if (id.startsWith("batch:") || ctx.host.signal.aborted || ctx.active.has(id)) {
     return;
   }
   const row = ctx.rows.read(id);
@@ -207,6 +221,18 @@ function wake(ctx: Context, id: string): void {
       }
     });
   }
+}
+
+async function cancel(ctx: Context, row: Lifetime): Promise<unknown> {
+  const cancelled = ctx.rows.cancel(row, ctx.journal);
+  ctx.active.get(row.run)?.stop.abort();
+  const result = await resume(ctx, cancelled);
+  // An active drive may already have passed its retirement decision while waiting for evidence.
+  const latest = current(ctx, row.run);
+  if (!latest.settled) {
+    return resume(ctx, latest);
+  }
+  return result;
 }
 
 function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
@@ -236,8 +262,7 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
     return Promise.resolve(replay(journal.history(id)));
   }
   if (action === "cancel" && !row.settled) {
-    row = ctx.rows.cancel(row, journal);
-    ctx.active.get(id)?.stop.abort();
+    return cancel(ctx, row);
   }
   if (command.observation) {
     journal.capture(id, { input: { kind: "observe", fact: command.observation }, at: Date.now() });

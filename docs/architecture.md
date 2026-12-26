@@ -1388,3 +1388,19 @@ Install the pre-commit hook with `ln -sf ../../scripts/pre-commit.sh .git/hooks/
 It runs Biome and ast-grep on staged files. Check a finished change once with
 `bun run check:changed`, which covers only the files that changed. CI runs `bun run check`'s
 steps: the tools, native build, test suite and parity corpus. Running the full Linux suite requires a systemd user manager.
+
+### Program item admission
+
+The program writer saves the verified manifest and all item identities in one transaction.
+The queue assigns capacity before the existing endpoint controller starts a child. Recovery
+reuses that identity and the endpoint journal. Per-source evidence cursors are separate from
+projection checkpoints. A blocked source cannot hide an eligible predecessor on another source.
+
+| State | Event | Next state |
+| --- | --- | --- |
+| Queued | Both local and provider capacity available | Active |
+| Queued | Withdraw | Cancelled without a launch |
+| Active | Withdraw | Withdrawing, still charged |
+| Active or withdrawing | Verified retirement | Settled or cancelled |
+| Active or withdrawing | Missing or conflicting proof | Quarantined, still charged |
+| Settled or cancelled | Delayed completion | Unchanged |

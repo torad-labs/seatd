@@ -64,6 +64,9 @@ async function local(words: string[], options: Options): Promise<unknown> {
   if (action === "check") {
     return { ok: true, subscriptions: plan.subscriptions, objective: plan.objective };
   }
+  if (action === "batch") {
+    return submit(options, { action, id: required(options.id), plan, batch: await json(required(fixture)) });
+  }
   if (action === "run") {
     return await submit(options, {
       action,
@@ -88,6 +91,15 @@ async function command(words: string[]): Promise<Command> {
     return { action, id: "" };
   }
   const base = { action: required(action), id: required(id) };
+  if (action === "withdraw") {
+    return { ...base, slotId: required(argument) };
+  }
+  if (action === "cursors") {
+    return base;
+  }
+  if (action === "project") {
+    return { ...base, projection: await json(argument) };
+  }
   if (action === "answer" || (action === "recover" && argument !== undefined)) {
     const receipt: Receipt | null = await Bun.file(required(argument)).json();
     if (
@@ -114,6 +126,7 @@ async function programClient(words: string[], options: Options): Promise<unknown
   const [action] = words;
   if (
     action === "build" ||
+    action === "batch" ||
     action === "check" ||
     action === "test" ||
     action === "run" ||

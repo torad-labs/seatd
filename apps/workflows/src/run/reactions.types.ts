@@ -1,4 +1,4 @@
-import type { CheckObjective, Fields, ReactionPlan } from "@seatd/workflow/reactions";
+import type { CheckObjective, Fields, ReactionPlan, Ticket } from "@seatd/workflow/reactions";
 import type { Frontier, Observation } from "./evidence.policy.ts";
 
 interface Binding {
@@ -9,6 +9,7 @@ interface Binding {
 }
 
 interface Admission {
+  readonly ticket?: Ticket;
   readonly run?: string;
   readonly principal: string;
   readonly launchKey: string;
@@ -20,6 +21,7 @@ interface Admission {
 }
 
 interface Request {
+  readonly ticket?: Ticket;
   readonly run: string;
   readonly operation: string;
   readonly binding: Binding;
@@ -31,6 +33,7 @@ interface Request {
 }
 
 interface Receipt {
+  readonly served?: string;
   readonly findings?: Readonly<Record<string, boolean>>;
   readonly request: Request;
   readonly application: string;

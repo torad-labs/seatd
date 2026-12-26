@@ -1,4 +1,4 @@
-import type { ReactionPlan } from "@seatd/workflow/reactions";
+import type { ReactionPlan, Ticket } from "@seatd/workflow/reactions";
 import type { Live } from "../../run/endpoint.adapter.ts";
 import type { reactions } from "./reactions.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
@@ -11,6 +11,7 @@ interface Lifetime {
   plan: ReactionPlan;
   subject: string;
   started: number;
+  ticket?: Ticket;
   live?: Live;
   cancelled?: true;
   settled?: true;
@@ -57,6 +58,7 @@ class Endpoints {
             objective: plan.objective,
             input: subject,
             version: 1,
+            ...(row.ticket && { ticket: row.ticket }),
           },
           started,
         );

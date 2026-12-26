@@ -221,6 +221,7 @@ run in SQLite and uses the daemon's [managed pipes](docs/managed-pipes.md) for i
 It can also [watch a pipe it doesn't own](docs/workflow-sdk.md#observing-pipes) without sending input or
 claiming it. Each workflow chooses which extra facts reach its decisions.
 A [managed program endpoint](docs/workflow-sdk.md#managed-program-endpoints) can serve several actions on one assignment.
+Submit a [bounded worklist](docs/workflow-sdk.md#bounded-program-items) to share capacity without sharing a worker lifetime.
 
 ```sh
 seatd workflow build examples/workflows/closeout.ts -o closeout.json
