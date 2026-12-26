@@ -39,11 +39,13 @@ test("an agy in a turn hears it in that turn, and each of two in the order they 
 });
 
 test("an agy that only waits on background work goes on to hear it, and what it runs is left to it", async () => {
-  const { agy } = await leftRunning();
+  const { agy, held } = await leftRunning();
   agy.pipe.handOver.act(STOPPED);
   await settled();
   const told = await agy.hook("PreInvocation");
 
+  expect(held.reply?.decision).toBe("continue");
   expect(JSON.stringify(told.reply)).toContain(STOPPED);
+  expect(agy.programs).toHaveLength(1);
   expect(agy.programs[0]).toMatchObject({ isInterrupted: false, isKilled: false });
 });

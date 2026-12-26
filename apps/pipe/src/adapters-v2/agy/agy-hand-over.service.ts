@@ -25,7 +25,8 @@ import type { AgyWord } from "./agy-words.policy.ts";
  * stays, waiting in its `Stop` hook, and another takes the conversation up.
  *
  * A process with a command left running is parked for the next message too, since its pipe tells nothing of the reply
- * while that command runs (`AgyBackground.isPipeHeldBack`). The next process streams it as it is written.
+ * while that command runs (`AgyBackground.isPipeHeldBack`). The next process streams it as it is written. One that also
+ * runs a subagent keeps the conversation, since only it can speak to that subagent or end it.
  *
  * What ends in a parked process leaves its word in the conversation's folder, where the newest process reads it before
  * its next model call (agy 1.6.4). That folder is looked in for as long as a process is parked, and `agy` is woken for
@@ -66,7 +67,10 @@ class AgyHandOver {
   /** Whether a message waits that is for the next process: this one has old settings, or could not stream the reply. */
   isNextAwaited(): boolean {
     const { runner, intake } = this.options;
-    return intake.messages.length > 0 && (runner.isOutdated() || this.current.isPipeHeldBack());
+    const isWritten = intake.messages.some(({ text }) => text !== PERSON_ACTED);
+    return (
+      (intake.messages.length > 0 && runner.isOutdated()) || (isWritten && this.current.isPipeHeldBack())
+    );
   }
 
   /** The settings changed. An `agy` that only waits on background work leaves the conversation now. */
@@ -109,8 +113,12 @@ class AgyHandOver {
     current.hold(run);
   }
 
+  /** A process that has ended is not parked: its loss is about to be told, and what waits goes in the next connection. */
   park(): void {
     const { runner, turn, intake } = this.options;
+    if (runner.program?.isOver() === true) {
+      return;
+    }
     const background = this.current;
     const program = runner.leave();
     if (program === undefined) {
