@@ -97,6 +97,8 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "--to": "install this published version, older or newer, rather than the latest",
   "--check": "only say whether a newer release exists; nothing is downloaded or replaced",
   "--rollback": "put back the build the last upgrade or rollback replaced",
+  "--abandon-legacy-workflows":
+    "upgrade anyway when legacy v1 workflows are active or workflows.sqlite is unreadable",
   ...DONE_FLAG_WORDS,
   ...CAPACITY_FLAG_WORDS,
   ...MEMORY_WATCH_FLAG_WORDS,

@@ -186,8 +186,8 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
   ],
   version: ["version", "this build's version, and the daemon's protocol when it answers"],
   upgrade: [
-    "upgrade [--check | --to <version> | --rollback]",
-    "replace this installed seatd with the latest published release, or the version named, keeping the replaced build for --rollback; restarts seatd.service if it runs, never seatd-holder; --check only says whether a newer one exists",
+    "upgrade [--check | --to <version> | --rollback] [--abandon-legacy-workflows]",
+    "replace this installed seatd with the latest published release, or the version named, keeping the replaced build for --rollback; restarts seatd.service if it runs, never seatd-holder; --check only says whether a newer one exists; --abandon-legacy-workflows overrides only the legacy v1 workflows guard",
   ],
   resolve: [
     "resolve [--seat <name>] [--desktop <local_id>] [--session <id>]",

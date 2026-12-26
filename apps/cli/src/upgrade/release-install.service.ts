@@ -129,6 +129,7 @@ interface ChangeSite {
   readonly staging: string;
   readonly env: Environment;
   readonly disk: DiskFlush | undefined;
+  readonly shouldAbandonLegacyWorkflows?: boolean;
   database(stage?: "final"): Promise<DatabaseNow>;
 }
 
@@ -195,6 +196,7 @@ async function placeReady(
     database: database.state,
     path: database.path,
     ...(database.activeWorkflows !== undefined && { activeWorkflows: database.activeWorkflows }),
+    ...(site.shouldAbandonLegacyWorkflows === true && { shouldAbandonLegacyWorkflows: true }),
   });
   if (refused !== undefined) {
     return err(

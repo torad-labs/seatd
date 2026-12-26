@@ -1,6 +1,4 @@
-import { normalizeAbsolutePath } from "@seatd/host/confinement.port";
 import type { EndpointCapability, ServiceCapability } from "@seatd/workflow/capabilities";
-import { canonicalWorkspacePath } from "../adapters/host-files/confined-path.adapter.ts";
 import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
 import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { capLaunchKey, deterministicUuidV4 } from "./cluster-order.policy.ts";
@@ -12,6 +10,7 @@ import type { Checker } from "./reactions.service.ts";
 import type { ServicePool } from "./service-pool.service.ts";
 import { openTerminalEndpoint, retireTerminalEndpoint } from "./terminal-endpoint.adapter.ts";
 import { digest } from "./values.policy.ts";
+import { endpointWithWorkspace, resolveCapWorkspace } from "./workspace-target.service.ts";
 
 const MIN_LEASE_TTL_MS = 1000;
 const serviceGates = new Map<string, Promise<void>>();
@@ -67,19 +66,6 @@ function serviceEndpointSpecFor(
     endpoint: cap.endpoint,
     deadline: options.deadline,
   };
-}
-
-/**
- * Computes the canonical workspace path and attempt-lease environment ID from the real filesystem path alone
- * (never including `cap.id`), so two programs naming the same workspace contend on the same lock/lease.
- */
-function canonicalWorkspace(cwd: string): { readonly workspacePath: string; readonly environmentId: string } {
-  const workspacePath = canonicalWorkspacePath(normalizeAbsolutePath(cwd));
-  return { workspacePath, environmentId: deterministicUuidV4(["workspace", workspacePath]) };
-}
-
-function canonicalEnvironmentId(cwd: string): string {
-  return canonicalWorkspace(cwd).environmentId;
 }
 
 async function openServiceCap(
@@ -210,7 +196,7 @@ async function acquireLeaseIfExclusive(
     });
     return existing;
   }
-  const environmentId = canonicalEnvironmentId(options.cap.endpoint.template.cwd);
+  const { environmentId } = resolveCapWorkspace(options.cap, row.run);
   return await acquireExclusiveLease(ctx.root, {
     seat: options.seat,
     runId: deterministicUuidV4(["run", row.run]),
@@ -232,9 +218,16 @@ async function openTerminalWithLease(
   if (existing?.kind === "terminal") {
     existingTerm = existing;
   }
+  const workspace = resolveCapWorkspace(cap, row.run);
   const live = await openTerminalEndpoint(
     ctx.root,
-    { run: row.run, capId: cap.id, key: row.key, endpoint: cap.endpoint, deadline },
+    {
+      run: row.run,
+      capId: cap.id,
+      key: row.key,
+      endpoint: endpointWithWorkspace(cap.endpoint, workspace.workspacePath),
+      deadline,
+    },
     { signal: ctx.signal, ...(existingTerm !== undefined && { existing: existingTerm }) },
   );
   try {
@@ -270,8 +263,6 @@ function isolateLiveOf(row: Lifetime, cap: EndpointCapability, profile: string):
 export type { ClusterRuntimeContext };
 export {
   acquireLeaseIfExclusive,
-  canonicalEnvironmentId,
-  canonicalWorkspace,
   isolateLiveOf,
   openServiceCap,
   openTerminalWithLease,

@@ -1,4 +1,5 @@
 import type { Capability, EndpointCapability } from "@seatd/workflow/capabilities";
+import { ensureDirectory } from "../adapters/host-files/confined-path.adapter.ts";
 import {
   capLaunchKey,
   deterministicUuidV4,
@@ -9,7 +10,6 @@ import {
 import {
   acquireLeaseIfExclusive,
   type ClusterRuntimeContext,
-  canonicalWorkspace,
   isolateLiveOf,
   openServiceCap,
   openTerminalWithLease,
@@ -23,15 +23,17 @@ import type { CapabilityLive, LeaseFenceRecord, Lifetime, Live } from "./lifetim
 import type { Binding, Receipt, Request } from "./reactions.policy.ts";
 import type { Checker } from "./reactions.service.ts";
 import { terminalChecker } from "./terminal-endpoint.adapter.ts";
+import { endpointWithWorkspace, resolveCapWorkspace } from "./workspace-target.service.ts";
 
 const SEAT_LENGTH = 16;
 const MIN_LEASE_TTL_MS = 1000;
 
 function endpointSpecFor(row: Lifetime, cap: EndpointCapability, deadlineOverride?: number): Spec {
+  const workspace = resolveCapWorkspace(cap, row.run);
   return {
     run: row.run,
     key: capLaunchKey(row.key, cap.id),
-    endpoint: cap.endpoint,
+    endpoint: endpointWithWorkspace(cap.endpoint, workspace.workspacePath),
     deadline: deadlineOverride ?? row.started + row.plan.objective.timeoutMs,
   };
 }
@@ -69,7 +71,10 @@ async function openEndpointCap(
   deadline: number,
 ): Promise<{ readonly live: CapabilityLive; readonly lease?: LeaseFenceRecord }> {
   const existing = row.capLives?.[cap.id];
-  const workspace = canonicalWorkspace(cap.endpoint.template.cwd);
+  const workspace = resolveCapWorkspace(cap, row.run);
+  if (workspace.isIsolated) {
+    ensureDirectory(workspace.workspacePath);
+  }
   let acquiredLock = false;
   if (cap.mode === "exclusive") {
     ctx.rows.acquireWorkspaceLock(workspace.environmentId, workspace.workspacePath, row.run, cap.id);
@@ -193,13 +198,15 @@ async function checkerForCapability(
     return await serviceCheckerFor(ctx, row, cap, { capLive, deadline });
   }
   if (cap.kind === "terminal" && capLive.kind === "terminal") {
+    const endpoint = endpointWithWorkspace(cap.endpoint, resolveCapWorkspace(cap, row.run).workspacePath);
     return terminalChecker(
       ctx.root,
-      { run: row.run, capId: cap.id, key: row.key, endpoint: cap.endpoint, deadline },
+      { run: row.run, capId: cap.id, key: row.key, endpoint, deadline },
       { live: capLive, signal: ctx.signal },
     );
   }
   if (cap.kind !== "service" && cap.kind !== "daemon-stream" && capLive.kind === "isolate") {
+    const ws = resolveCapWorkspace(cap, row.run);
     return isolateChecker({
       root: ctx.root,
       broker: ctx.broker,
@@ -207,6 +214,7 @@ async function checkerForCapability(
       live: capLive,
       deadline,
       signal: ctx.signal,
+      ...(ws.isIsolated && { isolatedWorkspace: ws.workspacePath }),
     });
   }
   if (

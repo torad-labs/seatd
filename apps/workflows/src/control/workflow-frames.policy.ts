@@ -32,6 +32,15 @@ function requireFit(plan: ReactionPlan): void {
   }
 }
 
+/** Rejects shared service capabilities without a bound endpoint before live admission reserves sibling resources. */
+function requireBoundServices(plan: ReactionPlan): void {
+  for (const cap of plan.caps ?? []) {
+    if (cap.kind === "service" && cap.endpoint === undefined) {
+      throw new Error(`Shared service ${cap.id} requires a bound endpoint before live admission`);
+    }
+  }
+}
+
 function messageFrames(value: unknown): Uint8Array<ArrayBuffer> {
   const bytes = new TextEncoder().encode(JSON.stringify(value));
   if (bytes.byteLength <= MAX_FRAME_BYTES) {
@@ -100,4 +109,4 @@ class MessageReader {
   }
 }
 
-export { MAX_PLAN_BYTES, MAX_REQUEST_BYTES, MessageReader, messageFrames, requireFit };
+export { MAX_PLAN_BYTES, MAX_REQUEST_BYTES, MessageReader, messageFrames, requireBoundServices, requireFit };

@@ -1545,7 +1545,7 @@ export default compose(&quot;shipping&quot;, [
 <li>Use distinct instance names. Siblings <code>input</code> and <code>input.fast</code> overlap; compose the inner part first or choose unrelated names.</li>
 <li>One reducer and one controller can share an event. Two controllers for <code>scanned</code> conflict even with different prefixes. Put the decision in one controller. The same one-owner rule applies to reducers.</li>
 <li>Use distinct reducer and controller IDs. Keep fully qualified names within 128 characters, starting with a letter and using letters, digits, dots, underscores or hyphens.</li>
-<li>If parts declare endpoints they must agree. Composition cannot combine different executables into a single endpoint. Keep deployment choices in the independent objective.</li>
+<li>Fragments may contribute distinct named capabilities in a multi-capability program (<code>caps</code>); they are merged automatically while conflicting definitions for the same capability ID or a single-endpoint disagreement are rejected. Keep deployment choices in the independent objective.</li>
 </ul>
 <p>Compare the shipped <a href="https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/lamp.ts">lamp definition</a>, <a href="https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/direct.ts">direct entry</a>, <a href="https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/wrapped.ts">wrapped entry</a> and <a href="https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/nested.ts">nested entry</a>. A dark lamp fails the direct and nested hosts but passes the recording wrapper.</p>
 <h2 id="Portability-3">Supply an exact authoring module</h2>

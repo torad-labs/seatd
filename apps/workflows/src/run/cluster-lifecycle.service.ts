@@ -3,11 +3,7 @@ import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
 import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { capLaunchKey, resolveCapabilityAction, teardownOrder } from "./cluster-order.policy.ts";
 import { clusterChecker } from "./cluster-runtime.service.ts";
-import {
-  type ClusterRuntimeContext,
-  canonicalEnvironmentId,
-  retireServiceCap,
-} from "./cluster-service.service.ts";
+import { type ClusterRuntimeContext, retireServiceCap } from "./cluster-service.service.ts";
 import { retireEndpoint, type Spec } from "./endpoint.adapter.ts";
 import { drainFinalizerStack } from "./finalizer-drain.service.ts";
 import { revokeIsolateScope } from "./isolate-endpoint.adapter.ts";
@@ -17,14 +13,16 @@ import type { Cut, Journal, Receipt, Request } from "./reactions.policy.ts";
 import type { FinalizerRecord } from "./reactions.types.ts";
 import { pollDaemonStreamBatch } from "./stream-observer.adapter.ts";
 import { retireTerminalEndpoint } from "./terminal-endpoint.adapter.ts";
+import { endpointWithWorkspace, resolveCapWorkspace } from "./workspace-target.service.ts";
 
 const DEFAULT_CLEANUP_BUDGET_MS = 10_000;
 
 function endpointSpecFor(row: Lifetime, cap: EndpointCapability): Spec {
+  const workspace = resolveCapWorkspace(cap, row.run);
   return {
     run: row.run,
     key: capLaunchKey(row.key, cap.id),
-    endpoint: cap.endpoint,
+    endpoint: endpointWithWorkspace(cap.endpoint, workspace.workspacePath),
     deadline: row.started + row.plan.objective.timeoutMs,
   };
 }
@@ -155,11 +153,8 @@ async function retireLeasedEndpoint(
     }
   }
   if (cap.mode === "exclusive") {
-    ctx.rows.releaseWorkspaceLock(
-      canonicalEnvironmentId(cap.endpoint.template.cwd),
-      row.run,
-      isClean && retireFailure === undefined,
-    );
+    const workspace = resolveCapWorkspace(cap, row.run);
+    ctx.rows.releaseWorkspaceLock(workspace.environmentId, row.run, isClean && retireFailure === undefined);
   }
   if (retireFailure !== undefined) {
     throw retireFailure;
@@ -184,7 +179,8 @@ async function retireOneCapability(
     revokeIsolateScope(scopeKey, ctx.broker);
     ctx.broker.revokeGrant(scopeKey);
     if (cap.mode === "exclusive") {
-      ctx.rows.releaseWorkspaceLock(canonicalEnvironmentId(cap.endpoint.template.cwd), row.run, isClean);
+      const workspace = resolveCapWorkspace(cap, row.run);
+      ctx.rows.releaseWorkspaceLock(workspace.environmentId, row.run, isClean);
     }
     return;
   }

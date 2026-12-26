@@ -69,20 +69,22 @@ function databaseRefusal(input: {
   readonly database: DatabaseState;
   readonly path: string;
   readonly activeWorkflows?: ActiveLegacyWorkflows;
+  readonly shouldAbandonLegacyWorkflows?: boolean;
 }): DatabaseRefusal | undefined {
   const { database, version, path, activeWorkflows } = input;
-  if (activeWorkflows !== undefined && activeWorkflows.unreadableReason !== undefined) {
+  const shouldAbandon = input.shouldAbandonLegacyWorkflows === true;
+  if (!shouldAbandon && activeWorkflows !== undefined && activeWorkflows.unreadableReason !== undefined) {
     return {
       code: "DATABASE_UNKNOWN",
       reason: `${activeWorkflows.path} could not be read (${activeWorkflows.unreadableReason}), so active legacy workflows cannot be ruled out before upgrading to seatd ${version}`,
-      hint: "inspect permissions or locks on workflows.sqlite, snapshot with `seatd workflow drain-copy`, or start the upgraded daemon on a fresh root",
+      hint: "inspect permissions or locks on workflows.sqlite, snapshot with `seatd workflow drain-copy`, start the upgraded daemon on a fresh root, or pass `--abandon-legacy-workflows` to upgrade anyway (any active legacy v1 runs will not resume in place)",
     };
   }
-  if (activeWorkflows !== undefined && activeWorkflows.runs.length > 0) {
+  if (!shouldAbandon && activeWorkflows !== undefined && activeWorkflows.runs.length > 0) {
     return {
       code: "DATABASE_UNKNOWN",
       reason: `${activeWorkflows.path} has active legacy workflows (${activeWorkflows.runs.join(", ")}) that cannot resume after upgrading to seatd ${version}`,
-      hint: "drain the running workflows before upgrading, take a snapshot with `seatd workflow drain-copy`, or start the upgraded daemon on a fresh root",
+      hint: "drain the running workflows before upgrading, take a snapshot with `seatd workflow drain-copy`, start the upgraded daemon on a fresh root, or pass `--abandon-legacy-workflows` to upgrade anyway (those legacy v1 runs will not resume in place)",
     };
   }
   const opens = input.schema;

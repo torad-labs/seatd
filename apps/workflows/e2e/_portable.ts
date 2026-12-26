@@ -96,11 +96,15 @@ async function author(home: string, name: Example): Promise<Authoring> {
   return { flags, submission: { objective, batch } };
 }
 
-function place(cwd: string, objective: CheckObjective): Endpoint {
+function place(
+  cwd: string,
+  objective: CheckObjective,
+  workspace: "shared" | "isolated" = "shared",
+): Endpoint {
   const adapter = JSON.stringify({ kind: "executable", argv: [process.execPath, `${EXAMPLES}adapter.ts`] });
   const argv = [process.execPath, `${EXAMPLES}world.ts`];
   return {
-    template: { id: "bench", workspace: "shared", cwd, argv, adapter },
+    template: { id: "bench", workspace, cwd, argv, adapter },
     catalog: { adapter: "lamp", revision: "1" },
     actions: objective.endpoint?.actions ?? [objective.action],
     cleanupMs: CLEANUP_MS,
@@ -165,37 +169,32 @@ async function execute(daemon: PlainDaemon, name: Example): Promise<Recordings> 
 }
 
 /** Compile the multi-role @seatd/gym campaign and write standalone ProgramPlan v2 + Batch JSON. */
-async function compileCampaignBundle(home: string): Promise<StrippedBundle> {
+async function compileCampaignBundle(
+  home: string,
+  options?: { readonly workspace?: "shared" | "isolated"; readonly concurrency?: number },
+): Promise<StrippedBundle> {
   const modules: AuthorModule[] = [await bundleGymModule()];
   const modulesPath = `${home}/campaign.modules.json`;
   await Bun.write(modulesPath, JSON.stringify(modules));
   const raw = await buildSource(`${EXAMPLES}campaign.ts`, modules);
   const campaign: Submission = JSON.parse(JSON.stringify(raw));
-  const endpoint = place(home, campaign.objective);
-  const boundCaps = bindWorldEndpoint(campaign.objective.caps, endpoint);
-  const objective: CheckObjective = {
-    ...campaign.objective,
-    endpoint,
-    ...(boundCaps !== undefined && { caps: boundCaps }),
-  };
+  const endpoint = place(home, campaign.objective, options?.workspace ?? "shared");
+  const caps = bindWorldEndpoint(campaign.objective.caps, endpoint);
+  const objective: CheckObjective = { ...campaign.objective, endpoint, ...(caps && { caps }) };
+  let { batch } = campaign;
+  if (options?.concurrency !== undefined) {
+    batch = { ...batch, capacity: options.concurrency };
+  }
   const specPath = `${home}/campaign.spec.json`;
   await Bun.write(specPath, JSON.stringify(objective));
-  const compiled = await client([
-    "build",
-    `${EXAMPLES}campaign-source.ts`,
-    "--spec",
-    specPath,
-    "--modules",
-    modulesPath,
-  ]);
-  const verified = verifyReactions(compiled, objective);
-  verifyBatch(verified, campaign.batch);
+  const args = ["build", `${EXAMPLES}campaign-source.ts`, "--spec", specPath, "--modules", modulesPath];
+  const verified = verifyReactions(await client(args), objective);
+  verifyBatch(verified, batch);
   const planJson = JSON.stringify(verified);
-  const batchJson = JSON.stringify(campaign.batch);
+  const batchJson = JSON.stringify(batch);
   const planPath = `${home}/stripped-plan.json`;
   const batchPath = `${home}/stripped-batch.json`;
-  await Bun.write(planPath, planJson);
-  await Bun.write(batchPath, batchJson);
+  await Promise.all([Bun.write(planPath, planJson), Bun.write(batchPath, batchJson)]);
   return { planJson, batchJson, planPath, batchPath };
 }
 

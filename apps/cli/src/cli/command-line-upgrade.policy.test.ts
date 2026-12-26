@@ -21,4 +21,22 @@ test("upgrade defaults to latest, normalizes --to versions and rejects competing
   expect(reasonOf("upgrade", "--to", "latest")).toContain("not latest");
   expect(reasonOf("upgrade", "--check", "--rollback")).toContain("each used alone");
   expect(reasonOf("upgrade", "--to", "v0.2.0", "--check")).toContain("each used alone");
+  expect(commandOf("upgrade", "--abandon-legacy-workflows")).toEqual({
+    name: "upgrade",
+    mode: { kind: "latest" },
+    shouldAbandonLegacyWorkflows: true,
+  });
+  expect(commandOf("upgrade", "--to", "v0.2.0", "--abandon-legacy-workflows")).toEqual({
+    name: "upgrade",
+    mode: { kind: "to", version: "0.2.0" },
+    shouldAbandonLegacyWorkflows: true,
+  });
+  expect(commandOf("upgrade", "--rollback", "--abandon-legacy-workflows")).toEqual({
+    name: "upgrade",
+    mode: { kind: "rollback" },
+    shouldAbandonLegacyWorkflows: true,
+  });
+  expect(reasonOf("upgrade", "--check", "--abandon-legacy-workflows")).toContain(
+    "cannot be used with --check",
+  );
 });

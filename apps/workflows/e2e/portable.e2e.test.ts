@@ -98,3 +98,27 @@ test(
   },
   TIMEOUT_MS,
 );
+
+test(
+  "trials({ concurrency: 2 }) multi-slot @seatd/gym lesson runs in parallel with workspace: isolated",
+  async () => {
+    await using resources = new AsyncDisposableStack();
+    const daemon = await fixture(resources);
+    const bundle = await compileCampaignBundle(daemon.place.home, {
+      workspace: "isolated",
+      concurrency: 2,
+    });
+    const ran = await executeStrippedCampaign(daemon, bundle);
+    expect(ran.slots.map((slot) => slot.id)).toEqual(["slot-0", "slot-1"]);
+    for (const slot of ran.slots) {
+      expect(slot.cut.disposition).toBe("success");
+      expect(slot.replayed).toEqual(slot.cut);
+      expect(slot.receipts).toMatchObject([
+        { request: { action: "reset" }, outcome: "ready" },
+        { request: { action: "step" }, outcome: "advanced" },
+        { request: { action: "step" }, outcome: "closed" },
+      ]);
+    }
+  },
+  TIMEOUT_MS,
+);

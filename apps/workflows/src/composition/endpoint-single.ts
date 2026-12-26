@@ -1,6 +1,7 @@
 import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { fenceSupersededEpoch } from "../run/cluster-lifecycle.service.ts";
+import { deterministicUuidV4 } from "../run/cluster-order.policy.ts";
 import {
   endpointChecker,
   type Live,
@@ -10,9 +11,11 @@ import {
 } from "../run/endpoint.adapter.ts";
 import { drainFinalizerStack } from "../run/finalizer-drain.service.ts";
 import { isolateChecker, revokeIsolateScope } from "../run/isolate-endpoint.adapter.ts";
+import { assertEnvironmentAvailable } from "../run/lease-reset.adapter.ts";
 import type { Cut, Journal, Receipt, Request } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
 import type { FinalizerRecord } from "../run/reactions.types.ts";
+import { canonicalEnvironmentId, canonicalWorkspace } from "../run/workspace-target.service.ts";
 
 const SEAT_LENGTH = 16;
 
@@ -160,29 +163,55 @@ async function driveSingle(
   if (Date.now() >= spec.deadline) {
     return;
   }
-  let live: Live;
-  if (spec.endpoint.confinement?.provider === "isolate") {
-    const realm = { run: spec.run, id: spec.endpoint.template.id, revision: 1 };
-    live = {
-      binding: { launch: spec.key, realm, child: spec.endpoint.template.id, generation: 1 },
-      source: `isolate:${spec.key}`,
-      child: 1,
-      attempt: 1,
-      episode: "seat_1",
-      seat: spec.key.slice(0, SEAT_LENGTH),
-    };
-  } else {
-    live = await openEndpoint(ctx.root, spec, signal);
+  const isShared = spec.endpoint.template.workspace === "shared";
+  const workspace = canonicalWorkspace(spec.endpoint.template.cwd);
+  let acquiredLock = false;
+  if (isShared) {
+    ctx.rows.acquireWorkspaceLock(
+      workspace.environmentId,
+      workspace.workspacePath,
+      spec.run,
+      spec.endpoint.template.id,
+    );
+    acquiredLock = true;
   }
-  signal.throwIfAborted();
-  ctx.rows.bind(row, live, ctx.journal);
+  let live: Live;
+  try {
+    if (isShared) {
+      await assertEnvironmentAvailable(ctx.root, workspace.environmentId, {
+        runId: deterministicUuidV4(["run", spec.run]),
+        episodeId: deterministicUuidV4(["episode", spec.run, spec.endpoint.template.id]),
+        limit: { deadline: spec.deadline, signal },
+      });
+    }
+    if (spec.endpoint.confinement?.provider === "isolate") {
+      const realm = { run: spec.run, id: spec.endpoint.template.id, revision: 1 };
+      live = {
+        binding: { launch: spec.key, realm, child: spec.endpoint.template.id, generation: 1 },
+        source: `isolate:${spec.key}`,
+        child: 1,
+        attempt: 1,
+        episode: "seat_1",
+        seat: spec.key.slice(0, SEAT_LENGTH),
+      };
+    } else {
+      live = await openEndpoint(ctx.root, spec, signal);
+    }
+    signal.throwIfAborted();
+    ctx.rows.bind(row, live, ctx.journal);
+  } catch (error) {
+    if (acquiredLock && ctx.rows.read(spec.run)?.live === undefined) {
+      ctx.rows.releaseWorkspaceLock(workspace.environmentId, spec.run, true);
+    }
+    throw error;
+  }
   return advanceSingle(ctx, spec, live, signal);
 }
 
 async function settleSingle(
   ctx: SingleDriveContext,
   row: Lifetime,
-  options: { readonly deadline: number; readonly signal: AbortSignal },
+  options: { readonly deadline: number; readonly signal: AbortSignal; readonly isClean: boolean },
 ): Promise<unknown> {
   const { run, key, plan } = row;
   if (!plan.endpoint) {
@@ -200,12 +229,24 @@ async function settleSingle(
     revokeIsolateScope(key, ctx.rows.broker);
     ctx.rows.broker.revoke(key);
   }
+  let retireFailure: unknown;
   if (plan.endpoint.confinement?.provider !== "isolate") {
-    await retireEndpoint(
-      ctx.root,
-      { run, key, endpoint: plan.endpoint, deadline: options.deadline },
-      options.signal,
-    );
+    try {
+      await retireEndpoint(
+        ctx.root,
+        { run, key, endpoint: plan.endpoint, deadline: options.deadline },
+        options.signal,
+      );
+    } catch (error) {
+      retireFailure = error;
+    }
+  }
+  if (plan.endpoint.template.workspace === "shared") {
+    const clean = options.isClean && finalizerError === undefined && retireFailure === undefined;
+    ctx.rows.releaseWorkspaceLock(canonicalEnvironmentId(plan.endpoint.template.cwd), run, clean);
+  }
+  if (retireFailure !== undefined) {
+    throw retireFailure;
   }
   return finalizerError;
 }
