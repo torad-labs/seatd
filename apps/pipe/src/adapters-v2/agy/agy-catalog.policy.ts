@@ -4,6 +4,12 @@ import { CATALOG, INPUT } from "../claude-catalog.policy.ts";
 
 const TEXT = { type: "string" } as const;
 const REPLY_MCP = "reply_mcp";
+const REPLY_HOOK = "reply_hook";
+const SDK_REPLY: PayloadSchema = {
+  type: "object",
+  required: ["id"],
+  properties: { id: TEXT, result: { type: "object" }, error: TEXT },
+};
 const INTERRUPT_SESSION = "interrupt_session";
 const STOP_CARRIED = "stop_carried_task";
 
@@ -44,6 +50,12 @@ const AGY_CATALOG: AdapterCatalog = {
       properties: { id: TEXT, server: TEXT, message: { type: "object" } },
     },
     mcpCancelled: { type: "object", required: ["id"], properties: { id: TEXT } },
+    /** A hook the client registered, to be run before a call of a tool the client serves. */
+    hookCall: {
+      type: "object",
+      required: ["id", "callback", "call", "input"],
+      properties: { id: TEXT, callback: TEXT, call: TEXT, input: { type: "object" } },
+    },
     sessionReply: {
       type: "object",
       required: ["action", "name", "status"],
@@ -63,11 +75,8 @@ const AGY_CATALOG: AdapterCatalog = {
     ...CATALOG.actions,
     // The bridge keeps a message the turn did not read for the next one, so none can be promised to a turn.
     input: { ...INPUT, properties: { ...INPUT.properties, blocks: { type: "array" } } },
-    [REPLY_MCP]: {
-      type: "object",
-      required: ["id"],
-      properties: { id: TEXT, result: { type: "object" }, error: TEXT },
-    },
+    [REPLY_MCP]: SDK_REPLY,
+    [REPLY_HOOK]: SDK_REPLY,
     ...Object.fromEntries(SESSION_REQUESTS.map((name) => [name, { type: "object" }])),
     ...Object.fromEntries(["model", "effort", "mode"].map(setting)),
   },
