@@ -1,6 +1,6 @@
 import { wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-import { given, type Step, stepEnded, stepStarted } from "./_check-agy-records.ts";
+import { given, readStep, type Step, stepEnded, stepStarted } from "./_check-agy-records.ts";
 import { desktopResult } from "./_check-interaction-witness.ts";
 import { readAgentChecks } from "./check-data.policy.ts";
 import type { AgentCheck, ScenarioName } from "./check-data.types.ts";
@@ -40,15 +40,18 @@ const AT = {
   gone: 7400,
   later: 7500,
   commandEnded: 10_000,
+  cut: 20_000,
   afterPong: 14_500,
   read: 11_000,
   pong: 14_000,
-  ended: 29_000,
-  spoken: 32_000,
-  end: 90_000,
+  ended: 50_000,
+  spoken: 53_000,
+  endedLast: 190_000,
+  end: 200_000,
+  next: 205_000, // In the scenario played after this one.
 } as const;
 
-/** The parts of a run that works, by name, so a test can break one. */
+/** The parts of a run that works, by name. */
 type Parts = Readonly<Record<string, readonly Observation[]>>;
 
 function readCheck(check: AgentCheck | undefined): AgentCheck {
@@ -137,6 +140,21 @@ function looked(at: number, running: number): Observation {
   return seen(at, "processes", { command: CHECK.backgroundCommand, running });
 }
 
+function echoed(at: number, message: SentMessage): Observation {
+  return seen(at, "desktopOut", { type: "user", uuid: message.uuid, isReplay: true });
+}
+
+/** The subagent's own shell command, as Desktop is shown it, under the call that started the subagent. */
+function delegated(at: number, id: string): Observation {
+  const input = { command: `${CHECK.backgroundCommand} && echo ${FIRST.marker}` };
+  const record = wireObject([
+    ["type", "assistant"],
+    ["parent_tool_use_id", "call-1"],
+    ["message", { content: [{ type: "tool_use", id, name: "Bash", input }] }],
+  ]);
+  return seen(at, "desktopOut", record);
+}
+
 /** The agent's read of the later message, and the model step that answers it, run by `model`. */
 function readAndAnswered(model: string): readonly Observation[] {
   const read = [
@@ -156,6 +174,9 @@ function readAndAnswered(model: string): readonly Observation[] {
 /** What every one of the scenarios sees: the change taken, and the message after it answered by the model picked. */
 const TAKEN: Parts = {
   opening: [offered(), sent(AT.first, FIRST)],
+  firstRead: [readStep(AT.first, { message: FIRST, datedAt: AT.first })],
+  firstEcho: [echoed(AT.first, FIRST)],
+  laterEcho: [echoed(AT.read, LATER)],
   change: [asked(AT.change, MODEL), answered(AT.change, MODEL)],
   later: [sent(AT.later, LATER), ...given(AT.later, LATER)],
   model: readAndAnswered(RAN_PICKED),
@@ -177,6 +198,7 @@ const MID_TURN: Parts = {
 /** The first message's result comes before the next message, so it stays before it where both have one time. */
 const BACKGROUND: Parts = {
   started: [taskStarted(AT.started)],
+  firstReply: [shown(AT.replied, FIRST.reply, BEFORE)],
   firstResult: [desktopResult(AT.replied, { uuid: FIRST.uuid })],
   ...TAKEN,
   result: [desktopResult(AT.pong, { uuid: LATER.uuid })],
@@ -184,8 +206,16 @@ const BACKGROUND: Parts = {
   spoken: [shown(AT.spoken, "It has finished.")],
 };
 
+/** The step that started `command` in the background. */
+function launched(command: string): readonly Observation[] {
+  return [stepStarted(AT.started, { index: STEP.command, command })];
+}
+
+const SUBAGENT: Parts = { ...BACKGROUND, delegated: [delegated(AT.look, "sub-1")] };
+
 const STOPPED: Parts = {
   ...BACKGROUND,
+  command: launched(CHECK.backgroundCommand),
   change: [
     asked(AT.change, MODEL),
     asked(AT.change, EFFORT),
@@ -204,8 +234,11 @@ type ChangeName = Extract<ScenarioName, `change${string}`>;
 
 const WORKS: Readonly<Record<ChangeName, Parts>> = {
   changeMidTurn: MID_TURN,
-  changeBackground: BACKGROUND,
-  changeSubagent: BACKGROUND,
+  changeBackground: {
+    ...BACKGROUND,
+    command: launched(`${CHECK.backgroundCommand} && echo ${FIRST.marker}`),
+  },
+  changeSubagent: SUBAGENT,
   changeStopTask: STOPPED,
 };
 const NAMES: readonly ChangeName[] = [
@@ -248,7 +281,9 @@ export {
   asked,
   BEFORE,
   COMMAND,
+  delegated,
   EFFORT,
+  echoed,
   FIRST,
   failuresOf,
   LATER,

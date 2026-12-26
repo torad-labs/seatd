@@ -3,7 +3,7 @@
  * (`check-defaults.json`, overridden field by field by `harness-profiles.json`). Everything about the agent is here:
  * how Desktop launches the translator for it, what it is asked, where it says it read a message, and the bounds the
  * person's questions are held to. The questions themselves, and Desktop's side of the wire, are seatd's
- * (`check-scenarios.policy.ts`).
+ * (`check-questions.policy.ts`).
  */
 
 /** A record is one the rule names when every `match` path holds that exact string; `textField` is where its text is. */
@@ -122,6 +122,8 @@ interface AgentCheck {
   readonly step: RecordRule;
   /** The field of a model step's transcript record that names the model that ran it. */
   readonly stepModelField: string;
+  /** What the agent's error holds when its account has no quota left: such a run says nothing of seatd. */
+  readonly outOfQuota: string;
   readonly backgroundCommand: string;
   readonly backgroundMs: number;
   readonly times: CheckTimes;

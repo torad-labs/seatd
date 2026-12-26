@@ -11,6 +11,7 @@ import type { Observation, SentMessage } from "./check-timeline.types.ts";
 /** Work in the background, as Desktop is shown it. */
 interface BackgroundTask {
   readonly id: string;
+  readonly startedAt: number;
 }
 
 /** The end of work in the background, and when the agent spoke after it. */
@@ -38,12 +39,12 @@ function backgroundTasks(
         isSystem(record, "task_started") &&
         record.is_backgrounded === true,
     )
-    .flatMap(({ record }) => {
+    .flatMap(({ at, record }) => {
       const id = stringField(record, "task_id");
       if (id === undefined) {
         return [];
       }
-      return [{ id }];
+      return [{ id, startedAt: at }];
     });
 }
 
@@ -69,7 +70,7 @@ function shownText(record: JsonRecord): string {
  */
 function workEnd(
   timeline: readonly Observation[],
-  input: { readonly task: BackgroundTask; readonly later: SentMessage },
+  input: { readonly task: BackgroundTask; readonly later: SentMessage; readonly until: number },
 ): WorkEnd | undefined {
   const [end] = endsOf(timeline, input.task);
   if (end === undefined) {
@@ -78,6 +79,7 @@ function workEnd(
   const [answered] = resultsNaming(timeline, [input.later]);
   const spoken = firstSeen(seenAfter(timeline, end), {
     source: "desktopOut",
+    until: input.until,
     where: (record: JsonRecord): boolean =>
       record.type === "assistant" &&
       stringField(record, "parent_tool_use_id") === undefined &&
@@ -85,6 +87,27 @@ function workEnd(
   });
   const isEarly = answered === undefined || timeline.indexOf(end) < timeline.indexOf(answered);
   return { at: end.at, isEarly, spokenAt: spoken?.at };
+}
+
+/** The shell commands holding `text` that a subagent of the agent's ran in the window, as Desktop is shown them. */
+function subagentCommands(
+  timeline: readonly Observation[],
+  input: { readonly after: number; readonly until: number; readonly text: string },
+): ReadonlySet<string> {
+  const calls = timeline
+    .filter(
+      ({ at, source, record }) =>
+        source === "desktopOut" &&
+        at >= input.after &&
+        at <= input.until &&
+        record.type === "assistant" &&
+        stringField(record, "parent_tool_use_id") !== undefined,
+    )
+    .flatMap(({ record }) => arrayField(recordField(record, "message"), "content"))
+    .filter(isJsonRecord)
+    .filter((block) => block.type === "tool_use" && block.name === "Bash")
+    .filter((block) => stringField(recordField(block, "input"), "command")?.includes(input.text) === true);
+  return new Set(calls.map((block) => stringField(block, "id") ?? ""));
 }
 
 /** How many of the run's processes ran the command at the last look in `seen`. */
@@ -101,4 +124,4 @@ function goneAt(seen: readonly Observation[]): number | undefined {
 }
 
 export type { BackgroundTask };
-export { backgroundTasks, endsOf, goneAt, isSystem, lastRunning, shownText, workEnd };
+export { backgroundTasks, endsOf, goneAt, isSystem, lastRunning, shownText, subagentCommands, workEnd };

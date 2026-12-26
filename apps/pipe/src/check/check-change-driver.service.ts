@@ -1,17 +1,22 @@
 import { wireObject } from "../acp/acp-json.policy.ts";
 import type { ScenarioName } from "./check-data.types.ts";
-import { answeredAt, requestSent, resultsNaming, seenAfter, sentAt } from "./check-events.policy.ts";
-import { isOnlyInForce, nextPick, offeredModels, type Pick } from "./check-model.policy.ts";
+import {
+  answeredAt,
+  errorResults,
+  requestSent,
+  resultsNaming,
+  seenAfter,
+  sentAt,
+} from "./check-events.policy.ts";
+import { hasNoOther, nextPick, offeredModels, type Pick } from "./check-model.policy.ts";
 import type { ScenarioRun, SentChange } from "./check-result.types.ts";
 import { type BackgroundTask, backgroundTasks, goneAt, workEnd } from "./check-rows.policy.ts";
 import {
   anchorOf,
   type Driving,
   firstOf,
-  NEVER_CAME,
   playFirstTurn,
   runOf,
-  seconds,
   sendMessage,
   sendMidTurn,
   sendRequest,
@@ -23,8 +28,9 @@ import { pause, waitFor } from "./check-waits.service.ts";
  * Plays the scenarios in which the person changes the model while the agent has work running: a command in the middle of
  * a turn, or, once the turn ended, a command or a subagent in the background. Each sends what Desktop sends for the
  * change and goes on as the person does, with a message; one stops the command with Desktop's own request first. An
- * agent that offers Desktop the model in force alone has nothing to change to, so its scenarios do not apply, and
- * nothing is sent. Nor is anything sent for any other list with nothing to pick, which fails them.
+ * agent that offers Desktop the model in force and no other that takes an effort has nothing to change to, so its
+ * scenarios do not apply, and nothing is sent. Nor is anything sent for any other list with nothing to pick, which
+ * fails them.
  */
 
 type ChangeScenario = Extract<ScenarioName, `change${string}`>;
@@ -80,11 +86,11 @@ async function playMidTurnChange(driving: Driving, pick: Pick): Promise<Scenario
   const name: ScenarioName = "changeMidTurn";
   const { session, check } = driving;
   const first = firstOf(driving, name);
-  const anchorAt = await anchorOf(driving, { name, first });
-  if (anchorAt === undefined) {
-    const stopped = `the agent ${NEVER_CAME.ownCommand} within ${seconds(check.times.scenarioMs)}`;
-    return runOf(driving, { name, first, stopped });
+  const anchor = await anchorOf(driving, { name, first });
+  if ("stopped" in anchor) {
+    return runOf(driving, { name, first, stopped: anchor.stopped });
   }
+  const { anchorAt } = anchor;
   await pause(anchorAt + check.scenarios[name].delayMs - session.now());
   const change = await sendChange(driving, pick);
   const later = await sendMidTurn(driving, check.next);
@@ -152,11 +158,13 @@ async function playBackgroundChange(
     await waitFor(session, {
       ms: check.times.scenarioMs,
       find: () => {
-        const end = workEnd(timeline, { task, later });
+        const [failed] = errorResults(timeline, { after: sentAt(timeline, later), until: session.now() });
+        const end = workEnd(timeline, { task, later, until: session.now() });
         if (end?.isEarly === true) {
           return end.at;
         }
-        return end?.spokenAt;
+        // A turn that ended in an error fails the question, or asks nothing: there is nothing more to wait for.
+        return end?.spokenAt ?? failed?.at;
       },
     });
   } else {
@@ -174,8 +182,11 @@ async function playChange(driving: Driving, name: ChangeScenario): Promise<Scena
     return runOf(driving, { name, stopped: "Desktop was never told which models it is offered" });
   }
   const pick = nextPick(timeline, { check, isEffortToo: name === "changeStopTask" });
-  if (pick === undefined && isOnlyInForce(timeline, check)) {
-    return runOf(driving, { name, notApplicable: `${check.agent} offers no other model to change to` });
+  if (pick === undefined && hasNoOther(timeline, check)) {
+    return runOf(driving, {
+      name,
+      notApplicable: `${check.agent} offers no other model that takes an effort`,
+    });
   }
   if (pick === undefined) {
     const listed = JSON.stringify(offered.map(({ model }) => model));

@@ -28,6 +28,7 @@ import {
 } from "./_check-change-scene.ts";
 import { desktopResult } from "./_check-interaction-witness.ts";
 import { answeredAgainLines } from "./check-report.policy.ts";
+import type { QuestionResult } from "./check-result.types.ts";
 
 /*
  * A change of model while the agent has work running. This protects that a build that breaks it fails its check, however
@@ -36,6 +37,10 @@ import { answeredAgainLines } from "./check-report.policy.ts";
  * the work, its end or the agent's word on it lost. And that work which had not started at the change, or had ended by
  * then, asks nothing, so it passes nothing.
  */
+
+function notesOf({ measures }: QuestionResult): readonly (string | undefined)[] {
+  return measures.map(({ note }) => note);
+}
 
 const REFUSAL = "Stop that work or let it finish first.";
 
@@ -156,6 +161,7 @@ test("a session that no longer answers after the stop fails", () => {
 
   expect(failuresOf(silent)).toEqual([
     ["read by the agent", undefined],
+    ["the agent's reads of the later message", "never"],
     ["one result for the next message", "no result named a message"],
   ]);
 });
@@ -169,7 +175,10 @@ test("the message after the change left with no result, given two, or an error f
     expect(failuresOf(twice), name).toEqual([[named, "2 results named the messages"]]);
 
     const error = answerOf(name, { result: [desktopResult(AT.pong, { uuid: LATER.uuid, isError: true })] });
-    expect(failuresOf(error), name).toEqual([[named, "the result was an error"]]);
+    expect(failuresOf(error), name).toEqual([
+      [named, "the result was an error"],
+      ["turns that ended in an error", '""'],
+    ]);
   }
 });
 
@@ -177,7 +186,8 @@ test("the result before, given as the next message is sent, is no answer to it",
   for (const name of ["changeBackground", "changeSubagent"] as const) {
     const answer = answerOf(name, {
       firstResult: [desktopResult(AT.later, { uuid: FIRST.uuid })],
-      ended: [taskEnded(AT.read, "completed")],
+      reply: [shown(AT.spoken, "PONG")],
+      result: [desktopResult(AT.spoken, { uuid: LATER.uuid })],
       spoken: [],
     });
 
@@ -254,15 +264,15 @@ test("work that had not started at the change, or had ended by then, asks nothin
     command: [stepStarted(AT.look, COMMAND), stepEnded(AT.commandEnded, COMMAND)],
   });
   expect(notYet.verdict).toBe("unanswered");
-  expect(notYet.measures[0]?.note).toBe("the agent's command had not started before the change");
+  expect(notesOf(notYet)).toContain("the agent's command had not started before the change");
 
   const early = answerOf("changeMidTurn", {
     command: [stepStarted(AT.started, COMMAND), stepEnded(AT.replied, COMMAND)],
   });
   expect(early.verdict).toBe("unanswered");
-  expect(early.measures[0]?.note).toBe("the agent's command had ended before the change");
+  expect(notesOf(early)).toContain("the agent's command had ended before the change");
 
   const gone = answerOf("changeBackground", { ended: [taskEnded(AT.replied, "completed")] });
   expect(gone.verdict).toBe("unanswered");
-  expect(gone.measures[0]?.note).toBe("the background work had ended before the change");
+  expect(notesOf(gone)).toContain("the background work had ended before the change");
 });

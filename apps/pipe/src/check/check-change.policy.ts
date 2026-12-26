@@ -1,6 +1,14 @@
 import { numberField, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-import { firstSeen, isRuleRecord, readSeen, requestSent } from "./check-events.policy.ts";
+import {
+  echoesOf,
+  errorResults,
+  firstSeen,
+  isRuleRecord,
+  readSeen,
+  requestSent,
+  resultWords,
+} from "./check-events.policy.ts";
 import { midTurnLater } from "./check-later.policy.ts";
 import {
   answerMeasure,
@@ -24,12 +32,14 @@ import type { SentMessage } from "./check-timeline.types.ts";
  * - each request is answered with success within the person's "promptly"; a refusal fails, with its words;
  * - the reply to the message sent next is run by the model picked, by the agent's own transcript, and shown to Desktop
  *   under that model: Desktop being told of the new model proves nothing of which one ran;
- * - the work is neither run again nor lost, and each turn ends with one result.
+ * - each message is read once and shown as taken in once, the work is neither run again nor lost, and each turn ends
+ *   with one result, none of them an error.
  * Work that had not started at the change, or had ended by then, asks nothing. The command in the middle of a turn is
  * judged here, the work left in the background in `check-change-background.policy.ts`.
  */
 
 const REPLY = "the reply after the change";
+const ERRORS = "turns that ended in an error";
 
 /** What every one of these questions needs of its run: what was sent, and when. */
 interface Changed {
@@ -56,13 +66,9 @@ function changedOf({ run, timeline }: Judging): Changed | undefined {
   return { first, later, change, firstSentAt, changedAt };
 }
 
-/** The question asked nothing, and why. */
-function asksNothing(judging: Judging, note: string): readonly Measure[] {
-  return [unanswered("model change answered", { boundMs: judging.check.bounds.answerMs, note })];
-}
-
-function neverChanged(judging: Judging): readonly Measure[] {
-  return asksNothing(judging, judging.run.stopped ?? "the change was never sent");
+function neverChanged({ run, check }: Judging): readonly Measure[] {
+  const note = run.stopped ?? "the change was never sent";
+  return [unanswered("model change answered", { boundMs: check.bounds.answerMs, note })];
 }
 
 /** The answer to the model change, and to the effort change where one was sent. */
@@ -82,15 +88,52 @@ function changeAnswered(judging: Judging, change: SentChange): readonly Measure[
   ];
 }
 
+/** The change found no work running, and why: the question asks nothing of the work, but a refusal is one still. */
+function asksNothing(
+  judging: Judging,
+  { change, note }: { readonly change: SentChange; readonly note: string },
+): readonly Measure[] {
+  return [
+    ...changeAnswered(judging, change),
+    counted("the work at the change", { verdict: "unanswered", note }),
+  ];
+}
+
+/** Each message is read by the agent once, and shown to Desktop as taken in once, whatever the change restarts. */
+function takenOnce({ timeline, check, run }: Judging, messages: readonly SentMessage[]): readonly Measure[] {
+  return messages.flatMap((message) => {
+    const reads = timeline.filter(
+      ({ at, source, record }) =>
+        source === "transcript" && at <= run.endAt && isRuleRecord(record, check.read, message.marker),
+    );
+    return [
+      onceMeasure(`the agent's reads of ${message.label}`, reads.length),
+      onceMeasure(`${message.label} shown to Desktop as taken in`, echoesOf(timeline, message).length),
+    ];
+  });
+}
+
+/** No turn of the scenario ended in an error, whichever message it was for. */
+function noErrors({ timeline, run }: Judging, { firstSentAt }: Changed): Measure {
+  const [failed] = errorResults(timeline, { after: firstSentAt, until: run.endAt });
+  if (failed === undefined) {
+    return counted(ERRORS, { verdict: "passed", note: "none" });
+  }
+  return counted(ERRORS, { verdict: "failed", note: JSON.stringify(resultWords(failed.record)) });
+}
+
 /** What the agent's transcript names as the model of its first model step after it read the message. */
 function modelAfterRead(judging: Judging, message: SentMessage): string | undefined {
-  const { timeline, check } = judging;
+  const { timeline, check, run } = judging;
   const read = numberField(readSeen(timeline, { message, rule: check.read })?.record, "step_index");
   if (read === undefined) {
     return undefined;
   }
   return timeline
-    .filter(({ source, record }) => source === "transcript" && isRuleRecord(record, check.step))
+    .filter(
+      ({ at, source, record }) =>
+        source === "transcript" && at <= run.endAt && isRuleRecord(record, check.step),
+    )
     .filter(({ record }) => (numberField(record, "step_index") ?? read) > read)
     .map(({ record }) => stringField(record, check.stepModelField))
     .find((model) => model !== undefined);
@@ -103,6 +146,7 @@ function replyMeasure(judging: Judging, { later, change }: Changed): Measure {
   const shown = firstSeen(timeline, {
     source: "desktopOut",
     after: sentOf(timeline, later),
+    until: judging.run.endAt,
     where: (record: JsonRecord): boolean =>
       record.type === "assistant" && shownText(record).includes(later.reply),
   });
@@ -140,13 +184,13 @@ function midTurnChange(judging: Judging): readonly Measure[] {
   const commands = stepsOf(timeline).filter((step) => step.title.includes(first.marker));
   const [command] = commands;
   if (command !== undefined && command.startAt > changedAt) {
-    return asksNothing(judging, "the agent's command had not started before the change");
+    return asksNothing(judging, { change, note: "the agent's command had not started before the change" });
   }
   if (command?.endAt !== undefined && command.endAt < changedAt) {
-    return asksNothing(judging, "the agent's command had ended before the change");
+    return asksNothing(judging, { change, note: "the agent's command had ended before the change" });
   }
   if (backgroundTasks(timeline, { after: firstSentAt, until: run.endAt }).length > 0) {
-    return asksNothing(judging, "the agent ran its command in the background");
+    return asksNothing(judging, { change, note: "the agent ran its command in the background" });
   }
   const finished = timeline.filter(
     ({ source, record }) =>
@@ -160,10 +204,21 @@ function midTurnChange(judging: Judging): readonly Measure[] {
     onceMeasure("the turn's command started", commands.length),
     onceMeasure("the turn's command finished, as Desktop is told", finished.length),
     ...midTurnLater(judging, later),
+    ...takenOnce(judging, [first, later]),
     replyMeasure(judging, changed),
     oneResult(judging, { name: "one result for the turn", noun: "message", messages: [first, later] }),
+    noErrors(judging, changed),
   ];
 }
 
 export type { Changed };
-export { asksNothing, changeAnswered, changedOf, midTurnChange, neverChanged, replyMeasure };
+export {
+  asksNothing,
+  changeAnswered,
+  changedOf,
+  midTurnChange,
+  neverChanged,
+  noErrors,
+  replyMeasure,
+  takenOnce,
+};

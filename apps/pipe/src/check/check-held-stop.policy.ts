@@ -1,6 +1,6 @@
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-import { firstSeen, isRuleRecord } from "./check-events.policy.ts";
+import { echoesOf, firstSeen, isRuleRecord } from "./check-events.policy.ts";
 import { type Judging, onceMeasure, sentOf, unanswered } from "./check-measure.policy.ts";
 import { oneResult } from "./check-one-result.policy.ts";
 import type { Measure } from "./check-result.types.ts";
@@ -31,16 +31,9 @@ const NOUN = "held message";
 function heldMeasures(judging: Judging, message: SentMessage): readonly Measure[] {
   const { timeline } = judging;
   const commands = stepsOf(timeline).filter((step) => step.title.includes(message.marker));
-  const echoes = timeline.filter(
-    (seen) =>
-      seen.source === "desktopOut" &&
-      seen.record.type === "user" &&
-      seen.record.isReplay === true &&
-      seen.record.uuid === message.uuid,
-  );
   return [
     onceMeasure(`${message.label}'s command started`, commands.length),
-    onceMeasure(`${message.label} shown to Desktop as taken in`, echoes.length),
+    onceMeasure(`${message.label} shown to Desktop as taken in`, echoesOf(timeline, message).length),
   ];
 }
 

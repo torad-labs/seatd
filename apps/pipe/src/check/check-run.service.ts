@@ -3,6 +3,7 @@ import { playScenario } from "./check-driver.service.ts";
 import { resultAt, sentAt } from "./check-events.policy.ts";
 import { unanswered } from "./check-measure.policy.ts";
 import { answerQuestion, QUESTIONS } from "./check-questions.policy.ts";
+import { outOfQuotaIn } from "./check-quota.policy.ts";
 import type { QuestionResult, ScenarioRun, Trouble } from "./check-result.types.ts";
 import { type Driving, sendRequest } from "./check-send.service.ts";
 import type { CheckSession } from "./check-session.port.ts";
@@ -14,7 +15,7 @@ import { pause, waitFor, waitForQuiet } from "./check-waits.service.ts";
  * was asked to start, and that was not stopped, has had time to finish, and nothing has moved for a while. A turn that
  * will not end is stopped as Desktop stops one; a session that will not come to rest ends the run, and the scenarios
  * not played are said to be unanswered, never passed. What keeps the agent from its rest counts against the scenario it
- * comes after, the last one too. A scenario that sent no message leaves nothing to rest from.
+ * comes after, the last one too. An agent out of quota refuses every turn, so nothing is played after that. A scenario that sent no message leaves nothing to rest from.
  */
 
 const MS_PER_SECOND = 1000;
@@ -104,8 +105,14 @@ async function playFrom(
     input.runs.push(run);
     return await playFrom(driving, { ...input, index: input.index + 1 });
   }
+  const { session, check } = driving;
   const { trouble, isOver } = await settle(driving, run);
-  input.runs.push({ ...run, trouble, endAt: driving.session.now() });
+  const settled = { ...run, trouble, endAt: session.now() };
+  input.runs.push(settled);
+  const outOfQuota = outOfQuotaIn(session.timeline(), { check, run: settled });
+  if (outOfQuota !== undefined) {
+    return outOfQuota;
+  }
   if (isOver) {
     return trouble?.note;
   }

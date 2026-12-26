@@ -2071,24 +2071,35 @@ agent started again also reads the copy the one before it kept is not judged.
 The four `model-change` questions pick another model with Desktop's own request while the agent has work running, then
 send the next message. The model is the first Desktop was offered when the session opened that takes an effort and is
 not the one in force (the launch's, until a change is answered with success), so no model is named in the check. One that
-takes no effort, as agy's orchestrators, runs on another model, which the transcript names in its place. An agent whose list holds
-exactly the model in force is `NOT APPLICABLE`, and is sent nothing; any other list with nothing to pick, such as an empty
-one, fails. Each request must be answered with success within `answerMs`. A refusal
-fails the question however soon it came, and its words are in the line; the same holds for Send now and for the stop of a
-task. The model that ran the reply after the change is read from the agent's transcript (the check data's
-`stepModelField` names the field of a model step's record), since Desktop being told of the new model does not show which
-one answered; Desktop must be shown the reply under the model picked too, and be given one result for the next message, not an
-error. The work must start once, its command must not be run again after the change, in the background or in a turn,
-Desktop must be told once that it ended as it should, and the agent must speak of the end of background work within
-`broughtUpMs`. That work runs for the check data's `backgroundCommand`, long enough that the next message is answered
-first; work that ends before that answer leaves the question unanswered, since the answer could pass for the agent's word
-on it. `model-change-stop-task` changes the effort with the model, and looks at the run's processes: one runs the command
-as its stop is sent, none within `stoppedMs` after, and none once the next message was answered, as that message is what
-starts the agent again. Work that had not started at the change, or had ended by then, asks nothing.
+takes no effort, as agy's orchestrators, runs on another model, which the transcript names in its place. An agent whose
+list holds the model in force and no other that takes an effort is `NOT APPLICABLE`, and is sent nothing; any other list
+with nothing to pick, an empty one or one without the model in force, fails.
+
+Each request must be answered with success within `answerMs`. A refusal fails the question however soon it came, and its
+words are in the line, though the work had ended by then; the same holds for Send now and for the stop of a task. The
+model that ran the reply after the change is read from the agent's transcript (the check data's `stepModelField` names
+the field of a model step's record), since Desktop being told of the new model does not show which one answered; Desktop
+must be shown the reply under the model picked too. The agent must read each message once, Desktop must be shown each as
+taken in once and be given one result for each turn, and no turn of the scenario may end in an error.
+
+The work must start once, and its command must not be run again after the change, by the agent or a subagent of its; a
+subagent whose work it is runs it once. Desktop must be told once that the work ended as it should, no sooner than its
+command takes (`backgroundMs`), and the agent must speak of the end of background work within `broughtUpMs`. That work
+runs for the check data's `backgroundCommand`, long enough that the next message is answered first; work that ends before
+that answer leaves the question unanswered, since the answer could pass for the agent's word on it.
+`model-change-stop-task` changes the effort with the model, and looks at the run's processes: one runs the command as its
+stop is sent, none within `stoppedMs` after, and none once the next message was answered, as that message is what starts
+the agent again. Work that had not started at the change, or had ended by then, or a command whose time was up before its
+stop, asks nothing.
 
 After each scenario the agent must come to rest. A turn that does not end even after the check presses Stop, or an agent
 that keeps working, fails the scenario it is in, the last one too; a turn that ended only because of that Stop leaves it
 unanswered.
+
+An agent whose account runs out of quota refuses its turns, whatever seatd does. When an error result of a scenario holds
+the check data's `outOfQuota`, its question is `UNANSWERED` with the agent's own words, which say when the quota is back,
+and no further scenario is played. Run the check again then. A first message whose turn ended without what the scenario
+waits for is not waited on: the line says so, with the error that ended it.
 
 A complete run with agy 1.6.4 takes about fourteen minutes in one conversation, with 27 user messages. Counts and
 durations vary with the agent. The agent

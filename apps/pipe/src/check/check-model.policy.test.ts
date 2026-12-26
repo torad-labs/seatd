@@ -16,6 +16,8 @@ import type { Observation } from "./check-timeline.types.ts";
  */
 
 const ONE = "claude-antigravity--gem-4-carbon";
+/** A model that takes no effort: it runs its steps on others. */
+const CONDUCTOR = "claude-antigravity--gem-conductor";
 const OTHER = "claude-antigravity--gem-5-xenon";
 
 const CHECK: AgentCheck = {
@@ -67,7 +69,7 @@ test("a change goes to a model offered that is not in force, and back once that 
 
 test("a model that takes no effort is passed over: the transcript names the model it runs on, not it", () => {
   const list = [
-    { value: "claude-antigravity--gem-conductor", supportedEffortLevels: [] },
+    { value: CONDUCTOR, supportedEffortLevels: [] },
     { value: OTHER, supportedEffortLevels: ["high"] },
   ];
 
@@ -82,9 +84,9 @@ test("an effort asked for with the model is another than the one in force", () =
 
 /** Plays two of the questions over a session that offers `models` and runs no agent, and says what it was sent. */
 async function askedOf(
-  models: readonly string[],
+  models: readonly JsonRecord[],
 ): Promise<{ readonly questions: readonly QuestionResult[]; readonly sent: readonly Observation[] }> {
-  const timeline: Observation[] = [offering(models)];
+  const timeline: Observation[] = [listing(models)];
   const session = {
     timeline: (): readonly Observation[] => timeline,
     write: (record: JsonRecord): void => {
@@ -106,11 +108,24 @@ async function askedOf(
 }
 
 test("an agent that offers the model in force alone is asked nothing, and its questions do not apply", async () => {
-  const { questions, sent } = await askedOf([ONE]);
+  const { questions, sent } = await askedOf([{ value: ONE, supportedEffortLevels: ["high"] }]);
 
   expect(questions.map(({ verdict }) => verdict)).toEqual(["notApplicable", "notApplicable"]);
-  expect(questions[0]?.measures[0]?.note).toBe("agy offers no other model to change to");
+  expect(questions[0]?.measures[0]?.note).toBe("agy offers no other model that takes an effort");
   expect(sent).toEqual([]);
+});
+
+test("the model in force beside models that take no effort leaves none to change to", async () => {
+  const { questions, sent } = await askedOf([{ value: CONDUCTOR }, { value: ONE }]);
+
+  expect(questions.map(({ verdict }) => verdict)).toEqual(["notApplicable", "notApplicable"]);
+  expect(sent).toEqual([]);
+});
+
+test("a list with nothing to pick that lacks the model in force fails the questions", async () => {
+  const { questions } = await askedOf([{ value: CONDUCTOR }]);
+
+  expect(questions.map(({ verdict }) => verdict)).toEqual(["failed", "failed"]);
 });
 
 test("an empty list of models fails the questions: the person has nothing to pick", async () => {

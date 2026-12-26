@@ -10,8 +10,8 @@ import type { Observation } from "./check-timeline.types.ts";
  * check data's `launch`) until a change of it is answered with success. A change goes to the first model offered that is
  * not the one in force and takes an effort. One that takes none, as agy's orchestrators, runs its steps on another model,
  * and the transcript names that one, so it could not be told from a change that was not made. An agent that offers
- * exactly the model in force has none to change to; any other list with nothing to pick, such as an empty one, is a
- * picker that is broken.
+ * the model in force and no other that takes an effort has none to change to; any other list with nothing to pick, an
+ * empty one or one without the model in force, is a picker that is broken.
  */
 
 /** A model as Desktop is offered it: its picker value, and the efforts it takes. */
@@ -101,10 +101,11 @@ function nextPick(
   return { model: other.model, effort };
 }
 
-/** Whether Desktop is offered the model in force and no other. */
-function isOnlyInForce(timeline: readonly Observation[], check: AgentCheck): boolean {
-  const offered = offeredModels(timeline) ?? [];
-  return offered.length === 1 && offered[0]?.model === settingsInForce(timeline, check).model;
+/** Whether Desktop is offered the model in force, and no other that a change could go to. */
+function hasNoOther(timeline: readonly Observation[], check: AgentCheck): boolean {
+  const inForce = settingsInForce(timeline, check).model;
+  const isOffered = (offeredModels(timeline) ?? []).some(({ model }) => model === inForce);
+  return isOffered && nextPick(timeline, { check, isEffortToo: false }) === undefined;
 }
 
 /** Whether `ran`, the agent's own name for what ran a step, is the model picked, at the effort picked with it. */
@@ -122,4 +123,4 @@ function isRunBy(
 }
 
 export type { Pick };
-export { isOnlyInForce, isRunBy, nextPick, offeredModels };
+export { hasNoOther, isRunBy, nextPick, offeredModels };

@@ -27,6 +27,7 @@
     "read": { "match": { "type": "USER_INPUT" }, "textField": "content" },
     "step": { "match": { "source": "MODEL" } },
     "stepModelField": "model",
+    "outOfQuota": "quota reached",
     "backgroundCommand": "sleep 45",
     "backgroundMs": 45000,
     "times": {
@@ -45,7 +46,7 @@
       "readAfterUpdateMs": 5000,
       "echoMs": 2000,
       "answerMs": 3000,
-      "broughtUpMs": 30000,
+      "broughtUpMs": 120000,
       "stoppedMs": 10000
     },
     "next": { "text": "Seatd check {marker}. Reply right now with exactly the word PONG.", "reply": "PONG" },

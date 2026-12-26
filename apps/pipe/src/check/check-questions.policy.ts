@@ -14,6 +14,7 @@ import {
   sentOf,
   unanswered,
 } from "./check-measure.policy.ts";
+import { outOfQuotaIn } from "./check-quota.policy.ts";
 import type { Measure, QuestionId, QuestionResult, ScenarioRun } from "./check-result.types.ts";
 import type { Observation, SentMessage } from "./check-timeline.types.ts";
 import { waitingLater } from "./check-waiting-read.policy.ts";
@@ -22,7 +23,7 @@ import { waitingLater } from "./check-waiting-read.policy.ts";
  * The person's questions, answered from a run's timeline. Each question is asked of one scenario, and passes when
  * every measure it is held to came in within its bound (`check-measure.policy.ts`); a time shown for information is
  * not held to one. A question the agent gave no chance to ask (it never started the command, or never replied) is
- * unanswered, not passed.
+ * unanswered, not passed; so is one of a scenario in which the agent ran out of quota (`check-quota.policy.ts`).
  */
 
 const QUESTIONS: Readonly<Record<ScenarioName, { readonly id: QuestionId; readonly asks: string }>> = {
@@ -99,7 +100,10 @@ function turnEnd(judging: Judging, first: SentMessage | undefined): Measure {
   }
   const replied = repliedAt(judging.timeline, { word: first.reply, after: sent });
   if (replied === undefined) {
-    return unanswered(name, { boundMs, note: `the agent never replied ${first.reply}` });
+    return unanswered(name, {
+      boundMs,
+      note: judging.run.stopped ?? `the agent never replied ${first.reply}`,
+    });
   }
   return measured(judging, { name, start: replied, end: resultAt(judging.timeline, replied), boundMs });
 }
@@ -217,6 +221,11 @@ function answerQuestion(
   const { id, asks } = QUESTIONS[run.name];
   if (run.notApplicable !== undefined) {
     return { id, asks, verdict: "notApplicable", measures: [notApplicable(run.notApplicable)] };
+  }
+  const outOfQuota = outOfQuotaIn(timeline, input);
+  if (outOfQuota !== undefined) {
+    const measures = [counted("nothing asked", { verdict: "unanswered", note: outOfQuota })];
+    return { id, asks, verdict: "unanswered", measures };
   }
   const messages = [run.first, run.steered, run.later].filter(
     (message): message is SentMessage => message !== undefined,

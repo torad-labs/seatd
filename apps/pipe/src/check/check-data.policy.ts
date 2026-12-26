@@ -248,6 +248,7 @@ function readAgentCheck(
     read: ruleOf(reader, "read"),
     step: ruleOf(reader, "step"),
     stepModelField: textOf(reader, "stepModelField"),
+    outOfQuota: textOf(reader, "outOfQuota"),
     backgroundCommand: textOf(reader, "backgroundCommand"),
     backgroundMs: millisecondsOf(reader, "backgroundMs"),
     ...timesAndBoundsOf(reader),

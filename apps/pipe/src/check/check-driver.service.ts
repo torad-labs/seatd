@@ -7,10 +7,8 @@ import {
   anchorOf,
   type Driving,
   firstOf,
-  NEVER_CAME,
   playFirstTurn,
   runOf,
-  seconds,
   sendMessage,
   sendMidTurn,
   sendRequest,
@@ -48,12 +46,11 @@ async function playMidTurn(driving: Driving, name: ScenarioName): Promise<Scenar
   const { session, check } = driving;
   const timeline = session.timeline();
   const first = firstOf(driving, name);
-  const anchorAt = await anchorOf(driving, { name, first });
-  if (anchorAt === undefined) {
-    const missed = NEVER_CAME[check.scenarios[name].anchor ?? "firstCommand"];
-    const stopped = `the agent ${missed} within ${seconds(check.times.scenarioMs)}`;
-    return runOf(driving, { name, first, stopped });
+  const anchor = await anchorOf(driving, { name, first });
+  if ("stopped" in anchor) {
+    return runOf(driving, { name, first, stopped: anchor.stopped });
   }
+  const { anchorAt } = anchor;
   await pause(anchorAt + check.scenarios[name].delayMs - session.now());
   const later = await sendMidTurn(driving, check.next);
   const read = await waitFor(session, {
@@ -79,10 +76,11 @@ async function playSendNow(driving: Driving): Promise<ScenarioRun> {
   const { session, check } = driving;
   const timeline = session.timeline();
   const first = firstOf(driving, name);
-  const anchorAt = await anchorOf(driving, { name, first });
-  if (anchorAt === undefined) {
-    return runOf(driving, { name, first, stopped: "the agent started no background command" });
+  const anchor = await anchorOf(driving, { name, first });
+  if ("stopped" in anchor) {
+    return runOf(driving, { name, first, stopped: anchor.stopped });
   }
+  const { anchorAt } = anchor;
   await pause(anchorAt + check.scenarios.sendNow.delayMs - session.now());
   const steered = sendMessage(driving, {
     label: "the steered message",
@@ -112,11 +110,11 @@ async function playHeld(driving: Driving, name: "heldAtStop" | "exitHolding"): P
   const { session, check } = driving;
   const timeline = session.timeline();
   const first = firstOf(driving, name);
-  const anchorAt = await anchorOf(driving, { name, first });
-  if (anchorAt === undefined) {
-    const stopped = `the agent ${NEVER_CAME.afterBackground} within ${seconds(check.times.scenarioMs)}`;
-    return runOf(driving, { name, first, stopped });
+  const anchor = await anchorOf(driving, { name, first });
+  if ("stopped" in anchor) {
+    return runOf(driving, { name, first, stopped: anchor.stopped });
   }
+  const { anchorAt } = anchor;
   await pause(anchorAt + check.scenarios[name].delayMs - session.now());
   sendRequest(driving, {
     label: "message waiting",

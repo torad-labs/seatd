@@ -1,4 +1,4 @@
-import { isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
+import { arrayField, isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 import type { RecordRule } from "./check-data.types.ts";
 import type { Observation, ObservationSource, SentMessage, SentRequest } from "./check-timeline.types.ts";
@@ -162,6 +162,42 @@ function resultsNaming(
   );
 }
 
+/** Desktop's results in the window that are errors. */
+function errorResults(
+  timeline: readonly Observation[],
+  window: { readonly after: number | undefined; readonly until: number },
+): readonly Observation[] {
+  const after = window.after ?? Number.NEGATIVE_INFINITY;
+  return timeline.filter(
+    ({ at, source, record }) =>
+      source === "desktopOut" &&
+      record.type === "result" &&
+      record.is_error === true &&
+      at >= after &&
+      at <= window.until,
+  );
+}
+
+/** What a result says, as Desktop is told it: its own text, or its list of errors where it has none. */
+function resultWords(record: JsonRecord): string {
+  const said = stringField(record, "result") ?? "";
+  if (said !== "") {
+    return said;
+  }
+  return arrayField(record, "errors").map(String).join("; ");
+}
+
+/** Each time Desktop was shown the message as taken in: its echo, the `isReplay` user line with its uuid. */
+function echoesOf(timeline: readonly Observation[], message: SentMessage): readonly Observation[] {
+  return timeline.filter(
+    ({ source, record }) =>
+      source === "desktopOut" &&
+      record.type === "user" &&
+      record.isReplay === true &&
+      record.uuid === message.uuid,
+  );
+}
+
 /** The answer to Desktop's control request. */
 function answerSeen(timeline: readonly Observation[], requestId: string): Observation | undefined {
   return firstSeen(timeline, {
@@ -177,13 +213,9 @@ function answeredAt(timeline: readonly Observation[], requestId: string): number
   return answerSeen(timeline, requestId)?.at;
 }
 
-/** When Desktop was shown the message as taken in: its echo, the `isReplay` user line with the message's uuid. */
+/** When Desktop was first shown the message as taken in. */
 function echoAt(timeline: readonly Observation[], message: SentMessage): number | undefined {
-  return firstAt(timeline, {
-    source: "desktopOut",
-    where: (record: JsonRecord): boolean =>
-      record.type === "user" && record.isReplay === true && record.uuid === message.uuid,
-  });
+  return echoesOf(timeline, message)[0]?.at;
 }
 
 export type { Look };
@@ -191,6 +223,8 @@ export {
   answeredAt,
   answerSeen,
   echoAt,
+  echoesOf,
+  errorResults,
   firstSeen,
   givenAt,
   isRuleRecord,
@@ -202,6 +236,7 @@ export {
   requestSent,
   resultAt,
   resultsNaming,
+  resultWords,
   seenAfter,
   sentAt,
 };

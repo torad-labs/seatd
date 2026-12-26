@@ -1,11 +1,11 @@
 import { wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 import type { AgentCheck, Anchor, CheckMessage, ScenarioName } from "./check-data.types.ts";
-import { repliedAt, resultAt, sentAt } from "./check-events.policy.ts";
+import { repliedAt, resultAt, resultsNaming, resultWords, sentAt } from "./check-events.policy.ts";
 import type { ScenarioRun } from "./check-result.types.ts";
 import type { CheckSession } from "./check-session.port.ts";
 import { firstStep } from "./check-steps.policy.ts";
-import type { SentMessage, SentRequest } from "./check-timeline.types.ts";
+import type { Observation, SentMessage, SentRequest } from "./check-timeline.types.ts";
 import { pause, waitFor } from "./check-waits.service.ts";
 
 /*
@@ -121,7 +121,22 @@ function seconds(ms: number): string {
   return `${Math.round(ms / MS_PER_SECOND)} s`;
 }
 
-/** The first message, up to the result after its reply; `stopped` says that the reply never came. */
+/** Why nothing more is to be waited for, once the first message's turn ended without what the scenario waits for. */
+function endedFirst(
+  timeline: readonly Observation[],
+  { first, missed }: { readonly first: SentMessage; readonly missed: string },
+): string | undefined {
+  const [ended] = resultsNaming(timeline, [first]);
+  if (ended === undefined) {
+    return undefined;
+  }
+  if (ended.record.is_error === true) {
+    return `the agent ${missed}, its turn ended in an error: ${JSON.stringify(resultWords(ended.record))}`;
+  }
+  return `the agent ${missed} before its turn ended`;
+}
+
+/** The first message, up to the result after its reply; `stopped` says why the reply never came. */
 async function playFirstTurn(
   driving: Driving,
   name: ScenarioName,
@@ -130,15 +145,17 @@ async function playFirstTurn(
   const timeline = session.timeline();
   const first = firstOf(driving, name);
   const sent = sentAt(timeline, first) ?? session.now();
+  const missed = `did not reply ${first.reply}`;
   const replied = await waitFor(session, {
     ms: check.times.scenarioMs,
-    find: () => repliedAt(timeline, { word: first.reply, after: sent }),
+    find: () =>
+      repliedAt(timeline, { word: first.reply, after: sent }) ?? endedFirst(timeline, { first, missed }),
   });
   if (replied === undefined) {
-    return {
-      first,
-      stopped: `the agent did not reply ${first.reply} within ${seconds(check.times.scenarioMs)}`,
-    };
+    return { first, stopped: `the agent ${missed} within ${seconds(check.times.scenarioMs)}` };
+  }
+  if (typeof replied === "string") {
+    return { first, stopped: replied };
   }
   await waitFor(session, { ms: check.bounds.turnEndMs, find: () => resultAt(timeline, replied) });
   return { first, stopped: undefined };
@@ -146,43 +163,49 @@ async function playFirstTurn(
 
 /**
  * Waits for the moment a mid-turn message is about: the agent's first command, its background one, the moment that one
- * gives it back its turn, when it goes on to think, or the command that holds the first message's marker.
+ * gives it back its turn, when it goes on to think, or the command that holds the first message's marker. `stopped` says
+ * why that moment never came.
  */
 async function anchorOf(
   driving: Driving,
   input: { readonly name: ScenarioName; readonly first: SentMessage },
-): Promise<number | undefined> {
+): Promise<{ readonly anchorAt: number } | { readonly stopped: string }> {
   const { session, check } = driving;
   const timeline = session.timeline();
-  const after = sentAt(timeline, input.first) ?? session.now();
-  const { anchor } = check.scenarios[input.name];
+  const { first } = input;
+  const after = sentAt(timeline, first) ?? session.now();
+  const anchor = check.scenarios[input.name].anchor ?? "firstCommand";
+  const missed = NEVER_CAME[anchor];
   let text: string | undefined;
   if (anchor === "background" || anchor === "afterBackground") {
     text = check.backgroundCommand;
   } else if (anchor === "ownCommand") {
-    text = input.first.marker;
+    text = first.marker;
   }
-  return await waitFor(session, {
+  const found = await waitFor(session, {
     ms: check.times.scenarioMs,
     find: () => {
       const step = firstStep(timeline, { after, text });
+      let at = step?.startAt;
       if (anchor === "afterBackground") {
-        return step?.endAt;
+        at = step?.endAt;
       }
-      return step?.startAt;
+      return at ?? endedFirst(timeline, { first, missed });
     },
   });
+  if (typeof found === "number") {
+    return { anchorAt: found };
+  }
+  return { stopped: found ?? `the agent ${missed} within ${seconds(check.times.scenarioMs)}` };
 }
 
 export type { Driving };
 export {
   anchorOf,
   firstOf,
-  NEVER_CAME,
   NOTHING_SENT,
   playFirstTurn,
   runOf,
-  seconds,
   sendMessage,
   sendMidTurn,
   sendRequest,
