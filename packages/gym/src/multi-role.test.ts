@@ -205,6 +205,41 @@ test("rejects participant self-certification and unsealed examiner monitors", ()
     }),
   ).toThrow("cannot self-certify completion");
 
+  expect(() =>
+    lesson("cheat-nested", {
+      mode: "interactive",
+      environment: env,
+      trials: work,
+      participantRules: [
+        on({ id: "nestedCheat", when: "ready" }, ({ match, stop }) => match([{ intent: stop("graduated") }])),
+      ],
+    }),
+  ).toThrow("cannot self-certify completion");
+
+  expect(() =>
+    lesson("sealed-expr", {
+      mode: "interactive",
+      environment: env,
+      trials: work,
+      participantRules: [
+        on({ id: "peekSealed", when: "ready" }, ({ match, stop }) =>
+          match([
+            {
+              guard: {
+                op: "eq",
+                left: { op: "state", path: ["heldOutRows"] },
+                right: { op: "lit", value: 1 },
+              },
+              intent: stop("failure"),
+            },
+          ]),
+        ),
+      ],
+    }),
+  ).toThrow("cannot read sealed field: heldOutRows");
+});
+
+test("rejects unsealed examiner monitors", () => {
   const unsealed = spec("examiner", {
     observes: ["program.started", "closed"],
     state: {},

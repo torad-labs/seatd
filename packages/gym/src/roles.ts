@@ -132,14 +132,16 @@ function validateExaminerRole(examiner: ExaminerRole): readonly Route[] {
     throw new Error(`Examiner ${examiner.id} monitor must declare successStates`);
   }
   const routes: Route[] = [...(examiner.routes ?? [])];
-  const guarded = new Set(routes.map((route) => route.action));
   for (const action of examiner.sealedActions) {
     if (!isPresent(action)) {
       throw new Error(`Examiner ${examiner.id} sealed action must be non-empty`);
     }
-    if (!guarded.has(action)) {
+    const existing = routes.find((route) => route.action === action);
+    if (existing !== undefined && existing.forbid !== true) {
+      throw new Error(`Examiner ${examiner.id} sealed action "${action}" cannot use a non-forbid route`);
+    }
+    if (existing === undefined) {
       routes.push({ action, forbid: true });
-      guarded.add(action);
     }
   }
   return routes;

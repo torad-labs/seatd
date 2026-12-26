@@ -13,8 +13,10 @@ import type { PlainDaemon } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { client } from "../src/control/client.adapter.ts";
+import { changed } from "../src/run/endpoint-wait.adapter.ts";
 import { type Cut, type Receipt, replay } from "../src/run/reactions.policy.ts";
 import { completed, send, writer } from "./_batch.ts";
+import { limit } from "./_batch-peer.ts";
 
 const EXAMPLES = Bun.fileURLToPath(new URL("../../../examples/workflows/portable/", import.meta.url));
 const GYM_ENTRY = Bun.fileURLToPath(new URL("../../../packages/gym/src/gym.ts", import.meta.url));
@@ -199,9 +201,20 @@ async function compileCampaignBundle(home: string): Promise<StrippedBundle> {
   return { planJson, batchJson, planPath, batchPath };
 }
 
+function countAllDispatches(root: string, settled: Awaited<ReturnType<typeof completed>>): number {
+  using store = new WorkflowStore(`${root}/workflows.sqlite`);
+  const journal = reactions(store);
+  return settled.slots.reduce(
+    (total, slot) =>
+      total + journal.history(slot.run).entries.filter((entry) => entry.input.kind === "dispatch").length,
+    0,
+  );
+}
+
 function collectStrippedReport(
   root: string,
   settled: Awaited<ReturnType<typeof completed>>,
+  options: { readonly wireReplays: ReadonlyMap<string, Cut>; readonly dispatchCountBeforeReplay: number },
 ): StrippedExecution {
   using store = new WorkflowStore(`${root}/workflows.sqlite`);
   const sqliteTables = store.db
@@ -209,34 +222,40 @@ function collectStrippedReport(
     .all()
     .map((row) => row.name);
   const journal = reactions(store);
-  const countDispatches = (): number =>
-    settled.slots.reduce(
-      (total, slot) =>
-        total + journal.history(slot.run).entries.filter((entry) => entry.input.kind === "dispatch").length,
-      0,
-    );
-  const dispatchCountBeforeReplay = countDispatches();
   const slots = settled.slots.map((slot) => {
     const history = journal.history(slot.run);
+    const persisted = journal.read(slot.run).cut;
     const receipts: Receipt[] = [];
     for (const { input } of history.entries) {
       if (input.kind === "receipt") {
         receipts.push(input.receipt);
       }
     }
-    return { id: slot.id, run: slot.run, cut: replay(history), replayed: replay(history), receipts };
+    const replayed = options.wireReplays.get(slot.id) ?? replay(history);
+    return { id: slot.id, run: slot.run, cut: persisted, replayed, receipts };
   });
   return {
     slots,
     sqliteTables,
-    dispatchCountBeforeReplay,
-    dispatchCountAfterReplay: countDispatches(),
+    dispatchCountBeforeReplay: options.dispatchCountBeforeReplay,
+    dispatchCountAfterReplay: countAllDispatches(root, settled),
   };
 }
 
+async function waitForBatchStarted(daemon: PlainDaemon): Promise<void> {
+  await changed(daemon.place.root, limit(), async () => {
+    const reply: Answer = JSON.parse(JSON.stringify(await send(daemon, { action: "show" })));
+    if (reply.ok && reply.reply.slots.length > 0) {
+      return true;
+    }
+  });
+}
+
+type ReplayAnswer = { ok: true; reply: Cut } | { ok: false; message: string };
+
 /**
  * Execute a compiled ProgramPlan v2 JSON on an isolated private SEATD_ROOT without importing
- * @seatd/gym or @seatd/signals, interrupting and recovering the writer, then replaying with zero dispatches.
+ * @seatd/gym or @seatd/signals, interrupting and recovering the writer mid-flight, then replaying via daemon.
  */
 async function executeStrippedCampaign(
   daemon: PlainDaemon,
@@ -254,20 +273,31 @@ async function executeStrippedCampaign(
     objective: verified.objective,
     batch: verifiedBatch,
   };
-  let firstAnswer: Answer;
+  let pending: Promise<unknown>;
   {
     using _firstWriter = writer(root);
-    firstAnswer = JSON.parse(JSON.stringify(await send(daemon, command)));
+    pending = send(daemon, command);
+    await waitForBatchStarted(daemon);
   }
-  if (!firstAnswer.ok) {
-    throw new Error(firstAnswer.message);
-  }
+  await Promise.allSettled([pending]);
   let settled: Awaited<ReturnType<typeof completed>>;
+  let dispatchCountBeforeReplay = 0;
+  const wireReplays = new Map<string, Cut>();
   {
     using _recoveredWriter = writer(root);
     settled = await completed(daemon);
+    dispatchCountBeforeReplay = countAllDispatches(root, settled);
+    for (const slot of settled.slots) {
+      const reply: ReplayAnswer = JSON.parse(
+        JSON.stringify(await send(daemon, { action: "replay", slotId: slot.id })),
+      );
+      if (!reply.ok) {
+        throw new Error(reply.message);
+      }
+      wireReplays.set(slot.id, reply.reply);
+    }
   }
-  return collectStrippedReport(root, settled);
+  return collectStrippedReport(root, settled, { wireReplays, dispatchCountBeforeReplay });
 }
 
 export { compileCampaignBundle, execute, executeStrippedCampaign };

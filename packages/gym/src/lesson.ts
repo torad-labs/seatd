@@ -14,6 +14,7 @@ import {
   type Source,
   spec,
 } from "@seatd/workflow/program";
+import { assertParticipantBoundary } from "./boundary.ts";
 import type { LessonConfig, LessonPlan, WrapExerciseConfig } from "./gym.types.ts";
 import { isPresent, validateExaminerRole, validateWorldRole } from "./roles.ts";
 
@@ -41,31 +42,6 @@ function stepController(when: "ready" | "advanced"): Controller {
   return on({ id: `act.${when}`, when }, ({ request }) =>
     request("step", { subject: "subject", epoch: "epoch", observationVersion: "observationVersion" }),
   );
-}
-
-function assertParticipantCannotSelfCertify(
-  rules: readonly Controller[],
-  proofEvent: string,
-  sealedFields: readonly string[],
-): void {
-  const forbidden = new Set(sealedFields);
-  for (const rule of rules) {
-    const { intent } = rule;
-    if (
-      intent.kind === "stop" &&
-      (intent.disposition === "success" || intent.disposition === "graduated") &&
-      rule.when !== proofEvent
-    ) {
-      throw new Error(`Participant rule ${rule.id} cannot self-certify completion on ${rule.when}`);
-    }
-    if (intent.kind === "request") {
-      for (const readKey of Object.values(intent.reads)) {
-        if (forbidden.has(readKey)) {
-          throw new Error(`Participant rule ${rule.id} cannot read sealed field: ${readKey}`);
-        }
-      }
-    }
-  }
 }
 
 function activeRoutesFor(effects: Record<string, Effect>, routes: readonly Route[]): Route[] {
@@ -154,20 +130,22 @@ function lesson(name: string, config: LessonConfig): LessonPlan {
   const { environment: env, trials: trialPlan, mode } = config;
   const resetAction = env.world.resetAction ?? "reset";
   let cleanup: CleanupIntent | undefined;
-  if (env.world.cleanupAction !== undefined) {
-    cleanup = { action: env.world.cleanupAction, cap: env.world.id, reads: { subject: "subject" } };
-  }
-  const extraRules = config.participantRules ?? [];
-  assertParticipantCannotSelfCertify(extraRules, "closed", env.examiner.sealedFields);
-  const body = buildLessonBody(config, resetAction, cleanup);
-  const activeRoutes = activeRoutesFor(body.effects, env.routes);
-  const contract = spec({ scope: name, limit: body.limit, proof: "closed", effects: body.effects });
   let duties:
     | readonly { readonly id: string; readonly action: string; readonly after: readonly string[] }[]
     | undefined;
   if (env.world.cleanupAction !== undefined) {
+    cleanup = { action: env.world.cleanupAction, cap: env.world.id, reads: { subject: "subject" } };
     duties = [{ id: "cleanup.world", action: env.world.cleanupAction, after: [] }];
   }
+  const extraRules = config.participantRules ?? [];
+  assertParticipantBoundary(extraRules, {
+    proofEvent: "closed",
+    sealedFields: env.examiner.sealedFields,
+    sealedActions: env.examiner.sealedActions,
+  });
+  const body = buildLessonBody(config, resetAction, cleanup);
+  const activeRoutes = activeRoutesFor(body.effects, env.routes);
+  const contract = spec({ scope: name, limit: body.limit, proof: "closed", effects: body.effects });
   const source = program({
     name,
     clusters: [env.cluster],
@@ -212,6 +190,11 @@ function wrapExercise(
 ): { readonly source: Source; readonly objective: CheckObjective } {
   const worldCap = validateWorldRole(config.world);
   const routes = validateExaminerRole(config.examiner);
+  assertParticipantBoundary(config.participant.rules, {
+    proofEvent: config.proofEvent,
+    sealedFields: config.examiner.sealedFields,
+    sealedActions: config.examiner.sealedActions,
+  });
   const effects: Record<string, Effect> = { ...config.effects };
   const activeRoutes = activeRoutesFor(effects, routes);
   const wrapped = compose(name, [fragment(name, config.participant)]);

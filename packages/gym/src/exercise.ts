@@ -1,5 +1,7 @@
 import {
   type CheckObjective,
+  type CleanupIntent,
+  type Duty,
   type Effect,
   type Expr,
   type KeyedScopeSpec,
@@ -112,6 +114,7 @@ function buildExerciseSource(
     readonly monitor: SpecMonitor;
     readonly scopes: readonly ScopeSpec[];
     readonly resetAction: string;
+    readonly cleanup?: CleanupIntent;
   },
 ): Source {
   const canGraduate = graduateExpr(config.minBrowseClean, config.minTransferGain);
@@ -137,9 +140,12 @@ function buildExerciseSource(
       ),
     ],
     rules: [
-      on({ id: "openWorld", when: "program.started" }, ({ request }) =>
-        request(options.resetAction, { subject: "subject" }),
-      ),
+      on({ id: "openWorld", when: "program.started" }, ({ request }) => {
+        if (options.cleanup !== undefined) {
+          return request(options.resetAction, { subject: "subject" }, { onExit: [options.cleanup] });
+        }
+        return request(options.resetAction, { subject: "subject" });
+      }),
       on({ id: "chooseStrategy", when: "ready" }, ({ chooseMenu, request, stop }) =>
         chooseMenu("curriculum", {
           context: ["subject", "remaining"],
@@ -178,6 +184,7 @@ function buildExerciseObjective(
     readonly monitor: SpecMonitor;
     readonly scopes: readonly ScopeSpec[];
     readonly resetAction: string;
+    readonly duties?: readonly Duty[];
   },
 ): {
   readonly objective: CheckObjective;
@@ -216,6 +223,7 @@ function buildExerciseObjective(
       clusters: [env.cluster],
       specs: [options.monitor],
       scopes: options.scopes,
+      ...(options.duties !== undefined && { duties: options.duties }),
       ...(activeRoutes.length > 0 && { routes: activeRoutes }),
       policy,
       contract,
@@ -238,6 +246,12 @@ function exercise(name: string, config: TransferExerciseConfig): ExercisePlan {
   const { environment: env, trials: trialPlan } = config;
   const monitor = buildTransferMonitor(env.examiner.id, config.minBrowseClean, config.minTransferGain);
   const resetAction = env.world.resetAction ?? "reset";
+  let cleanup: CleanupIntent | undefined;
+  let duties: readonly Duty[] | undefined;
+  if (env.world.cleanupAction !== undefined) {
+    cleanup = { action: env.world.cleanupAction, cap: env.world.id, reads: { subject: "subject" } };
+    duties = [{ id: "cleanup.world", action: env.world.cleanupAction, after: [] }];
+  }
   const keyedScope: KeyedScopeSpec = {
     kind: "keyed",
     id: `${name}.checkpoints`,
@@ -251,15 +265,28 @@ function exercise(name: string, config: TransferExerciseConfig): ExercisePlan {
     closeEvent: "exam.reported",
   };
   const scopes: readonly ScopeSpec[] = [fanoutScope, keyedScope];
-  const { objective, limit } = buildExerciseObjective(name, config, { monitor, scopes, resetAction });
-  const source = buildExerciseSource(name, config, { monitor, scopes, resetAction });
+  const { objective, limit } = buildExerciseObjective(name, config, {
+    monitor,
+    scopes,
+    resetAction,
+    ...(duties !== undefined && { duties }),
+  });
+  const source = buildExerciseSource(name, config, {
+    monitor,
+    scopes,
+    resetAction,
+    ...(cleanup !== undefined && { cleanup }),
+  });
   return {
     environment: env,
     monitor,
     scopes,
     source,
     objective,
-    batch: { ...trialPlan.batch, maxActions: trialPlan.batch.slots.length * limit },
+    batch: {
+      ...trialPlan.batch,
+      maxActions: trialPlan.batch.slots.length * (limit + (duties?.length ?? 0)),
+    },
     views: config.views ?? [],
   };
 }
