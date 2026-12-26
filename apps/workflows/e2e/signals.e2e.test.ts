@@ -61,7 +61,7 @@ const OPTIONAL: TapProfile = {
     },
   ],
 };
-interface Query {
+interface Query extends Readonly<Record<string, unknown>> {
   readonly action: string;
   readonly role: string;
   readonly subscriber: string;

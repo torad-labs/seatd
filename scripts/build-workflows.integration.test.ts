@@ -71,7 +71,10 @@ async function compileReview(program: string): Promise<CompiledReview> {
 }
 
 async function runReview(program: string, plan: string): Promise<ReviewRun> {
-  const fixture = { subject: "outline", reports: [{ application: "signed", outcome: "approved" }] };
+  const fixture = {
+    subject: "outline",
+    reports: [{ application: "signed", outcome: "approved", fields: {} }],
+  };
   const files = { [PLAN]: plan, [SPEC]: OBJECTIVE, "case.json": JSON.stringify(fixture) };
   return await withTree(files, async (cwd) => {
     const options = { cwd, env: {} };

@@ -12,17 +12,21 @@ const base: typeof plain = {
 const signal = {
   id: "level",
   action: "measure",
-  source: "annotation",
+  source: "annotation" as const,
   kind: "meter",
   field: "annotation.fields.level",
   values: [{ when: true, label: "high", value: 0 }],
   units: "points",
 };
-const required: JsonObject = { ...signal, decision, required: true };
+const required: typeof signal & { decision: typeof decision; required: true } = {
+  ...signal,
+  decision,
+  required: true,
+};
 const outcome = {
   id: "finish",
   action: "measure",
-  source: "receipt",
+  source: "receipt" as const,
   field: "receipt.outcome",
   values: [{ when: "done", label: "closed" }],
   units: "state",
@@ -65,7 +69,7 @@ test("only the declared, granted evidence class can supply the signal", () => {
   for (const patch of patches) {
     expect(() => profile({ ...base, signals: [{ ...signal, ...patch }] })).toThrow();
   }
-  const missingKind = { ...outcome, source: "annotation", field: signal.field };
+  const missingKind = { ...outcome, source: "annotation" as const, field: signal.field };
   expect(() => profile({ ...base, signals: [missingKind] })).toThrow();
   expect(() => profile({ ...base, signals: [{ ...outcome, kind: "inferred" }] })).toThrow();
   for (const field of ["receipt.served", "values.level", "selection.decision", "receipt.fields.token"]) {

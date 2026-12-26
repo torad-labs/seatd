@@ -9,19 +9,19 @@ const decisionKeys = ["kind", "role", "checkpoint"];
 const decisionFields = ["id", "actor", "role", "checkpoint"].map((name) => `annotation.fields.${name}`);
 const validId = /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/u;
 
-interface Mapping {
+interface Mapping extends JsonObject {
   readonly when: string | boolean | number;
   readonly label: string;
   readonly value?: number;
 }
 
-interface Decision {
+interface Decision extends JsonObject {
   readonly kind: string;
   readonly role: string;
   readonly checkpoint: string;
 }
 
-interface SignalRule {
+interface SignalRule extends JsonObject {
   readonly id: string;
   readonly action: string;
   readonly source: "receipt" | "annotation";
