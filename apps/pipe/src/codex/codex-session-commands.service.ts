@@ -6,6 +6,7 @@ import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts"
 import { appliedReplyOf, settingsRefusalOf } from "../acp/acp-refusal-names.policy.ts";
 import { appendUserSessionTitle } from "../acp/acp-session-title.service.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
+import { codexTranscriptOf } from "./codex-aside.service.ts";
 import { declineApprovals } from "./codex-asks.service.ts";
 import { stopCommand } from "./codex-background.service.ts";
 import { unpromptedDecisionOf } from "./codex-permission.policy.ts";
@@ -154,8 +155,7 @@ async function renameCodexSession(state: CodexState, { requestId, request }: Cod
     state.deps.writeLine(controlError(requestId, "rename_session: title must be a non-empty string"));
     return;
   }
-  const sessionId = live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId;
-  const transcript = live?.transcript ?? state.deps.openTranscript(sessionId);
+  const { sessionId, transcript } = codexTranscriptOf(state);
   const userTitle = { name: title, since: state.deps.now() };
   await appendUserSessionTitle(transcript, { sessionId, title: userTitle });
   if (

@@ -33,6 +33,7 @@ function codexDeps(
     readonly started: FakeRpc[];
     readonly rollout: Promise<string>;
     readonly logs: string[];
+    readonly transcript: string[] | undefined;
     onBridge(bridge: SdkBridgeOptions): void;
   },
 ): CodexSessionDeps {
@@ -70,18 +71,25 @@ function codexDeps(
       });
     },
     openTranscript: () => ({
-      readExisting: () => Promise.resolve(undefined),
-      appendLine: (): Promise<void> => Promise.resolve(),
+      readExisting: () => Promise.resolve(options.transcript?.join("\n")),
+      appendLine: (line: string): Promise<void> => {
+        options.transcript?.push(line);
+        return Promise.resolve();
+      },
     }),
     openSessionRecord: () => ({ write: () => Promise.resolve(), remove: () => Promise.resolve() }),
     readRolloutTail: () => options.rollout,
   };
 }
 
-/** A Codex session given `initialize`, with `servers` to start in order and `desktopServers` of Desktop's. */
+/**
+ * A Codex session given `initialize`, with `servers` to start in order and `desktopServers` of Desktop's. Its
+ * transcript is the lines of `transcript`, read and added to; without one it keeps none.
+ */
 function launchCodexWorld(
   servers: readonly FakeRpc[],
   desktopServers: readonly string[] = [],
+  transcript?: string[],
 ): CodexEventsWorld {
   const emitted: JsonRecord[] = [];
   const started: FakeRpc[] = [];
@@ -90,7 +98,14 @@ function launchCodexWorld(
   const rollout = Promise.withResolvers<string>();
   const stdin = createLineStream();
   const running = runCodexSession(
-    codexDeps(emitted, { servers, started, rollout: rollout.promise, logs, onBridge: bridged.resolve }),
+    codexDeps(emitted, {
+      servers,
+      started,
+      rollout: rollout.promise,
+      logs,
+      transcript,
+      onBridge: bridged.resolve,
+    }),
     stdin.iterable,
   );
   stdin.push(controlLine("init-1", { subtype: "initialize", sdkMcpServers: desktopServers }));
@@ -109,8 +124,9 @@ function launchCodexWorld(
 async function openCodexWorld(
   servers: readonly FakeRpc[],
   desktopServers: readonly string[] = [],
+  transcript?: string[],
 ): Promise<CodexEventsWorld> {
-  const world = launchCodexWorld(servers, desktopServers);
+  const world = launchCodexWorld(servers, desktopServers, transcript);
   await waitUntil(
     () => world.emitted.some((line) => line.type === "control_response"),
     "initialize answered",

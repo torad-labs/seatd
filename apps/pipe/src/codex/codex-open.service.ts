@@ -1,5 +1,4 @@
 import type { JsonRecord, ParsedMcpServers, TranscriptStore } from "../acp/acp.types.ts";
-import { bridgeClientInfoOf } from "../acp/acp-client-info.policy.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
 import { systemInitFrame } from "../acp/acp-frames.policy.ts";
 import { gatewayModelsNoteForServer } from "../acp/acp-gateway-models.policy.ts";
@@ -11,17 +10,13 @@ import { createTurnDrawer } from "../acp/acp-turn.service.ts";
 import type { CodexConnection, CodexRoster, CodexState, LiveCodex } from "./codex.types.ts";
 import { tellUntoldQueued } from "./codex-command-lifecycle.service.ts";
 import { forwardSdkToDesktop } from "./codex-events.service.ts";
+import { codexRosterFrom, greetCodex } from "./codex-greeting.service.ts";
 import { drainCodexIncoming } from "./codex-incoming.service.ts";
 import { codexBridgeReshapeOf } from "./codex-mcp-reshape.policy.ts";
 import { codexMcpRowsOf, mcpToOpenOf, wantedMcpOf } from "./codex-mcp-servers.policy.ts";
 import { owedOnOpenOf } from "./codex-owed.policy.ts";
 import type { CodexPlace } from "./codex-permission.policy.ts";
-import {
-  CODEX_DEFAULT_CONTEXT_WINDOW,
-  codexRosterOf,
-  desktopCodexModelOf,
-  upstreamCodexModelOf,
-} from "./codex-protocol.policy.ts";
+import { desktopCodexModelOf, upstreamCodexModelOf } from "./codex-protocol.policy.ts";
 import { answerRestartWaiters, askToRestart, isRestartDue } from "./codex-restart.service.ts";
 import { endCodexToRestart } from "./codex-restart-end.service.ts";
 import { recordUnrecordedStops } from "./codex-stopped.service.ts";
@@ -188,15 +183,9 @@ async function openCodex(state: CodexState): Promise<LiveCodex | undefined> {
   }
   const { connection } = started;
   drainCodexIncoming(state, connection);
-  const hello = await connection.request("initialize", {
-    clientInfo: bridgeClientInfoOf({ hasTitle: true }),
-    // Codex takes its background-terminal requests only from a client that says this; it changes nothing else.
-    capabilities: { experimentalApi: true },
-  });
-  if (hello.kind !== "result") {
+  if (!(await greetCodex(connection))) {
     return failOpen(state, connection, `codex initialize failed: ${connection.lastWords()}`);
   }
-  connection.notify("initialized", {});
   const roster = await codexRosterFrom(connection);
   const upstreamModel = resolveCodexModel(state, roster);
   const resumeId = state.resumeSessionId ?? state.deps.launch.resume;
@@ -274,14 +263,6 @@ async function settleCodexRestart(state: CodexState): Promise<void> {
   }
   askToRestart(state);
   answerRestartWaiters(state);
-}
-
-async function codexRosterFrom(connection: CodexConnection): Promise<CodexRoster> {
-  const listed = await connection.request("model/list", {});
-  if (listed.kind === "result") {
-    return codexRosterOf(listed.result);
-  }
-  return { models: [], contextWindow: CODEX_DEFAULT_CONTEXT_WINDOW, current: undefined };
 }
 
 export { ensureLiveCodex, settleCodexRestart };

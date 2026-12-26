@@ -15,7 +15,8 @@ import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { parseProtocolContract } from "../pipe/pipe-protocol-corpus.policy.ts";
 import { createConformanceCodex } from "./_codex-conformance-server.ts";
 import type { FakeRpc } from "./_codex-fake-rpc.ts";
-import type { CodexSessionDeps } from "./codex.types.ts";
+import { answeringCodex } from "./_codex-fake-server.ts";
+import type { CodexSessionDeps, CodexStartOptions } from "./codex.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { CODEX_DECISION_ROWS } from "./codex-request-decisions.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
@@ -59,6 +60,8 @@ const CODEX_TIERS: RunnerTierSets = {
     "get_usage",
     "get_binary_version",
     "rename_session",
+    "side_question",
+    "generate_session_title",
   ]),
   noop: new Set([
     "end_session",
@@ -79,7 +82,7 @@ const NOTHING_TO_DO_ON_CODEX: readonly string[] = CODEX_DECISION_ROWS.filter(
   ([, decision]) => decision.kind === "nothing-to-do",
 ).map(([name]) => name);
 
-/** Each start is the next of `codexes`. */
+/** Each start is the next of `codexes`, but for one with none of the session's servers beside it: that answers an aside. */
 function createCodexConformanceHarness(...codexes: FakeRpc[]): {
   readonly deps: CodexSessionDeps;
   readonly emitted: JsonRecord[];
@@ -112,7 +115,12 @@ function createCodexConformanceHarness(...codexes: FakeRpc[]): {
       emitted.push(line);
     },
     log: (): void => undefined,
-    startCodex: () => Promise.resolve({ connection: codexes.shift()?.connection, reason: "" }),
+    startCodex: ({ desktopServers }: CodexStartOptions) => {
+      if (emitted.length > 0 && desktopServers.length === 0) {
+        return Promise.resolve({ connection: answeringCodex("Check the wire").connection, reason: "" });
+      }
+      return Promise.resolve({ connection: codexes.shift()?.connection, reason: "" });
+    },
     startSdkBridge: () =>
       Promise.resolve({
         urlPrefix: "http://127.0.0.1:42100/mcp",

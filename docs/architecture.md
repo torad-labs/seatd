@@ -477,7 +477,9 @@ session's folders or servers, no tool allowed, and the transcript told to it as 
 its turn and its transcript are not touched. It runs in a marked folder that goes with it, which the `--sync-agy`
 mirror leaves out. A title is kept only when Desktop asks for that, as a generated one, so a person's title stands
 before it. Desktop's own recaps (`by: "app"`) are refused, since nobody asked for the start and model call each
-costs.
+costs. A Codex session answers both the same way (`codex-aside.service.ts`), with a Codex of its own on a read-only
+thread that Codex does not keep. That Codex reads the person's own Codex settings, their connectors included, and
+whatever it asks is refused.
 
 Desktop offers a request that sits behind a feature only to a program whose initialize answer or
 `system/init` lists that feature in `capabilities`, and it keeps every feature a session's process
@@ -603,7 +605,8 @@ drawn nowhere. The form names the fields that hold a secret, and the journal and
 `[secret]` in place of what such a form is answered, with no digest of it (`action-record.service.ts`). A note beside a choice reaches Codex apart from the choice. When Codex goes on without the answer, or the turn that asked ends, the question is taken
 back and a late answer does nothing. What a subagent asks names it (`agent_id`) and stays open when the session's
 turn ends or is stopped, since the subagent goes on; Codex says when it no longer waits. What a connector asks
-between turns belongs to no turn, and stays open the same way. The session's own
+between turns belongs to no turn, and stays open the same way. So does what one asks while Codex is still opening the
+session's thread, which may wait for the answer; if that Codex ends without opening, the question is taken back. The session's own
 questions, whether to stop a turn and whether to restart Codex, are asked the same way
 (`codex-own-questions.policy.ts`); both can be open at once, and each answer is for the question it names.
 

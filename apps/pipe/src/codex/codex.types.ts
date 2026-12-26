@@ -237,6 +237,8 @@ interface CodexState {
   readonly earlySessionId: string;
   pendingSessionTitle?: UserSessionTitle | undefined;
   live: LiveCodex | undefined;
+  /** The Codexes started to answer one thing each apart from the conversation (`codex-aside.service.ts`). */
+  readonly asides: Set<CodexConnection>;
   unusableReason: string | undefined;
   bridge: SdkBridgeHandle | undefined;
   /** The MCP servers Desktop last gave the session, those switched off included. */
