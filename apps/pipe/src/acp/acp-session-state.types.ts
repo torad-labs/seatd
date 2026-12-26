@@ -31,15 +31,16 @@ type PendingPermission =
       readonly isSubagents: boolean;
       readonly inputKey: string;
       readonly toolUseId: string;
-      readonly placeKey?: string | undefined;
-      /** The card asks Desktop's own `ccd_session` server to start a session, so its approval may fund that launch. */
-      readonly isDesktopLaunch?: boolean | undefined;
+      /** The call as its MCP call will be known (`desktopCallKey`), when it is one of a tool Desktop serves. */
+      readonly desktopCallKey?: string | undefined;
+      /** What Desktop's hook put in place of that call's arguments. */
+      readonly desktopInput?: JsonRecord | undefined;
       /** Whether Desktop's rules deny the call now, so an approval given after a newer deny is refused. */
       readonly isDeniedNow?: (() => boolean) | undefined;
     }
   | {
-      /** A card of the translator's own (`acp-own-card.service.ts`), about a place or a change. */
-      readonly kind: "place" | "change";
+      /** A card of the translator's own (`acp-own-card.service.ts`), about a call of a tool Desktop serves. */
+      readonly kind: "own";
       readonly inputKey: string;
       readonly toolUseId: string;
       resolve(outcome: CardOutcome): void;
@@ -52,10 +53,19 @@ interface PendingMcpCall {
   readonly timer?: (() => void) | undefined;
 }
 
+/** A call of a hook of Desktop's that it has not answered yet (`acp-desktop-check.service.ts`). */
+interface PendingHookCall {
+  /** The call the hook checks, by the id Desktop knows it by. */
+  readonly toolUseId: string;
+  settle(response: JsonRecord): void;
+}
+
 /** What `agy` asked the person while a turn's end was being written, and how it leaves (`acp-waiting-asks.service.ts`). */
 interface WaitingAsk {
   /** The call `agy` asks about, by which it may withdraw the question. */
   readonly callId: string;
+  /** A subagent made the call. */
+  readonly isSubagents: boolean;
   ask(): void;
   /** Tells `agy` that nobody will answer. */
   refuse(): void;
@@ -102,6 +112,7 @@ interface WakeupCoordinator extends WakeupHooks {
 }
 
 export type {
+  PendingHookCall,
   PendingMcpCall,
   PendingPermission,
   RelayedListing,

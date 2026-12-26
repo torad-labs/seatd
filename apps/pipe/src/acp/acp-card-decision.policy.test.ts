@@ -30,7 +30,7 @@ test("only approval for the exact tool and input survives, regardless of key ord
     if (mismatch !== undefined) {
       expected = { kind: "mismatched", what: mismatch };
     }
-    expect(cardOutcomeOf(allow(body), CALL), label).toEqual(expected);
+    expect(cardOutcomeOf(allow(body), CALL, "other"), label).toEqual(expected);
   }
 });
 
@@ -56,50 +56,38 @@ test("a denial, a failed delivery and a malformed reply stay distinct, whatever 
     [{ subtype: "success", response: { behavior: "ask" } }, { kind: "invalid" }],
     [{ subtype: "success" }, { kind: "invalid" }],
   ] as const) {
-    expect(cardOutcomeOf(reply, CALL), JSON.stringify(reply)).toStrictEqual(expected);
+    expect(cardOutcomeOf(reply, CALL, "other"), JSON.stringify(reply)).toStrictEqual(expected);
   }
 });
 
-test("each refusal distinguishes a location approval from a change in Desktop's words", () => {
-  for (const [outcome, place, change] of [
-    [
-      { kind: "denied", reason: "No" },
-      "Desktop declined the session location: No",
-      "Desktop declined the change: No",
-    ],
-    [
-      { kind: "denied", reason: undefined },
-      "Desktop declined the session location.",
-      "Desktop declined the change.",
-    ],
-    [
-      { kind: "unavailable", reason: "x" },
-      "Desktop session approval failed: x",
-      "Desktop approval failed: x",
-    ],
-    [
-      { kind: "invalid" },
-      "Desktop returned an invalid session approval.",
-      "Desktop returned an invalid approval.",
-    ],
-    [
-      { kind: "mismatched", what: "call" },
-      "Desktop answered a different tool call.",
-      "Desktop answered a different tool call.",
-    ],
-    [
-      { kind: "mismatched", what: "input" },
-      "Desktop approved different session arguments.",
-      "Desktop approved different arguments.",
-    ],
-    [{ kind: "expired" }, "Desktop session approval timed out.", "Desktop change approval timed out."],
-    [
-      { kind: "cancelled", by: "typed-over" },
-      "Session approval cancelled by a new chat message.",
-      "Session approval cancelled by a new chat message.",
-    ],
+test("Desktop may put its own arguments in a call to a tool it serves, and nothing that is no arguments", () => {
+  const consented = { ...SHOWN, _consent: "granted" };
+  expect(cardOutcomeOf(allow({ updatedInput: consented }), CALL, "desktop")).toEqual({
+    kind: "approved",
+    input: consented,
+  });
+  expect(cardOutcomeOf(allow({ updatedInput: SHOWN }), CALL, "desktop")).toEqual({ kind: "approved" });
+  expect(cardOutcomeOf(allow({ updatedInput: null }), CALL, "desktop")).toEqual({
+    kind: "mismatched",
+    what: "input",
+  });
+  expect(cardOutcomeOf(allow(wireObject([["toolUseID", "tool-2"]])), CALL, "desktop")).toEqual({
+    kind: "mismatched",
+    what: "call",
+  });
+});
+
+test("each refusal says in words what became of the approval", () => {
+  for (const [outcome, words] of [
+    [{ kind: "denied", reason: "No" }, "Desktop declined the call: No"],
+    [{ kind: "denied", reason: undefined }, "Desktop declined the call."],
+    [{ kind: "unavailable", reason: "x" }, "Desktop approval failed: x"],
+    [{ kind: "invalid" }, "Desktop returned an invalid approval."],
+    [{ kind: "mismatched", what: "call" }, "Desktop answered a different tool call."],
+    [{ kind: "mismatched", what: "input" }, "Desktop returned arguments that cannot be read."],
+    [{ kind: "expired" }, "Desktop approval timed out."],
+    [{ kind: "cancelled", by: "typed-over" }, "Session approval cancelled by a new chat message."],
   ] as const) {
-    expect(refusalWordsOf(outcome, "place"), JSON.stringify(outcome)).toBe(place);
-    expect(refusalWordsOf(outcome, "change"), JSON.stringify(outcome)).toBe(change);
+    expect(refusalWordsOf(outcome), JSON.stringify(outcome)).toBe(words);
   }
 });

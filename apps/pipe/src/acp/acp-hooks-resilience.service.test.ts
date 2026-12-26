@@ -5,13 +5,13 @@ import { commandHook, settingsOf } from "./_acp-hooks-scene.ts";
 import type { AcpSessionDeps } from "./acp.types.ts";
 import { createOpenCards } from "./acp-card-close.service.ts";
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
+import { createDesktopGrants } from "./acp-desktop-grants.service.ts";
 import { admitTypedLine, admittedVerdictOf } from "./acp-hook-admission.service.ts";
 import type { HookRunInput, HookRunner } from "./acp-hook-edge.types.ts";
 import { createHookSessionState } from "./acp-hook-runs.service.ts";
 import { hookTableOf } from "./acp-hook-settings.policy.ts";
 import { runSessionEnd, runSessionStart } from "./acp-hooks.service.ts";
 import { sessionInteractionTrace } from "./acp-interaction.service.ts";
-import { createPlaceGrants } from "./acp-place-grants.service.ts";
 import { createQueue } from "./acp-scheduler.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts";
@@ -59,7 +59,9 @@ function minimalSessionState(deps: AcpSessionDeps): AcpSessionState {
     deps,
     pendingPermissions: createOpenCards(),
     waitingAsks: new Set(),
-    approvedSessionPlaces: createPlaceGrants(),
+    desktopGrants: createDesktopGrants(),
+    desktopHooks: [],
+    pendingHookCalls: new Map(),
     pendingMcpCalls: new Map(),
     sdkManifests: new Map(),
     relayedListings: new Map(),
