@@ -1,7 +1,13 @@
 import { controlLine, createLineStream, type LineStream } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import type { JsonRecord, SdkBridgeOptions } from "../acp/acp.types.ts";
+import type {
+  AcpSessionMapping,
+  ClaudeLaunchArgs,
+  JsonRecord,
+  SdkBridgeOptions,
+} from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
+import { currentTranscriptOf } from "../acp/acp-transcript-rewind.policy.ts";
 import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
@@ -26,6 +32,17 @@ interface CodexEventsWorld {
   releaseRolloutRead(tail: string): void;
 }
 
+const OWN_ARGS = ["--model=claude-oai--6.2-sol", "--session-id=desktop-codex-events"];
+
+/** What the session finds and leaves outside itself. Without a transcript or a session map, it keeps none. */
+interface KeptByWorld {
+  /** The lines of its transcript, read and added to. */
+  readonly transcript?: string[];
+  /** Which thread of Codex's each session is, by the session's id. */
+  readonly mappings?: Map<string, AcpSessionMapping>;
+  readonly launch?: ClaudeLaunchArgs;
+}
+
 function codexDeps(
   emitted: JsonRecord[],
   options: {
@@ -33,17 +50,27 @@ function codexDeps(
     readonly started: FakeRpc[];
     readonly rollout: Promise<string>;
     readonly logs: string[];
-    readonly transcript: string[] | undefined;
+    readonly kept: KeptByWorld;
     onBridge(bridge: SdkBridgeOptions): void;
   },
 ): CodexSessionDeps {
   let seq = 0;
+  const { mappings } = options.kept;
   return {
     cwd: "/workspace/project",
     prefix: CODEX_MODEL_PREFIX,
     realFolderOf: (path: string): string => path,
     moveSession: (): void => undefined,
-    launch: parseClaudeArgs(["--model=claude-oai--6.2-sol", "--session-id=desktop-codex-events"]),
+    launch: options.kept.launch ?? parseClaudeArgs(OWN_ARGS),
+    ...(mappings !== undefined && {
+      sessionMap: {
+        read: (sessionId: string) => Promise.resolve(mappings.get(sessionId)),
+        write: (sessionId: string, mapping: AcpSessionMapping): Promise<void> => {
+          mappings.set(sessionId, mapping);
+          return Promise.resolve();
+        },
+      },
+    }),
     now: () => Date.now(),
     uuid: (): string => {
       seq += 1;
@@ -71,9 +98,12 @@ function codexDeps(
       });
     },
     openTranscript: () => ({
-      readExisting: () => Promise.resolve(options.transcript?.join("\n")),
+      readExisting: () => {
+        const { transcript } = options.kept;
+        return Promise.resolve(transcript && currentTranscriptOf(transcript.join("\n")));
+      },
       appendLine: (line: string): Promise<void> => {
-        options.transcript?.push(line);
+        options.kept.transcript?.push(line);
         return Promise.resolve();
       },
     }),
@@ -82,14 +112,11 @@ function codexDeps(
   };
 }
 
-/**
- * A Codex session given `initialize`, with `servers` to start in order and `desktopServers` of Desktop's. Its
- * transcript is the lines of `transcript`, read and added to; without one it keeps none.
- */
+/** A Codex session given `initialize`, with `servers` to start in order and `desktopServers` of Desktop's. */
 function launchCodexWorld(
   servers: readonly FakeRpc[],
   desktopServers: readonly string[] = [],
-  transcript?: string[],
+  kept: KeptByWorld = {},
 ): CodexEventsWorld {
   const emitted: JsonRecord[] = [];
   const started: FakeRpc[] = [];
@@ -103,7 +130,7 @@ function launchCodexWorld(
       started,
       rollout: rollout.promise,
       logs,
-      transcript,
+      kept,
       onBridge: bridged.resolve,
     }),
     stdin.iterable,
@@ -124,9 +151,9 @@ function launchCodexWorld(
 async function openCodexWorld(
   servers: readonly FakeRpc[],
   desktopServers: readonly string[] = [],
-  transcript?: string[],
+  kept: KeptByWorld = {},
 ): Promise<CodexEventsWorld> {
-  const world = launchCodexWorld(servers, desktopServers, transcript);
+  const world = launchCodexWorld(servers, desktopServers, kept);
   await waitUntil(
     () => world.emitted.some((line) => line.type === "control_response"),
     "initialize answered",

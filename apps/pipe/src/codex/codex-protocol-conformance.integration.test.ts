@@ -61,6 +61,8 @@ const CODEX_TIERS: RunnerTierSets = {
     "get_binary_version",
     "rename_session",
     "side_question",
+    "rewind_conversation",
+    "mcp_read_resource",
     "generate_session_title",
   ]),
   noop: new Set([

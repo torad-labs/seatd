@@ -31,7 +31,7 @@ async function atWork(asides: readonly FakeRpc[]): Promise<AtWork> {
     return { kind: "result", result: { turn: { id: "turn-1" } } };
   });
   const transcript: string[] = [];
-  const world = await openCodexWorld([own, ...asides], [], transcript);
+  const world = await openCodexWorld([own, ...asides], [], { transcript });
   world.stdin.push(userLine("u-1", "Port the parser"));
   await waitUntil(() => own.hasStarted("turn-1"), "the turn begun");
   return {

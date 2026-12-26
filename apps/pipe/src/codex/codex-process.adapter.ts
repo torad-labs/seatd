@@ -9,6 +9,7 @@ import {
   createSessionMapStore,
   translatorFilesOf,
 } from "../acp/acp-files.adapter.ts";
+import { forkedLaunchOf } from "../acp/acp-fork.service.ts";
 import { fetchGatewayModelIds } from "../acp/acp-gateway-models.adapter.ts";
 import { startSdkMcpBridge } from "../acp/acp-mcp-bridge.adapter.ts";
 import { createSessionRecordStore } from "../acp/acp-session-record.adapter.ts";
@@ -225,7 +226,8 @@ async function runCodexBridge(argv: readonly string[], options: BridgeRunOptions
   if (options.signal.aborted) {
     return;
   }
-  await runCodexSession(sessionDeps({ bridge, launch }, options), options.lines);
+  const deps = sessionDeps({ bridge, launch }, options);
+  await runCodexSession({ ...deps, launch: await forkedLaunchOf(launch, deps) }, options.lines);
   if (options.signal.aborted) {
     await Promise.all([...options.resources.children].map((child) => child.exited));
   }

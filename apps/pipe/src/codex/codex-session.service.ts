@@ -142,6 +142,7 @@ function createCodexState(deps: CodexSessionDeps): CodexState {
     permissionFolders: [],
     resumeSessionId: deps.launch.resume,
     resumeThreadId: undefined,
+    isThreadLeft: false,
     hasEmittedSystemInit: false,
     queuedUntold: [],
     hasAnsweredInitialize: false,

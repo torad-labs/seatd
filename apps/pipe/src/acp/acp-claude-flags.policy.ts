@@ -13,6 +13,8 @@ const RESUME_FLAG = "--resume";
 const SESSION_ID_FLAG = "--session-id";
 /** The flag Desktop qualifies a resume with to begin another session from the one it names. */
 const FORK_FLAG = "--fork-session";
+/** The last message a fork keeps of the session it begins from: how Desktop rewinds a session by starting it again. */
+const RESUME_AT_FLAG = "--resume-session-at";
 const FLAG_VALUE_STEP = 2;
 const VALUE_FLAGS = new Set([
   "--model",
@@ -23,6 +25,7 @@ const VALUE_FLAGS = new Set([
   MCP_CONFIG_FLAG,
   ADD_DIR_FLAG,
   STAND_IN_FLAG,
+  RESUME_AT_FLAG,
 ]);
 const VARIADIC_FLAGS = new Set([ADD_DIR_FLAG, MCP_CONFIG_FLAG]);
 
@@ -127,6 +130,7 @@ export {
   collectFlagValues,
   lastNonBlank,
   MCP_CONFIG_FLAG,
+  RESUME_AT_FLAG,
   STAND_IN_FLAG,
   selectorsIn,
   sessionSelectorsOf,

@@ -20,8 +20,8 @@ import { TRANSLATOR_DRAIN } from "../translator-drain.policy.ts";
  *   - `drain`: held for the launcher until the queue has run (`acp-action-drain.service.ts`).
  *   Codex's queue keeps Desktop's order, so a request in it holds the messages Desktop sent after it until the
  *   request is answered, and no longer: answered, refused, or failed (the queue answers a handler that throws with the
- *   error). Only `initialize`, `rename_session`, and a `once-initialized` request sent before `initialize` was answered
- *   are ever in it. A request served at once holds nothing.
+ *   error). Only `initialize`, `rename_session`, `rewind_conversation`, and a `once-initialized` request sent before
+ *   `initialize` was answered are ever in it. A request served at once holds nothing.
  * - `not-on-codex`: this session offers no way to do it. Refused at once with `unsupported_request` and the reason, as
  *   Claude Code refuses a request it does not serve, so Desktop never takes an empty success for data or an action.
  * - `nothing-to-do`: its native effect has no counterpart on Codex. Answered done at once.
@@ -66,6 +66,8 @@ const NO_MCP_SIGN_IN = "codex signs in to its own MCP servers";
 const NO_CLAUDE_SIGN_IN = "codex signs in to its own account, not to Claude";
 const NO_CHROME = "codex does not drive Claude in Chrome";
 const NO_BROWSER_HOST = "this session does not use Desktop's Browser";
+const REMOTE_FILES = "Desktop asks this of a session on another machine, and reads this one's folders itself";
+const NO_UPLOAD_CHECK = "this session does not check whether a file may be uploaded; Desktop reads its files itself";
 const NO_TOOL_HOST = "this session runs no tool host for Desktop";
 const NO_REMOTE_CONTROL = "this session does not take part in Remote Control";
 const NO_PEER_HOLD = "this session does not serve Desktop's holding of messages between sessions";
@@ -77,8 +79,10 @@ const TELEMETRY = "telemetry";
 const CODEX_DECISION_ROWS = decisionRows([
   ["initialize", served("in-queue")],
   ["rename_session", served("in-queue")],
+  ["rewind_conversation", served("in-queue")],
   ["get_context_usage", served("once-initialized")],
   ["mcp_status", served("once-initialized")],
+  ["mcp_read_resource", served("once-initialized")],
   ["set_model", served("once-initialized")],
   ["apply_flag_settings", served("once-initialized")],
   ["get_settings", served("once-initialized")],
@@ -112,8 +116,10 @@ const CODEX_DECISION_ROWS = decisionRows([
   ["submit_feedback", done(TELEMETRY)],
   ["submit_survey_feedback", done(TELEMETRY)],
 
-  ["rewind_conversation", refuse("this session does not rewind Codex threads")],
-  ["fork_conversation", refuse("this session does not fork Codex threads")],
+  [
+    "fork_conversation",
+    refuse("a running session does not copy itself; starting one with --resume and --fork-session does"),
+  ],
   ["export_conversation", refuse("the conversation is Desktop's own transcript file")],
   ["set_max_thinking_tokens", refuse("codex sets reasoning by effort level, not by a token budget")],
   ["update_settings", refuse("codex does not read Claude Code's settings files")],
@@ -125,7 +131,6 @@ const CODEX_DECISION_ROWS = decisionRows([
   ["set_account_disabled_plugins", refuse(NO_PLUGINS)],
   ["reload_skills", refuse("codex loads skills on its own rather than through Claude Code's skill table")],
   ["reload_output_styles", refuse("codex does not apply Claude Code's output styles")],
-  ["mcp_read_resource", refuse("codex holds the connection to its MCP servers")],
   ["mcp_message", refuse("this session forwards only the replies to calls Codex made")],
   ["mcp_call", refuse("Desktop cannot call Codex's MCP tools through this session")],
   ["mcp_app_servers", refuse("this session offers no MCP apps")],
@@ -138,10 +143,10 @@ const CODEX_DECISION_ROWS = decisionRows([
   ["claude_oauth_wait_for_completion", refuse(NO_CLAUDE_SIGN_IN)],
   ["start_shell_task", refuse("this session does not start shell tasks for Desktop")],
   ["send_task_message", refuse("this session cannot send a message to a running Codex command")],
-  ["read_file", refuse("this session does not serve Desktop's file viewer")],
-  ["list_directory", refuse("this session does not serve Desktop's file browser")],
-  ["get_workspace_diff", refuse("this session does not compute the workspace diff for Desktop")],
-  ["file_suggestions", refuse("this session offers no file suggestions for Desktop's prompt box")],
+  ["read_file", refuse(NO_UPLOAD_CHECK)],
+  ["list_directory", refuse(REMOTE_FILES)],
+  ["get_workspace_diff", refuse(REMOTE_FILES)],
+  ["file_suggestions", refuse(REMOTE_FILES)],
   ["prefetch_attachments", refuse("this session does not prefetch attachments for Desktop")],
   ["get_plan", refuse("codex keeps no Claude Code plan file")],
   ["get_status", refuse("codex reports no Claude Code status")],

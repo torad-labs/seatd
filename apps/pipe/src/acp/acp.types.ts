@@ -31,8 +31,11 @@ interface AgyRoster {
 
 interface ClaudeLaunchArgs {
   readonly model: string | undefined;
+  /** The session it goes on with; none for one that forks, until its copy is made (`acp-fork.service.ts`). */
   readonly resume: string | undefined;
   readonly sessionId: string | undefined;
+  /** The session it begins another from, and the last message it keeps of it; all of them when none is named. */
+  readonly fork?: { readonly from: string; readonly through: string | undefined } | undefined;
   readonly permissionMode: string;
   readonly effort: string | undefined;
   readonly addDirs: readonly string[];

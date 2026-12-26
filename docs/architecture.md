@@ -567,8 +567,19 @@ that can be made at once is answered when the new Codex is open, or with why it 
 that a message or the end of Desktop's input overtakes is answered then, as held. The open question
 is withdrawn when Desktop closes its input.
 
+Desktop goes back to an earlier message, or forks a session, by starting another one from it (`--resume` with
+`--fork-session`, and `--resume-session-at` for the last message kept). On `agy` and Codex alike that session begins
+with a copy of the transcript under its own id (`acp-fork.service.ts`), and its agent is told the copy as text; the
+session it came from is not touched. A Codex fork of the whole conversation copies Codex's own thread instead
+(`thread/fork`). A message the transcript does not hold ends the start with an error naming it. A running Codex session
+also takes `rewind_conversation` (`codex-rewind.service.ts`), after the turn that runs: a mark in the transcript says
+where the conversation goes on from, no reader is given what it took back (`acp-transcript-rewind.policy.ts`), and a
+new thread is told the rest. What no longer fits, or a command still running, is answered `rewound: false` with why,
+and Desktop starts the session again instead. Files stay as they are.
+
 For MCP Apps, a Gemini session advertises page reads and UI metadata in both initializations; a
-Codex session does not. Only a tool listed on the session's active SDK or opted-in HTTP route can
+Codex session does not, and reads a page only when one drawn before the session was switched to Codex is opened
+again: Codex reads it from the server (`codex-mcp-page.service.ts`). On a Gemini session, only a tool listed on the session's active SDK or opted-in HTTP route can
 offer a `ui://` page. Desktop reads it through that same connection, ahead of a message still
 waiting, since the turn that opened the page is running. The bridge observes the original tool
 response before `agy` reduces it to text, in the person's turn and in one `agy` begins on its own, and carries

@@ -16,6 +16,8 @@ import {
   isCodexQueued,
   isCodexServedOn,
 } from "./codex-request-decisions.policy.ts";
+import { writeCodexMcpPage } from "./codex-mcp-page.service.ts";
+import { rewindCodexConversation } from "./codex-rewind.service.ts";
 import { sendCodexMessageNow } from "./codex-send-now.service.ts";
 import {
   answerCodexBackgroundTasks,
@@ -94,6 +96,7 @@ const ONCE_INITIALIZED = readerOf<CodexServedOn<"once-initialized">, Served>(
   namingEvery<CodexServedOn<"once-initialized">, Served>()([
     ["get_context_usage", writeCodexContext],
     ["mcp_status", writeCodexMcpStatus],
+    ["mcp_read_resource", writeCodexMcpPage],
     ["set_model", setCodexModel],
     ["apply_flag_settings", applyCodexFlags],
     ["get_settings", writeCodexSettings],
@@ -109,6 +112,7 @@ const IN_QUEUE = readerOf<CodexServedOn<"in-queue">, FromQueue>(
   namingEvery<CodexServedOn<"in-queue">, FromQueue>()([
     ["initialize", handleInitializeCodex],
     ["rename_session", renameCodexSession],
+    ["rewind_conversation", rewindCodexConversation],
   ]),
 );
 

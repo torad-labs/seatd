@@ -71,6 +71,8 @@ const NO_CLAUDE_SIGN_IN = "agy signs in to its own account, not to Claude";
 const NO_MCP_SIGN_IN = "agy signs in to its own MCP servers";
 const NO_CHROME = "agy does not drive Claude in Chrome";
 const NO_BROWSER_HOST = "this session does not use Desktop's Browser";
+const REMOTE_FILES = "Desktop asks this of a session on another machine, and reads this one's folders itself";
+const NO_UPLOAD_CHECK = "this session does not check whether a file may be uploaded; Desktop reads its files itself";
 const NO_TOOL_HOST = "this session runs no tool host for Desktop";
 const NO_PEER_HOLD = "this session does not serve Desktop's holding of messages between sessions";
 const NO_PLUGINS = "agy does not load Claude Code's plugins";
@@ -122,8 +124,14 @@ const DECISION_ROWS = decisionRows([
   ["submit_feedback", done("telemetry")],
   ["submit_survey_feedback", done("telemetry")],
 
-  ["rewind_conversation", refuse("agy cannot drop messages from its own conversation")],
-  ["fork_conversation", refuse("agy cannot copy its conversation into a new session")],
+  [
+    "rewind_conversation",
+    refuse("a running agy keeps what it was told; starting the session again at that message rewinds it"),
+  ],
+  [
+    "fork_conversation",
+    refuse("a running session does not copy itself; starting one with --resume and --fork-session does"),
+  ],
   [
     "set_max_thinking_tokens",
     refuse("agy sets thinking by level, not by a token budget; set the effort instead"),
@@ -149,10 +157,10 @@ const DECISION_ROWS = decisionRows([
   ["claude_oauth_wait_for_completion", refuse(NO_CLAUDE_SIGN_IN)],
   ["start_shell_task", refuse("this session does not start shell tasks for Desktop")],
   ["send_task_message", refuse("agy's background tasks take no messages")],
-  ["read_file", refuse("this session does not serve Desktop's file viewer")],
-  ["list_directory", refuse("this session does not serve Desktop's file browser")],
-  ["get_workspace_diff", refuse("this session does not compute the workspace diff for Desktop")],
-  ["file_suggestions", refuse("agy offers no file suggestions for Desktop's prompt box")],
+  ["read_file", refuse(NO_UPLOAD_CHECK)],
+  ["list_directory", refuse(REMOTE_FILES)],
+  ["get_workspace_diff", refuse(REMOTE_FILES)],
+  ["file_suggestions", refuse(REMOTE_FILES)],
   ["prefetch_attachments", refuse("this session does not prefetch attachments for Desktop")],
   ["get_plan", refuse("agy keeps no Claude Code plan file")],
   ["get_status", refuse("agy reports no Claude Code status")],

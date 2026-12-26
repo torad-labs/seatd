@@ -20,7 +20,7 @@ import { desktopCodexModelOf, upstreamCodexModelOf } from "./codex-protocol.poli
 import { answerRestartWaiters, askToRestart, isRestartDue } from "./codex-restart.service.ts";
 import { endCodexToRestart } from "./codex-restart-end.service.ts";
 import { recordUnrecordedStops } from "./codex-stopped.service.ts";
-import { openCodexThread } from "./codex-thread.service.ts";
+import { type EarlierThread, openCodexThread } from "./codex-thread.service.ts";
 
 /*
  * Codex `app-server` startup for `seatd-pipe --codex`, and its restart on the same thread for a change it takes only as
@@ -88,6 +88,7 @@ async function finalizeLiveCodex(
   state.openedMcp = options.openedMcp;
   state.resumeSessionId = sessionId;
   state.resumeThreadId = options.threadId;
+  state.isThreadLeft = false;
   const live: LiveCodex = {
     connection: options.connection,
     threadId: options.threadId,
@@ -167,6 +168,37 @@ function failOpen(state: CodexState, connection: CodexConnection, reason: string
   connection.close();
 }
 
+/**
+ * The thread the session goes on with, and what the session map says it holds. A fork that keeps the whole
+ * conversation copies the thread of the session it began from, so Codex remembers it as its own. One that keeps part
+ * of it, as a rewound session does, has none: Codex is told the kept part as text.
+ */
+async function earlierThreadOf(state: CodexState): Promise<{
+  readonly earlier: EarlierThread | undefined;
+  readonly lastSyncedUuid: string | null | undefined;
+}> {
+  const { launch, sessionMap } = state.deps;
+  const resumeId = state.resumeSessionId ?? launch.resume;
+  if (resumeId === undefined || state.isThreadLeft) {
+    return { earlier: undefined, lastSyncedUuid: undefined };
+  }
+  const own = await sessionMap?.read(resumeId);
+  const threadId = own?.agySessionId ?? state.resumeThreadId;
+  if (threadId !== undefined) {
+    return { earlier: { method: "thread/resume", threadId }, lastSyncedUuid: own?.lastSyncedUuid };
+  }
+  if (launch.fork !== undefined && launch.fork.through === undefined) {
+    const forked = await sessionMap?.read(launch.fork.from);
+    if (forked !== undefined) {
+      return {
+        earlier: { method: "thread/fork", threadId: forked.agySessionId },
+        lastSyncedUuid: forked.lastSyncedUuid,
+      };
+    }
+  }
+  return { earlier: undefined, lastSyncedUuid: undefined };
+}
+
 async function openCodex(state: CodexState): Promise<LiveCodex | undefined> {
   // What this Codex is given: a change made while it opens is not among it, and is owed another restart.
   const openedMcp = mcpToOpenOf(state);
@@ -188,15 +220,8 @@ async function openCodex(state: CodexState): Promise<LiveCodex | undefined> {
   }
   const roster = await codexRosterFrom(connection);
   const upstreamModel = resolveCodexModel(state, roster);
-  const resumeId = state.resumeSessionId ?? state.deps.launch.resume;
-  let mapped: { readonly agySessionId: string; readonly lastSyncedUuid: string | null } | undefined;
-  if (resumeId !== undefined) {
-    mapped = await state.deps.sessionMap?.read(resumeId);
-  }
-  const opened = await openCodexThread(state, connection, {
-    model: upstreamModel,
-    resumeThreadId: mapped?.agySessionId ?? state.resumeThreadId,
-  });
+  const { earlier, lastSyncedUuid } = await earlierThreadOf(state);
+  const opened = await openCodexThread(state, connection, { model: upstreamModel, earlier });
   if (opened.threadId === undefined) {
     return failOpen(state, connection, opened.error ?? "codex returned no thread id");
   }
@@ -206,7 +231,7 @@ async function openCodex(state: CodexState): Promise<LiveCodex | undefined> {
       connection,
       threadId: opened.threadId,
       isResumed: opened.isResumed,
-      lastSyncedUuid: mapped?.lastSyncedUuid,
+      lastSyncedUuid,
       roster,
       place: opened.place,
       openedMcp,
