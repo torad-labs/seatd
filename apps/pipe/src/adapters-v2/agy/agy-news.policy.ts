@@ -42,7 +42,7 @@ function usageRecordOf(usage: TurnUsage): JsonRecord {
   };
 }
 
-function updateOf(event: Exclude<AgyEvent, { readonly kind: "ask" | "withdrawn" }>): JsonRecord {
+function updateOf(event: Exclude<AgyEvent, { readonly kind: "ask" | "withdrawn" | "calls_over" }>): JsonRecord {
   if (event.kind === "text") {
     return textUpdateOf("agent_message_chunk", event.text);
   }
@@ -64,7 +64,7 @@ function updateOf(event: Exclude<AgyEvent, { readonly kind: "ask" | "withdrawn" 
 }
 
 function newsOf(event: AgyEvent): AgyNews {
-  if (event.kind === "withdrawn") {
+  if (event.kind === "withdrawn" || event.kind === "calls_over") {
     return event;
   }
   if (event.kind !== "ask") {

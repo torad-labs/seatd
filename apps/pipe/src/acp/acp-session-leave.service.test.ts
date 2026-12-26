@@ -100,6 +100,17 @@ const COMMAND: JsonRecord = {
   kind: "execute",
   rawInput: wireObject([["CommandLine", "bun test"]]),
 };
+/** A command `agy` starts to leave running. */
+const SERVER: JsonRecord = {
+  ...COMMAND,
+  title: "Serve",
+  rawInput: wireObject([
+    ["CommandLine", "bun run serve"],
+    ["IsDaemon", true],
+  ]),
+};
+/** How Desktop knows the result of a call the person declined: by the words Claude Code begins it with. */
+const DECLINED = "The user doesn't want to proceed with this tool use. The tool use was rejected";
 /** A session started in another folder, as `agy` calls Desktop's tool for it. */
 const PLACE: JsonRecord = {
   toolCallId: "place-1",
@@ -279,4 +290,55 @@ test("a place denied by rule has neither a card nor a command row under either t
     ).toEqual([]);
     expect(listsAndResults(run.frames), stopReason).toEqual(["result"]);
   }
+});
+
+/** The results Desktop was given of tool calls. */
+function toolResults(frames: readonly JsonRecord[]): readonly JsonRecord[] {
+  return frames
+    .filter((frame) => frame.type === "user")
+    .flatMap((frame) => arrayField(recordField(frame, "message"), "content"))
+    .filter(isJsonRecord)
+    .filter((block) => block.type === "tool_result");
+}
+
+test("a background command the person declines reads as declined, and no task is told to have failed", async () => {
+  const prompt = Promise.withResolvers<AgentAnswer>();
+  const agy = agyThatAsks(SERVER, Promise.resolve(), prompt.promise);
+  const { deps, emitted } = createSessionHarness({ argv: [MODEL], agy });
+  const stdin = createLineStream();
+  const running = runAcpSession(deps, stdin.iterable);
+  stdin.push(controlLine("init-1", { subtype: "initialize" }));
+  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Serve it" } });
+  await waitUntil(() => cardsAsked(emitted) === 1);
+  const card = emitted.find((frame) => recordField(frame, "request")?.subtype === "can_use_tool");
+  stdin.push({
+    type: "control_response",
+    response: wireObject([
+      ["subtype", "success"],
+      ["request_id", card?.request_id],
+      ["response", { behavior: "deny", message: "User rejected Bash." }],
+    ]),
+  });
+  await waitUntil(() => agy.replies.length === 1);
+  const refusal = "The user did not allow this call, so it was not run.";
+  agy.emit(
+    updateOf({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "bash-1",
+      status: "failed",
+      rawOutput: refusal,
+    }),
+  );
+  await waitUntil(() => toolResults(emitted).length === 1);
+  prompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+  await waitUntil(() => emitted.some((frame) => frame.type === "result"));
+  stdin.end();
+  await running;
+
+  const { row, ends, lists } = toldOf(emitted);
+  expect(lists).toEqual([[row], []]);
+  expect(ends).toEqual([]);
+  expect(toolResults(emitted)).toEqual([
+    expect.objectContaining({ content: expect.stringContaining(DECLINED), is_error: true }),
+  ]);
 });

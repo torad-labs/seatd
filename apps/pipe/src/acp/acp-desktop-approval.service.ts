@@ -1,6 +1,7 @@
 import type { CallApproval, JsonRecord } from "./acp.types.ts";
-import { checkWithDesktop, desktopServerOf } from "./acp-desktop-check.service.ts";
+import { checkWithDesktop, desktopServerOf, endHookCalls } from "./acp-desktop-check.service.ts";
 import { desktopCallKey } from "./acp-desktop-grants.service.ts";
+import type { HookVerdict } from "./acp-desktop-hooks.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import { START_SESSION } from "./acp-launch-rules.policy.ts";
 import { agyCatalogNameOf } from "./acp-mcp-status.policy.ts";
@@ -30,6 +31,31 @@ function refusalOf(
   return undefined;
 }
 
+/** What was decided of a call before it came: the leave it was given, or that a Stop took that leave back. */
+function decidedBefore(state: AcpSessionState, callKey: string): CallApproval | undefined {
+  if (state.desktopGrants.takeStopped(callKey)) {
+    return UNANSWERED;
+  }
+  const grant = state.desktopGrants.take(callKey);
+  if (grant === undefined) {
+    return undefined;
+  }
+  return { approved: true, toolUseId: grant.toolUseId, input: grant.input };
+}
+
+/** Desktop's check of the call, which ends once the caller hangs up: nobody waits for what it would say. */
+async function checkForCaller(
+  state: AcpSessionState,
+  call: Parameters<typeof checkWithDesktop>[1],
+  signal: AbortSignal,
+): Promise<HookVerdict> {
+  const hangUp = (): void => endHookCalls(state, call.toolUseId);
+  signal.addEventListener("abort", hangUp, { once: true });
+  return await checkWithDesktop(state, call).finally((): void => {
+    signal.removeEventListener("abort", hangUp);
+  });
+}
+
 /**
  * The leave a call to a tool Desktop serves goes out with. A call `agy` was given leave for carries that leave. One
  * with none waiting (its leave dropped by a change of model, mode or rules) is checked with Desktop here, and asked of
@@ -48,9 +74,9 @@ async function approveDesktopCall(
   }
   const name = `mcp__${agyCatalogNameOf(serverName)}__${tool}`;
   const input = recordField(params, "arguments") ?? {};
-  const grant = state.desktopGrants.take(desktopCallKey(name, input));
-  if (grant !== undefined) {
-    return { approved: true, toolUseId: grant.toolUseId, input: grant.input };
+  const decided = decidedBefore(state, desktopCallKey(name, input));
+  if (decided !== undefined) {
+    return decided;
   }
   const isForbidden = (): boolean => name === START_SESSION && state.launchRules?.isDenied === true;
   const { live } = state;
@@ -60,7 +86,7 @@ async function approveDesktopCall(
     return refused;
   }
   const toolUseId = `call_${state.deps.uuid()}`;
-  const verdict = await checkWithDesktop(state, { toolUseId, name, input, serverName });
+  const verdict = await checkForCaller(state, { toolUseId, name, input, serverName }, signal);
   if (verdict.decision === "deny") {
     return verdict.reason ?? DESKTOP_REFUSED;
   }

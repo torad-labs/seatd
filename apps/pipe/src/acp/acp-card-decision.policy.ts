@@ -144,5 +144,27 @@ function refusalWordsOf(outcome: Exclude<CardOutcome, { kind: "approved" }>): st
   }
 }
 
+/** How Claude Code begins the result of a call the person declined, by which Desktop reads the call as declined. */
+const DECLINED = "The user doesn't want to proceed with this tool use. The tool use was rejected";
+const DECLINED_UNSAID = `${DECLINED} (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.`;
+
+/**
+ * What Desktop is shown as the result of a call the person declined: Claude Code's own words, with what the person said
+ * where Desktop put it in them. Nothing for a call that anything but the person's word closed.
+ */
+function declinedResultOf(outcome: CardOutcome): string | undefined {
+  if (outcome.kind === "denied") {
+    const { reason } = outcome;
+    if (reason?.startsWith(DECLINED) === true) {
+      return reason;
+    }
+    return DECLINED_UNSAID;
+  }
+  if (outcome.kind === "cancelled" && outcome.by === "typed-over") {
+    return DECLINED_UNSAID;
+  }
+  return undefined;
+}
+
 export type { CancelledBy, CardCall, CardOutcome, CardOwner };
-export { cardOutcomeOf, nonEmpty, permissionInputKey, refusalWordsOf };
+export { cardOutcomeOf, declinedResultOf, nonEmpty, permissionInputKey, refusalWordsOf };

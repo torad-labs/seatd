@@ -22,6 +22,7 @@ import type { WakeupCoordinator } from "./acp-session-state.types.ts";
 import { isAnsweredAsStopped } from "./acp-stop-unsent.service.ts";
 import { moveTurn } from "./acp-turn-phase.service.ts";
 import { endSteerableTurn } from "./acp-turn-steer.service.ts";
+import { askAllHeld } from "./acp-waiting-asks.service.ts";
 
 /*
  * EOF draining, failed-action isolation, and step-isolated teardown for `acp-session.service.ts`.
@@ -56,6 +57,8 @@ async function recoverFailedAction(
       action.peerDelivery.drop(message);
     }
   }
+  // Writing a turn's end can have failed before what a subagent asked meanwhile was asked, and `agy` waits for it.
+  askAllHeld(state);
   await state.sessionRecord.setWorking("prompt", false).catch((writeError: unknown): void => {
     state.deps.log(
       `seatd-pipe: could not clear busy record after failed action: ${describeError(writeError)}`,

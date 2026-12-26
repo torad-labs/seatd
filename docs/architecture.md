@@ -644,7 +644,9 @@ folder to the next program only while its real place is the one it was granted f
 (`pipe-permission-replay.policy.ts`). A deny is generous: either form of a place, a command's parts with quoting, spacing and
 wrappers set aside (`acp-permission-command.policy.ts`), and a command the shell would rewrite is
 asked wherever a deny or an ask names commands. A deny Desktop writes while a card is open refuses
-the call even if Desktop approves the card.
+the call even if Desktop approves the card. A call the person declines is shown with the result Claude Code
+gives one, which is how Desktop knows it was declined, and its row ends without a word of a failed task: it
+never ran (`endRefusedCall`, `acp-turn-leave.service.ts`).
 
 A tool Desktop serves itself goes through Desktop's own check first (`acp-desktop-check.service.ts`).
 Desktop registers `PreToolUse` hooks in its `initialize`, and Claude Code runs them before each call.
@@ -655,7 +657,8 @@ request is answered with a bare allow. So `agy`'s call is held while the hooks r
 follows is forwarded with the same tool-use id and Desktop's arguments (`acp-desktop-grants.service.ts`).
 A deny is told to `agy` in Desktop's words, an ask draws the card whatever an allow rule says, and
 otherwise the rules and the mode decide. A call that reaches the bridge with no leave waiting is checked
-there (`acp-desktop-approval.service.ts`). A check ends with the call it is for: when the turn is stopped, or
+there (`acp-desktop-approval.service.ts`). One whose leave a Stop took back is refused, in a turn or between two.
+A check ends with the call it is for: when the turn is stopped, the caller hangs up, or
 `agy` or the session goes, the call is refused and Desktop is told to drop the check, so a late answer runs
 nothing. The end of a turn ends no check of a subagent's call, which works on past it. A hook that does not
 answer in the time Desktop gave it counts as failed, which refuses the call only where Desktop registered it

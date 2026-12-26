@@ -249,12 +249,14 @@ function noteLeaveAsked(state: DrawerState, faceId: string): void {
 /**
  * `agy` was told it may not run the call: Desktop refused its card, the card was withdrawn, or the ask was refused
  * here with no card. Only a call whose card is open in the turn shown is marked, and never one `agy` was already told
- * it may run or said is running: it may have run since.
+ * it may run or said is running: it may have run since. `declined` is what Desktop is shown as the call's result when
+ * the person declined it.
  */
-function noteLeaveRefused(state: DrawerState, faceId: string): void {
+function noteLeaveRefused(state: DrawerState, faceId: string, declined?: string): void {
   const record = state.lifecycle.byFace.get(faceId);
   if (record !== undefined && record.leave !== "given" && state.unansweredToolUses.has(faceId)) {
     record.leave = "refused";
+    record.declined = declined;
   }
 }
 

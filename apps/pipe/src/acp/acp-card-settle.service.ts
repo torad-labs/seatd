@@ -1,6 +1,11 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { closeCard } from "./acp-card-close.service.ts";
-import { type CancelledBy, type CardOutcome, cardOutcomeOf } from "./acp-card-decision.policy.ts";
+import {
+  type CancelledBy,
+  type CardOutcome,
+  cardOutcomeOf,
+  declinedResultOf,
+} from "./acp-card-decision.policy.ts";
 import { controlCancelRequest } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { answersOf, settleElicitationCard, settleElicitationResponse } from "./acp-elicitation.service.ts";
@@ -26,9 +31,9 @@ type PermissionCard = Extract<PendingPermission, { readonly kind: "permission" }
 
 /** Banks the approval of a call to a tool Desktop serves for the MCP call that follows (`acp-desktop-grants.service.ts`). */
 function bankGrant(state: AcpSessionState, pending: PermissionCard, input: JsonRecord | undefined): void {
-  const { desktopCallKey: callKey, callId, toolUseId, isSubagents } = pending;
+  const { desktopCallKey: callKey, callId, toolUseId, subagent } = pending;
   if (callKey !== undefined) {
-    state.desktopGrants.bank({ callKey, toolUseId, callId, input, isSubagents });
+    state.desktopGrants.bank({ callKey, toolUseId, callId, input, subagent });
   }
 }
 
@@ -58,7 +63,7 @@ function settlePermission(state: AcpSessionState, pending: PermissionCard, outco
     state.live?.drawer.noteLeaveGiven(pending.toolUseId);
     state.live?.connection.allow(pending.callId);
   } else {
-    state.live?.drawer.noteLeaveRefused(pending.toolUseId);
+    state.live?.drawer.noteLeaveRefused(pending.toolUseId, declinedResultOf(outcome));
     let reason = REFUSED;
     // A card withdrawn without the person's word is unanswered; one they typed over is refused.
     if (outcome.kind === "cancelled" && outcome.by !== "typed-over") {
@@ -68,7 +73,7 @@ function settlePermission(state: AcpSessionState, pending: PermissionCard, outco
     }
     state.live?.connection.refuse(pending.callId, reason);
   }
-  if (pending.isSubagents) {
+  if (pending.subagent !== undefined) {
     endSubagentCall(state, pending, isAllowed);
   }
   return isAllowed;

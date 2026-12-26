@@ -55,8 +55,10 @@ function handleAgyNews(
     handlePermissionRequest(state, live, news);
   } else if (news.kind === "question") {
     askQuestions(state, live, news);
-  } else {
+  } else if (news.kind === "withdrawn") {
     withdrawAgentRequest(state, news.id);
+  } else {
+    state.desktopGrants.retireSubagent(news.subagent);
   }
 }
 

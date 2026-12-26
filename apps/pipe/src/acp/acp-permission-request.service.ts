@@ -178,7 +178,7 @@ function decide(state: AcpSessionState, live: LiveSession, asked: Asked, desktop
       toolUseId: desktop.toolUseId,
       callId: ask.id,
       input: checked.input,
-      isSubagents: ask.subagent !== undefined,
+      subagent: ask.subagent,
     });
   }
   let refusal: string | undefined;
@@ -217,7 +217,7 @@ function askDesktop(
   openCard(state, questionId, {
     kind: "permission",
     callId: ask.id,
-    isSubagents: ask.subagent !== undefined,
+    subagent: ask.subagent,
     inputKey: permissionInputKey(card.input),
     toolUseId,
     desktopCallKey: callKey,

@@ -79,6 +79,8 @@ type AgyEvent =
   | { readonly kind: "ask"; readonly call: AgyCall; readonly subagent: string | undefined }
   /** `agy` waits for no leave to run the call any more, and nobody gave it. */
   | { readonly kind: "withdrawn"; readonly id: string }
+  /** Every call the subagent made is over: it goes on to its next step, or ended. */
+  | { readonly kind: "calls_over"; readonly subagent: string }
   /** What the newest model call held, which is how full the conversation is. */
   | { readonly kind: "usage"; readonly usage: TurnUsage };
 

@@ -36,7 +36,8 @@ function isKept(card: PendingPermission, end: CardsEnd): boolean {
 
 /**
  * Withdraws every open card that `end` does not keep. A turn's end leaves a subagent's call that Desktop still checks,
- * which works on past it.
+ * which works on past it, and what a subagent asked meanwhile, which is asked once the end is written
+ * (`askAllHeld`).
  */
 function dropPendingPermissions(state: AcpSessionState, end: CardsEnd = "turn-end"): void {
   const isModeChange = end === "mode-change";
@@ -58,7 +59,11 @@ function dropPendingPermissions(state: AcpSessionState, end: CardsEnd = "turn-en
   } else {
     refuseHeld(state);
     endHookCalls(state);
-    state.desktopGrants.clear();
+    if (end === "stopped") {
+      state.desktopGrants.stop();
+    } else {
+      state.desktopGrants.clear();
+    }
   }
 }
 

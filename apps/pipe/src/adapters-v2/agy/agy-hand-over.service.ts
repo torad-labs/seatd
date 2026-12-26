@@ -262,6 +262,7 @@ class AgyHandOver {
       for (const conversation of background.subagents.running) {
         this.options.background.output.stopped(conversation, ENDED_WITH_AGY);
       }
+      background.subagents.lost();
       this.lookLater();
     }
   }
