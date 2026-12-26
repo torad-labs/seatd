@@ -37,19 +37,18 @@ class AgyRequests {
     return true;
   }
 
-  /** Only an embedded client may type again under a uuid its hook blocked or it took back.
-   * Neither a dispatched turn nor a delivery from a separate client can be replayed this way. */
+  /** Only an embedded client may send again under the uuid of a message `agy` was not given: one its hook blocked, one
+   * it took back before dispatch, or one `agy` did not start for. A message that may have run cannot be replayed this
+   * way, nor can a delivery from a separate client. */
   releaseUnsent(owner: string, fact: InputFact): void {
-    if (
-      this.turns.source.catalog !== DESKTOP_CATALOG ||
-      fact.turn !== undefined ||
-      fact.generation !== undefined
-    ) {
+    if (this.turns.source.catalog !== DESKTOP_CATALOG) {
       return;
     }
     const key = this.key(owner, fact.input, "input");
-    const blocked = fact.status === "dropped" && fact.hookReply !== undefined;
-    if ((fact.status === "withdrawn" || blocked) && this.#used.get(key) === "input") {
+    const isTakenBack =
+      fact.status === "withdrawn" && fact.turn === undefined && fact.generation === undefined;
+    const isDropped = fact.status === "dropped" && fact.failedAttempt === undefined;
+    if ((isTakenBack || isDropped) && this.#used.get(key) === "input") {
       this.#used.delete(key);
     }
   }

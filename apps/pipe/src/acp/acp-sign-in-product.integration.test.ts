@@ -1,11 +1,11 @@
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { controlLine } from "./_acp-fake.ts";
-import { layFakeAgy, messagesGivenIn, stallStore } from "./_acp-fake-agy-control.adapter.ts";
+import { layFakeAgy, messagesGivenIn, signedOutIn, stallStore } from "./_acp-fake-agy-control.adapter.ts";
 import type { FakeAgyPlan } from "./_acp-fake-agy-wire.adapter.ts";
 import { endSuite } from "./_acp-job-probe.adapter.ts";
 import { type End, endEach } from "./_acp-owned-processes.ts";
 import { openWorld, type ProductWorld } from "./_acp-product-world.adapter.ts";
-import { resultsIn } from "./_acp-stop-frames.ts";
+import { replyTo, resultsIn } from "./_acp-stop-frames.ts";
 import { userLine } from "./_acp-stop-scene.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
@@ -82,6 +82,23 @@ test("a session whose password store goes silent at a model change says so, and 
     const given = await messagesGivenIn(world.root);
     expect(given.map(({ text }) => text)).toEqual(["Start the work.", "And then this."]);
     expect(new Set(given.map(({ conversation }) => conversation)).size).toBe(1);
+    expect(await world.close()).toBe(0);
+  });
+});
+
+test("a side question is answered though the agy started for it found the password store silent", async () => {
+  await inWorld(ANSWERS, async (world) => {
+    expect(await resultOf(world, userLine("Start the work."))).toMatchObject(RAN);
+    await stallStore(world.root, 1);
+    world.send(controlLine("side", { subtype: "side_question", question: "What are you doing?" }));
+    await world.until({
+      what: "the side question's answer",
+      settled: () => replyTo(world.frames, "side") !== undefined,
+    });
+    expect(replyTo(world.frames, "side")).toMatchObject({
+      response: { subtype: "success", response: { response: REPLY } },
+    });
+    expect(await signedOutIn(world.root)).toBe(1);
     expect(await world.close()).toBe(0);
   });
 });
