@@ -89,11 +89,14 @@ function profile(value: JsonValue | undefined): TapProfile {
 type Scalars = Record<string, Fields[string] | undefined>;
 
 function select(grant: TapProfile, source: Scalars): Fields {
-  return Object.fromEntries(
-    grant.fields
-      .filter((key) => Object.hasOwn(source, key) && source[key] !== undefined)
-      .map((key) => [key, source[key]]),
-  );
+  const fields: Record<string, Fields[string]> = {};
+  for (const key of grant.fields) {
+    const value = source[key];
+    if (Object.hasOwn(source, key) && value !== undefined) {
+      fields[key] = value;
+    }
+  }
+  return fields;
 }
 
 function own(fields: Fields | undefined, name: string): Fields[string] | undefined {
