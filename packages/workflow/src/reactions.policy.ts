@@ -1,3 +1,4 @@
+import { authorContract, governed, policyFor, routesFor } from "./authority.policy.ts";
 import { type Admission, type Batch, type Demand, manifest, schedule } from "./batch.policy.ts";
 import { endpointFor } from "./endpoint.policy.ts";
 import { controlFields, cost, extensionFor } from "./extension.policy.ts";
@@ -22,7 +23,6 @@ const exits = {
 } as const;
 type Outcome = keyof typeof exits;
 type EventName = "program.started" | Outcome;
-
 interface Subscription {
   readonly id: string;
   readonly when: EventName;
@@ -40,9 +40,11 @@ interface ProgramData {
 
 const managedVersion = 3;
 const attachedVersion = 4;
+const governedVersion = 5;
 
 type ReactionPlan = ProgramData &
   (
+    | { readonly version: 5; readonly endpoint?: Endpoint }
     | { readonly version: 2; readonly endpoint?: never }
     | { readonly version: 3; readonly endpoint: Endpoint }
     | {
@@ -57,6 +59,15 @@ function serialize(
   endpoint: Endpoint | undefined,
   original: CheckObjective,
 ): ReactionPlan {
+  if (governed(original)) {
+    if (original.extension !== undefined) {
+      throw new Error("Policies and action routes require a standalone run");
+    }
+    if (!endpoint) {
+      return { version: governedVersion, ...details };
+    }
+    return { version: governedVersion, ...details, objective: { ...details.objective, endpoint }, endpoint };
+  }
   if (original.extension !== undefined) {
     if (!endpoint) {
       throw new Error("Attachments require a managed endpoint");
@@ -98,7 +109,7 @@ function compileReactions(
   { objective }: { objective: CheckObjective },
 ): ReactionPlan {
   const { action, timeoutMs } = objective;
-  if (objective.contract) {
+  if (objective.contract || objective.policy !== undefined) {
     throw new Error("Use program declarations for custom effects");
   }
   if (!(named(name) && named(action) && Number.isSafeInteger(timeoutMs) && timeoutMs > 0)) {
@@ -131,6 +142,9 @@ function compileReactions(
   if (objective.requires !== undefined) {
     pinned = { ...pinned, requires: evidence(objective.requires) };
   }
+  if (objective.routes !== undefined) {
+    pinned = { ...pinned, routes: routesFor(objective, objective.routes) };
+  }
   const endpoint = endpointFor(objective, new Set([action]));
   return serialize({ name, subscriptions, bank, objective: pinned }, endpoint, objective);
 }
@@ -144,16 +158,23 @@ function compileProgram(source: Source, objective: CheckObjective): ReactionPlan
   ) {
     throw new Error("Invalid program objective");
   }
-  if (objective.extension !== undefined) {
+  if (objective.extension !== undefined || governed(objective)) {
     controlFields(source.rules, source.reducers);
   }
-  const { interests, controllers, reducers, actions } = indexProgram(source, contract);
+  const ids = new Set([...source.rules, ...source.reducers].map((rule) => rule.id));
+  let pinned: CheckObjective = { ...ordered(objective, ids), contract };
+  if (objective.routes !== undefined) {
+    pinned = { ...pinned, routes: routesFor(objective, objective.routes) };
+  }
+  const effects = authorContract(contract, pinned.routes ?? []);
+  const { interests, controllers, reducers, actions } = indexProgram(source, effects);
   const start = Object.values(controllers).find((rule) => rule.when === "program.started")?.intent;
   if (start === undefined || start.kind !== "request" || start.action !== action) {
     throw new Error("Unexpected initial action");
   }
-  const ids = new Set([...source.rules, ...source.reducers].map((rule) => rule.id));
-  const pinned: CheckObjective = { ...ordered(objective, ids), contract };
+  if (objective.policy !== undefined) {
+    pinned = { ...pinned, policy: policyFor(source, objective.policy) };
+  }
   const endpoint = endpointFor(objective, actions, source.endpoint);
   const plan = {
     name: source.name,
@@ -174,7 +195,9 @@ function compileProgram(source: Source, objective: CheckObjective): ReactionPlan
 function verifyReactions(value: unknown, objective: CheckObjective): ReactionPlan {
   const managed = objective.endpoint !== undefined;
   let version = 2;
-  if (objective.extension !== undefined) {
+  if (governed(objective)) {
+    version = governedVersion;
+  } else if (objective.extension !== undefined) {
     version = attachedVersion;
   } else if (managed) {
     version = managedVersion;
@@ -195,7 +218,7 @@ function verifyReactions(value: unknown, objective: CheckObjective): ReactionPla
     const rebuilt = compileProgram(
       {
         name: candidate.name,
-        ...(candidate.version !== 2 && { endpoint: candidate.endpoint }),
+        ...(candidate.endpoint && { endpoint: candidate.endpoint }),
         initial: candidate.initial ?? {},
         rules: Object.values(candidate.bank).filter(
           (rule): rule is Controller => typeof rule.intent !== "string",
@@ -262,6 +285,7 @@ export type {
   Extension,
   ExtensionPort,
   Fields,
+  Policy,
   Source,
 } from "./program.types.ts";
 export type { EventName, Outcome, ReactionPlan, Subscription };

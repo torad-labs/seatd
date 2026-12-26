@@ -10,12 +10,12 @@ import { compareDecisions } from "../run/replay.service.ts";
 import { simulate } from "../run/simulation.service.ts";
 import { credential } from "./authority.adapter.ts";
 import { verified } from "./commands.service.ts";
-import { LINK_ARITY, linkRequest, programClient } from "./program.adapter.ts";
+import { LINK_ARITY, linkRequest, programClient, TAP_ARITY, tapRequest } from "./program.adapter.ts";
 import { exchange } from "./socket.adapter.ts";
 import { requireFit } from "./workflow-frames.policy.ts";
 
 const USAGE =
-  "seatd workflow build FILE [-o PLAN] | check PLAN | test PLAN [CASE] | replay PLAN CASE [EDITED] | run PLAN [--id ID] | list | show ID | case-event ID CURSOR | resolve ID CASE ANSWER_JSON | steer ID EFFECT TEXT | cancel ID | migrate ID PLAN --from DIGEST | build/check/test/replay --spec FILE | batch PLAN WORK --spec FILE --id ID --root DIR | withdraw ID SLOT | abandon ID SLOT RUN | cursors ID [--slot SLOT] | project ID FILE [--slot SLOT] | observe ID FACT [--slot SLOT] | show ID --slot SLOT | replay ID [--slot SLOT] | attach ID PORT TRIGGER REVISION PLAN | links ID | trigger ID PORT TRIGGER 1 | prepare ID PORT TRIGGER 1 | ready ID PORT TRIGGER 1 --role ROLE | barrier ID PORT TRIGGER 1 | activate ID PORT TRIGGER 2 --role ROLE | trigger ID PORT TRIGGER 2 --role ROLE | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
+  "seatd workflow build FILE [-o PLAN] | check PLAN | test PLAN [CASE] | replay PLAN CASE [EDITED] | run PLAN [--id ID] | list | show ID | case-event ID CURSOR | resolve ID CASE ANSWER_JSON | steer ID EFFECT TEXT | cancel ID | migrate ID PLAN --from DIGEST | build/check/test/replay --spec FILE | batch PLAN WORK --spec FILE --id ID --root DIR | withdraw ID SLOT | abandon ID SLOT RUN | cursors ID [--slot SLOT] | project ID FILE [--slot SLOT] | observe ID FACT [--slot SLOT] | show ID --slot SLOT | replay ID [--slot SLOT] | attach ID PORT TRIGGER REVISION PLAN | links ID | trigger ID PORT TRIGGER 1 | prepare ID PORT TRIGGER 1 | ready ID PORT TRIGGER 1 --role ROLE | barrier ID PORT TRIGGER 1 | activate ID PORT TRIGGER 2 --role ROLE | trigger ID PORT TRIGGER 2 --role ROLE | --root DIR subscribe ID PROFILE / annotate ID RECORD / revoke ID SUBSCRIBER REVISION / deltas ID SUBSCRIBER REVISION AFTER LIMIT [--role ROLE] / ack ID SUBSCRIBER REVISION THROUGH [--role ROLE] / menu ID [--role ROLE] / select ID SELECTION [--role ROLE] | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
 
 function flag(args: string[], key: string): string | undefined {
   const matches = (word: string): boolean => word === key || word.startsWith(`${key}=`);
@@ -120,14 +120,14 @@ async function local(args: string[], output: string | undefined): Promise<unknow
   return simulate(plan, fixture);
 }
 
-function validateCommand(
-  words: string[],
-  action: string,
-  options: { id: string | undefined; output: string | undefined; from: string | undefined },
-): void {
+function validateCommand(words: string[], action: string, options: RemoteOptions): void {
+  if (Object.hasOwn(TAP_ARITY, action) && options.path === undefined) {
+    throw new Error("Expected --root for the workflow service");
+  }
   const { id, output, from } = options;
   const arity: Record<string, number> = {
     ...LINK_ARITY,
+    ...TAP_ARITY,
     list: 1,
     run: 2,
     show: 2,
@@ -252,23 +252,24 @@ async function routeProgram(words: string[], options: Route): Promise<unknown> {
   }
   return await programClient(words, { root, spec, id, output });
 }
-async function remote(
-  words: string[],
-  options: {
-    id: string | undefined;
-    output: string | undefined;
-    from: string | undefined;
-    path: string | undefined;
-    role: string | undefined;
-  },
-): Promise<unknown> {
+interface RemoteOptions {
+  id: string | undefined;
+  output: string | undefined;
+  from: string | undefined;
+  path: string | undefined;
+  role: string | undefined;
+}
+
+async function remote(words: string[], options: RemoteOptions): Promise<unknown> {
   const [action = "", first, second, third] = words;
-  const { id, output, from, path, role } = options;
-  validateCommand(words, action, { id, output, from });
+  const { id, from, path, role } = options;
+  validateCommand(words, action, options);
   const root = await rootOf(path);
   let request: Record<string, unknown> = { id: first };
   if (Object.hasOwn(LINK_ARITY, action)) {
     request = await linkRequest(words, role);
+  } else if (Object.hasOwn(TAP_ARITY, action)) {
+    request = await tapRequest(words, role);
   } else if (action === "run") {
     request = { id: id ?? crypto.randomUUID(), plan: runnable(await load(first)) };
   } else if (action === "migrate") {

@@ -215,6 +215,8 @@ the launcher keeps the turn open and asks the same conversation to continue. Sto
 
 ## Project workflows
 
+[Field-granted subscribers](docs/workflow-sdk.md#program-observations) read independently of the programs they follow.
+
 Use [extension ports](docs/workflow-sdk.md#attached-programs) to request a dependency without letting its producer approve the result.
 
 Build a TypeScript workflow into a portable plan, verify it without executing project code, and simulate

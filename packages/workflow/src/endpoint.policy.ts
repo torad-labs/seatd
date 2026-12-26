@@ -61,6 +61,15 @@ function pin(value: Endpoint, timeoutMs: number): Endpoint {
   return { template, catalog: { adapter, revision }, actions: actions.toSorted(), cleanupMs };
 }
 
+function matchEndpoint(endpoint: Endpoint, declared: Endpoint, objective: CheckObjective): void {
+  const aliases = new Set((objective.routes ?? []).map((route) => route.redirect));
+  const original = { ...endpoint, actions: endpoint.actions.filter((action) => !aliases.has(action)) };
+  const candidate = JSON.stringify(pin(declared, objective.timeoutMs));
+  if (candidate !== JSON.stringify(endpoint) && candidate !== JSON.stringify(original)) {
+    throw new Error("Endpoint does not match the launch objective");
+  }
+}
+
 /** Only the independently admitted objective can authorize an executable and its ordinary actions. */
 function endpointFor(
   objective: CheckObjective,
@@ -74,15 +83,17 @@ function endpointFor(
     return undefined;
   }
   const endpoint = pin(objective.endpoint, objective.timeoutMs);
-  if (
-    declared !== undefined &&
-    JSON.stringify(pin(declared, objective.timeoutMs)) !== JSON.stringify(endpoint)
-  ) {
-    throw new Error("Endpoint does not match the launch objective");
+  if (declared !== undefined) {
+    matchEndpoint(endpoint, declared, objective);
   }
   const required = new Set(requests);
   for (const duty of objective.duties ?? []) {
     required.add(duty.action);
+  }
+  for (const { redirect } of objective.routes ?? []) {
+    if (redirect !== undefined) {
+      required.add(redirect);
+    }
   }
   for (const action of required) {
     if (isControlKind(action) || !endpoint.actions.includes(action)) {

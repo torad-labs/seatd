@@ -1,0 +1,149 @@
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import type { JsonValue } from "@seatd/protocol/json-value.types";
+import type { Fields } from "@seatd/workflow/reactions";
+import type { Entry } from "../../run/reactions.types.ts";
+
+const MAX_FIELDS = 32;
+const MAX_RETENTION = 4096;
+const PROFILE_SIZE = 5;
+const validId = /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/u;
+const validReader = /^[a-z][a-z0-9-]{0,127}$/u;
+
+interface TapProfile {
+  readonly id: string;
+  readonly revision: number;
+  readonly reader: string;
+  readonly fields: readonly string[];
+  readonly retention: number;
+}
+
+function numberIn(value: unknown, min: number, max = Number.MAX_SAFE_INTEGER): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max) {
+    throw new Error("Invalid observation range");
+  }
+  return value;
+}
+
+function identifier(value: unknown): string {
+  if (typeof value !== "string" || !validId.test(value)) {
+    throw new Error("Invalid observation identifier");
+  }
+  return value;
+}
+
+const fixed = new Set([
+  "input.kind",
+  "phase",
+  "event",
+  "rule",
+  "selected",
+  "disposition",
+  "operation",
+  "action",
+  "receipt.outcome",
+  "receipt.served",
+  "selection.decision",
+  "selection.revision",
+  "selection.checkpoint",
+  "selection.option",
+]);
+const path =
+  /^(?<group>values|receipt\.fields|receipt\.findings|annotation\.fields)\.(?<name>[a-zA-Z][a-zA-Z0-9_-]{0,63})$/u;
+const privateName = /payload|credential|password|token|secret|authorization|api[_-]?key|cookie/iu;
+
+function permitted(name: unknown): name is string {
+  return typeof name === "string" && (fixed.has(name) || (path.test(name) && !privateName.test(name)));
+}
+
+function paths(fields: unknown): string[] {
+  if (!Array.isArray(fields) || fields.length > MAX_FIELDS) {
+    throw new Error("Invalid observation field grant");
+  }
+  const names: string[] = [];
+  for (const field of fields) {
+    if (!permitted(field)) {
+      throw new Error("Invalid observation field grant");
+    }
+    names.push(field);
+  }
+  return names.toSorted((left, right) => Number(left > right) - Number(left < right));
+}
+
+function profile(value: JsonValue | undefined): TapProfile {
+  if (!isJsonObjectValue(value) || Object.keys(value).length !== PROFILE_SIZE) {
+    throw new Error("Expected an observation profile");
+  }
+  const { reader, fields } = value;
+  if (typeof reader !== "string" || !validReader.test(reader)) {
+    throw new Error("Expected a workflow reader role");
+  }
+  return {
+    id: identifier(value.id),
+    revision: numberIn(value.revision, 1),
+    reader,
+    fields: paths(fields),
+    retention: numberIn(value.retention, 1, MAX_RETENTION),
+  };
+}
+
+type Scalars = Record<string, Fields[string] | undefined>;
+
+function select(grant: TapProfile, source: Scalars): Fields {
+  const fields: Record<string, Fields[string]> = {};
+  for (const key of grant.fields) {
+    const value = source[key];
+    if (Object.hasOwn(source, key) && value !== undefined) {
+      fields[key] = value;
+    }
+  }
+  return fields;
+}
+
+function own(fields: Fields | undefined, name: string): Fields[string] | undefined {
+  if (fields !== undefined && Object.hasOwn(fields, name)) {
+    return fields[name];
+  }
+  return undefined;
+}
+
+function fixedFields({ input, cut }: Entry): Scalars {
+  const source: Scalars = {
+    "input.kind": input.kind,
+    phase: cut.phase,
+    event: cut.event,
+    rule: cut.rule,
+    selected: cut.selected,
+    disposition: cut.disposition,
+    operation: cut.request?.operation,
+    action: cut.request?.action,
+    "selection.decision": cut.selection?.decision,
+    "selection.revision": cut.selection?.revision,
+    "selection.checkpoint": cut.selection?.checkpoint,
+    "selection.option": cut.selection?.option,
+  };
+  if (input.kind === "receipt") {
+    source["receipt.outcome"] = input.receipt.outcome;
+    source["receipt.served"] = input.receipt.served;
+  }
+  return source;
+}
+function project(grant: TapProfile, entry: Entry): Fields {
+  const { input, cut } = entry;
+  const source = fixedFields(entry);
+  for (const key of grant.fields) {
+    const { group, name } = path.exec(key)?.groups ?? {};
+    if (name !== undefined) {
+      if (group === "values") {
+        source[key] = own(cut.values, name);
+      } else if (input.kind === "receipt" && group === "receipt.fields") {
+        source[key] = own(input.receipt.fields, name);
+      } else if (group === "receipt.findings" && input.kind === "receipt") {
+        source[key] = own(input.receipt.findings, name);
+      }
+    }
+  }
+  return select(grant, source);
+}
+
+export type { TapProfile };
+export { identifier, MAX_FIELDS, numberIn, profile, project, select };

@@ -188,4 +188,51 @@ async function linkRequest(words: string[], role: string | undefined): Promise<R
   return { ...link, epoch };
 }
 
-export { LINK_ARITY, linkRequest, programClient };
+const TAP_ARITY: Readonly<Record<string, number>> = {
+  subscribe: 3,
+  annotate: 3,
+  deltas: 6,
+  ack: 5,
+  revoke: 4,
+  menu: 2,
+  decisions: 2,
+  select: 3,
+};
+
+function position(word: string | undefined, name: string, minimum = 0): number {
+  const value = Number(word);
+  if (!Number.isSafeInteger(value) || value < minimum || String(value) !== word) {
+    throw new Error(`Expected an integer ${name} of at least ${minimum}`);
+  }
+  return value;
+}
+
+async function tapRequest(words: string[], role: string | undefined): Promise<Record<string, unknown>> {
+  const [action = "", run, argument, version, cursor, count] = words;
+  const id = required(run);
+  if (role !== undefined && !["menu", "select", "deltas", "ack"].includes(action)) {
+    throw new Error(`Use host credentials without --role for ${action}`);
+  }
+  if (action === "menu" || action === "decisions") {
+    return { id };
+  }
+  if (action === "select") {
+    return { id, selection: await json(argument) };
+  }
+  if (action === "subscribe") {
+    return { id, profile: await json(argument) };
+  }
+  if (action === "annotate") {
+    return { id, record: await json(argument) };
+  }
+  const key = { id, subscriber: required(argument), revision: position(version, "revision") };
+  if (action === "deltas") {
+    return { ...key, after: position(cursor, "after"), limit: position(count, "limit", 1) };
+  }
+  if (action === "ack") {
+    return { ...key, through: position(cursor, "through") };
+  }
+  return key;
+}
+
+export { LINK_ARITY, linkRequest, programClient, TAP_ARITY, tapRequest };

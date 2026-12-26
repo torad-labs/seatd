@@ -15,7 +15,7 @@ function waitForInput(
 ): void {
   if (time >= cut.deadline) {
     journal.commit(run, revision, { input: { kind: "expire" }, at: time });
-  } else if (cut.frontier && nextEvidence(cut.frontier)) {
+  } else if (cut.phase === "waiting" && cut.frontier && nextEvidence(cut.frontier)) {
     journal.commit(run, revision, { input: { kind: "reduce" }, at: time });
   }
 }
@@ -29,7 +29,7 @@ async function progress(
   if (cut.phase === "closed") {
     return;
   }
-  if (cut.phase === "waiting") {
+  if (["waiting", "choosing"].includes(cut.phase)) {
     waitForInput(journal, run, { cut, revision, time: now() });
     return;
   }

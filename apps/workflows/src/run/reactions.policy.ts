@@ -1,8 +1,10 @@
+import { routeAction } from "@seatd/workflow/authority";
 import { verifyReactions } from "@seatd/workflow/reactions";
 import { validOutput } from "@seatd/workflow/verify";
 import { validateFindings } from "./assessment.policy.ts";
+import { resolveChoice } from "./choice.policy.ts";
 import { capture, nextEvidence } from "./evidence.policy.ts";
-import { issue, propose, settle, verifyOutcome } from "./proposal.policy.ts";
+import { issue, matchesReceipt, propose, selected, settle, verifyOutcome } from "./proposal.policy.ts";
 import type { Admission, Cut, Entry, Input, Receipt } from "./reactions.types.ts";
 
 function positive(value: number): boolean {
@@ -138,24 +140,6 @@ function check(
   }
   return settle(admission, before, { seq, rule: rule.id });
 }
-function matchesReceipt(request: Cut["request"], receipt: unknown): boolean {
-  if (
-    !validOutput({ application: "string", outcome: "string", request: "object" }, receipt) ||
-    receipt.application === "" ||
-    receipt.outcome === "" ||
-    Object.keys(receipt).some(
-      (key) => !["application", "outcome", "request", "fields", "findings", "served"].includes(key),
-    ) ||
-    JSON.stringify(request) !== JSON.stringify(receipt.request)
-  ) {
-    return false;
-  }
-  if (request?.ticket) {
-    return receipt.served === request.ticket.revision;
-  }
-  return !("served" in receipt);
-}
-
 function answer(before: Cut, receipt: Receipt, { seq, at }: { seq: number; at: number }): Cut {
   if (!matchesReceipt(before.request, receipt)) {
     throw new Error("Conflicting application evidence");
@@ -175,8 +159,9 @@ function invalidate(admission: Admission, before: Cut, input: Extract<Input, { k
   if (before.phase === "closed" || input.version < expected || !positive(input.version)) {
     throw new Error("Invalidation outside the active cut");
   }
+  const { choice: _menu, ...cut } = before;
   return {
-    ...before,
+    ...cut,
     phase: "closed",
     invalidated: input.reason,
     disposition: "invalidated",
@@ -228,16 +213,37 @@ function waiting(admission: Admission, before: Cut, step: StepOptions): Cut {
   return next;
 }
 
+function expired(step: StepOptions, cut: Cut): boolean {
+  return step.input.kind === "expire" && step.at >= cut.deadline;
+}
+function dispatch(admission: Admission, before: Cut, seq: number): Cut {
+  const { request } = before;
+  if (
+    request?.proposed !== undefined &&
+    routeAction(admission.plan.objective, request.proposed) !== request.action
+  ) {
+    throw new Error("Action route changed before dispatch");
+  }
+  return { ...before, phase: "sent", cause: seq };
+}
+
 /** The committed claim precedes the external send. No transition back to committed exists. */
 function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
   const { input, at, seq } = step;
   if (input.kind === "invalidate") {
     return invalidate(admission, before, input);
   }
+  if (before.phase === "choosing") {
+    if (expired(step, before)) {
+      const { choice: _menu, ...cut } = before;
+      return { ...cut, phase: "closed", disposition: "expired", cause: seq, owner: admission.principal };
+    }
+    return selected(admission, resolveChoice(before, step), seq);
+  }
   if (before.phase === "waiting") {
     return waiting(admission, before, step);
   }
-  if (input.kind === "reduce" && (before.phase === "pending" || before.phase === "answered")) {
+  if (input.kind === "reduce" && ["pending", "answered"].includes(before.phase)) {
     return reduce(admission, before, { seq });
   }
   if (
@@ -246,7 +252,7 @@ function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
     at < before.deadline &&
     JSON.stringify(input.binding) === JSON.stringify(admission.binding)
   ) {
-    return { ...before, phase: "sent", cause: seq };
+    return dispatch(admission, before, seq);
   }
   if (input.kind === "receipt" && before.phase === "sent") {
     verifyOutcome(admission, before, input.receipt);
@@ -287,4 +293,4 @@ function replay(history: History): Cut {
 
 export type { Admission, Binding, Cut, Entry, Receipt, Request } from "./reactions.types.ts";
 export type { CommitOptions, History, Journal };
-export { advance, initial, matchesReceipt, replay };
+export { advance, initial, replay };

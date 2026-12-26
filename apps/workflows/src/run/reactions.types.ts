@@ -25,6 +25,7 @@ interface Request {
   readonly run: string;
   readonly operation: string;
   readonly binding: Binding;
+  readonly proposed?: string;
   readonly action: string;
   readonly payload: string;
   readonly fingerprint: string;
@@ -41,7 +42,25 @@ interface Receipt {
   readonly fields?: Fields;
 }
 
+interface Address {
+  readonly run: string;
+  readonly decision: string;
+  readonly revision: number;
+  readonly checkpoint: string;
+}
+
+interface Menu extends Address {
+  readonly role: string;
+  readonly options: readonly ["yes", "no"];
+  readonly context: Fields;
+}
+
+interface Selection extends Address {
+  readonly option: "yes" | "no";
+}
+
 type Input =
+  | { readonly kind: "select"; readonly selection: Selection; readonly actor: string }
   | { readonly kind: "observe"; readonly fact: Observation }
   | {
       readonly kind: "invalidate";
@@ -60,13 +79,18 @@ interface Proof {
   readonly receipt: Receipt;
 }
 interface Cut {
+  readonly choice?: Menu;
+  readonly selection?: Selection;
+  readonly actor?: string;
+  readonly choices?: number;
+  readonly forbidden?: string;
   readonly assessments?: readonly Receipt[];
   readonly frontier?: Frontier;
   readonly proofs?: readonly Proof[];
   readonly finish?: number;
   readonly owner?: string;
   readonly invalidated?: string;
-  readonly phase: "waiting" | "pending" | "committed" | "sent" | "answered" | "closed";
+  readonly phase: "waiting" | "choosing" | "pending" | "committed" | "sent" | "answered" | "closed";
   readonly event: string;
   readonly values?: Fields;
   readonly selected?: string;
@@ -89,4 +113,4 @@ interface Entry {
   readonly cut: Cut;
 }
 
-export type { Admission, Binding, Cut, Entry, Input, Receipt, Request };
+export type { Admission, Binding, Cut, Entry, Input, Menu, Receipt, Request, Selection };

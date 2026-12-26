@@ -3,7 +3,8 @@ import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
 import { isAdapterCatalog, isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import type { Endpoint } from "@seatd/workflow/reactions";
-import { matchesReceipt, type Receipt, type Request } from "./reactions.policy.ts";
+import { matchesReceipt } from "./proposal.policy.ts";
+import type { Receipt, Request } from "./reactions.policy.ts";
 import { digest } from "./values.policy.ts";
 
 type Catalog = Extract<PipeStreamV2Frame, { kind: "catalog" }>;

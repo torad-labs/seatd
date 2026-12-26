@@ -656,3 +656,61 @@ The incumbent freezes at preparation. The durable barrier fences epoch 1 even ac
 Only the named role can activate. This transfers an unstarted obligation at its sole receiver,
 not ownership of a remote process already writing. Cancel the root to withdraw its subtree.
 A nested attachment names the child ID from links, not a guessed seat or process ID.
+
+## Program observations
+
+A host may grant an existing run an optional reader. No changes to the program or its
+operational decisions are needed. The authenticated workflow service accepts these commands:
+
+```sh
+seatd workflow --root "$ROOT" subscribe RUN profile.json
+seatd workflow --root "$ROOT" annotate RUN observation.json
+seatd workflow --root "$ROOT" deltas RUN gauges 1 0 32 --role auditor
+seatd workflow --root "$ROOT" ack RUN gauges 1 7 --role auditor
+seatd workflow --root "$ROOT" revoke RUN gauges 1
+```
+
+Example profile:
+
+```json
+{"id":"gauges","revision":1,"reader":"auditor","fields":["phase","operation","receipt.fields.stable","annotation.fields.band"],"retention":64}
+```
+
+Read from zero, then from the returned `through`. Acknowledge only a page your consumer
+has persisted. Pages have `head`, `acknowledged`, `through`, `deltas` and an optional
+inclusive `gap: {from, through}` when history is outside the granted window. Each subscriber
+revision has its own position. A slow or revoked reader never holds up dispatch.
+
+Choose exact paths, not wildcards. Fields include input.kind, phase, event, rule, selected,
+disposition, operation, action, receipt.outcome, receipt.served, selection.decision,
+selection.revision, selection.checkpoint, selection.option, values.NAME, receipt.fields.NAME,
+receipt.findings.NAME and annotation.fields.NAME. A field is returned under its flat path.
+Limit pages to 64 changes, profiles to 32 fields and retention to 4096 positions.
+
+A host annotation supplies `key`, positive `version`, `operation`, `kind` and scalar `fields`.
+Use an operation from a committed receipt on this run. The first observation adds membership;
+an incompatible observation of the same identity retracts it once and records a dispute.
+It does not replace the operational verdict. A mandatory result belongs in a checked effect.
+
+## Bounded choices
+
+A version 5 objective may pin a policy at a named choose rule with two verified requests.
+Declare `rule`, `role`, `checkpoint`, a list of `visible` state keys, `limit` and `mode`.
+In control mode the host waits at a durable menu until the deadline. In shadow mode the
+ordinary boolean decides and a policy answer is recorded separately for comparison.
+
+```sh
+seatd workflow --root "$ROOT" menu RUN --role operator
+seatd workflow --root "$ROOT" select RUN selection.json --role operator
+seatd workflow --root "$ROOT" decisions RUN
+```
+
+Return only the menu's run, decision, revision and checkpoint with option yes or no.
+Only the host receives the outbox: recover the run for a local request. A managed
+endpoint continues automatically. Replay consumes committed decisions; simulation accepts
+an ordered `selections` array in its fixture. See the [socket example](../apps/workflows/e2e/policy.e2e.test.ts).
+
+Host routes can prohibit an action or redirect an intermediate request to a compatible
+declared binding. A prohibition wins over a redirect. A final proof or settlement cannot be
+substituted. Rebuild with the independent objective to change versions. This version is
+for standalone programs, not a child or a batch template.

@@ -1,0 +1,170 @@
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import type { JsonValue } from "@seatd/protocol/json-value.types";
+import type { Fields } from "@seatd/workflow/reactions";
+import { identifier, MAX_FIELDS, numberIn, select, type TapProfile } from "./tap-fields.sqlite.ts";
+import type { WorkflowStore } from "./workflows.sqlite.ts";
+
+type Database = WorkflowStore["db"];
+
+const MAX_SLOTS = 4096;
+const MAX_ENCODED = 4096;
+const MAX_OPERATION = 1024;
+const RECORD_SIZE = 5;
+const annotations = `
+  CREATE TABLE IF NOT EXISTS tap_slots(
+    slot INTEGER PRIMARY KEY, allocation INTEGER NOT NULL, run TEXT NOT NULL REFERENCES reaction_runs(run) ON DELETE CASCADE,
+    key TEXT NOT NULL, version INTEGER NOT NULL, operation TEXT NOT NULL, kind TEXT NOT NULL,
+    fields TEXT NOT NULL, disputed INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(run,key,version,operation,kind), UNIQUE(run,allocation));
+  CREATE TABLE IF NOT EXISTS tap_changes(
+    run TEXT NOT NULL, cursor INTEGER NOT NULL, ordinal INTEGER NOT NULL,
+    slot INTEGER NOT NULL REFERENCES tap_slots(slot) ON DELETE CASCADE,
+    sign INTEGER NOT NULL, status TEXT NOT NULL, PRIMARY KEY(run,cursor));`;
+
+interface Slot {
+  slot: number;
+  fields: string;
+  disputed: number;
+}
+
+interface Change {
+  cursor: number;
+  sign: number;
+  status: string;
+  key: string;
+  version: number;
+  operation: string;
+  kind: string;
+  fields: string;
+}
+
+function canonical(value: JsonValue | undefined): string {
+  if (!isJsonObjectValue(value) || Object.keys(value).length > MAX_FIELDS) {
+    throw new Error("Expected observation fields");
+  }
+  const sorted = Object.keys(value).toSorted((left, right) => Number(left > right) - Number(left < right));
+  for (const name of sorted) {
+    identifier(name);
+    const scalar = value[name];
+    if (typeof scalar !== "boolean" && typeof scalar !== "string" && !Number.isFinite(scalar)) {
+      throw new Error("Expected scalar observation fields");
+    }
+  }
+  const encoded = JSON.stringify(value, sorted);
+  if (encoded.length > MAX_ENCODED) {
+    throw new Error("Observation too large");
+  }
+  return encoded;
+}
+
+// Each auxiliary change takes the next position after the current reaction cut.
+// Its ordinal counts only auxiliary changes. Subtracting it recovers the journal seek key.
+function ordinal(db: Database, run: string, cursor = Number.MAX_SAFE_INTEGER): number {
+  const last = db
+    .query<{ ordinal: number }, [string, number]>(
+      "SELECT ordinal FROM tap_changes WHERE run=? AND cursor<=? ORDER BY cursor DESC LIMIT 1",
+    )
+    .get(run, cursor);
+  return last?.ordinal ?? 0;
+}
+
+function acceptedOperation(db: Database, run: string, operation: unknown): string {
+  if (typeof operation !== "string" || operation.length > MAX_OPERATION || operation.includes("\0")) {
+    throw new Error("Expected operation");
+  }
+  const accepted = db
+    .query<{ seq: number }, [string, string]>(
+      `SELECT seq FROM reaction_entries WHERE run=? AND json_extract(entry, '$.input.receipt.request.operation')=?
+       AND json_extract(entry, '$.input.kind')='receipt'`,
+    )
+    .get(run, operation);
+  if (!accepted) {
+    throw new Error("Operation has no accepted receipt in this run");
+  }
+  return operation;
+}
+
+function annotate(db: Database, run: string, revision: number, value: JsonValue | undefined): void {
+  if (!isJsonObjectValue(value) || Object.keys(value).length !== RECORD_SIZE) {
+    throw new Error("Expected an observation");
+  }
+  const address: [string, string, number, string, string] = [
+    run,
+    identifier(value.key),
+    numberIn(value.version, 1),
+    acceptedOperation(db, run, value.operation),
+    identifier(value.kind),
+  ];
+  const fields = canonical(value.fields);
+  const prior = db
+    .query<Slot, typeof address>(
+      "SELECT slot,fields,disputed FROM tap_slots WHERE run=? AND key=? AND version=? AND operation=? AND kind=?",
+    )
+    .get(...address);
+  const next = ordinal(db, run) + 1;
+  const cursor = revision + next;
+  if (prior) {
+    if (prior.disputed === 0 && prior.fields !== fields) {
+      dispute(db, { run, slot: prior.slot, cursor, next });
+    }
+    return;
+  }
+  // Reserve both correction positions for every admitted slot, even at capacity.
+  const last = db
+    .query<{ allocation: number }, [string]>(
+      "SELECT allocation FROM tap_slots WHERE run=? ORDER BY allocation DESC LIMIT 1",
+    )
+    .get(run);
+  const allocation = (last?.allocation ?? 0) + 1;
+  if (allocation > MAX_SLOTS) {
+    throw new Error("Observation capacity reached");
+  }
+  const inserted = db.run(
+    "INSERT INTO tap_slots(run,key,version,operation,kind,fields,allocation) VALUES (?,?,?,?,?,?,?)",
+    [...address, fields, allocation],
+  );
+  db.run("INSERT INTO tap_changes VALUES (?,?,?,?,1,'accepted')", [
+    run,
+    cursor,
+    next,
+    inserted.lastInsertRowid,
+  ]);
+}
+
+function dispute(
+  db: Database,
+  { run, slot, cursor, next }: { run: string; slot: number; cursor: number; next: number },
+): void {
+  db.run("UPDATE tap_slots SET disputed=1 WHERE slot=?", [slot]);
+  db.run("INSERT INTO tap_changes VALUES (?,?,?,?,-1,'accepted'), (?,?,?,?,1,'disputed')", [
+    run,
+    cursor,
+    next,
+    slot,
+    run,
+    cursor + 1,
+    next + 1,
+    slot,
+  ]);
+}
+
+function changes(db: Database, run: string, after: number, through: number): Change[] {
+  return db
+    .query<Change, [string, number, number]>(
+      `SELECT cursor,sign,status,key,version,operation,kind,fields FROM tap_changes JOIN tap_slots USING(slot)
+       WHERE tap_changes.run=? AND cursor>? AND cursor<=? ORDER BY cursor`,
+    )
+    .all(run, after, through);
+}
+
+function observation(grant: TapProfile, change: Change): Omit<Change, "fields"> & { fields: Fields } {
+  const { fields, ...address } = change;
+  if (change.status === "disputed") {
+    return { ...address, fields: {} };
+  }
+  const values: Fields = JSON.parse(fields);
+  const pairs = Object.entries(values).map(([key, scalar]) => [`annotation.fields.${key}`, scalar]);
+  return { ...address, fields: select(grant, Object.fromEntries(pairs)) };
+}
+
+export { annotate, annotations, changes, observation, ordinal };

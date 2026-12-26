@@ -199,3 +199,18 @@ test("a custom controller must still obtain the pinned proof and cannot inject e
   expect(() => compileProgram({ ...source, rules: [forged, done] }, objective)).toThrow();
   expect(() => compileProgram({ ...source, rules: [start] }, objective)).toThrow("missing resolution");
 });
+
+test("attachment admission cannot discard a child policy or bypass a parent prohibition", () => {
+  const policy = {
+    rule: "open",
+    role: "editor",
+    checkpoint: "v1",
+    visible: [],
+    limit: 1,
+    mode: "control" as const,
+  };
+  expect(() => attach({ ...port, child: { ...leaf, policy } })).toThrow("attachment fields");
+  const routes = [{ action: "archive", forbid: true as const }];
+  expect(() => attach({ ...port, child: { ...leaf, routes } })).toThrow("attachment fields");
+  expect(() => compile({ ...goal, routes: [{ action: "inspect", forbid: true }] })).toThrow("standalone");
+});

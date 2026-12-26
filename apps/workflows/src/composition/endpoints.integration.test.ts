@@ -9,7 +9,8 @@ import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { standIn } from "../run/_daemon-stand-in.ts";
 import type { Live } from "../run/endpoint.adapter.ts";
 import { payloadOf } from "../run/endpoint-evidence.policy.ts";
-import { advance, initial, matchesReceipt, type Request, replay } from "../run/reactions.policy.ts";
+import { matchesReceipt } from "../run/proposal.policy.ts";
+import { advance, initial, type Request, replay } from "../run/reactions.policy.ts";
 import { admission, binding, objective, rules } from "./_inspection.ts";
 import { endpoints } from "./endpoints.ts";
 

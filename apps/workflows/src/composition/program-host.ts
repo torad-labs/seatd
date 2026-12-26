@@ -1,9 +1,11 @@
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { verifyBatch, verifyReactions } from "@seatd/workflow/reactions";
+import { Choices } from "../adapters/sqlite/choices.sqlite.ts";
 import { fenced, inventory } from "../adapters/sqlite/drain.sqlite.ts";
 import type { LinkCommand } from "../adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { Taps } from "../adapters/sqlite/taps.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { authenticate } from "../control/authority.adapter.ts";
 import { serve } from "../control/socket.adapter.ts";
@@ -111,7 +113,24 @@ function expand(journal: Journal, payload: JsonObject): JsonObject {
   }
   return { ...payload, receipt: { ...receipt, request: JSON.parse(JSON.stringify(request)) } };
 }
-type Authorized = { command: Command } | { link: LinkCommand; actor: string };
+const sides = new Set(["subscribe", "annotate", "deltas", "ack", "revoke", "menu", "select", "decisions"]);
+type Authorized =
+  | { side: JsonObject; actor: string }
+  | { command: Command }
+  | { link: LinkCommand; actor: string };
+async function principal(root: string, token: string, role: JsonValue | undefined): Promise<string> {
+  if (role !== undefined && typeof role !== "string") {
+    throw new Error("Invalid program role");
+  }
+  const actor = await authenticate(root, { token, ...(role !== undefined && { role }) });
+  if (actor.kind === "role") {
+    return actor.role;
+  }
+  if (actor.kind !== "host") {
+    throw new Error("Only the host may drive this program root");
+  }
+  return "host";
+}
 async function authorized(
   root: string,
   payload: JsonValue,
@@ -122,26 +141,40 @@ async function authorized(
   }
   const { token, role } = payload;
   const link = linkCommand(payload);
-  if (role !== undefined) {
-    if (!link || typeof role !== "string" || !["ready", "activate", "trigger"].includes(link.action)) {
-      throw new Error("Program command requires host credentials");
-    }
-    const actor = await authenticate(root, { token, role });
-    if (actor.kind !== "role") {
-      throw new Error("Only the declared successor may receive a handoff");
-    }
-    return { link, actor: actor.role };
+  const { token: _token, role: _role, ...side } = payload;
+  const actor = await principal(root, token, role);
+  if (typeof side.action === "string" && sides.has(side.action)) {
+    return { side, actor };
   }
-  const actor = await authenticate(root, { token });
-  if (actor.kind !== "host") {
-    throw new Error("Only the host may drive this program root");
+  if (link && (actor === "host" || ["ready", "activate", "trigger"].includes(link.action))) {
+    return { link, actor };
   }
-  if (link) {
-    return { link, actor: "host" };
+  if (actor !== "host") {
+    throw new Error("Program command requires host credentials");
   }
   return { command: parse(expand(journal, payload)) };
 }
 
+function auxiliary(
+  store: WorkflowStore,
+  managed: ReturnType<typeof endpoints>,
+): (payload: JsonObject, actor: string) => unknown {
+  const choices = new Choices(store);
+  const taps = new Taps(store);
+  return function sideCommand(payload: JsonObject, actor: string): unknown {
+    if (payload.action === "decisions" && actor === "host" && typeof payload.id === "string") {
+      return choices.inspect(payload.id);
+    }
+    if (payload.action !== "menu" && payload.action !== "select") {
+      return taps.submit(payload, actor);
+    }
+    const { reply, resume } = choices.submit(payload, actor);
+    if (resume !== undefined) {
+      managed.wake(resume);
+    }
+    return reply;
+  };
+}
 /** This host and the graph coordinator are mutually exclusive under the same writer lease. */
 function programHost(
   store: WorkflowStore,
@@ -195,11 +228,15 @@ function programHost(
     }
     return await ordinary(command);
   }
+  const sideCommand = auxiliary(store, managed);
   resources.use(
     serve(`${root}/workflows.sock`, async (payload, authenticated) => {
       const request = await authorized(root, payload, { journal });
       lifetime.signal.throwIfAborted();
       authenticated().throwIfAborted();
+      if ("side" in request) {
+        return sideCommand(request.side, request.actor);
+      }
       if ("link" in request) {
         return children.submit(request.link, request.actor);
       }

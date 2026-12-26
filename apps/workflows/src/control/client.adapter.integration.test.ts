@@ -130,3 +130,80 @@ test("the program socket receives the selected slot and the exact abandoned run"
   await expect(client(["abandon", "lot", "0", ...root])).rejects.toThrow("abandon ID SLOT RUN");
   await expect(client(["cancel", "lot", ...selected])).rejects.toThrow();
 });
+
+test("the host grants a reader on one run, annotates an operation and revokes that revision", async () => {
+  using dir = replayDirectory();
+  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {});
+  using _service = serve(`${dir.path}/workflows.sock`, (request) => Promise.resolve(request));
+  const root = ["--root", dir.path];
+  const id = "release";
+  const host = { id, token: HOST_TOKEN };
+  const profile = { id: "report", revision: 2, reader: "audit", fields: ["size"], retention: 8 };
+  const record = { key: "bundle", version: 1, operation: "pack", kind: "measured", fields: { size: 23 } };
+  const file = `${dir.path}/input.json`;
+  await Bun.write(file, JSON.stringify(profile));
+  expect(await client([...root, "subscribe", id, file])).toEqual({ ...host, action: "subscribe", profile });
+  await Bun.write(file, JSON.stringify(record));
+  expect(await client([...root, "annotate", id, file])).toEqual({ ...host, action: "annotate", record });
+  expect(await client([...root, "revoke", id, profile.id, "2"])).toEqual({
+    ...host,
+    action: "revoke",
+    subscriber: profile.id,
+    revision: profile.revision,
+  });
+  const reader = [...root, "--role", profile.reader];
+  for (const action of ["subscribe", "annotate"]) {
+    await expect(client([...reader, action, id, file])).rejects.toThrow("--role");
+  }
+  await expect(client([...reader, "revoke", id, profile.id, "2"])).rejects.toThrow("--role");
+});
+
+test("reading, acknowledging and choosing use the caller's credential outside the selection", async () => {
+  using dir = replayDirectory();
+  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {});
+  using _service = serve(`${dir.path}/workflows.sock`, (request) => Promise.resolve(request));
+  const root = ["--root", dir.path];
+  const role = "audit";
+  const token = "a".repeat(HOST_TOKEN.length);
+  await Bun.write(`${dir.path}/${role}.token`, token);
+  const id = "release";
+  const selection = { run: id, decision: "package", revision: 3, checkpoint: "current", option: "no" };
+  const file = `${dir.path}/selection.json`;
+  await Bun.write(file, JSON.stringify(selection));
+  const key = [id, "report", "2"];
+  const callers = [
+    { flags: root, proof: { id, token: HOST_TOKEN } },
+    { flags: [...root, "--role", role], proof: { id, role, token } },
+  ];
+  for (const { flags, proof } of callers) {
+    const address = { ...proof, subscriber: "report", revision: 2 };
+    expect(await client([...flags, "deltas", ...key, "0", "7"])).toEqual({
+      ...address,
+      action: "deltas",
+      after: 0,
+      limit: 7,
+    });
+    expect(await client([...flags, "ack", ...key, "5"])).toEqual({ ...address, action: "ack", through: 5 });
+    expect(await client([...flags, "menu", id])).toEqual({ ...proof, action: "menu" });
+    expect(await client([...flags, "select", id, file])).toEqual({ ...proof, action: "select", selection });
+  }
+});
+
+test("service commands require --root, bounded input and exact cursors", async () => {
+  using dir = replayDirectory();
+  const root = ["--root", dir.path];
+  const file = `${dir.path}/large.json`;
+  await Bun.write(file, JSON.stringify("x".repeat(MAX_PLAN_BYTES)));
+  for (const action of ["subscribe", "annotate", "select"]) {
+    await expect(client([...root, action, "run", file])).rejects.toThrow("too large");
+    await expect(client([action, "run", file])).rejects.toThrow("--root");
+  }
+  await expect(client(["menu", "run", "--program-root", dir.path])).rejects.toThrow();
+  await expect(client(["menu", "run"])).rejects.toThrow("--root");
+  const key = ["run", "report"];
+  await expect(client([...root, "revoke", ...key, "2.5"])).rejects.toThrow("revision");
+  await expect(client([...root, "deltas", ...key, "2", "-1", "4"])).rejects.toThrow("after");
+  await expect(client([...root, "deltas", ...key, "2", "0", "0"])).rejects.toThrow("limit");
+  await expect(client([...root, "ack", ...key, "2", "9007199254740993"])).rejects.toThrow("through");
+  await expect(client([...root, "ack", ...key, "2"])).rejects.toThrow();
+});
