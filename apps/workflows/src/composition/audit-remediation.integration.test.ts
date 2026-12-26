@@ -23,7 +23,10 @@ const EXPIRE_WAIT_MS = 250;
 const LONG_AWAKEABLE_MS = 10_000;
 const PLAN_LIMIT = 4;
 
-function buildAwakeablePlan(): { readonly plan: ReactionPlan; readonly objective: CheckObjective } {
+function buildAwakeablePlan(startAwakeableMs = SHORT_AWAKEABLE_MS): {
+  readonly plan: ReactionPlan;
+  readonly objective: CheckObjective;
+} {
   const scopes = [scope.keyed("rev", { keyField: "rev", policy: "replace-by-key", events: ["rev.push"] })];
   const objective: CheckObjective = {
     action: "noop",
@@ -51,7 +54,7 @@ function buildAwakeablePlan(): { readonly plan: ReactionPlan; readonly objective
         match([
           {
             guard: expr.eq(expr.state("rev"), expr.lit("r0")),
-            intent: awakeable("job.done", { deadlineMs: SHORT_AWAKEABLE_MS, onExpire: stop("exhausted") }),
+            intent: awakeable("job.done", { deadlineMs: startAwakeableMs, onExpire: stop("exhausted") }),
           },
           { intent: request("noop", {}) },
         ]),
@@ -173,7 +176,13 @@ test("programHost serves awakeable and keyed over workflows.sock and fires short
       cut: { phase: "closed", disposition: "exhausted" },
     });
 
-    await wf.run({ id: "run-live", plan: planJson, objective: objJson, subject: "s2" });
+    const liveBuilt = buildAwakeablePlan(LONG_AWAKEABLE_MS);
+    await wf.run({
+      id: "run-live",
+      plan: JSON.parse(JSON.stringify(liveBuilt.plan)),
+      objective: JSON.parse(JSON.stringify(liveBuilt.objective)),
+      subject: "s2",
+    });
     await wf.keyed({
       id: "run-live",
       scope: "rev",
