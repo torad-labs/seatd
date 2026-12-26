@@ -741,7 +741,8 @@ seatd --json deliveryStatus "$message_id"
   messages are not in `seatd inbox pending`, which lists only the turn inbox.
 - **A message nothing was sent of can be taken back.** `seatd withdraw-message ID` (verb `withdrawMessage {messageId}`,
   capability `message-withdrawal-v1`) ends it as `failed`, and the messages behind it go on. Its sender may, and the
-  host. One that is being typed or handed over, or was sent, is refused and goes on, so read `deliveryStatus` then.
+  host. One that is being typed or handed over is waited for, and taken back if it comes back unsent. One that was sent
+  is refused, so read `deliveryStatus` then.
 - A valid repeat with the same recipient and `--idempotency-key` returns the original id and current state (blank
   text or a blank key is refused before deduplication). seatd keeps a keyed message for good; one without a key is
   forgotten 30 days after it is over, and `deliveryStatus` then answers that its id is unknown.

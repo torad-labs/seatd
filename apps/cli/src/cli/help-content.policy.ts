@@ -146,7 +146,8 @@ const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
   withdrawMessage:
     "Only the message's sender and the host may take it back, and only while nothing of it was sent: queued, or held " +
     "for a dialog. It then ends as failed with a reason that says it was withdrawn, and the messages behind it go on. " +
-    "One being typed or handed over, or sent already, cannot be taken back, and the refusal says so. " +
+    "One being typed or handed over is waited for, and taken back if it comes back unsent. One sent already cannot be " +
+    "taken back, and the refusal says so. " +
     "For a turn inbox message, use inbox cancel.",
   type:
     "type sends raw input now, which is what a plain shell understands. " +

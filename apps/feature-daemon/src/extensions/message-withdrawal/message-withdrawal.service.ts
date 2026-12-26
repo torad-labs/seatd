@@ -1,18 +1,23 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { WITHDRAW_MESSAGE_CAPABILITY, WITHDRAW_MESSAGE_VERB } from "@seatd/protocol/message-withdrawal";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
+import { MAX_WAIT_MS } from "@seatd/protocol/waits";
 import type { StoredDelivery } from "#features/messaging/delivery.types.ts";
 import type { Principal } from "#kernel/principal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import type { FeatureServices } from "#server/feature-ports.port.ts";
-import type { ExtensionCall, VerbExtension } from "#server/verb-extension.port.ts";
+import type { ExtensionCall, ExtensionWaits, VerbExtension } from "#server/verb-extension.port.ts";
 
-/* Who may take a message back, and until when (`@seatd/protocol/message-withdrawal`). */
+/*
+ * Who may take a message back, and until when (`@seatd/protocol/message-withdrawal`). One being typed or handed over is
+ * waited for: that turn ends by itself, and it may come back with nothing sent, as when a pipe seat's launcher hands it
+ * back.
+ */
 
 interface WithdrawalDeps {
   readonly features: Pick<FeatureServices, "managedMessage"> & {
-    readonly messaging: Pick<FeatureServices["messaging"], "deliveryStatus" | "withdraw">;
+    readonly messaging: Pick<FeatureServices["messaging"], "deliveryStatus" | "waitDelivery" | "withdraw">;
     readonly seats: Pick<FeatureServices["seats"], "seatOf">;
   };
   /** What the outbox answers for an id it never issued. */
@@ -35,7 +40,7 @@ function tooLate(row: StoredDelivery): string {
   const verdict = `seatd delivery-status ${row.messageId}`;
   switch (row.state) {
     case "actuating":
-      return `message ${row.messageId} is being typed or handed over right now, so it cannot be taken back; ${verdict} says what becomes of it, and one that goes back to waiting can be withdrawn then`;
+      return `message ${row.messageId} is still being typed or handed over, so it cannot be taken back yet; ${verdict} says what becomes of it, and one that goes back to waiting can be withdrawn then`;
     case "failed":
       return `message ${row.messageId} has failed already (${row.failureReason ?? "no reason was recorded"}), so there is nothing to take back`;
     default:
@@ -58,7 +63,32 @@ async function notInOutbox(deps: WithdrawalDeps, caller: Principal, messageId: s
   });
 }
 
-async function withdrawal(deps: WithdrawalDeps, caller: Principal, messageId: string): Promise<Reply> {
+/** Takes the message back, once a turn it has at its seat is over; `ended` is when its caller stops waiting for that. */
+async function takenBack(
+  messaging: WithdrawalDeps["features"]["messaging"],
+  row: StoredDelivery,
+  options: { readonly by: Parameters<typeof messaging.withdraw>[1]; readonly ended: AbortSignal },
+): Promise<Reply> {
+  const { messageId } = row;
+  if (messaging.withdraw(row, options.by)) {
+    return ok({ messageId, withdrawn: true });
+  }
+  if (row.state === "actuating" && !options.ended.aborted) {
+    const change = { afterState: row.state, timeoutMs: MAX_WAIT_MS };
+    const next = await messaging.waitDelivery({ messageId, change }, options.ended);
+    if (next !== undefined) {
+      return await takenBack(messaging, next, options);
+    }
+  }
+  return err({ code: "BACKEND_DENIED", reason: tooLate(row) });
+}
+
+async function withdrawal(
+  deps: WithdrawalDeps,
+  asked: { readonly caller: Principal; readonly messageId: string },
+  waits: Pick<ExtensionWaits, "ended">,
+): Promise<Reply> {
+  const { caller, messageId } = asked;
   const { messaging } = deps.features;
   const row = messaging.deliveryStatus(messageId);
   if (row === undefined) {
@@ -74,10 +104,10 @@ async function withdrawal(deps: WithdrawalDeps, caller: Principal, messageId: st
   if (caller.kind === "host" && row.sender !== "host") {
     by = "host";
   }
-  if (!messaging.withdraw(row, by)) {
-    return err({ code: "BACKEND_DENIED", reason: tooLate(row) });
-  }
-  return ok({ messageId, withdrawn: true });
+  const over = new AbortController();
+  const stopWaiting = (): void => over.abort();
+  void waits.ended().then(stopWaiting, stopWaiting);
+  return await takenBack(messaging, row, { by, ended: over.signal });
 }
 
 function createMessageWithdrawal(deps: WithdrawalDeps): VerbExtension {
@@ -94,7 +124,10 @@ function createMessageWithdrawal(deps: WithdrawalDeps): VerbExtension {
             if (typeof messageId !== "string") {
               return err("withdrawMessage requires a messageId string");
             }
-            return ok({ wait: (caller: Principal): Promise<Reply> => withdrawal(deps, caller, messageId) });
+            return ok({
+              wait: (caller: Principal, waits: ExtensionWaits): Promise<Reply> =>
+                withdrawal(deps, { caller, messageId }, waits),
+            });
           },
         },
       ],

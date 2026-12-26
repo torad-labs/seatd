@@ -1615,8 +1615,8 @@ that nothing was sent, and the messages behind it go on. Result: `{"messageId":"
 answers the same.
 
 - Only the message's sender and the host may withdraw it. Anyone else is refused with `PRINCIPAL_DENIED` (exit 4).
-- A message that is being typed or handed over, was sent, or failed already cannot be taken back (exit 4), and the
-  reason says which. One that goes back to waiting can be withdrawn then. An unknown id is exit 3.
+- A message that is being typed or handed over is waited for: it is taken back if it comes back unsent.
+- One that was sent, or failed already, cannot be taken back (exit 4), and the reason says which. An unknown id is exit 3.
 - A key stays with its message: a `sendMessage` with the same `--idempotency-key` answers with the withdrawn one. Send
   a changed message under a new key.
 - For a message in the turn inbox, use [`inbox cancel`](#inbox).

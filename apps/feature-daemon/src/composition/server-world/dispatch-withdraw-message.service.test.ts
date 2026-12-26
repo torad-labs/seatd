@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { MAX_WAIT_MS } from "@seatd/protocol/waits";
 import type { StoredDelivery } from "#features/messaging/delivery.types.ts";
 import { unknownMessageFailure } from "#features/messaging/messaging-verbs.handler.ts";
 import type { Principal } from "#kernel/principal.ts";
@@ -18,6 +19,7 @@ import {
   refusalOf,
   replyOf,
   reviewer,
+  settle,
   stringAt,
   typedInto,
 } from "./_dispatch-world.ts";
@@ -37,6 +39,14 @@ function holding(changes: Partial<StoredDelivery> = {}): { world: Harness; messa
   const row = { ...queuedRow(), ...changes };
   world.features.deliveries.insert(row);
   return { world, messageId: row.messageId };
+}
+
+function rowOf(world: Harness, messageId: string): StoredDelivery {
+  const row = world.features.deliveries.get(messageId);
+  if (row === undefined) {
+    throw new Error("the outbox lost the message");
+  }
+  return row;
 }
 
 test("a message nothing was sent of is taken back by its sender or the host, and says so from then on", async () => {
@@ -72,7 +82,6 @@ test("nobody but its sender and the host takes a message back", async () => {
 
 test("a message at its seat, sent, or failed already stays as it is, and the refusal says which", async () => {
   const cases: readonly [Partial<StoredDelivery>, string][] = [
-    [{ state: "actuating" }, "being typed or handed over right now"],
     [{ state: "actuated" }, "was sent already"],
     [{ state: "confirmed" }, "was sent already"],
     [{ state: "unverifiable" }, "was sent already"],
@@ -85,6 +94,39 @@ test("a message at its seat, sent, or failed already stays as it is, and the ref
     expect(refusal).toEqual({ code: "BACKEND_DENIED", reason: expect.stringContaining(says) });
     expect(world.features.deliveries.get(messageId)).toEqual(before);
   }
+});
+
+test("a message at its seat is waited for: taken back once it is back unsent, and not once it was sent", async () => {
+  const outcomes = [
+    ["queued", { kind: "reply", result: { withdrawn: true } }],
+    ["actuated", { kind: "refused", failure: { reason: expect.stringContaining("was sent already") } }],
+  ] as const;
+  for (const [becomes, answered] of outcomes) {
+    const { world, messageId } = holding({ state: "actuating" });
+    let isAnswered = false;
+    const asked = world
+      .as(gym)
+      .run("withdrawMessage", { messageId })
+      .finally(() => {
+        isAnswered = true;
+      });
+    await settle();
+    expect(isAnswered, becomes).toBe(false);
+    world.features.deliveries.update({ ...rowOf(world, messageId), state: becomes });
+    expect(await asked, becomes).toMatchObject(answered);
+  }
+});
+
+test("a message still at its seat when the wait ends stays as it is, and the refusal says so", async () => {
+  const { world, messageId } = holding({ state: "actuating" });
+  const asked = world.as(gym).run("withdrawMessage", { messageId });
+  await settle();
+  world.features.clock.advance(MAX_WAIT_MS);
+  expect(refusalOf(await asked)).toEqual({
+    code: "BACKEND_DENIED",
+    reason: expect.stringContaining("still being typed or handed over"),
+  });
+  expect(rowOf(world, messageId).state).toBe("actuating");
 });
 
 test("an unknown id and a call that names none are refused", async () => {

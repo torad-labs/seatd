@@ -1041,7 +1041,8 @@ capability the CLI keeps the original 500 ms delivery and 2.5 s live-state clock
 
 `message-withdrawal-v1` enables `withdrawMessage {messageId}`: the message's sender or the host takes back an outbox row
 nothing was sent of, queued or held before its paste, and it settles `failed`. Every lane reads a row again as its turn
-begins, so a row withdrawn while the one ahead of it is being typed is never typed.
+begins, so a row withdrawn while the one ahead of it is being typed is never typed. A row at its seat is waited for: a
+pipe seat's launcher may hand it back, and it is then taken back before it is offered again.
 
 ## Process events
 
