@@ -58,7 +58,15 @@ for (const [passing, expected, count] of [
       const receipt = { request, application: `part-${round}`, outcome: "check.passed", findings } as const;
       journal.commit(run, revision + 1, { input: { kind: "receipt", receipt }, at: 2 });
       journal.commit(run, journal.read(run).revision, { input: { kind: "reduce" }, at: 2 });
-      journal.commit(run, journal.read(run).revision, { input: { kind: "receipt", receipt }, at: 2 });
+      const retry = { ...receipt, findings: { seal: findings.seal, fit: true } };
+      journal.commit(run, journal.read(run).revision, { input: { kind: "receipt", receipt: retry }, at: 2 });
+      const conflict = { ...receipt, findings: { ...findings, fit: false } };
+      expect(() =>
+        journal.commit(run, journal.read(run).revision, {
+          input: { kind: "receipt", receipt: conflict },
+          at: 2,
+        }),
+      ).toThrow("Conflicting");
     }
     const history = journal.history(run);
     const reversed = compileReactions("inspection", rules.toReversed(), { objective: goal });
