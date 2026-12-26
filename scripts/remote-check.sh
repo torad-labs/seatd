@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # seatd's whole check, `bun run check`, in a Linux machine booted with its own systemd (check-machine/Dockerfile),
-# on the machine this runs on. The pre-push hook runs it through the runner SEATD_REMOTE_CHECK names, which takes the
+# on the machine this runs on. SEATD_REMOTE_CHECK may name a runner for it, which takes the
 # pushed commit's tree to another machine with room and runs this there, so the check never crowds the machine the
 # seats live on.
 #

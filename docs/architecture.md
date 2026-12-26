@@ -1311,6 +1311,6 @@ frozen terminal cases through the real screen engine.
 | TypeScript | Type checking. |
 
 Install the pre-commit hook with `ln -sf ../../scripts/pre-commit.sh .git/hooks/pre-commit`.
-It runs Biome and ast-grep on staged files. Use `bun test <paths>` for focused tests and
-`bun run test` for the full parallel suite. `bun run check` runs the tools, native build,
-test suite and parity corpus. Running the full Linux suite requires a systemd user manager.
+It runs Biome and ast-grep on staged files. Check a finished change once with
+`bun run check:changed`, which covers only the files that changed. CI runs `bun run check`'s
+steps: the tools, native build, test suite and parity corpus. Running the full Linux suite requires a systemd user manager.

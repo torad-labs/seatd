@@ -1,6 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { setUpGit, withTree } from "./_temp-tree.ts";
-import { changedFiles, staticCommands, testsOf } from "./check-changed.ts";
+import { changedFiles, digestsOf, passedFiles, staticCommands, testsOf } from "./check-changed.ts";
 import { commitOnMain } from "./lint-scope/_lint-scope-tree.ts";
 import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
 
@@ -50,4 +50,25 @@ test("committed, new and deleted files all count, and a settings change never wi
     expect(biome).not.toContain(caller);
     expect(biome).not.toContain(".");
   });
+});
+
+test("a test that passed is owed again only when it or its own source changes", async () => {
+  const mine = "packages/a/src/shape.test.ts";
+  await withTree(tree, async (root) => {
+    const before = await digestsOf(root, [mine]);
+    await Bun.write(`${root}/${caller}`, "export const made = 1;");
+    expect(await digestsOf(root, [mine])).toEqual(before);
+    await Bun.write(`${root}/${shape}`, 'export type Shape = "square";');
+    expect(await digestsOf(root, [mine])).not.toEqual(before);
+  });
+});
+
+test("a file counts as passed only when each of its cases ran and passed", () => {
+  const report = [
+    '<testcase name="a" file="good.test.ts" line="1" />',
+    '<testcase name="b" file="bad.test.ts" line="1" />',
+    '<testcase name="c" file="bad.test.ts" line="2"><failure message="no" /></testcase>',
+    '<testcase name="d" file="left.test.ts" line="1"><skipped /></testcase>',
+  ].join("\n");
+  expect(passedFiles(report)).toEqual(["good.test.ts"]);
 });

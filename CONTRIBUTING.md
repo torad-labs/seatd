@@ -212,7 +212,8 @@ To check only some of what a branch holds, name the files:
 bun run check:changed apps/pipe/src/acp/agy-sign-in.service.ts
 ```
 
-If something fails, fix it and rerun only what failed. Knip, tests elsewhere,
+If something fails, fix it and run the command again. A test file that passed
+isn't run again until it or its source changes. Knip, tests elsewhere,
 the native build and the other platform are CI's.
 
 ### The full check
@@ -221,8 +222,8 @@ the native build and the other platform are CI's.
 bun run check
 ```
 
-Use this to reproduce the full check. There is no need to run it before
-opening a pull request: the two required CI checks run the suite on both
+This is what CI runs. Use it only to reproduce a CI failure that nothing
+smaller shows. Don't run it before opening a pull request: the two required CI checks run the suite on both
 platforms, less the command-ownership tests when the change reaches none of
 them. While editing, use the individual tools and focused tests below.
 After the frozen install,
@@ -323,8 +324,8 @@ bun --bun x --no-install tsc --noEmit -p packages/tsconfig.json
 
 ### Tests
 
-After installing dependencies, run the whole suite without repeating the static
-checks; it builds the native library itself, before the workers start, so that
+`bun run check:changed` runs the tests a change needs. To run the whole suite without
+the static checks, as when reproducing a CI failure, use the command below; it builds the native library itself, before the workers start, so that
 a stale library does not have each of them start cargo on the same folder:
 
 ```sh

@@ -1,4 +1,4 @@
-# The machine seatd's whole check runs in, on whichever machine the pre-push runner chooses
+# The machine seatd's whole check runs in, on whichever machine scripts/remote-check.sh is started
 # (scripts/remote-check.sh): Debian booted with its own systemd, so the
 # check's user has a real user manager and the tests' `systemd-run --user --scope` makes real scopes, as on the host
 # the seats run on. Everything the check runs comes from here or from the tree; nothing of the machine it runs on.

@@ -66,7 +66,7 @@ proven separately; and live messaging and the watchdog are verified under load.
   review: not the author, not a subagent. A brief to a subagent says so.
 - **Then check once:** `bun run check:changed` (`rig-check` runs the same thing, so never both). It lints and tests only
   the files that changed, plus the type check. On a branch that carries other work too, name your files after it. If
-  something fails, fix it and rerun only what failed.
+  something fails, fix it and run it again: what passed is not repeated.
 - **Never by hand:** `bun run check`, `bun run test`, the session model sweep, tests of files you didn't change, or a
   second run of anything that passed. The whole suite is the PR's CI and nothing else. The sweep
   (`bun run sweep:acp-model:rig`) runs once before a release, if the session model changed since the last one.
@@ -90,4 +90,6 @@ proven separately; and live messaging and the watchdog are verified under load.
   review. A reviewer reads; it runs nothing.
 - Push once, when the change is finished and `check:changed` passes. Merge when the two required CI checks pass. If CI
   fails, fix everything it names in one push.
+- `scripts/agent-checks.ts` holds agents to these rules: a hook that refuses any other check, any check by a subagent,
+  and a pull request under 50 lines. `CHECKS_ASKED_FOR=1` before a command is only for a run the person asked for.
 - A test for a state change covers a late or repeated event. A test for a checker covers the case it must reject.
