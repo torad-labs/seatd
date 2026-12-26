@@ -1,0 +1,242 @@
+import { expect, test } from "bun:test";
+import { connectWorkflows } from "./workflow-client.service.ts";
+import type { WorkflowJsonObject } from "./workflow-client.types.ts";
+import { WorkflowClientError } from "./workflow-exchange.adapter.ts";
+import {
+  encodeWorkflowMessage,
+  MAX_WORKFLOW_FRAME_BYTES,
+  WorkflowMessageReader,
+} from "./workflow-frames.policy.ts";
+
+const ID_SLICE = 12;
+const EXTRA_PLAN_BYTES = 10_000;
+const SHORT_TIMEOUT_MS = 40;
+const LONG_TIMEOUT_MS = 5000;
+const ABORT_DELAY_MS = 20;
+const EXPECTED_CALL_COUNT = 17;
+const EXPECTED_BATCH_CALLS = 16;
+const DELTA_PAGE_LIMIT = 2;
+const FINAL_DELTA_THROUGH = 3;
+
+interface FakeWorkflowServer {
+  readonly socketPath: string;
+  readonly requests: WorkflowJsonObject[];
+  stop(): Promise<void>;
+}
+
+type ServerResponder = (request: WorkflowJsonObject) => WorkflowJsonObject | "disconnect" | "hang";
+
+function isRecord(value: unknown): value is WorkflowJsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function writeAll(socket: Bun.Socket, bytes: Uint8Array): void {
+  let pending = bytes;
+  while (pending.byteLength > 0) {
+    const written = socket.write(pending);
+    if (written <= 0) {
+      socket.terminate();
+      return;
+    }
+    pending = pending.subarray(written);
+  }
+}
+
+function startFakeWorkflowServer(responder: ServerResponder): FakeWorkflowServer {
+  const socketPath = `/tmp/seatd-wf-client-${crypto.randomUUID().slice(0, ID_SLICE)}.sock`;
+  const requests: WorkflowJsonObject[] = [];
+  const readers = new Map<Bun.Socket, WorkflowMessageReader>();
+  const server = Bun.listen({
+    unix: socketPath,
+    socket: {
+      open(socket: Bun.Socket): void {
+        readers.set(socket, new WorkflowMessageReader());
+      },
+      data(socket: Bun.Socket, bytes: Uint8Array): void {
+        const reader = readers.get(socket);
+        const message = reader?.read(bytes);
+        if (!isRecord(message)) {
+          return;
+        }
+        requests.push(message);
+        const result = responder(message);
+        if (result === "disconnect") {
+          socket.terminate();
+          return;
+        }
+        if (result === "hang") {
+          return;
+        }
+        writeAll(socket, encodeWorkflowMessage(result));
+        socket.end();
+      },
+      close(socket: Bun.Socket): void {
+        readers.delete(socket);
+      },
+      error(socket: Bun.Socket): void {
+        readers.delete(socket);
+        socket.terminate();
+      },
+    },
+  });
+  return {
+    socketPath,
+    requests,
+    async stop(): Promise<void> {
+      server.stop(true);
+      try {
+        await Bun.file(socketPath).unlink();
+      } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+          throw error;
+        }
+      }
+    },
+  };
+}
+
+test("frames, authenticates, covers all workflow operations, and handles large chunked plans", async () => {
+  const server = startFakeWorkflowServer((request) => {
+    if (request.token !== "host-secret") {
+      return { ok: false, message: "unauthorized token" };
+    }
+    return {
+      ok: true,
+      reply: { echoedAction: request.action, id: request.id ?? null, role: request.role ?? null },
+    };
+  });
+  try {
+    const client = connectWorkflows(server.socketPath, () => ({ token: "host-secret", role: "reviewer" }));
+    const hugePlan = { version: 2, blob: "p".repeat(MAX_WORKFLOW_FRAME_BYTES + EXTRA_PLAN_BYTES) };
+    expect(
+      await client.run({ id: "run-1", plan: hugePlan, objective: { name: "check" }, subject: "s1" }),
+    ).toEqual({
+      echoedAction: "run",
+      id: "run-1",
+      role: "reviewer",
+    });
+    const results = await Promise.all([
+      client.batch({ id: "b-1", plan: { v: 2 }, objective: { o: 1 }, batch: { slots: [] } }),
+      client.observe({ id: "run-1", observation: { fact: "ok" }, slotId: "s-1" }),
+      client.answer({
+        id: "run-1",
+        receipt: { outcome: "applied" },
+        operation: "op-1",
+        requestDigest: "abc",
+      }),
+      client.recover({ id: "run-1" }),
+      client.show({ id: "run-1", slotId: "s-1" }),
+      client.list(),
+      client.cancel({ id: "run-1" }),
+      client.replay({ id: "run-1" }),
+      client.menu({ id: "run-1" }),
+      client.select({ id: "run-1", selection: { option: "approve" } }),
+      client.decisions({ id: "run-1" }),
+      client.subscribe({ id: "run-1", profile: { subscriber: "sub-1" } }),
+      client.annotate({ id: "run-1", record: { key: "k", value: 1 } }),
+      client.ack({ id: "run-1", subscriber: "sub-1", revision: 1, through: 5 }),
+      client.revoke({ id: "run-1", subscriber: "sub-1", revision: 1 }),
+      client.awakeable({
+        id: "run-1",
+        awakeableId: "awk-1",
+        payload: { artifact: "dist.tgz" },
+        callbackToken: "cb",
+      }),
+    ]);
+    const hostClient = connectWorkflows(server.socketPath, { token: "host-secret" });
+    expect(await hostClient.call("list", { role: "forged-role", token: "forged-tok" })).toEqual({
+      echoedAction: "list",
+      id: null,
+      role: null,
+    });
+    expect(results.length).toBe(EXPECTED_BATCH_CALLS);
+    expect(server.requests.length).toBe(EXPECTED_CALL_COUNT + 1);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("streams cursor-paged deltas and acknowledges each page when shouldAck is enabled", async () => {
+  const pages: Record<number, { deltas: WorkflowJsonObject[]; through: number; hasMore: boolean }> = {
+    0: {
+      deltas: [
+        { seq: 1, sign: 1, key: "a" },
+        { seq: 2, sign: 1, key: "b" },
+      ],
+      through: 2,
+      hasMore: true,
+    },
+    2: { deltas: [{ seq: 3, sign: -1, key: "a" }], through: 3, hasMore: false },
+  };
+  const acked: number[] = [];
+  const server = startFakeWorkflowServer((request) => {
+    if (request.action === "deltas") {
+      const after = Number(request.after ?? 0);
+      return { ok: true, reply: pages[after] ?? { deltas: [], through: after, hasMore: false } };
+    }
+    if (request.action === "ack") {
+      acked.push(Number(request.through));
+      return { ok: true, reply: { acknowledged: request.through } };
+    }
+    return { ok: false, message: "unexpected action" };
+  });
+  try {
+    const client = connectWorkflows(server.socketPath, { token: "tok" });
+    const received: WorkflowJsonObject[] = [];
+    for await (const page of client.streamDeltas(
+      { id: "run-2", subscriber: "signals", revision: 1 },
+      { limit: DELTA_PAGE_LIMIT, shouldAck: true },
+    )) {
+      received.push(...page.deltas);
+    }
+    expect(received).toEqual([
+      { seq: 1, sign: 1, key: "a" },
+      { seq: 2, sign: 1, key: "b" },
+      { seq: 3, sign: -1, key: "a" },
+    ]);
+    expect(acked).toEqual([DELTA_PAGE_LIMIT, FINAL_DELTA_THROUGH]);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("surfaces refusals, disconnects, timeouts, and AbortSignal cancellations cleanly", async () => {
+  const server = startFakeWorkflowServer((request) => {
+    if (request.action === "cancel") {
+      return { ok: false, message: "run already closed" };
+    }
+    if (request.action === "show") {
+      return "disconnect";
+    }
+    return "hang";
+  });
+  try {
+    const client = connectWorkflows(server.socketPath, { token: "tok" });
+    await expect(client.cancel({ id: "r1" })).rejects.toMatchObject({
+      name: "WorkflowClientError",
+      code: "refused",
+      message: "run already closed",
+    });
+    await expect(client.show({ id: "r1" })).rejects.toMatchObject({
+      name: "WorkflowClientError",
+      code: "disconnected",
+    });
+    await expect(client.list({ timeoutMs: SHORT_TIMEOUT_MS })).rejects.toMatchObject({
+      name: "WorkflowClientError",
+      code: "timeout",
+    });
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(client.list({ signal: preAborted.signal })).rejects.toMatchObject({
+      name: "WorkflowClientError",
+      code: "aborted",
+    });
+    const inFlight = new AbortController();
+    const pending = client.list({ signal: inFlight.signal, timeoutMs: LONG_TIMEOUT_MS });
+    setTimeout(() => inFlight.abort(), ABORT_DELAY_MS);
+    await expect(pending).rejects.toBeInstanceOf(WorkflowClientError);
+    await expect(pending).rejects.toMatchObject({ code: "aborted" });
+  } finally {
+    await server.stop();
+  }
+});
