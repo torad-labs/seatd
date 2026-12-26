@@ -82,10 +82,19 @@ function end(world: World, step: number, state = "DONE"): void {
   tell(world, step, { state, stepType: "tool" });
 }
 
-/** The model says `text`: a reply of its own, told as it is written and then whole in the transcript. */
-function say(world: World, text: string): void {
-  const step = recordNext(world, { source: "MODEL", type: "PLANNER_RESPONSE", content: text });
+/** The model writes a piece of its reply. The transcript has nothing of a reply before it is whole (agy 1.6.4). */
+function write(world: World, text: string): void {
+  const { step, text: before } = world.reply ?? { step: takeStep(world, world.conversation), text: "" };
+  world.reply = { step, text: before + text };
   tell(world, step, { state: "ACTIVE", stepType: "agent_response", textDelta: text });
+}
+
+/** The model ends its reply with `text`: it is whole then, and in the transcript. */
+function say(world: World, text: string): void {
+  write(world, text);
+  const { step, text: whole } = world.reply ?? { step: 0, text };
+  world.reply = undefined;
+  record(world, step, { source: "MODEL", type: "PLANNER_RESPONSE", content: whole });
   tell(world, step, { state: "DONE", stepType: "agent_response", textDelta: "\n" });
 }
 
@@ -233,4 +242,5 @@ export {
   takeStep,
   takeWord,
   transcriptsOf,
+  write,
 };

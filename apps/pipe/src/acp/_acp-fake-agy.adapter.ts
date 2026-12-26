@@ -121,6 +121,7 @@ async function worldOf(control: string): Promise<World> {
     running: new Set(),
     awaited: new Set(),
     untold: [],
+    reply: undefined,
     jobs: [],
     announced: new Map(),
     mcp: new Map(),

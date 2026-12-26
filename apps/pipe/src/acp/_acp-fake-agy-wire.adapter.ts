@@ -32,7 +32,9 @@ interface FakeAgyPlan {
 /** What the test asks of the program, one a request. */
 type FakeAgyCue =
   | { readonly cue: "state" }
-  /** The model says something. */
+  /** The model writes a piece of a reply that goes on: `agy` tells it on the pipe, and records it only once it is whole. */
+  | { readonly cue: "write"; readonly text: string }
+  /** The model says something, which ends the reply it was writing. */
   | { readonly cue: "say"; readonly text: string }
   /** The model is done: the turn ends, or goes on as the `Stop` hook answers. */
   | { readonly cue: "endTurn" }
@@ -146,6 +148,8 @@ interface World {
   /** Those of them the model waits for: they came to nothing yet, not even to work in the background. */
   readonly awaited: Set<number>;
   untold: readonly StepLine[];
+  /** The reply the model is writing: its step, and what it wrote so far. */
+  reply: { readonly step: number; readonly text: string } | undefined;
   readonly jobs: StartedJob[];
   readonly announced: Map<string, AnnouncedCall>;
   readonly mcp: Map<string, McpServer>;
