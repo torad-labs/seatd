@@ -22,14 +22,26 @@ const SCHEMA = `
     run TEXT NOT NULL REFERENCES reaction_runs(run), seq INTEGER NOT NULL,
     entry TEXT NOT NULL, PRIMARY KEY(run,seq));`;
 
+function receiptBytes(receipt: Receipt): string {
+  const { findings, ...proof } = receipt;
+  if (findings === undefined) {
+    return JSON.stringify(proof);
+  }
+  const entries = Object.keys(findings)
+    .toSorted((left, right) => Number(left > right) - Number(left < right))
+    .map((key) => [key, findings[key]]);
+  return JSON.stringify({ ...proof, findings: entries });
+}
+
 function accepted(before: Cut, incoming: Receipt): boolean {
   const previous =
+    before.assessments?.find((receipt) => receipt.request.operation === incoming.request.operation) ??
     before.proofs?.find((proof) => proof.receipt.request.operation === incoming.request.operation)?.receipt ??
     before.receipt;
   if (!previous) {
     return false;
   }
-  if (JSON.stringify(previous) !== JSON.stringify(incoming)) {
+  if (receiptBytes(previous) !== receiptBytes(incoming)) {
     throw new Error("Conflicting receipt for settled operation");
   }
   return true;

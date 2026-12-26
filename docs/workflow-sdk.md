@@ -35,6 +35,15 @@ evidence too. Capture does not mean consumption: the least capture ordinal
 among ready observations wins. A missing input expires without a dispatch.
 The request contains the ordered evidence, not a count of arrivals.
 
+### Bounded assessments
+
+A caller can require a finite series of assessments with `criterion: { fields, limit }`.
+A completed check must supply exactly those boolean findings. All must be positive
+in the same report to request finish. Otherwise the next assessment consumes a
+slot and names the preceding application. Exhaustion ends without success.
+A missing or uncertain application is not a negative report and never authorizes
+a new assessment. Settlement duties do not restart this budget.
+
 ### Required evidence at finish
 
 A launch objective can add up to 64 required checks as `duties`. Each names a unique
@@ -49,6 +58,19 @@ withdrawal. It serializes with the finish transaction. Earlier capture prevents
 success even if a worker already read the old state. The admitting principal owns
 reconciliation of unfinished work; invalidation alone is not proof of cancellation
 at the receiver.
+
+### Rehearsing a graph drain
+
+The SQLite adapter's `copyForDrain` takes a consistent copy in a fresh private
+directory. Use a disposable fixture as the source. Only the copy refuses new
+graph admissions, even after reopening. Run the existing graph transitions there.
+`inventory` lists pinned plans, archived IDs and outstanding runs, effects, cases
+and cleanup. An expired unanswered case or an uncertain effect still needs its
+original owner. Do not translate an in-flight graph to a subscription.
+
+An empty blocker list describes that snapshot only. It cannot confirm which
+triggers or plan files are installed outside the database. The rehearsal does
+not change the running writer, contact an endpoint or authorize a switch.
 
 ## Graph workflows
 

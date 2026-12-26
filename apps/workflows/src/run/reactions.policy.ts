@@ -1,5 +1,6 @@
 import { choose, type Duty, type Outcome, verifyReactions } from "@seatd/workflow/reactions";
 import { validOutput } from "@seatd/workflow/verify";
+import { validateFindings } from "./assessment.policy.ts";
 import { capture, nextEvidence } from "./evidence.policy.ts";
 import type { Admission, Cut, Entry, Input, Receipt, Request } from "./reactions.types.ts";
 
@@ -29,7 +30,7 @@ function initial(admission: Admission, at: number): Cut {
     event: "program.started",
     cause: 0,
     deadline,
-    remaining: 1 + (plan.objective.duties?.length ?? 0),
+    remaining: (plan.objective.criterion?.limit ?? 1) + (plan.objective.duties?.length ?? 0),
     state: {},
   };
   if (requires?.length) {
@@ -59,6 +60,40 @@ function reduce(admission: Admission, before: Cut, { seq }: { seq: number }): Cu
       owner: admission.principal,
     };
   }
+  const { criterion } = plan.objective;
+  if (criterion && before.finish === undefined) {
+    const assessments = [...(before.assessments ?? []), before.receipt];
+    const { findings } = before.receipt;
+    if (!(findings && criterion.fields.every((key) => findings[key] === true))) {
+      if (assessments.length === criterion.limit) {
+        return {
+          ...before,
+          assessments,
+          phase: "closed",
+          disposition: "exhausted",
+          owner: admission.principal,
+        };
+      }
+      return issue(
+        admission,
+        { ...before, assessments },
+        { seq, id: before.rule, action: plan.objective.action, after: [] },
+      );
+    }
+    return settle(
+      admission,
+      { ...before, assessments, remaining: before.remaining - (criterion.limit - assessments.length) },
+      { seq, rule: rule.id },
+    );
+  }
+  return settle(admission, before, { seq, rule: rule.id });
+}
+function settle(admission: Admission, before: Cut, { seq, rule }: { seq: number; rule: string }): Cut {
+  const { plan } = admission;
+  if (!before.receipt || before.rule === undefined) {
+    throw new Error("Missing proof");
+  }
+  const state = { ...before.state, result: before.receipt.outcome };
   const proofs = [
     ...(before.proofs ?? []),
     { id: before.rule, cause: before.cause, receipt: before.receipt },
@@ -71,7 +106,7 @@ function reduce(admission: Admission, before: Cut, { seq }: { seq: number }): Cu
   if (before.remaining !== 0) {
     throw new Error("Unsatisfied settlement obligations");
   }
-  return { ...frozen, phase: "closed", rule: rule.id, disposition: rule.intent };
+  return { ...frozen, phase: "closed", rule, disposition: "success" };
 }
 
 interface IssueOptions extends Duty {
@@ -86,6 +121,7 @@ function issue(admission: Admission, before: Cut, options: IssueOptions): Cut {
     .map((proof) => ({ id: proof.id, cause: proof.cause, application: proof.receipt.application }));
   const payload = JSON.stringify({
     subject: state.subject,
+    prior: before.assessments?.at(-1)?.application,
     dependencies,
     evidence: before.frontier?.consumed,
   });
@@ -118,7 +154,7 @@ function answer(before: Cut, receipt: Receipt, { seq, at }: { seq: number; at: n
       validOutput({ application: "string", outcome: "string", request: "object" }, receipt) &&
       receipt.application
     ) ||
-    Object.keys(receipt).length !== fields ||
+    Object.keys(receipt).filter((key) => key !== "findings").length !== fields ||
     JSON.stringify(before.request) !== JSON.stringify(receipt.request) ||
     !(receipt.outcome === "check.passed" || receipt.outcome === "check.failed")
   ) {
@@ -213,6 +249,7 @@ function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
     return { ...before, phase: "sent", cause: seq };
   }
   if (input.kind === "receipt" && before.phase === "sent") {
+    validateFindings(admission, before, input.receipt);
     return answer(before, input.receipt, { seq, at });
   }
   if (input.kind === "unknown" && before.phase === "sent") {

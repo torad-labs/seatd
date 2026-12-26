@@ -15,7 +15,13 @@ interface EvidencePort {
   readonly anyOf?: readonly string[];
 }
 
+interface Criterion {
+  readonly fields: readonly string[];
+  readonly limit: number;
+}
+
 interface CheckObjective {
+  readonly criterion?: Criterion;
   readonly requires?: readonly EvidencePort[];
   readonly duties?: readonly Duty[];
   readonly action: string;
@@ -128,6 +134,23 @@ function evidence(ports: readonly EvidencePort[]): EvidencePort[] {
   });
 }
 
+function certify(criterion: Criterion): Criterion {
+  const { fields, limit } = criterion;
+  if (
+    !Array.isArray(fields) ||
+    fields.length === 0 ||
+    fields.length > maxDuties ||
+    !fields.every(named) ||
+    new Set(fields).size !== fields.length
+  ) {
+    throw new Error("Expected distinct, bounded criteria");
+  }
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > maxDuties) {
+    throw new Error("Expected a finite assessment limit");
+  }
+  return { fields: fields.toSorted(), limit };
+}
+
 function ordered(objective: CheckObjective, ids: Set<string>): CheckObjective {
   const { action, timeoutMs, duties } = objective;
   if (duties === undefined) {
@@ -218,7 +241,10 @@ function compileReactions(
     bank[when] = rule;
     subscriptions[when] = "root";
   }
-  const pinned = ordered(objective, ids);
+  let pinned = ordered(objective, ids);
+  if (objective.criterion !== undefined) {
+    pinned = { ...pinned, criterion: certify(objective.criterion) };
+  }
   if (objective.requires === undefined) {
     return { version: 2, name, subscriptions, bank, objective: pinned };
   }
