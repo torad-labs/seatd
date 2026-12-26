@@ -26,7 +26,12 @@ import {
   newLedger,
   noteRead,
 } from "./pipe-open-turn-inputs.service.ts";
-import { noteAsked, rememberOnSuccess } from "./pipe-open-turn-ledger.service.ts";
+import {
+  moveAskedAgain,
+  noteAsked,
+  owesAskedAgain,
+  rememberOnSuccess,
+} from "./pipe-open-turn-ledger.service.ts";
 import { type OutputObservers, readChildLine } from "./pipe-open-turn-output.service.ts";
 import {
   endingWords,
@@ -48,6 +53,8 @@ interface AttachChildOptions {
   readonly replacedBy?: ReplacedBy | undefined;
   /** Lines Desktop is given after what the stopped program left is closed, before the new program's own output. */
   readonly openingLines?: readonly string[] | undefined;
+  /** Whether the new program is given what `askedAgain` answers, the requests its predecessor left it can answer too. */
+  readonly isAskedAgain?: boolean | undefined;
   /** Lines the new program owes Desktop until `payOwed` is called, written before whatever follows it if never. */
   readonly owed?: readonly string[] | undefined;
 }
@@ -82,6 +89,11 @@ interface OpenTurnWatch {
   clearProgramRequest(requestId: string): void;
   /** Relays `child`'s output once its predecessor's has ended, closing what the predecessor left open. */
   attach(child: PipeChild, options?: AttachChildOptions): void;
+  /**
+   * Desktop's requests the running program is to be given, since the program it replaced stopped before it answered
+   * them: known once that program's output is read. Undefined when that one owed nothing.
+   */
+  askedAgain(): Promise<readonly string[]> | undefined;
   /** What writes what the running program owes Desktop, unless written already; undefined when it owes nothing. */
   payOwed(): (() => void) | undefined;
   /** If replacement fails, drain the old child, settle its open requests and answer the switch before resolving. */
@@ -116,6 +128,7 @@ interface WatchState {
   reading: Ledger;
   drained: Promise<void> | undefined;
   activeDrain: DrainTrigger | undefined;
+  askedAgain: Promise<readonly string[]> | undefined;
   onMessageBegun: ((uuid: string) => void) | undefined;
 }
 
@@ -138,8 +151,17 @@ function attachWatchChild(state: WatchState, child: PipeChild, attachOptions?: A
   const next = newLedger();
   next.owed.push(...(attachOptions?.owed ?? []));
   state.running = next;
+  const again = Promise.withResolvers<readonly string[]>();
+  state.askedAgain = undefined;
+  const isAskedAgain = attachOptions?.isAskedAgain === true && owesAskedAgain(left);
+  if (isAskedAgain) {
+    state.askedAgain = again.promise;
+  }
   const words = replacedWords(attachOptions?.replacedBy ?? "modelChange");
   state.drained = previous.then(() => {
+    if (isAskedAgain) {
+      again.resolve(moveAskedAgain(left, next));
+    }
     closeOut(state.stdout, left, { frames: state.frames, uuid: state.uuid, words });
     if (attachOptions?.failedSwitch !== undefined) {
       emitFailedSwitchError(state.stdout, state.frames, attachOptions.failedSwitch);
@@ -230,6 +252,7 @@ function newWatchState(stdout: StdoutRelay, options: WatchOptions): WatchState {
     reading: initial,
     drained: undefined,
     activeDrain: undefined,
+    askedAgain: undefined,
     onMessageBegun: undefined,
   };
 }
@@ -287,6 +310,7 @@ function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTu
       }
     },
     attach: (child: PipeChild, how?: AttachChildOptions): void => attachWatchChild(state, child, how),
+    askedAgain: (): Promise<readonly string[]> | undefined => state.askedAgain,
     payOwed: (): (() => void) | undefined => payerOfOwed(state),
     endUnstarted: (line: string, end: UnstartedEnding): Promise<void> => endUnstartedIn(state, line, end),
     drain: (): Promise<void> => drainOnExit(state),

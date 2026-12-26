@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { ok } from "@seatd/protocol/protocol-result";
 import {
+  answersOf,
   drawerOf,
   ENDED_BY_SIGKILL,
   exitedWith,
@@ -13,7 +14,8 @@ import {
 /*
  * The daemon's answer to Desktop's Stop may carry the exit it saw, which is the only place the exit is told when the
  * seat is reaped the moment it ends. A task ends once on it, whether the roster tells of the same exit before or after,
- * and whether the row left the roster before the answer came.
+ * and whether the row left the roster before the answer came. A Stop pressed while the daemon is away is sent once it
+ * is back.
  */
 
 test("an exit the daemon saw when it answered ends the task though the row was reaped at once", async () => {
@@ -122,5 +124,62 @@ test("an exit told by the answer is not undone by a roster that has not yet caug
     expect(notifications(watched.frames())).toHaveLength(1);
   } finally {
     watched.watcher.stop();
+  }
+});
+
+test("a Stop pressed while seatd is away is sent once it is back, and then ends the task", async () => {
+  const watched = scene(ok(ENDED_BY_SIGKILL));
+  try {
+    await watched.watcher.pollOnce();
+    watched.line.isUp = false;
+    const answered = watched.stop();
+    await watched.watcher.pollOnce();
+    expect(answersOf(watched.frames())).toEqual([]);
+
+    watched.line.isUp = true;
+    await watched.watcher.pollOnce();
+    await answered;
+    expect(answersOf(watched.frames())).toEqual(["success"]);
+    expect(notifications(watched.frames())).toMatchObject([{ summary: "Seat stopped by signal 9" }]);
+  } finally {
+    watched.watcher.stop();
+  }
+});
+
+test("a Stop held for a seat that ended meanwhile is acknowledged, with nothing left to stop", async () => {
+  const watched = scene();
+  try {
+    await watched.watcher.pollOnce();
+    watched.line.isUp = false;
+    const answered = watched.stop();
+    watched.rows.current = [exitedWith({ exitCode: 0 })];
+    watched.line.isUp = true;
+    await watched.watcher.pollOnce();
+    await answered;
+    expect(answersOf(watched.frames())).toEqual(["success"]);
+    expect(notifications(watched.frames())).toMatchObject([{ summary: "Seat exited cleanly" }]);
+  } finally {
+    watched.watcher.stop();
+  }
+});
+
+test("a held Stop is answered with the failure once seatd will not be back for it", async () => {
+  for (const end of ["the line is gone for good", "the watcher stops"]) {
+    const watched = scene();
+    try {
+      await watched.watcher.pollOnce();
+      watched.line.isUp = false;
+      const answered = watched.stop();
+      if (end === "the watcher stops") {
+        watched.watcher.stop();
+      } else {
+        watched.line.isDone = true;
+        await watched.watcher.pollOnce();
+      }
+      await answered;
+      expect(answersOf(watched.frames()), end).toEqual(["error"]);
+    } finally {
+      watched.watcher.stop();
+    }
   }
 });

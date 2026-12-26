@@ -18,6 +18,9 @@ import type { PipeRunDeps } from "./pipe-run.types.ts";
 
 const MODE_FLAG = "--permission-mode";
 const PROFILE_BYPASS = "--dangerously-skip-permissions";
+/** A request no other program is asked again, under the id Desktop then reuses. */
+const RECONNECT =
+  '{"type":"control_request","request_id":"m1","request":{"subtype":"mcp_reconnect","serverName":"files"}}';
 const STALL = '{"type":"assistant","marker":"stall"}';
 const SET_NATIVE =
   '{"type":"control_request","request_id":"r2","request":{"subtype":"set_model","model":"claude-fable-5-2"}}';
@@ -61,9 +64,9 @@ describe("a replaced program's answer still on its way to Desktop", () => {
       const running = runPipe(cliArgv(daemon.root, PROGRAM, args), stalled.deps);
       await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
       const [first] = host.started;
-      host.send(`${askLine("m1", "acceptEdits")}\n`);
+      host.send(`${RECONNECT}\n`);
       await untilRead(first, '"m1"');
-      // The first program's acceptance waits behind output Desktop is not taking.
+      // The first program's answer waits behind output Desktop is not taking.
       first?.say(STALL);
       await stalled.held;
       first?.say(answerLine("m1", "success"));

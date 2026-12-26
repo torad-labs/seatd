@@ -23,6 +23,8 @@ interface StartGate {
 
 interface StartGateOptions extends IntentWriter {
   readonly follow: StartFollow;
+  /** Writes Desktop a call the gate kept to rewrite. */
+  writeToDesktop(line: string): void;
   /** The launcher answered one of the program's calls itself, so Desktop never heard of it. */
   onAnsweredHere(requestId: string): void;
   /** The seat's one permission-mode watch, which the gate only reads (`pipe-mode-watch.service.ts`). */

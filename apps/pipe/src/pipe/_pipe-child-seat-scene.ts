@@ -2,7 +2,8 @@ import type { Result } from "@seatd/protocol/protocol-result";
 import type { ObservedExit } from "@seatd/protocol/verb-kill-episode";
 import type { SeatRow } from "@seatd/protocol/verb-results-roster";
 import { makeRow, parseEmittedFrames, stopTaskLine } from "./_pipe-child-seat-fixtures.ts";
-import { createChildSeatWatcher } from "./pipe-child-seats.service.ts";
+import { isPlainRecord } from "./pipe-child-seats.policy.ts";
+import { type ChildSeatClient, createChildSeatWatcher } from "./pipe-child-seats.service.ts";
 import { createStdoutRelay } from "./pipe-stdout-relay.service.ts";
 
 /*
@@ -24,6 +25,8 @@ const ENDED_BY_SIGKILL: ObservedExit = { exitCode: undefined, signal: 9 };
 
 interface Scene {
   readonly rows: { current: readonly SeatRow[] };
+  /** The launcher's line to the daemon: whether it is up, and whether it is gone for good. */
+  readonly line: { isUp: boolean; isDone: boolean };
   readonly watcher: ReturnType<typeof createChildSeatWatcher>;
   /** Asks to stop the task, and resolves once Desktop has its answer. The daemon's own comes with `answer`. */
   stop(): Promise<void>;
@@ -34,6 +37,7 @@ interface Scene {
 
 function scene(delivery?: Delivery): Scene {
   const rows: { current: readonly SeatRow[] } = { current: [live] };
+  const line = { isUp: true, isDone: false };
   const emitted: string[] = [];
   const answered = Promise.withResolvers<void>();
   const daemon = Promise.withResolvers<Delivery>();
@@ -53,17 +57,25 @@ function scene(delivery?: Delivery): Scene {
   const watcher = createChildSeatWatcher({
     source: {
       parentSeat: "parent",
-      isDone: false,
-      client: () => ({
-        listSeats: () => Promise.resolve(rows.current),
-        killEpisode: () => daemon.promise,
-      }),
+      get isDone(): boolean {
+        return line.isDone;
+      },
+      client: (): ChildSeatClient | undefined => {
+        if (!line.isUp) {
+          return undefined;
+        }
+        return {
+          listSeats: () => Promise.resolve(rows.current),
+          killEpisode: () => daemon.promise,
+        };
+      },
     },
     stdout,
     pollMs: LONG_POLL_MS,
   });
   return {
     rows,
+    line,
     watcher,
     stop: (): Promise<void> => {
       watcher.tryInterceptControl(stopTaskLine("stop", TASK));
@@ -78,6 +90,16 @@ function notifications(frames: readonly Record<string, unknown>[]): readonly Rec
   return frames.filter((frame) => frame.subtype === "task_notification" && frame.task_id === TASK);
 }
 
+/** What Desktop was told of its Stop: one word for each answer. */
+function answersOf(frames: readonly Record<string, unknown>[]): readonly unknown[] {
+  return frames.flatMap(({ type, response }) => {
+    if (type === "control_response" && isPlainRecord(response)) {
+      return [response.subtype];
+    }
+    return [];
+  });
+}
+
 function drawerOf(frames: readonly Record<string, unknown>[]): unknown {
   return frames.findLast((frame) => frame.subtype === "background_tasks_changed")?.tasks;
 }
@@ -85,4 +107,4 @@ function drawerOf(frames: readonly Record<string, unknown>[]): unknown {
 const UNREPORTED = "Seat no longer listed as running; its exit status was not reported";
 
 export type { Delivery, Scene };
-export { drawerOf, ENDED_BY_SIGKILL, exitedWith, notifications, scene, TASK, UNREPORTED };
+export { answersOf, drawerOf, ENDED_BY_SIGKILL, exitedWith, notifications, scene, TASK, UNREPORTED };

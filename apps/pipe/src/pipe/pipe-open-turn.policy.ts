@@ -36,9 +36,13 @@ interface DesktopRequest {
   readonly line?: string;
   /** Another request was still owed an answer under this id: no answer can be told to be this one's own. */
   readonly isIdShared?: boolean;
+  /** The program took a later request that sets the same thing, so this one's value is an older word. */
+  readonly isOvertaken?: boolean;
   onAccepted?(folder?: string): void;
   /** The program answered the request with an error. */
   onRefused?(): void;
+  /** The program stopped before it answered, and the one after it is asked the same. */
+  onAskedAgain?(): void;
 }
 
 /** What is done once the program answers a request of Desktop's: on success, and on an error. */
@@ -46,6 +50,8 @@ interface RequestAnswer {
   /** `folder` is the one the program says the session works in now, in its answer to a move (`set_cwd`). */
   accept(folder?: string): void;
   refuse?(): void;
+  /** The program stopped before it answered, and its answer is now the next program's to give. */
+  askedAgain?(): void;
 }
 
 type SeatLine =

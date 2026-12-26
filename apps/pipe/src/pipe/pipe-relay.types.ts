@@ -64,6 +64,8 @@ interface SwappedProgram {
   readonly isRolledBack?: boolean;
   /** Settles once the program it replaced has answered every change that is replayed: the replay waits for it. */
   readonly replayable?: Promise<void> | undefined;
+  /** The caller's requests the program it replaced stopped before answering, which this one is asked again. */
+  readonly askedAgain?: Promise<readonly string[]> | undefined;
 }
 
 type SwapResult = RelaySink | SwappedProgram | undefined;
