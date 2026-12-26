@@ -123,10 +123,10 @@ test("cleanup duties also need action coverage; ordinary requests cannot claim c
   expect(() => compileReactions("control", rules, { objective: goal })).toThrow("reserved");
 });
 
-test("reserve the full contract for every slotId, not just concurrent slots", () => {
+test("reserve the full contract for every slot, not just concurrent slots", () => {
   const plan = compileProgram(source, { ...objective, endpoint });
   const batch = {
-    version: 1,
+    version: 1 as const,
     capacity: 1,
     maxActions: 4,
     slots: [

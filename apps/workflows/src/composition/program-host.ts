@@ -40,6 +40,7 @@ function parse(payload: JsonObject): Command {
   }
   if (
     typeof payload.slotId === "string" &&
+    typeof action === "string" &&
     ["withdraw", "observe", "show", "replay", "project", "cursors"].includes(action)
   ) {
     return { ...follow(id, payload), slotId: payload.slotId };

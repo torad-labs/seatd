@@ -46,6 +46,9 @@ interface Renders {
 
 async function finish({ arrivals, completed, active }: Renders, served: string): Promise<void> {
   for await (const subject of console) {
+    if (subject === "") {
+      return;
+    }
     const gate = active.get(subject);
     const job = arrivals.find((entry) => entry.subject === subject);
     if (!(gate && job)) {
@@ -67,7 +70,6 @@ async function provide(unix: string, served: string, owner: string): Promise<voi
   const events = new Map<string, PromiseWithResolvers<Job>>();
   const server = Bun.serve({
     unix,
-    idleTimeout: 60,
     async fetch(message: Request): Promise<Response> {
       if (message.method === "GET") {
         if (message.headers.get("authorization") !== owner) {

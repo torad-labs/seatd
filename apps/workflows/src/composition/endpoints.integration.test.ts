@@ -75,7 +75,7 @@ test("the journal and replay require the original client's request and served re
   expect(journal.read(id).revision).toBe(receiptRevision);
   const closed = journal.commit(id, receiptRevision, { at: 1, input: { kind: "reduce" } });
   const history = journal.history(id);
-  expect(replay(history)).toEqual(closed);
+  expect(closed).toEqual(replay(history));
   const entries = history.entries.map((entry) => {
     if (entry.input.kind === "receipt") {
       return { ...entry, input: { ...entry.input, receipt } };
