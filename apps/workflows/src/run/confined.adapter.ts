@@ -137,6 +137,15 @@ async function negotiate(child: Runner, broker: Broker, key: string): Promise<vo
   }
 }
 
+async function outputOf(child: Runner): Promise<string> {
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let text = "";
+  for await (const bytes of child.stdout) {
+    text += decoder.decode(bytes, { stream: true });
+  }
+  return text + decoder.decode();
+}
+
 async function perform(child: Runner, broker: Broker, key: string, delivery: Delivery): Promise<Receipt> {
   const prior = broker.claim(key, delivery);
   if (prior) {
@@ -145,7 +154,7 @@ async function perform(child: Runner, broker: Broker, key: string, delivery: Del
   const { subject }: { subject: string } = JSON.parse(delivery.request.payload);
   child.stdin.write(`${JSON.stringify(subject)}\n`);
   await child.stdin.end();
-  const [output, status] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  const [output, status] = await Promise.all([outputOf(child), child.exited]);
   if (status !== 0) {
     throw new Error("Confined transformation did not complete");
   }

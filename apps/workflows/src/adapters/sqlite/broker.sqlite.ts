@@ -1,7 +1,7 @@
 import { type Endpoint, verifyReactions } from "@seatd/workflow/reactions";
+import type { Lifetime } from "../../run/lifetime.types.ts";
 import type { Admission, Cut, Receipt, Request } from "../../run/reactions.policy.ts";
 import { digest } from "../../run/values.policy.ts";
-import type { Lifetime } from "./endpoints.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 type Confinement = NonNullable<Endpoint["confinement"]>;

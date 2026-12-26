@@ -73,7 +73,7 @@ function dispatch(store: WorkflowStore, started = Date.now()): Dispatch {
 test("the module is pinned before launch but a queued cancellation permanently fences delivery", () => {
   using store = new WorkflowStore(":memory:");
   const { broker, row, journal, rows } = prepare(store);
-  expect(broker.pin(key)).toEqual(endpoint.confinement);
+  expect(endpoint.confinement).toEqual(broker.pin(key));
   expect(() => broker.pin("other")).toThrow();
   store.db.transaction(() => broker.revoke(key)).immediate();
   rows.bind(row, live, journal);

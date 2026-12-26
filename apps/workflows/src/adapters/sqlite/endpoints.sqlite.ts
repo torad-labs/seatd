@@ -1,23 +1,9 @@
-import type { ReactionPlan, Ticket } from "@seatd/workflow/reactions";
-import type { Live } from "../../run/endpoint.adapter.ts";
+import type { Lifetime, Live } from "../../run/lifetime.types.ts";
 import { Broker } from "./broker.sqlite.ts";
 import type { reactions } from "./reactions.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 type Journal = ReturnType<typeof reactions>;
-
-interface Lifetime {
-  run: string;
-  key: string;
-  plan: ReactionPlan;
-  subject: string;
-  started: number;
-  ticket?: Ticket;
-  live?: Live;
-  cancelled?: true;
-  settled?: true;
-  fault?: string;
-}
 
 /** Durable before reserve. A restart can reconcile even an unanswered launch. */
 class Endpoints {
@@ -97,4 +83,5 @@ class Endpoints {
   }
 }
 
-export { Endpoints, type Lifetime };
+export type { Lifetime } from "../../run/lifetime.types.ts";
+export { Endpoints };

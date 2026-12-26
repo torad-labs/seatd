@@ -9,6 +9,7 @@ import { active, archiveAssignment, verifyAssignment } from "./endpoint-assignme
 import { payloadOf } from "./endpoint-evidence.policy.ts";
 import { catalog, Recording, reconcile } from "./endpoint-recording.adapter.ts";
 import { changed, checkTime, type Limit } from "./endpoint-wait.adapter.ts";
+import type { Live } from "./lifetime.types.ts";
 import { command, DaemonRefusal } from "./managed.adapter.ts";
 import type { Binding, Receipt, Request } from "./reactions.policy.ts";
 import type { Checker } from "./reactions.service.ts";
@@ -18,15 +19,6 @@ interface Spec {
   readonly key: string;
   readonly endpoint: Endpoint;
   readonly deadline: number;
-}
-
-interface Live {
-  readonly binding: Binding;
-  readonly source: string;
-  readonly child: number;
-  readonly attempt: number;
-  readonly episode: string;
-  readonly seat: string;
 }
 
 const SEAT_LENGTH = 16;
@@ -280,5 +272,6 @@ async function retireEndpoint(root: string, spec: Spec, signal: AbortSignal): Pr
   }
 }
 
-export type { Live, Spec };
+export type { Live } from "./lifetime.types.ts";
+export type { Spec };
 export { endpointChecker, openEndpoint, retireEndpoint };
