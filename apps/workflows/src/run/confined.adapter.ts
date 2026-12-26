@@ -50,6 +50,7 @@ const catalog: AdapterCatalog = {
   evidenceKinds: ["protocol"],
   actions: { transform },
   facts: {
+    claimed: { type: "object", required: ["id"], properties: { id: { type: "string" } } },
     application: {
       type: "object",
       required: ["id", "receipt"],
@@ -92,14 +93,19 @@ async function adapter(): Promise<void> {
       const replies = (tail + frame.chunk).split("\n");
       tail = replies.pop() ?? "";
       for (const reply of replies) {
+        const payload: { id: string; receipt?: Receipt } = JSON.parse(reply);
+        let name = "claimed";
+        if (payload.receipt !== undefined) {
+          name = "application";
+        }
         facts.push({
           id: `output-${sequence}-${facts.length}`,
           generation,
           revision: catalog.revision,
           parents: [],
           evidence: "protocol",
-          name: "application",
-          payload: JSON.parse(reply),
+          name,
+          payload,
         });
       }
     }
@@ -151,6 +157,7 @@ async function perform(child: Runner, broker: Broker, key: string, delivery: Del
   if (prior) {
     return prior;
   }
+  await Bun.stdout.write(`${JSON.stringify({ id: delivery.id })}\n`);
   const { subject }: { subject: string } = JSON.parse(delivery.request.payload);
   child.stdin.write(`${JSON.stringify(subject)}\n`);
   await child.stdin.end();

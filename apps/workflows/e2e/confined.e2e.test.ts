@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PlainDaemon } from "../../feature-daemon/e2e/_plain-daemon.ts";
+import { readFrames } from "../src/adapters/host-files/workflow-files.adapter.ts";
 import { Broker } from "../src/adapters/sqlite/broker.sqlite.ts";
 import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
@@ -166,12 +167,21 @@ async function claimed(
   pending: Promise<unknown>,
 ): Promise<void> {
   const controller = new AbortController();
-  const path = `${daemon.place.root}/workflows.sqlite-wal`;
-  const waiting = changed(path, { ...limit(), signal: controller.signal }, () => {
-    if (state(broker, id) === "claimed") {
-      return Promise.resolve(true);
-    }
-    return Promise.resolve(undefined);
+  const { root } = daemon.place;
+  const budget = { ...limit(), signal: controller.signal };
+  using store = new WorkflowStore(`${root}/workflows.sqlite`);
+  const rows = new Endpoints(store);
+  const waiting = changed(root, budget, () => Promise.resolve(rows.read(id))).then(async (row) => {
+    const launch = await command(root, { op: "inspect", launchKey: row.key });
+    return changed(launch.directory, budget, async () => {
+      const frames = await readFrames(launch.directory, 0);
+      if (
+        frames.some(({ frame }) => frame.kind === "fact" && frame.fact === "claimed") &&
+        state(broker, id) === "claimed"
+      ) {
+        return true;
+      }
+    });
   });
   try {
     const first = await Promise.race([waiting, pending]);
