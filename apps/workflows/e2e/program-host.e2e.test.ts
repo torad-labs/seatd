@@ -6,10 +6,10 @@ import { bootPlainDaemon, plainPlace, removePlace } from "../../feature-daemon/e
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { admission } from "../src/composition/_inspection.ts";
+import { watchEndpoint } from "../src/composition/platform.ts";
 import { programHost } from "../src/composition/program-host.ts";
 import { client } from "../src/control/client.adapter.ts";
 import { exchange } from "../src/control/socket.adapter.ts";
-import { changed } from "../src/run/endpoint-wait.adapter.ts";
 import type { Request } from "../src/run/reactions.policy.ts";
 
 const LIMIT_MS = 30_000;
@@ -142,28 +142,44 @@ test("a restarted host expires a stranded claim without waiting for another clie
 const entryFile = Bun.fileURLToPath(new URL("../src/main.ts", import.meta.url));
 
 async function session(root: string, action: () => Promise<void>): Promise<void> {
+  // The root is stable throughout startup. Subscribe once before spawning: re-subscribing on
+  // every write can pick up a transient SQLite WAL just as the service removes it.
+  using resources = new DisposableStack();
+  const ready = Promise.withResolvers<void>();
+  function onChange(error?: unknown): void {
+    if (error !== undefined) {
+      ready.reject(error);
+      return;
+    }
+    void Bun.file(`${root}/workflows.sock`)
+      .stat()
+      .then(
+        (entry) => {
+          if (entry.isSocket()) {
+            ready.resolve();
+          }
+        },
+        (fault: unknown) => {
+          if (!isMissingFile(fault)) {
+            ready.reject(fault);
+          }
+        },
+      );
+  }
+  resources.defer(watchEndpoint(root, onChange));
   const child = Bun.spawn([process.execPath, entryFile, "--programs"], {
     env: Object.fromEntries([["SEATD_ROOT", root]]),
     stdin: "ignore",
     stdout: "ignore",
     stderr: "inherit",
   });
-  const controller = new AbortController();
-  const limit = { deadline: Date.now() + LIMIT_MS, signal: controller.signal };
   try {
-    void child.exited.then(
-      () => controller.abort(new Error("Program writer exited")),
-      (error: unknown) => controller.abort(error),
-    );
-    await changed(root, limit, async () => {
-      try {
-        return (await Bun.file(`${root}/workflows.sock`).stat()).isSocket();
-      } catch (error) {
-        if (!isMissingFile(error)) {
-          throw error;
-        }
-      }
-    });
+    const timer = setTimeout(() => ready.reject(new Error("Program socket deadline elapsed")), LIMIT_MS);
+    resources.defer(() => clearTimeout(timer));
+    void child.exited.then(() => ready.reject(new Error("Program writer exited")), ready.reject);
+    onChange();
+    await ready.promise;
+    resources.dispose();
     await action();
   } finally {
     child.kill();
