@@ -642,7 +642,8 @@ request is answered with a bare allow. So `agy`'s call is held while the hooks r
 follows is forwarded with the same tool-use id and Desktop's arguments (`acp-desktop-grants.service.ts`).
 A deny is told to `agy` in Desktop's words, an ask draws the card whatever an allow rule says, and
 otherwise the rules and the mode decide. A call that reaches the bridge with no leave waiting is checked
-there (`acp-desktop-approval.service.ts`). A check ends with the call it is for: when the turn is stopped, or
+there (`acp-desktop-approval.service.ts`). One whose leave a Stop took back is refused, in a turn or between two.
+A check ends with the call it is for: when the turn is stopped, the caller hangs up, or
 `agy` or the session goes, the call is refused and Desktop is told to drop the check, so a late answer runs
 nothing. The end of a turn ends no check of a subagent's call, which works on past it. A hook that does not
 answer in the time Desktop gave it counts as failed, which refuses the call only where Desktop registered it

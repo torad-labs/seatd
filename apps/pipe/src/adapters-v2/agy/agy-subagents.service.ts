@@ -24,6 +24,20 @@ class AgySubagents {
     return true;
   }
 
+  /** `agy` tells no result of a subagent's call: that it takes its next step, or ended, says its calls are over. */
+  callsOver(conversation: string): void {
+    this.asks.tell({ kind: "calls_over", subagent: conversation });
+  }
+
+  /** The process ended, and every subagent with it. */
+  lost(): void {
+    for (const conversation of this.running) {
+      this.callsOver(conversation);
+    }
+    this.running.clear();
+    this.stopping.clear();
+  }
+
   /** How the subagent ended, when it is over with this hook, or that it is about to tell the conversation something. */
   hook(run: AgyHookRun): "done" | "stopped" | "reported" | undefined {
     const { conversation } = run;

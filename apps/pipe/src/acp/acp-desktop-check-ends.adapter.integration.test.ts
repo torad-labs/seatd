@@ -21,8 +21,8 @@ import { START_SESSION } from "./acp-launch-rules.policy.ts";
 
 /*
  * What becomes of a call while Desktop still checks it, or between the turn it was asked in and the call itself: one
- * whose turn was stopped, or whose `agy` is gone, never runs, and Desktop is told to drop the check; one that goes on
- * is asked about once.
+ * whose turn was stopped, whose caller hung up, or whose `agy` is gone, never runs, and Desktop is told to drop the
+ * check; one that goes on is asked about once.
  */
 
 const REFUSED = { result: { isError: true } };
@@ -60,6 +60,21 @@ async function forwardCall(
   return { forwarded, told: await calling };
 }
 
+/** A subagent asks leave to start the session, as its call `id`. */
+function askFromSubagent(world: ApprovalWorld, id: string): void {
+  const rawInput = wireObject([
+    ["ServerName", SERVER],
+    ["ToolName", "start_session"],
+    ["Arguments", INPUT],
+  ]);
+  world.agy.emit({
+    kind: "ask",
+    id,
+    call: { toolCallId: id, name: "call_mcp_tool", rawInput },
+    subagent: SUBAGENT,
+  });
+}
+
 test("a Stop while Desktop checks a call at the bridge refuses it, and a late answer runs nothing", async () => {
   const world = await openWorld({ hook: "silent" });
   try {
@@ -86,6 +101,38 @@ test("a call that reaches the bridge after the Stop is refused, and Desktop is a
     await waitUntil(() => world.agy.calls.some((call) => call.method === "stop"));
     expect(await world.call()).toMatchObject(REFUSED);
     expect(requests(world.emitted, "hook_callback")).toHaveLength(1);
+    expect(requests(world.emitted, "mcp_message")).toHaveLength(0);
+  } finally {
+    await world.close();
+  }
+});
+
+test("a call given leave between turns is refused when it comes after a Stop, and Desktop is asked nothing", async () => {
+  const world = await openWorld({ hook: () => ({}) });
+  try {
+    await endTurn(world);
+    askAcpStart(world);
+    await waitUntil(() => world.driverAnswer() !== undefined);
+    expect(world.driverAnswer()).toEqual({ id: "start-place", decision: "allow" });
+    world.stdin.push(controlLine("stop", { subtype: "interrupt" }));
+    await waitUntil(() => world.agy.calls.some((call) => call.method === "stop"));
+    expect(await world.call()).toMatchObject(REFUSED);
+    expect(requests(world.emitted, "hook_callback")).toHaveLength(1);
+    expect(requests(world.emitted, "mcp_message")).toHaveLength(0);
+  } finally {
+    await world.close();
+  }
+});
+
+test("a caller that hangs up while Desktop checks its call ends the check", async () => {
+  const world = await openWorld({ hook: "silent" });
+  try {
+    const caller = new AbortController();
+    const calling = world.call(INPUT, { signal: caller.signal }).catch((error: unknown) => error);
+    const check = await checkOf(world);
+    caller.abort();
+    expect(await calling).toBeInstanceOf(Error);
+    await waitUntil(() => isDropped(world, check), "Desktop told to drop the check");
     expect(requests(world.emitted, "mcp_message")).toHaveLength(0);
   } finally {
     await world.close();
@@ -145,17 +192,7 @@ test("a call agy makes between turns is asked about once, and goes on under the 
 test("a subagent's call still being checked as the turn ends runs once Desktop answers, checked once", async () => {
   const world = await openWorld({ hook: "silent" });
   try {
-    const call = wireObject([
-      ["ServerName", SERVER],
-      ["ToolName", "start_session"],
-      ["Arguments", INPUT],
-    ]);
-    world.agy.emit({
-      kind: "ask",
-      id: "subagent-call",
-      call: { toolCallId: "subagent-call", name: "call_mcp_tool", rawInput: call },
-      subagent: SUBAGENT,
-    });
+    askFromSubagent(world, "subagent-call");
     const check = await checkOf(world);
     await endTurn(world);
     expect(world.driverAnswer()).toBeUndefined();
@@ -166,6 +203,23 @@ test("a subagent's call still being checked as the turn ends runs once Desktop a
     expect(told).toMatchObject({ result: OK_RESULT });
     expect(callMetaOf(forwarded)).toEqual({ "claudecode/toolUseId": toolUseIdOf(check) });
     expect(requests(world.emitted, "hook_callback")).toHaveLength(1);
+  } finally {
+    await world.close();
+  }
+});
+
+test("a leave a subagent went on without using does not have its next identical call asked about twice", async () => {
+  const world = await openWorld({ hook: () => ({}) });
+  try {
+    askFromSubagent(world, "unused");
+    await waitUntil(() => world.driverAnswerCount() === 1);
+    world.agy.emit({ kind: "calls_over", subagent: SUBAGENT });
+    askFromSubagent(world, "used");
+    await waitUntil(() => world.driverAnswerCount() === 2);
+    const { forwarded, told } = await forwardCall(world);
+    expect(told).toMatchObject({ result: OK_RESULT });
+    expect(callMetaOf(forwarded)).toEqual({ "claudecode/toolUseId": "used" });
+    expect(requests(world.emitted, "hook_callback")).toHaveLength(2);
   } finally {
     await world.close();
   }

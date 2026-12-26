@@ -82,7 +82,9 @@ type AgyNews =
   /** `agy` waits for the person's answer to the questions of the call (`reply`, `refuse`). */
   | { readonly kind: "question"; readonly id: string; readonly call: JsonRecord }
   /** `agy` waits for no answer to that `ask` or `question` any more. */
-  | { readonly kind: "withdrawn"; readonly id: string };
+  | { readonly kind: "withdrawn"; readonly id: string }
+  /** Every call the subagent made is over: it goes on to its next step, or ended. */
+  | { readonly kind: "calls_over"; readonly subagent: string };
 
 interface AgyConnection {
   open(opening: AgyOpening): Promise<AgyOpened>;

@@ -26,9 +26,9 @@ type PermissionCard = Extract<PendingPermission, { readonly kind: "permission" }
 
 /** Banks the approval of a call to a tool Desktop serves for the MCP call that follows (`acp-desktop-grants.service.ts`). */
 function bankGrant(state: AcpSessionState, pending: PermissionCard, input: JsonRecord | undefined): void {
-  const { desktopCallKey: callKey, callId, toolUseId, isSubagents } = pending;
+  const { desktopCallKey: callKey, callId, toolUseId, subagent } = pending;
   if (callKey !== undefined) {
-    state.desktopGrants.bank({ callKey, toolUseId, callId, input, isSubagents });
+    state.desktopGrants.bank({ callKey, toolUseId, callId, input, subagent });
   }
 }
 
@@ -68,7 +68,7 @@ function settlePermission(state: AcpSessionState, pending: PermissionCard, outco
     }
     state.live?.connection.refuse(pending.callId, reason);
   }
-  if (pending.isSubagents) {
+  if (pending.subagent !== undefined) {
     endSubagentCall(state, pending, isAllowed);
   }
   return isAllowed;

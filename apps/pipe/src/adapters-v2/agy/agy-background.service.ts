@@ -96,12 +96,14 @@ class AgyBackground {
     this.#held = undefined;
     this.#unread = [];
     this.running.clear();
-    this.subagents.running.clear();
-    this.subagents.stopping.clear();
+    this.subagents.lost();
   }
 
   /** A hook that a subagent runs. */
   hook(run: AgyHookRun): void {
+    if (run.event === "PreInvocation" || run.event === "Stop") {
+      this.subagents.callsOver(run.conversation);
+    }
     const ending = this.subagents.hook(run);
     if (ending === "stopped") {
       this.options.output.stopped(run.conversation, SUBAGENT_STOPPED);

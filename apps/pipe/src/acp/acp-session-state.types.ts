@@ -27,8 +27,8 @@ type PendingPermission =
       readonly kind: "permission";
       /** `agy`'s id for the call the card asks about, by which it is answered. */
       readonly callId: string;
-      /** The call is a subagent's: the parent's conversation never tells its result. */
-      readonly isSubagents: boolean;
+      /** The subagent whose call it is: the parent's conversation never tells its result. None for the session's own. */
+      readonly subagent: string | undefined;
       readonly inputKey: string;
       readonly toolUseId: string;
       /** The call as its MCP call will be known (`desktopCallKey`), when it is one of a tool Desktop serves. */
