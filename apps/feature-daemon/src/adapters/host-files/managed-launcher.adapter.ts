@@ -242,7 +242,7 @@ function start(
 }
 function admissionOf(
   record: Registration,
-  child: Bun.Subprocess<"pipe", "ignore", "inherit">,
+  child: Bun.Subprocess<"pipe", "ignore", Bun.BunFile>,
 ): ReturnType<ManagedIo["start"]> {
   // Scoped launchers wait for an explicit admission on this inherited pipe. EOF alone never releases a program.
   if (record.request.scoped === true) {

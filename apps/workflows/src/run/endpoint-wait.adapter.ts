@@ -17,10 +17,11 @@ async function changed<T>(directory: string, limit: Limit, read: () => Promise<T
   checkTime(limit);
   let wake = Promise.withResolvers<void>();
   let failure: unknown;
-  const stop = watchEndpoint(directory, (error) => {
+  function notify(error?: unknown): void {
     failure ??= error;
     wake.resolve();
-  });
+  }
+  let stop = watchEndpoint(directory, notify);
   const resume = (): void => wake.resolve();
   const timer = setTimeout(resume, limit.deadline - Date.now());
   limit.signal.addEventListener("abort", resume);
@@ -36,6 +37,8 @@ async function changed<T>(directory: string, limit: Limit, read: () => Promise<T
       return value;
     }
     await wake.promise;
+    stop();
+    stop = watchEndpoint(directory, notify);
     wake = Promise.withResolvers<void>();
     return await next();
   }

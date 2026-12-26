@@ -77,7 +77,7 @@ test(
       const plan = compileProgram(edition, objective);
       const credentials = { id: "morning", token: daemon.token };
       const start = { ...credentials, action: "run", plan, objective, subject: "Local news" };
-      let original: unknown;
+      let original: Awaited<ReturnType<typeof exchange>>;
       {
         using store = new WorkflowStore(database);
         using _host = programHost(store, root, { failed });

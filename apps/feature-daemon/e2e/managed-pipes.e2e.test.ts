@@ -63,7 +63,7 @@ test(
     expect(unwrap(await managed(first.host, child)).isAllowed).toBe(false);
     expect(origin.binding).toEqual({
       launch: lineage.launch,
-      realm: lineage.realm,
+      realm: { ...lineage.realm },
       child: lineage.child,
       generation: origin.generation,
     });

@@ -158,7 +158,7 @@ test(
     await settle(host, row.episode);
     await applied(host, row, first.key);
     const entries = await Bun.file(ledger).text();
-    expect(entries.split("\n").map((line): unknown => JSON.parse(line))).toEqual(changes);
+    expect(entries.split("\n").map((line): unknown => JSON.parse(line))).toEqual([...changes]);
   },
   DEADLINE,
 );
