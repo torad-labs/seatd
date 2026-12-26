@@ -5,7 +5,7 @@ import {
 } from "@seatd/holder-protocol/holder-protocol";
 
 import { CONTROL_TAG_BYTES } from "@seatd/host/control-channel";
-import type { Session } from "./holder-session-state.ts";
+import type { Logger } from "#kernel/logger.port.ts";
 
 /*
  * How much may wait for a holder's socket (20-terminal-holder.md section 4), so a holder that is not reading holds up
@@ -46,7 +46,13 @@ function isOverLimit(
   return unsentBytes > 0 && projected > MAX_UNSENT_BYTES;
 }
 
-function warnBacklog(session: Session, byteLength: number): void {
+interface Backlog {
+  readonly logger: Logger;
+  readonly unsent: readonly Uint8Array[];
+  readonly unsentBytes: number;
+  isBacklogWarned: boolean;
+}
+function warnBacklog(session: Backlog, byteLength: number): void {
   if (session.isBacklogWarned) {
     return;
   }
@@ -59,7 +65,7 @@ function warnBacklog(session: Session, byteLength: number): void {
   });
 }
 
-function proofLength(session: Session): number {
+function proofLength(session: { readonly controller?: unknown }): number {
   if (session.controller === undefined) {
     return 0;
   }
