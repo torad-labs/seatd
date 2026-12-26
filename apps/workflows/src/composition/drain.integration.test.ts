@@ -6,7 +6,7 @@ import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { running } from "../run/_fixtures.ts";
 import { fail, fence, settle } from "../run/advance.machine.ts";
 import type { Graph } from "../run/graph.types.ts";
-import { copyForDrain } from "./drain.service.ts";
+import { copyForDrain } from "./drain.ts";
 
 function finishCleanup(graph: Graph): void {
   const [effect] = graph.effects;
