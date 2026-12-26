@@ -77,6 +77,8 @@ type FakeAgyCue =
     }
   /** The subagent takes its next step, or says once more that it ended. */
   | { readonly cue: "subagentStep"; readonly conversation: string }
+  /** `agy`'s own tool killed the subagent: it takes no step again, and runs no hook of its end. */
+  | { readonly cue: "subagentKilled"; readonly conversation: string }
   /** Its backend drops the call it makes, so that it gives the turn up and ends. */
   | { readonly cue: "giveUp"; readonly message: string; readonly canRetry: boolean }
   | { readonly cue: "exit"; readonly code: number };

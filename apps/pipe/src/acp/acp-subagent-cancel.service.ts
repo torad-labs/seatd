@@ -12,8 +12,8 @@ import { completeTrackedTask, type ExternalTaskCompletion } from "./acp-turn-tas
  * - `stopped`: the driver confirmed the subagent's end;
  * - `pending`: no end was confirmed when the deadline came or the drawer closed;
  * - `unsent`: `agy` runs no subagent in that conversation, so it was told nothing;
- * - `gone`: the subagent's row had ended before the stop was made. Only `stopped` is a success. The row's end, when
- *   the driver confirms it after its stop was answered, is the row's own (`lateEnd`).
+ * - `gone`: the subagent's row had ended before the stop was made. The row's end, when the driver confirms it after
+ *   the wait, is the row's own (`lateEnd`).
  *
  * From the moment a stop is made of a subagent, only the driver ends its row: the end of its spawn's own call, or
  * `agy`'s own kill of it. `agy` writes a subagent's report to the parent's transcript when the subagent has finished
@@ -22,7 +22,7 @@ import { completeTrackedTask, type ExternalTaskCompletion } from "./acp-turn-tas
  * on the row hold it to that. A stop `agy` was told nothing of leaves none.
  */
 
-/** What a stop that had a conversation to end came to, as `acp-session-stop.policy.ts` answers Desktop for it. */
+/** What a stop that had a conversation to end came to within its wait. */
 type SubagentCancelOutcome = "stopped" | "pending" | "unsent" | "gone";
 
 interface SubagentCancelled {

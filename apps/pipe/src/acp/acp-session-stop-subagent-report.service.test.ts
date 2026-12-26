@@ -58,14 +58,14 @@ test("contradictory reports after a cancel remain progress until ACP confirms th
   }
 });
 
-test("a report read before any stop is made still ends the row as agy marked it, and a stop then finds nothing running", async () => {
+test("a report read before any stop is made still ends the row as agy marked it, and a stop then closes it", async () => {
   const scene = await namedSubagent(UNTIL_TOLD_MS);
   try {
     scene.report("completed");
     expect(scene.ends()).toEqual(["completed"]);
 
     scene.press("stop-1");
-    expect(await replyTo(scene, "stop-1")).toMatchObject({ subtype: "error" });
+    expect(await replyTo(scene, "stop-1")).toMatchObject({ subtype: "success" });
     expect(scene.cancels()).toEqual([]);
     expect(scene.ends()).toEqual(["completed"]);
   } finally {

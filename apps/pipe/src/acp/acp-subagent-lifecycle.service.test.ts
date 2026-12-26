@@ -9,7 +9,7 @@ import {
 } from "./_acp-fake.ts";
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeSubagentWatch, type FakeSubagentControl } from "./_acp-fake-stores.ts";
-import { STOP_NOT_CONFIRMED, UNCONFIRMED_AT_ONCE_MS } from "./_acp-stop-connection-scene.ts";
+import { UNCONFIRMED_AT_ONCE_MS } from "./_acp-stop-connection-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type {
   AgentAnswer,
@@ -279,7 +279,7 @@ test("N3/N4/N6/N7: requests cancellation only for the bound subagent, overrides 
   ]);
   expect(taskNotificationsFor(harness.emitted, "sub-out")).toHaveLength(0);
   expect(findControlReply(harness.emitted, "stop-sub")).toMatchObject({
-    response: { subtype: "error", error: STOP_NOT_CONFIRMED },
+    response: { subtype: "success" },
   });
   const cancels = agy.calls.filter((call) => call.method === "stopSubagent");
   expect(cancels.map((call) => call.params.sessionId)).toEqual([SUB_CONV_A]);

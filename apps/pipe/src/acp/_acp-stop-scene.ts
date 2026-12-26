@@ -145,12 +145,17 @@ async function turnEnd(session: Session, before: number): Promise<void> {
   });
 }
 
-/** `agy` says `text` and ends the prompt it holds; Desktop is told the turn ended. */
-async function answer(session: Session, text: string): Promise<void> {
-  const before = resultsIn(session.world.frames);
+/** `agy` says `text` and is done, unless its hook has it go on. */
+async function endsTurn(session: Session, text: string): Promise<void> {
   const agy = await session.world.agy();
   await agy.cue({ cue: "say", text });
   await agy.cue({ cue: "endTurn" });
+}
+
+/** `agy` says `text` and ends the prompt it holds; Desktop is told the turn ended. */
+async function answer(session: Session, text: string): Promise<void> {
+  const before = resultsIn(session.world.frames);
+  await endsTurn(session, text);
   await turnEnd(session, before);
 }
 
@@ -288,6 +293,7 @@ export {
   closeSession,
   control,
   conversationOf,
+  endsTurn,
   held,
   heldPromptsOf,
   inSession,

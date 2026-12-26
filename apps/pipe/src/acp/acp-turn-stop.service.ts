@@ -249,6 +249,8 @@ interface DrawerTaskMethods {
   taskEnds(taskId: string): Promise<boolean>;
   /** The task's command was signalled and not seen to end: it stays running until an end is reported. */
   noteStopPending(taskId: string): void;
+  /** What the row of a task is called, by the task's own name or a subagent's conversation. */
+  descriptionOf(name: string): string | undefined;
   endStoppedTask(taskId: string): void;
   /**
    * Makes a stop of a subagent and waits, up to a deadline, for the driver to confirm the subagent's end. Success is
@@ -291,6 +293,8 @@ function taskMethodsOf(state: DrawerState): DrawerTaskMethods {
     workOfRow: (rowId: string) => lifecycleOfRow(state, rowId),
     taskEnds: (taskId: string): Promise<boolean> => taskEnds(state, taskId),
     noteStopPending: (taskId: string): void => noteStopPending(state, taskId),
+    descriptionOf: (name: string): string | undefined =>
+      state.trackedTasks.get(resolveTrackedTaskId(state, name) ?? "")?.description,
     endStoppedTask: (taskId: string): void => endStoppedTask(state, taskId),
     cancelSubagent: (taskId: string, cancel: SubagentCancelRequest): Promise<SubagentCancelled> =>
       cancelSubagent(state, taskId, {

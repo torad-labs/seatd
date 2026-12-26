@@ -10,14 +10,12 @@ import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.p
  * (`stopped`); the stop was made and the task's end has not been seen yet, so it will be reported when it is
  * (`requested`); there is no such running task (`gone`); or nothing was done to the task, with the reason
  * (`refused`). Desktop ends the row the moment a Stop is answered with success and reads nothing else of the answer
- * (Desktop 19.9903.1), so every success reads `stopped`, whatever its message says: "made, not yet ended" can be
- * told only as an error, and an error is plain when it carries no code (`isPlainError`), which Desktop takes for
- * "try again", not for "Stop is not supported here".
+ * (Desktop 19.9903.1), so every success reads `stopped`, whatever its message says. A subagent's Stop that is still
+ * being carried out is a success too, and its row is listed again at once.
  *
  * The wording is the Stop core's own (`acp-session-stop.service.ts`), one line an outcome:
  * - success, sent only once every process of the command was seen to have ended: `stopped`;
- * - "…was sent SIGTERM and has not exited yet, so it stays listed until it ends…" (pending), and of a subagent
- *   "…cancellation was requested and agy has not confirmed its end yet…": `requested`;
+ * - "…was asked to end and has not exited yet…" (pending): `requested`;
  * - "…the command is no longer running" (none, verified absent) and "no running task …": `gone`;
  * - "…could not verify which processes are this command's, so nothing was stopped" (unverified): `refused`, and
  *   `isUnverified` tells it from the other refusals ("could not identify this command's launch", "more than one
@@ -99,12 +97,6 @@ function endAfter(reply: StopReply, own: string): string {
 /** Whether Desktop's control request was answered with leave, not with an error. */
 function isSuccess(reply: JsonRecord | undefined): boolean {
   return stringField(recordField(reply, "response"), "subtype") === "success";
-}
-
-/** Whether the answer is an error with no code: one Desktop reads as "not now", not as "never for this kind". */
-function isPlainError(reply: JsonRecord | undefined): boolean {
-  const response = recordField(reply, "response");
-  return stringField(response, "subtype") === "error" && response?.error_code === undefined;
 }
 
 /** Why nothing was done to the task, when the reply says so; nothing, when the Stop was made. */
@@ -228,7 +220,6 @@ export {
   endsFrom,
   endsOf,
   isEndOf,
-  isPlainError,
   isRowShown,
   isSuccess,
   isUnresolvedWord,

@@ -3,8 +3,8 @@ import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { type StopVerdict, stopDiagnosticOf, stopReplyOf } from "./acp-session-stop.policy.ts";
 
 /*
- * What Desktop is told of a `stop_task`. Desktop ends the row on success and leaves it running on an error, so the
- * kind of reply is the whole of what a person sees; `unsupported_request` tells any client that asking again cannot
+ * What Desktop is told of a `stop_task`. Desktop ends the row on success and on an error says that the stop failed, so
+ * the kind of reply is the whole of what a person sees; `unsupported_request` tells any client that asking again cannot
  * help, and only a command another session holds is answered so.
  */
 
@@ -14,6 +14,14 @@ const ENDED: readonly StopVerdict[] = [
   { owner: "owned_schedule", outcome: "stopped" },
   { owner: "native_schedule", outcome: "stopped" },
   { owner: "workflow", outcome: "stopped" },
+];
+
+/** A subagent's stop is carried out however far it got, or the person is asked: nothing of it failed. */
+const CARRIED_OUT: readonly StopVerdict[] = [
+  { owner: "subagent", outcome: "pending" },
+  { owner: "subagent", outcome: "waiting" },
+  { owner: "subagent", outcome: "asked" },
+  { owner: "subagent", outcome: "gone" },
 ];
 
 /** What a stop that ended nothing must never be taken to say. */
@@ -37,16 +45,13 @@ const NOT_NOW: readonly StopVerdict[] = [
   { owner: "command", outcome: "interrupted" },
   { owner: "native_schedule", outcome: "asked" },
   { owner: "workflow", outcome: "asked" },
-  { owner: "subagent", outcome: "waiting" },
-  { owner: "subagent", outcome: "unsent" },
-  { owner: "subagent", outcome: "gone" },
   { owner: "none", outcome: "not_found" },
   { owner: "none", outcome: "malformed" },
   { owner: "none", outcome: "unread" },
 ];
 
-test("only a confirmed stop lets Desktop end the row", () => {
-  for (const verdict of ENDED) {
+test("a confirmed stop is a success, and so is a subagent's that is being carried out", () => {
+  for (const verdict of [...ENDED, ...CARRIED_OUT]) {
     const reply = stopReplyOf("stop-1", verdict, "task-1");
     expect(reply.kind, verdict.owner).toBe("ok");
     expect(reply.frame, verdict.owner).toEqual({
@@ -80,32 +85,22 @@ test("only a command another session holds is refused for good; every refusal na
   }
 });
 
-test("a pending stop says what was asked, of the command or of agy, without claiming an end", () => {
+test("a pending stop of a command says what was asked, without claiming an end", () => {
   const pending =
     "the command was asked to end and has not exited yet; press Stop again to choose what happens to it";
-  const rows: readonly [StopVerdict, string][] = [
-    [{ owner: "command", outcome: "pending" }, pending],
-    [
-      { owner: "subagent", outcome: "pending" },
-      "the subagent's cancellation was requested and agy has not confirmed its end yet, so it stays listed until it ends",
-    ],
-  ];
-  for (const [verdict, words] of rows) {
-    const label = JSON.stringify(verdict);
-    const reply = stopReplyOf("stop-1", verdict, "task-1");
-    expect(reply, label).toStrictEqual({
-      kind: "error",
-      frame: {
-        type: "control_response",
-        response: {
-          subtype: "error",
-          error: `stop_task: ${words}`,
-          ...wireObject([["request_id", "stop-1"]]),
-        },
+  const reply = stopReplyOf("stop-1", { owner: "command", outcome: "pending" }, "task-1");
+  expect(reply).toStrictEqual({
+    kind: "error",
+    frame: {
+      type: "control_response",
+      response: {
+        subtype: "error",
+        error: `stop_task: ${pending}`,
+        ...wireObject([["request_id", "stop-1"]]),
       },
-    });
-    expect(stringField(recordField(reply.frame, "response"), "error"), label).not.toMatch(NOTHING_DONE);
-  }
+    },
+  });
+  expect(stringField(recordField(reply.frame, "response"), "error")).not.toMatch(NOTHING_DONE);
 });
 
 test("the refusal names the actual task and only the outcome known to its owner", () => {

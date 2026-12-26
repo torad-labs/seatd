@@ -1,4 +1,5 @@
 import type { WakeupTranscriptStep } from "../../acp/acp.types.ts";
+import type { SubagentPlace } from "../../acp/agy-connection.types.ts";
 import { AgyBackground, type AgyBackgroundOptions } from "./agy-background.service.ts";
 import {
   ENDED_WITH_AGY,
@@ -6,6 +7,7 @@ import {
   PERSON_ACTED,
   READS_ON,
   stillRunningOf,
+  stoppedByPersonOf,
   WORD_CAME,
 } from "./agy-hand-over-words.policy.ts";
 import { GOES_ON } from "./agy-hook-answers.policy.ts";
@@ -13,6 +15,7 @@ import type { AgyHookRun, AgyLine, AgyMessage, AgyPipeDeps, AgyProgram } from ".
 import type { AgyIntake } from "./agy-pipe-intake.service.ts";
 import type { AgyRunner } from "./agy-pipe-runner.service.ts";
 import type { AgyTurn } from "./agy-pipe-turn.service.ts";
+import { SUBAGENT_STOPPED } from "./agy-subagents.service.ts";
 import { type AgyWord, isWordOf } from "./agy-words.policy.ts";
 
 /*
@@ -24,16 +27,22 @@ import { type AgyWord, isWordOf } from "./agy-words.policy.ts";
  * its next model call (agy 1.6.4). That folder is looked in for as long as a process is parked, and `agy` is woken for
  * a word only once it lies there. A parked process with nothing left to run is killed some looks later, when its last
  * word is written: asked to end, it would write in a conversation that is another's by now.
+ *
+ * `agy` ends no subagent from outside but with its process, which takes all it runs along: a Stop of a subagent ends
+ * the process at once when that runs nothing else, and otherwise has the subagent end at its next step.
  */
 
 const QUIET_LOOKS = 10;
 
-interface AgyHandOverOptions extends Pick<AgyPipeDeps, "unreadWords" | "nextLook" | "onLost" | "log"> {
+interface AgyHandOverOptions
+  extends Pick<AgyPipeDeps, "unreadWords" | "nextLook" | "stopCommands" | "onLost" | "log"> {
   readonly runner: AgyRunner;
   readonly turn: AgyTurn;
   readonly intake: AgyIntake;
   readonly background: AgyBackgroundOptions;
   take(next: () => Promise<void>): void;
+  /** Ends the newest process with all it runs. The conversation goes on in the next one. */
+  endProcess(): Promise<void>;
 }
 
 interface Parked {
@@ -249,8 +258,61 @@ class AgyHandOver {
     return true;
   }
 
+  /** Where the subagent runs; nothing when none runs by that name. */
+  placeOf(conversation: string): SubagentPlace | undefined {
+    const parked = this.parkedOf(conversation);
+    const background = parked ?? this.current;
+    if (!background.subagents.running.has(conversation)) {
+      return undefined;
+    }
+    return {
+      beside: background.names().filter((name) => name !== conversation),
+      isInTurn: parked === undefined && !background.isHolding(),
+      isParked: parked !== undefined,
+    };
+  }
+
   stopSubagent(conversation: string): boolean {
-    return (this.parkedOf(conversation) ?? this.current).subagents.stop(conversation);
+    const place = this.placeOf(conversation);
+    const isRunning = (this.parkedOf(conversation) ?? this.current).subagents.stop(conversation);
+    if (place?.beside.length === 0 && !place.isInTurn) {
+      this.endWithProcess(conversation, (): void => undefined);
+    }
+    return isRunning;
+  }
+
+  /** Ends the process that runs the subagent with all it runs; `ended` is told each command seen to have ended. */
+  endWithProcess(conversation: string, ended: (task: string) => void): void {
+    const { background: edges, intake, turn, log } = this.options;
+    const background = this.parkedOf(conversation) ?? this.current;
+    const others = background.names().filter((name) => name !== conversation);
+    const commands = [...background.running].flatMap(([step, task]) => {
+      const call = edges.output.calls.get(step);
+      if (call === undefined) {
+        return [];
+      }
+      return [{ call, task }];
+    });
+    for (const subagent of background.subagents.running) {
+      edges.asks.refuseOf(subagent, SUBAGENT_STOPPED);
+      edges.output.stopped(subagent, SUBAGENT_STOPPED);
+    }
+    this.options.stopCommands(commands.map(({ call }) => call));
+    intake.tell({ text: stoppedByPersonOf(conversation, others) });
+    const program = [...this.parked].find(([, parked]) => parked.background === background)?.[0];
+    if (program === undefined) {
+      turn.follow(this.options.endProcess());
+    } else {
+      this.parked.delete(program);
+      program.kill();
+    }
+    for (const { call, task } of commands) {
+      edges.commandEnds(call).then((hasEnded): void => {
+        if (hasEnded) {
+          ended(task);
+        }
+      }, log);
+    }
   }
 
   /** A parked process that ended by itself took its subagents with it, and maybe its commands. */

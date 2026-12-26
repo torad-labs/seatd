@@ -1,18 +1,16 @@
 import { toldOf, unaskedFaults } from "./_acp-stop-claims.ts";
 import { startJob } from "./_acp-stop-commands.ts";
-import { isPlainError, isSuccess, listsFrom, replyTo, type StopReply } from "./_acp-stop-frames.ts";
+import { listsFrom } from "./_acp-stop-frames.ts";
 import { notingCommand } from "./_acp-stop-jobs.ts";
-import { agyState, control, type Session, type Started, stopReply } from "./_acp-stop-scene.ts";
+import { agyState, type Session, type Started } from "./_acp-stop-scene.ts";
 import { cancelsOf, spawnSubagent, subagentSteps } from "./_acp-stop-session-scene.ts";
-import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord } from "./acp-json.policy.ts";
 
 /*
  * Stop of a subagent's row, as a product test drives it (`acp-stop-product-subagent.integration.test.ts`). A subagent
  * learns that it is to go no further at its next step, and only then has it ended. The stand-in runs one that goes on
  * by itself, and tells its end twice, or one that takes no step until the test cues it (`_acp-fake-agy-subagents.ts`).
- * Desktop ends a row the moment its Stop is answered with success, so the answer is held to what `agy` had told by
- * then, and the rest of the session's work, another subagent and a command, to having been left alone.
+ * The rest of the session's work, another subagent and a command, is held to having been left alone.
  */
 
 const REVIEWER = "22222222-2222-4222-8222-222222222222";
@@ -41,12 +39,6 @@ interface Crew {
   readonly job: Started;
   /** Where Desktop's frames stood before any Stop was pressed. */
   readonly from: number;
-}
-
-/** A Stop pressed on a subagent while `agy` has told nothing of its end. */
-interface UnconfirmedStop {
-  readonly crew: Crew;
-  readonly requestId: string;
 }
 
 /** `agy` starts a subagent in a conversation of its own. */
@@ -120,55 +112,5 @@ async function bystanderFaults(session: Session, crew: Crew): Promise<readonly s
   return faults;
 }
 
-/** What is wrong in the answer itself, given while `agy` had told nothing of the subagent's end. */
-function answerFaults(
-  name: string,
-  answered: { readonly frame: JsonRecord; readonly reply: StopReply },
-): string[] {
-  const { frame, reply } = answered;
-  if (isSuccess(frame)) {
-    return [`${name}'s Stop was answered with success while agy had told nothing of its end`];
-  }
-  if (reply.kind === "gone") {
-    return [`${name}'s Stop was answered as no longer running while it ran: ${reply.said}`];
-  }
-  if (!isPlainError(frame)) {
-    return [`${name}'s Stop was refused with a code, as though it could never be stopped`];
-  }
-  return [];
-}
-
-/**
- * Names what is wrong in how a Stop was answered while `agy` had told nothing of the subagent's end. It is refused
- * with a plain error, never answered with success or as gone; the row is told no end, is in every list Desktop was
- * sent since Stop was first pressed, and is listed again after the refusal, which is how Desktop learns it still
- * runs.
- */
-async function unconfirmedFaults(session: Session, pressed: UnconfirmedStop): Promise<readonly string[]> {
-  const { target } = pressed.crew;
-  const { frames } = session.world;
-  const reply = await stopReply(session, pressed.requestId);
-  // A second control is answered after the Stop, so that what the product wrote right after its answer was read.
-  await control(session, { subtype: "mcp_status" });
-  const frame = replyTo(frames, pressed.requestId) ?? {};
-  const faults = answerFaults(target.name, { frame, reply });
-  const told = toldOf(session, target.row);
-  if (told.length > 0) {
-    faults.push(`${target.name} was told ${told.join(", ")} while agy had told nothing of its end`);
-  }
-  if (listsFrom(frames, pressed.crew.from).some((list) => !list.includes(target.row))) {
-    faults.push(`${target.name}'s row was left out of a list Desktop was sent while it ran`);
-  }
-  if (
-    !(isSuccess(frame) || listsFrom(frames, frames.indexOf(frame)).some((list) => list.includes(target.row)))
-  ) {
-    faults.push(`${target.name}'s row was not listed again after its Stop was refused`);
-  }
-  if ((await endsTold(session, target)) > 0) {
-    faults.push(`${target.name}'s end had been told: this Stop is not one agy left unconfirmed`);
-  }
-  return faults;
-}
-
 export type { Crew };
-export { bystanderFaults, endsTold, startCrew, takesStep, unconfirmedFaults };
+export { bystanderFaults, endsTold, startCrew, takesStep };
