@@ -85,8 +85,8 @@ async function acquireLeaseIfExclusive(
   const environmentId = deterministicUuidV4([id, endpoint.template.cwd, endpoint.template.id]);
   return await acquireExclusiveLease(ctx.root, {
     seat: options.seat,
-    runId: crypto.randomUUID(),
-    episodeId: crypto.randomUUID(),
+    runId: deterministicUuidV4(["run", row.run]),
+    episodeId: deterministicUuidV4(["episode", row.run, id]),
     environmentId,
     ttlMs: Math.max(MIN_LEASE_TTL_MS, options.deadline - Date.now()),
     limit: { deadline: options.deadline, signal: ctx.signal },

@@ -20,6 +20,7 @@ type ConfinementSpec =
       readonly provider: "isolate";
       readonly profile: string;
       readonly hasBrokerFd?: boolean;
+      readonly deniedPaths?: readonly string[];
     };
 
 interface EndpointTemplate {

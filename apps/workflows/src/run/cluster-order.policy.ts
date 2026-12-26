@@ -141,6 +141,9 @@ function projectContractReceipt(row: Lifetime, request: Request, receipt: Receip
       outcome = firstOutcome;
     }
   }
+  if (!Object.hasOwn(effect.outcomes, outcome)) {
+    return { ...receipt, outcome, request };
+  }
   const shape = effect.outcomes[outcome];
   if (shape === undefined) {
     return { ...receipt, outcome, request };

@@ -118,6 +118,14 @@ interface WorldRole {
   readonly cleanupAction?: string;
 }
 
+interface BuilderRole {
+  readonly id: string;
+  readonly kind: "pipe-tool";
+  readonly mode: "exclusive" | "partitioned";
+  readonly endpoint: Endpoint;
+  readonly dependsOn?: readonly string[];
+}
+
 interface ServiceRole {
   readonly id: string;
   readonly revision: string;
@@ -132,12 +140,14 @@ interface ExaminerRole {
   readonly sealedFields: readonly string[];
   readonly sealedActions: readonly string[];
   readonly monitor: SpecMonitor;
+  readonly endpoint?: Endpoint;
   readonly routes?: readonly Route[];
 }
 
 interface EnvironmentConfig {
   readonly participant: ParticipantRole;
   readonly world: WorldRole;
+  readonly builder?: BuilderRole;
   readonly services: readonly ServiceRole[];
   readonly examiner: ExaminerRole;
   readonly streams?: readonly StreamCapability[];
@@ -149,6 +159,7 @@ interface EnvironmentDescriptor {
   readonly name: string;
   readonly participant: ParticipantRole;
   readonly world: WorldRole;
+  readonly builder?: BuilderRole;
   readonly services: readonly ServiceRole[];
   readonly examiner: ExaminerRole;
   readonly caps: readonly Capability[];
@@ -236,6 +247,7 @@ interface WrapExerciseConfig {
 
 export type {
   BatchManifest,
+  BuilderRole,
   CaptureClass,
   CaptureSpec,
   EnvironmentConfig,

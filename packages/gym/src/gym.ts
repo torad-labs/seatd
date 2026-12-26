@@ -243,6 +243,7 @@ function wrapExercise(
 
 export type {
   BatchManifest,
+  BuilderRole,
   CaptureClass,
   CaptureSpec,
   EnvironmentConfig,

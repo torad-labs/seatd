@@ -1,14 +1,17 @@
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { Endpoint, Fields } from "@seatd/workflow/reactions";
 import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
 import { startConfinedOs } from "./confined-os.adapter.ts";
 import type { IsolateLive } from "./lifetime.types.ts";
 import type { Checker } from "./reactions.service.ts";
 import type { Binding, Receipt, Request } from "./reactions.types.ts";
-import { digest } from "./values.policy.ts";
+import { digest, isSafeFieldKey, isStateFieldValue } from "./values.policy.ts";
 
 const MAX_PREVIEW_BYTES = 2048;
 const GRANT_KEY_LENGTH = 32;
 const activeGrantKeys = new Map<string, Set<string>>();
+const revokedScopes = new Set<string>();
 
 function trackGrantKey(scopeKey: string, grantKey: string): void {
   let keys = activeGrantKeys.get(scopeKey);
@@ -21,6 +24,7 @@ function trackGrantKey(scopeKey: string, grantKey: string): void {
 
 /** Revokes all active per-(epoch, operation) K3 broker grants issued under `scopeKey`. */
 function revokeIsolateScope(scopeKey: string, broker: Broker): void {
+  revokedScopes.add(scopeKey);
   const keys = activeGrantKeys.get(scopeKey);
   if (keys !== undefined) {
     activeGrantKeys.delete(scopeKey);
@@ -39,11 +43,41 @@ interface IsolateCheckerOptions {
   readonly signal: AbortSignal;
 }
 
+function parseJsonArtifactFields(artifact: { readonly kind: string; readonly content: string }): {
+  readonly outcome?: string;
+  readonly extra?: Record<string, Fields[string]>;
+} {
+  if (artifact.kind !== "json") {
+    return {};
+  }
+  const parsed: JsonValue = JSON.parse(artifact.content);
+  if (!isJsonObjectValue(parsed)) {
+    return {};
+  }
+  let outcome: string | undefined;
+  if (typeof parsed.outcome === "string" && isSafeFieldKey(parsed.outcome)) {
+    ({ outcome } = parsed);
+  }
+  let source = parsed;
+  if (isJsonObjectValue(parsed.fields)) {
+    source = parsed.fields;
+  }
+  const extra: Record<string, Fields[string]> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (isSafeFieldKey(key) && isStateFieldValue(value)) {
+      extra[key] = value;
+    }
+  }
+  return { ...(outcome !== undefined && { outcome }), extra };
+}
+
 function buildArtifactReceipt(
   request: Request,
   artifact: { readonly id: string; readonly content: string; readonly digest: string; readonly kind: string },
 ): Receipt {
+  const parsed = parseJsonArtifactFields(artifact);
   const fields: Record<string, Fields[string]> = {
+    ...parsed.extra,
     artifactId: artifact.id,
     digest: artifact.digest,
     kind: artifact.kind,
@@ -52,10 +86,17 @@ function buildArtifactReceipt(
   return {
     request,
     application: `artifact:${artifact.id}`,
-    outcome: "check.passed",
+    outcome: parsed.outcome ?? "check.passed",
     fields,
     ...(request.ticket && { served: request.ticket.revision }),
   };
+}
+
+function deniedPathsFor(root: string, endpoint: Endpoint): readonly string[] {
+  if (endpoint.confinement?.provider === "isolate" && endpoint.confinement.deniedPaths !== undefined) {
+    return [root, ...endpoint.confinement.deniedPaths];
+  }
+  return [root];
 }
 
 async function runIsolatedRequest(
@@ -75,6 +116,9 @@ async function runIsolatedRequest(
     receipts.set(request.operation, receipt);
     return receipt;
   }
+  if (signal.aborted || revokedScopes.has(live.launchKey)) {
+    return undefined;
+  }
   const grantKey = digest([live.launchKey, String(live.epoch), opId]).slice(0, GRANT_KEY_LENGTH);
   trackGrantKey(live.launchKey, grantKey);
   const session = await startConfinedOs(broker, {
@@ -90,13 +134,18 @@ async function runIsolatedRequest(
     launch: {
       argv: endpoint.template.argv,
       workspace: endpoint.template.cwd,
-      deniedPaths: [root],
+      deniedPaths: deniedPathsFor(root, endpoint),
       timeoutMs: Math.max(1, deadline - Date.now()),
     },
   });
   const onAbort = (): void => session.revoke();
   signal.addEventListener("abort", onAbort, { once: true });
   try {
+    if (signal.aborted || revokedScopes.has(live.launchKey)) {
+      session.revoke();
+      await session.done;
+      return undefined;
+    }
     const result = await session.done;
     if (result.artifact === undefined) {
       return undefined;
@@ -106,6 +155,7 @@ async function runIsolatedRequest(
     return receipt;
   } finally {
     signal.removeEventListener("abort", onAbort);
+    broker.revokeGrant(grantKey);
   }
 }
 
@@ -119,7 +169,11 @@ function isolateChecker(options: IsolateCheckerOptions): Checker {
 
   return {
     current(): Binding | undefined {
-      if (signal.aborted || broker.boundStatus(live.launchKey)?.isRevoked === true) {
+      if (
+        signal.aborted ||
+        revokedScopes.has(live.launchKey) ||
+        broker.boundStatus(live.launchKey)?.isRevoked === true
+      ) {
         return undefined;
       }
       return live.binding;

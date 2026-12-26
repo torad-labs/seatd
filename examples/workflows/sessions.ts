@@ -3,7 +3,7 @@ import type { EndpointCapability } from "@seatd/workflow/capabilities";
 
 function researcherCap(name: string, actions: readonly string[]): EndpointCapability {
   return cap.endpoint(name, {
-    kind: "pipe-agent",
+    kind: "pipe-tool",
     mode: "exclusive",
     endpoint: {
       template: { id: name, adapter: "agy", argv: ["agy"], cwd: "/work", workspace: "isolated" },

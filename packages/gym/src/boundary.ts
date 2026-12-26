@@ -199,4 +199,24 @@ function assertParticipantBoundary(
   }
 }
 
-export { assertParticipantBoundary };
+function bareAction(action: string): string {
+  const dot = action.indexOf(".");
+  if (dot >= 0) {
+    return action.slice(dot + 1);
+  }
+  return action;
+}
+
+function findSealedActionCollision(
+  actions: readonly string[],
+  sealedActions: readonly string[],
+): string | undefined {
+  const sealed = new Set<string>();
+  for (const entry of sealedActions) {
+    sealed.add(entry);
+    sealed.add(bareAction(entry));
+  }
+  return actions.find((action) => sealed.has(action) || sealed.has(bareAction(action)));
+}
+
+export { assertParticipantBoundary, findSealedActionCollision };

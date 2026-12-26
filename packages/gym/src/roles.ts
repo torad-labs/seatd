@@ -5,7 +5,9 @@ import type {
   Route,
   ServiceCapability,
 } from "@seatd/workflow/program";
+import { findSealedActionCollision } from "./boundary.ts";
 import type {
+  BuilderRole,
   EnvironmentConfig,
   EnvironmentDescriptor,
   ExaminerRole,
@@ -161,11 +163,12 @@ function validateParticipantRole(
       throw new Error(`Sealed examiner field forbidden for participant ${participant.id}: ${field}`);
     }
   }
-  const sealedActions = new Set(examiner.sealedActions);
-  for (const action of participant.endpoint?.actions ?? []) {
-    if (sealedActions.has(action)) {
-      throw new Error(`Sealed examiner action forbidden for participant ${participant.id}: ${action}`);
-    }
+  const forbiddenAction = findSealedActionCollision(
+    participant.endpoint?.actions ?? [],
+    examiner.sealedActions,
+  );
+  if (forbiddenAction !== undefined) {
+    throw new Error(`Sealed examiner action forbidden for participant ${participant.id}: ${forbiddenAction}`);
   }
   if (participant.kind !== "pipe-agent") {
     return undefined;
@@ -208,23 +211,59 @@ function validateServiceRoles(services: readonly ServiceRole[], worldId: string)
   });
 }
 
+function validateBuilderRole(builder: BuilderRole, examiner: ExaminerRole): EndpointCapability {
+  const { confinement } = builder.endpoint;
+  if (
+    !(
+      isPresent(builder.id) &&
+      confinement?.provider === "isolate" &&
+      isPresent(confinement.profile) &&
+      confinement.hasBrokerFd === true
+    )
+  ) {
+    throw new Error(`Builder ${builder.id} requires isolate confinement with profile and hasBrokerFd: true`);
+  }
+  if (findSealedActionCollision(builder.endpoint.actions, examiner.sealedActions) !== undefined) {
+    throw new Error(`Sealed examiner action forbidden for builder ${builder.id}`);
+  }
+  return {
+    id: builder.id,
+    kind: "pipe-tool",
+    mode: builder.mode,
+    endpoint: builder.endpoint,
+    ...(builder.dependsOn !== undefined && { dependsOn: builder.dependsOn }),
+  };
+}
+
+function validateExaminerCap(examiner: ExaminerRole): EndpointCapability | undefined {
+  if (examiner.endpoint === undefined) {
+    return undefined;
+  }
+  if (examiner.endpoint.confinement?.provider === "isolate") {
+    throw new Error(`Examiner ${examiner.id} must remain outside K3 isolate confinement`);
+  }
+  return { id: examiner.id, kind: "pipe-tool", mode: "exclusive", endpoint: examiner.endpoint };
+}
+
 /** Declare a four-role separated Gym environment (participant, world, shared services, sealed examiner). */
 function environment(name: string, config: EnvironmentConfig): EnvironmentDescriptor {
-  if (!isPresent(name)) {
-    throw new Error("Environment requires a non-empty name");
+  if (!(isPresent(name) && isPositive(config.budget.maxActions) && isPositive(config.budget.timeoutMs))) {
+    throw new Error("Environment requires a non-empty name and positive budget");
   }
-  if (!(isPositive(config.budget.maxActions) && isPositive(config.budget.timeoutMs))) {
-    throw new Error("Environment budget requires positive maxActions and timeoutMs");
-  }
-  const worldCap = validateWorldRole(config.world);
+  const allCaps: Capability[] = [validateWorldRole(config.world)];
   const routes = validateExaminerRole(config.examiner);
   const participantCap = validateParticipantRole(config.participant, config.examiner, config.world.id);
-  const serviceCaps = validateServiceRoles(config.services, config.world.id);
-  const allCaps: Capability[] = [worldCap];
   if (participantCap !== undefined) {
     allCaps.push(participantCap);
   }
-  allCaps.push(...serviceCaps, ...(config.streams ?? []));
+  if (config.builder !== undefined) {
+    allCaps.push(validateBuilderRole(config.builder, config.examiner));
+  }
+  const examinerCap = validateExaminerCap(config.examiner);
+  if (examinerCap !== undefined) {
+    allCaps.push(examinerCap);
+  }
+  allCaps.push(...validateServiceRoles(config.services, config.world.id), ...(config.streams ?? []));
   const seenIds = new Set<string>();
   for (const entry of allCaps) {
     if (seenIds.has(entry.id)) {
@@ -246,6 +285,7 @@ function environment(name: string, config: EnvironmentConfig): EnvironmentDescri
     name,
     participant: config.participant,
     world: config.world,
+    ...(config.builder !== undefined && { builder: config.builder }),
     services: config.services,
     examiner: config.examiner,
     caps: sortedCaps,

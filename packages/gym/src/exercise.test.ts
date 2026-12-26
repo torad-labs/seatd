@@ -66,7 +66,7 @@ function makeSchoolEnv(): EnvironmentDescriptor {
     participant: {
       id: "student",
       kind: "pipe-agent",
-      endpoint: makeEndpoint("student", ["propose"]),
+      endpoint: makeEndpoint("student", ["prompt"]),
       reads: ["subject", "remaining"],
     },
     world: {
