@@ -1,8 +1,9 @@
-import { arrayField, isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
+import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-import { firstSeen, isRuleRecord } from "./check-events.policy.ts";
-import { type Judging, sentOf, unanswered } from "./check-measure.policy.ts";
-import type { Measure, Verdict } from "./check-result.types.ts";
+import { echoesOf, firstSeen, isRuleRecord } from "./check-events.policy.ts";
+import { type Judging, onceMeasure, sentOf, unanswered } from "./check-measure.policy.ts";
+import { oneResult } from "./check-one-result.policy.ts";
+import type { Measure } from "./check-result.types.ts";
 import { stepsOf } from "./check-steps.policy.ts";
 import type { Observation, SentMessage } from "./check-timeline.types.ts";
 
@@ -25,112 +26,15 @@ import type { Observation, SentMessage } from "./check-timeline.types.ts";
 
 const RESULT = "one result for the held messages";
 const EXIT_RESULT = "one result for the held message";
-
-/** A measure judged by a count, not a time: what was counted is its note. */
-function counted(name: string, fields: { readonly verdict: Verdict; readonly note: string }): Measure {
-  return {
-    name,
-    ms: undefined,
-    isEndSeen: true,
-    boundMs: undefined,
-    isInformation: false,
-    verdict: fields.verdict,
-    note: fields.note,
-    waitingBehind: [],
-  };
-}
-
-/** Exactly once passes; never or more than once fails, saying how many. */
-function onceMeasure(name: string, count: number): Measure {
-  if (count === 1) {
-    return counted(name, { verdict: "passed", note: "once" });
-  }
-  if (count === 0) {
-    return counted(name, { verdict: "failed", note: "never" });
-  }
-  return counted(name, { verdict: "failed", note: `${count} times` });
-}
+const NOUN = "held message";
 
 function heldMeasures(judging: Judging, message: SentMessage): readonly Measure[] {
   const { timeline } = judging;
   const commands = stepsOf(timeline).filter((step) => step.title.includes(message.marker));
-  const echoes = timeline.filter(
-    (seen) =>
-      seen.source === "desktopOut" &&
-      seen.record.type === "user" &&
-      seen.record.isReplay === true &&
-      seen.record.uuid === message.uuid,
-  );
   return [
     onceMeasure(`${message.label}'s command started`, commands.length),
-    onceMeasure(`${message.label} shown to Desktop as taken in`, echoes.length),
+    onceMeasure(`${message.label} shown to Desktop as taken in`, echoesOf(timeline, message).length),
   ];
-}
-
-function namedResults(
-  timeline: readonly Observation[],
-  held: readonly SentMessage[],
-): readonly Observation[] {
-  return timeline.filter(
-    (seen) =>
-      seen.source === "desktopOut" &&
-      seen.record.type === "result" &&
-      held.some((message) => message.uuid === seen.record.user_message_uuid),
-  );
-}
-
-function shownText(record: JsonRecord): string {
-  return arrayField(recordField(record, "message"), "content")
-    .filter(isJsonRecord)
-    .map((block) => stringField(block, "text") ?? "")
-    .join("");
-}
-
-/** Whether Desktop was shown text of the agent's in the turn `result` ends, after the result before it. */
-function isAnswerShown(timeline: readonly Observation[], result: Observation): boolean {
-  const before = timeline.findLast(
-    (seen) => seen.source === "desktopOut" && seen.record.type === "result" && seen.at < result.at,
-  );
-  return timeline.some(
-    (seen) =>
-      seen.source === "desktopOut" &&
-      seen.record.type === "assistant" &&
-      seen.at > (before?.at ?? Number.NEGATIVE_INFINITY) &&
-      seen.at <= result.at &&
-      shownText(seen.record).trim() !== "",
-  );
-}
-
-/** The held messages' turn ends once, with a result naming the first of them, not an error, after an answer shown. */
-function oneResult(judging: Judging, held: readonly [SentMessage, ...SentMessage[]]): Measure {
-  let name = RESULT;
-  let named = "naming the first, with its reply";
-  if (held.length === 1) {
-    name = EXIT_RESULT;
-    named = "naming it, with its reply";
-  }
-  const results = namedResults(judging.timeline, held);
-  const [ended] = results;
-  const result = ended?.record;
-  if (ended === undefined || result === undefined) {
-    return counted(name, { verdict: "failed", note: "no result named a held message" });
-  }
-  if (results.length > 1) {
-    return counted(name, { verdict: "failed", note: `${results.length} results named the held messages` });
-  }
-  if (result.user_message_uuid !== held[0].uuid) {
-    return counted(name, {
-      verdict: "failed",
-      note: "the result named the second held message, not the first",
-    });
-  }
-  if (result.is_error === true) {
-    return counted(name, { verdict: "failed", note: "the result was an error" });
-  }
-  if (!isAnswerShown(judging.timeline, ended)) {
-    return counted(name, { verdict: "failed", note: "Desktop was shown no answer before it" });
-  }
-  return counted(name, { verdict: "passed", note: named });
 }
 
 /** When the check, as Desktop, sent Stop after `after`. */
@@ -180,7 +84,10 @@ function exitHoldingMeasures(judging: Judging): readonly Measure[] {
     const note = "the agent read the held message before it ended, so nothing was held";
     return [unanswered(EXIT_RESULT, { boundMs: 0, note })];
   }
-  return [...heldMeasures(judging, steered), oneResult(judging, [steered])];
+  return [
+    ...heldMeasures(judging, steered),
+    oneResult(judging, { name: EXIT_RESULT, noun: NOUN, messages: [steered] }),
+  ];
 }
 
 /** The two messages held at a Stop: each run once and shown once, and one result for both. */
@@ -202,7 +109,7 @@ function heldAtStopMeasures(judging: Judging): readonly Measure[] {
   return [
     ...heldMeasures(judging, steered),
     ...heldMeasures(judging, later),
-    oneResult(judging, [steered, later]),
+    oneResult(judging, { name: RESULT, noun: NOUN, messages: [steered, later] }),
   ];
 }
 

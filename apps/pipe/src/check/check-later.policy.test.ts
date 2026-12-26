@@ -6,6 +6,7 @@ import type { AgentCheck } from "./check-data.types.ts";
 import builtIn from "./check-defaults.json" with { type: "json" };
 import { answerQuestion } from "./check-questions.policy.ts";
 import type { ScenarioRun } from "./check-result.types.ts";
+import { NOTHING_SENT } from "./check-send.service.ts";
 import type { Observation, ObservationSource, SentMessage } from "./check-timeline.types.ts";
 
 /*
@@ -49,14 +50,12 @@ function replied(at: number, word: string): Observation {
 
 function backgroundRun(endAt: number): ScenarioRun {
   return {
+    ...NOTHING_SENT,
     name: "midTurnBackground",
     first: FIRST,
-    steered: undefined,
     later: LATER,
-    sendNow: undefined,
     anchorAt: 0,
     endAt,
-    stopped: undefined,
   };
 }
 

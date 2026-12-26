@@ -1,18 +1,29 @@
+import { midTurnChange } from "./check-change.policy.ts";
+import { backgroundChange, stopTaskChange } from "./check-change-background.policy.ts";
 import type { AgentCheck, ScenarioName } from "./check-data.types.ts";
-import { answeredAt, repliedAt, resultAt } from "./check-events.policy.ts";
+import { repliedAt, resultAt } from "./check-events.policy.ts";
 import { exitHoldingMeasures, heldAtStopMeasures } from "./check-held-stop.policy.ts";
 import { firstAnswerMeasure } from "./check-interaction.policy.ts";
 import { laterMessage, midTurnLater } from "./check-later.policy.ts";
-import { type Judging, judgedVerdictOf, measured, sentOf, unanswered } from "./check-measure.policy.ts";
+import {
+  answerMeasure,
+  counted,
+  type Judging,
+  judgedVerdictOf,
+  measured,
+  sentOf,
+  unanswered,
+} from "./check-measure.policy.ts";
+import { outOfQuotaIn } from "./check-quota.policy.ts";
 import type { Measure, QuestionId, QuestionResult, ScenarioRun } from "./check-result.types.ts";
-import type { Observation, SentMessage, SentRequest } from "./check-timeline.types.ts";
+import type { Observation, SentMessage } from "./check-timeline.types.ts";
 import { waitingLater } from "./check-waiting-read.policy.ts";
 
 /*
  * The person's questions, answered from a run's timeline. Each question is asked of one scenario, and passes when
  * every measure it is held to came in within its bound (`check-measure.policy.ts`); a time shown for information is
  * not held to one. A question the agent gave no chance to ask (it never started the command, or never replied) is
- * unanswered, not passed.
+ * unanswered, not passed; so is one of a scenario in which the agent ran out of quota (`check-quota.policy.ts`).
  */
 
 const QUESTIONS: Readonly<Record<ScenarioName, { readonly id: QuestionId; readonly asks: string }>> = {
@@ -52,6 +63,22 @@ const QUESTIONS: Readonly<Record<ScenarioName, { readonly id: QuestionId; readon
     id: "exit-holding",
     asks: "When the agent ends while it holds a message it has not read, and is started again, does the message run once and show once, with one result for it?",
   },
+  changeMidTurn: {
+    id: "model-change-mid-turn",
+    asks: "When the person picks another model while the turn's command runs, is the change taken at once, does the command run once, and does the new model answer the message sent next into that turn?",
+  },
+  changeBackground: {
+    id: "model-change-background",
+    asks: "When the person picks another model while a background command runs, is the change taken at once, does the new model answer the next message, and is the command's end still brought up?",
+  },
+  changeSubagent: {
+    id: "model-change-subagent",
+    asks: "The same while a subagent runs.",
+  },
+  changeStopTask: {
+    id: "model-change-stop-task",
+    asks: "After the person picks another model and effort while a background command runs, does Desktop's stop end that command, and does the session still answer, as the model and effort picked?",
+  },
 };
 
 /** Whether the reply that ended the first message's turn was its own turn's, from the driver witness. */
@@ -73,30 +100,12 @@ function turnEnd(judging: Judging, first: SentMessage | undefined): Measure {
   }
   const replied = repliedAt(judging.timeline, { word: first.reply, after: sent });
   if (replied === undefined) {
-    return unanswered(name, { boundMs, note: `the agent never replied ${first.reply}` });
+    return unanswered(name, {
+      boundMs,
+      note: judging.run.stopped ?? `the agent never replied ${first.reply}`,
+    });
   }
   return measured(judging, { name, start: replied, end: resultAt(judging.timeline, replied), boundMs });
-}
-
-/** From Desktop's Send now to its answer. */
-function sendNowAnswer(judging: Judging, request: SentRequest | undefined): Measure {
-  const boundMs = judging.check.bounds.answerMs;
-  const name = "Send now answered";
-  if (request === undefined) {
-    return unanswered(name, { boundMs, note: judging.run.stopped ?? "Send now was never sent" });
-  }
-  const sent = judging.timeline.find(
-    (seen) => seen.source === "desktopIn" && seen.record.request_id === request.requestId,
-  )?.at;
-  if (sent === undefined) {
-    return unanswered(name, { boundMs, note: judging.run.stopped ?? "Send now was never sent" });
-  }
-  return measured(judging, {
-    name,
-    start: sent,
-    end: answeredAt(judging.timeline, request.requestId),
-    boundMs,
-  });
 }
 
 const TURN_OVER_NOTE = "the agent had finished its turn before the later message was sent";
@@ -138,7 +147,14 @@ function sendNowMeasures(judging: Judging): readonly Measure[] {
     return midTurnMeasures(judging);
   }
   const { run } = judging;
-  return [sendNowAnswer(judging, run.sendNow), ...midTurnLater(judging, run.later).slice(0, 1)];
+  return [
+    answerMeasure(judging, {
+      name: "Send now answered",
+      request: run.sendNow,
+      unsent: "Send now was never sent",
+    }),
+    ...midTurnLater(judging, run.later).slice(0, 1),
+  ];
 }
 
 /** Stop while the agent holds messages it has not read (`check-held-stop.policy.ts`). */
@@ -177,7 +193,24 @@ const MEASURES: Readonly<Record<ScenarioName, (judging: Judging) => readonly Mea
   sendNow: sendNowMeasures,
   heldAtStop: heldMeasures,
   exitHolding: exitMeasures,
+  changeMidTurn: midTurnChange,
+  changeBackground: backgroundChange,
+  changeSubagent: backgroundChange,
+  changeStopTask: stopTaskChange,
 };
+
+/** The one line of a question that does not apply to the agent, saying why. */
+function notApplicable(why: string): Measure {
+  return counted("nothing asked", { verdict: "notApplicable", note: why });
+}
+
+/** What went wrong with the session itself, which its question alone may not show. */
+function troubleOf({ trouble }: ScenarioRun): readonly Measure[] {
+  if (trouble === undefined) {
+    return [];
+  }
+  return [counted("the session", trouble)];
+}
 
 /** The question a scenario run asks, answered from the timeline. */
 function answerQuestion(
@@ -185,11 +218,20 @@ function answerQuestion(
   input: { readonly check: AgentCheck; readonly run: ScenarioRun },
 ): QuestionResult {
   const { run } = input;
+  const { id, asks } = QUESTIONS[run.name];
+  if (run.notApplicable !== undefined) {
+    return { id, asks, verdict: "notApplicable", measures: [notApplicable(run.notApplicable)] };
+  }
+  const outOfQuota = outOfQuotaIn(timeline, input);
+  if (outOfQuota !== undefined) {
+    const measures = [counted("nothing asked", { verdict: "unanswered", note: outOfQuota })];
+    return { id, asks, verdict: "unanswered", measures };
+  }
   const messages = [run.first, run.steered, run.later].filter(
     (message): message is SentMessage => message !== undefined,
   );
-  const measures = MEASURES[run.name]({ timeline, check: input.check, run, messages });
-  const { id, asks } = QUESTIONS[run.name];
+  const asked = MEASURES[run.name]({ timeline, check: input.check, run, messages });
+  const measures = [...asked, ...troubleOf(run)];
   return { id, asks, verdict: judgedVerdictOf(measures), measures };
 }
 

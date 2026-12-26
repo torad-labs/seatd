@@ -292,6 +292,11 @@ function startSession(start: SessionStart): RunningSession {
     },
     now: () => Date.now(),
     endAgent: recorder.endAgent,
+    look: async (command: string): Promise<void> => {
+      const rows = await processes.running();
+      const running = rows.filter((row) => row.args.includes(command)).length;
+      timeline.observe({ source: "processes", record: { command, running }, at: Date.now() });
+    },
     conversation: timeline.conversation,
     close,
     endNow: processes.endNow,

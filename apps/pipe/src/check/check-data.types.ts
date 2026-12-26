@@ -3,7 +3,7 @@
  * (`check-defaults.json`, overridden field by field by `harness-profiles.json`). Everything about the agent is here:
  * how Desktop launches the translator for it, what it is asked, where it says it read a message, and the bounds the
  * person's questions are held to. The questions themselves, and Desktop's side of the wire, are seatd's
- * (`check-scenarios.policy.ts`).
+ * (`check-questions.policy.ts`).
  */
 
 /** A record is one the rule names when every `match` path holds that exact string; `textField` is where its text is. */
@@ -13,10 +13,10 @@ interface RecordRule {
 }
 
 /**
- * What a mid-turn message waits for before it is sent: the agent's first command, its background one, or the moment
- * the background one gave the agent back its turn.
+ * What a mid-turn message waits for before it is sent: the agent's first command, its background one, the moment the
+ * background one gave the agent back its turn, or the command that holds the first message's marker.
  */
-type Anchor = "firstCommand" | "background" | "afterBackground";
+type Anchor = "firstCommand" | "background" | "afterBackground" | "ownCommand";
 
 /** One scenario's agent-facing words: the prompt, the reply word that ends it, and, mid-turn, when to send. */
 interface ScenarioWords {
@@ -75,6 +75,10 @@ interface CheckBounds {
   readonly echoMs: number;
   /** From Desktop's control request to its answer. */
   readonly answerMs: number;
+  /** From Desktop being told that work in the background ended to the agent's words on it. */
+  readonly broughtUpMs: number;
+  /** From Desktop's stop of a command to no process of the run running it. */
+  readonly stoppedMs: number;
 }
 
 /** The scenario names the check plays, in the order it plays them. */
@@ -87,7 +91,11 @@ type ScenarioName =
   | "midTurnThinking"
   | "sendNow"
   | "heldAtStop"
-  | "exitHolding";
+  | "exitHolding"
+  | "changeMidTurn"
+  | "changeBackground"
+  | "changeSubagent"
+  | "changeStopTask";
 
 interface AgentCheck {
   /** The harness id this check belongs to, as the harness map names it. */
@@ -112,6 +120,10 @@ interface AgentCheck {
    * that a background command ended, and an error it met are none.
    */
   readonly step: RecordRule;
+  /** The field of a model step's transcript record that names the model that ran it. */
+  readonly stepModelField: string;
+  /** What the agent's error holds when its account has no quota left: such a run says nothing of seatd. */
+  readonly outOfQuota: string;
   readonly backgroundCommand: string;
   readonly backgroundMs: number;
   readonly times: CheckTimes;
