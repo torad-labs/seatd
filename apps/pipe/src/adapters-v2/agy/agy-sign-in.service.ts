@@ -23,13 +23,13 @@ interface Tries {
   /** An `agy` before this one had not read the store. */
   readonly isHealing: boolean;
   /** The `agy` just before this one said that it is signed out, with no file there. */
-  readonly wasSignedOut: boolean;
+  readonly hasSaidSignedOut: boolean;
 }
 
 async function startWithin<Started>(
   start: () => Promise<Started>,
   deps: Pick<AgyPipeDeps, "retryPasswordStore" | "log">,
-  { left, isHealing, wasSignedOut }: Tries,
+  { left, isHealing, hasSaidSignedOut }: Tries,
 ): Promise<Started> {
   try {
     const started = await start();
@@ -44,7 +44,7 @@ async function startWithin<Started>(
   }
   const wasStoreSilent = await deps.retryPasswordStore();
   // Another session may have removed the file while this `agy` started, so only a second word is believed.
-  if (!wasStoreSilent && wasSignedOut) {
+  if (!wasStoreSilent && hasSaidSignedOut) {
     throw new Error(NO_ACCOUNT);
   }
   if (left === 1) {
@@ -53,7 +53,7 @@ async function startWithin<Started>(
   return await startWithin(start, deps, {
     left: left - 1,
     isHealing: isHealing || wasStoreSilent,
-    wasSignedOut: !wasStoreSilent,
+    hasSaidSignedOut: !wasStoreSilent,
   });
 }
 
@@ -62,7 +62,7 @@ function startSignedIn<Started>(
   start: () => Promise<Started>,
   deps: Pick<AgyPipeDeps, "retryPasswordStore" | "log">,
 ): Promise<Started> {
-  return startWithin(start, deps, { left: STARTS, isHealing: false, wasSignedOut: false });
+  return startWithin(start, deps, { left: STARTS, isHealing: false, hasSaidSignedOut: false });
 }
 
 export { startSignedIn };
