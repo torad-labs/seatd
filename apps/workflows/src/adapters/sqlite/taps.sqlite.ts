@@ -1,4 +1,5 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
+import { Allocations } from "./allocations.sqlite.ts";
 import { annotate, annotations, changes, observation, ordinal } from "./tap-annotations.sqlite.ts";
 import { identifier, numberIn, profile, project, type TapProfile } from "./tap-fields.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
@@ -44,7 +45,7 @@ class Taps {
   submit(payload: JsonObject, actor: string): unknown {
     const { action } = payload;
     const id = runId(payload.id);
-    if (action !== "ack" && action !== "deltas") {
+    if (action !== "ack" && action !== "deltas" && action !== "allocations") {
       host(actor);
     }
     return this.db
@@ -113,6 +114,15 @@ class Taps {
     const grant: TapProfile = JSON.parse(row.profile);
     if (row.revoked !== 0 || (actor !== "host" && actor !== grant.reader)) {
       throw new Error("Observation unavailable");
+    }
+    if (payload.action === "allocations") {
+      if (!grant.signals) {
+        throw new Error("No approved signal profile");
+      }
+      return new Allocations(this.db).page(address[0], grant, {
+        after: numberIn(payload.after, 0),
+        limit: numberIn(payload.limit, 1, MAX_PAGE),
+      });
     }
     if (payload.action === "ack") {
       const through = numberIn(payload.through, row.acknowledged, row.delivered);

@@ -11,7 +11,81 @@ const SOURCE = 'import { end, workflow } from "@seatd/workflow"; export default 
 const INPUT = "source $literal.ts";
 const PLAN = "plan ; literal.json";
 
-test("the standalone archive compiles a project with its embedded SDK and no screen library", async () => {
+const REVIEW = `
+import { fragment } from "@seatd/workflow/fragments";
+import { on, program, reduce } from "@seatd/workflow/program";
+export function review(instance: string) {
+  return fragment(instance, program({
+    name: "review",
+    initial: { draft: "" },
+    reducers: [reduce({ id: "remember", when: "program.started" }, { draft: "subject" })],
+    rules: [
+      on({ id: "open", when: "program.started" }, ({ request }) => request("inspect", { title: "draft" })),
+      on({ id: "accept", when: "approved" }, ({ stop }) => stop("success")),
+      on({ id: "decline", when: "rejected" }, ({ stop }) => stop("failure")),
+    ],
+  }));
+}`;
+const PROJECT = `
+import { compose } from "@seatd/workflow/fragments";
+import { review } from "@example/review";
+export default compose("desk", [review("editor")]);`;
+const SPEC = "objective.json";
+const OBJECTIVE = JSON.stringify({
+  action: "inspect",
+  timeoutMs: 1000,
+  contract: {
+    scope: "desk",
+    limit: 1,
+    proof: "approved",
+    effects: { inspect: { input: { title: "string" }, outcomes: { approved: {}, rejected: {} } } },
+  },
+});
+const MODULES = "author modules.json";
+const MAP = "lowering map.json";
+
+const LIBRARY: { name: string; source: string; abi: 1 } = { name: "@example/review", source: REVIEW, abi: 1 };
+
+interface CompiledReview {
+  readonly missing: Awaited<ReturnType<typeof runToEnd>>;
+  readonly map: unknown;
+  readonly plan: string;
+}
+
+interface ReviewRun {
+  readonly check: string;
+  readonly result: string;
+}
+
+async function compileReview(program: string): Promise<CompiledReview> {
+  const files = { [INPUT]: PROJECT, [SPEC]: OBJECTIVE, [MODULES]: JSON.stringify([LIBRARY]) };
+  return await withTree(files, async (cwd) => {
+    const options = { cwd, env: {} };
+    const build = [program, "client", "build", INPUT, "--spec", SPEC];
+    const missing = await runToEnd(build, options);
+    await setUp([...build, "--modules", MODULES, "--map", MAP, "-o", PLAN], options);
+    const map: unknown = await Bun.file(`${cwd}/${MAP}`).json();
+    const plan = await Bun.file(`${cwd}/${PLAN}`).text();
+    return { missing, map, plan };
+  });
+}
+
+async function runReview(program: string, plan: string): Promise<ReviewRun> {
+  const fixture = { subject: "outline", reports: [{ application: "signed", outcome: "approved" }] };
+  const files = { [PLAN]: plan, [SPEC]: OBJECTIVE, "case.json": JSON.stringify(fixture) };
+  return await withTree(files, async (cwd) => {
+    const options = { cwd, env: {} };
+    const client = [program, "client"];
+    const args = [PLAN, "--spec", SPEC];
+    const check = await setUp([...client, "check", ...args], options);
+    const history = await setUp([...client, "test", ...args, "case.json"], options);
+    await Bun.write(`${cwd}/history.json`, history);
+    const result = await setUp([...client, "replay", ...args, "history.json"], options);
+    return { check, result };
+  });
+}
+
+test("the standalone archive builds with its SDK and replays a plan after its library is gone", async () => {
   await withTree({ [INPUT]: SOURCE }, async (cwd) => {
     await setUp([process.execPath, BUILD, "--out", cwd, "--archive", "standalone", "seatd-workflows"], {
       cwd,
@@ -23,6 +97,15 @@ test("the standalone archive compiles a project with its embedded SDK and no scr
     await setUp([program, "client", "build", INPUT, "-o", PLAN], options);
     expect(await Bun.file(`${cwd}/${PLAN}`).json()).toMatchObject({ name: "smoke" });
     await setUp([program, "client", "check", PLAN], options);
+
+    const { missing, map, plan } = await compileReview(program);
+    expect(missing.exit).not.toBe(0);
+    expect(missing.stderr).toContain(LIBRARY.name);
+    expect(JSON.stringify(map)).toContain("editor");
+    expect(JSON.parse(plan)).toMatchObject({ version: 2, name: "desk" });
+    const { check, result } = await runReview(program, plan);
+    expect(JSON.parse(check)).toMatchObject({ ok: true, subscriptions: { approved: "desk" } });
+    expect(JSON.parse(result)).toMatchObject({ disposition: "success", proof: "signed" });
   });
 });
 

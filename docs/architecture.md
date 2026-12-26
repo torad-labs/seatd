@@ -1446,3 +1446,15 @@ An immediate transaction records the claim; a second checks that the same grant,
 binding and sent request are still current and commits the artifact with its receipt.
 Revocation prevents new claims and completion of outstanding writes. A committed receipt
 can be read by its original operation even when the launcher's last reply was lost.
+
+### Evidence projections and source assembly
+
+A subscriber reads bounded pages from committed applications and host attestations. Its
+source frontier, membership and change log commit together. A channel maps only its named
+field and action. A decision joins on run, operation, input version and subject. The
+ledger stores awards separately from labels and exclusions. Contradictions withdraw
+the dependent membership once. A reader's lag or revocation never triggers a new action.
+
+An authoring module exists only in the builder's exact import map. The compiler lowers
+fragment instances to the existing bank, with scoped identities. Plan checking, simulation
+and replay use the same verifier and do not load optional libraries.

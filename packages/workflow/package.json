@@ -10,6 +10,7 @@
     "./compiler": "./src/compiler.adapter.ts",
     "./requirements": "./src/requirements.policy.ts",
     "./program": "./src/program.types.ts",
+    "./fragments": "./src/fragments.ts",
     "./reactions": "./src/reactions.policy.ts",
     "./authority": "./src/authority.policy.ts",
     "./plan": "./src/plan.types.ts",
