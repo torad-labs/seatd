@@ -464,7 +464,9 @@ person takes none; the card always takes the person's own words as well.
 
 A Stop seatd cannot make itself is never refused for that. A command a Stop did not end, or whose processes
 cannot be proven to be its, is put to the person on a question card (`acp-command-stop-ask.service.ts`): ask it to
-end again, end it now, or leave it running, or, where nothing may be signalled, have `agy` end it. `agy` is told
+end again, end it now, or leave it running, or, where nothing may be signalled, have `agy` end it. The Stop is
+answered with success once they chose, or after 18 s if they have not, with the row listed again at once if it still
+runs; the question stays, and what they choose later is done then. `agy` is told
 to end what only it can, a schedule of its own, a workflow run or a subagent it names no conversation for
 (`acp-stop-by-agy.service.ts`), and Desktop hears success of a schedule or a run only once its row ended. What each
 kind of task gets is in `wiki/Desktop-Pipe-Seats.md`.

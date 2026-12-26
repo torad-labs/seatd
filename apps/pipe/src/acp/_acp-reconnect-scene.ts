@@ -61,6 +61,8 @@ interface ReconnectScene {
   /** The `agy` of the `index`th connection dies, as it does when it crashes: no call's end comes. */
   crashAgy(index: number): void;
   say(text: string): void;
+  /** Desktop's own line to the translator. */
+  send(line: JsonRecord): void;
   /**
    * Desktop's `stop_task` of a row, its question answered with a choice or closed with none, and its answer;
    * `requestId` tells a second request of one row from the first.
@@ -161,6 +163,7 @@ function sceneOver(options: {
       await waitUntil(() => resultsIn(harness.emitted) > results, "the turn's result");
     },
     say,
+    send: stdin.push,
     stop: stopTaskOver(desktop),
     control: controlOver(desktop),
   };

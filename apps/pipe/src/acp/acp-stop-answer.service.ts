@@ -1,8 +1,12 @@
 import type { LiveSession } from "./acp-open.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { type StopVerdict, stopDiagnosticOf, stopReplyOf } from "./acp-session-stop.policy.ts";
+import { timerOf } from "./acp-timer.service.ts";
 
-/* How a `stop_task` of a row of the open connection is answered and noted in the log. */
+/* How, and by when, a `stop_task` is answered, and how one of a row of the open connection is noted in the log. */
+
+/** When a Stop is answered at the latest: Desktop takes no answer in 20 s for an error (20.3155.1). */
+const ANSWER_WITHIN_MS = 18_000;
 
 /** One `stop_task`, as Desktop asked it. */
 interface StopAsk {
@@ -55,5 +59,27 @@ function answerStop(state: AcpSessionState, ask: StopAsk | RowStop, verdict: Sto
   });
 }
 
+/**
+ * What a Stop came to, however long it takes. `answerLate` runs once when Desktop would wait no longer, and the Stop
+ * then `isAnswered`: what it came to is no longer Desktop's answer.
+ */
+async function madeInTime<Made>(
+  state: AcpSessionState,
+  making: Promise<Made>,
+  answerLate: () => void,
+): Promise<{ readonly made: Made; readonly isAnswered: boolean }> {
+  let isAnswered = false;
+  const cancel = timerOf(state.deps).after(ANSWER_WITHIN_MS, (): void => {
+    isAnswered = true;
+    answerLate();
+  });
+  try {
+    const made = await making;
+    return { made, isAnswered };
+  } finally {
+    cancel();
+  }
+}
+
 export type { RowStop, StopAsk };
-export { answerStop, noteStop };
+export { ANSWER_WITHIN_MS, answerStop, madeInTime, noteStop };

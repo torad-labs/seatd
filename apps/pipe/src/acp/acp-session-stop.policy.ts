@@ -9,8 +9,8 @@ import type { CommandStop } from "./acp-session-deps.types.ts";
  * Desktop acts on the kind of reply, never on its words (read from Desktop 20.3155.1), and takes none 20 s after the
  * press for an error:
  * - success ends the row there and then, as stopped, whatever the bridge has done, until the row is listed again. So
- *   success is said of a task whose end was seen or told, and of a subagent whose stop goes on: it is carried out or
- *   the person is asked, and its row is listed again at once.
+ *   success is said of a task whose end was seen or told, of a subagent whose stop goes on, and of a command whose
+ *   person is still being asked or has chosen what becomes of it. A row still running is listed again at once.
  * - an error leaves the row running behind one fixed notice, that the connection failed; the words below reach the log
  *   and other clients only.
  * - `error_code: "unsupported_request"` is for a refusal that pressing Stop again cannot change: of a command another
@@ -38,9 +38,10 @@ type AgyStop = "stopped" | "pending" | "waiting" | "asked" | "gone";
 /**
  * What a command's Stop came to: what seatd-pipe did or found (`CommandStop`), or what the person then chose
  * (`acp-command-stop-ask.service.ts`): `left` running; or ended by whoever holds it, and not seen to have ended yet,
- * `asked` by `agy` and `interrupted` with the turn that runs it.
+ * `asked` by `agy` and `interrupted` with the turn that runs it. `waiting` is one not decided yet when Desktop would
+ * wait for its answer no longer.
  */
-type CommandStopVerdict = CommandStop | "left" | "asked" | "interrupted";
+type CommandStopVerdict = CommandStop | "left" | "asked" | "interrupted" | "waiting";
 
 /** What a `stop_task` found and did, by the kind of thing that owns the task it named. */
 type StopVerdict =
@@ -48,6 +49,8 @@ type StopVerdict =
       readonly owner: "command";
       readonly outcome: CommandStopVerdict;
       readonly isRetired?: boolean;
+      /** The person chose what becomes of the command: it was done, so nothing failed. */
+      readonly isChosen?: boolean;
     }
   | { readonly owner: "owned_schedule"; readonly outcome: "stopped" }
   | { readonly owner: "subagent" | "native_schedule" | "workflow"; readonly outcome: AgyStop }
@@ -63,7 +66,7 @@ interface StopReply {
 const ASKED_AGAIN = "press Stop again to choose what happens to it";
 const AGY_ASKED = "stop_task: Gemini was asked to end it, and it stays listed until it has ended";
 
-/** Why a command stop ended nothing, by what it found or what the person chose; nothing is said of one that ended it. */
+/** Why a command stop ended nothing, by what it found; none of one that ended it, or that the person decides. */
 const COMMAND_NOT_STOPPED: Readonly<Record<CommandStopVerdict, string | undefined>> = {
   stopped: undefined,
   pending: `stop_task: the command was asked to end and has not exited yet; ${ASKED_AGAIN}`,
@@ -77,9 +80,10 @@ const COMMAND_NOT_STOPPED: Readonly<Record<CommandStopVerdict, string | undefine
     "stop_task: seatd-pipe could not verify which processes are this command's, so nothing was stopped; " +
     ASKED_AGAIN,
   unversioned: `stop_task: this command's launch was recorded by an older build, so nothing was stopped; ${ASKED_AGAIN}`,
-  left: "stop_task: the command was left running, as the user chose",
-  asked: AGY_ASKED,
-  interrupted: "stop_task: the turn that runs the command was stopped, and the command ends with it",
+  left: undefined,
+  asked: undefined,
+  interrupted: undefined,
+  waiting: undefined,
 };
 
 /** The longest id a log line carries. */
@@ -92,12 +96,15 @@ const TOKEN_LIMIT = 96;
 const STOP_SETTLE_MS = 1000;
 
 /**
- * What an unmade or unfinished stop says, and nothing for a task that has ended or a subagent, whose stop is carried
- * out however far it got; `named` is the task, or the row
- * Desktop named when there is no task.
+ * What an unmade or unfinished stop says, and nothing for a task that has ended, for a subagent, whose stop is carried
+ * out however far it got, or for a command the person decides; `named` is the task, or the row Desktop named when there
+ * is no task.
  */
 function refusalOf(verdict: StopVerdict, named: string): string | undefined {
   if (verdict.owner === "command") {
+    if (verdict.isChosen === true) {
+      return undefined;
+    }
     if (verdict.outcome === "pending" && verdict.isRetired === true) {
       return "stop_task: the command was asked to end, and its exit was not seen";
     }
@@ -128,7 +135,7 @@ function refusalOf(verdict: StopVerdict, named: string): string | undefined {
   return `stop_task: no running task ${named}`;
 }
 
-/** Desktop's answer to a `stop_task`: success for a task that has ended or is being ended, and otherwise why not. */
+/** Desktop's answer to a `stop_task`: success for one that was made or is being decided, and otherwise why not. */
 function stopReplyOf(requestId: string, verdict: StopVerdict, named: string): StopReply {
   const refusal = refusalOf(verdict, named);
   if (refusal === undefined) {

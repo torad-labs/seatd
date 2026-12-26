@@ -8,7 +8,7 @@ import type { LiveSession } from "./acp-open.service.ts";
 import { stopOwnedSchedule } from "./acp-owned-schedule-mcp.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 import type { AgyStop } from "./acp-session-stop.policy.ts";
-import { answerStop, noteStop, type RowStop } from "./acp-stop-answer.service.ts";
+import { ANSWER_WITHIN_MS, answerStop, noteStop, type RowStop } from "./acp-stop-answer.service.ts";
 import { endingSubagent, endingTask, endsOnceMade, stopConfirmMsOf } from "./acp-stop-by-agy.service.ts";
 import { endGoingOn } from "./acp-subagent-end.service.ts";
 import { timerOf, waitOnTimer } from "./acp-timer.service.ts";
@@ -20,7 +20,9 @@ import type { StopTarget } from "./acp-turn-stop.service.ts";
  * (`acp-session-stop.policy.ts`). So every answer but that of a task whose end was seen or told is followed at once by
  * the list of rows still running.
  *
- * A command is stopped through the witness of the connection that ran it (`acp-command-task-stop.service.ts`).
+ * A command is stopped through the witness of the connection that ran it (`acp-command-task-stop.service.ts`). What
+ * its Stop did not end the person is asked about, and one still undecided when Desktop would wait no longer is answered
+ * with success and its row listed again: the question stays, and what they choose is done then.
  *
  * A subagent is stopped in the conversation its spawn named: its own hooks end it at its next step, and only the driver
  * can confirm that it ended: the end of its spawn's own call (`acp-subagent-cancel.service.ts`). One that takes no step
@@ -38,9 +40,6 @@ import type { StopTarget } from "./acp-turn-stop.service.ts";
  * through the folder that connection's witness recorded it in, and by its row alone
  * (`acp-carried-launches.service.ts`).
  */
-
-/** When a Stop of a subagent is answered at the latest: Desktop takes no answer in 20 s for an error (20.3155.1). */
-const ANSWER_WITHIN_MS = 18_000;
 
 /** Stops `agy` is making and whose end is being waited for, by the session and task they are of. */
 const confirming = new WeakMap<LiveSession, Map<string, Promise<AgyStop>>>();

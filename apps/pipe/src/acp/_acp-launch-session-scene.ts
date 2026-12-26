@@ -1,4 +1,5 @@
 import { hostProcesses } from "../composition/platform.ts";
+import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import { createLineStream, createSessionHarness } from "./_acp-fake.ts";
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
@@ -77,6 +78,8 @@ interface SessionSceneOptions {
    * given: each test says which came first.
    */
   readonly stopSettleMs?: number;
+  /** The clock the session's waits run on; the system's unless given. */
+  readonly turnTimer?: PipeTimer | undefined;
 }
 
 /**
@@ -152,7 +155,13 @@ async function inSessionScene(
     const stdin = createLineStream();
     const stopSettleMs = options.stopSettleMs ?? 0;
     const running = runAcpSession(
-      { ...harness.deps, stopSettleMs, stopConfirmMs: UNCONFIRMED_AT_ONCE_MS, log },
+      {
+        ...harness.deps,
+        stopSettleMs,
+        stopConfirmMs: UNCONFIRMED_AT_ONCE_MS,
+        turnTimer: options.turnTimer,
+        log,
+      },
       stdin.iterable,
     );
     const wire: Wire = { harness, stdin, agy, turns, transcript };

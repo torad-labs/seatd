@@ -4,7 +4,7 @@ import type { CommandStopResult, StopSignal } from "./acp-session-deps.types.ts"
 import { interruptAgyTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { STOP_SETTLE_MS } from "./acp-session-stop.policy.ts";
-import { answerStop, noteStop, type RowStop } from "./acp-stop-answer.service.ts";
+import { answerStop, madeInTime, noteStop, type RowStop } from "./acp-stop-answer.service.ts";
 import { endingTask, endsOnceMade } from "./acp-stop-by-agy.service.ts";
 import type { TaskLifecycle } from "./acp-task-lifecycle.types.ts";
 import { sleepOnTimer, timerOf } from "./acp-timer.service.ts";
@@ -21,6 +21,7 @@ import type { StopTarget } from "./acp-turn-stop.service.ts";
  *   already ended as stopped keeps that end, whatever `agy` reports after.
  * - signalled by an earlier stop and still running, or `uncertain`, when the stop records cannot tell whether it was
  *   signalled: nothing is sent, and the person is asked what is to happen to it (`acp-command-stop-ask.service.ts`).
+ *   The request succeeds once they chose, or when Desktop would wait no longer; what they choose later is done then.
  *   Until a signal is known to have been sent the task is not marked as stopped by anyone: its end is what `agy`
  *   reports of it.
  * - `none`, verified to have ended by itself: the request fails saying so, and its row ends with what `agy` says it
@@ -136,30 +137,45 @@ async function sendCommandStop(
 }
 
 /** Stops the command as far as it can be, and asks the person what is to happen to one that still runs then. */
+async function sendAndDecide(
+  state: AcpSessionState,
+  command: CommandStop,
+  target: CommandTarget,
+): Promise<CommandStopped> {
+  const { live, rowId, taskId } = command;
+  const sent = await sendCommandStop(state, command);
+  if (state.live !== live) {
+    return { result: sent, outcome: sent.outcome, isChosen: false };
+  }
+  return await finishCommandStop(state, sent, {
+    key: command.token ?? rowId,
+    description: target.description,
+    otherWay: otherWayOf(state, command, target),
+    rowEnds: live.drawer.taskEnds(taskId),
+    stop: (again: StopSignal): Promise<CommandStopResult> => sendCommandStop(state, command, again),
+    relist: (): void => live.drawer.relistBackgroundTasks(),
+  });
+}
+
+/** Has the command stopped or its end decided, and answers Desktop in time however long the person takes to choose. */
 async function stopCommandTask(state: AcpSessionState, stop: RowStop, target: CommandTarget): Promise<void> {
   const { live, rowId, taskId } = stop;
-  const { drawer } = live;
-  const command = { ...stop, record: drawer.lifecycleOfRow(rowId), token: target.launch };
-  const sent = await sendCommandStop(state, command);
-  let made: CommandStopped = { result: sent, outcome: sent.outcome };
-  if (state.live === live) {
-    made = await finishCommandStop(state, sent, {
-      key: command.token ?? rowId,
-      description: target.description,
-      otherWay: otherWayOf(state, stop, target),
-      rowEnds: drawer.taskEnds(taskId),
-      stop: (again: StopSignal): Promise<CommandStopResult> => sendCommandStop(state, command, again),
-      relist: (): void => drawer.relistBackgroundTasks(),
-    });
-  }
-  const { result, outcome } = made;
+  const command = { ...stop, record: live.drawer.lifecycleOfRow(rowId), token: target.launch };
+  const { made, isAnswered } = await madeInTime(state, sendAndDecide(state, command, target), (): void =>
+    answerStop(state, stop, { owner: "command", outcome: "waiting" }),
+  );
+  const { result, outcome, isChosen } = made;
   if (outcome === "stopped") {
     applyCommandStop(state, command, "stopped");
   } else if (outcome === "none") {
     // A group verified gone is the end of a command no one is left to report the end of.
     applyCommandStop(state, command, "unreported");
   }
-  answerStop(state, stop, { owner: "command", outcome, isRetired: isRetired(command) });
+  if (isAnswered) {
+    noteStop(state, stop, { event: "settled", owner: "command", outcome });
+  } else {
+    answerStop(state, stop, { owner: "command", outcome, isRetired: isRetired(command), isChosen });
+  }
   if (!("ended" in result) || outcome === "stopped" || outcome === "none") {
     return;
   }
