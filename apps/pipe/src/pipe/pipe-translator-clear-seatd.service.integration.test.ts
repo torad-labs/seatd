@@ -2,7 +2,9 @@ import { expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import {
   answerDrain,
+  answerInitialize,
   BRIEF,
+  CLEAR_UUID,
   GEMINI,
   INITIALIZE,
   initOf,
@@ -11,11 +13,12 @@ import {
   OLD_ID,
   onSession,
   resultOf,
+  SET_FABLE,
   typed,
 } from "./_pipe-clear-scene.ts";
-import { until } from "./_pipe-scene.ts";
+import { PROGRAM, until } from "./_pipe-scene.ts";
 import type { StandIn } from "./_pipe-stand-in.ts";
-import { replayedLinesMatch } from "./_pipe-switch-scene.ts";
+import { acceptSwitch, replayedLinesMatch, switchPlan } from "./_pipe-switch-scene.ts";
 
 /*
  * A line seatd puts in, such as another session's message, while a clear typed on a translated session waits for the
@@ -82,4 +85,41 @@ test("a line seatd puts in while a /clear waits is handed back unwritten, and th
     },
     { firstLines: [BRIEF], hasSeatdLines: true },
   );
+});
+
+test("seatd is told which replacement the running conversation began in, also by a launcher registering again", async () => {
+  await onSession(launchArgsOn(GEMINI), async ({ daemon, host, running, first, seen }) => {
+    first?.say(initOf(OLD_ID, GEMINI));
+    host.send(`${typed("/clear")}\n`);
+    await answerDrain(first);
+    await until(() => host.started.length === SECOND, "cleared");
+    const [, fresh] = host.started;
+    await until(() => inputOf(fresh).includes('"initialize"'), "the fresh translator was started over");
+    answerInitialize(fresh);
+    await until(() => seen().some((line) => line.includes(CLEAR_UUID)), "Desktop was told of the clear");
+    host.send(`${SET_FABLE}\n`);
+    await answerDrain(fresh);
+    await until(() => daemon.reports().at(-1)?.kind === "replaced", "seatd was told of the switch");
+    await until(() => host.started.length === SECOND + 1, "plain Claude started");
+    const [, , claude] = host.started;
+    await acceptSwitch(claude, "r-fable");
+    await until(
+      () => daemon.reports().filter((event) => event.kind === "replaced").length === SECOND,
+      "both reported",
+    );
+    expect(daemon.reports().filter((event) => event.kind === "replaced")).toEqual([
+      { kind: "replaced", pid: fresh?.pid ?? 0, conversationSince: 1 },
+      { kind: "replaced", pid: claude?.pid ?? 0, conversationSince: 1 },
+    ]);
+
+    daemon.restart({ pipeSpawn: switchPlan(PROGRAM, launchArgsOn(GEMINI)) });
+    await until(() => daemon.sent("pipeSpawn").length === 2, "registered again");
+    expect(daemon.sent("pipeSpawn").at(-1)?.adopt).toMatchObject({
+      pid: claude?.pid ?? 0,
+      replacement: 2,
+      conversationSince: 1,
+    });
+    claude?.end({ code: 0, signal: undefined });
+    expect(await running).toBe(0);
+  });
 });

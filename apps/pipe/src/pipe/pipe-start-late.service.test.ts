@@ -28,6 +28,8 @@ interface LateScene {
   /** What Desktop was asked to set, in order. */
   readonly asked: unknown[];
   readonly said: string[];
+  /** Whether the session's program runs a background command, which a model another program serves would end. */
+  readonly work: { isRunning: boolean };
 }
 
 const DONE: JsonObject = { result: { content: [{ type: "text", text: "Done." }] } };
@@ -52,6 +54,7 @@ function lateScene(answer: JsonObject = DONE, onSet?: (late: LateStart) => void)
   const store = createMemoryStartRecords();
   const asked: unknown[] = [];
   const said: string[] = [];
+  const work: LateScene["work"] = { isRunning: false };
   const late: LateStart = createLateStart({
     hostSession: CHILD,
     args: desktopArgs({ model: FABLE_LAUNCH, effort: "xhigh" }),
@@ -64,12 +67,13 @@ function lateScene(answer: JsonObject = DONE, onSet?: (late: LateStart) => void)
       onSet?.(late);
       return Promise.resolve(answer);
     },
+    endsWork: (model: string): boolean => work.isRunning && model !== FABLE_LAUNCH,
     onError: (line: string): void => {
       said.push(line);
     },
     now: () => NOW_MS,
   });
-  return { late, store, asked, said };
+  return { late, store, asked, said, work };
 }
 
 function setting(name: string, more: Readonly<Record<string, string>>): unknown {
@@ -155,14 +159,15 @@ test("what the app must ask the user about, and what has expired, is left alone"
   }
 });
 
-test("a model Desktop would not set is said", async () => {
-  const { late, store, said } = lateScene({
+test("a model Desktop would not set is said, and the effort asked with it is not set on the model that stays", async () => {
+  const { late, store, said, asked } = lateScene({
     result: { isError: true, content: [{ type: "text", text: "Not now." }] },
   });
   late.onTurn(true);
-  leaveAddressed(store, { model: NEON });
+  leaveAddressed(store, { model: NEON, effort: "low" });
   await settled();
   late.onTurn(false);
   await settled();
   expect(said.join("\n")).toContain("Not now.");
+  expect(asked).toEqual([setting("set_session_model", { model: NEON })]);
 });

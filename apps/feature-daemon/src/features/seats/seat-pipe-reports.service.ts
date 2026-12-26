@@ -160,10 +160,11 @@ function reportReplaced(
     running.replacement = replacement;
   }
   running.isReplacing = false;
+  const { conversationSince } = event;
   if (sent.isAdoption === true) {
-    deps.replacements?.adopted(seat, token, { replacement });
+    deps.replacements?.adopted(seat, token, { replacement, conversationSince });
   } else {
-    deps.replacements?.ended(seat, token, { replacement });
+    deps.replacements?.ended(seat, token, { replacement, conversationSince });
   }
   running.pid = event.pid;
   if (sent.connectionLost !== undefined) {

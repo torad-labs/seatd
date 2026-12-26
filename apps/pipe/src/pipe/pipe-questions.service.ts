@@ -3,7 +3,8 @@ import type { DesktopStartSession, DesktopTurnFrames } from "./pipe-desktop.port
 import { parsedSeatLine, type SeatFrame, seatLineOf, seatLineOfFrame } from "./pipe-open-turn.policy.ts";
 import type { OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import type { DecodedChildLine } from "./pipe-open-turn-output.service.ts";
-import { type PendingQuestion, responseLineOf, selectPending } from "./pipe-questions.policy.ts";
+import { createOwnQuestions, type OwnQuestions } from "./pipe-own-questions.service.ts";
+import { type PendingQuestion, responseLineOf } from "./pipe-questions.policy.ts";
 import type { Insertion } from "./pipe-relay.types.ts";
 import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
 import { type PipeTimer, SYSTEM_TIMER, within } from "./pipe-timer.service.ts";
@@ -29,6 +30,7 @@ interface QuestionTracker {
   onChildLine(line: string, decoded?: DecodedChildLine): void;
   tryInterceptStdin(line: string): boolean;
   onChildReplaced(): void;
+  readonly ask: OwnQuestions["ask"];
   bindInsert(insert: (line: string, isCurrent: () => boolean) => Promise<Insertion>): void;
   answer(command: PipeAnswerQuestionCommand): Promise<PipeControlOutcome>;
   stop(): void;
@@ -43,6 +45,7 @@ interface TrackerState {
   readonly stdout: Pick<StdoutRelay, "insertLine">;
   readonly openTurn: Pick<OpenTurnWatch, "clearProgramRequest">;
   readonly pending: Map<string, PendingQuestion>;
+  readonly own: OwnQuestions;
   readonly approvals: Map<string, Approval>;
   /** Prompts of the running program answered here, whose racing Desktop reply is dropped. */
   readonly answered: Map<string, string>;
@@ -209,7 +212,7 @@ async function answerPending(
   if (state.isStopped || insert === undefined) {
     return failedAnswer(command.id, "seat input is closed", "transport");
   }
-  const selected = selectPending(state.pending, command);
+  const selected = state.own.select(state.pending, command);
   if (!selected.ok) {
     return selected.outcome;
   }
@@ -279,6 +282,7 @@ function createQuestionTracker(options: QuestionTrackerOptions): QuestionTracker
     stdout: options.stdout,
     openTurn: options.openTurn,
     pending: new Map(),
+    own: createOwnQuestions(options),
     approvals: new Map(),
     answered: new Map(),
     insertToChild: undefined,
@@ -289,7 +293,8 @@ function createQuestionTracker(options: QuestionTrackerOptions): QuestionTracker
   };
   return {
     onChildLine: (line: string, decoded?: DecodedChildLine): void => observeChildLine(state, line, decoded),
-    tryInterceptStdin: (line: string): boolean => interceptStdinLine(state, line),
+    tryInterceptStdin: (line: string): boolean => state.own.tryTake(line) || interceptStdinLine(state, line),
+    ask: state.own.ask,
     onChildReplaced: (): void => {
       state.generation += 1;
       clearPrompts(state);

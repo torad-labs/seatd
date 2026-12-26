@@ -15,7 +15,7 @@ import {
 } from "./seat-classification.ts";
 import { parseSeatPlacement, type SeatPlacement } from "./seat-placement.ts";
 import type { PipeReportArguments } from "./verb-pipe-report.ts";
-import { isPid, optionalString, parsePipeReportEvent } from "./verb-pipe-report.ts";
+import { isPid, optionalGeneration, optionalString, parsePipeReportEvent } from "./verb-pipe-report.ts";
 import {
   type PipeReportResult,
   type PipeSpawnResult,
@@ -58,6 +58,8 @@ interface PipeAdoption {
   readonly token: string;
   /** The replacement generation the launcher is in; absent from older launchers. */
   readonly replacement?: number | undefined;
+  /** The replacement generation the running conversation began in; absent from older launchers. */
+  readonly conversationSince?: number | undefined;
 }
 
 interface PipeSpawnArguments extends SeatPlacement, SeatClassificationInput {
@@ -92,19 +94,26 @@ function parseAdoption(args: JsonObject): ParseResult<PipeAdoption | undefined> 
   if (!scope.ok) {
     return scope;
   }
-  const { replacement } = raw;
-  if (
-    replacement !== undefined &&
-    replacement !== null &&
-    (typeof replacement !== "number" || !Number.isSafeInteger(replacement) || replacement < 0)
-  ) {
-    return malformed("adopt.replacement must be a non-negative safe integer");
+  const replacement = optionalGeneration(
+    raw.replacement,
+    "adopt.replacement must be a non-negative safe integer",
+  );
+  if (!replacement.ok) {
+    return replacement;
+  }
+  const conversationSince = optionalGeneration(
+    raw.conversationSince,
+    "adopt.conversationSince must be a non-negative safe integer",
+  );
+  if (!conversationSince.ok) {
+    return conversationSince;
   }
   return ok({
     pid: raw.pid,
     scope: scope.value,
     token: token.value,
-    ...(typeof replacement === "number" && { replacement }),
+    ...(replacement.value !== undefined && { replacement: replacement.value }),
+    ...(conversationSince.value !== undefined && { conversationSince: conversationSince.value }),
   });
 }
 
@@ -175,19 +184,18 @@ function parsePipeReport(args: JsonObject | undefined): ParseResult<PipeReportAr
   if (!event.ok) {
     return event;
   }
-  const { replacement } = fields;
-  if (
-    replacement !== undefined &&
-    replacement !== null &&
-    (typeof replacement !== "number" || !Number.isSafeInteger(replacement) || replacement < 0)
-  ) {
-    return malformed("pipeReport replacement must be a non-negative safe integer");
+  const replacement = optionalGeneration(
+    fields.replacement,
+    "pipeReport replacement must be a non-negative safe integer",
+  );
+  if (!replacement.ok) {
+    return replacement;
   }
   return ok({
     seat: seat.value,
     token: token.value,
     event: event.value,
-    ...(typeof replacement === "number" && { replacement }),
+    ...(replacement.value !== undefined && { replacement: replacement.value }),
   });
 }
 
@@ -198,6 +206,9 @@ function adoptionArgumentsOf(adopt: PipeAdoption): JsonObject {
   }
   if (adopt.replacement !== undefined) {
     json = { ...json, replacement: adopt.replacement };
+  }
+  if (adopt.conversationSince !== undefined) {
+    json = { ...json, conversationSince: adopt.conversationSince };
   }
   return json;
 }
@@ -229,8 +240,12 @@ function pipeReportArgumentsOf(args: PipeReportArguments): JsonObject {
   if (args.replacement !== undefined) {
     head = { ...head, replacement: args.replacement };
   }
-  if (event.kind === "started" || event.kind === "replaced") {
+  if (event.kind === "started") {
     return { ...head, pid: event.pid };
+  }
+  if (event.kind === "replaced") {
+    const { pid, conversationSince } = event;
+    return { ...head, pid, ...(conversationSince !== undefined && { conversationSince }) };
   }
   if (event.kind === "failed") {
     return { ...head, reason: event.reason };

@@ -5,6 +5,7 @@ import { seatLineOf } from "./pipe-open-turn.policy.ts";
 import { endedUnansweredWords } from "./pipe-open-turn-words.policy.ts";
 import type { ControlDecision, SwapResult } from "./pipe-relay.types.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
+import { endConsent } from "./pipe-switch-consent.service.ts";
 
 /*
  * What a model switch's replacement makes of the line it was started for (32-pipe-seats.md section 2.1). The
@@ -211,10 +212,14 @@ function goBackOnEnd(state: SwitchState, end: () => void): boolean {
  */
 function settleHeldUnwritten(state: SwitchState, line: string, isTerminal: boolean): void {
   finishSwapWait(state, line);
+  endConsent(state, line);
   const { unanswered } = state;
   if (unanswered?.line === line) {
     state.unanswered = undefined;
     unanswered.endIfDropped?.();
+    return;
+  }
+  if (state.passedOver.delete(line)) {
     return;
   }
   state.openTurn?.onHeldUnwritten(line, isTerminal);

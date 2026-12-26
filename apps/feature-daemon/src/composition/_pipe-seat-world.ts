@@ -146,7 +146,7 @@ function nextWorldOver(world: SeatWorld): SeatWorld {
 async function registeredWith(
   next: SeatWorld,
   seat: Planned & { readonly pid: number },
-  replacement?: number,
+  carried: { readonly replacement?: number; readonly conversationSince?: number } = {},
 ): Promise<RegisteredAgain> {
   const adopted = await next.seats.pipes.adopt({
     requester: { kind: "host" },
@@ -154,7 +154,7 @@ async function registeredWith(
     pid: seat.pid,
     scope: seat.scope,
     token: seat.plan.token,
-    ...(replacement !== undefined && { replacement }),
+    ...carried,
   });
   if (!adopted.ok) {
     throw new Error(adopted.error);
@@ -177,9 +177,9 @@ async function registerAgain(
   replacement?: number,
 ): Promise<RegisteredAgain> {
   const pid = world.seats.summary(seat.plan.seat)?.pid ?? CALLER_PID;
-  const carried = replacement ?? world.seats.pipes.inputs.targetSnapshot(seat.plan.seat).generation;
+  const generation = replacement ?? world.seats.pipes.inputs.targetSnapshot(seat.plan.seat).generation;
   const next = await restartedOver(world, times, [seat.scope]);
-  return await registeredWith(next, { ...seat, pid }, carried);
+  return await registeredWith(next, { ...seat, pid }, { replacement: generation });
 }
 
 /** When the episode the spawn answered with opened, as the world's disk holds it; throws when it opened none. */

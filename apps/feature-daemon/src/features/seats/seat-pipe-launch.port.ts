@@ -40,6 +40,8 @@ interface PipeAdoption {
   readonly token: string;
   /** The replacement generation the launcher carries into the adoption; absent from older launchers. */
   readonly replacement?: number | undefined;
+  /** The generation the running conversation began in; absent from older launchers. */
+  readonly conversationSince?: number | undefined;
 }
 
 /** A process its caller registers again, with who asked, for the log line that tells a refusal. */
@@ -64,8 +66,12 @@ type PipeEvent =
    * `keepsConversation`: the program that comes goes on with the conversation of the one before.
    */
   | { readonly kind: "replacing"; readonly keepsConversation?: true }
-  /** The program now running under the seat, by its pid. */
-  | { readonly kind: "replaced"; readonly pid: number };
+  /** The program now running under the seat, by its pid, and the generation its conversation began in, when said. */
+  | {
+      readonly kind: "replaced";
+      readonly pid: number;
+      readonly conversationSince?: number | undefined;
+    };
 
 /** A report from a pipe seat's caller: the token the seat was planned with, and what became of its process. */
 interface PipeReport {

@@ -20,7 +20,8 @@ function admitInput(
     openTurn(ledger, known);
     return undefined;
   }
-  const key = Symbol("awaiting stdin identity");
+  // A program that never names it still echoes it: by its message then, as an input that was never to be named.
+  const key = inputKeyOf(text);
   openTurn(ledger, key);
   const id = crypto.randomUUID();
   const remove = stdout.absorbResponse(id, (line: string): void => {

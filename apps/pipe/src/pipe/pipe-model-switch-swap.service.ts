@@ -175,7 +175,8 @@ async function commitChild(
     committed.onTakenOver?.();
   }
   committed.watch(child);
-  await tellDaemon(state, { kind: "replaced", pid: child.pid });
+  const { conversationSince = 0 } = state.registration;
+  await tellDaemon(state, { kind: "replaced", pid: child.pid, conversationSince });
   return { sink: input, isRolledBack: committed.isRolledBack, replayable };
 }
 

@@ -16,6 +16,12 @@ interface ReplacementOptions {
   readonly replacement?: number | undefined;
 }
 
+/** What the launcher said of a replacement that is over, or of the program it registers. */
+interface EndedOptions extends ReplacementOptions {
+  /** The generation the running conversation began in; absent, nothing says it goes on with the one before. */
+  readonly conversationSince?: number | undefined;
+}
+
 /** What the launcher said of a replacement it begins. */
 interface BeginningOptions extends ReplacementOptions {
   /** The program that comes goes on with the conversation, so it may take what was sent to the one before. */
@@ -133,9 +139,9 @@ interface PipeRunning {
 /** What the daemon tells the target book of a running pipe seat when its program is replaced. */
 interface PipeReplacements {
   /** The caller adopted a new process under the seat; its previous target is retired and a fresh one awaited. */
-  adopted(seat: SeatName, token: string, options: ReplacementOptions): void;
+  adopted(seat: SeatName, token: string, options: EndedOptions): void;
   began(seat: SeatName, token: string, options: BeginningOptions): void;
-  ended(seat: SeatName, token: string, options: ReplacementOptions): void;
+  ended(seat: SeatName, token: string, options: EndedOptions): void;
   cleared(seat: SeatName, token: string): void;
 }
 
@@ -184,11 +190,11 @@ interface PipeInputs {
   /** Whether the seat's current program awaits a fresh target after a replacement, so no line may be offered. */
   isTargetPending(seat: SeatName): boolean;
   /** Note that a process was adopted under the seat and no target may be pinned until a fresh one asks. */
-  adoptedReplacing(seat: SeatName, token: string, options: ReplacementOptions): void;
+  adoptedReplacing(seat: SeatName, token: string, options: EndedOptions): void;
   /** Note that the program is being replaced and no target may be pinned until a fresh one asks. */
   beganReplacing(seat: SeatName, token: string, options: BeginningOptions): void;
   /** Note the replacement's new pid report, with the replacement generation it carries. */
-  endedReplacing(seat: SeatName, token: string, options: ReplacementOptions): void;
+  endedReplacing(seat: SeatName, token: string, options: EndedOptions): void;
   /** Note that an unfinished replacement ended without a new program, restoring the last fresh target. */
   clearedReplacing(seat: SeatName, token: string): void;
   /** Acknowledge the last line and ask for the next line (kept for line-only callers). */
@@ -234,6 +240,7 @@ interface SentLineOptions {
 
 export type {
   BeginningOptions,
+  EndedOptions,
   PipeAsk,
   PipeControlCapabilityName,
   PipeControlCommandDraft,
@@ -250,7 +257,6 @@ export type {
   PipeTakeResult,
   PipeTargetLookup,
   PipeTargetSnapshot,
-  ReplacementOptions,
   SentLineOptions,
   TargetLookupOptions,
 };

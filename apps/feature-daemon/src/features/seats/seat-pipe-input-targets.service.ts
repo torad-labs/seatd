@@ -1,7 +1,7 @@
 import type { PipeTarget } from "#kernel/pipe-target.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { AskWaiters } from "./seat-pipe-ask.service.ts";
-import type { BeginningOptions, PipeInputs, PipeInputsDeps } from "./seat-pipe-input.types.ts";
+import type { BeginningOptions, EndedOptions, PipeInputs, PipeInputsDeps } from "./seat-pipe-input.types.ts";
 
 const PIPE_FIRST_TARGET_WAIT_MS = 10_000;
 
@@ -52,18 +52,12 @@ function createInputTargets(
       }
       return waiters.livenessRefusal(seat, { token: running.token, goneAfterMs });
     },
-    adoptedReplacing: (
-      seat: SeatName,
-      token: string,
-      options: { readonly replacement?: number | undefined },
-    ): void => waiters.adoptedReplacing(seat, token, options),
+    adoptedReplacing: (seat: SeatName, token: string, options: EndedOptions): void =>
+      waiters.adoptedReplacing(seat, token, options),
     beganReplacing: (seat: SeatName, token: string, options: BeginningOptions): void =>
       waiters.beganReplacing(seat, token, options),
-    endedReplacing: (
-      seat: SeatName,
-      token: string,
-      options: { readonly replacement?: number | undefined },
-    ): void => waiters.endedReplacing(seat, token, options),
+    endedReplacing: (seat: SeatName, token: string, options: EndedOptions): void =>
+      waiters.endedReplacing(seat, token, options),
     clearedReplacing: (seat: SeatName, token: string): void => waiters.clearedReplacing(seat, token),
   };
 }

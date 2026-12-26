@@ -192,7 +192,8 @@ async function adopt(pipes: Pipes, adoption: PipeRegistration): Promise<Result<P
       slot.resolve(plan);
       const leader = { pid: adoption.pid, scope: adoption.scope, plan };
       if (adoption.replacement !== undefined && adoption.replacement > 0) {
-        pipes.replacements?.adopted(spec.owner.seat, adoption.token, { replacement: adoption.replacement });
+        const { replacement, conversationSince } = adoption;
+        pipes.replacements?.adopted(spec.owner.seat, adoption.token, { replacement, conversationSince });
       }
       return Promise.resolve(
         ok(
@@ -244,7 +245,7 @@ async function again(pipes: Pipes, adoption: PipeRegistration): Promise<Result<P
       {
         seat,
         token,
-        event: { kind: "replaced", pid },
+        event: { kind: "replaced", pid, conversationSince: adoption.conversationSince },
         connectionLost: adoption.connectionLost,
         ...(adoption.replacement !== undefined && { replacement: adoption.replacement }),
         isAdoption: true,

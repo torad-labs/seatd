@@ -132,6 +132,7 @@ test("the first launch routes one brief to the requested provider and claims the
     const later = await startChild(store, args);
     expect(modelOf(later.argv), model).toBe(picked);
     expect(later.programs, model).toBe(1);
+    expect(kept(store, "a"), model).toEqual([]);
   }
 });
 

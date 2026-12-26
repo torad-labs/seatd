@@ -15,6 +15,14 @@ import { afterQueuedTurns, behindSwap, finishSwapWait } from "./pipe-model-switc
 import type { PipeOptions } from "./pipe-options.policy.ts";
 import type { ControlDecision } from "./pipe-relay.types.ts";
 import type { PipeRunDeps, Registration } from "./pipe-run.types.ts";
+import { modelQuestionOf, type RunningNames } from "./pipe-switch-consent.policy.ts";
+import {
+  askForWaiting,
+  canInterruptFor,
+  endConsent,
+  heldForWork,
+  passOver,
+} from "./pipe-switch-consent.service.ts";
 import { within } from "./pipe-timer.service.ts";
 import { withTranslatorArgs } from "./pipe-translator-args.policy.ts";
 
@@ -89,9 +97,7 @@ function switchRefreshOf(
   deps: PipeRunDeps,
   registration: Registration,
   options: PipeOptions,
-): {
-  refreshSwitches?(): Promise<readonly PipeModelSwitch[] | undefined>;
-} {
+): Pick<SwitchState, "refreshSwitches" | "mapRouteOf"> {
   const isLocal = registration.client === undefined;
   if (
     options.harnessMap === undefined &&
@@ -101,6 +107,11 @@ function switchRefreshOf(
     return {};
   }
   const untilRegistered = registrationsOf(registration);
+  const launchable = (modelSwitches: readonly PipeModelSwitch[]): readonly PipeModelSwitch[] | undefined => {
+    const hasPeerSocketCapability = registration.client?.hasCapability(PIPE_PEER_SOCKET_CAPABILITY) === true;
+    return withTranslatorArgs({ ...registration.plan, modelSwitches }, { options, hasPeerSocketCapability })
+      .modelSwitches;
+  };
   return {
     async refreshSwitches(): Promise<readonly PipeModelSwitch[] | undefined> {
       let modelSwitches: readonly PipeModelSwitch[] | undefined;
@@ -117,10 +128,14 @@ function switchRefreshOf(
       if (modelSwitches === undefined) {
         return undefined;
       }
-      const hasPeerSocketCapability =
-        registration.client?.hasCapability(PIPE_PEER_SOCKET_CAPABILITY) === true;
-      return withTranslatorArgs({ ...registration.plan, modelSwitches }, { options, hasPeerSocketCapability })
-        .modelSwitches;
+      return launchable(modelSwitches);
+    },
+    async mapRouteOf(model: string): Promise<PipeModelSwitch | undefined> {
+      const map = await readHarnessMap(options.harnessMap ?? DEFAULT_MAP, deps.env.HOME);
+      const { switches } = localSwitchesOf(map, deps.self());
+      // Only what a row of the map turns on: a built-in route the last plan lacks is one seatd's profile took away.
+      const onMap = switches.filter(({ source }) => source === "splice").map((entry) => entry.modelSwitch);
+      return switchForModel(launchable(onMap) ?? [], model);
     },
   };
 }
@@ -133,8 +148,24 @@ type Replace = (
 ) => ControlDecision;
 
 /**
+ * The routes `line`'s model is changed on when seatd's cannot be had: the last plan's, and the map's own for a model
+ * the plan has none for, as one turned on since. A model neither routes is plain Claude's, as seatd has it too.
+ */
+async function lastRoutesFor(state: SwitchState, line: string, model: string): Promise<void> {
+  state.routesMissedBy = line;
+  if (switchForModel(state.switches, model) !== undefined) {
+    return;
+  }
+  const route = await state.mapRouteOf?.(model);
+  if (route !== undefined) {
+    state.switches = [...state.switches, route];
+  }
+}
+
+/**
  * Decides a model selection on the routes seatd has now. Routes that cannot be had do not stop it: the launcher holds
- * the last plan and starts programs without seatd, and a program of that plan that will not start is rolled back.
+ * the last plan and starts programs without seatd, and a program of that plan that will not start is rolled back. A
+ * selection decided again after a wait does not wait for an absent seatd again.
  */
 function routeModel(
   state: SwitchState,
@@ -142,10 +173,15 @@ function routeModel(
   model: string,
   replace: Replace,
 ): ControlDecision | Promise<() => ControlDecision> {
+  if (state.passedOver.delete(line)) {
+    return "consume";
+  }
   const waiting = behindSwap(state, line);
   if (waiting !== undefined) {
+    askForWaiting(state, "change");
     return waiting;
   }
+  passOver(state, line);
   const decide = (current?: readonly PipeModelSwitch[]): ControlDecision => {
     state.switches = current ?? state.switches;
     const next = switchForModel(state.switches, model);
@@ -157,18 +193,38 @@ function routeModel(
       JSON.stringify(next?.translatorArgs ?? []) === JSON.stringify(active?.translatorArgs ?? [])
     ) {
       finishSwapWait(state, line);
+      endConsent(state, line);
       state.openTurn?.onControlLine(line, true);
       state.settings.noteAsked(line);
       return "pass";
     }
-    return afterQueuedTurns(state, line) ?? replace(state, line, model, next);
+    let questionOf: Parameters<typeof heldForWork>[2] = (running: RunningNames) =>
+      modelQuestionOf(model, running);
+    if (state.work?.isUnpicked(line) === true) {
+      questionOf = undefined;
+    }
+    const held = heldForWork(state, line, questionOf);
+    if (held !== undefined) {
+      finishSwapWait(state, line);
+      return held;
+    }
+    const waits = afterQueuedTurns(state, line, { canInterrupt: canInterruptFor(state, line) });
+    if (waits === undefined) {
+      endConsent(state, line);
+      return replace(state, line, model, next);
+    }
+    return waits;
   };
+  if (state.routesMissedBy === line) {
+    return decide();
+  }
   return (
     state.refreshSwitches?.().then(
       (current) => () => decide(current),
-      (error: unknown) => (): ControlDecision => {
+      async (error: unknown) => {
         state.deps.err(`seatd-pipe: cannot refresh model routes; keeping the last plan (${String(error)})`);
-        return decide();
+        await lastRoutesFor(state, line, model);
+        return () => decide();
       },
     ) ?? decide()
   );
