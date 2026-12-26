@@ -8,7 +8,7 @@ import { markPeerRead } from "./acp-peer-marks.service.ts";
 import { isAwaitingRead } from "./acp-prompt-reads.policy.ts";
 import { isHeldMessage, requeueUntaken } from "./acp-requeue.service.ts";
 import { takeQueuedWhere } from "./acp-scheduler.service.ts";
-import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
 import { recordUnshownGone } from "./acp-stop-unsent.service.ts";
 import { notePromptAnswer } from "./acp-turn-end.service.ts";
 import { showSteered } from "./acp-turn-prompt.service.ts";
@@ -229,14 +229,20 @@ function settleSteersAtTurnEnd(
 
 /**
  * The messages `agy` let go of unread waiting in the queue, taken out of it in its order, to be given in the prompt of
- * the turn about to begin, whatever waits between them.
+ * the turn `own` is about to begin, whatever waits between them. One Send now moved while `own` was on its way to
+ * `agy` stops that turn (`stopsFor`), so it waits for the next one.
  * None join a message from the inbox (`pending`), whose prompt is its own.
  */
-function takeHeldBehind(state: AcpSessionState, pending: InboxPrompt | undefined): QueuedUserAction[] {
+function takeHeldBehind(
+  state: AcpSessionState,
+  own: QueuedUserAction,
+  pending: InboxPrompt | undefined,
+): QueuedUserAction[] {
   if (pending !== undefined) {
     return [];
   }
-  return takeQueuedWhere(state, isHeldMessage).filter(isHeldMessage).map(asJoined);
+  const isJoining = (action: QueuedAction): boolean => isHeldMessage(action) && action.stopsFor?.work !== own;
+  return takeQueuedWhere(state, isJoining).filter(isHeldMessage).map(asJoined);
 }
 
 /**
