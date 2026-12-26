@@ -1,7 +1,10 @@
 # Agent Fleet Recipes
 
-Copy-and-adapt recipes for running many agent CLIs under seatd. They use `claude` as the example program; any CLI
-works the same way. Commands are case-sensitive camelCase. Recipes that parse output use `--json`, which goes
+Use these recipes for process supervision and messaging. For a result that must survive a lost reply, connect the worker through a [managed endpoint](Managed-Lab.md). Decide separately who can judge its output.
+
+**Example:** Give each worker a different artifact and an independent check. Limit concurrent assignments with [batch slots](Concurrency.md), not just CPU limits. Require the checker to identify the artifact. Monitor progress with [reader grants](Observers.md); do not use the absence of terminal output as proof of success.
+
+Copy-and-adapt recipes for running many agent CLIs under seatd. They use `claude` as the example program; other CLIs need their own arguments and automation contracts. Commands are case-sensitive camelCase. Recipes that parse output use `--json`, which goes
 **before the command** (`seatd --json readScreen …`), and [`jq`](https://jqlang.org/). Shell examples are Bash.
 
 For the full API (wire protocol, TypeScript client, every result field) see
@@ -93,7 +96,7 @@ seatd --remote user@gpu-box attach trainer          # allocates a TTY
 Put `--remote` first. Your local `SEATD_*` variables are not forwarded. Exit code 255 means SSH itself failed;
 otherwise you get the remote command's exit code.
 
-For a browser view instead, see `seatd-web link` in the [CLI Cheat Sheet](CLI-Cheat-Sheet).
+For a browser view instead, see `seatd-web link` in the [CLI Cheat Sheet](CLI-Cheat-Sheet.md).
 
 ## Read a seat's screen from a program
 

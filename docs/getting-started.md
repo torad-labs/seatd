@@ -1,5 +1,9 @@
 # Getting started
 
+Choose the smallest setup for your goal. **To orchestrate two commands**, use the [Dispatch lab](../wiki/Dispatch.md) with the current package, Bash, Bun, tr and grep. No service is needed. **To supervise a managed application**, use [the isolated service lab](../wiki/Managed-Lab.md). **To run a persistent terminal**, follow this page.
+
+Install only into a fresh destination. For a machine already running Seatd, read [deployment and upgrades](deployment.md) first. The workflow service has its own [mode and recovery rules](../wiki/Operations.md).
+
 This walkthrough takes about ten minutes. You will build seatd from source, start its two processes, run a
 first seat, look at its screen, attach to it and detach, type into it from another terminal, and stop it.
 
@@ -29,7 +33,7 @@ seatd runs long-lived terminal programs, such as shells, editors and AI coding a
 pseudo-terminal (PTY). Each of these terminals is a **seat**. Programs and people drive seats through one
 Unix-domain socket with a JSON protocol, and through the `seatd` command line built on it.
 
-Two processes do the work:
+Two processes support this terminal path:
 
 - **`seatd-holder`** keeps every terminal seat's PTY and process, plus a replay of recent output. It parses nothing.
 - **`seatd-daemon`** serves the socket and every command, keeps a parsed screen of each terminal seat, and stores

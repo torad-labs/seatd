@@ -1,69 +1,54 @@
-# seatd
+# Orchestrate programs with Seatd
 
-[Programming handbook](Programming.md) · [Offline HTML](https://github.com/torad-labs/seatd/blob/main/docs/handbook.html) (download the raw file and open locally)
+Seatd runs programs, observes their results and coordinates what runs next. Connect two command-line tools, keep an interactive worker alive or give a whole team of programs a shared objective. Each decision can depend on evidence from the last one.
 
-**seatd is a session daemon for long-lived terminal programs, built for fleets of AI coding agents.** Think of it as
-tmux with an API: each program runs as a *seat*, normally in its own PTY with a live model of its screen, and one
-Unix socket lets people and programs start, stop, type into, read, watch and attach to seats.
+[Run the dispatch example](Dispatch.md) · [Set up Seatd](Quickstart.md) · [Recover interrupted work](Operations.md)
 
-```sh
-seat --name api-server --detach bun run dev     # run anything, detached, with a name
-seatd list                                      # group by repository and work label (or checked-out ref); includes retained exits
-seatd readScreen api-server                     # the screen as text, without attaching
-seatd attach api-server                         # interactive; Ctrl-A d detaches
+## One missing digit
+
+A shipping desk gets two labels. The same pair of tools processes both. Only one passes.
+
+```text
+             normalize       validate       decision
+ab-123   ──► AB-123      ──► match      ──► accept
+ab-12    ──► AB-12       ──► no match   ──► reject
 ```
 
-## What makes it different
+With the current package, Bash, Bun 1.4.5, `tr` and `grep`, run this from the repository root:
 
-- **Seats survive daemon restarts and upgrades.** By default a separate process, the terminal holder
-  (`seatd-holder`), owns the PTYs. Terminal seats have a PTY and a parsed screen. With the default separate holder running, its PTYs survive a daemon restart or crash; with the holder disabled, a daemon stop ends its directly owned PTYs. Restarting the holder ends the PTYs it owns. Pipe seats have no PTY or screen: their launchers keep the processes running and can re-register them if the daemon admits them.
-- **Agent-native API.** A JSON protocol over a Unix socket, a `--json` envelope mode for ordinary commands, a typed
-  TypeScript client, readable screens, activity states (`working`, `idle`, `waiting`, `dead`), event streams,
-  `seatd wait`, and two ways to deliver a message to an agent safely: a tracked outbox and a per-seat turn inbox.
-- **Argv, never a shell.** Programs and arguments are passed as argv. A message inside an argument is data, not shell
-  source.
-- **Contained.** Linux normally uses a systemd user scope per seat with memory, CPU and task caps, and seats can
-  share capped groups. On macOS launchd manages the services, while seatd tracks seat processes and measures usage
-  without enforcing caps.
-- **Durable.** Declarations are stored in SQLite, and eligible interrupted seats are restored after a reboot.
-  `resume` refuses if it has a concrete session ID and the provider's configured registry identifies a matching live
-  process. This is a point-in-time check, not a lock; `restart` does not perform it.
-- **Program knowledge is data.** What seatd knows about a particular program (how it shows it's busy, how it resumes a
-  session) lives in reloadable JSON *harness profiles*. Unknown programs get a plain terminal.
+```sh
+bash examples/workflows/dispatch.sh
+```
 
-seatd is written in TypeScript on Bun, with the terminal emulated natively by
-[rio-vt](https://github.com/raphamorim/rio) through a small Rust library. Bun and Rust are needed to build it, not to
-run it: the programs are single compiled files. It runs on Linux (x86_64, aarch64) with systemd user sessions and on
-macOS 13+ on Apple silicon with launchd.
+No running service required. The [full example](Dispatch.md) includes the script for offline readers. The worker reports a rejection explicitly. If it vanishes before reporting, the right question is different: **did the operation happen?** [Rehearse recovery](First-Run.md) without repeating the work.
 
-## Who it's for
+## How the pieces fit
 
-- **People running many agent CLIs** (Claude Code, Codex and the like) at once who want each one durable,
-  inspectable and resource-capped.
-- **Orchestrators and agents** that launch, supervise and message other agents. Inside a seat, `seatd` is already
-  authorized, so an agent can drive other seats exactly as tmux lets one pane drive another.
-- **Anyone who uses tmux to keep programs alive** and wants a scriptable API, readable screens, and a daemon that can
-  be upgraded without killing anything.
+| You need to… | Use | What to inspect |
+| --- | --- | --- |
+| Keep a process available | A named terminal or pipe seat | Process state, screen or stream |
+| Describe the decision | A program plus a caller-owned objective | Verified rules, action budget and proof |
+| Connect an existing executable | An adapter that translates requests and reports | Operation identity, typed result and application receipt |
+| Coordinate the work | A run in a private store | Journal, current state, pending obligations and disposition |
+| Split a job safely | Bounded items or child programs | Capacity, authority, deadlines and retirement |
 
-## Pages
+A seat is not a run. A single run can coordinate several programs, and an offline run may use no seats at all. A running process is not evidence that its assignment succeeded.
 
-| Page | What's in it |
-|---|---|
-| [Quickstart](Quickstart) | Build, install, run, attach, stop: the five-minute path. |
-| [CLI Cheat Sheet](CLI-Cheat-Sheet) | The commands and keys you'll use most, on one page. |
-| [Migration from tmux](Migration-from-tmux) | tmux → seatd command map, the conceptual differences, and why seats survive restarts. |
-| [Agent Fleet Recipes](Agent-Fleet-Recipes) | Parallel workers, capped groups, remote seats, waiting for idle, messaging, idempotent launches, JSON loops. |
-| [Desktop Pipe Seats](Desktop-Pipe-Seats) | Making Claude Desktop's Code sessions visible to seatd with `seatd-pipe`. |
-| [Troubleshooting](Troubleshooting) | Symptom → cause → fix, and what every `seatd doctor` failure means. |
-| [FAQ](FAQ) | Short answers to common questions. |
+## Learn by building
 
-## Reference documentation
+1. [Connect ordinary executables](Dispatch.md). Follow the normalized value into a second request.
+2. [Write the rules](Programming.md). Learn [state and choices](Language.md), then [combine evidence](Evidence.md) from several sources.
+3. [Move execution to a managed worker](Managed-Lab.md). Follow two correlated receipts and verify cleanup.
+4. [Share capacity](Concurrency.md) or [delegate a subtree](Delegation.md). Stop one item without treating the provider as disposable.
+5. [Grant observation or a choice](Observers.md). Compare a policy answer without silently giving it control.
+6. [Compose reusable code](Portability.md). Decide when a native executable is appropriate and when a confined transform fits.
 
-The wiki is the friendly tour. The reference lives in the repository:
+## Choose your operating path
 
-- [Getting started](https://github.com/torad-labs/seatd/blob/main/docs/getting-started.md): requirements, building, release archives.
-- [Deployment](https://github.com/torad-labs/seatd/blob/main/docs/deployment.md): systemd and launchd services, configuration reference, state files, security, upgrades.
-- [CLI reference](https://github.com/torad-labs/seatd/blob/main/docs/cli-reference.md): every command and option.
-- [Agent integration](https://github.com/torad-labs/seatd/blob/main/docs/agent-integration.md): `--json`, the TypeScript client, wire protocol 1, messaging.
-- [Harness profiles](https://github.com/torad-labs/seatd/blob/main/docs/harness-profiles.md): teaching seatd about a program.
-- [Architecture](https://github.com/torad-labs/seatd/blob/main/docs/architecture.md): how the daemon, holder and screen engine fit together.
+- **I run services.** Start with [setup](Quickstart.md), then [identify the writer](Operations.md) and [diagnose failures](Troubleshooting.md). A graph root stays a graph root.
+- **I drive interactive tools.** Use the [CLI cheat sheet](CLI-Cheat-Sheet.md), [terminal migration guide](Migration-from-tmux.md), [agent fleet recipes](Agent-Fleet-Recipes.md) or [desktop pipe integration](Desktop-Pipe-Seats.md).
+- **I design systems.** Read the [composition recipes](Patterns.md), [FAQ](FAQ.md) and [technical index](https://github.com/torad-labs/seatd/blob/main/docs/README.md).
+
+## Keep a local copy
+
+Download the [offline handbook](https://raw.githubusercontent.com/torad-labs/seatd/main/docs/handbook.html) and open the file directly. Press `/` to search. The walkthrough illustrates decisions; only commands you run in your own shell execute programs. The repository wiki is the source for the handbook.

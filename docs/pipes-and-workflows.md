@@ -1,5 +1,7 @@
 # Pipes and workflows
 
+**Design history, not an installation guide.** The graph design below is one model. Current subscription programs use events, reducers, controllers and checked application receipts. See [Dispatch](../wiki/Dispatch.md) for a runnable example and [Operations](../wiki/Operations.md) before selecting a writer.
+
 This document describes the design. For the implemented contracts see
 [interaction identity](pipe-interaction-identity.md), [managed pipes](managed-pipes.md),
 [the workflow SDK](workflow-sdk.md), and [the coordinator](architecture.md#workflow-coordinator).

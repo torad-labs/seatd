@@ -1,5 +1,20 @@
 # Quickstart
 
+Choose what you want to run first. A Seatd program can make decisions without a terminal, and a terminal seat can run without a workflow.
+
+| First result | What to prepare | Where to go |
+| --- | --- | --- |
+| See one valid label and one rejection | Current package on PATH, Bun 1.4.5, Bash, tr and grep | [Dispatch](Dispatch.md) — no services |
+| Build a plan and recover a missing reply | Current package and Bun, fresh private directory | [Offline lab](First-Run.md) |
+| Dispatch work to a managed endpoint | Linux user systemd, matching scoped launcher, separate service root | [Managed lab](Managed-Lab.md) |
+| Keep a shell or server running | A new installation of the daemon and holder | Continue below |
+
+**Already running Seatd?** Skip installation. Use [Operations](Operations.md) to identify the coordinator mode. Do not replace an existing service or initialize a graph root to try a lab.
+
+## Terminal service path
+
+The steps below install a new terminal service, not a program coordinator. For an existing installation use the deployment guide's upgrade procedure.
+
 Build seatd, install it as a user service, run a program in a seat, attach to it, and stop it. About five minutes on
 a machine that already has Bun and Rust. Full details (release archives, pinned builds, every option) are in
 [Getting started](https://github.com/torad-labs/seatd/blob/main/docs/getting-started.md) and
@@ -90,7 +105,7 @@ seatd doctor
 
 (Paths are shown with `~` here; yours are absolute. Counts vary by version. With `seatd-pipe` installed beside
 `seatd`, its agent check lines follow these and are counted in the last line.) If a check fails, the line under it says
-what to do next, and [Troubleshooting](Troubleshooting) explains each one.
+what to do next, and [Troubleshooting](Troubleshooting.md) explains each one.
 
 ## 5. Run something
 
@@ -171,6 +186,6 @@ seatd start api-server
 
 ## Next
 
-- Coming from tmux? [Migration from tmux](Migration-from-tmux).
-- Running agents at scale? [Agent Fleet Recipes](Agent-Fleet-Recipes).
-- All the commands on one page: [CLI Cheat Sheet](CLI-Cheat-Sheet).
+- Coming from tmux? [Migration from tmux](Migration-from-tmux.md).
+- Running agents at scale? [Agent Fleet Recipes](Agent-Fleet-Recipes.md).
+- All the commands on one page: [CLI Cheat Sheet](CLI-Cheat-Sheet.md).

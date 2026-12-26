@@ -5,11 +5,10 @@ checkout, running the checks, and the conventions a pull request is held to.
 
 ## What seatd is
 
-seatd is a PTY session daemon: it runs long-lived terminal programs, usually
-agent command lines, each in its own pseudo-terminal, and gives clients one
-Unix socket to start, stop, type into, read, watch and attach to a program.
-It keeps a model of every screen, so a client can read what a person would
-see. It replaces tmux for driving many terminal sessions on one machine.
+Seatd is a runtime for supervising and orchestrating programs. Terminal and pipe seats
+give processes an identity. Workflow programs turn observations into decisions,
+requests and recorded outcomes. Start with [two ordinary executables](wiki/Dispatch.md)
+or the [technical index](docs/README.md) to find the right boundary.
 
 seatd is written in TypeScript on [Bun](https://bun.sh). The terminal screen
 is parsed natively by [rio-vt](https://crates.io/crates/rio-vt) through a
@@ -20,9 +19,10 @@ Layout at a glance:
 
 ```
 apps/
-  feature-daemon/    the daemon: the socket, every verb and every feature
+  feature-daemon/    the daemon: the seat socket, lifecycle and supervision
   cli/               seat, seatd, seatd-attach and seatd-send
-  pipe/              seatd-pipe: the Claude Desktop launcher and its agy and Codex translators
+  pipe/              seatd-pipe: program streams, adapters and managed actions
+  workflows/         workflow client, coordinator, journals and execution
   terminal-holder/   keeps seats' terminals alive across daemon restarts
   web/               the optional browser gateway and frontend
 packages/
@@ -165,8 +165,7 @@ bun run build
 ```
 
 This compiles each program into a single file in `dist/`, with the screen
-library beside it. [`docs/deployment.md`](docs/deployment.md) (and the README's
-[60-second quickstart](README.md#60-second-quickstart) on Linux) covers
+library beside it. [`docs/deployment.md`](docs/deployment.md) covers
 installing the daemon `seatd-daemon`, the holder `seatd-holder` and the
 commands as systemd user services on Linux or launchd agents on macOS.
 

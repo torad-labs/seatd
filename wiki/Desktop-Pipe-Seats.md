@@ -1,5 +1,7 @@
 # Desktop Pipe Seats
 
+Use this integration when the calling application must keep its own interface while Seatd supervises its processes. For ordinary executables that should receive workflow requests, start with [the managed worker](Managed-Lab.md) instead. Watching a stream and owning an assignment are different permissions.
+
 Claude Desktop runs its Code sessions as Claude Code processes it drives over standard input and output. With
 `seatd-pipe` in between, each of those sessions the daemon admits becomes a **pipe seat**: it appears in `seatd list`,
 has its CPU and memory counted (normally in a capped systemd scope on Linux; measured only on macOS), can be stopped
@@ -533,4 +535,4 @@ Upgrading with sessions open is covered under
 
 - [Agent integration](https://github.com/torad-labs/seatd/blob/main/docs/agent-integration.md): messaging and the turn inbox.
 - [Harness profiles](https://github.com/torad-labs/seatd/blob/main/docs/harness-profiles.md): pipe-related profile fields.
-- [Troubleshooting](Troubleshooting) · [FAQ](FAQ)
+- [Troubleshooting](Troubleshooting.md) · [FAQ](FAQ.md)

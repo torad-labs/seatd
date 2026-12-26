@@ -1,5 +1,7 @@
 # Agent integration
 
+Choose the boundary by the result you need. Use the interfaces below for direct control, such as starting a shell or sending a prompt. To make a typed result drive another operation, use the [workflow SDK](workflow-sdk.md). To integrate a tool that already speaks a protocol, see [pipe adapters](pipe-adapters-v2.md). A successful message delivery is not an application receipt.
+
 seatd is built to be driven by programs: AI coding agents that start and supervise other agents, orchestrators that
 run fleets of seats, and scripts that need a terminal they can read. This guide covers the three ways in, from the
 simplest to the lowest level:
@@ -11,7 +13,7 @@ simplest to the lowest level:
 Then: [messaging a seat](#4-messaging-a-seat), [reading screens and detecting state](#5-reading-screens-and-detecting-state),
 and [teaching an agent to drive seatd](#6-teaching-an-agent-to-drive-seatd).
 
-Every command is documented in [cli-reference.md](cli-reference.md). Program-specific knowledge (how a harness shows
+For seat commands see [cli-reference.md](cli-reference.md). Program-specific knowledge (how a harness shows
 it is busy, how it resumes a session) lives in [harness-profiles.md](harness-profiles.md). The daemon's design is in
 [architecture.md](architecture.md).
 
