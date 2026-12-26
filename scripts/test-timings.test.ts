@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { timingsFrom, timingsLines } from "./test-timings.ts";
+import { describeHints, timingsFrom, timingsLines } from "./test-timings.ts";
 
 const SLOW_ON_LINUX = 12.3456;
 const SLOW_ON_MAC = 20.5;
@@ -47,4 +47,20 @@ test("a log retains only file timings, sorted by duration and name with no synth
     '{"version":1,"files":{"apps/slow.integration.test.ts":20500,"apps/a-tie.test.ts":3000,"apps/web/journey.e2e.test.ts":3000}}',
   );
   expect(timingsFrom(logged("Static (ubuntu-latest)", "check passed")).lines).toBe(0);
+});
+
+test("a shard reports unhinted work separately and ignores hints for files on other shards", () => {
+  const times = [
+    { file: "known.test.ts", seconds: SLOW_ON_MAC },
+    { file: "new.test.ts", seconds: JOURNEY },
+  ];
+  const hints = timingsFrom(
+    timingsLines([
+      { file: "known.test.ts", seconds: SLOW_ON_LINUX },
+      { file: "elsewhere.test.ts", seconds: JOURNEY },
+    ]).join("\n"),
+  ).timings;
+  expect(describeHints(times, hints)).toBe(
+    "file-seconds: 23.5 measured, 12.3 hinted, 3.0 measured without hints",
+  );
 });

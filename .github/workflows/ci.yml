@@ -75,6 +75,7 @@ jobs:
           # The caches `parts` keeps, by the keys its steps give them. A pull request can read main's and no other pull
           # request's, so main runs everything while it lacks one.
           CACHES: >-
+            gitleaks-OS-8.30.1
             bun-OS-${{ hashFiles('bun.lock') }}
             cargo-OS-${{ hashFiles('packages/screen-engine/native/Cargo.lock', 'packages/screen-engine/native/rust-toolchain.toml') }}
             native-OS-${{ hashFiles(
@@ -352,11 +353,22 @@ jobs:
         if: ${{ !cancelled() && matrix.part != 'static' && runner.os == 'macOS' }}
         run: command -v tmux >/dev/null || brew install tmux
 
+      # Keep the archive, never the extracted executable. The push cache inventory above includes this
+      # key so a new pin gets a main-branch cache that other pull requests can read.
+      - name: Cache gitleaks archive
+        if: ${{ !cancelled() && matrix.part != 'static' }}
+        id: gitleaks-cache
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: ${{ runner.temp }}/gitleaks.tar.gz
+          key: gitleaks-${{ runner.os }}-${{ runner.arch }}-8.30.1
+
       - name: Install gitleaks
         if: ${{ !cancelled() && matrix.part != 'static' }}
         # The public export's tests (scripts/export-oss/_export-oss-rig.ts) run the real gitleaks, which no hosted
         # runner ships. Pinned version; each archive is checked against its release's sha256.
         env:
+          FROM_CACHE: ${{ steps.gitleaks-cache.outputs.cache-hit || 'no' }}
           GITLEAKS_VERSION: 8.30.1
         run: |
           case "$RUNNER_OS-$RUNNER_ARCH" in
@@ -364,8 +376,10 @@ jobs:
             macOS-ARM64) asset=darwin_arm64 sum=b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5 ;;
           esac
           archive="$RUNNER_TEMP/gitleaks.tar.gz"
-          curl -fsSL -o "$archive" \
-            "https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION/gitleaks_${GITLEAKS_VERSION}_$asset.tar.gz"
+          if [ "$FROM_CACHE" != true ]; then
+            curl -fsSL -o "$archive" \
+              "https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION/gitleaks_${GITLEAKS_VERSION}_$asset.tar.gz"
+          fi
           printf '%s  %s\n' "$sum" "$archive" | shasum -a 256 -c -
           mkdir -p "$RUNNER_TEMP/gitleaks"
           tar -xzf "$archive" -C "$RUNNER_TEMP/gitleaks" gitleaks
@@ -394,13 +408,14 @@ jobs:
           bun -e '
             import { describeSkipped, reportedTests, skippedTests } from "./scripts/skipped-tests.ts";
             import { describeSlowest, fileTimes } from "./scripts/test-file-times.ts";
-            import { timingsLines } from "./scripts/test-timings.ts";
+            import { describeHints, timingsLines } from "./scripts/test-timings.ts";
             const [report, shard, seconds] = process.argv.slice(1);
             const text = await Bun.file(report).text();
             const skipped = skippedTests(text);
             const files = fileTimes(text);
             const counts = [files.length + " files", reportedTests(text).length + " tests", skipped.length + " skipped or todo"];
-            const line = "Tests " + shard + ": " + counts.join(", ") + ", " + seconds + "s";
+            const hints = await Bun.file("scripts/test-timings.json").json();
+            const line = "Tests " + shard + ": " + counts.join(", ") + ", " + seconds + "s; " + describeHints(files, hints);
             console.log(line + "\nSlowest: " + describeSlowest(files, 8));
             console.log("::group::File times, for scripts/test-timings.json\n" + timingsLines(files).join("\n") + "\n::endgroup::");
             if (process.env.GITHUB_STEP_SUMMARY) await Bun.write(process.env.GITHUB_STEP_SUMMARY, line + "\n");
