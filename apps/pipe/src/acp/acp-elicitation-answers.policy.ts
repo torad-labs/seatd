@@ -105,15 +105,14 @@ interface GivenAnswer {
 }
 
 function summaryOf(
-  question: NormalizedQuestion,
-  parts: readonly (string | undefined)[],
-  separator: string,
+  { questionText }: NormalizedQuestion,
+  { said, note, separator }: Pick<AnsweredQuestionSummary, "said" | "note"> & { readonly separator: string },
 ): AnsweredQuestionSummary | undefined {
-  const said = parts.filter((part): part is string => part !== undefined && part.length > 0);
-  if (said.length === 0) {
+  const parts = [...said, note].filter((part) => part !== undefined && part.length > 0);
+  if (parts.length === 0) {
     return undefined;
   }
-  return { question: question.questionText, answer: [...new Set(said)].join(separator) };
+  return { question: questionText, answer: [...new Set(parts)].join(separator), said, note };
 }
 
 function parseSingleAnswer(
@@ -126,11 +125,14 @@ function parseSingleAnswer(
   } else if (Array.isArray(rawValue) && typeof rawValue[0] === "string") {
     text = rawValue[0].trim();
   }
-  let said = findMatchingChoice(question.allChoices, text)?.label;
-  if (said === undefined && text !== NOTES_ONLY_SENTINEL) {
-    said = text;
+  const choice = findMatchingChoice(question.allChoices, text);
+  let said: readonly string[] = [];
+  if (choice !== undefined) {
+    said = [choice.label];
+  } else if (text.length > 0 && text !== NOTES_ONLY_SENTINEL) {
+    said = [text];
   }
-  return summaryOf(question, [said, note], "; ");
+  return summaryOf(question, { said, note, separator: "; " });
 }
 
 function collectArrayMultiAnswers(
@@ -167,7 +169,25 @@ function parseMultiAnswer(
     matched.push(...split.matched);
     others.push(...split.others);
   }
-  return summaryOf(question, [...matched.map((choice) => choice.label), ...others, note], SEPARATOR);
+  const said = [...matched.map((choice) => choice.label), ...others];
+  return summaryOf(question, { said, note, separator: SEPARATOR });
+}
+
+/**
+ * What the person entered on the question card `toolUseId`, in Desktop's `control_response`; nothing when they
+ * declined, Desktop could not ask, or the answer names another question's card.
+ */
+function answeredInputOf(response: JsonRecord, toolUseId: string): JsonRecord | undefined {
+  const body = recordField(response, "response");
+  const answeredFor = stringField(body, "toolUseID");
+  const isAllowed =
+    stringField(response, "subtype") === "success" &&
+    stringField(body, "behavior") === "allow" &&
+    (answeredFor === undefined || answeredFor === toolUseId);
+  if (!isAllowed) {
+    return undefined;
+  }
+  return recordField(body, "updatedInput");
 }
 
 /** The person's answers to one batch of questions. */
@@ -194,7 +214,7 @@ function parseElicitationBatchAnswer(
   const response = stringField(updatedInput, "response")?.trim() ?? "";
   const [first] = batch.questions;
   if (summaries.length === 0 && response.length > 0 && first !== undefined && batch.questions.length === 1) {
-    summaries.push({ question: first.questionText, answer: response });
+    summaries.push({ question: first.questionText, answer: response, said: [response], note: undefined });
   }
   return { summaries, isComplete: summaries.length === batch.questions.length };
 }
@@ -208,4 +228,4 @@ function formatAskUserQuestionResult(summaries: readonly AnsweredQuestionSummary
   return `Your questions have been answered: ${formatted}. You can now continue with these answers.`;
 }
 
-export { formatAskUserQuestionResult, parseElicitationBatchAnswer };
+export { answeredInputOf, formatAskUserQuestionResult, parseElicitationBatchAnswer };

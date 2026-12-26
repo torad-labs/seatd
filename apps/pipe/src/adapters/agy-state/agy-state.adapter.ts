@@ -24,6 +24,7 @@ import {
   SUMMARIES_DB,
   serverDirOf,
   TRANSCRIPT_NAME,
+  taskLogOf,
 } from "./agy-paths.policy.ts";
 import type {
   AgyState,
@@ -268,6 +269,8 @@ function createAgyState(options: StateOptions): AgyState {
     async readFullTranscriptTail(id: string, length: number): Promise<TranscriptSlice | undefined> {
       return sliceOf(await files.path(transcriptRelative(id, FULL_TRANSCRIPT_NAME)), { tail: length });
     },
+    readTaskLogTail: async (task: string, length: number): Promise<TranscriptSlice | undefined> =>
+      sliceOf(await files.path(taskLogOf(task)), { tail: length }),
     readUnreadMessages: (id: string): Promise<readonly string[]> => unreadMessagesOf(files, id),
     async listTranscriptIds(): Promise<readonly string[]> {
       return (await entriesOf(await files.path(BRAIN_DIR), "*")).filter(isSessionId);

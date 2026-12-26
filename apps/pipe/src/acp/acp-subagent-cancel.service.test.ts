@@ -8,7 +8,7 @@ import {
   nameByDriver,
   spawn,
 } from "./_acp-subagent-drawer-scene.ts";
-import { type SubagentStop, stopReplyOf } from "./acp-session-stop.policy.ts";
+import { type AgyStop, stopReplyOf } from "./acp-session-stop.policy.ts";
 
 /*
  * A stop made of a subagent through the drawer that shows its row (`drawer.cancelSubagent`): `agy` is told to end it,
@@ -39,7 +39,7 @@ function report(scene: DrawerScene, status: "completed" | "failed"): boolean {
 }
 
 /** Whether Desktop is answered with success, which ends the row there, for a stop that came to `outcome`. */
-function isSuccess(outcome: SubagentStop): boolean {
+function isSuccess(outcome: AgyStop): boolean {
   return stopReplyOf("stop-1", { owner: "subagent", outcome }, CALL).kind === "ok";
 }
 

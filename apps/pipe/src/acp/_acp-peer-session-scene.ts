@@ -19,12 +19,12 @@ import type {
 } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { createTranscriptStore } from "./acp-files.adapter.ts";
 import type { SettingsHooks } from "./acp-hook-edge.types.ts";
 import type { PeerEnv, PeerInbox, PeerInboxOptions } from "./acp-peer.types.ts";
 import { openAcpPeerInbox } from "./acp-peer-inbox.service.ts";
 import { createSessionRecordStore } from "./acp-session-record.adapter.ts";
 import { discoverClaudeSkills } from "./acp-skills.adapter.ts";
+import { createTranscriptStore } from "./acp-transcript-store.adapter.ts";
 
 interface SceneOptions {
   readonly open?: Promise<AgentAnswer>;
@@ -59,7 +59,7 @@ const TURN_END: AgentAnswer = { kind: "result", result: { stopReason: "end_turn"
 
 function brokenTranscript(root: string): ReturnType<typeof createTranscriptStore> {
   // A directory cannot be appended as a transcript.
-  return createTranscriptStore(root, {
+  return createTranscriptStore(() => root, {
     roots: { agyState: createTranslatorAgyState(undefined), backupRoot: undefined },
     sessionsDir: undefined,
     log: (): void => undefined,

@@ -109,6 +109,15 @@ test("only the first answer that names the open card reaches agy, with the input
   expect((await agy.act("permission", right)).outcome).toBe("refused");
 });
 
+test("a question is declined without answers, and then nobody answered it", async () => {
+  const agy = await session();
+  await agy.hears(opened("t1", null), CALLED, ASKED.replace('"ask":"permission"', '"ask":"question"'));
+  expect((await agy.act("question", agy.card)).outcome).toBe("refused");
+  const answer = await agy.act("question", { ...agy.card, decision: "deny" }, "no");
+  const payload = { prompt: "card-1", call: "c1", input: TOOL_INPUT, decision: "deny", answers: {} };
+  expect(answer.input).toEqual([framed({ action: "no", name: "question", payload })]);
+});
+
 test("a successful seal needs its own opener to have entered, not an earlier turn's or a steer's read", async () => {
   const agy = await session();
   await agy.hears(

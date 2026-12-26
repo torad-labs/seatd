@@ -1,6 +1,7 @@
 import { arrayField, isJsonRecord, recordField, stringField } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
-import type { AgyPipeDeps, AgyProgram, AgySettings } from "./agy-pipe.types.ts";
+import type { AgySettings } from "../../acp/agy-connection.types.ts";
+import type { AgyPipeDeps, AgyProgram } from "./agy-pipe.types.ts";
 
 /** One process the driver started. */
 class FakeProgram implements AgyProgram {

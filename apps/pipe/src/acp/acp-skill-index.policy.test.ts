@@ -20,6 +20,7 @@ function inFolder(name: string, description: string, folder: string): LocalSkill
     file: `${folder}/SKILL.md`,
     root: folder.slice(0, folder.lastIndexOf("/")),
     indexPath: `${folder}/SKILL.md`,
+    source: "user",
     hint: "",
     fallbackDescription: "",
     body: undefined,

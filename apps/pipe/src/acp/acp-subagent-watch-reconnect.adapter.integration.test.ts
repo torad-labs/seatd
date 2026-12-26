@@ -109,7 +109,7 @@ test("a replaced connection's spawn draws nothing of a sibling that finished uns
     next.drawer.onUpdate(spawnForReview("a"), "driver");
     const row = String(next.frames.find((line) => line.subtype === "task_started")?.task_id);
     // A transcript match is no name: the row cannot be stopped through any conversation yet.
-    expect(next.drawer.taskToStop(row)).toEqual({ kind: "subagent", taskId: "a", conversationId: undefined });
+    expect(next.drawer.taskToStop(row)).toMatchObject({ taskId: "a", conversationId: undefined });
     await Bun.sleep(SETTLE_MS);
     expect(progressOf(next, UNSEEN_STEP)).toEqual([]);
     expect(progressOf(next, OWN_STEP)).toEqual([]);
@@ -119,7 +119,7 @@ test("a replaced connection's spawn draws nothing of a sibling that finished uns
 
     expect(progressOf(next, OWN_STEP).map((line) => line.task_id)).toEqual([row]);
     expect(progressOf(next, UNSEEN_STEP)).toEqual([]);
-    expect(next.drawer.taskToStop(row)).toEqual({ kind: "subagent", taskId: "a", conversationId: OWN });
+    expect(next.drawer.taskToStop(row)).toMatchObject({ taskId: "a", conversationId: OWN });
   } finally {
     next.drawer.close();
   }

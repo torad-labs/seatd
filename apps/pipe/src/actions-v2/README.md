@@ -57,13 +57,20 @@ require the current generation, an open permission target and the displayed call
 payload. A payload digest is SHA-256 over its UTF-8 JSON encoding. Object order and string whitespace
 are significant. The journal stores grant constraints and exact payloads, never bearer tokens.
 
+An answer is stored whole only when it names, as its target and in its payload, a prompt the program is
+known to have asked for nothing secret. For any other `[secret]` stands for each thing it answers, no
+grant is stored with it and its fingerprint leaves the answer out, so that nothing stored can be tested
+against a guess (`action-record.service.ts`). A retry still matches, also after the launcher restarts. One
+with another answer matches too: it gets the first receipt and is not given to the program. If the launcher
+stops after admitting such an answer and before giving it, the next one refuses it, and it takes a new ID.
+
 ## Transitions
 
 | State and event | Durable result and effect |
 | --- | --- |
 | Held or withdrawn line | No admission until it can reach the physical writer. A previous receipt remains available even when capture has closed. |
 | New sender and id | Commit admission or refusal before replying. The admission sequence is also the configuration ticket. |
-| Same sender and id | Return the saved receipt. A different fingerprint returns `id_conflict` without changing the original. |
+| Same sender and id | Return the saved receipt. A different fingerprint returns `id_conflict` without changing the original. The fingerprint of an answer stored as `[secret]` leaves out what it answers. |
 | Accepted ordinary action | Wait for readiness and for any earlier unresolved write the driver still holds the lane for (`holdsLane`). `send_now` can pass messages within its own configuration interval. |
 | Accepted control | Pass ordinary work. Drain samples all three barriers. Cancellation fences the work and abandons its queued rows atomically. |
 | Eligible action | Recheck the live target and grant. Commit `uncertain` before calling the driver. A crash on either side of the call requires evidence. |

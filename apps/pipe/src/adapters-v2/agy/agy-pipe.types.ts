@@ -1,6 +1,6 @@
 import type { TurnUsage } from "../../acp/acp.types.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
-import type { AgyContext } from "../../acp/agy-connection.types.ts";
+import type { AgyContext, AgySettings } from "../../acp/agy-connection.types.ts";
 import type { AgyWord } from "./agy-words.policy.ts";
 
 /*
@@ -30,11 +30,6 @@ interface AgyHookRun {
   /** Settled once `agy` waits for this run no more, answered or not. */
   readonly gone: Promise<void>;
   answer(reply: JsonRecord): void;
-}
-
-interface AgySettings {
-  readonly model?: string | undefined;
-  readonly effort?: string | undefined;
 }
 
 interface AgyMessage {
@@ -136,5 +131,4 @@ export type {
   AgyMessageAnswer,
   AgyPipeDeps,
   AgyProgram,
-  AgySettings,
 };

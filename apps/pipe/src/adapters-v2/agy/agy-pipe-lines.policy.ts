@@ -1,13 +1,7 @@
 import { isJsonRecord, numberField, recordField, stringField } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
-import type {
-  AgyCall,
-  AgyHookEvent,
-  AgyHookRun,
-  AgyLine,
-  AgyMessage,
-  AgySettings,
-} from "./agy-pipe.types.ts";
+import type { AgySettings } from "../../acp/agy-connection.types.ts";
+import type { AgyCall, AgyHookEvent, AgyHookRun, AgyLine, AgyMessage } from "./agy-pipe.types.ts";
 
 /*
  * `agy`'s own pipe, one JSON object a line both ways (agy 1.6.2): the arguments that open it, what is written to it

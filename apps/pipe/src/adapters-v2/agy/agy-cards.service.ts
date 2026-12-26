@@ -23,11 +23,11 @@ interface Card {
 }
 
 function answersIn(payload: Fields): Fields | undefined {
-  if (!isObject(payload.answers)) {
-    return undefined;
-  }
   if (payload.decision === "deny") {
     return { decision: "deny", answers: {} };
+  }
+  if (!isObject(payload.answers)) {
+    return undefined;
   }
   if (payload.decision !== undefined && payload.decision !== "allow") {
     return undefined;

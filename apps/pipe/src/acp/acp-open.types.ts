@@ -12,6 +12,7 @@ import type { McpWatch } from "./acp-mcp-status.types.ts";
 import type { Handoff } from "./acp-open-handoff.policy.ts";
 import type { ExistingTranscript } from "./acp-open-transcript.service.ts";
 import type { TurnDrawer } from "./acp-turn.service.ts";
+import type { AgySettings } from "./agy-connection.types.ts";
 
 /*
  * What opening an `agy` session takes and leaves (`acp-open.service.ts`): the options of an open, the live session
@@ -25,7 +26,8 @@ interface LiveSession {
   readonly isFreshAgySession: boolean;
   readonly transcript: TranscriptStore;
   readonly drawer: TurnDrawer;
-  readonly roster: AgyRoster;
+  /** The models `agy` serves, as it last listed them. */
+  roster: AgyRoster;
   /** When each MCP server was handed to this `agy` process; `agy`'s own servers are watched from its start. */
   readonly mcpWatches: Map<string, McpWatch>;
   readonly ownMcpWatch: McpWatch;
@@ -72,6 +74,10 @@ interface OpenSessionOptions {
   readonly permissionMode: string;
   readonly resumeSessionId?: string | undefined;
   readonly shouldSkipSystemInit?: boolean | undefined;
+  /** Its folders and the servers turned off, as they are now. */
+  startSettings(): Pick<AgySettings, "cwd" | "folders" | "serversOff">;
+  /** The folder the session works in now: the person can move it while it is open. */
+  cwd(): string;
   /** The session's brief as it is now (`acp-brief.policy.ts`). */
   brief(): string | undefined;
   /** The process's `<pid>.json`, written from startup; an opened session records its final session id there. */

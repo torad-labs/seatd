@@ -79,6 +79,11 @@ function modelOfControlLine(line: string): string | undefined {
   return model;
 }
 
+/** Whether a control line moves the session to another folder. */
+function isMoveLine(line: string): boolean {
+  return controlRequestOf(line)?.subtype === "set_cwd";
+}
+
 /** What a control line asks, when it is a `set_permission_mode` request: the mode chosen. */
 function permissionModeOfControlLine(line: string): string | undefined {
   const request = controlRequestOf(line);
@@ -290,6 +295,7 @@ export {
   initialActiveSwitchOf,
   initialProgramOf,
   isInitializeControlLine,
+  isMoveLine,
   modelOfArgs,
   modelOfControlLine,
   permissionModeOfControlLine,

@@ -73,6 +73,18 @@ test("doctor reports the most recent check on the installed agent and build, nam
   expect(lineFor([failed, passed]).detail).toBe("agy 1.5.32 passed on this build on 2026-12-18");
 });
 
+test("doctor names the questions that did not apply, so a pass is not taken for theirs", () => {
+  const questions = [
+    { id: "turn-ends-at-reply", verdict: "passed" },
+    { id: "model-change-mid-turn", verdict: "notApplicable" },
+    { id: "model-change-subagent", verdict: "notApplicable" },
+  ] as const;
+
+  expect(lineFor([record({ questions })]).detail).toBe(
+    "agy 1.5.32 passed on this build on 2026-12-17; model-change-mid-turn, model-change-subagent did not apply",
+  );
+});
+
 test("a successful check no longer applies after the pipe or the agent is replaced or removed", () => {
   const current = record({});
   expect(lineFor([current])).toMatchObject({

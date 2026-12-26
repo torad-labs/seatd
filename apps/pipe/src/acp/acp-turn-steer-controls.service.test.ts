@@ -35,13 +35,22 @@ function message(uuid: string, text: string, priority?: string): JsonRecord {
 }
 
 function sendNow(world: SteerWorld, requestId: string, uuid: string): void {
+  changeOf(world, requestId, { uuid, priority: "now" });
+}
+
+/** Desktop's request to change when the message `uuid` goes. */
+function changeOf(
+  world: SteerWorld,
+  requestId: string,
+  change: { readonly uuid: string; readonly priority: string },
+): void {
   world.stdin.push(
     controlLine(
       requestId,
       wireObject([
         ["subtype", "update_queued_message"],
-        ["message_uuid", uuid],
-        ["priority", "now"],
+        ["message_uuid", change.uuid],
+        ["priority", change.priority],
       ]),
     ),
   );
@@ -183,6 +192,37 @@ test(
     expect(outcomeOf(world, "unknown-1")).toBe("too_late");
     expect(outcomeOf(world, "idle-1")).toBe("too_late");
     expect(outcomeOf(world, "bad-1")).toContain("message_uuid");
+    expect(cancels(world)).toBe(0);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "a waiting message changed to next joins the running turn, changed to later waits for its end, and once agy has it neither changes it",
+  async () => {
+    const firstPrompt = Promise.withResolvers<AgentAnswer>();
+    const { agy, endAll } = holdingAgy(firstPrompt);
+    const world = await startTurn(agy, { firstPrompt });
+    world.stdin.push(message("u-2", "Run this after", "later"));
+    changeOf(world, "still-later", { uuid: "u-2", priority: "later" });
+    await waitUntil(() => outcomeOf(world, "still-later") !== undefined, "the message kept for later");
+    const givenWhileLater = promptCalls(agy).length;
+    changeOf(world, "next-1", { uuid: "u-2", priority: "next" });
+    await waitUntil(() => promptCalls(agy).length === 2, "the message given to agy in the running turn");
+    const resultsAtDelivery = results(world);
+    changeOf(world, "next-2", { uuid: "u-2", priority: "next" });
+    changeOf(world, "odd-1", { uuid: "u-2", priority: "soon" });
+    await waitUntil(() => outcomeOf(world, "odd-1") !== undefined, "every change answered");
+    await finish(world, endAll);
+
+    expect(outcomeOf(world, "still-later")).toBe("applied");
+    expect(givenWhileLater).toBe(1);
+    expect(outcomeOf(world, "next-1")).toBe("applied");
+    expect(resultsAtDelivery).toBe(0);
+    expect(JSON.stringify(promptCalls(agy)[1]?.prompt)).toContain("Run this after");
+    expect(outcomeOf(world, "next-2")).toBe("too_late");
+    expect(outcomeOf(world, "odd-1")).toContain('"now" (Send now), "next" or "later"');
+    expect(promptCalls(agy)).toHaveLength(2);
     expect(cancels(world)).toBe(0);
   },
   TEST_TIMEOUT_MS,

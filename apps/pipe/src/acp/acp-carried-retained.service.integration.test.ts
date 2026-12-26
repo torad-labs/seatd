@@ -33,7 +33,7 @@ const OWNER_ONLY = "600";
 /** Long enough for a signal that was sent to have ended the shell, and for what a step would draw to be drawn. */
 const SETTLE_MS = 300;
 const UNVERIFIED =
-  "stop_task: seatd-pipe could not verify which processes are this command's, so nothing was stopped";
+  "stop_task: seatd-pipe could not verify which processes are this command's, so nothing was stopped; press Stop again to choose what happens to it";
 const UNKNOWN = "State unknown: it could not be verified whether this command still runs.";
 
 test(

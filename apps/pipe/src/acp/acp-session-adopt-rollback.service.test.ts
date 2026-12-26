@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test";
-import { ADOPTION_BOOM, ARGON, adoptingDeps, loseAgy, NEON, refusedWith } from "./_acp-adopt-helpers.ts";
+import {
+  ADOPTION_BOOM,
+  ARGON,
+  adoptingDeps,
+  loseAgy,
+  NEON,
+  refusedWith,
+  settingsSaying,
+} from "./_acp-adopt-helpers.ts";
 import { letSessionRun, scriptedAgy, startingInTurn, turnResults, userLine } from "./_acp-config-scene.ts";
 import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
 import { type FakeAgy, ROSTER_SESSION_ID } from "./_acp-fake-connection.ts";
@@ -162,7 +170,7 @@ test("a cleanup error during rollback still clears live state, restores the mode
   await running;
 
   expect(findControlReply(harness.emitted, "model-1")).toMatchObject(refusedWith(ADOPTION_BOOM));
-  expect(findControlReply(harness.emitted, "settings-1")).toMatchObject(refusedWith(ADOPTION_BOOM));
+  expect(findControlReply(harness.emitted, "settings-1")).toMatchObject(settingsSaying(NEON, ADOPTION_BOOM));
   expect(third.calls.find((call) => call.method === "reopen")?.params.model).toBe("gemini-4-neon");
 });
 

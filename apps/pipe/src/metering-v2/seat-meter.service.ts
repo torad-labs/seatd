@@ -20,7 +20,7 @@ class SeatMeter {
   readonly #attempt: MutableAttempt = newAttempt({ attemptId: "seat", owner: "seat" });
   /** The last total of the running count. A total of another scope begins the count again, and none goes back. */
   readonly #baselines = new Map<string, number>();
-  /** The open prompts the conversation itself asked. A subagent's may outlive the turn, so it is none of them. */
+  /** The open prompts the conversation itself asked. One of a subagent, or asked between turns, is none of them. */
   readonly #turnPrompts = new Set<string>();
   #scope: string | undefined;
   #generation = 0;
@@ -71,7 +71,7 @@ class SeatMeter {
   #noteTurnPrompt(fact: Extract<MeterCoreFact, { readonly name: "promptOpened" | "promptSettled" }>): void {
     if (fact.name === "promptSettled") {
       this.#turnPrompts.delete(fact.payload.prompt);
-    } else if (fact.payload.agent === undefined) {
+    } else if (fact.payload.agent === undefined && fact.payload.isBetweenTurns === undefined) {
       this.#turnPrompts.add(fact.payload.prompt);
     }
   }

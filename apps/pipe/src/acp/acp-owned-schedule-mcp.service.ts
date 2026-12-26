@@ -8,7 +8,7 @@ import {
   type OwnedSchedules,
   type OwnedScheduleTiming,
 } from "./acp-owned-schedules.service.ts";
-import { admitToQueue, withdrawQueuedWhere } from "./acp-scheduler.service.ts";
+import { admitOwnMessage, withdrawQueuedWhere } from "./acp-scheduler.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { TurnDrawer } from "./acp-turn.service.ts";
 
@@ -191,17 +191,11 @@ function handleOwnedScheduleMcp(state: AcpSessionState, request: JsonRecord): Js
 }
 
 function enqueueScheduleWake(state: AcpSessionState, task: OwnedSchedule, iteration: number): void {
-  const origin = { kind: SCHEDULE_ORIGIN, taskId: task.id };
-  const uuid = state.deps.uuid();
-  const content = `Seatd schedule ${task.id} fired (iteration ${iteration}). Saved prompt:\n\n${task.prompt}`;
-  admitToQueue(state, {
-    kind: "user",
-    uuid,
-    isQueued: state.isTurnRunning,
-    origin,
-    line: { type: "user", uuid, origin, message: { role: "user", content } },
-  });
-  state.kickActions();
+  admitOwnMessage(
+    state,
+    { kind: SCHEDULE_ORIGIN, taskId: task.id },
+    `Seatd schedule ${task.id} fired (iteration ${iteration}). Saved prompt:\n\n${task.prompt}`,
+  );
 }
 
 /** A schedule is the session's own, so it may end while no connection is there to draw it. */

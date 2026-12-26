@@ -213,7 +213,6 @@ test("unused witness folders are released on failed start and on shutdown after 
     const agy = createTranslatorAgyState(root);
     const connection = createAgyConnection({
       binary: `${root}/no-such-agy`,
-      cwd: root,
       env,
       folders: [],
       witness,

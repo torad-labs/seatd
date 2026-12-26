@@ -1,6 +1,6 @@
 import { controlLine, createLineStream, findControlReply, type LineStream } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import type { AcpSessionMapping, JsonRecord } from "../acp/acp.types.ts";
+import type { AcpSessionMapping, JsonRecord, SdkBridgeOptions } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { arrayField, isJsonRecord, recordField } from "../acp/acp-json.policy.ts";
 import type { FakeCodex } from "./_codex-fake-server.ts";
@@ -26,12 +26,19 @@ interface RestartWorld extends RestartFakes {
   readonly running: Promise<void>;
   /** The folders there are; any other path names none. */
   readonly folders: Set<string>;
+  /** Where the session's files were moved, each time; none can be while `unmovable` says why. */
+  readonly filesMovedTo: string[];
+  unmovable: string | undefined;
   /** The lines of the session's transcript. */
   readonly transcript: string[];
   /** Codex cannot be started while this is set, for the reason it gives. */
   failure: string | undefined;
   /** A Codex being started waits here. */
   opening: Gate | undefined;
+  /** A line being written to the transcript waits here. */
+  writing: Gate | undefined;
+  /** Codex calling one of Desktop's own servers over the bridge the session opened for it. */
+  forward: SdkBridgeOptions["forward"] | undefined;
 }
 
 function depsOf(world: Omit<RestartWorld, "running">, args: readonly string[]): CodexSessionDeps {
@@ -51,6 +58,12 @@ function depsOf(world: Omit<RestartWorld, "running">, args: readonly string[]): 
     writeLine: (line: JsonRecord): unknown => world.emitted.push(line),
     log: (): void => undefined,
     realFolderOf: (path: string): string | undefined => [...world.folders].find((folder) => folder === path),
+    moveSession: (_sessionId: string, folder: string): void => {
+      if (world.unmovable !== undefined) {
+        throw new Error(world.unmovable);
+      }
+      world.filesMovedTo.push(folder);
+    },
     startCodex: async ({ mcpServers }: CodexStartOptions): ReturnType<CodexSessionDeps["startCodex"]> => {
       if (world.failure !== undefined) {
         return { connection: undefined, reason: world.failure };
@@ -60,13 +73,19 @@ function depsOf(world: Omit<RestartWorld, "running">, args: readonly string[]): 
       await world.opening?.wait();
       return { connection, reason: "" };
     },
-    startSdkBridge: () =>
-      Promise.resolve({ urlPrefix: "http://127.0.0.1:1/mcp", token: "t", close: (): void => undefined }),
+    startSdkBridge: ({ forward }: SdkBridgeOptions): ReturnType<CodexSessionDeps["startSdkBridge"]> => {
+      world.forward = forward;
+      return Promise.resolve({
+        urlPrefix: "http://127.0.0.1:1/mcp",
+        token: "t",
+        close: (): void => undefined,
+      });
+    },
     openTranscript: () => ({
       readExisting: () => Promise.resolve(world.transcript.join("\n")),
-      appendLine: (line: string): Promise<void> => {
+      appendLine: async (line: string): Promise<void> => {
+        await world.writing?.wait();
         world.transcript.push(line.trimEnd());
-        return Promise.resolve();
       },
     }),
     openSessionRecord: () => ({ write: () => Promise.resolve(), remove: () => Promise.resolve() }),
@@ -89,10 +108,16 @@ async function openRestartWorld(args: readonly string[] = []): Promise<RestartWo
     emitted: [],
     stdin: createLineStream(),
     folders: new Set<string>(),
+    filesMovedTo: [],
+    unmovable: undefined,
     transcript: [],
     failure: undefined,
     opening: undefined,
+    writing: undefined,
+    forward: undefined,
     ending: undefined,
+    interrupting: undefined,
+    isStopRefused: false,
     terminalEnd: "ended",
     next: undefined,
     running: Promise.resolve(),

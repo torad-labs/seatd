@@ -2038,9 +2038,15 @@ them. The questions, for `antigravity` (`agy`):
 | `send-now` | Is Send now on a message already handed over answered at once, and is a later message given without waiting for the turn to end? |
 | `held-at-stop` | When the person presses Stop while the agent holds two messages it has not read, does each run once and show once, with one result for both? |
 | `exit-holding` | When the agent ends while it holds a message it has not read, and is started again, does the message run once and show once, with one result for it? |
+| `model-change-mid-turn` | When the person picks another model while the turn's command runs, is the change taken at once, does the command run once, and does the new model answer the message sent next into that turn? |
+| `model-change-background` | When the person picks another model while a background command runs, is the change taken at once, does the new model answer the next message, and is the command's end still brought up? |
+| `model-change-subagent` | The same while a subagent runs. |
+| `model-change-stop-task` | After the person picks another model and effort while a background command runs, does Desktop's stop end that command, and does the session still answer, as the model and effort picked? |
+| `starts-session` | When the person asks for a session in another folder, does it start on the agent's first call, with no permission card and no second call? |
 
-Each question prints one line: `PASS`, `FAIL` or `UNANSWERED` (the agent did not do what the scenario needed, so the
-question asked nothing), then each measure with its time and bound; a failed measure ends with what the message was
+Each question prints one line: `PASS`, `FAIL`, `UNANSWERED` (the agent did not do what the scenario needed, so the
+question asked nothing) or `NOT APPLICABLE` (the agent has nothing the question is about, which neither passes nor fails
+the run; `seatd doctor` names such questions), then each measure with its time and bound; a failed measure ends with what the message was
 waiting behind when its bound ran out. `--json` prints the same as one JSON line.
 
 `turn-ends-at-reply` and `parallel-commands` are also held to *the first message's own turn answered it*, judged from
@@ -2096,8 +2102,49 @@ command started exactly once, Desktop shown it as taken in exactly once, and one
 the agent's answer shown before it. A run in which the agent read the message before it ended asks nothing. Whether an
 agent started again also reads the copy the one before it kept is not judged.
 
-One complete run with agy 1.6.1 took about ten minutes in one conversation, with 19 user messages. Counts and durations vary
-with the agent. The agent
+The four `model-change` questions pick another model with Desktop's own request while the agent has work running, then
+send the next message. The model is the first Desktop was offered when the session opened that takes an effort and is
+not the one in force (the launch's, until a change is answered with success), so no model is named in the check. One that
+takes no effort, as agy's orchestrators, runs on another model, which the transcript names in its place. An agent whose
+list holds the model in force and no other that takes an effort is `NOT APPLICABLE`, and is sent nothing; any other list
+with nothing to pick, an empty one or one without the model in force, fails.
+
+Each request must be answered with success within `answerMs`. A refusal fails the question however soon it came, and its
+words are in the line, though the work had ended by then; the same holds for Send now and for the stop of a task. The
+model that ran the reply after the change is read from the agent's transcript (the check data's `stepModelField` names
+the field of a model step's record), since Desktop being told of the new model does not show which one answered; Desktop
+must be shown the reply under the model picked too. The agent must read each message once, Desktop must be shown each as
+taken in once and be given one result for each turn, and no turn of the scenario may end in an error.
+
+The work must start once, and its command must not be run again after the change, by the agent or a subagent of its; a
+subagent whose work it is runs it once. Desktop must be told once that the work ended as it should, no sooner than its
+command takes (`backgroundMs`), and the agent must speak of the end of background work within `broughtUpMs`. That work
+runs for the check data's `backgroundCommand`, long enough that the next message is answered first; work that ends before
+that answer leaves the question unanswered, since the answer could pass for the agent's word on it.
+`model-change-stop-task` changes the effort with the model, and looks at the run's processes: one runs the command as its
+stop is sent, none within `stoppedMs` after, and none once the next message was answered, as that message is what starts
+the agent again. Work that had not started at the change, or had ended by then, or a command whose time was up before its
+stop, asks nothing.
+
+`starts-session` asks the agent for a session in `/tmp` through `start_session`, a tool Desktop itself serves. The check
+serves it in Desktop's place and starts nothing. It keeps Desktop's rule: a call is taken only when Desktop's
+`PreToolUse` hook ran for it, under the same tool-use id, and is refused in Desktop's words otherwise. The question
+passes when the first call was taken, it was the only one, Desktop was asked no permission card for it, and it came
+under the id the hook was given. A refusal's words are in the line, and a second call that works does not mend it. A
+call the agent made that never reached Desktop fails; an agent that never called the tool leaves the question
+unanswered. The server and the hook are there from the session's start, in every scenario; only this one uses them.
+
+After each scenario the agent must come to rest. A turn that does not end even after the check presses Stop, or an agent
+that keeps working, fails the scenario it is in, the last one too; a turn that ended only because of that Stop leaves it
+unanswered.
+
+An agent whose account runs out of quota refuses its turns, whatever seatd does. When an error result of a scenario holds
+the check data's `outOfQuota`, its question is `UNANSWERED` with the agent's own words, which say when the quota is back,
+and no further scenario is played. Run the check again then. A first message whose turn ended without what the scenario
+waits for is not waited on: the line says so, with the error that ended it.
+
+A complete run with agy 1.6.4 takes about fifteen minutes in one conversation, with 28 user messages. Counts and
+durations vary with the agent. The agent
 runs only `sleep` and `echo` commands. It runs in a private folder of its own, with its own Claude config folder. When it ends, its lock is given back and every
 process it started is ended, and that folder is removed unless `--keep DIR` keeps it or a process of the run outlived its
 end. The first stop signal is acknowledged on stderr, and the run ends as usual. A second stop signal ends the run at once: it kills every process of the run it has seen (each as it was seen, by
@@ -2254,7 +2301,8 @@ keeps trying, and the `fault` goes once that works. With `--json` the output is 
 
 A host inspecting a managed run also sees open permission and question requests in each effect's
 `prompts`. Use the exact `prompt:…` ID as the case in `resolve`. A permission takes
-`{"decision":"allow"}` or `{"decision":"deny"}`; a question takes `{"answers":{...}}`. The coordinator
+`{"decision":"allow"}` or `{"decision":"deny"}`; a question takes `{"answers":{...}}`, or
+`{"decision":"deny"}` to decline it. The coordinator
 stores that answer before sending it, and binds it to the originating action, generation, child,
 prompt and call. A definite refusal allows a corrected answer under a fresh action ID.
 An uncertain or accepted delivery does not. Neither a role nor the worker can answer a managed prompt through the coordinator.

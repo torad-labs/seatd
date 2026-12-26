@@ -2,7 +2,17 @@ import { expect, test } from "bun:test";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { THREAD_ID } from "./_codex-restart-fake.ts";
-import { DESK, setServers, startedWith, TWO } from "./_codex-restart-work.ts";
+import {
+  AGENT_ID,
+  agentStep,
+  DESK,
+  questionAfter,
+  questionsOf,
+  setServers,
+  spawnAgent,
+  startedWith,
+  TWO,
+} from "./_codex-restart-work.ts";
 import {
   ask,
   beginTurn,
@@ -114,5 +124,50 @@ test("a Codex that cannot be started again says why, and the next message tries 
   world.failure = undefined;
   expect((await runTurn(world, "Go on")).threadId).toBe(THREAD_ID);
   expect(startedWith(world)).toEqual([["desk", "one"], ["desk"]]);
+  await closeWorld(world);
+});
+
+test("a subagent that was never spawned, or was ended before it started, keeps no restart waiting", async () => {
+  const spawn = {
+    type: "collabAgentToolCall",
+    tool: "spawnAgent",
+    status: "completed",
+    prompt: "Rewrite the parser",
+    receiverThreadIds: [AGENT_ID],
+  };
+  const told = { type: "subAgentActivity", agentThreadId: AGENT_ID, agentPath: "/root/parser" };
+  const started = { ...told, kind: "started" };
+  for (const steps of [
+    [{ ...spawn, status: "failed" }],
+    [{ ...spawn, status: "interrupted" }],
+    [spawn, { ...spawn, tool: "closeAgent", prompt: null }],
+    [started, { ...told, kind: "interrupted" }],
+    [started, { ...told, kind: "completed" }],
+  ]) {
+    const world = await openRestartWorld();
+    await beginTurn(world, "Delegate");
+    for (const step of steps) {
+      agentStep(world, step);
+    }
+    await ask(world, setServers({ desk: DESK }));
+    await endTurn(world);
+    await waitUntil(() => world.started.length === 2, "Codex restarted");
+    expect(questionsOf(world), JSON.stringify(steps)).toEqual([]);
+    await closeWorld(world);
+  }
+});
+
+test("a subagent that could not be closed is still waited for", async () => {
+  const world = await openRestartWorld();
+  await beginTurn(world, "Delegate");
+  spawnAgent(world, "Rewrite the parser");
+  const close = { type: "collabAgentToolCall", tool: "closeAgent", receiverThreadIds: [AGENT_ID] };
+  agentStep(world, { ...close, status: "failed" });
+  await ask(world, setServers({ desk: DESK }));
+  await endTurn(world);
+  expect(JSON.stringify(await questionAfter(world))).toContain("a subagent (Rewrite the parser)");
+  // Another subagent can end it between two turns.
+  agentStep(world, { ...close, status: "completed" });
+  await waitUntil(() => world.started.length === 2, "Codex restarted");
   await closeWorld(world);
 });

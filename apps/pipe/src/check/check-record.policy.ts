@@ -19,7 +19,7 @@ import type { QuestionId, Verdict } from "./check-result.types.ts";
 
 const OUTCOMES: readonly CheckOutcome[] = ["passed", "failed", "unanswered", "notRun"];
 const TRIGGERS: readonly CheckTrigger[] = ["command", "install", "agentChange"];
-const VERDICTS: readonly Verdict[] = ["passed", "failed", "unanswered"];
+const VERDICTS: readonly Verdict[] = ["passed", "failed", "unanswered", "notApplicable"];
 const QUESTION_IDS: readonly QuestionId[] = Object.values(QUESTIONS).map((question) => question.id);
 
 function fileJson(file: FileMark | undefined): JsonValue {

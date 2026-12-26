@@ -80,6 +80,7 @@ async function buildLiveSession(deps: AcpSessionDeps, opened: OpenedAgy): Promis
     // A conversation asked for again, by a replacement or a resume, may hold children that finished unseen.
     isResumedConversation: opened.resumeId !== undefined,
     connection,
+    cwd: sessionOptions.cwd,
     onTurnOutput: (output: TurnOutput): void => sessionOptions.onTurnOutput?.(connection, output),
   });
   drawer.setParentUuid(lastUuid);
@@ -176,7 +177,7 @@ async function openLiveAcpSession(
 ): Promise<OpenedAcpResult> {
   const agyStartedAt = deps.now();
   let { currentModel } = options;
-  const { connection, reason } = deps.startAgy(deps.launch, { hookEnv: options.hookEnv });
+  const { connection, reason } = deps.startAgy({ hookEnv: options.hookEnv });
   if (connection === undefined) {
     return failedOpen(undefined, { currentModel, reason });
   }
@@ -198,6 +199,7 @@ async function openLiveAcpSession(
     conversation: resume.agySessionId,
     model,
     effort: options.currentEffort,
+    ...options.startSettings(),
   });
   if (opened.kind === "failed") {
     const words = opened.reason ?? connection.lastWords();
@@ -232,4 +234,4 @@ async function openLiveAcpSession(
 }
 
 export type { LiveSession, OpenedAcpResult } from "./acp-open.types.ts";
-export { openLiveAcpSession };
+export { askedModelOf, openLiveAcpSession };

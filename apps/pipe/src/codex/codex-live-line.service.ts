@@ -2,8 +2,8 @@ import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
 import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexConnection, CodexState, LiveCodex } from "./codex.types.ts";
-import { JSON_RPC_INTERNAL_ERROR } from "./codex-events.service.ts";
 import { loggedNoticeLineOf, noticeDecisionOf } from "./codex-notifications.policy.ts";
+import { JSON_RPC_INTERNAL_ERROR } from "./codex-protocol.policy.ts";
 
 /*
  * A line `codex app-server` sent, taken as the session's: a `LiveLine` carries the Codex that sent it, and only
@@ -23,6 +23,8 @@ interface LiveLine {
   readonly params: JsonRecord;
   /** The request's id, for a request; a notice has none. */
   readonly id: JsonValue | undefined;
+  /** The thread of the subagent the line is of; undefined when it is of the session's own thread. */
+  readonly agent: string | undefined;
   /** Whether the Codex that sent the line is still the session's, for a handler that waited on something. */
   isStillLive(): boolean;
 }
@@ -88,12 +90,18 @@ function liveLineOf(
     logNotLiveNotice(state, message, method);
     return dropNotLiveLine(from.connection, message, LET_GO);
   }
+  const params = recordField(message, "params") ?? {};
+  let agent = stringField(params, "threadId");
+  if (agent === live.threadId) {
+    agent = undefined;
+  }
   return {
     [CHECKED]: true,
     live,
     method,
-    params: recordField(message, "params") ?? {},
+    params,
     id: message.id,
+    agent,
     isStillLive: (): boolean => state.live === live,
   };
 }

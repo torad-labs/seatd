@@ -51,11 +51,13 @@ interface TurnDrawerDeps {
   readonly onTurnOutput?: ((output: TurnOutput) => void) | undefined;
 }
 
-/** A Desktop stop of a subagent whose conversation is not known yet (`acp-subagent-stop.service.ts`). */
+/** A Desktop stop of a subagent `agy` has not named the conversation of yet (`acp-subagent-stop.service.ts`). */
 interface SubagentStopWaiter {
   /** The conversation is known: stop it. */
   stop(conversationId: string): void;
-  /** The task ended, or nothing looks for its conversation any more, before the conversation was known. */
+  /** Nothing looks for the conversation any more. The stop is kept, for when `agy` names it. */
+  tell(): void;
+  /** The task ended, or its connection closed, before the conversation was known. */
   abandon(): void;
 }
 

@@ -1,4 +1,4 @@
-import type { JsonRecord, WakeupTranscriptStep, WakeupWatcher } from "../../acp/acp.types.ts";
+import type { WakeupTranscriptStep, WakeupWatcher } from "../../acp/acp.types.ts";
 import { describeError } from "../../acp/acp-error.policy.ts";
 import { stringField } from "../../acp/acp-json.policy.ts";
 import type {
@@ -8,12 +8,14 @@ import type {
   AgyOpened,
   AgyOpening,
   AgyPrompt,
+  AgySettings,
+  AttachedFile,
 } from "../../acp/agy-connection.types.ts";
 import { AgyEndedEarly } from "./agy-ended-early.policy.ts";
 import { answerOf, newsOf } from "./agy-news.policy.ts";
 import { NewsQueue } from "./agy-news-queue.service.ts";
 import { AgyPipe } from "./agy-pipe.service.ts";
-import type { AgyEvent, AgyHookRun, AgyPipeDeps, AgySettings } from "./agy-pipe.types.ts";
+import type { AgyEvent, AgyHookRun, AgyPipeDeps } from "./agy-pipe.types.ts";
 import { isUnknownConversation } from "./agy-pipe-lines.policy.ts";
 
 /* One session's `agy`, over the driver of its pipe: opened, spoken to, and heard as the session hears any agent. */
@@ -26,8 +28,8 @@ interface AgyConnectionEdges
   watch(conversation: string, onStep: (step: WakeupTranscriptStep) => void): WakeupWatcher;
   /** The marks of the instructions the conversation holds since `agy` last compacted it. */
   marksHeld(conversation: string): Promise<readonly string[]>;
-  /** Puts an image where `agy` can read it; answers with its path. */
-  saveImage(image: JsonRecord): string;
+  /** Puts a file the person attached where `agy` can read it; answers with its path. */
+  saveAttached(file: AttachedFile): string;
 }
 
 class AgySession {
@@ -52,8 +54,8 @@ class AgySession {
   }
 
   async open(opening: AgyOpening): Promise<AgyOpened> {
-    const { conversation, model, effort } = opening;
-    this.pipe.configure({ model, effort });
+    const { conversation, ...settings } = opening;
+    this.pipe.configure(settings);
     try {
       return await this.start(conversation);
     } catch (error: unknown) {
@@ -105,17 +107,18 @@ class AgySession {
 }
 
 /** What the session has of it, but for what the process's own edges add. */
-type AgyLink = Omit<AgyConnection, "lastWords" | "images"> & { hook(run: AgyHookRun): void };
+type AgyLink = Omit<AgyConnection, "lastWords" | "attached"> & { hook(run: AgyHookRun): void };
 
 function linkAgy(edges: AgyConnectionEdges): AgyLink {
   const session = new AgySession(edges);
   const { pipe } = session;
   return {
     open: (opening: AgyOpening): Promise<AgyOpened> => session.open(opening),
-    saveImage: (image: JsonRecord): string => edges.saveImage(image),
+    saveAttached: (file: AttachedFile): string => edges.saveAttached(file),
     prompt: (prompt: AgyPrompt): Promise<AgentAnswer> => session.prompt(prompt),
     stop: (): void => session.stop(),
     stopSubagent: (conversation: string): boolean => pipe.handOver.stopSubagent(conversation),
+    act: (text: string): void => pipe.handOver.act(text),
     configure: (settings: AgySettings): void => pipe.configure(settings),
     instruct: (brief: string | undefined): void => pipe.intake.instruct(brief),
     allow: (ask: string): void => pipe.decide(ask, { kind: "allow" }),

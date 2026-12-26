@@ -1,175 +1,31 @@
-import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
-import { upstreamModelOf } from "./acp-args.policy.ts";
-import { CLOSED_BEFORE_ANSWER, unusableReasonOf } from "./acp-control.policy.ts";
+import type { JsonRecord } from "./acp.types.ts";
+import { CLOSED_BEFORE_ANSWER } from "./acp-control.policy.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
-import { unsupportedReplyOf } from "./acp-desktop-commands.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
-import { flagWriteOf, settingsAnswerOf } from "./acp-flag-settings.policy.ts";
-import { recordField, stringField } from "./acp-json.policy.ts";
-import type { LiveSession } from "./acp-open.service.ts";
+import { settingsAnswerOf } from "./acp-flag-settings.policy.ts";
+import { stringField } from "./acp-json.policy.ts";
 import { permissionListingOf } from "./acp-permission-listing.policy.ts";
-import { folderPlacesOf } from "./acp-permission-rules.policy.ts";
-import { launchRulesOf, permissionScopeOf, permissionsRefusalOf } from "./acp-permission-scope.policy.ts";
-import { settingsRefusalOf } from "./acp-refusal-names.policy.ts";
-import { releaseServedChange } from "./acp-served-change.service.ts";
-import { waitForFinalization } from "./acp-session-detach.service.ts";
+import { changeModel, requestedModelOf } from "./acp-session-change.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
-import { launchPlacesOf } from "./acp-session-places.service.ts";
-import { tellSettings } from "./acp-session-settings-told.service.ts";
-import {
-  applyWithoutAgent,
-  type StagedChange,
-  stageEffort,
-  stageModel,
-} from "./acp-session-staged-change.service.ts";
-
-const AGENT_NOT_RUNNING =
-  "agy is not running, so its settings cannot be read; it starts with the next message";
-
-const TAKEN: AgentAnswer = { kind: "result", result: {} };
-
-/** A model or effort change: how a running `agy` is asked for it, and what the session holds once `agy` takes it. */
-interface Change {
-  ask(live: LiveSession): AgentAnswer;
-  take(live: LiveSession): void;
-  stage(): StagedChange;
-}
-
-/** A model `agy` does not list is refused now; `agy` would say so only as it starts for the next message. */
-function askModel(state: AcpSessionState, live: LiveSession, model: string): AgentAnswer {
-  const upstream = upstreamModelOf(model, live.roster, state.deps.prefix);
-  if (!live.roster.models.some((entry) => entry.id === upstream)) {
-    return { kind: "refused", message: `agy does not offer the model ${upstream}` };
-  }
-  live.connection.configure({ model: upstream });
-  return TAKEN;
-}
-
-/** A level the model is not listed with is refused now; `agy` would say so only as it starts for the next message. */
-function askEffort(state: AcpSessionState, live: LiveSession, effort: string): AgentAnswer {
-  const model = upstreamModelOf(state.currentModel, live.roster, state.deps.prefix);
-  const efforts = live.roster.models.find((entry) => entry.id === model)?.efforts;
-  if (efforts !== undefined && !efforts.includes(effort)) {
-    let available = "it has none";
-    if (efforts.length > 0) {
-      available = `available: ${efforts.join(", ")}`;
-    }
-    return { kind: "refused", message: `${model} has no "${effort}" effort (${available})` };
-  }
-  live.connection.configure({ effort });
-  return TAKEN;
-}
-
-/**
- * Makes `change` of the running `agy`, which answers it itself. A change sent while `agy` opens waits for that open
- * and is made of the `agy` it opened: joining the open would leave it to an `agy` asked for what the session held
- * before. With no `agy` connected it is kept and `agy` started with it (`applyWithoutAgent`).
- */
-async function makeChange(state: AcpSessionState, requestId: string, change: Change): Promise<void> {
-  // A finalizing turn still owns the dead connection. Retrying the same change on it would
-  // starve the finalizer. Wait for detachment, then make the change on the next owner.
-  let opening: Promise<unknown> | undefined = state.liveOpening;
-  if (state.pendingDeadConnection !== undefined && !state.isClosed) {
-    opening = waitForFinalization(state);
-  }
-  if (state.isClosed) {
-    state.deps.writeLine(controlError(requestId, CLOSED_BEFORE_ANSWER));
-    return;
-  }
-  if (opening !== undefined) {
-    await opening.catch((error: unknown): void => {
-      // The open's own callers answer its failure; this change is then made of whatever the open left.
-      state.deps.log(`seatd-pipe: a change waited for an open of agy that failed: ${describeError(error)}`);
-    });
-    await makeChange(state, requestId, change);
-    return;
-  }
-  const { live } = state;
-  if (live === undefined) {
-    await applyWithoutAgent(state, requestId, change.stage());
-    return;
-  }
-  const answer = change.ask(live);
-  releaseServedChange(state, requestId);
-  if (answer.kind === "result") {
-    change.take(live);
-    tellSettings(state);
-    state.deps.writeLine(controlOk(requestId));
-    return;
-  }
-  state.deps.writeLine(controlError(requestId, unusableReasonOf(answer, live.connection.lastWords())));
-}
+import { givenFoldersOf } from "./acp-session-places.service.ts";
+import { answerOf } from "./acp-session-staged-change.service.ts";
+import { handleApplyFlagSettings } from "./acp-settings-write.service.ts";
 
 async function handleSetModelControl(
   state: AcpSessionState,
   requestId: string,
   request: JsonRecord,
 ): Promise<void> {
-  const model = stringField(request, "model");
-  if (model === undefined || model.trim().length === 0) {
-    state.deps.writeLine(controlError(requestId, "set_model: a model is required"));
+  const asked = stringField(request, "model");
+  if (request.model !== undefined && (asked === undefined || asked.trim().length === 0)) {
+    state.deps.writeLine(controlError(requestId, "set_model: a model is a non-empty text"));
     return;
   }
-  if (!model.startsWith(state.deps.prefix)) {
-    state.deps.writeLine(controlError(requestId, `model ${model} is not served by this agy session`));
+  const model = await requestedModelOf(state, asked);
+  if (model === undefined) {
+    state.deps.writeLine(controlError(requestId, `model ${asked} is not served by this agy session`));
     return;
   }
-  await makeChange(state, requestId, {
-    ask: (live: LiveSession): AgentAnswer => askModel(state, live, model),
-    take: (live: LiveSession): void => {
-      state.currentModel = model;
-      live.drawer.setModel(model);
-      // An approval the earlier model was given funds no launch the next one asks for.
-      state.desktopGrants.drop();
-    },
-    stage: (): StagedChange => stageModel(state, model),
-  });
-}
-
-async function handleApplyFlagSettings(
-  state: AcpSessionState,
-  requestId: string,
-  request: JsonRecord,
-): Promise<void> {
-  const settings = recordField(request, "settings");
-  // A single reply covers the whole write. Don't apply effort while rejecting its permissions. A permissions write is
-  // Desktop's whole scope and replaces the one before (`acp-permission-rules.policy.ts`).
-  if (settings?.permissions !== undefined) {
-    const scope = permissionScopeOf(settings, state.deps.home);
-    if (scope !== undefined) {
-      state.permissionScope = scope;
-      // The session's own folders are bound once: a later write grants them nothing anew.
-      state.permissionPlaces = [
-        ...launchPlacesOf(state),
-        ...folderPlacesOf(scope.folders, state.deps.realPlaceOf),
-      ];
-      state.launchRules = launchRulesOf(scope);
-      state.desktopGrants.drop();
-      state.deps.writeLine(controlOk(requestId));
-      return;
-    }
-    state.deps.writeLine(unsupportedReplyOf(requestId, permissionsRefusalOf(settings, state.deps.home)));
-    return;
-  }
-  const write = flagWriteOf(settings);
-  if (write === undefined) {
-    state.deps.writeLine(unsupportedReplyOf(requestId, settingsRefusalOf(request.settings)));
-    return;
-  }
-  const { effort } = write;
-  // Ultracode alone changes nothing `agy` holds: it has none, and `get_settings` says it cannot run.
-  if (effort === undefined) {
-    state.deps.writeLine(controlOk(requestId));
-    return;
-  }
-  await makeChange(state, requestId, {
-    ask: (live: LiveSession): AgentAnswer => askEffort(state, live, effort),
-    take: (): void => {
-      state.currentEffort = effort;
-      state.effortRefusal = undefined;
-    },
-    stage: (): StagedChange => stageEffort(state, effort),
-  });
+  await changeModel(state, answerOf(state, requestId), model);
 }
 
 async function apply(state: AcpSessionState, requestId: string, request: JsonRecord): Promise<void> {
@@ -178,23 +34,24 @@ async function apply(state: AcpSessionState, requestId: string, request: JsonRec
     return;
   }
   const subtype = stringField(request, "subtype");
-  // A read of what the agent holds needs the agent. A model or effort change does not: with none connected it is
-  // kept and `agy` is started with it (`applyWithoutAgent`).
-  if (subtype === "get_settings" && (state.live === undefined || state.pendingDeadConnection !== undefined)) {
-    state.deps.writeLine(controlError(requestId, state.unusableReason ?? AGENT_NOT_RUNNING));
-    return;
-  }
   if (subtype === "set_model") {
     await handleSetModelControl(state, requestId, request);
   } else if (subtype === "apply_flag_settings") {
     await handleApplyFlagSettings(state, requestId, request);
   } else if (subtype === "list_permission_rules") {
-    const { cwd, launch } = state.deps;
-    const listing = permissionListingOf(state.permissionScope, { cwd, addDirs: launch.addDirs });
+    const listing = permissionListingOf(state.permissionScope, {
+      cwd: state.cwd,
+      addDirs: givenFoldersOf(state),
+    });
     state.deps.writeLine(controlOk(requestId, listing));
   } else {
-    const { currentModel: model, currentEffort: effort, permissionMode } = state;
-    state.deps.writeLine(controlOk(requestId, settingsAnswerOf({ model, effort, permissionMode })));
+    // `get_settings`: what the session holds, whether or not an `agy` runs, as the next one starts with it.
+    const { currentModel: model, currentEffort: effort, permissionMode, unusableReason } = state;
+    // Why no `agy` could be started with them, when one could not.
+    const errors = [unusableReason].filter((reason) => reason !== undefined);
+    state.deps.writeLine(
+      controlOk(requestId, { ...settingsAnswerOf({ model, effort, permissionMode }), errors }),
+    );
   }
 }
 

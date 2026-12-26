@@ -1,4 +1,5 @@
 import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
+import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { JsonRecord } from "../../acp/acp.types.ts";
 import { bridgeClientInfoOf } from "../../acp/acp-client-info.policy.ts";
@@ -155,10 +156,7 @@ class AcpSession extends Session {
       const call = recordField(params, "toolCall")?.toolCallId;
       this.entities.ask(id, call, { kind: "permission", params }, (payload) => permission(params, payload));
     } else if (method === "elicitation/create") {
-      this.entities.ask(id, params.toolCallId, { kind: "question", params }, (payload) => ({
-        action: "accept",
-        content: payload.answers,
-      }));
+      this.entities.ask(id, params.toolCallId, { kind: "question", params }, elicited);
     } else {
       this.unsupported(id);
     }
@@ -168,6 +166,16 @@ class AcpSession extends Session {
     this.adoption.close();
     return super.retire();
   }
+}
+/** The answer to a question, or that nobody gives one. */
+function elicited({ decision, answers }: Fields): Fields | undefined {
+  if (decision === "deny") {
+    return { action: "decline" };
+  }
+  if (isObject(answers)) {
+    return { action: "accept", content: answers };
+  }
+  return undefined;
 }
 function createAcpAdapter(options: ConnectionOptions): RpcAdapter {
   const ledger: SettingsLedger = { number: 0, active: {} };

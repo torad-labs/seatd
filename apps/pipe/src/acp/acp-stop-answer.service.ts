@@ -1,0 +1,59 @@
+import type { LiveSession } from "./acp-open.service.ts";
+import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { type StopVerdict, stopDiagnosticOf, stopReplyOf } from "./acp-session-stop.policy.ts";
+
+/* How a `stop_task` of a row of the open connection is answered and noted in the log. */
+
+/** One `stop_task`, as Desktop asked it. */
+interface StopAsk {
+  readonly requestId: string;
+  readonly diagnosticId: string;
+  /** The row Desktop named. */
+  readonly rowId: string;
+  /** The task behind the row, by the session's own name for it; none when the row is no task's. */
+  readonly taskId?: string | undefined;
+}
+
+/** A `stop_task` of a row of the session that was live when it was asked. */
+interface RowStop extends StopAsk {
+  readonly live: LiveSession;
+  readonly taskId: string;
+}
+
+function isRowStop(ask: StopAsk | RowStop): ask is RowStop {
+  return "live" in ask;
+}
+
+function noteStop(
+  state: AcpSessionState,
+  ask: StopAsk | RowStop,
+  said: Pick<Parameters<typeof stopDiagnosticOf>[0], "event" | "owner" | "outcome" | "reply">,
+): void {
+  let { live } = state;
+  if (isRowStop(ask)) {
+    ({ live } = ask);
+  }
+  const { diagnosticId: requestId, taskId } = ask;
+  state.deps.log(stopDiagnosticOf({ ...said, requestId, generation: live?.connection.generation, taskId }));
+}
+
+/**
+ * Answers Desktop. After anything but success the rows still running are listed again, so the row Desktop took for
+ * stopped when Stop was pressed is shown running at once, not at the session's next change.
+ */
+function answerStop(state: AcpSessionState, ask: StopAsk | RowStop, verdict: StopVerdict): void {
+  const reply = stopReplyOf(ask.requestId, verdict, ask.taskId ?? ask.rowId);
+  state.deps.writeLine(reply.frame);
+  if (reply.kind !== "ok" && isRowStop(ask) && state.live === ask.live) {
+    ask.live.drawer.relistBackgroundTasks();
+  }
+  noteStop(state, ask, {
+    event: "answered",
+    owner: verdict.owner,
+    outcome: verdict.outcome,
+    reply: reply.kind,
+  });
+}
+
+export type { RowStop, StopAsk };
+export { answerStop, noteStop };

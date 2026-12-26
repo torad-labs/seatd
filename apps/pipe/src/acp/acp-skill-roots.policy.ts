@@ -1,3 +1,5 @@
+import type { SkillSource } from "./acp-skills.types.ts";
+
 /*
  * Where Claude skills and commands live, as path text alone, matching Splice's Kotlin `SkillRoots`: the person's
  * own folders, then the workspace walk from the session's folder up to the repository root (a `.git` folder or
@@ -158,6 +160,7 @@ function isWithin(path: string, dir: string): boolean {
 
 /** What is known about where a skill's real paths came from, which decides what may be said about it. */
 interface SkillTrust {
+  readonly source: SkillSource;
   /** The path the startup index names the skill by; `undefined` when the index may not name it. */
   readonly indexPath: string | undefined;
   /**
@@ -195,30 +198,30 @@ function skillTrustOf(place: {
   const { project } = place.root;
   const declared = `${place.root.path}${PATH_SEAM}${place.entryName}${PATH_SEAM}${SKILL_FILE}`;
   if (project === undefined) {
-    return { indexPath: declared, unaccountedFile: undefined };
+    return { source: "user", indexPath: declared, unaccountedFile: undefined };
   }
   if (!isWithin(place.file, project)) {
-    return { indexPath: undefined, unaccountedFile: place.file };
+    return { source: "project", indexPath: undefined, unaccountedFile: place.file };
   }
   if (!isWithin(place.folder, project)) {
-    return { indexPath: undefined, unaccountedFile: place.folder };
+    return { source: "project", indexPath: undefined, unaccountedFile: place.folder };
   }
-  return { indexPath: declared, unaccountedFile: undefined };
+  return { source: "project", indexPath: declared, unaccountedFile: undefined };
 }
 
 /**
- * The real file of a project's `.claude/commands` entry when it lies outside the project, so Desktop's menu names
- * it and typing it refuses to send the document; `undefined` inside the project or in the person's config folder.
+ * What is known of a command's one file. The index names no command. A project's `.claude/commands` entry whose real
+ * file lies outside the project is named in Desktop's menu, and typing it refuses to send the document.
  */
-function commandUnaccountedFileOf(place: {
-  readonly root: SkillDir;
-  readonly file: string;
-}): string | undefined {
+function commandTrustOf(place: { readonly root: SkillDir; readonly file: string }): SkillTrust {
   const { project } = place.root;
-  if (project !== undefined && !isWithin(place.file, project)) {
-    return place.file;
+  if (project === undefined) {
+    return { source: "user", indexPath: undefined, unaccountedFile: undefined };
   }
-  return undefined;
+  if (isWithin(place.file, project)) {
+    return { source: "project", indexPath: undefined, unaccountedFile: undefined };
+  }
+  return { source: "project", indexPath: undefined, unaccountedFile: place.file };
 }
 
 /**
@@ -246,7 +249,7 @@ export {
   absolutePathOf,
   ancestorDirsOf,
   commandDirsOf,
-  commandUnaccountedFileOf,
+  commandTrustOf,
   fileNameOf,
   namedDirOf,
   nativeSkillDirOf,

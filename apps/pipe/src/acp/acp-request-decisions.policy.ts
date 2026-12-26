@@ -19,7 +19,7 @@ import { stringField } from "./acp-json.policy.ts";
  *   - `drain`: held for the launcher until the queue has run (`acp-action-drain.service.ts`).
  *   `shouldKeepOrder` says whether a message Desktop sent after it, while it is still queued, keeps its place behind it.
  *   Only a change the person made before writing the message, which the message is written for, does: model, effort,
- *   MCP servers and permission mode. Anything else that waits holds no message out of a running turn.
+ *   folders, MCP servers and permission mode. Anything else that waits holds no message out of a running turn.
  * - `not-on-agy`: `agy` offers no way to do it. Refused at once with `unsupported_request` and the reason, as Claude Code
  *   refuses a request it does not serve, so Desktop never takes an empty success for data or an action.
  * - `nothing-to-do`: its native effect does not exist on `agy` (telemetry, Claude's read-before-edit state, prompt
@@ -87,6 +87,9 @@ const DECISION_ROWS = decisionRows([
   ["apply_flag_settings", served("with-agy", KEEPS_ORDER)],
   ["mcp_set_servers", served("with-agy", KEEPS_ORDER)],
   ["mcp_reconnect", served("with-agy", KEEPS_ORDER)],
+  ["mcp_toggle", served("with-agy", KEEPS_ORDER)],
+  ["add_directory", served("with-agy", KEEPS_ORDER)],
+  ["set_cwd", served("in-queue", KEEPS_ORDER)],
   ["get_settings", served("with-agy", ANY_ORDER)],
   ["list_permission_rules", served("with-agy", ANY_ORDER)],
   ["set_permission_mode", served("at-once", KEEPS_ORDER)],
@@ -97,6 +100,12 @@ const DECISION_ROWS = decisionRows([
   ["background_tasks", served("at-once", ANY_ORDER)],
   ["get_hooks_listing", served("at-once", ANY_ORDER)],
   ["reload_skills", served("at-once", ANY_ORDER)],
+  ["get_task_output", served("at-once", ANY_ORDER)],
+  ["get_skills_dialog", served("at-once", ANY_ORDER)],
+  ["get_memory_dialog", served("at-once", ANY_ORDER)],
+  ["export_conversation", served("at-once", ANY_ORDER)],
+  ["side_question", served("at-once", ANY_ORDER)],
+  ["generate_session_title", served("at-once", ANY_ORDER)],
   ["rewind_files", served("at-once", ANY_ORDER)],
   ["get_binary_version", served("at-once", ANY_ORDER)],
   ["get_usage", served("at-once", ANY_ORDER)],
@@ -113,13 +122,8 @@ const DECISION_ROWS = decisionRows([
   ["submit_feedback", done("telemetry")],
   ["submit_survey_feedback", done("telemetry")],
 
-  ["add_directory", refuse("agy's working folders are fixed for the session")],
-  ["set_cwd", refuse("agy's working folder is fixed for the session")],
   ["rewind_conversation", refuse("agy cannot drop messages from its own conversation")],
   ["fork_conversation", refuse("agy cannot copy its conversation into a new session")],
-  ["export_conversation", refuse("the conversation is Desktop's own transcript file")],
-  ["side_question", refuse("agy has no way to answer a question outside its conversation")],
-  ["generate_session_title", refuse("agy offers no title generation; rename the session instead")],
   [
     "set_max_thinking_tokens",
     refuse("agy sets thinking by level, not by a token budget; set the effort instead"),
@@ -133,7 +137,6 @@ const DECISION_ROWS = decisionRows([
   ["reload_plugins", refuse(NO_PLUGINS)],
   ["set_account_disabled_plugins", refuse(NO_PLUGINS)],
   ["reload_output_styles", refuse("agy does not apply Claude Code's output styles")],
-  ["mcp_toggle", refuse("agy keeps the MCP servers it was given for the session")],
   ["mcp_message", refuse("agy is given only the replies to calls it made, not what Desktop's servers start")],
   ["mcp_call", refuse("Desktop cannot call agy's MCP tools through this session")],
   ["mcp_app_servers", refuse("this session has no offline MCP app catalog")],
@@ -145,7 +148,6 @@ const DECISION_ROWS = decisionRows([
   ["claude_oauth_callback", refuse(NO_CLAUDE_SIGN_IN)],
   ["claude_oauth_wait_for_completion", refuse(NO_CLAUDE_SIGN_IN)],
   ["start_shell_task", refuse("this session does not start shell tasks for Desktop")],
-  ["get_task_output", refuse("agy keeps a task's output in its own log")],
   ["send_task_message", refuse("agy's background tasks take no messages")],
   ["read_file", refuse("this session does not serve Desktop's file viewer")],
   ["list_directory", refuse("this session does not serve Desktop's file browser")],
@@ -154,12 +156,7 @@ const DECISION_ROWS = decisionRows([
   ["prefetch_attachments", refuse("this session does not prefetch attachments for Desktop")],
   ["get_plan", refuse("agy keeps no Claude Code plan file")],
   ["get_status", refuse("agy reports no Claude Code status")],
-  ["get_memory_dialog", refuse("agy keeps no Claude Code memory files")],
   ["get_sandbox_dialog", refuse("agy does not run Claude Code's sandbox")],
-  [
-    "get_skills_dialog",
-    refuse("agy has no skills dialog; reload_skills lists the skills this session offers"),
-  ],
   ["get_chrome_browsers", refuse(NO_CHROME)],
   ["get_chrome_dialog", refuse(NO_CHROME)],
   ["select_chrome_browser", refuse(NO_CHROME)],
@@ -278,12 +275,17 @@ function keepsOrderWithMessages(request: JsonRecord): boolean {
   return decision.kind === "served" && decision.shouldKeepOrder;
 }
 
-/** The changes of model or effort, sent to `agy` one behind another (`configureSession`). */
-const SETTINGS_CHANGES: ReadonlySet<string> = new Set(["set_model", "apply_flag_settings"]);
+/** The changes of what `agy` takes only as it starts (`AgySettings`) that are served while it runs. */
+const SETTINGS_CHANGES: ReadonlySet<string> = new Set([
+  "set_model",
+  "apply_flag_settings",
+  "add_directory",
+  "mcp_toggle",
+]);
 
 /**
- * Whether a request is a change of model or effort the messages sent after it are written for: one that reaches `agy`
- * only once the change before it was answered, so it keeps its place ahead of them until `agy` was sent it.
+ * Whether a request is a change of `agy`'s settings the messages sent after it are written for: one that takes a while
+ * to be served, so it keeps its place ahead of them until `agy` was given it.
  */
 function isSettingsChange(request: JsonRecord): boolean {
   return keepsOrderWithMessages(request) && SETTINGS_CHANGES.has(requestNameOf(request) ?? "");

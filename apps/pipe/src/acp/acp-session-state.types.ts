@@ -1,6 +1,6 @@
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
 import type { CardOutcome } from "./acp-card-decision.policy.ts";
-import type { PendingElicitation } from "./acp-elicitation.types.ts";
+import type { PendingElicitation, PendingOwnQuestion } from "./acp-elicitation.types.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 
 /*
@@ -45,12 +45,12 @@ type PendingPermission =
       readonly toolUseId: string;
       resolve(outcome: CardOutcome): void;
     }
-  | PendingElicitation;
+  | PendingElicitation
+  | PendingOwnQuestion;
 
 interface PendingMcpCall {
   readonly rpcId: JsonValue | undefined;
   readonly deferred: PromiseWithResolvers<JsonRecord | undefined>;
-  readonly timer?: (() => void) | undefined;
 }
 
 /** A call of a hook of Desktop's that it has not answered yet (`acp-desktop-check.service.ts`). */
@@ -111,7 +111,18 @@ interface WakeupCoordinator extends WakeupHooks {
   close(): void;
 }
 
+/** Where the session's folders are, each as spelled and as it really was when it was bound. */
+interface BoundPlaces {
+  /** The folder it works in: bound as it is first asked for, and again when the person moves the session. */
+  work?: readonly string[];
+  /** The folders it was launched with and those added since. */
+  given?: readonly string[];
+  /** Those of Desktop's last `permissions` write. */
+  granted?: readonly string[];
+}
+
 export type {
+  BoundPlaces,
   PendingHookCall,
   PendingMcpCall,
   PendingPermission,

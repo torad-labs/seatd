@@ -98,4 +98,4 @@ function completeReportedTask(state: DrawerState, name: string, completion: Exte
 }
 
 export type { SubagentCancelled, SubagentCancelRequest };
-export { cancelSubagent, completeReportedTask, isStopUnconfirmed };
+export { cancelSubagent, completeReportedTask, hasEndedWithin, isStopUnconfirmed };

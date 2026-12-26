@@ -102,6 +102,10 @@ class StreamActionDriver implements ActionDriver {
     return this.protocol?.holdsLane?.(action) ?? this.native?.holdsLane(action) ?? true;
   }
 
+  asksNoSecret(prompt: string): boolean {
+    return this.protocol?.asksNoSecret?.(prompt) === true;
+  }
+
   activity(): DrainState {
     if (this.protocol !== undefined) {
       return this.protocol.activity();

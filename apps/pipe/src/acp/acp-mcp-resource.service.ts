@@ -2,8 +2,8 @@ import type { JsonRecord } from "./acp.types.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 import { appRouteOf } from "./acp-mcp-app-route.service.ts";
+import { forwardSdkMessage } from "./acp-mcp-forward.service.ts";
 import { appUriOf } from "./acp-mcp-status.policy.ts";
-import { forwardSdkMessage } from "./acp-session-bridge.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 
 async function readPage(state: AcpSessionState, name: string, uri: string): Promise<JsonRecord | undefined> {
@@ -17,7 +17,7 @@ async function readPage(state: AcpSessionState, name: string, uri: string): Prom
   const rpc = { jsonrpc: "2.0", id: state.deps.uuid(), method: "resources/read", params: { uri } };
   let reply: JsonRecord | undefined;
   if (route.target === undefined) {
-    reply = await forwardSdkMessage(state, name, rpc);
+    reply = await forwardSdkMessage(state, { serverName: name, message: rpc });
   } else {
     reply = await state.bridge?.readExternalResource?.(route.target, rpc);
   }

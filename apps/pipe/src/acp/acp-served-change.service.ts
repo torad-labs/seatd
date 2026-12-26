@@ -4,7 +4,7 @@ import type { AcpSessionState, QueuedAction, QueuedControlAction } from "./acp-s
 import { steerQueuedUser } from "./acp-turn-steer.service.ts";
 
 /*
- * A change of model or effort (`isSettingsChange`) keeps its place in the queue while it is served, until
+ * A change of `agy`'s settings (`isSettingsChange`) keeps its place in the queue while it is served, until
  * `agy` was sent it or it was answered another way, so that place holds the messages sent after it: a change waits
  * behind the one before it (`configureSession`), and taking it out of the queue as it is served would let a message
  * sent after it reach `agy` first. Sending it and freeing the messages behind it are one step.
@@ -13,13 +13,13 @@ import { steerQueuedUser } from "./acp-turn-steer.service.ts";
 /** What the log says when a change starts being served from its place in the queue, followed by its request id. */
 const SERVED_LOG = "seatd-pipe: serving from its place in the queue the change ";
 
-/** A change of model or effort, served from its place in the queue; not the same one sent again under its id. */
+/** A change of settings, served from its place in the queue; not the same one sent again under its id. */
 function isHeldWhileServed(action: QueuedControlAction): boolean {
   return action.isRepeat !== true && isSettingsChange(action.request);
 }
 
 /**
- * Serves `action` by `serve`: a change of model or effort kept in its place in the queue, holding the messages after
+ * Serves `action` by `serve`: a change of settings kept in its place in the queue, holding the messages after
  * it until `agy` is sent it (`releaseServedChange`) or `serve` ends; any other request taken out of the queue first.
  */
 function serveQueuedControl(

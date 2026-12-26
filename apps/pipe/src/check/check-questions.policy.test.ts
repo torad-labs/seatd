@@ -8,6 +8,7 @@ import type { AgentCheck } from "./check-data.types.ts";
 import builtIn from "./check-defaults.json" with { type: "json" };
 import { answerQuestion } from "./check-questions.policy.ts";
 import type { ScenarioRun } from "./check-result.types.ts";
+import { NOTHING_SENT } from "./check-send.service.ts";
 import type { Observation, ObservationSource, SentMessage, SentRequest } from "./check-timeline.types.ts";
 
 /*
@@ -58,12 +59,9 @@ function background(at: number): Observation {
 
 function runOf(run: Partial<ScenarioRun> & Pick<ScenarioRun, "name" | "endAt">): ScenarioRun {
   return {
+    ...NOTHING_SENT,
     first: FIRST,
-    steered: undefined,
-    later: undefined,
-    sendNow: undefined,
     anchorAt: 0,
-    stopped: undefined,
     ...run,
   };
 }
@@ -116,7 +114,7 @@ test("parallel commands need a reply to be judged and a turn end to pass", () =>
     }),
   });
   expect(silent.verdict).toBe("unanswered");
-  expect(silent.measures[0]?.note).toBe("the agent never replied DONE");
+  expect(silent.measures[0]?.note).toBe("the agent did not reply DONE within 300 s");
   const timeline = [...waiting, background(at.background), replied(at.reply, "DONE")];
 
   const answer = answerQuestion(timeline, {

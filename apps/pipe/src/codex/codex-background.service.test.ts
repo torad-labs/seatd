@@ -13,7 +13,7 @@ import {
   userLine,
 } from "./_codex-events-world.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
-import type { TerminalEnd } from "./codex.types.ts";
+import type { TerminalEnd } from "./codex-running.types.ts";
 
 /*
  * A command that outlives the turn Codex started it in: Codex 0.170.0 ends the turn while the command is still in

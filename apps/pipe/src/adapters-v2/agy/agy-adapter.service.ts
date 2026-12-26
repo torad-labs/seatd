@@ -1,4 +1,4 @@
-import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
+import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { InputFact, TurnEndedFact } from "../../acp/acp-interaction.types.ts";
 import type { SaidFact, SessionFact, TurnUsedFact } from "../../acp/acp-interaction-work.types.ts";
@@ -102,11 +102,15 @@ class AgySession implements Protocol {
   }
 
   set({ id, name }: DriverAction, value: unknown): DriverResult {
-    if (!isName(value)) {
+    let payload: Fields = {};
+    if (isName(value)) {
+      payload = { value };
+    } else if (name !== "set_model" || value !== undefined) {
       return refused(`missing ${SETTINGS.get(name)}`);
     }
+    // A model change that names none goes back to the default, which the session knows.
     this.settings.add(id);
-    return accepted([framed({ action: id, name, payload: { value } })]);
+    return accepted([framed({ action: id, name, payload })]);
   }
 
   line(line: string): readonly AdapterFact[] {

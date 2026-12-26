@@ -147,11 +147,14 @@ function handleAcpClientResponse(host: AcpClientHost, id: RpcId, record: Fields)
   }
   const actionId = host.nextActionId(`acp-${open.kind}`);
   if (open.kind === "question") {
-    let answers: Fields = {};
+    // Declined with no answers, and not without the field: the catalog of an adapter may ask for it.
+    let answer: Fields = { decision: "deny", answers: {} };
     if (isObject(result.content)) {
-      answers = result.content;
+      answer = { answers: result.content };
     } else if (isObject(result.answers)) {
-      ({ answers } = result);
+      answer = { answers: result.answers };
+    } else if (result.action === "accept") {
+      answer = { answers: {} };
     }
     return {
       frames: [],
@@ -162,7 +165,7 @@ function handleAcpClientResponse(host: AcpClientHost, id: RpcId, record: Fields)
             prompt: open.prompt,
             call: open.call,
             ...(open.callFingerprint !== undefined && { callFingerprint: open.callFingerprint }),
-            answers,
+            ...answer,
           },
           target: { kind: "prompt", id: open.prompt },
         }),

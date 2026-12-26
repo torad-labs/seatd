@@ -5,14 +5,16 @@ import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { elicitationPlanOf } from "./acp-elicitation.policy.ts";
 import type {
   AnsweredQuestionSummary,
+  ElicitationBatch,
   ElicitationPlan,
   PendingElicitation,
 } from "./acp-elicitation.types.ts";
 import {
+  answeredInputOf,
   formatAskUserQuestionResult,
   parseElicitationBatchAnswer,
 } from "./acp-elicitation-answers.policy.ts";
-import { recordField, stringField } from "./acp-json.policy.ts";
+import { recordField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { promptAskedOf } from "./acp-prompt-asked.policy.ts";
 import { putBackInQueue } from "./acp-scheduler.service.ts";
@@ -31,7 +33,7 @@ import type { AgyNews } from "./agy-connection.types.ts";
 
 const DECLINED_TEXT = "The user declined to answer these questions.";
 const UNREADABLE =
-  "These questions could not be shown: each needs a question and at least two options, as plain text.";
+  "This call asked no question. Call ask_question again with the question as plain text, and its options if it has any.";
 
 function batchToolUseIdOf(plan: ElicitationPlan, batchIndex: number): string {
   if (batchIndex === 0) {
@@ -145,33 +147,24 @@ function settleElicitationResponse(
   if (live === undefined) {
     return;
   }
-  const body = recordField(response, "response");
-  // An answer naming another question's card is not this one's.
-  const answeredFor = stringField(body, "toolUseID");
-  const isAllowed =
-    stringField(response, "subtype") === "success" &&
-    stringField(body, "behavior") === "allow" &&
-    (answeredFor === undefined || answeredFor === pending.toolUseId);
-  if (!isAllowed) {
-    state.interaction.settlePrompt(questionId, "denied");
-    answerQuestions(live, pending, { text: DECLINED_TEXT });
-    return;
-  }
   const batch = pending.plan.batches[pending.batchIndex];
   if (batch === undefined) {
     live.connection.reply(pending.plan.toolCallId, UNREADABLE);
     return;
   }
-  const parsed = parseElicitationBatchAnswer(batch, recordField(body, "updatedInput"));
-  if (!parsed.isComplete) {
+  const { summaries, isComplete } = parseElicitationBatchAnswer(
+    batch,
+    answeredInputOf(response, pending.toolUseId),
+  );
+  if (!isComplete) {
     state.interaction.settlePrompt(questionId, "denied");
     answerQuestions(live, pending, { text: DECLINED_TEXT });
     return;
   }
   // Before the next questions are asked: `agy` asked them all in one call.
   state.interaction.settlePrompt(questionId, "answered");
-  const mergedSummaries = [...pending.summaries, ...parsed.summaries];
-  const batchResult = formatAskUserQuestionResult(parsed.summaries);
+  const mergedSummaries = [...pending.summaries, ...summaries];
+  const batchResult = formatAskUserQuestionResult(summaries);
   const nextIndex = pending.batchIndex + 1;
   if (nextIndex < pending.plan.batches.length) {
     settleElicitationCard(live, pending, batchResult);
@@ -208,4 +201,4 @@ function waitsForCard(
   return true;
 }
 
-export { askQuestions, settleElicitationCard, settleElicitationResponse, waitsForCard };
+export { answersOf, askQuestions, settleElicitationCard, settleElicitationResponse, waitsForCard };

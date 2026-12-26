@@ -17,15 +17,38 @@ interface Card {
   identity: Request;
   input: Fields;
   callFingerprint: string;
+  /** A connector's own question, which is answered as an elicitation and not as a call. */
+  isElicitation: boolean;
   id: string;
-  /** Asked by a subagent, which may go on after the turn that started it. */
-  isAgents: boolean;
+  /** Asked by the turn, and so over with it. A subagent may go on, and what is asked between turns waits. */
+  isTurns: boolean;
+}
+/** What the program asks: leave for a call, answers to its questions, or a connector's own question. */
+function askedOf(request: Fields): { readonly kind: string; readonly input: Fields } | undefined {
+  if (request.subtype === "elicitation" && isName(request.message)) {
+    const { subtype: _subtype, ...input } = request;
+    // One with nothing to fill in is only allowed or not.
+    const schema = request.requested_schema;
+    if (isObject(schema) && isObject(schema.properties) && Object.keys(schema.properties).length > 0) {
+      return { kind: "question", input };
+    }
+    return { kind: "permission", input };
+  }
+  if (request.subtype !== "can_use_tool" || !isName(request.tool_name) || !isObject(request.input)) {
+    return undefined;
+  }
+  if (request.tool_name === "AskUserQuestion") {
+    return { kind: "question", input: request.input };
+  }
+  return { kind: "permission", input: request.input };
 }
 function promptDetailsOf(request: Fields): {
   readonly agent?: string;
   readonly tool?: string;
   readonly title?: string;
   readonly callFingerprint: string;
+  readonly secretAnswers?: readonly unknown[];
+  readonly isBetweenTurns?: true;
 } {
   let tool: string | undefined;
   if (isName(request.tool_name)) {
@@ -36,6 +59,9 @@ function promptDetailsOf(request: Fields): {
     ({ input } = request);
   }
   let title = tool;
+  if (isName(request.message)) {
+    title = request.message;
+  }
   if (tool !== undefined && isName(input.command)) {
     title = `${tool}: ${input.command}`;
   } else if (tool !== undefined && isName(input.description)) {
@@ -43,7 +69,7 @@ function promptDetailsOf(request: Fields): {
   }
   const callFingerprint = Bun.CryptoHasher.hash(
     "sha256",
-    JSON.stringify([tool ?? "", request.tool_use_id, input]),
+    JSON.stringify([tool ?? "", request.tool_use_id, input, request.message, request.requested_schema]),
     "hex",
   );
   return {
@@ -51,6 +77,8 @@ function promptDetailsOf(request: Fields): {
     ...(tool !== undefined && { tool }),
     ...(title !== undefined && { title }),
     callFingerprint,
+    ...(request.is_between_turns === true && { isBetweenTurns: true }),
+    ...(Array.isArray(request.secret_fields) && { secretAnswers: request.secret_fields }),
   };
 }
 /** A person's message, as the program reads one. */
@@ -62,9 +90,30 @@ function messageLine(id: string, content: unknown): string {
     ...Object.fromEntries([["parent_tool_use_id", null]]),
   });
 }
+function elicitationAnswerOf(card: Card, payload: Fields): Fields | undefined {
+  if (payload.decision === "deny") {
+    return { action: "decline" };
+  }
+  if (card.identity.kind === "question") {
+    if (!isObject(payload.answers)) {
+      return undefined;
+    }
+    return { action: "accept", content: payload.answers };
+  }
+  if (payload.decision === "allow") {
+    return { action: "accept" };
+  }
+  return undefined;
+}
 function answerOf(card: Card, payload: Fields): Fields | undefined {
+  if (card.isElicitation) {
+    return elicitationAnswerOf(card, payload);
+  }
   const tool = Object.fromEntries([["toolUseID", card.identity.call]]);
   if (card.identity.kind === "question") {
+    if (payload.decision === "deny") {
+      return { ...tool, behavior: "deny", message: "Declined to answer" };
+    }
     if (!isObject(payload.answers)) {
       return undefined;
     }
@@ -78,15 +127,19 @@ function answerOf(card: Card, payload: Fields): Fields | undefined {
   }
   return undefined;
 }
-/** What an answer on the program's wire comes to. */
-function outcomeOf({ identity }: Card, reply: Fields): "allowed" | "answered" | "denied" {
-  if (reply.behavior !== "allow") {
-    return "denied";
-  }
+/** What an answer on the program's wire comes to. Nobody answers a question they decline, so it is withdrawn. */
+function outcomeOf({ identity }: Card, reply: Fields): "allowed" | "answered" | "denied" | "withdrawn" {
+  const isGiven = reply.behavior === "allow" || reply.action === "accept";
   if (identity.kind === "question") {
-    return "answered";
+    if (isGiven) {
+      return "answered";
+    }
+    return "withdrawn";
   }
-  return "allowed";
+  if (isGiven) {
+    return "allowed";
+  }
+  return "denied";
 }
 class ClaudeRequests {
   readonly cards = new Map<string, Card>();
@@ -101,12 +154,11 @@ class ClaudeRequests {
   }
   open(frame: Fields, parents: string[]): AdapterFact[] {
     const { request, request_id: native } = frame;
-    if (
-      !(isName(native) && isObject(request)) ||
-      request.subtype !== "can_use_tool" ||
-      !isName(request.tool_name) ||
-      !isObject(request.input)
-    ) {
+    if (!(isName(native) && isObject(request))) {
+      return [];
+    }
+    const asked = askedOf(request);
+    if (asked === undefined) {
       return [];
     }
     if (this.issued.has(native)) {
@@ -114,22 +166,18 @@ class ClaudeRequests {
     }
     this.issued.add(native);
     this.sequence += 1;
-    let kind = "permission";
-    if (request.tool_name === "AskUserQuestion") {
-      kind = "question";
-    }
     let call = native;
     if (isName(request.tool_use_id)) {
       call = request.tool_use_id;
     }
     const identity = {
       native,
-      kind,
+      kind: asked.kind,
       call,
       prompt: `${this.source.generation}:prompt:${this.sequence}`,
     };
     const details = promptDetailsOf(request);
-    const clonedInput = structuredClone(request.input);
+    const clonedInput = structuredClone(asked.input);
     const fact = this.source.fact(
       "promptOpened",
       { ...identity, ...details, input: clonedInput, owner: this.owner },
@@ -139,8 +187,9 @@ class ClaudeRequests {
       identity,
       input: clonedInput,
       callFingerprint: details.callFingerprint,
+      isElicitation: request.subtype === "elicitation",
       id: fact.id,
-      isAgents: details.agent !== undefined,
+      isTurns: details.agent === undefined && details.isBetweenTurns === undefined,
     });
     return [fact];
   }
@@ -165,10 +214,10 @@ class ClaudeRequests {
     }
     return [this.settle(card, { outcome })];
   }
-  /** The turn ended, and with it what it asked. What a subagent asked waits on, until it is answered or cancelled. */
+  /** The turn ended, and with it what it asked. Anything else waits on, until it is answered or cancelled. */
   endTurn(): AdapterFact[] {
     return [...this.cards.values()]
-      .filter((card) => !card.isAgents)
+      .filter((card) => card.isTurns)
       .flatMap((card) => this.withdraw(card, "withdrawn"));
   }
   /** The program is gone, and nothing it asked can be answered. */
@@ -235,7 +284,8 @@ class ClaudeRequests {
         response: reply,
       },
     });
-    return accepted([wire], [this.settle(card, { outcome: outcomeOf(card, reply), actor })]);
+    const outcome = outcomeOf(card, reply);
+    return accepted([wire], [this.settle(card, { outcome, ...(outcome !== "withdrawn" && { actor }) })]);
   }
 }
 

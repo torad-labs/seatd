@@ -185,13 +185,13 @@ launch, by a weaker proof (parentage and age), and a later translator answers it
 Both records are written under the same private-file rule they are read under, and what cannot
 be written under it is written nowhere else. A command the hook could not record is denied: `agy` is told nothing
 was started. A shell whose arrival could not be recorded runs its command all the same; its launch stays
-unidentified, and Stop on it is refused. The hook and shims
+unidentified, and Stop on it asks the person who is to end it. The hook and shims
 are removed when the connection to `agy` ends. The folder's records stay while Desktop is still shown a row for one
 of its commands, and the folder is removed with its last row. That is so of a folder the translator can keep: one
 made under its recovery root, whose lease it holds, for the rows whose records it could write. A folder made
 anywhere else is temporary and goes with its connection. A row still shown when its connection closes with no
-record kept of it is not dropped: it stays listed as "State unknown", with its Stop refused (see "After a lost
-connection" below). The
+record kept of it is not dropped: it stays listed as "State unknown", and its Stop asks whether Gemini is to end the
+command (see "After a lost connection" below). The
 session also runs schedules itself: `agy`'s native `schedule`, which nothing
 outside `agy` can cancel, is refused, and Gemini is given a `seatd_owned_schedules` connector to schedule, list and
 cancel wakeups instead. These schedules live as long as the session's translator does. `--agy-schedule-owner=agy`
@@ -234,28 +234,32 @@ that use's after it has ended. A row for a call id `agy` used again has the laun
 never one an earlier call of that id recorded, and never one reached through a task name that was recorded before
 this invocation began. A later use whose result names the task of a launch that an earlier use, still shown, holds
 is shown no task of its own, and the earlier row keeps its launch and its Stop. One that names a launch of a use
-that has ended is shown, and its Stop answers "more than one command could belong to this task". A name that
+that has ended is shown, and its Stop asks the person who is to end it. A name that
 predates the invocation, or that more than one invocation is seen to claim, is refused, and the refusal is written
 with the row. Once written it holds on the connection, after the connection is lost and after the session is
 resumed, whichever of the rows is asked first and whichever of them is still recorded: a refused row is not given
 a launch because another row that claimed it has gone or can no longer be read. One case falls outside this, a row
 still waiting for its launch when its connection is lost (see [Known limits](#known-limits)). A row whose launch
-cannot be told from another's is refused.
+cannot be told from another's is given no signal: its Stop asks the person who is to end the command.
+
+What a Stop asks is asked on a question card, as `agy`'s own questions are. The Stop is answered once the person
+chose. Another Stop of the same command joins the open question, a command that ends meanwhile withdraws it, and a
+question closed without a choice changes nothing: the next Stop asks again.
 
 | Task | What Stop does | Answer | The row |
 |---|---|---|---|
-| Command that exits within 2 s | Sends SIGTERM once to the process group of the shell its own call launched. The shell is identified by its pid and the start the host keeps for that pid (clock ticks since boot on Linux, microseconds on macOS), read at launch; one read of the pid, giving its start and its group together, is made immediately before the signal. Never SIGKILL. | Success, once the command is seen gone: the system reports that it has no process group of that number. | Ends once, as stopped. |
-| Command still running after 2 s | Nothing more. A second Stop sends no second signal, on this connection or a later one: the stop is recorded with the launch before the signal is sent and completed after it, and a launch whose record says the signal was sent is only watched. | Error: it "was sent SIGTERM and has not exited yet". | Stays. Ends once when the command is seen gone: as completed if `agy` reports that, otherwise as stopped. |
-| Command an earlier Stop may or may not have signalled: its shell still runs, and the launch's stop record was left unfinished (the translator that wrote it ended before it could say the signal was sent) or cannot be read | Nothing is signalled, now or by any later Stop. The command is watched. | Error: "an earlier stop of this command was begun and it is not known whether SIGTERM was sent, so it was not sent again". If the command is seen gone within the 2 s: "no longer running". | Stays, and is never called stopped on that record's account. It ends with the outcome `agy` reports for it. Once it is seen gone and `agy` reports nothing of it, its row says "No longer running; its outcome was not reported." and leaves the list, on a live connection as for a carried row. |
-| Command whose processes cannot be verified as its own: its shell has exited while a process it started runs on (as after `nohup … &`), its shell has exited and is still not reaped when the Stop's 2 s are over (the system has its process group until `agy` reaps it), another process has its shell's pid while a group of that number is still known, its shell leads no process group of its own, its start was recorded only to the second (as an earlier build's shim could; this build records a start in the host's own form or none), its launch was recorded on a boot or in a pid space not known to be this host's, the host's process reads cannot be made, or the stop could not be recorded before the signal | Nothing is signalled. | Error with `unsupported_request`. | Stays. |
-| Command whose launch an older build recorded, in a folder this build reads | Nothing is signalled: the record does not say which process it is. | Error with `unsupported_request`: "unknown, record from an older build". | Stays. Never said to be no longer running, after a reboot either. |
+| Command that exits within 2 s | Sends SIGTERM once to the process group of the shell its own call launched. The shell is identified by its pid and the start the host keeps for that pid (clock ticks since boot on Linux, microseconds on macOS), read at launch; one read of the pid, giving its start and its group together, is made immediately before the signal. SIGKILL is never sent unless the person chooses it (next row). | Success, once the command is seen gone: the system reports that it has no process group of that number. | Ends once, as stopped. |
+| Command still running after 2 s | Nothing more for the first Stop. The stop is recorded with the launch before the signal is sent and completed after it, so a second Stop, on this connection or a later one, knows of the first and asks the person: ask the command to end again (SIGTERM once more), end it now (SIGKILL, and what it has not saved is lost), or leave it running. The process is verified again before either signal. | The first Stop, an error: it "was asked to end and has not exited yet; press Stop again to choose what happens to it". The second is answered once the person chose and the choice took effect. | Stays. Ends once when the command is seen gone: as completed if `agy` reports that, otherwise as stopped. |
+| Command an earlier Stop may or may not have signalled: its shell still runs, and the launch's stop record was left unfinished (the translator that wrote it ended before it could say the signal was sent) or cannot be read | Nothing is signalled by the press. The person is asked as in the row above, and the command is watched meanwhile. | As the person chose. Success once a signal they chose ended it. If the command is seen gone before they choose: "no longer running". | Stays while they are asked. Without a signal they chose it is never called stopped: it ends with the outcome `agy` reports for it. Once it is seen gone and `agy` reports nothing of it, its row says "No longer running; its outcome was not reported." and leaves the list, on a live connection as for a carried row. |
+| Command whose processes cannot be verified as its own: its shell has exited while a process it started runs on (as after `nohup … &`), its shell has exited and is still not reaped when the Stop's 2 s are over (the system has its process group until `agy` reaps it), another process has its shell's pid while a group of that number is still known, its shell leads no process group of its own, its start was recorded only to the second (as an earlier build's shim could; this build records a start in the host's own form or none), its launch was recorded on a boot or in a pid space not known to be this host's, or the host's process reads cannot be made | Nothing is signalled, whatever the person answers. They are asked who is to end it: Gemini, which is told that they stopped it and ends it with its own tools; for a command the turn still runs, the turn is stopped instead; or nobody, and it is left running. | Success if it ends within 2 s of being asked for, otherwise an error that says what was asked. | Stays until it ends. |
+| Command whose launch an older build recorded, in a folder this build reads | Nothing is signalled: the record does not say which process it is. The person is asked as in the row above. | As in the row above. | Stays. Never said to be no longer running, after a reboot either. |
 | Command that had already ended: the system has no process group of its shell's number, at the Stop or, when no process of that group is seen running, within the Stop's 2 s | Nothing is signalled. | Error: "no longer running". | Ends once. A command `agy` left running is given a short wait for `agy` to report its own outcome, and ends with it; with no report by then it is told no outcome: its row says "No longer running; its outcome was not reported." and leaves the list. A command whose turn was interrupted is told that at once. |
-| Command with no recorded launch (its connection records none, the shell's arrival was not recorded, or the launch's record cannot be read), one that two launches claim, or a row that more than one kept folder records | Nothing is signalled. | Error: "could not identify this command's launch", or "more than one command could belong to this task". | Stays. A conflict once seen holds for as long as that translator runs, whichever row is asked first, and also when one of the conflicting records can no longer be read. |
-| Row that outlived its connection with no record kept of it, or of a kept folder whose records could not all be read, at its connection's close or since | Nothing is signalled, and nothing is looked up for it. | Error with `unsupported_request` where a record could not be kept or read. An ordinary error, "could not identify this command's launch", where its connection recorded no launches at all (no folder could be made for it). | Stays, saying "State unknown: …", for as long as that translator runs. |
+| Command with no recorded launch (its connection records none, the shell's arrival was not recorded, or the launch's record cannot be read), one that two launches claim, or a row that more than one kept folder records | Nothing is signalled. The person is asked as for a command whose processes cannot be verified. | As there. | Stays. A conflict once seen holds for as long as that translator runs, whichever row is asked first, and also when one of the conflicting records can no longer be read. |
+| Row that outlived its connection with no record kept of it, or of a kept folder whose records could not all be read, at its connection's close or since | Nothing is signalled, and nothing is looked up for it. The person is asked whether Gemini is to look for its processes and end them. With no `agy` open, the next one is told first. | An error that says what was asked. | Stays, saying "State unknown: …", for as long as that translator runs. |
 | Row whose record, a folder that could hold it, or the root those folders are under, could not be read whole just now | Nothing is signalled. | Error: it "could not be looked up just now"; the same Stop works once they read. | Stays. Never said to be no longer running, or to be no task at all, on a reading that was not whole. |
-| Subagent | Tells `agy` to end that subagent in its own conversation: the one `agy` named on that subagent's own call. `agy` can end none from outside, so the subagent ends at its next step: its next tool call is refused and it goes no further. When `agy` has not yet named the conversation, Stop waits for the name and then stops that one alone. A conversation known for the row any other way is never stopped. | Success only if `agy` confirms that subagent's end within 2 s; a wait for the name comes before them. Otherwise an error: "was requested and agy has not confirmed its end yet" when the subagent has not reached its next step, "no longer running" when it had already ended, "agy runs no such subagent just now" when `agy` runs none in that conversation. An error with nothing asked when no conversation is proven its own (the name never came, the wait was given up, or the connection ended): "the subagent's conversation is not known, so it was not stopped". | On success, ends once as stopped. Otherwise stays, unless `agy` had ended it. From the moment a Stop is made of a subagent, only `agy`'s own end of it ends the row (the end of its spawn's call, or `agy`'s own kill of it): a report the subagent writes from then on is shown as its progress and ends nothing. A Stop refused because no conversation is proven the subagent's own, or because `agy` runs none there, leaves the row to end on its report. |
+| Subagent | Tells `agy` to end that subagent in its own conversation: the one `agy` named on that subagent's own call. `agy` can end none from outside, so the subagent ends at its next step: its next tool call is refused and it goes no further. When `agy` has not yet named the conversation, the Stop is kept for as long as the subagent runs, and that one alone is stopped as soon as the name comes. A conversation known for the row any other way is never stopped. `agy` is asked to end a subagent of a kind it names no conversation for. | Success only if `agy` confirms that subagent's end within 2 s; a wait for the name comes before them. Otherwise an error: "was requested and agy has not confirmed its end yet" when the subagent has not reached its next step, "no longer running" when it had already ended, "agy runs no such subagent just now" when `agy` runs none in that conversation. "Agy has not named this subagent yet, and it is stopped as soon as agy does" once nothing looks for the name any more: a second Stop changes nothing, and the one kept is made when the name comes. | On success, ends once as stopped. Otherwise stays, unless `agy` had ended it. From the moment a Stop is made of a subagent, only `agy`'s own end of it ends the row (the end of its spawn's call, or `agy`'s own kill of it): a report the subagent writes from then on is shown as its progress and ends nothing. A Stop still waiting for the name, or one made where `agy` runs none, leaves the row to end on its report. |
 | Schedule the session runs (`seatd_owned_schedules`) | Cancels it. | Success. | Ends once, as stopped. |
-| `agy`'s native timer or cron | Nothing: `agy` offers no cancel from outside. Ask Gemini to stop it. | Error with `unsupported_request`. | Stays. |
+| `agy`'s native timer or cron, or a workflow run | Tells `agy` that the person stopped it, and to end it with its `manage_task` tool. `agy` hears it before its next model call, or in a turn of its own when it is in none. | Success if it ends within 2 s, otherwise an error: "Gemini was asked to end it, and it stays listed until it has ended". A second Stop meanwhile joins the first. | On success, ends once as stopped. Otherwise stays until `agy` reports its end. |
 
 - **No process id.** Nothing Desktop is told about a row carries a pid.
 - **When a command counts as gone.** Only when the system reports that it has no process group of the command's
@@ -266,8 +270,8 @@ cannot be told from another's is refused.
   Stop then waits up to its 2 s for the system to say the group is gone. `agy` is the parent of a command's shell,
   so the group of a command that has ended lasts until `agy` reaps it, ordinarily an instant. An `agy` that is not
   reaping (one that has stopped responding) keeps such a row listed: a Stop that signalled the command is answered
-  "was sent SIGTERM and has not exited yet", and one whose shell had already exited is refused after its 2 s, as
-  one whose processes cannot be verified, until `agy` reaps the shell or ends.
+  "was asked to end and has not exited yet", and one whose shell had already exited asks the person after its 2 s, as
+  one whose processes cannot be verified does, until `agy` reaps the shell or ends.
 - **Moving work to the background.** Desktop's `background_tasks` request changes nothing: `agy` offers no way to
   let go of a call it holds. The answer is `backgrounded: true` only when every row asked about holds no turn:
   work `agy` has itself left running, a command not seen to end since its turn was interrupted, or a command
@@ -337,7 +341,7 @@ cannot be told from another's is refused.
   those that could not be read among them, nothing is signalled or removed through it, and it stays unproven for
   as long as that translator runs, whatever a later read shows. A later translator starts from what it reads then;
   one that takes such a folder over does not rewrite its owner record until its rows read whole. A launch's
-  record that cannot be read refuses the Stop that needed it and does not, alone, make the folder unproven.
+  record that cannot be read has the Stop that needed it ask the person and does not, alone, make the folder unproven.
   Nothing of a folder is removed on an incomplete reading, one that records no row included. Every folder that
   could be the session's is looked at, however many there are, a bounded batch at a time, so that the translator
   goes on answering Desktop meanwhile; a newly opened `agy` is shown the carried rows once every folder was
@@ -353,9 +357,8 @@ cannot be told from another's is refused.
   that process's group alone. *Unknown*: it could not be verified (its record is from an older build, its launch
   was not recorded or is claimed twice, the process reads cannot be made, or it was recorded where this translator
   cannot compare pids: on another machine, on a boot or in a pid space its record does not name, or on another
-  boot of a Mac); the row says "State unknown: …" and its Stop is refused: with `unsupported_request` where the
-  record is from an older build or the process could not be verified, and as an ordinary error where its launch
-  was not recorded or is claimed twice. *No longer running*: its shell is not the process running under its pid
+  boot of a Mac); the row says "State unknown: …", and its Stop signals nothing and asks the person whether Gemini is
+  to end the command. *No longer running*: its shell is not the process running under its pid
   and the system knows no process group of that number, or this same machine is proven to have rebooted since the
   record was made; the row says once "No longer running; its outcome was not reported." and leaves the list. No
   listing of processes proves this. A reboot is said only where the record proves the machine and both boots: on
@@ -381,17 +384,16 @@ cannot be told from another's is refused.
   connection closes: it stays listed, is shown again when the next `agy` opens, and nothing is looked up, watched,
   signalled or removed through it. Where its connection had a folder and the row was not kept in it (the folder was
   temporary, the row is known by no name a record takes, or its record could not be written), it says "State
-  unknown: it could not be verified whether this command still runs." and its Stop is refused with
-  `unsupported_request`. One whose own launch was never recorded says "State unknown: its launch was
-  not recorded, so it could not be verified." and its Stop is refused as an ordinary error, "could not identify this
-  command's launch". Only the translator that showed it knows of it, so it stays for as long as that translator runs, and a
+  unknown: it could not be verified whether this command still runs." One whose own launch was never recorded says
+  "State unknown: its launch was not recorded, so it could not be verified." A Stop of either asks the person whether
+  Gemini is to look for the command and end it. Only the translator that showed it knows of it, so it stays for as long as that translator runs, and a
   translator that later resumes the session is told nothing of it: its command, if it still runs, runs on unlisted
   there.
 
   Stop of a carried row works whether or not an `agy` is open at that moment, and only through the folder, the
   lease and the row it was found under: each is checked again immediately before anything is signalled, and a
   translator that has let its folders go starts no Stop. A row that more than one kept folder records, or a kept
-  folder and a connection still open, is refused, and stays refused for as long as that translator runs: a record
+  folder and a connection still open, is sent no signal for as long as that translator runs: a record
   that can no longer be read is not taken for one that is gone, so it never leaves the other looking like the only
   one. The same holds for a launch that rows of two different names claim, whichever of them is asked first and
   whether or not either is already bound. A disputed row is not watched, marked or removed, and stays listed. A
@@ -425,7 +427,7 @@ cannot be told from another's is refused.
   a cancel that was written, or a signal an earlier stop left uncertain. `generation` names the connection: the
   translator's own random name and the number of the connection among those it made, so it is never the same in
   two translators, and a carried row keeps the one it was started under. A message that changed no row leaves a
-  line too, with `result=quarantined` for one that was set aside. So do a Stop refused because a launch record
+  line too, with `result=quarantined` for one that was set aside. So do a Stop that signalled nothing because a launch record
   could not be read (`stop_task <id>: its launch record could not be read (…)`), a translator refused a handover
   on what it was told (a plain fork writes none, and neither does a translator that found no folder that was its
   to take), a row that is not recorded, and a folder kept as unproven. None holds a prompt, a command line or
@@ -468,8 +470,8 @@ the check by a label, and it proves only the forms it is named: see [Known limit
   pressed on its carried row: that row is called stopped only by a Stop pressed on it since.
 - **A row with nothing recorded of it is known to one translator only.** A row that outlives its connection with
   no record kept of it (see "After a lost connection") is shown as "State unknown" by the translator that showed
-  it and by no other. It cannot be stopped from Desktop and is never said to have ended, though its command may
-  have: it stays listed until that translator ends. After the session is resumed under a new translator the row
+  it and by no other. A Stop of it can only have Gemini look for the command, and it is never said to have ended,
+  though its command may have: it stays listed until that translator ends. After the session is resumed under a new translator the row
   is not shown, and a command of it that still runs is listed nowhere.
 - **A row still waiting for its launch when its connection is lost is found by its name alone.** On a
   connection a launch belongs to the call that recorded it, and another row that shares its task's name is
@@ -478,17 +480,17 @@ the check by a label, and it proves only the forms it is named: see [Known limit
   before the translator next compared the two, nothing recorded shows the other claim any more: the waiting row
   is then read as that launch's, restored or said to be no longer running by it, and a Stop pressed on it acts on
   that launch. A refusal already written stays.
-- **A subagent with no conversation proven its own cannot be stopped.** A Stop is made only in the conversation
-  `agy` named on that subagent's own call. A Stop waits for that name, and is refused with nothing sent when it
-  never comes. A conversation matched to the row some other way, such as one `agy` acknowledged in the parent's
+- **A subagent with no conversation proven its own is stopped only once `agy` names it.** A Stop is made only in the
+  conversation `agy` named on that subagent's own call. A Stop waits for that name as long as the subagent runs, and
+  sends nothing if it never comes. A conversation matched to the row some other way, such as one `agy` acknowledged in the parent's
   transcript, can end the row on its report but is never cancelled on. When two rows or two acknowledgements could
   be meant, none is matched, and a row that could have been meant stays one that could, after it has ended too. So
-  a subagent known only from the transcript, as on a resumed session, can end on its report and cannot be stopped
-  from Desktop: ask Gemini to stop it.
+  a subagent known only from the transcript, as on a resumed session, ends on its report, and a Stop of it from Desktop
+  goes on waiting: ask Gemini to stop it.
 - **A report after a Stop does not end a subagent's row.** `agy` writes the same kind of report when a subagent has
   finished and when it asks for guidance and works on. From the moment a Stop starts to cancel a subagent, the row
   ends only when `agy` ends that subagent itself. If `agy` never does, the row stays listed until the
-  connection closes, also when the subagent had in fact finished. A Stop that was refused with nothing to stop
+  connection closes, also when the subagent had in fact finished. A Stop that found nothing to stop
   leaves the row as it was: its report still ends it.
 - **One instant in which a reused pid could be signalled.** A Stop reads the shell's pid, start and group in one
   read and signals the group in the same step, with nothing awaited between; the two are still separate system
@@ -502,7 +504,7 @@ the check by a label, and it proves only the forms it is named: see [Known limit
 - **After a Mac restarts, records from before it stay unresolved.** A command is said to have ended with a reboot
   only when its record is proven to be of this same machine. A Mac's records carry no identity that proves that
   yet, so a restart alone settles nothing there: the rows of commands started before it, where they are still
-  shown, say "State unknown", Stop on them is refused, and the translator does not remove their folders. Removing
+  shown, say "State unknown", Stop on them asks whether Gemini is to end the command, and the translator does not remove their folders. Removing
   one by hand is covered in
   [docs/deployment.md](https://github.com/torad-labs/seatd/blob/main/docs/deployment.md#upgrading-or-restarting-the-daemon-without-losing-seats).
   On Linux the record names the machine, and a reboot is told.

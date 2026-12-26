@@ -18,6 +18,7 @@ import { loadClaudeMemory } from "./acp-session-context.service.ts";
 import { waitForFinalization } from "./acp-session-detach.service.ts";
 import { drainIncoming } from "./acp-session-incoming.service.ts";
 import { type AcpSessionState, mcpViewOf } from "./acp-session-mcp.service.ts";
+import { startSettingsOf } from "./acp-session-places.service.ts";
 import { tellSettings } from "./acp-session-settings-told.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
 
@@ -76,6 +77,8 @@ async function spawnLiveAcp(
       permissionMode: state.permissionMode,
       resumeSessionId: state.resumeSessionId,
       shouldSkipSystemInit: state.hasEmittedSystemInit,
+      startSettings: () => startSettingsOf(state),
+      cwd: () => state.cwd,
       brief: () => sessionBriefTextOf(state, options.effectiveMcp),
       sessionRecord: state.sessionRecord,
       commands: () => slashCommandsOf(state),
@@ -144,7 +147,7 @@ async function openAndAdoptLiveSession(
   registerMcpServers(state, servers);
   state.handedServers = servers;
   // Desktop's servers are the session's whether or not agy opens, so Connectors shows each, failed, if it does not.
-  state.appliedMcp = appliedListOf(effectiveMcp, state.deps.mcpShare);
+  state.appliedMcp = appliedListOf(effectiveMcp, state.mcpShare);
   state.lastParsedMcp = effectiveMcp;
   const snapshot: OpenedSnapshot = {
     effectiveMcp,
@@ -218,4 +221,4 @@ async function ensureLiveSession(
   }
 }
 
-export { ensureLiveSession, slashCommandsOf };
+export { ensureLiveSession, loadDiscoveredSkills, slashCommandsOf };

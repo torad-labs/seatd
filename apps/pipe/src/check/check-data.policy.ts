@@ -41,8 +41,13 @@ const SCENARIO_NAMES: readonly ScenarioName[] = [
   "sendNow",
   "heldAtStop",
   "exitHolding",
+  "changeMidTurn",
+  "changeBackground",
+  "changeSubagent",
+  "changeStopTask",
+  "startsSession",
 ];
-const ANCHORS: readonly Anchor[] = ["firstCommand", "background", "afterBackground"];
+const ANCHORS: readonly Anchor[] = ["firstCommand", "background", "afterBackground", "ownCommand"];
 const UNSAFE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 
 /** Every agent check that reads whole, by harness id, and what made any other one unusable. */
@@ -184,6 +189,11 @@ function scenariosOf(reader: FieldReader): Readonly<Record<ScenarioName, Scenari
     sendNow: scenarioOf(nested, "sendNow"),
     heldAtStop: scenarioOf(nested, "heldAtStop"),
     exitHolding: scenarioOf(nested, "exitHolding"),
+    changeMidTurn: scenarioOf(nested, "changeMidTurn"),
+    changeBackground: scenarioOf(nested, "changeBackground"),
+    changeSubagent: scenarioOf(nested, "changeSubagent"),
+    changeStopTask: scenarioOf(nested, "changeStopTask"),
+    startsSession: scenarioOf(nested, "startsSession"),
   };
 }
 
@@ -207,6 +217,8 @@ function timesAndBoundsOf(reader: FieldReader): Pick<AgentCheck, "times" | "boun
       readAfterUpdateMs: millisecondsOf(bounds, "readAfterUpdateMs"),
       echoMs: millisecondsOf(bounds, "echoMs"),
       answerMs: millisecondsOf(bounds, "answerMs"),
+      broughtUpMs: millisecondsOf(bounds, "broughtUpMs"),
+      stoppedMs: millisecondsOf(bounds, "stoppedMs"),
     },
   };
 }
@@ -237,6 +249,8 @@ function readAgentCheck(
     forget: textListOf(reader, "forget"),
     read: ruleOf(reader, "read"),
     step: ruleOf(reader, "step"),
+    stepModelField: textOf(reader, "stepModelField"),
+    outOfQuota: textOf(reader, "outOfQuota"),
     backgroundCommand: textOf(reader, "backgroundCommand"),
     backgroundMs: millisecondsOf(reader, "backgroundMs"),
     ...timesAndBoundsOf(reader),

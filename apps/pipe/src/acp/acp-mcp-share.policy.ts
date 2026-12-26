@@ -83,5 +83,12 @@ function shareOfServer(share: McpShare, serverName: string): ServerShare {
   return { isOff: false, ...named };
 }
 
+/** The share with one server turned off or on, as the person asked in the session. */
+function shareWith(share: McpShare, serverName: string, isOff: boolean): McpShare {
+  return {
+    servers: new Map([...share.servers, [serverName, { ...shareOfServer(share, serverName), isOff }]]),
+  };
+}
+
 export type { ParsedShare };
-export { EMPTY_SHARE, parseMcpShare, shareOfServer };
+export { EMPTY_SHARE, parseMcpShare, shareOfServer, shareWith };

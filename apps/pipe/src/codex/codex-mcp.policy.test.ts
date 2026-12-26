@@ -2,6 +2,9 @@ import { expect, test } from "bun:test";
 import type { AcpMcpServer } from "../acp/acp.types.ts";
 import { codexMcpLaunchOf } from "./codex-mcp.policy.ts";
 
+const DESKTOP_LIMIT = /^mcp_servers\.ccd_session\.tool_timeout_sec=\d+$/u;
+const A_WEEK_S = 604_800;
+
 const BRIDGED: AcpMcpServer = {
   name: "ccd",
   type: "http",
@@ -81,4 +84,18 @@ test("under SEATD_EXEC_POLICY=profiles a stdio server keeps the interpreter vari
   const server = stdioServerOf(["LD_PRELOAD", ...interpreters]);
 
   expect(passedTo(server, Object.fromEntries([["SEATD_EXEC_POLICY", "profiles"]]))).toEqual(interpreters);
+});
+
+test("only Desktop's own servers get longer than Codex's own limit to answer a call, which can wait for the person", () => {
+  const { args } = codexMcpLaunchOf(
+    [
+      { type: "http", name: "ccd_session", url: "http://127.0.0.1:1/mcp/ccd_session", headers: [] },
+      { type: "http", name: "docs", url: "https://docs.test/mcp", headers: [] },
+    ],
+    {},
+    ["ccd_session"],
+  );
+  const limits = args.filter((arg) => arg.includes("tool_timeout_sec"));
+  expect(limits).toEqual([expect.stringMatching(DESKTOP_LIMIT)]);
+  expect(Number(limits[0]?.split("=")[1])).toBeGreaterThan(A_WEEK_S);
 });

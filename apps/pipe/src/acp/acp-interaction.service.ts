@@ -15,7 +15,7 @@ import {
   requeueInput,
   settleInput,
 } from "./acp-interaction-inputs.service.ts";
-import type { TraceState, TurnEnding } from "./acp-interaction-state.types.ts";
+import type { BoundGeneration, TraceState, TurnEnding } from "./acp-interaction-state.types.ts";
 import {
   bindGeneration,
   endTurn,
@@ -75,8 +75,11 @@ interface InteractionTrace {
   /** `agy`'s transcript recorded a reply step, with no tool call, in the connection's open turn. */
   replyStep(connection: object, content: string): void;
   endTurn(connection: object, ending: TurnEnding): void;
-  /** The person is asked something, in the connection's open turn if any. */
-  openPrompt(connection: object, asked: PromptAsked): void;
+  /**
+   * The person is asked something: in the connection's open turn if any, or, of no connection, by the translator
+   * itself, whose question outlives a turn and its connection.
+   */
+  openPrompt(connection: object | undefined, asked: PromptAsked): void;
   settlePrompt(prompt: string, outcome: PromptOutcome): void;
   /** What the session runs `agy` with, whether or not one is open to run with it yet. */
   noteSettings(settings: SettingsHeld): void;
@@ -84,18 +87,25 @@ interface InteractionTrace {
   endTask(ending: TaskEnding): void;
 }
 
-function openPrompt(state: TraceState, connection: object, asked: PromptAsked): void {
-  const held = heardOn(state, connection);
-  if (held === undefined || state.prompts.has(asked.prompt)) {
+function openPrompt(state: TraceState, connection: object | undefined, asked: PromptAsked): void {
+  let held: BoundGeneration | undefined;
+  let { call } = asked;
+  if (connection !== undefined) {
+    held = heardOn(state, connection);
+    if (held === undefined) {
+      return;
+    }
+    call = toldCallOf(held.generation, call);
+  }
+  if (state.prompts.has(asked.prompt)) {
     return;
   }
-  const turn = held.turn?.id;
+  const turn = held?.turn?.id;
   const input = structuredClone(asked.input);
-  const call = toldCallOf(held.generation, asked.call);
-  state.prompts.set(asked.prompt, { native: asked.native, generation: held.generation, turn });
+  state.prompts.set(asked.prompt, { native: asked.native, generation: held?.generation, turn });
   emit(
     state,
-    held.generation,
+    held?.generation,
     (head: FactHead): InteractionFact => ({
       ...head,
       kind: "prompt",
@@ -143,7 +153,8 @@ function createInteractionTrace(options: {
     restartReply: (connection: object, kept: string): void => restartReply(state, connection, kept),
     replyStep: (connection: object, content: string): void => noteReplyStep(state, connection, content),
     endTurn: (connection: object, ending: TurnEnding): void => endTurn(state, connection, ending),
-    openPrompt: (connection: object, asked: PromptAsked): void => openPrompt(state, connection, asked),
+    openPrompt: (connection: object | undefined, asked: PromptAsked): void =>
+      openPrompt(state, connection, asked),
     settlePrompt: (prompt: string, outcome: PromptOutcome): void => settlePromptAs(state, prompt, outcome),
     noteSettings: (settings: SettingsHeld): void => noteSettings(state, settings),
     endTask: (ending: TaskEnding): void => endTask(state, ending),

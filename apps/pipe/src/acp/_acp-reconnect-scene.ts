@@ -1,10 +1,11 @@
 import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
-import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { createLineStream, createSessionHarness } from "./_acp-fake.ts";
 import { agysIn, type FakeAgy, messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
 import { createFakeAgy } from "./_acp-fake-connection.ts";
 import { own, ownFolder } from "./_acp-owned-processes.ts";
 import { connectionsOver, resumedOver, type SceneConnection } from "./_acp-reconnect-connections.ts";
 import { heldStates, type StateHold } from "./_acp-reconnect-holds.ts";
+import { controlOver, type StopTask, stopTaskOver } from "./_acp-stop-question.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type {
   AcpSessionDeps,
@@ -15,7 +16,6 @@ import type {
   WakeupWatchPort,
 } from "./acp.types.ts";
 import type { ConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
-import { wireObject } from "./acp-json.policy.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 /*
@@ -61,8 +61,11 @@ interface ReconnectScene {
   /** The `agy` of the `index`th connection dies, as it does when it crashes: no call's end comes. */
   crashAgy(index: number): void;
   say(text: string): void;
-  /** Desktop's `stop_task` of a row, and its answer; `requestId` tells a second request of one row from the first. */
-  stop(taskId: string, requestId?: string): Promise<JsonRecord | undefined>;
+  /**
+   * Desktop's `stop_task` of a row, its question answered with a choice or closed with none, and its answer;
+   * `requestId` tells a second request of one row from the first.
+   */
+  stop: StopTask;
   /** A control request of Desktop's, and its answer. */
   control(requestId: string, request: JsonRecord): Promise<JsonRecord | undefined>;
   /** What the session logged, a line each. */
@@ -119,11 +122,7 @@ function sceneOver(options: {
     stdin.push({ type: "user", uuid: `u-${requests}`, message: { role: "user", content: text } });
     requests += 1;
   };
-  const control = async (id: string, request: JsonRecord): Promise<JsonRecord | undefined> => {
-    stdin.push(controlLine(id, request));
-    await waitUntil(() => findControlReply(harness.emitted, id) !== undefined, `the reply to ${id}`);
-    return findControlReply(harness.emitted, id);
-  };
+  const desktop = { emitted: harness.emitted, send: stdin.push };
   const agy = (): Promise<FakeAgy> => newestAgyIn(root);
   return {
     agy,
@@ -162,14 +161,8 @@ function sceneOver(options: {
       await waitUntil(() => resultsIn(harness.emitted) > results, "the turn's result");
     },
     say,
-    stop: (taskId: string, requestId?: string): Promise<JsonRecord | undefined> => {
-      const request = wireObject([
-        ["subtype", "stop_task"],
-        ["task_id", taskId],
-      ]);
-      return control(requestId ?? `stop-${taskId}`, request);
-    },
-    control,
+    stop: stopTaskOver(desktop),
+    control: controlOver(desktop),
   };
 }
 
@@ -200,7 +193,14 @@ function sessionOver(
     logs.push(line);
   };
   const held = heldStates(over.witnesses.carried);
-  const deps = { ...harness.deps, ...edges, log, startAgy: over.startAgy, carriedLaunches: held.carried };
+  const deps = {
+    ...harness.deps,
+    cwd: over.cwd,
+    ...edges,
+    log,
+    startAgy: over.startAgy,
+    carriedLaunches: held.carried,
+  };
   const running = runAgyDesktop(deps, stdin.iterable);
   const transcriptSays = (step: WakeupTranscriptStep): void => readers.at(-1)?.(step);
   return { harness, running, said: { transcriptSays, logs, holdStateOf: held.hold } };

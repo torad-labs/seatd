@@ -5,9 +5,10 @@ import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connecti
 import { AFTER, at, COMPACTED, EARLY, MIDWAY, recordsOf, said } from "./_acp-transcript-lines.ts";
 import type { JsonRecord, TranscriptStore } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
-import { createSessionMapStore, createTranscriptStore } from "./acp-files.adapter.ts";
+import { createSessionMapStore } from "./acp-files.adapter.ts";
 import { stringField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
+import { createTranscriptStore } from "./acp-transcript-store.adapter.ts";
 
 /*
  * A warm `--agy` resume of a transcript an earlier bridge left without `agy`'s last compaction, on real files: the
@@ -79,7 +80,7 @@ async function resumeOver(
   const deps = {
     ...harness.deps,
     openTranscript: (): TranscriptStore =>
-      createTranscriptStore(transcriptPath, { roots, sessionsDir, log: (): undefined => undefined }),
+      createTranscriptStore(() => transcriptPath, { roots, sessionsDir, log: (): undefined => undefined }),
     sessionMap: createSessionMapStore(sessionsDir),
   };
   const stdin = createLineStream();

@@ -39,7 +39,7 @@ async function emitSystemInit(
     systemInitFrame(
       { sessionId: options.sessionId, uuid: () => deps.uuid() },
       {
-        cwd: deps.cwd,
+        cwd: sessionOptions.cwd(),
         capabilities: DECLARED_FEATURE_NAMES,
         model: options.model,
         permissionMode: sessionOptions.permissionMode,
@@ -64,6 +64,8 @@ function drawerOf(
      * its call, and its launches are watched, never signalled, for a command whose turn was interrupted.
      */
     readonly connection: Pick<AgyConnection, "generation" | "bindings" | "launches">;
+    /** The folder the session works in as a line is written. */
+    cwd(): string;
     /** What a drawn turn drew, for the session's interaction trace. */
     onTurnOutput?(output: TurnOutput): void;
   },
@@ -72,7 +74,9 @@ function drawerOf(
   return createTurnDrawer({
     owner: {
       sessionId: options.sessionId,
-      cwd: deps.cwd,
+      get cwd(): string {
+        return options.cwd();
+      },
       version: deps.launch.version,
       entrypoint: "claude-desktop",
     },

@@ -147,10 +147,13 @@ function ownCardThen(close: QuietOp): readonly QuietOp[] {
   return [{ kind: "user" }, END_TURN, { kind: "start_session" }, LATER, close];
 }
 
-test("the translator's own card aborted by agy hanging up, or timing out, runs the message that waited for it", async () => {
-  for (const kind of ["hang_up", "outwait"] as const) {
+test("the translator's own card aborted by agy hanging up runs the message that waited for it, and one left unanswered for minutes goes on holding it", async () => {
+  for (const { kind, isGiven } of [
+    { kind: "hang_up", isGiven: true },
+    { kind: "outwait", isGiven: false },
+  ] as const) {
     const { trace } = await runQuietModel(ownCardThen({ kind }), false);
-    expect(isBeforeEnd(trace, lastGivenOf(trace)), kind).toBe(true);
+    expect(isBeforeEnd(trace, lastGivenOf(trace)), kind).toBe(isGiven);
   }
 });
 

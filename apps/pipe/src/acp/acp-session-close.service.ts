@@ -5,10 +5,11 @@ import { describeError } from "./acp-error.policy.ts";
 import { errorResultFrame } from "./acp-frames.policy.ts";
 import { runSessionEnd } from "./acp-hooks.service.ts";
 import { nextRunnableActionIndex } from "./acp-inbox-steer.service.ts";
+import { settlePendingMcpCalls } from "./acp-mcp-forward.service.ts";
 import type { PeerInbox } from "./acp-peer.types.ts";
 import { servedChangeOf } from "./acp-served-change.service.ts";
 import { drawDrop } from "./acp-session-backend-drop.service.ts";
-import { closeSdkBridge, settlePendingMcpCalls } from "./acp-session-bridge.service.ts";
+import { closeSdkBridge } from "./acp-session-bridge.service.ts";
 import {
   dropCards,
   dropPendingPermissions,

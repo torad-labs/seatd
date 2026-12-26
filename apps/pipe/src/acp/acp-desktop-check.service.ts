@@ -73,7 +73,7 @@ function askHook(state: AcpSessionState, callback: HookCallback, call: DesktopCa
   const sessionId = state.live?.sessionId ?? state.earlySessionId;
   const base = {
     sessionId,
-    cwd: state.deps.cwd,
+    cwd: state.cwd,
     permissionMode: state.permissionMode,
     transcriptPath: state.deps.hooks?.transcriptPathOf?.(sessionId),
   };

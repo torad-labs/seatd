@@ -17,15 +17,14 @@ const SEAT = "desk";
 const EXECUTABLE = "755";
 /** The seat's program: notes its pid, and when it is told to end takes a moment to, so that a kill lands meanwhile. */
 const PROGRAM = `#!/bin/sh
-echo $$ >> pids
+echo $$ > pid
 sleep 1000 &
 trap 'touch told; sleep 1; kill $!; exit 0' TERM
 wait
 `;
-/** The program the switch starts: notes its pid, and runs until it is ended. */
+/** The program the switch starts: runs until it is ended, its own path always among its arguments. */
 const NEXT_PROGRAM = `#!/bin/sh
-echo $$ >> pids
-exec sleep 1000
+exec tail -f "$0"
 `;
 const LAUNCH_ARGS = ["--input-format", "stream-json", "--session-id=5e55a0f0-0000-4000-8000-000000000001"];
 const SET_MODEL =
@@ -34,11 +33,11 @@ const SET_MODEL =
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
 
-/** A seat whose launcher has told its program to end for the next one, the daemon, and the programs started so far. */
+/** A seat whose launcher has told its program to end for the next one, the daemon, and the seat's programs that run now. */
 interface Switching {
   readonly daemon: PlainDaemon;
   readonly launcher: Bun.Subprocess<"pipe", "pipe", "pipe">;
-  pids(): Promise<readonly number[]>;
+  running(): Promise<readonly number[]>;
 }
 
 async function programAt(path: string, script: string): Promise<void> {
@@ -68,15 +67,22 @@ async function switching(): Promise<Switching> {
     stderr: "pipe",
   });
   cleanups.add(() => launcher.kill("SIGKILL"));
-  const pids = async (): Promise<readonly number[]> => {
-    const noted = Bun.file(`${place.home}/pids`);
-    if (!(await noted.exists())) {
-      return [];
+  // Found by their command lines: a program ended as it starts never gets to note its own pid.
+  const running = async (): Promise<readonly number[]> => {
+    const first = Bun.file(`${place.home}/pid`);
+    let noted = "";
+    if (await first.exists()) {
+      noted = await first.text();
     }
-    return (await noted.text()).trim().split("\n").map(Number);
+    const found = await Bun.$`pgrep -f -- ${next}`.nothrow().quiet();
+    // 1 is pgrep's answer that none matched; anything above it is a search that failed.
+    if (found.exitCode > 1) {
+      throw new Error(`pgrep exited ${String(found.exitCode)}: ${found.stderr.toString()}`);
+    }
+    return [noted, ...found.text().split("\n")].filter(Boolean).map(Number).filter(isAlive);
   };
   cleanups.add(async () => {
-    for (const pid of (await pids()).filter(isAlive)) {
+    for (const pid of await running()) {
       process.kill(pid, "SIGKILL");
     }
   });
@@ -87,7 +93,7 @@ async function switching(): Promise<Switching> {
     "the program to be told to end",
     async () => (await Bun.file(`${place.home}/told`).exists()) || undefined,
   );
-  return { daemon, launcher, pids };
+  return { daemon, launcher, running };
 }
 
 /** Settles once the launcher has ended, as it does once no program of its seat runs. */
@@ -102,12 +108,10 @@ async function rowPid(daemon: PlainDaemon): Promise<number | undefined> {
 test(
   "the program the launcher of a killed seat starts for the switch ends, and the launcher with it",
   async () => {
-    const { daemon, launcher, pids } = await switching();
+    const { daemon, launcher, running } = await switching();
     unwrap(await daemon.host.kill(SEAT));
     await endOf(launcher);
-    const started = await pids();
-    expect(started.length).toBeGreaterThan(1);
-    expect(started.filter(isAlive)).toEqual([]);
+    expect(await running()).toEqual([]);
     await becomes(
       "the seat to leave the list",
       async () => (await rowPid(daemon)) === undefined || undefined,
@@ -119,7 +123,7 @@ test(
 test(
   "it ends too once another seat has the killed seat's name, and that seat runs on",
   async () => {
-    const { daemon, launcher, pids } = await switching();
+    const { daemon, launcher, running } = await switching();
     unwrap(await daemon.host.kill(SEAT));
     const taken = await becomes("the seat's name to be free", async () => {
       const spawned = await daemon.host.spawn({
@@ -132,9 +136,7 @@ test(
       }
     });
     await endOf(launcher);
-    const started = await pids();
-    expect(started.length).toBeGreaterThan(1);
-    expect(started.filter(isAlive)).toEqual([]);
+    expect(await running()).toEqual([]);
     expect(await rowPid(daemon)).toBe(taken.pid);
   },
   LONG_TEST_TIMEOUT_MS,

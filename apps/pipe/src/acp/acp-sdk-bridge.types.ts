@@ -26,7 +26,17 @@ interface SdkBridgeHandle {
   close(): void;
 }
 
-type SdkMessageForwarder = (serverName: string, message: JsonRecord) => Promise<JsonRecord | undefined>;
+/** The agent's side of a message: the MCP session it was sent in, and a signal aborted when the agent hangs up. */
+interface SdkCaller {
+  readonly session: string | undefined;
+  readonly signal: AbortSignal;
+}
+
+type SdkMessageForwarder = (
+  serverName: string,
+  message: JsonRecord,
+  caller?: SdkCaller,
+) => Promise<JsonRecord | undefined>;
 
 /**
  * Outcome of approving a `tools/call`: `true` for a server Desktop does not serve; for one it does, the tool-use id
@@ -56,7 +66,8 @@ interface SdkBridgeOptions {
     rpc: JsonRecord,
     options?: { target: RemoteMcpServer },
   ): ((reply: JsonRecord) => void) | undefined;
-  forward(serverName: string, message: JsonRecord): Promise<JsonRecord | undefined>;
+  /** Aborting the caller's `signal` says that it hung up: nobody waits for the answer. */
+  readonly forward: SdkMessageForwarder;
   externalHttpOf?(serverName: string, routeId: string): RemoteMcpServer | undefined;
   manifestOf?(serverName: string): SdkMcpManifest | undefined;
   readonly share?: McpShare | undefined;
@@ -82,6 +93,7 @@ export type {
   ListedPage,
   SdkBridgeHandle,
   SdkBridgeOptions,
+  SdkCaller,
   SdkMcpManifest,
   SdkMessageForwarder,
 };

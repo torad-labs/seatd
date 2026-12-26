@@ -103,7 +103,7 @@ const NOTIFICATIONS = [
 type CodexNotification = (typeof NOTIFICATIONS)[number];
 
 /**
- * What a notice does: Codex's text or thinking, a step starting or finishing, the thread's usage, the start or end of a
+ * What a notice does: Codex's text or thinking, a step starting or finishing, what a command prints, the thread's usage, the start or end of a
  * turn, Codex's error for a turn, a compaction, its plan or its settings, a request of Codex's resolved without the session's answer; or, for the
  * rest, logged with what Codex said for whoever reads the pipe's log, or not shown with why (the session learns it
  * another way, or it is not part of a conversation).
@@ -113,6 +113,7 @@ type Handled =
   | "thought"
   | "item-started"
   | "item-completed"
+  | "command-output"
   | "usage"
   | "turn-started"
   | "turn-completed"
@@ -171,7 +172,7 @@ const NOTICES = readerOf<CodexNotification, NoticeDecision>(
     ["item/autoApprovalReview/started", OWN_REVIEWER],
     ["item/autoApprovalReview/completed", OWN_REVIEWER],
     ["autoApprovalReview/strictReviewRequired", OWN_REVIEWER],
-    ["item/commandExecution/outputDelta", TOOL_PROGRESS],
+    ["item/commandExecution/outputDelta", does("command-output")],
     ["item/commandExecution/terminalInteraction", TOOL_PROGRESS],
     ["item/fileChange/outputDelta", TOOL_PROGRESS],
     ["item/fileChange/patchUpdated", TOOL_PROGRESS],

@@ -11,6 +11,8 @@ interface ActionDriver {
   activity(): DrainState;
   /** Whether what comes after this action waits until the program is known to have taken it. */
   holdsLane?(action: PipeAction): boolean;
+  /** Whether the program is known to have asked this prompt, open or over, and to have asked for nothing secret in it. */
+  asksNoSecret?(prompt: string): boolean;
   actuate(action: PipeAction): Promise<{
     outcome: "applied" | "entered" | "refused" | "uncertain";
     detail?: string;

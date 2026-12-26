@@ -20,6 +20,7 @@ import builtIn from "./check-defaults.json" with { type: "json" };
 import { followWitness, WITNESS_FILE } from "./check-interaction.adapter.ts";
 import { answerQuestion } from "./check-questions.policy.ts";
 import type { QuestionResult } from "./check-result.types.ts";
+import { NOTHING_SENT } from "./check-send.service.ts";
 import type { Observation, SentMessage } from "./check-timeline.types.ts";
 
 /*
@@ -77,13 +78,10 @@ function judged(timeline: readonly Observation[]): QuestionResult {
   return answerQuestion(timeline, {
     check: CHECK,
     run: {
+      ...NOTHING_SENT,
       name: "parallelCommands",
       first: FIRST,
-      steered: undefined,
-      later: undefined,
-      sendNow: undefined,
       anchorAt: 0,
-      stopped: undefined,
       endAt,
     },
   });
