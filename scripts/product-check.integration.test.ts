@@ -19,12 +19,17 @@ const ALL_PASSED = `${PRODUCT_SCENARIOS} scenarios: ${PRODUCT_SCENARIOS} passed,
 const ALL_FAILED = `${PRODUCT_SCENARIOS} scenarios: 0 passed, ${PRODUCT_SCENARIOS} failed, 0 left out`;
 
 /** A file of `count` stand-in scenarios, each passing only for a launcher that holds the word. */
-function scenariosOf(count: number): string {
+function scenariosOf(count: number, barrier?: string): string {
+  const wait: string[] = [];
+  if (barrier !== undefined) {
+    wait.push(`    if (index === 0) await fetch(${JSON.stringify(barrier)} + launcher.split("/").pop());`);
+  }
   return [
     'import { expect, test } from "bun:test";',
     `const launcher = Bun.env.${PIPE_UNDER_TEST} ?? "";`,
     `for (let index = 0; index < ${count}; index += 1) {`,
     '  test("stand-in " + index, async () => {',
+    ...wait,
     `    expect(await Bun.file(launcher).text()).toBe(${JSON.stringify(WORKS)});`,
     "  });",
     "}",
@@ -33,12 +38,12 @@ function scenariosOf(count: number): string {
 }
 
 /** The check's files as stand-ins holding its number of scenarios between them, and the launchers. */
-function standIns(): Record<string, string> {
+function standIns(barrier?: string): Record<string, string> {
   const each = Math.floor(PRODUCT_SCENARIOS / PRODUCT_FILES.length);
   const extra = PRODUCT_SCENARIOS - each * PRODUCT_FILES.length;
   const files = PRODUCT_FILES.map((path, index): [string, string] => {
     if (index === 0) {
-      return [path, scenariosOf(each + extra)];
+      return [path, scenariosOf(each + extra, barrier)];
     }
     return [path, scenariosOf(each)];
   });
@@ -88,4 +93,33 @@ test("with no form named the check proves nothing, whatever launcher its environ
   expect(run.exit).toBe(1);
   expect(run.stderr).toContain("no form of the launcher is named");
   expect(run.stdout).not.toContain("passed");
+});
+
+test("both forms can reach the same barrier before either finishes", async () => {
+  const arrived = new Set<string>();
+  const barrier = Promise.withResolvers<void>();
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request: Request): Promise<Response> {
+      arrived.add(new URL(request.url).pathname);
+      if (arrived.has("/works") && arrived.has("/works-too")) {
+        barrier.resolve();
+      }
+      await barrier.promise;
+      return new Response(WORKS);
+    },
+  });
+  try {
+    const run = await withTree(standIns(server.url.href), (tree) =>
+      runToEnd(["bun", PROGRAM, `slim=${tree}/launchers/works`, `full=${tree}/launchers/works-too`], {
+        cwd: tree,
+      }),
+    );
+    expect(run.exit).toBe(0);
+    expect(arrived).toEqual(new Set(["/works", "/works-too"]));
+  } finally {
+    barrier.resolve();
+    await server.stop(true);
+  }
 });

@@ -408,16 +408,16 @@ suites over five seconds — while both sets' totals varied alike, because small
 files average out. So an unstable file is worth making stable for the sake of
 the cut, whatever the shards do.
 
-Each platform is cut on its own, because the same files take about 1.9x as long
-on a hosted macOS runner: ubuntu in five shards, macOS in six, each chosen so
-the platform's slowest test leg lands near its own static job, which is the
-floor no sharding beats. Cutting finer is not always faster: a file's time
-depends on what runs beside it, and macOS cut in eight gathered the heavy
-process-spawning files into one shard, which ran longer than four shards did.
+Ubuntu runs seven test shards and macOS nine. With six macOS shards the
+ownership tests could land six heavy files on one runner, while other runners
+finished minutes earlier. Splitting the ranges gives those files separate
+workers without increasing the number of simultaneous tests on any runner.
+Watch queue time alongside the longest leg: more jobs only help when runners
+are available.
 
 What leaves tests out is a matrix that no longer runs every shard of a platform.
 Bun's `--shard=i/n` cuts the discovered files into n ranges that hold each file
-once, so dropping `6/6` from macOS would leave a sixth of the suite unrun with
+once, so dropping `9/9` from macOS would leave a ninth of the suite unrun with
 both required checks still green. `scripts/ci-shards.ts` reads the workflow and
 refuses that, taking each platform's n from the matrix itself rather than from a
 number kept beside it, and expanding `include` and `exclude` as GitHub does --
@@ -496,7 +496,8 @@ tar -xzf dist/rig-archive/seatd-pipe-slim.tar.gz -C "$proof/slim"
 in the tree and replaces `dist/rig-archive/`.
 
 `scripts/product-check.ts` runs the same files once for each form named,
-one form after another, and prints one line for each under its label. It
+in parallel Bun processes with separate JUnit reports. It prints one line
+per form in argument order after all finish, even when one fails. It
 exits 1 unless, for every form, the launcher named is there, each of the
 check's files is, and exactly its 27 scenarios ran, all passing and none
 skipped. Name the full archive's `seatd-pipe` as it was unpacked: a copy or
@@ -770,8 +771,10 @@ and [`sgconfig.yml`](sgconfig.yml) for the exact rules.
   isn't required. Use your host's CI completion notice. If none is available,
   run `bun run land:ci <PR-URL>` in the background from that checkout
   (GitHub.com, `gh` with `event listen`). It reads current checks on attach,
-  reconnect and events, and exits when both platform checks pass for the
-  same head. It reports a changed head, conflict, failed CI job or lost
+  reconnect and events. It reads CI jobs directly, not the combined PR
+  status, so a late status update need not wait for another workflow to
+  finish. It requires both platform checks in one run for the
+  same head, current main and proposed merge commit. It reports a changed head, conflict, failed CI job or lost
   stream instead of treating missing checks as success. When it has to wait,
   it makes a GitHub event subscription and deletes it on the way out, also
   when stopped by a signal; one that was already there for the same PR and

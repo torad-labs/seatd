@@ -2,10 +2,10 @@
 // (`.github/workflows/release.yml`): `bun scripts/product-check.ts <label>=<seatd-pipe> [<label>=<seatd-pipe> ...]`.
 // Each argument is one form the launcher ships in, by a label and the path of its unpacked `seatd-pipe`; a release
 // names two, its slim archive's own file and its full archive's symlink to the multi-call `seatd`. Every form gets
-// the same run, one after another, with the Bun that runs this script, so the release's pinned Bun is the one the
+// the same run, in parallel, with the Bun that runs this script, so the release's pinned Bun is the one the
 // scenarios run on. A form passes only when its launcher is there, every file of the check is, and exactly the
 // check's scenarios ran against it, all passing and none skipped (`scripts/product-check-verdict.ts`). Every form is
-// run whatever became of the one before it and reported under its own label, and the script fails when any failed.
+// run independently and reported under its own label, and the script fails when any failed.
 
 import {
   PIPE_UNDER_TEST,
@@ -72,17 +72,21 @@ async function checkForm(form: ProductForm, missingFiles: readonly string[]): Pr
   return { form, totals: productRunTotals(text), faults };
 }
 
-/** Each form's verdict in the order named, one form at a time: two runs at once would share one process table. */
+// Each form has its own Bun process and report. The scenarios isolate their trees, leases and
+// process groups. Wait for both reports even if one launcher cannot start or its report cannot be read.
 async function checkForms(
   forms: readonly ProductForm[],
   missingFiles: readonly string[],
 ): Promise<readonly FormVerdict[]> {
-  const [first, ...rest] = forms;
-  if (first === undefined) {
-    return [];
-  }
-  const verdict = await checkForm(first, missingFiles);
-  return [verdict, ...(await checkForms(rest, missingFiles))];
+  return await Promise.all(
+    forms.map(async (form) => {
+      try {
+        return await checkForm(form, missingFiles);
+      } catch (error) {
+        return { form, totals: "incomplete", faults: [String(error)] };
+      }
+    }),
+  );
 }
 
 function said(verdict: FormVerdict): string {
