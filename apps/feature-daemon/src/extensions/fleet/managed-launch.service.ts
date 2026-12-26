@@ -1,11 +1,10 @@
-import type { ProcessSpec, SeatLauncher } from "#features/seats/seat-launcher.port.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import { formatSeatId } from "#kernel/seat-id.ts";
 import type { Registration } from "./managed.port.ts";
+import { controlledLaunch, failureName, type Pending } from "./managed-launcher.service.ts";
 import { isOfEarlierBoot } from "./managed-loss.service.ts";
 import { liveEpisode, observe, save, status } from "./managed-observation.service.ts";
 import { spawnRequest } from "./managed-reservation.service.ts";
-import { entering } from "./managed-restore.service.ts";
 import { endingTerminal, endTerminal, hasTerminal } from "./managed-terminal.service.ts";
 import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
 
@@ -14,12 +13,6 @@ interface LaunchDeps extends ManagedDeps {
   onEnded(launchKey: string): void;
 }
 
-function failureName(error: unknown): string {
-  if (error instanceof Error) {
-    return error.name;
-  }
-  return "unknown";
-}
 function bind(store: TaskStore, record: Registration, episode: EpisodeId, deps: ManagedDeps): Registration {
   const row = deps.episodes.get(episode);
   if (row === undefined || row.scope !== record.scope || row.pid !== record.pid) {
@@ -47,74 +40,6 @@ function bind(store: TaskStore, record: Registration, episode: EpisodeId, deps: 
     return save(store, { ...record, receipt: { ...record.receipt, episode: adoptedId, origin } });
   });
 }
-/** Starts the launcher. One that comes back and could not even be started has used up no start. */
-function startOf(
-  deps: ManagedDeps,
-  store: TaskStore,
-  {
-    record,
-    scoped,
-    spec,
-  }: { readonly record: Registration; readonly scoped: Registration; readonly spec: ProcessSpec },
-): ReturnType<ManagedDeps["io"]["start"]> {
-  try {
-    return deps.io.start(scoped, spec);
-  } catch (error) {
-    if (record.receipt.restore !== undefined) {
-      save(store, record);
-    }
-    throw error;
-  }
-}
-function startLauncher(deps: ManagedDeps, store: TaskStore, record: Registration, spec: ProcessSpec): void {
-  const { pipes } = deps.features.seats;
-  const { seat } = record;
-  const { token } = spec.owner;
-  if (spec.scope === undefined) {
-    throw new Error("managed launch requires containment");
-  }
-  // The irreversible boundary. Once a scope is recorded, recovery observes it; it never spawns again.
-  const scoped = save(store, entering(deps, store, { record, scope: spec.scope.scope }));
-  const { pid, exited } = startOf(deps, store, { record, scoped, spec });
-  const life = deps.io.facts.identity(pid);
-  const reported = pipes.report(seat, { token, event: { kind: "started", pid } });
-  void exited.then(
-    (code: number) => {
-      pipes.report(seat, { token, event: { kind: "exited", exit: { code, signal: undefined } } });
-    },
-    (error: unknown) =>
-      deps.io.logger.warn("managed launcher exit unavailable", {
-        seat,
-        kind: failureName(error),
-      }),
-  );
-  if (!reported.ok) {
-    throw new Error("managed registration refused");
-  }
-  save(store, { ...scoped, pid, ...(life.kind === "known" && { start: life.value.start }) });
-}
-function controlledLaunch(deps: ManagedDeps, store: TaskStore, record: Registration): SeatLauncher {
-  const { pipes } = deps.features.seats;
-  const launch = pipes.launch();
-  return {
-    spawn(spec: ProcessSpec): ReturnType<SeatLauncher["spawn"]> {
-      const started = launch.external.launcher.spawn(spec);
-      try {
-        startLauncher(deps, store, record, spec);
-      } catch (error) {
-        deps.io.logger.warn("managed launcher start failed", {
-          seat: record.seat,
-          kind: failureName(error),
-        });
-        pipes.report(record.seat, {
-          token: spec.owner.token,
-          event: { kind: "failed", reason: "managed launcher start failed" },
-        });
-      }
-      return started;
-    },
-  };
-}
 async function start(deps: LaunchDeps, store: TaskStore, asked: Registration): Promise<Registration> {
   const adapter = deps.io.adapterOf(asked);
   if (adapter === undefined) {
@@ -123,7 +48,11 @@ async function start(deps: LaunchDeps, store: TaskStore, asked: Registration): P
   }
   const record = { ...asked, adapter };
   // The launcher's scope is this daemon's to place. A terminal beside it is a seat the launcher asks for itself.
+  if (record.request.scoped === true && hasTerminal(record)) {
+    return status(store, record, "failed", "a terminal bridge needs daemon access; use a pipe adapter");
+  }
   const problem = await deps.io.launcherProblem({
+    isScoped: record.request.scoped === true,
     hasGroupedTerminal: record.request.group !== undefined && hasTerminal(record),
     isRestored: record.request.restore === true,
   });
@@ -135,8 +64,27 @@ async function start(deps: LaunchDeps, store: TaskStore, asked: Registration): P
   } catch (error) {
     return status(store, record, "failed", `workspace unavailable: ${failureName(error)}`);
   }
+  const pending: Pending = {};
+  try {
+    const saved = await spawn(deps, store, record, pending);
+    if (saved.receipt.episode !== undefined) {
+      pending.launcher?.admit?.();
+      pending.launcher = undefined;
+    }
+    return saved;
+  } finally {
+    pending.launcher?.abort?.();
+  }
+}
+async function spawn(
+  deps: LaunchDeps,
+  store: TaskStore,
+  record: Registration,
+  pending: Pending,
+): Promise<Registration> {
+  const launcher = controlledLaunch(deps, store, record, pending);
   const launched = await deps.features.seats.spawn(spawnRequest(record, deps), {
-    external: { launcher: endingTerminal(deps, record, controlledLaunch(deps, store, record)) },
+    external: { launcher: endingTerminal(deps, record, launcher) },
   });
   const saved = store.launch(record.request.launchKey) ?? record;
   if (!launched.ok || launched.value.episode === undefined) {

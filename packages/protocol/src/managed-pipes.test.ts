@@ -1,6 +1,16 @@
 import { expect, test } from "bun:test";
 import { parseManagedRequest, readManagedReply } from "./managed-pipes.ts";
 
+test("peer authority binds one process life and requires an explicit boolean decision", () => {
+  const peer = { op: "peerAuthority", pid: 1, start: "1" };
+  expect(parseManagedRequest(peer)).toEqual({ ok: true, value: peer });
+  for (const patch of [{ pid: 0 }, { start: "" }, { start: 1 }, { parent: 1 }]) {
+    expect(parseManagedRequest({ ...peer, ...patch }).ok).toBe(false);
+  }
+  expect(readManagedReply("peerAuthority", { isAllowed: false }).ok).toBe(true);
+  expect(readManagedReply("peerAuthority", { isAllowed: "false" }).ok).toBe(false);
+});
+
 test("a launch needs a complete workspace and argv; caller credentials are never accepted", () => {
   const template = {
     id: "script",
@@ -11,6 +21,12 @@ test("a launch needs a complete workspace and argv; caller credentials are never
   } as const;
   const valid = { op: "launch", seat: "writer", session: "run", launchKey: "key", template } as const;
   expect(parseManagedRequest(valid)).toEqual({ ok: true, value: valid });
+  const scoped = { ...valid, scoped: true };
+  expect(parseManagedRequest(scoped)).toEqual({ ok: true, value: scoped });
+  for (const wrong of [false, null, "true", {}]) {
+    expect(parseManagedRequest({ ...valid, scoped: wrong }).ok).toBe(false);
+  }
+  expect(parseManagedRequest({ ...scoped, binding: {} }).ok).toBe(false);
   for (const patch of [
     { workspace: "none" },
     { cwd: "." },
@@ -82,6 +98,32 @@ test("attempt, episode, action and bundle guards reject malformed fences", () =>
   expect(readManagedReply("action", { receipt: null }).ok).toBe(false);
   expect(readManagedReply("lookup", { receipt: null }).ok).toBe(true);
 });
+test("a ready scoped launch must prove the exact generation and realm", () => {
+  const ready = {
+    launchKey: "key",
+    seat: "writer",
+    session: "run",
+    declaration: "script",
+    cwd: "/tmp",
+    directory: "/root/journal",
+    status: "ready",
+    episode: "seat_1",
+    origin: "seat_1",
+    source: "source",
+    generation: 1,
+    child: 1,
+  };
+  const scoped = { ...ready, scoped: true };
+  const realm = { run: "run", id: "realm", revision: 1 };
+  const binding = { launch: "launch", realm, child: "child", generation: 1 };
+  expect(readManagedReply("inspect", ready).ok).toBe(true);
+  expect(readManagedReply("inspect", scoped).ok).toBe(false);
+  expect(readManagedReply("inspect", { ...scoped, binding }).ok).toBe(true);
+  for (const patch of [{ generation: 2 }, { child: 1 }, { realm: { ...realm, revision: 0 } }]) {
+    expect(readManagedReply("inspect", { ...scoped, binding: { ...binding, ...patch } }).ok).toBe(false);
+  }
+});
+
 test("inspection carries only a valid assignment fence", () => {
   const launch = {
     launchKey: "key",

@@ -1,7 +1,9 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { managed } from "@seatd/client/seatd-client";
-import type { ManagedLaunch } from "@seatd/protocol/managed-pipes";
+import type { ManagedLaunch, ManagedRequest } from "@seatd/protocol/managed-pipes";
+import { hostFacts } from "#adapters/transcripts/_process-scope-fixtures.ts";
 import { unwrap } from "./_harness.ts";
+import type { PlainPlace } from "./_plain-daemon.ts";
 
 const launchKey = "managed-fresh";
 const DEADLINE = 30_000;
@@ -53,4 +55,67 @@ async function applied(host: SeatdClient): Promise<string> {
   throw new Error("input never applied");
 }
 
-export { applied, DEADLINE, launchKey, type Ready, ready, settle };
+const SESSION = "run-a:producer";
+const BUNDLE = { op: "reserve", bundle: "run-a", ids: ["producer", "review"] } as const;
+const ASSIGN = {
+  op: "assign",
+  launchKey,
+  id: "producer",
+  goal: "reply",
+  criteria: "receipt",
+  bundle: "run-a",
+} as const;
+const task = { id: "producer", attempt: 1 } as const;
+
+function peer(pid: number): Extract<ManagedRequest, { op: "peerAuthority" }> {
+  const life = hostFacts().identity(pid);
+  if (life.kind !== "known") {
+    throw new Error("expected a live peer");
+  }
+  return { op: "peerAuthority", pid, start: life.value.start };
+}
+
+function request(place: PlainPlace): Extract<ManagedRequest, { op: "launch" }> {
+  return {
+    op: "launch",
+    launchKey,
+    session: SESSION,
+    seat: "writer",
+    template: { id: "cat", workspace: "isolated", cwd: place.home, argv: ["/bin/cat"], adapter: "raw" },
+  };
+}
+function input(row: Ready): Extract<ManagedRequest, { op: "action" }> {
+  return {
+    op: "action",
+    launchKey,
+    episode: row.episode,
+    task,
+    action: {
+      id: "brief",
+      sender: row.seat,
+      source: row.source,
+      expectedChild: row.child,
+      expectedGeneration: row.generation,
+      workId: "producer:1",
+      class: "ordinary",
+      kind: "input",
+      payload: { text: "  hello    worker  " },
+    },
+  };
+}
+
+export {
+  ASSIGN,
+  applied,
+  BUNDLE,
+  DEADLINE,
+  input,
+  launchKey,
+  peer,
+  type Ready,
+  ready,
+  request,
+  SESSION,
+  settle,
+  task,
+};

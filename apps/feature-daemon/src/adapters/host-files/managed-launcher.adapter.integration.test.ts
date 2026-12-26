@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { launcherProblem } from "./managed-launcher.adapter.ts";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { launcherEnv, launcherProblem } from "./managed-launcher.adapter.ts";
 
 const RUNNABLE = 0o700;
 const PLAIN = { hasGroupedTerminal: false, isRestored: false };
@@ -29,6 +30,7 @@ test("only a launcher that offers managed sessions and ends well is taken for on
 test("a plain launcher's cached capabilities cannot authorize grouped terminals or restoration", async () => {
   const before = launcher("plain", "echo '[--managed-v2 NEW_DIR]'");
   expect(await launcherProblem(before, PLAIN)).toBeUndefined();
+  expect(await launcherProblem(before, { ...PLAIN, isScoped: true })).toContain("scoped launch");
   expect(await launcherProblem(before, GROUPED)).toContain("terminal in a group");
   expect(await launcherProblem(before, RESTORED)).toContain("cannot say how a session ended");
 
@@ -41,4 +43,13 @@ test("a plain launcher's cached capabilities cannot authorize grouped terminals 
 test("whatever else is at a launcher's path is stopped once it has said too much", async () => {
   const problem = await launcherProblem(launcher("endless", "exec yes"), PLAIN);
   expect(problem).toContain("ended with SIGKILL");
+});
+
+test("only scoped launches lose the current and former seat credentials", () => {
+  const { current, former } = SEATD_VARIABLE.seatToken;
+  const retained = { ordinary: "/bin", [`${current}_EXTRA`]: "ordinary" };
+  const credentials = Object.fromEntries([current, ...former].map((name) => [name, "secret"]));
+  const env = { ...retained, ...credentials };
+  expect(launcherEnv(env, true)).toEqual(retained);
+  expect(launcherEnv(env, false)).toEqual({ ...retained, ...credentials });
 });

@@ -66,6 +66,55 @@ test(
 );
 
 test(
+  "a managed launcher without the admission gate is never invoked for scoped work",
+  async () => {
+    const place = await placeOf();
+    const old = `${place.home}/seatd-pipe`;
+    await Bun.write(old, OLD_LAUNCHER.replace("[--name NAME]", "[--managed-v2 DIR] [--record-program]"));
+    expect(await Bun.spawn(["chmod", "700", old]).exited).toBe(0);
+    const daemon = await bootPlainDaemon(place, {
+      ...settings,
+      [SEATD_VARIABLE.managedLauncher.current]: old,
+    });
+    cleanups.add(() => daemon.close());
+    const asked = { ...request(place), scoped: true } as const;
+    expect(unwrap(await managed(daemon.host, asked))).toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("scoped launch"),
+    });
+    expect(await Bun.file(`${old}.--managed-v2`).exists()).toBe(false);
+  },
+  DEADLINE,
+);
+
+test(
+  "even the first connection from a scoped program is refused with the real host credential",
+  async () => {
+    const place = await placeOf();
+    const daemon = await bootPlainDaemon(place, settings);
+    cleanups.add(() => daemon.close());
+    const asked = request(place);
+    const probe = Bun.fileURLToPath(new URL("./_scoped-launch-probe.ts", import.meta.url));
+    const marker = `${place.home}/answer`;
+    const argv = [process.execPath, probe, place.root, marker];
+    let seen = unwrap(
+      await managed(daemon.host, { ...asked, scoped: true, template: { ...asked.template, argv } }),
+    );
+    const until = Date.now() + DEADLINE;
+    while (seen.status !== "failed" && seen.status !== "exited" && Date.now() < until) {
+      await Bun.sleep(POLL_MS);
+      seen = unwrap(await managed(daemon.host, { op: "inspect", launchKey }));
+    }
+    expect(await Bun.file(marker).json()).toMatchObject({
+      kind: "refused",
+      error: "PRINCIPAL_DENIED",
+      hasToken: false,
+    });
+  },
+  DEADLINE,
+);
+
+test(
   "a session that cannot start says why in the launcher's own words",
   async () => {
     const place = await placeOf();

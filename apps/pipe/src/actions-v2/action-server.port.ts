@@ -33,6 +33,8 @@ interface DaemonBridge {
 interface ActionPorts {
   readonly journal: ActionLedger;
   readonly driver: ActionDriver;
+  /** A scoped receiver checks the current assignment both when enqueuing and before writing. */
+  hasWork?(action: PipeAction): boolean;
   canPublish?(action: PipeAction, generation: number): boolean;
   publish(receipt: ActionReceipt, admitted?: PipeAction): void;
   fault(cause: unknown): void;

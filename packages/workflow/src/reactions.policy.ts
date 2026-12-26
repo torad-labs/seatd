@@ -1,5 +1,6 @@
+import { endpointFor } from "./endpoint.policy.ts";
 import { indexProgram } from "./program.policy.ts";
-import type { CheckObjective, Controller, Fields, Reducer, Source } from "./program.types.ts";
+import type { CheckObjective, Controller, Endpoint, Fields, Reducer, Source } from "./program.types.ts";
 import { certify, evidence, named, ordered } from "./requirements.policy.ts";
 import { isRecord } from "./schema.policy.ts";
 
@@ -18,14 +19,25 @@ interface Subscription {
   readonly intent: string;
 }
 
-interface ReactionPlan {
-  readonly version: 2;
+interface ProgramData {
   readonly name: string;
   readonly subscriptions: Readonly<Record<string, string>>;
   readonly initial?: Fields;
   readonly reducers?: Readonly<Record<string, Reducer>>;
   readonly bank: Readonly<Record<string, Subscription | Controller>>;
   readonly objective: CheckObjective;
+}
+
+const managedVersion = 3;
+
+type ReactionPlan = ProgramData &
+  ({ readonly version: 2; readonly endpoint?: never } | { readonly version: 3; readonly endpoint: Endpoint });
+
+function serialize(details: ProgramData, endpoint: Endpoint | undefined): ReactionPlan {
+  if (!endpoint) {
+    return { version: 2, ...details };
+  }
+  return { version: managedVersion, ...details, objective: { ...details.objective, endpoint }, endpoint };
 }
 
 function eventName(value: unknown): value is EventName {
@@ -85,11 +97,11 @@ function compileReactions(
   if (objective.criterion !== undefined) {
     pinned = { ...pinned, criterion: certify(objective.criterion) };
   }
-  if (objective.requires === undefined) {
-    return { version: 2, name, subscriptions, bank, objective: pinned };
+  if (objective.requires !== undefined) {
+    pinned = { ...pinned, requires: evidence(objective.requires) };
   }
-  const requires = evidence(objective.requires);
-  return { version: 2, name, subscriptions, bank, objective: { ...pinned, requires } };
+  const endpoint = endpointFor(objective, new Set([action]));
+  return serialize({ name, subscriptions, bank, objective: pinned }, endpoint);
 }
 
 function compileProgram(source: Source, objective: CheckObjective): ReactionPlan {
@@ -101,15 +113,15 @@ function compileProgram(source: Source, objective: CheckObjective): ReactionPlan
   ) {
     throw new Error("Invalid program objective");
   }
-  const { interests, controllers, reducers } = indexProgram(source, contract);
+  const { interests, controllers, reducers, actions } = indexProgram(source, contract);
   const start = Object.values(controllers).find((rule) => rule.when === "program.started")?.intent;
   if (start === undefined || start.kind !== "request" || start.action !== action) {
     throw new Error("Unexpected initial action");
   }
   const ids = new Set([...source.rules, ...source.reducers].map((rule) => rule.id));
   const pinned: CheckObjective = { ...ordered(objective, ids), contract };
+  const endpoint = endpointFor(objective, actions, source.endpoint);
   const plan = {
-    version: 2,
     name: source.name,
     initial: source.initial,
     subscriptions: interests,
@@ -118,21 +130,36 @@ function compileProgram(source: Source, objective: CheckObjective): ReactionPlan
     objective: pinned,
   } as const;
   if (!objective.requires) {
-    return plan;
+    return serialize(plan, endpoint);
   }
-  return { ...plan, objective: { ...pinned, requires: evidence(objective.requires) } };
+  const requires = evidence(objective.requires);
+  return serialize({ ...plan, objective: { ...pinned, requires } }, endpoint);
 }
 
-/** Rebuild both indexes from data, with the host's objective, before reserving anything. */
+/** Rebuild both indexes from details, with the host's objective, before reserving anything. */
 function verifyReactions(value: unknown, objective: CheckObjective): ReactionPlan {
-  if (!(isRecord(value) && value.version === 2 && named(value.name) && isRecord(value.bank))) {
-    throw new Error("Expected a version 2 subscription plan; rebuild the workflow");
+  const managed = objective.endpoint !== undefined;
+  let version = 2;
+  if (managed) {
+    version = managedVersion;
+  }
+  if (
+    !isRecord(value) ||
+    value.version !== version ||
+    Object.hasOwn(value, "endpoint") !== managed ||
+    !named(value.name) ||
+    !isRecord(value.bank)
+  ) {
+    throw new Error(
+      `Expected a version ${version} subscription plan; rebuild the workflow with its objective`,
+    );
   }
   if (objective.contract) {
     const candidate: ReactionPlan = JSON.parse(JSON.stringify(value));
     const rebuilt = compileProgram(
       {
         name: candidate.name,
+        ...(candidate.version === managedVersion && { endpoint: candidate.endpoint }),
         initial: candidate.initial ?? {},
         rules: Object.values(candidate.bank).filter(
           (rule): rule is Controller => typeof rule.intent !== "string",
@@ -154,6 +181,16 @@ function verifyReactions(value: unknown, objective: CheckObjective): ReactionPla
   return plan;
 }
 
-export type { CheckObjective, Controller, Duty, EvidencePort, Fields, Source } from "./program.types.ts";
+export type {
+  CheckObjective,
+  Controller,
+  Duty,
+  Endpoint,
+  EndpointCatalog,
+  EndpointTemplate,
+  EvidencePort,
+  Fields,
+  Source,
+} from "./program.types.ts";
 export type { EventName, Outcome, ReactionPlan, Subscription };
 export { compileProgram, compileReactions, verifyReactions };

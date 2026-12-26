@@ -9,7 +9,7 @@ import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
 import { isJsonRecord } from "#kernel/json-shape.ts";
 import type { ManagedIo, ProgramRecord, Registration } from "../../extensions/fleet/managed.port.ts";
 import { readPrivateText as read, readBoundedJsonRecord } from "./bounded-record.ts";
-import { adapterOf, lastWords, launcherProblem, start } from "./managed-launcher.adapter.ts";
+import { adapterOf, lastWords, launcherProblem, setWork, start } from "./managed-launcher.adapter.ts";
 
 const MODE_RANGE = 0o1000;
 const OWNER_DIR = 0o700;
@@ -241,6 +241,7 @@ function managedFiles(options: {
   ManagedIo,
   | "root"
   | "start"
+  | "setWork"
   | "launcherProblem"
   | "adapterOf"
   | "lastWords"
@@ -266,6 +267,7 @@ function managedFiles(options: {
     launcherProblem: (session: Parameters<ManagedIo["launcherProblem"]>[0]) =>
       launcherProblem(launcher, session),
     lastWords,
+    setWork,
     prepare,
     registration,
     program,

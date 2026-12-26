@@ -8,6 +8,7 @@ import { authenticate } from "../control/authority.adapter.ts";
 import { serve } from "../control/socket.adapter.ts";
 import { requireFit } from "../control/workflow-frames.policy.ts";
 import { programWakes } from "../run/program-wakes.service.ts";
+import { endpoints } from "./endpoints.ts";
 import { type Command, execute } from "./programs.ts";
 
 const IDENTIFIER = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}$/u;
@@ -101,11 +102,16 @@ function programHost(
   using resources = new DisposableStack();
   const changed = programWakes(journal, options.failed, { resources });
   const lifetime = new AbortController();
+  const managed = endpoints(store, root, { signal: lifetime.signal, changed, failed: options.failed });
   resources.use(
     serve(`${root}/workflows.sock`, async (payload, authenticated) => {
       const command = await authorized(root, payload, { journal });
       lifetime.signal.throwIfAborted();
       authenticated().throwIfAborted();
+      const endpoint = managed.submit(command);
+      if (endpoint !== undefined) {
+        return await endpoint;
+      }
       if (command.action === "show" || command.action === "replay") {
         changed(command.id);
         return await execute(store, command);

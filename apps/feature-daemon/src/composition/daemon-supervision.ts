@@ -1,116 +1,31 @@
-import {
-  MANAGED_LAUNCH_GROUP_CAPABILITY,
-  MANAGED_LAUNCH_RESTORE_CAPABILITY,
-} from "@seatd/protocol/managed-pipes";
-import { prepareAttemptFile, sealDatabaseFile } from "#adapters/host-files/database-files.adapter.ts";
+import { sealDatabaseFile } from "#adapters/host-files/database-files.adapter.ts";
 import { createExecutableLookup } from "#adapters/host-files/executable-lookup.adapter.ts";
+import { setWork } from "#adapters/host-files/managed-launcher.adapter.ts";
 import { managedFiles, ownerToken } from "#adapters/host-files/managed-pipe.adapter.ts";
-import { openAttemptStore } from "#adapters/sqlite/attempt-leases.sqlite.ts";
 import { openFleetStore } from "#adapters/sqlite/fleet.sqlite.ts";
 import { TerminalTurns } from "#adapters/transcripts/terminal-turn.adapter.ts";
 import { exchangeAction } from "#adapters/unix-socket/managed-action.adapter.ts";
 import { createRecoveryRetry } from "#features/daemon/recovery-retry.service.ts";
 import { failureKindOf, stampMessage } from "#features/messaging/delivery.policy.ts";
 import type { ManagedMessage } from "#features/messaging/messaging-verbs.handler.ts";
-import { sizeRefusalOf, unknownMessageFailure } from "#features/messaging/messaging-verbs.handler.ts";
-import { type EpisodeExtensions, NO_EPISODE_EXTENSIONS } from "#features/seats/episode-extensions.port.ts";
+import { sizeRefusalOf } from "#features/messaging/messaging-verbs.handler.ts";
 import { judgeProvider } from "#features/seats/provider-trust.policy.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
-import type { FeatureServices, VerbExtensionFactory } from "#server/feature-ports.port.ts";
+import type { FeatureServices } from "#server/feature-ports.port.ts";
+import { allowsPeer } from "#server/launch-lineage.service.ts";
 import type { VerbExtension } from "#server/verb-extension.port.ts";
-import { memoryAttemptStore } from "../extensions/attempt-leases/attempt-lease-store.memory.ts";
-import type { AttemptLeaseStore } from "../extensions/attempt-leases/attempt-lease-store.port.ts";
-import { createAttemptLeases } from "../extensions/attempt-leases/attempt-leases.service.ts";
 import { fleetExtension } from "../extensions/fleet/fleet.service.ts";
 import { fleetCurrentExtension } from "../extensions/fleet/fleet-current.service.ts";
 import { createFleetObserver } from "../extensions/fleet/fleet-observer.service.ts";
 import type { ManagedIo, Registration } from "../extensions/fleet/managed.port.ts";
 import { createManaged, type ManagedService } from "../extensions/fleet/managed.service.ts";
 import type { TaskStore } from "../extensions/fleet/task-store.port.ts";
-import { createMessageWithdrawal } from "../extensions/message-withdrawal/message-withdrawal.service.ts";
-import { createProcessEvents } from "../extensions/process-events/process-events.service.ts";
 import { createTaskSignals } from "../extensions/task-signals/task-signals.service.ts";
-import type { Containment } from "./containment.ts";
-import { type DaemonSlot, isDaemonReady, type RootBase } from "./daemon-base.ts";
+import { compiledExtensions, type DaemonExtensions, type SupervisionOptions } from "./compiled-extensions.ts";
+import { isDaemonReady, type RootBase } from "./daemon-base.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
 import { adoptStep } from "./disposal-steps.ts";
 import { comebackFacts } from "./managed-comeback.ts";
-
-interface DaemonExtensions {
-  readonly verbs: readonly VerbExtensionFactory[];
-  readonly episodes: EpisodeExtensions;
-}
-
-interface AttemptLimits {
-  readonly maxEvents?: number;
-  readonly maxEnvironments?: number;
-  readonly maxStreams?: number;
-}
-
-type OwnExtensions = Record<"signals" | "management" | "managed" | "current", VerbExtensionFactory>;
-
-function compiledExtensions(
-  base: RootBase,
-  { signals, management, managed, current }: OwnExtensions,
-  options: SupervisionOptions,
-): DaemonExtensions {
-  const { config, parts, stack } = options;
-  const attempts = ({ seats, seatChanges }: FeatureServices): VerbExtension =>
-    adoptStep(
-      stack,
-      "the attempt leases",
-      createAttemptLeases({
-        clock: base.clock,
-        ids: base.ids,
-        seats,
-        seatChanges,
-        ...parts.attemptLimits,
-        fingerprint: (id: string) => Bun.SHA256.hash(id, "hex"),
-        store(): AttemptLeaseStore {
-          if (config.databasePath === ":memory:" || parts.storage === "memory") {
-            return memoryAttemptStore();
-          }
-          const path = `${config.rootDir}/attempt-leases.sqlite`;
-          return openAttemptStore(path, prepareAttemptFile(path));
-        },
-      }),
-    );
-  const processes = (): VerbExtension =>
-    createProcessEvents({
-      clock: base.clock,
-      ids: base.ids,
-      open: () =>
-        base.host.processEvents?.((reason) =>
-          base.logger.warn("process events were lost, and what runs was read again", { reason }),
-        ),
-    });
-  // No verbs of their own: `managed` reads them. The hello's list grows only at its end, so they are not among managed's.
-  const managedLaunches = (): VerbExtension => ({
-    capabilities: [MANAGED_LAUNCH_GROUP_CAPABILITY, MANAGED_LAUNCH_RESTORE_CAPABILITY],
-    verbs: new Map(),
-  });
-  const withdrawal = (features: FeatureServices): VerbExtension =>
-    createMessageWithdrawal({ features, unknownMessage: unknownMessageFailure });
-  return {
-    verbs: [signals, management, attempts, managed, processes, managedLaunches, current, withdrawal],
-    episodes: NO_EPISODE_EXTENSIONS,
-  };
-}
-
-interface SupervisionOptions {
-  readonly containment: Pick<Containment, "membership" | "scopes" | "userManager">;
-  /** Read once the daemon exists: a lost session is started again only while it serves. */
-  readonly daemon: DaemonSlot;
-  readonly config: DaemonConfig;
-  readonly parts: {
-    readonly storage?: "memory" | "sqlite";
-    readonly bootId?: string;
-    readonly extensions?: DaemonExtensions;
-    readonly taskSignalStallMs?: number;
-    readonly attemptLimits?: AttemptLimits | undefined;
-  };
-  readonly stack: AsyncDisposableStack;
-}
 
 function ledgerOf(options: SupervisionOptions): {
   readonly hasLedger: boolean;
@@ -136,7 +51,8 @@ function ledgerOf(options: SupervisionOptions): {
       if (!isMemory) {
         sealDatabaseFile(path);
       }
-      opened = adoptStep(stack, "the fleet task store", openFleetStore(path));
+      const ledger = openFleetStore(path, (record: Registration) => setWork(record, null));
+      opened = adoptStep(stack, "the fleet task store", ledger);
       hasLedger = true;
     }
     return opened;
@@ -155,6 +71,16 @@ function profileAdapter(config: DaemonConfig, program: string): string {
   }
   // Pin the judged executable; no second PATH lookup in the launcher.
   return verdict.executable;
+}
+
+function exchange(
+  record: Registration,
+  request: Parameters<ManagedIo["exchange"]>[1],
+): ReturnType<ManagedIo["exchange"]> {
+  return exchangeAction(record.receipt.directory, {
+    token: ownerToken(record.receipt.directory),
+    ...request,
+  });
 }
 
 function managedBridge(
@@ -181,6 +107,8 @@ function managedBridge(
       failureKindOf,
       store,
       episodes: base.storage.episodes,
+      allowsPeer: (pid: number, start: string) =>
+        allowsPeer({ bindings: base.storage.launchers, facts: base.host.facts }, pid, start),
       now,
       note: (kind: string, id: string): void => observer.feed.note({ kind, id, at: now() }),
       io: {
@@ -207,14 +135,11 @@ function managedBridge(
           }),
         logger: base.logger,
         ids: base.ids,
+        launchers: base.storage.launchers,
         facts: base.processFacts,
         scopes: options.containment.scopes,
         membership: options.containment.membership,
-        exchange: (record: Registration, request: Parameters<ManagedIo["exchange"]>[1]) =>
-          exchangeAction(record.receipt.directory, {
-            token: ownerToken(record.receipt.directory),
-            ...request,
-          }),
+        exchange,
       },
     });
     return managed;
@@ -229,7 +154,6 @@ function managedBridge(
   };
 }
 
-export type { AttemptLimits, DaemonExtensions };
 export function supervisionOf(
   base: RootBase,
   options: SupervisionOptions,

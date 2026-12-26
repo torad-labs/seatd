@@ -102,6 +102,7 @@ function connectManagedActions(
     const server = new ActionServer(launch, {
       driver: ports.driver,
       journal: ports.ledger ?? actionJournal(directory),
+      ...(ports.hasWork !== undefined && { hasWork: ports.hasWork.bind(ports) }),
       ...(ports.canPublish !== undefined && { canPublish: ports.canPublish.bind(ports) }),
       publish: ports.publish.bind(ports),
       fault: ports.fault.bind(ports),

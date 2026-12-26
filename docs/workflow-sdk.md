@@ -560,3 +560,24 @@ answer. It then runs the edited pure decisions and stops at an unknown external 
 the node, session template, input values or accepted versions no longer match. Artifacts get
 `{ id, inputs, fingerprint }`: a keyed activity must use this id to look up or create its
 receipt, and reject a conflicting fingerprint. An attempt ID is not a replacement key.
+
+## Managed program endpoints
+
+Supply an `endpoint` in the independent program objective. It contains a managed `template`
+(id, absolute cwd, workspace, argv and adapter), the expected `catalog` (adapter and revision),
+an exact list of ordinary `actions` including duties, and a positive `cleanupMs` budget.
+Build again to switch between version 2 (local outbox) and 3 (managed). Verify the plan and
+objective together. Simulation uses the same rules and fixture reports, without starting a process.
+
+Run version 3 through the authenticated program host, not the offline writer. The host saves a
+launch key before reserving capacity. It requires a scoped launcher and a ready registration
+before assigning work. The executable adapter must declare each action with required fields
+`id: string` and `request: object`. The ID hashes the JSON pair of run and logical operation.
+Forward that identity to the program. Emit a protocol fact named `application` with required
+`id: string` and `receipt: object`. Include the original request in the receipt along with
+application ID, outcome and any declared results. A transport acknowledgement alone does not
+advance a rule. See the [executable example](../apps/workflows/e2e/_endpoint-peer.ts).
+
+Inspect the run with show. Recovery looks up the original action rather than repeating it.
+Cancel withdraws the run; retirement is separate from its disposition. If cleanup fails, keep
+the original store and recover against the same daemon. Drain managed runs before downgrading.

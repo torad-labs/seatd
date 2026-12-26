@@ -1,11 +1,14 @@
+import type { ProcessIdentity } from "@seatd/host/process-facts.port";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { pathInRoot } from "@seatd/protocol/root-folder";
 import { lstatControlPath, sealControlSocket } from "../adapters/host-files/control-path.adapter.ts";
+import { controlInspector } from "../composition/platform.ts";
 import { isWebRole } from "../web-options.policy.ts";
 import type { WebAccessStore } from "./web-access.memory.ts";
 import type { WebAccessMode } from "./web-access.types.ts";
+import { capturePeer, type ManagementPeer, requireManagementPeer } from "./web-control-peer.adapter.ts";
 
 const MAX_CONTROL_BYTES = 4096;
 const CONTROL_TIMEOUT_MS = 15_000;
@@ -22,12 +25,6 @@ const CLOSED_SOCKET_CODES: ReadonlySet<string> = new Set([
   "ERR_STREAM_DESTROYED",
 ]);
 
-interface ManagementPeer {
-  readonly decoder: FrameDecoder;
-  deadline: ReturnType<typeof setTimeout> | undefined;
-  pendingReply: Uint8Array | undefined;
-  hasAnswered: boolean;
-}
 interface ControlOptions {
   readonly rootDir: string;
   readonly publicOrigin: string;
@@ -144,11 +141,17 @@ async function settleControlPath(rootDir: string): Promise<void> {
   }
   await Bun.file(path).delete();
 }
-async function answerControl(payload: JsonValue, options: ControlOptions): Promise<JsonObject> {
+
+async function answerControl(
+  payload: JsonValue,
+  options: ControlOptions,
+  identity: () => ProcessIdentity,
+): Promise<JsonObject> {
   if (!isJsonObjectValue(payload)) {
     throw new Error("Invalid web management request");
   }
   if (payload.action === "revoke") {
+    await requireManagementPeer(options.rootDir, identity);
     return { revoked: options.access.revoke() };
   }
   if (
@@ -158,7 +161,9 @@ async function answerControl(payload: JsonValue, options: ControlOptions): Promi
   ) {
     throw new Error("Invalid web invitation request");
   }
+  await requireManagementPeer(options.rootDir, identity);
   await readRoleToken(options.rootDir, payload.role);
+  identity();
   let mode: WebAccessMode = "watch";
   if (payload.isControl === true) {
     mode = "control";
@@ -222,7 +227,7 @@ function receiveControl(peer: ManagementSocket, chunk: Uint8Array, options: Cont
     return;
   }
   state.hasAnswered = true;
-  void answerControl(frame.payload, options).then(
+  void answerControl(frame.payload, options, state.identity).then(
     (result: JsonObject) => reply(peer, { ok: true, result }),
     (error: unknown) => {
       let reason = "Web management request failed";
@@ -237,9 +242,11 @@ function createControlHandlers(
   options: ControlOptions,
   peers: Set<ManagementSocket>,
 ): Bun.SocketHandler<ManagementPeer> {
+  const inspect = controlInspector();
   return {
     open(peer: ManagementSocket): void {
       peer.data = {
+        identity: capturePeer(peer, inspect),
         decoder: new FrameDecoder({ maxFramesPerPush: 1 }),
         deadline: undefined,
         pendingReply: undefined,

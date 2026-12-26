@@ -130,6 +130,7 @@ async function bindingOf(
   const current = ctx.features.launchControl?.bindings.get(seat);
   if (
     current !== undefined &&
+    current.managedSource === undefined &&
     (current.lineage === undefined || current.lineage.boot === ctx.features.launchControl?.boot) &&
     typeof token === "string" &&
     current.tokenDigest === (await tokenDigest(token))

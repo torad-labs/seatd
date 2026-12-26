@@ -8,10 +8,10 @@
   },
   "dependencies": {
     "@seatd/client": "workspace:*",
+    "@seatd/host": "workspace:*",
     "@seatd/protocol": "workspace:*"
   },
   "devDependencies": {
-    "@seatd/host": "workspace:*",
     "@xterm/xterm": "6.0.0",
     "@xterm/addon-fit": "0.11.0",
     "playwright": "1.64.1"

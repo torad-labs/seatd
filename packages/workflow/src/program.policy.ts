@@ -128,6 +128,7 @@ function possible(rule: Controller, patch: Reducer["patch"]): readonly Exit[] {
 
 interface Indexes {
   readonly source: Source;
+  readonly actions: ReadonlySet<string>;
   readonly interests: Readonly<Record<string, string>>;
   readonly controllers: Readonly<Record<string, Controller>>;
   readonly reducers: Readonly<Record<string, Reducer>>;
@@ -161,7 +162,16 @@ function destinations(exits: readonly Exit[], spec: Contract): string[] {
   });
 }
 
-function progress(index: Indexes, spec: Contract): void {
+function collectActions(exits: readonly Exit[], actions: Set<string>): void {
+  for (const exit of exits) {
+    if (exit.kind === "request") {
+      actions.add(exit.action);
+    }
+  }
+}
+
+function progress(index: Omit<Indexes, "actions">, spec: Contract): ReadonlySet<string> {
+  const actions = new Set<string>();
   const queue = [{ event: "program.started", depth: 0 }];
   const reached = new Set<string>();
   let hasSuccess = false;
@@ -173,6 +183,7 @@ function progress(index: Indexes, spec: Contract): void {
         throw new Error(`Missing resolution for ${event}`);
       }
       const exits = possible(rule, index.reducers[event]?.patch ?? {});
+      collectActions(exits, actions);
       hasSuccess ||= exits.some((exit) => exit.kind === "stop" && exit.disposition === "success");
       if (depth < spec.limit) {
         queue.push(...destinations(exits, spec).map((next) => ({ event: next, depth: depth + 1 })));
@@ -187,6 +198,7 @@ function progress(index: Indexes, spec: Contract): void {
       throw new Error(`${event}: unreachable subscription`);
     }
   }
+  return actions;
 }
 
 function indexProgram(source: Source, spec: Contract): Indexes {
@@ -226,8 +238,7 @@ function indexProgram(source: Source, spec: Contract): Indexes {
     reducers: Object.values(reducers),
   };
   const index = { source: canonical, interests, controllers, reducers };
-  progress(index, spec);
-  return index;
+  return { ...index, actions: progress(index, spec) };
 }
 
 export type { Indexes };

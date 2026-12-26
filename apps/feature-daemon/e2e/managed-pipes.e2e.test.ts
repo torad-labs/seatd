@@ -1,13 +1,27 @@
 import { createSeatdClient, managed } from "@seatd/client/seatd-client";
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { type FleetTask, readFleetReply } from "@seatd/protocol/fleet";
-import type { ManagedRequest } from "@seatd/protocol/managed-pipes";
 import { ROOT_FILE } from "@seatd/protocol/root-folder";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { openFleetStore } from "#adapters/sqlite/fleet.sqlite.ts";
+import { sqliteLaunchers } from "#adapters/sqlite/launcher.sqlite.ts";
+import { openSeatdDatabase } from "#adapters/sqlite/seatd-database.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { unwrap } from "./_harness.ts";
-import { applied, DEADLINE, launchKey, type Ready, ready, settle } from "./_managed-pipe.ts";
+import {
+  ASSIGN,
+  applied,
+  BUNDLE,
+  DEADLINE,
+  input,
+  launchKey,
+  peer,
+  ready,
+  request,
+  SESSION,
+  settle,
+  task,
+} from "./_managed-pipe.ts";
 import { bootPlainDaemon, type PlainPlace, plainPlace, removePlace } from "./_plain-daemon.ts";
 
 const cleanups = createCleanups();
@@ -18,51 +32,62 @@ const settings: Readonly<Record<string, string>> = {
   [SEATD_VARIABLE.allowUncapped.current]: "1",
 };
 
-const SESSION = "run-a:producer";
-const BUNDLE = { op: "reserve", bundle: "run-a", ids: ["producer", "review"] } as const;
-const ASSIGN = {
-  op: "assign",
-  launchKey,
-  id: "producer",
-  goal: "reply",
-  criteria: "receipt",
-  bundle: "run-a",
-} as const;
-const task = { id: "producer", attempt: 1 } as const;
-
 async function placeOf(): Promise<PlainPlace> {
   const place = await plainPlace("private");
   cleanups.add(() => removePlace(place));
   return place;
 }
-function request(place: PlainPlace): Extract<ManagedRequest, { op: "launch" }> {
-  return {
-    op: "launch",
-    launchKey,
-    session: SESSION,
-    seat: "writer",
-    template: { id: "cat", workspace: "isolated", cwd: place.home, argv: ["/bin/cat"], adapter: "raw" },
-  };
-}
-function input(row: Ready): Extract<ManagedRequest, { op: "action" }> {
-  return {
-    op: "action",
-    launchKey,
-    episode: row.episode,
-    task,
-    action: {
-      id: "brief",
-      sender: row.seat,
-      source: row.source,
-      expectedChild: row.child,
-      expectedGeneration: row.generation,
-      workId: "producer:1",
-      class: "ordinary",
-      kind: "input",
-      payload: { text: "  hello    worker  " },
-    },
-  };
-}
+
+test(
+  "a scoped admission survives adoption, refuses its seat credential and never downgrades a retry",
+  async () => {
+    const place = await placeOf();
+    const first = await bootPlainDaemon(place, settings);
+    cleanups.add(() => first.close());
+    const plain = request(place);
+    const asked = { ...plain, scoped: true } as const;
+    unwrap(await managed(first.host, asked));
+    const origin = await ready(first.host);
+    expect((await managed(first.host, plain)).ok).toBe(false);
+    using opened = openSeatdDatabase({ path: `${place.root}/${ROOT_FILE.database}` });
+    const row = sqliteLaunchers(opened.database).get(origin.seat);
+    const lineage = row?.lineage;
+    if (lineage === undefined) {
+      throw new Error("missing scoped launcher identity");
+    }
+    if (row === undefined || row.childPid === null || row.launcherPid === null) {
+      throw new Error("missing scoped processes");
+    }
+    const child = peer(row.childPid);
+    expect(unwrap(await managed(first.host, peer(row.launcherPid))).isAllowed).toBe(false);
+    expect(unwrap(await managed(first.host, child)).isAllowed).toBe(false);
+    expect(origin.binding).toEqual({
+      launch: lineage.launch,
+      realm: lineage.realm,
+      child: lineage.child,
+      generation: origin.generation,
+    });
+    const token = (await Bun.file(`${origin.directory}.seat`).text()).trim();
+    expect((await createSeatdClient({ socketPath: first.socketPath, token })).ok).toBe(false);
+    unwrap(await managed(first.host, BUNDLE));
+    unwrap(await managed(first.host, { ...ASSIGN, episode: origin.episode }));
+    unwrap(await managed(first.host, input(origin)));
+    expect(await applied(first.host)).toBe("applied");
+    await first.kill();
+    const second = await bootPlainDaemon(place, settings);
+    cleanups.add(() => second.close());
+    const next = await ready(second.host);
+    expect(next.binding).toEqual(origin.binding);
+    expect(unwrap(await managed(second.host, child)).isAllowed).toBe(false);
+    expect(next.episode).not.toBe(origin.episode);
+    expect((await createSeatdClient({ socketPath: second.socketPath, token })).ok).toBe(false);
+    expect(unwrap(await managed(second.host, input(next))).receipt?.outcome).toBe("applied");
+    await settle(second.host, next.episode);
+    expect(unwrap(await managed(second.host, child)).isAllowed).toBe(false);
+  },
+  DEADLINE,
+);
+
 test(
   "managed input is exact, adopted after SIGKILL, and reportable after settlement",
   async () => {
@@ -134,6 +159,11 @@ test(
       }),
     );
     cleanups.add(() => role.close());
+    const caller = peer(process.pid);
+    expect(unwrap(await managed(host, caller)).isAllowed).toBe(true);
+    expect((await managed(role, caller)).ok).toBe(false);
+    const stale = { ...caller, start: String(BigInt(caller.start) + 1n) };
+    expect(unwrap(await managed(host, stale)).isAllowed).toBe(false);
     unwrap(await managed(host, request(place)));
     const row = await ready(host);
     const { episode } = row;

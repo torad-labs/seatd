@@ -9,6 +9,7 @@ import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
 import type { SeatScopes } from "#features/seats/seat-scopes.port.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { IdSource } from "#kernel/id-source.port.ts";
+import type { LauncherRepository } from "#kernel/launcher.repository.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { ClientPrincipal } from "#kernel/principal.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
@@ -108,6 +109,7 @@ interface ManagedIo {
   readonly env: Readonly<Record<string, string>>;
   readonly ids: IdSource;
   readonly facts: ProcessFacts;
+  readonly launchers: LauncherRepository;
   readonly membership: ContainmentMembership;
   readonly scopes: SeatScopes;
   readonly logger: Logger;
@@ -120,6 +122,7 @@ interface ManagedIo {
   launcherProblem(session: {
     readonly hasGroupedTerminal: boolean;
     readonly isRestored: boolean;
+    readonly isScoped?: boolean;
   }): Promise<string | undefined>;
   /** Whether the episode's launcher has made its journal. */
   hasJournal(record: Registration): boolean;
@@ -146,7 +149,16 @@ interface ManagedIo {
   /** What the launcher said last on its own account. */
   lastWords(record: Registration): string | undefined;
   prepare(record: Registration): void;
-  start(record: Registration, spec: ProcessSpec): { pid: number; exited: Promise<number> };
+  start(
+    record: Registration,
+    spec: ProcessSpec,
+  ): {
+    pid: number;
+    exited: Promise<number>;
+    admit?(): void;
+    abort?(): void;
+  };
+  setWork(record: Registration, work: string | null): void;
   registration(
     record: Registration,
   ): { child: number; generation: number; isReady: boolean; hasEnded: boolean } | undefined;

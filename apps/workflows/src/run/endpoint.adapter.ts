@@ -1,0 +1,287 @@
+import {
+  MANAGED_UNKNOWN_BUNDLE,
+  MANAGED_UNKNOWN_LAUNCH,
+  type ManagedLaunch,
+} from "@seatd/protocol/managed-pipes";
+import type { Endpoint } from "@seatd/workflow/reactions";
+import { active, verifyAssignment } from "./endpoint-assignment.adapter.ts";
+import { payloadOf } from "./endpoint-evidence.policy.ts";
+import { catalog, Recording, reconcile } from "./endpoint-recording.adapter.ts";
+import { changed, checkTime, type Limit } from "./endpoint-wait.adapter.ts";
+import { command, DaemonRefusal } from "./managed.adapter.ts";
+import type { Binding, Receipt, Request } from "./reactions.policy.ts";
+import type { Checker } from "./reactions.service.ts";
+
+interface Spec {
+  readonly run: string;
+  readonly key: string;
+  readonly endpoint: Endpoint;
+  readonly deadline: number;
+}
+
+interface Live {
+  readonly binding: Binding;
+  readonly source: string;
+  readonly child: number;
+  readonly attempt: number;
+  readonly episode: string;
+  readonly seat: string;
+}
+
+const SEAT_LENGTH = 16;
+
+interface Identities {
+  readonly id: string;
+  readonly bundle: string;
+  readonly seat: string;
+  readonly session: string;
+  readonly launchKey: string;
+}
+
+function identities({ key, endpoint, run }: Spec): Identities {
+  return {
+    id: `work-${key}`,
+    bundle: `capacity-${key}`,
+    seat: key.slice(0, SEAT_LENGTH),
+    session: `${run}:${endpoint.template.id}`,
+    launchKey: key,
+  };
+}
+
+function owned(spec: Spec, row: ManagedLaunch): void {
+  const { id, launchKey, seat, session } = identities(spec);
+  if (
+    row.scoped !== true ||
+    row.launchKey !== launchKey ||
+    row.seat !== seat ||
+    row.session !== session ||
+    row.declaration !== spec.endpoint.template.id ||
+    (row.assignment !== undefined && row.assignment.id !== id)
+  ) {
+    throw new Error("Endpoint launch or assignment changed");
+  }
+}
+
+function ready(spec: Spec, row: ManagedLaunch): Omit<Live, "attempt"> {
+  owned(spec, row);
+  const { binding, child, source, episode, seat } = row;
+  if (
+    row.status !== "ready" ||
+    binding === undefined ||
+    binding.generation !== row.generation ||
+    child === undefined ||
+    source === undefined ||
+    episode === undefined
+  ) {
+    throw new Error(`Endpoint not ready: ${row.reason ?? row.status}`);
+  }
+  return { binding, child, source, episode, seat };
+}
+
+async function openEndpoint(root: string, spec: Spec, signal: AbortSignal): Promise<Live> {
+  const { id, bundle, seat, session, launchKey } = identities(spec);
+  const { template } = spec.endpoint;
+  const limit = { deadline: spec.deadline, signal };
+  checkTime(limit);
+  const reservation = await command(root, { op: "reserve", bundle, ids: [id] });
+  if (reservation.released) {
+    throw new Error("Endpoint capacity already released");
+  }
+  checkTime(limit);
+  const launch = await command(root, {
+    op: "launch",
+    launchKey,
+    session,
+    seat,
+    template: { ...template },
+    scoped: true,
+  });
+  owned(spec, launch);
+  if (launch.status === "failed") {
+    throw new Error(launch.reason ?? "Endpoint launch failed");
+  }
+  const row = await changed(launch.directory, limit, async () => {
+    const inspected = await command(root, { op: "inspect", launchKey });
+    if (inspected.status === "reserved" || inspected.status === "registered") {
+      return;
+    }
+    return inspected;
+  });
+  const current = ready(spec, row);
+  await catalog(spec.endpoint, row);
+  checkTime(limit);
+  const { task } = await command(root, {
+    op: "assign",
+    launchKey,
+    bundle,
+    episode: current.episode,
+    id,
+    goal: template.id,
+    criteria: "application",
+  });
+  active(task, row, id);
+  return { ...current, attempt: task.attempt };
+}
+
+async function inspect(root: string, spec: Spec, live: Live): Promise<ManagedLaunch> {
+  const row = await command(root, { op: "inspect", launchKey: spec.key });
+  owned(spec, row);
+  if (
+    row.assignment?.attempt !== live.attempt ||
+    row.source !== live.source ||
+    row.child !== live.child ||
+    row.seat !== live.seat ||
+    row.generation !== live.binding.generation ||
+    (row.binding !== undefined && JSON.stringify(row.binding) !== JSON.stringify(live.binding))
+  ) {
+    throw new Error("Endpoint changed since admission");
+  }
+  if (row.episode !== live.episode) {
+    const lineage = await command(root, { op: "lineage", episode: live.episode });
+    if (lineage.launchKey !== spec.key || lineage.episode !== row.episode || lineage.origin !== row.origin) {
+      throw new Error("Unproven endpoint adoption");
+    }
+  }
+  return row;
+}
+
+async function send(root: string, recording: Recording, limit: Limit): Promise<void> {
+  const { launch, evidence } = recording;
+  const { episode, assignment, launchKey, seat, source, generation, child } = launch;
+  if (
+    episode === undefined ||
+    assignment === undefined ||
+    source === undefined ||
+    generation === undefined ||
+    child === undefined
+  ) {
+    throw new Error("Missing endpoint work fence");
+  }
+  await verifyAssignment(root, launch, assignment.id, assignment.attempt);
+  checkTime(limit);
+  const payload = payloadOf(evidence.request);
+  const { receipt } = await command(root, {
+    op: "action",
+    launchKey,
+    episode,
+    task: assignment,
+    action: {
+      id: payload.id,
+      source,
+      sender: seat,
+      expectedGeneration: generation,
+      expectedChild: child,
+      workId: `${assignment.id}:${assignment.attempt}`,
+      class: "ordinary",
+      kind: evidence.request.action,
+      payload,
+    },
+  });
+  if (receipt === null) {
+    throw new Error("Missing endpoint transport receipt");
+  }
+  evidence.confirmed(receipt);
+}
+
+async function endpointChecker(root: string, spec: Spec, live: Live, signal: AbortSignal): Promise<Checker> {
+  const limit = { deadline: spec.deadline, signal };
+  checkTime(limit);
+  const row = await inspect(root, spec, live);
+  const first = await catalog(spec.endpoint, row);
+  if (row.status === "ready") {
+    await verifyAssignment(root, row, identities(spec).id, live.attempt);
+  }
+
+  function recording(request: Request, launch: ManagedLaunch): Recording {
+    checkTime(limit);
+    if (
+      request.run !== spec.run ||
+      JSON.stringify(request.binding) !== JSON.stringify(live.binding) ||
+      !spec.endpoint.actions.includes(request.action)
+    ) {
+      throw new Error("Wrong endpoint request");
+    }
+    return new Recording(launch, first, request);
+  }
+
+  return {
+    current(): Binding | undefined {
+      if (signal.aborted) {
+        return undefined;
+      }
+      return live.binding;
+    },
+    async send(request: Request): Promise<Receipt | undefined> {
+      const current = await inspect(root, spec, live);
+      ready(spec, current);
+      const journal = recording(request, current);
+      await journal.read(limit);
+      if (!(journal.evidence.admitted || journal.closed)) {
+        const prior = await command(root, { op: "lookup", launchKey: spec.key, id: journal.evidence.id });
+        if (prior.receipt === null) {
+          await send(root, journal, limit);
+        }
+      }
+      return await reconcile(root, journal, limit);
+    },
+    lookup: (request: Request) => reconcile(root, recording(request, row), limit),
+  };
+}
+
+async function retireEndpoint(root: string, spec: Spec, signal: AbortSignal): Promise<void> {
+  const { bundle, launchKey } = identities(spec);
+  const limit = { signal, deadline: Date.now() + spec.endpoint.cleanupMs };
+  checkTime(limit);
+  try {
+    await command(root, { op: "release", bundle });
+  } catch (error) {
+    if (!(error instanceof DaemonRefusal && error.message === MANAGED_UNKNOWN_BUNDLE)) {
+      throw error;
+    }
+  }
+  let row: ManagedLaunch;
+  try {
+    row = await command(root, { op: "inspect", launchKey });
+  } catch (error) {
+    if (error instanceof DaemonRefusal && error.message === MANAGED_UNKNOWN_LAUNCH) {
+      return;
+    }
+    throw error;
+  }
+  owned(spec, row);
+  if (row.episode === undefined && row.status !== "failed") {
+    row = await changed(row.directory, limit, async () => {
+      const observed = await command(root, { op: "inspect", launchKey });
+      owned(spec, observed);
+      if (observed.episode === undefined && observed.status !== "failed") {
+        return;
+      }
+      return observed;
+    });
+  }
+  if (row.status === "failed") {
+    return;
+  }
+  const { episode, assignment } = row;
+  if (episode === undefined) {
+    throw new Error("Endpoint registration still in progress");
+  }
+  if (assignment !== undefined) {
+    checkTime(limit);
+    await command(root, { op: "cancel", ...assignment, episode });
+    await command(root, { op: "archive", ...assignment, episode });
+  }
+  const retired = await command(root, { op: "retire", launchKey, episode });
+  if (retired.status !== "settled") {
+    await changed(row.directory, limit, async () => {
+      const final = await command(root, { op: "inspect", launchKey });
+      if (final.status !== "settled") {
+        return;
+      }
+      return final;
+    });
+  }
+}
+
+export type { Live, Spec };
+export { endpointChecker, openEndpoint, retireEndpoint };

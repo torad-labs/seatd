@@ -4,6 +4,7 @@ import type { PipeAction } from "@seatd/protocol/pipe-actions.types";
 import { fingerprint } from "./action-fingerprint.service.ts";
 import { type Entry, type Ledger, lookup } from "./action-ledger.machine.ts";
 import type { ActionDriver } from "./action-server.port.ts";
+import type { CurrentEntity } from "./pipe-capability.policy.ts";
 
 /*
  * What is written down of an action. An answer to a prompt may be a secret, and one that names the wrong prompt is
@@ -20,6 +21,13 @@ const SECRET = "[secret]";
 const SHOWN: ReadonlySet<string> = new Set(["native", "prompt", "call", "callFingerprint", "decision"]);
 
 const ANSWERS: ReadonlySet<string> = new Set(["answer_prompt", "answer_question", "permission", "question"]);
+
+function live(driver: ActionDriver, action: PipeAction): CurrentEntity | undefined {
+  if (action.targetEntity === undefined) {
+    return undefined;
+  }
+  return driver.entity(action.targetEntity);
+}
 
 function isAnswer({ kind, payload }: PipeAction): boolean {
   return ANSWERS.has(kind) || (isJsonObjectValue(payload) && payload.answers !== undefined);
@@ -102,4 +110,4 @@ function recorded(ledger: Ledger): Ledger {
   return { ...ledger, rows };
 }
 
-export { admittedIn, markOf, recorded };
+export { admittedIn, live, markOf, recorded };

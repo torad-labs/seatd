@@ -1,6 +1,7 @@
 import { isJsonObjectValue } from "./field-readers.ts";
-import { only, seatReference } from "./fleet-fields.ts";
+import { count, key, only, seatReference } from "./fleet-fields.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
+import type { ManagedRestore } from "./managed-restore.types.ts";
 import { ok, type ParseResult } from "./protocol-result.ts";
 import { parseSeatPlacement } from "./seat-placement.ts";
 
@@ -32,11 +33,12 @@ function template(value: JsonValue | undefined): boolean {
 /** Whether a launch holds what it needs and nothing else, whatever its key is. */
 function launchFields(row: JsonObject): boolean {
   return (
-    only(row, ["op", "launchKey", "session", "seat", "group", "restore", "template"]) &&
+    only(row, ["op", "launchKey", "session", "seat", "group", "restore", "scoped", "template"]) &&
     word(row.session) &&
     seatReference(row.seat) &&
     (row.group === undefined || typeof row.group === "string") &&
     (row.restore === undefined || row.restore === true) &&
+    (row.scoped === undefined || row.scoped === true) &&
     template(row.template)
   );
 }
@@ -51,4 +53,80 @@ function launchPlaced(row: JsonObject): ParseResult<JsonObject> {
   return ok({ ...rest, ...(group !== undefined && { group }) });
 }
 
-export { launchFields, launchPlaced, word };
+const STATUS = ["reserved", "registered", "ready", "exited", "failed", "retiring", "settled"] as const;
+const EPISODE = /^seat_[1-9]\d*$/u;
+function episode(value: JsonValue | undefined): boolean {
+  return (
+    typeof value === "string" &&
+    EPISODE.test(value) &&
+    Number.isSafeInteger(Number(value.slice("seat_".length)))
+  );
+}
+function attempt(value: JsonObject): boolean {
+  return key(value.id) && count(value.attempt) && value.attempt > 0;
+}
+function binding(row: JsonObject): boolean {
+  return (
+    episode(row.episode) &&
+    episode(row.origin) &&
+    word(row.source) &&
+    count(row.generation) &&
+    count(row.child)
+  );
+}
+type LaunchStatus = (typeof STATUS)[number];
+const LAUNCH_STATES: readonly string[] = STATUS;
+const RESTORE_STATES: ReadonlySet<string> = new Set<ManagedRestore["state"]>(["armed", "waiting", "ended"]);
+function restoration(value: JsonValue | undefined): boolean {
+  return (
+    value === undefined ||
+    (isJsonObjectValue(value) &&
+      word(value.state) &&
+      RESTORE_STATES.has(value.state) &&
+      count(value.starts) &&
+      count(value.limit))
+  );
+}
+function scopedBinding(row: JsonObject): boolean {
+  const value = row.binding;
+  if (value === undefined) {
+    return row.scoped !== true || row.status !== "ready";
+  }
+  return (
+    isJsonObjectValue(value) &&
+    only(value, ["launch", "realm", "child", "generation"]) &&
+    word(value.launch) &&
+    word(value.child) &&
+    count(value.generation) &&
+    value.generation > 0 &&
+    value.generation === row.generation &&
+    isJsonObjectValue(value.realm) &&
+    only(value.realm, ["run", "id", "revision"]) &&
+    word(value.realm.run) &&
+    word(value.realm.id) &&
+    count(value.realm.revision) &&
+    value.realm.revision > 0
+  );
+}
+function launchReply(row: JsonObject): boolean {
+  return (
+    word(row.launchKey) &&
+    word(row.session) &&
+    seatReference(row.seat) &&
+    word(row.declaration) &&
+    (row.group === undefined || word(row.group)) &&
+    (row.scoped === undefined || row.scoped === true) &&
+    scopedBinding(row) &&
+    restoration(row.restore) &&
+    typeof row.cwd === "string" &&
+    typeof row.directory === "string" &&
+    word(row.status) &&
+    LAUNCH_STATES.includes(row.status) &&
+    (row.status !== "ready" || binding(row)) &&
+    (row.episode === undefined || episode(row.episode)) &&
+    (row.assignment === undefined || (isJsonObjectValue(row.assignment) && attempt(row.assignment)))
+  );
+}
+
+export type { LaunchStatus };
+export { attempt, episode, launchFields, launchPlaced, launchReply, word };

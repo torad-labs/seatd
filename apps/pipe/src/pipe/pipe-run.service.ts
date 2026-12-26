@@ -4,7 +4,7 @@ import { PIPE_PEER_SOCKET_CAPABILITY } from "@seatd/protocol/verb-pipe-seat";
 import { modelSwitchesOf, type PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import manifest from "../../package.json" with { type: "json" };
 import { launchRecorded } from "../stream-v2/pipe-stream-launch.service.ts";
-import { type AdmitInput, type Admitted, admitWithin, endedByStop } from "./pipe-admit.service.ts";
+import { type AdmitInput, type Admitted, admitWithin, endedByStop, isCleared } from "./pipe-admit.service.ts";
 import type { ChildSeatNews } from "./pipe-child-seats.types.ts";
 import type { PipeControlRunner } from "./pipe-control.service.ts";
 import { report, reportExit } from "./pipe-exit-report.service.ts";
@@ -271,6 +271,10 @@ async function runPipe(argv: readonly string[], deps: PipeLaunchDeps): Promise<n
   }
   if (asked === "usage") {
     deps.err(PIPE_USAGE);
+    return USAGE_EXIT;
+  }
+  if (asked.isScoped === true && !(await isCleared(deps))) {
+    deps.err("seatd-pipe: missing scoped launch admission");
     return USAGE_EXIT;
   }
   return await launchRecorded(asked, deps, launch);

@@ -205,6 +205,12 @@ function createManaged(deps: ManagedDeps): ManagedService {
   const usage = createManagedUsage(deps);
   async function run(caller: Principal, request: ManagedRequest): Promise<Reply> {
     try {
+      if (request.op === "peerAuthority") {
+        if (caller.kind !== "host") {
+          return DENIED;
+        }
+        return ok({ isAllowed: deps.allowsPeer(request.pid, request.start) });
+      }
       if (request.op === "identifyEpisode") {
         return identify(deps, request.token);
       }

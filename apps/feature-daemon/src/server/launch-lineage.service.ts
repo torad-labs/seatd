@@ -16,6 +16,7 @@ interface LaunchControl {
   readonly facts: ProcessFacts;
   readonly ids: IdSource;
   readonly boot: string | null;
+  isScopedToken?(token: string): boolean;
 }
 
 interface PeerSource {
@@ -23,6 +24,7 @@ interface PeerSource {
   inspect?(): SocketPeer;
 }
 
+type PeerControl = Pick<LaunchControl, "bindings" | "facts">;
 type Origin = LauncherBinding | "outside" | "unresolved";
 const MAX_PARENTS = 32;
 
@@ -57,29 +59,17 @@ function recorded(control: LaunchControl, life: ProcessIdentity): Origin {
 }
 
 /** Recheck every observed edge before accepting a process walk. Placement and display names are not identity. */
-function originOf(control: LaunchControl, peer: ProcessIdentity): Origin {
+function walk(
+  control: PeerControl,
+  peer: ProcessIdentity,
+  visit: (life: ProcessIdentity, isAncestor: boolean) => Origin,
+): Origin {
   const walked: ProcessIdentity[] = [];
   let current = peer;
   let result: Origin = "unresolved";
   while (walked.length < MAX_PARENTS) {
-    const { pid, start } = current;
     walked.push(current);
-    const found = recorded(control, current);
-    // A planned child can open the daemon socket before its launcher's start report arrives.
-    if (
-      walked.length > 1 &&
-      control.bindings
-        .forPid(current.pid)
-        .some(
-          (row) =>
-            (row.childPid === null || row.isReplacing === true) &&
-            row.launcherPid === pid &&
-            row.launcherStart === start &&
-            row.lineage?.boot === control.boot,
-        )
-    ) {
-      return "unresolved";
-    }
+    const found = visit(current, walked.length > 1);
     if (found !== "outside" || current.parent <= 1) {
       result = found;
       break;
@@ -99,6 +89,28 @@ function originOf(control: LaunchControl, peer: ProcessIdentity): Origin {
   return result;
 }
 
+function originOf(control: LaunchControl, peer: ProcessIdentity): Origin {
+  return walk(control, peer, (current, isAncestor) => {
+    const { pid, start } = current;
+    // A planned child can open the daemon socket before its launcher's start report arrives.
+    if (
+      isAncestor &&
+      control.bindings
+        .forPid(pid)
+        .some(
+          (row) =>
+            (row.childPid === null || row.isReplacing === true) &&
+            row.launcherPid === pid &&
+            row.launcherStart === start &&
+            row.lineage?.boot === control.boot,
+        )
+    ) {
+      return "unresolved";
+    }
+    return recorded(control, current);
+  });
+}
+
 function senderPeer(control: LaunchControl, source: PeerSource): SenderEvidence | undefined {
   const peer = lifeOf(source);
   if (peer === undefined) {
@@ -111,6 +123,78 @@ function senderPeer(control: LaunchControl, source: PeerSource): SenderEvidence 
   }
   const { launch, realm, child } = found.lineage;
   return { ...evidence, launch, realm, child, generation: found.generation };
+}
+
+/** An unidentifiable connector cannot be distinguished from a running scoped receiver. */
+function hasScopedReceiver(control: LaunchControl): boolean {
+  return control.bindings.scoped().some((row) => {
+    if (row.launcherPid === null || row.lineage?.boot !== control.boot) {
+      return false;
+    }
+    const launcher = control.facts.identity(row.launcherPid);
+    return (
+      launcher.kind === "unreadable" ||
+      (launcher.kind === "known" && launcher.value.start === row.launcherStart)
+    );
+  });
+}
+
+function scopedBinding(
+  control: PeerControl,
+  { pid, start }: ProcessIdentity,
+  boot?: string | null,
+): LauncherBinding | undefined {
+  return control.bindings
+    .forPid(pid)
+    .find(
+      (row) =>
+        row.managedSource !== undefined &&
+        (boot === undefined || row.lineage?.boot === boot) &&
+        ((row.launcherPid === pid && row.launcherStart === start) ||
+          (row.childPid === pid && row.childStart === start)),
+    );
+}
+
+/** A forwarding host supplies only the observed life. Resolve and recheck every edge here. */
+function allowsPeer(control: PeerControl, pid: number, start: string): boolean {
+  const peer = control.facts.identity(pid);
+  if (peer.kind !== "known" || peer.value.start !== start) {
+    return false;
+  }
+  return walk(control, peer.value, (life) => scopedBinding(control, life) ?? "outside") === "outside";
+}
+
+/** Check the connecting process, independently of the credential it presents. */
+function isScopedPeer(control: LaunchControl, source: PeerSource): boolean {
+  const peer = source.connector;
+  // A numeric observation cannot establish ownership, but can narrow authority on a known scoped path.
+  let current: ProcessIdentity;
+  if (peer?.kind === "numeric") {
+    const life = control.facts.identity(peer.pid);
+    if (life.kind !== "known") {
+      return hasScopedReceiver(control);
+    }
+    current = life.value;
+  } else if (peer?.kind === "live") {
+    current = peer.identity;
+  } else {
+    return hasScopedReceiver(control);
+  }
+  for (let depth = 0; depth < MAX_PARENTS; depth += 1) {
+    const { parent } = current;
+    if (scopedBinding(control, current, control.boot) !== undefined) {
+      return true;
+    }
+    if (parent <= 1) {
+      return false;
+    }
+    const next = control.facts.identity(parent);
+    if (next.kind !== "known") {
+      return hasScopedReceiver(control);
+    }
+    current = next.value;
+  }
+  return hasScopedReceiver(control);
 }
 
 function isOwnerPeer(control: LaunchControl, source: PeerSource): boolean {
@@ -164,4 +248,4 @@ function advanceChild(
   return { ...after, lineage: { ...before.lineage, child: control.ids.uuid() } };
 }
 
-export { advanceChild, isOwnerPeer, type LaunchControl, newLineage, senderPeer };
+export { advanceChild, allowsPeer, isOwnerPeer, isScopedPeer, type LaunchControl, newLineage, senderPeer };

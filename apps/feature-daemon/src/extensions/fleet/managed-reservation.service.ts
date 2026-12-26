@@ -46,6 +46,7 @@ function reserveLaunch(
     cwd,
     declaration: template.id,
     status: "reserved",
+    ...(request.scoped === true && { scoped: true }),
     ...(request.restore === true && { restore: ARMED }),
   };
   const record = { request, owner, seat: seat.value, source, receipt };
@@ -61,6 +62,7 @@ function sameLaunch(left: Launch, right: Launch): boolean {
     left.launchKey === right.launchKey &&
     left.group === right.group &&
     left.restore === right.restore &&
+    left.scoped === right.scoped &&
     a.id === b.id &&
     a.cwd === b.cwd &&
     a.workspace === b.workspace &&

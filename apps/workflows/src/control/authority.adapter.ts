@@ -63,3 +63,14 @@ async function authenticate(root: string, proof: Credential): Promise<Principal>
 
 export type { Credential };
 export { authenticate, credential };
+
+/** A coordinator credential authenticates the lookup, not the caller on workflows.sock. */
+export async function requireWorkflowPeer(
+  root: string,
+  { pid, start }: { pid: number; start: string },
+): Promise<void> {
+  const decision = await command(root, { op: "peerAuthority", pid, start });
+  if (!decision.isAllowed) {
+    throw new Error("Workflow control requires an unscoped caller; ask the owner to submit the request");
+  }
+}

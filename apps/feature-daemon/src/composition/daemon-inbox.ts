@@ -15,7 +15,7 @@ import { isLeaderThere } from "#features/seats/seat-pipe-leader.service.ts";
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { err, ok } from "#kernel/result.ts";
 import { parseSeatName, SEAT_NAME_MAX_BYTES, type SeatName, seatNameByteLength } from "#kernel/seat-name.ts";
-import { senderPeer } from "#server/launch-lineage.service.ts";
+import { isScopedPeer, senderPeer } from "#server/launch-lineage.service.ts";
 import type { Transport } from "#server/socket-listener.port.ts";
 import type { DaemonSlot, RootBase } from "./daemon-base.ts";
 import { isDaemonReady } from "./daemon-base.ts";
@@ -141,8 +141,13 @@ function defaultInboxListener(base: RootBase): InboxListener {
       const bound = await listener.listen({
         socketPath: socketPath.value,
         handler: {
-          opened: (transport: Transport) =>
-            handler.opened({ ...transport, senderPeer: () => senderPeer(control, transport) }),
+          opened: (transport: Transport) => {
+            const hooks = handler.opened({ ...transport, senderPeer: () => senderPeer(control, transport) });
+            if (isScopedPeer(control, transport)) {
+              transport.destroy();
+            }
+            return hooks;
+          },
         },
       });
       if (!bound.ok) {

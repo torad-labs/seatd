@@ -1,11 +1,8 @@
 import type { PathLease } from "@seatd/host/path-lease.port";
 import type { ProcessEvents } from "@seatd/host/process-events.port";
-import { isJsonObjectValue } from "@seatd/protocol/field-readers";
-import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { ActionReceipt, PipeAction } from "@seatd/protocol/pipe-actions.types";
 import type { PipeControlCommand, PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
 import { encodePipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2";
-import type { PipeActionFrameBody } from "@seatd/protocol/pipe-stream-v2.types";
 import { keptOnFailure } from "../actions-v2/action-ledger.port.ts";
 import { connectManagedActions } from "../actions-v2/managed-actions.service.ts";
 import type { Registration } from "../actions-v2/managed-launch.service.ts";
@@ -15,8 +12,10 @@ import {
   writeActionOwnerToken,
 } from "../adapters/host-files/pipe-action-ledger.adapter.ts";
 import { writingFor } from "../adapters/host-files/pipe-journal-dir.adapter.ts";
+import { readPrivateRecordSync } from "../adapters/host-files/private-record.adapter.ts";
 import type { Insertion } from "../pipe/pipe-relay.types.ts";
 import type { PipeRunDeps } from "../pipe/pipe-run.types.ts";
+import { actionBody } from "./pipe-action-body.policy.ts";
 import type { PipeJournal } from "./pipe-journal.port.ts";
 import {
   type ControlExecutor,
@@ -38,6 +37,7 @@ interface OpenManagedActionsOptions {
   readonly episode?: string;
   readonly isDriven?: boolean;
   readonly isManaged?: boolean;
+  readonly isScoped?: boolean;
   readonly launchKey?: string;
   readonly session?: string;
   readonly cwd: string;
@@ -47,25 +47,20 @@ interface OpenManagedActionsOptions {
   err(line: string): void;
 }
 
-type Receiver = ReturnType<typeof connectManagedActions>;
+const WORK_BYTES = 8192;
 
-function actionBody(action: PipeAction, generation: number, catalogRev: number): PipeActionFrameBody {
-  const { payload } = action;
-  let args: JsonObject = { value: payload };
-  if (isJsonObjectValue(payload)) {
-    args = payload;
+function hasWork(directory: string, action: PipeAction): boolean {
+  if (action.expectedGeneration === undefined || action.expectedChild === undefined) {
+    return false;
   }
-  return {
-    kind: "action",
-    catalogRev,
-    generation,
-    actionId: action.id,
-    sender: action.sender,
-    action: action.kind,
-    args,
-    ...(action.targetEntity !== undefined && { entity: action.targetEntity.id }),
-  };
+  if (action.kind === "drain" && action.workId === undefined) {
+    return true;
+  }
+  const fence = readPrivateRecordSync(`${directory}.work`, WORK_BYTES);
+  return fence.kind === "record" && fence.text === JSON.stringify([action.source, action.workId ?? null]);
 }
+
+type Receiver = ReturnType<typeof connectManagedActions>;
 
 /** Puts a receipt on record. Only a workflow has to stop when that fails: any other journal says itself what it lacks. */
 function record(options: OpenManagedActionsOptions, receipt: ActionReceipt, admitted?: PipeAction): void {
@@ -141,6 +136,7 @@ class StreamV2ManagedActions {
     });
     return connectManagedActions(directory, {
       lease: pathLease,
+      ...(options.isScoped === true && { hasWork: (action: PipeAction) => hasWork(directory, action) }),
       launches,
       ledger,
       driver,

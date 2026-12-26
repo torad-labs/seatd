@@ -1,15 +1,17 @@
 import { isCapabilityAdvertised } from "@seatd/protocol/capabilities";
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { AUTHENTICATED_IDLE_TIMEOUT_MS } from "@seatd/protocol/limits";
 import {
   MANAGED_CAPABILITY,
   MANAGED_LAUNCH_GROUP_CAPABILITY,
   MANAGED_LAUNCH_RESTORE_CAPABILITY,
+  MANAGED_LAUNCH_SCOPED_CAPABILITY,
   type ManagedReply,
   type ManagedRequest,
   readManagedReply,
 } from "@seatd/protocol/managed-pipes";
-import { err, ok, type Result } from "@seatd/protocol/protocol-result";
+import { err, malformed, ok, type Result } from "@seatd/protocol/protocol-result";
 import { WAIT_ANSWER_GRACE_MS, WAIT_TIMEOUT_ARGUMENT } from "@seatd/protocol/waits";
 import { type ClientFailure, closedFailure } from "./client-failure.ts";
 import { inboxStoreVerbsOf } from "./inbox-store-verbs.service.ts";
@@ -83,13 +85,25 @@ export function managed<R extends ManagedRequest>(
   if (request.op === "launch" && request.restore !== undefined) {
     needs.push(MANAGED_LAUNCH_RESTORE_CAPABILITY);
   }
+  if (request.op === "launch" && request.scoped !== undefined) {
+    needs.push(MANAGED_LAUNCH_SCOPED_CAPABILITY);
+  }
   const missing = needs.find((capability) => !client.hasCapability(capability));
   if (missing !== undefined) {
     return Promise.resolve(err(unadvertisedFailure(missing)));
   }
   return client.call<ManagedReply<R["op"]>>("managedPipe", {
     args: request,
-    read: (row: JsonValue) => readManagedReply<R["op"]>(request.op, row),
+    read: (row: JsonValue) => {
+      if (
+        request.op === "launch" &&
+        request.scoped === true &&
+        !(isJsonObjectValue(row) && row.scoped === true)
+      ) {
+        return malformed("daemon did not confirm a scoped launch");
+      }
+      return readManagedReply<R["op"]>(request.op, row);
+    },
   });
 }
 

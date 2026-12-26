@@ -16,7 +16,7 @@ const grant: Grant = {
   callFingerprint: "call",
   argsDigest: digest(answer.payload),
 };
-function setup(): {
+function setup(hasWork?: (action: PipeAction) => boolean): {
   server: ActionServer;
   ports: ConstructorParameters<typeof ActionServer>[1];
   token: string;
@@ -37,6 +37,7 @@ function setup(): {
   const ports = {
     journal,
     driver,
+    ...(hasWork !== undefined && { hasWork }),
     publish(receipt: ActionReceipt): void {
       frames.push(receipt);
     },
@@ -47,6 +48,23 @@ function setup(): {
   const server = new ActionServer(launch, ports);
   return { server, ports, token: server.ownerToken, writes, frames };
 }
+test("a changed assignment fences already queued input and its late retry on either path", () => {
+  let current = "task:1";
+  const { server, token, writes } = setup((candidate) => candidate.workId === current);
+  const action = { ...message, workId: current };
+  expect(server.socket({ token, action })).toMatchObject({ outcome: "accepted" });
+  current = "task:2";
+  server.ready(pipe);
+  expect(server.daemon.pipeInput({ token, action })).toMatchObject({
+    outcome: "refused",
+    reason: "forbidden",
+  });
+  expect(server.socket({ token, action: { ...action, id: "late" } })).toMatchObject({ outcome: "refused" });
+  const next = { ...action, id: "next", workId: current };
+  expect(server.daemon.pipeInput({ token, action: next })).toMatchObject({ outcome: "accepted" });
+  expect(writes).toEqual([next]);
+});
+
 test("only the registered owner recovers a lost admission, without a second delivery", () => {
   const { server, ports, token, writes, frames } = setup();
   // The owner's claim is on disk before its first action.

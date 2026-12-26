@@ -61,7 +61,7 @@ class ReactionStore {
     const { db } = this;
     const cut = initial(admission, at);
     const { binding, principal, launchKey } = admission;
-    const { run } = binding.realm;
+    const run = admission.run ?? binding.realm.run;
     const wire = JSON.stringify({ ...admission, objective: admission.plan.objective });
     db.transaction(() => {
       const existing = db

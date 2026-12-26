@@ -122,6 +122,7 @@ function successor(deps: ManagedDeps, lost: Registration, restore: ManagedRestor
       launchKey,
       session,
       seat: lost.receipt.seat,
+      ...(request.scoped === true && { scoped: true }),
       ...(group !== undefined && { group }),
       source,
       directory,

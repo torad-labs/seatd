@@ -1,6 +1,7 @@
 import type { ReactionPlan } from "@seatd/workflow/reactions";
 import { verifyRoot } from "../adapters/host-files/workflow-files.adapter.ts";
 import { fenced, historical, inventory } from "../adapters/sqlite/drain.sqlite.ts";
+import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import type { Observation } from "../run/evidence.policy.ts";
@@ -63,6 +64,9 @@ async function execute(store: WorkflowStore, command: Command): Promise<unknown>
   const journal = reactions(store);
   if (action === "list") {
     return journal.list();
+  }
+  if (command.plan?.endpoint || new Endpoints(store).read(id)) {
+    throw new Error("Managed endpoints require the authenticated program host");
   }
   if (action === "run") {
     begin(store, journal, command);

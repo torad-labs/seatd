@@ -13,8 +13,14 @@ export function sqliteLaunchers(database: Database): LauncherRepository {
     WHERE json_extract(binding, '$.childPid') = ?
        OR json_extract(binding, '$.launcherPid') = ?`,
   );
+  const scoped = database.query<{ binding: string }, []>(
+    "SELECT binding FROM pipe_launchers WHERE json_extract(binding, '$.managedSource') IS NOT NULL",
+  );
   const remove = database.query<unknown, [string]>("DELETE FROM pipe_launchers WHERE seat = ?");
   return {
+    scoped(): readonly LauncherBinding[] {
+      return scoped.all().map((row) => JSON.parse(row.binding));
+    },
     forPid(pid: number): readonly LauncherBinding[] {
       return byPid.all(pid, pid).map((row) => JSON.parse(row.binding));
     },
