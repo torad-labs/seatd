@@ -100,7 +100,10 @@ test("a wrapped program holding the authenticated descriptor and seat token cann
     frameObject({ verb: "pipeSpawn", args: adoption }),
     frameObject({ verb: "pipeReport", args: { seat, token, event: "exited", code: 0 } }),
     frameObject({ verb: "pipeInput", args: { seat, token } }),
-    frameObject({ verb: "fleetMeter", args: { seat, token, pid, questions: 0, isMetered: true } }),
+    frameObject({
+      verb: "fleetMeter",
+      args: { seat, token, pid, questions: 0, isMetered: true, isTurnOpen: false, results: 0 },
+    }),
   ];
   for (const frame of attempts) {
     child.stdin.write(frame);
