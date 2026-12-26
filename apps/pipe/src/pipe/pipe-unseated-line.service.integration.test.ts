@@ -128,6 +128,24 @@ describe("a launcher whose seatd does not answer within the deadline", () => {
   });
 });
 
+test("a program started without its seat ends when that seat is stopped while seatd still had it waiting", async () => {
+  await inScene({ pipeSpawn: "never" }, async ({ daemon, host, deps, lines }) => {
+    const running = runPipe(argvFor(daemon.root), deps);
+    await until(() => daemon.sent("pipeSpawn").length === 1, "the admission asked for");
+    host.passDeadline();
+    await until(() => host.started.length === 1, "the program started without a seat");
+    daemon.offer({ ok: false, error: ERROR_CODE.spawnFailed, reason: STOPPED });
+    const [unseated] = host.started;
+    await until(() => unseated?.signals.includes("SIGTERM") === true, "the program was told to end");
+    unseated?.end({ code: undefined, signal: "SIGTERM" });
+    expect(await running).toBe(SIGTERM_EXIT);
+    expect(lines).toEqual([
+      DEADLINE_LINE,
+      `seatd-pipe: seat ${SEAT} was stopped before seatd admitted it, so the program started without it is ended`,
+    ]);
+  });
+});
+
 describe("a launcher that looks again and again for a seatd that is gone", () => {
   test("says once that seatd went away, and not once per look", async () => {
     await inScene({}, async ({ daemon, host, deps, lines }) => {

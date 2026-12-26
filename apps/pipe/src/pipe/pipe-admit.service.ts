@@ -23,8 +23,8 @@ import type { PipeRunDeps } from "./pipe-run.types.ts";
  * Seat admission for `seatd-pipe`: connects to `seatd` within `ADMIT_DEADLINE_MS` and asks for a `pipeSpawn` plan.
  * When `seatd` cannot admit a seat, returns undefined so the caller's program still runs unseated, and the launcher
  * says why in one plain line on its error output. It says it once: the deadline's line is the only one when seatd
- * answers after the program has started without a seat. A stop of the seat it waited for is no such case: the answer is
- * "stopped", and nothing is to run.
+ * answers after the program has started without a seat. A stop of the seat it waited for is no such case: nothing is to
+ * run, and a program that started without the seat by then is to end.
  *
  * A name the launcher picked itself may be taken by another launcher that picked it in the same moment: it then picks
  * another and asks again, until the deadline. A name the caller gave is asked for once.
@@ -37,6 +37,11 @@ const ADMIT_DEADLINE_MS = 5000;
 interface Admitted {
   readonly client: SeatdClient;
   readonly plan: PipeSpawnResult;
+}
+
+/** seatd did not answer in time, so the program runs without a seat, until the seat it waited for is `stopped`. */
+interface Unanswered {
+  readonly stopped: Promise<void>;
 }
 
 interface AdmitInput {
@@ -125,8 +130,12 @@ async function planNamed(
   if (planned.ok) {
     return planned.value;
   }
-  if (isStopped(planned.error) && !isLate()) {
-    deps.err(`seatd-pipe: ${planned.error.reason}`);
+  if (isStopped(planned.error)) {
+    let said = planned.error.reason;
+    if (isLate()) {
+      said = `seat ${seat} was stopped before seatd admitted it, so the program started without it is ended`;
+    }
+    deps.err(`seatd-pipe: ${said}`);
     return "stopped";
   }
   sayUnseated(deps, { isLate, because: `seatd refused the seat ${seat}: ${planned.error.reason}` });
@@ -171,15 +180,22 @@ async function admitSeat(
 /**
  * The seat, if seatd admits it within `ADMIT_DEADLINE_MS`, or "stopped" when a stop ended the launch. One admitted
  * after the deadline, when the program already runs without it, is reported failed, so seatd frees its name and its
- * scope at once.
+ * scope at once. A stop after the deadline is told through what this answers.
  */
-async function admitWithin(deps: PipeRunDeps, input: AdmitInput): Promise<Admitted | "stopped" | undefined> {
+async function admitWithin(
+  deps: PipeRunDeps,
+  input: AdmitInput,
+): Promise<Admitted | Unanswered | "stopped" | undefined> {
   let isLate = false;
+  const stopped = Promise.withResolvers<void>();
   const admitting = admitSeat(deps, { ...input, isLate: () => isLate }).then(async (admitted) => {
     if (isLate && admitted !== undefined && admitted !== "stopped") {
       const reason = `seatd did not admit the seat within ${ADMIT_DEADLINE_MS} ms, so the program runs without it`;
       await report(admitted.client, admitted.plan, { kind: "failed", reason });
       admitted.client.close();
+    }
+    if (admitted === "stopped") {
+      stopped.resolve();
     }
     return admitted;
   });
@@ -191,10 +207,25 @@ async function admitWithin(deps: PipeRunDeps, input: AdmitInput): Promise<Admitt
       isLate: () => false,
       because: `seatd did not admit the seat within ${ADMIT_DEADLINE_MS} ms`,
     });
-    return undefined;
+    return { stopped: stopped.promise };
   }
   return first;
 }
 
+/** Ends the program as a stop signal would once the seat it was started without is stopped. */
+function endedByStop(deps: PipeRunDeps, { stopped }: Unanswered): PipeRunDeps {
+  return {
+    ...deps,
+    onSignal: (forward: (signal: string) => void): (() => void) => {
+      void stopped
+        .then(() => forward("SIGTERM"))
+        .catch((error: unknown) => {
+          deps.err(`seatd-pipe: the program could not be ended: ${String(error)}`);
+        });
+      return deps.onSignal(forward);
+    },
+  };
+}
+
 export type { AdmitInput, Admitted };
-export { ADMIT_DEADLINE_MS, admitWithin };
+export { ADMIT_DEADLINE_MS, admitWithin, endedByStop };

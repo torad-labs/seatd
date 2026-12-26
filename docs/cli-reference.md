@@ -1569,8 +1569,8 @@ non-TTY stdin. Blank text is a usage error. Put options first, and option-like t
   (a dialog) and [others](agent-integration.md#fleet-outbox). Only a program seatd knows no input for, whose whole
   screen counts, fails a message on its text after 20 s by default (`screen-holds-text`). A key the program has not
   drawn yet is not seen and goes with the message. `inbox pending` does not list these messages.
-  A terminal whose holder is out of reach for the moment is waited for too. [`withdraw-message`](#withdraw-message)
-  takes back a message that should not go any more.
+  A terminal whose holder is out of reach for the moment is waited for too (`terminal-unreachable`).
+  [`withdraw-message`](#withdraw-message) takes back a message that should not go any more.
 - A pipe seat's launcher that is busy, replacing its program or reconnecting is waited for the same way. One that asks
   for no input for 60 s by default fails the message with `launcher-not-asking`.
 - Result: `{"messageId":"...","state":"queued"}`. **Without `--wait`, exit 0 means accepted, not delivered:** the
@@ -1918,7 +1918,7 @@ still runs.
 - If admission fails or no plan arrives within 5 seconds, a warning goes to stderr and the program starts
   **unseated**. If the start report is refused, the already-started child runs on unseated.
 - A launch for a seat that is still ending waits for it. If that seat is stopped again meanwhile, the launcher says so,
-  starts nothing and exits 143. A program that runs unseated by then runs on.
+  starts nothing and exits 143. A program that runs unseated by then is ended.
 - If the seat's scope could not be made, a warning goes to stderr and the program starts unseated. This happens only
   on proof that the program has not run yet, so one that fails at once is never run a second time.
 - The seated child's environment is yours minus `SEATD_*`, `TORAD_FLEET_*` and old seat-identity variables, plus the
@@ -1965,7 +1965,8 @@ switch locally instead (`"via":"pipe"`, `"persistedInDesktop":false`); Desktop s
 stored model. A refusal ends the operation. A switch sent but not confirmed returns `"status":"uncertain"`
 and `"error":"UNCERTAIN"`. It may still take effect: seatd never repeats it through another session or path.
 That is also the answer while the switch waits for background commands or subagents of the running program, which it
-would end: the person is asked in Desktop, and `answer` can answer that question (`Wait` or `Switch now`).
+would end: the person is asked in Desktop, and `answer` can answer that question (`Wait` or `Switch now`). The `reason`
+says so, and names what runs.
 
 If Desktop started a fork at a rewind point, a switch or rollback resumes the fork once the running program
 has reported its new session ID. The replacement does not fork again or discard messages after the rewind.
