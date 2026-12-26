@@ -7,7 +7,7 @@ import type { LinkCommand } from "../adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { Taps } from "../adapters/sqlite/taps.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
-import { authenticate } from "../control/authority.adapter.ts";
+import { authenticate, type OwnerMatch } from "../control/authority.adapter.ts";
 import { serve } from "../control/socket.adapter.ts";
 import { requireFit } from "../control/workflow-frames.policy.ts";
 import { programWakes } from "../run/program-wakes.service.ts";
@@ -128,11 +128,16 @@ type Authorized =
   | { side: JsonObject; actor: string }
   | { command: Command }
   | { link: LinkCommand; actor: string };
-async function principal(root: string, token: string, role: JsonValue | undefined): Promise<string> {
+async function principal(
+  root: string,
+  token: string,
+  role: JsonValue | undefined,
+  matches: OwnerMatch,
+): Promise<string> {
   if (role !== undefined && typeof role !== "string") {
     throw new Error("Invalid program role");
   }
-  const actor = await authenticate(root, { token, ...(role !== undefined && { role }) });
+  const actor = await authenticate(root, { token, ...(role !== undefined && { role }) }, matches);
   if (actor.kind === "role") {
     return actor.role;
   }
@@ -144,7 +149,7 @@ async function principal(root: string, token: string, role: JsonValue | undefine
 async function authorized(
   root: string,
   payload: JsonValue,
-  { journal }: { journal: Journal },
+  { journal, matches }: { journal: Journal; matches: OwnerMatch },
 ): Promise<Authorized> {
   if (!isJsonObjectValue(payload) || typeof payload.token !== "string") {
     throw new Error("Program command requires host credentials");
@@ -152,7 +157,7 @@ async function authorized(
   const { token, role } = payload;
   const link = linkCommand(payload);
   const { token: _token, role: _role, ...side } = payload;
-  const actor = await principal(root, token, role);
+  const actor = await principal(root, token, role, matches);
   if (typeof side.action === "string" && sides.has(side.action)) {
     return { side, actor };
   }
@@ -240,8 +245,8 @@ function programHost(
   }
   const sideCommand = auxiliary(store, managed);
   resources.use(
-    serve(`${root}/workflows.sock`, async (payload, authenticated) => {
-      const request = await authorized(root, payload, { journal });
+    serve(`${root}/workflows.sock`, async (payload, authenticated, matches) => {
+      const request = await authorized(root, payload, { journal, matches });
       lifetime.signal.throwIfAborted();
       authenticated().throwIfAborted();
       if ("side" in request) {

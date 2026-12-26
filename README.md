@@ -215,6 +215,11 @@ the launcher keeps the turn open and asks the same conversation to continue. Sto
 
 ## Project workflows
 
+On a fresh daemon root, run `seatd workflows --programs` from your login shell. It creates a private program
+store once and reopens it on restart. In another terminal run `seatd workflow list`. No token export, role
+or repeated root flag is needed. Existing graph coordinators still use `seatd workflows`. For a trusted native
+command, run `seat --name demo --detach -- /bin/sh`; no workflow service, profile or WebAssembly module is required.
+
 [Compose portable programs](examples/workflows/portable/README.md) with build-only libraries, then run the verified plan without them.
 
 A [confined transform](docs/workflow-sdk.md#confined-transforms) accepts a bounded input without giving the guest access to host services.

@@ -1,5 +1,5 @@
 import type { Batch, ReactionPlan, Ticket } from "@seatd/workflow/reactions";
-import { verifyRoot } from "../adapters/host-files/workflow-files.adapter.ts";
+import { privateProgramRoot, verifyRoot } from "../adapters/host-files/workflow-files.adapter.ts";
 import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { fenced, historical, inventory } from "../adapters/sqlite/drain.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
@@ -110,28 +110,46 @@ async function execute(store: WorkflowStore, command: Command): Promise<unknown>
   });
 }
 
+/** Under the writer lease, publish only a missing image. Inspect an existing
+ * database read-only before opening a writer: never convert a graph in place. */
+async function preparePrograms(path: string): Promise<void> {
+  if (!(await Bun.file(path).exists())) {
+    initialize(path, "");
+    return;
+  }
+  using db = historical(path);
+  if (!fenced(db)) {
+    throw new Error(
+      "Not an isolated program store; choose a fresh daemon root or use drain-copy on a snapshot",
+    );
+  }
+}
+
 /** A root has a single writer. A copied graph is only ever read by this host. */
 async function programs(directory: string, command: Command): Promise<unknown> {
-  const root = verifyRoot(directory);
+  const creating = command.action === "init" || (command.action === "run" && !command.plan?.endpoint);
+  let root: string;
+  if (creating) {
+    root = privateProgramRoot(directory);
+  } else {
+    root = verifyRoot(directory);
+  }
   const path = `${root}/workflows.sqlite`;
   const lease = acquire(root);
   try {
-    if (command.action === "init") {
-      return initialize(path, "");
-    }
     if (command.action === "drain-copy") {
       return initialize(path, command.id);
     }
-    if (!(await Bun.file(path).exists())) {
-      throw new Error("Initialize a private program root first");
+    if (!(creating || (await Bun.file(path).exists()))) {
+      throw new Error(
+        "Use run --program-root DIR for offline work or seatd workflows --programs for managed endpoints",
+      );
     }
-    {
-      using db = historical(path);
-      if (!fenced(db)) {
-        throw new Error("Not an isolated program store; initialize a private root first");
-      }
-    }
+    await preparePrograms(path);
     using store = new WorkflowStore(path);
+    if (command.action === "init") {
+      return inventory(store);
+    }
     return await execute(store, command);
   } finally {
     lease.release();
@@ -184,4 +202,4 @@ async function simulateProgram(plan: ReactionPlan, fixture: Fixture): Promise<Hi
 }
 
 export type { Command };
-export { execute, IDENTIFIER, programs, simulateProgram };
+export { execute, IDENTIFIER, preparePrograms, programs, simulateProgram };

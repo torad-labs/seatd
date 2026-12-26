@@ -3,11 +3,16 @@ import type { CliEnvironment } from "./cli-environment.types.ts";
 import { type GlobalTake, takeGlobalOptions } from "./global-options.policy.ts";
 import { printFamilyHelp } from "./help-run.service.ts";
 
+declare const SEATD_MULTICALL: boolean | undefined;
+
 /** Source and release both use the coordinator from this tree, never a different install on PATH. */
 function workflowsProgram(): readonly string[] {
   if (!import.meta.dir.startsWith("/$bunfs/")) {
     const main = Bun.fileURLToPath(new URL("../../../workflows/src/main.ts", import.meta.url));
     return [process.execPath, main];
+  }
+  if (typeof SEATD_MULTICALL === "boolean" && SEATD_MULTICALL === true) {
+    return [process.execPath, "workflows"];
   }
   const install = ownInstall();
   if (!install.ok) {

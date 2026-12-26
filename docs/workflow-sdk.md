@@ -33,7 +33,6 @@ seatd workflow check stock.plan --spec stock.json
 seatd workflow test stock.plan reports.json --spec stock.json > history.json
 seatd workflow replay stock.plan history.json --spec stock.json
 root=$(mktemp -d)
-seatd workflow init --program-root "$root"
 seatd workflow run stock.plan P42 --id shelf1 --spec stock.json --program-root "$root"
 seatd workflow show shelf1 --program-root "$root"
 ```
@@ -65,13 +64,18 @@ program writer refuses legacy roots. Never point a live service at a rehearsal d
 
 ### Serving a program root
 
-On an isolated daemon root initialized as above, start `seatd-workflows --root DIR`.
+An offline run creates a missing private program directory and store. Explicit `init` is safe to repeat.
+For live runs start `seatd workflows --programs` from the owner's login shell with the daemon running.
+This initializes a missing store under the writer lease or reopens a program store without converting
+a graph database. In another shell run `seatd workflow run stock.plan P42 --id shelf1 --spec stock.json`,
+then `seatd workflow show shelf1`. On restart use the same ID to reconcile instead of reissuing work.
+Without `--programs`, `seatd workflows` keeps its original default for an empty root.
 The coordinator takes the same writer lease as the offline client. A fenced database
 runs only the program host. A legacy database still runs the graph coordinator.
 The program host resumes pending reductions and arms persisted deadlines on startup.
 It never claims an operation without a recipient and never resends a previous claim.
 
-Use `--root DIR` in place of `--program-root DIR` for run, answer, recover, observe,
+Omit `--program-root DIR` to use the discovered service, or override with `--root DIR` for run, answer, recover, observe,
 list, show, cancel, replay, inventory and archive while the server holds the lease.
 The workflow socket checks the current daemon host credential on every command.
 The server verifies the plan against the submitted objective before admission.

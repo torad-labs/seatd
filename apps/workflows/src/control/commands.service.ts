@@ -10,7 +10,7 @@ import { migrate } from "../run/migration.policy.ts";
 import { answerPrompt } from "../run/prompt.policy.ts";
 import { steer } from "../run/steer.policy.ts";
 import { digest } from "../run/values.policy.ts";
-import { authenticate } from "./authority.adapter.ts";
+import { authenticate, type OwnerMatch } from "./authority.adapter.ts";
 import { requireFit } from "./workflow-frames.policy.ts";
 
 const IDENTIFIER = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}$/u;
@@ -161,6 +161,7 @@ async function respond(
   coordinator: Coordinator,
   payload: JsonValue,
   authenticated: () => AbortSignal,
+  matches?: OwnerMatch,
 ): Promise<unknown> {
   if (!isJsonObjectValue(payload) || typeof payload.token !== "string") {
     throw new Error("invalid request");
@@ -169,10 +170,14 @@ async function respond(
   if (role !== undefined && typeof role !== "string") {
     throw new Error("invalid role");
   }
-  const actor = await authenticate(coordinator.root, {
-    token: payload.token,
-    ...(role !== undefined && { role }),
-  });
+  const actor = await authenticate(
+    coordinator.root,
+    {
+      token: payload.token,
+      ...(role !== undefined && { role }),
+    },
+    matches,
+  );
   if (coordinator.isStopped) {
     throw new Error("workflow service stopping");
   }

@@ -189,17 +189,17 @@ test("reading, acknowledging and choosing use the caller's credential outside th
   }
 });
 
-test("service commands require --root, bounded input and exact cursors", async () => {
+test("service commands require bounded input and exact cursors even with an inferred root", async () => {
   using dir = replayDirectory();
   const root = ["--root", dir.path];
   const file = `${dir.path}/large.json`;
   await Bun.write(file, JSON.stringify("x".repeat(MAX_PLAN_BYTES)));
   for (const action of ["subscribe", "annotate", "select"]) {
     await expect(client([...root, action, "run", file])).rejects.toThrow("too large");
-    await expect(client([action, "run", file])).rejects.toThrow("--root");
+    await expect(client([action, "run", file])).rejects.toThrow("too large");
   }
   await expect(client(["menu", "run", "--program-root", dir.path])).rejects.toThrow();
-  await expect(client(["menu", "run"])).rejects.toThrow("--root");
+  await expect(client([...root, "menu", "run"])).rejects.toThrow("start seatd daemon");
   const key = ["run", "report"];
   await expect(client([...root, "revoke", ...key, "2.5"])).rejects.toThrow("revision");
   await expect(client([...root, "deltas", ...key, "2", "-1", "4"])).rejects.toThrow("after");
