@@ -24,6 +24,21 @@ No proof means uncertainty, including a crash between claim and send. An expired
 request has a distinct disposition. `replay(history)` recomputes the decisions from the
 admission and recorded inputs, with no checker or live credentials.
 
+### Required evidence at finish
+
+A launch objective can add up to 64 required checks as `duties`. Each names a unique
+`id`, its approved `action` and an `after` array of other duty IDs. A passing initial
+check requests finish. Only then can a duty run. The runtime issues one ready duty at
+a time, breaking ties by ID. Requests carry the original proof and their declared
+predecessor references; all consume the same absolute deadline. A missing producer
+or cycle fails admission. The last required proof closes the run.
+
+Use the coordinator's `capture` entry for trusted supersession, cancellation or
+withdrawal. It serializes with the finish transaction. Earlier capture prevents
+success even if a worker already read the old state. The admitting principal owns
+reconciliation of unfinished work; invalidation alone is not proof of cancellation
+at the receiver.
+
 ## Graph workflows
 
 A project can keep a workflow at `.seatd/workflows/<name>.ts`. The entry file

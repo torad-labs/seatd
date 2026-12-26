@@ -6,6 +6,7 @@ import {
   type Entry,
   type History,
   initial,
+  type Receipt,
 } from "../../run/reactions.policy.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
@@ -19,6 +20,19 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS reaction_entries(
     run TEXT NOT NULL REFERENCES reaction_runs(run), seq INTEGER NOT NULL,
     entry TEXT NOT NULL, PRIMARY KEY(run,seq));`;
+
+function accepted(before: Cut, incoming: Receipt): boolean {
+  const previous =
+    before.proofs?.find((proof) => proof.receipt.request.operation === incoming.request.operation)?.receipt ??
+    before.receipt;
+  if (!previous) {
+    return false;
+  }
+  if (JSON.stringify(previous) !== JSON.stringify(incoming)) {
+    throw new Error("Conflicting receipt for settled operation");
+  }
+  return true;
+}
 
 interface Row {
   admission: string;
@@ -86,10 +100,7 @@ class ReactionStore {
       return;
     }
     const before: Cut = JSON.parse(row.snapshot);
-    if (input.kind === "receipt" && before.receipt) {
-      if (JSON.stringify(before.receipt) !== JSON.stringify(input.receipt)) {
-        throw new Error("Conflicting receipt for settled operation");
-      }
+    if (input.kind === "receipt" && accepted(before, input.receipt)) {
       return before;
     }
     const { db } = this;
@@ -110,6 +121,19 @@ class ReactionStore {
           JSON.stringify({ ...step, cut }),
         ]);
         return cut;
+      })
+      .immediate();
+  }
+
+  /** Serialize capture with the terminal compare-and-swap, not the observer's last read. */
+  capture(
+    run: string,
+    options: Pick<CommitOptions, "at"> & { input: Extract<CommitOptions["input"], { kind: "invalidate" }> },
+  ): void {
+    this.db
+      .transaction(() => {
+        const { revision } = this.current(run);
+        this.commit(run, revision, options);
       })
       .immediate();
   }
