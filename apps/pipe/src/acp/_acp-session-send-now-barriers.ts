@@ -18,13 +18,18 @@ interface Barrier {
   readonly event: ControlEvent;
 }
 
-/** Whether `request` changes the mode, the model or the effort. */
+/** Whether `request` changes the mode, the model, the effort, a folder, or an MCP server. */
 function isChange(request: JsonRecord): boolean {
   const subtype = stringField(request, "subtype");
   if (subtype === "apply_flag_settings") {
     return stringField(recordField(request, "settings"), "effortLevel") !== undefined;
   }
-  return subtype === "set_permission_mode" || subtype === "set_model";
+  return (
+    subtype === "set_permission_mode" ||
+    subtype === "set_model" ||
+    subtype === "add_directory" ||
+    subtype === "mcp_toggle"
+  );
 }
 
 /**

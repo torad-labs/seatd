@@ -232,6 +232,18 @@ const REGRESSIONS: readonly Regression[] = [
       { kind: "exit" },
     ],
   },
+  {
+    name: "seed -561410953: add_directory waiting in the queue is a Send now barrier like other settings changes",
+    ops: [
+      { kind: "slow_open", isSlow: true },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "control", subtype: "add_directory" },
+      { kind: "user", priority: "later" },
+      { kind: "send_now", pick: 0 },
+    ],
+    flags: { model: NEON_NAME, effort: "low" },
+  },
 ];
 
 export type { Regression };
