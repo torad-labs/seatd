@@ -1,3 +1,4 @@
+import { duplicate } from "../../run/evidence.policy.ts";
 import {
   type Admission,
   advance,
@@ -100,6 +101,9 @@ class ReactionStore {
       return;
     }
     const before: Cut = JSON.parse(row.snapshot);
+    if (input.kind === "observe" && duplicate(before.frontier, input.fact)) {
+      return before;
+    }
     if (input.kind === "receipt" && accepted(before, input.receipt)) {
       return before;
     }
@@ -128,7 +132,9 @@ class ReactionStore {
   /** Serialize capture with the terminal compare-and-swap, not the observer's last read. */
   capture(
     run: string,
-    options: Pick<CommitOptions, "at"> & { input: Extract<CommitOptions["input"], { kind: "invalidate" }> },
+    options: Pick<CommitOptions, "at"> & {
+      input: Extract<CommitOptions["input"], { kind: "invalidate" | "observe" }>;
+    },
   ): void {
     this.db
       .transaction(() => {
