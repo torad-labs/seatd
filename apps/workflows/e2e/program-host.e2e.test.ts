@@ -108,6 +108,7 @@ test(
         cut: { disposition: "success", values: { mass: 17 } },
       });
       expect(await invoke(root, "replay", "parcel")).toMatchObject({ proof: "scale-4" });
+      await largeReceipt(root, daemon.token);
     } finally {
       await daemon.close();
       await removePlace(place);
@@ -135,3 +136,33 @@ test("a restarted host expires a stranded claim without waiting for another clie
     await removePlace(place);
   }
 });
+
+async function largeReceipt(root: string, token: string): Promise<void> {
+  const path = `${root}/workflows.sock`;
+  const size = 700_000;
+  const reply: { reply: { dispatch: Request } } = JSON.parse(
+    JSON.stringify(
+      await exchange(path, { action: "run", plan, objective, subject: "a".repeat(size), id: "large", token }),
+    ),
+  );
+  const { dispatch: request } = reply.reply;
+  const file = `${root}/large.json`;
+  const receipt = { application: "weighed", outcome: "parcel.weighed", fields: { mass: 2 } };
+  await Bun.write(file, JSON.stringify({ ...receipt, request: { ...request, payload: "changed" } }));
+  let refused = false;
+  try {
+    await invoke(root, "answer", "large", file);
+  } catch (error) {
+    refused = String(error).includes("Conflicting operation reference");
+  }
+  if (!refused) {
+    throw new Error("A changed request must not match its original");
+  }
+  await Bun.write(file, JSON.stringify({ ...receipt, request }));
+  const answer: { cut: { disposition: string } } = JSON.parse(
+    JSON.stringify(await invoke(root, "answer", "large", file)),
+  );
+  if (answer.cut.disposition !== "success") {
+    throw new Error("Could not settle a large dispatch");
+  }
+}

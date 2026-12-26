@@ -150,7 +150,20 @@ async function sendProgram(path: string, command: Command): Promise<unknown> {
   const root = await rootOf(path);
   const proof = await credential(root);
   const objective = command.plan?.objective;
-  const response = await exchange(`${root}/workflows.sock`, { ...command, ...proof, objective });
+  let response: Awaited<ReturnType<typeof exchange>>;
+  if (command.receipt) {
+    const { request, ...receipt } = command.receipt;
+    const requestDigest = Bun.CryptoHasher.hash("sha256", JSON.stringify(request), "hex");
+    response = await exchange(`${root}/workflows.sock`, {
+      ...command,
+      ...proof,
+      receipt,
+      requestDigest,
+      operation: request.operation,
+    });
+  } else {
+    response = await exchange(`${root}/workflows.sock`, { ...command, ...proof, objective });
+  }
   if (!isJsonObjectValue(response) || response.ok !== true) {
     if (isJsonObjectValue(response) && typeof response.message === "string") {
       throw new Error(response.message);
