@@ -512,7 +512,9 @@ follows is forwarded with the same tool-use id and Desktop's arguments (`acp-des
 A deny is told to `agy` in Desktop's words, an ask draws the card whatever an allow rule says, and
 otherwise the rules and the mode decide. A call that reaches the bridge with no leave waiting is checked
 there (`acp-desktop-approval.service.ts`). Only Desktop may change a call's arguments, and only for a tool
-it serves.
+it serves. The agent check holds a real `agy` to this: its stand-in for Desktop registers the hook, serves a
+`start_session` that starts nothing, and refuses a call its hook did not see
+(`check-desktop-tools.policy.ts`, judged in `check-starts-session.policy.ts`).
 
 The launch tool `mcp__ccd_session__start_session` has rules of its own: its exact-name deny and ask rules are launch rules, deny winning
 and ask also covering suggestions with no location. Desktop's `disableBypassPermissionsMode` and

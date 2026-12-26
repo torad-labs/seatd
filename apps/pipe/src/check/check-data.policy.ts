@@ -45,6 +45,7 @@ const SCENARIO_NAMES: readonly ScenarioName[] = [
   "changeBackground",
   "changeSubagent",
   "changeStopTask",
+  "startsSession",
 ];
 const ANCHORS: readonly Anchor[] = ["firstCommand", "background", "afterBackground", "ownCommand"];
 const UNSAFE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
@@ -192,6 +193,7 @@ function scenariosOf(reader: FieldReader): Readonly<Record<ScenarioName, Scenari
     changeBackground: scenarioOf(nested, "changeBackground"),
     changeSubagent: scenarioOf(nested, "changeSubagent"),
     changeStopTask: scenarioOf(nested, "changeStopTask"),
+    startsSession: scenarioOf(nested, "startsSession"),
   };
 }
 

@@ -95,7 +95,8 @@ type ScenarioName =
   | "changeMidTurn"
   | "changeBackground"
   | "changeSubagent"
-  | "changeStopTask";
+  | "changeStopTask"
+  | "startsSession";
 
 interface AgentCheck {
   /** The harness id this check belongs to, as the harness map names it. */

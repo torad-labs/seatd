@@ -2009,6 +2009,7 @@ them. The questions, for `antigravity` (`agy`):
 | `model-change-background` | When the person picks another model while a background command runs, is the change taken at once, does the new model answer the next message, and is the command's end still brought up? |
 | `model-change-subagent` | The same while a subagent runs. |
 | `model-change-stop-task` | After the person picks another model and effort while a background command runs, does Desktop's stop end that command, and does the session still answer, as the model and effort picked? |
+| `starts-session` | When the person asks for a session in another folder, does it start on the agent's first call, with no permission card and no second call? |
 
 Each question prints one line: `PASS`, `FAIL`, `UNANSWERED` (the agent did not do what the scenario needed, so the
 question asked nothing) or `NOT APPLICABLE` (the agent has nothing the question is about, which neither passes nor fails
@@ -2086,11 +2087,19 @@ on it. `model-change-stop-task` changes the effort with the model, and looks at 
 as its stop is sent, none within `stoppedMs` after, and none once the next message was answered, as that message is what
 starts the agent again. Work that had not started at the change, or had ended by then, asks nothing.
 
+`starts-session` asks the agent for a session in `/tmp` through `start_session`, a tool Desktop itself serves. The check
+serves it in Desktop's place and starts nothing. It keeps Desktop's rule: a call is taken only when Desktop's
+`PreToolUse` hook ran for it, under the same tool-use id, and is refused in Desktop's words otherwise. The question
+passes when the first call was taken, it was the only one, Desktop was asked no permission card for it, and it came
+under the id the hook was given. A refusal's words are in the line, and a second call that works does not mend it. A
+call the agent made that never reached Desktop fails; an agent that never called the tool leaves the question
+unanswered. The server and the hook are there from the session's start, in every scenario; only this one uses them.
+
 After each scenario the agent must come to rest. A turn that does not end even after the check presses Stop, or an agent
 that keeps working, fails the scenario it is in, the last one too; a turn that ended only because of that Stop leaves it
 unanswered.
 
-One complete run with agy 1.6.4 took about twelve minutes in one conversation, with 27 user messages. Counts and durations vary
+One complete run with agy 1.6.4 took about twelve minutes in one conversation, with 27 user messages, before `starts-session` added one more. Counts and durations vary
 with the agent. The agent
 runs only `sleep` and `echo` commands. It runs in a private folder of its own, with its own Claude config folder. When it ends, its lock is given back and every
 process it started is ended, and that folder is removed unless `--keep DIR` keeps it or a process of the run outlived its
