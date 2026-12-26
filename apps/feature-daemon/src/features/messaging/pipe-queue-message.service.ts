@@ -21,6 +21,7 @@ function newMessage(
     uuid: stored.messageId,
     target,
     targetGeneration,
+    offeredFor: { target, targetGeneration },
     phase: "waiting",
     status: "waiting",
     isNow: false,

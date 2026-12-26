@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import { ERROR_CODE, REFUSAL_REASON } from "@seatd/protocol/error-codes";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
+import { manualPipeTimer } from "./_manual-pipe-timer.ts";
 import {
   answerDrain,
   answerInitialize,
+  FABLE,
   GEMINI,
   initOf,
   inputOf,
@@ -16,6 +18,7 @@ import {
 import { isWithdrawn, pick, runs, type ShownCard, untilAsked } from "./_pipe-consent-scene.ts";
 import { PROGRAM, until } from "./_pipe-scene.ts";
 import { acceptSwitch, switchPlan } from "./_pipe-switch-scene.ts";
+import { DESKTOP_SET_MODEL_TIMEOUT_MS } from "./pipe-control.service.ts";
 
 /*
  * seatd while the launcher's question before a switch or a clear stands (32-pipe-seats.md section 2.1), which can be for
@@ -132,4 +135,33 @@ test("a seat killed with no launcher connected ends its program and its question
     expect(seen().filter((line) => line.includes('"r-fable"'))).toHaveLength(1);
     expect(host.started).toHaveLength(1);
   });
+});
+
+test("a set-model seatd sends while a switch waits for an answer hears what the switch waits for", async () => {
+  const timer = manualPipeTimer();
+  await onSession(
+    ARGS,
+    async (session) => {
+      const { daemon, first, host, running, seen } = session;
+      first?.say(initOf(OLD_ID, GEMINI));
+      await runs(session, [SERVER]);
+      host.send(`${SET_FABLE}\n`);
+      await untilAsked(seen);
+      const control = { id: "c-1", kind: "desktopSetModel", hostSession: "self", model: FABLE };
+      daemon.offer({ ok: true, result: { control } }, "pipeInput");
+      await until(() => seen().some((line) => line.includes("set_session_model")), "Desktop was asked");
+      timer.advance(DESKTOP_SET_MODEL_TIMEOUT_MS);
+      const told = (): readonly JsonValue[] =>
+        daemon.sent("pipeInput").flatMap(({ controlResult }) => controlResult ?? []);
+      await until(() => told().length === 1, "seatd heard how it ended");
+      expect(told()[0]).toMatchObject({
+        id: "c-1",
+        errorKind: "uncertain",
+        reason: expect.stringContaining(`still runs to end: ${SERVER.words}`),
+      });
+      first?.end({ code: 0, signal: undefined });
+      expect(await running).toBe(0);
+    },
+    { hasSeatdLines: true, hasPipeControl: true, timer },
+  );
 });

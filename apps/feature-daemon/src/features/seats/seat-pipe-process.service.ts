@@ -13,6 +13,7 @@ import {
   watchAgain,
   watchOf,
 } from "./seat-pipe-leader.service.ts";
+import { PIPE_REPLACE_WINDOW_MS } from "./seat-pipe-line.service.ts";
 import type { ScopeStopOutcome, SparedProcesses } from "./seat-scopes.port.ts";
 
 /*
@@ -27,8 +28,6 @@ import type { ScopeStopOutcome, SparedProcesses } from "./seat-scopes.port.ts";
  */
 
 const VANISHED: SeatExit = { code: undefined, signal: undefined };
-/** Grace before an unfinished replacement resumes watching the old leader. */
-const PIPE_REPLACE_GRACE_MS = 30_000;
 /** How long a launcher that may still be there has to report an exit. One held up on a loaded machine took 19 s. */
 const PIPE_EXIT_REPORT_GRACE_MS = 30_000;
 
@@ -190,7 +189,8 @@ function pauseForReplace(
   clearReplaceTimer(deps.clock, slot);
   const paused = watchAgain(slot.watch);
   slot.watch = paused;
-  slot.replaceTimer = deps.clock.setTimer(PIPE_REPLACE_GRACE_MS, () => {
+  // Past the longest a replacement takes, the old leader is watched again and what waited for its end goes on.
+  slot.replaceTimer = deps.clock.setTimer(PIPE_REPLACE_WINDOW_MS, () => {
     slot.replaceTimer = undefined;
     if (!latch.isDone() && slot.watch === paused) {
       watchSlot(deps, slot, latch, watchAgain(paused));
@@ -258,4 +258,4 @@ function startPipeProcess(
 }
 
 export type { PipeProcessDeps, RunningPipe };
-export { PIPE_EXIT_REPORT_GRACE_MS, PIPE_REPLACE_GRACE_MS, pipeInputRefusal, startPipeProcess };
+export { PIPE_EXIT_REPORT_GRACE_MS, pipeInputRefusal, startPipeProcess };

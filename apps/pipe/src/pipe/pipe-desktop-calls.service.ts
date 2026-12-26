@@ -1,7 +1,7 @@
 import { controlResponseRequestIdOf } from "./pipe-control-replay.policy.ts";
 import type { JsonObject } from "./pipe-start-model.policy.ts";
 import { parsedObject, recordIn } from "./pipe-start-model.policy.ts";
-import { raceWithTimeout } from "./pipe-stream-drain.service.ts";
+import { type PipeTimer, SYSTEM_TIMER, within } from "./pipe-timer.service.ts";
 
 /*
  * The calls a Desktop pipe seat's launcher makes on Claude Desktop's own servers itself, over the program's channel
@@ -32,6 +32,7 @@ interface DesktopCallsOptions {
   onError?(line: string): void;
   uuid?(): string;
   readonly timeoutMs?: number;
+  readonly timer?: PipeTimer;
 }
 
 /** The line that asks Desktop's `serverName` for `message`, under the launcher's own `requestId`. */
@@ -68,7 +69,8 @@ function replyIn(line: string): JsonObject | undefined {
 function createDesktopCalls(options: DesktopCallsOptions): DesktopCalls {
   const waiting = new Map<string, PromiseWithResolvers<JsonObject | undefined>>();
   const unanswered = new Set<string>();
-  const timers = new Set<ReturnType<typeof setTimeout>>();
+  const timer = options.timer ?? SYSTEM_TIMER;
+  const timers = new Set<() => void>();
   const uuid = options.uuid ?? ((): string => crypto.randomUUID());
   let isStopped = false;
   return {
@@ -85,7 +87,10 @@ function createDesktopCalls(options: DesktopCallsOptions): DesktopCalls {
       const answered = Promise.withResolvers<JsonObject | undefined>();
       waiting.set(requestId, answered);
       options.writeToDesktop(callLineOf(requestId, serverName, message));
-      const outcome = await raceWithTimeout(answered.promise, timeoutMs, timers);
+      const outcome = await within(timer, answered.promise, {
+        milliseconds: timeoutMs,
+        cancels: timers,
+      });
       if (outcome.kind === "timeout") {
         waiting.delete(requestId);
         unanswered.add(requestId);
@@ -109,8 +114,8 @@ function createDesktopCalls(options: DesktopCallsOptions): DesktopCalls {
     },
     stop: (): void => {
       isStopped = true;
-      for (const timer of timers) {
-        clearTimeout(timer);
+      for (const cancel of timers) {
+        cancel();
       }
       timers.clear();
       for (const answered of waiting.values()) {

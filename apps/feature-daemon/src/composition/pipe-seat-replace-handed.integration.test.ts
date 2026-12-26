@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { listenerOf, message } from "#features/messaging/_turn-queue-world.ts";
 import { createTurnInboxRepositoryMemory } from "#features/messaging/turn-inbox.repository.memory.ts";
 import { PIPE_HOLD_MS } from "#features/seats/seat-pipe-input.service.ts";
+import { PIPE_REPLACE_WINDOW_MS } from "#features/seats/seat-pipe-line.service.ts";
 import type { PipeTarget } from "#kernel/pipe-target.ts";
 import { pipeInboxOf, type Rig, WORDS, withRig } from "./_pipe-inbox-rig.ts";
 import {
@@ -228,6 +229,52 @@ test("a message sent before a clear that is rolled back goes to the program star
     rig.again.next.clock.advance(PIPE_HOLD_MS);
     await early;
     reportReplaced(rig, FIRST_REPLACED_PID, 1, 0);
+    expect(await takesMessage(rig, TARGET_B, 1, inbox.tick)).toContain(WORDS);
+  });
+});
+
+test("a message sent while one handed back is at the launcher again goes in after the clear, though the daemon restarts then", async () => {
+  await withRig(async (rig) => {
+    const store = createTurnInboxRepositoryMemory();
+    const newId = countedIds();
+    const inbox = pipeInboxOf(rig, newId, { inbox: store });
+    const caller = listenerOf();
+    const first = await handedTo(rig, TARGET_A, 0, () => {
+      inbox.queue.receive(message("m1", "words of m1"), caller);
+      return inbox.settle();
+    });
+    await handsBack(rig, first.id, first.sending);
+    const again = await handedTo(rig, TARGET_A, 0, inbox.tick);
+    inbox.queue.receive(message("m2", "words of m2"), caller);
+    inbox.queue.detach();
+    const next = pipeInboxOf(rig, newId, { inbox: store, waiting: store.openOf(SEAT) });
+    reportReplacing(rig, 1);
+    rig.again.next.clock.advance(PIPE_HOLD_MS);
+    reportReplaced(rig, FIRST_REPLACED_PID, 1);
+    // The line the last daemon had handed over leaves the launcher's slot.
+    const asking = askLauncher(rig, TARGET_B, { unwritten: again.id, replacement: 1 });
+    expect(await handedFor(rig, asking, again.sending)).toBeUndefined();
+    expect(contentsOf(await linesAfterClear(rig, next.tick))).toEqual(["words of m2"]);
+  });
+});
+
+test("a message sent before a clear is kept for as long as the launcher may take to go back to its program", async () => {
+  await withRig(async (rig) => {
+    const inbox = pipeInboxOf(rig);
+    const caller = listenerOf();
+    const askA = askLauncher(rig, TARGET_A, { replacement: 0 });
+    rig.again.next.clock.advance(PIPE_HOLD_MS);
+    await askA;
+    inbox.queue.receive(message("m1", WORDS), caller);
+    reportReplacing(rig, 1);
+    rig.again.next.clock.advance(PIPE_REPLACE_WINDOW_MS - PIPE_HOLD_MS);
+    const early = askLauncher(rig, TARGET_B, { replacement: 1 });
+    await inbox.tick();
+    expect(caller.receiptsOf("m1")).not.toContain("refused");
+    rig.again.next.clock.advance(PIPE_HOLD_MS / 2);
+    reportReplaced(rig, FIRST_REPLACED_PID, 1, 0);
+    rig.again.next.clock.advance(PIPE_HOLD_MS);
+    await early;
     expect(await takesMessage(rig, TARGET_B, 1, inbox.tick)).toContain(WORDS);
   });
 });

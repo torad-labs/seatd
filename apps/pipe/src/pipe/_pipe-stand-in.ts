@@ -57,7 +57,7 @@ function helloOf(script: Script): JsonValue {
   };
 }
 /** The verbs whose unanswered request the stand-in remembers, for `offer` to answer later. */
-const HELD_VERBS: readonly string[] = ["pipeInput", "fleetMeter", "pipeSpawn"];
+const HELD_VERBS: readonly string[] = ["pipeInput", "fleetMeter", "pipeSpawn", "identify"];
 const ACCEPTED: JsonValue = { ok: true, result: {} };
 const NO_SEATS: JsonValue = { ok: true, result: { seats: [] } };
 
@@ -81,7 +81,8 @@ interface Script {
   readonly pipeSpawn: JsonValue | "never" | ((asked: JsonObject) => JsonValue);
   /** The model routes it answers with, as the test changes them, or `never` to leave the request unanswered. */
   readonly routes?: { current: JsonObject[] | "never" };
-  readonly identify?: JsonValue;
+  /** Who holds the token, nobody unless given, or `never` to leave the request unanswered. */
+  readonly identify?: JsonValue | "never";
   /** Advertise fleet and answer its meter, or hold it like a stalled daemon. */
   readonly fleetMeter?: JsonValue | "never";
   readonly hasSwapReports?: boolean;

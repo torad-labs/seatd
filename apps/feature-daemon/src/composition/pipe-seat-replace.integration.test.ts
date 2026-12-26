@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { PIPE_HOLD_MS } from "#features/seats/seat-pipe-input.service.ts";
-import { PIPE_REPLACE_GRACE_MS } from "#features/seats/seat-pipe-process.service.ts";
+import { PIPE_REPLACE_WINDOW_MS } from "#features/seats/seat-pipe-line.service.ts";
 import {
   CALLER_PID,
   episodeStartOf,
@@ -188,7 +188,7 @@ test("a delayed ask from before a legacy replacement cannot restore its old targ
   expect(await newAsk).toEqual({ ok: true, value: { next: undefined } });
 });
 
-test("a replacement grace expiry makes the surviving program pinnable again", async () => {
+test("a replacement that is never finished makes the surviving program pinnable again", async () => {
   const OldTarget = { childId: "survivor", cancelScope: "survivor-scope" };
   const world = createSeatWorld({ isCapping: true });
   const seat = await started(world);
@@ -200,7 +200,7 @@ test("a replacement grace expiry makes the surviving program pinnable again", as
   );
   expect(await firstAsk).toEqual({ ok: true, value: { next: undefined } });
   expect(inputs.isTargetPending(SEAT)).toBe(true);
-  world.clock.advance(PIPE_REPLACE_GRACE_MS);
+  world.clock.advance(PIPE_REPLACE_WINDOW_MS);
   expect(inputs.isTargetPending(SEAT)).toBe(false);
   expect(inputs.target(SEAT)).toEqual(OldTarget);
   const askAgain = inputs.takeInput(SEAT, { token, written: undefined, ...OldTarget, replacement: 1 });
