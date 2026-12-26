@@ -8,15 +8,16 @@ import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { normalPathOf } from "../acp/acp-permission-scope.policy.ts";
 import { messageTextOf } from "../acp/acp-transcript.policy.ts";
 import type { CodexSessionDeps, CodexState, QueuedCodexAction } from "./codex.types.ts";
+import { withdrawAsks, withdrawTurnAsks } from "./codex-asks.service.ts";
 import { tellCodexCommandLifecycle } from "./codex-command-lifecycle.service.ts";
-import { dropApprovals, settlePendingMcp } from "./codex-events.service.ts";
+import { settlePendingMcp } from "./codex-events.service.ts";
 import { stopRunningTurn } from "./codex-interrupt.service.ts";
 import { settleCodexRestart } from "./codex-open.service.ts";
 import { CODEX_DEFAULT_CONTEXT_WINDOW } from "./codex-protocol.policy.ts";
 import { dispatchCodexControl, serveQueuedCodexControl } from "./codex-request-dispatch.service.ts";
-import { withdrawRestartQuestion } from "./codex-restart.service.ts";
 import { sendCodexMessageNowByUuid } from "./codex-send-now.service.ts";
 import { handleCodexControlResponse } from "./codex-session-controls.service.ts";
+import { recordUnrecordedStops } from "./codex-stopped.service.ts";
 import { emitTurnError, runCodexUserTurn } from "./codex-user-turn.service.ts";
 
 /*
@@ -81,7 +82,7 @@ async function runQueuedCodexAction(state: CodexState, next: QueuedCodexAction):
     state.activeTurnStarted = undefined;
     state.activeTurnDone = undefined;
     state.isInterruptAsked = false;
-    dropApprovals(state);
+    withdrawTurnAsks(state);
     if (next.kind === "control") {
       state.deps.writeLine(controlError(next.requestId, message));
     } else {
@@ -122,8 +123,9 @@ function createCodexState(deps: CodexSessionDeps): CodexState {
   const earlySessionId = deps.launch.resume ?? deps.launch.sessionId ?? deps.uuid();
   return {
     deps,
-    pendingApprovals: new Map(),
+    pendingAsks: new Map(),
     pendingMcp: new Map(),
+    outputs: new Map(),
     sdkManifests: new Map(),
     queued: [],
     sessionRecord: deps.openSessionRecord(earlySessionId),
@@ -135,7 +137,7 @@ function createCodexState(deps: CodexSessionDeps): CodexState {
     mcpOff: new Set(),
     openedMcp: new Map(),
     restartWaiters: [],
-    isRestarting: false,
+    restarting: undefined,
     restartQuestion: undefined,
     restartChoice: undefined,
     cwd: deps.cwd,
@@ -175,9 +177,8 @@ function closeDesktop(state: CodexState): void {
     return;
   }
   state.isDesktopInputClosed = true;
-  dropApprovals(state);
+  withdrawAsks(state);
   settlePendingMcp(state);
-  withdrawRestartQuestion(state);
 }
 
 function stopOnSignal(state: CodexState): void {
@@ -198,7 +199,8 @@ async function closeCodexSession(state: CodexState, drainTask: Promise<void> | u
       if (live !== undefined) {
         live.drawer.close();
         try {
-          await live.drawer.flushTranscript();
+          // A message stopped as the last restart ended was left for the next one to record.
+          await recordUnrecordedStops(state, live);
         } finally {
           live.connection.close();
         }
@@ -223,7 +225,7 @@ async function runCodexSession(deps: CodexSessionDeps, inputLines: AsyncIterable
   const drain = async (): Promise<void> => {
     isAnotherOwed = false;
     await runNextCodexAction(state);
-    state.isRestarting = false;
+    state.restarting = undefined;
     if (isAnotherOwed || state.queued.length > 0) {
       await drain();
       return;

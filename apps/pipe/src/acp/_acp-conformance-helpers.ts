@@ -47,7 +47,7 @@ function requestBodyForSubtype(
       ["message_uuid", "msg-none"],
     ]);
   }
-  if (subtype === "stop_task") {
+  if (subtype === "stop_task" || subtype === "get_task_output") {
     return wireObject([
       ["subtype", subtype],
       ["task_id", options?.taskId ?? "task-live-1"],

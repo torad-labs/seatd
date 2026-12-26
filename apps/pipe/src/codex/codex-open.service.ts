@@ -4,6 +4,7 @@ import { describeError } from "../acp/acp-error.policy.ts";
 import { systemInitFrame } from "../acp/acp-frames.policy.ts";
 import { gatewayModelsNoteForServer } from "../acp/acp-gateway-models.policy.ts";
 import { agyMcpServersOf } from "../acp/acp-mcp.policy.ts";
+import type { SdkCaller } from "../acp/acp-sdk-bridge.types.ts";
 import { appendUserSessionTitle, lastUserSessionTitle } from "../acp/acp-session-title.service.ts";
 import { lastUuidOfTranscript } from "../acp/acp-transcript.policy.ts";
 import { createTurnDrawer } from "../acp/acp-turn.service.ts";
@@ -104,7 +105,7 @@ async function finalizeLiveCodex(
     unknownNoticesLogged: new Set(),
     commands: new Map(),
     agents: new Map(),
-    stopping: new Set(),
+    steps: new Map(),
   };
   state.live = live;
   announceLiveCodex(state, live);
@@ -141,7 +142,8 @@ async function prepareCodexMcp(state: CodexState): Promise<ParsedMcpServers> {
   if (wanted.sdkNames.length > 0 && state.bridge === undefined) {
     state.bridge = await state.deps.startSdkBridge({
       hostSessionId: state.deps.hostSessionId,
-      forward: (serverName: string, message: JsonRecord) => forwardSdkToDesktop(state, serverName, message),
+      forward: (serverName: string, message: JsonRecord, caller?: SdkCaller) =>
+        forwardSdkToDesktop(state, serverName, { message, caller }),
       manifestOf: (serverName: string) => state.sdkManifests.get(serverName),
       reshape: codexBridgeReshapeOf({
         manifestOf: (serverName: string) => state.sdkManifests.get(serverName),
@@ -178,6 +180,7 @@ async function openCodex(state: CodexState): Promise<LiveCodex | undefined> {
     cwd: state.cwd,
     launch: state.deps.launch,
     mcpServers: agyMcpServersOf(mcpServers, state.bridge),
+    desktopServers: mcpServers.sdkNames,
   });
   if (started.connection === undefined) {
     state.unusableReason = started.reason;
@@ -227,7 +230,7 @@ async function openCodex(state: CodexState): Promise<LiveCodex | undefined> {
 
 /**
  * Returns the live thread, starting `codex app-server` when there is none, and restarting it when a change to what it
- * is started with is due. Called only while no turn runs. A failed start is reported for this turn and retried on the
+ * is started with is due and all it runs may be ended. Called only while no turn runs. A failed start is reported for this turn and retried on the
  * next, and it stops the child it started so no process or stream reader outlives the attempt.
  */
 async function ensureLiveCodex(state: CodexState): Promise<LiveCodex | undefined> {
@@ -237,7 +240,7 @@ async function ensureLiveCodex(state: CodexState): Promise<LiveCodex | undefined
     }
     await endCodexToRestart(state, state.live);
   }
-  return await openCodex(state);
+  return state.live ?? (await openCodex(state));
 }
 
 /**
@@ -251,7 +254,7 @@ async function settleCodexRestart(state: CodexState): Promise<void> {
     return;
   }
   if (isRestartDue(state) && (state.live !== undefined || state.restartWaiters.length > 0)) {
-    state.isRestarting = true;
+    state.restarting ??= { isStopTaken: false };
     let live: LiveCodex | undefined;
     try {
       live = await ensureLiveCodex(state);

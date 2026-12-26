@@ -52,7 +52,7 @@ function startCodexProcess(
   },
 ): { readonly connection: CodexConnection | undefined; readonly reason: string } {
   const codexBinary = Bun.which(options.binary) ?? options.binary;
-  const mcpLaunch = codexMcpLaunchOf(start.mcpServers, options.env);
+  const mcpLaunch = codexMcpLaunchOf(start.mcpServers, options.env, start.desktopServers);
   const cmd: string[] = [codexBinary, "app-server", ...mcpLaunch.args];
   let proc: CodexProcess;
   try {

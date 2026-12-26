@@ -1,6 +1,6 @@
 import { errorResultFrame, userReplayFrame } from "../acp/acp-frames.policy.ts";
 import { recordedOriginOf } from "../acp/acp-transcript.policy.ts";
-import type { CodexState, LiveCodex, QueuedCodexAction } from "./codex.types.ts";
+import type { CodexInFlight, CodexState, LiveCodex, QueuedCodexAction } from "./codex.types.ts";
 import { tellCodexCommandLifecycle } from "./codex-command-lifecycle.service.ts";
 import { ensureLiveCodex } from "./codex-open.service.ts";
 import { answerRestartWaiters } from "./codex-restart.service.ts";
@@ -11,7 +11,8 @@ import { executeUserTurn } from "./codex-turn.service.ts";
  * Giving the person's message to Codex, from when the queue takes it until its turn is done: Codex started for it if
  * it has none, any owed conversation included in the message's own turn. A Stop while the message
  * is prepared ends it at once (`codex-stop.policy.ts`); it is then recorded as stopped, for Codex's next turn to
- * carry, and given no turn of its own, and nothing more is said to Desktop about it.
+ * carry, and given no turn of its own, and nothing more is said to Desktop about it. One withdrawn before Desktop is
+ * told it started, while Codex is started for it or the one before is ended, is not recorded either.
  */
 
 /** Whether the person stopped the message being given to Codex while it was prepared; it was answered then. */
@@ -19,10 +20,18 @@ function isStoppedBeforeTurn(state: CodexState): boolean {
   return state.inFlight?.stage === "stopped";
 }
 
-/** The message `uuid` failed with `reason`; one the person already stopped has had its answer, so it is only logged. */
+/** Whether the person took back the message being given to Codex, before Desktop was told it started. */
+function isWithdrawn(state: CodexState): boolean {
+  return state.inFlight?.stage === "withdrawn";
+}
+
+/**
+ * The message `uuid` failed with `reason`. One the person already stopped has had its answer, and one they withdrew is
+ * owed none, so that is only logged.
+ */
 function emitTurnError(state: CodexState, uuid: string, reason: string): void {
-  if (isStoppedBeforeTurn(state) && state.inFlight?.uuid === uuid) {
-    state.deps.log(`seatd-pipe --codex: stopped message ${uuid} also failed: ${reason}`);
+  if (state.inFlight?.uuid === uuid && (isStoppedBeforeTurn(state) || isWithdrawn(state))) {
+    state.deps.log(`seatd-pipe --codex: ${state.inFlight.stage} message ${uuid} also failed: ${reason}`);
     return;
   }
   const frame = errorResultFrame(
@@ -49,13 +58,26 @@ async function liveForTurn(state: CodexState, uuid: string): Promise<LiveCodex |
 async function giveCodexUserTurn(
   state: CodexState,
   entry: Extract<QueuedCodexAction, { readonly kind: "user" }>,
+  inFlight: CodexInFlight,
 ): Promise<void> {
   let live = await liveForTurn(state, entry.uuid);
   if (live !== undefined) {
     await recordUnrecordedStops(state, live);
-    if (state.live !== live && !isStoppedBeforeTurn(state) && !state.deps.shutdown?.aborted) {
+    const isGiven = !(isStoppedBeforeTurn(state) || isWithdrawn(state));
+    if (state.live !== live && isGiven && !state.deps.shutdown?.aborted) {
       live = await liveForTurn(state, entry.uuid);
     }
+  }
+  if (isWithdrawn(state)) {
+    if (entry.isQueued) {
+      live?.drawer.recordQueueOperation({
+        operation: "remove",
+        commandUuid: entry.uuid,
+        content: undefined,
+        reason: "cleared_on_cancel",
+      });
+    }
+    return;
   }
   if (entry.isQueued) {
     live?.drawer.recordQueueOperation({
@@ -73,6 +95,7 @@ async function giveCodexUserTurn(
     return;
   }
   const message = messageOf(entry);
+  inFlight.stage = "told";
   state.deps.writeLine(userReplayFrame(live.sessionId, entry.line, { uuid: entry.uuid }));
   tellCodexCommandLifecycle(state, { line: entry.line, uuid: entry.uuid, lifecycle: "started" });
   live.drawer.recordUser(entry.uuid, message, { origin: recordedOriginOf(entry.line) });
@@ -91,8 +114,9 @@ async function runCodexUserTurn(
   state: CodexState,
   entry: Extract<QueuedCodexAction, { readonly kind: "user" }>,
 ): Promise<void> {
-  state.inFlight = { uuid: entry.uuid, stage: "preparing", sentNowAhead: new Set() };
-  await giveCodexUserTurn(state, entry);
+  const inFlight: CodexInFlight = { uuid: entry.uuid, stage: "preparing", sentNowAhead: new Set() };
+  state.inFlight = inFlight;
+  await giveCodexUserTurn(state, entry, inFlight);
   state.inFlight = undefined;
 }
 

@@ -44,6 +44,9 @@ function hasExpectedShape(subtype: string, body: JsonRecord): boolean {
   if (subtype === "get_usage") {
     return isJsonRecord(body.session);
   }
+  if (subtype === "get_task_output") {
+    return typeof body.output === "string";
+  }
   if (subtype === "background_tasks") {
     return body.backgrounded === false;
   }

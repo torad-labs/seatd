@@ -56,19 +56,20 @@ function normalizeQuestion(
     baseQuestion = `Question ${options.globalNumber}?`;
   }
   const questionText = uniqueText(baseQuestion, options.seenQuestions);
-  const header = `Question ${options.globalNumber}`;
+  const header = spec.header ?? `Question ${options.globalNumber}`;
   const seenLabels = new Set<string>();
   const allChoices: NormalizedChoice[] = spec.choices.map((choice) => ({
     constValue: choice.constValue,
     rawTitle: choice.rawTitle.trim(),
+    description: choice.description ?? "",
     label: uniqueText(formatChoiceLabel(choice.rawTitle), seenLabels),
   }));
   const shown = allChoices.slice(0, MAX_OPTIONS_PER_QUESTION);
   const overflow = allChoices.slice(MAX_OPTIONS_PER_QUESTION).map((choice) => choice.label);
   const cardOptions = shown.map((choice, idx) => {
-    let description = "";
+    let { description } = choice;
     if (idx === MAX_OPTIONS_PER_QUESTION - 1 && overflow.length > 0) {
-      description = `Or enter in Other: ${overflow.join(" | ")}`;
+      description = `${description} Or enter in Other: ${overflow.join(" | ")}`.trim();
     }
     return wireObject([
       ["label", choice.label],
@@ -89,7 +90,8 @@ function normalizeQuestion(
   };
 }
 
-function buildBatchesFromSpecs(specs: readonly RawQuestionSpec[]): readonly ElicitationBatch[] | undefined {
+/** The cards `specs` are asked with, in order; nothing when there is none to ask or one lacks a choice. */
+function questionBatchesOf(specs: readonly RawQuestionSpec[]): readonly ElicitationBatch[] | undefined {
   if (specs.length === 0 || specs.some((spec) => spec.choices.length < MIN_OPTIONS_PER_QUESTION)) {
     return undefined;
   }
@@ -129,7 +131,7 @@ function specsFromRawInput(raw: JsonRecord): readonly RawQuestionSpec[] {
 
 /** Builds the initial `AskUserQuestion` `ToolCard` for `agy`'s `ask_question` `tool_call` update. */
 function askQuestionToolCardOf(raw: JsonRecord): ToolCard | undefined {
-  const batches = buildBatchesFromSpecs(specsFromRawInput(raw));
+  const batches = questionBatchesOf(specsFromRawInput(raw));
   const first = batches?.[0];
   if (first === undefined) {
     return undefined;
@@ -144,11 +146,11 @@ function askQuestionToolCardOf(raw: JsonRecord): ToolCard | undefined {
 
 /** The batches the questions of the call `toolCallId` are asked in; nothing when one cannot be shown. */
 function elicitationPlanOf(toolCallId: string, raw: JsonRecord): ElicitationPlan | undefined {
-  const batches = buildBatchesFromSpecs(specsFromRawInput(raw));
+  const batches = questionBatchesOf(specsFromRawInput(raw));
   if (batches === undefined) {
     return undefined;
   }
   return { toolCallId, batches };
 }
 
-export { askQuestionToolCardOf, elicitationPlanOf };
+export { askQuestionToolCardOf, elicitationPlanOf, questionBatchesOf };

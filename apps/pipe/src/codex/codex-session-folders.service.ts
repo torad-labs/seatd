@@ -1,12 +1,8 @@
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { controlError, controlOk } from "../acp/acp-control-frames.policy.ts";
-import { unsupportedReplyOf } from "../acp/acp-desktop-commands.policy.ts";
+import { foldersAppliedReplyOf, unsupportedReplyOf } from "../acp/acp-desktop-commands.policy.ts";
 import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
-import {
-  permissionScopeOf,
-  permissionsRefusalOf,
-  RULE_KIND_NAMES,
-} from "../acp/acp-permission-scope.policy.ts";
+import { permissionScopeOf, permissionsRefusalOf } from "../acp/acp-permission-scope.policy.ts";
 import { unenforcedRulesRefusalOf } from "../acp/acp-refusal-names.policy.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
 
@@ -47,8 +43,9 @@ function addCodexDirectory(state: CodexState, { requestId, request }: CodexAsked
   state.deps.writeLine(controlOk(requestId));
 }
 
-/** The rules that forbid a call or have it asked about: a write is not in force without them. */
-const LIMITING_KINDS = ["ask", "deny"] as const;
+/** The kinds of a permissions write that Codex takes, and the one it can do without. */
+const FOLDERS_KIND = "additionalDirectories";
+const ALLOW_KIND = "allow";
 
 function isEmptyList(value: unknown): boolean {
   return Array.isArray(value) && value.length === 0;
@@ -56,16 +53,17 @@ function isEmptyList(value: unknown): boolean {
 
 /**
  * Takes the folders of a permissions write. The write is Desktop's whole scope, so they replace those of the one before,
- * and its rules, which Codex has no way to take, are not read. An `allow` rule Codex does not have only means it asks
- * more. An `ask` or `deny` rule is one Desktop counts on: it takes a success as the rule being in force, and on an error
- * leaves a mode that asks nothing, so such a write is answered with an error that says its folders were applied.
+ * and the rest of it, which Codex has no way to take, is not read. An `allow` rule Codex does not have only means it
+ * asks more. Anything else limits what may run, and Desktop counts on it: it takes a success as the rule being in force,
+ * and on an error leaves a mode that asks nothing. So such a write is answered with an error that names those kinds and
+ * says the folders were applied, and the launcher keeps the write whole for the next program.
  */
 function applyCodexPermissions(state: CodexState, requestId: string, settings: JsonRecord): void {
   const permissions = recordField(settings, "permissions");
   let folderWrite = settings;
   if (permissions !== undefined) {
-    const kinds = Object.entries(permissions).filter(([kind]) => !RULE_KIND_NAMES.has(kind));
-    folderWrite = { ...settings, permissions: Object.fromEntries(kinds) };
+    const folders = permissions[FOLDERS_KIND] ?? [];
+    folderWrite = { ...settings, permissions: { [FOLDERS_KIND]: folders } };
   }
   const scope = permissionScopeOf(folderWrite, state.deps.home);
   if (scope === undefined) {
@@ -74,9 +72,12 @@ function applyCodexPermissions(state: CodexState, requestId: string, settings: J
     return;
   }
   state.permissionFolders = scope.folders;
-  const unenforced = LIMITING_KINDS.filter((kind) => !isEmptyList(permissions?.[kind] ?? []));
+  const unenforced = Object.entries(permissions ?? {}).filter(
+    ([kind, value]) => kind !== FOLDERS_KIND && kind !== ALLOW_KIND && !isEmptyList(value),
+  );
   if (unenforced.length > 0) {
-    state.deps.writeLine(unsupportedReplyOf(requestId, unenforcedRulesRefusalOf(unenforced, "Codex")));
+    const kinds = unenforced.map(([kind]) => kind);
+    state.deps.writeLine(foldersAppliedReplyOf(requestId, unenforcedRulesRefusalOf(kinds, "Codex")));
     return;
   }
   state.deps.writeLine(controlOk(requestId));

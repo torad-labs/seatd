@@ -2,7 +2,9 @@ import type { JsonRecord } from "../acp/acp.types.ts";
 import { stringField } from "../acp/acp-json.policy.ts";
 import { createFakeCodex, type FakeCodex } from "./_codex-fake-server.ts";
 import type { Gate } from "./_codex-send-now-world.ts";
-import type { CodexConnection, TerminalEnd } from "./codex.types.ts";
+import type { CodexConnection } from "./codex.types.ts";
+import type { CodexAnswer } from "./codex-connection.types.ts";
+import type { TerminalEnd } from "./codex-running.types.ts";
 
 /*
  * The app-servers of a Codex session that is restarted. Each start is a new fake one, and they share one thread as real
@@ -13,12 +15,13 @@ import type { CodexConnection, TerminalEnd } from "./codex.types.ts";
 
 const THREAD_ID = "thread-1";
 
-/** A command Codex runs, by its step, and the thread that runs it. */
+/** A command Codex runs, by its step, and the thread and turn that run it. */
 interface RunningCommand {
   readonly id: string;
   readonly command: string;
   readonly processId: string;
   readonly threadId: string;
+  readonly turnId: string;
 }
 
 interface StartedCodex {
@@ -34,8 +37,15 @@ interface RestartFakes {
   readonly started: StartedCodex[];
   /** A command being ended waits here. */
   ending: Gate | undefined;
-  /** What becomes of a command Codex is asked to end: it ends, it had just ended by itself, or it outlives that. */
-  terminalEnd: "ended" | "refused" | "running";
+  /** A subagent's turn being stopped waits here. */
+  interrupting: Gate | undefined;
+  /** Codex refuses to stop a turn, and goes on with it. */
+  isStopRefused: boolean;
+  /**
+   * What becomes of a command Codex is asked to end: it ends, it had just ended by itself, it outlives that, or Codex
+   * goes before it answers.
+   */
+  terminalEnd: "ended" | "refused" | "running" | "lost";
   /** What a command's thread runs next, as soon as the command was ended, while no turn of it was stopped. */
   next: ((ended: RunningCommand) => RunningCommand | undefined) | undefined;
 }
@@ -91,6 +101,32 @@ function terminate(
   return true;
 }
 
+function answerTerminate(
+  world: RestartFakes,
+  fake: Parameters<typeof terminate>[1],
+  params: JsonRecord,
+): CodexAnswer {
+  if (world.terminalEnd === "lost") {
+    fake.codex.closeIncoming();
+    return { kind: "ended" };
+  }
+  return { kind: "result", result: { terminated: terminate(world, fake, params) } };
+}
+
+async function answerInterrupt(
+  world: RestartFakes,
+  { codex, stopped }: { readonly codex: FakeCodex; readonly stopped: Set<unknown> },
+  { threadId = "", turnId = "" }: JsonRecord,
+): Promise<CodexAnswer> {
+  await world.interrupting?.wait();
+  if (world.isStopRefused) {
+    return { kind: "refused", code: -32_600, message: "no active turn to interrupt" };
+  }
+  stopped.add(threadId);
+  codex.emit(notice("turn/completed", { threadId, turn: { id: turnId, status: "interrupted" } }));
+  return { kind: "result", result: {} };
+}
+
 function startFakeCodex(
   lock: Lock,
   world: RestartFakes,
@@ -99,7 +135,7 @@ function startFakeCodex(
   let turns = 0;
   const commands: StartedCodex["commands"] = new Map();
   const stopped = new Set<unknown>();
-  const codex = createFakeCodex((method, params, self) => {
+  const codex = createFakeCodex(async (method, params, self) => {
     if (method === "thread/start" || method === "thread/resume") {
       return answerThread(lock, self, method === "thread/resume");
     }
@@ -111,19 +147,10 @@ function startFakeCodex(
       return { kind: "result", result: { config: {} } };
     }
     if (method === "thread/backgroundTerminals/terminate") {
-      return {
-        kind: "result",
-        result: { terminated: terminate(world, { codex: self, commands, stopped }, params) },
-      };
+      return answerTerminate(world, { codex: self, commands, stopped }, params);
     }
     if (method === "turn/interrupt") {
-      stopped.add(params.threadId);
-      self.emit(
-        notice("turn/completed", {
-          threadId: params.threadId ?? "",
-          turn: { id: params.turnId ?? "", status: "interrupted" },
-        }),
-      );
+      return await answerInterrupt(world, { codex: self, stopped }, params);
     }
     return { kind: "result", result: {} };
   });
@@ -132,10 +159,14 @@ function startFakeCodex(
     await Bun.sleep(1);
     lock.holder = undefined;
   });
-  const endTerminal = async (endByCodex: () => Promise<boolean>): Promise<TerminalEnd> => {
+  const endTerminal = async (endByCodex: () => Promise<boolean | undefined>): Promise<TerminalEnd> => {
     await world.ending?.wait();
-    if (!(await endByCodex())) {
+    const isEnded = await endByCodex();
+    if (isEnded === false) {
       return "refused";
+    }
+    if (isEnded === undefined || world.terminalEnd === "lost") {
+      return "unseen";
     }
     // Codex's word on the command is read before its processes are seen gone.
     await Bun.sleep(1);
@@ -149,8 +180,8 @@ function notice(method: string, params: JsonRecord): JsonRecord {
 }
 
 function commandNotice(method: string, command: RunningCommand, end: JsonRecord): JsonRecord {
-  const { threadId, ...step } = command;
-  return notice(method, { threadId, item: { ...step, type: "commandExecution", ...end } });
+  const { threadId, turnId, ...step } = command;
+  return notice(method, { threadId, turnId, item: { ...step, type: "commandExecution", ...end } });
 }
 
 export type { Lock, RestartFakes, RunningCommand, StartedCodex };

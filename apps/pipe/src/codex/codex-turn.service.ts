@@ -2,8 +2,9 @@ import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
 import { isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexState, LiveCodex } from "./codex.types.ts";
+import { withdrawTurnAsks } from "./codex-asks.service.ts";
 import { releaseCommands } from "./codex-background.service.ts";
-import { detachDeadCodexSession, dropApprovals } from "./codex-events.service.ts";
+import { detachDeadCodexSession } from "./codex-events.service.ts";
 import { sendOwedStop } from "./codex-interrupt.service.ts";
 import { STOPPED_MARK } from "./codex-owed.policy.ts";
 import {
@@ -15,6 +16,7 @@ import {
 } from "./codex-permission.policy.ts";
 import { upstreamCodexModelOf } from "./codex-protocol.policy.ts";
 import type { TurnOutcome } from "./codex-running-turn.policy.ts";
+import { endTurnSteps } from "./codex-stop-step.service.ts";
 import { beginTurn, nameStartedTurn } from "./codex-turn-completion.service.ts";
 import { turnEndOf } from "./codex-turn-outcomes.policy.ts";
 import { contextTokensOf } from "./codex-usage.policy.ts";
@@ -139,7 +141,7 @@ async function runTurnOnCodex(
       nameStartedTurn(state, stringField(recordField(started.result, "turn"), "id"));
       if (state.activeTurnDone === undefined) {
         // It had ended before it was named, so what it left running is let go here and not where its end was read.
-        releaseCommands(live);
+        releaseCommands(state, live);
       }
       // A stop owed to the turn goes now if Codex already said it started; else on its `turn/started`.
       sendOwedStop(state, live);
@@ -170,7 +172,7 @@ async function executeUserTurn(state: CodexState, live: LiveCodex, message: Json
       input: turnInputOf(state, message),
       turnModel,
     });
-    dropApprovals(state);
+    withdrawTurnAsks(state);
     const durationMs = Math.max(0, state.deps.now() - startedAt);
     const end = turnEndOf(outcome);
     live.drawer.endTurn({
@@ -182,6 +184,7 @@ async function executeUserTurn(state: CodexState, live: LiveCodex, message: Json
       model: turnModel,
       window: state.contextWindow,
     });
+    endTurnSteps(state, live, { agent: undefined, isStopped: end.stopReason === "cancelled" });
     if (state.pendingHandoff !== undefined || state.stoppedAhead.length > 0) {
       return;
     }
@@ -194,7 +197,7 @@ async function executeUserTurn(state: CodexState, live: LiveCodex, message: Json
         state.deps.log(`seatd-pipe --codex: session map write failed: ${describeError(error)}`);
       });
   } finally {
-    dropApprovals(state);
+    withdrawTurnAsks(state);
     await live.sessionRecord.write({ isBusy: false, sessionId: live.sessionId }).catch((error: unknown) => {
       state.deps.log(`seatd-pipe --codex: session record idle write failed: ${describeError(error)}`);
     });

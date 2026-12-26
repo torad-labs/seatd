@@ -14,12 +14,19 @@ import type {
   TurnUsage,
   UserSessionTitle,
 } from "../acp/acp.types.ts";
-import type { CardCall } from "../acp/acp-card-decision.policy.ts";
 import type { TurnDrawer } from "../acp/acp-turn.service.ts";
+import type { CodexAsk } from "./codex-asks.types.ts";
 import type { CodexCompactionLog } from "./codex-compaction.types.ts";
 import type { CodexAnswer, CodexRpc } from "./codex-connection.types.ts";
 import type { CodexPlace } from "./codex-permission.policy.ts";
 import type { CodexQueuedRequest } from "./codex-request-decisions.policy.ts";
+import type {
+  CodexAgent,
+  CodexCommand,
+  CodexStep,
+  CommandOutput,
+  TerminalEnd,
+} from "./codex-running.types.ts";
 import type { NamedTurnId, RunningTurn, StartedTurn, TurnOutcome } from "./codex-running-turn.policy.ts";
 
 /*
@@ -31,6 +38,8 @@ interface CodexStartOptions {
   readonly cwd: string;
   readonly launch: ClaudeLaunchArgs;
   readonly mcpServers: readonly AcpMcpServer[];
+  /** Which of them are Desktop's own, whose calls wait for Desktop, and so for the person, as long as they take. */
+  readonly desktopServers: readonly string[];
 }
 
 interface CodexSessionDeps {
@@ -61,14 +70,15 @@ interface CodexSessionDeps {
   readRolloutTail?(path: string): Promise<string | undefined>;
   /** Where a session's Claude transcript is, named after a compaction as where the earlier turns can be read. */
   transcriptPathOf?(sessionId: string): string | undefined;
-  /** Bounds how long a Desktop SDK MCP call may wait before failing with a timeout error. */
-  readonly mcpTimeoutMs?: number | undefined;
 }
 
+/** A message of Codex's to one of Desktop's own MCP servers, until Desktop answers it or Codex gives it up. */
 interface PendingMcp {
+  readonly serverName: string;
+  /** Codex's connection that sent it: each numbers its calls anew, so a number names a call only there. */
+  readonly session: string | undefined;
   readonly rpcId: JsonValue | undefined;
   readonly deferred: PromiseWithResolvers<JsonRecord | undefined>;
-  readonly timer: ReturnType<typeof setTimeout> | undefined;
 }
 
 /**
@@ -99,41 +109,13 @@ type CodexClientMethod =
   | "thread/backgroundTerminals/terminate";
 type CodexClientNotice = "initialized";
 
-/**
- * What became of a background command Codex was asked to end: `ended`, every process of it seen gone; `refused`, Codex
- * says it runs no such command; `running`, some of it outlived being ended by force; `unseen`, Codex says it ended it
- * and nothing could be seen of its processes.
- */
-type TerminalEnd = "ended" | "refused" | "running" | "unseen";
-
 /** The JSON-RPC connection to `codex app-server`, which sends only what Codex takes (`CodexClientMethod`). */
 interface CodexConnection extends Omit<CodexRpc, "request" | "post" | "notify"> {
   request(method: CodexClientMethod, params: JsonRecord): Promise<CodexAnswer>;
   post(method: CodexClientMethod, params: JsonRecord): number | undefined;
   notify(method: CodexClientNotice, params: JsonRecord): boolean;
   /** Ends one background command by `terminate`, Codex's own request, and sees its processes gone. */
-  endTerminal?(terminate: () => Promise<boolean>): Promise<TerminalEnd>;
-}
-
-/** A command Codex started and has not said is over. */
-interface CodexCommand {
-  /** The thread that runs it: the session's, or a subagent's. */
-  readonly threadId: string;
-  /** Codex's own number for the terminal it runs in, which is no process id. */
-  readonly terminal: string;
-  readonly command: string;
-  /** The name its task is known by, once its turn has ended without it. */
-  task: string | undefined;
-  /** How Codex said it ended while it was being stopped: its word counts if the stop turns out not to have ended it. */
-  end?: { readonly status: "completed" | "failed"; readonly summary: string };
-}
-
-/** A subagent: a thread of its own in the same Codex, which goes on after the turn that started it. */
-interface CodexAgent {
-  /** What it was last given to do, or its name when Codex gives only that. */
-  task: string | undefined;
-  /** The turn it works in, once Codex has said it started; none while it does not work. */
-  turn: StartedTurn | undefined;
+  endTerminal?(terminate: () => Promise<boolean | undefined>): Promise<TerminalEnd>;
 }
 
 /** The models Codex offers, and the one it runs when none is asked for. */
@@ -157,8 +139,8 @@ interface LiveCodex {
   readonly commands: Map<string, CodexCommand>;
   /** The subagents Codex has spoken of, by their thread. */
   readonly agents: Map<string, CodexAgent>;
-  /** Commands being stopped: what Codex says of one meanwhile is the stop's doing. */
-  readonly stopping: Set<CodexCommand>;
+  /** Steps with no terminal Codex started and has not said are over, by their ids (`codex-stop-step.service.ts`). */
+  readonly steps: Map<string, CodexStep>;
 }
 
 /** A Desktop control request as it was read: its id and its body. */
@@ -177,15 +159,17 @@ type QueuedCodexAction =
 
 /**
  * The person's message the queue is giving to Codex, from when it is taken off the queue until it is done with:
- * `preparing` while Codex is started for it, `turn` from when its own turn starts until
- * that turn ends, `after-turn` while the ended turn is recorded, and `stopped` once the person stopped it while it was
- * prepared: it was answered cancelled then, and its own turn never starts. A Send now cannot stop a turn Codex has not
- * started yet, so a waiting message sent now owes a stop (`sentNowAhead`) until Codex says `turn/started` for the
- * message's own turn and the stop is sent; withdrawing the waiting message before that takes back what it owed.
+ * `preparing` while Codex is started for it, as while the one before is ended; `told` from when Desktop is told it
+ * started, after which it can no longer be withdrawn; `turn` from when its own turn starts until that turn ends,
+ * `after-turn` while the ended turn is recorded, `stopped` once the person stopped it while it was prepared: it was
+ * answered cancelled then, and its own turn never starts; and `withdrawn` once the person took it back before Desktop
+ * was told it started: nothing more is said or kept of it. A Send now cannot stop a turn Codex has not started yet, so
+ * a waiting message sent now owes a stop (`sentNowAhead`) until Codex says `turn/started` for the message's own turn
+ * and the stop is sent; withdrawing the waiting message before that takes back what it owed.
  */
 interface CodexInFlight {
   readonly uuid: string;
-  stage: "preparing" | "stopped" | "turn" | "after-turn";
+  stage: "preparing" | "told" | "stopped" | "withdrawn" | "turn" | "after-turn";
   readonly sentNowAhead: Set<string>;
 }
 
@@ -195,13 +179,21 @@ interface StoppedUnrecorded {
   readonly origin: JsonRecord | undefined;
 }
 
-/**
- * An approval Codex asked for, put to Desktop as one card: Codex's request, the Codex that asked, and the exact call the
- * card showed, which is all an allow can approve.
- */
-interface PendingCodexApproval extends CardCall {
-  readonly rpcId: JsonValue;
-  readonly connection: CodexConnection;
+/** What the person is asked, put to Desktop, until it is answered or no longer asked. */
+interface PendingCodexAsk {
+  /** Codex's request, and the Codex that made it; undefined for a question of the session's own. */
+  readonly request: { readonly connection: CodexConnection; readonly rpcId: JsonValue } | undefined;
+  /** The thread of the subagent it is asked for, if any. */
+  readonly agent: string | undefined;
+  /** Whether it is the running turn's own, and so over with it; a subagent and a restart go on after the turn. */
+  readonly isOfTurn: boolean;
+  readonly ask: CodexAsk;
+  /** The id Desktop knows its call by. */
+  readonly toolUseId: string;
+  /** Hands the answer to whoever asked; nothing when it is asked no longer. */
+  reply(answer: JsonRecord | undefined): void;
+  /** Ends the card the session drew for it in the conversation; Codex draws the others as steps of its own. */
+  closeCard?(text: string, isError: boolean): void;
 }
 
 /** A connector change the person is told of once Codex has restarted with it (`codex-restart.service.ts`). */
@@ -210,23 +202,28 @@ interface RestartWaiter {
   readonly answer: JsonRecord;
 }
 
-/** The open question whether to end what Codex runs to restart it now, and the running work it named. */
+/** The open question whether to end what Codex runs to restart it now, and the running work it named, as it named it. */
 interface RestartQuestion {
-  readonly requestId: string;
-  readonly named: ReadonlySet<string>;
+  readonly questionId: string;
+  readonly named: ReadonlyMap<string, string>;
 }
 
-/** The person's answer, and what they answered about: "restart" ends only the work named, "wait" holds one change. */
+/**
+ * The person's answer, and what they answered about: "restart" ends only the work named, "everything" ends whatever
+ * runs, "wait" holds one change.
+ */
 interface RestartChoice {
-  readonly answer: "restart" | "wait";
-  readonly named: ReadonlySet<string>;
+  readonly answer: "restart" | "everything" | "wait";
+  readonly named: ReadonlyMap<string, string>;
   readonly change: string;
 }
 
 interface CodexState {
   readonly deps: CodexSessionDeps;
-  readonly pendingApprovals: Map<string, PendingCodexApproval>;
+  readonly pendingAsks: Map<string, PendingCodexAsk>;
   readonly pendingMcp: Map<string, PendingMcp>;
+  /** The end of what each command printed, running or over, by its step and its task (`codex-command-output.service.ts`). */
+  readonly outputs: Map<string, CommandOutput>;
   readonly sdkManifests: Map<string, SdkMcpManifest>;
   readonly queued: QueuedCodexAction[];
   inFlight?: CodexInFlight | undefined;
@@ -248,8 +245,11 @@ interface CodexState {
   openedMcp: Map<string, string>;
   /** Changes to be answered once Codex has restarted with them. */
   readonly restartWaiters: RestartWaiter[];
-  /** Codex is being restarted with no message in hand; a message that comes waits until that is over. */
-  isRestarting: boolean;
+  /**
+   * Codex is being restarted with no message in hand, and a message that comes waits until that is over; and whether
+   * the person's Stop has ended one that waited, as it ends the one a Codex is started for.
+   */
+  restarting: { isStopTaken: boolean } | undefined;
   restartQuestion: RestartQuestion | undefined;
   restartChoice: RestartChoice | undefined;
   /** The folder Codex works in, which Desktop can move. */
@@ -309,22 +309,19 @@ interface CodexState {
 type CodexLineState = Omit<CodexState, "live">;
 
 export type {
-  CodexAgent,
   CodexAsked,
   CodexClientMethod,
-  CodexCommand,
   CodexConnection,
+  CodexInFlight,
   CodexLineState,
   CodexRoster,
   CodexSessionDeps,
   CodexStartOptions,
   CodexState,
   LiveCodex,
-  PendingCodexApproval,
+  PendingCodexAsk,
   PendingMcp,
   QueuedCodexAction,
   RestartChoice,
-  RestartQuestion,
   StoppedUnrecorded,
-  TerminalEnd,
 };

@@ -107,6 +107,23 @@ test("after draining queued work a stop belongs only to the new turn, not a repl
   expect((await scene.act("drain", { barrier: "handover" })).outcome).toBe("accepted");
   expect(await scene.verify()).toEqual({ ok: true, unchecked: [] });
 });
+test("a question an ACP agent asks can be declined without answers, and then nobody answered it", async () => {
+  const scene = await opened();
+  await scene.act("input", { text: "work" });
+  await scene.read(QUESTION);
+  await scene.refuse("question", scene.prompt);
+  expect((await scene.act("question", { ...scene.prompt, decision: "deny" })).input).toEqual([
+    line({ id: 2, result: { action: "decline" } }),
+  ]);
+  expect(last(scene.facts, "promptSettled")).toEqual({
+    native: "2",
+    call: "question",
+    kind: "question",
+    prompt: scene.prompt.prompt,
+    outcome: "withdrawn",
+  });
+});
+
 test("a replaced ACP launcher loses its tool and its question, and gives back what it never sent", async () => {
   const scene = await opened();
   await scene.act("input", { text: "brief" }, "first");

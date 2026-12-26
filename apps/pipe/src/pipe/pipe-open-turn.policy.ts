@@ -1,3 +1,4 @@
+import { FOLDERS_APPLIED } from "../acp/acp-desktop-commands.policy.ts";
 import { topLevelStringOf } from "./pipe-json-field.policy.ts";
 
 /*
@@ -52,7 +53,7 @@ type SeatLine =
   | DesktopRequest
   | {
       readonly kind: "response";
-      /** Whether the program did what was asked. */
+      /** Whether the program took what was asked. */
       readonly isSuccess?: boolean;
       readonly requestId: string;
       readonly isCancelled?: true;
@@ -132,8 +133,11 @@ function controlLineOf(record: Readonly<Record<string, unknown>>): SeatLine {
     if (response?.subtype === "success" && answer?.cancelled === true) {
       return { kind: "response", requestId, isCancelled: true, withdrawn: stringOf(answer, "message_uuid") };
     }
-    // A folder that is not there (`set_cwd`) is answered success with this status, and the program stays where it was.
-    const isSuccess = response?.subtype === "success" && answer?.status !== "rejected";
+    // A folder that is not there (`set_cwd`) is answered success with this status, and the program stays where it was. A
+    // permissions write whose rules the program does not enforce is answered with an error, and taken all the same.
+    const isSuccess =
+      (response?.subtype === "success" && answer?.status !== "rejected") ||
+      response?.[FOLDERS_APPLIED] === true;
     return { kind: "response", requestId, isSuccess };
   }
   const requestId = stringOf(record, "request_id");

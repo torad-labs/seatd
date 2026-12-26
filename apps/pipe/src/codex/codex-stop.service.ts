@@ -17,13 +17,17 @@ import { stoppedOf } from "./codex-stopped.service.ts";
  * session is in.
  */
 
-/** Takes the next waiting message off the queue, to be recorded as stopped once the restarted Codex is open. */
+/**
+ * Takes the next waiting message off the queue, to be recorded as stopped once the restarted Codex is open. One restart
+ * ends one message so.
+ */
 function stopNextWaiting(state: CodexState): string | undefined {
   const next = state.queued.find((entry) => entry.kind === "user");
   if (next === undefined) {
     return undefined;
   }
   state.queued.splice(state.queued.indexOf(next), 1);
+  state.restarting = { isStopTaken: true };
   state.stoppedUnrecorded.push(stoppedOf(next, false));
   return next.uuid;
 }

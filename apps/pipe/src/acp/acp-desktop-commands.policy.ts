@@ -1,6 +1,6 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
-import { wireObject } from "./acp-json.policy.ts";
+import { recordField, wireObject } from "./acp-json.policy.ts";
 import { type UnservedRequest, unservedAnswerOf } from "./acp-request-decisions.policy.ts";
 
 /*
@@ -11,6 +11,8 @@ import { type UnservedRequest, unservedAnswerOf } from "./acp-request-decisions.
  */
 
 const UNSUPPORTED_CODE = "unsupported_request";
+/** The field of an error answer that says the write it answers was taken, though not all of it is in force. */
+const FOLDERS_APPLIED = "folders_applied";
 
 /** A refusal as Claude Code gives one for a request it does not serve: `unsupported_request`, saying why. */
 function unsupportedReplyOf(requestId: string, error: string): JsonRecord {
@@ -25,6 +27,16 @@ function unsupportedReplyOf(requestId: string, error: string): JsonRecord {
       ]),
     },
   };
+}
+
+/**
+ * The answer to a permissions write whose folders are in force and whose rules are not: an error to Desktop, which takes
+ * a success as its rules holding, and a write taken to the launcher, which keeps it whole for the next program
+ * (`pipe-open-turn.policy.ts`).
+ */
+function foldersAppliedReplyOf(requestId: string, error: string): JsonRecord {
+  const reply = unsupportedReplyOf(requestId, error);
+  return { ...reply, response: { ...recordField(reply, "response"), [FOLDERS_APPLIED]: true } };
 }
 
 /** The answer to a request the table answers at once without serving it: refused with its reason, or done. */
@@ -45,4 +57,11 @@ function brokenLineReplyOf(requestId: string, subtype: string | undefined): Json
   );
 }
 
-export { brokenLineReplyOf, UNSUPPORTED_CODE, unservedReplyOf, unsupportedReplyOf };
+export {
+  brokenLineReplyOf,
+  FOLDERS_APPLIED,
+  foldersAppliedReplyOf,
+  UNSUPPORTED_CODE,
+  unservedReplyOf,
+  unsupportedReplyOf,
+};

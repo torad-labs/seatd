@@ -8,21 +8,17 @@ import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
 import type { CodexAnswer, CodexRpc } from "./codex-connection.types.ts";
-import { JSON_RPC_INTERNAL_ERROR } from "./codex-events.service.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 
 /*
  * Resilience tests for Codex incoming events and controls: `detachDeadCodexSession` always closes the child
  * connection (including on rollout I/O errors during compaction), stale `turn/completed` notifications with a
- * mismatched `turnId` are ignored, `pendingMcp` calls time out instead of wedging Codex, and `turn/interrupt`
- * refusals are logged.
+ * mismatched `turnId` are ignored, and `turn/interrupt` refusals are logged.
  */
 
 const CLOCK_MS = 1_700_000_000_000;
-const FAST_MCP_TIMEOUT_MS = 25;
 const INTERRUPT_REFUSED_CODE = -32_001;
-const MCP_RPC_ID = 7;
 
 interface EventsWorld {
   readonly deps: CodexSessionDeps;
@@ -32,7 +28,6 @@ interface EventsWorld {
 }
 
 function createEventsWorld(options: {
-  readonly mcpTimeoutMs?: number | undefined;
   readonly readRolloutTail?: ((path: string) => Promise<string | undefined>) | undefined;
   start(): CodexRpc | undefined;
 }): EventsWorld {
@@ -71,7 +66,6 @@ function createEventsWorld(options: {
     }),
     openSessionRecord: () => ({ write: () => Promise.resolve(), remove: () => Promise.resolve() }),
     ...(options.readRolloutTail !== undefined && { readRolloutTail: options.readRolloutTail }),
-    mcpTimeoutMs: options.mcpTimeoutMs,
   };
   return {
     deps,
@@ -152,39 +146,6 @@ test("rollout I/O error during compaction detaches the dead session and always c
   await running;
   expect(starts).toBe(2);
   expect(world.emitted.filter((line) => line.type === "result")[1]?.is_error).toBe(false);
-});
-
-test("pendingMcp calls time out with a JSON-RPC error instead of hanging Codex forever", async () => {
-  const codex = createFakeCodex((method) => {
-    if (method === "thread/start") {
-      return { kind: "result", result: { thread: { id: "thread-1" } } };
-    }
-    return { kind: "result", result: {} };
-  });
-  const world = createEventsWorld({
-    mcpTimeoutMs: FAST_MCP_TIMEOUT_MS,
-    start: () => codex.connection,
-  });
-  const stdin = createLineStream();
-  const running = runCodexSession(world.deps, stdin.iterable);
-  stdin.push(controlLine("init-1", { subtype: "initialize", sdkMcpServers: ["ccd_session"] }));
-  await waitUntil(() => world.emitted.some((line) => line.type === "control_response"));
-
-  const reply = await world.forward("ccd_session", {
-    jsonrpc: "2.0",
-    id: MCP_RPC_ID,
-    method: "tools/call",
-    params: {},
-  });
-  stdin.end();
-  await running;
-
-  expect(reply).toMatchObject({
-    jsonrpc: "2.0",
-    id: MCP_RPC_ID,
-    error: { code: JSON_RPC_INTERNAL_ERROR },
-  });
-  expect(world.logs.some((line) => line.includes("ccd_session") && line.includes("timed out"))).toBe(true);
 });
 
 test("a stale completion and a refused interrupt leave the current turn open until its own completion", async () => {

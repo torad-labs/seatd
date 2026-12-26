@@ -435,10 +435,10 @@ before changing the table.
 
 The Codex translator decides the same names in a table of its own
 (`codex-request-decisions.policy.ts`), so a name Desktop gains does not build until both
-translators decide it. A request is served at once (Stop, Send now, withdrawal, tasks, mode,
-usage, version, checkpoints), at once once `initialize` is answered (context, connectors, folders,
-model, effort, settings), in its place in the queue (`initialize`, rename) or by the drain; anything
-else is refused
+translators decide it. A request is served at once (Stop, Send now, withdrawal, tasks and their
+output, mode, usage, version, checkpoints), at once once `initialize` is answered (context, connectors,
+folders, model, effort, settings), in its place in the queue (`initialize`, rename) or by the drain;
+anything else is refused
 at once or answered done. Codex runs one message at a time, so a message sent during a turn waits
 for that turn; a request waits only when it is queued, and then holds the messages sent after it
 until it is answered. Send now, and a message sent at priority "now", is decided by
@@ -446,21 +446,34 @@ until it is answered. Send now, and a message sent at priority "now", is decided
 moment before the message starts, a turn running, the ended turn being
 recorded, Codex restarting with a message waiting, idle with or without waiting work) and where the
 message stands (being given, next,
-behind messages only, behind a request, unknown). It is answered `applied` only when the message
-becomes the next one Codex is given; a running turn is stopped for it, and a message still being
-prepared is stopped as soon as Codex names its own turn. A message that would
-still follow another message is answered `too_late`, keeps its place and stops nothing. Stop is
+behind messages only, behind a request, unknown). Any message still waiting is answered `applied` and
+becomes the next one Codex is given; requests sent before it move up with it, so they are still served
+first and in their order. A running turn is stopped for it, and a message still being
+prepared is stopped as soon as Codex names its own turn. Only a message that is no longer waiting is
+answered `too_late`, and nothing is stopped. Stop is
 decided by the same phases (`codex-stop.policy.ts`): a running turn is stopped, and ends as Claude
 Code ends a stopped turn (`acp-stop-reason.policy.ts`): an `error_during_execution` result with
 `errors` starting `[ede_diagnostic]`, `terminal_reason` `aborted_tools` or `aborted_streaming`, and stop
 reason `cancelled`. A message being prepared (Codex starting, the moment before its
 turn) is answered cancelled at once and is never given to Codex as a turn; while Codex is restarted
-between turns, so is the next message waiting. Codex receives history and new input in one visible,
+between turns, so is the next message waiting. Either way Stop pressed again before Codex is open ends
+no other message. Codex receives history and new input in one visible,
 interruptible turn.
 After the history, the next turn carries any stopped message, marked `[Request interrupted by
 user]` as Claude Code marks one, so Codex's conversation holds what Desktop shows. With nothing
 running Stop changes nothing. Until the stop a Send now owes is sent, which is once Codex names the
-turn, withdrawing the message it was pressed for takes it back. The ast-grep rule
+turn, withdrawing the message it was pressed for takes it back. A message being prepared can be withdrawn too
+until Desktop is told it started, while Codex is started for it as while the one before is ended: it is never
+given to Codex, and the next one waiting is.
+
+Stopping one task ends that command's terminal and leaves the turn running, in the turn it runs in as
+after it (`codex-background.service.ts`); a second stop of it waits for the first and gets the same answer. The
+stop goes to the thread that runs the command, which is a subagent's for a subagent's command. The row ends as
+stopped only once the command's processes were seen gone, whatever Codex reports meanwhile. A
+step Codex runs that has no terminal of its own stops only with its turn, so the person is asked whether to stop
+that turn, the session's own or the subagent's that runs the step (`codex-stop-step.service.ts`). A command's
+output is kept as Codex prints it, its last 8 KiB, and Desktop can read it while the command runs and
+once it is over, also after Codex was restarted (`codex-command-output.service.ts`). The ast-grep rule
 `codex-requests-by-table` refuses the word `subtype` in code anywhere in `apps/pipe/src/codex/`
 except in `codexRequestNameOf` and the check of Desktop's answers to the session's own questions.
 
@@ -479,12 +492,19 @@ restarted during a turn: the change is answered at once, `mcp_status` shows the 
 new Codex is opened only once the old one has gone, and a command left running, or a subagent
 still working, would end with it. Then the change waits for them to end, and the person is asked,
 as an `AskUserQuestion` that names them, whether to end them and restart now. "Restart now" ends
-only what the question named: if Codex runs something else by then, the person is asked again.
-"Wait" holds for that change, and a later one asks again. Ending goes in rounds
-(`codex-restart-end.service.ts`): the working subagents are interrupted first, as each could start
-another command, then the commands are ended, and one that started meanwhile takes another round, up
-to a fixed number. A command not seen to end is told to the person, in its task's row or as a
-warning. An approval still open is declined and its card withdrawn, as its Codex is gone. A change
+only what the question named: if Codex runs something else by then, a subagent's next task included, the
+person is asked again. A subagent Codex spawned counts as working before its first turn starts, until Codex says it was ended.
+"Wait" holds for that change, and a later one asks again. To end the work
+(`codex-restart-end.service.ts`), the working subagents are interrupted first, as each could start
+another command, then the commands are ended. What runs is looked at again after each wait, the last
+time in the same step that closes Codex: with anything running that the question did not name, that
+goes on, Codex is kept and the person is asked again. Subagents that go on starting work would have
+them asked for ever, so the third choice, "End everything", is for whatever Codex runs, also what it
+starts meanwhile, which takes another round, up to a fixed number. A command not
+seen to end, also because Codex went before it answered, is told to the person, in its task's row or
+as a warning. A command or a subagent already being stopped is stopped once, for the person's Stop and the
+restart alike. Whatever the Codex being ended or its subagents still ask is answered to it as unanswered
+and its card withdrawn, and their calls on Desktop's servers are cancelled, each once. A change
 that can be made at once is answered when the new Codex is open, or with why it could not be; one
 that a message or the end of Desktop's input overtakes is answered then, as held. The open question
 is withdrawn when Desktop closes its input.
@@ -511,9 +531,31 @@ or expired. Both translators settle from that outcome. For `agy`, `acp-card-sett
 the one settlement: Desktop's answer (`answerCard`) or the translator's own closure (`withdrawCard`)
 takes the card out through `closeCard` before anything is written, so a late or repeated answer
 settles nothing. A card the translator asks on its own, for a call of a Desktop tool that reached the
-bridge with no leave waiting, goes through one helper, `acp-own-card.service.ts`. Codex settles in `settleApproval` (`codex-events.service.ts`): only an
+bridge with no leave waiting, goes through one helper, `acp-own-card.service.ts`. Codex settles in
+`settleAsk` (`codex-asks.service.ts`): only an
 approval of the exact call shown is accepted, answered to the Codex that asked. Codex cannot run
 edited input, so an edited approval is declined.
+
+Whatever Codex asks the person goes to Desktop, and `codex-asks.policy.ts` says how each kind is shown and how
+its answer reads to Codex (`codex-questions.policy.ts` for its own questions). Leave for a command, a file change,
+more access or a connector's tool call follows the permission mode, also once Desktop has closed its input, when only
+what still needs the person goes unanswered. A connector's call is shown with what it was given, since a subagent's
+after the turn is drawn nowhere else. A question from Codex or from a connector, and a connector's sign-in link, is put to the
+person in every mode, since no mode can answer it. Codex's choices are a question card; a question to be
+answered in words, one for a secret, or more questions than a card holds are a form, and what is typed there is
+drawn nowhere. The form names the fields that hold a secret, and the journal and ledger of a driven seat keep
+`[secret]` in place of what such a form is answered, with no digest of it (`action-record.service.ts`). A note beside a choice reaches Codex apart from the choice. When Codex goes on without the answer, or the turn that asked ends, the question is taken
+back and a late answer does nothing. What a subagent asks names it (`agent_id`) and stays open when the session's
+turn ends or is stopped, since the subagent goes on; Codex says when it no longer waits. What a connector asks
+between turns belongs to no turn, and stays open the same way. The session's own
+questions, whether to stop a turn and whether to restart Codex, are asked the same way
+(`codex-own-questions.policy.ts`); both can be open at once, and each answer is for the question it names.
+
+Desktop's own servers may be asking the person too, so Codex's calls on them have no time limit: Codex is
+started with one of a year for those servers alone, and the session sets none. When Codex gives a call up (it says so,
+hangs up or dies), Desktop is told that the call is cancelled. Stopping a turn cancels only the calls Codex then
+drops, and a subagent's goes on. Each of Codex's connections is an MCP session of its own on the bridge, so the call
+Codex names is told from one numbered alike on another connection.
 
 For `apply_flag_settings`, a `permissions` write is Desktop's whole permission scope and replaces
 the one before (`acp-permission-scope.policy.ts`). It may hold `allow`, `deny`, `ask` and
@@ -564,7 +606,10 @@ it. Codex enforces no permission rule, so of a permission write it takes the fol
 come with them (`applyCodexPermissions`). `allow` rules alone are answered as success: without them
 Codex only asks more. A write with a `deny` or `ask` rule is answered with an error that names those
 kinds as not in force and says the folders were applied, because Desktop takes a success as its deny
-rules holding, and on an error leaves a mode that asks nothing.
+rules holding, and on an error leaves a mode that asks nothing. That answer also carries
+`folders_applied`, by which the launcher knows the write was taken: it keeps the write whole, rules
+included, for the program that comes next. The launcher goes by the program's answer to each write, not
+by its own reading of the rules.
 
 The bridge does not turn a suggestion into a saved rule or a standing grant for a single approval.
 

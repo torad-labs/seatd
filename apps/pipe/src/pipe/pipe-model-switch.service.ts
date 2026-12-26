@@ -182,8 +182,12 @@ function relayOptionsOf(state: SwitchState): RelayOptions {
       decideAnswered(state, line) ?? decideControl(state, line),
     onError: state.deps.err,
     isInitLine: isInitializeControlLine,
-    replayStateKeysOf: (line: string) =>
-      replayedStateKeysOf(line, state.activeSwitch !== undefined, state.deps.env.HOME),
+    replayStateKeysOf: (line: string): readonly string[] => {
+      if (state.openTurn === undefined && state.activeSwitch !== undefined) {
+        return replayedStateKeysOf(line, { home: state.deps.env.HOME });
+      }
+      return replayedStateKeysOf(line);
+    },
     prepareReplayLine: (line: string): string => prepareReplayLine(state, line),
     onRemembered: (key: string, line: string): void => {
       if (key === PERMISSIONS_KEY) {

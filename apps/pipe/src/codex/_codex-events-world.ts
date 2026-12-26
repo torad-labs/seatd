@@ -1,6 +1,6 @@
 import { controlLine, createLineStream, type LineStream } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import type { JsonRecord } from "../acp/acp.types.ts";
+import type { JsonRecord, SdkBridgeOptions } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
@@ -20,6 +20,8 @@ interface CodexEventsWorld {
   readonly running: Promise<void>;
   /** The Codex app-servers started so far, in order. */
   readonly started: FakeRpc[];
+  /** Codex calling one of Desktop's own servers over the bridge the session opened for it. */
+  forward: SdkBridgeOptions["forward"];
   /** Releases a rollout read the session is waiting on, with the tail it reads. */
   releaseRolloutRead(tail: string): void;
 }
@@ -31,6 +33,7 @@ function codexDeps(
     readonly started: FakeRpc[];
     readonly rollout: Promise<string>;
     readonly logs: string[];
+    onBridge(bridge: SdkBridgeOptions): void;
   },
 ): CodexSessionDeps {
   let seq = 0;
@@ -57,8 +60,14 @@ function codexDeps(
       }
       return Promise.resolve({ connection: next?.connection, reason: "no more Codex servers in this test" });
     },
-    startSdkBridge: () =>
-      Promise.resolve({ urlPrefix: "http://127.0.0.1:1/mcp", token: "t", close: (): void => undefined }),
+    startSdkBridge: (bridge: SdkBridgeOptions): ReturnType<CodexSessionDeps["startSdkBridge"]> => {
+      options.onBridge(bridge);
+      return Promise.resolve({
+        urlPrefix: "http://127.0.0.1:1/mcp",
+        token: "t",
+        close: (): void => undefined,
+      });
+    },
     openTranscript: () => ({
       readExisting: () => Promise.resolve(undefined),
       appendLine: (): Promise<void> => Promise.resolve(),
@@ -68,20 +77,32 @@ function codexDeps(
   };
 }
 
-/** A Codex session that has answered `initialize`, with `servers` to start in order. */
-async function openCodexWorld(servers: readonly FakeRpc[]): Promise<CodexEventsWorld> {
+/** A Codex session that has answered `initialize`, with `servers` to start in order and `desktopServers` of Desktop's. */
+async function openCodexWorld(
+  servers: readonly FakeRpc[],
+  desktopServers: readonly string[] = [],
+): Promise<CodexEventsWorld> {
   const emitted: JsonRecord[] = [];
   const started: FakeRpc[] = [];
   const logs: string[] = [];
+  const bridged = Promise.withResolvers<SdkBridgeOptions>();
   const rollout = Promise.withResolvers<string>();
   const stdin = createLineStream();
   const running = runCodexSession(
-    codexDeps(emitted, { servers, started, rollout: rollout.promise, logs }),
+    codexDeps(emitted, { servers, started, rollout: rollout.promise, logs, onBridge: bridged.resolve }),
     stdin.iterable,
   );
-  stdin.push(controlLine("init-1", { subtype: "initialize" }));
+  stdin.push(controlLine("init-1", { subtype: "initialize", sdkMcpServers: desktopServers }));
   await waitUntil(() => emitted.some((line) => line.type === "control_response"), "initialize answered");
-  return { emitted, logs, stdin, running, started, releaseRolloutRead: rollout.resolve };
+  return {
+    emitted,
+    logs,
+    stdin,
+    running,
+    started,
+    forward: async (...call) => await (await bridged.promise).forward(...call),
+    releaseRolloutRead: rollout.resolve,
+  };
 }
 
 function userLine(uuid: string, content: string): JsonRecord {

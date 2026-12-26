@@ -12,9 +12,11 @@ import {
   reconcile,
   recoveredLedger,
   replaceGeneration,
+  resumed,
   retire,
 } from "./action-ledger.machine.ts";
 import { selectAction } from "./action-queue.machine.ts";
+import { admittedIn, markOf, recorded } from "./action-record.service.ts";
 import type { ActionDriver, ActionPorts, ActionReply, DaemonBridge } from "./action-server.port.ts";
 import { configKey, configuration } from "./config-tickets.machine.ts";
 import { inspectDrain } from "./drain-barriers.service.ts";
@@ -57,7 +59,7 @@ class ActionServer {
     this.#authority = claim(pipe, { sender: owner, token: this.#ownerToken });
     this.#isReady = launch.status === "ready";
     // Claim the next durable revision before resuming any unactuated rows.
-    this.#commit({ ...replaceGeneration(this.#ledger, pipe) });
+    this.#commit(resumed(this.#ledger, pipe));
     this.#pump();
   }
   get hasQueuedActions(): boolean {
@@ -198,7 +200,7 @@ class ActionServer {
     });
     const result = admit(this.#ledger, {
       action,
-      fingerprint: fingerprint(action),
+      ...markOf(this.#ledger, action, this.#ports.driver),
       refusal,
       grant,
       retirement: this.#retirement,
@@ -222,15 +224,11 @@ class ActionServer {
     }
     const previous = this.#ledger.seq;
     try {
-      this.#ports.journal.commit(this.#revision, next);
+      this.#ports.journal.commit(this.#revision, recorded(next));
       this.#revision += 1;
       this.#ledger = next;
       for (const row of next.rows.filter((candidate) => candidate.receipt.seq > previous)) {
-        let admitted: PipeAction | undefined;
-        if (row.admission === row.receipt.seq) {
-          admitted = structuredClone(row.action);
-        }
-        this.#ports.publish(structuredClone(row.receipt), admitted);
+        this.#ports.publish(structuredClone(row.receipt), admittedIn(row));
       }
     } catch (error) {
       this.#lifetime.abort(error);
