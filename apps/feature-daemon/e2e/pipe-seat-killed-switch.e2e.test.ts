@@ -70,8 +70,16 @@ async function switching(): Promise<Switching> {
   // Found by their command lines: a program ended as it starts never gets to note its own pid.
   const running = async (): Promise<readonly number[]> => {
     const first = Bun.file(`${place.home}/pid`);
-    const found = await Bun.$`pgrep -f -- ${next}`.nothrow().text();
-    return [await first.text(), ...found.split("\n")].filter(Boolean).map(Number).filter(isAlive);
+    let noted = "";
+    if (await first.exists()) {
+      noted = await first.text();
+    }
+    const found = await Bun.$`pgrep -f -- ${next}`.nothrow().quiet();
+    // 1 is pgrep's answer that none matched; anything above it is a search that failed.
+    if (found.exitCode > 1) {
+      throw new Error(`pgrep exited ${String(found.exitCode)}: ${found.stderr.toString()}`);
+    }
+    return [noted, ...found.text().split("\n")].filter(Boolean).map(Number).filter(isAlive);
   };
   cleanups.add(async () => {
     for (const pid of await running()) {
