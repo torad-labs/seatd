@@ -766,8 +766,8 @@ receipt field or host annotation kind, an exact scalar mapping and units. For ex
 ```
 
 Use a verified application receipt, not inferred output. For a receipt channel the host
-annotates the same operation and input version with key equal to the application identifier,
-kind `assignment` in this example, and fields `id`, `actor`, `role` and `checkpoint`.
+annotates the same operation and input version with key `app:` followed by the lowercase SHA-256 hex digest of the UTF-8 JSON string encoding of the application identifier,
+with kind `assignment` in this example, and fields `id`, `actor`, `role` and `checkpoint`.
 For a delayed report, set source to `annotation`, declare a distinct kind and grant
 `annotation.fields.NAME`. Use the same key for that report and its decision.
 A host annotation is an attestation by the host, not a credential passed by the program.
@@ -785,3 +785,9 @@ the subscriber, to deduplicate deliveries. A disputed label does not count as a 
 Readiness belongs to this evidence objective. A required allocation waits for its decision;
 the work and other subscribers do not. Missing evidence is not a verdict. Revoking the
 subscription stops delivery without deleting the evidence or repeating an operation.
+
+The first host approval pins the channel meaning for the run, including the mapping, units
+and recipient contract. Give a new interpretation a different channel ID. A revision may
+change its delivery or readiness requirements, not revalue the same channel. Allocation
+pages replace operation addresses with SHA-256 digests unless `operation` is explicitly granted.
+The receipt-derived subject in those pages is the exact key to use for its decision annotation.

@@ -83,11 +83,7 @@ function credit(
 
 function address(receipt: Receipt, rule: SignalRule, key: string): Subject {
   const { operation, inputVersion } = receipt.request;
-  let subject = key;
-  if (rule.source === "receipt") {
-    // Application identifiers are not themselves a granted receipt field.
-    subject = Bun.CryptoHasher.hash("sha256", key, "hex");
-  }
+  const subject = key;
   return { rule: rule.id, operation, version: inputVersion, subject, units: rule.units };
 }
 

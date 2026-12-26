@@ -40,6 +40,7 @@ const profile: JsonObject & { id: string } = {
   revision: 1,
   reader: "auditor",
   fields: [
+    "operation",
     "annotation.fields.present",
     "annotation.fields.id",
     "annotation.fields.actor",
@@ -53,8 +54,7 @@ const profile: JsonObject & { id: string } = {
 const { id: subscriber }: typeof profile = profile;
 const read: JsonObject = { action: "allocations", id, subscriber, revision: 1, after: 0, limit: 32 };
 const subscribe: JsonObject = { action: "subscribe", id, profile };
-
-function start(store: WorkflowStore): string {
+function start(store: WorkflowStore, application = "lot"): string {
   const journal = reactions(store);
   const binding = { launch: id, realm: { run: id, id, revision: 1 }, child: id, generation: 1 };
   journal.admit(
@@ -66,7 +66,7 @@ function start(store: WorkflowStore): string {
     throw new Error("Missing inspection request");
   }
   journal.commit(id, 1, { input: { kind: "dispatch", binding }, at: 2 });
-  const receipt = { request, application: "lot", outcome: "check.passed" };
+  const receipt = { request, application, outcome: "check.passed" };
   journal.commit(id, 2, { input: { kind: "receipt", receipt }, at: 3 });
   return request.operation;
 }
@@ -79,9 +79,7 @@ function note(
 ): JsonObject {
   return { action: "annotate", id, record: { key, version, operation, kind, fields } };
 }
-
 type Page = ReturnType<Allocations["page"]>;
-
 function page(taps: Taps, options: JsonObject = {}): Page {
   const result = taps.submit({ ...read, ...options }, "auditor");
   return JSON.parse(JSON.stringify(result));
@@ -128,6 +126,10 @@ test("independent readers share one award identity and cannot rescore the same c
   taps.submit(subscribe, "host");
   taps.submit(note(operation, "assignment", recipient), "host");
   taps.submit(note(operation, "stock", { present: true }), "host");
+  const changed = { ...signal, values: [{ when: true, label: "available", value: 9 }] };
+  const conflict = { ...subscribe, profile: { ...profile, revision: 2, signals: [changed] } };
+  expect(() => taps.submit(conflict, "host")).toThrow("Conflicting signal");
+  expect(() => page(taps, { revision: 2 })).toThrow();
   const first = page(taps, { limit: 1 });
   expect(first).toMatchObject({ through: 1, head: 2, changes: [{ kind: "label" }] });
   const next = page(taps, { after: first.through });
@@ -135,12 +137,6 @@ test("independent readers share one award identity and cannot rescore the same c
   const other = { ...profile, id: "another" };
   taps.submit({ ...subscribe, profile: other }, "host");
   expect(page(taps, { subscriber: other.id }).changes).toEqual([...first.changes, ...next.changes]);
-  const changed = { ...signal, values: [{ when: true, label: "available", value: 9 }] };
-  taps.submit({ ...subscribe, profile: { ...profile, revision: 2, signals: [changed] } }, "host");
-  expect(page(taps, { revision: 2 })).toMatchObject({
-    ready: false,
-    changes: [{ kind: "label" }, { kind: "exclusion", reason: "conflicting-award" }],
-  });
 });
 
 test("disputed evidence retracts both label and award once across reopening", () => {
@@ -184,7 +180,9 @@ test("disputed evidence retracts both label and award once across reopening", ()
 
 test("a receipt remains labelled when its recipient is disputed or not eligible", () => {
   using store = new WorkflowStore(":memory:");
-  const operation = start(store);
+  const application = "lot/17";
+  const operation = start(store, application);
+  const key = `app:${Bun.CryptoHasher.hash("sha256", JSON.stringify(application), "hex")}`;
   const taps = new Taps(store);
   const receipt = {
     id: "done",
@@ -197,13 +195,13 @@ test("a receipt remains labelled when its recipient is disputed or not eligible"
     required: true,
   };
   taps.submit({ ...subscribe, profile: { ...profile, signals: [receipt] } }, "host");
-  taps.submit(note(operation, "assignment", { ...recipient, checkpoint: "r2" }), "host");
+  taps.submit(note(operation, "assignment", { ...recipient, checkpoint: "r2" }, { key }), "host");
   const first = page(taps);
   expect(first).toMatchObject({
     ready: false,
     changes: [{ kind: "label" }, { kind: "exclusion", reason: "ineligible-decision" }],
   });
-  taps.submit(note(operation, "assignment", recipient), "host");
+  taps.submit(note(operation, "assignment", recipient, { key }), "host");
   expect(page(taps, { after: first.through })).toMatchObject({
     ready: false,
     changes: [
@@ -290,9 +288,12 @@ test("unsupported optional fields report a gap without manufacturing a negative 
     values: [{ when: false, label: "absent" }],
   };
   taps.submit({ ...subscribe, profile: { ...profile, fields: [field], signals: [quality] } }, "host");
-  expect(page(taps)).toMatchObject({
+  const result = page(taps);
+  const opaque = Bun.CryptoHasher.hash("sha256", operation, "hex");
+  expect(result.changes[0]?.operation).toBe(opaque);
+  expect(result).toMatchObject({
     ready: true,
-    gaps: [{ operation, reason: "unsupported-evidence" }],
+    gaps: [{ operation: opaque, reason: "unsupported-evidence" }],
     changes: [{ kind: "exclusion", reason: "unsupported-evidence" }],
   });
 });

@@ -50,8 +50,9 @@ function subject(rule: SignalRule, receipt: Receipt, note?: Note): string | unde
     return undefined;
   }
   if (rule.source === "receipt") {
-    if (!note || (note.kind === rule.decision?.kind && note.key === receipt.application)) {
-      return receipt.application;
+    const key = `app:${Bun.CryptoHasher.hash("sha256", JSON.stringify(receipt.application), "hex")}`;
+    if (!note || (note.kind === rule.decision?.kind && note.key === key)) {
+      return key;
     }
   } else if (note && (note.kind === rule.kind || note.kind === rule.decision?.kind)) {
     return note.key;
@@ -154,6 +155,17 @@ function missing(db: Database, view: number, limit: number): Gap[] {
   return gaps;
 }
 
+function projectOperations(grant: TapProfile, page: Page): Page {
+  if (!grant.fields.includes("operation")) {
+    for (const entry of [...page.gaps, ...page.changes]) {
+      if (entry.operation !== undefined) {
+        entry.operation = Bun.CryptoHasher.hash("sha256", entry.operation, "hex");
+      }
+    }
+  }
+  return page;
+}
+
 class Allocations {
   private readonly db: Database;
 
@@ -204,7 +216,7 @@ class Allocations {
       )
       .all(view, start, through);
     const changes = rows.map(({ cursor, sign, record }) => ({ cursor, sign, ...JSON.parse(record) }));
-    return { through, head, changes, ready, gaps };
+    return projectOperations(grant, { through, head, changes, ready, gaps });
   }
 }
 

@@ -24,6 +24,7 @@ const PROFILE: TapProfile = {
   retention: 64,
   fields: [
     FIT,
+    "operation",
     "annotation.fields.id",
     "annotation.fields.actor",
     "annotation.fields.role",

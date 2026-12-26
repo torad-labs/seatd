@@ -6,6 +6,9 @@ import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 const MAX_PAGE = 64;
 const schema = `
+  CREATE TABLE IF NOT EXISTS signal_contracts(
+    run TEXT NOT NULL REFERENCES reaction_runs(run) ON DELETE CASCADE,
+    channel TEXT NOT NULL, definition TEXT NOT NULL, PRIMARY KEY(run,channel));
   CREATE TABLE IF NOT EXISTS tap_grants(
     run TEXT NOT NULL REFERENCES reaction_runs(run) ON DELETE CASCADE,
     subscriber TEXT NOT NULL, revision INTEGER NOT NULL, profile TEXT NOT NULL,
@@ -78,6 +81,23 @@ class Taps {
       .get(...address);
   }
 
+  // Reading order cannot decide which rule owns the meaning of a channel.
+  private pin(run: string, grant: TapProfile): void {
+    for (const rule of grant.signals ?? []) {
+      const { required: _obligation, values, ...contract } = rule;
+      const mapping = values.map((value) => JSON.stringify(value)).toSorted();
+      const definition = JSON.stringify({ ...contract, mapping });
+      this.db.run("INSERT OR IGNORE INTO signal_contracts VALUES (?,?,?)", [run, rule.id, definition]);
+      if (
+        !this.db
+          .query("SELECT 1 FROM signal_contracts WHERE run=? AND channel=? AND definition=?")
+          .get(run, rule.id, definition)
+      ) {
+        throw new Error("Conflicting signal channel; use a new channel identity");
+      }
+    }
+  }
+
   private install(run: string, grant: TapProfile): void {
     const address: Address = [run, grant.id, grant.revision];
     const wire = JSON.stringify(grant);
@@ -91,6 +111,7 @@ class Taps {
     if (this.db.query("SELECT 1 FROM tap_grants WHERE run=? LIMIT 1 OFFSET 63").get(run)) {
       throw new Error("Observation profile limit reached");
     }
+    this.pin(run, grant);
     this.db.run("INSERT INTO tap_grants(run,subscriber,revision,profile) VALUES (?,?,?,?)", [
       ...address,
       wire,
