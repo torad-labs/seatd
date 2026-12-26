@@ -28,7 +28,7 @@ const WORDS_LIMIT = 4096;
 const LOOK_MS = 500;
 const PATH_VARIABLE = "PATH";
 /** The first word of a media type's kind, as in `application/pdf` or `image/svg+xml`: all of it a path may take. */
-const MEDIA_KIND = /\/(?<kind>[a-z0-9]+)/u;
+const MEDIA_KIND = /^[a-z]+\/(?<kind>[a-z0-9]+)/u;
 
 interface AgyConnectionOptions {
   readonly binary: string;

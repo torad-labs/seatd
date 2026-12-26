@@ -1,3 +1,4 @@
+import { folderFrom } from "./acp-permission-rule.policy.ts";
 import { folderPlacesOf } from "./acp-permission-rules.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { AgySettings } from "./agy-connection.types.ts";
@@ -7,9 +8,13 @@ import type { AgySettings } from "./agy-connection.types.ts";
  * bound to its real place once: a link moved later grants nothing.
  */
 
+/** The folders it was launched with, which a relative one names from the folder it was launched in. */
+function launchFoldersOf({ launch, cwd }: AcpSessionState["deps"]): readonly string[] {
+  return launch.addDirs.map((folder) => folderFrom(cwd, folder));
+}
+
 function givenPlacesOf(state: AcpSessionState): readonly string[] {
-  const { launch, realPlaceOf } = state.deps;
-  state.places.given ??= folderPlacesOf(launch.addDirs, realPlaceOf);
+  state.places.given ??= folderPlacesOf(launchFoldersOf(state.deps), state.deps.realPlaceOf);
   return state.places.given;
 }
 
@@ -42,7 +47,7 @@ function moveWorkPlace(state: AcpSessionState, folder: string): void {
 
 /** The folders beside the one the session works in, as they were given. */
 function givenFoldersOf(state: AcpSessionState): readonly string[] {
-  return [...state.deps.launch.addDirs, ...state.addedFolders];
+  return [...launchFoldersOf(state.deps), ...state.addedFolders];
 }
 
 /** What `agy` takes only as it starts, besides the model and the effort. */

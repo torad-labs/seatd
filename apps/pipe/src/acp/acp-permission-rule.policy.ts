@@ -56,6 +56,14 @@ function normalPathOf(path: string): string {
   return `/${parts.join("/")}`;
 }
 
+/** The folder a person names from where they work: a relative one is within `cwd`. */
+function folderFrom(cwd: string, folder: string): string {
+  if (folder.startsWith("/")) {
+    return normalPathOf(folder);
+  }
+  return normalPathOf(`${cwd}/${folder}`);
+}
+
 /** An absolute path from a rule's or a grant's own spelling: `//abs`, `~/in-home` or, for a grant, `/abs`. */
 function absoluteOf(
   text: string,
@@ -198,6 +206,7 @@ export {
   CONTROL_CHARACTER,
   EDIT_FAMILY,
   EVERY_TOOL,
+  folderFrom,
   folderOf,
   normalPathOf,
   READ_FAMILY,

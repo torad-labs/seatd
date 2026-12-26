@@ -5,7 +5,7 @@ import { controlError } from "../acp/acp-control-frames.policy.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
 import { translatorInput } from "../acp/acp-input-admission.service.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
-import { normalPathOf } from "../acp/acp-permission-rule.policy.ts";
+import { folderFrom } from "../acp/acp-permission-rule.policy.ts";
 import { messageTextOf } from "../acp/acp-transcript.policy.ts";
 import type { CodexSessionDeps, CodexState, QueuedCodexAction } from "./codex.types.ts";
 import { tellCodexCommandLifecycle } from "./codex-command-lifecycle.service.ts";
@@ -110,12 +110,7 @@ async function runNextCodexAction(state: CodexState): Promise<void> {
 
 /** The folders the session was started with besides its own (`--add-dir`); a relative one is within its own. */
 function addedFoldersOf({ cwd, launch }: CodexSessionDeps): readonly string[] {
-  return launch.addDirs.map((folder) => {
-    if (folder.startsWith("/")) {
-      return normalPathOf(folder);
-    }
-    return normalPathOf(`${cwd}/${folder}`);
-  });
+  return launch.addDirs.map((folder) => folderFrom(cwd, folder));
 }
 
 function createCodexState(deps: CodexSessionDeps): CodexState {

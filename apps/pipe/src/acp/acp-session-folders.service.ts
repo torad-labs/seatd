@@ -101,6 +101,9 @@ async function moveTo(state: AcpSessionState, path: string, request: JsonRecord)
     return { status: "needs_trust", directory: folder };
   }
   await untilNoOpen(state);
+  if (state.isClosed) {
+    throw new Error(CLOSED_BEFORE_ANSWER);
+  }
   const sessionId = state.live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId;
   workFolders.moveSession(sessionId, folder);
   moveWorkPlace(state, folder);
