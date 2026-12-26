@@ -6,11 +6,12 @@ import { startConfinedOs } from "./confined-os.adapter.ts";
 import type { IsolateLive } from "./lifetime.types.ts";
 import type { Checker } from "./reactions.service.ts";
 import type { Binding, Receipt, Request } from "./reactions.types.ts";
-import { digest, isStateFieldValue } from "./values.policy.ts";
+import { digest, isSafeFieldKey, isStateFieldValue } from "./values.policy.ts";
 
 const MAX_PREVIEW_BYTES = 2048;
 const GRANT_KEY_LENGTH = 32;
 const activeGrantKeys = new Map<string, Set<string>>();
+const revokedScopes = new Set<string>();
 
 function trackGrantKey(scopeKey: string, grantKey: string): void {
   let keys = activeGrantKeys.get(scopeKey);
@@ -23,6 +24,7 @@ function trackGrantKey(scopeKey: string, grantKey: string): void {
 
 /** Revokes all active per-(epoch, operation) K3 broker grants issued under `scopeKey`. */
 function revokeIsolateScope(scopeKey: string, broker: Broker): void {
+  revokedScopes.add(scopeKey);
   const keys = activeGrantKeys.get(scopeKey);
   if (keys !== undefined) {
     activeGrantKeys.delete(scopeKey);
@@ -53,7 +55,7 @@ function parseJsonArtifactFields(artifact: { readonly kind: string; readonly con
     return {};
   }
   let outcome: string | undefined;
-  if (typeof parsed.outcome === "string" && parsed.outcome.length > 0) {
+  if (typeof parsed.outcome === "string" && isSafeFieldKey(parsed.outcome)) {
     ({ outcome } = parsed);
   }
   let source = parsed;
@@ -62,7 +64,7 @@ function parseJsonArtifactFields(artifact: { readonly kind: string; readonly con
   }
   const extra: Record<string, Fields[string]> = {};
   for (const [key, value] of Object.entries(source)) {
-    if (isStateFieldValue(value)) {
+    if (isSafeFieldKey(key) && isStateFieldValue(value)) {
       extra[key] = value;
     }
   }
@@ -114,6 +116,9 @@ async function runIsolatedRequest(
     receipts.set(request.operation, receipt);
     return receipt;
   }
+  if (signal.aborted || revokedScopes.has(live.launchKey)) {
+    return undefined;
+  }
   const grantKey = digest([live.launchKey, String(live.epoch), opId]).slice(0, GRANT_KEY_LENGTH);
   trackGrantKey(live.launchKey, grantKey);
   const session = await startConfinedOs(broker, {
@@ -136,6 +141,11 @@ async function runIsolatedRequest(
   const onAbort = (): void => session.revoke();
   signal.addEventListener("abort", onAbort, { once: true });
   try {
+    if (signal.aborted || revokedScopes.has(live.launchKey)) {
+      session.revoke();
+      await session.done;
+      return undefined;
+    }
     const result = await session.done;
     if (result.artifact === undefined) {
       return undefined;
@@ -159,7 +169,11 @@ function isolateChecker(options: IsolateCheckerOptions): Checker {
 
   return {
     current(): Binding | undefined {
-      if (signal.aborted || broker.boundStatus(live.launchKey)?.isRevoked === true) {
+      if (
+        signal.aborted ||
+        revokedScopes.has(live.launchKey) ||
+        broker.boundStatus(live.launchKey)?.isRevoked === true
+      ) {
         return undefined;
       }
       return live.binding;

@@ -63,7 +63,7 @@ export default program({
       request("draft", { topic: "topic" }),
     ),
     on({ id: "review", when: "draft.done" }, ({ request }) =>
-      request("review", { draft: "draft" }),
+      request("astra.review", { draft: "draft" }),
     ),
     on({ id: "after-review", when: "review.done" }, ({ choose, request }) =>
       choose("hasFindings", {

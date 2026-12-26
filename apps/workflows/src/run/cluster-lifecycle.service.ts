@@ -104,6 +104,14 @@ async function retireOneCapability(
   if (cap.endpoint.confinement?.provider === "wasm-v1") {
     ctx.broker.revoke(capLaunchKey(row.key, cap.id));
   }
+  const leaseLimit = { deadline: Date.now() + cap.endpoint.cleanupMs, signal: ctx.signal };
+  if (lease !== undefined) {
+    await releaseExclusiveLease(ctx.root, lease, {
+      shouldReset: false,
+      isClean,
+      limit: leaseLimit,
+    });
+  }
   let retireFailure: unknown;
   try {
     if (cap.kind === "terminal") {
@@ -119,11 +127,11 @@ async function retireOneCapability(
   } catch (error) {
     retireFailure = error;
   }
-  if (lease !== undefined) {
+  if (lease !== undefined && isClean && retireFailure === undefined) {
     await releaseExclusiveLease(ctx.root, lease, {
       shouldReset: true,
-      isClean: isClean && retireFailure === undefined,
-      limit: { deadline: Date.now() + cap.endpoint.cleanupMs, signal: ctx.signal },
+      isClean: true,
+      limit: leaseLimit,
     });
   }
   if (retireFailure !== undefined) {

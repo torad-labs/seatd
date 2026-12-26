@@ -5,6 +5,7 @@ import type {
   Route,
   ServiceCapability,
 } from "@seatd/workflow/program";
+import { findSealedActionCollision } from "./boundary.ts";
 import type {
   BuilderRole,
   EnvironmentConfig,
@@ -162,11 +163,12 @@ function validateParticipantRole(
       throw new Error(`Sealed examiner field forbidden for participant ${participant.id}: ${field}`);
     }
   }
-  const sealedActions = new Set(examiner.sealedActions);
-  for (const action of participant.endpoint?.actions ?? []) {
-    if (sealedActions.has(action)) {
-      throw new Error(`Sealed examiner action forbidden for participant ${participant.id}: ${action}`);
-    }
+  const forbiddenAction = findSealedActionCollision(
+    participant.endpoint?.actions ?? [],
+    examiner.sealedActions,
+  );
+  if (forbiddenAction !== undefined) {
+    throw new Error(`Sealed examiner action forbidden for participant ${participant.id}: ${forbiddenAction}`);
   }
   if (participant.kind !== "pipe-agent") {
     return undefined;
@@ -221,8 +223,7 @@ function validateBuilderRole(builder: BuilderRole, examiner: ExaminerRole): Endp
   ) {
     throw new Error(`Builder ${builder.id} requires isolate confinement with profile and hasBrokerFd: true`);
   }
-  const sealedActions = new Set(examiner.sealedActions);
-  if (builder.endpoint.actions.some((action) => sealedActions.has(action))) {
+  if (findSealedActionCollision(builder.endpoint.actions, examiner.sealedActions) !== undefined) {
     throw new Error(`Sealed examiner action forbidden for builder ${builder.id}`);
   }
   return {

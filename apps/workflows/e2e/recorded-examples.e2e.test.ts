@@ -10,7 +10,7 @@ const LIMIT_MS = 60_000;
 
 function agentCap(name: string, actions: readonly string[]): EndpointCapability {
   return cap.endpoint(name, {
-    kind: "pipe-agent",
+    kind: "pipe-tool",
     mode: "exclusive",
     endpoint: {
       template: { id: name, adapter: "agy", argv: ["agy"], cwd: "/work", workspace: "isolated" },
@@ -51,7 +51,7 @@ const RESEARCH_OBJECTIVE: CheckObjective = {
     proof: "receipt.checked",
     effects: {
       draft: { input: { topic: "string" }, outcomes: { "draft.done": { text: "string" } } },
-      review: {
+      "astra.review": {
         input: { draft: "string" },
         outcomes: { "review.done": { hasBlockingFindings: "boolean" } },
       },

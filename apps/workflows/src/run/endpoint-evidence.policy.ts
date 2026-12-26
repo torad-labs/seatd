@@ -6,7 +6,7 @@ import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import type { Endpoint, Fields } from "@seatd/workflow/reactions";
 import { matchesReceipt } from "./proposal-issue.policy.ts";
 import type { Receipt, Request } from "./reactions.policy.ts";
-import { digest, isStateFieldValue } from "./values.policy.ts";
+import { digest, isSafeFieldKey, isStateFieldValue } from "./values.policy.ts";
 
 type Catalog = Extract<PipeStreamV2Frame, { kind: "catalog" }>;
 const AGENT_TURN_INTERFACE = "seatd/agent-turn@1";
@@ -102,22 +102,23 @@ function agentTurnReceiptOf(value: unknown, request: Request): Receipt | undefin
   ) {
     return undefined;
   }
-  const fields: Record<string, Fields[string]> = { turnId: value.turnId, turnOutcome: value.outcome };
+  const fields: Record<string, Fields[string]> = {};
+  if (isObject(value.result)) {
+    for (const [key, entry] of Object.entries(value.result)) {
+      if (isSafeFieldKey(key) && isStateFieldValue(entry)) {
+        fields[key] = entry;
+      }
+    }
+  }
+  fields.turnId = value.turnId;
+  fields.turnOutcome = value.outcome;
   for (const key of ["model", "checkpoint", "session", "summary"]) {
-    const fieldValue = value[key];
-    if (typeof fieldValue === "string") {
-      fields[key] = fieldValue;
+    if (typeof value[key] === "string") {
+      fields[key] = value[key];
     }
   }
   if (isObject(value.usage) && typeof value.usage.quantity === "number") {
     fields.usageQuantity = value.usage.quantity;
-  }
-  if (isObject(value.result)) {
-    for (const [key, entry] of Object.entries(value.result)) {
-      if (isStateFieldValue(entry)) {
-        fields[key] = entry;
-      }
-    }
   }
   return {
     request,

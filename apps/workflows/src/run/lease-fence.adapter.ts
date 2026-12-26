@@ -51,6 +51,39 @@ function readLeaseBinding(reply: JsonObject): LeaseFenceRecord {
   };
 }
 
+function recoverSameOwnerLease(
+  reply: JsonObject,
+  options: AcquireLeaseOptions,
+): LeaseFenceRecord | undefined {
+  const { environments } = reply;
+  if (!Array.isArray(environments)) {
+    return undefined;
+  }
+  const active = environments.find(
+    (entry): entry is JsonObject =>
+      isJsonObjectValue(entry) &&
+      entry.state === "leased" &&
+      entry.environmentId === options.environmentId &&
+      entry.runId === options.runId &&
+      entry.episodeId === options.episodeId,
+  );
+  if (
+    active === undefined ||
+    typeof active.leaseId !== "string" ||
+    typeof active.generation !== "string" ||
+    !isSeatGeneration(active.generation) ||
+    typeof active.fence !== "number"
+  ) {
+    return undefined;
+  }
+  return {
+    environmentId: options.environmentId,
+    leaseId: active.leaseId,
+    generation: active.generation,
+    fence: active.fence,
+  };
+}
+
 /**
  * Acquires a daemon `attempt-leases` exclusive fence for a mutable endpoint.
  * Returns `undefined` only when the daemon does not advertise `attempt-leases-v1`.
@@ -79,10 +112,20 @@ async function acquireExclusiveLease(
         },
         read: readAttemptLeaseReply,
       });
-      if (!reply.ok) {
-        throw new Error(`Exclusive attempt lease refused for ${options.environmentId}: ${reply.error.kind}`);
+      if (reply.ok) {
+        return readLeaseBinding(reply.value);
       }
-      return readLeaseBinding(reply.value);
+      const inspected = await client.call(ATTEMPT_LEASES_VERB, {
+        args: { action: "inspect", environmentId: options.environmentId },
+        read: readAttemptLeaseReply,
+      });
+      if (inspected.ok) {
+        const recovered = recoverSameOwnerLease(inspected.value, options);
+        if (recovered !== undefined) {
+          return recovered;
+        }
+      }
+      throw new Error(`Exclusive attempt lease refused for ${options.environmentId}: ${reply.error.kind}`);
     },
     options.limit,
   );
