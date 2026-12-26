@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
+import { listedRowsOf } from "./_acp-stop-frames.ts";
+import { stopOutcomeIn } from "./_acp-stop-outcome.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
@@ -27,6 +29,7 @@ const RUN = {
 interface RunScene {
   readonly agy: FakeAgy;
   readonly emitted: readonly JsonRecord[];
+  readonly logs: readonly string[];
   /** Desktop's Stop of the run's row, sent and not waited for. */
   stop(requestId: string): void;
   /** `agy` says that the run is over. */
@@ -48,7 +51,10 @@ async function whileRunning(
     }
     return { kind: "result", result: {} };
   });
-  const { deps, emitted } = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy });
+  const { deps, emitted, logs } = createSessionHarness({
+    argv: ["--model=claude-antigravity--gem-4-neon"],
+    agy,
+  });
   const stdin = createLineStream();
   const running = runAcpSession({ ...deps, stopConfirmMs }, stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
@@ -72,7 +78,7 @@ async function whileRunning(
         ]),
       ),
     );
-  await check({ agy, emitted, stop, over });
+  await check({ agy, emitted, logs, stop, over });
   over();
   await waitUntil(() => emitted.some((line) => line.subtype === "task_notification"));
   stdin.end();
@@ -87,19 +93,24 @@ function actsOf(agy: FakeAgy): readonly JsonRecord[] {
   return agy.calls.filter((call) => call.method === "act").map((call) => call.params);
 }
 
-test("a workflow outlives its turn, and a Stop agy has not made in time says that agy was asked, until agy reports the end", async () => {
-  const stream = await whileRunning(AT_ONCE_MS, async ({ agy, emitted, stop }) => {
+test("a workflow outlives its turn, and after a Stop agy has not made in time its row is listed again, until agy reports the end", async () => {
+  const stream = await whileRunning(AT_ONCE_MS, async ({ agy, emitted, logs, stop }) => {
     expect(emitted.some((line) => line.subtype === "task_notification")).toBe(false);
     stop("stop-1");
     await waitUntil(() => findControlReply(emitted, "stop-1") !== undefined);
     expect(findControlReply(emitted, "stop-1")).toEqual({
       type: "control_response",
       response: {
-        subtype: "error",
+        subtype: "success",
         ...wireObject([["request_id", "stop-1"]]),
-        error: "stop_task: Gemini was asked to end it, and it stays listed until it has ended",
+        response: {},
       },
     });
+    expect(stopOutcomeIn(logs, "stop-1")).toBe("asked");
+    // Desktop ends the row on success: the list after the reply shows it running still.
+    const answeredAt = emitted.findIndex((line) => findControlReply([line], "stop-1") !== undefined);
+    const row = emitted.find((line) => line.subtype === "task_started")?.task_id;
+    expect(listedRowsOf(emitted.slice(answeredAt))).toEqual([String(row)]);
     expect(actsOf(agy)).toEqual([{ text: expect.stringContaining('Action "kill", TaskId "call-1"') }]);
     expect(emitted.some((line) => line.subtype === "task_notification")).toBe(false);
   });

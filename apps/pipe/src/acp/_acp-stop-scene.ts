@@ -2,7 +2,8 @@ import { messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
 import { isGroupAlive } from "./_acp-job-probe.adapter.ts";
 import { type End, endEach } from "./_acp-owned-processes.ts";
 import { openWorld, type ProductWorld, type WorldOptions } from "./_acp-product-world.adapter.ts";
-import { endsOf, replyTo, resultsIn, type StopReply, stopReplyOf } from "./_acp-stop-frames.ts";
+import { endsOf, isSuccess, replyTo, resultsIn, type StopReply, stopReplyOf } from "./_acp-stop-frames.ts";
+import { stopOutcomeIn } from "./_acp-stop-outcome.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
@@ -207,7 +208,7 @@ function isStopQuestion(input: JsonRecord): boolean {
     .some((option) => isJsonRecord(option) && option.label === LEAVE);
 }
 
-/** Their answer to a card. A Stop's question they close with no choice, so its reply says what the Stop found. */
+/** Their answer to a card. A Stop's question they close with no choice, so it comes to what the Stop found. */
 function decisionOn(input: JsonRecord): JsonRecord {
   if (isStopQuestion(input)) {
     return { behavior: "deny", message: "Skipped." };
@@ -282,8 +283,18 @@ function requestStop(session: Session, row: string): string {
   );
 }
 
+/** What a Stop came to, once Desktop was answered with success and the translator's log names its outcome. */
 async function stopReply(session: Session, requestId: string): Promise<StopReply> {
-  return stopReplyOf(await controlReply(session, requestId));
+  const { world } = session;
+  const reply = await controlReply(session, requestId);
+  if (!isSuccess(reply)) {
+    throw new Error(`the Stop ${requestId} was answered with an error: ${JSON.stringify(reply)}`);
+  }
+  await world.until({
+    what: `the logged outcome of ${requestId}`,
+    settled: () => stopOutcomeIn(world.stderr, requestId) !== undefined,
+  });
+  return stopReplyOf(stopOutcomeIn(world.stderr, requestId) ?? "");
 }
 
 /** Desktop's Stop of a row, answered. */

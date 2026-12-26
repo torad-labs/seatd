@@ -11,22 +11,23 @@ import { sleepOnTimer, timerOf } from "./acp-timer.service.ts";
 import type { StopTarget } from "./acp-turn-stop.service.ts";
 
 /*
- * A command (`CommandStop`, `acp-session-deps.types.ts`), stopped through the witness of the connection that ran it:
- * - `stopped`, every process of the command seen to have ended: the task ends as stopped, and the request succeeds.
- * - `pending`, signalled and not seen to end while the stop waited: the request fails, saying so, and the task stays
- *   listed as running. What `agy` reports of it from then on, by its word on the call or its notice of the task, and
- *   before or after the watch sees the group gone, ends it once (`confirmedEnd`). A failure reads stopped, the signal's
- *   doing: it waits for the watch to confirm the whole group is gone. A cancellation reads stopped at once. A success
- *   reads completed at once: the command finished on its own before the signal took effect. A row the watch has
- *   already ended as stopped keeps that end, whatever `agy` reports after.
+ * A command (`CommandStop`, `acp-session-deps.types.ts`), stopped through the witness of the connection that ran it.
+ * Whatever the stop came to the request succeeds, and a command that still runs is listed again at once:
+ * - `stopped`, every process of the command seen to have ended: the task ends as stopped.
+ * - `pending`, signalled and not seen to end while the stop waited: the task stays listed as running. What `agy`
+ *   reports of it from then on, by its word on the call or its notice of the task, and before or after the watch sees
+ *   the group gone, ends it once (`confirmedEnd`). A failure reads stopped, the signal's doing: it waits for the watch
+ *   to confirm the whole group is gone. A cancellation reads stopped at once. A success reads completed at once: the
+ *   command finished on its own before the signal took effect. A row the watch has already ended as stopped keeps that
+ *   end, whatever `agy` reports after.
  * - signalled by an earlier stop and still running, or `uncertain`, when the stop records cannot tell whether it was
  *   signalled: nothing is sent, and the person is asked what is to happen to it (`acp-command-stop-ask.service.ts`).
- *   The request succeeds once they chose, or when Desktop would wait no longer; what they choose later is done then.
+ *   The request is answered once they chose, or when Desktop would wait no longer; what they choose later is done then.
  *   Until a signal is known to have been sent the task is not marked as stopped by anyone: its end is what `agy`
  *   reports of it.
- * - `none`, verified to have ended by itself: the request fails saying so, and its row ends with what `agy` says it
- *   did. The one exception is a command whose turn was interrupted from under it: nobody is left to report its end, so
- *   the group verified gone retires its row there, told that it no longer runs and no terminal status.
+ * - `none`, verified to have ended by itself: its row ends with what `agy` says it did. The one exception is a command
+ *   whose turn was interrupted from under it: nobody is left to report its end, so the group verified gone retires its
+ *   row there, told that it no longer runs and no terminal status.
  * - anything else: nothing was signalled, since no process could be verified as the command's own. The person is asked
  *   whether `agy` is to end it, or, for one the turn still runs, whether the turn is stopped.
  *
@@ -145,7 +146,7 @@ async function sendAndDecide(
   const { live, rowId, taskId } = command;
   const sent = await sendCommandStop(state, command);
   if (state.live !== live) {
-    return { result: sent, outcome: sent.outcome, isChosen: false };
+    return { result: sent, outcome: sent.outcome };
   }
   return await finishCommandStop(state, sent, {
     key: command.token ?? rowId,
@@ -164,7 +165,7 @@ async function stopCommandTask(state: AcpSessionState, stop: RowStop, target: Co
   const { made, isAnswered } = await madeInTime(state, sendAndDecide(state, command, target), (): void =>
     answerStop(state, stop, { owner: "command", outcome: "waiting" }),
   );
-  const { result, outcome, isChosen } = made;
+  const { result, outcome } = made;
   if (outcome === "stopped") {
     applyCommandStop(state, command, "stopped");
   } else if (outcome === "none") {
@@ -174,7 +175,7 @@ async function stopCommandTask(state: AcpSessionState, stop: RowStop, target: Co
   if (isAnswered) {
     noteStop(state, stop, { event: "settled", owner: "command", outcome });
   } else {
-    answerStop(state, stop, { owner: "command", outcome, isRetired: isRetired(command), isChosen });
+    answerStop(state, stop, { owner: "command", outcome });
   }
   if (!("ended" in result) || outcome === "stopped" || outcome === "none") {
     return;
@@ -188,12 +189,6 @@ async function stopCommandTask(state: AcpSessionState, stop: RowStop, target: Co
   void endOnceSeen(state, command, { ended: result.ended, how }).catch((error: unknown): void => {
     state.deps.log(`seatd-pipe: stop_task ${taskId}: its late end was not drawn (${describeError(error)})`);
   });
-}
-
-function isRetired({ live, record, token }: CommandStop): boolean {
-  return (
-    record !== undefined && token !== undefined && live.drawer.trackedCommandOf(record, token) === undefined
-  );
 }
 
 export { stopCommandTask };

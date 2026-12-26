@@ -15,8 +15,7 @@ import type { End } from "./_acp-owned-processes.ts";
 import { COMMAND, CONVERSATION, OPEN_CALL, type ReconnectScene } from "./_acp-reconnect-scene.ts";
 import { type Launched, startedUnder } from "./_acp-reconnect-shells.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { JsonRecord } from "./acp.types.ts";
-import { parseJsonRecordLine, recordField, stringField } from "./acp-json.policy.ts";
+import { parseJsonRecordLine, stringField } from "./acp-json.policy.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 /*
@@ -259,46 +258,39 @@ async function broughtTo(
   return resumed;
 }
 
-/** What became of a Stop of Desktop's: its answer, what ended `shell`, the ends the row was told, and the list. */
+/** What became of a Stop of Desktop's: what it came to, what ended `shell`, the ends the row was told, and the list. */
 interface StopOutcome {
-  readonly answer: unknown;
+  readonly outcome: unknown;
   readonly signal: Launched["signalCode"];
   readonly ends: readonly unknown[];
   readonly isListed: boolean;
 }
 
 /** A Stop that took effect: the row's own shell was ended by the stop's signal, and the row is told so and gone. */
-const STOPPED: StopOutcome = { answer: "success", signal: "SIGTERM", ends: ["stopped"], isListed: false };
+const STOPPED: StopOutcome = { outcome: "stopped", signal: "SIGTERM", ends: ["stopped"], isListed: false };
 
-/** Desktop stops a row whose own launch is `shell`. A Stop that is answered as done is waited on until it shows. */
+/** Desktop stops a row whose own launch is `shell`. A Stop that ended it is waited on until that shows. */
 async function stopOf(
   desktop: ReconnectScene,
   stop: { readonly row: string; readonly shell: Launched; readonly requestId: string },
 ): Promise<StopOutcome> {
-  const answer = recordField(await desktop.stop(stop.row, stop.requestId), "response")?.subtype;
-  if (answer === "success") {
+  const { outcome } = await desktop.stop(stop.row, stop.requestId);
+  if (outcome === "stopped") {
     await stop.shell.exited;
     await waitUntil(() => endsOf(desktop, stop.row).length === 1, "the stopped row's end");
     await waitUntil(() => !listedNow(desktop).includes(stop.row), "the stopped row leave the list");
   }
   return {
-    answer,
+    outcome,
     signal: stop.shell.signalCode,
     ends: endsOf(desktop, stop.row).map((end) => end.status),
     isListed: listedNow(desktop).includes(stop.row),
   };
 }
 
-/** What Desktop was answered a Stop with, when it was refused. */
-function errorOf(reply: JsonRecord | undefined): unknown {
-  const response = recordField(reply, "response");
-  return { subtype: response?.subtype, error: response?.error };
-}
-
 export type { FirstLaunch, RowState };
 export {
   broughtTo,
-  errorOf,
   firstUseAnnounced,
   firstUseLaunched,
   laterUseAnswered,

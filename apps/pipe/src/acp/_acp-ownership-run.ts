@@ -105,8 +105,8 @@ interface Row {
   isToldOver: boolean;
 }
 
-/** What a Stop was answered; `gone` when the command no longer runs, `absent` when there is no such task. */
-type Answer = "success" | "gone" | "refused" | "absent" | "died";
+/** What a Stop came to; `gone` when the command no longer runs, `absent` when there is no such task. */
+type Answer = "stopped" | "gone" | "refused" | "absent" | "died";
 
 /** One Stop of a row: Desktop's, or the one a translator died in. */
 interface Press {

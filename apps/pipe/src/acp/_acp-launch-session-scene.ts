@@ -174,7 +174,7 @@ async function inSessionScene(
         emitted: harness.emitted,
         logs,
         closeStops: (): void => launches.close(),
-        stop: stopTaskOver({ emitted: wire.harness.emitted, send: stdin.push }),
+        stop: stopTaskOver({ emitted: wire.harness.emitted, logs, send: stdin.push }),
         send: stdin.push,
         interrupt: interruptOver(wire),
         say,

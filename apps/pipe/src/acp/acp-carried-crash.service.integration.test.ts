@@ -6,8 +6,8 @@ import { heard, isProcessRunning, ownGroup } from "./_acp-launch-witness-scene.t
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { SCENE_SESSION } from "./_acp-reconnect-connections.ts";
 import { inReconnectScene } from "./_acp-reconnect-scene.ts";
+import { cameTo } from "./_acp-stop-outcome.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import { recordField } from "./acp-json.policy.ts";
 
 /*
  * A translator that dies in the middle of a Stop, and the one that takes its folder over. The first is a process of
@@ -27,10 +27,6 @@ const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; don
 /** Long enough for a signal that was sent to have been heard. */
 const SETTLE_MS = 300;
 const TERM_HEARD = /term/gu;
-const UNCERTAIN =
-  "stop_task: it is not known whether this command was asked to end before, so nothing was sent now; " +
-  "press Stop again to choose what happens to it";
-const NOT_RUNNING = "stop_task: the command is no longer running";
 const GONE = "No longer running; its outcome was not reported.";
 
 test.each([
@@ -53,7 +49,7 @@ test.each([
         const resumed = await scene.resumed();
         for (const requestId of ["after-the-crash", "again"]) {
           const reply = await resumed.stop(ROW, requestId);
-          expect(recordField(reply, "response")).toMatchObject({ subtype: "error", error: UNCERTAIN });
+          expect(reply).toMatchObject(cameTo("uncertain"));
           expect(listedNow(resumed)).toContain(ROW);
         }
         await Bun.sleep(SETTLE_MS);
@@ -94,7 +90,7 @@ test(
 
         const resumed = await scene.resumed();
         const reply = await resumed.stop(ROW, "after-the-crash");
-        expect(recordField(reply, "response")).toMatchObject({ subtype: "error", error: NOT_RUNNING });
+        expect(reply).toMatchObject(cameTo("none"));
         expect(saidOf(resumed, ROW)).toEqual([GONE]);
         expect(endsOf(resumed, ROW)).toEqual([]);
         expect(listedNow(resumed)).not.toContain(ROW);

@@ -9,7 +9,6 @@ import {
 } from "./_acp-carried-rows-scene.ts";
 import { taskRowId } from "./_acp-fake.ts";
 import {
-  errorOf,
   laterUseLeftRunning,
   recordedLaunchOf,
   reusedWithEarlierShellAlive,
@@ -35,6 +34,7 @@ import {
   type ReconnectScene,
 } from "./_acp-reconnect-scene.ts";
 import { startedUnder } from "./_acp-reconnect-shells.ts";
+import { cameTo } from "./_acp-stop-outcome.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import { recordField, wireObject } from "./acp-json.policy.ts";
 
@@ -62,11 +62,7 @@ async function backgroundingOf(scene: ReconnectScene, requestId: string): Promis
   return recordField(recordField(await scene.control(requestId, request), "response"), "response");
 }
 
-const UNIDENTIFIED = {
-  subtype: "error",
-  error:
-    "stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped; press Stop again to choose what happens to it",
-};
+const UNIDENTIFIED = cameTo("unidentified");
 
 test(
   "a call id used again never inherits the earlier launch: its Stop is refused live, after agy is lost and by the session that resumes it, and the earlier command runs on",
@@ -76,10 +72,10 @@ test(
       try {
         const { shell, row } = await reusedWithEarlierShellAlive(scene, started);
 
-        expect(errorOf(await scene.stop(row, "live"))).toEqual(UNIDENTIFIED);
+        expect(await scene.stop(row, "live")).toMatchObject(UNIDENTIFIED);
 
         await lose(scene, witnessOf(scene));
-        expect(errorOf(await scene.stop(row, "detached"))).toEqual(UNIDENTIFIED);
+        expect(await scene.stop(row, "detached")).toMatchObject(UNIDENTIFIED);
         expect(endsOf(scene, row)).toEqual([]);
         // The row is of a command no turn holds, whatever is known of its launch: Desktop is told so.
         expect(await backgroundingOf(scene, "background-detached")).toEqual({ backgrounded: true });
@@ -87,12 +83,12 @@ test(
         // Another translator resumes the session and takes the folder over, with a session of its own. Desktop's
         // Stop of the row there is refused before that session has opened an `agy`, and after.
         const resumed = await scene.resumed();
-        expect(errorOf(await resumed.stop(row, "resumed"))).toEqual(UNIDENTIFIED);
+        expect(await resumed.stop(row, "resumed")).toMatchObject(UNIDENTIFIED);
         resumed.say("go on");
         await waitUntil(() => saidOf(resumed, row).length > 0, "the resumed session to show the row");
         expect(saidOf(resumed, row)).toEqual([NOT_RECORDED]);
         expect(shownTimes(resumed, row)).toBe(1);
-        expect(errorOf(await resumed.stop(row, "resumed-open"))).toEqual(UNIDENTIFIED);
+        expect(await resumed.stop(row, "resumed-open")).toMatchObject(UNIDENTIFIED);
         expect(endsOf(resumed, row)).toEqual([]);
         expect(await backgroundingOf(resumed, "background-resumed")).toEqual({ backgrounded: true });
 
@@ -163,9 +159,9 @@ test(
         await waitReady(shell);
         await recorded(witness, OPEN_CALL);
 
-        expect(errorOf(await scene.stop(earlier, "live"))).toEqual(UNIDENTIFIED);
+        expect(await scene.stop(earlier, "live")).toMatchObject(UNIDENTIFIED);
         await lose(scene, witness);
-        expect(errorOf(await scene.stop(earlier, "detached"))).toEqual(UNIDENTIFIED);
+        expect(await scene.stop(earlier, "detached")).toMatchObject(UNIDENTIFIED);
         expect(endsOf(scene, earlier)).toEqual([]);
         await Bun.sleep(SETTLE_MS);
         expect(isProcessRunning(shell.pid)).toBe(true);

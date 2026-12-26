@@ -170,7 +170,7 @@ test("after reconnect only the new row can stop a subagent whose call id was reu
 
     session.ask(stopLine("stale", stale));
     await waitUntil(() => findControlReply(emitted, "stale") !== undefined);
-    expect(findControlReply(emitted, "stale")).toMatchObject({ response: { subtype: "error" } });
+    expect(findControlReply(emitted, "stale")).toMatchObject({ response: { subtype: "success" } });
     expect(cancelsOf(resumed)).toEqual([]);
     expect(endsOf(emitted, fresh)).toEqual([]);
     expect(fresh).not.toBe(stale);

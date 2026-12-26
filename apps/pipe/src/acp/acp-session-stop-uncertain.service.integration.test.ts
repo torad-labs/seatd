@@ -4,15 +4,16 @@ import { inSessionScene, served, taskOf } from "./_acp-launch-session-scene.ts";
 import { intentLeftIn } from "./_acp-launch-stops-scene.ts";
 import { heard, isProcessRunning, ownGroup, STEP } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
+import { cameTo } from "./_acp-stop-outcome.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, recordField, wireObject } from "./acp-json.policy.ts";
+import { arrayField, isJsonRecord } from "./acp-json.policy.ts";
 
 /*
  * What Desktop is told of a `stop_task` of a command an earlier stop may or may not have signalled: a translator
  * wrote down that it was about to send the signal and ended before saying it had. Through the real session, drawer,
  * connection stop, hook, shims and a real shell that says each signal it is sent. The signal is not sent again, the
- * reply does not say it was sent, and the row's one end is what `agy` reports the command did, never "stopped".
+ * log does not say it was sent, and the row's one end is what `agy` reports the command did, never "stopped".
  */
 
 afterAll(endOwned);
@@ -25,9 +26,6 @@ const AT_ONCE_MS = 20;
 const SETTLE_MS = 300;
 /** Long enough that what `agy` reports once the command is gone comes before the row would be retired unreported. */
 const AGY_FIRST_MS = 5000;
-const UNCERTAIN =
-  "stop_task: it is not known whether this command was asked to end before, so nothing was sent now; " +
-  "press Stop again to choose what happens to it";
 
 /** The rows listed to Desktop in the frame written right after `reply`; none when that frame is no list. */
 function listedAfter(
@@ -70,13 +68,8 @@ test("a stop of a command whose earlier stop may or may not have been sent says 
         // An earlier stop of its launch left its intent, and no word that the signal was sent.
         await intentLeftIn(world.scene.witness.dir);
         const row = taskRowId(world.emitted, taskOf(STEP));
-        await world.stop(row, "stop-1");
+        expect(await world.stop(row, "stop-1")).toMatchObject(cameTo("uncertain"));
         const reply = findControlReply(world.emitted, "stop-1");
-        expect(recordField(reply, "response")).toEqual({
-          subtype: "error",
-          ...wireObject([["request_id", "stop-1"]]),
-          error: UNCERTAIN,
-        });
         // The row Desktop took for stopped when Stop was pressed is listed to it again at once.
         expect(listedAfter(world.emitted, reply)).toEqual([row]);
         await Bun.sleep(SETTLE_MS);
@@ -94,7 +87,7 @@ test("a stop of a command whose earlier stop may or may not have been sent says 
         world.endTask(STEP, "failed");
         expect(world.ends(STEP)).toEqual(["failed"]);
         expect(stopLogsOf(world.logs)).toEqual([
-          `seatd-pipe: stop_task answered (request=stop-1 generation=unknown task=${taskOf(STEP)} owner=command outcome=uncertain reply=error)`,
+          `seatd-pipe: stop_task answered (request=stop-1 generation=unknown task=${taskOf(STEP)} owner=command outcome=uncertain reply=ok)`,
           `seatd-pipe: stop_task settled (request=stop-1 generation=unknown task=${taskOf(STEP)} owner=command outcome=seen_ended)`,
         ]);
       } finally {
@@ -127,7 +120,7 @@ test("when agy reports the command's end before the watch of such a stop has see
         await watchSettled(world.logs);
         expect(world.ends(STEP)).toEqual(["failed"]);
         expect(stopLogsOf(world.logs)).toEqual([
-          `seatd-pipe: stop_task answered (request=stop-1 generation=unknown task=${taskOf(STEP)} owner=command outcome=uncertain reply=error)`,
+          `seatd-pipe: stop_task answered (request=stop-1 generation=unknown task=${taskOf(STEP)} owner=command outcome=uncertain reply=ok)`,
           `seatd-pipe: stop_task settled (request=stop-1 generation=unknown task=${taskOf(STEP)} owner=command outcome=seen_ended)`,
         ]);
       } finally {

@@ -15,6 +15,7 @@ import {
   type SessionHarness,
   taskRowId,
 } from "./_acp-fake.ts";
+import { stopOutcomeIn } from "./_acp-stop-outcome.ts";
 import { answerStopQuestion } from "./_acp-stop-question.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
@@ -179,16 +180,8 @@ async function stopInBackground(toolSummary: string, words: string): Promise<Ses
 
 test("only schedule wording in the raw background report, not the paired card's label, has Stop ask Gemini to end it", async () => {
   const schedule = await stopInBackground("Unrelated words", "Timer: check the staging build");
-  expect(findControlReply(schedule.emitted, "stop-1")).toMatchObject({
-    response: { subtype: "error", error: expect.stringContaining("Gemini was asked to end it") },
-  });
+  expect(stopOutcomeIn(schedule.logs, "stop-1")).toBe("asked");
 
   const command = await stopInBackground("Timer: nightly sweep", "gh pr merge 75 --merge");
-  expect(findControlReply(command.emitted, "stop-1")).toMatchObject({
-    response: {
-      subtype: "error",
-      error:
-        "stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped; press Stop again to choose what happens to it",
-    },
-  });
+  expect(stopOutcomeIn(command.logs, "stop-1")).toBe("unidentified");
 });

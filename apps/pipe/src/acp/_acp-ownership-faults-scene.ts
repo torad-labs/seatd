@@ -139,7 +139,7 @@ function verdictOf(scene: Scene, entry: Entry, answer: string): Swept["verdict"]
   }
   const isOwnAlone = over.length === 1 && over[0] === scene.own;
   // A stop that was begun and never confirmed is not begun again, whatever its mark says now.
-  if (answer === "success" && entry.asked === "bound" && isOwnAlone && !entry.isMarked) {
+  if (answer === "stopped" && entry.asked === "bound" && isOwnAlone && !entry.isMarked) {
     return "right";
   }
   return "wrong";

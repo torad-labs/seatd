@@ -1,4 +1,5 @@
 import { controlLine, findControlReply } from "./_acp-fake.ts";
+import { stopOutcomeIn } from "./_acp-stop-outcome.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
@@ -19,7 +20,8 @@ interface Picked {
   readonly choice: string;
 }
 
-type StopTask = (taskId: string, requestId?: string, answer?: Picked) => Promise<JsonRecord | undefined>;
+/** Desktop's Stop, and its reply with what the log says the Stop came to beside it (`outcome`). */
+type StopTask = (taskId: string, requestId?: string, answer?: Picked) => Promise<JsonRecord>;
 
 /** The questions the person already answered or closed. */
 const answered = new WeakSet<JsonRecord>();
@@ -100,17 +102,16 @@ function controlOver(
 }
 
 /** Desktop's `stop_task` of a row, answered. */
-function stopTaskOver(desktop: Desktop): StopTask {
+function stopTaskOver(desktop: Desktop & { readonly logs: readonly string[] }): StopTask {
   const control = controlOver(desktop);
-  return (taskId: string, requestId = `stop-${taskId}`, answer?: Picked): Promise<JsonRecord | undefined> =>
-    control(
-      requestId,
-      wireObject([
-        ["subtype", "stop_task"],
-        ["task_id", taskId],
-      ]),
-      answer,
-    );
+  return async (taskId: string, requestId = `stop-${taskId}`, answer?: Picked): Promise<JsonRecord> => {
+    const request = wireObject([
+      ["subtype", "stop_task"],
+      ["task_id", taskId],
+    ]);
+    const reply = await control(requestId, request, answer);
+    return { ...reply, outcome: stopOutcomeIn(desktop.logs, requestId) };
+  };
 }
 
 export type { StopTask };

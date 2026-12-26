@@ -88,7 +88,7 @@ function descriptionOf(row: CarriedRow): string {
  * yet ended, drawn on a connection or not. Desktop replaces its list with each one it is given, so a list short of a
  * row would tell it the row had ended.
  */
-function relist(state: AcpSessionState, port: CarriedLaunches): void {
+function relist(state: AcpSessionState): void {
   if (state.live !== undefined) {
     state.live.drawer.relistBackgroundTasks();
     return;
@@ -98,7 +98,8 @@ function relist(state: AcpSessionState, port: CarriedLaunches): void {
     taskType: "local_bash",
     description: task.description ?? "Scheduled wakeup",
   }));
-  state.deps.writeLine(backgroundTasksChangedFrame(contextOf(state), [...schedules, ...port.listed()]));
+  const carried = state.deps.carriedLaunches?.listed() ?? [];
+  state.deps.writeLine(backgroundTasksChangedFrame(contextOf(state), [...schedules, ...carried]));
 }
 
 /** The one end of a carried command a Stop of this session ended. */
@@ -175,7 +176,7 @@ function endRow(state: AcpSessionState, port: CarriedLaunches, row: CarriedRow):
       taskProgressFrame(contextOf(state), { ...named, description: descriptionOf(row), summary }),
     );
   }
-  relist(state, port);
+  relist(state);
   return true;
 }
 
@@ -319,7 +320,7 @@ async function showCarriedRows(state: AcpSessionState): Promise<void> {
     }
   }
   if (hasShown) {
-    relist(state, port);
+    relist(state);
   }
 }
 

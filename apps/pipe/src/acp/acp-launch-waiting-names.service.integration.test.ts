@@ -9,7 +9,6 @@ import {
 } from "./_acp-carried-rows-scene.ts";
 import {
   broughtTo,
-  errorOf,
   firstUseAnnounced,
   firstUseLaunched,
   namedWithNoLaunch,
@@ -25,6 +24,7 @@ import {
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { inReconnectScene, OPEN_CALL } from "./_acp-reconnect-scene.ts";
+import { cameTo } from "./_acp-stop-outcome.ts";
 import { waitUntil } from "./_acp-wait.ts";
 
 /*
@@ -41,17 +41,8 @@ import { waitUntil } from "./_acp-wait.ts";
 
 afterAll(endOwned);
 
-const UNIDENTIFIED = {
-  subtype: "error",
-  error:
-    "stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped; press Stop again to choose what happens to it",
-};
-
-const DISPUTED = {
-  subtype: "error",
-  error:
-    "stop_task: more than one command could belong to this task, so nothing was stopped; press Stop again to choose what happens to it",
-};
+const UNIDENTIFIED = cameTo("unidentified");
+const DISPUTED = cameTo("ambiguous");
 
 /**
  * How the waiting row's Stop is refused, by where the row is. On its own connection the task's name is still asked,
@@ -80,14 +71,14 @@ test.each(REFUSALS)(
         const other = await otherCallRunAndEnded(scene, started);
 
         const desktop = await broughtTo(state, scene, { witness, rows: [waiting] });
-        expect(errorOf(await desktop.stop(waiting, "waiting"))).toEqual(refusal);
+        expect(await desktop.stop(waiting, "waiting")).toMatchObject(refusal);
         expect(endsOf(desktop, waiting)).toEqual([]);
         expect(listedNow(desktop)).toContain(waiting);
         await Bun.sleep(SETTLE_MS);
         expect(isProcessRunning(other.pid)).toBe(true);
 
         // Asked again, with nothing new recorded: the refusal stands, and nothing is signalled.
-        expect(errorOf(await desktop.stop(waiting, "waiting-again"))).toEqual(refusal);
+        expect(await desktop.stop(waiting, "waiting-again")).toMatchObject(refusal);
         expect(listedNow(desktop)).toContain(waiting);
         await Bun.sleep(SETTLE_MS);
         expect(isProcessRunning(other.pid)).toBe(true);

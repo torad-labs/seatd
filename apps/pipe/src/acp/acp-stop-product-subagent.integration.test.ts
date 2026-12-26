@@ -109,7 +109,7 @@ test("Stop of a subagent the model does not end is answered in time, and one the
   await inSession(async (session) => {
     const crew = await startCrew(session, false);
     const requestId = requestStop(session, crew.target.row);
-    expect((await stopReply(session, requestId)).kind).toBe("stopped");
+    expect((await stopReply(session, requestId)).kind).toBe("requested");
     // The scene picks the last choice, which ends nothing: the row is listed again, and nothing was told of its end.
     await control(session, { subtype: "mcp_status" });
     const { frames } = session.world;

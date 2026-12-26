@@ -11,6 +11,7 @@ import {
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { inReconnectScene } from "./_acp-reconnect-scene.ts";
+import { cameTo } from "./_acp-stop-outcome.ts";
 import { waitUntil } from "./_acp-wait.ts";
 
 /*
@@ -27,8 +28,6 @@ const OPEN_TO_OTHERS = "644";
 const OWNER_ONLY = "600";
 
 const NOT_REPORTED = "No longer running; its outcome was not reported.";
-const UNVERIFIED =
-  "stop_task: seatd-pipe could not verify which processes are this command's, so nothing was stopped; press Stop again to choose what happens to it";
 /** Long enough for a signal that was sent to have ended the shell. */
 const SETTLE_MS = 300;
 
@@ -49,7 +48,7 @@ test(
         await waitUntil(() => !listedNow(scene).includes(row), "the row leave the list");
         // Nobody stopped it and nobody saw how it ended: it is not called stopped, completed or failed.
         expect(endsOf(scene, row)).toEqual([]);
-        expect(await scene.stop(row, "stop-ended")).toMatchObject({ response: { subtype: "error" } });
+        expect(await scene.stop(row, "stop-ended")).toMatchObject(cameTo("not_found"));
         expect(saidOf(scene, row)).toEqual([NOT_REPORTED]);
         expect(endsOf(scene, row)).toEqual([]);
       } finally {
@@ -71,9 +70,7 @@ test(
         const record = `${old.dir}/rows/${row}.json`;
         // Readable beyond its owner, the record is another's as far as anything shows, and is not read.
         await Bun.$`chmod ${OPEN_TO_OTHERS} ${record}`.quiet();
-        expect(await scene.stop(row, "stop-unread")).toMatchObject({
-          response: { subtype: "error", error: UNVERIFIED },
-        });
+        expect(await scene.stop(row, "stop-unread")).toMatchObject(cameTo("unverified"));
         expect(isProcessRunning(shell.pid)).toBe(true);
         expect(endsOf(scene, row)).toEqual([]);
         expect(listedNow(scene)).toContain(row);
@@ -81,9 +78,7 @@ test(
         // What this translator once could not read it has not proven by reading it later: the row is its to show,
         // and no longer its to stop. A translator that takes the folder over, and reads it whole, may.
         await Bun.$`chmod ${OWNER_ONLY} ${record}`.quiet();
-        expect(await scene.stop(row, "stop-read")).toMatchObject({
-          response: { subtype: "error", error: UNVERIFIED },
-        });
+        expect(await scene.stop(row, "stop-read")).toMatchObject(cameTo("unverified"));
         await Bun.sleep(SETTLE_MS);
         expect(isProcessRunning(shell.pid)).toBe(true);
         expect(endsOf(scene, row)).toEqual([]);

@@ -164,7 +164,7 @@ function sceneOver(options: {
     },
     say,
     send: stdin.push,
-    stop: stopTaskOver(desktop),
+    stop: stopTaskOver({ ...desktop, logs: options.logs }),
     control: controlOver(desktop),
   };
 }

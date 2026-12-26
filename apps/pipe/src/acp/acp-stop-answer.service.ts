@@ -1,3 +1,4 @@
+import { relist } from "./acp-carried-launches.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { type StopVerdict, stopDiagnosticOf, stopReplyOf } from "./acp-session-stop.policy.ts";
@@ -43,13 +44,14 @@ function noteStop(
 
 /**
  * Answers Desktop. After anything but a task's end the rows still running are listed again, so the row Desktop took
- * for stopped when Stop was pressed or answered is shown running at once, not at the session's next change.
+ * for stopped when Stop was pressed or answered is shown running at once, not at the session's next change. The list is
+ * of the session as it is now: the row's own connection may have been lost while the Stop was made.
  */
 function answerStop(state: AcpSessionState, ask: StopAsk | RowStop, verdict: StopVerdict): void {
   const reply = stopReplyOf(ask.requestId, verdict, ask.taskId ?? ask.rowId);
   state.deps.writeLine(reply.frame);
-  if (verdict.outcome !== "stopped" && isRowStop(ask) && state.live === ask.live) {
-    ask.live.drawer.relistBackgroundTasks();
+  if (verdict.outcome !== "stopped" && isRowStop(ask) && !state.isClosed) {
+    relist(state);
   }
   noteStop(state, ask, {
     event: "answered",

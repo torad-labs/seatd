@@ -18,6 +18,7 @@ import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { inReconnectScene } from "./_acp-reconnect-scene.ts";
 import { repliesTo, stopLine } from "./_acp-stop-connection-scene.ts";
 import { listedRowsOf } from "./_acp-stop-frames.ts";
+import { cameTo, stopOutcomeIn } from "./_acp-stop-outcome.ts";
 import { answerStopQuestion } from "./_acp-stop-question.ts";
 import { untilGroupGone } from "./_acp-unreaped-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
@@ -43,9 +44,6 @@ const MANY_ROWS = 300;
 /** Long enough for a signal that was sent to have ended the shell. */
 const SETTLE_MS = 300;
 
-const UNCERTAIN =
-  "stop_task: it is not known whether this command was asked to end before, so nothing was sent now; " +
-  "press Stop again to choose what happens to it";
 const GONE = "No longer running; its outcome was not reported.";
 
 /** The digits of the last part of a row's id. */
@@ -58,7 +56,7 @@ function fillerRow(index: number): string {
 }
 
 test(
-  "a Stop refused between connections lists the still-running row again, and Desktop is told it is in the background",
+  "a Stop between connections that ends nothing lists the still-running row again, and Desktop is told it is in the background",
   async () => {
     await inReconnectScene(async (scene) => {
       const started: End[] = [];
@@ -69,8 +67,8 @@ test(
         await intentLeftIn(old.dir);
 
         const reply = await scene.stop(row, "stop-uncertain");
-        expect(recordField(reply, "response")).toMatchObject({ subtype: "error" });
-        // No `agy` is open and none was opened since: the list written with the refusal still holds the row.
+        expect(reply).toMatchObject(cameTo("uncertain"));
+        // No `agy` is open and none was opened since: the list written with the answer still holds the row.
         expect(listedNow(scene)).toContain(row);
         expect(endsOf(scene, row)).toEqual([]);
         await Bun.sleep(SETTLE_MS);
@@ -148,18 +146,16 @@ test.each([
   {
     first: "pending",
     command: `trap '' TERM; ${SERVE}`,
-    answer: expect.stringContaining("was asked to end"),
     end: expect.objectContaining({ subtype: "task_notification", status: "stopped" }),
   },
   {
     first: "uncertain",
     command: SERVE,
-    answer: UNCERTAIN,
     end: expect.objectContaining({ subtype: "task_progress", summary: GONE }),
   },
 ])(
   "a retry finds a carried command gone before its $first Stop's watch: only a known signal earns one stopped notification",
-  async ({ first, command, answer, end }) => {
+  async ({ first, command, end }) => {
     await inCarriedWorld(async (world) => {
       const translator = world.translator();
       const witness = translator.connect();
@@ -177,29 +173,26 @@ test.each([
       const carriedLaunches = heldWatch(translator.witnesses.carried, release.promise);
       const turnTimer = manualPipeTimer();
       const agy = createFakeAgy(() => ({ kind: "result", result: {} }));
-      const { deps, emitted } = createSessionHarness({ argv: [], agy });
+      const { deps, emitted, logs } = createSessionHarness({ argv: [], agy });
       const input = createLineStream();
       const running = runAcpSession({ ...deps, carriedLaunches, turnTimer }, input.iterable);
-      const stop = async (): Promise<unknown> => {
+      const stop = async (): Promise<string | undefined> => {
         const index = repliesTo(emitted, "same-stop").length;
         input.push(stopLine("same-stop", rowId));
         await waitUntil(() => {
           answerStopQuestion({ emitted, send: input.push });
           return repliesTo(emitted, "same-stop").length > index;
         }, "the Stop's own reply");
-        return recordField(repliesTo(emitted, "same-stop")[index], "response");
+        return stopOutcomeIn(logs, "same-stop");
       };
       const endings = (): readonly JsonRecord[] => emitted.filter((line) => line.task_id === rowId);
       try {
-        expect(await stop()).toMatchObject({ subtype: "error", error: answer });
+        expect(await stop()).toBe(first);
         expect(endings()).toEqual([]);
         shell.kill("SIGKILL");
         await shell.exited;
         await untilGroupGone(process, shell.pid);
-        expect(await stop()).toMatchObject({
-          subtype: "error",
-          error: "stop_task: the command is no longer running",
-        });
+        expect(await stop()).toBe("none");
         expect(endings()).toEqual([end]);
         expect(listedRowsOf(emitted)).toEqual([other]);
 
@@ -230,7 +223,7 @@ test(
         // An earlier stop of its launch left its intent, and no word that the signal was sent.
         await intentLeftIn(old.dir);
         const reply = await scene.stop(row, "stop-uncertain");
-        expect(recordField(reply, "response")).toMatchObject({ subtype: "error", error: UNCERTAIN });
+        expect(reply).toMatchObject(cameTo("uncertain"));
         await Bun.sleep(SETTLE_MS);
         // While it runs it was sent nothing, is told nothing, and stays listed.
         expect(isProcessRunning(shell.pid)).toBe(true);
