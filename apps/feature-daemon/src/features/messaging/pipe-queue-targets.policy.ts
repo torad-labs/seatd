@@ -7,6 +7,13 @@ interface AdmissionTarget {
   readonly targetGeneration: number | undefined;
 }
 
+/** A message for whichever program runs once it goes in. */
+const ANY_PROGRAM: AdmissionTarget = { target: undefined, targetGeneration: undefined };
+
+function isForAnyProgram({ target, targetGeneration }: AdmissionTarget): boolean {
+  return target === undefined && targetGeneration === undefined;
+}
+
 interface AdmissionSnapshot {
   readonly target: PipeTarget | undefined;
   readonly generation: number;
@@ -37,4 +44,4 @@ function admissionTargetOf(state: AdmissionSource): AdmissionTarget {
 }
 
 export type { AdmissionTarget };
-export { admissionTargetOf };
+export { ANY_PROGRAM, admissionTargetOf, isForAnyProgram };

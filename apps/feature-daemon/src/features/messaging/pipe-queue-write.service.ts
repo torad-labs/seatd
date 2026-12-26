@@ -1,6 +1,11 @@
 import type { PipeTarget } from "#kernel/pipe-target.ts";
 import type { PipeMessage, PipeState } from "./pipe-queue-state.service.ts";
-import { type AdmissionTarget, admissionTargetOf } from "./pipe-queue-targets.policy.ts";
+import {
+  type AdmissionTarget,
+  ANY_PROGRAM,
+  admissionTargetOf,
+  isForAnyProgram,
+} from "./pipe-queue-targets.policy.ts";
 import type { PipeLineWait, PipeMark, PipeWrite } from "./pipe-session.port.ts";
 import { emitStored, hold, refuse } from "./turn-queue-answers.service.ts";
 import { keep, keepOrLog } from "./turn-queue-store.service.ts";
@@ -61,13 +66,32 @@ function holdWaiting(state: PipeState, why: { readonly reason: string; readonly 
   }
 }
 
-/** A message for whichever program runs once it goes in. */
-const ANY_PROGRAM: AdmissionTarget = { target: undefined, targetGeneration: undefined };
+/** Lets every waiting message go to whichever program runs, and stores that. */
+function releaseWaiting(state: PipeState): void {
+  for (const message of waitingOrder(state)) {
+    if (!isForAnyProgram(message)) {
+      Object.assign(message, ANY_PROGRAM);
+      keepOrLog(state, message);
+    }
+  }
+}
+
+/**
+ * The program a message sent now is for: the one that runs, or whichever runs once it goes in, when it waits behind one
+ * the launcher handed back.
+ */
+function newMessageTargetOf(state: PipeState): AdmissionTarget {
+  if (waitingOrder(state).some(isForAnyProgram)) {
+    return ANY_PROGRAM;
+  }
+  return admissionTargetOf(state);
+}
 
 /**
  * Puts back a message whose line the launcher did not take but may take later: nothing of it was written, so it waits
  * and is offered again to whom it was for before this attempt, `sentTo`. What the launcher handed back goes in after
- * what made it wait, so from then on it is for whichever program runs, as a message typed at the desk is.
+ * what made it wait, so from then on it is for whichever program runs, as a message typed at the desk is, and so is
+ * every message waiting with it.
  */
 function putBack(
   state: PipeState,
@@ -90,6 +114,9 @@ function putBack(
   }
   // Stored even when its hold is the one it already had, so a restarted daemon offers it again.
   keepOrLog(state, message);
+  if (isForAnyProgram(message)) {
+    releaseWaiting(state);
+  }
   holdWaiting(state, { reason: why.wait, detail: why.reason });
 }
 
@@ -272,4 +299,4 @@ async function sendOne(state: PipeState, message: PipeMessage): Promise<boolean>
   return isSettled;
 }
 
-export { holdWaiting, sendOne, serially, unwritten, waitingOrder, writeWhileCurrent };
+export { holdWaiting, newMessageTargetOf, sendOne, serially, unwritten, waitingOrder, writeWhileCurrent };

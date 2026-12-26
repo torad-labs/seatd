@@ -35,6 +35,10 @@ function lookupIn(state: TargetState | undefined, generation: number): PipeTarge
   if (generation < state.generation && generation >= state.conversationSince) {
     return lookupIn(state, state.generation);
   }
+  if (generation < state.generation && state.isReplacing) {
+    // A clear that cannot start its program goes back to the conversation, and only the end of the replacement says so.
+    return { kind: "waiting" };
+  }
   const fresh = state.freshTargets.get(generation);
   if (fresh !== undefined) {
     return { kind: "target", target: fresh, generation };

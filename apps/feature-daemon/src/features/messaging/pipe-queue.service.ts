@@ -5,8 +5,7 @@ import { look } from "./pipe-queue-look.service.ts";
 import { newMessage, restoreMessages } from "./pipe-queue-message.service.ts";
 import { refusal } from "./pipe-queue-session.service.ts";
 import type { PipeMessage, PipeQueueDeps, PipeState } from "./pipe-queue-state.service.ts";
-import { admissionTargetOf } from "./pipe-queue-targets.policy.ts";
-import { holdWaiting, sendOne, waitingOrder } from "./pipe-queue-write.service.ts";
+import { holdWaiting, newMessageTargetOf, sendOne, waitingOrder } from "./pipe-queue-write.service.ts";
 import { pending, status } from "./turn-queue-actions.service.ts";
 import { admitLine } from "./turn-queue-admission.service.ts";
 import { deliver, endOpenMessage } from "./turn-queue-answers.service.ts";
@@ -101,7 +100,7 @@ function admit(
   request: Extract<InboxRequest, { kind: "message" }>,
   follower: InboxFollower,
 ): void {
-  const { target, targetGeneration } = admissionTargetOf(state);
+  const { target, targetGeneration } = newMessageTargetOf(state);
   const message = admitLine(
     state,
     { request, follower },

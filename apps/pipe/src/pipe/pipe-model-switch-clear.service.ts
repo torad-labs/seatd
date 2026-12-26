@@ -135,6 +135,8 @@ function clearSwapOf(state: SwitchState, clear: TypedClear, hooks: ClearHooks): 
   let hasTakenOver = false;
   const onTakenOver = (): void => {
     hasTakenOver = true;
+    // Only now: a clear whose program could not be started goes back to the conversation it would have ended.
+    state.registration.conversationSince = state.registration.replacement;
   };
   return {
     prepare: () => prepareSwap(state),

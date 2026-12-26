@@ -16,7 +16,8 @@ import {
   SET_FABLE,
   typed,
 } from "./_pipe-clear-scene.ts";
-import { PROGRAM, until } from "./_pipe-scene.ts";
+import type { FakeProcess } from "./_pipe-host.ts";
+import { PROGRAM, SCOPE, until } from "./_pipe-scene.ts";
 import type { StandIn } from "./_pipe-stand-in.ts";
 import { acceptSwitch, replayedLinesMatch, switchPlan } from "./_pipe-switch-scene.ts";
 
@@ -122,4 +123,35 @@ test("seatd is told which replacement the running conversation began in, also by
     claude?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });
+});
+
+test("a clear that is rolled back leaves seatd the conversation it had", async () => {
+  await onSession(
+    launchArgsOn(GEMINI),
+    async ({ daemon, host, running, first }) => {
+      first?.say(initOf(OLD_ID, GEMINI));
+      host.send(`${typed("/clear")}\n`);
+      await answerDrain(first);
+      await until(() => daemon.reports().at(-1)?.kind === "replaced", "the program before was started again");
+      const again = host.started.at(-1);
+      expect(daemon.reports().slice(1)).toEqual([
+        { kind: "replacing" },
+        { kind: "replaced", pid: again?.pid ?? 0, conversationSince: 0 },
+      ]);
+      daemon.restart({ pipeSpawn: switchPlan(PROGRAM, launchArgsOn(GEMINI)) });
+      await until(() => daemon.sent("pipeSpawn").length === 2, "registered again");
+      expect(daemon.sent("pipeSpawn").at(-1)?.adopt).toMatchObject({ replacement: 1, conversationSince: 0 });
+      again?.end({ code: 0, signal: undefined });
+      expect(await running).toBe(0);
+    },
+    {
+      onStart: (started: FakeProcess, index: number): void => {
+        if (index === 1) {
+          started.end({ code: 1, signal: undefined });
+        } else {
+          started.moveTo(SCOPE);
+        }
+      },
+    },
+  );
 });

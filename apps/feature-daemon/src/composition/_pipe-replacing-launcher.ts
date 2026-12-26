@@ -26,11 +26,11 @@ function reportReplacing(
   }
 }
 
-function reportReplaced(rig: Rig, pid: number, replacement: number): void {
+function reportReplaced(rig: Rig, pid: number, replacement: number, conversationSince?: number): void {
   rig.again.next.pids.run(pid);
   const reported = rig.again.next.seats.pipes.report(SEAT, {
     token: rig.token,
-    event: { kind: "replaced", pid },
+    event: { kind: "replaced", pid, conversationSince },
     replacement,
   });
   if (!reported.ok) {

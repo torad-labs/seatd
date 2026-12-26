@@ -732,6 +732,7 @@ seatd --json deliveryStatus "$message_id"
   - `launcher-not-asking`: a pipe seat's launcher asks for no input. After `SEATD_INPUT_WAIT_WINDOW_MS` (60 s by
     default) the message fails with the same `failureKind`.
   - `seat-reconnecting`: a pipe seat's launcher has not reconnected to a restarted daemon yet.
+  - `terminal-unreachable`: seatd cannot reach the holder of the seat's terminal, or it is behind with its input.
 
   The waits with an end start again after a daemon restart. What seatd cannot guarantee: it reads the input as the
   program has drawn it, so a key someone typed that the program has not drawn yet is not seen, and is entered together
@@ -822,7 +823,8 @@ turn, such as `/compact`, is entered as it starts, and a message sent while it r
 message to a pipe seat whose launcher cannot take it yet is `held` too, with `reason` `launcher-busy` (another line goes
 first, or the session is switching models or clearing) or `launcher-not-asking` (the launcher asks for no input, as
 while it reconnects), and goes in by itself once the launcher takes it. One sent before a model switch goes to the
-program that takes over.
+program that takes over. When the launcher hands a message back because a clear runs first, that message and all those
+waiting behind it go to the new conversation, in order.
 
 Control replies use `done` or `refused`. `send` normally returns on `accepted`; `--wait` returns on `entered`
 or an earlier final receipt, not on the agent's reply. A `now` promotion can be refused while the item stays queued.
