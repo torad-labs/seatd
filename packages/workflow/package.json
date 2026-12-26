@@ -8,6 +8,8 @@
   "exports": {
     ".": "./src/workflow.ts",
     "./compiler": "./src/compiler.adapter.ts",
+    "./requirements": "./src/requirements.policy.ts",
+    "./program": "./src/program.types.ts",
     "./reactions": "./src/reactions.policy.ts",
     "./plan": "./src/plan.types.ts",
     "./selection": "./src/selection.policy.ts",

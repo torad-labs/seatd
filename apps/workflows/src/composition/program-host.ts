@@ -1,0 +1,128 @@
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import { verifyReactions } from "@seatd/workflow/reactions";
+import { fenced, inventory } from "../adapters/sqlite/drain.sqlite.ts";
+import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import { authenticate } from "../control/authority.adapter.ts";
+import { serve } from "../control/socket.adapter.ts";
+import { requireFit } from "../control/workflow-frames.policy.ts";
+import { programWakes } from "../run/program-wakes.service.ts";
+import { type Command, execute } from "./programs.ts";
+
+const IDENTIFIER = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}$/u;
+
+function parse(payload: JsonObject): Command {
+  const { action, id } = payload;
+  if (action === "list" || action === "inventory") {
+    return { action, id: "" };
+  }
+  if (typeof id !== "string" || !IDENTIFIER.test(id)) {
+    throw new Error("invalid run id");
+  }
+  if (action === "run") {
+    return admission(id, payload);
+  }
+  return follow(id, payload);
+}
+function admission(id: string, payload: JsonObject): Command {
+  if (!isJsonObjectValue(payload.objective) || typeof payload.subject !== "string") {
+    throw new Error("Expected a program, launch objective and subject");
+  }
+  const plan = verifyReactions(payload.plan, JSON.parse(JSON.stringify(payload.objective)));
+  requireFit(plan);
+  return { action: "run", id, plan, subject: payload.subject };
+}
+function follow(id: string, payload: JsonObject): Command {
+  const { action } = payload;
+  if (action === "observe" && isJsonObjectValue(payload.observation)) {
+    return { action, id, observation: JSON.parse(JSON.stringify(payload.observation)) };
+  }
+  if ((action === "answer" || action === "recover") && isJsonObjectValue(payload.receipt)) {
+    return { action, id, receipt: JSON.parse(JSON.stringify(payload.receipt)) };
+  }
+  if (action === "recover" && payload.receipt === undefined) {
+    return { action, id };
+  }
+  if (action === "show" || action === "cancel" || action === "archive" || action === "replay") {
+    return { action, id };
+  }
+  throw new Error("Unsupported program request");
+}
+
+type Journal = ReturnType<typeof reactions>;
+function expand(journal: Journal, payload: JsonObject): JsonObject {
+  if (payload.requestDigest === undefined) {
+    return payload;
+  }
+  const { id, operation, receipt, requestDigest } = payload;
+  if (
+    typeof id !== "string" ||
+    typeof operation !== "string" ||
+    !isJsonObjectValue(receipt) ||
+    receipt.request !== undefined
+  ) {
+    throw new Error("Invalid operation reference");
+  }
+  const entry = journal
+    .history(id)
+    .entries.find((row) => row.input.kind === "dispatch" && row.cut.request?.operation === operation);
+  const request = entry?.cut.request;
+  if (!request || Bun.CryptoHasher.hash("sha256", JSON.stringify(request), "hex") !== requestDigest) {
+    throw new Error("Conflicting operation reference");
+  }
+  return { ...payload, receipt: { ...receipt, request: JSON.parse(JSON.stringify(request)) } };
+}
+async function authorized(
+  root: string,
+  payload: JsonValue,
+  { journal }: { journal: Journal },
+): Promise<Command> {
+  if (!isJsonObjectValue(payload) || typeof payload.token !== "string" || payload.role !== undefined) {
+    throw new Error("Program command requires host credentials");
+  }
+  const actor = await authenticate(root, { token: payload.token });
+  if (actor.kind !== "host") {
+    throw new Error("Only the host may drive this program root");
+  }
+  return parse(expand(journal, payload));
+}
+
+/** This host and the graph coordinator are mutually exclusive under the same writer lease. */
+function programHost(
+  store: WorkflowStore,
+  root: string,
+  options: { failed(error: unknown): void },
+): Disposable {
+  if (!fenced(store.db) || inventory(store).blockers.length > 0) {
+    throw new Error("Drain the graph before starting a program writer");
+  }
+  const journal = reactions(store);
+  using resources = new DisposableStack();
+  const changed = programWakes(journal, options.failed, { resources });
+  const lifetime = new AbortController();
+  resources.use(
+    serve(`${root}/workflows.sock`, async (payload, authenticated) => {
+      const command = await authorized(root, payload, { journal });
+      lifetime.signal.throwIfAborted();
+      authenticated().throwIfAborted();
+      if (command.action === "show" || command.action === "replay") {
+        changed(command.id);
+        return await execute(store, command);
+      }
+      const result = await execute(store, command);
+      if (command.id && command.action !== "archive") {
+        changed(command.id);
+        const { cut } = journal.read(command.id);
+        if (cut.phase === "closed") {
+          return { cut };
+        }
+      }
+      return result;
+    }),
+  );
+  resources.defer(() => lifetime.abort());
+  return resources.move();
+}
+
+export { programHost };

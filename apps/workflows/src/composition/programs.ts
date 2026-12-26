@@ -1,0 +1,153 @@
+import type { ReactionPlan } from "@seatd/workflow/reactions";
+import { verifyRoot } from "../adapters/host-files/workflow-files.adapter.ts";
+import { fenced, historical, inventory } from "../adapters/sqlite/drain.sqlite.ts";
+import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import type { Observation } from "../run/evidence.policy.ts";
+import { drive, launch } from "../run/program.service.ts";
+import { type History, type Receipt, replay } from "../run/reactions.policy.ts";
+import { copyForDrain } from "./drain.ts";
+import { acquire } from "./platform.ts";
+
+type Journal = ReturnType<typeof reactions>;
+interface Command {
+  action: string;
+  id: string;
+  plan?: ReactionPlan;
+  subject?: string;
+  receipt?: Receipt;
+  observation?: Observation;
+}
+
+function initialize(path: string, source: string): unknown {
+  if (source) {
+    using db = historical(`${verifyRoot(source)}/workflows.sqlite`);
+    using copy = copyForDrain({ db }, path);
+    return inventory(copy);
+  }
+  using blank = new WorkflowStore(":memory:");
+  using copy = copyForDrain(blank, path);
+  return inventory(copy);
+}
+
+function begin(store: WorkflowStore, journal: Journal, command: Command): void {
+  const { id, plan, subject } = command;
+  if (!plan || subject === undefined || !id) {
+    throw new Error("Expected a plan, subject and run ID");
+  }
+  if (store.isRemoved(id) || store.list().some((row) => row.id === id)) {
+    throw new Error("Run ID belongs to historical evidence");
+  }
+  let launchId = crypto.randomUUID().toString();
+  if (journal.list().includes(id)) {
+    launchId = journal.history(id).admission.binding.launch;
+  }
+  journal.admit(launch({ plan, input: subject, run: id }, launchId), Date.now());
+}
+
+async function execute(store: WorkflowStore, command: Command): Promise<unknown> {
+  const { id, action, observation, receipt } = command;
+  if (!fenced(store.db)) {
+    throw new Error("Not an isolated program store; initialize a private root first");
+  }
+  const audit = inventory(store);
+  if (action === "inventory") {
+    return audit;
+  }
+  if (action === "archive") {
+    return store.read(id);
+  }
+  if (audit.blockers.length > 0) {
+    throw new Error("Drain the original workflows and make a new copy");
+  }
+  const journal = reactions(store);
+  if (action === "list") {
+    return journal.list();
+  }
+  if (action === "run") {
+    begin(store, journal, command);
+  }
+  const history = journal.history(id);
+  if (action === "show") {
+    return { history, ...journal.read(id) };
+  }
+  if (action === "replay") {
+    return replay(history);
+  }
+  const { binding, version } = history.admission;
+  if (action === "cancel") {
+    journal.capture(id, { input: { kind: "invalidate", reason: "cancelled", version }, at: Date.now() });
+  }
+  if (observation) {
+    journal.capture(id, { input: { kind: "observe", fact: observation }, at: Date.now() });
+  }
+  return await drive(journal, id, {
+    binding,
+    now: Date.now,
+    isRecovery: action === "recover",
+    ...(receipt && { receipt }),
+  });
+}
+
+/** A root has a single writer. A copied graph is only ever read by this host. */
+async function programs(directory: string, command: Command): Promise<unknown> {
+  const root = verifyRoot(directory);
+  const path = `${root}/workflows.sqlite`;
+  const lease = acquire(root);
+  try {
+    if (command.action === "init") {
+      return initialize(path, "");
+    }
+    if (command.action === "drain-copy") {
+      return initialize(path, command.id);
+    }
+    if (!(await Bun.file(path).exists())) {
+      throw new Error("Initialize a private program root first");
+    }
+    {
+      using db = historical(path);
+      if (!fenced(db)) {
+        throw new Error("Not an isolated program store; initialize a private root first");
+      }
+    }
+    using store = new WorkflowStore(path);
+    return await execute(store, command);
+  } finally {
+    lease.release();
+  }
+}
+
+interface Fixture {
+  subject: string;
+  observations?: readonly Observation[];
+  reports: readonly Omit<Receipt, "request">[];
+}
+
+async function simulateProgram(plan: ReactionPlan, fixture: Fixture): Promise<History> {
+  using store = new WorkflowStore(":memory:");
+  const journal = reactions(store);
+  const run = "simulation";
+  const admission = launch({ plan, input: fixture.subject, run }, "simulation");
+  journal.admit(admission, 0);
+  for (const fact of fixture.observations ?? []) {
+    journal.capture(run, { input: { kind: "observe", fact }, at: 0 });
+  }
+  const options = { binding: admission.binding, now: (): number => 0, isRecovery: false };
+  const reply = await fixture.reports.reduce(
+    async (prior, report) => {
+      const current = await prior;
+      if (!current.dispatch) {
+        throw new Error("Extra report with no matching operation");
+      }
+      return await drive(journal, run, { ...options, receipt: { ...report, request: current.dispatch } });
+    },
+    drive(journal, run, options),
+  );
+  if (reply.cut.phase !== "closed") {
+    throw new Error("Incomplete simulation");
+  }
+  return journal.history(run);
+}
+
+export type { Command };
+export { execute, programs, simulateProgram };

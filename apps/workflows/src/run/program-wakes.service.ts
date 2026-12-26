@@ -1,0 +1,72 @@
+import { Alarm } from "./alarm.service.ts";
+import { nextEvidence } from "./evidence.policy.ts";
+import type { CommitOptions, Cut, Journal } from "./reactions.policy.ts";
+
+interface Pending extends Journal {
+  unfinished(): string[];
+}
+
+/** Advance committed local work only. Never claim an operation without its recipient. */
+function ready(cut: Cut, at: number): CommitOptions["input"] | undefined {
+  if (cut.phase === "answered" || cut.phase === "pending") {
+    return { kind: "reduce" };
+  }
+  if (cut.phase === "closed") {
+    return;
+  }
+  if (at >= cut.deadline) {
+    if (cut.phase === "sent") {
+      return { kind: "unknown" };
+    }
+    return { kind: "expire" };
+  }
+  if (cut.phase === "waiting" && cut.frontier && nextEvidence(cut.frontier)) {
+    return { kind: "reduce" };
+  }
+}
+
+function resume(journal: Journal, run: string): number | undefined {
+  for (;;) {
+    const { cut, revision } = journal.read(run);
+    const at = Date.now();
+    const input = ready(cut, at);
+    if (input) {
+      journal.commit(run, revision, { input, at });
+    } else if (cut.phase === "closed") {
+      return;
+    } else {
+      return cut.deadline;
+    }
+  }
+}
+
+const MAX_DELAY = 2_147_483_647;
+function programWakes(
+  journal: Pending,
+  failed: (error: unknown) => void,
+  { resources }: { resources: DisposableStack },
+): (run: string) => void {
+  const alarm = new Alarm(() => {
+    try {
+      restore();
+    } catch (error) {
+      failed(error);
+    }
+  });
+  function changed(run: string): void {
+    const due = resume(journal, run);
+    if (due !== undefined) {
+      alarm.within(Math.min(MAX_DELAY, Math.max(0, due - Date.now())));
+    }
+  }
+  function restore(): void {
+    for (const run of journal.unfinished()) {
+      changed(run);
+    }
+  }
+  resources.defer(() => alarm.stop());
+  restore();
+  return changed;
+}
+
+export { programWakes };

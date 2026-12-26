@@ -4,7 +4,7 @@ import type { Binding, Cut, Journal, Receipt, Request } from "./reactions.policy
 interface Checker {
   /** Supplied by the trusted binding, never by the rule. Undefined after revocation. */
   current(): Binding | undefined;
-  send(request: Request): Promise<Receipt>;
+  send(request: Request): Promise<Receipt | undefined>;
   lookup(request: Request): Promise<Receipt | undefined>;
 }
 
@@ -42,11 +42,12 @@ async function progress(
     throw new Error(`Missing outbox for ${run}`);
   }
   const at = now();
-  if (cut.phase === "committed" && at >= cut.deadline) {
-    journal.commit(run, revision, { input: { kind: "expire" }, at });
-    return;
-  }
-  if (cut.phase === "sent" && at >= cut.deadline) {
+  if (at >= cut.deadline) {
+    if (cut.phase === "committed") {
+      journal.commit(run, revision, { input: { kind: "expire" }, at });
+      return;
+    }
+
     journal.commit(run, revision, { input: { kind: "unknown" }, at });
     return;
   }
@@ -64,8 +65,11 @@ async function progress(
     return;
   }
   const claimed = journal.commit(run, revision, { input: { kind: "dispatch", binding }, at });
-  if (claimed) {
-    const receipt = await checker.send(request);
+  if (!claimed) {
+    return;
+  }
+  const receipt = await checker.send(request);
+  if (receipt) {
     journal.commit(run, revision + 1, { input: { kind: "receipt", receipt }, at: now() });
   }
 }

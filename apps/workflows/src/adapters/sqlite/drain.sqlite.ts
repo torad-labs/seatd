@@ -1,8 +1,25 @@
+import { Database } from "bun:sqlite";
 import type { Graph } from "../../run/graph.types.ts";
 import { WorkflowStore } from "./workflows.sqlite.ts";
 
 /** Stage on a private path; never add a trigger to the original store. */
-function stageDrain(source: WorkflowStore, path: string): void {
+function historical(path: string): Database {
+  const db = new Database(path, { readonly: true });
+  db.run("PRAGMA busy_timeout=5000");
+  return db;
+}
+
+function fenced(db: Database): boolean {
+  return (
+    db
+      .query<{ name: string }, []>(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND name='drain_old_admission'",
+      )
+      .get() !== null
+  );
+}
+
+function stageDrain(source: Pick<WorkflowStore, "db">, path: string): void {
   source.db.run("VACUUM INTO ?", [path]);
   using copy = new WorkflowStore(path);
   // The published image is one file. Commit the fence there, never in a staged WAL.
@@ -62,4 +79,4 @@ function inventory(store: WorkflowStore): Inventory {
   })();
 }
 
-export { inventory, stageDrain };
+export { fenced, historical, inventory, stageDrain };

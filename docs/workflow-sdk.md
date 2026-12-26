@@ -1,5 +1,82 @@
 # Workflow SDK
 
+## Subscription programs
+
+The workflow client accepts version 2 subscriptions with an independent JSON objective.
+Build evaluates trusted source. Check, run, simulation and replay read only data. For
+example, save this entry as `sample.ts`:
+
+```ts
+import { on, program, reduce } from "@seatd/workflow/program";
+export default program({
+  name: "stock", initial: { sku: "" },
+  reducers: [reduce({ id: "remember", when: "program.started" }, { sku: "subject" })],
+  rules: [
+    on({ id: "ask", when: "program.started" }, ({ request }) => request("count", { code: "sku" })),
+    on({ id: "accept", when: "stock.counted" }, ({ stop }) => stop("success")),
+    on({ id: "reject", when: "stock.missing" }, ({ stop }) => stop("failure")),
+  ],
+});
+```
+
+Save the caller's objective as `stock.json`:
+
+```json
+{"action":"count","timeoutMs":120000,"contract":{"scope":"shelf","limit":1,
+ "effects":{"count":{"input":{"code":"string"},"outcomes":{"stock.counted":{},"stock.missing":{}}}},
+ "proof":"stock.counted"}}
+```
+
+```sh
+seatd workflow build sample.ts --spec stock.json -o stock.plan
+seatd workflow check stock.plan --spec stock.json
+seatd workflow test stock.plan reports.json --spec stock.json > history.json
+seatd workflow replay stock.plan history.json --spec stock.json
+root=$(mktemp -d)
+seatd workflow init --program-root "$root"
+seatd workflow run stock.plan P42 --id shelf1 --spec stock.json --program-root "$root"
+seatd workflow show shelf1 --program-root "$root"
+```
+
+For the test, `reports.json` can be
+`{"subject":"P42","reports":[{"application":"receipt-1","outcome":"stock.counted","fields":{}}]}`.
+For execution, only the winning claim returns a new `dispatch`. A trusted local adapter
+takes that request, applies it using the run and operation key, and supplies a report with
+the exact original `request` added. Pass that JSON file to
+`seatd workflow answer shelf1 report.json --program-root "$root"`. The caller is responsible
+for the adapter and its evidence; this mode does not authenticate a remote process.
+On restart, use `recover shelf1 report.json` with independently recovered evidence, or
+`recover shelf1` to record uncertainty if no evidence exists. Never reapply a request
+from inspection. Use `replay shelf1` with the program root to recompute the recorded run.
+
+Each declared outcome has one controller. Reducers copy fields from the event into
+declared scalar state; request arguments read that updated state. A handler may use
+`choose("ready", { yes: stop("success"), no: request("count", { code: "sku" }) })`
+when the same event reduces a Boolean into `ready`. Only the objective's proof
+event permits success. Each request consumes the finite limit, including feedback.
+Outcome names must identify a unique producer. Settlement duties remain separate
+from the ordinary request budget.
+
+Use a fresh private root for each rehearsal. Instead of `init`, use
+`drain-copy SOURCE_DIR --program-root DEST_DIR` on a disposable copy of a graph root.
+`inventory` lists blockers. `archive ID` reads historical graphs. No program can
+start until the original writer has drained and the new snapshot is clear. The
+program writer refuses legacy roots. Never point a live service at a rehearsal directory.
+
+### Serving a program root
+
+On an isolated daemon root initialized as above, start `seatd-workflows --root DIR`.
+The coordinator takes the same writer lease as the offline client. A fenced database
+runs only the program host. A legacy database still runs the graph coordinator.
+The program host resumes pending reductions and arms persisted deadlines on startup.
+It never claims an operation without a recipient and never resends a previous claim.
+
+Use `--root DIR` in place of `--program-root DIR` for run, answer, recover, observe,
+list, show, cancel, replay, inventory and archive while the server holds the lease.
+The workflow socket checks the current daemon host credential on every command.
+The server verifies the plan against the submitted objective before admission.
+Use the offline form only with the server stopped.
+
 ## Single-check subscriptions
 
 The library entry `@seatd/workflow/reactions` compiles a bounded version 2 program with

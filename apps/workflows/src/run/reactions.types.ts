@@ -1,4 +1,4 @@
-import type { CheckObjective, EventName, Outcome, ReactionPlan } from "@seatd/workflow/reactions";
+import type { CheckObjective, Fields, ReactionPlan } from "@seatd/workflow/reactions";
 import type { Frontier, Observation } from "./evidence.policy.ts";
 
 interface Binding {
@@ -26,14 +26,15 @@ interface Request {
   readonly payload: string;
   readonly fingerprint: string;
   readonly inputVersion: number;
-  readonly family: "check";
+  readonly family: string;
 }
 
 interface Receipt {
   readonly findings?: Readonly<Record<string, boolean>>;
   readonly request: Request;
   readonly application: string;
-  readonly outcome: Extract<Outcome, "check.passed" | "check.failed">;
+  readonly outcome: string;
+  readonly fields?: Fields;
 }
 
 type Input =
@@ -62,11 +63,15 @@ interface Cut {
   readonly owner?: string;
   readonly invalidated?: string;
   readonly phase: "waiting" | "pending" | "committed" | "sent" | "answered" | "closed";
-  readonly event: EventName;
+  readonly event: string;
+  readonly values?: Fields;
+  readonly selected?: string;
+  readonly reducer?: string;
+  readonly proof?: string;
   readonly cause: number;
   readonly deadline: number;
   readonly remaining: number;
-  readonly state: { readonly subject?: string; readonly result?: Outcome };
+  readonly state: { readonly subject?: string; readonly result?: string };
   readonly request?: Request;
   readonly receipt?: Receipt;
   readonly rule?: string;

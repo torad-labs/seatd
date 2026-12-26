@@ -229,8 +229,8 @@ seatd workflow test closeout.json
 
 Only build plans from trusted projects. Live activities execute as the coordinator user. See the
 [workflow SDK](docs/workflow-sdk.md) and [deployment guide](docs/deployment.md#workflow-coordinator).
-The [single-check subscription API](docs/workflow-sdk.md#single-check-subscriptions) supports offline
-recovery and replay without changing which plans the live coordinator accepts.
+[Subscription programs](docs/workflow-sdk.md#subscription-programs) use a private workflow root
+for durable requests, recovery and replay. They do not take over the live graph coordinator.
 For unattended runs, the [optional resolver pool](docs/workflow-sdk.md#unattended-recovery)
 bounds recovery attempts. Use `recovery: "retry-only"` on a review that must produce its own verdict.
 Hosts can follow case openings and expirations with `seatd workflow case-event ID CURSOR`.
