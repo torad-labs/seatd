@@ -3,7 +3,7 @@ import type { EndpointCapability, ServiceCapability } from "@seatd/workflow/capa
 import { canonicalWorkspacePath } from "../adapters/host-files/confined-path.adapter.ts";
 import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
 import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { deterministicUuidV4, serviceLaunchKey } from "./cluster-order.policy.ts";
+import { deterministicUuidV4 } from "./cluster-order.policy.ts";
 import { endpointChecker, openEndpoint, type Spec } from "./endpoint.adapter.ts";
 import { acquireExclusiveLease, verifyAndRenewLease } from "./lease-fence.adapter.ts";
 import type { CapabilityLive, LeaseFenceRecord, Lifetime } from "./lifetime.types.ts";
@@ -24,7 +24,7 @@ interface ClusterRuntimeContext {
 
 function serviceEndpointSpecFor(
   cap: ServiceCapability,
-  options: { readonly run: string; readonly deadline: number },
+  options: { readonly run: string; readonly key: string; readonly deadline: number },
 ): Spec {
   if (cap.endpoint === undefined) {
     throw new Error(`Shared service ${cap.id} has no bound endpoint`);
@@ -32,7 +32,7 @@ function serviceEndpointSpecFor(
   return {
     run: options.run,
     sessionRun: `service:${cap.id}`,
-    key: serviceLaunchKey(cap.id, cap.revision),
+    key: options.key,
     endpoint: cap.endpoint,
     deadline: options.deadline,
   };
@@ -57,15 +57,17 @@ async function openServiceCap(
     throw new Error(`Shared service ${cap.id} requires a bound endpoint`);
   }
   const ticketLive = await ctx.servicePool.acquire(row.run, cap, { signal: ctx.signal, deadline });
-  let endpointLive = ctx.rows.readServiceEndpoint(cap.id);
-  if (endpointLive === undefined) {
+  let saved = ctx.rows.readServiceEndpoint(cap.id);
+  if (saved === undefined) {
+    const key = crypto.randomUUID();
     try {
-      endpointLive = await openEndpoint(
+      const endpointLive = await openEndpoint(
         ctx.root,
-        serviceEndpointSpecFor(cap, { run: `service:${cap.id}`, deadline }),
+        serviceEndpointSpecFor(cap, { run: `service:${cap.id}`, key, deadline }),
         ctx.signal,
       );
-      ctx.rows.saveServiceEndpoint(cap.id, endpointLive);
+      ctx.rows.saveServiceEndpoint(cap.id, key, endpointLive);
+      saved = { key, live: endpointLive };
     } catch (error) {
       ctx.servicePool.release(cap.id, row.run, cap.capacity);
       throw error;
@@ -74,8 +76,8 @@ async function openServiceCap(
   return {
     live: {
       ...ticketLive,
-      binding: endpointLive.binding,
-      endpointLive,
+      binding: saved.live.binding,
+      endpointLive: saved.live,
     },
   };
 }
@@ -90,13 +92,14 @@ async function serviceCheckerFor(
   },
 ): Promise<Checker> {
   const { capLive, deadline } = options;
-  const endpointLive = capLive.endpointLive ?? ctx.rows.readServiceEndpoint(cap.id);
-  if (endpointLive === undefined || cap.endpoint === undefined) {
+  const saved = ctx.rows.readServiceEndpoint(cap.id);
+  const endpointLive = capLive.endpointLive ?? saved?.live;
+  if (endpointLive === undefined || saved === undefined || cap.endpoint === undefined) {
     throw new Error(`Shared service ${cap.id} has no live bound endpoint`);
   }
   const inner = await endpointChecker(
     ctx.root,
-    serviceEndpointSpecFor(cap, { run: row.run, deadline }),
+    serviceEndpointSpecFor(cap, { run: row.run, key: saved.key, deadline }),
     endpointLive,
     ctx.signal,
   );

@@ -84,6 +84,9 @@ async function openEndpointCap(
     return await openTerminalWithLease(ctx, row, cap, deadline);
   }
   if (cap.endpoint.confinement?.provider === "isolate") {
+    if (cap.mode === "exclusive") {
+      ctx.rows.acquireWorkspaceLock(canonicalEnvironmentId(cap.endpoint.template.cwd), row.run, cap.id);
+    }
     const launchKey = capLaunchKey(row.key, cap.id);
     const epoch = row.activeEpoch ?? 1;
     const live: IsolateLive = {

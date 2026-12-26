@@ -10,6 +10,7 @@ import {
 } from "../confinement.port.ts";
 import { BROKER_FD_VARIABLE } from "../scope-variables.ts";
 import { createDarwinBrokerPair, type DarwinBrokerPair } from "./broker-channel.adapter.ts";
+import { killDarwinDescendants } from "./process-tree.adapter.ts";
 
 interface DarwinConfinementOptions {
   /** Override path to `sandbox-exec`; set to empty string to disable. */
@@ -196,16 +197,6 @@ function spawnSandbox(
   return Bun.spawn([...cmd], { cwd: options.workspace, env: options.env, stdio });
 }
 
-function killChildren(pid: number): void {
-  if (existsSync("/usr/bin/pkill")) {
-    Bun.spawnSync(["/usr/bin/pkill", "-KILL", "-P", String(pid)], {
-      stdin: "ignore",
-      stdout: "ignore",
-      stderr: "ignore",
-    });
-  }
-}
-
 function launchDarwinConfined(binary: string, spec: ConfinementLaunchSpec): ConfinedProcess {
   const { workspace, scratchDir, hasOwnedScratch, denied } = resolveDarwinPaths(spec);
   const profile = buildSeatbeltProfile({ writableDirs: [workspace, scratchDir], deniedPaths: denied });
@@ -240,14 +231,14 @@ function launchDarwinConfined(binary: string, spec: ConfinementLaunchSpec): Conf
     stderr: child.stderr,
     exited: child.exited.finally(() => {
       brokerPair?.channel.close();
-      killChildren(child.pid);
+      killDarwinDescendants(child.pid);
       if (hasOwnedScratch) {
         rmSync(scratchDir, { recursive: true, force: true });
       }
     }),
     kill(): void {
       brokerPair?.channel.close();
-      killChildren(child.pid);
+      killDarwinDescendants(child.pid);
       if (child.exitCode === null && child.signalCode === null) {
         child.kill("SIGKILL");
       }

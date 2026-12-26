@@ -8,6 +8,7 @@ import type {
 } from "../../run/stream-observer.adapter.ts";
 import { Broker } from "./broker.sqlite.ts";
 import type { reactions } from "./reactions.sqlite.ts";
+import { captureStreamObservations } from "./stream-capture.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 type Journal = ReturnType<typeof reactions>;
@@ -34,6 +35,12 @@ CREATE TABLE IF NOT EXISTS service_tickets(
 CREATE TABLE IF NOT EXISTS service_endpoints(
   service_id TEXT PRIMARY KEY,
   record TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS workspace_locks(
+  environment_id TEXT PRIMARY KEY,
+  run TEXT NOT NULL,
+  cap_id TEXT NOT NULL,
+  state TEXT NOT NULL
 );
 `;
 
@@ -209,7 +216,7 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
     this.db.run("DELETE FROM service_tickets WHERE service_id=? AND run=?", [serviceId, run]);
   }
 
-  readServiceEndpoint(serviceId: string): Live | undefined {
+  readServiceEndpoint(serviceId: string): { readonly key: string; readonly live: Live } | undefined {
     const row = this.db
       .query<{ record: string }, [string]>("SELECT record FROM service_endpoints WHERE service_id=?")
       .get(serviceId);
@@ -219,15 +226,57 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
     return JSON.parse(row.record);
   }
 
-  saveServiceEndpoint(serviceId: string, live: Live): void {
+  saveServiceEndpoint(serviceId: string, key: string, live: Live): void {
     this.db.run(
       "INSERT INTO service_endpoints VALUES(?,?) ON CONFLICT(service_id) DO UPDATE SET record=excluded.record",
-      [serviceId, JSON.stringify(live)],
+      [serviceId, JSON.stringify({ key, live })],
     );
   }
 
   deleteServiceEndpoint(serviceId: string): void {
     this.db.run("DELETE FROM service_endpoints WHERE service_id=?", [serviceId]);
+  }
+
+  acquireWorkspaceLock(environmentId: string, run: string, capId: string): void {
+    this.db
+      .transaction(() => {
+        const existing = this.db
+          .query<{ run: string; capId: string; state: string }, [string]>(
+            "SELECT run, cap_id AS capId, state FROM workspace_locks WHERE environment_id=?",
+          )
+          .get(environmentId);
+        if (existing !== null) {
+          if (existing.state === "quarantined") {
+            throw new Error(`Exclusive workspace ${environmentId} is quarantined and requires reset`);
+          }
+          if (existing.run !== run || existing.capId !== capId) {
+            throw new Error(`Exclusive workspace ${environmentId} is already locked by run ${existing.run}`);
+          }
+          return;
+        }
+        this.db.run("INSERT INTO workspace_locks(environment_id, run, cap_id, state) VALUES(?,?,?,?)", [
+          environmentId,
+          run,
+          capId,
+          "locked",
+        ]);
+      })
+      .immediate();
+  }
+
+  releaseWorkspaceLock(environmentId: string, run: string, isClean: boolean): void {
+    this.db
+      .transaction(() => {
+        if (isClean) {
+          this.db.run("DELETE FROM workspace_locks WHERE environment_id=? AND run=?", [environmentId, run]);
+        } else {
+          this.db.run("UPDATE workspace_locks SET state='quarantined' WHERE environment_id=? AND run=?", [
+            environmentId,
+            run,
+          ]);
+        }
+      })
+      .immediate();
   }
 
   commitStreamBatch(
@@ -252,52 +301,6 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
         }
       })
       .immediate();
-  }
-}
-
-function captureStreamObservations(
-  run: string,
-  options: {
-    readonly observations: readonly StreamObservation[];
-    readonly journal: Journal;
-    readonly subject: string;
-    readonly at: number;
-  },
-): void {
-  const { observations, journal, subject, at } = options;
-  const { cut } = journal.read(run);
-  if (cut.phase !== "waiting" || cut.frontier === undefined) {
-    return;
-  }
-  const { ports } = cut.frontier;
-  for (const obs of observations) {
-    const matched = ports.find((port) => port.producer === obs.capId || port.producer === obs.source);
-    if (matched !== undefined) {
-      let id = `stream:${obs.capId}:${obs.kind}`;
-      let sequence: number | undefined;
-      if (obs.kind === "gap") {
-        id = `stream:${obs.capId}:gap:${obs.fromCursor}:${obs.toCursor}`;
-      } else {
-        id = `stream:${obs.capId}:${obs.cursor}:${obs.eventKind}`;
-        sequence = obs.cursor;
-      }
-      journal.capture(run, {
-        input: {
-          kind: "observe",
-          fact: {
-            id: matched.id,
-            producer: matched.producer,
-            generation: matched.generation,
-            subject,
-            version: 1,
-            reference: `${id}:${JSON.stringify(obs)}`,
-            isPositive: obs.kind === "event",
-            ...(sequence !== undefined && { sequence }),
-          },
-        },
-        at,
-      });
-    }
   }
 }
 

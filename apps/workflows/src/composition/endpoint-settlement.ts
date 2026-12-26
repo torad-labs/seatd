@@ -92,7 +92,7 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
   if (!isReadyToRetire(ctx.journal, deadline, latest)) {
     return;
   }
-  let settleError: unknown;
+  let finalizerError: unknown;
   let isClean = isCleanDisposition(ctx, latest);
   if (isMultiCap(latest)) {
     const clusterCtx = clusterContext(ctx, ctx.host.signal);
@@ -103,26 +103,18 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
           primary: latest.live,
         });
       } catch (error) {
-        settleError = error;
+        finalizerError = error;
         isClean = false;
       }
     }
-    try {
-      await retireClusterCapabilities(clusterCtx, latest, { isClean });
-    } catch (error) {
-      settleError ??= error;
-    }
+    await retireClusterCapabilities(clusterCtx, latest, { isClean });
   } else {
-    try {
-      await settleSingle(ctx, latest, { deadline, signal: ctx.host.signal });
-    } catch (error) {
-      settleError = error;
-    }
+    finalizerError = await settleSingle(ctx, latest, { deadline, signal: ctx.host.signal });
   }
   const finalRow = currentRow(ctx, run);
   ctx.rows.save({
     ...finalRow,
-    ...(settleError !== undefined && { fault: String(settleError) }),
+    ...(finalizerError !== undefined && { fault: String(finalizerError) }),
     settled: true,
   });
   clearTimeout(ctx.timers.get(run));

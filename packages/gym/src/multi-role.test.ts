@@ -112,7 +112,8 @@ test("four-role environment lowers to unified ProgramPlan v2 with K3 world, shar
   expect(plan.version).toBe(2);
   expect(plan.caps?.map((entry) => entry.id)).toEqual(["practice-world", "student", "trainer-svc"]);
   expect(plan.specs?.[0]?.isSealed).toBe(true);
-  expect(plan.scopes?.[0]).toMatchObject({ kind: "fanout", order: "manifest", concurrency: 2 });
+  expect(built.batch.capacity).toBe(2);
+  expect(built.batch.slots.map((slot) => slot.id)).toEqual(["slot-0", "slot-1", "slot-2"]);
   const roundTripped = verifyReactions(JSON.parse(JSON.stringify(plan)), built.objective);
   expect(roundTripped).toEqual(plan);
   expect(verifyBatch(roundTripped, built.batch)).toEqual(built.batch);

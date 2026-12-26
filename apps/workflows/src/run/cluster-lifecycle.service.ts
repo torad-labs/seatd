@@ -3,7 +3,11 @@ import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
 import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { capLaunchKey, resolveCapabilityAction, teardownOrder } from "./cluster-order.policy.ts";
 import { clusterChecker } from "./cluster-runtime.service.ts";
-import { type ClusterRuntimeContext, serviceEndpointSpecFor } from "./cluster-service.service.ts";
+import {
+  type ClusterRuntimeContext,
+  canonicalEnvironmentId,
+  serviceEndpointSpecFor,
+} from "./cluster-service.service.ts";
 import { retireEndpoint, type Spec } from "./endpoint.adapter.ts";
 import { revokeIsolateScope } from "./isolate-endpoint.adapter.ts";
 import { releaseExclusiveLease } from "./lease-fence.adapter.ts";
@@ -152,11 +156,16 @@ async function retireOneCapability(
   const { cap, isClean } = options;
   if (cap.kind === "service") {
     ctx.servicePool.release(cap.id, row.run, cap.capacity);
-    if (ctx.servicePool.activeRuns(cap.id).length === 0 && cap.endpoint !== undefined) {
+    const saved = ctx.rows.readServiceEndpoint(cap.id);
+    if (
+      ctx.servicePool.activeRuns(cap.id).length === 0 &&
+      cap.endpoint !== undefined &&
+      saved !== undefined
+    ) {
       const cleanupDeadline = Date.now() + cap.endpoint.cleanupMs;
       await retireEndpoint(
         ctx.root,
-        serviceEndpointSpecFor(cap, { run: `service:${cap.id}`, deadline: cleanupDeadline }),
+        serviceEndpointSpecFor(cap, { run: `service:${cap.id}`, key: saved.key, deadline: cleanupDeadline }),
         ctx.signal,
       );
       ctx.rows.deleteServiceEndpoint(cap.id);
@@ -170,6 +179,9 @@ async function retireOneCapability(
     const scopeKey = capLaunchKey(row.key, cap.id);
     revokeIsolateScope(scopeKey, ctx.broker);
     ctx.broker.revokeGrant(scopeKey);
+    if (cap.mode === "exclusive") {
+      ctx.rows.releaseWorkspaceLock(canonicalEnvironmentId(cap.endpoint.template.cwd), row.run, isClean);
+    }
     return;
   }
   if (cap.endpoint.confinement?.provider === "wasm-v1") {
@@ -231,6 +243,9 @@ function advanceIsolateLive(
   updatedLives: Record<string, CapabilityLive>,
   maxEpoch: number,
 ): void {
+  if (row.plan.endpoint?.confinement !== undefined) {
+    revokeIsolateScope(row.key, broker, maxEpoch - 1);
+  }
   for (const cap of row.plan.caps ?? []) {
     if (cap.kind !== "service" && cap.kind !== "daemon-stream" && cap.endpoint.confinement) {
       revokeIsolateScope(capLaunchKey(row.key, cap.id), broker, maxEpoch - 1);

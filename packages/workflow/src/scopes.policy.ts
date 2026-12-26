@@ -146,11 +146,7 @@ function validateClusters(
 
 function addCleanups(cleanups: readonly CleanupIntent[] | undefined, actions: Set<string>): void {
   for (const cleanup of cleanups ?? []) {
-    if (cleanup.cap !== undefined && !cleanup.action.startsWith(`${cleanup.cap}.`)) {
-      actions.add(`${cleanup.cap}.${cleanup.action}`);
-    } else {
-      actions.add(cleanup.action);
-    }
+    actions.add(cleanup.action);
   }
 }
 

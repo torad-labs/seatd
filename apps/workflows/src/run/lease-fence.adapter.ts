@@ -85,10 +85,7 @@ function recoverSameOwnerLease(
   };
 }
 
-/**
- * Acquires a daemon `attempt-leases` exclusive fence for a mutable endpoint.
- * Returns `undefined` only when the daemon does not advertise `attempt-leases-v1`.
- */
+/** Acquires a daemon `attempt-leases` exclusive fence when the daemon advertises `attempt-leases-v1`. */
 async function acquireExclusiveLease(
   root: string,
   options: AcquireLeaseOptions,
@@ -132,10 +129,7 @@ async function acquireExclusiveLease(
   );
 }
 
-/**
- * Releases or resets an exclusive daemon `attempt-leases` fence.
- * When `isClean` is false or reset fails, revokes/quarantines the environment rather than reusing dirty state.
- */
+/** Releases or resets an exclusive lease; revokes/quarantines when `isClean` is false or reset fails. */
 async function releaseExclusiveLease(
   root: string,
   lease: LeaseFenceRecord,
@@ -206,10 +200,7 @@ function checkAvailabilityEntry(
   }
 }
 
-/**
- * Verifies that `environmentId` is not currently leased by another run or quarantined
- * BEFORE launching a new exclusive process.
- */
+/** Verifies `environmentId` is neither leased by another run nor quarantined before launching. */
 async function assertEnvironmentAvailable(
   root: string,
   environmentId: string,
@@ -229,7 +220,7 @@ async function assertEnvironmentAvailable(
         read: readAttemptLeaseReply,
       });
       if (!(inspected.ok && Array.isArray(inspected.value.environments))) {
-        return;
+        throw new Error(`Unable to verify exclusive environment availability for ${environmentId}`);
       }
       for (const entry of inspected.value.environments) {
         checkAvailabilityEntry(entry, environmentId, options);
@@ -239,10 +230,7 @@ async function assertEnvironmentAvailable(
   );
 }
 
-/**
- * Verifies a persisted exclusive lease is still active (same `leaseId` and `fence`) and renews it
- * if its expiry is within the renewal window. Fails closed if the lease expired, was revoked, or was superseded.
- */
+/** Verifies a persisted exclusive lease is still active and renews it within the renewal window. */
 async function verifyAndRenewLease(
   root: string,
   lease: LeaseFenceRecord,

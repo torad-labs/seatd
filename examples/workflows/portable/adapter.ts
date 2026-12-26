@@ -10,7 +10,7 @@ const catalog: AdapterCatalog = {
   revision: "1",
   interfaces: ["example/lamp@1"],
   evidenceKinds: ["protocol"],
-  actions: { inspect: command, reset: command, step: command, episode: command },
+  actions: { inspect: command, reset: command, step: command, episode: command, learn: command },
   facts: {
     application: {
       type: "object",

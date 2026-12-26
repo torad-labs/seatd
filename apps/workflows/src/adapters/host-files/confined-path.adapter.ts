@@ -87,10 +87,11 @@ function canonicalWorkspacePath(cwd: string): string {
 }
 
 function hostHomeDir(): string {
-  if (process.env.HOME !== undefined && process.env.HOME.length > 0) {
-    return process.env.HOME;
+  const home = process.env.HOME;
+  if (home?.startsWith("/") && existsSync(home)) {
+    return realpathSync(home);
   }
-  return "/nonexistent-home";
+  throw new Error("confinement_invalid_spec: HOME must be set to an existing absolute directory");
 }
 
 export { canonicalConfinedPath, canonicalWorkspacePath, hostHomeDir };

@@ -1,5 +1,6 @@
 import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { fenceSupersededEpoch } from "../run/cluster-lifecycle.service.ts";
 import {
   endpointChecker,
   type Live,
@@ -43,11 +44,18 @@ async function checkerForSingle(
 ): Promise<Awaited<ReturnType<typeof endpointChecker>>> {
   if (spec.endpoint.confinement?.provider === "isolate") {
     const { profile } = spec.endpoint.confinement;
+    const epoch = ctx.rows.read(spec.run)?.activeEpoch ?? 1;
     return isolateChecker({
       root: ctx.root,
       broker: ctx.rows.broker,
       endpoint: spec.endpoint,
-      live: { kind: "isolate", launchKey: spec.key, profile, epoch: 1, binding: live.binding },
+      live: {
+        kind: "isolate",
+        launchKey: spec.key,
+        profile,
+        epoch,
+        binding: { ...live.binding, generation: epoch },
+      },
       deadline: spec.deadline,
       signal,
     });
@@ -115,6 +123,13 @@ async function advanceSingle(
   const { run } = spec;
   ctx.host.changed(run);
   const { cut } = ctx.journal.read(run);
+  const existingRow = ctx.rows.read(run);
+  if (existingRow !== undefined) {
+    const fenced = fenceSupersededEpoch(ctx.rows.broker, existingRow, cut);
+    if (fenced.epoch !== (existingRow.activeEpoch ?? 1)) {
+      ctx.rows.save({ ...existingRow, activeEpoch: fenced.epoch });
+    }
+  }
   if ((cut.finalizers ?? []).some((entry) => entry.status === "draining")) {
     const row = ctx.rows.read(run);
     if (row !== undefined) {
@@ -177,10 +192,10 @@ async function settleSingle(
   ctx: SingleDriveContext,
   row: Lifetime,
   options: { readonly deadline: number; readonly signal: AbortSignal },
-): Promise<void> {
+): Promise<unknown> {
   const { run, key, plan } = row;
   if (!plan.endpoint) {
-    return;
+    return undefined;
   }
   let finalizerError: unknown;
   if (row.live !== undefined) {
@@ -201,9 +216,7 @@ async function settleSingle(
       options.signal,
     );
   }
-  if (finalizerError !== undefined) {
-    throw finalizerError;
-  }
+  return finalizerError;
 }
 
 function isReadyToRetire(journal: Journal, deadline: number, row: Lifetime): boolean {

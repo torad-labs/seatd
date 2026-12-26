@@ -14,11 +14,6 @@ function capLaunchKey(runKey: string, capId: string): string {
   return digest([runKey, capId]).slice(0, CAP_KEY_LENGTH);
 }
 
-/** Shared launch key for a `cap.service` backing endpoint shared across concurrent runs. */
-function serviceLaunchKey(serviceId: string, revision: string): string {
-  return digest(["service", serviceId, revision]).slice(0, CAP_KEY_LENGTH);
-}
-
 /** Deterministic UUIDv4-formatted identifier for shared mutable attempt-lease environments. */
 function deterministicUuidV4(parts: readonly string[]): string {
   const hex = digest(parts);
@@ -166,7 +161,6 @@ export {
   deterministicUuidV4,
   projectContractReceipt,
   resolveCapabilityAction,
-  serviceLaunchKey,
   startupOrder,
   teardownOrder,
 };

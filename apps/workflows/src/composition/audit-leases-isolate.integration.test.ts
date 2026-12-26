@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { cap } from "@seatd/workflow/capabilities";
 import { type CheckObjective, on, program, spec } from "@seatd/workflow/program";
 import { compileProgram } from "@seatd/workflow/reactions";
+import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
 import { fenceDrainedInPlace, fenced } from "../adapters/sqlite/drain.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
@@ -53,7 +54,7 @@ function buildStreamPlan(): {
   return { plan: compileProgram(source, objective), objective };
 }
 
-test("B3: commitStreamBatch atomically commits daemon-stream observations and cursor", () => {
+test("commitStreamBatch atomically commits daemon-stream observations and cursor", () => {
   using store = new WorkflowStore(":memory:");
   const rows = new Endpoints(store);
   const journal = reactions(store);
@@ -96,7 +97,7 @@ test("B3: commitStreamBatch atomically commits daemon-stream observations and cu
   expect(journal.read("stream-run").cut.frontier?.mailbox).toHaveLength(1);
 });
 
-test("B7: compiler rejects undeclared onExit cleanup action", () => {
+test("compiler rejects undeclared onExit cleanup action", () => {
   const tool = cap.endpoint("tool", {
     kind: "pipe-tool",
     mode: "exclusive",
@@ -133,21 +134,19 @@ test("B7: compiler rejects undeclared onExit cleanup action", () => {
   expect(() => compileProgram(badSource, badObjective)).toThrow("Reserved or missing capability action");
 });
 
-test("B9, B10 & B11: drained store fences in place, canonicalEnvironmentId resolves symlinks, and revokeIsolateScope fences by epoch", () => {
+test("drained store fences in place, canonicalEnvironmentId resolves symlinks, and revokeIsolateScope fences by epoch", () => {
   using store = new WorkflowStore(":memory:");
   expect(fenced(store.db)).toBe(false);
   fenceDrainedInPlace(store);
   expect(fenced(store.db)).toBe(true);
 
-  const dir = new TextDecoder()
-    .decode(Bun.spawnSync(["/bin/mktemp", "-d", "/tmp/seatd-b10-XXXXXX"]).stdout)
-    .trim();
-  const link = `${dir}-link`;
+  using dir = replayDirectory();
+  const link = `${dir.path}-link`;
   try {
-    Bun.spawnSync(["/bin/ln", "-s", dir, link]);
-    expect(canonicalEnvironmentId(dir)).toBe(canonicalEnvironmentId(link));
+    Bun.spawnSync(["ln", "-s", dir.path, link]);
+    expect(canonicalEnvironmentId(dir.path)).toBe(canonicalEnvironmentId(link));
   } finally {
-    Bun.spawnSync(["/bin/rm", "-rf", dir, link]);
+    Bun.spawnSync(["rm", "-rf", link]);
   }
 
   const rows = new Endpoints(store);

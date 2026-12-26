@@ -115,7 +115,7 @@ function buildUnboundServicePlan(): ReactionPlan {
   return compileProgram(source, objective);
 }
 
-test("B1: projectContractReceipt never renames check.passed and unbound cap.service fails closed", async () => {
+test("projectContractReceipt never renames check.passed and unbound cap.service fails closed", async () => {
   const plan = buildUnboundServicePlan();
   const req = {
     run: "r1",
@@ -151,7 +151,7 @@ test("B1: projectContractReceipt never renames check.passed and unbound cap.serv
   ).rejects.toThrow("requires a bound endpoint");
 });
 
-test("B4 & B5: programHost serves awakeable + keyed over workflows.sock and fires short awakeable deadlines", async () => {
+test("programHost serves awakeable and keyed over workflows.sock and fires short awakeable deadlines", async () => {
   const place = await plainPlace("private");
   const daemon = await bootPlainDaemon(place);
   try {
@@ -193,7 +193,7 @@ test("B4 & B5: programHost serves awakeable + keyed over workflows.sock and fire
   }
 });
 
-test("B5: programWakes schedules earliest pending awakeable deadline", async () => {
+test("programWakes schedules earliest pending awakeable deadline", async () => {
   using store = new WorkflowStore(":memory:");
   const journal = reactions(store);
   const { plan, objective } = buildAwakeablePlan();
