@@ -50,6 +50,19 @@ success even if a worker already read the old state. The admitting principal own
 reconciliation of unfinished work; invalidation alone is not proof of cancellation
 at the receiver.
 
+### Rehearsing a graph drain
+
+The SQLite adapter's `copyForDrain` takes a consistent copy in a fresh private
+directory. Use a disposable fixture as the source. Only the copy refuses new
+graph admissions, even after reopening. Run the existing graph transitions there.
+`inventory` lists pinned plans, archived IDs and outstanding runs, effects, cases
+and cleanup. An expired unanswered case or an uncertain effect still needs its
+original owner. Do not translate an in-flight graph to a subscription.
+
+An empty blocker list describes that snapshot only. It cannot confirm which
+triggers or plan files are installed outside the database. The rehearsal does
+not change the running writer, contact an endpoint or authorize a switch.
+
 ## Graph workflows
 
 A project can keep a workflow at `.seatd/workflows/<name>.ts`. The entry file
