@@ -126,9 +126,16 @@ async function exchangeWorkflowFrame(
       fail,
       succeed,
     };
-    socket = await Bun.connect({ unix: socketPath, socket: socketHandlers(state) }).catch(
-      (error: unknown): never => {
-        throw connectErrorOf(socketPath, error);
+    void Bun.connect({ unix: socketPath, socket: socketHandlers(state) }).then(
+      (connected) => {
+        if (isSettled) {
+          connected.terminate();
+        } else {
+          socket = connected;
+        }
+      },
+      (error: unknown) => {
+        fail(connectErrorOf(socketPath, error));
       },
     );
     return await answer.promise;

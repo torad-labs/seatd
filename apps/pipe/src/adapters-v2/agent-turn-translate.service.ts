@@ -21,8 +21,8 @@ interface ActiveTurn {
   readonly turnId: string;
   readonly expectedSchema?: JsonObject;
   readonly tools: Map<string, string>;
-  cancelActionId?: string;
-  cancelReason?: string;
+  cancelActionId: string | undefined;
+  cancelReason: string | undefined;
   usage?: AgentTurnUsage;
 }
 
@@ -73,18 +73,31 @@ class AgentTurnTranslator {
   }
 
   translate(innerFacts: readonly AdapterFact[]): AdapterFact[] {
-    for (const fact of innerFacts) {
+    const out: AdapterFact[] = [];
+    for (let index = 0; index < innerFacts.length; index += 1) {
+      const fact = innerFacts[index];
+      if (fact === undefined) {
+        break;
+      }
       if (fact.name === "usage") {
         this.recordUsage(fact.payload);
-      }
-    }
-    const out: AdapterFact[] = [];
-    for (const fact of innerFacts) {
-      if (fact.name !== "usage") {
+      } else {
+        if (fact.name === "turnEnded") {
+          this.collectBatchUsage(innerFacts, index + 1);
+        }
         out.push(...this.translateOne(fact));
       }
     }
     return out;
+  }
+
+  private collectBatchUsage(innerFacts: readonly AdapterFact[], startIndex: number): void {
+    for (let index = startIndex; index < innerFacts.length; index += 1) {
+      const candidate = innerFacts[index];
+      if (candidate?.name === "usage") {
+        this.recordUsage(candidate.payload);
+      }
+    }
   }
 
   private translateOne(fact: AdapterFact): AdapterFact[] {
@@ -147,6 +160,10 @@ class AgentTurnTranslator {
       typeof payload.unit === "string" &&
       typeof payload.measurement === "string"
     ) {
+      const current = this.activeTurn.usage;
+      if (current !== undefined && current.measurement === "tokens" && payload.measurement !== "tokens") {
+        return;
+      }
       const parts = tokenPartsOf(payload.parts);
       this.activeTurn.usage = {
         quantity: payload.quantity,
@@ -165,7 +182,7 @@ class AgentTurnTranslator {
       return [];
     }
     const opener = stringValue(payload.opener);
-    if (opener !== undefined && opener !== pending.actionId) {
+    if (opener !== pending.actionId) {
       return [];
     }
     this.pendingPrompt = undefined;
@@ -174,6 +191,8 @@ class AgentTurnTranslator {
       turnId,
       ...(pending.expectedSchema !== undefined && { expectedSchema: pending.expectedSchema }),
       tools: new Map(),
+      cancelActionId: undefined,
+      cancelReason: undefined,
     };
     const started: AgentTurnStartedPayload = {
       id: pending.actionId,
@@ -192,43 +211,29 @@ class AgentTurnTranslator {
       return [];
     }
     activeTurn.tools.set(call, tool);
-    return [
-      evidence.fact(
-        "turn.tool",
-        { id: activeTurn.actionId, turnId: activeTurn.turnId, call, tool, status: "started" },
-        { evidence: "protocol" },
-      ),
-    ];
+    const fields = { id: activeTurn.actionId, turnId: activeTurn.turnId, call, tool, status: "started" };
+    return [evidence.fact("turn.tool", fields, { evidence: "protocol" })];
   }
 
   private onToolEnded(evidence: Evidence, payload: Fields): AdapterFact[] {
     const { activeTurn } = this;
     const call = stringValue(payload.call);
     const result = stringValue(payload.result);
-    if (
-      activeTurn === undefined ||
-      call === undefined ||
-      (result !== "ok" && result !== "error" && result !== "lost")
-    ) {
+    if (activeTurn === undefined || call === undefined || !["ok", "error", "lost"].includes(result ?? "")) {
       return [];
     }
     const tool = activeTurn.tools.get(call) ?? "unknown";
     activeTurn.tools.delete(call);
     const output = stringValue(payload.output);
-    return [
-      evidence.fact(
-        "turn.tool",
-        {
-          id: activeTurn.actionId,
-          turnId: activeTurn.turnId,
-          call,
-          tool,
-          status: result,
-          ...(output !== undefined && { summary: boundText(output) }),
-        },
-        { evidence: "protocol" },
-      ),
-    ];
+    const fields = {
+      id: activeTurn.actionId,
+      turnId: activeTurn.turnId,
+      call,
+      tool,
+      status: result,
+      ...(output !== undefined && { summary: boundText(output) }),
+    };
+    return [evidence.fact("turn.tool", fields, { evidence: "protocol" })];
   }
 
   private onSaid(evidence: Evidence, payload: Fields): AdapterFact[] {
@@ -241,13 +246,8 @@ class AgentTurnTranslator {
     if (payload.kind === "thinking") {
       kind = "thinking";
     }
-    return [
-      evidence.fact(
-        "turn.output",
-        { id: activeTurn.actionId, turnId: activeTurn.turnId, text: boundText(text), kind },
-        { evidence: "protocol" },
-      ),
-    ];
+    const fields = { id: activeTurn.actionId, turnId: activeTurn.turnId, text: boundText(text), kind };
+    return [evidence.fact("turn.output", fields, { evidence: "protocol" })];
   }
 
   private onTurnEnded(evidence: Evidence, payload: Fields): AdapterFact[] {

@@ -10,6 +10,7 @@ const NAMES: ReadonlyMap<string, "turn" | "task"> = new Map([
   ["input", "turn"],
   ["interrupt", "turn"],
   ["steer", "turn"],
+  ["cancelTurn", "turn"],
   ["stop_task", "task"],
 ]);
 
@@ -33,7 +34,9 @@ function targetMatchesPayload(
   if (targetEntity.kind !== names) {
     return false;
   }
-  return targetEntity.id === payload[names] || (kind === "steer" && targetEntity.id === payload.turnActionId);
+  const isAgentTurnTarget =
+    (kind === "steer" || kind === "cancelTurn") && targetEntity.id === payload.turnActionId;
+  return targetEntity.id === payload[names] || isAgentTurnTarget;
 }
 
 function driverAction(action: PipeAction, generation: number, owner: string): DriverAction | undefined {

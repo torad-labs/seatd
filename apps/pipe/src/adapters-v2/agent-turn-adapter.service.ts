@@ -44,13 +44,22 @@ class AgentTurnBridge implements PipeDriver, PipeObserver {
   }
 
   async initialize(generation: number): Promise<DriverResult> {
+    const result = await this.inner.driver.initialize(generation);
+    if (result.outcome === "refused") {
+      return result;
+    }
     this.translator.reset(generation, new Evidence(generation, this.catalog));
-    return this.translateResult(await this.inner.driver.initialize(generation));
+    return this.translateResult(result);
   }
 
   async replace(generation: number): Promise<DriverResult> {
+    const result = await this.inner.driver.replace(generation);
+    if (result.outcome === "refused") {
+      return result;
+    }
+    const translated = this.translateResult(result);
     this.translator.reset(generation, new Evidence(generation, this.catalog));
-    return this.translateResult(await this.inner.driver.replace(generation));
+    return translated;
   }
 
   async close(): Promise<void> {
@@ -119,11 +128,11 @@ class AgentTurnBridge implements PipeDriver, PipeObserver {
     if (activeTurn === undefined || activeTurn.actionId !== parsed.turnActionId) {
       return refused("stale or mismatched turnActionId");
     }
-    let payload: Fields = { text: parsed.guidance };
     const inputSchema = new Map(Object.entries(this.inner.catalog.actions)).get("input");
-    if (inputSchema?.properties !== undefined && Object.hasOwn(inputSchema.properties, "turn")) {
-      payload = { text: parsed.guidance, turn: activeTurn.turnId };
+    if (inputSchema?.properties === undefined || !Object.hasOwn(inputSchema.properties, "turn")) {
+      return refused("adapter does not support in-turn steering");
     }
+    const payload: Fields = { text: parsed.guidance, turn: activeTurn.turnId };
     const result = await this.inner.driver.act({ ...action, name: "input", payload });
     if (result.outcome === "refused") {
       return result;
@@ -140,6 +149,8 @@ class AgentTurnBridge implements PipeDriver, PipeObserver {
     if (activeTurn === undefined || activeTurn.actionId !== parsed.turnActionId) {
       return refused("stale or mismatched turnActionId");
     }
+    const priorCancelId = activeTurn.cancelActionId;
+    const priorCancelReason = activeTurn.cancelReason;
     activeTurn.cancelActionId = action.id;
     if (parsed.reason !== undefined) {
       activeTurn.cancelReason = parsed.reason;
@@ -150,6 +161,8 @@ class AgentTurnBridge implements PipeDriver, PipeObserver {
       payload: { turn: activeTurn.turnId },
     });
     if (result.outcome === "refused") {
+      activeTurn.cancelActionId = priorCancelId;
+      activeTurn.cancelReason = priorCancelReason;
       return result;
     }
     return this.translateResult(result);

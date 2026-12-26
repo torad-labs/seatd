@@ -70,15 +70,16 @@ test("Codex stream session correlates prompt, provenance, tool, steer fencing, a
     name: "steer",
     payload: { turnActionId: "stale", guidance: "no" },
   });
-  const okSteer = await adapter.driver.act({
+  const queuingSteer = await adapter.driver.act({
     generation: 1,
-    id: "st-ok",
+    id: "st-queue",
     actor: "host",
     name: "steer",
     payload: { turnActionId: "act-codex-1", guidance: "minimal" },
   });
   expect(badSteer.outcome).toBe("refused");
-  expect(okSteer.outcome).toBe("accepted");
+  expect(queuingSteer.outcome).toBe("refused");
+  expect(queuingSteer.reason).toContain("in-turn steering");
 
   const done = await adapter.driver.receive({ generation: 1, chunk: CODEX_DONE_LINE });
   expect(findFact(done.facts, "turn.completed")?.payload).toMatchObject({

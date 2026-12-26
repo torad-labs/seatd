@@ -97,15 +97,15 @@ test("ACP session runs correlated prompt, fenced steer, tool facts, and completi
     name: "steer",
     payload: { turnActionId: "act-other", guidance: "ignore" },
   });
-  expect(badSteer.outcome).toBe("refused");
-  const okSteer = await adapter.driver.act({
+  const queuingSteer = await adapter.driver.act({
     generation: 1,
-    id: "steer-ok",
+    id: "steer-queue",
     actor: "host",
     name: "steer",
     payload: { turnActionId: "act-acp-1", guidance: "Check untracked" },
   });
-  expect(okSteer.outcome).toBe("accepted");
+  expect([badSteer.outcome, queuingSteer.outcome]).toEqual(["refused", "refused"]);
+  expect(queuingSteer.reason).toContain("in-turn steering");
 
   const updates = await adapter.driver.receive({ generation: 1, chunk: acpToolAndTextChunk("sess-acp-1") });
   expect(updates.facts.filter((fact) => fact.name === "turn.tool").length).toBe(2);
@@ -148,6 +148,15 @@ test("ACP session cancels fenced turn without killing seat and refuses launcher 
     name: "prompt",
     payload: { brief: "Long running task" },
   });
+  const unauthCancel = await adapter.driver.act({
+    generation: 1,
+    id: "cancel-unauth",
+    actor: "intruder",
+    name: "cancelTurn",
+    payload: { turnActionId: "act-acp-2", reason: "forged" },
+  });
+  expect(unauthCancel.outcome).toBe("refused");
+
   const cancelled = await adapter.driver.act({
     generation: 1,
     id: "cancel-acp-2",

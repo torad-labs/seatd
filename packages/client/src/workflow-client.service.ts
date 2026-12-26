@@ -143,6 +143,22 @@ async function* nextDeltaPage(
   }
 }
 
+function buildWireRequest(
+  action: string,
+  fields: WorkflowJsonObject,
+  credentials: WorkflowAuth,
+): WorkflowJsonObject {
+  const safeFields = Object.fromEntries(
+    Object.entries(fields).filter(([key]) => key !== "token" && key !== "role" && key !== "action"),
+  );
+  return {
+    ...safeFields,
+    action,
+    token: credentials.token,
+    ...(credentials.role !== undefined && { role: credentials.role }),
+  };
+}
+
 /**
  * Creates a typed client for `workflows.sock` covering all program, choice, tap-delta,
  * and awakeable operations with clean timeout and abort handling.
@@ -162,13 +178,7 @@ function connectWorkflows(
     if (signal?.aborted === true) {
       throw new WorkflowClientError("aborted", "workflow request aborted");
     }
-    const credentials = await resolveAuth(auth);
-    const request: WorkflowJsonObject = {
-      ...fields,
-      action,
-      token: credentials.token,
-      ...(credentials.role !== undefined && { role: credentials.role }),
-    };
+    const request = buildWireRequest(action, fields, await resolveAuth(auth));
     const callOptions: WorkflowCallOptions = { timeoutMs, ...(signal !== undefined && { signal }) };
     return unwrapReply(await exchangeWorkflowFrame(socketPath, request, callOptions));
   };

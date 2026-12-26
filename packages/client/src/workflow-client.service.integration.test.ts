@@ -143,8 +143,14 @@ test("frames, authenticates, covers all workflow operations, and handles large c
         callbackToken: "cb",
       }),
     ]);
+    const hostClient = connectWorkflows(server.socketPath, { token: "host-secret" });
+    expect(await hostClient.call("list", { role: "forged-role", token: "forged-tok" })).toEqual({
+      echoedAction: "list",
+      id: null,
+      role: null,
+    });
     expect(results.length).toBe(EXPECTED_BATCH_CALLS);
-    expect(server.requests.length).toBe(EXPECTED_CALL_COUNT);
+    expect(server.requests.length).toBe(EXPECTED_CALL_COUNT + 1);
   } finally {
     await server.stop();
   }
