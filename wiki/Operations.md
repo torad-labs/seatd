@@ -2,7 +2,7 @@
 
 ## Identify the writer
 
-Run `seatd workflow --help`. Look for the note about `workflows --programs`; the short help emphasizes graph commands and does not enumerate every subscription flag. This identifies the client, not the running service. Use a matching package set. Never select a production root just to see what happens.
+Run `seatd workflow --help`. This identifies the client, not the running service. Use a matching package set. Never select a production root just to see what happens.
 
 | Task | Selection | What runs automatically |
 | --- | --- | --- |
@@ -11,9 +11,9 @@ Run `seatd workflow --help`. Look for the note about `workflows --programs`; the
 | Served, caller handles effects | `--root DIR` or service discovery if omitted | The coordinator resumes pending reductions and schedules deadlines. The caller still handles a new dispatch. |
 | Served, endpoint handles effects | Same service, objective pins an endpoint | The host arranges launch, checks registration, routes actions, collects evidence and retires the assignment. Supply the adapter and worker. |
 
-With a daemon on a **fresh private** root, start `seatd workflows --programs --root "$root"` from the owner's login. Use `seatd workflow inventory --root "$root"` in another shell. A program inventory reports `plans`, `archived` and `blockers`. If it fails, check credentials, socket and logs before inferring mode. The service checks current credentials on `workflows.sock`. A role name does not create a credential. Never put tokens in a plan.
+With a daemon on a **fresh private** root, start `seatd workflows --root "$root"` from the owner's login. Use `seatd workflow inventory --root "$root"` in another shell. A program inventory reports `plans`, `archived` and `blockers`. If it fails, check credentials, socket and logs before inferring mode. The service checks current credentials on `workflows.sock`. A role name does not create a credential. Never put tokens in a plan.
 
-Without `--programs` a missing store defaults to graphs. An existing fenced program store selects the program host. Explicit program startup refuses a graph database. Never combine the two root flags or run an offline writer beside the service.
+When `workflows.sqlite` does not exist yet, `seatd workflows` initializes a fenced Program v2 store automatically. An un-drained historical graph database fails closed read-only (`archive` and `inventory` stay available for inspection). Never combine the two root flags or run an offline writer beside the service.
 
 ## Read the plan version
 

@@ -6,7 +6,7 @@ A delivery manifest lists four stops, but one occurs twice. Have a managed worke
 
 Use a fresh Bash session in your own Linux login, **outside a seat**, with a working systemd user manager, `XDG_RUNTIME_DIR` set, and writable `/tmp`. Run the shell blocks in order in that same session. The shell exits on error, so don't use a shell with other jobs.
 
-- Put the current packaged `seatd` on PATH. Keep its matching `seatd-pipe` and `libseatd_screen.so` beside the real binary. The package must support `workflows --programs` and managed endpoints. Use the Linux build for your architecture with libstdc++ and glibc 2.39+ on x86_64 or 2.41+ on aarch64.
+- Put the current packaged `seatd` on PATH. Keep its matching `seatd-pipe` and `libseatd_screen.so` beside the real binary. The package must support `seatd workflows` and managed endpoints. Use the Linux build for your architecture with libstdc++ and glibc 2.39+ on x86_64 or 2.41+ on aarch64.
 - Have Bun 1.4.5 on PATH for the worker, adapter and example scripts. The workflow builder supplies the SDK import. No checkout, package install or network access is needed.
 - Use GNU coreutils (including `realpath`, `mktemp`, `sort` and `wc`), `cmp` from diffutils, `systemd-run`, `systemctl` and util-linux `flock` in the usual system directories.
 
@@ -224,7 +224,7 @@ ready "$holder" holder test -S "$root/holder.sock"
 daemon=$!
 ready "$daemon" daemon sd list
 
-"${private[@]}" "$cli" workflows --programs --root "$root" >"$lab/coordinator.log" 2>&1 &
+"${private[@]}" "$cli" workflows --root "$root" >"$lab/coordinator.log" 2>&1 &
 coordinator=$!
 ready "$coordinator" coordinator sd workflow inventory --root "$root"
 ```

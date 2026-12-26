@@ -167,7 +167,7 @@ async function session(root: string, action: () => Promise<void>): Promise<void>
       );
   }
   resources.defer(watchEndpoint(root, onChange));
-  const child = Bun.spawn([process.execPath, entryFile, "--programs"], {
+  const child = Bun.spawn([process.execPath, entryFile], {
     env: Object.fromEntries([["SEATD_ROOT", root]]),
     stdin: "ignore",
     stdout: "ignore",

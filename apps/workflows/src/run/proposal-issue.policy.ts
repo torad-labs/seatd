@@ -2,7 +2,7 @@ import { governed, routeAction } from "@seatd/workflow/authority";
 import { uncertifiedMonitors } from "@seatd/workflow/monitor";
 import type { Duty, Fields } from "@seatd/workflow/reactions";
 import { choose } from "@seatd/workflow/requirements";
-import { validOutput } from "@seatd/workflow/verify";
+import { validOutput } from "@seatd/workflow/schema";
 import { cancelAllAwakeables, drainFinalizers } from "./finalizer.policy.ts";
 import { hasAwakeableProof } from "./microstep.policy.ts";
 import type { Admission, Cut, Request } from "./reactions.types.ts";

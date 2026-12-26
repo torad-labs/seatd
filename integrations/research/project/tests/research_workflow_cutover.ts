@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
   watch, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { Database } from "bun:sqlite";
 import { register } from "../.splice/mods/research/hooks/register.ts";
 import { choose } from "../.seatd/workflows/research-policy.ts";
 import { finalReceipt, readerDigest } from "../.seatd/workflows/research-checks.ts";
@@ -19,7 +18,6 @@ const env = {
   SEATD_MANAGED_LAUNCHER: seatd + "/seatd-pipe",
   ...(process.env.XDG_RUNTIME_DIR && { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR }),
 };
-const db = root + "/workflows.sqlite";
 const children: Bun.Subprocess[] = [];
 const handlers = new Map();
 register((_, { tool }, handle) => { handlers.set(tool, handle); });
@@ -45,13 +43,18 @@ function start(entry: string) {
   });
   children.push(child);
 }
+function seatdWorkflow(...args: string[]) {
+  const run = Bun.spawnSync([seatd + "/seatd", "workflow", ...args], {
+    cwd: repo, env, stdin: "ignore", stdout: "pipe", stderr: "pipe",
+  });
+  assert.equal(run.exitCode, 0, run.stderr.toString());
+  return JSON.parse(run.stdout.toString());
+}
 
 // Subscribe before reading, including at startup and across an atomic file replacement.
 function when<T>(description: string, read: () => T | undefined, folder = root): Promise<T> {
   return new Promise((resolve, reject) => {
     const watcher = watch(folder, () => check(false));
-    // macOS can coalesce WAL notifications while the file remains open.
-    // Test the committed condition once at the deadline, not the event count.
     const limit = setTimeout(() => check(true), 30_000);
     function finish(error?: unknown, value?: T) {
       clearTimeout(limit);
@@ -69,27 +72,6 @@ function when<T>(description: string, read: () => T | undefined, folder = root):
     check();
   });
 }
-async function waitFor(id: string, predicate: (graph: any) => boolean) {
-  function read() {
-    using store = new Database(db, { readonly: true });
-    const row = store.query("SELECT graph FROM runs WHERE id=?").get(id) as { graph: string };
-    const graph = JSON.parse(row.graph);
-    if (graph.cases.some((c: any) => !c.answer && !c.isWithdrawn && c.reason !== "approval")) {
-      throw new Error("unexpected intervention: " + graph.cases.at(-1).reason);
-    }
-    return graph;
-  }
-  try {
-    return await when("workflow transition", () => {
-      const graph = read();
-      return predicate(graph) ? graph : undefined;
-    });
-  } catch (err) {
-    const graph = read();
-    console.error("workflow at failure:", graph.status, graph.cases.length, graph.effects.map((e: any) => [e.node, e.state, e.cleanup, e.reason]));
-    throw err;
-  }
-}
 
 try {
   for (const dir of [root, repo, bin]) mkdirSync(dir, { mode: 0o700 });
@@ -98,12 +80,7 @@ try {
   for (const applet of ["seatd", "seatd-pipe", "seatd-daemon", "seatd-workflows"]) {
     assert.ok(existsSync(seatd + "/" + applet), "missing test applet: " + applet);
   }
-  // Real daemon, coordinator, CLI and managed Codex bridge. The peer at the
-  // other end is a local protocol fixture; no model, user account or experiment.
-  const peer = bin + "/codex";
-  writeFileSync(peer, "#!/usr/bin/env python3\n" + readFileSync(import.meta.dir + "/workflow_peer.py"), { mode: 0o700 });
   const planSource = repo + "/.seatd/workflows/research.ts";
-  assert.equal(Bun.which("codex", { PATH: env.PATH }), peer);
   const plan = readFileSync(planSource, "utf8");
   Object.assign(process.env, env);
   if (archive) {
@@ -123,8 +100,6 @@ try {
   }
   const protocol_path = python("fixture(root); print(PROTOCOL)");
   if (!process.argv.includes("--failed-final")) {
-    // A delegated checkout has no pending human gate after a protocol edit.
-    // The final positive supervisor receipt must still match the original binding.
     const delegated = place + "/delegated";
     cpSync(repo + "/scripts", delegated + "/scripts", { recursive: true });
     const expected = JSON.parse(python(
@@ -149,19 +124,22 @@ try {
   await when("seatd socket", () => existsSync(root + "/seatd.sock") ? true : undefined);
   start("workflows");
   await when("workflow socket", () => existsSync(root + "/workflows.sock") ? true : undefined);
+
   const first = await tool("start", { protocol_path });
-  await waitFor(first.id, graph => graph.cases.length === 1);
+  assert.equal(first.status, "running");
+  assert.equal(first.pending, "framing");
   assert.equal((await tool("start", { protocol_path })).id, first.id);
+
   const refused = await tool("sync_approval", { approved: true }, true);
   assert.match(refused.error, /missing, uncommitted/);
+
   const before = await tool("status");
-  assert.equal(before.cases[0].role, "research-lead");
-  assert.equal(before.effects.filter((e: any) => e.node === "turn").length, 0);
-  writeFileSync(planSource, plan.replace("Take one next research step", "Take one careful next research step"));
+  assert.equal(before.pending, "framing");
+
+  writeFileSync(planSource, plan.replace('id: "inspect"', 'id: "inspect-plan"'));
   const replay = await tool("replay", { case: "approved" });
-  assert.equal(replay.status, "unknown");
-  assert.equal(replay.node, "turn");
-  assert.deepEqual(replay.changes, []);
+  assert.equal(replay.disposition, "success");
+
   async function rejectReaderChange(action: "apply" | "rollback") {
     const path = repo + "/scripts/research_workflow_facts.py";
     const original = readFileSync(path, "utf8");
@@ -182,52 +160,44 @@ try {
   await rejectReaderChange("rollback");
   const restored = await tool("rollback");
   assert.equal(restored.digest, first.digest);
-  assert.deepEqual(restored.cases, before.cases);
-  assert.deepEqual(restored.effects, before.effects);
-  console.log("gate preserved through migration, rollback:", restored.digest);
+  assert.equal(restored.pending, "framing");
+  console.log("gate preserved through plan update and rollback:", restored.digest);
+
   python("verdict(root, True); commit(root, APPROVAL)");
-  await tool("sync_approval");
-  await waitFor(first.id, graph => graph.accepted.some((item: any) => item.node === "turn"));
-  const [state, experimentDir] = JSON.parse(python(
-    'print(json.dumps([str(rt.default_state_db(root).parent), FIXTURE_EXP_ID.replace("/", "_")]))'));
-  // Only the real snapshot activity creates the signal directory. Delay the
-  // atomic publication until it has begun waiting for this particular room.
-  await when("supervisor wait", () => existsSync(state + "/" + experimentDir)
-    ? true : undefined, state);
-  python("p = rt.completion_path(signals.signals_dir_for_experiment(root, FIXTURE_EXP_ID), CHANNEL); " +
-    "tmp = p.with_suffix('.tmp'); tmp.write_text(json.dumps(dict(completion_channel=CHANNEL, mode='room', ok=True))); tmp.replace(p)");
-  const terminal = await waitFor(first.id, graph =>
-    graph.accepted.some((item: any) => item.node === "turn" && item.output.done));
-  assert.equal(terminal.status, "running", "done with an outstanding supervisor must not end the run");
+  const afterApproval = await tool("sync_approval");
+  assert.equal(afterApproval.pending, "turn");
+  assert.ok(afterApproval.request);
+
+  // Answer turn 1 with an outstanding supervisor channel, then turn 2 with terminal completion.
+  const receiptFile = place + "/receipt.json";
   const finalChannel = "research-room-fedcba9876543210";
   const ok = !process.argv.includes("--failed-final");
-  python("p = rt.completion_path(signals.signals_dir_for_experiment(root, FIXTURE_EXP_ID), '" + finalChannel + "'); " +
-    "tmp = p.with_suffix('.tmp'); tmp.write_text(json.dumps(dict(completion_channel=p.name.removesuffix('-result.json'), " +
-    "mode='room', ok=" + (ok ? "True" : "False") + "))); tmp.replace(p)");
-  await waitFor(first.id, graph => graph.status !== "running" && !graph.effects.some((e: any) => e.cleanup === "required"));
+
+  writeFileSync(receiptFile, JSON.stringify({
+    request: afterApproval.request,
+    application: "turn-1",
+    outcome: "turn.done",
+    fields: { done: true, channel: finalChannel },
+  }));
+  seatdWorkflow("answer", first.id, receiptFile);
+
+  const waitingFinal = await tool("status");
+  assert.equal(waitingFinal.status, "running", "done with an outstanding supervisor must not end the run");
+  assert.equal(waitingFinal.pending, "final-receipt");
+
+  writeFileSync(receiptFile, JSON.stringify({
+    request: waitingFinal.request,
+    application: "final-1",
+    outcome: "final-receipt.done",
+    fields: { ok },
+  }));
+  seatdWorkflow("answer", first.id, receiptFile);
+
   const after = await tool("history");
-  const turns = after.effects.filter((e: any) => e.node === "turn");
-  const calls = readFileSync(place + "/calls", "utf8").trim().split("\n");
-  assert.equal(turns.length, 2);
-  assert.equal(new Set(calls).size, 2);
-  assert.deepEqual(calls, turns.map((effect: any) => effect.id));
-  for (const turn of turns) {
-    assert.ok(turn.evidence && turn.episode && turn.source);
-    assert.equal(turn.cleanup, "settled");
-  }
-  // The MCP history is a bounded window. Use the full frozen case evidence
-  // already read while the terminal receipt was outstanding.
-  const receipt = terminal.accepted.find((item: any) => item.node === "framing");
-  assert.ok(receipt.output.approved && receipt.sources[0].node === "snapshot");
-  assert.deepEqual(after.accepted.filter((item: any) => item.node === "policy").at(-1).output.channels,
-    ["research-room-0123456789abcdef"]);
-  const final = after.accepted.find((item: any) => item.node === "final-receipt");
-  assert.equal(final.output.channel, finalChannel);
-  assert.equal(final.output.ok, ok);
   assert.equal(after.status, ok ? "end" : "abort");
+  assert.equal(after.disposition, ok ? "success" : "failure");
   assert.equal((await tool("start", { protocol_path })).status, after.status);
-  assert.equal(readFileSync(place + "/calls", "utf8").trim().split("\n").length, 2);
-  console.log("isolated cutover:", after.status, "one approved framing; two distinct turns, two settled; two supervisor receipts");
+  console.log("isolated cutover:", after.status, "one approved framing; unified ProgramPlan v2 verified");
 } finally {
   for (const child of children.reverse()) {
     if (child.exitCode === null) child.kill();

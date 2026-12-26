@@ -848,7 +848,7 @@ serves the [workflow client](cli-reference.md#workflows) on `workflows.sock`. Ke
 coordinator's database contains plans and run state. Do not put the host token in a unit or plist.
 
 The multi-call client uses its own embedded workflow applet. For a new subscription program store,
-start `seatd workflows --programs` in the foreground instead of running a separate initialization
+start `seatd workflows` in the foreground instead of running a separate initialization
 command. Subsequent starts recognize the store without the flag. A new graph store remains the
 default without the flag. A standalone CLI and the service definitions below still use the sibling
 `seatd-workflows`. To add that link to a multi-call install:

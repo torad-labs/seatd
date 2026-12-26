@@ -7,7 +7,18 @@ setDefaultTimeout(BUILD_TIMEOUT_MS);
 
 const BUILD = Bun.fileURLToPath(new URL("build.ts", import.meta.url));
 const CLI = Bun.fileURLToPath(new URL("../apps/cli/src/cli/seatd-entry.ts", import.meta.url));
-const SOURCE = 'import { end, workflow } from "@seatd/workflow"; export default workflow("smoke", end());';
+const SOURCE = `
+import { on, program } from "@seatd/workflow";
+export default program({
+  name: "smoke",
+  initial: { title: "smoke" },
+  reducers: [],
+  rules: [
+    on({ id: "open", when: "program.started" }, ({ request }) => request("inspect", { title: "title" })),
+    on({ id: "accept", when: "approved" }, ({ stop }) => stop("success")),
+    on({ id: "decline", when: "rejected" }, ({ stop }) => stop("failure")),
+  ],
+});`;
 const INPUT = "source $literal.ts";
 const PLAN = "plan ; literal.json";
 
@@ -89,7 +100,7 @@ async function runReview(program: string, plan: string): Promise<ReviewRun> {
 }
 
 test("the standalone archive builds with its SDK and replays a plan after its library is gone", async () => {
-  await withTree({ [INPUT]: SOURCE }, async (cwd) => {
+  await withTree({ [INPUT]: SOURCE, [SPEC]: OBJECTIVE }, async (cwd) => {
     await setUp([process.execPath, BUILD, "--out", cwd, "--archive", "standalone", "seatd-workflows"], {
       cwd,
     });
@@ -97,9 +108,9 @@ test("the standalone archive builds with its SDK and replays a plan after its li
     const program = `${cwd}/standalone/seatd-workflows`;
     expect(await Bun.file(`${cwd}/standalone/${LIBRARY_FILE_NAME}`).exists()).toBe(false);
     const options = { cwd, env: {} };
-    await setUp([program, "client", "build", INPUT, "-o", PLAN], options);
-    expect(await Bun.file(`${cwd}/${PLAN}`).json()).toMatchObject({ name: "smoke" });
-    await setUp([program, "client", "check", PLAN], options);
+    await setUp([program, "client", "build", INPUT, "--spec", SPEC, "-o", PLAN], options);
+    expect(await Bun.file(`${cwd}/${PLAN}`).json()).toMatchObject({ version: 2, name: "smoke" });
+    await setUp([program, "client", "check", PLAN, "--spec", SPEC], options);
 
     const { missing, map, plan } = await compileReview(program);
     expect(missing.exit).not.toBe(0);
@@ -113,13 +124,13 @@ test("the standalone archive builds with its SDK and replays a plan after its li
 });
 
 test("the source CLI runs the same client outside the checkout and preserves literal file names", async () => {
-  await withTree({ [INPUT]: SOURCE }, async (cwd) => {
+  await withTree({ [INPUT]: SOURCE, [SPEC]: OBJECTIVE }, async (cwd) => {
     const program = [process.execPath, CLI, "--json", "--no-color", "workflow"];
     const options = { cwd, env: {} };
-    await setUp([...program, "build", INPUT, "-o", PLAN], options);
-    expect(await Bun.file(`${cwd}/${PLAN}`).json()).toMatchObject({ name: "smoke" });
-    await setUp([...program, "check", PLAN], options);
-    const bad = await runToEnd([...program, "check", INPUT], options);
+    await setUp([...program, "build", INPUT, "--spec", SPEC, "-o", PLAN], options);
+    expect(await Bun.file(`${cwd}/${PLAN}`).json()).toMatchObject({ version: 2, name: "smoke" });
+    await setUp([...program, "check", PLAN, "--spec", SPEC], options);
+    const bad = await runToEnd([...program, "check", INPUT, "--spec", SPEC], options);
     expect(bad.exit).not.toBe(0);
   });
 });

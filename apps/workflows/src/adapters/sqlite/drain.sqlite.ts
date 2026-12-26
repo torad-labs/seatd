@@ -1,6 +1,5 @@
 import { Database } from "bun:sqlite";
-import type { Graph } from "../../run/graph.types.ts";
-import { WorkflowStore } from "./workflows.sqlite.ts";
+import { type ArchivedRun, WorkflowStore } from "./workflows.sqlite.ts";
 
 /** Stage on a private path; never add a trigger to the original store. */
 function historical(path: string): Database {
@@ -34,7 +33,7 @@ interface Barrier {
   readonly id: string;
 }
 
-function obligations(graph: Graph): Barrier[] {
+function obligations(graph: ArchivedRun): Barrier[] {
   const result: Barrier[] = [];
   const { id: run } = graph;
   if (graph.status === "running") {
@@ -64,13 +63,12 @@ interface Inventory {
 
 /** One consistent read. Never translate active graphs, clear a fence or settle an uncertain operation. */
 function inventory(store: WorkflowStore): Inventory {
-  const { db } = store;
-  return db.transaction(() => {
-    const plans = db
+  return store.db.transaction(() => {
+    const plans = store.db
       .query<{ digest: string }, []>("SELECT digest FROM plans ORDER BY digest")
       .all()
       .map((row) => row.digest);
-    const archived = db
+    const archived = store.db
       .query<{ id: string }, []>("SELECT run AS id FROM endings EXCEPT SELECT id FROM runs ORDER BY id")
       .all()
       .map((row) => row.id);

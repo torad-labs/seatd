@@ -9,7 +9,6 @@ import { createLinuxConfinement } from "@seatd/host/linux/confinement.adapter";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
 import { linuxPeerInspector } from "@seatd/host/linux/socket-peer.adapter";
 import type { HeldPathLease, PathLease } from "@seatd/host/path-lease.port";
-import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import type { InspectPeer } from "@seatd/host/socket-peer.port";
 import { subscribeEndpoint } from "../adapters/host-files/endpoint-watch.adapter.ts";
 import { observePath } from "../adapters/host-files/observation.adapter.ts";
@@ -37,24 +36,7 @@ function acquire(root: string): HeldPathLease {
   return held.value;
 }
 
-function stopHost(child: Bun.Subprocess): void {
-  let createFacts = createLinuxProcessFacts;
-  if (process.platform === "darwin") {
-    createFacts = createDarwinProcessFacts;
-  }
-  const signals = createProcessSignals({ facts: createFacts() });
-  const isReaped = child.exitCode !== null || child.signalCode !== null;
-  const leader = { kind: "child", isReaped } as const;
-  const delivered = signals.signalGroup({ pgid: child.pid, leader }, "SIGKILL");
-  if (delivered === "refused" || delivered === "unknown") {
-    if (!isReaped) {
-      child.kill("SIGKILL");
-    }
-    throw new Error(`workflow host group termination ${delivered}`);
-  }
-}
-
-export { acquire, stopHost };
+export { acquire };
 
 export function controlInspector(): InspectPeer {
   if (process.platform === "darwin") {

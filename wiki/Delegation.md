@@ -38,7 +38,7 @@ const packing: CheckObjective = {
 };
 ```
 
-Build the parent against `packing` (version 4) and the candidate child against `weighing`. The parent needs a matching required evidence entry for every port: `id` and `producer` both equal the port name, `generation` is 1. Here `after: []` means no earlier sibling evidence is required.
+Build the parent against `packing` (Program v2) and the candidate child against `weighing`. The parent needs a matching required evidence entry for every port: `id` and `producer` both equal the port name, `generation` is 1. Here `after: []` means no earlier sibling evidence is required.
 
 The program service supplies the child with the original parcel subject and its own scoped endpoint. It does not hand over parent control. The action grant must contain every child endpoint action, including duties. Use distinct ordinary actions, not control verbs. Further grants can narrow this set but cannot expand it.
 

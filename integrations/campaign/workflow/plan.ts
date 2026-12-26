@@ -1,44 +1,168 @@
-// seatd WorkflowPlan v1. Each case is owned by the host adapter. There are
-// deliberately no session templates, activity programs or escalation pools:
+// seatd ProgramPlan v2. Each stage is an application effect owned by the host
+// adapter. There are deliberately no session templates or escalation pools:
 // the dispatcher's already supervised seats and Git are the only actuators.
 export type Stage = "build" | "review" | "publish" | "check" | "land";
 export type Fact = { node: Stage; output: Record<string, unknown> };
 
-const empty = { requires: [], reads: [], result: {}, edges: [] };
-const checked = { commitSha: "string", baseSha: "string", treeSha: "string", checkId: "string" };
-
-function stage(name: Stage, reads: Stage[], result: Record<string, string>, target: string) {
-  return {
-    ...empty, kind: "decide", pool: [], attempts: 1, deadlineMs: 24 * 60 * 60 * 1000,
-    reads: reads.map(node => ({ node, field: "$" })), result,
-    // The single permitted outcome identifies the pending host action in show.
-    outcomes: [name], edges: [{ outcome: name, target }],
-  };
-}
-
-function branch(node: Stage, field: string, target: string) {
-  return {
-    ...empty, kind: "branch", reads: [{ node, field }], equals: true, isNegated: false,
-    edges: [{ outcome: "yes", target }, { outcome: "no", target: "rejected" }],
-  };
-}
+const checked = { commitSha: "string", baseSha: "string", treeSha: "string", checkId: "string" } as const;
+const checkedReads = { commitSha: "commitSha", baseSha: "baseSha", treeSha: "treeSha", checkId: "checkId" } as const;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function campaignPlan(mode: "branch" | "pr") {
   const pr = mode === "pr";
-  const beforeCheck: Stage[] = pr ? ["build", "review", "publish"] : ["build", "review"];
-  return {
-    version: 1, name: "campaign-" + mode, start: "build", sessions: {}, cases: [],
-    nodes: {
-      build: stage("build", [], { ...checked, builder: "string", card: "string" }, "review"),
-      review: stage("review", ["build"], { approved: "boolean", reviewer: "string", treeSha: "string" }, "approved"),
-      approved: branch("review", "approved", pr ? "publish" : "check"),
-      ...(pr && { publish: stage("publish", ["build", "review"], { pr: "string", branch: "string", headSha: "string" }, "check") }),
-      check: stage("check", beforeCheck, { ...checked, passed: "boolean" }, "passed"),
-      passed: branch("check", "passed", "land"),
-      land: stage("land", [...beforeCheck, "check"], { ...checked, delivery: "string" }, "done"),
-      done: { ...empty, kind: "end" },
-      rejected: { ...empty, kind: "abort", reason: "Campaign review or verification rejected" },
+  const effects = {
+    build: {
+      input: { subject: "string" },
+      outcomes: { "stage.build": { ...checked, builder: "string", card: "string" } },
     },
+    review: {
+      input: { ...checked, builder: "string", card: "string" },
+      outcomes: { "stage.review": { approved: "boolean", reviewer: "string", treeSha: "string" } },
+    },
+    ...(pr && {
+      publish: {
+        input: { commitSha: "string", treeSha: "string", reviewer: "string" },
+        outcomes: { "stage.publish": { pr: "string", branch: "string", headSha: "string" } },
+      },
+    }),
+    check: {
+      input: { ...checked },
+      outcomes: { "stage.check": { ...checked, passed: "boolean" } },
+    },
+    land: {
+      input: { ...checked },
+      outcomes: { "stage.land": { ...checked, delivery: "string" } },
+    },
+  };
+
+  const rawReducers: Record<string, { id: string; when: string; patch: Record<string, string> }> = {
+    "program.started": { id: "load-subject", when: "program.started", patch: { subject: "subject" } },
+    "stage.build": {
+      id: "save-build",
+      when: "stage.build",
+      patch: { ...checkedReads, builder: "builder", card: "card" },
+    },
+    "stage.review": {
+      id: "save-review",
+      when: "stage.review",
+      patch: { approved: "approved", reviewer: "reviewer", treeSha: "treeSha" },
+    },
+    ...(pr && {
+      "stage.publish": {
+        id: "save-publish",
+        when: "stage.publish",
+        patch: { pr: "pr", branch: "branch", headSha: "headSha" },
+      },
+    }),
+    "stage.check": {
+      id: "save-check",
+      when: "stage.check",
+      patch: { ...checkedReads, passed: "passed" },
+    },
+    "stage.land": {
+      id: "save-land",
+      when: "stage.land",
+      patch: { ...checkedReads, delivery: "delivery" },
+    },
+  };
+
+  const rawBank: Record<string, unknown> = {
+    "program.started": {
+      id: "start-build",
+      when: "program.started",
+      intent: { kind: "request", action: "build", reads: { subject: "subject" } },
+    },
+    "stage.build": {
+      id: "start-review",
+      when: "stage.build",
+      intent: {
+        kind: "request",
+        action: "review",
+        reads: { ...checkedReads, builder: "builder", card: "card" },
+      },
+    },
+    "stage.review": {
+      id: "after-review",
+      when: "stage.review",
+      intent: {
+        kind: "choose",
+        field: "approved",
+        yes: pr
+          ? {
+              kind: "request",
+              action: "publish",
+              reads: { commitSha: "commitSha", treeSha: "treeSha", reviewer: "reviewer" },
+            }
+          : { kind: "request", action: "check", reads: { ...checkedReads } },
+        no: { kind: "stop", disposition: "failure" },
+      },
+    },
+    ...(pr && {
+      "stage.publish": {
+        id: "start-check",
+        when: "stage.publish",
+        intent: { kind: "request", action: "check", reads: { ...checkedReads } },
+      },
+    }),
+    "stage.check": {
+      id: "after-check",
+      when: "stage.check",
+      intent: {
+        kind: "choose",
+        field: "passed",
+        yes: { kind: "request", action: "land", reads: { ...checkedReads } },
+        no: { kind: "stop", disposition: "failure" },
+      },
+    },
+    "stage.land": {
+      id: "finish",
+      when: "stage.land",
+      intent: { kind: "stop", disposition: "success" },
+    },
+  };
+
+  const events = Object.keys(rawBank).toSorted();
+  const subscriptions: Record<string, string> = {};
+  const bank: Record<string, unknown> = {};
+  const reducers: Record<string, unknown> = {};
+  for (const event of events) {
+    subscriptions[event] = "campaign";
+    bank[event] = rawBank[event];
+    reducers[event] = rawReducers[event];
+  }
+
+  const objective = {
+    action: "build",
+    timeoutMs: DAY_MS,
+    contract: {
+      scope: "campaign",
+      limit: pr ? 5 : 4,
+      proof: "stage.land",
+      effects,
+    },
+  };
+
+  return {
+    version: 2 as const,
+    name: "campaign-" + mode,
+    initial: {
+      subject: "",
+      commitSha: "",
+      baseSha: "",
+      treeSha: "",
+      checkId: "",
+      builder: "",
+      card: "",
+      approved: false,
+      reviewer: "",
+      ...(pr && { pr: "", branch: "", headSha: "" }),
+      passed: false,
+      delivery: "",
+    },
+    subscriptions,
+    bank,
+    reducers,
+    objective,
   };
 }
 

@@ -1,6 +1,7 @@
 import { lstatSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CampaignPlan, Fact } from "./plan.ts";
+import { digest } from "./receipt.ts";
 
 export type WorkflowMode = "legacy" | "observe" | "seatd";
 export function isMode(value: unknown): value is WorkflowMode {
@@ -24,11 +25,18 @@ export function workflowMode(dir: string, requested?: WorkflowMode): WorkflowMod
   return mode;
 }
 
-export type Resolution = { caseId: string; fact: Fact };
+export type ProgramRequest = {
+  operation: string;
+  action: string;
+  family?: string;
+  payload: string;
+};
+
+export type ProgramAnswer = { request: ProgramRequest; fact: Fact };
 
 export interface WorkflowClient {
   run(id: string, plan: CampaignPlan): Promise<unknown>;
-  resolve(id: string, answer: Resolution): Promise<unknown>;
+  answer(id: string, reply: ProgramAnswer): Promise<unknown>;
 }
 
 export class SeatdWorkflowClient implements WorkflowClient {
@@ -67,16 +75,33 @@ export class SeatdWorkflowClient implements WorkflowClient {
   async run(id: string, plan: CampaignPlan) {
     const planDir = mkdtempSync(join(this.dir, ".workflow-"));
     try {
-      const path = join(planDir, "plan.json");
-      writeFileSync(path, JSON.stringify(plan), { mode: 0o600, flag: "wx" });
-      // Idempotent create-or-read; a different plan for this id is refused.
-      return await this.call(["run", path, "--id", id]);
+      const planPath = join(planDir, "plan.json");
+      const specPath = join(planDir, "spec.json");
+      writeFileSync(planPath, JSON.stringify(plan), { mode: 0o600, flag: "wx" });
+      writeFileSync(specPath, JSON.stringify(plan.objective), { mode: 0o600, flag: "wx" });
+      // Idempotent create-or-read; a different plan or objective for this id is refused.
+      await this.call(["run", planPath, id, "--spec", specPath, "--id", id]);
+      return await this.call(["show", id]);
     } finally {
       rmSync(planDir, { recursive: true, force: true });
     }
   }
 
-  resolve(id: string, { caseId, fact }: Resolution) {
-    return this.call(["resolve", id, caseId, JSON.stringify({ outcome: fact.node, output: fact.output })]);
+  async answer(id: string, { request, fact }: ProgramAnswer) {
+    const receiptDir = mkdtempSync(join(this.dir, ".workflow-"));
+    try {
+      const path = join(receiptDir, "receipt.json");
+      const receipt = {
+        request,
+        application: digest([id, fact.node, fact.output]),
+        outcome: "stage." + fact.node,
+        fields: fact.output,
+      };
+      writeFileSync(path, JSON.stringify(receipt), { mode: 0o600, flag: "wx" });
+      await this.call(["answer", id, path]);
+      return await this.call(["show", id]);
+    } finally {
+      rmSync(receiptDir, { recursive: true, force: true });
+    }
   }
 }

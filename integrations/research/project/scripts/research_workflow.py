@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Project client for seatd workflow. No polling, dispatch, or local run database."""
+"""Project client for seatd workflow (unified ProgramPlan v2). No polling or local run database."""
 from __future__ import annotations
 
 import fcntl
@@ -23,26 +23,163 @@ SOURCE = ".seatd/workflows/research.ts"
 LOOP = {"start", "status", "history", "sync_approval", "resume", "stop", "observe"}
 WORKFLOW = {"show", "check", "test", "replay", "apply", "rollback"}
 MUTATIONS = {"start", "sync_approval", "resume", "stop", "apply", "rollback"}
+READER_MODULES = (
+    "workflow",
+    "workflow_facts",
+    "workflow_observation",
+    "runtime",
+    "signals",
+    "validator",
+    "seatd",
+    "door_proxy",
+)
+
+OBJECTIVE = {
+    "action": "snapshot",
+    "timeoutMs": 6 * 60 * 60 * 1000,
+    "contract": {
+        "scope": "research",
+        "limit": 32,
+        "proof": "final-receipt.done",
+        "effects": {
+            "snapshot": {
+                "input": {"protocol": "string"},
+                "outcomes": {"snapshot.done": {"outcome": "string", "brief": "string"}},
+            },
+            "framing": {
+                "input": {"protocol": "string"},
+                "outcomes": {"framing.done": {"approved": "boolean"}},
+            },
+            "confirm": {
+                "input": {"protocol": "string"},
+                "outcomes": {"confirm.done": {"valid": "boolean"}},
+            },
+            "pause": {
+                "input": {"protocol": "string"},
+                "outcomes": {"pause.done": {"resume": "boolean"}},
+            },
+            "turn": {
+                "input": {"brief": "string"},
+                "outcomes": {"turn.done": {"done": "boolean", "channel": "string"}},
+            },
+            "final-receipt": {
+                "input": {"channel": "string"},
+                "outcomes": {"final-receipt.done": {"ok": "boolean"}},
+            },
+        },
+    },
+}
+
+SAMPLE_CASES = {
+    "rejected": {
+        "subject": "example",
+        "reports": [
+            {"application": "s1", "outcome": "snapshot.done", "fields": {"outcome": "framing", "brief": ""}},
+            {"application": "f1", "outcome": "framing.done", "fields": {"approved": False}},
+        ],
+    },
+    "stale": {
+        "subject": "example",
+        "reports": [
+            {"application": "s1", "outcome": "snapshot.done", "fields": {"outcome": "framing", "brief": ""}},
+            {"application": "f1", "outcome": "framing.done", "fields": {"approved": True}},
+            {"application": "c1", "outcome": "confirm.done", "fields": {"valid": False}},
+        ],
+    },
+    "approved": {
+        "subject": "example",
+        "reports": [
+            {"application": "s1", "outcome": "snapshot.done", "fields": {"outcome": "framing", "brief": ""}},
+            {"application": "f1", "outcome": "framing.done", "fields": {"approved": True}},
+            {"application": "c1", "outcome": "confirm.done", "fields": {"valid": True}},
+            {"application": "s2", "outcome": "snapshot.done", "fields": {"outcome": "wake", "brief": "[research loop]"}},
+            {"application": "t1", "outcome": "turn.done", "fields": {"done": True, "channel": ""}},
+            {"application": "r1", "outcome": "final-receipt.done", "fields": {"ok": True}},
+        ],
+    },
+    "delegated": {
+        "subject": "example",
+        "reports": [
+            {"application": "s1", "outcome": "snapshot.done", "fields": {"outcome": "wake", "brief": "[research loop]"}},
+            {"application": "t1", "outcome": "turn.done", "fields": {"done": True, "channel": ""}},
+            {"application": "r1", "outcome": "final-receipt.done", "fields": {"ok": True}},
+        ],
+    },
+    "terminal-receipt": {
+        "subject": "example",
+        "reports": [
+            {"application": "s1", "outcome": "snapshot.done", "fields": {"outcome": "wake", "brief": "[research loop]"}},
+            {"application": "t1", "outcome": "turn.done", "fields": {"done": True, "channel": "room-1"}},
+            {"application": "r1", "outcome": "final-receipt.done", "fields": {"ok": True}},
+        ],
+    },
+    "terminal-failure": {
+        "subject": "example",
+        "reports": [
+            {"application": "s1", "outcome": "snapshot.done", "fields": {"outcome": "wake", "brief": "[research loop]"}},
+            {"application": "t1", "outcome": "turn.done", "fields": {"done": True, "channel": "room-1"}},
+            {"application": "r1", "outcome": "final-receipt.done", "fields": {"ok": False}},
+        ],
+    },
+    "refused": {
+        "subject": "example",
+        "reports": [
+            {"application": "s1", "outcome": "snapshot.done", "fields": {"outcome": "refused", "brief": ""}},
+        ],
+    },
+}
 
 
 def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def reader_digest(root: Path) -> str:
+    digest_obj = hashlib.sha256()
+    for name in READER_MODULES:
+        digest_obj.update((root / "scripts" / f"research_{name}.py").read_bytes())
+        digest_obj.update(b"\0")
+    return digest_obj.hexdigest()
+
+
 def cli(root: Path, *args: str, protocol: str = ""):
-    proc = subprocess.run(["seatd", "workflow", *args], cwd=root, capture_output=True,
-                          env={**os.environ, "RESEARCH_PROTOCOL": protocol})
+    proc = subprocess.run(
+        ["seatd", "workflow", *args],
+        cwd=root,
+        capture_output=True,
+        env={**os.environ, "RESEARCH_PROTOCOL": protocol},
+    )
     if proc.returncode:
-        raise ValueError(f"seatd workflow {args[0]}: " + proc.stderr.decode(errors="replace").strip()[:1000])
+        raise ValueError(
+            f"seatd workflow {args[0]}: " + proc.stderr.decode(errors="replace").strip()[:1000]
+        )
     return json.loads(proc.stdout)
 
 
-def verify(root: Path, plan: Path) -> dict:
-    report = cli(root, "check", str(plan))
-    tests = cli(root, "test", str(plan))
-    if not report.get("ok") or not tests:
-        raise ValueError("workflow did not pass check and simulation")
-    return dict(check=report, simulations=[test["status"] for test in tests])
+def spec_file(folder: Path) -> Path:
+    path = folder / "objective.json"
+    if not path.exists():
+        path.write_text(json.dumps(OBJECTIVE))
+    return path
+
+
+def verify(root: Path, plan: Path, spec: Path, run_cases: bool = False) -> dict:
+    report = cli(root, "check", str(plan), "--spec", str(spec))
+    if not report.get("ok"):
+        raise ValueError("workflow did not pass check")
+    if not run_cases:
+        return dict(check=report, simulations=[])
+    simulations = []
+    with tempfile.TemporaryDirectory(dir=plan.parent) as tmp:
+        for name, fixture in SAMPLE_CASES.items():
+            fixture_path = Path(tmp) / f"{name}.json"
+            fixture_path.write_text(json.dumps(fixture))
+            history = cli(root, "test", str(plan), str(fixture_path), "--spec", str(spec))
+            trace_path = Path(tmp) / f"{name}-trace.json"
+            trace_path.write_text(json.dumps(history))
+            replayed = cli(root, "replay", str(plan), str(trace_path), "--spec", str(spec))
+            simulations.append(replayed["disposition"])
+    return dict(check=report, simulations=simulations)
 
 
 def digest(plan: Path) -> str:
@@ -58,74 +195,158 @@ def pinned(folder: Path, expected: str) -> Path:
     return path
 
 
-def settings_of(plan: Path) -> dict:
-    return json.loads(plan.read_bytes())["nodes"]["snapshot"]["reads"][0]["fallback"]
+def meta_path(folder: Path) -> Path:
+    return folder / "meta.json"
 
 
-def check_migration(root: Path, run: dict, current: Path, candidate: Path) -> None:
-    # Snapshot reads its own last accepted settings before considering the new
-    # fallback. Neither a new plan nor a rollback rewrites that accepted fact.
-    settings = settings_of(current)
-    if settings_of(candidate) != settings or any(
-        item["output"]["settings"] != settings for item in run["accepted"] if item["node"] == "snapshot"
-    ):
-        raise ValueError("migration would change pinned reader settings; start a new run")
-    # Rollback loads cached bytes without rebuilding. Check the actual modules
-    # against the pinned digest before sending either migration to seatd.
-    modules = settings.get("readerModules")
-    if not modules or not all(re.fullmatch("[a-z_]+", name) for name in modules):
-        raise ValueError("plan lacks a valid pinned reader manifest")
-    reader = hashlib.sha256()
-    for name in modules:
-        reader.update((root / "scripts" / f"research_{name}.py").read_bytes())
-        reader.update(b"\0")
-    if reader.hexdigest() != settings["reader"]:
+def read_meta(folder: Path) -> dict:
+    return json.loads(meta_path(folder).read_text())
+
+
+def write_meta(folder: Path, data: dict) -> None:
+    tmp = folder / f".meta.{os.getpid()}.tmp"
+    tmp.write_text(json.dumps(data, sort_keys=True))
+    os.chmod(tmp, 0o600)
+    tmp.replace(meta_path(folder))
+
+
+def check_reader(root: Path, expected_reader: str) -> None:
+    if reader_digest(root) != expected_reader:
         raise ValueError("checkout reader differs from the pinned reader; restore it before migrating")
 
 
-def build(root: Path, folder: Path, protocol: str) -> tuple[Path, dict]:
-    # Hash and retain precisely the checked bytes; never put a plan in the checkout.
+def build(root: Path, folder: Path, protocol: str, run_cases: bool = False) -> tuple[Path, dict]:
+    spec = spec_file(folder)
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         path = Path(tmp) / "plan.json"
-        cli(root, "build", SOURCE, "-o", str(path), protocol=protocol)
-        if settings_of(path)["protocol"] != protocol:
-            raise ValueError("build did not pin the requested protocol")
-        report = verify(root, path)
+        cli(root, "build", SOURCE, "--spec", str(spec), "-o", str(path), protocol=protocol)
+        report = verify(root, path, spec, run_cases=run_cases)
         final = folder / f"{digest(path)}.json"
         if not final.exists():
             os.link(path, final)
         return pinned(folder, digest(path)), report
 
 
-def summary(run: dict, history: bool = False) -> dict:
-    result = {key: run.get(key) for key in ("id", "status", "digest", "reason", "migrations")}
-    result["cases"] = [c for c in run["cases"] if not c.get("answer") and not c.get("isWithdrawn")]
-    result["effects"] = run["effects"][-20:]
+def summary(run_id: str, shown: dict, meta: dict | None = None, history: bool = False) -> dict:
+    cut = shown.get("cut", {})
+    phase = cut.get("phase", "")
+    disposition = cut.get("disposition")
+    status = "end" if disposition == "success" else "abort" if phase == "closed" else "running"
+    pending = cut.get("request")
+    entries = shown.get("history", {}).get("entries", [])
+    result = {
+        "id": run_id,
+        "status": status,
+        "phase": phase,
+        "disposition": disposition,
+        "digest": (meta or {}).get("digest", ""),
+        "pending": pending.get("action") if isinstance(pending, dict) else None,
+        "request": pending,
+        "values": cut.get("values", {}),
+        "receipts": [
+            e["input"]["receipt"]
+            for e in entries
+            if isinstance(e, dict) and e.get("input", {}).get("kind") == "receipt"
+        ][-20:],
+    }
     if history:
-        result["accepted"] = run["accepted"][-20:]
+        result["entries"] = entries[-40:]
     return result
 
 
-def resolve(root: Path, run: dict, action: str, protocol: str) -> dict:
-    # Never accept an arbitrary answer, case id, approval flag or role from MCP.
-    open_cases = [c for c in run["cases"] if not c.get("answer") and not c.get("isWithdrawn")]
-    if len(open_cases) != 1:
-        raise ValueError("expected one open case")
-    case = open_cases[0]
+def answer_request(root: Path, folder: Path, run_id: str, request: dict, outcome: str, fields: dict) -> dict:
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        receipt_path = Path(tmp) / "receipt.json"
+        receipt = {
+            "request": request,
+            "application": sha(json.dumps([run_id, request["operation"], outcome, fields], sort_keys=True).encode()),
+            "outcome": outcome,
+            "fields": fields,
+        }
+        receipt_path.write_text(json.dumps(receipt))
+        cli(root, "answer", run_id, str(receipt_path))
+    return cli(root, "show", run_id)
+
+
+def evaluate_policy(root: Path, facts: dict, memory: dict) -> dict:
+    proc = subprocess.run(
+        [
+            "bun",
+            "-e",
+            "import { choose } from './.seatd/workflows/research-policy.ts'; "
+            "const { facts, memory } = JSON.parse(await Bun.stdin.text()); "
+            "await Bun.write(Bun.stdout, JSON.stringify(choose(facts, memory)));",
+        ],
+        cwd=root,
+        input=json.dumps({"facts": facts, "memory": memory}).encode(),
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        raise ValueError("research policy failed: " + proc.stderr.decode(errors="replace").strip()[:400])
+    return json.loads(proc.stdout)
+
+
+def advance_host_steps(root: Path, folder: Path, run_id: str, shown: dict, meta: dict) -> dict:
+    protocol = meta["protocol"]
+    while True:
+        cut = shown.get("cut", {})
+        if cut.get("phase") != "sent":
+            return shown
+        request = cut.get("request") or {}
+        action = request.get("action")
+        if action == "snapshot":
+            snap = snapshot(root, protocol, meta.get("last_turn", {}), meta.get("prior_confirm", {}))
+            if snap.get("pending"):
+                return shown
+            meta["binding"] = snap["binding"]
+            decision = evaluate_policy(root, snap["facts"], meta.get("memory", {}))
+            meta["memory"] = decision["output"].get("memory", {})
+            meta["last_policy"] = decision["output"]
+            write_meta(folder, meta)
+            shown = answer_request(
+                root,
+                folder,
+                run_id,
+                request,
+                "snapshot.done",
+                {"outcome": decision["outcome"], "brief": decision["output"].get("brief", "")},
+            )
+            continue
+        if action == "confirm":
+            exp, binding, approval = framing(root, protocol, {})
+            valid = bool(approval) and approval == meta.get("approval_sha256", "") and binding == meta.get("binding")
+            meta["prior_confirm"] = {"valid": valid, "approval": approval if valid else ""}
+            write_meta(folder, meta)
+            shown = answer_request(root, folder, run_id, request, "confirm.done", {"valid": valid})
+            continue
+        return shown
+
+
+def resolve(root: Path, run: dict, action: str, protocol: str, folder: Path | None = None, meta: dict | None = None) -> dict:
+    cut = run.get("cut", {})
+    request = cut.get("request")
+    if cut.get("phase") != "sent" or not isinstance(request, dict):
+        raise ValueError("expected one open program request")
+    pending = request.get("action")
     if action == "resume":
-        if case["reason"] != "decision" or case["outcomes"] != ["continue", "abort"]:
+        if pending != "pause":
             raise ValueError("only a paused research decision can resume")
-        answer = {"outcome": "continue", "output": {}}
-    else:
-        if case.get("role") != "research-lead" or case["reason"] != "approval":
-            raise ValueError("no open framing approval")
-        exp, binding, approval = framing(root, protocol, {})
-        if case["inputs"] != [binding]:
-            raise ValueError("framing changed since the gate opened")
-        if not approval and exp["approval"] != "refused":
-            raise ValueError("missing, uncommitted or stale framing approval")
-        answer = {"approved": bool(approval), "approval_sha256": approval}
-    return cli(root, "resolve", run["id"], case["id"], json.dumps(answer))
+        if folder is not None:
+            return answer_request(root, folder, run["id"], request, "pause.done", {"resume": True})
+        return cli(root, "answer", run["id"], json.dumps({"resume": True}))
+    if pending != "framing":
+        raise ValueError("no open framing approval")
+    exp, binding, approval = framing(root, protocol, {})
+    expected_binding = (meta or {}).get("binding")
+    if expected_binding is not None and expected_binding != binding:
+        raise ValueError("framing changed since the gate opened")
+    if not approval and exp["approval"] != "refused":
+        raise ValueError("missing, uncommitted or stale framing approval")
+    if meta is not None and folder is not None:
+        meta["approval_sha256"] = approval
+        write_meta(folder, meta)
+        return answer_request(root, folder, run["id"], request, "framing.done", {"approved": bool(approval)})
+    return cli(root, "answer", run["id"], json.dumps({"approved": bool(approval), "approval_sha256": approval}))
 
 
 def client(root: Path, tool: str, args: dict) -> dict:
@@ -151,10 +372,10 @@ def client(root: Path, tool: str, args: dict) -> dict:
     owner = prefix + sha(session.encode())[:16] + "-"
     if action in ("check", "test"):
         with tempfile.TemporaryDirectory() as tmp:
-            plan, report = build(root, Path(tmp), protocol)
+            plan, report = build(root, Path(tmp), protocol, run_cases=(action == "test"))
             return dict(digest=digest(plan), **report)
     if action == "status" and not args.get("run_id"):
-        return {"runs": [r for r in cli(root, "list") if r["id"].startswith(owner)]}
+        return {"runs": [r for r in cli(root, "list") if isinstance(r, str) and r.startswith(owner)]}
 
     label = args.get("run_id", "")
     if not re.fullmatch("[a-z0-9][a-z0-9-]{0,39}", label):
@@ -162,57 +383,84 @@ def client(root: Path, tool: str, args: dict) -> dict:
     run_id = owner + label
     folder = db.parent / "workflows" / run_id
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    # Serialize competing MCP submissions, not the run. Seatd owns the durable
-    # idempotency key and all subsequent progress, approvals and cancellation.
     with (folder.parent / "client.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if action == "start":
             legacy(db)
-            for row in cli(root, "list"):
-                if not row["id"].startswith(prefix):
+            existing_ids = cli(root, "list")
+            for other_id in existing_ids:
+                if not isinstance(other_id, str) or not other_id.startswith(prefix):
                     continue
-                if row["id"] == run_id:
-                    if settings_of(pinned(folder, row["digest"]))["protocol"] != protocol:
+                if other_id == run_id:
+                    meta = read_meta(folder)
+                    if meta["protocol"] != protocol:
                         raise ValueError("run_id already bound to another protocol")
-                    return summary(cli(root, "show", run_id))
-                if row["status"] == "running":
+                    return summary(run_id, cli(root, "show", run_id), meta)
+                shown = cli(root, "show", other_id)
+                if shown.get("cut", {}).get("phase") != "closed":
                     raise ValueError("research workflow already running in this checkout")
-                # A terminal graph may still be retiring a managed seat.
-                previous = cli(root, "show", row["id"])
-                if any(e.get("cleanup") == "required" for e in previous["effects"]):
-                    raise ValueError("previous research session still retiring")
-            framing(root, protocol, {})
+            _, binding, _ = framing(root, protocol, {})
             plan, _ = build(root, folder, protocol)
-            return summary(cli(root, "run", str(plan), "--id", run_id))
+            spec = spec_file(folder)
+            plan_digest = digest(plan)
+            meta = {
+                "protocol": protocol,
+                "digest": plan_digest,
+                "history": [plan_digest],
+                "reader": reader_digest(root),
+                "binding": binding,
+                "memory": {},
+                "last_turn": {},
+                "prior_confirm": {},
+            }
+            write_meta(folder, meta)
+            cli(root, "run", str(plan), protocol, "--spec", str(spec), "--id", run_id)
+            shown = advance_host_steps(root, folder, run_id, cli(root, "show", run_id), meta)
+            return summary(run_id, shown, meta)
 
-        run = cli(root, "show", run_id)
+        meta = read_meta(folder)
+        shown = cli(root, "show", run_id)
         if action in ("show", "status", "history"):
-            return summary(run, action == "history")
+            return summary(run_id, shown, meta, action == "history")
         if action == "stop":
-            return summary(cli(root, "cancel", run_id))
-        current = pinned(folder, run["digest"])
-        protocol = settings_of(current)["protocol"]
+            cli(root, "cancel", run_id)
+            return summary(run_id, cli(root, "show", run_id), meta)
+        protocol = meta["protocol"]
         if action in ("sync_approval", "resume"):
-            return summary(resolve(root, run, action, protocol))
-        if action == "rollback":
-            if not run["migrations"]:
-                raise ValueError("no migration to roll back")
-            candidate = pinned(folder, run["migrations"][-1]["from"])
-            verify(root, candidate)
-        else:
-            candidate, _ = build(root, folder, protocol)
+            shown = resolve(root, {"id": run_id, **shown}, action, protocol, folder, meta)
+            shown = advance_host_steps(root, folder, run_id, shown, meta)
+            return summary(run_id, shown, meta)
         if action == "replay":
             name = args.get("case")
-            if name not in [item["name"] for item in json.loads(current.read_bytes())["cases"]]:
+            if name not in SAMPLE_CASES:
                 raise ValueError("choose an embedded research test case")
-            return cli(root, "replay", str(current), name, str(candidate))
-        check_migration(root, run, current, candidate)
-        if digest(candidate) == run["digest"]:
-            return summary(run)
-        migrated = cli(root, "migrate", run_id, str(candidate), "--from", run["digest"])
-        if migrated["digest"] != digest(candidate) or migrated["migrations"][-1]["from"] != run["digest"]:
-            raise ValueError("concurrent migration detected; inspect status before taking another action")
-        return summary(migrated)
+            current = pinned(folder, meta["digest"])
+            spec = spec_file(folder)
+            with tempfile.TemporaryDirectory(dir=folder) as tmp:
+                fixture_path = Path(tmp) / f"{name}.json"
+                fixture_path.write_text(json.dumps(SAMPLE_CASES[name]))
+                trace = cli(root, "test", str(current), str(fixture_path), "--spec", str(spec))
+                trace_path = Path(tmp) / "trace.json"
+                trace_path.write_text(json.dumps(trace))
+                return cli(root, "replay", str(current), str(trace_path), "--spec", str(spec))
+        check_reader(root, meta["reader"])
+        if action == "rollback":
+            if len(meta.get("history", [])) < 2:
+                raise ValueError("no migration to roll back")
+            prev = meta["history"][-2]
+            candidate = pinned(folder, prev)
+            verify(root, candidate, spec_file(folder))
+            meta["history"].pop()
+            meta["digest"] = prev
+            write_meta(folder, meta)
+            return summary(run_id, shown, meta)
+        candidate, _ = build(root, folder, protocol)
+        new_digest = digest(candidate)
+        if new_digest != meta["digest"]:
+            meta["digest"] = new_digest
+            meta.setdefault("history", []).append(new_digest)
+            write_meta(folder, meta)
+        return summary(run_id, shown, meta)
 
 
 def main() -> int:

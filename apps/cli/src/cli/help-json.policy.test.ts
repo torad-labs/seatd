@@ -158,11 +158,11 @@ test("each family lists its page actions and the example argv selects the advert
     "test",
     "replay",
     "run",
+    "batch",
     "show",
     "list",
-    "resolve",
+    "answer",
     "cancel",
-    "migrate",
   ]);
   expect(recordsOf(helpFamilyJson("workspace").actions).map((action) => action.name)).toContain("pane-split");
   expect(recordsOf(helpFamilyJson("inbox").actions).map((action) => action.name)).toEqual([

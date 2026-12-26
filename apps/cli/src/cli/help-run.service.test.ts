@@ -69,7 +69,7 @@ describe("family pages", () => {
   test("a bare workflow and both help flags describe the client without starting a coordinator", async () => {
     const page = await run("help", "workflow");
     const text = page.out.join("\n");
-    expect(text).toContain("ID CASE ANSWER_JSON");
+    expect(text).toContain("ID RECEIPT");
     expect(text).toContain("exit 1");
     expect(text).not.toContain("unknown seat or message");
     for (const argv of [["workflow"], ["workflow", "-h"], ["--help", "workflow"]]) {

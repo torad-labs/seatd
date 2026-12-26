@@ -1,7 +1,7 @@
 import { routeAction } from "@seatd/workflow/authority";
 import { initialMonitors } from "@seatd/workflow/monitor";
 import { type Controller, verifyReactions } from "@seatd/workflow/reactions";
-import { validOutput } from "@seatd/workflow/verify";
+import { validOutput } from "@seatd/workflow/schema";
 import { validateFindings } from "./assessment.policy.ts";
 import { resolveChoice } from "./choice.policy.ts";
 import { cancelAllAwakeables, drainFinalizers, handleDrainFinalizer } from "./finalizer.policy.ts";

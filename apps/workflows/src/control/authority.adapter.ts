@@ -5,8 +5,12 @@ import type { ControlPeer } from "@seatd/host/control-peer";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { readVariable } from "@seatd/protocol/variable-names";
 import type { RealmRefusal } from "@seatd/protocol/verb-spec";
-import type { Principal } from "../run/graph.types.ts";
 import { command } from "../run/managed.adapter.ts";
+
+type Principal =
+  | { readonly kind: "host" }
+  | { readonly kind: "role"; readonly role: string }
+  | { readonly kind: "seat"; readonly seat: string; readonly episode: string };
 
 interface Credential {
   token: string;
@@ -109,7 +113,7 @@ class WorkflowRealmError extends Error {
   }
 }
 
-export type { Credential, OwnerMatch };
+export type { Credential, OwnerMatch, Principal };
 export { authenticate, credential, requireOwnerEnvironment, WorkflowRealmError };
 
 /** A coordinator credential authenticates the lookup, not the caller on workflows.sock. */

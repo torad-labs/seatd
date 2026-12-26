@@ -4,7 +4,7 @@ Use a batch when several subjects need the same managed program but each needs i
 
 ## Size a worklist
 
-Suppose a scanner can request up to two operations per sample and has one settlement duty. Use a version 3 managed plan and its matching objective. Save this worklist as `samples.json`:
+Suppose a scanner can request up to two operations per sample and has one settlement duty. Use a managed Program v2 plan and its matching objective. Save this worklist as `samples.json`:
 
 ```json
 {

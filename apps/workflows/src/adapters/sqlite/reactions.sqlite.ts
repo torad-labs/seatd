@@ -68,9 +68,8 @@ interface Row {
 class ReactionStore {
   private readonly db: WorkflowStore["db"];
   constructor(store: WorkflowStore) {
-    const { db } = store;
-    this.db = db;
-    db.transaction(() => db.run(SCHEMA)).immediate();
+    this.db = store.db;
+    this.db.transaction(() => this.db.run(SCHEMA)).immediate();
   }
   private current(run: string): Row {
     const row = this.db.query<Row, [string]>("SELECT * FROM reaction_runs WHERE run=?").get(run);

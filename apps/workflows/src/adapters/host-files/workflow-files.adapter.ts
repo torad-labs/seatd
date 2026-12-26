@@ -12,7 +12,6 @@ import { replacePrivateFile } from "@seatd/host/files/private-file";
 import { journalSegmentsOf, segmentAt } from "@seatd/protocol/pipe-journal-segments";
 import { MAX_PIPE_V2_LINE_BYTES, parsePipeStreamV2Line } from "@seatd/protocol/pipe-stream-v2";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
-import type { Artifact } from "@seatd/workflow/plan";
 
 const PRIVATE_FILE = 0o600;
 const PRIVATE_BITS = 0o100;
@@ -64,28 +63,6 @@ function publish(path: string, text: string): void {
   if (!written.ok) {
     throw new Error(`cannot write workflow file: ${path}`);
   }
-}
-
-function artifactPath(root: string, artifact: Artifact): string {
-  if (Bun.CryptoHasher.hash("sha256", artifact.code, "hex") !== artifact.sha256) {
-    throw new Error("artifact digest mismatch");
-  }
-  return `${root}/workflow-${artifact.sha256}.mjs`;
-}
-
-/** Into a directory of the caller's own, which has no earlier copy to trust or replace. */
-function materializeOnce(root: string, artifact: Artifact): string {
-  const path = artifactPath(root, artifact);
-  publish(path, artifact.code);
-  return path;
-}
-
-async function materialize(root: string, artifact: Artifact): Promise<string> {
-  const path = artifactPath(root, artifact);
-  if (!(await Bun.file(path).exists()) || (await Bun.file(path).text()) !== artifact.code) {
-    publish(path, artifact.code);
-  }
-  return path;
 }
 
 interface Captured {
@@ -149,11 +126,6 @@ function replayDirectory(): Disposable & { path: string } {
 
 export type { Captured };
 export {
-  framesOf,
-  isPartOfLine,
-  journalPlace,
-  materialize,
-  materializeOnce,
   privateProgramRoot,
   publish,
   readFrames,

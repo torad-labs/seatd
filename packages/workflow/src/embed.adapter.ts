@@ -1,8 +1,6 @@
 /** Bun macro: include the authoring API in compiled CLIs as well as in source builds. */
 export async function authorSources(): Promise<Record<string, string>> {
   const names = [
-    "workflow.ts",
-    "graph.policy.ts",
     "program.types.ts",
     "program-builders.ts",
     "program-intents.types.ts",

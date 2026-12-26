@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
+import { on, program } from "@seatd/workflow/program";
+import { type CheckObjective, compileProgram } from "@seatd/workflow/reactions";
 import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
 import { HOST_TOKEN, standIn } from "../run/_daemon-stand-in.ts";
-import { planOf, worker } from "../run/_fixtures.ts";
 import { client } from "./client.adapter.ts";
 import { exchange, serve } from "./socket.adapter.ts";
 import { MAX_PLAN_BYTES } from "./workflow-frames.policy.ts";
@@ -72,8 +73,8 @@ test("a coordinator that hangs up on a large plan is said to be too old for it, 
     },
   });
   try {
-    const small = { plan: planOf({ work: worker("done") }) };
-    const large = { plan: { ...small.plan, name: "n".repeat(MAX_PLAN_BYTES / 2) } };
+    const small = { action: "list" };
+    const large = { action: "list", pad: "n".repeat(MAX_PLAN_BYTES / 2) };
     await expect(exchange(path, large)).rejects.toThrow("restart one that was started before the upgrade");
     await expect(exchange(path, small)).rejects.toThrow(GONE);
   } finally {
@@ -81,15 +82,38 @@ test("a coordinator that hangs up on a large plan is said to be too old for it, 
   }
 });
 
-const REFUSED = /the plan is 1\d{6} bytes, and a run takes at most 1048576/u;
+const REFUSED = /Program input too large|the plan is 1\d{6} bytes, and a run takes at most 1048576/u;
 
 test("a plan no run would take does not pass a check, which says how large it is and may be", async () => {
   using dir = replayDirectory();
+  const objective: CheckObjective = {
+    action: "work",
+    timeoutMs: 1000,
+    contract: {
+      scope: "desk",
+      limit: 1,
+      proof: "done",
+      effects: { work: { input: {}, outcomes: { done: {} } } },
+    },
+  };
+  const spec = `${dir.path}/spec.json`;
+  await Bun.write(spec, JSON.stringify(objective));
   const checked = async (padding: number): Promise<unknown> => {
-    const plan = { ...planOf({ work: worker("done") }), name: "n".repeat(padding) };
+    const plan = compileProgram(
+      program({
+        name: "sized",
+        initial: { pad: "n".repeat(padding) },
+        reducers: [],
+        rules: [
+          on({ id: "start", when: "program.started" }, ({ request }) => request("work", {})),
+          on({ id: "done", when: "done" }, ({ stop }) => stop("success")),
+        ],
+      }),
+      objective,
+    );
     const path = `${dir.path}/plan.json`;
     await Bun.write(path, JSON.stringify(plan));
-    return client(["check", path]).catch((error: unknown) => error);
+    return client(["check", path, "--spec", spec]).catch((error: unknown) => error);
   };
   expect(await checked(MAX_PLAN_BYTES / 2)).toMatchObject({ ok: true });
   expect(String(await checked(MAX_PLAN_BYTES))).toMatch(REFUSED);

@@ -1,5 +1,5 @@
 import type { Controller, Fields } from "@seatd/workflow/reactions";
-import { validOutput } from "@seatd/workflow/verify";
+import { validOutput } from "@seatd/workflow/schema";
 import type { Admission, Cut, Entry, Menu, Selection } from "./reactions.types.ts";
 
 type Option = Selection["option"];

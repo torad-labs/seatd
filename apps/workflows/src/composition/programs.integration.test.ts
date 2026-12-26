@@ -4,7 +4,6 @@ import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.t
 import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { client } from "../control/client.adapter.ts";
-import { running } from "../run/_fixtures.ts";
 import type { History, Request } from "../run/reactions.policy.ts";
 
 const source = `
@@ -144,13 +143,27 @@ test("the new writer cannot claim a graph root or a copied unfinished graph", as
   using target = replayDirectory();
   const root = ["--program-root", target.path];
   using graph = new WorkflowStore(`${original.path}/workflows.sqlite`);
-  graph.create(running("legacy"));
+  const legacy = {
+    id: "legacy",
+    digest: "legacy-digest",
+    status: "running",
+    plan: { version: 1, name: "legacy" },
+    effects: [{ id: "e1", state: "intended", cleanup: "none" }],
+    cases: [],
+  };
+  graph.db.run("INSERT INTO plans VALUES (?, ?)", [legacy.digest, JSON.stringify(legacy.plan)]);
+  graph.db.run("INSERT INTO runs VALUES (?, 1, ?, ?, ?, 0)", [
+    legacy.id,
+    legacy.digest,
+    legacy.status,
+    JSON.stringify(legacy),
+  ]);
   await expect(client(["list", "--program-root", original.path])).rejects.toThrow("Not an isolated");
   await expect(client(["init", "--program-root", original.path])).rejects.toThrow("Not an isolated");
   await client(["drain-copy", original.path, ...root]);
   expect(await client(["archive", "legacy", ...root])).toMatchObject({ id: "legacy", status: "running" });
   await expect(client(["list", ...root])).rejects.toThrow("Drain");
-  expect(graph.scheduled()).toEqual(["legacy"]);
+  expect(graph.list().map((row) => row.id)).toEqual(["legacy"]);
 });
 
 test("ordinary reports cannot use the reserved settlement budget, including after a duplicate", async () => {

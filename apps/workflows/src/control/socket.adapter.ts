@@ -217,9 +217,7 @@ async function exchange(path: string, request: unknown): Promise<JsonValue> {
       "code" in error &&
       (error.code === "ENOENT" || error.code === "ECONNREFUSED")
     ) {
-      throw new Error(
-        `Cannot connect to ${path}; start seatd workflows (--programs for a new program store) at the same root`,
-      );
+      throw new Error(`Cannot connect to ${path}; start seatd workflows at the same root`);
     }
     throw error;
   });

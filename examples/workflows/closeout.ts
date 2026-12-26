@@ -1,77 +1,88 @@
-import {
-  abort, activity, agent, all, branch, decision, end, flow, human, implementation, skip, workflow,
-} from "@seatd/workflow";
+import { on, program, reduce, spec } from "@seatd/workflow";
+import { cluster } from "@seatd/workflow/cluster";
+import { expr } from "@seatd/workflow/expr";
+import { receiptChecker } from "./checks.ts";
 import { brainstormer, researcher } from "./sessions.ts";
 
-const measure = agent("measure", {
-  session: researcher, result: { channel: "string" }, deadline: "6h", prompt: "Measure and report the receipt channel.",
-});
-const receipt = activity("receipt", {
-  reads: [measure.output.channel], run: implementation("./checks.ts", "readReceipt"),
-  result: { ok: "boolean" }, deadline: "10m", effect: "read",
-});
-const wrapup = agent("wrapup", {
-  session: researcher, result: { questions: "array" }, deadline: "1h", prompt: "Close 005; list open questions.",
-});
-const brainstorm = agent("brainstorm", {
-  session: brainstormer, result: { ideas: "array" }, deadline: "2h", prompt: "Brainstorm 006.",
-});
-const questions = decision("questions", {
-  reads: [wrapup.output.questions], outcomes: ["none", "open"], run: implementation("./checks.ts", "hasOpen"),
-});
-const answer = human("answer", {
-  role: "researcher-lead", reads: [wrapup.output.questions], result: { answers: "array" }, deadline: "24h",
-});
-const draft = agent("draft", {
-  session: researcher, reads: [brainstorm.output.ideas, answer.output.or({ answers: [] })],
-  deadline: "1h", prompt: "Draft 006 using the ideas and answers.",
+const desk = cluster("closeout-desk", {
+  caps: [researcher, brainstormer, receiptChecker],
+  wires: [
+    { from: "researcher", to: "receipt-checker", port: "measure.done" },
+    { from: "brainstormer", to: "researcher", port: "brainstorm.done" },
+  ],
+  budget: { maxActions: 12, timeoutMs: 21_600_000 },
 });
 
-const closeout = flow(
-  measure,
-  receipt,
-  branch(receipt.output.ok, { yes: all(wrapup, brainstorm), no: abort("the measurement failed its receipt") }),
-  questions,
-  branch(questions.outcome.is("open"), { yes: answer, no: skip() }),
-  draft,
-  end(),
-);
+const receiptGate = spec("receipt-gate", {
+  observes: ["program.started", "receipt.checked"],
+  state: { isVerified: false },
+  initial: "idle",
+  successStates: ["passed"],
+  isSealed: true,
+  states: {
+    idle: { kind: "cold", on: { "program.started": "checking" } },
+    checking: {
+      kind: "hot",
+      on: {
+        "receipt.checked": [
+          {
+            to: "passed",
+            guard: expr.eq(expr.event("ok"), expr.lit(true)),
+            patch: { isVerified: expr.lit(true) },
+          },
+          { to: "failed" },
+        ],
+      },
+    },
+    passed: { kind: "cold" },
+    failed: { kind: "cold" },
+  },
+});
 
-const measurement = { node: "measure", outcome: "accepted", output: { channel: "receipts/005.json" } };
-const verified = { node: "receipt", outcome: "accepted", output: { ok: true } };
-const ideas = { node: "brainstorm", outcome: "accepted", output: { ideas: ["test at full scale"] } };
-const drafted = { node: "draft", outcome: "accepted", output: {} };
-const effects = ["measure", "receipt", "wrapup", "brainstorm", "questions", "draft"];
-
-export default workflow("closeout", closeout, {
-  cases: [
-    {
-      name: "questions answered",
-      facts: [
-        measurement, verified, ideas,
-        { node: "wrapup", outcome: "accepted", output: { questions: ["What scale?"] } },
-        { node: "questions", outcome: "open", output: {} },
-        { node: "answer", role: "researcher-lead", outcome: "accepted", output: { answers: ["full"] } },
-        drafted,
-      ],
-      effects,
-      terminal: "end",
-    },
-    {
-      name: "no questions",
-      facts: [
-        measurement, verified,
-        { node: "wrapup", outcome: "accepted", output: { questions: [] } },
-        ideas, { node: "questions", outcome: "none", output: {} }, drafted,
-      ],
-      effects,
-      terminal: "end",
-    },
-    {
-      name: "receipt did not pass",
-      facts: [measurement, { node: "receipt", outcome: "accepted", output: { ok: false } }],
-      effects: ["measure", "receipt"],
-      terminal: "abort",
-    },
+export default program({
+  name: "closeout",
+  caps: desk.caps,
+  clusters: [desk.spec],
+  specs: [receiptGate],
+  initial: { study: "", channel: "", hasQuestions: false, ideas: "", answers: "" },
+  reducers: [
+    reduce({ id: "load-study", when: "program.started" }, { study: "subject" }),
+    reduce({ id: "save-channel", when: "measure.done" }, { channel: "channel" }),
+    reduce({ id: "save-wrapup", when: "wrapup.done" }, { hasQuestions: "hasQuestions" }),
+    reduce({ id: "save-ideas", when: "brainstorm.done" }, { ideas: "ideas" }),
+    reduce({ id: "save-answers", when: "answer.done" }, { answers: "answers" }),
+  ],
+  rules: [
+    on({ id: "measure", when: "program.started" }, ({ request }) =>
+      request("measure", { study: "study" }),
+    ),
+    on({ id: "verify-receipt", when: "measure.done" }, ({ request }) =>
+      request("receipt", { channel: "channel" }),
+    ),
+    on({ id: "after-receipt", when: "receipt.checked" }, ({ match, request, stop }) =>
+      match([
+        {
+          guard: expr.eq(expr.event("ok"), expr.lit(true)),
+          intent: request("wrapup", { study: "study" }),
+        },
+        { intent: stop("failure") },
+      ]),
+    ),
+    on({ id: "after-wrapup", when: "wrapup.done" }, ({ request }) =>
+      request("brainstorm", { study: "study" }),
+    ),
+    on({ id: "triage-questions", when: "brainstorm.done" }, ({ match, request }) =>
+      match([
+        {
+          guard: expr.eq(expr.state("hasQuestions"), expr.lit(true)),
+          intent: request("answer", { study: "study" }),
+        },
+        { intent: request("draft", { ideas: "ideas", answers: "answers" }) },
+      ]),
+    ),
+    on({ id: "after-answer", when: "answer.done" }, ({ request }) =>
+      request("draft", { ideas: "ideas", answers: "answers" }),
+    ),
+    on({ id: "finish", when: "draft.done" }, ({ stop }) => stop("success")),
   ],
 });
