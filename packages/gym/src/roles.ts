@@ -1,0 +1,256 @@
+import type {
+  Capability,
+  ClusterSpec,
+  EndpointCapability,
+  Route,
+  ServiceCapability,
+} from "@seatd/workflow/program";
+import type {
+  EnvironmentConfig,
+  EnvironmentDescriptor,
+  ExaminerRole,
+  ParticipantRole,
+  ServiceRole,
+  Slot,
+  Trial,
+  WorldRole,
+} from "./gym.types.ts";
+
+type Order = -1 | 0 | 1;
+
+function compareText(left: string, right: string): Order {
+  if (left < right) {
+    return -1;
+  }
+  if (left > right) {
+    return 1;
+  }
+  return 0;
+}
+
+function isPositive(value: number): boolean {
+  return Number.isSafeInteger(value) && value > 0;
+}
+
+function isPresent(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function slotsFor(name: string, trialList: readonly Trial[], maxSteps: number): Slot[] {
+  const seen = new Set<string>();
+  return trialList.map(({ id, caseId, attempt, seed, worldVersion, evidenceVersion }) => {
+    if (seen.has(id) || ![id, caseId, attempt, seed, worldVersion, evidenceVersion].every(isPresent)) {
+      throw new Error(`Invalid or duplicate trial: ${id}`);
+    }
+    seen.add(id);
+    const subject = JSON.stringify({
+      batch: name,
+      id,
+      caseId,
+      attempt,
+      seed,
+      worldVersion,
+      evidenceVersion,
+      maxSteps,
+    });
+    return { id, subject };
+  });
+}
+
+function computeDrainOrder(caps: readonly Capability[]): string[] {
+  const byId = new Map<string, Capability>(caps.map((entry) => [entry.id, entry]));
+  const color = new Map<string, 1 | 2>();
+  const topo: string[] = [];
+
+  function visit(id: string): void {
+    color.set(id, 1);
+    const entry = byId.get(id);
+    for (const dep of [...(entry?.dependsOn ?? [])].toSorted(compareText)) {
+      if (!byId.has(dep)) {
+        throw new Error(`Unknown capability dependency: ${id} → ${dep}`);
+      }
+      const state = color.get(dep);
+      if (state === 1) {
+        throw new Error(`Cyclic capability dependency: ${id} → ${dep}`);
+      }
+      if (state === undefined) {
+        visit(dep);
+      }
+    }
+    color.set(id, 2);
+    topo.push(id);
+  }
+
+  for (const id of [...byId.keys()].toSorted(compareText)) {
+    if (color.get(id) === undefined) {
+      visit(id);
+    }
+  }
+  return topo.toReversed();
+}
+
+function validateWorldRole(world: WorldRole): EndpointCapability {
+  if (!isPresent(world.id)) {
+    throw new Error("World role requires a non-empty id");
+  }
+  if (world.mode !== "exclusive") {
+    throw new Error(`World ${world.id} must use exclusive binding mode for reset proof`);
+  }
+  const resetAction = world.resetAction ?? "reset";
+  if (!world.endpoint.actions.includes(resetAction)) {
+    throw new Error(`World ${world.id} must declare reset action "${resetAction}" in endpoint.actions`);
+  }
+  if (!isPositive(world.endpoint.cleanupMs)) {
+    throw new Error(`World ${world.id} must declare positive cleanupMs`);
+  }
+  if (world.cleanupAction !== undefined && !world.endpoint.actions.includes(world.cleanupAction)) {
+    throw new Error(`World ${world.id} cleanup action "${world.cleanupAction}" is not in endpoint.actions`);
+  }
+  const { confinement } = world.endpoint;
+  if (
+    confinement !== undefined &&
+    confinement.provider === "isolate" &&
+    (!isPresent(confinement.profile) || confinement.hasBrokerFd !== true)
+  ) {
+    throw new Error(`World ${world.id} isolate confinement requires profile and hasBrokerFd: true`);
+  }
+  return { id: world.id, kind: world.kind, mode: "exclusive", endpoint: world.endpoint };
+}
+
+function validateExaminerRole(examiner: ExaminerRole): readonly Route[] {
+  if (!isPresent(examiner.id)) {
+    throw new Error("Examiner role requires a non-empty id");
+  }
+  if (examiner.monitor.isSealed !== true) {
+    throw new Error(`Examiner ${examiner.id} monitor must set isSealed: true`);
+  }
+  const states = Object.values(examiner.monitor.states);
+  if (!states.some((entry) => entry.kind === "hot")) {
+    throw new Error(`Examiner ${examiner.id} monitor must contain at least one hot state`);
+  }
+  if (!examiner.monitor.successStates || examiner.monitor.successStates.length === 0) {
+    throw new Error(`Examiner ${examiner.id} monitor must declare successStates`);
+  }
+  const routes: Route[] = [...(examiner.routes ?? [])];
+  const guarded = new Set(routes.map((route) => route.action));
+  for (const action of examiner.sealedActions) {
+    if (!isPresent(action)) {
+      throw new Error(`Examiner ${examiner.id} sealed action must be non-empty`);
+    }
+    if (!guarded.has(action)) {
+      routes.push({ action, forbid: true });
+      guarded.add(action);
+    }
+  }
+  return routes;
+}
+
+function validateParticipantRole(
+  participant: ParticipantRole,
+  examiner: ExaminerRole,
+  worldId: string,
+): EndpointCapability | undefined {
+  if (!isPresent(participant.id)) {
+    throw new Error("Participant role requires a non-empty id");
+  }
+  const sealedFields = new Set(examiner.sealedFields);
+  for (const field of [...(participant.reads ?? []), ...(participant.policy?.visible ?? [])]) {
+    if (sealedFields.has(field)) {
+      throw new Error(`Sealed examiner field forbidden for participant ${participant.id}: ${field}`);
+    }
+  }
+  const sealedActions = new Set(examiner.sealedActions);
+  for (const action of participant.endpoint?.actions ?? []) {
+    if (sealedActions.has(action)) {
+      throw new Error(`Sealed examiner action forbidden for participant ${participant.id}: ${action}`);
+    }
+  }
+  if (participant.kind !== "pipe-agent") {
+    return undefined;
+  }
+  if (!participant.endpoint) {
+    throw new Error(`Participant ${participant.id} with kind pipe-agent requires an endpoint`);
+  }
+  return {
+    id: participant.id,
+    kind: "pipe-agent",
+    mode: "partitioned",
+    endpoint: participant.endpoint,
+    dependsOn: [worldId],
+  };
+}
+
+function validateServiceRoles(services: readonly ServiceRole[], worldId: string): ServiceCapability[] {
+  return services.map((svc) => {
+    const isValid =
+      isPresent(svc.id) &&
+      isPresent(svc.revision) &&
+      isPositive(svc.capacity) &&
+      Number.isSafeInteger(svc.queue) &&
+      svc.queue >= 0 &&
+      svc.actions.length > 0 &&
+      svc.actions.every(isPresent);
+    if (!isValid) {
+      throw new Error(`Invalid shared service role: ${svc.id}`);
+    }
+    return {
+      id: svc.id,
+      kind: "service",
+      mode: "shared-service",
+      revision: svc.revision,
+      capacity: svc.capacity,
+      queue: svc.queue,
+      actions: svc.actions,
+      dependsOn: svc.dependsOn ?? [worldId],
+    };
+  });
+}
+
+/** Declare a four-role separated Gym environment (participant, world, shared services, sealed examiner). */
+function environment(name: string, config: EnvironmentConfig): EnvironmentDescriptor {
+  if (!isPresent(name)) {
+    throw new Error("Environment requires a non-empty name");
+  }
+  if (!(isPositive(config.budget.maxActions) && isPositive(config.budget.timeoutMs))) {
+    throw new Error("Environment budget requires positive maxActions and timeoutMs");
+  }
+  const worldCap = validateWorldRole(config.world);
+  const routes = validateExaminerRole(config.examiner);
+  const participantCap = validateParticipantRole(config.participant, config.examiner, config.world.id);
+  const serviceCaps = validateServiceRoles(config.services, config.world.id);
+  const allCaps: Capability[] = [worldCap];
+  if (participantCap !== undefined) {
+    allCaps.push(participantCap);
+  }
+  allCaps.push(...serviceCaps, ...(config.streams ?? []));
+  const seenIds = new Set<string>();
+  for (const entry of allCaps) {
+    if (seenIds.has(entry.id)) {
+      throw new Error(`Duplicate environment capability: ${entry.id}`);
+    }
+    seenIds.add(entry.id);
+  }
+  const sortedCaps = allCaps.toSorted((left, right) => compareText(left.id, right.id));
+  const clusterSpec: ClusterSpec = {
+    name,
+    caps: sortedCaps.map((entry) => entry.id),
+    wires: [...(config.wires ?? [])].toSorted((left, right) =>
+      compareText(`${left.from}:${left.to}:${left.port}`, `${right.from}:${right.to}:${right.port}`),
+    ),
+    budget: config.budget,
+    drainOrder: computeDrainOrder(sortedCaps),
+  };
+  return {
+    name,
+    participant: config.participant,
+    world: config.world,
+    services: config.services,
+    examiner: config.examiner,
+    caps: sortedCaps,
+    cluster: clusterSpec,
+    routes,
+    specs: [config.examiner.monitor],
+  };
+}
+
+export { environment, isPositive, isPresent, slotsFor, validateExaminerRole, validateWorldRole };

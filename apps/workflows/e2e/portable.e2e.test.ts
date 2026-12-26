@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { fixture, TIMEOUT_MS } from "./_batch.ts";
-import { execute } from "./_portable.ts";
+import { compileCampaignBundle, execute, executeStrippedCampaign } from "./_portable.ts";
+
+const DOMAIN_TABLE_PATTERN = /gym|signal|allocation|credit|reward|episode/iu;
 
 test(
   "a dark lamp blocks release but completes a measurement, including inside a second host",
@@ -58,6 +60,41 @@ test(
     expect(first.request.operation).not.toBe(second.request.operation);
     expect(live.cut.proof).toBe(second.application);
     expect(native.cut.proof).toBe(native.receipts[0]?.application);
+  },
+  TIMEOUT_MS,
+);
+
+test(
+  "a compiled multi-role @seatd/gym plan runs, recovers, and replays without @seatd/gym or @seatd/signals",
+  async () => {
+    await using resources = new AsyncDisposableStack();
+    const daemon = await fixture(resources);
+    const bundle = await compileCampaignBundle(daemon.place.home);
+
+    // Compiled plan JSON is pure Layer-1 ProgramPlan v2 with zero @seatd/gym or @seatd/signals references.
+    expect(bundle.planJson).not.toContain("@seatd/gym");
+    expect(bundle.planJson).not.toContain("@seatd/signals");
+
+    const ran = await executeStrippedCampaign(daemon, bundle);
+    expect(ran.slots.map((slot) => slot.id)).toEqual(["slot-0", "slot-1"]);
+    for (const slot of ran.slots) {
+      expect(slot.cut.disposition).toBe("success");
+      expect(slot.replayed).toEqual(slot.cut);
+      expect(slot.receipts).toMatchObject([
+        { request: { action: "reset" }, outcome: "ready" },
+        { request: { action: "step" }, outcome: "advanced" },
+        { request: { action: "step" }, outcome: "closed" },
+      ]);
+    }
+
+    // Replay performs zero additional external dispatches.
+    expect(ran.dispatchCountBeforeReplay).toBeGreaterThan(0);
+    expect(ran.dispatchCountAfterReplay).toBe(ran.dispatchCountBeforeReplay);
+
+    // workflows.sqlite stays 100% domain-blind: zero gym, signal, credit, or RL tables.
+    for (const table of ran.sqliteTables) {
+      expect(table).not.toMatch(DOMAIN_TABLE_PATTERN);
+    }
   },
   TIMEOUT_MS,
 );
