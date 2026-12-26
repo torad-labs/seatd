@@ -52,7 +52,7 @@ import type {
 import { seatEnvOf } from "./pipe-seat-env.policy.ts";
 import { prepareSwap } from "./pipe-session-learn.service.ts";
 import type { SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
-import { leaveUnanswered, lookAgain } from "./pipe-switch-consent.service.ts";
+import { heldChangeWords, leaveUnanswered, lookAgain } from "./pipe-switch-consent.service.ts";
 import { routeModel } from "./pipe-switch-routes.service.ts";
 
 // A model change can replace the child, but keeps the Desktop session, scope, and seat (doc 32 section 2.1).
@@ -282,6 +282,7 @@ function controllerOf(state: SwitchState): ModelSwitchController {
       state.current.signal(signal);
     },
     allowSwaps: (): void => state.swapsAllowed.resolve(),
+    heldChange: (): string | undefined => heldChangeWords(state),
   };
 }
 

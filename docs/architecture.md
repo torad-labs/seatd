@@ -89,7 +89,9 @@ flowchart LR
   the conversation the message was sent to. A daemon that missed that report, as one that was away or has restarted
   since, learns it from the program's `replaced` report or its registration: `conversationSince` is the replacement
   the running conversation began in, and an older launcher, which sends none, is taken to have begun a new one. A
-  launcher that takes no line yet keeps nothing: seatd holds the message and offers it again once the launcher asks.
+  clear whose program cannot start goes back to the conversation, and the `replaced` report says so, so until that
+  report seatd keeps what was sent before the clear. A launcher that takes no line yet keeps nothing: seatd holds the
+  message and offers it again once the launcher asks.
   A switch waits until the running program has finished the messages it was given. The program says so
   itself for each message, and a launcher still waiting for one while the program is idle asks it
   something harmless: the answer comes after everything written before it, so a message not heard of
@@ -101,8 +103,9 @@ flowchart LR
   running by then, the person is asked again. The question goes when the work ends, on Stop, on a newer pick and when
   the session closes; after a Stop the change still waits, and the next message or change held behind it brings the
   question back. While a switch waits so, messages go on to the running program; those after a clear wait for the new
-  conversation. A newer pick takes the place of one that waits, whose request is answered as not made, and a clear
-  runs before a switch that waits. With nothing running, or for a model the same program serves, nothing is asked.
+  conversation. A newer pick takes the place of one that waits, whose request is answered as not made; the same model
+  picked again after "Wait" asks again. A clear runs before a switch that waits. With nothing running, or for a model
+  the same program serves, nothing is asked.
   The launcher knows only what the program lists to Desktop in `background_tasks_changed`: a program that lists
   nothing is taken to run nothing. On plain Claude a typed clear is Claude Code's own, and nothing is asked.
   A model that another session's `start_session` asked for, and that came too late for the launch, is set once the

@@ -245,3 +245,20 @@ test("with nothing left running, a switch asks nothing", async () => {
     expect(await endsOnReplacement(session, "r-gemini")).toBe(0);
   });
 });
+
+test("the same model picked again after Wait asks again, and Switch now then switches", async () => {
+  await onSession(launchArgsOn(GEMINI), async (session) => {
+    const { first, host, seen } = session;
+    first?.say(initOf(OLD_ID, GEMINI));
+    await runs(session, [SERVER]);
+    host.send(`${SET_FABLE}\n`);
+    pick(host, await untilAsked(seen), "Wait");
+    await oldProgramAnswers(session, "waits");
+    host.send(`${SET_FABLE.replace("r-fable", "r-again")}\n`);
+    pick(host, await untilAsked(seen, 2), "Switch now");
+    await answerDrain(first);
+    await until(() => host.started.length === 2, "switched");
+    expect(cardsIn(seen())).toHaveLength(2);
+    expect(await endsOnReplacement(session, "r-again")).toBe(0);
+  });
+});

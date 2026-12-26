@@ -141,3 +141,20 @@ test("only an explicit rejection at the envelope, RPC or tool layer makes a fail
   }
   interceptor.stop();
 });
+
+test("an unanswered Desktop switch says what the launcher holds it for; an effort it does not hold says nothing of it", async () => {
+  const bridge = pipeBindings.process.desktop.startSession;
+  const control = createPipeControl({
+    desktopMcp: { bridge, forwardMcp: () => Promise.resolve(undefined) },
+    heldChange: () => "the session first waits for what its program still runs to end: bun run dev",
+  });
+  const target = { id: "ctrl", hostSession: "self" } as const;
+  expect(await control.execute({ ...target, kind: "desktopSetModel", model: "opus" })).toMatchObject({
+    errorKind: "uncertain",
+    reason: expect.stringContaining("still runs to end: bun run dev; the switch may still take effect"),
+  });
+  expect(await control.execute({ ...target, kind: "desktopSetEffort", effort: "high" })).toMatchObject({
+    errorKind: "uncertain",
+    reason: expect.not.stringContaining("bun run dev"),
+  });
+});

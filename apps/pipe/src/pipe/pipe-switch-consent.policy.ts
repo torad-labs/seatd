@@ -50,5 +50,14 @@ function clearQuestionOf(running: RunningNames): ChangeQuestion {
   };
 }
 
+/** What a held change waits for, said to whoever asked for it from outside the session; `isAsked` while its question is open. */
+function waitingWords(running: RunningNames, isAsked: boolean): string {
+  const waits = `the session first waits for what its program still runs to end: ${namesOf(running)}`;
+  if (isAsked) {
+    return `${waits}. The person is asked in the session whether to end it now, and "seatd answer" can answer too`;
+  }
+  return waits;
+}
+
 export type { ChangeQuestion, RunningNames };
-export { clearQuestionOf, modelQuestionOf };
+export { clearQuestionOf, modelQuestionOf, waitingWords };

@@ -6,6 +6,7 @@ import {
   FIRST_PID,
   hasLineWith,
   initLine,
+  OTHER_HARNESS_MODEL,
   refuseSwap,
   SAME_HARNESS_MODEL,
   SET_MODEL_ID_PREFIX,
@@ -13,6 +14,7 @@ import {
   uuidsOf,
 } from "./_pipe-local-control-scene.ts";
 import { until } from "./_pipe-scene.ts";
+import type { ChangeQuestion } from "./pipe-switch-consent.policy.ts";
 
 /*
  * `pipeSetModel` against its deadline, on a manual clock: what it waits for, how long, and what it says when the
@@ -107,5 +109,42 @@ test("at the same deadline only a write already under way can land after the pro
     expect(hasLineWith(first.attempted, SET_MODEL_ID_PREFIX), phase).toBe(started);
     expect(hasLineWith(first.stdinLines, SET_MODEL_ID_PREFIX), phase).toBe(started);
     await scene.finish(first);
+  }
+});
+
+test("a set_model held for what the program still runs says so when its time is up, and whether the person is asked", async () => {
+  const waits = "still runs to end: bun run dev";
+  for (const [isPicked, says] of [
+    [true, `${waits}. The person is asked in the session`],
+    [false, `${waits}; the switch may still take effect`],
+  ] as const) {
+    const timer = manualPipeTimer();
+    const cards: string[] = [];
+    const scene = await createLocalScene({
+      callerLines: [initLine("init-held")],
+      uuid: uuidsOf("held"),
+      start: refuseSwap,
+      pipeTimeoutMs: BUDGET_MS,
+      timer,
+      work: {
+        running: () => new Map([["bg-1", "bun run dev"]]),
+        ask: ({ question }: ChangeQuestion): (() => void) => {
+          cards.push(question);
+          return (): void => undefined;
+        },
+        isUnpicked: () => !isPicked,
+        onChanged: (): void => undefined,
+      },
+    });
+    const pending = scene.control.execute({ id: "ctrl", kind: "pipeSetModel", model: OTHER_HARNESS_MODEL });
+    await settled();
+    expect(cards).toHaveLength(Number(isPicked));
+    timer.advance(BUDGET_MS);
+    expect(await pending).toMatchObject({
+      ok: false,
+      errorKind: "uncertain",
+      reason: expect.stringContaining(says),
+    });
+    await scene.finish(scene.first);
   }
 });

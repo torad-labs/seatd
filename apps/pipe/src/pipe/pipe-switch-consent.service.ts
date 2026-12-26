@@ -1,6 +1,6 @@
 import { modelOfControlLine } from "./pipe-model-switch.policy.ts";
 import type { SwitchConsent, SwitchState } from "./pipe-model-switch-swap.types.ts";
-import type { ChangeQuestion, RunningNames } from "./pipe-switch-consent.policy.ts";
+import { type ChangeQuestion, type RunningNames, waitingWords } from "./pipe-switch-consent.policy.ts";
 
 /*
  * Replacing the program for another model or a clear ends the background commands and subagents it still runs. So
@@ -132,8 +132,8 @@ function giveWay(state: ConsentState, line: string): void {
 }
 
 /**
- * A model picked in `line` while another switch waits takes its place: Desktop is told that one was not made. The
- * same model picked again is the same change, so what the person was asked and answered stands.
+ * A model picked in `line` while another switch waits takes its place: Desktop is told that one was not made. For the
+ * same model picked again the question stands, and comes back if the person had chosen to wait.
  */
 function passOver(state: ConsentState, line: string): void {
   const { consent } = state;
@@ -150,11 +150,12 @@ function passOver(state: ConsentState, line: string): void {
   consent.held?.resolve();
   consent.held = undefined;
   consent.line = line;
-  askIfUnanswered(consent);
+  askAgain(consent);
 }
 
-function askIfUnanswered(consent: SwitchConsent): void {
-  if (consent.answer === "unanswered") {
+/** Forgets an answer that leaves the change waiting, so the question comes back; "now" stays given. */
+function askAgain(consent: SwitchConsent): void {
+  if (consent.answer !== "now") {
     consent.answer = undefined;
   }
 }
@@ -165,11 +166,19 @@ function askForWaiting(state: ConsentState, waiting: "message" | "change"): void
   if (consent === undefined) {
     return;
   }
-  askIfUnanswered(consent);
-  if (waiting === "change" && consent.answer === "wait") {
-    consent.answer = undefined;
+  if (waiting === "change" || consent.answer === "unanswered") {
+    askAgain(consent);
   }
   lookAgain(state);
+}
+
+/** What the held change waits for, for a caller whose request it holds up; undefined while none is held. */
+function heldChangeWords(state: ConsentState): string | undefined {
+  const { consent } = state;
+  if (consent?.held === undefined) {
+    return undefined;
+  }
+  return waitingWords(runningIn(state), consent.withdraw !== undefined);
 }
 
 /** A Stop takes the open question away. The change goes on waiting, and nothing is ended. */
@@ -186,6 +195,7 @@ export {
   canInterruptFor,
   endConsent,
   giveWay,
+  heldChangeWords,
   heldForWork,
   leaveUnanswered,
   lookAgain,

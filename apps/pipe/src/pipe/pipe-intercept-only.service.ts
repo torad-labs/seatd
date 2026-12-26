@@ -69,6 +69,7 @@ function fixedChildController(
     replacement: (): number => 0,
     signal: (signal: string): void => firstChild.signal(signal),
     allowSwaps: (): void => undefined,
+    heldChange: (): undefined => undefined,
   };
 }
 

@@ -61,6 +61,8 @@ export interface ModelSwitchController {
   replacement?(): number;
   signal(signal: string): void;
   allowSwaps(): void;
+  /** What a change held until the program's work ends waits for, in words; undefined while none is held. */
+  heldChange(): string | undefined;
 }
 
 export type ModelSwitchDeps = Pick<
