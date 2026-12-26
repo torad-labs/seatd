@@ -43,6 +43,14 @@ class AgyBackground {
     return this.#held !== undefined;
   }
 
+  /**
+   * A command left running holds `agy`'s pipe back: it writes nothing of any later step until that command is over, so
+   * a reply would come whole, from the transcript, once it is finished (agy 1.6.4).
+   */
+  isPipeHeldBack(): boolean {
+    return this.running.size > 0;
+  }
+
   isAnythingRunning(): boolean {
     return this.running.size > 0 || this.subagents.running.size > 0;
   }

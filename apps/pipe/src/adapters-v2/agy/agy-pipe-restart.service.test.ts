@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { COMMAND, DONE, givenTo, leftRunning, over, settled } from "./_agy-pipe-records.ts";
+import { COMMAND, DONE, givenTo, goingOnBesideCommand, over, settled } from "./_agy-pipe-records.ts";
 import { AgyWorld } from "./_agy-pipe-world.ts";
 
 /* What comes while one `agy` process ends and the next one has yet to take messages (`agy-pipe.service.ts`). */
@@ -111,9 +111,7 @@ test("a turn that ends as it is stopped does not end the one sent after it", asy
 });
 
 test("a stop that outlives the background work it spared does not reach the next process", async () => {
-  const { agy } = await leftRunning();
-  agy.give("now run the tests");
-  await agy.hook("PreInvocation");
+  const { agy } = await goingOnBesideCommand();
   await agy.pipe.stop();
   await agy.say(over(2));
   await agy.pipe.stop();

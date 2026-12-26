@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { wireObject } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
-import { leftRunning, over, settled } from "./_agy-pipe-records.ts";
+import { goingOnBesideCommand, leftRunning, over, settled } from "./_agy-pipe-records.ts";
 import { AgyWorld, ROOT } from "./_agy-pipe-world.ts";
 
 /*
@@ -81,8 +81,7 @@ test("a message sent as agy works on what it began itself is known not to be giv
 });
 
 test("an agy that gives a turn up beside background work is lost, with the work it took with it", async () => {
-  const { agy } = await leftRunning();
-  const turn = agy.pipe.send({ text: "what is 2+2?" });
+  const { agy, turn } = await goingOnBesideCommand();
   await giveUp(agy, true);
   expect((await turn).kind).toBe("failed");
   expect(agy.losses).toBe(1);

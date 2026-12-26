@@ -100,7 +100,8 @@ test("an end agy has read already does not let it go, so a message still reaches
   const held = await agy.hook("Stop");
   expect(held.reply).toBeUndefined();
   agy.give("start it again");
-  expect(held.reply?.decision).toBe("continue");
+  await settled();
+  expect(agy.programs[1]?.said).toEqual(["start it again"]);
 });
 
 test("agy goes on by itself once its subagent is done", async () => {
