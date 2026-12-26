@@ -28,7 +28,7 @@ const OWNER_ONLY = "600";
 
 const NOT_REPORTED = "No longer running; its outcome was not reported.";
 const UNVERIFIED =
-  "stop_task: seatd-pipe could not verify which processes are this command's, so nothing was stopped";
+  "stop_task: seatd-pipe could not verify which processes are this command's, so nothing was stopped; press Stop again to choose what happens to it";
 /** Long enough for a signal that was sent to have ended the shell. */
 const SETTLE_MS = 300;
 

@@ -45,7 +45,7 @@ type QuietOp =
   | { readonly kind: "start_session" }
   /** `agy` hangs up a `start_session` call still waiting for Desktop's answer, which aborts its card. */
   | { readonly kind: "hang_up" }
-  /** Nothing arrives for as long as a card of the translator's own waits for its answer, so an open one times out. */
+  /** Nothing arrives for minutes: a card of the translator's own waits for its answer all the same. */
   | { readonly kind: "outwait" }
   /** Desktop says a person's message waits, or no longer does. */
   | { readonly kind: "waiting"; readonly isWaiting: boolean }

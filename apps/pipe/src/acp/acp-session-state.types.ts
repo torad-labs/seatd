@@ -1,6 +1,6 @@
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
 import type { CardOutcome } from "./acp-card-decision.policy.ts";
-import type { PendingElicitation } from "./acp-elicitation.types.ts";
+import type { PendingElicitation, PendingOwnQuestion } from "./acp-elicitation.types.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 
 /*
@@ -45,12 +45,12 @@ type PendingPermission =
       readonly toolUseId: string;
       resolve(outcome: CardOutcome): void;
     }
-  | PendingElicitation;
+  | PendingElicitation
+  | PendingOwnQuestion;
 
 interface PendingMcpCall {
   readonly rpcId: JsonValue | undefined;
   readonly deferred: PromiseWithResolvers<JsonRecord | undefined>;
-  readonly timer?: (() => void) | undefined;
 }
 
 /** A call of a hook of Desktop's that it has not answered yet (`acp-desktop-check.service.ts`). */

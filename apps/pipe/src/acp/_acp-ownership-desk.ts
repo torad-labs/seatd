@@ -3,6 +3,7 @@ import { createFakeAgy } from "./_acp-fake-connection.ts";
 import { type LauncherHost, watchedBy } from "./_acp-ownership-launcher.ts";
 import { connectionsOver, type SceneConnection } from "./_acp-reconnect-connections.ts";
 import { CONVERSATION } from "./_acp-reconnect-scene.ts";
+import { answerStopQuestion } from "./_acp-stop-question.ts";
 import type { JsonRecord, WakeupWatcher } from "./acp.types.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
 import type { FolderSession } from "./acp-carried-records.policy.ts";
@@ -67,16 +68,18 @@ function nothing(): void {
 }
 
 /**
- * The answer to a request of Desktop's, waited for as long as the session lives: how long it takes is not what is
+ * The answer to a `stop_task` of Desktop's, whose question the person closes with no choice, waited for as long as the session lives: how long it takes is not what is
  * measured. None when the session ended with none given.
  */
 async function repliedTo(
-  emitted: readonly JsonRecord[],
+  desktop: Parameters<typeof answerStopQuestion>[0],
   requestId: string,
   isOver: () => boolean,
 ): Promise<JsonRecord | undefined> {
+  const { emitted } = desktop;
   for (;;) {
     const isLast = isOver();
+    answerStopQuestion(desktop);
     const reply = findControlReply(emitted, requestId);
     if (reply !== undefined || isLast) {
       return reply;
@@ -185,7 +188,11 @@ async function deskOver(made: DeskWorld, translator: StageTranslator): Promise<D
         ["task_id", taskId],
       ]);
       stdin.push(controlLine(requestId, request));
-      return await repliedTo(harness.emitted, requestId, () => isEnded || made.isOver);
+      return await repliedTo(
+        { emitted: harness.emitted, send: stdin.push },
+        requestId,
+        () => isEnded || made.isOver,
+      );
     },
     isOver: (): boolean => isEnded,
   };

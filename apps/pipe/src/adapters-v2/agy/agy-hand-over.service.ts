@@ -3,11 +3,13 @@ import { AgyBackground, type AgyBackgroundOptions } from "./agy-background.servi
 import {
   ENDED_WITH_AGY,
   endedWithAgyOf,
+  PERSON_ACTED,
   READS_ON,
   stillRunningOf,
   WORD_CAME,
 } from "./agy-hand-over-words.policy.ts";
-import type { AgyHookRun, AgyLine, AgyPipeDeps, AgyProgram } from "./agy-pipe.types.ts";
+import { GOES_ON } from "./agy-hook-answers.policy.ts";
+import type { AgyHookRun, AgyLine, AgyMessage, AgyPipeDeps, AgyProgram } from "./agy-pipe.types.ts";
 import type { AgyIntake } from "./agy-pipe-intake.service.ts";
 import type { AgyRunner } from "./agy-pipe-runner.service.ts";
 import type { AgyTurn } from "./agy-pipe-turn.service.ts";
@@ -69,6 +71,23 @@ class AgyHandOver {
     if (this.current.isHolding() && this.options.runner.isOutdated()) {
       this.park();
     }
+  }
+
+  /** Gives `agy` a message: over the pipe when it waits for one there, and before its next model call otherwise. */
+  give(message: AgyMessage): void {
+    const { turn, intake } = this.options;
+    if (turn.phase === "idle") {
+      turn.follow(turn.say(message));
+    } else {
+      intake.messages.push(message);
+      this.current.goOn(GOES_ON);
+    }
+  }
+
+  /** Has `agy` act on what the person did in Desktop. Nobody waits for the turn that comes of it. */
+  act(text: string): void {
+    this.options.intake.tell({ text });
+    this.give({ text: PERSON_ACTED });
   }
 
   /** `agy` would stop with work left: it waits in that hook, and leaves the conversation if its settings are old. */

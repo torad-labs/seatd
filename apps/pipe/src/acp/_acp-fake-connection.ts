@@ -22,7 +22,7 @@ type AgentReply =
 
 /**
  * What the translator asked of `agy`, by name: `open` a new conversation, `reopen` one, give a `prompt`, `configure` a
- * model or effort, `stop` the turn, `stopSubagent`.
+ * model or effort, `stop` the turn, `stopSubagent`, `act` on what the person did.
  */
 interface AgyCallRecord {
   readonly method: string;
@@ -139,6 +139,9 @@ function connectionOf(
       fake.calls.push({ method: "stopSubagent", params: { sessionId: conversation } });
       return true;
     },
+    act: (text: string): void => {
+      fake.calls.push({ method: "act", params: { text } });
+    },
     configure: (settings: AgyChange): void => {
       asked("configure", { ...settings }).catch((error: unknown): void => {
         queueMicrotask((): never => {
@@ -189,6 +192,17 @@ function createFakeAgy(responder: Responder, launches?: ConnectionLaunches): Fak
   return fake;
 }
 
+/** An `agy` asked something beside the session's own: it answers each message with `words`. */
+function asideAgy(words: string): FakeAgy {
+  return createFakeAgy((method: string, _params: JsonRecord, fake: FakeAgy): AgentAnswer => {
+    if (method === "open") {
+      return { kind: "result", result: { sessionId: "agy-aside", model: "gemini-4-neon" } };
+    }
+    fake.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: words } }));
+    return { kind: "result", result: { stopReason: "end_turn" } };
+  });
+}
+
 /** `agy` says something of its turn. */
 function updateOf(update: JsonRecord): AgyNews {
   return { kind: "update", update };
@@ -212,4 +226,4 @@ function questionOf(id: string, questions: readonly JsonRecord[]): AgyNews {
 }
 
 export type { AgentReply, FakeAgy };
-export { askOf, createFakeAgy, questionOf, ROSTER, ROSTER_RESULT, ROSTER_SESSION_ID, updateOf };
+export { asideAgy, askOf, createFakeAgy, questionOf, ROSTER, ROSTER_RESULT, ROSTER_SESSION_ID, updateOf };

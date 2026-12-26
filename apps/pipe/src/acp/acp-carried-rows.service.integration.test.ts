@@ -117,7 +117,8 @@ test(
         expect(await scene.stop(row)).toMatchObject({
           response: {
             subtype: "error",
-            error: "stop_task: unknown, record from an older build, so nothing was stopped",
+            error:
+              "stop_task: this command's launch was recorded by an older build, so nothing was stopped; press Stop again to choose what happens to it",
           },
         });
         expect(isProcessRunning(shell.pid)).toBe(true);

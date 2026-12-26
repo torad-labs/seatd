@@ -17,4 +17,7 @@ function endedWithAgyOf(names: readonly string[]): string {
   return `The process that ran these in the background ended unexpectedly, and they may have ended with it: ${names.join(", ")}. Check each before you rely on it.`;
 }
 
-export { ENDED_WITH_AGY, endedWithAgyOf, READS_ON, stillRunningOf, WORD_CAME };
+/** The message that has `agy` act on what it was just told the person did (`AgyHandOver.act`). */
+const PERSON_ACTED = "The user did something in Claude Desktop. What it was, and what to do, is above.";
+
+export { ENDED_WITH_AGY, endedWithAgyOf, PERSON_ACTED, READS_ON, stillRunningOf, WORD_CAME };

@@ -3,10 +3,16 @@ import type { AcpSessionDeps, TurnUsage } from "./acp.types.ts";
 import {
   readAgyCatalog,
   readAgyRuleFiles,
+  readAgyTaskLog,
   readAgyTranscriptHead,
   readAgyTranscriptUsage,
 } from "./acp-context.adapter.ts";
-import type { AgyCatalogServer, AgyTranscriptHead, MemoryFileText } from "./acp-context.types.ts";
+import type {
+  AgyCatalogServer,
+  AgyTranscriptHead,
+  MemoryFileText,
+  TaskPrinted,
+} from "./acp-context.types.ts";
 import { readClaudeMemory } from "./acp-memory.adapter.ts";
 import { createSubagentWatchPort } from "./acp-subagent-watch.adapter.ts";
 import { createWakeupWatchPort } from "./acp-wakeup-watch.adapter.ts";
@@ -29,6 +35,7 @@ function agyEdgesOf(options: {
       reading?: { readonly isDescribed: boolean },
     ): Promise<readonly AgyCatalogServer[]> => readAgyCatalog(agy, names, reading),
     readAgyRuleFiles: (): Promise<readonly MemoryFileText[]> => readAgyRuleFiles(agy, files.cwd),
+    readAgyTaskLog: (task: string): Promise<TaskPrinted | undefined> => readAgyTaskLog(agy, task),
     readClaudeMemory: (): Promise<readonly MemoryFileText[]> =>
       readClaudeMemory({ cwd: files.cwd, configDir, home: Bun.env.HOME }),
     subagentWatch: createSubagentWatchPort(agy, { canSeeWrites: canSeeWrites === true }),

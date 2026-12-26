@@ -6,10 +6,11 @@ import {
   skillTextOfBytes,
 } from "./acp-skill-markdown.policy.ts";
 import {
-  commandUnaccountedFileOf,
+  commandTrustOf,
   fileNameOf,
   SKILL_FILE,
   type SkillDir,
+  type SkillTrust,
   skillTrustOf,
 } from "./acp-skill-roots.policy.ts";
 import { skillItemOf, validSkillNameOf } from "./acp-skills.policy.ts";
@@ -51,13 +52,11 @@ interface SkillScanState {
   realPathOf(path: string): Promise<string | undefined>;
 }
 
-interface ResolvedSkillFile {
+interface ResolvedSkillFile extends SkillTrust {
   readonly file: string;
   readonly fileSize: number;
   readonly folder: string | undefined;
   readonly root: string;
-  readonly indexPath: string | undefined;
-  readonly unaccountedFile: string | undefined;
   readonly fallbackName: string;
   readonly disabled: ReadonlySet<string>;
 }
@@ -261,8 +260,7 @@ async function resolveCommandEntry(
     ...found,
     folder: undefined,
     root: root.path,
-    indexPath: undefined,
-    unaccountedFile: commandUnaccountedFileOf({ root, file: found.file }),
+    ...commandTrustOf({ root, file: found.file }),
     fallbackName: valid,
     disabled: NO_DISABLED,
   };

@@ -64,7 +64,9 @@ test(
         const reply = await scene.stop(row, "stop-uncertain");
         expect(reply).toMatchObject({ response: { subtype: "error" } });
         // Neither "was sent SIGTERM" nor "no longer running": what was done is not known, and it says that.
-        expect(JSON.stringify(reply)).toContain("it is not known whether SIGTERM was sent");
+        expect(JSON.stringify(reply)).toContain(
+          "it is not known whether this command was asked to end before",
+        );
         expect(endsOf(scene, row)).toEqual([]);
         await Bun.sleep(SETTLE_MS);
         // The command dies of SIGTERM when it is sent one: it runs, so none was sent.

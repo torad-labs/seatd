@@ -8,8 +8,8 @@ import type { JsonRecord } from "./acp.types.ts";
 interface RawChoiceSpec {
   readonly constValue: string;
   readonly rawTitle: string;
-  /** What the program says of the choice, shown under it. */
-  readonly description?: string;
+  /** What the card says under the choice. */
+  readonly description?: string | undefined;
 }
 
 interface RawQuestionSpec {
@@ -66,6 +66,15 @@ interface PendingElicitation {
   readonly summaries: readonly AnsweredQuestionSummary[];
 }
 
+/** A question of the translator's own, about what the person asked of it (`acp-own-question.service.ts`). */
+interface PendingOwnQuestion {
+  readonly kind: "own_question";
+  readonly batch: ElicitationBatch;
+  readonly toolUseId: string;
+  /** What the person chose or wrote; nothing when the question was closed without an answer. */
+  resolve(answer: string | undefined): void;
+}
+
 export type {
   AnsweredQuestionSummary,
   ElicitationBatch,
@@ -73,6 +82,7 @@ export type {
   NormalizedChoice,
   NormalizedQuestion,
   PendingElicitation,
+  PendingOwnQuestion,
   RawChoiceSpec,
   RawQuestionSpec,
 };

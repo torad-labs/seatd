@@ -15,6 +15,7 @@ import {
   type SessionHarness,
   taskRowId,
 } from "./_acp-fake.ts";
+import { answerStopQuestion } from "./_acp-stop-question.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { stringField, wireObject } from "./acp-json.policy.ts";
@@ -167,23 +168,27 @@ async function stopInBackground(toolSummary: string, words: string): Promise<Ses
       ]),
     ),
   );
-  await waitUntil(() => findControlReply(harness.emitted, "stop-1") !== undefined);
+  await waitUntil(() => {
+    answerStopQuestion({ emitted: harness.emitted, send: stdin.push });
+    return findControlReply(harness.emitted, "stop-1") !== undefined;
+  });
   stdin.end();
   await running;
   return harness;
 }
 
-test("only schedule wording in the raw background report, not the paired card's label, makes Stop refer to Gemini", async () => {
+test("only schedule wording in the raw background report, not the paired card's label, has Stop ask Gemini to end it", async () => {
   const schedule = await stopInBackground("Unrelated words", "Timer: check the staging build");
   expect(findControlReply(schedule.emitted, "stop-1")).toMatchObject({
-    response: { subtype: "error", error: expect.stringContaining("Ask Gemini to stop schedule") },
+    response: { subtype: "error", error: expect.stringContaining("Gemini was asked to end it") },
   });
 
   const command = await stopInBackground("Timer: nightly sweep", "gh pr merge 75 --merge");
   expect(findControlReply(command.emitted, "stop-1")).toMatchObject({
     response: {
       subtype: "error",
-      error: "stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped",
+      error:
+        "stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped; press Stop again to choose what happens to it",
     },
   });
 });

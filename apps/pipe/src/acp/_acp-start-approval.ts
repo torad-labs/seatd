@@ -83,13 +83,11 @@ function manifestsOf(servers: readonly string[]): Record<string, JsonValue> {
 }
 
 async function openWorld({
-  mcpCallTimeoutMs,
   servers = [SERVER],
   mode = "bypassPermissions",
   hook = asksThePerson,
   hooks = DESKTOP_HOOKS,
 }: {
-  readonly mcpCallTimeoutMs?: number;
   readonly servers?: readonly string[];
   readonly mode?: string;
   /** Desktop's answer to its hook; `asksThePerson` unless a test says otherwise, and never when it answers nothing. */
@@ -106,7 +104,6 @@ async function openWorld({
   const running = runAgyDesktop(
     {
       ...harness.deps,
-      mcpCallTimeoutMs,
       writeLine: (line: JsonRecord): void => {
         harness.deps.writeLine(line);
         if (hook !== "silent") {

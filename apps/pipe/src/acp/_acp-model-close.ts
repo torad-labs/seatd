@@ -3,8 +3,8 @@ import {
   closeInput,
   finishPrompt,
   isHolding,
+  LONG_WAIT_MS,
   type ModelWorld,
-  OWN_CARD_WAIT_MS,
   settle,
 } from "./_acp-model-world.ts";
 
@@ -20,7 +20,7 @@ async function closeAndSettle(world: ModelWorld): Promise<void> {
     if (isHolding(world)) {
       finishPrompt(world, END_TURN);
     } else if (world.timer.pending() > 0) {
-      world.timer.advance(OWN_CARD_WAIT_MS);
+      world.timer.advance(LONG_WAIT_MS);
     } else {
       break;
     }

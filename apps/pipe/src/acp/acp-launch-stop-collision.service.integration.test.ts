@@ -53,7 +53,8 @@ test("a Stop of a call shown under the id another running command was launched u
       expect(recordField(findControlReply(world.emitted, "stop-1"), "response")).toEqual({
         subtype: "error",
         ...wireObject([["request_id", "stop-1"]]),
-        error: "stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped",
+        error:
+          "stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped; press Stop again to choose what happens to it",
       });
       await Bun.sleep(SETTLE_MS);
       expect(isProcessRunning(other.pid)).toBe(true);

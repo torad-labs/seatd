@@ -66,6 +66,7 @@ interface SdkBridgeOptions {
     rpc: JsonRecord,
     options?: { target: RemoteMcpServer },
   ): ((reply: JsonRecord) => void) | undefined;
+  /** Aborting the caller's `signal` says that it hung up: nobody waits for the answer. */
   readonly forward: SdkMessageForwarder;
   externalHttpOf?(serverName: string, routeId: string): RemoteMcpServer | undefined;
   manifestOf?(serverName: string): SdkMcpManifest | undefined;

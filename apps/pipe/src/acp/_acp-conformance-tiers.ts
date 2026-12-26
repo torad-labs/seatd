@@ -37,7 +37,34 @@ function expectedSubtypeTierOf(subtype: string, tiers: RunnerTierSets): Expected
   return "unsupported_request";
 }
 
+/** The field of an answer that must hold text, for the requests answered with one. */
+const TEXT_ANSWERS: ReadonlyMap<string, string> = new Map([
+  ["get_task_output", "output"],
+  ["export_conversation", "text"],
+  ["side_question", "response"],
+  ["generate_session_title", "title"],
+]);
+
+/** The field of an answer that must hold a list. */
+const LIST_ANSWERS: ReadonlyMap<string, string> = new Map([
+  ["get_memory_dialog", "files"],
+  ["mcp_read_resource", "contents"],
+  ["mcp_status", "mcpServers"],
+  ["mcp_set_servers", "added"],
+  ["get_context_usage", "categories"],
+  ["reload_skills", "skills"],
+  ["get_skills_dialog", "skills"],
+]);
+
 function hasExpectedShape(subtype: string, body: JsonRecord): boolean {
+  const text = TEXT_ANSWERS.get(subtype);
+  if (text !== undefined) {
+    return typeof body[text] === "string";
+  }
+  const list = LIST_ANSWERS.get(subtype);
+  if (list !== undefined) {
+    return Array.isArray(body[list]);
+  }
   if (subtype === "initialize") {
     return Array.isArray(body.models) && typeof body.claude_code_version === "string";
   }
@@ -52,21 +79,6 @@ function hasExpectedShape(subtype: string, body: JsonRecord): boolean {
   }
   if (subtype === "get_binary_version") {
     return typeof body.version === "string" && body.version.length > 0;
-  }
-  if (subtype === "mcp_read_resource") {
-    return Array.isArray(body.contents);
-  }
-  if (subtype === "mcp_status") {
-    return Array.isArray(body.mcpServers);
-  }
-  if (subtype === "mcp_set_servers") {
-    return Array.isArray(body.added);
-  }
-  if (subtype === "get_context_usage") {
-    return Array.isArray(body.categories);
-  }
-  if (subtype === "reload_skills") {
-    return Array.isArray(body.skills);
   }
   if (subtype === "cancel_async_message") {
     return body.cancelled === false;

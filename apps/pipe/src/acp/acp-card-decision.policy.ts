@@ -3,12 +3,12 @@ import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 
 /*
  * What closed one approval card, as a typed outcome, decided before anything is written to the program that asked.
- * Desktop's answer is read once here (`cardOutcomeOf`); the translator's own reasons for closing a card (it expired,
- * the session ended, the person typed instead) are outcomes of their own. Only `approved` runs the call, and only for
+ * Desktop's answer is read once here (`cardOutcomeOf`); the translator's own reasons for closing a card (the
+ * session ended, the person typed instead) are outcomes of their own. Only `approved` runs the call, and only for
  * the exact call the card showed: Desktop approving another call or changed arguments is a refusal, never a grant of
  * what was asked. A tool Desktop serves itself is the exception: Desktop may put its own arguments in place of the
- * caller's, and the call then goes to Desktop with those. Each program's settlement encodes the outcome its own way (`agy`'s hook decision, Codex
- * accept/decline).
+ * caller's, and the call then goes to Desktop with those. Each program's settlement encodes the outcome its own way
+ * (`agy`'s hook decision, Codex accept/decline).
  */
 
 type CancelledBy = "session-ended" | "typed-over" | "turn-ended" | "dont-ask" | "withdrawn";
@@ -26,9 +26,7 @@ type CardOutcome =
   | { readonly kind: "mismatched"; readonly what: "call" | "input" }
   /** Desktop's permissions forbid the call, whatever the person chose. */
   | { readonly kind: "prohibited" }
-  | { readonly kind: "cancelled"; readonly by: CancelledBy }
-  /** Nobody answered in the time the card may wait. */
-  | { readonly kind: "expired" };
+  | { readonly kind: "cancelled"; readonly by: CancelledBy };
 
 /** The exact call a card showed: its input, keyed independently of object key order, and its tool call id. */
 interface CardCall {
@@ -141,8 +139,6 @@ function refusalWordsOf(outcome: Exclude<CardOutcome, { kind: "approved" }>): st
       return "Desktop permissions prohibit starting a session.";
     case "cancelled":
       return CANCELLED_WORDS[outcome.by];
-    case "expired":
-      return "Desktop approval timed out.";
     default:
       return outcome satisfies never;
   }

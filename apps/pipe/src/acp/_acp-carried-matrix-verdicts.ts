@@ -14,10 +14,12 @@ import type { Ordering, Press, Pressed, Role, Seen, Shown } from "./_acp-carried
  */
 
 const REFUSALS = {
-  ambiguous: "stop_task: more than one command could belong to this task, so nothing was stopped",
+  ambiguous:
+    "stop_task: more than one command could belong to this task, so nothing was stopped; press Stop again to choose what happens to it",
   unverified:
-    "stop_task: seatd-pipe could not verify which processes are this command's, so nothing was stopped",
-  unversioned: "stop_task: unknown, record from an older build, so nothing was stopped",
+    "stop_task: seatd-pipe could not verify which processes are this command's, so nothing was stopped; press Stop again to choose what happens to it",
+  unversioned:
+    "stop_task: this command's launch was recorded by an older build, so nothing was stopped; press Stop again to choose what happens to it",
 } as const;
 
 /** What a row's Stop is answered: granted, or refused and why. */

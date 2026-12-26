@@ -18,6 +18,8 @@ const ADD_DIR = "--add-dir";
 
 interface AgyProcessOptions {
   readonly binary: string;
+  /** Where it starts when the conversation names no folder; where this process is when neither does. */
+  readonly cwd?: string | undefined;
   readonly env: Readonly<Record<string, string | undefined>>;
   /** The folders it is given beside the session's own. */
   readonly folders: readonly string[];
@@ -49,6 +51,7 @@ function startAgyProcess(
   }
   const id = crypto.randomUUID();
   const { settings } = started;
+  const cwd = settings.cwd ?? options.cwd;
   const proc = Bun.spawn({
     cmd: [
       Bun.which(options.binary) ?? options.binary,
@@ -56,7 +59,7 @@ function startAgyProcess(
       ASKS_ONLY_THE_HOOK,
       ...[...(settings.folders ?? []), ...options.folders].flatMap((folder) => [ADD_DIR, folder]),
     ],
-    ...(settings.cwd !== undefined && { cwd: settings.cwd }),
+    ...(cwd !== undefined && { cwd }),
     env: { ...stripChildCredentials(options.env), [SEATD_VARIABLE.agyProcess.current]: id },
     stdin: "pipe",
     stdout: "pipe",

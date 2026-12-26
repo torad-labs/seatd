@@ -27,8 +27,8 @@ import type { ActiveTaskSummary } from "./acp-task.types.ts";
  *   as failed once an earlier Stop's signal had reached it, and the row ends as failed. A row whose earlier Stop's
  *   signal reached the command with no result accepted says instead that its outcome is not available here. Neither
  *   is said to have stopped: that is never inferred from an earlier Stop alone;
- * - anything else: the row is listed and says its state is unknown, and its Stop is refused with the reason and
- *   signals nothing.
+ * - anything else: the row is listed and says its state is unknown, and its Stop signals nothing and asks the person
+ *   whether `agy` is to look for the command and end it (`acp-carried-stop.service.ts`).
  *
  * A carried row is known by its row id alone. It is never found by a call's id or a task's name, so a call or task
  * of the new connection that bears the same one is another row with another command, and neither's Stop or end
@@ -324,4 +324,4 @@ async function showCarriedRows(state: AcpSessionState): Promise<void> {
 }
 
 export type { CarriedView };
-export { endRow, relist, showCarriedRows, UNAVAILABLE_SUMMARY, viewOf };
+export { descriptionOf, endRow, relist, showCarriedRows, UNAVAILABLE_SUMMARY, viewOf };

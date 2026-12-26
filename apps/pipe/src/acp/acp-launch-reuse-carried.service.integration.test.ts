@@ -64,7 +64,8 @@ async function backgroundingOf(scene: ReconnectScene, requestId: string): Promis
 
 const UNIDENTIFIED = {
   subtype: "error",
-  error: "stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped",
+  error:
+    "stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped; press Stop again to choose what happens to it",
 };
 
 test(

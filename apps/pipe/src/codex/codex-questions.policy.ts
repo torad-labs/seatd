@@ -1,6 +1,6 @@
 import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
 import type { CardCall } from "../acp/acp-card-decision.policy.ts";
-import { questionBatchesOf } from "../acp/acp-elicitation.policy.ts";
+import { MIN_OPTIONS_PER_QUESTION, questionBatchesOf } from "../acp/acp-elicitation.policy.ts";
 import type {
   AnsweredQuestionSummary,
   ElicitationBatch,
@@ -179,8 +179,11 @@ function questionAskOf(params: JsonRecord): CodexAsk {
       choices: choices.map(({ label, description }) => ({ constValue: label, rawTitle: label, description })),
     }),
   );
-  const [batch, ...more] = questionBatchesOf(specs) ?? [];
-  if (batch === undefined || more.length > 0 || questions.some(({ isSecret }) => isSecret)) {
+  const [batch, ...more] = questionBatchesOf(specs);
+  const isTyped = questions.some(
+    ({ choices, isSecret }) => isSecret || choices.length < MIN_OPTIONS_PER_QUESTION,
+  );
+  if (batch === undefined || more.length > 0 || isTyped) {
     return formAskOf(questions);
   }
   return choiceAskOf(questions, batch);

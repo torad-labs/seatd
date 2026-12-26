@@ -8,6 +8,7 @@ import type {
   AgyTranscriptHead,
   ContextBaselineStore,
   MemoryFileText,
+  TaskPrinted,
 } from "./acp-context.types.ts";
 import { describeError, errorCode } from "./acp-error.policy.ts";
 import { isJsonRecord, numberField, stringField } from "./acp-json.policy.ts";
@@ -22,6 +23,9 @@ import { parseAgyTranscriptHead, parseAgyTranscriptUsage } from "./acp-transcrip
  */
 
 const TRANSCRIPT_HEAD_BYTES = 65_536;
+/** What Claude Code gives of a task's output at most. */
+const TASK_LOG_TAIL_BYTES = 8192;
+const CUT_CHARACTER = /^\uFFFD+/u;
 const MAX_RULE_FILE_BYTES = 262_144;
 const MAX_BASELINE_BYTES = 4096;
 const SAFE_ID_PATTERN = /[^a-zA-Z0-9._-]/gu;
@@ -45,6 +49,17 @@ async function readAgyTranscriptUsage(agy: AgyState, agySessionId: string): Prom
     return parseAgyTranscriptUsage(decoder.decode(slice.bytes));
   }
   return undefined;
+}
+
+/** The end of what `agy` logged of its task; nothing when it logged none. */
+async function readAgyTaskLog(agy: AgyState, task: string): Promise<TaskPrinted | undefined> {
+  const slice = await agy.readTaskLogTail(task, TASK_LOG_TAIL_BYTES);
+  if (slice === undefined) {
+    return undefined;
+  }
+  // The cut may fall inside a character, whose rest is left out.
+  const tail = decoder.decode(slice.bytes).replace(CUT_CHARACTER, "");
+  return { tail, bytes: slice.from + slice.bytes.length };
 }
 
 function catalogToolOf(entry: CatalogToolFile): AgyCatalogTool {
@@ -190,6 +205,7 @@ export {
   createContextBaselineStore,
   readAgyCatalog,
   readAgyRuleFiles,
+  readAgyTaskLog,
   readAgyTranscriptHead,
   readAgyTranscriptUsage,
 };

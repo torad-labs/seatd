@@ -96,6 +96,11 @@ interface AgyConnection {
   stop(): void;
   /** Whether `agy` runs a subagent in that conversation, which then ends at its next step. */
   stopSubagent(conversation: string): boolean;
+  /**
+   * Has `agy` act on what the person did in Desktop, told to it as no words of theirs: in the turn it is in, or in one
+   * of its own when it is in none.
+   */
+  act(text: string): void;
   /** Holds from the next message on, whatever `agy` runs. It answers nothing: a change is never refused here. */
   configure(settings: AgySettings): void;
   /** The session's instructions as they are now; `agy` is given what of them it does not hold. */

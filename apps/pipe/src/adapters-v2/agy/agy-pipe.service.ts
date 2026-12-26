@@ -105,12 +105,7 @@ class AgyPipe {
       this.output.takeSpent();
     }
     const answer = this.turn.endOf(message);
-    if (this.turn.phase === "idle") {
-      this.turn.follow(this.turn.say(message));
-    } else {
-      this.intake.messages.push(message);
-      this.background.goOn(GOES_ON);
-    }
+    this.handOver.give(message);
     return await answer;
   }
 

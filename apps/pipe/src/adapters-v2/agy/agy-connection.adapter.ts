@@ -32,6 +32,8 @@ const MEDIA_KIND = /^[a-z]+\/(?<kind>[a-z0-9]+)/u;
 
 interface AgyConnectionOptions {
   readonly binary: string;
+  /** Where its processes start when the conversation is opened in no folder. */
+  readonly cwd?: string | undefined;
   readonly env: Readonly<Record<string, string | undefined>>;
   /** The folders every process of it is given: that of the session's MCP servers. */
   readonly folders: readonly string[];

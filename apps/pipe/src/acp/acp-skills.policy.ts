@@ -1,5 +1,5 @@
 import type { SkillDocument } from "./acp-skill-markdown.policy.ts";
-import type { AgyCommand, LocalSkillItem } from "./acp-skills.types.ts";
+import type { AgyCommand, LocalSkillItem, SkillSource } from "./acp-skills.types.ts";
 
 /*
  * What a Claude skill or command file says about itself, read the way Splice's Kotlin `SkillFrontmatter` reads
@@ -204,6 +204,7 @@ function skillItemOf(options: {
   readonly file: string;
   readonly folder: string | undefined;
   readonly root: string;
+  readonly source: SkillSource;
   readonly indexPath: string | undefined;
   readonly unaccountedFile: string | undefined;
   readonly fallbackName: string;
@@ -223,6 +224,7 @@ function skillItemOf(options: {
     file: options.file,
     folder: options.folder,
     root: options.root,
+    source: options.source,
     indexPath: options.indexPath,
     unaccountedFile: options.unaccountedFile,
     isUserInvocable: scalarOf(front, "user-invocable").toLowerCase() !== "false",
@@ -262,6 +264,7 @@ function commandOfLocalSkill(skill: LocalSkillItem): AgyCommand {
       name: skill.name,
       description: menuDescriptionOf(skill),
       hint: skill.hint,
+      source: skill.source,
       unaccountedFile: skill.unaccountedFile,
     };
   }
@@ -269,6 +272,7 @@ function commandOfLocalSkill(skill: LocalSkillItem): AgyCommand {
     name: skill.name,
     description: menuDescriptionOf(skill),
     hint: skill.hint,
+    source: skill.source,
     body: skill.body,
     folder: skill.folder,
   };

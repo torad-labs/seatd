@@ -227,10 +227,12 @@ test("Desktop gets its next turn while an agy cron is still scheduled", async ()
     expect(findControlReply(world.harness.emitted, "stop-cron")).toMatchObject({
       response: {
         subtype: "error",
-        error: expect.stringContaining(`Ask Gemini to stop schedule ${CRON_TASK_ID}`),
-        ...wireObject([["error_code", "unsupported_request"]]),
+        error: expect.stringContaining("Gemini was asked to end it"),
       },
     });
+    expect(agy.calls.filter((call) => call.method === "act")).toEqual([
+      { method: "act", params: { text: expect.stringContaining(`TaskId "${CRON_TASK_ID}"`) } },
+    ]);
     expect(cronCompletionOf(world)).toBeUndefined();
 
     queueFollowUp(world);

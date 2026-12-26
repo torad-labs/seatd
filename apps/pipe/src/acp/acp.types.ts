@@ -208,11 +208,14 @@ interface AcpSessionDeps extends AcpSessionEdges, DeliveryEdges {
   uuid(): string;
   writeLine(line: JsonRecord): void;
   log(line: string): void;
-  /** The session's connection to `agy`, which runs once a conversation is opened; or why there is none. */
-  startAgy(options: { readonly hookEnv: Readonly<Record<string, string>> }): {
-    readonly connection: AgyConnection | undefined;
-    readonly reason: string;
-  };
+  /**
+   * A connection to `agy`, which runs once a conversation is opened; or why there is none. One that `isAside` answers
+   * beside the session's own, with none of its folders or MCP servers and in a folder that goes with it.
+   */
+  startAgy(options: {
+    readonly hookEnv: Readonly<Record<string, string>>;
+    readonly isAside?: boolean;
+  }): { readonly connection: AgyConnection | undefined; readonly reason: string };
   startSdkBridge(options: SdkBridgeOptions): Promise<SdkBridgeHandle>;
   openTranscript(sessionId: string): TranscriptStore;
   openSessionRecord(sessionId: string): SessionRecordStore;

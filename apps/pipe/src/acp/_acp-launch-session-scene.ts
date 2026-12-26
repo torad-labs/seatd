@@ -2,7 +2,7 @@ import { hostProcesses } from "../composition/platform.ts";
 import { createLineStream, createSessionHarness } from "./_acp-fake.ts";
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
-import { interruptOver, sayOver, stopOver, type Turns, type Wire } from "./_acp-launch-session-wire.ts";
+import { interruptOver, sayOver, type Turns, type Wire } from "./_acp-launch-session-wire.ts";
 import { here } from "./_acp-launch-stops-scene.ts";
 import {
   announcedCommand,
@@ -13,6 +13,7 @@ import {
   recorded,
   type Scene,
 } from "./_acp-launch-witness-scene.ts";
+import { type StopTask, stopTaskOver } from "./_acp-stop-question.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import { beganStep } from "./_acp-wakeup-reports-scene.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
@@ -39,6 +40,9 @@ function taskOf(step: number): string {
   return `${CONVERSATION}/task-${step}`;
 }
 
+/** A task `agy` was asked to end is given this long to end. */
+const UNCONFIRMED_AT_ONCE_MS = 20;
+
 interface SessionScene {
   readonly scene: Scene;
   readonly agy: FakeAgy;
@@ -49,8 +53,10 @@ interface SessionScene {
   readonly logs: readonly string[];
   /** Closes the connection's command stop, as the connection does when it closes: its watches see no more. */
   closeStops(): void;
-  /** Desktop's `stop_task` of the row `taskId`, answered. */
-  stop(taskId: string, requestId?: string): Promise<JsonRecord | undefined>;
+  /** Desktop's `stop_task` of the row `taskId`, answered; a question it asks is answered with the choice given, if any. */
+  stop: StopTask;
+  /** Desktop's own line to the translator. */
+  send(line: JsonRecord): void;
   /** How the task `agy` made of the call at `step` has ended, each time Desktop was told it had. */
   ends(step: number): readonly unknown[];
   /** How the rows Desktop was shown for a tool use have ended, each time it was told one had. */
@@ -145,7 +151,10 @@ async function inSessionScene(
     });
     const stdin = createLineStream();
     const stopSettleMs = options.stopSettleMs ?? 0;
-    const running = runAcpSession({ ...harness.deps, stopSettleMs, log }, stdin.iterable);
+    const running = runAcpSession(
+      { ...harness.deps, stopSettleMs, stopConfirmMs: UNCONFIRMED_AT_ONCE_MS, log },
+      stdin.iterable,
+    );
     const wire: Wire = { harness, stdin, agy, turns, transcript };
     const say = sayOver(wire);
     await say("Serve");
@@ -156,7 +165,8 @@ async function inSessionScene(
         emitted: harness.emitted,
         logs,
         closeStops: (): void => launches.close(),
-        stop: stopOver(wire),
+        stop: stopTaskOver({ emitted: wire.harness.emitted, send: stdin.push }),
+        send: stdin.push,
         interrupt: interruptOver(wire),
         say,
         ...tasksOver(wire),

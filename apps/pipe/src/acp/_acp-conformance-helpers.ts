@@ -39,6 +39,8 @@ function requestFieldsBySubtype(names: RequestNames): ReadonlyMap<string, JsonRe
     ["background_tasks", wireObject([["tool_use_id", "toolu-none"]])],
     ["set_message_waiting", { waiting: true }],
     ["rename_session", { title: "Conformance Check" }],
+    ["side_question", { question: "What runs now?" }],
+    ["generate_session_title", { description: "Check the wire" }],
     ["mcp_set_servers", { servers: Object.fromEntries(servers) }],
     ["mcp_reconnect", { serverName }],
     ["mcp_toggle", { serverName, enabled: true }],

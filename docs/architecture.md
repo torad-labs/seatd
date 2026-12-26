@@ -448,9 +448,36 @@ the card closes. A message sent "later" waits for the card's answer; one typed i
 answer closes the cards as it comes, even while it waits for a mode change, and Send now on one
 waiting does the same, so its `applied` is true; and once Desktop's input is closed, a card left
 open between turns, which no one can answer now, is refused. However a card closes (answered,
-typed over, withdrawn by `agy`, timed out or aborted, lost with `agy`, refused), it leaves the open
+typed over, withdrawn by `agy` or as its caller hung up, lost with `agy`, refused), it leaves the open
 set through `closeCard`, called only by the settlement (`acp-card-settle.service.ts`), which wakes what waits for it; the ast-grep rule
-`cards-leave-from-one-place` refuses any other way.
+`cards-leave-from-one-place` refuses any other way. No clock closes a card, and none ends a call to one of
+Desktop's own tools (`acp-mcp-forward.service.ts`): both wait for the person as long as they need. Such a call
+ends with Desktop's answer, when its caller hangs up, when the person stops the turn, or with the session, and
+one ended without an answer is taken back from Desktop.
+
+The same request with priority `next` or `later` changes when a waiting message goes: in the running turn, or
+after it. It keeps the message's place and its hooks' admission, stops nothing, and is `too_late` once the
+message no longer waits.
+
+Desktop's card needs two options, so a question `agy` asks with one or none is shown with choices that say the
+person takes none; the card always takes the person's own words as well.
+
+A Stop seatd cannot make itself is never refused for that. A command a Stop did not end, or whose processes
+cannot be proven to be its, is put to the person on a question card (`acp-command-stop-ask.service.ts`): ask it to
+end again, end it now, or leave it running, or, where nothing may be signalled, have `agy` end it. `agy` is told
+to end what only it can, a schedule of its own, a workflow run or a subagent it names no conversation for
+(`acp-stop-by-agy.service.ts`), and Desktop hears success only once the row ended. What each kind of task gets
+is in `wiki/Desktop-Pipe-Seats.md`.
+
+What Desktop asks a session to show is read from what the session holds (`acp-session-views.service.ts`): what a
+background task printed, from the log `agy` keeps of it, also after its row ended; the conversation as text; and
+the skills and memory files in use. What it asks of the model outside the conversation, a side question or a
+title, is answered by another `agy` started for that one answer (`acp-aside.service.ts`), with none of the
+session's folders or servers, no tool allowed, and the transcript told to it as words. The session's own `agy`,
+its turn and its transcript are not touched. It runs in a marked folder that goes with it, which the `--sync-agy`
+mirror leaves out. A title is kept only when Desktop asks for that, as a generated one, so a person's title stands
+before it. Desktop's own recaps (`by: "app"`) are refused, since nobody asked for the start and model call each
+costs.
 
 Desktop offers a request that sits behind a feature only to a program whose initialize answer or
 `system/init` lists that feature in `capabilities`, and it keeps every feature a session's process
@@ -552,11 +579,11 @@ run again to draw a page.
 
 Desktop owns its SDK servers. An explicit session location requires Desktop's approval even in
 bypass mode. Approval is for the exact arguments shown, once. An edited or mismatched reply
-does not run the original call. A cancellation, timeout or failed approval is not a user denial.
+does not run the original call. A cancellation or failed approval is not a user denial.
 Desktop's answer to an approval card is read once, by `cardOutcomeOf` in
 `acp-card-decision.policy.ts`, into a typed outcome: approved, denied, unavailable (Desktop could
-not ask), invalid, mismatched (another call or changed input), prohibited, cancelled (and by what)
-or expired. Both translators settle from that outcome. For `agy`, `acp-card-settle.service.ts` is
+not ask), invalid, mismatched (another call or changed input), prohibited or cancelled (and by
+what). Both translators settle from that outcome. For `agy`, `acp-card-settle.service.ts` is
 the one settlement: Desktop's answer (`answerCard`) or the translator's own closure (`withdrawCard`)
 takes the card out through `closeCard` before anything is written, so a late or repeated answer
 settles nothing. A card the translator asks on its own, for a call of a Desktop tool that reached the
