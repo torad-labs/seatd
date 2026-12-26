@@ -12,6 +12,10 @@ const FINALIZER_SUCCESS_SUFFIXES = [
   ".done",
   ".clean",
   ".reset",
+  ".closed",
+  ".released",
+  ".stopped",
+  ".drained",
 ];
 
 function isFinalizerSuccessOutcome(outcome: string): boolean {

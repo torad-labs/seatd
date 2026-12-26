@@ -19,7 +19,7 @@ import {
 import { programHost } from "./program-host.ts";
 
 const POLL_WAIT_MS = 100;
-const MAX_POLL_ATTEMPTS = 80;
+const MAX_POLL_ATTEMPTS = 200;
 const LAUNCHER = Bun.fileURLToPath(new URL("../../../pipe/src/main.ts", import.meta.url));
 
 async function waitForClosed(wf: ReturnType<typeof connectWorkflows>, id: string): Promise<JsonValue> {

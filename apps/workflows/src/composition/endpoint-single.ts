@@ -211,11 +211,18 @@ async function settleSingle(
 }
 
 function isReadyToRetire(journal: Journal, deadline: number, row: Lifetime): boolean {
-  if (row.cancelled || row.fault !== undefined) {
+  if (row.cancelled) {
     return true;
   }
   if (row.live) {
-    return journal.read(row.run).cut.phase === "closed";
+    const { cut } = journal.read(row.run);
+    if (cut.phase === "closed") {
+      return true;
+    }
+    if (row.fault !== undefined && (cut.finalizers ?? []).some((entry) => entry.status === "draining")) {
+      return true;
+    }
+    return false;
   }
   return Date.now() >= deadline;
 }

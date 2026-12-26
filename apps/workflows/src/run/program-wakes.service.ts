@@ -69,30 +69,30 @@ function programWakes(
 ): (run: string) => void {
   const alarm = new Alarm(() => {
     try {
-      restore();
+      restore(true);
     } catch (error) {
       failed(error);
     }
   });
-  function changed(run: string): void {
+  function changed(run: string, fromAlarm = false): void {
     const { due, hasWorkToSend } = resume(journal, run);
     if (due !== undefined) {
       alarm.within(Math.min(MAX_DELAY, Math.max(0, due - Date.now())));
     }
-    if (hasWorkToSend) {
+    if (fromAlarm && hasWorkToSend) {
       onReady?.(run);
     }
   }
-  function restore(): void {
+  function restore(fromAlarm = false): void {
     for (const run of journal.unfinished()) {
       if (!(run.startsWith("batch:") || run.startsWith("child:"))) {
-        changed(run);
+        changed(run, fromAlarm);
       }
     }
   }
   resources.defer(() => alarm.stop());
-  restore();
-  return changed;
+  restore(false);
+  return (run: string): void => changed(run, false);
 }
 
 export { programWakes };

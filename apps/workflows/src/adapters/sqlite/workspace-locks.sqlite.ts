@@ -37,7 +37,7 @@ function checkLockRow(
       `Exclusive workspace ${target} is quarantined; reset it with action "resetWorkspace" (or WorkflowProgramClient.resetWorkspace) after verifying cleanup`,
     );
   }
-  if (existing.run !== input.run || existing.capId !== input.capId) {
+  if (existing.run !== input.run) {
     throw new Error(`Exclusive workspace ${target} is already locked by run ${existing.run}`);
   }
   if (isSameEnv) {
