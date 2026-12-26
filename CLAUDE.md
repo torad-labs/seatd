@@ -82,6 +82,8 @@ proven separately; and live messaging and the watchdog are verified under load.
 
 - Commit only your own files, by name: `git add -- <paths> && git commit -m "<subject>" -- <paths>`. Never commit
   unrelated changes in the tree.
+- **The main folder stays on `main`, clean and current.** Work in a worktree, never in it. Whoever merges a pull request
+  pulls it there at once. `scripts/session-main.sh` pulls it when a session starts, and names what stands in the way.
 - **A small fix never gets a pull request of its own.** Commit it to the branch already open, or keep it for the next one.
   One piece of work is one branch and one pull request, however many fixes it holds. Parts written side by side are
   merged into that branch; none gets its own pull request.

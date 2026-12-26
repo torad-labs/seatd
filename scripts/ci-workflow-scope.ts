@@ -55,6 +55,7 @@ const NON_PACKAGED_EXACT: ReadonlySet<string> = new Set([
   "scripts/pre-commit.sh",
   "scripts/pre-review-tests.ts",
   "scripts/remote-check.sh",
+  "scripts/session-main.sh",
   "scripts/sweep-acp-model.ts",
   "scripts/test-command.ts",
   "scripts/test-file-times.ts",
