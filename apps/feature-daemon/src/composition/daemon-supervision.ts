@@ -12,7 +12,7 @@ import { exchangeAction } from "#adapters/unix-socket/managed-action.adapter.ts"
 import { createRecoveryRetry } from "#features/daemon/recovery-retry.service.ts";
 import { failureKindOf, stampMessage } from "#features/messaging/delivery.policy.ts";
 import type { ManagedMessage } from "#features/messaging/messaging-verbs.handler.ts";
-import { sizeRefusalOf } from "#features/messaging/messaging-verbs.handler.ts";
+import { sizeRefusalOf, unknownMessageFailure } from "#features/messaging/messaging-verbs.handler.ts";
 import { type EpisodeExtensions, NO_EPISODE_EXTENSIONS } from "#features/seats/episode-extensions.port.ts";
 import { judgeProvider } from "#features/seats/provider-trust.policy.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
@@ -27,6 +27,7 @@ import { createFleetObserver } from "../extensions/fleet/fleet-observer.service.
 import type { ManagedIo, Registration } from "../extensions/fleet/managed.port.ts";
 import { createManaged, type ManagedService } from "../extensions/fleet/managed.service.ts";
 import type { TaskStore } from "../extensions/fleet/task-store.port.ts";
+import { createMessageWithdrawal } from "../extensions/message-withdrawal/message-withdrawal.service.ts";
 import { createProcessEvents } from "../extensions/process-events/process-events.service.ts";
 import { createTaskSignals } from "../extensions/task-signals/task-signals.service.ts";
 import type { Containment } from "./containment.ts";
@@ -88,8 +89,10 @@ function compiledExtensions(
     capabilities: [MANAGED_LAUNCH_GROUP_CAPABILITY, MANAGED_LAUNCH_RESTORE_CAPABILITY],
     verbs: new Map(),
   });
+  const withdrawal = (features: FeatureServices): VerbExtension =>
+    createMessageWithdrawal({ features, unknownMessage: unknownMessageFailure });
   return {
-    verbs: [signals, management, attempts, managed, processes, managedLaunches, current],
+    verbs: [signals, management, attempts, managed, processes, managedLaunches, current, withdrawal],
     episodes: NO_EPISODE_EXTENSIONS,
   };
 }

@@ -4,9 +4,12 @@ import {
   BRIEF,
   FABLE,
   GEMINI,
+  initOf,
   inputOf,
   launchArgsOn,
+  OLD_ID,
   onSession,
+  resultOf,
   SET_FABLE,
   typed,
 } from "./_pipe-clear-scene.ts";
@@ -25,6 +28,8 @@ import {
 } from "./_pipe-switch-queued-scene.ts";
 import { acceptSwitch } from "./_pipe-switch-scene.ts";
 
+const SEATD_WORDS = "A message from another seat";
+const SEATD_LINE = `{"type":"user","message":{"role":"user","content":"${SEATD_WORDS}"}}`;
 const CANCEL =
   '{"type":"control_request","request_id":"withdraw-M","request":{"subtype":"cancel_async_message","message_uuid":"queued-M"}}';
 
@@ -63,6 +68,63 @@ test("a model switch lets the queued message finish once in the original program
       expect(await running).toBe(0);
     },
     { firstLines: [BRIEF] },
+  );
+});
+
+test("a translator that cannot confirm its queue is empty is switched from once every message it was given is over", async () => {
+  await onSession(
+    launchArgsOn(GEMINI),
+    async (scene) => {
+      const { first, host, seen, running } = scene;
+      await queueMessage(scene);
+      await askToSwitch(scene);
+      host.send(`${typed("later task", "", LATER)}\n`);
+      await answerDrain(first, false);
+      first?.say(resultFor("brief-1"));
+      first?.say(echoOf(MESSAGE));
+      first?.say(resultFor("brief-1"));
+      await until(() => seen().includes(echoOf(MESSAGE)), "Desktop saw M start");
+      await oldProgramAnswers(scene, "during-M");
+      expect(host.started).toHaveLength(1);
+      first?.say(resultFor(MESSAGE));
+      await until(() => host.started.length === 2, "the replacement started");
+      await acceptSwitch(host.started[1], "r-fable");
+      await until(() => inputOf(host.started[1]).includes(LATER), "later message reached the replacement");
+      expect(inputOf(first)).not.toContain(LATER);
+      expect(seen().join("\n")).not.toContain("not changed");
+      host.started[1]?.end({ code: 0, signal: undefined });
+      expect(await running).toBe(0);
+    },
+    { firstLines: [BRIEF] },
+  );
+});
+
+test("a message seatd sent a translator that confirms nothing and names no message is over once its echo and result are read", async () => {
+  await onSession(
+    launchArgsOn(GEMINI),
+    async (scene) => {
+      const { daemon, first, host, seen, running } = scene;
+      first?.say(initOf(OLD_ID, GEMINI));
+      await until(() => inputOf(first).includes(BRIEF), "the translator read the first message");
+      first?.say(echoOf("brief-1"));
+      first?.say(resultFor("brief-1"));
+      daemon.offer({ ok: true, result: { id: "7", line: SEATD_LINE } }, "pipeInput");
+      await until(() => inputOf(first).includes(SEATD_WORDS), "the translator read seatd's message");
+      host.send(`${SET_FABLE}\n`);
+      await answerDrain(first, false);
+      await oldProgramAnswers(scene, "still-running");
+      expect(host.started).toHaveLength(1);
+      first?.say(
+        `{"type":"user","uuid":"named-by-it","isReplay":true,"session_id":"${OLD_ID}","message":{"role":"user","content":"${SEATD_WORDS}"}}`,
+      );
+      first?.say(resultOf(OLD_ID));
+      await until(() => host.started.length === 2, "the replacement started");
+      await acceptSwitch(host.started[1], "r-fable");
+      await until(() => seen().some((line) => line.includes('"r-fable"')), "Desktop heard the switch");
+      host.started[1]?.end({ code: 0, signal: undefined });
+      expect(await running).toBe(0);
+    },
+    { firstLines: [BRIEF], hasSeatdLines: true },
   );
 });
 

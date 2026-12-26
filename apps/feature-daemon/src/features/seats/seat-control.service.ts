@@ -8,6 +8,7 @@ import { isLedByDaemon, type SeatCore, type SeatGeneration } from "./seat-core.s
 import { dispatch } from "./seat-dispatch.service.ts";
 import { liveRuntime } from "./seat-input.service.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
+import { stopLaunches } from "./seat-launches.service.ts";
 import { signalLeaderLife } from "./seat-leader-life.service.ts";
 import { killedByHandle } from "./seat-leader-stop.service.ts";
 import type { ScopeStopOutcome } from "./seat-scopes.port.ts";
@@ -210,7 +211,8 @@ export async function killEpisode(core: SeatCore, episode: EpisodeId): Promise<E
 /**
  * Resolves once the kill is issued and its first stop has answered. With an
  * `episodeLabel`, the seat is killed only if its current generation was spawned under exactly that label. A seat led by
- * this daemon itself is refused, with nothing of it stopped.
+ * this daemon itself is refused, with nothing of it stopped. Without a label the name is meant, so a launch waiting to
+ * follow the seat under it ends too.
  */
 export async function killSeat(
   core: SeatCore,
@@ -227,6 +229,9 @@ export async function killSeat(
   // that is not the one the caller named, and runs with no await before the kill is issued.
   if (episodeLabel !== undefined && record.episodeLabel !== episodeLabel) {
     return seatGone(seat);
+  }
+  if (episodeLabel === undefined) {
+    stopLaunches(core, seat);
   }
   if (record.state.kind === "killing") {
     return ok();

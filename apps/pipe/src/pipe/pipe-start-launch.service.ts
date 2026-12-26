@@ -202,7 +202,7 @@ function hasStarted(store: StartRecordStore, child: string): boolean {
 async function argsBy(deps: StartDeps, args: readonly string[]): Promise<readonly string[]> {
   const child = hostSessionOf(deps.env);
   const store = deps.startRecords;
-  // Only a session's first launch takes what was left for it: no session changes model later in its life.
+  // Only a session's first launch starts on what was left for it.
   if (child === undefined || store === undefined || !isFirstLaunch(args) || hasStarted(store, child)) {
     return args;
   }
@@ -216,8 +216,8 @@ async function argsBy(deps: StartDeps, args: readonly string[]): Promise<readonl
   if (taken !== undefined && store.remove(taken.name)) {
     started = startBy(deps, taken, { child, args, nowMs });
   }
-  // This session's first launch is over, said after its claim: whatever is addressed to it from now on is not
-  // taken. The mark says again what the claim says, so a caller that finds the mark and no claim, because the
+  // This session's first launch is over, said after its claim: whatever is addressed to it from now on
+  // waits for its first turn to end (`pipe-start-late.service.ts`). The mark says again what the claim says, so a caller that finds the mark and no claim, because the
   // claim could not be written, still reads what the session started on; a mark that says nothing means the
   // session started without what was asked.
   const ranOn = { runsOn: runModelOf(started.args), runsAt: effortOfArgs(started.args) };

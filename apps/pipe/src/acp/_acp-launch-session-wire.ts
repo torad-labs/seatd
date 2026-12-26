@@ -1,9 +1,8 @@
-import { controlLine, type createLineStream, findControlReply, type SessionHarness } from "./_acp-fake.ts";
+import { controlLine, type createLineStream, type SessionHarness } from "./_acp-fake.ts";
 import type { FakeAgy } from "./_acp-fake-connection.ts";
 import type { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
-import { wireObject } from "./acp-json.policy.ts";
 
 /*
  * Desktop's side of the wire of one session scene (`_acp-launch-session-scene.ts`): what the person says and presses,
@@ -27,23 +26,6 @@ function resultsIn(emitted: readonly JsonRecord[]): number {
   return emitted.filter((line) => line.type === "result").length;
 }
 
-/** Desktop's `stop_task`, sent on the session's input and answered on its output. */
-function stopOver(wire: Wire): (taskId: string, requestId?: string) => Promise<JsonRecord | undefined> {
-  return async (taskId: string, id = `stop-${taskId}`): Promise<JsonRecord | undefined> => {
-    wire.stdin.push(
-      controlLine(
-        id,
-        wireObject([
-          ["subtype", "stop_task"],
-          ["task_id", taskId],
-        ]),
-      ),
-    );
-    await waitUntil(() => findControlReply(wire.harness.emitted, id) !== undefined, `the reply to ${id}`);
-    return findControlReply(wire.harness.emitted, id);
-  };
-}
-
 /** The person's messages, each held open by `agy` as a turn of its own. */
 function sayOver(wire: Wire): (text: string) => Promise<void> {
   return async (text: string): Promise<void> => {
@@ -65,4 +47,4 @@ function interruptOver(wire: Wire): () => Promise<void> {
 }
 
 export type { Turns, Wire };
-export { interruptOver, sayOver, stopOver };
+export { interruptOver, sayOver };

@@ -19,6 +19,16 @@ function refusedWith(words: string): JsonRecord {
   return { response: { subtype: "error", error: expect.stringContaining(words) } };
 }
 
+/** The settings read while no `agy` runs: what the next one starts with, and why the last could not start. */
+function settingsSaying(model: string, reason: string): JsonRecord {
+  return {
+    response: {
+      subtype: "success",
+      response: { applied: { model }, errors: [expect.stringContaining(reason)] },
+    },
+  };
+}
+
 /** No command outlived an earlier connection, which is known once `settled` is. */
 function noCarriedLaunches(settled: () => Promise<void>): CarriedLaunches {
   return {
@@ -98,4 +108,4 @@ async function loseAgy(
   );
 }
 
-export { ADOPTION_BOOM, ARGON, adoptingDeps, loseAgy, NEON, refusedWith };
+export { ADOPTION_BOOM, ARGON, adoptingDeps, loseAgy, NEON, refusedWith, settingsSaying };

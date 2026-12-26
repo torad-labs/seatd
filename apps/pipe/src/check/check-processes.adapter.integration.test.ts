@@ -23,6 +23,8 @@ const WAIT_MS = 20_000;
 const PS_FLAGS: readonly string[] = ["-A", "-ww", "-o", "pid=,ppid=,args="];
 /** The file that, once in the fake's folder, makes it stop answering. */
 const STUCK = "stuck";
+/** The file that, once in the fake's folder, makes it fail. */
+const FAILING = "failing";
 /** Where each fake that stopped answering notes its pid, so the test ends any the end itself did not. */
 const STUCK_PIDS = "stuck-pids";
 /** An agent that is never started, so no process is taken for the run's agent. */
@@ -32,11 +34,18 @@ const TRANSLATOR: readonly string[] = ["/bin/sh", "-c", "sleep 600 & wait"];
 /** A stand-in translator with nothing under it, for an end that knows nothing but the translator. */
 const LONE_TRANSLATOR: readonly string[] = ["sleep", "600"];
 
-/** A `ps` that answers as the system's does until `stuck` is in `folder`, and from then on never answers. */
+/**
+ * A `ps` that answers as the system's does until `stuck` is in `folder`, and from then on never answers, or until
+ * `failing` is, and from then on lists nothing and exits 1.
+ */
 function fakePs(folder: string): string {
   const path = `${folder}/ps`;
   const stuck = `echo $$ >> "${folder}/${STUCK_PIDS}"; exec tail -f /dev/null`;
-  writeExecutableSync(path, `#!/bin/sh\nif [ -e "${folder}/${STUCK}" ]; then ${stuck}; fi\nexec ps "$@"\n`);
+  const checks = [
+    `if [ -e "${folder}/${STUCK}" ]; then ${stuck}; fi`,
+    `if [ -e "${folder}/${FAILING}" ]; then exit 1; fi`,
+  ];
+  writeExecutableSync(path, `#!/bin/sh\n${checks.join("\n")}\nexec ps "$@"\n`);
   return path;
 }
 
@@ -79,7 +88,11 @@ interface Watched {
  */
 async function forcedEnd(
   input: { readonly translator: readonly string[]; readonly isSeenFirst: boolean },
-  end: (scene: { readonly folder: string; readonly watch: ProcessWatch }) => EndedNow,
+  end: (scene: {
+    readonly folder: string;
+    readonly watch: ProcessWatch;
+    readonly exited: Promise<unknown>;
+  }) => EndedNow | Promise<EndedNow>,
 ): Promise<Watched> {
   const folder = makePrivateFolderSync(Bun.env.TMPDIR ?? "/tmp", "seatd-check-ps-test-");
   const translator = Bun.spawn([...input.translator], { stdio: ["ignore", "ignore", "ignore"] });
@@ -92,7 +105,7 @@ async function forcedEnd(
   try {
     const isSeen = input.isSeenFirst && (await until(() => commandOf() !== 0, Date.now() + WAIT_MS));
     const command = commandOf();
-    const ended = end({ folder, watch });
+    const ended = await end({ folder, watch, exited: translator.exited });
     await translator.exited;
     const isCommandGone = await until(() => command === 0 || !isRunning(command), Date.now() + WAIT_MS);
     return { isSeen, ended, command, signal: String(translator.signalCode), isCommandGone };
@@ -161,6 +174,27 @@ test(
       signal: "SIGKILL",
       isCommandGone: true,
     });
+  },
+  TEST_MS,
+);
+
+test(
+  "a ps that fails is no answer that nothing runs, and the run's end still ends what the last reading showed",
+  async () => {
+    const said: string[] = [];
+    const watched = await forcedEnd(
+      { translator: TRANSLATOR, isSeenFirst: true },
+      async ({ folder, watch, exited }) => {
+        writeOwnTextSync(`${folder}/${FAILING}`, "");
+        await watch.running().catch((error: unknown) => said.push(String(error)));
+        return { left: await watch.endAll(exited), isConfirmed: false, hasReading: true };
+      },
+    );
+
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain("exited 1");
+    expect(watched).toMatchObject({ isSeen: true, signal: "SIGKILL", isCommandGone: true });
+    expect(watched.ended.left.map((row) => row.pid)).toEqual([watched.command]);
   },
   TEST_MS,
 );

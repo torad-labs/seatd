@@ -39,4 +39,14 @@ function appendUserSessionTitle(
   );
 }
 
-export { appendUserSessionTitle, lastUserSessionTitle };
+/** Writes a title no person gave, as Claude Code writes one of its own: a person's title stands before it. */
+function appendGeneratedTitle(
+  transcript: TranscriptStore,
+  { sessionId, title }: { readonly sessionId: string; readonly title: string },
+): Promise<void> {
+  return transcript.appendLine(JSON.stringify({ type: "ai-title", aiTitle: title, sessionId }), {
+    isRequired: true,
+  });
+}
+
+export { appendGeneratedTitle, appendUserSessionTitle, lastUserSessionTitle };

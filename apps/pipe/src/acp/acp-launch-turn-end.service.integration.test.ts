@@ -43,7 +43,8 @@ afterAll(endOwned);
 
 const UNIDENTIFIED = {
   subtype: "error",
-  error: "stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped",
+  error:
+    "stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped; press Stop again to choose what happens to it",
 };
 
 /** The step `agy` uses the call's id again at, and the task it would make of that use: a name that is its alone. */

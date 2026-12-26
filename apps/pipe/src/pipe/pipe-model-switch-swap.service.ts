@@ -6,17 +6,19 @@ import {
   replacementArgvOf,
   rollbackArgvOf,
   usesAgyMode,
-  withLauncherFlags,
 } from "./pipe-model-launch.policy.ts";
 import { awaitAnswer } from "./pipe-model-switch-answer.service.ts";
 import {
   abortIfSignalled,
+  beginReplacing,
   inSwap,
   isFreshSessionFor,
   nextLaunchOf,
   releaseStoppedScope,
   tellDaemon,
+  toldArgvOf,
   untilReplayable,
+  workFolderOf,
 } from "./pipe-model-switch-span.service.ts";
 import type {
   AnswerWait,
@@ -52,14 +54,6 @@ interface StartFailure {
   readonly exit: ChildExit | undefined;
 }
 
-/** `argv` with what an `agy` translator is told: which launcher starts it, and at a clear the conversation left. */
-function toldArgvOf(state: SwitchState, start: ChildStart): readonly string[] {
-  const { wrapper, deps } = state;
-  const switches = [start.targetSwitch].filter((entry) => entry !== undefined);
-  const told = { wrapper, switches, self: deps.self(), launcher: deps.launcher, succeeds: start.succeeds };
-  return withLauncherFlags(start.argv, told);
-}
-
 async function tryStartChild(
   state: SwitchState,
   options: ChildStart,
@@ -67,7 +61,7 @@ async function tryStartChild(
   let spawned: PipeChild | undefined;
   try {
     spawned = state.deps.start(toldArgvOf(state, options), {
-      cwd: state.deps.cwd,
+      cwd: await workFolderOf(state),
       env: state.env,
       isRelayed: true,
       isCandidate: true,
@@ -174,7 +168,8 @@ async function commitChild(
     committed.onTakenOver?.();
   }
   committed.watch(child);
-  await tellDaemon(state, { kind: "replaced", pid: child.pid });
+  const { conversationSince = 0 } = state.registration;
+  await tellDaemon(state, { kind: "replaced", pid: child.pid, conversationSince });
   return { sink: input, isRolledBack: committed.isRolledBack, replayable };
 }
 
@@ -279,8 +274,7 @@ async function goBack(
   previous: PreviousProgram,
 ): Promise<SwapResult> {
   return await inSwap(state, async () => {
-    await abortIfSignalled(state);
-    await tellDaemon(state, { kind: "replacing" });
+    await beginReplacing(state, request.cause);
     await stopOutgoingChild(state.deps, state.current);
     // What the replacement accepted, said or left unanswered counts for the program started again.
     state.modes.carry();
@@ -298,8 +292,7 @@ async function goBack(
 async function executeModelSwap(state: SwitchState, request: SwapRequest): Promise<SwapResult> {
   const previousSwitch = state.activeSwitch;
   return await inSwap(state, async () => {
-    await abortIfSignalled(state);
-    await tellDaemon(state, { kind: "replacing" });
+    await beginReplacing(state, request.cause);
     const oldExit = await stopOutgoingChild(state.deps, state.current);
     await abortIfSignalled(state);
     await releaseStoppedScope(state);

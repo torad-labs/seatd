@@ -47,7 +47,7 @@ function isReplyReadyToEnd(state: AcpSessionState): boolean {
     state.isTurnRunning &&
     !awaitsRead(steer) &&
     steer.replied !== undefined &&
-    state.pendingPermissions.size === 0
+    ![...state.pendingPermissions.values()].some((card) => card.kind !== "own_question")
   );
 }
 

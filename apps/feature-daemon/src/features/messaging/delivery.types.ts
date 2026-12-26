@@ -10,6 +10,21 @@ export type StoredFailureKind =
   | "input-not-shown"
   | "launcher-not-asking";
 
+/**
+ * What a row that was not sent yet waits for, as `deliveryStatus` names it. A modal (`HoldReason`) or a draft in the
+ * input ends when a person acts, and the rest when the program or its launcher does; nothing was typed meanwhile.
+ */
+export type WaitReason =
+  | HoldReason
+  | "draft-in-input"
+  | "draft-in-composer"
+  | "screen-holds-text"
+  | "input-not-shown"
+  | "launcher-busy"
+  | "launcher-not-asking"
+  | "seat-reconnecting"
+  | "terminal-unreachable";
+
 /** Wall ms from the daemon's Clock. */
 export type WallMs = number;
 
@@ -27,6 +42,8 @@ export type DeliveryEvent =
   | { readonly kind: "actuationStarted" }
   | { readonly kind: "actuationOk" }
   | { readonly kind: "actuationUncertain" }
+  /** The turn found the input could not take the message now, and nothing was typed or written: it waits again. */
+  | { readonly kind: "actuationDeferred" }
   | { readonly kind: "actuationRefused"; readonly reason: string }
   /**
    * The message's body is too short to tell its turn from another's in a transcript (15-fleet-commands.md §4.4),
@@ -99,13 +116,13 @@ export interface StoredDelivery {
   readonly actuatedAt: WallMs | undefined;
   /**
    * Driver state: the first wall ms the actuation was held for a modal (15-fleet-commands.md §4.5). It is
-   * persisted, so the 20 s GIVEUP window survives a restart. It is also the proof that nothing was pasted: a
+   * persisted, and is the proof that nothing was pasted: a
    * row turns `actuating` without it only in the intent write, the last write before the paste, inside the
    * seat's input turn. So an `actuating` row that still carries it was never submitted, and one that does not
    * may have been.
    */
   readonly heldAt?: WallMs | undefined;
-  /** Driver state: the reason the hold gives up with if it outlasts its window, persisted beside `heldAt`. */
+  /** Driver state: what the hold waits for, persisted beside `heldAt`, so a restarted daemon still says it. */
   readonly holdReason?: HoldReason | undefined;
   /**
    * Driver state: the transcript occurrence this row confirmed on (15-fleet-commands.md §4.4, one claim per
@@ -139,9 +156,8 @@ export type DeliveryCheck =
   | "claims-unreadable";
 
 /**
- * Why a held row is held, which is the failure reason it ends with when the hold gives up (15-fleet-commands.md
- * §4.5): `modal-held` once any probe of this hold saw a modal, `modal-probe-failed` while every probe of it
- * failed to read the frame. A frame that could never be read is not reported as a modal.
+ * Why a held row is held (15-fleet-commands.md §4.5): `modal-held` when the last probe saw a modal, and
+ * `modal-probe-failed` when it could not read the frame, which is not reported as a modal.
  */
 export type HoldReason = "modal-held" | "modal-probe-failed";
 

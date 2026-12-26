@@ -5,7 +5,13 @@ import { originScopeOf } from "./acp-carried-launches.policy.ts";
 import { afterSignal, type SignalDelivery } from "./acp-command-signal.policy.ts";
 import { type RecordScope, type WitnessedGroup, witnessedGroupOf } from "./acp-command-stop.policy.ts";
 import { isEarlierLaunchWitnessed } from "./acp-command-stop-earlier.adapter.ts";
-import { forgetIntent, markOf, noteIntent, noteSent } from "./acp-command-stop-markers.adapter.ts";
+import {
+  forgetIntent,
+  markOf,
+  noteIntent,
+  noteSent,
+  type StopMark,
+} from "./acp-command-stop-markers.adapter.ts";
 import {
   FIRST_LOOK_MS,
   joinedAnswer,
@@ -35,13 +41,14 @@ import type { CommandStopResult, CommandStopTarget, ConnectionLaunches } from ".
  *
  * A signal is a request. The stop is answered as `stopped` only once every process of the group has been seen to have
  * ended; a group that outlives the wait is answered as `pending`, and is watched until it ends or its connection
- * closes. A launch is sent SIGTERM at most once, whichever connection or translator is asked: what was done is
- * written in the launch's folder before the signal and completed after it (`acp-command-stop-markers.adapter.ts`), and
- * a launch with any such mark is only watched. A mark completed says the signal was sent, and a later stop joins it.
- * A mark left unfinished, or one that cannot be read, says only that it may have been: that stop is `uncertain`, is
- * never said to have signalled, and the command's later end is not called its doing. So is a stop of a launch whose
- * folder no longer says either that a stop was begun or that none was: a mark that is missing is lost history, never
- * proof that nothing was sent. A command that ignores the signal keeps running, and is said to.
+ * closes. A press of Stop alone sends a launch SIGTERM at most once, whichever connection or translator is asked: what
+ * was done is written in the launch's folder before the signal and completed after it
+ * (`acp-command-stop-markers.adapter.ts`), and a launch with any such mark is only watched. A mark completed says the
+ * signal was sent, and a later stop joins it. A mark left unfinished, or one that cannot be read, says only that it may
+ * have been: that stop is `uncertain`, is never said to have signalled, and the command's later end is not called its
+ * doing. So is a stop of a launch whose mark is missing: that is lost history, never proof that nothing was sent. The
+ * person is then asked (`acp-command-stop-ask.service.ts`), and what they choose is sent (`CommandStopTarget.again`) to
+ * the group, verified anew. A stop whose mark cannot be written is made all the same: only its record is lost.
  *
  * The same watch can be begun with no signal at all (`watchCommand`), for a command whose turn was interrupted from
  * under it: it says when the launch's group is seen gone, and a stop of that launch afterwards still signals it once.
@@ -123,7 +130,7 @@ async function refusedAnswer(
   return await unsignalledAnswer(stops, { pgid: group.pgid, taskId, why: LEADERLESS[group.why] });
 }
 
-/** The one signal a command stop sends its launch's group. */
+/** What a press of Stop sends a launch's group, unless the person chose another signal for one signalled before. */
 const STOP_SIGNAL = "SIGTERM";
 
 /**
@@ -137,6 +144,7 @@ function signalWitnessed(
     readonly facts: ProcessFacts;
     readonly ownForm: ArrivalForm | undefined;
     readonly scope: RecordScope;
+    readonly signal: string;
   },
 ): SignalDelivery | Exclude<WitnessedGroup, { readonly kind: "live" }> {
   const { ownForm, scope } = how;
@@ -149,7 +157,7 @@ function signalWitnessed(
     return "unknown";
   }
   const leader = { kind: "life", start: fact.value.start } as const;
-  return signalsOver(how.facts).signalGroup({ pgid: group.pgid, leader }, STOP_SIGNAL);
+  return signalsOver(how.facts).signalGroup({ pgid: group.pgid, leader }, how.signal);
 }
 
 /**
@@ -157,43 +165,68 @@ function signalWitnessed(
  * the group is the launch's, and the recorded shell, whose start no record of that build holds, may have exited,
  * reaped or not, leaving its children in the group.
  */
-function signalEarlier(pgid: number): SignalDelivery {
-  return hostSignals().signalGroup({ pgid, leader: { kind: "unread" } }, STOP_SIGNAL);
+function signalEarlier(pgid: number, signal: string): SignalDelivery {
+  return hostSignals().signalGroup({ pgid, leader: { kind: "unread" } }, signal);
 }
 
-/** Signals a launch verified live and not signalled before, with what is done written before and after it. */
-async function signalOnce(
+/** Signals a launch verified live, with what is done written before and after it. `before` is what it had been sent. */
+async function signalMarked(
   stops: Stops,
   group: LaunchGroup,
-  signal: () => ReturnType<typeof signalWitnessed>,
+  how: { readonly before: StopMark; signal(): ReturnType<typeof signalWitnessed> },
 ): Promise<CommandStopResult> {
   const { place } = stops;
   const { token, taskId } = group;
   if (!noteIntent(place, token)) {
-    place.log?.(
-      `seatd-pipe: stop_task ${taskId}: nothing was signalled; the stop could not be recorded first`,
-    );
-    return { outcome: "unverified" };
+    place.log?.(`seatd-pipe: stop_task ${taskId}: a later stop will not know that this one was made`);
   }
-  const done = signal();
-  if (typeof done !== "string") {
+  const done = how.signal();
+  const wasSent = typeof done === "string" && afterSignal(done).mark === "sent";
+  if (wasSent || how.before === "sent") {
+    noteSent(place, token);
+  } else if (how.before === "none") {
     forgetIntent(place, token);
+  }
+  if (typeof done !== "string") {
     return await refusedAnswer(stops, { taskId, group: done });
   }
-  const next = afterSignal(done);
-  if (next.mark === "sent") {
-    noteSent(place, token);
-  } else {
-    forgetIntent(place, token);
+  const next = afterSignal(done).answer;
+  if (next === "joined") {
+    // A watch begun for an interrupt is this stop's too: the launch is watched once.
+    return await joinedAnswer(stops, group, { isEarlier: false });
   }
-  if (next.answer === "joined") {
-    // A watch begun for an interrupt is this stop's too: the launch is signalled once, and watched once.
-    return await joinedAnswer(stops, group);
-  }
-  if (next.answer === "none") {
+  if (next === "none") {
     return { outcome: "none" };
   }
   return await unsignalledAnswer(stops, { ...group, why: "the system refused the signal" });
+}
+
+/** What sends the launch the signal the target asks for, once it was verified; or why nothing may be sent. */
+async function signalOf(
+  stops: Stops,
+  launch: RecordedLaunch | EarlierRecorded,
+  target: CommandStopTarget,
+): Promise<CommandStopResult | (() => ReturnType<typeof signalWitnessed>)> {
+  const { taskId, again: signal = STOP_SIGNAL } = target;
+  if (launch.form === "earlier") {
+    // On the host that recorded it, and by that build's proof: otherwise it is what any older record is, unknown.
+    const isOurs =
+      stops.scope === "same" && (await isEarlierLaunchWitnessed({ rootPid: process.pid, ...launch }));
+    if (!isOurs) {
+      return { outcome: "unversioned" };
+    }
+    return (): SignalDelivery => signalEarlier(launch.pid, signal);
+  }
+  const facts = processReadsOf(stops.place, taskId);
+  if (facts === undefined) {
+    return { outcome: "unverified" };
+  }
+  const how = { facts, ownForm: stops.ownForm, scope: stops.scope, signal };
+  const group = witnessedGroupOf(launch, { ...how, fact: facts.fact(launch.pid) });
+  if (group.kind !== "live") {
+    return await refusedAnswer(stops, { taskId, group });
+  }
+  return (): ReturnType<typeof signalWitnessed> => signalWitnessed(launch, how);
 }
 
 /** What stopping a command did: its witnessed group signalled once and watched, or why nothing was signalled. */
@@ -209,44 +242,27 @@ async function stopCommandUnder(stops: Stops, target: CommandStopTarget): Promis
     return launch;
   }
   const marked = { ...target, token: launch.token, pgid: launch.pid };
-  if (stops.watched.get(launch.token)?.isSignalled === true) {
-    return await joinedAnswer(stops, marked);
+  if (target.again === undefined && stops.watched.get(launch.token)?.isSignalled === true) {
+    return await joinedAnswer(stops, marked, { isEarlier: true });
   }
-  let signal: () => ReturnType<typeof signalWitnessed>;
-  if (launch.form === "earlier") {
-    // On the host that recorded it, and by that build's proof: otherwise it is what any older record is, unknown.
-    const isOurs =
-      stops.scope === "same" && (await isEarlierLaunchWitnessed({ rootPid: process.pid, ...launch }));
-    if (!isOurs) {
-      return { outcome: "unversioned" };
-    }
-    signal = (): SignalDelivery => signalEarlier(launch.pid);
-  } else {
-    const facts = processReadsOf(place, target.taskId);
-    if (facts === undefined) {
-      return { outcome: "unverified" };
-    }
-    const how = { facts, ownForm: stops.ownForm, scope: stops.scope };
-    const group = witnessedGroupOf(launch, { ...how, fact: facts.fact(launch.pid) });
-    if (group.kind !== "live") {
-      return await refusedAnswer(stops, { taskId: target.taskId, group });
-    }
-    signal = (): ReturnType<typeof signalWitnessed> => signalWitnessed(launch, how);
+  const signal = await signalOf(stops, launch, target);
+  if (typeof signal !== "function") {
+    return signal;
   }
-  const mark = markOf(place, launch.token);
-  if (mark === "sent") {
-    // Signalled before, on this connection or another: it is never signalled again, and this stop joins that one.
-    return await joinedAnswer(stops, marked);
+  const before = markOf(place, launch.token);
+  if (target.again !== undefined || before === "none") {
+    return await signalMarked(stops, marked, { before, signal });
   }
-  if (mark === "uncertain") {
-    // A stop was begun and nothing says it was sent, or nothing says whether one was begun at all. One that may
-    // have been sent is not sent again, nor claimed.
-    place.log?.(
-      `seatd-pipe: stop_task ${target.taskId}: nothing was signalled; an earlier stop of it may have been sent`,
-    );
-    return await uncertainAnswer(stops, marked);
+  if (before === "sent") {
+    // Signalled before, on this connection or another: this stop joins that one, and the person says what follows.
+    return await joinedAnswer(stops, marked, { isEarlier: true });
   }
-  return await signalOnce(stops, marked, signal);
+  // A stop was begun and nothing says it was sent, or nothing says whether one was begun at all. One that may have
+  // been sent is not claimed, and the person says whether it is sent again.
+  place.log?.(
+    `seatd-pipe: stop_task ${target.taskId}: nothing was signalled; an earlier stop of it may have been sent`,
+  );
+  return await uncertainAnswer(stops, marked);
 }
 
 /**

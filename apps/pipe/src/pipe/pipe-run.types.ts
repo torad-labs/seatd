@@ -61,6 +61,8 @@ export interface ModelSwitchController {
   replacement?(): number;
   signal(signal: string): void;
   allowSwaps(): void;
+  /** What a change held until the program's work ends waits for, in words; undefined while none is held. */
+  heldChange(): string | undefined;
 }
 
 export type ModelSwitchDeps = Pick<
@@ -187,8 +189,11 @@ export interface PipeRunDeps {
   ): Promise<PipeControlOutcome>;
   /** The session id the running process recorded for `pid`, when the launch argv named no session to resume. */
   sessionIdOfPid(pid: number): Promise<string | undefined>;
-  /** Whether a non-empty Claude transcript file already exists on disk for `sessionId` in `cwd`. */
-  hasTranscript?(sessionId: string, env?: Readonly<Record<string, string | undefined>>): Promise<boolean>;
+  /** Whether a non-empty Claude transcript file already exists on disk for `sessionId`, of a session in `at.cwd`. */
+  hasTranscript?(
+    sessionId: string,
+    at: { readonly cwd: string; readonly env: Readonly<Record<string, string | undefined>> },
+  ): Promise<boolean>;
   /** A path's real place, links followed; undefined when it cannot be known. */
   realPlaceOf?(path: string): string | undefined;
   /** Stops lingering descendants and unloads a transient scope unit before a swap reuses its unit name. */
@@ -242,6 +247,8 @@ export interface Registration {
   swapInFlight?: Promise<void> | undefined;
   /** The replacement generation this launcher has reached; absent before its first replacement. */
   replacement?: number | undefined;
+  /** The replacement generation the running conversation began in: the last clear's; absent before the first clear. */
+  conversationSince?: number | undefined;
   /** Set once seatd permanently refused re-registration, so turn polling stops retrying on a dead seat. */
   isRefused?: boolean;
 }

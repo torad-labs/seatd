@@ -4,7 +4,7 @@ import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { unsupportedReplyOf } from "./acp-desktop-commands.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { isServedWhileAgyOpen, requestNameOf } from "./acp-request-decisions.policy.ts";
-import { admitToQueue, takeFromQueue } from "./acp-scheduler.service.ts";
+import { admitToQueue, reviseQueued, takeFromQueue } from "./acp-scheduler.service.ts";
 import { sendNowDecisionOf } from "./acp-send-now.policy.ts";
 import type { SendNowPhase, SendNowPosition } from "./acp-send-now.types.ts";
 import { carryServedChanges } from "./acp-served-change.service.ts";
@@ -12,6 +12,7 @@ import { interruptAgyTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
 import { isMessageAhead, isPersonsMessage, priorityNowPlaceOf } from "./acp-stop-unsent.service.ts";
 import { isTurnInProgress } from "./acp-turn-progress.service.ts";
+import { steerQueuedUser } from "./acp-turn-steer.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /*
@@ -24,8 +25,9 @@ import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
  * as a message enters its queue (`acp-command-lifecycle.policy.ts`), so `too_late` is final and carries no reason:
  * `applied` is the only answer that moves a message, and it is given exactly when the message goes next and the work
  * running is stopped for it. A message sent at priority "now" is queued the
- * same way (`enqueuePriorityNow`). A request for any other change is refused as one this session does not serve,
- * saying what it serves.
+ * same way (`enqueuePriorityNow`). The same request with `priority` "next" or "later" changes when a waiting message
+ * goes and keeps its place among the messages (`revisePriority`). Any other change is refused as one this session does
+ * not serve, saying what it serves.
  *
  * A message `agy` was given and has not read yet is answered `too_late`, and nothing is stopped for it: `agy` reads it
  * when the step it is in ends, and nothing makes it read sooner: a stop would end `agy` and every command it runs.
@@ -36,6 +38,7 @@ import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 const APPLIED = "applied";
 const TOO_LATE = "too_late";
 const SERVED_KEYS: ReadonlySet<string> = new Set(["subtype", "message_uuid", "priority"]);
+const PRIORITIES: ReadonlySet<string> = new Set(["now", "next", "later"]);
 
 type Stop = "now" | "when-admitted" | "none";
 
@@ -193,18 +196,38 @@ function isModeHeldPastWork(state: AcpSessionState, sentAt: number): boolean {
   return modeAt >= 0 && !before.slice(0, modeAt).every(givesWayMidTurn);
 }
 
-/** Queues `waiting` again as a message sent at priority "now", its hooks' admission kept. */
-function sendWaitingNow(state: AcpSessionState, waiting: QueuedUserAction, stop: Stop): void {
-  const sentAt = state.queuedActions.indexOf(waiting);
-  // Taken out to be sent now: its copy at priority "now" joins again at the place Send now gives it.
-  takeFromQueue(state, waiting);
-  const line: JsonRecord = { ...waiting.line, priority: "now" };
+/** `waiting` as sent at `priority`, its hooks' admission kept. */
+function atPriority(state: AcpSessionState, waiting: QueuedUserAction, priority: string): QueuedUserAction {
+  const line: JsonRecord = { ...waiting.line, priority };
   const admission = state.hookState.admissions.get(waiting.line);
   if (admission !== undefined) {
     state.hookState.admissions.set(line, admission);
   }
-  enqueuePriorityNow(state, { ...waiting, line }, { stop, sentAt });
+  return { ...waiting, line };
+}
+
+/** Queues `waiting` again as a message sent at priority "now". */
+function sendWaitingNow(state: AcpSessionState, waiting: QueuedUserAction, stop: Stop): void {
+  const sentAt = state.queuedActions.indexOf(waiting);
+  // Taken out to be sent now: its copy at priority "now" joins again at the place Send now gives it.
+  takeFromQueue(state, waiting);
+  enqueuePriorityNow(state, atPriority(state, waiting, "now"), { stop, sentAt });
   state.kickActions();
+}
+
+/**
+ * The waiting message `uuid` goes at `priority` from here on, "next" in the running turn and "later" after it, and
+ * stops no work for a Send now it had before. False when it no longer waits.
+ */
+function revisePriority(state: AcpSessionState, uuid: string, priority: string): boolean {
+  const waiting = waitingMessageOf(state, uuid);
+  if (waiting === undefined) {
+    return false;
+  }
+  reviseQueued(state, waiting, { ...atPriority(state, waiting, priority), stopsFor: undefined });
+  steerQueuedUser(state);
+  state.kickActions();
+  return true;
 }
 
 /**
@@ -252,7 +275,7 @@ function closesCardsFor(state: AcpSessionState, named: QueuedUserAction): boolea
   return state.pendingPermissions.size === 0;
 }
 
-function handleSendNowControl(state: AcpSessionState, requestId: string, request: JsonRecord): void {
+function handleUpdateQueuedControl(state: AcpSessionState, requestId: string, request: JsonRecord): void {
   const uuid = stringField(request, "message_uuid");
   if (uuid === undefined || uuid.length === 0) {
     state.deps.writeLine(
@@ -260,17 +283,29 @@ function handleSendNowControl(state: AcpSessionState, requestId: string, request
     );
     return;
   }
-  const isOtherChange =
-    stringField(request, "priority") !== "now" || Object.keys(request).some((key) => !SERVED_KEYS.has(key));
-  if (isOtherChange) {
+  const priority = stringField(request, "priority") ?? "";
+  if (!PRIORITIES.has(priority) || Object.keys(request).some((key) => !SERVED_KEYS.has(key))) {
     state.deps.writeLine(
       unsupportedReplyOf(
         requestId,
-        'update_queued_message is not offered on agy for this change: it serves only priority "now" (Send now)',
+        "update_queued_message is not offered on agy for this change: it changes only a waiting message's " +
+          'priority, to "now" (Send now), "next" or "later"',
       ),
     );
     return;
   }
+  if (priority !== "now") {
+    let revised = TOO_LATE;
+    if (revisePriority(state, uuid, priority)) {
+      revised = APPLIED;
+    }
+    state.deps.writeLine(controlOk(requestId, { outcome: revised }));
+    return;
+  }
+  sendNow(state, requestId, uuid);
+}
+
+function sendNow(state: AcpSessionState, requestId: string, uuid: string): void {
   state.deps.observeSendNow?.(requestId, {
     queue: state.queuedActions.map((action) => {
       if (action.kind === "user") {
@@ -303,4 +338,4 @@ function handleSendNowControl(state: AcpSessionState, requestId: string, request
   state.deps.writeLine(controlOk(requestId, { outcome: APPLIED }));
 }
 
-export { enqueuePriorityNow, handleSendNowControl };
+export { enqueuePriorityNow, handleUpdateQueuedControl };

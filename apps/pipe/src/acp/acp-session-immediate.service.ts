@@ -1,4 +1,5 @@
 import type { JsonRecord } from "./acp.types.ts";
+import { answerSideQuestion, writeGeneratedTitle } from "./acp-aside.service.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { UNSUPPORTED_CODE } from "./acp-desktop-commands.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
@@ -14,13 +15,19 @@ import {
 import { stringField, wireObject } from "./acp-json.policy.ts";
 import type { ServedOn } from "./acp-request-decisions.policy.ts";
 import { withdrawFromQueue } from "./acp-scheduler.service.ts";
-import { handleSendNowControl } from "./acp-send-now.service.ts";
+import { handleUpdateQueuedControl } from "./acp-send-now.service.ts";
 import { answerRewindFiles, reloadSkills } from "./acp-session-commands.service.ts";
 import { contextWindowOf } from "./acp-session-context.service.ts";
 import { interruptAgyTurn, waitForFinalization } from "./acp-session-detach.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 import { scheduleMode } from "./acp-session-mode.service.ts";
 import { handleStopTaskControl } from "./acp-session-stop.service.ts";
+import {
+  writeExport,
+  writeMemoryDialog,
+  writeSkillsDialog,
+  writeTaskOutput,
+} from "./acp-session-views.service.ts";
 import { stopUnsentMessages } from "./acp-stop-unsent.service.ts";
 import { timerOf, waitOnTimer } from "./acp-timer.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
@@ -203,6 +210,15 @@ interface Asked {
 
 type AtOnce = (state: AcpSessionState, asked: Asked) => void;
 
+/** A request whose answer takes a while, and holds nothing meanwhile. */
+function answeredBy(
+  answer: (state: AcpSessionState, requestId: string, request: JsonRecord) => Promise<void>,
+): AtOnce {
+  return (state: AcpSessionState, { requestId, request }: Asked): void => {
+    trackImmediate(state, answer(state, requestId, request), { requestId });
+  };
+}
+
 /** How each request the table serves `at-once` is served (`acp-request-decisions.policy.ts`). */
 const AT_ONCE = readerOf<ServedOn<"at-once">, AtOnce>(
   namingEvery<ServedOn<"at-once">, AtOnce>()([
@@ -212,12 +228,7 @@ const AT_ONCE = readerOf<ServedOn<"at-once">, AtOnce>(
         state.deps.writeLine(binaryVersionResponse(requestId, state.deps.launch.version));
       },
     ],
-    [
-      "get_usage",
-      (state: AcpSessionState, { requestId }: Asked): void => {
-        trackImmediate(state, writeSessionUsage(state, requestId), { requestId });
-      },
-    ],
+    ["get_usage", answeredBy(writeSessionUsage)],
     [
       "host_sleep_notice",
       (state: AcpSessionState, { requestId }: Asked): void => {
@@ -233,12 +244,7 @@ const AT_ONCE = readerOf<ServedOn<"at-once">, AtOnce>(
         answerMessageWaiting(state, requestId, request),
     ],
     ["interrupt", (state: AcpSessionState, { requestId }: Asked): void => interruptNow(state, requestId)],
-    [
-      "cancel_async_message",
-      (state: AcpSessionState, { requestId, request }: Asked): void => {
-        trackImmediate(state, cancelQueuedMessage(state, requestId, request), { requestId });
-      },
-    ],
+    ["cancel_async_message", answeredBy(cancelQueuedMessage)],
     [
       "update_queued_message",
       (state: AcpSessionState, { requestId, request }: Asked): void => {
@@ -247,21 +253,16 @@ const AT_ONCE = readerOf<ServedOn<"at-once">, AtOnce>(
         if (state.isFinalizingTurn) {
           const work = waitForFinalization(state).then((): void => {
             if (!state.isClosed) {
-              handleSendNowControl(state, requestId, request);
+              handleUpdateQueuedControl(state, requestId, request);
             }
           });
           trackImmediate(state, work, { requestId });
           return;
         }
-        handleSendNowControl(state, requestId, request);
+        handleUpdateQueuedControl(state, requestId, request);
       },
     ],
-    [
-      "stop_task",
-      (state: AcpSessionState, { requestId, request }: Asked): void => {
-        trackImmediate(state, handleStopTaskControl(state, requestId, request), { requestId });
-      },
-    ],
+    ["stop_task", answeredBy(handleStopTaskControl)],
     [
       "background_tasks",
       (state: AcpSessionState, { requestId, request }: Asked): void =>
@@ -277,12 +278,13 @@ const AT_ONCE = readerOf<ServedOn<"at-once">, AtOnce>(
       (state: AcpSessionState, { requestId, request }: Asked): void =>
         scheduleMode(state, requestId, request),
     ],
-    [
-      "reload_skills",
-      (state: AcpSessionState, { requestId }: Asked): void => {
-        trackImmediate(state, reloadSkills(state, requestId), { requestId });
-      },
-    ],
+    ["reload_skills", answeredBy(reloadSkills)],
+    ["get_task_output", answeredBy(writeTaskOutput)],
+    ["get_skills_dialog", answeredBy(writeSkillsDialog)],
+    ["get_memory_dialog", answeredBy(writeMemoryDialog)],
+    ["export_conversation", answeredBy(writeExport)],
+    ["side_question", answeredBy(answerSideQuestion)],
+    ["generate_session_title", answeredBy(writeGeneratedTitle)],
     [
       "rewind_files",
       (state: AcpSessionState, { requestId }: Asked): void => answerRewindFiles(state, requestId),

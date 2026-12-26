@@ -2,31 +2,44 @@ import { expect, test } from "bun:test";
 import { flagWriteOf } from "./acp-flag-settings.policy.ts";
 
 /*
- * Which settings writes without permissions a session takes, and the effort each asks for. Desktop pushes a person's
- * effort with the session's Ultracode setting beside it, so that write must give its effort and not a refusal.
+ * What a session takes of a settings write besides permissions, and the effort it asks for. Desktop pushes a person's
+ * effort with the session's Ultracode setting beside it, and nothing beside an effort may cost the person that effort.
  */
 
-test("a boolean Ultracode setting neither supplies nor suppresses effort, and any other write is not taken", () => {
-  for (const [name, settings, effort] of [
-    ["an effort alone", { effortLevel: "high" }, "high"],
-    ["an effort with Ultracode off beside it", { effortLevel: "high", ultracode: false }, "high"],
-    ["an effort with Ultracode on beside it", { effortLevel: "high", ultracode: true }, "high"],
-    ["the same write with its keys the other way round", { ultracode: false, effortLevel: "high" }, "high"],
-    ["Ultracode off alone", { ultracode: false }, undefined],
-    ["Ultracode on alone", { ultracode: true }, undefined],
+test("an effort is taken whatever rides along, and each key the session does not take is named", () => {
+  for (const [name, settings, effort, notTaken] of [
+    ["an effort alone", { effortLevel: "high" }, "high", []],
+    ["an effort with Ultracode off beside it", { effortLevel: "high", ultracode: false }, "high", []],
+    ["an effort with Ultracode on beside it", { ultracode: true, effortLevel: "high" }, "high", []],
+    ["Ultracode alone", { ultracode: false }, undefined, []],
+    ["another key beside them", { effortLevel: "high", ultracode: false, model: "x" }, "high", ["model"]],
+    [
+      "an Ultracode that is not true or false",
+      { effortLevel: "high", ultracode: "false" },
+      "high",
+      ["ultracode"],
+    ],
+    [
+      "an effort of null beside Ultracode",
+      { effortLevel: null, ultracode: false },
+      undefined,
+      ["effortLevel"],
+    ],
+    ["permissions, which are read apart", { effortLevel: "low", permissions: {} }, "low", []],
   ] as const) {
-    expect(flagWriteOf(settings), name).toEqual({ effort });
+    expect(flagWriteOf(settings), name).toEqual({ effort, isTaken: true, notTaken });
   }
+});
+
+test("a write with nothing the session takes is not taken", () => {
   for (const [name, settings] of [
-    ["an Ultracode that is not true or false", { effortLevel: "high", ultracode: "false" }],
-    ["an Ultracode of null", { effortLevel: "high", ultracode: null }],
-    ["an effort that is not text", { effortLevel: 7, ultracode: false }],
-    ["an effort of only spaces", { effortLevel: "  ", ultracode: false }],
-    ["an effort of null beside Ultracode", { effortLevel: null, ultracode: false }],
-    ["another key beside them", { effortLevel: "high", ultracode: false, model: "x" }],
+    ["an effort that is not text", { effortLevel: 7 }],
+    ["an effort of only spaces", { effortLevel: "  " }],
+    ["another key alone", { model: "x" }],
+    ["permissions alone", { permissions: {} }],
     ["a write with no keys", {}],
     ["no settings at all", undefined],
   ] as const) {
-    expect(flagWriteOf(settings), name).toBeUndefined();
+    expect(flagWriteOf(settings).isTaken, name).toBe(false);
   }
 });

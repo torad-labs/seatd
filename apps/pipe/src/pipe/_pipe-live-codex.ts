@@ -27,6 +27,7 @@ function depsOf(scene: Scene, edges: CodexEdges, shutdown: AbortSignal, saved: s
     cwd: "/fixture",
     prefix: CODEX_MODEL_PREFIX,
     realFolderOf: (path: string): string => path,
+    moveSession: (): void => undefined,
     launch: parseClaudeArgs([`--session-id=${OLD_ID}`]),
     shutdown,
     now: () => 0,

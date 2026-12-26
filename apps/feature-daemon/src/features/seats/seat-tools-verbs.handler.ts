@@ -197,7 +197,7 @@ async function runRespawn(context: Context, args: RespawnArguments): Promise<Ver
         },
       };
     }
-    if (failure.kind === "isolatedSeat" || failure.kind === "noLastSpawn" || failure.kind === "stillEnding") {
+    if (failure.kind === "isolatedSeat" || failure.kind === "noLastSpawn") {
       return {
         kind: "refused",
         failure: { code: "BACKEND_DENIED", reason: `Respawn refused: ${failure.kind}.` },

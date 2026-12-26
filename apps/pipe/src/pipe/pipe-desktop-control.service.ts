@@ -27,6 +27,8 @@ interface DesktopCallState {
     readonly relay?: Pick<Relay, "hasFirstLine" | "waitForFirstLine"> | undefined;
     readonly desktopMcp?: DesktopMcpChannel | undefined;
     readonly openTurn?: { hasQueuedMessages(): boolean } | undefined;
+    /** What a model change held in the launcher waits for, in words; undefined while none is held. */
+    heldChange?(): string | undefined;
   };
   uuid(): string;
   readonly desktopTimeoutMs: number;
@@ -179,6 +181,15 @@ async function runDesktopCall(state: DesktopCallState, call: DesktopCall): Promi
     },
     { timeoutMs: remainingMs },
   );
+  const waitsFor = state.options.heldChange?.();
+  if (reply === undefined && call.subject === "model" && waitsFor !== undefined) {
+    return {
+      id: call.id,
+      ok: false,
+      reason: `Desktop has not made the switch yet: ${waitsFor}; ${call.may}`,
+      errorKind: "uncertain",
+    };
+  }
   if (reply === undefined && state.options.openTurn?.hasQueuedMessages() === true) {
     return {
       id: call.id,

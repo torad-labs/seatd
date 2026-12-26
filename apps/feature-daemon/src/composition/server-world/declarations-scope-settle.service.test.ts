@@ -86,6 +86,8 @@ async function exitedAwaitingScope(failedStops: number): Promise<MemoryFeatures>
   return world;
 }
 
+const NOT_ENDED = "seat builder-a has not ended yet; run it again once `seatd list` no longer shows it";
+
 describe("a dead-but-tracked name starts cleanly, by every verb that starts a seat", () => {
   for (const verb of verbs) {
     test(`${verb.name} waits on each generation: a retry permits one launch, a stuck successor never does`, async () => {
@@ -104,7 +106,7 @@ describe("a dead-but-tracked name starts cleanly, by every verb that starts a se
       world.scopes.failNextStops(EVERY_STOP);
       await exitsOnItsOwn(world, "builder-a");
       const retryAt = world.clock.monotonicMs();
-      expect(await verb.run(world)).toEqual(err("seat builder-a has exited but its scope has not settled"));
+      expect(await verb.run(world)).toEqual(err(NOT_ENDED));
       expect(world.clock.monotonicMs() - retryAt).toBeGreaterThanOrEqual(SETTLE_DEADLINE_MS);
       expect(launchesOf(world, "builder-a")).toHaveLength(2);
       expect(isAlive(world, "builder-a")).toBe(false);

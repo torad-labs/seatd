@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
 import { createTranslatorAgyState } from "../../acp/acp-agy-state.adapter.ts";
+import { readAgyTaskLog } from "../../acp/acp-context.adapter.ts";
 import { agyFixturePathOf, agyFixtureRootOf, fixtureBrainOf } from "./_agy-state-fixture.ts";
 import { statOf } from "./agy-file.adapter.ts";
 import { createAgyState } from "./agy-state.adapter.ts";
 
 const TRANSCRIPT_DIR = "conv/.system_generated/logs";
+/** How much of a task's log is given. */
+const TASK_TAIL = 8192;
 const decoder = new TextDecoder();
 
 function textOf(slice: { readonly bytes: Uint8Array } | undefined): string | undefined {
@@ -35,6 +38,26 @@ async function linkFixtureRoot(home: string): Promise<string> {
   await Bun.$`mkdir -p ${home}/dotfiles && mv ${root} ${target} && ln -s ${target} ${root}`.quiet();
   return target;
 }
+
+test("a task's log is read by its end alone, whole characters of it, and never through a link or another name", async () => {
+  await withFixture(async (home) => {
+    const agy = createTranslatorAgyState(home);
+    const tasks = `${fixtureBrainOf(home)}/conv/.system_generated/tasks`;
+    expect(await readAgyTaskLog(agy, "conv/task-7")).toBeUndefined();
+    const text = `€${"x".repeat(TASK_TAIL - 1)}`;
+    await Bun.write(`${tasks}/task-7.log`, text);
+    expect(await readAgyTaskLog(agy, "conv/task-7")).toEqual({
+      tail: "x".repeat(TASK_TAIL - 1),
+      bytes: TASK_TAIL + 2,
+    });
+    // `agy` goes on writing it: the next look has what came since.
+    await Bun.write(`${tasks}/task-7.log`, "3 pass\n");
+    expect((await readAgyTaskLog(agy, "conv/task-7"))?.tail).toBe("3 pass\n");
+    await Bun.$`ln -s ${home}/explicit.json ${tasks}/task-8.log`.quiet();
+    expect(await readAgyTaskLog(agy, "conv/task-8")).toBeUndefined();
+    expect(await readAgyTaskLog(agy, "../conv/task-7")).toBeUndefined();
+  });
+});
 
 test("agy's files are read only at the designated transcripts, catalog, config and memory", async () => {
   await withFixture(async (home) => {

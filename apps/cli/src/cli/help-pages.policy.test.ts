@@ -14,8 +14,8 @@ import { HELP_GROUPS } from "./usage.policy.ts";
  * command's page carries its own flags and examples rather than the shared options repeated.
  */
 
-const MOST_SUMMARY_LINES = 74;
-const MOST_SUMMARY_BYTES = 3400;
+const MOST_SUMMARY_LINES = 75;
+const MOST_SUMMARY_BYTES = 3500;
 /** send-key, send-keys, type, interrupt and submit-draft. */
 const KEYBOARD_COMMANDS = 5;
 

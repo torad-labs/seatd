@@ -71,11 +71,8 @@ function taskTextOf(
   return { description, command };
 }
 
-/**
- * What the row of a schedule `agy` keeps says before its own words. Desktop offers Stop on every row, and when a Stop
- * is refused shows one fixed notice and never the reason, so the row itself says what it is and how it is stopped.
- */
-const NATIVE_SCHEDULE_LABEL = "agy schedule (ask Gemini to stop it)";
+/** What the row of a schedule `agy` keeps says before its own words: it is none of the session's own. */
+const NATIVE_SCHEDULE_LABEL = "agy schedule";
 
 function registerTrackedTask(state: DrawerState, task: ExternalTaskRegistration): void {
   const isKnown = state.trackedTasks.has(task.taskId) || state.completedTools.has(task.taskId);

@@ -1,12 +1,13 @@
 import { describeError } from "../../acp/acp-error.policy.ts";
+import type { AgySettings } from "../../acp/agy-connection.types.ts";
 import { AgyEndedEarly } from "./agy-ended-early.policy.ts";
-import type { AgyLine, AgyPipeDeps, AgyProgram, AgySettings } from "./agy-pipe.types.ts";
+import type { AgyLine, AgyPipeDeps, AgyProgram } from "./agy-pipe.types.ts";
 import { agyLinesOf, isEffortRefusal } from "./agy-pipe-lines.policy.ts";
 import { startSignedIn } from "./agy-sign-in.service.ts";
 
 /*
- * The process that runs the conversation, and the next one after it: `agy` takes a model and an effort only as it
- * starts, and an interrupt ends it. The conversation goes on in the next process where it was.
+ * The process that runs the conversation, and the next one after it: `agy` takes its settings only as it starts,
+ * and an interrupt ends it. The conversation goes on in the next process where it was.
  */
 
 type RunnerDeps = Pick<AgyPipeDeps, "start" | "retryPasswordStore" | "onEffortRefused" | "log"> & {

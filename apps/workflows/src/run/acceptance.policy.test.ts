@@ -70,7 +70,7 @@ test("a turn that failed fails its step with what the agent said", () => {
   expect(() => replyOf(failed)).toThrow("the turn ended as failed: quota reached");
 });
 
-test("a permission a background subagent still asks leaves the turn's reply good, and one of the turn's own does not", () => {
+test("a prompt of a background subagent or from between turns leaves the turn's reply good, and one of its own does not", () => {
   const prompt = { prompt: "p", native: "n", call: "c", kind: "permission", owner: "writer" };
   const waiting = (agent: Readonly<Record<string, JsonValue>>): PipeStreamV2Frame[] => {
     const frames = turn();
@@ -85,5 +85,6 @@ test("a permission a background subagent still asks leaves the turn's reply good
     return frames;
   };
   expect(replyOf(waiting({ agent: "a1" }))).toBe(REPLY);
+  expect(replyOf(waiting({ isBetweenTurns: true }))).toBe(REPLY);
   expect(() => replyOf(waiting({}))).toThrow("reply missing entry");
 });

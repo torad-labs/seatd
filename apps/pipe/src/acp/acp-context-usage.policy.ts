@@ -67,6 +67,11 @@ function contextBaselineOf(head: AgyTranscriptHead, promptChars: number): number
   return Math.max(0, head.firstCallTokens - Math.round(promptChars / PROMPT_CHARS_PER_TOKEN_ESTIMATE));
 }
 
+/** What a skill's name and description, all of it that is loaded, take of the context. */
+function skillTokensOf(skill: { readonly name: string; readonly description: string }): number {
+  return Math.round((skill.name.length + skill.description.length) / SKILL_CHARS_PER_TOKEN_ESTIMATE);
+}
+
 function estimatesOf(input: ContextUsageInput): readonly Estimate[] {
   const estimates: Estimate[] = [];
   for (const tool of input.mcpTools) {
@@ -302,4 +307,4 @@ function contextUsageResponse(requestId: string, input: ContextUsageInput): Json
   });
 }
 
-export { briefedToolsOf, contextBaselineOf, contextSizeOf, contextUsageResponse };
+export { briefedToolsOf, contextBaselineOf, contextSizeOf, contextUsageResponse, skillTokensOf };

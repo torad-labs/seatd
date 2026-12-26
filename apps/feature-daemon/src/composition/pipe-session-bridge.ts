@@ -60,7 +60,12 @@ async function write(
         queuedAfterMs: line.inbox.queuedAfterMs,
       };
     case "notTaken":
-      return { kind: "notTaken", reason: offered.reason };
+      return {
+        kind: "notTaken",
+        reason: offered.reason,
+        wait: offered.wait,
+        isHandedBack: offered.isHandedBack,
+      };
     default: {
       const unreachable: never = offered;
       throw new Error(`unreachable pipe offer ${JSON.stringify(unreachable)}`);

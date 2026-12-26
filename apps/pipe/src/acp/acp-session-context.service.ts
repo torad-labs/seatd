@@ -227,5 +227,6 @@ export {
   noteContextSize,
   noteFirstPrompt,
   noteStepUsage,
+  ruleFilesOf,
   writeContextUsage,
 };

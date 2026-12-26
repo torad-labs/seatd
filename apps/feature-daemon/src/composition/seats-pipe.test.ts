@@ -175,7 +175,7 @@ describe("a pipe seat registered again", () => {
       throw new Error(adopted.error);
     }
     const external = { ...adopted.value.external, hostSession: DESKTOP_SESSION };
-    const spawned = await world.seats.spawn(spawnRequest(SEAT), external);
+    const spawned = await world.seats.spawn(spawnRequest(SEAT), { external });
     expect(spawned).toMatchObject({
       ok: true,
       value: { seat: SEAT, pid: CALLER_PID, token: KEPT_TOKEN },

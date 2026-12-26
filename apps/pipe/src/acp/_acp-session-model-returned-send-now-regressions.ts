@@ -30,9 +30,10 @@ const OVER_AS_REQUEST_OPENS: readonly ModelOp[] = [
 /**
  * Send now on a message behind others given back, each holding every invariant. In the fifth, `agy` failed a turn
  * holding two messages with a card still open, and the second message was steered back into that failed turn, which
- * then ended as a success; it opens the next turn, and the failed one ends as failed. The last five are of turns that
- * ended with no result, their message given again behind the next one's, or ahead of it in the last: the turn that is
- * open is then the next one, and the one before owes no stop.
+ * then ended as a success; it opens the next turn, and the failed one ends as failed. The five before the last are of
+ * turns that ended with no result, their message given again behind the next one's, or ahead of it in the tenth: the
+ * turn that is open is then the next one, and the one before owes no stop. In the last, the message was given in the
+ * prompt of the very turn it was to stop.
  */
 const RETURNED_SEND_NOW_REGRESSIONS: readonly Regression[] = [
   {
@@ -119,6 +120,24 @@ const RETURNED_SEND_NOW_REGRESSIONS: readonly Regression[] = [
   {
     name: "Send now on the message of a turn over with no result, while a request opens agy: it goes first",
     ops: [...OVER_AS_REQUEST_OPENS, USER, { kind: "send_now", pick: 2 }],
+    flags: ON_NEON,
+  },
+  {
+    name:
+      "Send now on a message given back, while the one sent now before it waits for agy to open: that turn is stopped, " +
+      "and the message is not joined to it (seed 732007605, shrunk)",
+    ops: [
+      USER,
+      READ,
+      USER,
+      { kind: "initialize" },
+      SLOW_OPEN,
+      EXIT,
+      USER,
+      SEND_NOW,
+      EXIT,
+      { kind: "send_now", pick: 1 },
+    ],
     flags: ON_NEON,
   },
 ];

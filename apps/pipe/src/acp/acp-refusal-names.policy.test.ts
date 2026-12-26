@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { START_SESSION } from "./acp-launch-rules.policy.ts";
-import { launchRulesOf, permissionScopeOf, permissionsRefusalOf } from "./acp-permission-scope.policy.ts";
-import { namesListOf, settingsRefusalOf } from "./acp-refusal-names.policy.ts";
+import { launchRulesOf, permissionScopeOf, permissionsReadOf } from "./acp-permission-scope.policy.ts";
+import { appliedReplyOf, namesListOf, settingsRefusalOf } from "./acp-refusal-names.policy.ts";
 
 const CUT_AT = 40;
 const TOO_LONG = 100;
@@ -25,16 +25,22 @@ test("a permissions write the session takes sets its launch rules, and one it re
   const scope = permissionScopeOf({ permissions: { ask: [START_SESSION], deny: [] } }, undefined);
   expect(scope && launchRulesOf(scope)).toEqual({ shouldAsk: true, isDenied: false });
   expect(permissionScopeOf({ permissions: { mode: [] } }, undefined)).toBeUndefined();
-  expect(permissionsRefusalOf({ permissions: { mode: [] } }, undefined)).toContain(
-    "Permission kinds refused: mode.",
-  );
+  expect(permissionsReadOf({ permissions: { mode: [] } }, undefined)).toEqual({
+    kind: "refused",
+    reason: "Permission kinds refused: mode.",
+  });
+  expect(permissionsReadOf({ permissions: "x" }, undefined)).toEqual({
+    kind: "refused",
+    reason: "permissions was not an object.",
+  });
 });
 
-test("each way a permissions write is not an object has its own sentence", () => {
-  const ofSettings = permissionsRefusalOf("x", undefined);
-  expect(ofSettings).toContain("The write's settings were not an object.");
-  expect(ofSettings).not.toContain("permissions was not an object");
-  const ofPermissions = permissionsRefusalOf({ permissions: "x" }, undefined);
-  expect(ofPermissions).toContain("permissions was not an object.");
-  expect(ofPermissions).not.toContain("settings were not an object");
+test("a write taken whole is answered with nothing more, and one taken in part names what was not applied", () => {
+  expect(appliedReplyOf({ keys: [], permissionKinds: [] })).toEqual({});
+  expect(
+    appliedReplyOf({ keys: ["model"], permissionKinds: ["deny", "deny"], effortReason: "it has none" }),
+  ).toEqual({
+    message:
+      "Keys not applied: model. Rules or folders not applied as written inside: deny. effortLevel not applied: it has none",
+  });
 });

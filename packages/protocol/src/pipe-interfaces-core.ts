@@ -105,10 +105,12 @@ const SHAPES: Readonly<Record<keyof CorePayloads, (p: Fields) => boolean>> = {
     prompt(p) &&
     isName(p.owner) &&
     optional(p.agent) &&
+    (p.isBetweenTurns === undefined || p.isBetweenTurns === true) &&
     optional(p.delegate) &&
     optional(p.tool) &&
     optional(p.title) &&
     optional(p.callFingerprint) &&
+    (p.secretAnswers === undefined || names(p.secretAnswers)) &&
     (p.input === undefined || (typeof p.input === "object" && p.input !== null && !Array.isArray(p.input))) &&
     (p.delegate === undefined) === (p.capability === undefined),
   promptSettled: (p: Fields): boolean =>

@@ -4,7 +4,7 @@ import { type FakeSpawnedChild, makeFakeChild } from "./_pipe-fake-child.ts";
 import { until } from "./_pipe-scene.ts";
 import { createPipeControl, type PipeControlRunner } from "./pipe-control.service.ts";
 import { createModelSwitchController } from "./pipe-model-switch.service.ts";
-import type { ChildStartedOptions } from "./pipe-model-switch-swap.types.ts";
+import type { ChildStartedOptions, SwitchWork } from "./pipe-model-switch-swap.types.ts";
 import { createOpenTurnWatch, type OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import { createRelay } from "./pipe-relay.service.ts";
 import type { ModelSwitchController, ModelSwitchDeps, PipeChild, Registration } from "./pipe-run.types.ts";
@@ -137,6 +137,7 @@ function localController(parts: {
   readonly first: FakeSpawnedChild;
   readonly openTurn: OpenTurnWatch;
   readonly stdout: StdoutRelay;
+  readonly work: SwitchWork | undefined;
 }): ModelSwitchController {
   const { plan, registration } = makeLocalRegistration();
   const controller = createModelSwitchController({
@@ -152,6 +153,7 @@ function localController(parts: {
       parts.openTurn.attach(child, startedOptions),
     openTurn: parts.openTurn,
     stdoutRelay: parts.stdout,
+    work: parts.work,
   });
   controller.allowSwaps();
   return controller;
@@ -164,6 +166,8 @@ async function createLocalScene(options: {
   readonly first?: FakeSpawnedChild;
   readonly pipeTimeoutMs?: number;
   readonly timer?: PipeTimer;
+  /** What the program runs beside its turns; nothing unless given. */
+  readonly work?: SwitchWork;
 }): Promise<LocalPipeScene> {
   const first = options.first ?? makeFakeChild(FIRST_PID);
   const toDesktop: string[] = [];
@@ -181,7 +185,13 @@ async function createLocalScene(options: {
   const openTurn = createOpenTurnWatch(stdout, { frames: pipeBindings.process.desktop.frames });
   openTurnRef = openTurn;
   openTurn.attach(first.child);
-  const controller = localController({ start: options.start, first, openTurn, stdout });
+  const controller = localController({
+    start: options.start,
+    first,
+    openTurn,
+    stdout,
+    work: options.work,
+  });
   const relay = createRelay(first.input, controller.relayOptions);
   const caller = openCallerStream(options.callerLines);
   const pumpDone = relay.pump(caller.stream);
@@ -196,6 +206,7 @@ async function createLocalScene(options: {
     pipeTimeoutMs: options.pipeTimeoutMs ?? PIPE_TIMEOUT_MS,
     timer: options.timer,
     uuid: options.uuid,
+    heldChange: controller.heldChange,
   });
   return {
     first,

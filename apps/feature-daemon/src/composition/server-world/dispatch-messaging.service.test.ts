@@ -241,6 +241,7 @@ test("deliveryStatus exposes the full wire row, with nulls for missing failure, 
       lastCheck: null,
       route: null,
       failureKind: null,
+      waitsFor: null,
       ...fields,
     });
   }

@@ -35,6 +35,8 @@ interface LocalSwitchPorts {
   readonly relay?: Pick<Relay, "insertControl" | "isOpen" | "hasFirstLine"> | undefined;
   readonly stdout?: Pick<StdoutRelay, "absorbResponse"> | undefined;
   readonly openTurn?: Pick<OpenTurnWatch, "isTurnOpen" | "waitUntilIdle" | "hasQueuedMessages"> | undefined;
+  /** What a model change held in the launcher waits for, in words; undefined while none is held. */
+  heldChange?(): string | undefined;
 }
 
 interface LocalSwitchState {
@@ -259,7 +261,11 @@ async function sendRequest(
     return failed(write.id, reason, "uncertain");
   }
   if (answered.kind === "timeout") {
-    const reason = `${write.label} was sent but the program did not answer within ${state.pipeTimeoutMs} ms${write.may}`;
+    const waitsFor = state.options.heldChange?.();
+    let reason = `${write.label} was sent but the program did not answer within ${state.pipeTimeoutMs} ms${write.may}`;
+    if (write.isModelChange === true && waitsFor !== undefined) {
+      reason = `${write.label} is held in the session's launcher: ${waitsFor}${write.may}`;
+    }
     return failed(write.id, reason, "uncertain");
   }
   if (answered.value.isUnanswered && write.canOutliveProgram) {

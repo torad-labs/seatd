@@ -80,6 +80,27 @@ test("what a subagent asks past the turn's result keeps no turn open, so the nex
   });
 });
 
+test("what is asked between turns keeps none open, and the turn that comes meanwhile leaves it asked", async () => {
+  await inScene({ pipeSpawn: PLAN, fleetMeter: ACCEPTED }, async (scene) => {
+    const { host } = scene;
+    const { finish, latest } = launch(scene);
+    await until(() => latest()?.results === 0, "registered");
+    const [child] = host.started;
+    host.send(`${INITIALIZE}\n`);
+    child?.say(ASK.replace('"tool_name"', '"is_between_turns":true,"tool_name"'));
+    await until(() => latest()?.questions === 1, "the question asked");
+    expect(latest()).toMatchObject({ isTurnOpen: false });
+    host.send(`${BRIEF}\n`);
+    await until(() => latest()?.isTurnOpen === true, "a turn");
+    child?.say(RESULT);
+    await until(() => latest()?.results === 1, "the turn ended");
+    expect(latest()).toMatchObject({ isTurnOpen: false, questions: 1 });
+    host.send(`${desktopReplyLine("q", "allow")}\n`);
+    await until(() => latest()?.questions === 0, "answered");
+    expect(await finish()).toBe(0);
+  });
+});
+
 test("overlapping prompts accrue one wait across adoption; the gap before the next group is free", async () => {
   const pipeSpawn = switchPlan(PROGRAM, PLAIN_ARGS);
   const script = { pipeSpawn, fleetMeter: ACCEPTED };

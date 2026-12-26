@@ -188,7 +188,7 @@ test("a card required by a rule is still displayed as a rule, not an optional po
   expect(gaps).toEqual([]);
 });
 
-test("a mixed permissions write is refused whole and an intervening deny beats the open card", async () => {
+test("a deny written beside an effort beats the card that is already open", async () => {
   const route = await translatorRoute();
   try {
     const { requestId, shown } = await cardOn(route);
@@ -198,9 +198,7 @@ test("a mixed permissions write is refused whole and an intervening deny beats t
       return recordField(findControlReply(route.shown, id), "response");
     };
     const permissions = { deny: ["Edit", "Write"] };
-    const mixed = await write("mixed", { effortLevel: "high", permissions });
-    expect(mixed?.error_code).toBe("unsupported_request");
-    expect((await write("deny", { permissions }))?.subtype).toBe("success");
+    expect((await write("mixed", { effortLevel: "high", permissions }))?.subtype).toBe("success");
     await route.say({
       type: "control_response",
       response: { ...allowed({ updatedInput: shown.input }), ...wireObject([["request_id", requestId]]) },

@@ -1,4 +1,3 @@
-import { SYSTEM_TIMER } from "../pipe/pipe-timer.service.ts";
 import type { CallApproval, ToolCard } from "./acp.types.ts";
 import { openCard } from "./acp-card-close.service.ts";
 import { type CardOutcome, permissionInputKey, refusalWordsOf } from "./acp-card-decision.policy.ts";
@@ -11,14 +10,13 @@ import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 
 /*
  * A card of the translator's own, put to Desktop for a call of a tool Desktop serves that reached the bridge with no
- * leave waiting for it (`acp-desktop-approval.service.ts`). It resolves once with the card's own tool-use id, for an approval of exactly the
- * call shown, so the bridge can name that approval to Desktop when it forwards the call; any other outcome resolves the
- * refusal's words. It is settled through `acp-card-settle.service.ts` like every card, and a card
- * nobody answers in time, or whose caller gave up, is withdrawn there too.
+ * leave waiting for it (`acp-desktop-approval.service.ts`). It resolves once with the card's own tool-use id, for an
+ * approval of exactly the call shown, so the bridge can name that approval to Desktop when it forwards the call; any
+ * other outcome resolves the refusal's words. It is settled through `acp-card-settle.service.ts` like every card, waits
+ * for the person as long as they need, and is withdrawn there once its caller hangs up.
  */
 
 const LAUNCH_PROHIBITED = "Desktop permissions prohibit starting a session.";
-const CARD_TIMEOUT_MS = 120_000;
 const SESSION_GONE = "Session approval cancelled: the requesting session is no longer active.";
 
 interface OwnCard {
@@ -32,14 +30,6 @@ interface OwnCard {
   readonly isRuleAsk?: boolean | undefined;
   /** Desktop's permissions forbid the call, so even an approval of it refuses. Read when the answer lands. */
   isForbidden(): boolean;
-}
-
-/**
- * Calls `cancel` once a card of the translator's own has waited for Desktop's answer as long as it may, on the session's
- * clock; the function it returns stops that wait.
- */
-function afterCardWait(state: AcpSessionState, fallbackMs: number, cancel: () => void): () => void {
-  return (state.deps.turnTimer ?? SYSTEM_TIMER).after(state.deps.mcpCallTimeoutMs ?? fallbackMs, cancel);
 }
 
 /** Puts `own` to Desktop and resolves the card's approval, or the words of whatever refused it. */
@@ -69,13 +59,12 @@ function askOwnCard(state: AcpSessionState, own: OwnCard): Promise<CallApproval>
   };
   const inputKey = permissionInputKey(own.card.input);
   openCard(state, requestId, { kind: "own", inputKey, toolUseId, resolve });
-  const expire = (): void => {
-    if (withdrawCard(state, requestId, "expired") && !state.isClosed && state.live === live) {
+  const hangUp = (): void => {
+    if (withdrawCard(state, requestId, "withdrawn") && !state.isClosed && state.live === live) {
       tellSessionState(state);
     }
   };
-  const stopTimer = afterCardWait(state, CARD_TIMEOUT_MS, expire);
-  own.signal.addEventListener("abort", expire, { once: true });
+  own.signal.addEventListener("abort", hangUp, { once: true });
   if (state.isTurnRunning) {
     state.hasTurnDrawnOutput = true;
   }
@@ -100,8 +89,7 @@ function askOwnCard(state: AcpSessionState, own: OwnCard): Promise<CallApproval>
     }),
   );
   return deferred.promise.finally((): void => {
-    stopTimer();
-    own.signal.removeEventListener("abort", expire);
+    own.signal.removeEventListener("abort", hangUp);
   });
 }
 

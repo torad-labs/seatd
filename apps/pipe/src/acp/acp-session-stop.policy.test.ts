@@ -5,13 +5,15 @@ import { type StopVerdict, stopDiagnosticOf, stopReplyOf } from "./acp-session-s
 /*
  * What Desktop is told of a `stop_task`. Desktop ends the row on success and leaves it running on an error, so the
  * kind of reply is the whole of what a person sees; `unsupported_request` tells any client that asking again cannot
- * help, and is kept from every refusal a later Stop may not meet.
+ * help, and only a command another session holds is answered so.
  */
 
 const ENDED: readonly StopVerdict[] = [
   { owner: "command", outcome: "stopped" },
   { owner: "subagent", outcome: "stopped" },
   { owner: "owned_schedule", outcome: "stopped" },
+  { owner: "native_schedule", outcome: "stopped" },
+  { owner: "workflow", outcome: "stopped" },
 ];
 
 /** What a stop that ended nothing must never be taken to say. */
@@ -21,20 +23,21 @@ const LONG = 200;
 /** Room for the line's fixed words and two ids cut to a token each. */
 const LINE_LIMIT = 260;
 
-const NEVER: readonly StopVerdict[] = [
-  { owner: "native_schedule", outcome: "uncancellable" },
-  { owner: "command", outcome: "unverified" },
-  { owner: "command", outcome: "unversioned" },
-  { owner: "workflow", outcome: "uncancellable" },
-  { owner: "none", outcome: "held_elsewhere" },
-];
+const NEVER: readonly StopVerdict[] = [{ owner: "none", outcome: "held_elsewhere" }];
 
 const NOT_NOW: readonly StopVerdict[] = [
   { owner: "command", outcome: "uncertain" },
   { owner: "command", outcome: "none" },
   { owner: "command", outcome: "ambiguous" },
   { owner: "command", outcome: "unidentified" },
-  { owner: "subagent", outcome: "unnamed" },
+  { owner: "command", outcome: "unverified" },
+  { owner: "command", outcome: "unversioned" },
+  { owner: "command", outcome: "left" },
+  { owner: "command", outcome: "asked" },
+  { owner: "command", outcome: "interrupted" },
+  { owner: "native_schedule", outcome: "asked" },
+  { owner: "workflow", outcome: "asked" },
+  { owner: "subagent", outcome: "waiting" },
   { owner: "subagent", outcome: "unsent" },
   { owner: "subagent", outcome: "gone" },
   { owner: "none", outcome: "not_found" },
@@ -53,7 +56,7 @@ test("only a confirmed stop lets Desktop end the row", () => {
   }
 });
 
-test("only permanent refusals carry unsupported_request; every refusal names the request and leaves the row open", () => {
+test("only a command another session holds is refused for good; every refusal names the request and leaves the row open", () => {
   const verdicts = [
     ...NEVER.map((verdict) => ({
       verdict,
@@ -77,12 +80,11 @@ test("only permanent refusals carry unsupported_request; every refusal names the
   }
 });
 
-test("a pending stop says what was sent, a signal or a cancellation, without claiming an end", () => {
+test("a pending stop says what was asked, of the command or of agy, without claiming an end", () => {
   const pending =
-    "the command was sent SIGTERM and has not exited yet, so it stays listed until it ends; seatd-pipe does not force it";
+    "the command was asked to end and has not exited yet; press Stop again to choose what happens to it";
   const rows: readonly [StopVerdict, string][] = [
     [{ owner: "command", outcome: "pending" }, pending],
-    [{ owner: "command", outcome: "pending", isListed: true }, pending],
     [
       { owner: "subagent", outcome: "pending" },
       "the subagent's cancellation was requested and agy has not confirmed its end yet, so it stays listed until it ends",
@@ -109,24 +111,19 @@ test("a pending stop says what was sent, a signal or a cancellation, without cla
 test("the refusal names the actual task and only the outcome known to its owner", () => {
   const rows: readonly [StopVerdict, string, string][] = [
     [
-      { owner: "command", outcome: "pending", isListed: false },
-      "task-1",
-      "the command was sent SIGTERM and has not exited yet; its end comes with the call's result, and seatd-pipe does not force it",
-    ],
-    [
       { owner: "command", outcome: "pending", isRetired: true },
       "task-1",
-      "the command was sent SIGTERM but its exit was not seen; seatd-pipe does not force it",
+      "the command was asked to end, and its exit was not seen",
     ],
     [
       { owner: "command", outcome: "uncertain" },
       "task-1",
-      "it is not known whether SIGTERM was sent to this command before, so nothing was sent now; the command stays listed until it ends, and seatd-pipe does not force it",
+      "it is not known whether this command was asked to end before, so nothing was sent now; press Stop again to choose what happens to it",
     ],
     [
-      { owner: "native_schedule", outcome: "uncancellable" },
+      { owner: "native_schedule", outcome: "asked" },
       "conv/task-9",
-      "Ask Gemini to stop schedule conv/task-9; Seatd has no direct cancel for this agy schedule.",
+      "Gemini was asked to end it, and it stays listed until it has ended",
     ],
     [{ owner: "none", outcome: "not_found" }, "row-7", "no running task row-7"],
   ];

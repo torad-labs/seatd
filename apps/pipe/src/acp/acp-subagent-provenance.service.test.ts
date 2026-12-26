@@ -59,10 +59,10 @@ async function openIdleSession(): Promise<UnownedScene> {
 }
 
 /*
- * `agy` never named a conversation for a card that only looks like a spawn, so it can cancel none; and a transcript
+ * `agy` names no conversation for a card that only looks like a spawn, so it is asked to end it itself; and a transcript
  * drawn under it because its prompt matched does not make that conversation's report the card's end.
  */
-test("a card that only looks like a spawn cannot cancel a conversation, and a report from one only its prompt matched does not end it", async () => {
+test("a Stop of a card that only looks like a spawn cancels no conversation and asks agy to end it, and a report from one only its prompt matched does not end it", async () => {
   const { agy, wake, watch, emitted, logs, input, running } = await openIdleSession();
   try {
     emitLookalike(agy);
@@ -79,7 +79,10 @@ test("a card that only looks like a spawn cannot cancel a conversation, and a re
     );
     await waitUntil(() => findControlReply(emitted, "stop") !== undefined);
     expect(findControlReply(emitted, "stop")).toMatchObject({ response: { subtype: "error" } });
-    expect(agy.calls.filter((call) => call.method === "stop")).toEqual([]);
+    expect(agy.calls.filter((call) => call.method === "stop" || call.method === "stopSubagent")).toEqual([]);
+    expect(agy.calls.filter((call) => call.method === "act")).toEqual([
+      { method: "act", params: { text: expect.stringContaining("The user pressed Stop on the subagent") } },
+    ]);
     if (typeof card?.tool_use_id !== "string") {
       throw new Error("no tracked subagent");
     }
@@ -97,7 +100,7 @@ test("a card that only looks like a spawn cannot cancel a conversation, and a re
       expect.objectContaining(wireObject([["task_id", card.task_id]])),
     );
     expect(logs).toEqual([
-      `seatd-pipe: stop_task answered (request=stop generation=unknown task=${card.tool_use_id} owner=subagent outcome=unnamed reply=error)`,
+      `seatd-pipe: stop_task answered (request=stop generation=unknown task=${card.tool_use_id} owner=subagent outcome=asked reply=error)`,
       "seatd-pipe: an agy message changed no task (request=unnumbered generation=unknown kind=report:completed result=unbound)",
     ]);
   } finally {

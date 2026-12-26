@@ -6,6 +6,7 @@ import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
 import { binaryVersionResponse, sessionUsageResponse } from "../acp/acp-frames.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
+import { answerCodexTaskOutput } from "./codex-command-output.service.ts";
 import {
   type CodexQueuedRequest,
   type CodexServedOn,
@@ -79,6 +80,7 @@ const AT_ONCE = readerOf<CodexServedOn<"at-once">, Served>(
     ["cancel_async_message", cancelQueuedCodexMessage],
     ["update_queued_message", sendCodexMessageNow],
     ["stop_task", stopCodexTask],
+    ["get_task_output", answerCodexTaskOutput],
     ["background_tasks", answerCodexBackgroundTasks],
     ["set_permission_mode", setCodexPermissionMode],
     ["rewind_files", answerCodexRewindFiles],

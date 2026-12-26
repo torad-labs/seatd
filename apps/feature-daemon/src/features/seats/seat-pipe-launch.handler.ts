@@ -36,6 +36,7 @@ function adoptionOf(args: PipeSpawnArguments, seat: SeatName): Result<PipeAdopti
     scope,
     token: adopt.token,
     ...(adopt.replacement !== undefined && { replacement: adopt.replacement }),
+    ...(adopt.conversationSince !== undefined && { conversationSince: adopt.conversationSince }),
   });
 }
 

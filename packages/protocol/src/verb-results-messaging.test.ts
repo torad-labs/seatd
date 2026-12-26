@@ -30,6 +30,7 @@ const decoded = {
   lastCheck: undefined,
   route: "unknown",
   failureKind: "unknown",
+  waitsFor: "unknown",
 } as const;
 
 test("send and status agree on every documented state, including idempotent repeats", () => {
@@ -74,7 +75,7 @@ test("progress and failure details round-trip; private driver columns stay out",
     };
     expect<unknown>(
       readDeliveryStatusResult({ ...failed, screenHash: 77, actuatedAt: 1_760_700_000_500 }),
-    ).toEqual(accepts({ ...failed, route: "unknown", failureKind: "unknown" }));
+    ).toEqual(accepts({ ...failed, route: "unknown", failureKind: "unknown", waitsFor: "unknown" }));
   }
 });
 
@@ -95,6 +96,7 @@ test("route and failure kind are independent and tolerate old and future senders
     ["terminal", null, "terminal", "unknown"],
     [null, "screen-holds-text", "unknown", "screen-holds-text"],
     ["terminal", "launcher-not-asking", "terminal", "launcher-not-asking"],
+    ["pipe", "withdrawn", "pipe", "withdrawn"],
     ["carrier pigeon", "lost in flight", "unknown", "unknown"],
   ] as const) {
     expect<unknown>(readDeliveryStatusResult({ ...row, route, failureKind })).toEqual(

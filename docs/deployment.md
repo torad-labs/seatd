@@ -601,10 +601,11 @@ folder can be made at all, `agy` is not started, and the session says why. In a 
   known, the session whose commands these are now and the launcher that ran it, as a pid and its exact start), one
   `rows/<row>.json` for each command row Desktop is still shown whose record could be written (with the launch that
   row is bound to, once it is, and whether it may still be found by name), and `signalled/<launch>` for a command a
-  Stop has begun to signal: it is written before the signal and completed after it, and no later Stop signals a
-  command whose mark is there, finished or not, or cannot be read. Until then the command has `unsignalled/<launch>`,
+  Stop has begun to signal: it is written before the signal and completed after it, and a later Stop of a command
+  whose mark is there, finished or not, or cannot be read signals nothing until the person was asked and chose a
+  signal. A mark that cannot be written stops no Stop: only its record is lost. Until then the command has `unsignalled/<launch>`,
   made by the hook when it announces the launch: a command announced with that record that has neither has lost
-  what was done to it, and no Stop signals it. A launch announced with no such record, by an earlier build's hook
+  what was done to it, and its Stop asks the person too. A launch announced with no such record, by an earlier build's hook
   or in a folder with no place for one, is read by its mark alone, as before. `disputed/<launch>` says a launch is
   nobody's, because rows of more than one invocation claimed it: it is one record, no row's record is rewritten
   for it, and nothing removes it but the folder's removal. They hold ids alone: no command line, description or
@@ -616,12 +617,13 @@ folder can be made at all, `agy` is not started, and the session says why. In a 
   `owner.json.taken`, read again, and the new record is linked in only if it matched; otherwise the old record is
   put back. Until the new record is linked, readers take the one at `owner.json.taken` as the folder's owner. A record left as `owner.json.taken` by a translator that ended in between is put back by the next
   reader. A folder whose record changed during a takeover is left as it is, and its rows are shown as "State
-  unknown": Stop is refused for them there, and the session that holds the folder can still stop them.
+  unknown": a Stop there signals nothing and asks whether Gemini is to end the command, and the session that holds
+  the folder can still stop them.
 - Outside the folders, `seatd-pipe-stops` in the same recovery root keeps a stop ledger by launch, not by folder:
   `signalled-<launch>` once a Stop begins on a launch, written after the folder's own mark, and `disputed-<launch>`
   before the folder's own dispute is written. If the folder's marks were lost, or the folder was put back, at its own
   name or another, as it was before a Stop, the ledger still has that Stop. The row is then shown as "State unknown",
-  its Stop is refused, and nothing is signalled a second time. A launch's entries go only when its folder is removed
+  and nothing is signalled a second time unless the person, asked by its Stop, chooses that. A launch's entries go only when its folder is removed
   after every launch of it was verified ended; a folder removed for any other reason leaves them.
 - A row's record keeps what a Stop on its connection did, as `stop`. It is `signalled` once that Stop's signal
   reached the command, and `failed` once `agy` reported the command failed after that. If the connection is lost
@@ -638,7 +640,8 @@ folder can be made at all, `agy` is not started, and the session says why. In a 
   removed without it, and a folder whose owner record or any of whose rows its holder cannot read whole is kept as
   it is, not removed, one that records no row included. It is held as unproven for as long as that translator
   runs, whatever a later read shows: its rows are shown as "State unknown", and nothing is signalled or removed
-  through it. A launch's record that cannot be read refuses the Stop that needed it, and keeps its folder out of
+  through it. A launch's record that cannot be read has the Stop that needed it signal nothing and ask the person who
+  is to end the command, and keeps its folder out of
   the cleanup of folders nobody holds. What cannot be read is never taken for what is not there.
 - A folder used to be removed when its connection ended. It now stays while it records a row, with its hook and
   shims removed, and goes with its last row. A later translator may also remove a folder nobody holds, as it
@@ -686,8 +689,8 @@ So:
   fork, which was told of no session to take over, writes none, and neither does a translator that was free to
   take a session's folders over and found none that was its to take.
 - A launch record with no version, in a folder this build reads, is never grounds for a signal, and nothing read
-  of its process says its command has ended, after a reboot either: Stop for such a command is refused as
-  "unknown, record from an older build".
+  of its process says its command has ended, after a reboot either: Stop for such a command asks whether Gemini is to
+  end it.
 - Rolling back is installing the previous build (in the repository, reverting the one pull request). Running
   sessions keep working in both directions, except across 0.2.0 and 0.3.0, where the Gemini mode's name changed
   (above). The previous build does not read a `v1` record, so it refuses Stop for
@@ -1051,9 +1054,9 @@ both set to different values, the daemon refuses to start (the CLI reports `NAME
 | `SEATD_SUBMIT_WAIT_MS` | `2000` | Each wait for the input box to change. |
 | `SEATD_SUBMIT_POLL_MS` | `5` | How often the input box is checked. |
 | `SEATD_PASTE_CONFIRM_WINDOW_MS` | `180000` | Time to confirm a message in the program's transcript. |
-| `SEATD_DIALOG_HOLD_WINDOW_MS` | `20000` | Time to wait for a dialog to clear. |
-| `SEATD_INPUT_WAIT_WINDOW_MS` | `60000` | Time a message waits for an input box or an episode-addressed message waits for a surviving launcher to reconnect. |
-| `SEATD_DRAFT_WAIT_WINDOW_MS` | `20000` | Time a message waits for text already in the input to go before it fails with nothing typed. |
+| `SEATD_DIALOG_HOLD_WINDOW_MS` | `20000` | Time a native message the program refused is offered again before it fails. A dialog is waited for without a limit. |
+| `SEATD_INPUT_WAIT_WINDOW_MS` | `60000` | Time a message waits for a pipe seat's launcher that asks for no input, or for a surviving launcher to reconnect, before it fails with nothing sent. |
+| `SEATD_DRAFT_WAIT_WINDOW_MS` | `20000` | Time a message waits for text on the screen of a program with no known input box or composer before it fails with nothing typed. Text in a known input is waited for without a limit. |
 | `SEATD_WATCHDOG_TIMEOUT_MS` | `15000` | Retry budget for readiness and watchdog notifications (minimum 15000). |
 
 ### Holder

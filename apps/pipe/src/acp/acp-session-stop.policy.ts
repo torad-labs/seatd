@@ -10,39 +10,44 @@ import type { CommandStop } from "./acp-session-deps.types.ts";
  * - success ends the row there and then, as stopped, whatever the bridge has done. So success is said only of a task
  *   whose end was seen or told, and never of a stop that was only asked for.
  * - an error leaves the row running behind one fixed notice; the words below reach the log and other clients only.
- * - `error_code: "unsupported_request"` is for a refusal that pressing Stop again cannot change: a schedule `agy`
- *   keeps and offers no cancel for, a workflow run, a command whose processes the host would not let seatd-pipe tell apart, one
- *   whose launch another build recorded, and one another session of seatd-pipe holds.
- *   A refusal that a later Stop may not meet (the command had not exited yet, the subagent's conversation was not
- *   known yet, two commands claimed the task) carries no code, so no client learns from it that Stop is not offered.
+ * - `error_code: "unsupported_request"` is for a refusal that pressing Stop again cannot change: of a command another
+ *   session of seatd-pipe holds. Every other one carries no code, so no client learns from it that Stop is not offered:
+ *   a later Stop may find the command gone, or asks the person again what is to happen to it.
  *
  * The log line says which request, which connection's row, what kind of thing owned the task and what came of it. It
  * carries no prompt, command line or message text: only the request's id and the task's own id, cut to a token.
  */
 
 /**
- * What stopping a subagent did:
+ * What a stop only `agy` can make did, of a subagent, a schedule it keeps or a workflow run:
  * - `stopped`: `agy` was told to end it, and then confirmed through the driver that it ended;
  * - `pending`: `agy` was told to end it, and had not confirmed its end when the stop's wait ran out;
- * - `unnamed`: no conversation is proven to be its own, so there was nothing to stop. `agy` has named
- *   none on its spawn's own call; a conversation only acknowledged in the parent's transcript, or only matched by
- *   its prompt, is never cancelled on;
+ * - `waiting`: no conversation is proven to be its own yet, and the stop is made as soon as `agy` names one on its
+ *   spawn's own call. A conversation only acknowledged in the parent's transcript, or only matched by its prompt, is
+ *   never cancelled on;
+ * - `asked`: `agy` was asked to end what has no conversation to stop, a schedule, a workflow run or a subagent of a
+ *   kind it names none for, and it had not ended when the stop's wait ran out;
  * - `unsent`: `agy` runs no subagent in its conversation, so it was told nothing;
  * - `gone`: it had already ended, by itself.
  */
-type SubagentStop = "stopped" | "pending" | "unnamed" | "unsent" | "gone";
+type AgyStop = "stopped" | "pending" | "waiting" | "asked" | "unsent" | "gone";
+
+/**
+ * What a command's Stop came to: what seatd-pipe did or found (`CommandStop`), or what the person then chose
+ * (`acp-command-stop-ask.service.ts`): `left` running; or ended by whoever holds it, and not seen to have ended yet,
+ * `asked` by `agy` and `interrupted` with the turn that runs it.
+ */
+type CommandStopVerdict = CommandStop | "left" | "asked" | "interrupted";
 
 /** What a `stop_task` found and did, by the kind of thing that owns the task it named. */
 type StopVerdict =
   | {
       readonly owner: "command";
-      readonly outcome: CommandStop;
+      readonly outcome: CommandStopVerdict;
       readonly isRetired?: boolean;
-      readonly isListed?: boolean;
     }
-  | { readonly owner: "subagent"; readonly outcome: SubagentStop }
   | { readonly owner: "owned_schedule"; readonly outcome: "stopped" }
-  | { readonly owner: "native_schedule" | "workflow"; readonly outcome: "uncancellable" }
+  | { readonly owner: "subagent" | "native_schedule" | "workflow"; readonly outcome: AgyStop }
   | { readonly owner: "none"; readonly outcome: "not_found" | "malformed" | "held_elsewhere" | "unread" };
 
 type StopReplyKind = "ok" | "error" | "unsupported_request";
@@ -52,31 +57,36 @@ interface StopReply {
   readonly frame: JsonRecord;
 }
 
-/** Why a command stop ended nothing, by what it found; nothing is said of one that ended it. */
-const COMMAND_NOT_STOPPED: Readonly<Record<CommandStop, string | undefined>> = {
+const ASKED_AGAIN = "press Stop again to choose what happens to it";
+const AGY_ASKED = "stop_task: Gemini was asked to end it, and it stays listed until it has ended";
+
+/** Why a command stop ended nothing, by what it found or what the person chose; nothing is said of one that ended it. */
+const COMMAND_NOT_STOPPED: Readonly<Record<CommandStopVerdict, string | undefined>> = {
   stopped: undefined,
-  pending:
-    "stop_task: the command was sent SIGTERM and has not exited yet, so it stays listed until it ends; " +
-    "seatd-pipe does not force it",
+  pending: `stop_task: the command was asked to end and has not exited yet; ${ASKED_AGAIN}`,
   uncertain:
-    "stop_task: it is not known whether SIGTERM was sent to this command before, so nothing was sent now; " +
-    "the command stays listed until it ends, and seatd-pipe does not force it",
+    "stop_task: it is not known whether this command was asked to end before, so nothing was sent now; " +
+    ASKED_AGAIN,
   none: "stop_task: the command is no longer running",
-  ambiguous: "stop_task: more than one command could belong to this task, so nothing was stopped",
-  unidentified: "stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped",
+  ambiguous: `stop_task: more than one command could belong to this task, so nothing was stopped; ${ASKED_AGAIN}`,
+  unidentified: `stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped; ${ASKED_AGAIN}`,
   unverified:
-    "stop_task: seatd-pipe could not verify which processes are this command's, so nothing was stopped",
-  unversioned: "stop_task: unknown, record from an older build, so nothing was stopped",
+    "stop_task: seatd-pipe could not verify which processes are this command's, so nothing was stopped; " +
+    ASKED_AGAIN,
+  unversioned: `stop_task: this command's launch was recorded by an older build, so nothing was stopped; ${ASKED_AGAIN}`,
+  left: "stop_task: the command was left running, as the user chose",
+  asked: AGY_ASKED,
+  interrupted: "stop_task: the turn that runs the command was stopped, and the command ends with it",
 };
 
-/** Why a subagent stop ended nothing, by how far it got; nothing is said of one that ended it. */
-const SUBAGENT_NOT_STOPPED: Readonly<Record<SubagentStop, string | undefined>> = {
+/** Why a stop only `agy` can make ended nothing, by how far it got; nothing is said of one that ended it. */
+const STOP_BY_AGY_UNMADE: Readonly<Record<AgyStop, string | undefined>> = {
   stopped: undefined,
   pending:
     "stop_task: the subagent's cancellation was requested and agy has not confirmed its end yet, " +
     "so it stays listed until it ends",
-  unnamed:
-    "stop_task: the subagent's conversation is not known, so it was not stopped; ask Gemini to stop it",
+  waiting: "stop_task: agy has not named this subagent yet, and it is stopped as soon as agy does",
+  asked: AGY_ASKED,
   unsent: "stop_task: agy runs no such subagent just now, so nothing was stopped",
   gone: "stop_task: the subagent is no longer running",
 };
@@ -90,51 +100,22 @@ const TOKEN_LIMIT = 96;
  */
 const STOP_SETTLE_MS = 1000;
 
-/** Whether the verdict is one no later Stop of the same row can change. */
-function isPermanent(verdict: StopVerdict): boolean {
-  return (
-    verdict.outcome === "uncancellable" ||
-    verdict.outcome === "unverified" ||
-    verdict.outcome === "unversioned" ||
-    verdict.outcome === "held_elsewhere"
-  );
-}
-
-/** Why nothing was stopped where `agy` offers no way to stop that one thing. */
-function uncancellableOf(owner: "native_schedule" | "workflow", named: string): string {
-  if (owner === "workflow") {
-    return `stop_task: agy cannot stop workflow run ${named} on its own; interrupt the turn or ask Gemini to stop it`;
-  }
-  return `stop_task: Ask Gemini to stop schedule ${named}; Seatd has no direct cancel for this agy schedule.`;
-}
-
 /**
  * What an unmade or unfinished stop says, and nothing for a task that has ended; `named` is the task, or the row
  * Desktop named when there is no task.
  */
 function refusalOf(verdict: StopVerdict, named: string): string | undefined {
   if (verdict.owner === "command") {
-    if (verdict.outcome === "pending") {
-      if (verdict.isRetired === true) {
-        return "stop_task: the command was sent SIGTERM but its exit was not seen; seatd-pipe does not force it";
-      }
-      if (verdict.isListed === false) {
-        return (
-          "stop_task: the command was sent SIGTERM and has not exited yet; " +
-          "its end comes with the call's result, and seatd-pipe does not force it"
-        );
-      }
+    if (verdict.outcome === "pending" && verdict.isRetired === true) {
+      return "stop_task: the command was asked to end, and its exit was not seen";
     }
     return COMMAND_NOT_STOPPED[verdict.outcome];
-  }
-  if (verdict.owner === "subagent") {
-    return SUBAGENT_NOT_STOPPED[verdict.outcome];
   }
   if (verdict.owner === "owned_schedule") {
     return undefined;
   }
-  if (verdict.outcome === "uncancellable") {
-    return uncancellableOf(verdict.owner, named);
+  if (verdict.owner !== "none") {
+    return STOP_BY_AGY_UNMADE[verdict.outcome];
   }
   if (verdict.outcome === "malformed") {
     return "stop_task: task_id must be a string";
@@ -158,7 +139,7 @@ function stopReplyOf(requestId: string, verdict: StopVerdict, named: string): St
   if (refusal === undefined) {
     return { kind: "ok", frame: controlOk(requestId) };
   }
-  if (isPermanent(verdict)) {
+  if (verdict.outcome === "held_elsewhere") {
     return { kind: "unsupported_request", frame: unsupportedReplyOf(requestId, refusal) };
   }
   return { kind: "error", frame: controlError(requestId, refusal) };
@@ -200,5 +181,5 @@ function stopDiagnosticOf(said: StopDiagnostic): string {
   return `seatd-pipe: stop_task ${said.event} (${fields.join(" ")})`;
 }
 
-export type { StopVerdict, SubagentStop };
+export type { AgyStop, CommandStopVerdict, StopVerdict };
 export { STOP_SETTLE_MS, stopDiagnosticOf, stopReplyOf };

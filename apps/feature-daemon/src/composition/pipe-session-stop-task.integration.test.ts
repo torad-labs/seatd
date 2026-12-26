@@ -96,10 +96,22 @@ test("a program that ends with the stop in hand leaves it unconfirmed", async ()
   expect(stopped).toMatchObject({ kind: "unconfirmed", detail: expect.stringContaining("process ended") });
 });
 
-test("a launcher that takes no such request is asked nothing, and one that never asked is not reached", async () => {
+test("a stop sent before the launcher first asks waits for it, and reaches a launcher that takes one", async () => {
   const rig = await rigged();
-  expect(await rig.bridge.stopTask(SEAT, TASK)).toMatchObject({ kind: "unsent" });
+  const { inputs, token } = rig;
+  const stopping = rig.bridge.stopTask(SEAT, TASK);
+  const taken = await inputs.takeInput(SEAT, { token, written: undefined, capabilities: ["stop-task"] });
+  if (!taken.ok || taken.value.control === undefined) {
+    throw new Error("the launcher was handed no command");
+  }
+  const { id } = taken.value.control;
+  const controlResult: PipeControlOutcome = { id, ok: true, via: "pipe" };
+  await inputs.takeInput(SEAT, { token, written: undefined, controlResult, isControlReport: true });
+  expect(await stopping).toEqual({ kind: "stopped" });
+});
 
+test("a launcher that takes no such request is asked nothing", async () => {
+  const rig = await rigged();
   const asking = rig.inputs.takeInput(SEAT, {
     token: rig.token,
     written: undefined,

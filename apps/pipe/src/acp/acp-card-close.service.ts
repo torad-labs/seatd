@@ -3,7 +3,7 @@ import type { PendingPermission } from "./acp-session-state.types.ts";
 
 /*
  * The one place a card enters or leaves the open set, however it closes: answered, refused, typed over, withdrawn by
- * `agy`, lost with `agy`, timed out or aborted, or refused once Desktop's input closed. The session holds its open
+ * `agy`, lost with `agy`, aborted, or refused once Desktop's input closed. The session holds its open
  * cards read-only (`AcpSessionState.pendingPermissions`); the writable map behind them is kept here, so the compiler
  * refuses any other way in or out, and the ast-grep rule `cards-leave-from-one-place` refuses what the type cannot say.
  * A message waits for the cards (`nextRunnableActionIndex`, `steerableHead`), so once the last one closes the session

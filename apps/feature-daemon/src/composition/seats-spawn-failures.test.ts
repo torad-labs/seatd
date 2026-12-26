@@ -40,27 +40,20 @@ describe("a bookkeeping failure after launch", () => {
     await until(() => attempt.hasExited);
     expect(attempt.signals).toEqual(["SIGKILL"]);
     expect(world.stampOf(episodeId(1))).toMatchObject({ reason: "spawnFailed", cause: "no screen" });
-    // The first stop failed, so the name stays occupied and a respawn is refused while the retry
+    // The first stop failed, so the name stays occupied and a respawn waits while the retry
     // waits on the clock. The token is already revoked: the hold is the registry record.
     expect(world.isTokenLive(attempt.spec.env.TORAD_SEAT_TOKEN ?? "")).toBe(false);
     expect(world.seats.list().map((summary) => summary.seat)).toEqual([seatNamed("eli-1")]);
-    expect(await world.seats.spawn(spawnRequest("eli-1", { episodeLabel: "ep-2" }))).toEqual({
-      ok: false,
-      error: { kind: "alreadyLive", seat: seatNamed("eli-1") },
-    });
+    const again = world.seats.spawn(spawnRequest("eli-1", { episodeLabel: "ep-2" }));
     // The attempt's exit alone does not free the name while its scope stop is unconfirmed.
     await until(() => world.seats.list()[0]?.hasExited === true);
-    expect(await world.seats.spawn(spawnRequest("eli-1"))).toEqual({
-      ok: false,
-      error: { kind: "alreadyLive", seat: seatNamed("eli-1") },
-    });
+    expect(world.launcher.processes).toHaveLength(1);
     expect(exitsHeard(watched)).toEqual([]);
     world.clock.advance(STOP_RETRY_DELAY_MS);
-    await until(() => world.seats.list().length === 0);
+    expect((await again).ok).toBe(true);
     expect(world.scopes.stops).toEqual([attemptScope, attemptScope]);
-    expect(world.scopes.running).toEqual([]);
+    expect(world.scopes.running).not.toContain(attemptScope);
     expect(exitsHeard(watched)).toEqual([KILL_EXIT]);
-    await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-2" }));
   });
 });
 
@@ -143,8 +136,7 @@ describe("a launch that throws", () => {
       },
     };
     const again = world.seats.spawn(spawnRequest("desk-1"), {
-      launcher,
-      scope: { scope, argvPrefix: [], env: {} },
+      external: { launcher, scope: { scope, argvPrefix: [], env: {} } },
     });
 
     await expect(again).rejects.toThrow("its start could not be read");

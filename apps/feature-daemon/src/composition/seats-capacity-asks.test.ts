@@ -79,7 +79,7 @@ describe("the quiesce", () => {
     const seat = await world.spawned(spawnRequest("eli-1"));
     const timersBefore = world.clock.pendingTimers;
     const held = await holdOne(world);
-    world.seats.endCapacityWaits();
+    world.seats.endWaits();
     await answered(held);
     expect(held.answer()).toEqual({ kind: "quiesced" });
     expect(world.clock.pendingTimers).toBe(timersBefore);
@@ -94,7 +94,7 @@ describe("the quiesce", () => {
     const scan = world.scopes.holdNextScan();
     const arriving = startWait(world);
     await until(() => world.scopes.asked.scans === 2);
-    world.seats.endCapacityWaits();
+    world.seats.endWaits();
     await answered(arriving);
     expect(arriving.answer()).toEqual({ kind: "quiesced" });
     scan.answer();

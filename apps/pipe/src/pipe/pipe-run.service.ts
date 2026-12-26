@@ -4,7 +4,7 @@ import { PIPE_PEER_SOCKET_CAPABILITY } from "@seatd/protocol/verb-pipe-seat";
 import { modelSwitchesOf, type PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import manifest from "../../package.json" with { type: "json" };
 import { launchRecorded } from "../stream-v2/pipe-stream-launch.service.ts";
-import { type AdmitInput, type Admitted, admitWithin } from "./pipe-admit.service.ts";
+import { type AdmitInput, type Admitted, admitWithin, endedByStop } from "./pipe-admit.service.ts";
 import type { ChildSeatNews } from "./pipe-child-seats.types.ts";
 import type { PipeControlRunner } from "./pipe-control.service.ts";
 import { report, reportExit } from "./pipe-exit-report.service.ts";
@@ -289,8 +289,15 @@ async function launch(asked: PipeOptions, deps: PipeRunDeps): Promise<number> {
   }
   const input = { options, executable };
   const admitted = await admitWithin(deps, input);
+  if (admitted === "stopped") {
+    // It ends as the program would have, had the stop come a moment later.
+    return exitCodeOf(deps, { code: undefined, signal: "SIGTERM" });
+  }
   if (admitted === undefined) {
     return await runLocal(deps, input);
+  }
+  if ("stopped" in admitted) {
+    return await runLocal(endedByStop(deps, admitted), input);
   }
   const hasPeerSocketCapability = admitted.client.hasCapability(PIPE_PEER_SOCKET_CAPABILITY);
   const plan = withTranslatorArgs(admitted.plan, { options, hasPeerSocketCapability });

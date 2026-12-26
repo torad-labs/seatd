@@ -30,7 +30,7 @@ const POST_INIT_CONTROLS = [
   '{"type":"control_request","request_id":"flag-1","request":{"subtype":"apply_flag_settings","settings":{"effortLevel":"high"}}}',
   '{"type":"control_request","request_id":"mcp-1","request":{"subtype":"mcp_set_servers","sdkMcpServers":["ccd_turn"]}}',
   '{"type":"control_request","request_id":"think-1","request":{"subtype":"set_max_thinking_tokens","max_thinking_tokens":8192}}',
-  '{"type":"control_request","request_id":"cwd-1","request":{"subtype":"set_cwd","cwd":"/repo/sub"}}',
+  '{"type":"control_request","request_id":"off-1","request":{"subtype":"mcp_toggle","serverName":"docs","enabled":false}}',
 ] as const;
 
 function parseSentFrames(raw: string): Record<string, unknown>[] {
@@ -199,11 +199,11 @@ test("replays initialize and post-init control state with synthetic request_ids 
     const [first] = host.started;
     first?.say(OLD_INIT);
     host.send(`${POST_INIT_CONTROLS.join("\n")}\n`);
-    await until(() => first?.read?.join("").includes('"cwd-1"') === true, "post-init controls sent to first");
-    for (const id of ["rules", "flag-1", "mcp-1", "think-1", "cwd-1"]) {
+    await until(() => first?.read?.join("").includes('"off-1"') === true, "post-init controls sent to first");
+    for (const id of ["rules", "flag-1", "mcp-1", "think-1", "off-1"]) {
       first?.say(controlResponse(id));
     }
-    await until(() => desktop.seen().some((line) => line.includes("cwd-1")), "settings accepted");
+    await until(() => desktop.seen().some((line) => line.includes("off-1")), "settings accepted");
     host.send(`${SET_TRANSLATOR}\n`);
     await until(() => host.started.length === SECOND_LAUNCH, "swapped to translator");
     const [, translator] = host.started;

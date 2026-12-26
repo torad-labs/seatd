@@ -15,84 +15,60 @@ export const PASTE_CONFIRM_WINDOW_MS = 180_000;
  */
 export const DEFAULT_MAX_CLAIM_KEYS = 2048;
 
-/** How long the driver holds actuation when the frame shows a modal before giving up (15-fleet-commands.md §4.5). */
+/** How long a refused native message is offered again before it fails (15-fleet-commands.md §4.5). */
 export const MODAL_HOLD_WINDOW_MS = 20_000;
 
 /**
- * How long a row waits for its seat's program to draw the input box its harness profile names before it fails
- * with nothing pasted (15-fleet-commands.md §4.5). Claude Code takes a few seconds to draw it after it starts, more
- * on a busy machine.
+ * How long a row waits for a pipe seat's launcher that has stopped asking for input, or one that has yet to
+ * reconnect to a restarted daemon. Neither is sure to come back, so the row fails past it with nothing sent.
  */
 export const INPUT_WAIT_WINDOW_MS = 60_000;
 
-/** The reason a row fails when its seat's program never drew its input box: nothing was typed into the seat. */
-export const INPUT_NOT_SHOWN = "input box never shown: nothing pasted";
-
 /**
- * How long a row waits while its seat's input holds text before it fails with nothing pasted. Long enough for a
- * program that is slow to take the message before it, whose words are still in its input after their Enter, and for
- * someone to finish and send what they were typing; short enough that a sender learns of text that will not go by
- * itself while it still waits for a verdict.
+ * How long a row waits for text on the screen of a program whose profile names neither an input box nor a composer.
+ * Its whole screen is read as its input, so that text may never go. Text in a known input has no such limit.
  */
 export const DRAFT_WAIT_WINDOW_MS = 20_000;
 
-/**
- * The reason a row fails when its seat's input held text for the whole of that wait: a draft someone is writing, or
- * a message the program moved back to its input. Nothing was typed and that text is as it was found, so a resend is
- * safe once the input is empty.
+/*
+ * Reasons rows of earlier daemons failed with, which sent the seat nothing. A row now waits instead, and the stored
+ * rows keep their kind.
  */
 export const DRAFT_IN_INPUT = "draft in the input box: nothing pasted";
-
-/** The same when the screen carried no styles at all, so a dim next-prompt suggestion cannot be told from a draft. */
 export const UNSTYLED_INPUT_BOX =
   "text in the input box, but the screen has no styles so a suggestion and a draft look alike: nothing pasted";
-
-/** The same for a program that draws a composer and no box, where `submit-draft` cannot serve. */
 export const DRAFT_IN_COMPOSER = "draft in the composer: nothing pasted";
-
-/** The same when the screen carried no styles at all, so a dim placeholder cannot be told from a draft. */
 export const UNSTYLED_COMPOSER =
   "text in the composer, but the screen has no styles so a suggestion and a draft look alike: nothing pasted";
+export const INPUT_NOT_SHOWN = "input box never shown: nothing pasted";
+export const INPUT_HIDDEN = "input not drawn: nothing pasted";
 
 /**
- * The same for a program whose profile names neither: its whole screen is read as its input, so any text on it
- * holds a message back. No draft is known to be there, and the reason says what seatd could not tell.
+ * The reason a row fails when its seat's program names neither a box nor a composer: its whole screen is read as its
+ * input, so any text on it holds a message back. No draft is known to be there, and the reason says what seatd could
+ * not tell.
  */
 export const SCREEN_HOLDS_TEXT = "no input box known and the screen holds text: nothing pasted";
 
-/**
- * The reason for text found in what seatd reads as the seat's input; a kind not known is the box, the loop's default.
- * When `hasScreenStyles` is false, the screen carried no styles at all, so a dim suggestion or placeholder cannot be
- * told from typed text and the reason says so instead of reporting a draft.
- */
-export function draftReasonOf(
+/** Why a withdrawn message fails: nothing of it was sent, and whoever withdrew it meant it not to go. */
+export const WITHDRAWN = {
+  sender: "withdrawn by its sender: nothing was sent",
+  host: "withdrawn by the host: nothing was sent",
+} as const;
+
+/** What a row waits for when its seat's input holds text; a kind not known is the box, the loop's default. */
+export function draftWaitOf(
   input: InputKind | undefined,
-  options?: { readonly hasScreenStyles?: boolean | undefined },
-):
-  | typeof DRAFT_IN_INPUT
-  | typeof UNSTYLED_INPUT_BOX
-  | typeof DRAFT_IN_COMPOSER
-  | typeof UNSTYLED_COMPOSER
-  | typeof SCREEN_HOLDS_TEXT {
-  const isUnstyled = options?.hasScreenStyles === false;
+): "draft-in-input" | "draft-in-composer" | "screen-holds-text" {
   switch (input) {
     case "composer":
-      if (isUnstyled) {
-        return UNSTYLED_COMPOSER;
-      }
-      return DRAFT_IN_COMPOSER;
+      return "draft-in-composer";
     case "screen":
-      return SCREEN_HOLDS_TEXT;
+      return "screen-holds-text";
     default:
-      if (isUnstyled) {
-        return UNSTYLED_INPUT_BOX;
-      }
-      return DRAFT_IN_INPUT;
+      return "draft-in-input";
   }
 }
-
-/** The reason a row fails when its seat's input region was not drawn at its turn: nothing was typed into the seat. */
-export const INPUT_HIDDEN = "input not drawn: nothing pasted";
 
 /**
  * The name `deliveryStatus` gives a failure after which no key was sent to the seat, or null for every other reason,
@@ -100,8 +76,18 @@ export const INPUT_HIDDEN = "input not drawn: nothing pasted";
  */
 export function failureKindOf(
   reason: string | undefined,
-): "draft-in-input" | "draft-in-composer" | "screen-holds-text" | "input-hidden" | "input-not-shown" | null {
+):
+  | "draft-in-input"
+  | "draft-in-composer"
+  | "screen-holds-text"
+  | "input-hidden"
+  | "input-not-shown"
+  | "withdrawn"
+  | null {
   switch (reason) {
+    case WITHDRAWN.sender:
+    case WITHDRAWN.host:
+      return "withdrawn";
     case DRAFT_IN_INPUT:
     case UNSTYLED_INPUT_BOX:
       return "draft-in-input";

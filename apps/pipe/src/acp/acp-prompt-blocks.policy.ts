@@ -1,17 +1,39 @@
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
 import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
+import type { AttachedFile } from "./agy-connection.types.ts";
 
 /*
- * What a Desktop message says, as the text `agy` is given: its text, a plain-text document's text, an image as the
- * file it is kept in, and an attachment that cannot be passed as a note that says so.
+ * What a Desktop message says, as the text `agy` is given: its text, a plain-text document's text, any other attached
+ * file as the path it is kept at, a linked one as its link, and an attachment that is none of these as a note that
+ * says so.
  */
 
-/** A note in place of an attachment `agy` cannot be given, so neither it nor the person is left guessing. */
-function unsentNoteOf(what: string): JsonRecord {
-  return {
-    type: "text",
-    text: `\n[The user attached ${what} in Claude Desktop; this agent could not be given it. Ask for it as text if you need it.]\n`,
-  };
+/** Keeps a file where `agy` can read it, and answers with its path. */
+type SaveAttached = (file: AttachedFile) => string;
+
+const UNNAMED_FILE = "application/octet-stream";
+const UNNAMED_IMAGE = "image/png";
+
+/** Where the attachment is: the path its bytes are kept at, or the link it was given as; none when it has neither. */
+function placeOf(source: JsonRecord | undefined, mediaType: string, save: SaveAttached): string | undefined {
+  const kind = stringField(source, "type");
+  const base64 = stringField(source, "data");
+  if (kind === "base64" && base64 !== undefined) {
+    return save({ mediaType, base64 });
+  }
+  if (kind === "url") {
+    return stringField(source, "url");
+  }
+  return undefined;
+}
+
+/** An attachment as `agy` is told of it, so neither it nor the person is left guessing. */
+function attachedNoteOf(what: string, place: string | undefined): JsonRecord {
+  let said = `The user attached ${what}: ${place}`;
+  if (place === undefined) {
+    said = `The user attached ${what} in Claude Desktop; this agent could not be given it. Ask for it as text if you need it.`;
+  }
+  return { type: "text", text: `\n[${said}]\n` };
 }
 
 function titleOf(entry: JsonRecord): string {
@@ -22,29 +44,27 @@ function titleOf(entry: JsonRecord): string {
   return ` "${title}"`;
 }
 
-/** A Desktop `document` block: a plain-text document's text itself, any other kind as a note naming it. */
-function documentBlockOf(entry: JsonRecord): JsonRecord {
+/** A Desktop `document` block: a plain-text document's text itself, any other kind as where it is. */
+function documentBlockOf(entry: JsonRecord, save: SaveAttached): JsonRecord {
   const source = recordField(entry, "source");
   const text = stringField(source, "data");
   if (stringField(source, "type") === "text" && text !== undefined) {
     return { type: "text", text: `\n[Attached document${titleOf(entry)}]\n${text}\n` };
   }
-  const mediaType = stringField(source, "media_type") ?? "a file";
-  return unsentNoteOf(`a document${titleOf(entry)} (${mediaType})`);
+  const mediaType = stringField(source, "media_type");
+  const what = `a document${titleOf(entry)} (${mediaType ?? "a file"})`;
+  return attachedNoteOf(what, placeOf(source, mediaType ?? UNNAMED_FILE, save));
 }
 
-/** An image `agy` reads from a file: `save` keeps it in one and answers with its path. */
-function imageBlockOf(entry: JsonRecord, save: (image: JsonRecord) => string): JsonRecord {
+function imageBlockOf(entry: JsonRecord, save: SaveAttached): JsonRecord {
   const source = recordField(entry, "source");
-  const mimeType = stringField(source, "media_type") ?? "image/png";
-  const picture = stringField(source, "data");
-  if (picture === undefined) {
-    return unsentNoteOf(`an image (${stringField(source, "type") ?? mimeType})`);
-  }
-  return { type: "text", text: `\n[The user attached an image: ${save({ mimeType, data: picture })}]\n` };
+  return attachedNoteOf(
+    "an image",
+    placeOf(source, stringField(source, "media_type") ?? UNNAMED_IMAGE, save),
+  );
 }
 
-function promptBlockOf(entry: JsonRecord, save: (image: JsonRecord) => string): JsonRecord | undefined {
+function promptBlockOf(entry: JsonRecord, save: SaveAttached): JsonRecord | undefined {
   const kind = stringField(entry, "type");
   if (kind === "text") {
     return { type: "text", text: stringField(entry, "text") ?? "" };
@@ -53,16 +73,13 @@ function promptBlockOf(entry: JsonRecord, save: (image: JsonRecord) => string): 
     return imageBlockOf(entry, save);
   }
   if (kind === "document") {
-    return documentBlockOf(entry);
+    return documentBlockOf(entry, save);
   }
   return undefined;
 }
 
 /** Desktop's message content as text blocks for `agy`. */
-function promptBlocksOf(
-  content: JsonValue | undefined,
-  saveImage: (image: JsonRecord) => string,
-): JsonRecord[] {
+function promptBlocksOf(content: JsonValue | undefined, save: SaveAttached): JsonRecord[] {
   if (typeof content === "string") {
     return [{ type: "text", text: content }];
   }
@@ -71,7 +88,7 @@ function promptBlocksOf(
   }
   const blocks: JsonRecord[] = [];
   for (const entry of content.filter(isJsonRecord)) {
-    const block = promptBlockOf(entry, saveImage);
+    const block = promptBlockOf(entry, save);
     if (block !== undefined) {
       blocks.push(block);
     }

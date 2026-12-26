@@ -9,10 +9,12 @@ import {
 import { isInitializeControlLine } from "./pipe-model-switch.policy.ts";
 import { executeModelSwap } from "./pipe-model-switch-swap.service.ts";
 import type { SwitchState } from "./pipe-model-switch-swap.types.ts";
-import { askForDrain, behindSwap, finishSwapWait } from "./pipe-model-switch-wait.service.ts";
+import { afterDrain, askForDrain, behindSwap, finishSwapWait } from "./pipe-model-switch-wait.service.ts";
 import type { ControlDecision, SwapResult } from "./pipe-relay.types.ts";
 import type { PipeChild } from "./pipe-run.types.ts";
 import { prepareSwap } from "./pipe-session-learn.service.ts";
+import { clearQuestionOf } from "./pipe-switch-consent.policy.ts";
+import { askForWaiting, endConsent, giveWay, heldForWork } from "./pipe-switch-consent.service.ts";
 
 /*
  * A clear typed on a session that runs on a translator (32-pipe-seats.md section 2.1, `pipe-clear.policy.ts`). The
@@ -90,11 +92,16 @@ async function runClear(
 
 /** What becomes of a user message from Desktop: a typed clear on a translator is run here; the rest go on. */
 function decideTypedClear(state: SwitchState, line: string, hooks: ClearHooks): ControlDecision {
+  const clear = typedClearOf(line);
   const waiting = behindSwap(state, line);
   if (waiting !== undefined) {
+    if (clear === undefined) {
+      askForWaiting(state, "message");
+    } else {
+      askForWaiting(state, "change");
+    }
     return waiting;
   }
-  const clear = typedClearOf(line);
   if (clear === undefined || state.activeSwitch === undefined) {
     finishSwapWait(state, line);
     return "pass";
@@ -103,24 +110,24 @@ function decideTypedClear(state: SwitchState, line: string, hooks: ClearHooks): 
     state.deps.err("seatd-pipe: the conversation was not cleared: translator output is not relayed.");
     return "consume";
   }
+  giveWay(state, line);
+  const held = heldForWork(state, line, clearQuestionOf);
+  if (held !== undefined) {
+    // What the person types meanwhile is for the new conversation, so it waits behind the clear.
+    const done = state.waitingSwap?.done ?? Promise.withResolvers<void>();
+    state.waitingSwap = { line, reason: CLEAR_RUNS_FIRST, done };
+    return held;
+  }
   const drain = state.waitingSwap?.drain;
   if (drain === undefined) {
     return askForDrain(state, line, CLEAR_RUNS_FIRST, false);
   }
-  if (drain.boundary !== "drained") {
-    state.stdoutRelay.insertLine(
-      notClearedFrame(clear, {
-        oldId: state.sessionId ?? "",
-        uuid: crypto.randomUUID(),
-        reason:
-          "The conversation was not cleared: the running program did not confirm that its queued work finished.",
-      }),
-    );
-    finishSwapWait(state, line);
-    return "consume";
+  const waits = afterDrain(state, drain.boundary);
+  if (waits === undefined) {
+    endConsent(state, line);
+    return clearSwapOf(state, clear, hooks);
   }
-  state.openTurn?.confirmDrained();
-  return clearSwapOf(state, clear, hooks);
+  return waits;
 }
 
 /** The swap that runs a clear, and how the seat ends if it fails: cleared, if the fresh program took over first. */
@@ -128,6 +135,8 @@ function clearSwapOf(state: SwitchState, clear: TypedClear, hooks: ClearHooks): 
   let hasTakenOver = false;
   const onTakenOver = (): void => {
     hasTakenOver = true;
+    // Only now: a clear whose program could not be started goes back to the conversation it would have ended.
+    state.registration.conversationSince = state.registration.replacement;
   };
   return {
     prepare: () => prepareSwap(state),
@@ -163,7 +172,7 @@ function payOnInitialize(state: SwitchState, line: string): (() => void) | undef
 
 /** What seatd's sender is told of a line handed back while a clear waits. */
 const CLEAR_RUNS_FIRST: string =
-  "a /clear typed in the session runs first, once its running turn ends, and this would have gone to the conversation it clears; nothing of it was written, so send it again once the clear has run";
+  "a /clear typed in the session runs first, once what the session is running has ended, and this would have gone to the conversation it clears; nothing of it was written";
 
 export type { ClearEnding, ClearHooks };
 export { decideTypedClear, payOnInitialize };

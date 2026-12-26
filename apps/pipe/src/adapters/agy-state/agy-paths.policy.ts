@@ -9,6 +9,8 @@ const STORE_SILENT_NOTE = "antigravity-cli/cache/antigravity-keyring-unavailable
 const TRANSCRIPT_NAME = "transcript.jsonl";
 const FULL_TRANSCRIPT_NAME = "transcript_full.jsonl";
 const SESSION_ID = /^[A-Za-z0-9._-]+$/u;
+/** The task `agy` makes of a command it leaves running: its conversation, and the name its log bears. */
+const TASK = /^(?<conversation>[^/]+)\/(?<name>task-\d+)$/u;
 const SERVER_NAME = /^[A-Za-z0-9_-]+$/u;
 
 /** What `agy` reads to know its tools and skills, under the home folder. */
@@ -54,7 +56,7 @@ function isSessionId(id: string): boolean {
   return SESSION_ID.test(id) && id !== "." && id !== "..";
 }
 
-function generatedDirOf(id: string, name: "logs" | "messages"): string | undefined {
+function generatedDirOf(id: string, name: "logs" | "messages" | "tasks"): string | undefined {
   if (!isSessionId(id)) {
     return undefined;
   }
@@ -68,6 +70,16 @@ function logsDirOf(id: string): string | undefined {
 /** Where what tasks and subagents tell the conversation lies, a file each, with the list of those it has read. */
 function messagesDirOf(id: string): string | undefined {
   return generatedDirOf(id, "messages");
+}
+
+/** Where `agy` writes what the task printed: beside the transcript of its conversation (agy 1.6.2). */
+function taskLogOf(task: string): string | undefined {
+  const { conversation = "", name } = TASK.exec(task)?.groups ?? {};
+  const dir = generatedDirOf(conversation, "tasks");
+  if (dir === undefined) {
+    return undefined;
+  }
+  return `${dir}/${name}.log`;
 }
 
 function ruleRelativeOf(name: string): AgyRuleName | undefined {
@@ -103,4 +115,5 @@ export {
   SUMMARIES_DB,
   serverDirOf,
   TRANSCRIPT_NAME,
+  taskLogOf,
 };

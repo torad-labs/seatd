@@ -3,7 +3,7 @@
 import type { PipeTarget } from "#kernel/pipe-target.ts";
 
 /** How the launcher takes a line: it writes it, hands it on unconfirmed (and it arrives or not), or takes none. */
-type LauncherMode = "written" | "unconfirmed" | "unconfirmedLost" | "notTaken";
+type LauncherMode = "written" | "unconfirmed" | "unconfirmedLost" | "notTaken" | "handedBack" | "inputClosed";
 
 type Fact =
   | { readonly kind: "started" | "absorbed" | "dropped"; readonly uuid: string }

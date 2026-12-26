@@ -1,7 +1,7 @@
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
 import { inputComposerOf, inputKindOf } from "#features/harnesses/input-composer.policy.ts";
 import { isDialogHolding } from "#features/harnesses/pane-dialog.policy.ts";
-import type { SubmitPort } from "#features/messaging/submit.port.ts";
+import type { LauncherWait, SubmitPort } from "#features/messaging/submit.port.ts";
 import type { ScreenService } from "#features/screen/screen.service.ts";
 import type { SnapshotRow } from "#features/screen/screen.types.ts";
 import type { SeatService } from "#features/seats/seat.service.ts";
@@ -12,7 +12,7 @@ import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { InputKind } from "#kernel/input-box.ts";
 import { formatSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
-import { submitTo, takesPipeTurns } from "./pipe-turn-submit.ts";
+import { launcherWaitOf, submitTo, takesPipeTurns } from "./pipe-turn-submit.ts";
 
 /** The cells of a seat's frame, or none for a screen that cannot be read. */
 function cellsOf(screens: ScreenService, seat: SeatName): readonly SnapshotRow[] {
@@ -68,6 +68,8 @@ export function createMessagingSubmitBridge(deps: MessagingSubmitBridgeDeps): Su
     isShellSeat: (seat: SeatName): boolean => seats.isShellSeat(seat),
     isPipeSeat: (seat: SeatName): boolean => seats.isPipeSeat(seat),
     takesPipeTurns: (seat: SeatName): boolean => takesPipeTurns(deps, seat),
+    launcherWait: (seat: SeatName, session: EpisodeId | undefined): LauncherWait | undefined =>
+      launcherWaitOf(seats.pipes.inputs, seat, session),
     isModalHeld: (seat: SeatName): boolean => {
       const profile = deps.harnessOf(seat);
       if (profile === undefined) {

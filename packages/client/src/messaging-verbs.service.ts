@@ -1,3 +1,9 @@
+import {
+  readWithdrawMessageResult,
+  WITHDRAW_MESSAGE_CAPABILITY,
+  WITHDRAW_MESSAGE_VERB,
+  type WithdrawMessageResult,
+} from "@seatd/protocol/message-withdrawal";
 import type { Result } from "@seatd/protocol/protocol-result";
 import { SEAT_DONE_CAPABILITY } from "@seatd/protocol/verb-done";
 import type { DeliveryStatusResult, SendMessageResult } from "@seatd/protocol/verb-results-messaging";
@@ -12,7 +18,10 @@ import type { SeatdConnection } from "./seatd-connection.service.ts";
 import { argsOf } from "./verb-arguments.policy.ts";
 
 type Reply<Value> = Promise<Result<Value, ClientFailure>>;
-type MessagingVerbs = Pick<SeatdClient, "sendMessage" | "deliveryStatus" | "status" | "identify">;
+type MessagingVerbs = Pick<
+  SeatdClient,
+  "sendMessage" | "deliveryStatus" | "withdrawMessage" | "status" | "identify"
+>;
 
 /** The client's messaging verbs: a message, its delivery, a seat's status and who a token is. */
 export function messagingVerbsOf(connection: SeatdConnection): MessagingVerbs {
@@ -48,6 +57,15 @@ export function messagingVerbsOf(connection: SeatdConnection): MessagingVerbs {
       return connection.sendVerbReadBy("deliveryStatus", {
         args: argsOf({ messageId, ...change }),
         read: readDeliveryStatusResult,
+      });
+    },
+    withdrawMessage(messageId: string): Reply<WithdrawMessageResult> {
+      if (!connection.hello.capabilities.includes(WITHDRAW_MESSAGE_CAPABILITY)) {
+        return Promise.resolve({ ok: false, error: unadvertisedFailure(WITHDRAW_MESSAGE_CAPABILITY) });
+      }
+      return connection.sendVerbReadBy(WITHDRAW_MESSAGE_VERB, {
+        args: { messageId },
+        read: readWithdrawMessageResult,
       });
     },
     status(seat: string): Reply<StatusResult> {

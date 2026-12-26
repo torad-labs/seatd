@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test";
-import { ADOPTION_BOOM, ARGON, adoptingDeps, loseAgy, NEON, refusedWith } from "./_acp-adopt-helpers.ts";
+import {
+  ADOPTION_BOOM,
+  ARGON,
+  adoptingDeps,
+  loseAgy,
+  NEON,
+  refusedWith,
+  settingsSaying,
+} from "./_acp-adopt-helpers.ts";
 import {
   askedOf,
   letSessionRun,
@@ -201,7 +209,7 @@ test("a change whose open throws after adopting agy closes that agy, restores th
 
   expect(findControlReply(harness.emitted, "model-1")).toMatchObject(refusedWith(ADOPTION_BOOM));
   expect(wasClosedAtFailure).toBe(true);
-  expect(findControlReply(harness.emitted, "settings-1")).toMatchObject(refusedWith(ADOPTION_BOOM));
+  expect(findControlReply(harness.emitted, "settings-1")).toMatchObject(settingsSaying(NEON, ADOPTION_BOOM));
   expect(askedOf(second, "model")).toEqual(["gemini-4-argon"]);
   expect(askedOf(third, "model")).toEqual(["gemini-4-neon"]);
 });

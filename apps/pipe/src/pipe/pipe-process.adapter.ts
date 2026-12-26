@@ -206,8 +206,10 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
     ...(host.pathLease !== undefined && { pathLease: host.pathLease }),
     sessionIdOfPid: (pid: number) => bindings.sessionIdOfPid(env, pid),
     realPlaceOf,
-    hasTranscript: (sessionId: string, seatEnv?: Readonly<Record<string, string | undefined>>) =>
-      bindings.hasTranscript({ env: seatEnv ?? env, cwd, sessionId }),
+    hasTranscript: (
+      sessionId: string,
+      at: { readonly cwd: string; readonly env: Readonly<Record<string, string | undefined>> },
+    ) => bindings.hasTranscript({ ...at, sessionId }),
     releaseScope: (scope: string, seatEnv: Record<string, string>) =>
       releaseSystemdScope(scope, seatEnv, err),
     sleep: (ms: number) => Bun.sleep(ms),

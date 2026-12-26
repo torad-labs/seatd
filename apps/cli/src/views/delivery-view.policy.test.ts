@@ -30,6 +30,7 @@ const row: DeliveryStatusResult = {
   lastCheck: "no-new-match",
   route: "terminal",
   failureKind: "unknown",
+  waitsFor: "unknown",
 };
 
 function linesOf(delivery: DeliveryStatusResult): string[] {
@@ -85,6 +86,7 @@ test("off-ladder outcomes mark actuation only for unverifiable delivery and give
     ...failure,
     idempotencyKey: null,
     failureKind: null,
+    waitsFor: null,
     baselineBytes: null,
     failureReason: "draft in the input box: nothing pasted",
     lastCheck: null,
@@ -93,6 +95,7 @@ test("off-ladder outcomes mark actuation only for unverifiable delivery and give
     ...uncertain,
     idempotencyKey: null,
     failureKind: null,
+    waitsFor: null,
     baselineBytes: null,
     lastCheck: "transcript-unreadable",
     failureReason: null,

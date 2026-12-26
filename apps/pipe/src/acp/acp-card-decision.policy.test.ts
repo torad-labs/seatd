@@ -85,7 +85,6 @@ test("each refusal says in words what became of the approval", () => {
     [{ kind: "invalid" }, "Desktop returned an invalid approval."],
     [{ kind: "mismatched", what: "call" }, "Desktop answered a different tool call."],
     [{ kind: "mismatched", what: "input" }, "Desktop returned arguments that cannot be read."],
-    [{ kind: "expired" }, "Desktop approval timed out."],
     [{ kind: "cancelled", by: "typed-over" }, "Session approval cancelled by a new chat message."],
   ] as const) {
     expect(refusalWordsOf(outcome), JSON.stringify(outcome)).toBe(words);

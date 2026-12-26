@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { connectTo, startFleetDaemon } from "./_fake-daemon.ts";
+import { connectTo, startFleetDaemon, startRecordingDaemon } from "./_fake-daemon.ts";
 
 /** The fleet verbs for messages and a seat's status, against a daemon that speaks protocol 1 by hand. */
 
@@ -39,6 +39,7 @@ describe("a message queued", () => {
         lastCheck: undefined,
         route: "unknown",
         failureKind: "unknown",
+        waitsFor: "unknown",
       },
     });
 
@@ -53,6 +54,36 @@ describe("a message queued", () => {
     client.close();
     daemon.stop();
   });
+});
+
+test("a message is taken back only from a daemon that says it can", async () => {
+  const { daemon, seen } = startRecordingDaemon(
+    [{ ok: true, result: { messageId: "m-1", withdrawn: true } }],
+    {
+      ok: true,
+      result: {
+        authenticated: true,
+        protocolVersion: 1,
+        capabilities: ["message-withdrawal-v1"],
+        writeEnc: [],
+      },
+    },
+  );
+  const client = await connectTo(daemon);
+  expect(await client.withdrawMessage("m-1")).toEqual({ ok: true, value: { messageId: "m-1" } });
+  expect(seen).toEqual([{ verb: "withdrawMessage", args: { messageId: "m-1" } }]);
+  client.close();
+  daemon.stop();
+
+  const older = startFleetDaemon([]);
+  const before = await connectTo(older.daemon);
+  expect(await before.withdrawMessage("m-1")).toMatchObject({
+    ok: false,
+    error: { kind: "refused", reason: "daemon does not advertise message-withdrawal-v1" },
+  });
+  expect(older.seen).toEqual([]);
+  before.close();
+  older.daemon.stop();
 });
 
 const waiting = {

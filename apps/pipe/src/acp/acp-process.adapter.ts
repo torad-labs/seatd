@@ -46,6 +46,7 @@ import { createSessionRecordStore } from "./acp-session-record.adapter.ts";
 import { type AcpShutdownSignals, acpShutdownSignals } from "./acp-shutdown-signals.adapter.ts";
 import { createSkillCatalog } from "./acp-skills.adapter.ts";
 import { resolveFallbackClaudeVersion } from "./acp-version.adapter.ts";
+import { workFoldersOf } from "./acp-work-folders.adapter.ts";
 
 /*
  * Bun-native process adapter for `seatd-pipe --agy`: runs one `agy` session (`runAcpSession`) from `process.stdin` to
@@ -103,16 +104,20 @@ function ownMcpServersOfBridge(
   return readOwnMcpServers(agy, path);
 }
 
-/** The person's own Claude setup the bridge reads once at start: skills, the MCP share and settings hooks. */
+/** The person's own Claude setup: the MCP share and settings hooks, read once at start, skills and their folders. */
 async function ownSetupOf(
   options: AcpProcessOptions,
-  files: { readonly configDir: string | undefined; transcriptPathOf(sessionId: string): string | undefined },
-): Promise<Pick<AcpSessionDeps, "discoverSkills" | "mcpShare" | "hooks" | "hooksListing" | "startAgy">> {
+  files: ReturnType<typeof translatorFilesOf>,
+): Promise<
+  Pick<AcpSessionDeps, "workFolders" | "discoverSkills" | "mcpShare" | "hooks" | "hooksListing" | "startAgy">
+> {
   const { bridge, cwd, agy } = options;
   const { configDir, transcriptPathOf } = files;
   const resolve = (path: string): Promise<string | undefined> => agy.resolveOutside(path);
   const skillCatalog = createSkillCatalog({
-    cwd,
+    get cwd(): string {
+      return files.cwd;
+    },
     configDir,
     homeDir: Bun.env.HOME,
     pluginDir: Bun.env.CLAUDE_CODE_DESKTOP_SKILLS_PLUGIN_DIR,
@@ -120,6 +125,12 @@ async function ownSetupOf(
     realPathOf: resolve,
   });
   return {
+    workFolders: workFoldersOf({
+      home: Bun.env.HOME,
+      configDir,
+      moveSession: files.moveSession,
+      resolve,
+    }),
     discoverSkills: () => skillCatalog.load(),
     mcpShare: await readMcpShare({ path: bridge.mcpSharePath, log, resolve }),
     ...(await hookEdgesOf({
@@ -167,7 +178,9 @@ async function createAcpProcessDeps(options: AcpProcessOptions): Promise<AcpSess
     openSessionRecord: (): SessionRecordStore =>
       createSessionRecordStore({
         path: claudeSessionRecordPathOf(sessionsDir, process.pid),
-        cwd,
+        get cwd(): string {
+          return files.cwd;
+        },
         version: launch.version,
         hostSessionId: Bun.env.CLAUDE_CODE_HOST_SESSION_ID,
         canNamePeerSocket: canNamePeerSocket({ mode: bridge.peerSocket, env: Bun.env }),
@@ -192,7 +205,7 @@ async function createAcpProcessDeps(options: AcpProcessOptions): Promise<AcpSess
       retryPasswordStore: agy.retryPasswordStore,
       log,
     }),
-    ...agyEdgesOf({ cwd, agy, configDir, canSeeWrites: options.canSeeWrites === true }),
+    ...agyEdgesOf({ files, agy, configDir, canSeeWrites: options.canSeeWrites === true }),
   };
 }
 

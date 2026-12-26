@@ -5,8 +5,7 @@ import { look } from "./pipe-queue-look.service.ts";
 import { newMessage, restoreMessages } from "./pipe-queue-message.service.ts";
 import { refusal } from "./pipe-queue-session.service.ts";
 import type { PipeMessage, PipeQueueDeps, PipeState } from "./pipe-queue-state.service.ts";
-import { admissionTargetOf, waitsForFreshTarget } from "./pipe-queue-targets.policy.ts";
-import { sendOne, waitingOrder } from "./pipe-queue-write.service.ts";
+import { holdWaiting, newMessageTargetOf, sendOne, waitingOrder } from "./pipe-queue-write.service.ts";
 import { pending, status } from "./turn-queue-actions.service.ts";
 import { admitLine } from "./turn-queue-admission.service.ts";
 import { deliver, endOpenMessage } from "./turn-queue-answers.service.ts";
@@ -14,19 +13,28 @@ import { forgetOver } from "./turn-queue-rebuild.service.ts";
 import { acceptsRequest, type QueueRequest } from "./turn-queue-request.service.ts";
 import type { InboxFollower, StoredIdentity, TurnQueue } from "./turn-queue-state.service.ts";
 
-/** A launcher whose stdin closed before its first poll may still have a running program. */
+/** How long a launcher may take to its first poll before a message that waits for it says so. */
 const FIRST_POLL_WINDOW_MS = 10_000;
+
+/**
+ * Whether the seat's launcher can take no line now. It may ask again as long as the seat runs, so what waits is held,
+ * and says so once the launcher has been silent for longer than a start takes.
+ */
+function waitsForLauncher(state: PipeState): boolean {
+  const silence = state.session.launcherRefusal?.(state.seat);
+  if (silence === undefined) {
+    return state.session.isTargetPending?.(state.seat) === true;
+  }
+  if (state.clock.monotonicMs() >= state.launcherWaitUntil) {
+    holdWaiting(state, { reason: silence.failureKind, detail: silence.reason });
+  }
+  return true;
+}
 
 /** Writes every waiting message, one after another, those sent ahead first, until one cannot be handed over. */
 async function sendAll(state: PipeState): Promise<void> {
   const [next] = waitingOrder(state);
-  if (
-    next === undefined ||
-    state.isEnded ||
-    state.isCurrent?.() === false ||
-    waitsForFreshTarget(state) ||
-    (state.clock.monotonicMs() < state.launcherWaitUntil && state.session.isReady?.(state.seat) === false)
-  ) {
+  if (next === undefined || state.isEnded || state.isCurrent?.() === false || waitsForLauncher(state)) {
     return;
   }
   if (await sendOne(state, next)) {
@@ -92,7 +100,7 @@ function admit(
   request: Extract<InboxRequest, { kind: "message" }>,
   follower: InboxFollower,
 ): void {
-  const { target, targetGeneration } = admissionTargetOf(state);
+  const { target, targetGeneration } = newMessageTargetOf(state);
   const message = admitLine(
     state,
     { request, follower },

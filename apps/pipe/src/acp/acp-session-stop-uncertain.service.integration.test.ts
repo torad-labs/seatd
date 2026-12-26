@@ -26,8 +26,8 @@ const SETTLE_MS = 300;
 /** Long enough that what `agy` reports once the command is gone comes before the row would be retired unreported. */
 const AGY_FIRST_MS = 5000;
 const UNCERTAIN =
-  "stop_task: it is not known whether SIGTERM was sent to this command before, so nothing was sent now; " +
-  "the command stays listed until it ends, and seatd-pipe does not force it";
+  "stop_task: it is not known whether this command was asked to end before, so nothing was sent now; " +
+  "press Stop again to choose what happens to it";
 
 /** The rows listed to Desktop in the frame written right after `reply`; none when that frame is no list. */
 function listedAfter(

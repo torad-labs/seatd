@@ -4,7 +4,7 @@ import { formatSeatId } from "#kernel/seat-id.ts";
 import type { SeatInputGate } from "#kernel/seat-input-gate.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import type { DeliveryRepository } from "./delivery.repository.ts";
-import type { StoredDelivery } from "./delivery.types.ts";
+import type { StoredDelivery, WaitReason } from "./delivery.types.ts";
 import type { MessageChannel } from "./message-channel.port.ts";
 import type { SubmitPort } from "./submit.port.ts";
 import type { TranscriptPort } from "./transcript.port.ts";
@@ -27,6 +27,34 @@ function isCurrentRecipient(
   }
   const address = parseSeatName(formatSeatId(recipientEpisode));
   return address.ok && address.value !== recipient && seats.seatOf?.(address.value) === recipient;
+}
+
+interface Wait {
+  readonly reason: WaitReason;
+  readonly since: number;
+}
+
+/** Notes that the row waits for `reason`, and answers how long it has waited for that alone. */
+function waitFor(
+  state: Pick<MessagingState, "clock" | "waits">,
+  row: StoredDelivery,
+  reason: WaitReason,
+): number {
+  const now = state.clock.now();
+  const standing = state.waits.get(row.messageId);
+  if (standing?.reason === reason) {
+    return now - standing.since;
+  }
+  state.waits.set(row.messageId, { reason, since: now });
+  return 0;
+}
+
+/** What a row that was not sent yet waits for; undefined for one that waits its turn, was sent or is settled. */
+function waitReasonOf(state: Pick<MessagingState, "waits">, row: StoredDelivery): WaitReason | undefined {
+  if (row.state !== "queued" && row.state !== "actuating") {
+    return undefined;
+  }
+  return state.waits.get(row.messageId)?.reason ?? row.holdReason;
 }
 
 /** The text of one transcript the claim cache answers for: the file and the normalized message in it. */
@@ -64,20 +92,10 @@ export interface MessagingState {
    */
   readonly baselinePaths: Map<string, string>;
   /**
-   * When this daemon first found each waiting row's seat without its input box. Memory only: a restart gives the
-   * row a new wait, and nothing was typed while it waited.
+   * What each row that could not be sent yet waits for, and since when. Memory only: a restarted daemon's first look
+   * finds it again, and nothing was typed while the row waited.
    */
-  readonly inputWaitSince: Map<string, number>;
-  /**
-   * When this daemon first found each waiting row's seat with text in its input. Memory only, as the wait for the
-   * input box is: a restart gives the row a new wait, and nothing was typed while it waited.
-   */
-  readonly draftWaitSince: Map<string, number>;
-  /**
-   * The held rows whose frame this daemon has seen clear of modals since their hold was stamped. A modal that shows
-   * again holds such a row anew, from then. Memory only: after a restart a stamped hold times the next modal.
-   */
-  readonly clearSinceHold: Set<string>;
+  readonly waits: Map<string, Wait>;
 }
 
 /**
@@ -113,4 +131,4 @@ export function createClaimStore(repository: DeliveryRepository, maxClaimKeys: n
   return { takenOrdinals };
 }
 
-export { isCurrentRecipient };
+export { isCurrentRecipient, waitFor, waitReasonOf };

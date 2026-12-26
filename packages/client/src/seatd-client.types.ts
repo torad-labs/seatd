@@ -321,6 +321,8 @@ export interface SeatdClient
     messageId: string,
     change?: { afterState: string; timeoutMs: number },
   ): Promise<Result<DeliveryStatusResult, ClientFailure>>;
+  /** Takes back a message nothing was sent of, as its sender or the host. Refused, saying why, for any other. */
+  withdrawMessage(messageId: string): Promise<Result<{ readonly messageId: string }, ClientFailure>>;
   status(seat: string): Promise<Result<StatusResult, ClientFailure>>;
   /**
    * Which live seat a token names, behind `token-identify`. The host, a configured role and a seat

@@ -1,32 +1,204 @@
-import { describe, expect, test } from "bun:test";
-import { cooperative, rig } from "#features/submit/_submit-world.ts";
+import { expect, test } from "bun:test";
+import type { VerbReply } from "@seatd/protocol/verb-reply.types";
+import { builtInProfileOf } from "#features/harnesses/configured-profile.policy.ts";
+import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
+import { PIPE_HOLD_MS } from "#features/seats/seat-pipe-input.service.ts";
+import type { PipeAsk } from "#features/seats/seat-pipe-input.types.ts";
+import { PIPE_FIRST_TARGET_WAIT_MS } from "#features/seats/seat-pipe-input-targets.service.ts";
 import { submitVerbs } from "#features/submit/submit-verbs.handler.ts";
-import { started } from "./_pipe-seat-world.ts";
-import { createSeatWorld } from "./_seat-world.ts";
+import { SEAT, started } from "./_pipe-seat-world.ts";
+import { createSeatWorld, type SeatWorld } from "./_seat-world.ts";
+import { createServerSubmit } from "./pipe-turn-submit.ts";
+import { createSeatSubmit } from "./seat-bridges.ts";
 
 /*
- * A pipe seat's input belongs to the program that started it (32-pipe-seats.md), so `submit`, which types into a
- * terminal, is refused for it. The verb runs over the real seat service, which knows which seats are pipe seats.
+ * `submit` on a pipe seat (32-pipe-seats.md): the seat has no screen to type into, so its launcher is handed the turn
+ * as the line its program reads as a person's own, as `send-message` hands one. The verb runs over the real seat
+ * service and its pipe inputs; the launcher's asks and the clock are the test's.
  */
 
-const DESK = "desk-1";
+const LIMITS = { maxAttempts: 3, waitMs: 10, pollMs: 1 };
+const WORDS = "ship it";
+const CLAUDE = builtInProfileOf("claude");
+const SETTLE_TURNS = 20;
+/** Far below the 5 s a quiesce waits for the calls that run. */
+const ENDS_WITHIN_MS = 500;
 
-describe("submit on a pipe seat", () => {
-  test("is refused, naming a pipe seat, and the closed loop is never started", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    await started(world);
-    const typing = rig({ tui: cooperative });
-    const verbs = submitVerbs({ seats: world.seats, submit: typing.service });
+/** Lets the promises able to run take their turn, so a wait sets its timer before the clock moves. */
+async function settle(): Promise<void> {
+  for (let turn = 0; turn < SETTLE_TURNS; turn += 1) {
+    await Promise.resolve();
+  }
+}
 
-    const reply = await verbs.submit.run({
-      principal: { kind: "host" },
-      args: { seat: DESK, text: "hello" },
-      connectionLost: new AbortController().signal,
-    });
+interface Rig {
+  readonly world: SeatWorld;
+  submit(): Promise<VerbReply>;
+  /** The launcher begins to replace the seat's program, or gives the replacement up. */
+  replacing(isBeginning: boolean): void;
+  asks(
+    sent: Pick<PipeAsk, "written" | "unwritten" | "unwrittenReason">,
+  ): ReturnType<SeatWorld["seats"]["pipes"]["inputs"]["take"]>;
+}
 
-    expect(reply).toMatchObject({
-      kind: "refused",
-      failure: { code: "BACKEND_DENIED", reason: expect.stringContaining("is a pipe seat") },
-    });
+type Ack = Pick<PipeAsk, "written" | "unwritten" | "unwrittenReason">;
+
+async function rigged(profile: HarnessProfile = CLAUDE): Promise<Rig> {
+  const world = createSeatWorld({ isCapping: true });
+  const { plan } = await started(world);
+  const { seats, screens, seatInput, clock } = world;
+  const harnessOf = (): HarnessProfile => profile;
+  const submit = createSeatSubmit({ seats, screens, seatInput, harnessOf, clock, limits: LIMITS });
+  const verbs = submitVerbs({
+    seats,
+    submit: createServerSubmit({ seats, submit, seatInput, harnessOf }, clock),
+  });
+  return {
+    world,
+    submit: () =>
+      verbs.submit.run({
+        principal: { kind: "host" },
+        args: { seat: SEAT, text: WORDS },
+        connectionLost: new AbortController().signal,
+      }),
+    replacing: (isBeginning: boolean): void => {
+      if (isBeginning) {
+        seats.pipes.inputs.beganReplacing(SEAT, plan.token, {});
+      } else {
+        seats.pipes.inputs.clearedReplacing(SEAT, plan.token);
+      }
+    },
+    asks: (sent: Ack): ReturnType<Rig["asks"]> =>
+      seats.pipes.inputs.take(SEAT, { token: plan.token, ...sent }),
+  };
+}
+
+/** The turn the launcher's next ask is handed, and the id it is acknowledged by. */
+async function handedTurn(rig: Rig): Promise<{ readonly id: string; readonly line: string }> {
+  const taken = await rig.asks({ written: undefined });
+  if (!taken.ok || taken.value === undefined) {
+    throw new Error("the launcher was handed no line");
+  }
+  return taken.value;
+}
+
+test("a turn submitted before the launcher asks waits for it, goes in once, and is answered submitted", async () => {
+  const rig = await rigged();
+  const submitting = rig.submit();
+  await settle();
+  rig.world.clock.advance(PIPE_FIRST_TARGET_WAIT_MS - 1);
+  const { id, line } = await handedTurn(rig);
+  expect(JSON.parse(line)).toMatchObject({ type: "user", message: { content: WORDS } });
+  void rig.asks({ written: id }).catch(reportError);
+  expect(await submitting).toMatchObject({ kind: "reply", result: { submitted: true, attempts: 1 } });
+});
+
+/** Something that has the launcher busy as a turn is submitted: what begins it, and what ends it. */
+const BUSY: Readonly<Record<string, (rig: Rig) => Promise<{ submitting: Promise<VerbReply>; end(): void }>>> =
+  {
+    "another line in its slot": async (rig: Rig) => {
+      const { inputs } = rig.world.seats.pipes;
+      const handing = handedTurn(rig);
+      const other = inputs.offer(SEAT, "{}", { session: inputs.sessionOf(SEAT) });
+      const { id } = await handing;
+      const submitting = rig.submit();
+      await settle();
+      return {
+        submitting,
+        end: (): void => {
+          void rig.asks({ written: id }).catch(reportError);
+          void other.catch(reportError);
+        },
+      };
+    },
+    "a program being replaced": async (rig: Rig) => {
+      const asked = rig.asks({ written: undefined });
+      rig.replacing(true);
+      await asked;
+      const submitting = rig.submit();
+      await settle();
+      return { submitting, end: (): void => rig.replacing(false) };
+    },
+    "the turn handed back once": async (rig: Rig) => {
+      const handing = handedTurn(rig);
+      const submitting = rig.submit();
+      const { id: unwritten } = await handing;
+      return {
+        submitting,
+        end: (): void => {
+          const unwrittenReason = "the session is switching models";
+          void rig.asks({ written: undefined, unwritten, unwrittenReason }).catch(reportError);
+        },
+      };
+    },
+  };
+
+test("a turn that waits for its launcher is refused at the quiesce, saying nothing was sent", async () => {
+  for (const isReplacing of [false, true]) {
+    const rig = await rigged();
+    if (isReplacing) {
+      const asked = rig.asks({ written: undefined });
+      rig.replacing(true);
+      await asked;
+    }
+    const submitting = rig.submit();
+    await settle();
+    rig.world.seats.endWaits();
+    await settle();
+    rig.world.clock.advance(ENDS_WITHIN_MS);
+    const answer = await submitting;
+    expect(answer.kind === "refused" && answer.failure.reason, String(isReplacing)).toContain(
+      "nothing was sent",
+    );
+  }
+});
+
+test("a turn submitted while its launcher is busy is offered again, and goes in once the launcher is free", async () => {
+  for (const [why, begin] of Object.entries(BUSY)) {
+    const rig = await rigged();
+    const { submitting, end } = await begin(rig);
+    end();
+    await settle();
+    const handing = handedTurn(rig);
+    rig.world.clock.advance(PIPE_HOLD_MS - 1);
+    const { id, line } = await handing;
+    expect(JSON.parse(line), why).toMatchObject({ message: { content: WORDS } });
+    void rig.asks({ written: id }).catch(reportError);
+    expect(await submitting, why).toMatchObject({ kind: "reply", result: { submitted: true } });
+  }
+});
+
+test("a turn no launcher took is refused with nothing sent, naming the way that waits", async () => {
+  const silent = await rigged();
+  const unasked = silent.submit();
+  await settle();
+  silent.world.clock.advance(PIPE_FIRST_TARGET_WAIT_MS);
+
+  const busy = await rigged();
+  const handedBack = busy.submit();
+  await settle();
+  busy.world.clock.advance(PIPE_FIRST_TARGET_WAIT_MS - 1);
+  const { id: unwritten } = await handedTurn(busy);
+  busy.world.clock.advance(1);
+  await busy.asks({ written: undefined, unwritten, unwrittenReason: "the session is switching models" });
+
+  for (const [reply, why] of [
+    [await unasked, "never asked for input"],
+    [await handedBack, "switching models"],
+  ] as const) {
+    expect(reply, why).toMatchObject({ kind: "refused", failure: { code: "BACKEND_DENIED" } });
+    const reason = reply.kind === "refused" && reply.failure.reason;
+    expect(reason, why).toContain(why);
+    expect(reason, why).toContain("nothing was sent, and send-message queues a turn");
+  }
+});
+
+test("a program whose profile names no line for a turn is refused one", async () => {
+  const rig = await rigged({ ...CLAUDE, pipeTurn: undefined });
+  const submitting = rig.submit();
+  void rig.asks({ written: undefined }).catch(reportError);
+  expect(await submitting).toMatchObject({
+    kind: "refused",
+    failure: { reason: expect.stringContaining("names no pipeTurn") },
   });
 });

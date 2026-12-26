@@ -166,10 +166,13 @@ function routeOf(
 }
 
 /**
- * One outbox row as JSON (§4.1): the columns by their wire names, an unset column as `null`, then the two facts a
+ * One outbox row as JSON (§4.1): the columns by their wire names, an unset column as `null`, then the facts a
  * caller needs to say what the row means without reading the reason's words.
  */
-function deliveryRowOf(row: StoredDelivery, seats: MessagingVerbPorts["seats"]): JsonObject {
+function deliveryRowOf(
+  row: StoredDelivery,
+  { seats, messaging }: Pick<MessagingVerbPorts, "seats" | "messaging">,
+): JsonObject {
   return {
     messageId: row.messageId,
     sender: row.sender,
@@ -188,6 +191,8 @@ function deliveryRowOf(row: StoredDelivery, seats: MessagingVerbPorts["seats"]):
     lastCheck: row.lastCheck ?? null,
     route: routeOf(row, seats),
     failureKind: row.failureKind ?? failureKindOf(row.failureReason),
+    // What a row not sent yet waits for; null for one that waits its turn, was sent or is settled.
+    waitsFor: messaging.waitReasonOf(row) ?? null,
   };
 }
 
@@ -263,7 +268,7 @@ async function runDeliveryStatus(
     }
     return Promise.resolve({ kind: "refused", failure: unknownMessageFailure() });
   }
-  return Promise.resolve({ kind: "reply", result: deliveryRowOf(row, context.features.seats) });
+  return Promise.resolve({ kind: "reply", result: deliveryRowOf(row, context.features) });
 }
 
 export { type ManagedMessage, sizeRefusalOf };
@@ -286,7 +291,10 @@ export function unknownMessageFailure(): WireFailure {
  */
 export interface MessagingVerbPorts {
   managedMessage?(input: ManagedMessage): Promise<ParseResult<JsonObject>> | undefined;
-  readonly messaging: Pick<MessagingService, "sendMessage" | "deliveryStatus" | "waitDelivery">;
+  readonly messaging: Pick<
+    MessagingService,
+    "sendMessage" | "deliveryStatus" | "waitDelivery" | "waitReasonOf"
+  >;
   readonly knownSeats: { isKnown(seat: SeatName): boolean };
   readonly seats: {
     seatOf(name: SeatName): SeatName;

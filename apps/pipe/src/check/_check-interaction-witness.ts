@@ -70,14 +70,14 @@ function answeredTurn(
 /** Desktop's result for `uuid` (none for a turn no message opened), as the bridge writes it. */
 function desktopResult(
   at: number,
-  result: { readonly uuid: string | undefined; readonly isError?: boolean },
+  result: { readonly uuid: string | undefined; readonly isError?: boolean; readonly said?: string },
 ): Observation {
   const record: JsonRecord = wireObject([
     ["type", "result"],
     ["subtype", "success"],
     ["user_message_uuid", result.uuid],
     ["is_error", result.isError === true],
-    ["result", ""],
+    ["result", result.said ?? ""],
   ]);
   return { at, source: "desktopOut", record };
 }

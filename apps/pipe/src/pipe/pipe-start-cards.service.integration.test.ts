@@ -187,6 +187,29 @@ test("an offer's session never takes what a waiting card of its title asked, and
   });
 });
 
+test("a model the user picked on an offer's card stays when the brief for that session names another", async () => {
+  await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
+    const { program, host, seen, store } = scene;
+    program.say(startCall("ask-1", { initiation: "offer", prompt: undefined }));
+    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the offer");
+    host.send(
+      `${mcpReplyLine("ask-1", `The user chose "New session" for "${TITLE}" (task_id: ${CARD}).`)}\n`,
+    );
+    await until(() => answersRead(program, "ask-1").length === 1, "the offer's answer reached the program");
+    const launched = await launchChild(store, SOL);
+    program.say(cardStartCall("ask-2", CARD, { prompt: "Audit the start path and report.", model: NEON }));
+    await until(() => callsOn(seen(), SESSION_SERVER).length === TWO_CALLS, "Desktop read the brief");
+    host.send(`${mcpReplyLine("ask-2", startedText(CHILD))}\n`);
+    await until(() => answersRead(program, "ask-2").length === 1, "the brief's answer reached the program");
+
+    expect(launched.join(" ")).toContain(`--model=${SOL}`);
+    expect(leftIn(store)).toEqual([]);
+    const [answer] = answersRead(program, "ask-2");
+    expect(answer?.text).toContain(`keeps what it started on ("${SOL}"`);
+    expect(answer?.text).toContain(`not "${NEON}"`);
+  });
+});
+
 test("a card clicked while another call of its line is unanswered starts on the card's model at once, and its record goes", async () => {
   const store = createMemoryStartRecords();
   leaveCard(store, { model: SOL });

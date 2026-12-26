@@ -209,7 +209,12 @@ class Entities {
       return undefined;
     }
     const line = framed({ jsonrpc: "2.0", id: card.wire, result });
-    this.settle(card, { ...credentials, outcome });
+    if (name === "question" && payload.decision === "deny") {
+      // Nobody answers a question they decline.
+      this.settle(card, { outcome: "withdrawn" });
+    } else {
+      this.settle(card, { ...credentials, outcome });
+    }
     return line;
   }
   retire(): void {

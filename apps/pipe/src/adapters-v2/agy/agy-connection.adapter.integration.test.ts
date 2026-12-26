@@ -48,7 +48,6 @@ async function connectedTo(script: string): Promise<AgyConnection> {
   }
   const connection = createAgyConnection({
     binary,
-    cwd: root,
     env,
     folders: [],
     witness,
@@ -84,6 +83,35 @@ test("an agy that ends without a word is not said to have written what the one b
   connection.configure({ model: "gemini-4-argon" });
   expect(await connection.prompt(PROMPT)).toMatchObject({ kind: "ended" });
   expect(connection.lastWords()).toBe("");
+});
+
+test("a file the person attached is kept as its kind says, and a kind that would name another place is not used", async () => {
+  const connection = await connectedTo(READY);
+  const base64 = new TextEncoder().encode("%PDF").toBase64();
+  for (const [mediaType, ending] of [
+    ["application/pdf", "pdf"],
+    ["image/svg+xml", "svg"],
+    ["text/../../../etc/passwd", "bin"],
+    ["", "bin"],
+  ] as const) {
+    const path = connection.saveAttached({ mediaType, base64 });
+    expect(path.slice(0, path.lastIndexOf("/")), mediaType).toBe(connection.attached);
+    expect(path, mediaType).toEndWith(`.${ending}`);
+    expect(await Bun.file(path).text(), mediaType).toBe("%PDF");
+  }
+});
+
+test("the models agy serves are asked for once, and anew for a caller that wants those it serves now", async () => {
+  const { root, binary } = await agyThat(`echo asked >> "$0.log"; echo 'gemini-4-neon'`);
+  const { retryPasswordStore } = createTranslatorAgyState(root);
+  const env = runtimeEnvOf(root);
+  const read = agyRosterReader({ binary, env, children, retryPasswordStore, log: (): void => undefined });
+  const asked = async (): Promise<number> =>
+    (await Bun.file(`${binary}.log`).text()).trim().split("\n").length;
+  await Promise.allSettled([read(), read()]);
+  const before = await asked();
+  await Promise.allSettled([read({ isFresh: true })]);
+  expect(await asked()).toBe(before + 1);
 });
 
 test("an agy killed as it lists its models is said to have been killed", async () => {

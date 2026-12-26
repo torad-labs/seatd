@@ -126,7 +126,8 @@ async function runSpawn(context: SeatContext, args: SpawnArguments): Promise<Ver
   if (!request.ok) {
     return request.reply;
   }
-  const spawned = await context.features.seats.spawn(request.value);
+  const { connectionLost } = context;
+  const spawned = await context.features.seats.spawn(request.value, { connectionLost });
   if (!spawned.ok) {
     return { kind: "refused", failure: spawnFailureOf(spawned.error) };
   }

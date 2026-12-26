@@ -27,7 +27,7 @@ const EXCEPTIONS: readonly Exception[] = [
       'first. It is queued as a message sent at priority "now" is: ahead of the messages still waiting, never past ' +
       "a mode change it waits for or a message a Stop reached, and the work agy is doing is stopped for it. A line " +
       'Desktop sends at priority "now" goes ahead the same way.',
-    cite: "handleSendNowControl, enqueuePriorityNow, sendNowBarrierOf",
+    cite: "sendNow, enqueuePriorityNow, sendNowBarrierOf",
     holdsFor: isSentNowAhead,
     minimal: [
       { kind: "user" },

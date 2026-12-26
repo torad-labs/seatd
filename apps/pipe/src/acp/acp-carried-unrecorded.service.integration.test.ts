@@ -32,7 +32,8 @@ afterAll(endOwned);
 const SETTLE_MS = 400;
 const UNVERIFIED = {
   subtype: "error",
-  error: "stop_task: seatd-pipe could not verify which processes are this command's, so nothing was stopped",
+  error:
+    "stop_task: seatd-pipe could not verify which processes are this command's, so nothing was stopped; press Stop again to choose what happens to it",
 };
 const UNKNOWN = "State unknown: it could not be verified whether this command still runs.";
 

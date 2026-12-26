@@ -32,7 +32,9 @@ export function isErrorCode(value: unknown): value is ErrorCode {
  * `spawnAdmissionClosed` is a launch a stopping daemon refuses, which passes the same way. `idleTimeout` is what the
  * daemon says before it closes a connection nothing came over for too long; a verb sent just then hears it as its
  * answer, was never run, and may be asked again on a new connection. `seatKilled` is in the reason a pipe seat's
- * program is refused by once the seat was killed: its launcher ends rather than start another.
+ * program is refused by once the seat was killed: its launcher ends rather than start another. `stoppedWhileWaiting` is
+ * in the reason a launch is refused by when a stop came while it waited for the seat before it: its launcher starts
+ * nothing, with a seat or without.
  */
 export const REFUSAL_REASON = {
   quiesced: "server is quiesced — not accepting new frames",
@@ -40,4 +42,5 @@ export const REFUSAL_REASON = {
   spawnAdmissionClosed: "spawn admission is closed",
   idleTimeout: "authenticated idle timeout",
   seatKilled: "the seat was killed",
+  stoppedWhileWaiting: "was stopped while this start waited for the seat before it to end",
 } as const;

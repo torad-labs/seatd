@@ -1,11 +1,6 @@
 import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
-import {
-  DRAFT_IN_INPUT,
-  DRAFT_WAIT_WINDOW_MS,
-  SCREEN_HOLDS_TEXT,
-  UNSTYLED_INPUT_BOX,
-} from "#features/messaging/delivery.policy.ts";
-import { awaitDelivery, awaitSeatGone } from "./_awaits.ts";
+import { DRAFT_WAIT_WINDOW_MS, SCREEN_HOLDS_TEXT } from "#features/messaging/delivery.policy.ts";
+import { awaitDelivery, awaitHold, awaitSeatGone } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
 import {
   type BootedDaemon,
@@ -37,6 +32,8 @@ const PLACEHOLDER = 'Try "edit <filepath> to..."';
 const FIRST_SIM_PID = 940_000_000;
 const TERMINAL_STATES = ["confirmed", "unverifiable", "failed"];
 const DELIVERY_TEST_TIMEOUT_MS = 60_000;
+/** Longer than any window a message to a seat fails after. */
+const PAST_EVERY_WINDOW_MS: number = 10 * DRAFT_WAIT_WINDOW_MS;
 
 interface SubmitOutcome {
   readonly isSubmitted: boolean;
@@ -142,7 +139,7 @@ describe("submit reads the input box of the harness a seat runs", () => {
 
 describe("messaging holds a paste for the dialogs of the harness a seat runs", () => {
   test(
-    "a codex seat showing a trust dialog is never pasted into, and the message gives up held",
+    "a codex seat showing a trust dialog is never pasted into, and the message waits and says so",
     async () => {
       const home = await homeWithAgents();
       const { daemon, recording } = await bootPlaying(home, { screens: [TRUST_DIALOG] });
@@ -153,10 +150,11 @@ describe("messaging holds a paste for the dialogs of the harness a seat runs", (
       const beforeMessage = recording.typedInto("codex-a").slice();
 
       const queued = unwrap(await daemon.host.sendMessage({ seat: "codex-a", text: "hello" }));
-      const ended = await awaitDelivery(daemon, queued.messageId, { states: TERMINAL_STATES });
+      await awaitHold(daemon, queued.messageId, { waitsFor: "modal-held" });
+      daemon.root.clock.advance(PAST_EVERY_WINDOW_MS);
+      const waiting = await awaitHold(daemon, queued.messageId, { waitsFor: "modal-held" });
 
-      expect(ended.state).toBe("failed");
-      expect(ended.failureReason).toBe("modal-held");
+      expect(TERMINAL_STATES).not.toContain(waiting.state);
       expect(recording.typedInto("codex-a")).toEqual(beforeMessage);
     },
     DELIVERY_TEST_TIMEOUT_MS,
@@ -189,7 +187,7 @@ describe("messaging holds a paste for the dialogs of the harness a seat runs", (
 
 describe("a message to a claude seat whose input box holds text", () => {
   test(
-    "on an unstyled screen, reports that a suggestion and a draft look alike and sends no key",
+    "on an unstyled screen, waits on what may be a suggestion or a draft and sends no key",
     async () => {
       const home = await homeWithAgents();
       const { daemon, recording } = await bootPlaying(home, {
@@ -201,20 +199,19 @@ describe("a message to a claude seat whose input box holds text", () => {
       const beforeMessage = recording.typedInto("claude-a").slice();
 
       const queued = unwrap(await daemon.host.sendMessage({ seat: "claude-a", text: "hello" }));
-      const ended = await awaitDelivery(daemon, queued.messageId, { states: TERMINAL_STATES });
+      await awaitHold(daemon, queued.messageId, { waitsFor: "draft-in-input" });
+      daemon.root.clock.advance(PAST_EVERY_WINDOW_MS);
+      const waiting = await awaitHold(daemon, queued.messageId, { waitsFor: "draft-in-input" });
 
-      expect(ended.state).toBe("failed");
-      expect(ended.failureReason).toBe(UNSTYLED_INPUT_BOX);
-      expect(ended.failureKind).toBe("draft-in-input");
-      expect(ended.route).toBe("terminal");
-      expect(ended.updatedAt - ended.enqueuedAt).toBeGreaterThanOrEqual(DRAFT_WAIT_WINDOW_MS);
+      expect(TERMINAL_STATES).not.toContain(waiting.state);
+      expect(waiting.route).toBe("terminal");
       expect(recording.typedInto("claude-a")).toEqual(beforeMessage);
     },
     DELIVERY_TEST_TIMEOUT_MS,
   );
 
   test(
-    "on a styled screen, waits on the draft in the box and fails as a draft in the input, with no key sent to the seat",
+    "on a styled screen, waits on the draft in the box, with no key sent to the seat",
     async () => {
       const home = await homeWithAgents();
       const { daemon, recording } = await bootPlaying(home, {
@@ -226,13 +223,12 @@ describe("a message to a claude seat whose input box holds text", () => {
       const beforeMessage = recording.typedInto("claude-a").slice();
 
       const queued = unwrap(await daemon.host.sendMessage({ seat: "claude-a", text: "hello" }));
-      const ended = await awaitDelivery(daemon, queued.messageId, { states: TERMINAL_STATES });
+      await awaitHold(daemon, queued.messageId, { waitsFor: "draft-in-input" });
+      daemon.root.clock.advance(PAST_EVERY_WINDOW_MS);
+      const waiting = await awaitHold(daemon, queued.messageId, { waitsFor: "draft-in-input" });
 
-      expect(ended.state).toBe("failed");
-      expect(ended.failureReason).toBe(DRAFT_IN_INPUT);
-      expect(ended.failureKind).toBe("draft-in-input");
-      expect(ended.route).toBe("terminal");
-      expect(ended.updatedAt - ended.enqueuedAt).toBeGreaterThanOrEqual(DRAFT_WAIT_WINDOW_MS);
+      expect(TERMINAL_STATES).not.toContain(waiting.state);
+      expect(waiting.route).toBe("terminal");
       expect(recording.typedInto("claude-a")).toEqual(beforeMessage);
     },
     DELIVERY_TEST_TIMEOUT_MS,

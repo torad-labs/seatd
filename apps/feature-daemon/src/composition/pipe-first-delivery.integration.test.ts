@@ -40,30 +40,36 @@ test("one send before the first launcher poll survives startup, and only the age
   });
 });
 
-test("a launcher that stopped polling is not mistaken for one still starting", async () => {
-  await withRig(async (rig) => {
-    const poll = launcherAsks(rig, { childId: "former" });
-    const staleMs = 30_000;
-    rig.again.next.clock.advance(staleMs);
-    expect(await poll).toEqual({ ok: true, value: undefined });
-    const inbox = pipeInboxOf(rig);
-    const caller = listenerOf();
-    inbox.queue.receive(message("stale", WORDS), caller);
-    await inbox.tick();
-    expect(caller.receiptsOf("stale").at(-1)).toBe("refused");
-  });
-});
+test("a send to a launcher that is silent, or has yet to open its input, says it waits and goes once the launcher asks", async () => {
+  for (const moment of ["stopped polling", "never polled"]) {
+    await withRig(async (rig) => {
+      const inbox = pipeInboxOf(rig);
+      const target = { childId: "former" };
+      const longMs = 3_600_000;
+      if (moment === "stopped polling") {
+        const poll = launcherAsks(rig, target);
+        rig.again.next.clock.advance(longMs);
+        await poll;
+      }
+      const caller = listenerOf();
+      inbox.queue.receive(message("m1", WORDS), caller);
+      await inbox.tick();
+      rig.again.next.clock.advance(longMs);
+      await inbox.tick();
+      await inbox.tick();
+      // Said once, however long the launcher stays silent.
+      expect(caller.receiptsOf("m1"), moment).toEqual(["accepted", "held"]);
+      expect(caller.heldOf("m1"), moment).toEqual([
+        expect.objectContaining({ reason: "launcher-not-asking" }),
+      ]);
 
-test("a live process whose launcher never opens input cannot keep a send accepted forever", async () => {
-  await withRig(async (rig) => {
-    const inbox = pipeInboxOf(rig);
-    const caller = listenerOf();
-    inbox.queue.receive(message("closed", WORDS), caller);
-    await inbox.tick();
-    expect(caller.receiptsOf("closed")).toEqual(["accepted"]);
-    const pastStartupMs = 30_000;
-    rig.again.next.clock.advance(pastStartupMs);
-    await inbox.tick();
-    expect(caller.receiptsOf("closed").at(-1)).toBe("refused");
-  });
+      const asking = launcherAsks(rig, target);
+      const sending = inbox.tick();
+      const { line, next } = await launcherWrote(rig, asking, target);
+      await sending;
+      expect(JSON.parse(line), moment).toMatchObject({ uuid: MESSAGE_UUID, message: { content: WORDS } });
+      rig.again.next.seats.pipes.inputs.onSeatEnded(SEAT, rig.token);
+      expect(await next, moment).toEqual({ ok: true, value: undefined });
+    });
+  }
 });

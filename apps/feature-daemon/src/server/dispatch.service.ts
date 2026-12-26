@@ -96,10 +96,11 @@ async function runQuiesce(features: FeaturePorts): Promise<DispatchOutcome> {
 /** The refusal a closed gate answers a call with, or undefined when the call may go on. */
 function gateRefusalOf(
   runtime: DispatchRuntime,
-  call: { readonly verb: VerbName; readonly isSeatLaunch: boolean },
+  call: { readonly verb: VerbName; readonly isSeatLaunch: boolean; readonly isHandedWorkEnd: boolean },
 ): WireFailure | undefined {
   const { features, gates } = runtime;
-  if (call.verb !== "quiesce" && (gates.isVerbRefused || features.daemon.isQuiesced())) {
+  const isTakenAtQuiesce = call.verb === "quiesce" || call.isHandedWorkEnd;
+  if (!isTakenAtQuiesce && (gates.isVerbRefused || features.daemon.isQuiesced())) {
     return quiesceGateFailure();
   }
   if (call.isSeatLaunch && gates.isAdmissionClosed) {
@@ -160,7 +161,8 @@ async function executeCoreVerb<Name extends VerbName>(
   const runners: CoreVerbRunners = features.verbs;
   const handler = runners[verb];
   const isSeatLaunch = handler.launchesSeat(parsed.value);
-  const gateRefusal = gateRefusalOf(runtime, { verb, isSeatLaunch });
+  const isHandedWorkEnd = handler.endsHandedWork(parsed.value);
+  const gateRefusal = gateRefusalOf(runtime, { verb, isSeatLaunch, isHandedWorkEnd });
   if (gateRefusal !== undefined) {
     return { kind: "refused", failure: gateRefusal };
   }
@@ -213,7 +215,7 @@ export interface DispatcherDeps {
 export interface Dispatcher {
   execute(request: DispatchRequest): Promise<DispatchOutcome>;
   /**
-   * Closes the quiesce gate, and ends every waiting call, an extension's or a caller waiting for a seat slot or for
+   * Closes the quiesce gate, and ends every waiting call, an extension's or a caller waiting on a seat or for
    * memory, with the quiesce's refusal, so none holds the drain.
    */
   refuseVerbs(): void;
@@ -245,7 +247,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
       for (const session of [...runtime.sessions]) {
         session.end("quiesced");
       }
-      runtime.features.seats.endCapacityWaits();
+      runtime.features.seats.endWaits();
       runtime.features.hostMemory.endWaits();
     },
     closeAdmission: (): void => {

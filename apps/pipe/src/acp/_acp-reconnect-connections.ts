@@ -71,6 +71,8 @@ async function connectionsOver(
   },
   ownership: Ownership,
 ): Promise<{
+  /** The folder the session works in, where its `agy` is started. */
+  readonly cwd: string;
   readonly startAgy: AcpSessionDeps["startAgy"];
   readonly made: LaunchWitness[];
   readonly witnesses: ConnectionWitnesses;
@@ -97,10 +99,11 @@ async function connectionsOver(
       return witness;
     },
   };
+  const cwd = `${root}/project`;
   const agy = await layFakeAgy(root, { conversation: place.conversation });
   const edges = await hookEdgesOf({
     bridge: parseAcpBridgeConfig([`--agy-bin=${agy}`], root),
-    cwd: `${root}/project`,
+    cwd,
     env,
     configDir: undefined,
     transcriptPathOf: (): undefined => undefined,
@@ -122,7 +125,7 @@ async function connectionsOver(
     ownership.note(saying);
     return { connection: saying.connection, reason: "" };
   };
-  return { startAgy, made, witnesses };
+  return { cwd, startAgy, made, witnesses };
 }
 
 /**

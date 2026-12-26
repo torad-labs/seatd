@@ -168,9 +168,15 @@ function fromFact(effect: Effect, frame: Extract<PipeStreamV2Frame, { kind: "fac
   return confirmedReply(effect, fact);
 }
 
-/** A subagent's prompt may outlive the turn that replied, so only one of the turn's own puts its reply in doubt. */
+/**
+ * A subagent's prompt, or one asked between turns, may outlive the turn that replied, so only one of the turn's own puts
+ * its reply in doubt.
+ */
 function isTurnWaiting({ prompts }: Effect["proof"]): boolean {
-  return prompts.some(({ agent, outcome }) => agent === undefined && outcome === undefined);
+  return prompts.some(
+    ({ agent, isBetweenTurns, outcome }) =>
+      agent === undefined && isBetweenTurns === undefined && outcome === undefined,
+  );
 }
 
 function confirmedReply(effect: Effect, fact: Extract<CoreFact, { name: "turnEnded" }>): string {

@@ -1,5 +1,6 @@
+import type { JsonRecord } from "./acp.types.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
-import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
+import type { QueuedOrigin, QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /*
  * The one writer of the translator's queue (`AcpSessionState.queuedActions`): what waits for `agy`, in the order it
@@ -9,6 +10,7 @@ import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
  * queue is only these operations, by family:
  *
  *   admission     admitToQueue           new work joins, at its decided place
+ *                 admitOwnMessage        a message the translator itself has for `agy`, at the end
  *   promotion     reorderQueue           the same members in a new order: nothing joins or leaves
  *   revision      reviseQueued           one waiting action replaced by its revision, in its place
  *   withdrawal    withdrawFromQueue      taken out without being given (cancelled, dropped, read already)
@@ -54,6 +56,19 @@ function admitToQueue(
 ): void {
   const queue = writableOf(state);
   queue.splice(place?.at ?? queue.length, 0, action);
+}
+
+/** The translator's own message for `agy`, in no words of the person's: `origin` says what it is of. */
+function admitOwnMessage(state: AcpSessionState, origin: JsonRecord & QueuedOrigin, content: string): void {
+  const uuid = state.deps.uuid();
+  admitToQueue(state, {
+    kind: "user",
+    uuid,
+    isQueued: state.isTurnRunning,
+    origin,
+    line: { type: "user", uuid, origin, message: { role: "user", content } },
+  });
+  state.kickActions();
 }
 
 /**
@@ -187,6 +202,7 @@ function releaseReadyHead(state: AcpSessionState): void {
 }
 
 export {
+  admitOwnMessage,
   admitToQueue,
   createQueue,
   putBackInQueue,

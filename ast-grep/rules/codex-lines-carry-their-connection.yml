@@ -8,13 +8,15 @@ note: >-
   `state.live`. Lines now reach handlers as a `LiveLine` that only liveLineOf makes, after checking the line's
   connection is the session's, and it carries that Codex. A handler, in whichever file, is given the session as a
   `CodexLineState`, which has no `live`, so the type keeps every handler and what it calls off the current Codex. This
-  rule keeps the files that take lines in on it too: in codex-live-line.service.ts, codex-incoming.service.ts and
-  codex-events.service.ts, the session's current Codex (`state.live`, or `live` taken out of the state) is read only in
-  liveLineOf, which makes the check, detachDeadCodexSession, which lets that Codex go, and dropApprovals, which
-  declines the open questions of the Codex being let go.
+  rule keeps the files that take lines in on it too: in codex-live-line.service.ts, codex-incoming.service.ts,
+  codex-incoming-request.service.ts, codex-incoming-turns.service.ts and codex-events.service.ts, the session's current
+  Codex (`state.live`, or `live` taken out of the state) is read only in liveLineOf, which makes the check, and
+  detachDeadCodexSession, which lets that Codex go.
 files:
   - "apps/pipe/src/codex/codex-live-line.service.ts"
   - "apps/pipe/src/codex/codex-incoming.service.ts"
+  - "apps/pipe/src/codex/codex-incoming-request.service.ts"
+  - "apps/pipe/src/codex/codex-incoming-turns.service.ts"
   - "apps/pipe/src/codex/codex-events.service.ts"
 rule:
   all:
@@ -27,5 +29,5 @@ rule:
     - not:
         inside:
           kind: function_declaration
-          has: { field: name, regex: "^(liveLineOf|detachDeadCodexSession|dropApprovals)$" }
+          has: { field: name, regex: "^(liveLineOf|detachDeadCodexSession)$" }
           stopBy: end

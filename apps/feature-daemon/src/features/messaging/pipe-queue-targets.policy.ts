@@ -7,6 +7,13 @@ interface AdmissionTarget {
   readonly targetGeneration: number | undefined;
 }
 
+/** A message for whichever program runs once it goes in. */
+const ANY_PROGRAM: AdmissionTarget = { target: undefined, targetGeneration: undefined };
+
+function isForAnyProgram({ target, targetGeneration }: AdmissionTarget): boolean {
+  return target === undefined && targetGeneration === undefined;
+}
+
 interface AdmissionSnapshot {
   readonly target: PipeTarget | undefined;
   readonly generation: number;
@@ -36,20 +43,5 @@ function admissionTargetOf(state: AdmissionSource): AdmissionTarget {
   return { target: state.session.target?.(state.seat), targetGeneration: undefined };
 }
 
-interface FreshTargetWait {
-  readonly seat: SeatName;
-  readonly session: {
-    isTargetPending?(seat: SeatName): boolean;
-    launcherRefusal?(seat: SeatName): { readonly reason: string } | undefined;
-  };
-}
-
-function waitsForFreshTarget(state: FreshTargetWait): boolean {
-  return (
-    state.session.isTargetPending?.(state.seat) === true &&
-    state.session.launcherRefusal?.(state.seat) === undefined
-  );
-}
-
 export type { AdmissionTarget };
-export { admissionTargetOf, waitsForFreshTarget };
+export { ANY_PROGRAM, admissionTargetOf, isForAnyProgram };

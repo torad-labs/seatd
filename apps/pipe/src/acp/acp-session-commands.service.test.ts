@@ -8,7 +8,8 @@ import { runAcpSession } from "./acp-session.service.ts";
 /*
  * Desktop commands on an `agy` session answered as Claude Code answers them: a rename is written as Claude Code's
  * title line, a skills reload reads the disk again, a file rewind says there is nothing to rewind, and a command agy
- * cannot do is refused as unsupported with why, never answered with an empty success.
+ * cannot do is refused as unsupported with why, never answered with an empty success. What another `agy` answers is in
+ * `acp-aside.service.test.ts`.
  */
 
 test("rename, reload skills, rewind files, and commands agy cannot do are each answered as a native session would", async () => {
@@ -41,7 +42,7 @@ test("rename, reload skills, rewind files, and commands agy cannot do are each a
       ]),
     ),
   );
-  stdin.push(controlLine("side-1", { subtype: "side_question", question: "What next?" }));
+  stdin.push(controlLine("plan-1", { subtype: "get_plan" }));
   stdin.push(controlLine("seed-1", { subtype: "seed_read_state", path: "a.ts", mtime: 1 }));
   stdin.end();
   await running;
@@ -56,9 +57,9 @@ test("rename, reload skills, rewind files, and commands agy cannot do are each a
   expect(findControlReply(harness.emitted, "rewind-1")).toMatchObject({
     response: { subtype: "success", response: { canRewind: false } },
   });
-  expect(findControlReply(harness.emitted, "side-1")).toMatchObject({
-    response: { subtype: "error", error: expect.stringContaining("side_question is not offered on agy") },
+  expect(findControlReply(harness.emitted, "plan-1")).toMatchObject({
+    response: { subtype: "error", error: expect.stringContaining("get_plan is not offered on agy") },
   });
-  expect(JSON.stringify(findControlReply(harness.emitted, "side-1"))).toContain("unsupported_request");
+  expect(JSON.stringify(findControlReply(harness.emitted, "plan-1"))).toContain("unsupported_request");
   expect(findControlReply(harness.emitted, "seed-1")).toMatchObject({ response: { subtype: "success" } });
 });

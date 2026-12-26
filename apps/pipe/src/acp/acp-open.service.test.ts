@@ -54,6 +54,8 @@ async function openWithFake(options: OpenAttemptOptions): Promise<OpenAttempt> {
     hookEnv: {},
     mcpFolderServers: [],
     serverNames: [],
+    startSettings: () => ({}),
+    cwd: () => "/workspace/project",
     brief: () => undefined,
     toGive: (): ReadonlySet<string> => new Set(),
     mcp: { applied: [], toolsListedAt: () => undefined },

@@ -44,6 +44,10 @@ test("only the actual agy child gets a cancel scope, and rejecting its stale inp
       "pinned line returned unwritten",
     );
     expect(currentScope()).toBeUndefined();
+    // The ask names the program that runs now, by which seatd tells the line's program was replaced.
+    const children = daemon.sent("pipeInput").map((ask) => ask.childId);
+    expect(children.at(-1)).toBeString();
+    expect(children.indexOf(children.at(-1))).toBeGreaterThan(children.indexOf(children[0]));
     const native = host.started.at(-1);
     daemon.offer({ ok: true, result: { id: "p-2", line: FOLLOW_LINE } });
     await until(() => daemon.sent("pipeInput").at(-1)?.written === "p-2", "the follow-up acknowledged");

@@ -58,7 +58,9 @@ async function planned(world: SeatWorld, ask: PipeAsk = {}): Promise<Planned> {
   const { seat = SEAT, hostSession } = ask;
   const launch = world.seats.pipes.launch();
   const env = Object.fromEntries([["ANTHROPIC_AUTH_TOKEN", CALLER_SECRET]]);
-  const spawning = world.seats.spawn(spawnRequest(seat, { env }), { ...launch.external, hostSession });
+  const spawning = world.seats.spawn(spawnRequest(seat, { env }), {
+    external: { ...launch.external, hostSession },
+  });
   const plan = await launch.planned;
   if (plan.scope === undefined) {
     throw new Error("a capped world planned a pipe seat with no scope");
@@ -144,7 +146,7 @@ function nextWorldOver(world: SeatWorld): SeatWorld {
 async function registeredWith(
   next: SeatWorld,
   seat: Planned & { readonly pid: number },
-  replacement?: number,
+  carried: { readonly replacement?: number; readonly conversationSince?: number } = {},
 ): Promise<RegisteredAgain> {
   const adopted = await next.seats.pipes.adopt({
     requester: { kind: "host" },
@@ -152,12 +154,12 @@ async function registeredWith(
     pid: seat.pid,
     scope: seat.scope,
     token: seat.plan.token,
-    ...(replacement !== undefined && { replacement }),
+    ...carried,
   });
   if (!adopted.ok) {
     throw new Error(adopted.error);
   }
-  const answer = await next.seats.spawn(spawnRequest(seat.plan.seat), adopted.value.external);
+  const answer = await next.seats.spawn(spawnRequest(seat.plan.seat), { external: adopted.value.external });
   if (!answer.ok) {
     throw new Error("the pipe seat was not registered again");
   }
@@ -175,9 +177,9 @@ async function registerAgain(
   replacement?: number,
 ): Promise<RegisteredAgain> {
   const pid = world.seats.summary(seat.plan.seat)?.pid ?? CALLER_PID;
-  const carried = replacement ?? world.seats.pipes.inputs.targetSnapshot(seat.plan.seat).generation;
+  const generation = replacement ?? world.seats.pipes.inputs.targetSnapshot(seat.plan.seat).generation;
   const next = await restartedOver(world, times, [seat.scope]);
-  return await registeredWith(next, { ...seat, pid }, carried);
+  return await registeredWith(next, { ...seat, pid }, { replacement: generation });
 }
 
 /** When the episode the spawn answered with opened, as the world's disk holds it; throws when it opened none. */

@@ -1,7 +1,7 @@
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { ExactProcess, ProcessSignals } from "@seatd/host/process-signals.port";
 import { descendantsOf } from "@seatd/host/process-tree";
-import type { TerminalEnd } from "./codex.types.ts";
+import type { TerminalEnd } from "./codex-running.types.ts";
 
 /*
  * Ends a command Codex runs in the background, and says it ended only once its processes are seen gone. Codex's own
@@ -19,6 +19,8 @@ const POLL_MS = 50;
 const BUDGET = { processes: 4096 };
 /** What Codex itself sends the process it started. */
 const END_SIGNAL = "SIGKILL";
+
+type Terminate = () => Promise<boolean | undefined>;
 
 interface Host {
   readonly facts: ProcessFacts;
@@ -111,17 +113,17 @@ async function awaited<T>(read: () => T | undefined, until: number): Promise<T |
   return await awaited(read, until);
 }
 
-/** `terminate` is Codex's own request, and answers whether Codex says it ended the command. */
-async function endTerminal(
-  host: Host,
-  root: number,
-  terminate: () => Promise<boolean>,
-): Promise<TerminalEnd> {
+/**
+ * `terminate` is Codex's own request, and answers whether Codex says it ended the command, or nothing when Codex went
+ * without a word on it.
+ */
+async function endTerminal(host: Host, root: number, terminate: Terminate): Promise<TerminalEnd> {
   const before = familiesOf(host, root);
-  if (!(await terminate())) {
+  const isEnded = await terminate();
+  if (isEnded === false) {
     return "refused";
   }
-  if (before === undefined) {
+  if (isEnded === undefined || before === undefined) {
     return "unseen";
   }
   const until = performance.now() + WAIT_MS;
@@ -148,12 +150,9 @@ async function endTerminal(
 }
 
 /** Ends the commands of the Codex `root`, each once the one asked for before it is done with. */
-function createTerminalEnder(
-  host: Host,
-  root: number,
-): (terminate: () => Promise<boolean>) => Promise<TerminalEnd> {
+function createTerminalEnder(host: Host, root: number): (terminate: Terminate) => Promise<TerminalEnd> {
   let last: Promise<unknown> = Promise.resolve();
-  return (terminate: () => Promise<boolean>): Promise<TerminalEnd> => {
+  return (terminate: Terminate): Promise<TerminalEnd> => {
     const end = last.then(() => endTerminal(host, root, terminate));
     last = Promise.allSettled([end]);
     return end;

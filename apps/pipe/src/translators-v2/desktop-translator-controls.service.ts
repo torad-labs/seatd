@@ -10,6 +10,7 @@ import {
 } from "../acp/acp-desktop-commands.policy.ts";
 import { flagWriteOf } from "../acp/acp-flag-settings.policy.ts";
 import { isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../acp/acp-json.types.ts";
 import { isSessionRequest, requestFieldsOf } from "../acp/acp-record-actions.policy.ts";
 import { isQueued, isServedOn, requestNameOf } from "../acp/acp-request-decisions.policy.ts";
 import { stopReplyOf } from "../acp/acp-session-stop.policy.ts";
@@ -86,7 +87,10 @@ function handleSetting(
   { setting, value }: { readonly setting: "model" | "effort" | "mode"; readonly value: unknown },
 ): TranslatorOutput {
   const subtype: DesktopSetting = `set_${setting}`;
-  if (!isName(value)) {
+  const hasOwnSession = host.context?.catalog.facts.sessionReply !== undefined;
+  // A model change that names none goes back to the default, which the session knows.
+  const isToDefault = hasOwnSession && setting === "model" && value === undefined;
+  if (!(isName(value) || isToDefault)) {
     if (setting === "effort") {
       return { frames: [controlOkFrame(requestId, { effortLevel: host.effort })], actions: [] };
     }
@@ -97,11 +101,16 @@ function handleSetting(
   }
   // Desktop may reuse an id while an earlier setting is still being answered. Each attempt has its own receipt.
   let id = requestId;
-  if (host.context?.catalog.facts.sessionReply !== undefined) {
+  if (hasOwnSession) {
     id = host.nextActionId("setting");
   }
-  host.pendingControls.set(id, { requestId, subtype, requestedValue: value });
-  const payload = { value, [setting]: value };
+  let payload: Fields = {};
+  if (isName(value)) {
+    host.pendingControls.set(id, { requestId, subtype, requestedValue: value });
+    payload = { value, [setting]: value };
+  } else {
+    host.pendingControls.set(id, { requestId, subtype });
+  }
   return {
     frames: [],
     actions: [host.makeAction(id, subtype, { payload, target: { kind: "config", id: setting } })],
@@ -143,6 +152,12 @@ function handleStopTask(host: DesktopHost, requestId: string, taskId: unknown): 
   };
 }
 
+/** Whether a settings write only sets the effort, which has an action of its own. */
+function isEffortAlone(settings: JsonRecord | undefined): boolean {
+  const { effort, notTaken } = flagWriteOf(settings);
+  return effort !== undefined && notTaken.length === 0 && settings?.permissions === undefined;
+}
+
 /** Only named session operations go to the program. Stops, cards and configuration keep their targeted actions. */
 function sessionRequestOf(
   host: DesktopHost,
@@ -165,7 +180,7 @@ function sessionRequestOf(
   if (!(isSessionRequest(name) && host.hasAction(name))) {
     return undefined;
   }
-  if (name === "apply_flag_settings" && flagWriteOf(recordField(request, "settings"))?.effort !== undefined) {
+  if (name === "apply_flag_settings" && isEffortAlone(recordField(request, "settings"))) {
     return undefined;
   }
   const payload = requestFieldsOf(name, request);

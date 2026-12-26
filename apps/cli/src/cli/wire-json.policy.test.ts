@@ -68,6 +68,7 @@ const failed: DeliveryStatusResult = {
   lastCheck: undefined,
   route: "terminal",
   failureKind: "unknown",
+  waitsFor: "unknown",
 };
 test("outbox rows keep every column, including why confirmation failed, with null for unset values", () => {
   const row = failed;
@@ -88,6 +89,7 @@ test("outbox rows keep every column, including why confirmation failed, with nul
     lastCheck: null,
     route: "terminal",
     failureKind: null,
+    waitsFor: null,
   });
   const draft = {
     ...row,
@@ -97,6 +99,8 @@ test("outbox rows keep every column, including why confirmation failed, with nul
     failureKind: "draft-in-input",
   } as const;
   expect(deliveryRowWire(draft)).toMatchObject({ route: "terminal", failureKind: "draft-in-input" });
+  const waiting = { ...row, state: "queued", failureReason: undefined, waitsFor: "draft-in-input" } as const;
+  expect(deliveryRowWire(waiting)).toMatchObject({ failureKind: null, waitsFor: "draft-in-input" });
   expect(deliveryRowWire({ ...row, route: "unknown", failureKind: "unknown" })).toMatchObject({
     route: null,
     failureKind: null,

@@ -1,3 +1,4 @@
+import { FOLDERS_APPLIED } from "../acp/acp-desktop-commands.policy.ts";
 import { topLevelStringOf } from "./pipe-json-field.policy.ts";
 
 /*
@@ -35,14 +36,15 @@ interface DesktopRequest {
   readonly line?: string;
   /** Another request was still owed an answer under this id: no answer can be told to be this one's own. */
   readonly isIdShared?: boolean;
-  onAccepted?(): void;
+  onAccepted?(folder?: string): void;
   /** The program answered the request with an error. */
   onRefused?(): void;
 }
 
 /** What is done once the program answers a request of Desktop's: on success, and on an error. */
 interface RequestAnswer {
-  accept(): void;
+  /** `folder` is the one the program says the session works in now, in its answer to a move (`set_cwd`). */
+  accept(folder?: string): void;
   refuse?(): void;
 }
 
@@ -52,11 +54,13 @@ type SeatLine =
   | DesktopRequest
   | {
       readonly kind: "response";
-      /** Whether the program did what was asked. */
+      /** Whether the program took what was asked. */
       readonly isSuccess?: boolean;
       readonly requestId: string;
       readonly isCancelled?: true;
       readonly withdrawn?: string | undefined;
+      /** The folder the program says the session works in now, once it moved it. */
+      readonly folder?: string | undefined;
     }
   | { readonly kind: "cancel"; readonly requestId: string }
   | { readonly kind: "sessionState"; readonly state: "running" | "idle" }
@@ -132,9 +136,12 @@ function controlLineOf(record: Readonly<Record<string, unknown>>): SeatLine {
     if (response?.subtype === "success" && answer?.cancelled === true) {
       return { kind: "response", requestId, isCancelled: true, withdrawn: stringOf(answer, "message_uuid") };
     }
-    // A folder that is not there (`set_cwd`) is answered success with this status, and the program stays where it was.
-    const isSuccess = response?.subtype === "success" && answer?.status !== "rejected";
-    return { kind: "response", requestId, isSuccess };
+    // A folder that is not there (`set_cwd`) is answered success with this status, and the program stays where it was. A
+    // permissions write whose rules the program does not enforce is answered with an error, and taken all the same.
+    const isSuccess =
+      (response?.subtype === "success" && answer?.status !== "rejected") ||
+      response?.[FOLDERS_APPLIED] === true;
+    return { kind: "response", requestId, isSuccess, folder: stringOf(answer, "cwd") };
   }
   const requestId = stringOf(record, "request_id");
   if (requestId === undefined) {
@@ -254,7 +261,7 @@ interface AnonymousInput {
   readonly signature: bigint | undefined;
 }
 
-type InputKey = string | AnonymousInput | symbol;
+type InputKey = string | AnonymousInput;
 
 function signatureOf(frame: Readonly<Record<string, unknown>> | undefined): bigint | undefined {
   if (frame?.message === undefined) {

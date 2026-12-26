@@ -9,7 +9,13 @@ import {
   settleControls,
 } from "./pipe-open-turn-close.service.ts";
 import { settleAccepted, settleUnwritten } from "./pipe-open-turn-exit.service.ts";
-import { isWatchTurnOpen, notifyWatchIdle, waitForIdle } from "./pipe-open-turn-idle.service.ts";
+import {
+  isWatchTurnOpen,
+  notifyWatchIdle,
+  type TurnWaiters,
+  waitForIdle,
+  waitForStill,
+} from "./pipe-open-turn-idle.service.ts";
 import {
   begunMessagesOf,
   endTurn,
@@ -71,6 +77,8 @@ interface OpenTurnWatch {
   onceRead(): () => void;
   /** Waits until no turn is open: true then, false once `signal` aborts first. */
   waitUntilIdle(options?: { readonly signal?: AbortSignal }): Promise<boolean>;
+  /** Waits until no turn is open and the program does not say that it runs one. */
+  waitUntilStill(): Promise<void>;
   clearProgramRequest(requestId: string): void;
   /** Relays `child`'s output once its predecessor's has ended, closing what the predecessor left open. */
   attach(child: PipeChild, options?: AttachChildOptions): void;
@@ -99,7 +107,7 @@ interface WatchState {
   uuid(): string;
   readonly drainGraceMs: number;
   readonly terminalLines: string[];
-  readonly idleWaiters: Set<() => void>;
+  readonly waiters: TurnWaiters;
   /** The identity of every result that ended a turn on this launch, whichever program wrote it. */
   readonly endedResults: Set<string>;
   /** The identity of every echo seen on this launch (`pipe-open-turn-output.service.ts`). */
@@ -215,7 +223,7 @@ function newWatchState(stdout: StdoutRelay, options: WatchOptions): WatchState {
     uuid: options.uuid ?? ((): string => crypto.randomUUID()),
     drainGraceMs: options.drainGraceMs ?? DEFAULT_DRAIN_GRACE_MS,
     terminalLines: [],
-    idleWaiters: new Set(),
+    waiters: { idle: new Set(), still: new Set() },
     endedResults: new Set(),
     shownEchoes: new Set(),
     running: initial,
@@ -265,6 +273,7 @@ function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTu
     },
     waitUntilIdle: (waitOptions?: { readonly signal?: AbortSignal }): Promise<boolean> =>
       waitForIdle(state, waitOptions?.signal),
+    waitUntilStill: (): Promise<void> => waitForStill(state),
     clearProgramRequest: (requestId: string): void => clearRequest(state, requestId),
     onAccepted: (line: string, answer: RequestAnswer): void => rememberOnSuccess(state.running, line, answer),
     isAsked: (line: string): boolean => isAsked(state.running.desktopAsked, line),

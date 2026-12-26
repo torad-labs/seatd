@@ -81,7 +81,7 @@ interface ChannelOptions {
   /** What the seat's input box holds before anything is sent: nothing, by default. */
   readonly draft?: string;
   readonly outcome?: MessageChannelOutcome | undefined;
-  readonly prepareRefusal?: { readonly reason: string; readonly retryable: true };
+  readonly prepareRefusal?: Extract<PreparedMessage, { readonly kind: "refused" | "waits" }> | undefined;
   readonly hasChannel?: boolean;
   readonly isModal?: boolean;
   readonly isPipe?: boolean;
@@ -108,7 +108,7 @@ function channelFor(deps: {
         return { kind: "deferred" };
       }
       if (options.prepareRefusal !== undefined) {
-        return { kind: "refused", ...options.prepareRefusal };
+        return options.prepareRefusal;
       }
       const reservedAt = clock.now();
       if (

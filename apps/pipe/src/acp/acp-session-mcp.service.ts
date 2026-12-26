@@ -23,6 +23,7 @@ import type { InteractionTrace } from "./acp-interaction.service.ts";
 import type { LaunchRules } from "./acp-launch-rules.policy.ts";
 import type { ExternalHttpRoutes } from "./acp-mcp-external.policy.ts";
 import type { McpEvidence } from "./acp-mcp-readback.service.ts";
+import type { McpShare } from "./acp-mcp-share.types.ts";
 import type { ExternalHttpReadback } from "./acp-mcp-status.policy.ts";
 import type { AppliedMcpServer, OwnMcpServer } from "./acp-mcp-status.types.ts";
 import type { LiveSession } from "./acp-open.service.ts";
@@ -31,6 +32,7 @@ import type { Handoff } from "./acp-open-handoff.policy.ts";
 import type { OwnedSchedules } from "./acp-owned-schedules.service.ts";
 import type { PermissionScope } from "./acp-permission-scope.policy.ts";
 import type {
+  BoundPlaces,
   PendingHookCall,
   PendingMcpCall,
   PendingPermission,
@@ -73,10 +75,14 @@ interface AcpSessionState {
   launchRules?: LaunchRules;
   /** Desktop's last `permissions` write, which decides `agy`'s permission requests before a card is drawn. */
   permissionScope?: PermissionScope | undefined;
-  /** The scope's folders, the working directory and the launch folders, bound when the scope was accepted. */
-  permissionPlaces?: readonly string[] | undefined;
-  /** The working directory and the launch folders, bound at the first write taken and kept through every later one. */
-  launchPlaces?: readonly string[] | undefined;
+  /** The rules of that write the session could not read, which the person was told of. */
+  leftOutRules?: readonly string[];
+  /** The folder the session works in (`acp-session-folders.service.ts`). */
+  cwd: string;
+  /** The folders the person added since the session was launched. */
+  addedFolders: readonly string[];
+  /** Where those folders really are, by what gave them (`acp-session-places.service.ts`). */
+  readonly places: BoundPlaces;
   /** The PreToolUse hooks Desktop registered at its last `initialize` (`acp-desktop-check.service.ts`). */
   desktopHooks: readonly DesktopHook[];
   /** The hook calls Desktop has not answered yet, by request id. */
@@ -130,6 +136,10 @@ interface AcpSessionState {
   unusableReason: string | undefined;
   bridge: SdkBridgeHandle | undefined;
   bridgeOpening: Promise<SdkBridgeHandle | undefined> | undefined;
+  /** Which of Desktop's servers `agy` is not given: the person's own share, as they turned servers off and on since. */
+  mcpShare: McpShare;
+  /** The servers the person turned off in this session, one of `agy`'s own among them. */
+  readonly serversOff: Set<string>;
   appliedMcp: readonly AppliedMcpServer[];
   ownMcpServers: readonly OwnMcpServer[];
   lastParsedMcp: ParsedMcpServers;
@@ -292,14 +302,22 @@ function externalHttpReadbackOf(
   return undefined;
 }
 
+/** `agy`'s own servers, each the person turned off in this session shown as one its config turns off. */
+function ownServersOf(state: AcpSessionState): readonly OwnMcpServer[] {
+  return state.ownMcpServers.map((server) => ({
+    ...server,
+    isDisabled: server.isDisabled || state.serversOff.has(server.name),
+  }));
+}
+
 function mcpViewOf(state: AcpSessionState): McpEvidence {
   return {
     applied: state.appliedMcp,
-    own: state.ownMcpServers,
+    own: ownServersOf(state),
     toolsListedAt: (serverName: string) => state.relayedListings.get(serverName)?.at,
     externalHttpReadbackOf: (serverName: string) => externalHttpReadbackOf(state, serverName),
   };
 }
 
 export type { AcpSessionState, QueuedAction, QueuedControlAction };
-export { mcpViewOf, noteServing, queuedControlOf, storeManifests, trackImmediate };
+export { mcpViewOf, noteServing, ownServersOf, queuedControlOf, storeManifests, trackImmediate };

@@ -17,9 +17,9 @@ import {
   uuidsOf,
 } from "./_acp-transcript-lines.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
-import { createTranscriptStore } from "./acp-files.adapter.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { repairTranscriptFile, type TranscriptRepairRoots } from "./acp-transcript-repair.adapter.ts";
+import { createTranscriptStore } from "./acp-transcript-store.adapter.ts";
 
 /*
  * Integration test for `acp-transcript-repair.adapter.ts` on real files: a bridge opening a transcript an earlier
@@ -150,7 +150,7 @@ test("a store without a map fills failures only; reopening with the map restores
   await Bun.write(place.transcriptPath, DAMAGED);
   const sessionsDir = `${place.root}/sessions`;
   const beforeMap: string[] = [];
-  const unmapped = createTranscriptStore(place.transcriptPath, {
+  const unmapped = createTranscriptStore(() => place.transcriptPath, {
     roots: place.roots,
     sessionsDir,
     log: (line: string): number => beforeMap.push(line),
@@ -164,7 +164,7 @@ test("a store without a map fills failures only; reopening with the map restores
   const mapPath = `${sessionsDir}/acp-map-claude-1.json`;
   await Bun.write(mapPath, JSON.stringify({ agySessionId: AGY_ID, lastSyncedUuid: "c" }));
   const logged: string[] = [];
-  const store = createTranscriptStore(place.transcriptPath, {
+  const store = createTranscriptStore(() => place.transcriptPath, {
     roots: place.roots,
     sessionsDir,
     log: (line: string): number => logged.push(line),

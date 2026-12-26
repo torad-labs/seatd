@@ -7,7 +7,7 @@ import { START_SESSION } from "./acp-launch-rules.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
- * Which settings writes the session takes and which it refuses, as expected values. Each row is the JSON text of the
+ * Which settings writes the session takes, whole or in part, and which it refuses, as expected values. Each row is the JSON text of the
  * `settings` value, parsed as the wire parses it (so `__proto__` is an own key and a repeated key keeps the last), with
  * `START` standing for the launch tool's name.
  */
@@ -35,6 +35,23 @@ const ACCEPTED = [
   '{"permissions":{"mode":["Bash"]},"permissions":{"ask":["START"]}}',
 ];
 
+/** Writes of which one part is not taken: the rest holds, and the reply names that part. */
+const TAKEN_IN_PART: readonly (readonly [string, string])[] = [
+  ['{"permissions":{"ask":"START"}}', "ask"],
+  ['{"permissions":{"ask":null}}', "ask"],
+  ['{"permissions":{"ask":{"deny":["START"]}}}', "ask"],
+  ['{"permissions":{"ask":[["START"]]}}', "ask"],
+  ['{"permissions":{"ask":[null]}}', "ask"],
+  ['{"permissions":{"ask":["START "]}}', "ask"],
+  ['{"permissions":{"deny":["START*"]}}', "deny"],
+  ['{"permissions":{"additionalDirectories":["a"]}}', "additionalDirectories"],
+  ['{"permissions":{"allow":["Read(a/**)"]}}', "allow"],
+  ['{"permissions":{"ask":["START"]},"other":1}', "other"],
+  ['{"permissions":{},"other":1}', "other"],
+  ['{"ultracode":false,"outputStyle":"x"}', "outputStyle"],
+  ['{"effortLevel":"","ultracode":false}', "effortLevel"],
+];
+
 const REFUSALS: readonly (readonly [string, readonly string[]])[] = [
   [
     "a repeated key takes its last value",
@@ -48,18 +65,6 @@ const REFUSALS: readonly (readonly [string, readonly string[]])[] = [
     ['{"permissions":[]}', '{"permissions":null}', '{"permissions":"ask"}', '{"permissions":0}'],
   ],
   [
-    "permission rules must be lists of strings",
-    [
-      '{"permissions":{"ask":"START"}}',
-      '{"permissions":{"ask":null}}',
-      '{"permissions":{"ask":{"0":"START"}}}',
-      '{"permissions":{"ask":{"deny":["START"]}}}',
-      '{"permissions":{"ask":[["START"]]}}',
-      '{"permissions":{"ask":[{"rule":"START"}]}}',
-      '{"permissions":{"ask":[null]}}',
-    ],
-  ],
-  [
     "permission kind names must match exactly",
     [
       '{"permissions":{"Ask":["START"]}}',
@@ -68,43 +73,10 @@ const REFUSALS: readonly (readonly [string, readonly string[]])[] = [
       '{"permissions":{"__proto__":["START"]}}',
       '{"permissions":{"constructor":["START"]}}',
       '{"permissions":{"ask":["START"],"defaultMode":"plan"}}',
+      '{"permissions":{"defaultMode":"plan"},"ultracode":false}',
     ],
   ],
-  [
-    "relative paths cannot grant access",
-    ['{"permissions":{"additionalDirectories":["a"]}}', '{"permissions":{"allow":["Read(a/**)"]}}'],
-  ],
-  [
-    "a tool rule cannot have surrounding space or a partial wildcard",
-    [
-      '{"permissions":{"ask":["START "]}}',
-      '{"permissions":{"ask":[" START"]}}',
-      '{"permissions":{"ask":["START*"]}}',
-    ],
-  ],
-  [
-    "Ultracode must be boolean and cannot excuse an unusable effort",
-    [
-      '{"ultracode":"false"}',
-      '{"ultracode":null}',
-      '{"effortLevel":"high","ultracode":0}',
-      '{"effortLevel":"","ultracode":false}',
-      '{"effortLevel":5,"ultracode":false}',
-    ],
-  ],
-  [
-    "permission and effort writes cannot be mixed with other settings",
-    [
-      '{"permissions":{"ask":["START"]},"effortLevel":"high"}',
-      '{"permissions":{"ask":["START"]},"other":1}',
-      '{"permissions":{},"other":1}',
-      '{"effortLevel":"high","other":1}',
-      '{"effortLevel":"high","permissions":{}}',
-      '{"effortLevel":"high","ultracode":false,"other":1}',
-      '{"effortLevel":"high","ultracode":false,"outputStyle":"x"}',
-      '{"permissions":{"ask":["START"]},"ultracode":false}',
-    ],
-  ],
+  ["Ultracode must be boolean", ['{"ultracode":"false"}', '{"ultracode":null}']],
   [
     "a settings write needs an object with a recognized key",
     ["{}", "[]", "null", '"x"', "7", '{"EffortLevel":"high"}', '{"model":"x"}'],
@@ -121,7 +93,7 @@ const REFUSALS: readonly (readonly [string, readonly string[]])[] = [
   ],
 ];
 
-test("local settings writes are accepted or refused whole, once each, without changing agy's configuration", async () => {
+test("a settings write is taken, or taken but for what its reply names, or refused, and answered once", async () => {
   const agy = scriptedAgy();
   const harness = createSessionHarness({ argv: [], agy });
   const stdin = createLineStream();
@@ -131,17 +103,25 @@ test("local settings writes are accepted or refused whole, once each, without ch
 
   const writes = [
     ...REFUSALS.flatMap(([rule, inputs]) =>
-      inputs.map((text) => ({ rule, text, subtype: "error", code: "unsupported_request" })),
+      inputs.map((text) => ({ rule, text, subtype: "error", code: "unsupported_request", named: undefined })),
     ),
     ...ACCEPTED.map((text) => ({
       rule: "valid scope or Ultracode",
       text,
       subtype: "success",
       code: undefined,
+      named: undefined,
+    })),
+    ...TAKEN_IN_PART.map(([text, named]) => ({
+      rule: "taken in part",
+      text,
+      subtype: "success",
+      code: undefined,
+      named: expect.stringContaining(named),
     })),
   ];
   const replies: string[] = [];
-  for (const [index, { rule, text, subtype, code }] of writes.entries()) {
+  for (const [index, { rule, text, subtype, code, named }] of writes.entries()) {
     const id = `write-${index}`;
     const label = `${rule}: ${text}`;
     // Send the original spelling through the session parser, including duplicate keys and __proto__.
@@ -149,7 +129,8 @@ test("local settings writes are accepted or refused whole, once each, without ch
     stdin.pushText(JSON.stringify(line).replace('"INPUT"', text.replaceAll("START", START_SESSION)));
     await waitUntil(() => findControlReply(harness.emitted, id) !== undefined, label);
     const response = recordField(findControlReply(harness.emitted, id), "response");
-    expect([response?.subtype, response?.error_code], label).toEqual([subtype, code]);
+    const message = recordField(response, "response")?.message;
+    expect([response?.subtype, response?.error_code, message], label).toEqual([subtype, code, named]);
     replies.push(id);
   }
   await letSessionRun();

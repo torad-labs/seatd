@@ -1,7 +1,9 @@
 import type { AgyState } from "../adapters/agy-state/agy-state.adapter.ts";
+import { writePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { createAgyConnection } from "../adapters-v2/agy/agy-connection.adapter.ts";
-import type { AcpSessionDeps, ClaudeLaunchArgs } from "./acp.types.ts";
+import type { AcpSessionDeps } from "./acp.types.ts";
 import { processAgyChildren } from "./acp-agy-children.adapter.ts";
+import { ASIDE_WORKSPACE_MARK, ASIDE_WORKSPACE_MARK_TEXT } from "./acp-aside.policy.ts";
 import type { AcpBridgeConfig } from "./acp-bridge-config.policy.ts";
 import type { ConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
 import { childEnvWith } from "./acp-hook-env.policy.ts";
@@ -65,21 +67,25 @@ async function hookEdgesOf(
     log: options.log,
     resolve: options.resolve,
   });
-  const startAgy = (
-    launch: ClaudeLaunchArgs,
-    { hookEnv }: { readonly hookEnv: Readonly<Record<string, string>> },
-  ): ReturnType<AcpSessionDeps["startAgy"]> => {
+  const startAgy: AcpSessionDeps["startAgy"] = ({ hookEnv, isAside }) => {
     // One environment for the witness and the `agy` it watches: its shims resolve the shells that `agy`'s PATH finds.
     const childEnv = childEnvWith(env, hookEnv);
     const witness = options.witnesses.start(childEnv);
     if (witness === undefined) {
       return { connection: undefined, reason: NO_FOLDER };
     }
+    let place: { readonly cwd?: string; readonly folders: readonly string[] } = {
+      folders: [options.mcpFolder],
+    };
+    if (isAside === true) {
+      const aside = `${witness.dir}/aside`;
+      writePrivateFileSync(`${aside}/${ASIDE_WORKSPACE_MARK}`, ASIDE_WORKSPACE_MARK_TEXT);
+      place = { cwd: aside, folders: [] };
+    }
     const connection = createAgyConnection({
       binary: bridge.binary,
-      cwd,
+      ...place,
       env: childEnv,
-      folders: [...launch.addDirs, options.mcpFolder],
       witness,
       bindings: launchBindingsOf(witness, options.log),
       children: processAgyChildren,

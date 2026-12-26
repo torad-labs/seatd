@@ -33,6 +33,7 @@ This is the complete reference for seatd's command-line programs. For a guided f
   - [submit-draft](#submit-draft)
   - [seatd-send](#seatd-send)
   - [sendMessage and deliveryStatus (outbox)](#sendmessage-and-deliverystatus)
+  - [withdraw-message](#withdraw-message)
   - [inbox (turn inbox)](#inbox)
   - [waitFor and signalChannel](#waitfor-and-signalchannel)
 - [Attach](#attach)
@@ -311,7 +312,9 @@ Starts a seat fresh from its declaration, applying any fields given here first. 
 arguments.
 
 - A new name needs **both** `--provider` and `--work-dir` (there is no default working directory for `start`).
-- A live seat is refused. Supplied fields are saved before the launch, so they persist even if the launch fails.
+- A live seat is refused. One that was just stopped is waited for, up to 20 s, and then started. Supplied fields are
+  saved before the launch, so they persist even if the launch fails. A `stop` or `kill` sent while the start waits
+  ends it: nothing is started, and its caller hears that the seat was stopped. Disconnecting ends the wait too.
 - A non-blank `--session` is validated and then ignored, with a warning on success; use
   [`resume`](#resume-and-restart). Program session flags you pass after `--` still apply.
 - `--attach` attaches after a successful start; `--raw`, `--safe` and `--read-only` are only valid with it (see
@@ -333,7 +336,8 @@ seatd stop SEAT [--episode-label LABEL]
 ```
 
 Terminates the seat's process. The declaration survives, so `seatd start SEAT` brings it back. `stop` can return
-before the process has exited.
+before the process has exited; a `start`, `resume`, `restart`, `respawn` or `spawn` of the same name
+waits for that exit. The last command wins: a `stop` sent while such a launch waits also ends the launch.
 
 - `--episode-label` returns `{"killed":false}` if the current generation differs or the seat is absent. A daemon that
   cannot honor the guard refuses.
@@ -1396,7 +1400,7 @@ There are four different ways to send text to a seat. They are not interchangeab
 |---|---|---|
 | Direct keystrokes | `type`, `sendKey`, `sendKeys`, `interrupt`, `seatd-send` (and `signal`, which sends a process signal, not bytes) | You want bytes typed right now, wherever the cursor is. Acknowledges the write, not that the program accepted a turn. |
 | Draft submit | `submit-draft` | Text is already in the seat's input box: a look shows it with its id and presses nothing; once you decide that exact text should go, `--draft ID` presses Enter once, only on that text and only on a frame that showed no dialog, and says whether the box cleared. |
-| Fleet outbox | `sendMessage`, `deliveryStatus` | One agent messages another: queued, normally stamped with the sender, delivery tracked. |
+| Fleet outbox | `sendMessage`, `deliveryStatus`, `withdraw-message` | One agent messages another: queued, normally stamped with the sender, delivery tracked. |
 | Turn inbox | `seatd inbox ...`, `seatd-send --inbox` | You want a whole prompt entered only when the seat can take it (for a PTY, without clobbering a draft or dialog). |
 
 ### Direct keystrokes
@@ -1559,12 +1563,16 @@ non-TTY stdin. Blank text is a usage error. Put options first, and option-like t
   refused.
 - A terminal message is typed only into an input seatd read as empty; seatd never sends a key that clears or edits
   it. Text already there (a draft, or a message the program moved back) gets no key and stays as it was, and the
-  message waits. Text still there after the wait (20 s by default) fails it, and `failureKind` says what held the
-  text: `draft-in-input` (an input box; [`submit-draft`](#submit-draft) shows such text and submits it only when you
-  say so), `draft-in-composer` (a program with a composer and no box, such as Codex; read the screen) or
-  `screen-holds-text` (a program seatd knows no input for, whose whole screen counts). A key the program has not drawn
-  yet is not seen and goes with the message. `inbox send` waits for the input instead of failing. `inbox pending`
-  does not list these messages.
+  message waits for as long as it stays, as it does while a dialog is open. `waitsFor` in `delivery-status` says what it
+  waits for: `draft-in-input` (an input box; [`submit-draft`](#submit-draft) shows such text and submits it only when
+  you say so), `draft-in-composer` (a program with a composer and no box, such as Codex; read the screen), `modal-held`
+  (a dialog) and [others](agent-integration.md#fleet-outbox). Only a program seatd knows no input for, whose whole
+  screen counts, fails a message on its text after 20 s by default (`screen-holds-text`). A key the program has not
+  drawn yet is not seen and goes with the message. `inbox pending` does not list these messages.
+  A terminal whose holder is out of reach for the moment is waited for too (`terminal-unreachable`).
+  [`withdraw-message`](#withdraw-message) takes back a message that should not go any more.
+- A pipe seat's launcher that is busy, replacing its program or reconnecting is waited for the same way. One that asks
+  for no input for 60 s by default fails the message with `launcher-not-asking`.
 - Result: `{"messageId":"...","state":"queued"}`. **Without `--wait`, exit 0 means accepted, not delivered:** the
   message can still fail at the seat, and only `confirmed` is delivered. The text output says so and names the
   `delivery-status` command that reads the verdict.
@@ -1581,19 +1589,37 @@ non-TTY stdin. Blank text is a usage error. Put options first, and option-like t
 `deliveryStatus` prints the outbox row:
 
 ```json
-{"ok":true,"command":"deliveryStatus","result":{"messageId":"...","sender":"host","recipient":"worker-1","text":"...","normalizedHash":"...","idempotencyKey":null,"state":"confirmed","attempts":1,"failureReason":null,"baselineBytes":null,"priorMatches":0,"enqueuedAt":1760000000000,"updatedAt":1760000001000,"lastCheck":null,"route":"terminal","failureKind":null}}
+{"ok":true,"command":"deliveryStatus","result":{"messageId":"...","sender":"host","recipient":"worker-1","text":"...","normalizedHash":"...","idempotencyKey":null,"state":"confirmed","attempts":1,"failureReason":null,"baselineBytes":null,"priorMatches":0,"enqueuedAt":1760000000000,"updatedAt":1760000001000,"lastCheck":null,"route":"terminal","failureKind":null,"waitsFor":null}}
 ```
 
-States: `queued` (accepted, nothing sent yet), `actuating` (at the seat), `actuated` (its turn at the seat is over
+States: `queued` (accepted, nothing sent yet; `waitsFor` names what it waits for beyond its turn), `actuating` (at the seat), `actuated` (its turn at the seat is over
 and the seat's transcript does not show it yet), `confirmed` (delivered), `unverifiable` (never seen in the
 transcript; it may or may not have reached the seat, so read the seat's screen before sending again) and `failed` (not delivered; `failureKind` names the failures that sent the seat nothing,
-`draft-in-input`, `draft-in-composer`, `screen-holds-text`, `input-hidden`, `input-not-shown` and `launcher-not-asking`, and is `null` for any
+`screen-holds-text`, `launcher-not-asking` and `withdrawn`, and from an older daemon `draft-in-input`, `draft-in-composer`, `input-hidden` and `input-not-shown`, and is `null` for any
 other). `route` is `terminal`, `channel` or `pipe`, or `null` when the seat is not running and seatd cannot tell. The text output adds a `means` line for the state and, where one step settles what it
 leaves open, a `next` line. Timestamps are milliseconds since the epoch. An unknown message id is exit 3.
 
 A message sent without an idempotency key is forgotten 30 days after it is `confirmed`, `unverifiable` or `failed`:
 its id is then unknown. One that is not over yet is always kept, and so is one sent with a key, so that a retry under
 that key never sends it twice.
+
+### withdraw-message
+
+```
+seatd withdraw-message MESSAGE_ID
+```
+
+Takes back a `sendMessage` nothing was sent of yet, however long it has waited (needs the `message-withdrawal-v1`
+capability). The message ends as `failed` with `failureKind` `withdrawn`, its `failureReason` says who withdrew it and
+that nothing was sent, and the messages behind it go on. Result: `{"messageId":"...","withdrawn":true}`; asking again
+answers the same.
+
+- Only the message's sender and the host may withdraw it. Anyone else is refused with `PRINCIPAL_DENIED` (exit 4).
+- A message that is being typed or handed over is waited for: it is taken back if it comes back unsent.
+- One that was sent, or failed already, cannot be taken back (exit 4), and the reason says which. An unknown id is exit 3.
+- A key stays with its message: a `sendMessage` with the same `--idempotency-key` answers with the withdrawn one. Send
+  a changed message under a new key.
+- For a message in the turn inbox, use [`inbox cancel`](#inbox).
 
 ### inbox
 
@@ -1632,7 +1658,8 @@ when the input box or turn state allows. It uses filesystem permissions, not a t
 
 Item receipts include `accepted`, `held`, `entering`, `entered`, `returned`, and finals `settled`, `unconfirmed`,
 `uncertain`, `handled-at-desk`, `cancelled` and `refused`; not every item produces every receipt. An `uncertain`
-outcome is exit 5.
+outcome is exit 5. A `held` receipt has a `reason`; a pipe seat's message waits as `launcher-busy` or
+`launcher-not-asking` until the seat's launcher takes it.
 
 A seat whose run has recorded its [`done`](#done) is ending: a new message is refused with `reason` `seat-closing`
 and nothing is typed or stored, while an id the inbox already took answers as before.
@@ -1890,6 +1917,8 @@ still runs.
 - A generated name that another seat took in the same moment is replaced by the next free one. A `--name` is not.
 - If admission fails or no plan arrives within 5 seconds, a warning goes to stderr and the program starts
   **unseated**. If the start report is refused, the already-started child runs on unseated.
+- A launch for a seat that is still ending waits for it. If that seat is stopped again meanwhile, the launcher says so,
+  starts nothing and exits 143. A program that runs unseated by then is ended.
 - If the seat's scope could not be made, a warning goes to stderr and the program starts unseated. This happens only
   on proof that the program has not run yet, so one that fails at once is never run a second time.
 - The seated child's environment is yours minus `SEATD_*`, `TORAD_FLEET_*` and old seat-identity variables, plus the
@@ -1908,7 +1937,7 @@ still runs.
 | Exit | Meaning |
 |---|---|
 | program's code | Normal exit |
-| 128 + n | Program died from signal n, or the launcher was sent it before the program started |
+| 128 + n | Program died from signal n, or the launcher was sent it before the program started. 143 too when its seat was stopped before it started |
 | 0 | Help (`-h`, `--help`, printed on stderr) |
 | 2 | Bad invocation |
 | 127 | Program not found, or could not be spawned unseated |
@@ -1927,7 +1956,7 @@ seatd answer SEAT [--tool-use ID] (--answers JSON [--annotations JSON] | --deny 
 All three act on a live Desktop pipe seat, named by seat name, alias or Desktop `local_…` session id, through the
 `pipeControl` verb; a daemon that does not advertise `pipe-control` is not asked, and the answer is `unsupported`.
 `set-effort` needs `pipe-control-effort` as well, so a daemon that predates it is told apart from a seat that refused
-the level.
+the level. A launcher between two asks, or with another line to take first, is waited for, up to 10 s.
 
 `set-model` (also `setModel`) asks the target seat's own Desktop connection to call
 `set_session_model` for `self`. Desktop applies its normal consent rules. On success the model chip and
@@ -1935,6 +1964,9 @@ stored model follow (`"via":"desktop"`, `"persistedInDesktop":true`). A launcher
 switch locally instead (`"via":"pipe"`, `"persistedInDesktop":false`); Desktop still shows and restores its
 stored model. A refusal ends the operation. A switch sent but not confirmed returns `"status":"uncertain"`
 and `"error":"UNCERTAIN"`. It may still take effect: seatd never repeats it through another session or path.
+That is also the answer while the switch waits for background commands or subagents of the running program, which it
+would end: the person is asked in Desktop, and `answer` can answer that question (`Wait` or `Switch now`). The `reason`
+says so, and names what runs.
 
 If Desktop started a fork at a rewind point, a switch or rollback resumes the fork once the running program
 has reported its new session ID. The replacement does not fork again or discard messages after the rewind.
@@ -1954,7 +1986,8 @@ one sent but not confirmed returns `"status":"uncertain"`.
 An ambiguous id answers nothing. `--answers` maps question text to answer text;
 `--annotations` maps question text to `{"notes":"…"}`. A prompt is pending until it is answered, here or in Desktop,
 the program cancels it, its turn ends, or the program is replaced; a prompt a subagent asked does not end with the
-turn. An answer is written only if its prompt is still pending at that moment. An answer that cannot be written within a few seconds is never written later and its prompt
+turn. The launcher's own question, whether a model switch or a clear may end what the program still runs, is
+answered the same way; denying it is `Wait`. An answer is written only if its prompt is still pending at that moment. An answer that cannot be written within a few seconds is never written later and its prompt
 stays pending, unless it fails with `"status":"uncertain"` and `"error":"UNCERTAIN"`: it was already being written and
 may still land, so a caller does not answer again blindly.
 
@@ -2005,9 +2038,15 @@ them. The questions, for `antigravity` (`agy`):
 | `send-now` | Is Send now on a message already handed over answered at once, and is a later message given without waiting for the turn to end? |
 | `held-at-stop` | When the person presses Stop while the agent holds two messages it has not read, does each run once and show once, with one result for both? |
 | `exit-holding` | When the agent ends while it holds a message it has not read, and is started again, does the message run once and show once, with one result for it? |
+| `model-change-mid-turn` | When the person picks another model while the turn's command runs, is the change taken at once, does the command run once, and does the new model answer the message sent next into that turn? |
+| `model-change-background` | When the person picks another model while a background command runs, is the change taken at once, does the new model answer the next message, and is the command's end still brought up? |
+| `model-change-subagent` | The same while a subagent runs. |
+| `model-change-stop-task` | After the person picks another model and effort while a background command runs, does Desktop's stop end that command, and does the session still answer, as the model and effort picked? |
+| `starts-session` | When the person asks for a session in another folder, does it start on the agent's first call, with no permission card and no second call? |
 
-Each question prints one line: `PASS`, `FAIL` or `UNANSWERED` (the agent did not do what the scenario needed, so the
-question asked nothing), then each measure with its time and bound; a failed measure ends with what the message was
+Each question prints one line: `PASS`, `FAIL`, `UNANSWERED` (the agent did not do what the scenario needed, so the
+question asked nothing) or `NOT APPLICABLE` (the agent has nothing the question is about, which neither passes nor fails
+the run; `seatd doctor` names such questions), then each measure with its time and bound; a failed measure ends with what the message was
 waiting behind when its bound ran out. `--json` prints the same as one JSON line.
 
 `turn-ends-at-reply` and `parallel-commands` are also held to *the first message's own turn answered it*, judged from
@@ -2063,8 +2102,49 @@ command started exactly once, Desktop shown it as taken in exactly once, and one
 the agent's answer shown before it. A run in which the agent read the message before it ended asks nothing. Whether an
 agent started again also reads the copy the one before it kept is not judged.
 
-One complete run with agy 1.6.1 took about ten minutes in one conversation, with 19 user messages. Counts and durations vary
-with the agent. The agent
+The four `model-change` questions pick another model with Desktop's own request while the agent has work running, then
+send the next message. The model is the first Desktop was offered when the session opened that takes an effort and is
+not the one in force (the launch's, until a change is answered with success), so no model is named in the check. One that
+takes no effort, as agy's orchestrators, runs on another model, which the transcript names in its place. An agent whose
+list holds the model in force and no other that takes an effort is `NOT APPLICABLE`, and is sent nothing; any other list
+with nothing to pick, an empty one or one without the model in force, fails.
+
+Each request must be answered with success within `answerMs`. A refusal fails the question however soon it came, and its
+words are in the line, though the work had ended by then; the same holds for Send now and for the stop of a task. The
+model that ran the reply after the change is read from the agent's transcript (the check data's `stepModelField` names
+the field of a model step's record), since Desktop being told of the new model does not show which one answered; Desktop
+must be shown the reply under the model picked too. The agent must read each message once, Desktop must be shown each as
+taken in once and be given one result for each turn, and no turn of the scenario may end in an error.
+
+The work must start once, and its command must not be run again after the change, by the agent or a subagent of its; a
+subagent whose work it is runs it once. Desktop must be told once that the work ended as it should, no sooner than its
+command takes (`backgroundMs`), and the agent must speak of the end of background work within `broughtUpMs`. That work
+runs for the check data's `backgroundCommand`, long enough that the next message is answered first; work that ends before
+that answer leaves the question unanswered, since the answer could pass for the agent's word on it.
+`model-change-stop-task` changes the effort with the model, and looks at the run's processes: one runs the command as its
+stop is sent, none within `stoppedMs` after, and none once the next message was answered, as that message is what starts
+the agent again. Work that had not started at the change, or had ended by then, or a command whose time was up before its
+stop, asks nothing.
+
+`starts-session` asks the agent for a session in `/tmp` through `start_session`, a tool Desktop itself serves. The check
+serves it in Desktop's place and starts nothing. It keeps Desktop's rule: a call is taken only when Desktop's
+`PreToolUse` hook ran for it, under the same tool-use id, and is refused in Desktop's words otherwise. The question
+passes when the first call was taken, it was the only one, Desktop was asked no permission card for it, and it came
+under the id the hook was given. A refusal's words are in the line, and a second call that works does not mend it. A
+call the agent made that never reached Desktop fails; an agent that never called the tool leaves the question
+unanswered. The server and the hook are there from the session's start, in every scenario; only this one uses them.
+
+After each scenario the agent must come to rest. A turn that does not end even after the check presses Stop, or an agent
+that keeps working, fails the scenario it is in, the last one too; a turn that ended only because of that Stop leaves it
+unanswered.
+
+An agent whose account runs out of quota refuses its turns, whatever seatd does. When an error result of a scenario holds
+the check data's `outOfQuota`, its question is `UNANSWERED` with the agent's own words, which say when the quota is back,
+and no further scenario is played. Run the check again then. A first message whose turn ended without what the scenario
+waits for is not waited on: the line says so, with the error that ended it.
+
+A complete run with agy 1.6.4 takes about fifteen minutes in one conversation, with 28 user messages. Counts and
+durations vary with the agent. The agent
 runs only `sleep` and `echo` commands. It runs in a private folder of its own, with its own Claude config folder. When it ends, its lock is given back and every
 process it started is ended, and that folder is removed unless `--keep DIR` keeps it or a process of the run outlived its
 end. The first stop signal is acknowledged on stderr, and the run ends as usual. A second stop signal ends the run at once: it kills every process of the run it has seen (each as it was seen, by
@@ -2221,7 +2301,8 @@ keeps trying, and the `fault` goes once that works. With `--json` the output is 
 
 A host inspecting a managed run also sees open permission and question requests in each effect's
 `prompts`. Use the exact `prompt:…` ID as the case in `resolve`. A permission takes
-`{"decision":"allow"}` or `{"decision":"deny"}`; a question takes `{"answers":{...}}`. The coordinator
+`{"decision":"allow"}` or `{"decision":"deny"}`; a question takes `{"answers":{...}}`, or
+`{"decision":"deny"}` to decline it. The coordinator
 stores that answer before sending it, and binds it to the originating action, generation, child,
 prompt and call. A definite refusal allows a corrected answer under a fresh action ID.
 An uncertain or accepted delivery does not. Neither a role nor the worker can answer a managed prompt through the coordinator.

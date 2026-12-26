@@ -146,6 +146,19 @@ test("unreadable hook input cannot start an unrecorded command", async () => {
   });
 });
 
+test("a command with an id no launch can be recorded under runs with its session's leave, each time, and is never signalled by guess", async () => {
+  await inScene(PLAIN, async ({ witness }) => {
+    const call = commandCall("call/7 (retry)", "printf ready");
+    expect(await runHook(witness, call)).toEqual({ decision: "allow" });
+    expect(await runHook(witness, call)).toEqual({ decision: "allow" });
+    const elsewhere = commandCall("call_7", "printf ready", "conversation/7");
+    expect(await runHook(witness, elsewhere)).toEqual({ decision: "allow" });
+    const denied = { decision: "deny", reason: "Not this one." };
+    expect(await runHookOn(witness, JSON.stringify(call), denied)).toEqual(denied);
+    expect(await stop(witness.dir, "call/7 (retry)")).toBe("unidentified");
+  });
+});
+
 test("a call its session neither allows nor denies is refused, and so is one it denies, in the session's words", async () => {
   await inScene(PLAIN, async ({ witness }) => {
     const call = JSON.stringify(commandCall("call_u", "printf ready"));

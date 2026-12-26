@@ -59,11 +59,10 @@ export const MS_PER_SECOND = 1000;
 
 /**
  * How long `sendMessage --wait` waits for a verdict (15-fleet-commands.md §7), counted from submission.
- * The daemon's own clock starts later: it holds a message for up to 20 s while the seat shows a modal
- * (§4.5), and only then pastes it. It accepts a transcript match for 180 s after the paste (§4.2), and its
- * pump runs once a second, backing off to 10 s while its cycles fail. So the wait covers the whole path,
- * 20 s of hold, 180 s of confirm window and 10 s for the pump and the submit, and the daemon has the last
- * word on every message it can still confirm.
+ * The daemon accepts a transcript match for 180 s after the paste (§4.2), and its pump runs once a second,
+ * backing off to 10 s while its cycles fail. So the wait covers the confirm window, 10 s for the pump and the
+ * submit, and 20 s for a seat that is not free at once. A message the daemon still holds then, behind a dialog
+ * or a draft, is reported with what it waits for, and goes later all the same.
  */
 export const WAIT_DEADLINE_MS = 210_000;
 /** How often the row is read. The daemon moves a row once a second, so faster would only repeat itself. */

@@ -30,8 +30,8 @@ function codexPhaseOf(state: CodexState): SendNowPhase {
   if (inFlight?.stage === "turn") {
     return "user-turn-running";
   }
-  // A message stopped while it was prepared has had its answer.
-  if (inFlight?.stage === "after-turn" || inFlight?.stage === "stopped") {
+  // A message stopped or withdrawn while it was prepared has had its answer.
+  if (inFlight?.stage === "after-turn" || inFlight?.stage === "stopped" || inFlight?.stage === "withdrawn") {
     return "after-turn";
   }
   if (inFlight !== undefined && state.live === undefined) {
@@ -43,7 +43,7 @@ function codexPhaseOf(state: CodexState): SendNowPhase {
   if (!state.hasAnsweredInitialize) {
     return "not-initialized";
   }
-  if (state.isRestarting && state.queued.some((entry) => entry.kind === "user")) {
+  if (state.restarting?.isStopTaken === false && state.queued.some((entry) => entry.kind === "user")) {
     return "codex-restarting";
   }
   if (state.queued.length > 0) {
@@ -63,29 +63,28 @@ function positionOf(state: CodexState, uuid: string): SendNowPosition {
   if (at === 0) {
     return "next";
   }
-  const ahead = state.queued.slice(0, at);
-  const lastRequest = ahead.findLastIndex((entry) => entry.kind === "control");
-  if (lastRequest === -1) {
-    return "behind-messages";
+  if (state.queued.slice(0, at).some((entry) => entry.kind === "control")) {
+    return "behind-requests";
   }
-  if (ahead.slice(0, lastRequest).some((entry) => entry.kind === "user")) {
-    return "behind-request-and-message";
-  }
-  return "behind-requests";
+  return "behind-messages";
 }
 
-/** Moves waiting message `uuid` ahead of the messages before it, behind the requests before it. */
+/**
+ * Moves waiting message `uuid` ahead of the messages before it. The requests before it go with it, in their order and
+ * still ahead of it: it never goes ahead of a request the person made before writing it.
+ */
 function moveAheadOfMessages(state: CodexState, uuid: string): void {
   const at = state.queued.findIndex((entry) => entry.kind === "user" && entry.uuid === uuid);
   if (at === -1) {
     return;
   }
-  const [waiting] = state.queued.splice(at, 1);
-  if (waiting === undefined) {
-    return;
-  }
-  const lastRequest = state.queued.slice(0, at).findLastIndex((entry) => entry.kind === "control");
-  state.queued.splice(lastRequest + 1, 0, waiting);
+  const waiting = state.queued.splice(at, 1);
+  const ahead = state.queued.splice(0, at);
+  state.queued.unshift(
+    ...ahead.filter((entry) => entry.kind === "control"),
+    ...waiting,
+    ...ahead.filter((entry) => entry.kind === "user"),
+  );
 }
 
 /** What each decision does to the session, and Desktop's answer (`codex-send-now.policy.ts`). */

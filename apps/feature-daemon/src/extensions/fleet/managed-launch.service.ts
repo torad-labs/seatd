@@ -136,7 +136,7 @@ async function start(deps: LaunchDeps, store: TaskStore, asked: Registration): P
     return status(store, record, "failed", `workspace unavailable: ${failureName(error)}`);
   }
   const launched = await deps.features.seats.spawn(spawnRequest(record, deps), {
-    launcher: endingTerminal(deps, record, controlledLaunch(deps, store, record)),
+    external: { launcher: endingTerminal(deps, record, controlledLaunch(deps, store, record)) },
   });
   const saved = store.launch(record.request.launchKey) ?? record;
   if (!launched.ok || launched.value.episode === undefined) {
@@ -215,8 +215,7 @@ async function adopt(deps: LaunchDeps, store: TaskStore, record: Registration): 
   }
   const { external } = adopted.value;
   const result = await seats.spawn(spawnRequest(record, deps), {
-    ...external,
-    launcher: endingTerminal(deps, record, external.launcher),
+    external: { ...external, launcher: endingTerminal(deps, record, external.launcher) },
   });
   if (!result.ok || result.value.episode === undefined) {
     return record;

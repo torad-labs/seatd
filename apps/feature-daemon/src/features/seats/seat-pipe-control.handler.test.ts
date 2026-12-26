@@ -8,6 +8,8 @@ import {
   pollLauncher,
   reportOutcome,
 } from "./_pipe-control-world.ts";
+import { PIPE_GONE_AFTER_MS, PIPE_HOLD_MS } from "./seat-pipe-input.service.ts";
+import { PIPE_FIRST_TARGET_WAIT_MS } from "./seat-pipe-input-targets.service.ts";
 
 test("a model switch goes to the target's own Desktop connection, never another seat", async () => {
   const target = makeSeat("target", "local_t");
@@ -92,6 +94,58 @@ test("pipeControl returns unsupported for terminal seats and old launchers, UNKN
     status: "unsupported",
     reason: "pipe seat desk launcher does not advertise answer-question",
   });
+});
+
+test("a control sent while the launcher is not asking waits for its next ask, then runs once", async () => {
+  const desk = makeSeat("desk", "local_d");
+  for (const [capability, action, kind] of [
+    ["pipe-set-model", { kind: "setModel", model: "claude-opus-4-6" }, "pipeSetModel"],
+    ["pipe-set-effort", { kind: "setEffort", effort: "high" }, "pipeSetEffort"],
+    ["answer-question", { kind: "answerQuestion", deny: true }, "answerQuestion"],
+  ] as const) {
+    for (const moment of ["starting", "silent"]) {
+      const world = createWorld([desk]);
+      if (moment === "silent") {
+        const before = pollLauncher(world.inputs, desk, [capability]);
+        world.clock.advance(PIPE_HOLD_MS);
+        await before;
+        world.clock.advance(PIPE_GONE_AFTER_MS + 1);
+      }
+      const pending = world.callControl({ seat: desk.seat, action });
+      world.clock.advance(PIPE_FIRST_TARGET_WAIT_MS - 1);
+      const poll = pollLauncher(world.inputs, desk, [capability]);
+      const command = await expectCommand(poll);
+      expect(command.kind, `${moment} ${kind}`).toBe(kind);
+      const next = pollLauncher(world.inputs, desk, [capability]);
+      const done = { id: command.id, ok: true, requestId: "r", toolUseId: "t", behavior: "deny" } as const;
+      await reportOutcome(world.inputs, desk, done);
+      expect((await pending).kind, `${moment} ${kind}`).toBe("reply");
+      world.clock.advance(PIPE_HOLD_MS);
+      expect(await next, `${moment} ${kind}`).toEqual({ ok: true, value: { next: undefined } });
+    }
+  }
+});
+
+test("a control to a launcher that never asks, or whose session ends, is refused with nothing sent", async () => {
+  const desk = makeSeat("desk", "local_d");
+  const action = { kind: "setModel", model: "claude-opus-4-6" } as const;
+  for (const end of ["silence", "exit"]) {
+    const world = createWorld([desk]);
+    const pending = world.callControl({ seat: desk.seat, action });
+    if (end === "exit") {
+      world.inputs.onSeatEnded(desk.seat, desk.token);
+    } else {
+      world.clock.advance(PIPE_FIRST_TARGET_WAIT_MS);
+    }
+    expect(await pending, end).toMatchObject({
+      kind: "refused",
+      failure: { code: "BACKEND_DENIED", reason: expect.stringContaining("nothing was sent to it") },
+    });
+    // An ask that comes after is handed no command.
+    const late = pollLauncher(world.inputs, desk, ["pipe-set-model"]);
+    world.clock.advance(PIPE_HOLD_MS);
+    expect(await late, end).toEqual({ ok: true, value: { next: undefined } });
+  }
 });
 
 test("pipeControl routes answerQuestion directly and preserves answered / not-pending", async () => {

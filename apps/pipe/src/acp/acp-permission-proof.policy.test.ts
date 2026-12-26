@@ -37,7 +37,7 @@ function verdict(permissions: JsonRecord, facts: CallFacts, mode = "default"): R
   const scope = scopeOf(permissions);
   const realPlaceOf = placeTable(new Map());
   const folders = folderPlacesOf([CWD, ...scope.folders], realPlaceOf);
-  return ruleVerdictOf(facts, { scope, mode, cwd: CWD, folders, realPlaceOf });
+  return ruleVerdictOf(facts, { scope, mode, cwd: CWD, workPlaces: [CWD], folders, realPlaceOf });
 }
 
 test("only agy's own tool can justify an allow; either name can trigger a restriction", () => {
@@ -131,6 +131,7 @@ test("a granted folder is bound when the rules are accepted: a link retargeted l
     scope,
     mode: "default",
     cwd: CWD,
+    workPlaces: [CWD],
     folders: folderPlacesOf([CWD, ...scope.folders], realPlaceOf),
     realPlaceOf,
   };
@@ -165,7 +166,7 @@ test("a Bash allow cannot override a matching deny or unprovable command under a
 
 test("without a way to read real places, no path or folder is proven", () => {
   const scope = scopeOf({ allow: ["Read(//work/**)"] });
-  const context = { scope, mode: "default", cwd: CWD };
+  const context = { scope, mode: "default", cwd: CWD, workPlaces: [CWD] };
   const realPlaceOf = placeTable(new Map());
   const unread = { ...context, folders: folderPlacesOf([CWD], undefined), realPlaceOf: undefined };
   expect(ruleVerdictOf(read("/work/proj/a"), unread)).toBeUndefined();

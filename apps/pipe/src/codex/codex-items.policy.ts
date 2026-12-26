@@ -44,6 +44,8 @@ type CodexItemStatus = (typeof ITEM_STATUSES)[number];
 type ItemShown =
   | {
       readonly kind: "card";
+      /** A command: it prints output, and can run on after its turn. */
+      readonly isCommand: boolean;
       cardOf(id: string, entry: JsonRecord): JsonRecord;
       resultOf(entry: JsonRecord): ItemResult;
     }
@@ -160,12 +162,12 @@ function imageGenerationResultOf(entry: JsonRecord): ItemResult {
 const card = (
   cardOf: (id: string, entry: JsonRecord) => JsonRecord,
   resultOf: (entry: JsonRecord) => ItemResult = codexItemResultOf,
-): ItemShown => ({ kind: "card", cardOf, resultOf });
+): Extract<ItemShown, { readonly kind: "card" }> => ({ kind: "card", isCommand: false, cardOf, resultOf });
 const notShown = (why: string): ItemShown => ({ kind: "not-shown", why });
 
 const SHOWN = readerOf<CodexItemType, ItemShown>(
   namingEvery<CodexItemType, ItemShown>()([
-    ["commandExecution", card(commandCardOf)],
+    ["commandExecution", { ...card(commandCardOf), isCommand: true }],
     ["fileChange", card(fileChangeCardOf)],
     ["webSearch", card(webSearchCardOf)],
     ["mcpToolCall", card(mcpCardOf)],

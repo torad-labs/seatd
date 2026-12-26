@@ -85,4 +85,4 @@ function createTaskRoster(): TaskRoster {
 }
 
 export type { TaskRoster };
-export { createTaskRoster };
+export { createTaskRoster, topLevelTaskFrame };

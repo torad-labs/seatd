@@ -41,6 +41,12 @@ describe("pipeSpawn", () => {
     }
     const fractionalGeneration = 1.5;
     for (const replacement of [-1, fractionalGeneration, "1"]) {
+      const conversationSince = replacement;
+      const adopt = { pid: 4242, token: KEPT_TOKEN, conversationSince };
+      expect(parsePipeSpawn({ ...launch, adopt }).ok).toBe(false);
+      expect(
+        parsePipeReport({ seat: "desk", token: "t", event: "replaced", pid: 4343, conversationSince }).ok,
+      ).toBe(false);
       expect(parsePipeSpawn({ ...launch, adopt: { pid: 4242, token: KEPT_TOKEN, replacement } }).ok).toBe(
         false,
       );
@@ -53,6 +59,7 @@ describe("pipeSpawn", () => {
         scope: "seatd-spawn-seatd-dev-desktop-0001.scope",
         token: KEPT_TOKEN,
         replacement: 2,
+        conversationSince: 1,
       },
     };
     expect(parsePipeSpawn(pipeSpawnArgumentsOf(adoption))).toEqual({ ok: true, value: adoption });
@@ -128,14 +135,18 @@ describe("pipeReport", () => {
     const reports: readonly PipeReportArguments[] = [
       { ...owner, event: { kind: "started", pid: 4242 } },
       { ...owner, event: { kind: "replacing" }, replacement: 2 },
+      { ...owner, event: { kind: "replacing", keepsConversation: true }, replacement: 2 },
       { ...owner, event: { kind: "replaced", pid: 4343 }, replacement: 2 },
+      { ...owner, event: { kind: "replaced", pid: 4343, conversationSince: 1 }, replacement: 2 },
       { ...owner, event: { kind: "exited", code: 0, signal: undefined } },
     ];
     const frames = reports.map(pipeReportArgumentsOf);
     expect(frames).toEqual([
       { ...owner, event: "started", pid: 4242 },
       { ...owner, event: "replacing", replacement: 2 },
+      { ...owner, event: "replacing", keepsConversation: true, replacement: 2 },
       { ...owner, event: "replaced", pid: 4343, replacement: 2 },
+      { ...owner, event: "replaced", pid: 4343, conversationSince: 1, replacement: 2 },
       { ...owner, event: "exited", code: 0, signal: null },
     ]);
     expect(frames.map(parsePipeReport)).toEqual(reports.map((value) => ({ ok: true, value })));

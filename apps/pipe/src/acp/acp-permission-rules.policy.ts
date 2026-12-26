@@ -1,15 +1,17 @@
 import { START_SESSION } from "./acp-launch-rules.policy.ts";
 import type { CallFacts } from "./acp-permission-call.policy.ts";
 import { commandAllows, commandCaught, isUnreadableCommand } from "./acp-permission-command.policy.ts";
+import { isInside, matchesPathRule } from "./acp-permission-path.policy.ts";
 import {
   CONTROL_CHARACTER,
   EDIT_FAMILY,
+  EVERY_TOOL,
   normalPathOf,
   type PermissionRule,
-  type PermissionScope,
   READ_FAMILY,
   type Specifier,
-} from "./acp-permission-scope.policy.ts";
+} from "./acp-permission-rule.policy.ts";
+import type { PermissionScope } from "./acp-permission-scope.policy.ts";
 
 /*
  * How Desktop's permission rules and folder grants decide a call `agy` asks leave for (#135). The scope is read by
@@ -34,7 +36,6 @@ import {
  */
 
 const DOT_PARTS = /(?:^|\/)\.\.?(?:\/|$)/u;
-const REGEX_SPECIAL = /[.+^$|()]/gu;
 const TRAILING_DOT = /\.$/u;
 const TRIPLE_UNDERSCORE = /_{3}/u;
 /** Where `agy` (the first), Claude and git find hooks and servers to run. */
@@ -43,6 +44,7 @@ const RUN_FROM: ReadonlySet<string> = new Set([".agents", ".claude", ".git"]);
 const MCP_NAME_PARTS = 3;
 
 interface PathContext {
+  /** The folder the session works in. */
   readonly cwd: string;
   /** Folders, each as spelled and as it really was when it was granted. */
   readonly folders: readonly string[];
@@ -51,16 +53,14 @@ interface PathContext {
 }
 
 interface VerdictContext extends PathContext {
+  /** The folder the session works in, as spelled and as it really was when the session came to it. */
+  readonly workPlaces: readonly string[];
   readonly scope: PermissionScope;
   /** Desktop's permission mode. */
   readonly mode: string;
 }
 
 type RuleVerdict = "deny" | "ask" | "allow";
-
-function isInside(path: string, folder: string): boolean {
-  return folder === "/" || path === folder || path.startsWith(`${folder}/`);
-}
 
 /**
  * Whether an MCP tool's name is plainly its server's: the server `agy` named for the call, then one tool, and a name
@@ -93,6 +93,9 @@ function coversTool(rule: PermissionRule, tool: string, facts: CallFacts, isAllo
   if (isAllow && tool.startsWith("mcp__") && !isServersTool(tool, facts.mcpServer)) {
     return false;
   }
+  if (rule.tool === EVERY_TOOL) {
+    return true;
+  }
   if (rule.mcpServer !== undefined) {
     return coversServer(rule, tool, facts, isAllow);
   }
@@ -102,62 +105,10 @@ function coversTool(rule: PermissionRule, tool: string, facts: CallFacts, isAllo
   return (rule.tool === "Read" && READ_FAMILY.has(tool)) || (rule.tool === "Edit" && EDIT_FAMILY.has(tool));
 }
 
-/**
- * The source for the stars at `index` and how many characters they take. `**` is a globstar only as a whole part of
- * the path; inside a part (`logs**`) it is one `*`.
- */
-function starsSourceOf(pattern: string, index: number): { readonly source: string; readonly width: number } {
-  let width = 1;
-  while (pattern[index + width] === "*") {
-    width += 1;
-  }
-  const isWholePart = (index === 0 || pattern[index - 1] === "/") && width === 2;
-  if (isWholePart && pattern[index + width] === "/") {
-    // `**/` is any number of folders, none included: `a/**/b` names `a/b` too.
-    return { source: "(?:.*/)?", width: 3 };
-  }
-  if (isWholePart && index + width === pattern.length) {
-    return { source: ".*", width };
-  }
-  return { source: "[^/]*", width };
-}
-
-function globSourceOf(pattern: string): string {
-  let source = "";
-  let index = 0;
-  while (index < pattern.length) {
-    const char = pattern[index] ?? "";
-    let width = 1;
-    if (char === "*") {
-      const stars = starsSourceOf(pattern, index);
-      source += stars.source;
-      ({ width } = stars);
-    } else if (char === "?") {
-      source += "[^/]";
-    } else {
-      source += char.replace(REGEX_SPECIAL, "\\$&");
-    }
-    index += width;
-  }
-  return source;
-}
-
-/**
- * Whether `path` matches the pattern. A pattern with no glob names a place and everything under it. A glob names only
- * what it matches when it allows, and, gitignore-style, everything under what it matches when it denies or asks;
- * `isLoose` is that wider reading, letter case ignored too.
- */
-function matchesPattern(path: string, pattern: string, isLoose: boolean): boolean {
-  let flags = "u";
-  if (isLoose) {
-    flags = "iu";
-  }
-  const source = globSourceOf(pattern);
-  if (new RegExp(`^${source}$`, flags).test(path)) {
-    return true;
-  }
-  const isGlob = pattern.includes("*") || pattern.includes("?");
-  return (isLoose || !isGlob) && new RegExp(`^${source}/`, flags).test(path);
+/** The places a call names, and those its session works in. */
+interface CallPlaces {
+  readonly views: readonly PathView[];
+  readonly workPlaces: readonly string[];
 }
 
 interface PathView {
@@ -200,12 +151,12 @@ function hostOf(url: string | undefined): string | undefined {
   return parsed.hostname.toLowerCase().replace(TRAILING_DOT, "");
 }
 
-function specifierAllows(specifier: Specifier, facts: CallFacts, views: readonly PathView[]): boolean {
+function specifierAllows(specifier: Specifier, facts: CallFacts, { views, workPlaces }: CallPlaces): boolean {
   if (specifier.kind === "command") {
     return commandAllows(facts.command, specifier);
   }
   if (specifier.kind === "path") {
-    return everyPathProven(views, (path) => matchesPattern(path, specifier.pattern, false));
+    return everyPathProven(views, (path) => matchesPathRule(path, { specifier, workPlaces }, false));
   }
   const host = hostOf(facts.url);
   return (
@@ -214,28 +165,32 @@ function specifierAllows(specifier: Specifier, facts: CallFacts, views: readonly
   );
 }
 
-function specifierCatches(specifier: Specifier, facts: CallFacts, views: readonly PathView[]): boolean {
+function specifierCatches(
+  specifier: Specifier,
+  facts: CallFacts,
+  { views, workPlaces }: CallPlaces,
+): boolean {
   if (specifier.kind === "command") {
     return commandCaught(facts.command, specifier);
   }
   if (specifier.kind === "path") {
-    return somePathMatches(views, (path) => matchesPattern(path, specifier.pattern, true));
+    return somePathMatches(views, (path) => matchesPathRule(path, { specifier, workPlaces }, true));
   }
   const host = hostOf(facts.url);
   return host !== undefined && (host === specifier.host || host.endsWith(`.${specifier.host}`));
 }
 
-function ruleCatches(rule: PermissionRule, facts: CallFacts, views: readonly PathView[]): boolean {
+function ruleCatches(rule: PermissionRule, facts: CallFacts, places: CallPlaces): boolean {
   return (
     [facts.tool, facts.ownTool].some((tool) => tool !== undefined && coversTool(rule, tool, facts, false)) &&
-    (rule.specifier === undefined || specifierCatches(rule.specifier, facts, views))
+    (rule.specifier === undefined || specifierCatches(rule.specifier, facts, places))
   );
 }
 
-function ruleAllows(rule: PermissionRule, facts: CallFacts, views: readonly PathView[]): boolean {
+function ruleAllows(rule: PermissionRule, facts: CallFacts, places: CallPlaces): boolean {
   return (
     coversTool(rule, facts.tool, facts, true) &&
-    (rule.specifier === undefined || specifierAllows(rule.specifier, facts, views))
+    (rule.specifier === undefined || specifierAllows(rule.specifier, facts, places))
   );
 }
 
@@ -293,19 +248,19 @@ function ruleVerdictOf(facts: CallFacts, context: VerdictContext): RuleVerdict |
   if (facts.tool === START_SESSION) {
     return undefined;
   }
-  const views = pathViewsOf(facts, context);
+  const places = { views: pathViewsOf(facts, context), workPlaces: context.workPlaces };
   const { scope } = context;
-  if (scope.deny.some((rule) => ruleCatches(rule, facts, views))) {
+  if (scope.deny.some((rule) => ruleCatches(rule, facts, places))) {
     return "deny";
   }
-  if (scope.ask.some((rule) => ruleCatches(rule, facts, views)) || isUnreadableBashCall(facts, scope)) {
+  if (scope.ask.some((rule) => ruleCatches(rule, facts, places)) || isUnreadableBashCall(facts, scope)) {
     return "ask";
   }
   // Only the tool `agy` names the call as is allowed. Plan mode changes nothing: only a read may be let through there.
   if (facts.ownTool !== facts.tool || (context.mode === "plan" && !READ_FAMILY.has(facts.tool))) {
     return undefined;
   }
-  if (scope.allow.some((rule) => ruleAllows(rule, facts, views))) {
+  if (scope.allow.some((rule) => ruleAllows(rule, facts, places))) {
     return "allow";
   }
   const isRead = READ_FAMILY.has(facts.tool) && isInsideFolders(facts, context, "read");

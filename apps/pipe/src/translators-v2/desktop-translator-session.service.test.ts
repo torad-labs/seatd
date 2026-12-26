@@ -89,7 +89,7 @@ test("an image-only message arrives as the session's note of the image, not its 
   expect(gaps).toEqual([]);
 });
 
-test("agy is given each text, document and note of an image in order, and the instructions apart from them", async () => {
+test("agy is given each text, document and note of an attached file in order, and the instructions apart from them", async () => {
   await withSession(async ({ desktop, agy }) => {
     await ask(desktop, "init", { subtype: "initialize", systemPrompt: "Desktop instructions" });
     const image = wireObject([
@@ -109,10 +109,10 @@ test("agy is given each text, document and note of an image in order, and the in
     await waitUntil(() => given() !== undefined, "the prompt");
     expect(arrayField(given(), "prompt")).toEqual([
       { type: "text", text: "Look" },
-      { type: "text", text: expect.stringContaining("/images/1.png") },
+      { type: "text", text: expect.stringContaining("/attached/1.jpeg") },
       { type: "text", text: '\n[Attached document "Notes"]\nSome text\n' },
       { type: "text", text: "Compare" },
-      { type: "text", text: expect.stringContaining("/images/2.png") },
+      { type: "text", text: expect.stringContaining("/attached/2.png") },
     ]);
     expect(agy.briefs.at(-1)).toContain("Desktop instructions");
     expect(desktop.shown.find((line) => line.isReplay)).toMatchObject({ uuid: FIRST, message: { content } });

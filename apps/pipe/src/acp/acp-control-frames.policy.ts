@@ -11,7 +11,7 @@ import type { ActiveTaskSummary, TrackedTaskKind } from "./acp-task.types.ts";
 /*
  * Control-plane and task frames for `seatd-pipe --agy`: `SDKControlResponse` (`initialize`, `mcp_status`, ok/error;
  * `get_context_usage` is `acp-context-usage.policy.ts`), outbound `can_use_tool` / `control_cancel_request` /
- * `mcp_message` requests, and `system` `task_*` / `background_tasks_changed` / `thinking_tokens` frames for Claude
+ * `mcp_message` requests (`elicitation` is `acp-elicitation-frames.policy.ts`), and `system` `task_*` / `background_tasks_changed` / `thinking_tokens` frames for Claude
  * Desktop.
  */
 
@@ -99,6 +99,10 @@ function canUseToolRequest(
     readonly toolUseId: string;
     readonly card: ToolCard;
     readonly isRuleAsk?: boolean | undefined;
+    /** The subagent whose call it is, which may go on after the turn. */
+    readonly agentId?: string | undefined;
+    /** Asked while no turn runs, so the turns that come meanwhile leave it open. */
+    readonly isBetweenTurns?: true | undefined;
     /** Why Desktop's own hook wants the person asked; none when no hook did. */
     readonly hookReason?: string | undefined;
   } & CanUseToolMcpMetadata,
@@ -129,6 +133,8 @@ function canUseToolRequest(
         ["tool_name", options.card.name],
         ["input", options.card.input],
         ["tool_use_id", options.toolUseId],
+        ["agent_id", options.agentId],
+        ["is_between_turns", options.isBetweenTurns],
         ["title", options.card.title],
         ["display_name", options.card.name],
         ["mcp_server", options.mcpServer],
