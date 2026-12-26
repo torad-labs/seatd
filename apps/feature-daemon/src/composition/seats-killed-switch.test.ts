@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
-import { PIPE_REPLACE_GRACE_MS } from "#features/seats/seat-pipe-process.service.ts";
+import { PIPE_REPLACE_WINDOW_MS } from "#features/seats/seat-pipe-line.service.ts";
 import { createFleetObserver } from "../extensions/fleet/fleet-observer.service.ts";
 import { CALLER_PID, looks, SEAT, settle } from "./_pipe-seat-world.ts";
 import { createSeatWorld, type SeatWorld, spawnRequest } from "./_seat-world.ts";
@@ -282,7 +282,7 @@ describe("a live pipe seat whose launcher switches its program", () => {
   test("ends by the program it had once the next is not started in time, and that one then runs on without it", async () => {
     const seat = await betweenPrograms();
     const { world } = seat;
-    world.clock.advance(PIPE_REPLACE_GRACE_MS);
+    world.clock.advance(PIPE_REPLACE_WINDOW_MS);
     await looks(world, 1);
     expect((await world.seats.spawn(spawnRequest(SEAT))).ok).toBe(true);
     expect((await seat.starts(NEXT_PID)).ok).toBe(false);

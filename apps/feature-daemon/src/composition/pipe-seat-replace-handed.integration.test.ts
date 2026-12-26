@@ -244,13 +244,16 @@ test("a message sent while one handed back is at the launcher again goes in afte
       return inbox.settle();
     });
     await handsBack(rig, first.id, first.sending);
-    await handedTo(rig, TARGET_A, 0, inbox.tick);
+    const again = await handedTo(rig, TARGET_A, 0, inbox.tick);
     inbox.queue.receive(message("m2", "words of m2"), caller);
     inbox.queue.detach();
     const next = pipeInboxOf(rig, newId, { inbox: store, waiting: store.openOf(SEAT) });
     reportReplacing(rig, 1);
     rig.again.next.clock.advance(PIPE_HOLD_MS);
     reportReplaced(rig, FIRST_REPLACED_PID, 1);
+    // The line the last daemon had handed over leaves the launcher's slot.
+    const asking = askLauncher(rig, TARGET_B, { unwritten: again.id, replacement: 1 });
+    expect(await handedFor(rig, asking, again.sending)).toBeUndefined();
     expect(contentsOf(await linesAfterClear(rig, next.tick))).toEqual(["words of m2"]);
   });
 });

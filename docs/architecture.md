@@ -124,8 +124,8 @@ flowchart LR
   launcher tells Desktop the session ended and exits 1. If a replacement accepts but the launcher
   cannot publish its ownership, queued messages fail and the launcher exits nonzero even when
   the child exits cleanly. No holder or screen parser is involved.
-  Between the two programs the seat keeps its name and its slot, for up to 30 seconds after the
-  launcher said it is switching. A kill in that time ends the next program too, and so does one that
+  Between the two programs the seat keeps its name and its slot, for up to 69 seconds after the
+  launcher said it is switching, the longest that takes with the way back to the program before. A kill in that time ends the next program too, and so does one that
   lands while the daemon stops the scope of a program it found ended. No kill reaches the launcher,
   which runs outside the seat and starts that program anyway. While the daemon holds the killed seat,
   the program the launcher reports becomes the one the kill has to end
