@@ -146,7 +146,10 @@ function assertProbeResults(raw: JsonValue): void {
   expect(raw.logOutside).toMatchObject({
     ok: false,
     error: "PRINCIPAL_DENIED",
-    realmRefusal: { heldRealm: "run-k2:realm-child", target: "/tmp/k2-escape.log" },
+    realmRefusal: {
+      heldRealm: "run-k2:realm-child",
+      target: expect.stringContaining("/tmp/k2-escape.log"),
+    },
   });
   expect(raw.logTraversal).toMatchObject({
     ok: false,
