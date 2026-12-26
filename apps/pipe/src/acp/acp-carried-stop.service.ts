@@ -16,50 +16,54 @@ import {
   stopDiagnosticOf,
   stopReplyOf,
 } from "./acp-session-stop.policy.ts";
+import { madeInTime } from "./acp-stop-answer.service.ts";
 import { endingCommand, tellAgyToEnd } from "./acp-stop-by-agy.service.ts";
 import { sleepOnTimer, timerOf } from "./acp-timer.service.ts";
 
 /*
  * Desktop's `stop_task` of a row whose command outlived the `agy` connection it was started on
  * (`acp-carried-launches.service.ts`). The row is found by its id alone, in the folders this translator holds; its
- * command is stopped through the folder it was launched from, by the launch that folder recorded for the row. Desktop
- * is answered success only for an exit that was seen after a known signal. A pending Stop leaves the row listed. What
- * the Stop did not end the person is asked about, as for a row of the open connection
- * (`acp-command-stop-ask.service.ts`).
+ * command is stopped through the folder it was launched from, by the launch that folder recorded for the row. A row is
+ * told as stopped only for an exit that was seen after a known signal. A pending Stop leaves the row listed. What
+ * the Stop did not end the person is asked about, and Desktop is answered in time while they decide, as for a row of
+ * the open connection (`acp-command-stop-ask.service.ts`).
  */
 
-/** A `stop_task` of a carried row, and the connection the row's command was started on when the row was found. */
+/** A `stop_task` of a carried row. */
 interface CarriedAsk {
   readonly requestId: string;
   readonly diagnosticId: string;
   readonly rowId: string;
+}
+
+/** What a Stop came to. */
+interface CarriedStopped {
+  readonly verdict: StopVerdict;
   /** The generation of the row's own connection, not of the one open now; none for a row this translator lacks. */
   readonly generation?: string | undefined;
+}
+
+function note(
+  state: AcpSessionState,
+  asked: CarriedAsk,
+  said: Pick<Parameters<typeof stopDiagnosticOf>[0], "event" | "generation" | "owner" | "outcome" | "reply">,
+): void {
+  state.deps.log(stopDiagnosticOf({ ...said, requestId: asked.diagnosticId, taskId: asked.rowId }));
 }
 
 function answer(
   state: AcpSessionState,
   port: CarriedLaunches,
-  asked: CarriedAsk & { readonly verdict: StopVerdict },
+  stopped: CarriedStopped & { readonly asked: CarriedAsk },
 ): void {
-  const { requestId, rowId, verdict } = asked;
-  const reply = stopReplyOf(requestId, verdict, rowId);
+  const { asked, generation, verdict } = stopped;
+  const { owner, outcome } = verdict;
+  const reply = stopReplyOf(asked.requestId, verdict, asked.rowId);
   state.deps.writeLine(reply.frame);
-  if (reply.kind !== "ok") {
+  if (outcome !== "stopped") {
     relist(state, port);
   }
-  state.deps.log(
-    stopDiagnosticOf({
-      event: "answered",
-      requestId: asked.diagnosticId,
-      // The connection the row is of. The one open now, if any, never ran the row's command.
-      generation: asked.generation,
-      taskId: rowId,
-      owner: verdict.owner,
-      outcome: verdict.outcome,
-      reply: reply.kind,
-    }),
-  );
+  note(state, asked, { event: "answered", generation, owner, outcome, reply: reply.kind });
 }
 
 /** The late end of a carried command that outlived its Stop's wait, unless another observer ended the row first. */
@@ -67,27 +71,18 @@ async function endOnceSeen(
   state: AcpSessionState,
   port: CarriedLaunches,
   pending: {
-    readonly requestId: string;
+    readonly asked: CarriedAsk;
     readonly row: CarriedRow;
     readonly ended: Promise<boolean>;
   },
 ): Promise<void> {
-  const { row } = pending;
+  const { asked, row } = pending;
   const hasEnded = await pending.ended;
   let outcome = "connection_closed";
   if (hasEnded) {
     outcome = "seen_ended";
   }
-  state.deps.log(
-    stopDiagnosticOf({
-      event: "settled",
-      requestId: pending.requestId,
-      generation: row.generation,
-      taskId: row.rowId,
-      owner: "command",
-      outcome,
-    }),
-  );
+  note(state, asked, { event: "settled", generation: row.generation, owner: "command", outcome });
   if (hasEnded) {
     await sleepOnTimer(timerOf(state.deps), state.deps.stopSettleMs ?? STOP_SETTLE_MS);
     endRow(state, port, row);
@@ -105,8 +100,37 @@ const UNHELD: Readonly<Record<Exclude<RowPlace, "unversioned">, StopVerdict | un
 const LET_GO: CommandStopResult = { outcome: "none" };
 
 /**
- * A `stop_task` of a row no open drawer has. True when the row is a carried command's, or one another session of
- * seatd-pipe holds, and Desktop was answered here; false when the row is nobody's, which the caller answers.
+ * A `stop_task` of a row no open drawer has. True when Desktop was answered here: the row is a carried command's, or
+ * one another session of seatd-pipe holds, or whose it is was not known by the time Desktop would wait no longer. False
+ * when the row is nobody's, which the caller answers.
+ */
+async function stopCarriedRow(state: AcpSessionState, asked: CarriedAsk): Promise<boolean> {
+  const port = state.deps.carriedLaunches;
+  if (port === undefined) {
+    return false;
+  }
+  const { made, isAnswered } = await madeInTime(state, stopRow(state, port, asked), (): void =>
+    answer(state, port, {
+      asked,
+      generation: port.rowOf(asked.rowId)?.generation,
+      verdict: { owner: "command", outcome: "waiting" },
+    }),
+  );
+  if (made === undefined) {
+    return isAnswered;
+  }
+  if (isAnswered) {
+    const { generation, verdict } = made;
+    note(state, asked, { event: "settled", generation, owner: verdict.owner, outcome: verdict.outcome });
+  } else {
+    answer(state, port, { ...made, asked });
+  }
+  return true;
+}
+
+/**
+ * Stops the row's command, or has the person decide its end, and ends the row of one that is gone; nothing for a row
+ * that is nobody's.
  *
  * The stop is made through the folder the command was launched from, by the launch that folder recorded for the row:
  * verified as one life of one pid and signalled as that process's group, or left with no signal for the person to say
@@ -116,16 +140,16 @@ const LET_GO: CommandStopResult = { outcome: "none" };
  * folder was looked at, the folders held are a part of what there is, and a row found in them is not yet known to be
  * the one row of its id. The wait is on the take-over's own end and on no clock.
  */
-async function stopCarriedRow(state: AcpSessionState, asked: CarriedAsk): Promise<boolean> {
-  const port = state.deps.carriedLaunches;
-  if (port === undefined) {
-    return false;
-  }
+async function stopRow(
+  state: AcpSessionState,
+  port: CarriedLaunches,
+  asked: CarriedAsk,
+): Promise<CarriedStopped | undefined> {
   await port.settled();
   // The row is looked up by its own record, never in a listing: a row one listing left out is still this one's.
   const row = port.rowOf(asked.rowId);
   if (row === undefined) {
-    return await answerUnheld(state, port, asked);
+    return await stopUnheld(state, port, asked.rowId);
   }
   const view = viewOf(state, row.rowId);
   view.isStopping = true;
@@ -133,7 +157,7 @@ async function stopCarriedRow(state: AcpSessionState, asked: CarriedAsk): Promis
     const result = await port.stop(row.rowId);
     if (result === undefined) {
       // The row was let go while its command was looked at: nothing was signalled, and it is answered as found now.
-      return await answerUnheld(state, port, asked);
+      return await stopUnheld(state, port, asked.rowId);
     }
     const made = await finishCommandStop(state, result, {
       key: row.rowId,
@@ -144,10 +168,11 @@ async function stopCarriedRow(state: AcpSessionState, asked: CarriedAsk): Promis
       relist: (): void => relist(state, port),
     });
     if (made.result === LET_GO) {
-      return await answerUnheld(state, port, asked);
+      return await stopUnheld(state, port, asked.rowId);
     }
-    answerStop(state, port, { ...asked, row, made });
-    return true;
+    applyStop(state, port, { asked, row, made });
+    const { outcome, isChosen } = made;
+    return { generation: row.generation, verdict: { owner: "command", outcome, isChosen } };
   } finally {
     view.isStopping = false;
   }
@@ -173,7 +198,7 @@ async function stopUnversionedRow(
   rowId: string,
 ): Promise<StopVerdict> {
   const description = carriedLabelOf(rowId);
-  const { outcome } = await finishCommandStop(
+  const { outcome, isChosen } = await finishCommandStop(
     state,
     { outcome: "unversioned" },
     {
@@ -184,39 +209,38 @@ async function stopUnversionedRow(
       relist: (): void => relist(state, port),
     },
   );
-  return { owner: "command", outcome };
+  return { owner: "command", outcome, isChosen };
 }
 
 /**
- * Answers a Stop of a row this translator does not hold, by where the row is recorded. False when it is nobody's,
- * which is said only when every place it could be was read.
+ * What a Stop of a row this translator does not hold comes to, by where the row is recorded. Nothing when it is
+ * nobody's, which is said only when every place it could be was read.
  */
-async function answerUnheld(
+async function stopUnheld(
   state: AcpSessionState,
   port: CarriedLaunches,
-  asked: CarriedAsk,
-): Promise<boolean> {
-  const place = await port.whereIs(asked.rowId);
+  rowId: string,
+): Promise<CarriedStopped | undefined> {
+  const place = await port.whereIs(rowId);
   let verdict: StopVerdict | undefined;
   if (place === "unversioned") {
-    verdict = await stopUnversionedRow(state, port, asked.rowId);
+    verdict = await stopUnversionedRow(state, port, rowId);
   } else {
     verdict = UNHELD[place];
   }
   if (verdict === undefined || state.isClosed) {
-    return false;
+    return undefined;
   }
-  answer(state, port, { ...asked, verdict });
-  return true;
+  return { verdict };
 }
 
-/** Tells Desktop what a Stop of a carried row did: the row's end when its command's was seen, and the answer. */
-function answerStop(
+/** Ends the row of a command a Stop saw gone, and otherwise follows the command until it is. */
+function applyStop(
   state: AcpSessionState,
   port: CarriedLaunches,
-  stopped: CarriedAsk & { readonly row: CarriedRow; readonly made: CommandStopped },
+  stopped: { readonly asked: CarriedAsk; readonly row: CarriedRow; readonly made: CommandStopped },
 ): void {
-  const { row, made } = stopped;
+  const { asked, row, made } = stopped;
   const { result, outcome } = made;
   const view = viewOf(state, row.rowId);
   // Delivery belongs to the row. A retry that finds it gone proves exit, not that the first signal was unsent.
@@ -233,12 +257,10 @@ function answerStop(
       relist(state, port);
     }
   } else if ("ended" in result) {
-    const { diagnosticId: requestId } = stopped;
-    endOnceSeen(state, port, { requestId, row, ended: result.ended }).catch((error: unknown): void => {
+    endOnceSeen(state, port, { asked, row, ended: result.ended }).catch((error: unknown): void => {
       state.deps.log(`seatd-pipe: a carried command's late end was not drawn (${describeError(error)})`);
     });
   }
-  answer(state, port, { ...stopped, generation: row.generation, verdict: { owner: "command", outcome } });
 }
 
 export { stopCarriedRow };

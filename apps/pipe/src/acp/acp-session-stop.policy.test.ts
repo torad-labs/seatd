@@ -24,6 +24,16 @@ const CARRIED_OUT: readonly StopVerdict[] = [
   { owner: "subagent", outcome: "gone" },
 ];
 
+/** The person chose what becomes of the command, or is still being asked: nothing failed. */
+const DECIDED: readonly StopVerdict[] = [
+  { owner: "command", outcome: "left", isChosen: true },
+  { owner: "command", outcome: "asked", isChosen: true },
+  { owner: "command", outcome: "interrupted", isChosen: true },
+  { owner: "command", outcome: "pending", isChosen: true },
+  { owner: "command", outcome: "none", isChosen: true },
+  { owner: "command", outcome: "waiting" },
+];
+
 /** What a stop that ended nothing must never be taken to say. */
 const NOTHING_DONE = /nothing was stopped|was not stopped|no longer running/u;
 /** Far more than a log line may carry of one id. */
@@ -40,9 +50,6 @@ const NOT_NOW: readonly StopVerdict[] = [
   { owner: "command", outcome: "unidentified" },
   { owner: "command", outcome: "unverified" },
   { owner: "command", outcome: "unversioned" },
-  { owner: "command", outcome: "left" },
-  { owner: "command", outcome: "asked" },
-  { owner: "command", outcome: "interrupted" },
   { owner: "native_schedule", outcome: "asked" },
   { owner: "workflow", outcome: "asked" },
   { owner: "none", outcome: "not_found" },
@@ -50,8 +57,8 @@ const NOT_NOW: readonly StopVerdict[] = [
   { owner: "none", outcome: "unread" },
 ];
 
-test("a confirmed stop is a success, and so is a subagent's that is being carried out", () => {
-  for (const verdict of [...ENDED, ...CARRIED_OUT]) {
+test("a confirmed stop is a success, and so is a subagent's that is being carried out and a command's the person decides", () => {
+  for (const verdict of [...ENDED, ...CARRIED_OUT, ...DECIDED]) {
     const reply = stopReplyOf("stop-1", verdict, "task-1");
     expect(reply.kind, verdict.owner).toBe("ok");
     expect(reply.frame, verdict.owner).toEqual({

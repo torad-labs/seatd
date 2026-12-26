@@ -11,10 +11,11 @@ import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.p
  * (`requested`); there is no such running task (`gone`); or nothing was done to the task, with the reason
  * (`refused`). Desktop ends the row the moment a Stop is answered with success and reads nothing else of the answer
  * (Desktop 19.9903.1), so every success reads `stopped`, whatever its message says. A subagent's Stop that is still
- * being carried out is a success too, and its row is listed again at once.
+ * being carried out is a success too, and so is a command's whose person chose, or is still asked, what becomes of it:
+ * the row is listed again at once. The product check closes that question with no choice.
  *
  * The wording is the Stop core's own (`acp-session-stop.service.ts`), one line an outcome:
- * - success, sent only once every process of the command was seen to have ended: `stopped`;
+ * - success, with no choice made only once every process of the command was seen to have ended: `stopped`;
  * - "…was asked to end and has not exited yet…" (pending): `requested`;
  * - "…the command is no longer running" (none, verified absent) and "no running task …": `gone`;
  * - "…could not verify which processes are this command's, so nothing was stopped" (unverified): `refused`, and

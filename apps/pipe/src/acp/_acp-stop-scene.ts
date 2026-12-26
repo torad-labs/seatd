@@ -196,13 +196,31 @@ function picksIn(input: JsonRecord): JsonRecord {
   return { ...input, answers: Object.fromEntries(picked) };
 }
 
+/** The choice that tells a card asking what is to happen to a command a Stop did not end. */
+const LEAVE = "Leave it running";
+
+/** Whether the card asks what is to happen to a command a Stop did not end. */
+function isStopQuestion(input: JsonRecord): boolean {
+  return arrayField(input, "questions")
+    .filter(isJsonRecord)
+    .flatMap((asked) => arrayField(asked, "options"))
+    .some((option) => isJsonRecord(option) && option.label === LEAVE);
+}
+
+/** Their answer to a card. A Stop's question they close with no choice, so its reply says what the Stop found. */
+function decisionOn(input: JsonRecord): JsonRecord {
+  if (isStopQuestion(input)) {
+    return { behavior: "deny", message: "Skipped." };
+  }
+  return { behavior: "allow", updatedInput: picksIn(input) };
+}
+
 /** The person allows every call Desktop asks about, once, and has a change made now. */
 function allow(session: Session, frame: JsonRecord): void {
   const request = recordField(frame, "request");
   if (frame.type !== "control_request" || request?.subtype !== "can_use_tool") {
     return;
   }
-  const allowed = { behavior: "allow", updatedInput: picksIn(recordField(request, "input") ?? {}) };
   session.world.send(
     wireObject([
       ["type", "control_response"],
@@ -211,7 +229,7 @@ function allow(session: Session, frame: JsonRecord): void {
         wireObject([
           ["subtype", "success"],
           ["request_id", stringField(frame, "request_id") ?? ""],
-          ["response", allowed],
+          ["response", decisionOn(recordField(request, "input") ?? {})],
         ]),
       ],
     ]),

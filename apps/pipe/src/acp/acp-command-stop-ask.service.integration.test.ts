@@ -1,4 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
+import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
+import { type DesktopWait, desktopWait } from "./_acp-desktop-wait.ts";
 import { findControlReply, taskRowId } from "./_acp-fake.ts";
 import {
   COMMAND,
@@ -11,7 +13,8 @@ import {
 import { intentLeftIn } from "./_acp-launch-stops-scene.ts";
 import { heard, isProcessRunning, ownGroup, STEP, waitReady } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
-import { stopLine } from "./_acp-stop-connection-scene.ts";
+import { repliesTo, stopLine } from "./_acp-stop-connection-scene.ts";
+import { listedRowsOf } from "./_acp-stop-frames.ts";
 import { answerStopQuestion, openStopQuestion, saidBy, stopQuestionsIn } from "./_acp-stop-question.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
@@ -49,7 +52,11 @@ interface Resisting {
 }
 
 /** A command that goes on through its stop signal, with the row it is shown under; a second one runs beside it. */
-async function resisting(body: (world: SessionScene, job: Resisting) => Promise<void>): Promise<void> {
+async function resisting(
+  body: (world: SessionScene, job: Resisting) => Promise<void>,
+  turnTimer?: PipeTimer,
+): Promise<void> {
+  const options = { ...AT_ONCE, turnTimer };
   await inSessionScene(async (world) => {
     const beside = await served(world, { callId: "call-b", step: STEP + 1, command: COMMAND });
     const shell = await served(world, { callId: "call-a", step: STEP, command: COUNTING });
@@ -67,8 +74,60 @@ async function resisting(body: (world: SessionScene, job: Resisting) => Promise<
     } finally {
       endGroup();
     }
-  }, AT_ONCE);
+  }, options);
 }
+
+/** A second Stop of the row whose question the person leaves open until Desktop's wait has nearly run out. */
+async function undecided(world: SessionScene, row: string, wait: DesktopWait): Promise<void> {
+  await world.stop(row, "stop-1");
+  world.send(stopLine("stop-2", row));
+  await waitUntil(() => openStopQuestion(world.emitted) !== undefined, "the question");
+  expect(replied(world, "stop-2")).toBeUndefined();
+  wait.nearlyRunOut();
+  expect(replied(world, "stop-2")).toMatchObject({ subtype: "success" });
+  // Desktop ends the row on success: it is listed again after the reply, and the person is still asked.
+  const answeredAt = world.emitted.findIndex((line) => repliesTo([line], "stop-2").length > 0);
+  expect(listedRowsOf(world.emitted.slice(answeredAt))).toContain(row);
+  expect(openStopQuestion(world.emitted)).toBeDefined();
+  expect(world.ends(STEP)).toEqual([]);
+}
+
+test("a person who takes longer than Desktop waits still has the command ended by force once they choose that, and the Stop is answered once", async () => {
+  const wait = desktopWait();
+  await resisting(async (world, { row, pid, beside }) => {
+    await undecided(world, row, wait);
+    expect(isProcessRunning(pid)).toBe(true);
+    answerStopQuestion(world, NOW);
+    await waitUntil(() => world.ends(STEP).length > 0, "the row's end");
+    expect(world.ends(STEP)).toEqual(["stopped"]);
+    expect(isProcessRunning(pid)).toBe(false);
+    expect(isProcessRunning(beside)).toBe(true);
+    expect(listedRowsOf(world.emitted)).not.toContain(row);
+    expect(repliesTo(world.emitted, "stop-2")).toHaveLength(1);
+  }, wait.timer);
+});
+
+test("a person who takes longer than Desktop waits and then leaves the command running keeps it, with its row listed", async () => {
+  const wait = desktopWait();
+  await resisting(async (world, { row, pid, terms }) => {
+    await undecided(world, row, wait);
+    answerStopQuestion(world, LEAVE);
+    await waitUntil(
+      () => world.logs.some((line) => line.includes("stop_task settled") && line.includes("outcome=left")),
+      "the choice taken",
+    );
+    expect(isProcessRunning(pid)).toBe(true);
+    expect(world.ends(STEP)).toEqual([]);
+    expect(listedRowsOf(world.emitted)).toContain(row);
+    expect(repliesTo(world.emitted, "stop-2")).toHaveLength(1);
+    // The next Stop asks again, and what was left running was sent only the first Stop's signal.
+    expect(await world.stop(row, "stop-3", { choice: LEAVE })).toMatchObject({
+      response: { subtype: "success" },
+    });
+    expect(stopQuestionsIn(world.emitted)).toHaveLength(2);
+    expect(await terms()).toBe(1);
+  }, wait.timer);
+});
 
 test("a second Stop of a command that went on through the first asks what is to happen to it, and ends it by force once the person chooses that", async () => {
   await resisting(async (world, { row, pid, beside }) => {
@@ -94,11 +153,13 @@ test("a person who has it asked to end again, and then leaves it running, is tak
   await resisting(async (world, { row, pid, terms }) => {
     await world.stop(row, "stop-1");
     expect(await world.stop(row, "stop-2", { choice: AGAIN })).toMatchObject({
-      response: { subtype: "error", error: expect.stringContaining("asked to end and has not exited yet") },
+      response: { subtype: "success" },
     });
     expect(await world.stop(row, "stop-3", { choice: LEAVE })).toMatchObject({
-      response: { subtype: "error", error: "stop_task: the command was left running, as the user chose" },
+      response: { subtype: "success" },
     });
+    // Nothing failed, so Desktop is told of no failure; the row it ended on that is listed again.
+    expect(listedRowsOf(world.emitted)).toContain(row);
     expect(isProcessRunning(pid)).toBe(true);
     expect(world.ends(STEP)).toEqual([]);
     expect(await terms()).toBe(2);
@@ -172,7 +233,7 @@ test("a background command whose processes cannot be told apart is signalled by 
     await waitReady(shell);
     const row = taskRowId(world.emitted, taskOf(STEP));
     expect(await world.stop(row, "stop-1", { choice: BY_AGY })).toMatchObject({
-      response: { subtype: "error", error: expect.stringContaining("Gemini was asked to end it") },
+      response: { subtype: "success" },
     });
     const [question] = stopQuestionsIn(world.emitted);
     expect(saidBy(question).question).toContain("cannot tell which processes");
@@ -181,6 +242,7 @@ test("a background command whose processes cannot be told apart is signalled by 
       { method: "act", params: { text: expect.stringContaining(`TaskId "${taskOf(STEP)}"`) } },
     ]);
     expect(isProcessRunning(shell.pid)).toBe(true);
+    expect(listedRowsOf(world.emitted)).toContain(row);
     // `agy` ends it, late: the row ends once, as `agy` reports.
     world.endTask(STEP);
     expect(world.ends(STEP)).toEqual(["completed"]);
@@ -193,8 +255,7 @@ test("a command the turn still holds, whose launch is not known, is ended with i
     await waitUntil(() => world.emitted.some((line) => line.subtype === "task_started"), "the row");
     const stopped = world.stop(taskRowId(world.emitted, "call-a"), "stop-1", { choice: STOP_TURN });
     await waitUntil(() => world.agy.calls.some((call) => call.method === "stop"), "the turn stopped");
-    expect(await stopped).toMatchObject({ response: { subtype: "error" } });
+    expect(await stopped).toMatchObject({ response: { subtype: "success" } });
     expect(saidBy(stopQuestionsIn(world.emitted)[0]).choices).toEqual([STOP_TURN, LEAVE]);
-    expect(replied(world, "stop-1")?.error).toContain("the turn that runs the command was stopped");
   });
 });
