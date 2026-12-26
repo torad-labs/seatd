@@ -318,9 +318,9 @@ function taskMethodsOf(state: DrawerState): DrawerTaskMethods {
 
 /**
  * Nothing looks for the subagent's conversation any more: a stop waiting for it is answered as still to be made, and
- * is made once `agy` names it, as one asked later is. The subagent is not ended: that the search found nothing says nothing of whether it still
- * runs, and its watcher stays so that a name `agy` gives it later is followed and can be stopped. Only what `agy`
- * says of the task, or Desktop's stop of a named one, ends it.
+ * is made once `agy` names it, as one asked later is. The subagent is not ended: that the search found nothing says
+ * nothing of whether it still runs, and its watcher stays so that a name `agy` gives it later is followed and can be
+ * stopped. Only what `agy` says of the task, or Desktop's stop of a named one, ends it.
  */
 function subagentDiscoveryTimedOut(state: DrawerState, taskId: string): void {
   if (!state.trackedTasks.has(taskId)) {
