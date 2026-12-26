@@ -137,13 +137,4 @@ function cancelsOf(agent: FakeAgy): readonly unknown[] {
 }
 
 export type { Replaced };
-export {
-  cancelsOf,
-  endsOf,
-  openingAgy,
-  repliesTo,
-  resultsOf,
-  sessionOver,
-  stopLine,
-  UNCONFIRMED_AT_ONCE_MS,
-};
+export { cancelsOf, endsOf, openingAgy, repliesTo, resultsOf, sessionOver, stopLine, UNCONFIRMED_AT_ONCE_MS };

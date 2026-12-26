@@ -138,7 +138,7 @@ test("a question with one option or none is shown with choices that take none, a
     },
   });
   expect(answered.isComplete).toBe(true);
-  expect(answered.summaries.slice(1)).toEqual([
+  expect(answered.summaries.slice(1)).toMatchObject([
     { question: "Only one?", answer: "Skip this question" },
     { question: "What should it be called?", answer: "Harbour" },
   ]);

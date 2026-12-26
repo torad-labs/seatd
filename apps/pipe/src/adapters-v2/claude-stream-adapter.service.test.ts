@@ -282,12 +282,16 @@ test("a model, effort or mode is asked of the program and settled by its own ans
   ] as const) {
     const sent = await adapter.driver.act({ ...action, id: name, name, payload });
     expect(sent.outcome, name).toBe("accepted");
-    expect(sent.input.map((line): unknown => JSON.parse(line)), name).toEqual([
-      { type: "control_request", ...Object.fromEntries([["request_id", name]]), request },
-    ]);
+    expect(
+      sent.input.map((line): unknown => JSON.parse(line)),
+      name,
+    ).toEqual([{ type: "control_request", ...Object.fromEntries([["request_id", name]]), request }]);
     expect(await observe(adapter, answer("another", { subtype: "success" })), name).toEqual([]);
     const facts = await observe(adapter, answer(name, { subtype: "success" }));
-    expect(facts.map((fact) => [fact.name, fact.payload]), name).toEqual([
+    expect(
+      facts.map((fact) => [fact.name, fact.payload]),
+      name,
+    ).toEqual([
       ["settings", { from: "session", ...told }],
       ["session", { status: "ready", action: name }],
     ]);

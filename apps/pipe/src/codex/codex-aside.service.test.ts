@@ -3,7 +3,13 @@ import { controlLine, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { recordField } from "../acp/acp-json.policy.ts";
-import { type CodexEventsWorld, notifyFrom, openCodexWorld, resultsOf, userLine } from "./_codex-events-world.ts";
+import {
+  type CodexEventsWorld,
+  notifyFrom,
+  openCodexWorld,
+  resultsOf,
+  userLine,
+} from "./_codex-events-world.ts";
 import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { answeringCodex, createFakeCodex, type FakeCodex } from "./_codex-fake-server.ts";
 import type { CodexAnswer } from "./codex-connection.types.ts";
@@ -44,7 +50,10 @@ async function atWork(asides: readonly FakeRpc[]): Promise<AtWork> {
       return recordField(findControlReply(world.emitted, id), "response");
     },
     leave: async (): Promise<void> => {
-      notifyFrom(own, "turn/completed", { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } });
+      notifyFrom(own, "turn/completed", {
+        threadId: "thread-1",
+        turn: { id: "turn-1", status: "completed" },
+      });
       await waitUntil(() => resultsOf(world).length === 1, "the turn over");
       world.stdin.end();
       await world.running;

@@ -136,6 +136,24 @@ function answerQuestions(
   live.connection.reply(pending.plan.toolCallId, said.text);
 }
 
+/**
+ * The person's answers to the card `toolUseId` of `batch`; nothing when they declined it, left one out, or the answer
+ * names another question's card.
+ */
+function answersOf(
+  response: JsonRecord,
+  asked: { readonly toolUseId: string; readonly batch: ElicitationBatch },
+): readonly AnsweredQuestionSummary[] | undefined {
+  const { summaries, isComplete } = parseElicitationBatchAnswer(
+    asked.batch,
+    answeredInputOf(response, asked.toolUseId),
+  );
+  if (!isComplete) {
+    return undefined;
+  }
+  return summaries;
+}
+
 /** Settles one `AskUserQuestion` `control_response` batch, advancing to the next batch or answering `agy`. */
 function settleElicitationResponse(
   state: AcpSessionState,
@@ -152,11 +170,8 @@ function settleElicitationResponse(
     live.connection.reply(pending.plan.toolCallId, UNREADABLE);
     return;
   }
-  const { summaries, isComplete } = parseElicitationBatchAnswer(
-    batch,
-    answeredInputOf(response, pending.toolUseId),
-  );
-  if (!isComplete) {
+  const summaries = answersOf(response, { toolUseId: pending.toolUseId, batch });
+  if (summaries === undefined) {
     state.interaction.settlePrompt(questionId, "denied");
     answerQuestions(live, pending, { text: DECLINED_TEXT });
     return;

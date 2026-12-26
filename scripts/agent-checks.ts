@@ -20,7 +20,8 @@ const SEPARATOR = /[;&|\n(){}`]|\b(?:do|then|else)\b|\s--\s/u;
 const LEAD = /^\s*(?:(?:\w+=\S*|time|exec|env|nohup|command|nice|timeout\s+\S+)\s+)*/u;
 const CHANGES = /^\s*cd\s+(?<folder>[^\s;&|]+)/u;
 
-const OWN_CHECK = /^(?:(?:\S*\/)?bun\s+(?:run\s+)?(?:check:changed\b|scripts\/check-changed\.ts)|rig-check\b)/u;
+const OWN_CHECK =
+  /^(?:(?:\S*\/)?bun\s+(?:run\s+)?(?:check:changed\b|scripts\/check-changed\.ts)|rig-check\b)/u;
 const PULL_REQUEST = /^gh\s+pr\s+create\b/u;
 const TOOL_FIXES = /\s--(?:write|fix|update-all|version|help)\b/u;
 const OTHER_CHECKS: readonly RegExp[] = [
@@ -50,10 +51,7 @@ interface Step {
 
 /** The simple commands of `command`, with quoted text and heredoc bodies left out and `sh -c` bodies read. */
 function stepsOf(command: string, cwd: string): Step[] {
-  const plain = command
-    .replace(HEREDOC, "$3")
-    .replace(SHELL_BODY, " ; $2 ; ")
-    .replace(QUOTED, "''");
+  const plain = command.replace(HEREDOC, "$3").replace(SHELL_BODY, " ; $2 ; ").replace(QUOTED, "''");
   let folder = cwd;
   const steps: Step[] = [];
   for (const part of plain.split(SEPARATOR)) {

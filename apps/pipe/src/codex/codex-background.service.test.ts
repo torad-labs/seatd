@@ -131,11 +131,7 @@ test("a command outliving its turn stays a background task until completion, eve
 
 test("Stop and the task's final fact agree with the observed terminal exit, never just the request", async () => {
   for (const [end, response, expected] of [
-    [
-      "refused",
-      { subtype: "success" },
-      ["succeeded"],
-    ],
+    ["refused", { subtype: "success" }, ["succeeded"]],
     ["ended", { subtype: "success" }, ["stopped"]],
     ["running", { subtype: "success" }, []],
     ["unseen", { subtype: "success" }, []],

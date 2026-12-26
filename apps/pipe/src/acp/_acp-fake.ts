@@ -121,7 +121,7 @@ function startingAgy(
   options: HarnessOptions,
   servers: Pick<Parameters<typeof connectingRelayed>[1], "registered" | "listed">,
 ): AcpSessionDeps["startAgy"] {
-  return (...[, { isAside }]) => {
+  return ({ isAside }) => {
     if (isAside === true) {
       return { connection: (options.aside?.() ?? asideAgy("Said aside")).connection, reason: "" };
     }

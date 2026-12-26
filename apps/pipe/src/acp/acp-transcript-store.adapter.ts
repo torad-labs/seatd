@@ -1,8 +1,8 @@
 import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.ts";
 import type { TranscriptStore } from "./acp.types.ts";
 import { describeError, errorCode } from "./acp-error.policy.ts";
-import { currentTranscriptOf } from "./acp-transcript-rewind.policy.ts";
 import { mendTranscriptBeforeRead, type TranscriptMendPlaces } from "./acp-transcript-repair.adapter.ts";
+import { currentTranscriptOf } from "./acp-transcript-rewind.policy.ts";
 
 /* One session's Claude-format JSONL transcript: read and mended as it is first opened, and added to a line at a time.
  * What a rewind took back is read no more. */

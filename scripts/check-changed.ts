@@ -35,7 +35,7 @@ type Passed = Readonly<Record<string, string>>;
 function listed(git: RootGit, args: readonly string[]): string[] {
   const run = git.run(args);
   if (!run.hasSucceeded) {
-    throw new Error(`git ${args.join(" ")}: ${run.said}`);
+    throw new Error(`git ${args.join(" ")} failed`);
   }
   return new TextDecoder()
     .decode(run.out)
@@ -163,10 +163,7 @@ async function haveTestsPassed(root: string, tests: readonly string[]): Promise<
   const file = Bun.file(report);
   if (await file.exists()) {
     const green = passedFiles(await file.text()).map((path) => [path, digests[path]]);
-    await Bun.write(
-      `${root}/${PASSED_FILE}`,
-      JSON.stringify({ ...passed, ...Object.fromEntries(green) }),
-    );
+    await Bun.write(`${root}/${PASSED_FILE}`, JSON.stringify({ ...passed, ...Object.fromEntries(green) }));
   }
   const failure = await testReportVerdict(report, owed);
   if (failure !== undefined) {

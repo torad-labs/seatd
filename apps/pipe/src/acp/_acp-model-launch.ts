@@ -167,7 +167,7 @@ function launchAgy(world: LaunchWorld): FakeAgy {
 }
 
 function startAgyIn(world: LaunchWorld): AcpSessionDeps["startAgy"] {
-  return (...[, { isAside }]) => {
+  return ({ isAside }) => {
     // One asked aside answers at once, and is no part of the session's own run.
     if (isAside === true) {
       return { connection: asideAgy("Said aside").connection, reason: "" };

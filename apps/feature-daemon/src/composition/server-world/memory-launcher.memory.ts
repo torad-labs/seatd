@@ -1,6 +1,6 @@
 import type { SeatSignal } from "#features/seats/seat.types.ts";
 import type { WriteOutcome } from "#features/seats/seat-input.types.ts";
-import type { MemoryProcess, SeatLauncherMemory } from "#features/seats/seat-launcher.memory.ts";
+import type { HeldAnswer, MemoryProcess, SeatLauncherMemory } from "#features/seats/seat-launcher.memory.ts";
 import type {
   ProcessSpawnFailure,
   ProcessSpec,
@@ -80,6 +80,8 @@ export interface MemoryLauncher extends SeatLauncher {
   readonly processes: readonly MemoryProcess[];
   /** The next spawn fails with `reason`, as a PTY that could not be opened. */
   failNextSpawn(reason: string): void;
+  /** The next spawn answers only once its answer is given. */
+  holdNextSpawn(): HeldAnswer;
   /** The next spawn throws, as a terminal library that broke under the call. */
   throwNextSpawn(message: string): void;
   /** Every later resize of this process's terminal throws, as a failed window-size ioctl. */
@@ -110,6 +112,7 @@ export function createMemoryLauncher(inner: SeatLauncherMemory): MemoryLauncher 
       return inner.processes;
     },
     failNextSpawn: (reason: string) => inner.failNextSpawn(reason),
+    holdNextSpawn: () => inner.holdNextSpawn(),
     throwNextSpawn: (message: string): void => {
       faults.thrown = message;
     },

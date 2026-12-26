@@ -155,9 +155,7 @@ test("what a connector asks while Codex opens its thread reaches the person, and
   await waitUntil(() => findControlReply(world.emitted, "init-1") !== undefined, "the session opened");
   world.stdin.end();
   await world.running;
-  expect(starting.replies).toEqual([
-    { id: STARTUP_REQUEST_ID, result: { action: "accept", content: {} } },
-  ]);
+  expect(starting.replies).toEqual([{ id: STARTUP_REQUEST_ID, result: { action: "accept", content: {} } }]);
 });
 
 test("a question asked by a Codex that then fails to open does not stay on the person's screen", async () => {
@@ -170,9 +168,7 @@ test("a question asked by a Codex that then fails to open does not stay on the p
   fails.resolve();
   await waitUntil(
     () =>
-      world.emitted.some(
-        (line) => line.type === "control_cancel_request" && line.request_id === questionId,
-      ),
+      world.emitted.some((line) => line.type === "control_cancel_request" && line.request_id === questionId),
     "the question withdrawn",
   );
   world.stdin.end();

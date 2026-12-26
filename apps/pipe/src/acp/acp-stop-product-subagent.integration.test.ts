@@ -16,12 +16,7 @@ import {
   turn,
 } from "./_acp-stop-scene.ts";
 import { killsSubagent } from "./_acp-stop-session-scene.ts";
-import {
-  bystanderFaults,
-  endsTold,
-  startCrew,
-  takesStep,
-} from "./_acp-stop-subagent-scene.ts";
+import { bystanderFaults, endsTold, startCrew, takesStep } from "./_acp-stop-subagent-scene.ts";
 
 /*
  * The product check for Stop on a Gemini session in Claude Desktop (`acp-stop-product.integration.test.ts`), here on

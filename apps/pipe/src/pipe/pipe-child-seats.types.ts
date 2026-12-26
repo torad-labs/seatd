@@ -62,11 +62,4 @@ interface WatcherState {
   isCaughtUp: boolean;
 }
 
-export type {
-  ChildSeatClient,
-  ChildSeatNews,
-  ChildSeatSource,
-  ChildSeatWatcher,
-  EpisodeStop,
-  WatcherState,
-};
+export type { ChildSeatClient, ChildSeatNews, ChildSeatSource, ChildSeatWatcher, EpisodeStop, WatcherState };

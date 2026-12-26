@@ -35,8 +35,8 @@ test("an MCP call waits for Desktop as long as it takes, and is taken back once 
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined && forward !== undefined);
   const caller = new AbortController();
   const call = { jsonrpc: "2.0", id: MCP_RPC_ID, method: "tools/call", params: {} };
-  const abandoned = forward?.("ccd_turn", call, { signal: caller.signal });
-  const stopped = forward?.("ccd_turn", call, { signal: new AbortController().signal });
+  const abandoned = forward?.("ccd_turn", call, { session: undefined, signal: caller.signal });
+  const stopped = forward?.("ccd_turn", call, { session: undefined, signal: new AbortController().signal });
   const cancelled = (): readonly unknown[] =>
     harness.emitted.filter((line) => line.type === "control_cancel_request").map((line) => line.request_id);
   const [first, second] = harness.emitted

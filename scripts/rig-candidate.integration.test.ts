@@ -50,9 +50,7 @@ test("twenty distinct seed results and successful workers are both necessary for
   const run = await sweep("complete");
   expect(run.exit, run.stdout + run.stderr).toBe(0);
   expect(run.stdout).toContain(`Session model sweep passed on ${run.sha}`);
-  const invalid = await Promise.all(
-    ["repeated", "lost", "queued"].map((outcome) => sweep(outcome)),
-  );
+  const invalid = await Promise.all(["repeated", "lost", "queued"].map((outcome) => sweep(outcome)));
   for (const result of invalid) {
     expect(result.exit, result.stdout + result.stderr).not.toBe(0);
     expect(result.stdout).not.toContain("Session model sweep passed");

@@ -49,7 +49,9 @@ function rewindOf(
 async function rewindCodexConversation(state: CodexState, { requestId, request }: CodexAsked): Promise<void> {
   const target = stringField(request, "target_message_uuid");
   if (target === undefined) {
-    state.deps.writeLine(controlError(requestId, "rewind_conversation: target_message_uuid must be a string"));
+    state.deps.writeLine(
+      controlError(requestId, "rewind_conversation: target_message_uuid must be a string"),
+    );
     return;
   }
   const { live } = state;

@@ -109,10 +109,13 @@ test.each([
         expect(isProcessRunning(shell.pid)).toBe(true);
 
         answerStopQuestion(scene, choice);
-        await waitUntil(() => scene.logs.some((line) => line.includes("stop_task settled")), "the choice taken");
+        await waitUntil(
+          () => scene.logs.some((line) => line.includes("stop_task settled")),
+          "the choice taken",
+        );
         const isLeft = ends.length === 0;
         expect(isProcessRunning(shell.pid)).toBe(isLeft);
-        expect(endsOf(scene, row).map((end) => end.status)).toEqual(ends);
+        expect(endsOf(scene, row).map((end) => end.status)).toEqual([...ends]);
         expect(listedRowsOf(scene.emitted).includes(row)).toBe(isLeft);
         expect(repliesTo(scene.emitted, "stop-1")).toHaveLength(1);
       } finally {

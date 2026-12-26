@@ -12,7 +12,8 @@ const tree = {
   [shape]: 'export type Shape = "round";',
   "packages/a/src/shape.test.ts": "",
   "packages/a/src/shape.integration.test.ts": "",
-  [caller]: 'import type { Shape } from "../../../packages/a/src/shape.ts"; export const made: Shape = "round";',
+  [caller]:
+    'import type { Shape } from "../../../packages/a/src/shape.ts"; export const made: Shape = "round";',
   "apps/b/src/make.test.ts": "",
   "tsconfig.json": "{}",
 };

@@ -67,7 +67,8 @@ const NO_CLAUDE_SIGN_IN = "codex signs in to its own account, not to Claude";
 const NO_CHROME = "codex does not drive Claude in Chrome";
 const NO_BROWSER_HOST = "this session does not use Desktop's Browser";
 const REMOTE_FILES = "Desktop asks this of a session on another machine, and reads this one's folders itself";
-const NO_UPLOAD_CHECK = "this session does not check whether a file may be uploaded; Desktop reads its files itself";
+const NO_UPLOAD_CHECK =
+  "this session does not check whether a file may be uploaded; Desktop reads its files itself";
 const NO_TOOL_HOST = "this session runs no tool host for Desktop";
 const NO_REMOTE_CONTROL = "this session does not take part in Remote Control";
 const NO_PEER_HOLD = "this session does not serve Desktop's holding of messages between sessions";

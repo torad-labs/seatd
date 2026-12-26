@@ -42,7 +42,9 @@ function usageRecordOf(usage: TurnUsage): JsonRecord {
   };
 }
 
-function updateOf(event: Exclude<AgyEvent, { readonly kind: "ask" | "withdrawn" | "calls_over" }>): JsonRecord {
+function updateOf(
+  event: Exclude<AgyEvent, { readonly kind: "ask" | "withdrawn" | "calls_over" }>,
+): JsonRecord {
   if (event.kind === "text") {
     return textUpdateOf("agent_message_chunk", event.text);
   }

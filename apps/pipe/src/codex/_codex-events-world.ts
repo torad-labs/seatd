@@ -1,11 +1,6 @@
 import { controlLine, createLineStream, type LineStream } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import type {
-  AcpSessionMapping,
-  ClaudeLaunchArgs,
-  JsonRecord,
-  SdkBridgeOptions,
-} from "../acp/acp.types.ts";
+import type { AcpSessionMapping, ClaudeLaunchArgs, JsonRecord, SdkBridgeOptions } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { currentTranscriptOf } from "../acp/acp-transcript-rewind.policy.ts";
 import type { FakeRpc } from "./_codex-fake-rpc.ts";

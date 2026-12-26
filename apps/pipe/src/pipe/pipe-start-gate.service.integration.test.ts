@@ -39,13 +39,7 @@ import { acceptSwitch } from "./_pipe-switch-scene.ts";
  * an unlisted model, and a form Desktop used to register.
  */
 const INVENTED = "gemini-3-pro-high";
-const UNLISTED = [
-  INVENTED,
-  "gem-4-neon",
-  "opus",
-  "claude-haiku-4-5",
-  "claude--claude-opus-5-5",
-] as const;
+const UNLISTED = [INVENTED, "gem-4-neon", "opus", "claude-haiku-4-5", "claude--claude-opus-5-5"] as const;
 const CALLERS = [
   [FABLE_LAUNCH, UNLISTED],
   [NEON_LAUNCH, UNLISTED],

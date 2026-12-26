@@ -8,6 +8,7 @@ import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
 import { answerCodexSideQuestion, writeCodexGeneratedTitle } from "./codex-aside.service.ts";
 import { answerCodexTaskOutput } from "./codex-command-output.service.ts";
+import { writeCodexMcpPage } from "./codex-mcp-page.service.ts";
 import {
   type CodexQueuedRequest,
   type CodexServedOn,
@@ -16,7 +17,6 @@ import {
   isCodexQueued,
   isCodexServedOn,
 } from "./codex-request-decisions.policy.ts";
-import { writeCodexMcpPage } from "./codex-mcp-page.service.ts";
 import { rewindCodexConversation } from "./codex-rewind.service.ts";
 import { sendCodexMessageNow } from "./codex-send-now.service.ts";
 import {
