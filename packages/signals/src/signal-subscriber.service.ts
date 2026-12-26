@@ -1,0 +1,84 @@
+import { readIntegerIn } from "./signal-rules.policy.ts";
+import type {
+  AllocationPage,
+  AllocationQuery,
+  IngestResult,
+  SignalStore,
+  SignalSubscription,
+  SubscriptionAddress,
+  TapDeltaSource,
+} from "./signals.types.ts";
+
+const DEFAULT_PAGE_LIMIT = 64;
+const MAX_PAGE_LIMIT = 64;
+const DEFAULT_MAX_PAGES = 64;
+const MAX_CATCHUP_PAGES = 1024;
+
+interface SubscriberOptions {
+  readonly pageLimit?: number;
+}
+
+interface CatchUpOptions {
+  readonly maxPages?: number;
+}
+
+class SignalSubscriber {
+  private readonly source: TapDeltaSource;
+  private readonly store: SignalStore;
+  private readonly pageLimit: number;
+
+  constructor(source: TapDeltaSource, store: SignalStore, options?: SubscriberOptions) {
+    this.source = source;
+    this.store = store;
+    this.pageLimit = readIntegerIn(options?.pageLimit ?? DEFAULT_PAGE_LIMIT, 1, MAX_PAGE_LIMIT);
+  }
+
+  register(subscription: SignalSubscription): void {
+    this.store.register(subscription);
+  }
+
+  async syncOnce(address: SubscriptionAddress): Promise<IngestResult> {
+    const after = this.store.cursor(address);
+    const page = await this.source.deltas({ ...address, after, limit: this.pageLimit });
+    this.store.ingestPage(address, page);
+    const committed = this.store.cursor(address);
+    let acknowledged = this.store.acknowledged(address);
+    if (committed > acknowledged) {
+      const reply = await this.source.ack({ ...address, through: committed });
+      this.store.markAcknowledged(address, reply.acknowledged);
+      acknowledged = this.store.acknowledged(address);
+    }
+    return {
+      fetched: page.deltas.length,
+      through: committed,
+      head: page.head,
+      acknowledged,
+      hasGap: page.gap !== undefined,
+    };
+  }
+
+  async catchUp(address: SubscriptionAddress, options?: CatchUpOptions): Promise<IngestResult> {
+    const maxPages = readIntegerIn(options?.maxPages ?? DEFAULT_MAX_PAGES, 1, MAX_CATCHUP_PAGES);
+    return await this.drainPages(address, { remaining: maxPages, fetched: 0, hasGap: false });
+  }
+
+  allocations(query: AllocationQuery): AllocationPage {
+    return this.store.page(query);
+  }
+
+  private async drainPages(
+    address: SubscriptionAddress,
+    state: { readonly remaining: number; readonly fetched: number; readonly hasGap: boolean },
+  ): Promise<IngestResult> {
+    const step = await this.syncOnce(address);
+    const fetched = state.fetched + step.fetched;
+    const hasGap = state.hasGap || step.hasGap;
+    if (step.through >= step.head || step.fetched === 0 || state.remaining <= 1) {
+      return { ...step, fetched, hasGap };
+    }
+    return await this.drainPages(address, { remaining: state.remaining - 1, fetched, hasGap });
+  }
+}
+
+export type { CatchUpOptions, SubscriberOptions };
+export { SignalSubscriber };

@@ -20,7 +20,9 @@ const plan = compileReactions(
 );
 const ANSWERED = 3;
 const CLOSED = 4;
+const SAMPLE_SCORE = 5;
 const ORIGINAL_SCORE = 9;
+const FORBIDDEN_LAYER2 = /signal|reward|credit|allocat/iu;
 const profile: TapProfile & JsonObject = {
   id: "progress",
   revision: 1,
@@ -260,4 +262,26 @@ test("delayed decision evidence and a new measurement version do not replace one
       { cursor: 7, kind: "decision", operation, fields: { "annotation.fields.score": 4 } },
     ],
   });
+});
+
+test("workflows.sqlite stays domain-blind with zero signal, reward, credit, or allocation schema objects", () => {
+  using db = new WorkflowStore(":memory:");
+  const operation = start(db, id);
+  finish(db, id);
+  const taps = new Taps(db);
+  taps.submit(subscribe, "host");
+  taps.submit(report(operation, SAMPLE_SCORE), "host");
+  expect(() => taps.submit({ ...address, action: "allocations", after: 0, limit: 12 }, "auditor")).toThrow();
+  expect(() =>
+    taps.submit({ ...subscribe, profile: { ...profile, revision: 2, signals: [] } }, "host"),
+  ).toThrow();
+  const objects = db.db
+    .query<{ name: string; sql: string | null }, []>(
+      "SELECT name, sql FROM sqlite_master WHERE type IN ('table', 'index', 'view', 'trigger')",
+    )
+    .all();
+  for (const entry of objects) {
+    expect(FORBIDDEN_LAYER2.test(entry.name)).toBe(false);
+    expect(FORBIDDEN_LAYER2.test(entry.sql ?? "")).toBe(false);
+  }
 });

@@ -113,17 +113,7 @@ function expand(journal: Journal, payload: JsonObject): JsonObject {
   }
   return { ...payload, receipt: { ...receipt, request: JSON.parse(JSON.stringify(request)) } };
 }
-const sides = new Set([
-  "allocations",
-  "subscribe",
-  "annotate",
-  "deltas",
-  "ack",
-  "revoke",
-  "menu",
-  "select",
-  "decisions",
-]);
+const sides = new Set(["subscribe", "annotate", "deltas", "ack", "revoke", "menu", "select", "decisions"]);
 type Authorized =
   | { side: JsonObject; actor: string }
   | { command: Command }

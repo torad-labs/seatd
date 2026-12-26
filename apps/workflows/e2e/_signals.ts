@@ -1,4 +1,11 @@
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import type {
+  SignalRule,
+  TapAckRequest,
+  TapDeltaPage,
+  TapDeltaRequest,
+  TapDeltaSource,
+} from "@seatd/signals/types";
 import { on, program, reduce } from "@seatd/workflow/program";
 import { type CheckObjective, compileProgram } from "@seatd/workflow/reactions";
 import {
@@ -7,6 +14,8 @@ import {
   plainPlace,
   removePlace,
 } from "../../feature-daemon/e2e/_plain-daemon.ts";
+import type { TapProfile } from "../src/adapters/sqlite/tap-fields.sqlite.ts";
+import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { client } from "../src/control/client.adapter.ts";
 import type { History } from "../src/run/reactions.policy.ts";
 import type { Menu, Receipt, Selection } from "../src/run/reactions.types.ts";
@@ -18,6 +27,108 @@ const LAUNCHER = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta
 const CLEANUP_MS = 5000;
 const ROLE = "clerk";
 const CHECKPOINT = "layout-v1";
+const FORBIDDEN_LAYER2 = /signal|reward|credit|allocat/iu;
+const FIT = "annotation.fields.fits";
+const PROFILE: TapProfile = {
+  id: "inspection",
+  revision: 1,
+  reader: "analyst",
+  retention: 64,
+  fields: [
+    "input.kind",
+    "action",
+    "operation",
+    "receipt.version",
+    "receipt.application",
+    FIT,
+    "annotation.fields.id",
+    "annotation.fields.actor",
+    "annotation.fields.role",
+    "annotation.fields.checkpoint",
+  ],
+};
+const OPTIONAL: TapProfile = {
+  id: "proofs",
+  revision: 1,
+  reader: "analyst",
+  retention: 64,
+  fields: [
+    "input.kind",
+    "action",
+    "operation.digest",
+    "receipt.version",
+    "receipt.application",
+    "receipt.outcome",
+  ],
+};
+const FIT_SIGNALS: readonly SignalRule[] = [
+  {
+    id: "fit",
+    source: "annotation",
+    kind: "scan",
+    action: "publish",
+    field: FIT,
+    units: "labels",
+    values: [
+      { when: true, label: "complete", value: 1 },
+      { when: false, label: "clipped", value: 0 },
+    ],
+    decision: { kind: "choice", role: ROLE, checkpoint: CHECKPOINT },
+    required: true,
+  },
+];
+const OPTIONAL_SIGNALS: readonly SignalRule[] = [
+  {
+    id: "draft",
+    source: "receipt",
+    action: "typeset",
+    field: "receipt.outcome",
+    units: "drafts",
+    values: [{ when: "prepared", label: "prepared" }],
+  },
+];
+
+function tapSource(daemon: PlainDaemon, reader: string): TapDeltaSource {
+  return {
+    async deltas(request: TapDeltaRequest): Promise<TapDeltaPage> {
+      return await accepted<TapDeltaPage>(daemon, {
+        action: "deltas",
+        id: request.run,
+        role: reader,
+        subscriber: request.subscriber,
+        revision: request.revision,
+        after: request.after,
+        limit: request.limit,
+      });
+    },
+    async ack(request: TapAckRequest): Promise<{ readonly acknowledged: number }> {
+      return await accepted<{ readonly acknowledged: number }>(daemon, {
+        action: "ack",
+        id: request.run,
+        role: reader,
+        subscriber: request.subscriber,
+        revision: request.revision,
+        through: request.through,
+      });
+    },
+  };
+}
+
+function signalsDbPath(daemon: PlainDaemon): string {
+  return `${daemon.place.home}/signals.sqlite`;
+}
+
+function layer2SchemaMatches(daemon: PlainDaemon): string[] {
+  using store = new WorkflowStore(`${daemon.place.root}/workflows.sqlite`);
+  const objects = store.db
+    .query<{ name: string; sql: string | null }, []>(
+      "SELECT name, sql FROM sqlite_master WHERE type IN ('table', 'index', 'view', 'trigger')",
+    )
+    .all();
+  return objects
+    .filter(({ name, sql }) => FORBIDDEN_LAYER2.test(name) || FORBIDDEN_LAYER2.test(sql ?? ""))
+    .map(({ name }) => name);
+}
 const policy = {
   rule: "layout",
   role: ROLE,
@@ -160,4 +271,19 @@ function control({ entries }: History): unknown[] {
 }
 
 export type { Publication };
-export { begin, CHECKPOINT, control, impressions, publish, ROLE, setup };
+export {
+  begin,
+  CHECKPOINT,
+  control,
+  FIT_SIGNALS,
+  impressions,
+  layer2SchemaMatches,
+  OPTIONAL,
+  OPTIONAL_SIGNALS,
+  PROFILE,
+  publish,
+  ROLE,
+  setup,
+  signalsDbPath,
+  tapSource,
+};

@@ -12,10 +12,10 @@ const MAX_OPERATION = 1024;
 const RECORD_SIZE = 5;
 const annotations = `
   CREATE TABLE IF NOT EXISTS tap_slots(
-    slot INTEGER PRIMARY KEY, allocation INTEGER NOT NULL, run TEXT NOT NULL REFERENCES reaction_runs(run) ON DELETE CASCADE,
+    slot INTEGER PRIMARY KEY, reservation INTEGER NOT NULL, run TEXT NOT NULL REFERENCES reaction_runs(run) ON DELETE CASCADE,
     key TEXT NOT NULL, version INTEGER NOT NULL, operation TEXT NOT NULL, kind TEXT NOT NULL,
     fields TEXT NOT NULL, disputed INTEGER NOT NULL DEFAULT 0,
-    UNIQUE(run,key,version,operation,kind), UNIQUE(run,allocation));
+    UNIQUE(run,key,version,operation,kind), UNIQUE(run,reservation));
   CREATE TABLE IF NOT EXISTS tap_changes(
     run TEXT NOT NULL, cursor INTEGER NOT NULL, ordinal INTEGER NOT NULL,
     slot INTEGER NOT NULL REFERENCES tap_slots(slot) ON DELETE CASCADE,
@@ -111,17 +111,17 @@ function annotate(db: Database, run: string, revision: number, value: JsonValue 
   }
   // Reserve both correction positions for every admitted slot, even at capacity.
   const last = db
-    .query<{ allocation: number }, [string]>(
-      "SELECT allocation FROM tap_slots WHERE run=? ORDER BY allocation DESC LIMIT 1",
+    .query<{ reservation: number }, [string]>(
+      "SELECT reservation FROM tap_slots WHERE run=? ORDER BY reservation DESC LIMIT 1",
     )
     .get(run);
-  const allocation = (last?.allocation ?? 0) + 1;
-  if (allocation > MAX_SLOTS) {
+  const reservation = (last?.reservation ?? 0) + 1;
+  if (reservation > MAX_SLOTS) {
     throw new Error("Observation capacity reached");
   }
   const inserted = db.run(
-    "INSERT INTO tap_slots(run,key,version,operation,kind,fields,allocation) VALUES (?,?,?,?,?,?,?)",
-    [...address, fields, allocation],
+    "INSERT INTO tap_slots(run,key,version,operation,kind,fields,reservation) VALUES (?,?,?,?,?,?,?)",
+    [...address, fields, reservation],
   );
   db.run("INSERT INTO tap_changes VALUES (?,?,?,?,1,'accepted')", [
     run,
