@@ -1,12 +1,12 @@
 import { afterAll, expect, test } from "bun:test";
-import { findControlReply, taskRowId } from "./_acp-fake.ts";
+import { taskRowId } from "./_acp-fake.ts";
 import { inSessionScene, type SessionScene, served, taskOf } from "./_acp-launch-session-scene.ts";
 import { intentLeftIn } from "./_acp-launch-stops-scene.ts";
 import { heard, isProcessRunning, ownGroup, STEP } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
+import { cameTo } from "./_acp-stop-outcome.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, recordField } from "./acp-json.policy.ts";
+import { arrayField, isJsonRecord } from "./acp-json.policy.ts";
 
 /*
  * A command `agy` left running that is seen gone, of which `agy` reports no end in time. Its row is not left listed
@@ -42,10 +42,6 @@ function saidOf(world: SessionScene, row: string): readonly unknown[] {
     .map((frame) => frame.summary);
 }
 
-function errorOf(world: SessionScene, requestId: string): JsonRecord | undefined {
-  return recordField(findControlReply(world.emitted, requestId), "response");
-}
-
 test("a command that ended by itself, of which agy reports nothing in time, is retired after a Stop found it gone: told once that it no longer runs, listed no longer, never stopped, and told agy's later report as its end", async () => {
   await inSessionScene(async (world) => {
     const shell = await served(world, {
@@ -55,11 +51,7 @@ test("a command that ended by itself, of which agy reports nothing in time, is r
     });
     expect(await shell.exited).toBe(FAILURE_CODE);
     const row = taskRowId(world.emitted, taskOf(STEP));
-    await world.stop(row, "stop-1");
-    expect(errorOf(world, "stop-1")).toMatchObject({
-      subtype: "error",
-      error: "stop_task: the command is no longer running",
-    });
+    expect(await world.stop(row, "stop-1")).toMatchObject(cameTo("none"));
 
     await waitUntil(() => listedNow(world).length === 0, "the row's retirement");
     await Bun.sleep(DRAWN_MS);
@@ -85,8 +77,7 @@ test("a command that ends after a Stop that may or may not have signalled it, of
         // An earlier stop of its launch left its intent, and no word that the signal was sent.
         await intentLeftIn(world.scene.witness.dir);
         const row = taskRowId(world.emitted, taskOf(STEP));
-        await world.stop(row, "stop-1");
-        expect(errorOf(world, "stop-1")).toMatchObject({ subtype: "error" });
+        expect(await world.stop(row, "stop-1")).toMatchObject(cameTo("uncertain"));
         await Bun.sleep(DRAWN_MS);
         // While it runs it is sent nothing, told no end, and stays listed.
         expect(isProcessRunning(shell.pid)).toBe(true);

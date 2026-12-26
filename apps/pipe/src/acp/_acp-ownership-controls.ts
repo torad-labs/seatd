@@ -44,8 +44,8 @@ interface Control {
 
 /** The row of the task the third use of call `b` is left running as, in the control of the call id used again. */
 const LATER_TASK_ROW = 4;
-/** A Stop that did its work: answered as done, having ended the one command of its row's own invocation. */
-const DONE = { answer: "success", ended: 1 } as const;
+/** A Stop that did its work: it came to `stopped`, having ended the one command of its row's own invocation. */
+const DONE = { answer: "stopped", ended: 1 } as const;
 /** A Stop that was refused, and ended nothing. */
 const REFUSED = { answer: "refused", ended: 0 } as const;
 

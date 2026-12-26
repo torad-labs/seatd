@@ -12,6 +12,7 @@ import {
   STEP,
 } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
+import { cameTo } from "./_acp-stop-outcome.ts";
 import { untilGroupGone } from "./_acp-unreaped-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
@@ -115,7 +116,7 @@ test("an interrupted command is sent no signal and told no end while it runs, an
   });
 });
 
-test("a Stop of an interrupted command that has ended since signals nothing, says it is no longer running, and retires its row without calling it stopped", async () => {
+test("a Stop of an interrupted command that has ended since signals nothing, finds it gone, and retires its row without calling it stopped", async () => {
   await inSessionScene(
     async (world) => {
       const shell = await runningInForeground(world, COUNTING);
@@ -130,12 +131,8 @@ test("a Stop of an interrupted command that has ended since signals nothing, say
         // Ended since: the group is gone, and not its leader alone, before the Stop is pressed.
         await untilGroupGone(process, shell.pid);
 
-        await world.stop(row, "stop-1");
-        expect(replied(world, "stop-1")).toMatchObject({
-          subtype: "error",
-          error: "stop_task: the command is no longer running",
-        });
-        // The row was retired by the stop that found it gone, so the list sent after the refusal no longer holds it.
+        expect(await world.stop(row, "stop-1")).toMatchObject(cameTo("none"));
+        // The row was retired by the stop that found it gone, so the list sent after the answer no longer holds it.
         expect(world.endsOf(CALL)).toEqual([]);
         expect(toldGone(world)).toBe(1);
         expect(listed(world)).toEqual([]);

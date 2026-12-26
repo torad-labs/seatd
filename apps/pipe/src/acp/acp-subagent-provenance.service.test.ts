@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeSubagentWatch, createFakeWakeupWatch } from "./_acp-fake-stores.ts";
+import { stopOutcomeIn } from "./_acp-stop-outcome.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, wireObject } from "./acp-json.policy.ts";
@@ -78,7 +79,8 @@ test("a Stop of a card that only looks like a spawn cancels no conversation and 
       ),
     );
     await waitUntil(() => findControlReply(emitted, "stop") !== undefined);
-    expect(findControlReply(emitted, "stop")).toMatchObject({ response: { subtype: "error" } });
+    expect(findControlReply(emitted, "stop")).toMatchObject({ response: { subtype: "success" } });
+    expect(stopOutcomeIn(logs, "stop")).toBe("asked");
     expect(agy.calls.filter((call) => call.method === "stop" || call.method === "stopSubagent")).toEqual([]);
     expect(agy.calls.filter((call) => call.method === "act")).toEqual([
       { method: "act", params: { text: expect.stringContaining("The user pressed Stop on the subagent") } },

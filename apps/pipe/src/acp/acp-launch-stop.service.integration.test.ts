@@ -11,6 +11,7 @@ import {
 } from "./_acp-launch-session-scene.ts";
 import { heard, isProcessRunning, ownGroup, recorded, STEP, waitReady } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
+import { cameTo } from "./_acp-stop-outcome.ts";
 import { waitUntil } from "./_acp-wait.ts";
 
 /*
@@ -30,13 +31,7 @@ const AT_ONCE_MS = 20;
 const DRAWN_MS = 20;
 /** Long enough that what `agy` reports right after a stop comes before the row would be retired unreported. */
 const AGY_FIRST_MS = 5000;
-const NOT_YET_STOPPED = {
-  response: {
-    subtype: "error",
-    error:
-      "stop_task: the command was asked to end and has not exited yet; press Stop again to choose what happens to it",
-  },
-};
+const NOT_YET_STOPPED = cameTo("pending");
 
 test("a stop of one of two alike background commands ends that one, seen to end, and its task once, as stopped", async () => {
   await inSessionScene(async (world) => {
@@ -92,9 +87,7 @@ test("a stop of a background command that just ended by itself says it is no lon
     async (world) => {
       const shell = await served(world, { callId: "call-a", step: STEP, command: "echo ready" });
       expect(await shell.exited).toBe(0);
-      expect(await world.stop(taskRowId(world.emitted, taskOf(STEP)))).toMatchObject({
-        response: { subtype: "error", error: "stop_task: the command is no longer running" },
-      });
+      expect(await world.stop(taskRowId(world.emitted, taskOf(STEP)))).toMatchObject(cameTo("none"));
       expect(world.ends(STEP)).toEqual([]);
       world.endTask(STEP);
       expect(world.ends(STEP)).toEqual(["completed"]);

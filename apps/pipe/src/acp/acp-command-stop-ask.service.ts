@@ -11,11 +11,11 @@ import type { CommandStopVerdict } from "./acp-session-stop.policy.ts";
  * - one whose processes cannot be proven to be its: nothing is signalled, on any answer. Whoever holds it is asked to
  *   end it (`OtherWay`), or it is left running.
  *
- * The Stop is answered once they chose, with success whatever they chose, since it was done. Desktop waits only so
- * long: a Stop they have not decided by then is answered with success too, and the question stays (`madeInTime`,
- * `acp-stop-answer.service.ts`). Meanwhile the row is listed as running, another Stop of the same launch joins the
- * question, and the question is withdrawn once the command or its row has ended by itself. One the person closed
- * without choosing leaves the command as it was, and the next Stop asks again.
+ * The Stop is answered once they chose. Desktop waits only so long: a Stop they have not decided by then is answered
+ * all the same, and the question stays (`madeInTime`, `acp-stop-answer.service.ts`). Meanwhile the row is listed as
+ * running, another Stop of the same launch joins the question, and the question is withdrawn once the command or its
+ * row has ended by itself. One the person closed without choosing leaves the command as it was, and the next Stop asks
+ * again.
  */
 
 /** Who else can end a command seatd-pipe may not signal, as the person is offered it. */
@@ -40,12 +40,10 @@ interface CommandToStop {
   relist(): void;
 }
 
-/** What a Stop came to: what seatd-pipe did or found of the command last, and what is answered. */
+/** What a Stop came to: what seatd-pipe did or found of the command last, and what became of it. */
 interface CommandStopped {
   readonly result: CommandStopResult;
   readonly outcome: CommandStopVerdict;
-  /** Whether the person chose what became of it. */
-  readonly isChosen: boolean;
 }
 
 const AGAIN = "Ask it to end again";
@@ -123,7 +121,7 @@ async function decide(
   stop: CommandToStop,
 ): Promise<CommandStopped> {
   if (!needsPerson(result)) {
-    return { result, outcome: result.outcome, isChosen: false };
+    return { result, outcome: result.outcome };
   }
   const { choice, hasEnded } = await choiceOf(state, stop, result);
   if (choice === AGAIN || choice === NOW) {
@@ -131,26 +129,25 @@ async function decide(
     if (choice === NOW) {
       signal = "SIGKILL";
     }
-    const made = await decide(state, await stop.stop(signal), stop);
-    return { ...made, isChosen: true };
+    return await decide(state, await stop.stop(signal), stop);
   }
   if (choice === stop.otherWay.label) {
     if (await stop.otherWay.make()) {
-      return { result, outcome: "stopped", isChosen: true };
+      return { result, outcome: "stopped" };
     }
-    return { result, outcome: stop.otherWay.outcome, isChosen: true };
+    return { result, outcome: stop.otherWay.outcome };
   }
   if (choice !== undefined) {
-    return { result, outcome: "left", isChosen: true };
+    return { result, outcome: "left" };
   }
   if (!hasEnded) {
-    return { result, outcome: result.outcome, isChosen: false };
+    return { result, outcome: result.outcome };
   }
   // An exit is the Stop's doing only where a signal is known to have been sent.
   if (result.outcome === "pending") {
-    return { result, outcome: "stopped", isChosen: false };
+    return { result, outcome: "stopped" };
   }
-  return { result, outcome: "none", isChosen: false };
+  return { result, outcome: "none" };
 }
 
 /** What becomes of a command after a Stop of it came to `result`. */
@@ -160,7 +157,7 @@ async function finishCommandStop(
   stop: CommandToStop,
 ): Promise<CommandStopped> {
   if (!needsPerson(result)) {
-    return { result, outcome: result.outcome, isChosen: false };
+    return { result, outcome: result.outcome };
   }
   const open = asking.get(state) ?? new Map<string, Promise<CommandStopped>>();
   asking.set(state, open);

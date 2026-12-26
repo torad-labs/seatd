@@ -13,6 +13,7 @@ import { intentLeftIn } from "./_acp-launch-stops-scene.ts";
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { inReconnectScene } from "./_acp-reconnect-scene.ts";
+import { cameTo } from "./_acp-stop-outcome.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
@@ -62,11 +63,8 @@ test(
         const mark = await intentLeftIn(old.dir);
 
         const reply = await scene.stop(row, "stop-uncertain");
-        expect(reply).toMatchObject({ response: { subtype: "error" } });
-        // Neither "was sent SIGTERM" nor "no longer running": what was done is not known, and it says that.
-        expect(JSON.stringify(reply)).toContain(
-          "it is not known whether this command was asked to end before",
-        );
+        // Neither sent its signal nor found gone: what was done is not known, and the log says that.
+        expect(reply).toMatchObject(cameTo("uncertain"));
         expect(endsOf(scene, row)).toEqual([]);
         await Bun.sleep(SETTLE_MS);
         // The command dies of SIGTERM when it is sent one: it runs, so none was sent.
@@ -99,7 +97,7 @@ test(
         await waitUntil(() => shownTimes(scene, row) === ONCE_MORE, "the row shown again");
         expect(next.generation).not.toBe(old.generation);
 
-        expect(await scene.stop(row, "stop-carried")).toMatchObject({ response: { subtype: "success" } });
+        expect(await scene.stop(row, "stop-carried")).toMatchObject(cameTo("stopped"));
         await shell.exited;
         const answered = scene.logs.filter(
           (line) => line.includes("stop_task answered") && line.includes("request=stop-carried"),
@@ -129,7 +127,7 @@ test(
         await Bun.sleep(LOOKS_AT_LONGEST_MS);
         const said = saidOf(scene, row);
 
-        expect(await scene.stop(row, "stop-unowned")).toMatchObject({ response: { subtype: "success" } });
+        expect(await scene.stop(row, "stop-unowned")).toMatchObject(cameTo("stopped"));
         await shell.exited;
         expect(shell.signalCode).toBe("SIGTERM");
         // Its folder no longer bears out the row's end: the row is told none, and is listed again.

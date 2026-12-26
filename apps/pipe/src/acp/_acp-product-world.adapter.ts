@@ -42,6 +42,8 @@ interface ProductWorld {
   readonly lease: string;
   /** Everything the launcher has written to Desktop, in order. */
   readonly frames: readonly JsonRecord[];
+  /** Everything the launcher and what it started have logged, a line each, in order. */
+  readonly stderr: readonly string[];
   /** Desktop's next line to the launcher. */
   send(frame: JsonRecord): void;
   /** The first frame `wait` takes, now or when it arrives; fails when the launcher ends first. */
@@ -183,6 +185,7 @@ async function openWorld(ends: End[], options: WorldOptions = {}): Promise<Produ
     jobsDir: `${root}/jobs`,
     lease: `${root}/lease`,
     frames: reading.frames,
+    stderr: reading.stderr,
     send: (line: JsonRecord): void => {
       child.stdin.write(`${JSON.stringify(line)}\n`);
       child.stdin.flush();

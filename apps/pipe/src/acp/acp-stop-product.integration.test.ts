@@ -199,7 +199,7 @@ test("a command that had ended by itself before Stop was pressed keeps its own e
   });
 });
 
-test("a command with no binding is refused with the reason and signalled nothing, and its neighbour is stopped alone", async () => {
+test("a command with no binding is signalled nothing and keeps its row, and its neighbour is stopped alone", async () => {
   await inSession(async (session) => {
     const command = plainCommand(session.world);
     // The shell runs the command as the model wrote it, unmarked, so no launch is recorded for it.

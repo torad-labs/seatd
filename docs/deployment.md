@@ -576,8 +576,8 @@ migrated. What changed is what a translator keeps in its private runtime folder:
 0700, each record 0600; the shell shims, which are run, 0700). Where a folder cannot be made there, or its lease
 cannot be taken, the connection's folder is temporary: its commands can be stopped while the connection lasts, it
 goes with the connection, and nothing of it is carried: a command row still shown when the connection closes is not
-dropped, but stays listed as "State unknown", with its Stop refused, for as long as that translator runs. Where no
-folder can be made at all, `agy` is not started, and the session says why. In a folder that is kept:
+dropped, but stays listed as "State unknown", with its Stop signalling nothing, for as long as that translator runs.
+Where no folder can be made at all, `agy` is not started, and the session says why. In a folder that is kept:
 
 - The record of each command it launches is now one line, `v1 <pid> <form> <start>`: a version, the shell's pid
   and that pid's start in the host's own form (`ticks`, clock ticks since boot, on Linux; `micros`, microseconds,

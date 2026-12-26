@@ -8,17 +8,17 @@ import type { CommandStop } from "./acp-session-deps.types.ts";
  *
  * Desktop acts on the kind of reply, never on its words (read from Desktop 20.3155.1), and takes none 20 s after the
  * press for an error:
- * - success ends the row there and then, as stopped, whatever the bridge has done, until the row is listed again. So
- *   success is said of a task whose end was seen or told, of a subagent whose stop goes on, and of a command whose
- *   person is still being asked or has chosen what becomes of it. A row still running is listed again at once.
+ * - success ends the row there and then, as stopped, whatever the bridge has done, until the row is listed again. It is
+ *   said of every Stop that was looked into, whatever it came to: one whose task still runs is followed at once by the
+ *   list of running rows, which shows the row again, and the row of a task that runs no more goes.
  * - an error leaves the row running behind one fixed notice, that the connection failed; the words below reach the log
- *   and other clients only.
+ *   and other clients only. It is said of a request that names no row, and of a row that could not be looked up.
  * - `error_code: "unsupported_request"` is for a refusal that pressing Stop again cannot change: of a command another
- *   session of seatd-pipe holds. Every other one carries no code, so no client learns from it that Stop is not offered:
- *   a later Stop may find the command gone, or asks the person again what is to happen to it.
+ *   session of seatd-pipe holds.
  *
- * The log line says which request, which connection's row, what kind of thing owned the task and what came of it. It
- * carries no prompt, command line or message text: only the request's id and the task's own id, cut to a token.
+ * The log line says which request, which connection's row, what kind of thing owned the task and what came of it: it
+ * alone tells a Stop that ended its task from one that did not. It carries no prompt, command line or message text,
+ * only the request's id and the task's own id, cut to a token.
  */
 
 /**
@@ -45,13 +45,7 @@ type CommandStopVerdict = CommandStop | "left" | "asked" | "interrupted" | "wait
 
 /** What a `stop_task` found and did, by the kind of thing that owns the task it named. */
 type StopVerdict =
-  | {
-      readonly owner: "command";
-      readonly outcome: CommandStopVerdict;
-      readonly isRetired?: boolean;
-      /** The person chose what becomes of the command: it was done, so nothing failed. */
-      readonly isChosen?: boolean;
-    }
+  | { readonly owner: "command"; readonly outcome: CommandStopVerdict }
   | { readonly owner: "owned_schedule"; readonly outcome: "stopped" }
   | { readonly owner: "subagent" | "native_schedule" | "workflow"; readonly outcome: AgyStop }
   | { readonly owner: "none"; readonly outcome: "not_found" | "malformed" | "held_elsewhere" | "unread" };
@@ -63,29 +57,6 @@ interface StopReply {
   readonly frame: JsonRecord;
 }
 
-const ASKED_AGAIN = "press Stop again to choose what happens to it";
-const AGY_ASKED = "stop_task: Gemini was asked to end it, and it stays listed until it has ended";
-
-/** Why a command stop ended nothing, by what it found; none of one that ended it, or that the person decides. */
-const COMMAND_NOT_STOPPED: Readonly<Record<CommandStopVerdict, string | undefined>> = {
-  stopped: undefined,
-  pending: `stop_task: the command was asked to end and has not exited yet; ${ASKED_AGAIN}`,
-  uncertain:
-    "stop_task: it is not known whether this command was asked to end before, so nothing was sent now; " +
-    ASKED_AGAIN,
-  none: "stop_task: the command is no longer running",
-  ambiguous: `stop_task: more than one command could belong to this task, so nothing was stopped; ${ASKED_AGAIN}`,
-  unidentified: `stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped; ${ASKED_AGAIN}`,
-  unverified:
-    "stop_task: seatd-pipe could not verify which processes are this command's, so nothing was stopped; " +
-    ASKED_AGAIN,
-  unversioned: `stop_task: this command's launch was recorded by an older build, so nothing was stopped; ${ASKED_AGAIN}`,
-  left: undefined,
-  asked: undefined,
-  interrupted: undefined,
-  waiting: undefined,
-};
-
 /** The longest id a log line carries. */
 const TOKEN_LIMIT = 96;
 
@@ -95,47 +66,25 @@ const TOKEN_LIMIT = 96;
  */
 const STOP_SETTLE_MS = 1000;
 
-/**
- * What an unmade or unfinished stop says, and nothing for a task that has ended, for a subagent, whose stop is carried
- * out however far it got, or for a command the person decides; `named` is the task, or the row Desktop named when there
- * is no task.
- */
-function refusalOf(verdict: StopVerdict, named: string): string | undefined {
-  if (verdict.owner === "command") {
-    if (verdict.isChosen === true) {
-      return undefined;
-    }
-    if (verdict.outcome === "pending" && verdict.isRetired === true) {
-      return "stop_task: the command was asked to end, and its exit was not seen";
-    }
-    return COMMAND_NOT_STOPPED[verdict.outcome];
-  }
-  if (verdict.owner === "owned_schedule" || verdict.owner === "subagent") {
-    return undefined;
-  }
-  if (verdict.owner !== "none") {
-    if (verdict.outcome === "stopped") {
-      return undefined;
-    }
-    return AGY_ASKED;
-  }
-  if (verdict.outcome === "malformed") {
+/** Why a Stop could not be looked into, and nothing for one that was; `named` is the row Desktop named. */
+function refusalOf({ outcome }: StopVerdict, named: string): string | undefined {
+  if (outcome === "malformed") {
     return "stop_task: task_id must be a string";
   }
-  if (verdict.outcome === "held_elsewhere") {
+  if (outcome === "held_elsewhere") {
     return (
       `stop_task: unknown: task ${named} was started by another session of seatd-pipe, which this one could not ` +
       "be matched to, so its state could not be verified and nothing was stopped"
     );
   }
-  if (verdict.outcome === "unread") {
-    // Not "no running task": a record that could not be read is no evidence that the task is not there.
+  if (outcome === "unread") {
+    // A record that could not be read is no evidence that the task is not there.
     return `stop_task: task ${named} could not be looked up just now, so nothing was stopped; try again`;
   }
-  return `stop_task: no running task ${named}`;
+  return undefined;
 }
 
-/** Desktop's answer to a `stop_task`: success for one that was made or is being decided, and otherwise why not. */
+/** Desktop's answer to a `stop_task`: success for one that was looked into, and otherwise why it was not. */
 function stopReplyOf(requestId: string, verdict: StopVerdict, named: string): StopReply {
   const refusal = refusalOf(verdict, named);
   if (refusal === undefined) {

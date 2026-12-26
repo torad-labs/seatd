@@ -127,14 +127,14 @@ test("a Stop pressed again after the wait ran out tells agy again, and still end
   }
 });
 
-test("a Stop that names no running row is refused with no code, and no row is listed for it", async () => {
+test("a Stop of a row nothing runs under lets the row go, one that names no row is an error, and no row is listed for either", async () => {
   const scene = await namedSubagent(UNCONFIRMED_AT_ONCE_MS);
   try {
     scene.press("stop-none", "nothing-here");
     expect(await replyTo(scene, "stop-none")).toEqual({
-      subtype: "error",
+      subtype: "success",
       ...requestIdOf("stop-none"),
-      error: "stop_task: no running task nothing-here",
+      response: {},
     });
     scene.ask("stop-unnamed", { subtype: "stop_task" });
     expect(await replyTo(scene, "stop-unnamed")).toEqual({
@@ -146,7 +146,7 @@ test("a Stop that names no running row is refused with no code, and no row is li
     expect(listedAfter(scene, "stop-unnamed")).toBeUndefined();
     expect(scene.cancels()).toEqual([]);
     expect(stopLogs(scene)).toEqual([
-      "seatd-pipe: stop_task answered (request=stop-none generation=unknown task=none owner=none outcome=not_found reply=error)",
+      "seatd-pipe: stop_task answered (request=stop-none generation=unknown task=none owner=none outcome=not_found reply=ok)",
       "seatd-pipe: stop_task answered (request=stop-unnamed generation=unknown task=none owner=none outcome=malformed reply=error)",
     ]);
   } finally {

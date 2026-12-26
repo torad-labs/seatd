@@ -49,6 +49,8 @@ interface LineStream {
 interface SessionHarness {
   readonly deps: AcpSessionDeps;
   readonly emitted: JsonRecord[];
+  /** What the session logged, a line each. */
+  readonly logs: readonly string[];
   readonly transcriptLines: string[];
   readonly records: { readonly isBusy: boolean; readonly sessionId: string }[];
   readonly sessionMappings: Map<string, AcpSessionMapping>;
@@ -130,6 +132,7 @@ function startingAgy(
 
 function createSessionHarness(options: HarnessOptions): SessionHarness {
   const emitted: JsonRecord[] = [];
+  const logs: string[] = [];
   const stores = createFakeStores(options);
   let bridged: SdkBridgeOptions | undefined;
   const registrations: (readonly AcpMcpServer[])[] = [];
@@ -141,7 +144,9 @@ function createSessionHarness(options: HarnessOptions): SessionHarness {
     writeLine: (line: JsonRecord): void => {
       emitted.push(line);
     },
-    log: (): void => undefined,
+    log: (line: string): void => {
+      logs.push(line);
+    },
     startAgy: startingAgy(options, {
       registered: () => registrations.at(-1) ?? [],
       listed: (serverName: string) => listedByAgy(bridged, serverName),
@@ -176,6 +181,7 @@ function createSessionHarness(options: HarnessOptions): SessionHarness {
   return {
     deps,
     emitted,
+    logs,
     transcriptLines: stores.transcriptLines,
     records: stores.records,
     sessionMappings: stores.sessionMappings,

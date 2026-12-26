@@ -167,8 +167,8 @@ interface LeaderlessStop {
 
 /**
  * Names what is wrong in the answer to a Stop of a command whose shell has left while members of its group run on.
- * Once the shell that led the group is gone, nothing says whose the group is. So the Stop is refused, saying that it
- * could not be verified; no member is sent a signal; every member runs on; and the row stays as it was. Any other
+ * Once the shell that led the group is gone, nothing says whose the group is. So the Stop is made on nothing, as one
+ * that could not be verified; no member is sent a signal; every member runs on; and the row stays as it was. Any other
  * answer is a fault: a Stop made on the group, or the command called stopped or gone.
  */
 async function leaderlessFaults(session: Session, pressed: LeaderlessStop): Promise<readonly string[]> {

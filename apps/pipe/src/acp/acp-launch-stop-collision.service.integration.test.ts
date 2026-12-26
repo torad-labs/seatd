@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { findControlReply, taskRowId } from "./_acp-fake.ts";
+import { taskRowId } from "./_acp-fake.ts";
 import { commandRun, endedInForeground, inSessionScene } from "./_acp-launch-session-scene.ts";
 import {
   announcedCommand,
@@ -10,8 +10,8 @@ import {
   recorded,
 } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
+import { cameTo } from "./_acp-stop-outcome.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import { recordField, wireObject } from "./acp-json.policy.ts";
 
 /*
  * The id Desktop knows a row by is not a name `agy` gave: a call id used again is shown under a face this translator
@@ -49,13 +49,7 @@ test("a Stop of a call shown under the id another running command was launched u
       await recorded(world.scene.witness, SHARED_FACE);
       await said.until("ready");
 
-      await world.stop(row, "stop-1");
-      expect(recordField(findControlReply(world.emitted, "stop-1"), "response")).toEqual({
-        subtype: "error",
-        ...wireObject([["request_id", "stop-1"]]),
-        error:
-          "stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped; press Stop again to choose what happens to it",
-      });
+      expect(await world.stop(row, "stop-1")).toMatchObject(cameTo("unidentified"));
       await Bun.sleep(SETTLE_MS);
       expect(isProcessRunning(other.pid)).toBe(true);
       endGroup();

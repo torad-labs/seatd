@@ -51,17 +51,13 @@ function note(
   state.deps.log(stopDiagnosticOf({ ...said, requestId: asked.diagnosticId, taskId: asked.rowId }));
 }
 
-function answer(
-  state: AcpSessionState,
-  port: CarriedLaunches,
-  stopped: CarriedStopped & { readonly asked: CarriedAsk },
-): void {
+function answer(state: AcpSessionState, stopped: CarriedStopped & { readonly asked: CarriedAsk }): void {
   const { asked, generation, verdict } = stopped;
   const { owner, outcome } = verdict;
   const reply = stopReplyOf(asked.requestId, verdict, asked.rowId);
   state.deps.writeLine(reply.frame);
   if (outcome !== "stopped") {
-    relist(state, port);
+    relist(state);
   }
   note(state, asked, { event: "answered", generation, owner, outcome, reply: reply.kind });
 }
@@ -110,7 +106,7 @@ async function stopCarriedRow(state: AcpSessionState, asked: CarriedAsk): Promis
     return false;
   }
   const { made, isAnswered } = await madeInTime(state, stopRow(state, port, asked), (): void =>
-    answer(state, port, {
+    answer(state, {
       asked,
       generation: port.rowOf(asked.rowId)?.generation,
       verdict: { owner: "command", outcome: "waiting" },
@@ -123,7 +119,7 @@ async function stopCarriedRow(state: AcpSessionState, asked: CarriedAsk): Promis
     const { generation, verdict } = made;
     note(state, asked, { event: "settled", generation, owner: verdict.owner, outcome: verdict.outcome });
   } else {
-    answer(state, port, { ...made, asked });
+    answer(state, { ...made, asked });
   }
   return true;
 }
@@ -165,14 +161,13 @@ async function stopRow(
       otherWay: otherWayOf(state, descriptionOf(row)),
       stop: async (again: StopSignal): Promise<CommandStopResult> =>
         (await port.stop(row.rowId, again)) ?? LET_GO,
-      relist: (): void => relist(state, port),
+      relist: (): void => relist(state),
     });
     if (made.result === LET_GO) {
       return await stopUnheld(state, port, asked.rowId);
     }
     applyStop(state, port, { asked, row, made });
-    const { outcome, isChosen } = made;
-    return { generation: row.generation, verdict: { owner: "command", outcome, isChosen } };
+    return { generation: row.generation, verdict: { owner: "command", outcome: made.outcome } };
   } finally {
     view.isStopping = false;
   }
@@ -192,13 +187,9 @@ function otherWayOf(state: AcpSessionState, description: string): OtherWay {
 }
 
 /** A Stop of a row whose record is no record of this build's: nothing of its command is known, so the person is asked. */
-async function stopUnversionedRow(
-  state: AcpSessionState,
-  port: CarriedLaunches,
-  rowId: string,
-): Promise<StopVerdict> {
+async function stopUnversionedRow(state: AcpSessionState, rowId: string): Promise<StopVerdict> {
   const description = carriedLabelOf(rowId);
-  const { outcome, isChosen } = await finishCommandStop(
+  const { outcome } = await finishCommandStop(
     state,
     { outcome: "unversioned" },
     {
@@ -206,10 +197,10 @@ async function stopUnversionedRow(
       description,
       otherWay: otherWayOf(state, description),
       stop: (): Promise<CommandStopResult> => Promise.resolve(LET_GO),
-      relist: (): void => relist(state, port),
+      relist: (): void => relist(state),
     },
   );
-  return { owner: "command", outcome, isChosen };
+  return { owner: "command", outcome };
 }
 
 /**
@@ -224,7 +215,7 @@ async function stopUnheld(
   const place = await port.whereIs(rowId);
   let verdict: StopVerdict | undefined;
   if (place === "unversioned") {
-    verdict = await stopUnversionedRow(state, port, rowId);
+    verdict = await stopUnversionedRow(state, rowId);
   } else {
     verdict = UNHELD[place];
   }
@@ -254,7 +245,7 @@ function applyStop(
     const ended = endRow(state, port, row);
     if (!ended && outcome === "stopped") {
       // An unverified record keeps the row listed even after success. Other replies already relist it in answer.
-      relist(state, port);
+      relist(state);
     }
   } else if ("ended" in result) {
     endOnceSeen(state, port, { asked, row, ended: result.ended }).catch((error: unknown): void => {

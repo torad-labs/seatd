@@ -1,29 +1,20 @@
 import type { Ordering, Press, Pressed, Role, Seen, Shown } from "./_acp-carried-matrix-scene.ts";
 
 /*
- * What every play of the ordering matrix must leave (`_acp-carried-matrix-scene.ts`), whatever its order of events,
- * as plain values for the test to hold the play to: after each press of Stop, and once the play is over. One
- * decision is stated here for live, detached and resumed rows: a row's Stop is granted only on evidence of its one
- * launch, read whole, and anything less is refused with nothing signalled. So the later command, a launch of its own
- * row's alone in every play, is always stopped, and the earlier command is stopped only in a play with no fault.
+ * What every play of the ordering matrix must leave (`_acp-carried-matrix-scene.ts`), whatever its order of events, as
+ * plain values for the test to hold the play to: after each press of Stop, and once the play is over. One decision is
+ * stated here for live, detached and resumed rows: a row's Stop is granted only on evidence of its one launch, read
+ * whole, and anything less signals nothing. Desktop is answered with success of either. So the later command, a launch
+ * of its own row's alone in every play, is always stopped, and the earlier command is stopped only in a play with no
+ * fault.
  *
- * A press changes its own command and row and nothing else. A granted Stop leaves its command dead of SIGTERM, its
- * row told once that it was stopped, and listed no longer. A refused one leaves its command running and its row
- * listed, told no end. Either way the other command runs on, sent no signal, and its row is listed and told no end
- * until its own press.
+ * A press changes its own command and row and nothing else. A granted Stop leaves its command dead of SIGTERM, its row
+ * told once that it was stopped, and listed no longer. Any other leaves its command running and its row listed, told no
+ * end. Either way the other command runs on, sent no signal, and its row is listed and told no end until its own press.
  */
 
-const REFUSALS = {
-  ambiguous:
-    "stop_task: more than one command could belong to this task, so nothing was stopped; press Stop again to choose what happens to it",
-  unverified:
-    "stop_task: seatd-pipe could not verify which processes are this command's, so nothing was stopped; press Stop again to choose what happens to it",
-  unversioned:
-    "stop_task: this command's launch was recorded by an older build, so nothing was stopped; press Stop again to choose what happens to it",
-} as const;
-
-/** What a row's Stop is answered: granted, or refused and why. */
-type Verdict = "stopped" | keyof typeof REFUSALS;
+/** What a row's Stop comes to: granted, or not and why. */
+type Verdict = "stopped" | "ambiguous" | "unverified" | "unversioned";
 
 interface Expected {
   /** Each press in the order it is made, and what it must leave before the next is made. */
@@ -56,13 +47,6 @@ function verdictOf(ordering: Ordering): Verdict {
     return "unversioned";
   }
   return "unverified";
-}
-
-function answerOf(verdict: Verdict): Pressed["answer"] {
-  if (verdict === "stopped") {
-    return { subtype: "success", error: undefined };
-  }
-  return { subtype: "error", error: REFUSALS[verdict] };
 }
 
 function shownOf(isStopped: boolean): Shown {
@@ -106,7 +90,7 @@ function expectedOf(ordering: Ordering): Expected {
       later: shownOf(stopped.has("later")),
       listed: held.filter((listed) => !stopped.has(listed)),
     };
-    return { press, left: { answer: answerOf(verdicts[role]), seen } };
+    return { press, left: { answer: { subtype: "success", outcome: verdicts[role] }, seen } };
   });
   const last = presses.at(-1);
   if (last === undefined) {

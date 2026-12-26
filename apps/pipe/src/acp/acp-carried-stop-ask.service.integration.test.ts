@@ -9,6 +9,7 @@ import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { inReconnectScene, type ReconnectScene } from "./_acp-reconnect-scene.ts";
 import { repliesTo, stopLine } from "./_acp-stop-connection-scene.ts";
 import { listedRowsOf } from "./_acp-stop-frames.ts";
+import { cameTo } from "./_acp-stop-outcome.ts";
 import { answerStopQuestion, openStopQuestion, saidBy, stopQuestionsIn } from "./_acp-stop-question.ts";
 import { waitUntil } from "./_acp-wait.ts";
 
@@ -31,7 +32,7 @@ test(
         await lose(scene, old);
         await intentLeftIn(old.dir);
         const reply = await scene.stop(row, "stop-1", { choice: "End it now" });
-        expect(reply).toMatchObject({ response: { subtype: "success" } });
+        expect(reply).toMatchObject(cameTo("stopped"));
         expect(stopQuestionsIn(scene.emitted)).toHaveLength(1);
         await shell.exited;
         expect(shell.signalCode).toBe("SIGKILL");
@@ -39,7 +40,7 @@ test(
         expect(endsOf(scene, row).map((end) => end.status)).toEqual(["stopped"]);
         expect(listedNow(scene)).not.toContain(row);
         // A Stop that comes late, once the row has ended, finds nothing and asks nothing.
-        expect(await scene.stop(row, "stop-2")).toMatchObject({ response: { subtype: "error" } });
+        expect(await scene.stop(row, "stop-2")).toMatchObject(cameTo("not_found"));
         expect(stopQuestionsIn(scene.emitted)).toHaveLength(1);
       } finally {
         endEach(started);
@@ -61,9 +62,7 @@ test(
         await Bun.write(`${old.dir}/launches/${token}`, `${shell.pid} 1\n`);
         await lose(scene, old);
         const reply = await scene.stop(row, "stop-1", { choice: "Have Gemini end it" });
-        expect(reply).toMatchObject({
-          response: { subtype: "success" },
-        });
+        expect(reply).toMatchObject(cameTo("asked"));
         expect(saidBy(stopQuestionsIn(scene.emitted)[0]).choices).toEqual([
           "Have Gemini end it",
           "Leave it running",
@@ -138,13 +137,9 @@ test(
           new TextEncoder().encode('{"version":99}\n'),
         );
         const asked = await scene.stop(ROW_OF_ANOTHER_BUILD, "stop-1", { choice: "Have Gemini end it" });
-        expect(asked).toMatchObject({
-          response: { subtype: "success" },
-        });
+        expect(asked).toMatchObject(cameTo("asked"));
         const left = await scene.stop(ROW_OF_ANOTHER_BUILD, "stop-2", { choice: "Leave it running" });
-        expect(left).toMatchObject({
-          response: { subtype: "success" },
-        });
+        expect(left).toMatchObject(cameTo("left"));
         expect(stopQuestionsIn(scene.emitted)).toHaveLength(2);
         expect(isProcessRunning(shell.pid)).toBe(true);
       } finally {

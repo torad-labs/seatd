@@ -89,9 +89,9 @@ interface Seen {
   readonly listed: readonly Role[];
 }
 
-/** What a press left: what Desktop was answered, and what the play showed as soon as it was. */
+/** What a press left: what Desktop was answered and the Stop came to, and what the play showed as soon as it was. */
 interface Pressed {
-  readonly answer: { readonly subtype: string | undefined; readonly error: string | undefined };
+  readonly answer: { readonly subtype: string | undefined; readonly outcome: unknown };
   readonly seen: Seen;
 }
 
@@ -284,9 +284,9 @@ async function pressed(play: Play, press: Press): Promise<Pressed> {
     await taken(play, { from: states[0], to: states[1] });
   }
   play.presses += 1;
-  const response = recordField(await sceneNow(play).stop(rowAsked(play, press), press), "response");
+  const reply = await sceneNow(play).stop(rowAsked(play, press), press);
   return {
-    answer: { subtype: stringField(response, "subtype"), error: stringField(response, "error") },
+    answer: { subtype: stringField(recordField(reply, "response"), "subtype"), outcome: reply.outcome },
     seen: await seenNow(play),
   };
 }

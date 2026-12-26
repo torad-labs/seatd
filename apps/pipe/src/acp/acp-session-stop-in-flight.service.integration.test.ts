@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { CARRIED_TEST_MS, endsOf, listedNow, recordedRows, rowsShownFor } from "./_acp-carried-rows-scene.ts";
 import { findControlReply, taskRowId } from "./_acp-fake.ts";
 import { updateOf } from "./_acp-fake-connection.ts";
-import { errorOf, openCallShown, witnessOf } from "./_acp-launch-reuse-scene.ts";
+import { openCallShown, witnessOf } from "./_acp-launch-reuse-scene.ts";
 import { commandEnd, commandRun } from "./_acp-launch-session-scene.ts";
 import {
   commandAllowedBySession,
@@ -15,6 +15,7 @@ import {
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { CONVERSATION, inReconnectScene, type ReconnectScene } from "./_acp-reconnect-scene.ts";
 import { type Launched, startedUnder } from "./_acp-reconnect-shells.ts";
+import { cameTo } from "./_acp-stop-outcome.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 
@@ -23,7 +24,7 @@ afterAll(endOwned);
 const CALL = "call-c";
 const STEP = 8;
 const TASK = `${CONVERSATION}/task-${STEP}`;
-const PENDING = { subtype: "error", error: expect.stringContaining("press Stop again to choose") };
+const PENDING = cameTo("pending");
 
 interface Waiting {
   readonly scene: ReconnectScene;
@@ -80,12 +81,12 @@ test(
     await duringStop(async ({ scene, row, shell, reply, release }) => {
       await reported(scene, "failed");
       expect(findControlReply(scene.emitted, "click")).toBeUndefined();
-      expect(errorOf(await reply)).toEqual(PENDING);
+      expect(await reply).toMatchObject(PENDING);
       expect(isProcessRunning(shell.pid)).toBe(true);
       expect(endsOf(scene, row)).toEqual([]);
       expect(listedNow(scene)).toContain(row);
       expect(await recordedRows(witnessOf(scene))).toContain(row);
-      expect(errorOf(await scene.stop(row, "again"))).toEqual(PENDING);
+      expect(await scene.stop(row, "again")).toMatchObject(PENDING);
       await release();
       await waitUntil(() => endsOf(scene, row).length > 0, "the held failure");
       expect(endsOf(scene, row).map((end) => end.status)).toEqual(["stopped"]);
@@ -103,11 +104,7 @@ test(
       await reported(scene, "cancelled");
       expect(findControlReply(scene.emitted, "click")).toBeUndefined();
       expect(endsOf(scene, row).map((end) => end.status)).toEqual(["stopped"]);
-      expect(errorOf(await reply)).toEqual({
-        subtype: "error",
-        error: expect.stringContaining("its exit was not seen"),
-      });
-      expect(errorOf(await reply)).not.toEqual(PENDING);
+      expect(await reply).toMatchObject(PENDING);
       expect(listedNow(scene)).not.toContain(row);
       await release();
     });
@@ -117,7 +114,7 @@ test(
 
 test.each([
   { when: "after pending", isDelayed: true, expected: PENDING },
-  { when: "before the reply", isDelayed: false, expected: { subtype: "success", error: undefined } },
+  { when: "before the reply", isDelayed: false, expected: cameTo("stopped") },
 ])(
   "a command backgrounded during Stop ends on its surviving task when exit comes $when",
   async ({ isDelayed, expected }) => {
@@ -136,7 +133,7 @@ test.each([
         await waitUntil(() => rowsShownFor(scene, `${CALL}_r2`).length === 1, "the reused id's new row");
       }
       await release();
-      expect(errorOf(await reply)).toEqual(expected);
+      expect(await reply).toMatchObject(expected);
       if (isDelayed) {
         await waitUntil(() => endsOf(scene, task).length > 0, "the surviving task's confirmed exit");
       }

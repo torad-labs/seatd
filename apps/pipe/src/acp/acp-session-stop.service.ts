@@ -18,11 +18,11 @@ import type { StopTarget } from "./acp-turn-stop.service.ts";
  * Desktop's `stop_task`. Desktop ends the row the moment it is answered with success, and until it is answered at all
  * shows the row as stopped, a guess it takes back only when the row is listed to it again
  * (`acp-session-stop.policy.ts`). So every answer but that of a task whose end was seen or told is followed at once by
- * the list of rows still running.
+ * the list of rows still running, and one of a row no task is behind lets the row go.
  *
- * A command is stopped through the witness of the connection that ran it (`acp-command-task-stop.service.ts`). What
- * its Stop did not end the person is asked about, and one still undecided when Desktop would wait no longer is answered
- * with success and its row listed again: the question stays, and what they choose is done then.
+ * A command is stopped through the witness of the connection that ran it (`acp-command-task-stop.service.ts`). What its
+ * Stop did not end the person is asked about. One still undecided when Desktop would wait no longer is answered, the
+ * question stays, and what they choose is done then.
  *
  * A subagent is stopped in the conversation its spawn named: its own hooks end it at its next step, and only the driver
  * can confirm that it ended: the end of its spawn's own call (`acp-subagent-cancel.service.ts`). One that takes no step
@@ -31,7 +31,7 @@ import type { StopTarget } from "./acp-turn-stop.service.ts";
  * end is whatever the driver confirms; a report read from the parent's transcript confirms nothing. A second Stop of
  * it within that wait joins the wait.
  *
- * A schedule seatd-pipe keeps is cancelled outright and succeeds. One `agy` keeps, and a workflow run, only `agy` can
+ * A schedule seatd-pipe keeps is cancelled outright. One `agy` keeps, and a workflow run, only `agy` can
  * end: it is asked to (`acp-stop-by-agy.service.ts`), as it is for a subagent of a kind it names no conversation of.
  *
  * A stop updates only the drawer of the session it was asked of, never that session's replacement.

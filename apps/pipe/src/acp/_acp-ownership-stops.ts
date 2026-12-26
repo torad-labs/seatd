@@ -20,8 +20,6 @@ import {
   stoppableBy,
 } from "./_acp-ownership-run.ts";
 import { settled } from "./_acp-ownership-waits.ts";
-import type { JsonRecord } from "./acp.types.ts";
-import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
  * The Stops of a run of the ownership model (`_acp-ownership-model.ts`): Desktop's Stop of a row, a command that
@@ -151,16 +149,16 @@ async function pressOf(run: Run, row: Row, lineage: number): Promise<Press> {
   return press;
 }
 
-function answerOf(reply: JsonRecord | undefined): { readonly answer: Answer; readonly words: string } {
-  const response = recordField(reply, "response");
-  if (response?.subtype === "success") {
-    return { answer: "success", words: "success" };
+/** What a Stop came to, by the outcome its answer was logged with: Desktop is told success of nearly all. */
+function answerOf(outcome: string | undefined): { readonly answer: Answer; readonly words: string } {
+  const words = outcome ?? "not answered";
+  if (outcome === "stopped") {
+    return { answer: "stopped", words };
   }
-  const words = stringField(response, "error") ?? "";
-  if (words.includes("no longer running")) {
+  if (outcome === "none") {
     return { answer: "gone", words };
   }
-  if (words.includes("no running task")) {
+  if (outcome === "not_found") {
     return { answer: "absent", words };
   }
   return { answer: "refused", words };

@@ -234,7 +234,7 @@ function answeredSince(run: Run): readonly Found[] {
   if (press === undefined) {
     return [];
   }
-  if (press.answer === "success" && !isAllGone(run, stoppedBy(run, press))) {
+  if (press.answer === "stopped" && !isAllGone(run, stoppedBy(run, press))) {
     return [{ invariant: CLAIMED, subject: "a Stop was answered as done" }];
   }
   if (press.answer === "gone" && !(isSaidOver(press.row) || isAllGone(run, spokenOf(run, press.row)))) {
@@ -255,7 +255,7 @@ function toldOf(run: Run, line: JsonRecord): readonly Found[] {
     if (spokenOf(run, row).some((shell) => !isGone(run, shell))) {
       return [{ invariant: CLAIMED, subject: "a row was told it was stopped while its command still runs" }];
     }
-    const done = run.presses.find((press) => press.row === row && press.answer === "success");
+    const done = run.presses.find((press) => press.row === row && press.answer === "stopped");
     if (done === undefined || !isAllGone(run, stoppedBy(run, done))) {
       return [{ invariant: CLAIMED, subject: "a row was told it was stopped" }];
     }
