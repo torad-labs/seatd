@@ -60,7 +60,7 @@ async function runAuditRound2Suite(
     await client.spawn({
       seat: "stream-trigger-seat",
       provider: "/bin/sh",
-      argv: ["/bin/sh", "-c", "exit 0"],
+      argv: ["/bin/sh", "-c", "sleep 0.25; exit 0"],
       workDir: wsDir,
     });
   });

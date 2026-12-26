@@ -69,6 +69,17 @@ function isPidAlive(pid: number): boolean {
   return probe.exitCode === 0;
 }
 
+function killTarget(target: number): void {
+  if (!existsSync("/bin/kill")) {
+    return;
+  }
+  Bun.spawnSync(["/bin/kill", "-KILL", String(target)], {
+    stdin: "ignore",
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+}
+
 /**
  * Tracks live descendants and process-group members while `rootPid` is alive (pruning exited PIDs
  * to avoid PID-recycling hazards) so background children are terminated reliably on exit or kill.
@@ -105,25 +116,13 @@ function trackDarwinProcessTree(
     }
     stop();
     sample();
-    if (!existsSync("/bin/kill")) {
-      observed.clear();
-      return;
-    }
     if (options?.hasOwnProcessGroup === true) {
-      Bun.spawnSync(["/bin/kill", "-KILL", "--", `-${rootPid}`], {
-        stdin: "ignore",
-        stdout: "ignore",
-        stderr: "ignore",
-      });
+      killTarget(-rootPid);
     }
     const targets = [...observed].toReversed();
     observed.clear();
-    if (targets.length > 0) {
-      Bun.spawnSync(["/bin/kill", "-KILL", ...targets.map(String)], {
-        stdin: "ignore",
-        stdout: "ignore",
-        stderr: "ignore",
-      });
+    for (const target of targets) {
+      killTarget(target);
     }
   };
 

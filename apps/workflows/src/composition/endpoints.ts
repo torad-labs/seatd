@@ -25,7 +25,7 @@ import {
 import { driveSingle, guardedJournal } from "./endpoint-single.ts";
 import type { Command } from "./programs.ts";
 
-const STREAM_POLL_INTERVAL_MS = 100;
+const STREAM_POLL_INTERVAL_MS = 10;
 
 interface Host {
   signal: AbortSignal;
