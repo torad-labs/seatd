@@ -12,8 +12,9 @@ import { programRun } from "./program-run.ts";
 const SMALL_CHANGE_LINES = 50;
 const WORKSPACE = "seatd-workspace";
 const ASKED = /(?:^|\s)CHECKS_ASKED_FOR=1\s/u;
-const HEREDOC = /<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n[ \t]*\2(?=\n|$)/gu;
-const SHELL_BODY = /\s-[a-z]*c\s+(['"])([\s\S]*?)\1/gu;
+const HEREDOC =
+  /<<-?\s*(?<quote>['"]?)(?<mark>\w+)\k<quote>(?<rest>[^\n]*)\n[\s\S]*?\n[ \t]*\k<mark>(?=\n|$)/gu;
+const SHELL_BODY = /\s-[a-z]*c\s+(?<quote>['"])(?<body>[\s\S]*?)\k<quote>/gu;
 const QUOTED = /'[^']*'|"(?:\\.|[^"\\])*"/gu;
 const SEPARATOR = /[;&|\n(){}`]|\b(?:do|then|else)\b|\s--\s/u;
 /** What may stand before a program: assignments, and the programs that only start another. */
@@ -51,7 +52,10 @@ interface Step {
 
 /** The simple commands of `command`, with quoted text and heredoc bodies left out and `sh -c` bodies read. */
 function stepsOf(command: string, cwd: string): Step[] {
-  const plain = command.replace(HEREDOC, "$3").replace(SHELL_BODY, " ; $2 ; ").replace(QUOTED, "''");
+  const plain = command
+    .replace(HEREDOC, "$<rest>")
+    .replace(SHELL_BODY, " ; $<body> ; ")
+    .replace(QUOTED, "''");
   let folder = cwd;
   const steps: Step[] = [];
   for (const part of plain.split(SEPARATOR)) {
@@ -82,25 +86,35 @@ interface Checkout {
   changedLines(folder: string): number;
 }
 
+function stepRefusalOf({ text, folder }: Step, isSubagent: boolean, checkout: Checkout): string | undefined {
+  const isOtherCheck = !TOOL_FIXES.test(text) && OTHER_CHECKS.some((pattern) => pattern.test(text));
+  const isCheck = isOtherCheck || (isSubagent && OWN_CHECK.test(text));
+  const isPullRequest = PULL_REQUEST.test(text);
+  if (!((isCheck || isPullRequest) && checkout.isOurs(folder))) {
+    return undefined;
+  }
+  if (isPullRequest) {
+    const lines = checkout.changedLines(folder);
+    if (lines < SMALL_CHANGE_LINES) {
+      return smallChange(lines);
+    }
+    return undefined;
+  }
+  if (isSubagent) {
+    return WRITE_ONLY;
+  }
+  return ONE_CHECK;
+}
+
 /** Why the call is refused, in words that say what to do instead, or undefined when it may run. */
 function refusalOf({ command, cwd, isSubagent }: Call, checkout: Checkout): string | undefined {
   if (ASKED.test(` ${command}`)) {
     return undefined;
   }
-  for (const { text, folder } of stepsOf(command, cwd)) {
-    const isOwnCheck = OWN_CHECK.test(text);
-    const isOtherCheck = !TOOL_FIXES.test(text) && OTHER_CHECKS.some((pattern) => pattern.test(text));
-    if (isSubagent && (isOwnCheck || isOtherCheck) && checkout.isOurs(folder)) {
-      return WRITE_ONLY;
-    }
-    if (isOtherCheck && checkout.isOurs(folder)) {
-      return ONE_CHECK;
-    }
-    if (PULL_REQUEST.test(text) && checkout.isOurs(folder)) {
-      const lines = checkout.changedLines(folder);
-      if (lines < SMALL_CHANGE_LINES) {
-        return smallChange(lines);
-      }
+  for (const step of stepsOf(command, cwd)) {
+    const refusal = stepRefusalOf(step, isSubagent, checkout);
+    if (refusal !== undefined) {
+      return refusal;
     }
   }
   return undefined;
@@ -111,24 +125,21 @@ function printed(folder: string, ...args: readonly string[]): string {
 }
 
 const gitCheckout: Checkout = {
-  isOurs: (folder) => printed(folder, "show", "HEAD:package.json").includes(`"${WORKSPACE}"`),
-  changedLines: (folder) =>
+  isOurs: (folder: string): boolean =>
+    printed(folder, "show", "HEAD:package.json").includes(`"${WORKSPACE}"`),
+  changedLines: (folder: string): number =>
     printed(folder, "diff", "--numstat", "origin/main...HEAD")
       .split("\n")
       .flatMap((line) => line.split("\t").slice(0, 2))
       .reduce((sum, count) => sum + (Number.parseInt(count, 10) || 0), 0),
 };
 
-/** The hook's input, as Claude Code writes it on the standard input. */
-interface HookInput {
-  readonly cwd: string;
-  /** Set only when a subagent makes the call. */
-  readonly agent_id?: string;
-  readonly tool_input: { readonly command: string };
-}
+/** The hook's input, as Claude Code writes it on the standard input. Only a subagent's call has an `agent_id`. */
+type HookInput = { readonly cwd: string } & Readonly<Partial<Record<"agent_id", string>>> &
+  Readonly<Record<"tool_input", { readonly command: string }>>;
 
 if (Bun.main === import.meta.path) {
-  const input = (await Bun.stdin.json()) as HookInput;
+  const input: HookInput = await Bun.stdin.json();
   const reason = refusalOf(
     { command: input.tool_input.command, cwd: input.cwd, isSubagent: input.agent_id !== undefined },
     gitCheckout,

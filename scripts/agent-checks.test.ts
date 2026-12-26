@@ -3,8 +3,8 @@ import { type Checkout, refusalOf } from "./agent-checks.ts";
 
 const SEATD = "/work/seatd";
 const checkout = (lines = 400): Checkout => ({
-  isOurs: (folder) => folder.startsWith(SEATD),
-  changedLines: () => lines,
+  isOurs: (folder: string): boolean => folder.startsWith(SEATD),
+  changedLines: (): number => lines,
 });
 const refused = (command: string, { isSubagent = false, lines = 400 } = {}): string | undefined =>
   refusalOf({ command, cwd: SEATD, isSubagent }, checkout(lines));

@@ -20,6 +20,7 @@ import { testCommand, testReportVerdict } from "./test-command.ts";
 import { toolCommand } from "./tool-command.ts";
 
 const SOURCE = /^(?:apps|packages|scripts)\/.+\.ts$/u;
+const EXTENSION = /\.ts$/u;
 const TEST = /\.test\.ts$/u;
 const TEST_NAME = /(?:\.integration|\.e2e)?\.test\.ts$/u;
 const TEST_SUFFIXES = [".test.ts", ".integration.test.ts", ".e2e.test.ts"];
@@ -44,7 +45,7 @@ function listed(git: RootGit, args: readonly string[]): string[] {
 }
 
 /** Every path that differs from where the tree at `root` left main: committed, staged, edited, deleted or new. */
-export function changedFiles(root: string): string[] {
+function changedFiles(root: string): string[] {
   const git = rootGit(root);
   const base = git && mainBase(git);
   if (git === undefined || base === undefined) {
@@ -62,14 +63,14 @@ async function existing(root: string, paths: readonly string[]): Promise<string[
 }
 
 /** The tests of `changed`: each changed test file, and the test files named after each changed source. */
-export async function testsOf(root: string, changed: readonly string[]): Promise<string[]> {
+async function testsOf(root: string, changed: readonly string[]): Promise<string[]> {
   const named = changed
     .filter((path) => SOURCE.test(path))
     .flatMap((path) => {
       if (TEST.test(path)) {
         return [path];
       }
-      return TEST_SUFFIXES.map((suffix) => path.replace(/\.ts$/u, suffix));
+      return TEST_SUFFIXES.map((suffix) => path.replace(EXTENSION, suffix));
     });
   return await existing(root, [...new Set(named)]);
 }
@@ -77,28 +78,29 @@ export async function testsOf(root: string, changed: readonly string[]): Promise
 /** What a test file's last result stands for: its own text and that of the source it is named after. */
 async function digestOf(root: string, test: string): Promise<string> {
   const digest = new Bun.CryptoHasher("sha256");
-  for (const path of await existing(root, [test, test.replace(TEST_NAME, ".ts")])) {
-    digest.update(await Bun.file(`${root}/${path}`).bytes());
+  const held = await existing(root, [test, test.replace(TEST_NAME, ".ts")]);
+  for (const bytes of await Promise.all(held.map((path) => Bun.file(`${root}/${path}`).bytes()))) {
+    digest.update(bytes);
   }
   return digest.digest("hex");
 }
 
 /** The digests `tests` have now. */
-export async function digestsOf(root: string, tests: readonly string[]): Promise<Passed> {
+async function digestsOf(root: string, tests: readonly string[]): Promise<Passed> {
   return Object.fromEntries(
     await Promise.all(tests.map(async (test) => [test, await digestOf(root, test)] as const)),
   );
 }
 
 /** The files of a report whose every case ran and passed. */
-export function passedFiles(report: string): string[] {
+function passedFiles(report: string): string[] {
   const bad = new Set([...failedTests(report), ...skippedTests(report)].map((test) => test.file));
   const files = new Set(reportedTests(report).map((test) => test.file));
   return [...files].filter((file) => !bad.has(file));
 }
 
 /** The lint and type commands for `changed`, which run side by side. */
-export async function staticCommands(
+async function staticCommands(
   root: string,
   changed: readonly string[],
 ): Promise<readonly (readonly string[])[]> {
@@ -142,7 +144,8 @@ async function readPassed(root: string): Promise<Passed> {
   if (!(await file.exists())) {
     return {};
   }
-  return (await file.json()) as Passed;
+  const passed: Passed = await file.json();
+  return passed;
 }
 
 /** Runs those of `tests` that have not passed as they are now, and keeps which passed. */
@@ -202,3 +205,5 @@ if (Bun.main === import.meta.path) {
     process.exitCode = 1;
   }
 }
+
+export { changedFiles, digestsOf, passedFiles, staticCommands, testsOf };

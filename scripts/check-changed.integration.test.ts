@@ -65,11 +65,13 @@ test("a test that passed is owed again only when it or its own source changes", 
 });
 
 test("a file counts as passed only when each of its cases ran and passed", () => {
+  const caseOf = (file: string, body: string): string =>
+    `<testcase name="a case" file="${file}" line="1">${body}</testcase>`;
   const report = [
-    '<testcase name="a" file="good.test.ts" line="1" />',
-    '<testcase name="b" file="bad.test.ts" line="1" />',
-    '<testcase name="c" file="bad.test.ts" line="2"><failure message="no" /></testcase>',
-    '<testcase name="d" file="left.test.ts" line="1"><skipped /></testcase>',
+    caseOf("good.test.ts", ""),
+    caseOf("bad.test.ts", ""),
+    caseOf("bad.test.ts", '<failure message="no" />'),
+    caseOf("left.test.ts", "<skipped />"),
   ].join("\n");
   expect(passedFiles(report)).toEqual(["good.test.ts"]);
 });
