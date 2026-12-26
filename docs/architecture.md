@@ -263,8 +263,9 @@ message starts another `agy` on it.
 
 The translator asks for the turn to go on when `agy` says that it may work later, or when its words are
 one of the missing-entity 404, backend 500 and 503, deadline and stream-reset forms in
-`acp-agy-recovery.json`. Validation, authentication, permission, quota and cancellation failures never
-trigger it, whatever `agy` says of them.
+`acp-agy-recovery.json`, or say that every attempt at a reply came out broken and was discarded.
+Validation, authentication, permission, quota and cancellation failures never trigger it, whatever `agy`
+says of them, nor does a reply the safety filters blocked.
 
 The translator waits 2, 4, 8, 16, 32 and 64 seconds before successive attempts. Each attempt gives a short
 continuation to a new `agy` on the same conversation, and is made only with every tool call and permission
