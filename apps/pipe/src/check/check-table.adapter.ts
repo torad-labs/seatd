@@ -51,6 +51,7 @@ function processTableSync(command: readonly string[]): readonly ProcessRow[] | u
   }
 }
 
+/** The table read while the run goes on. A listing that failed is no table: an empty one would say nothing runs. */
 async function processTable(command: readonly string[] = PS_COMMAND): Promise<readonly ProcessRow[]> {
   const listing = Bun.spawn([...command], {
     env: variablesOf(checkEnvOf(stripChildCredentials(Bun.env))),
@@ -58,7 +59,10 @@ async function processTable(command: readonly string[] = PS_COMMAND): Promise<re
     stderr: "ignore",
   });
   const text = await new Response(listing.stdout).text();
-  await listing.exited;
+  const code = await listing.exited;
+  if (code !== 0) {
+    throw new Error(`the process table could not be read: ${command.join(" ")} exited ${String(code)}`);
+  }
   return processRowsOf(text);
 }
 

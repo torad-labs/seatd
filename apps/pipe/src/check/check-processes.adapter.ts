@@ -170,16 +170,17 @@ function hasEnded(root: Translator, life: ExactProcess | undefined, signals: Pro
   return life !== undefined && signals.presenceOf(life) === "gone";
 }
 
+/** What an end needs of the watch: the readings of the table, new and `last`, and what of the run they showed. */
+interface Watched {
+  readonly root: Translator;
+  readonly lives: Lives;
+  sweep(): Promise<readonly ProcessRow[]>;
+  seen(): readonly ProcessRow[];
+  last(): readonly ProcessRow[] | undefined;
+}
+
 /** Ends the translator through its handle, then everything of the run seen; answers what is still running after. */
-async function endEverything(
-  watch: {
-    readonly root: Translator;
-    readonly lives: Lives;
-    sweep(): Promise<readonly ProcessRow[]>;
-    seen(): readonly ProcessRow[];
-  },
-  exited: Promise<unknown>,
-): Promise<readonly ProcessRow[]> {
+async function endEverything(watch: Watched, exited: Promise<unknown>): Promise<readonly ProcessRow[]> {
   await watch.sweep();
   watch.root.kill("SIGTERM");
   const ended = await Promise.race([
@@ -215,6 +216,16 @@ function endUnread(
     (row) => row.pid !== root.pid && killAsLife(known.lives, row) !== "gone",
   );
   return { left, isConfirmed: false, hasReading: known.rows !== undefined };
+}
+
+/** Ends everything of the run, by what the last reading showed when the table cannot be read any more. */
+async function endInOrder(watch: Watched, exited: Promise<unknown>): Promise<readonly ProcessRow[]> {
+  try {
+    return await endEverything(watch, exited);
+  } catch (error: unknown) {
+    process.stderr.write(`seatd-pipe --check: ending the run: ${String(error)}\n`);
+    return endUnread(watch.root, { rows: watch.last(), ours: watch.seen(), lives: watch.lives }).left;
+  }
 }
 
 /**
@@ -277,7 +288,7 @@ function watchProcesses(root: Translator, input: WatchInput): ProcessWatch {
   const seen = (): readonly ProcessRow[] => [...known.values()].filter(isRuns);
   const endAll = (exited: Promise<unknown>): Promise<readonly ProcessRow[]> => {
     clearInterval(timer);
-    return endEverything({ root, lives, sweep, seen }, exited);
+    return endInOrder({ root, lives, sweep, seen, last: () => lastRows }, exited);
   };
   const running = async (): Promise<readonly ProcessRow[]> => stillRunning(await sweep(), seen());
   const read = (): readonly ProcessRow[] | undefined => processTableSync(table);
