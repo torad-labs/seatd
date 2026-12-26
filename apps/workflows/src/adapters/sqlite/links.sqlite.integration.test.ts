@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { type CheckObjective, compileReactions, type ReactionPlan } from "@seatd/workflow/reactions";
+import { wakeAt } from "./link-escrow.sqlite.ts";
 import { type LinkCommand, Links } from "./links.sqlite.ts";
 import { reactions } from "./reactions.sqlite.ts";
 import { WorkflowStore } from "./workflows.sqlite.ts";
@@ -225,4 +226,22 @@ test("competing schedulers cannot prepare over a start or leak a rolled-back com
   second.complete(pin.child, "failed");
   first.complete(pin.child, "returned");
   expect(first.read(slot.id, slot.port)?.state).toBe("failed");
+});
+
+test("a different role learns nothing about registration from a refused operation", () => {
+  using db = new WorkflowStore(":memory:");
+  const links = start(db, slot.id, branch(leaf, slot.port));
+  const refused = "No matching attachment grant";
+  expect(() => links.apply(move("ready"), "other")).toThrow(refused);
+  links.apply(attach, "host");
+  expect(() => links.apply(move("ready"), "other")).toThrow(refused);
+  expect(() => links.apply({ ...move("ready"), trigger: "unknown" }, "operator")).toThrow(refused);
+});
+
+test("recovery retains a waiting child's own expiry instead of renewing the parent allowance", () => {
+  const plan = branch(leaf, "grandchild");
+  const started = Date.now() - plan.objective.timeoutMs;
+  const ceiling = Date.now() + plan.objective.timeoutMs;
+  expect(wakeAt(ceiling, { started, plan })).toBe(started + plan.objective.timeoutMs);
+  expect(wakeAt(started, { started, plan })).toBe(started);
 });

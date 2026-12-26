@@ -1,5 +1,6 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
+import { wakeAt } from "../adapters/sqlite/link-escrow.sqlite.ts";
 import { type Link, type LinkCommand, Links } from "../adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
@@ -79,10 +80,10 @@ class Attachments {
   }
 
   private schedule(link: Link): void {
-    const { child, deadline } = link;
-    if (this.timers.has(child)) {
-      return;
-    }
+    const { child } = link;
+    this.unschedule(child);
+    const row = this.rows.read(child);
+    const deadline = wakeAt(link.deadline, row);
     const timer = setTimeout(
       () => {
         this.timers.delete(child);
@@ -154,9 +155,17 @@ class Attachments {
       return this.fail(link);
     }
     try {
-      await this.managed.submit({ id: child, action: "run", plan, subject: admission.input });
+      const result = this.managed.submit({ id: child, action: "run", plan, subject: admission.input });
+      this.schedule(link);
+      await result;
     } catch (error) {
       this.signal.throwIfAborted();
+      const row = this.rows.read(child);
+      if (row?.live && this.journal.read(child).cut.phase === "sent" && Date.now() < deadline) {
+        // A claim may already have applied. The original trigger can only look it up.
+        this.schedule(link);
+        return;
+      }
       await this.fail(link);
       throw error;
     }

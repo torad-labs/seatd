@@ -184,6 +184,9 @@ class Links {
     const result = this.db
       .transaction(() => {
         const link = this.read(id, port);
+        if (actor !== "host" && (link?.successor !== actor || link.trigger !== trigger)) {
+          throw new Error("No matching attachment grant");
+        }
         if (action === "attach" && actor === "host" && command.epoch === undefined) {
           return this.attach(command, link);
         }

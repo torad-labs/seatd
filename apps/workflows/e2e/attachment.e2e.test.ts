@@ -179,3 +179,34 @@ test(
   },
   TIMEOUT_MS,
 );
+
+test(
+  "a lost writer after printing looks up the same sheet and the parent checks it once",
+  async () => {
+    await using resources = new AsyncDisposableStack();
+    const daemon = await fixture(resources);
+    const { home, root } = daemon.place;
+    let pending: Promise<unknown>;
+    let original: string;
+    {
+      using _writer = writer(root);
+      await attach(daemon, "News");
+      pending = send(daemon, START).catch((error: unknown) => error);
+      const [sheet] = await applied(home, 1);
+      if (!sheet) {
+        throw new Error("Missing native sheet");
+      }
+      original = sheet.receipt.application;
+    }
+    await pending;
+    await Bun.write(`${home}/release`, "recover");
+    using _writer = writer(root);
+    expect(await send(daemon, START)).toMatchObject({ ok: true, reply: { state: "returned" } });
+    const rows = await ledger(home);
+    expect(rows).toHaveLength(EXPECTED_APPLICATIONS);
+    expect(rows.find(({ receipt }) => receipt.request.action === "typeset")?.receipt.application).toBe(
+      original,
+    );
+  },
+  TIMEOUT_MS,
+);

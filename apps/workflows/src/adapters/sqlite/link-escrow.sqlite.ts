@@ -97,4 +97,14 @@ function admit(parent: Parent, proposal: Proposal): Reservation {
   return { plan, revision, deadline, escrow, ...(port.successor && { successor: port.successor }) };
 }
 
-export { admit, checkTime, type Reservation, remaining, waiting };
+function wakeAt(
+  ceiling: number,
+  child: { started: number; plan: ReactionPlan; settled?: true } | undefined,
+): number {
+  if (!child || child.settled) {
+    return ceiling;
+  }
+  return Math.min(ceiling, child.started + child.plan.objective.timeoutMs);
+}
+
+export { admit, checkTime, type Reservation, remaining, waiting, wakeAt };
