@@ -184,7 +184,7 @@ function buildFailingOnExitSpec(cwd: string): CompiledPair {
         id: "term",
         cwd,
         workspace: "shared",
-        argv: ["/bin/sh", "-c", "exit 7"],
+        argv: ["/bin/sh", "-c", "sleep 0.3; exit 7"],
         adapter: "terminal",
       },
       catalog: { adapter: "terminal", revision: "1" },
