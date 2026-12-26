@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Classifies the whole pull-request diff against its merge base before starting the 13 platform VMs. Pure unconsumed
+  # Classifies the whole pull-request diff against its merge base before starting the platform VMs. Pure unconsumed
   # prose PRs run `git diff --check` here and skip `parts`; every other PR runs the full matrix. A PR that
   # reaches none of the command-ownership tests leaves those files out of it (scripts/ci-ownership-tests.ts).
   #
@@ -160,38 +160,46 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Each platform is cut on its own, because the same files take about 1.9x as long on a hosted macOS runner:
-        # ubuntu in five, macOS in six. Cutting finer than this made macOS slower, not faster: a file's time depends
-        # on what runs beside it, and a fine cut gathers the heavy process-spawning files into one shard where they
-        # contend. At eight, macOS 8/8 measured 440 s of file time against 224 s of hints taken when those files had
-        # lighter neighbours. scripts/ci-shards.ts holds every platform's shards to 1/n ... n/n.
+        # Six adjacent ownership files alone occupied one macOS leg for over six minutes.
+        # Split that range across more workers without changing discovery or per-runner concurrency.
+        # scripts/ci-shards.ts holds each platform to every part from 1/n through n/n.
         include:
           - os: ubuntu-latest
             part: static
           - os: ubuntu-latest
-            part: 1/5
+            part: 1/7
           - os: ubuntu-latest
-            part: 2/5
+            part: 2/7
           - os: ubuntu-latest
-            part: 3/5
+            part: 3/7
           - os: ubuntu-latest
-            part: 4/5
+            part: 4/7
           - os: ubuntu-latest
-            part: 5/5
+            part: 5/7
+          - os: ubuntu-latest
+            part: 6/7
+          - os: ubuntu-latest
+            part: 7/7
           - os: macos-latest
             part: static
           - os: macos-latest
-            part: 1/6
+            part: 1/9
           - os: macos-latest
-            part: 2/6
+            part: 2/9
           - os: macos-latest
-            part: 3/6
+            part: 3/9
           - os: macos-latest
-            part: 4/6
+            part: 4/9
           - os: macos-latest
-            part: 5/6
+            part: 5/9
           - os: macos-latest
-            part: 6/6
+            part: 6/9
+          - os: macos-latest
+            part: 7/9
+          - os: macos-latest
+            part: 8/9
+          - os: macos-latest
+            part: 9/9
     defaults:
       run:
         shell: bash

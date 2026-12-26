@@ -254,8 +254,18 @@ jobs:
               fail "the $label form runs as '$ran', where $PLATFORM on this runner is '$want_ran'"
             fi
           }
-          identify slim "$slim_launcher" "$slim_launcher"
-          identify full "$full_launcher" "$multicall"
+          # First launch under Rosetta can cost half a minute per binary. Join both probes before
+          # using either result. Each background shell inherits errexit; a failed probe fails the job.
+          identify slim "$slim_launcher" "$slim_launcher" &
+          slim_probe=$!
+          identify full "$full_launcher" "$multicall" &
+          full_probe=$!
+          probe_status=0
+          wait "$slim_probe" || probe_status=$?
+          wait "$full_probe" || probe_status=$?
+          if [ "$probe_status" != 0 ]; then
+            fail "a packaged launcher failed identification"
+          fi
           # An Intel seatd on Apple silicon says so in doctor, and the Mac's own says nothing of it. No daemon runs here,
           # so doctor's own exit is a failure and is not what is read.
           doctor="$(env -i HOME="$proof/home" SEATD_ROOT="$proof/root" "$multicall" --json doctor || true)"
@@ -289,8 +299,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # scripts/product-check.ts runs all five acp-stop-product files against each form, one form after the other
-      # whatever became of the first, and exits 1 unless, for each, the launcher is there, each file ran, and exactly
+      # scripts/product-check.ts runs all five acp-stop-product files against each form, both forms in parallel
+      # with separate reports, and exits 1 unless, for each, the launcher is there, each file ran, and exactly
       # the check's scenarios ran, all passing and none skipped (scripts/product-check-verdict.ts). The scenarios run
       # on the Bun the build pinned, which is this host's own; each starts the form's seatd-pipe as it was unpacked.
       - name: Packaged product check, slim and full
