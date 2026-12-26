@@ -119,7 +119,8 @@ async function startedWith(
   }
   open.push(connection);
   // It opens no conversation: the opening is over once the connection is closed.
-  openings.push(connection.open({ conversation: undefined, cwd: root }));
+  const settings = { cwd: root, folders: [`${root}/extra`] };
+  openings.push(connection.open({ conversation: undefined, ...(options.isAside !== true && settings) }));
   await waitUntil(() => exists(`${root}/ready`), "the agent having asked for bash");
   const under = foldersUnder(runtime);
   const [witnessFolder] = [

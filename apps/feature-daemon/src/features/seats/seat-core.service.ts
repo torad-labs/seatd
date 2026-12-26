@@ -149,6 +149,8 @@ export interface SeatCore {
    * so an unknown set is never trusted as zero (`pty/Lifecycle.kt:959-1013`; `server/Dispatch.kt:876-884`).
    */
   isSurvivorSetKnown: boolean;
+  /** Why no scan on this host can answer, once one said so: a launch is refused with it rather than left waiting. */
+  survivorScanImpossible: string | undefined;
   /** The scan in flight, which concurrent admissions join instead of starting another. */
   survivorScan: Promise<void> | undefined;
   /** Callers held until a spawn would be admitted (`waitCapacity`). Each leaves the set as it is answered. */
@@ -221,6 +223,7 @@ export function createSeatCore(deps: SeatServiceDeps): SeatCore {
     quiesced: new AbortController(),
     survivors: [],
     isSurvivorSetKnown: false,
+    survivorScanImpossible: undefined,
     survivorScan: undefined,
     capacityWaiters: new Set<CapacityWaiter>(),
     capacityArrivals: new Set<() => void>(),

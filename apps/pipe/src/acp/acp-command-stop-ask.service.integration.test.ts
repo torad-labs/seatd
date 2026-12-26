@@ -48,8 +48,8 @@ interface Resisting {
   readonly pid: number;
   /** The shell of the command beside it, which no Stop names. */
   readonly beside: number;
-  /** Ends the job, and says how many stop signals it was sent before. */
-  terms(): Promise<number>;
+  /** Ends the job once it has heard `sent` stop signals, and says how many it heard in all. */
+  terms(sent: number): Promise<number>;
 }
 
 /** A command that goes on through its stop signal, with the row it is shown under; a second one runs beside it. */
@@ -66,9 +66,11 @@ async function resisting(
       await waitReady(beside);
       const said = heard(shell);
       await said.until("ready");
-      const terms = async (): Promise<number> => {
+      const termsIn = (text: string): number => text.split("\n").filter((line) => line === "term").length;
+      const terms = async (sent: number): Promise<number> => {
+        await said.until((text) => termsIn(text) >= sent);
         endGroup();
-        return (await said.rest()).split("\n").filter((line) => line === "term").length;
+        return termsIn(await said.rest());
       };
       const row = taskRowId(world.emitted, taskOf(STEP));
       await body(world, { row, pid: shell.pid, beside: beside.pid, terms });
@@ -147,7 +149,7 @@ test("a person who takes longer than Desktop waits and then leaves the command r
     // The next Stop asks again, and what was left running was sent only the first Stop's signal.
     expect(await world.stop(row, "stop-3", { choice: LEAVE })).toMatchObject(cameTo("left"));
     expect(stopQuestionsIn(world.emitted)).toHaveLength(2);
-    expect(await terms()).toBe(1);
+    expect(await terms(1)).toBe(1);
   }, wait.timer);
 });
 
@@ -177,7 +179,7 @@ test("a person who has it asked to end again, and then leaves it running, is tak
     expect(listedRowsOf(world.emitted)).toContain(row);
     expect(isProcessRunning(pid)).toBe(true);
     expect(world.ends(STEP)).toEqual([]);
-    expect(await terms()).toBe(2);
+    expect(await terms(2)).toBe(2);
   });
 });
 
@@ -214,7 +216,7 @@ test("a command that ends while the person is asked withdraws the question, and 
     world.send(stopLine("stop-2", row));
     world.send(stopLine("stop-3", row));
     await waitUntil(() => openStopQuestion(world.emitted) !== undefined, "the question");
-    expect(await terms()).toBe(1);
+    expect(await terms(1)).toBe(1);
     await waitUntil(() => replied(world, "stop-3") !== undefined, "both answers");
     expect(openStopQuestion(world.emitted)).toBeUndefined();
     expect(stopQuestionsIn(world.emitted)).toHaveLength(1);
@@ -238,7 +240,7 @@ test("the question outlives the end of a turn that is not its own, and the perso
     expect(stopOutcomeIn(world.logs, "stop-2")).toBe("pending");
     expect(listedRowsOf(world.emitted)).toContain(row);
     expect(isProcessRunning(pid)).toBe(true);
-    expect(await terms()).toBe(1);
+    expect(await terms(1)).toBe(1);
   });
 });
 

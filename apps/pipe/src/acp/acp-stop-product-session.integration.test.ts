@@ -63,7 +63,8 @@ test("Stop of a subagent whose conversation is not known yet waits for it, ends 
 
     await nameSubagent(session, { step, conversation: SUBAGENT, prompt: REVIEW });
     await subagentStepsToItsEnd(session, SUBAGENT);
-    expect((await stopReply(session, requestId)).kind).toBe("stopped");
+    // Answered as still to be made, or once it was: which of the two is a matter of when the name came.
+    expect(refusalIn(await stopReply(session, requestId))).toBe("");
     await rowEnded(session, row);
     expect(await cancelsOf(session)).toEqual([SUBAGENT]);
     expect(await heldPromptsOf(session)).toHaveLength(1);

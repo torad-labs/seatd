@@ -103,9 +103,13 @@ test("what the person chose is sent to a command that may have been signalled be
     expect(await stops.stopCommand({ ...target, again: "SIGTERM" })).toMatchObject({ outcome: "pending" });
     // From here on the signal is known to have been sent, so the command's end is this stop's.
     expect(await Bun.file(mark).text()).toBe("sent\n");
-    expect(await stops.stopCommand({ ...target, again: "SIGTERM" })).toMatchObject({ outcome: "pending" });
+    const second = await stops.stopCommand({ ...target, again: "SIGTERM" });
+    if (second.outcome !== "pending") {
+      throw new Error(`the second stop was ${second.outcome}, not pending`);
+    }
     expect(await signalsOf(stopping)).toBe(2);
-    await stopping.child.exited;
+    // The whole group, since what the shell started may outlive it for a moment.
+    expect(await second.ended).toBe(true);
     // A choice that lands late, on a command that has ended by then, reaches nothing.
     expect(await stops.stopCommand({ ...target, again: "SIGKILL" })).toEqual({ outcome: "none" });
     expect(isProcessRunning(beside.child.pid)).toBe(true);

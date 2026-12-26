@@ -70,6 +70,7 @@ function applySurvivorScan(
     return;
   }
   core.isSurvivorSetKnown = false;
+  core.survivorScanImpossible = scan.impossible;
 }
 
 /** Starts a survivor scan, or joins the one in flight. Never rejects: a scan that throws is unknown. */

@@ -22,12 +22,12 @@ test("a settled id may be reused for bypass both before and after replacement", 
   ] as const) {
     await inGateModeSeat({ model: FABLE_LAUNCH, mode }, async (seat) => {
       await seat.other("reuse-1", USAGE);
-      if (settledBy === "answer") {
-        await seat.answer("reuse-1", "success");
-      } else {
+      if (settledBy === "replacement") {
+        // Not answered by the program it was asked of, it is asked again of the one that takes its place.
         await seat.switchTo(SWITCH, NEON);
         await seat.accepts(SWITCH);
       }
+      await seat.answer("reuse-1", "success");
       const prior = toldOf(seat.seen(), "reuse-1");
       await seat.ask("reuse-1", BYPASS);
       await seat.answer("reuse-1", "success");

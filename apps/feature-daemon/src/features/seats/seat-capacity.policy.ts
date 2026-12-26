@@ -42,6 +42,8 @@ export interface CapacityCount {
   readonly maxSeats: number;
   /** False until a complete scan proves how many prior-generation scopes exist. */
   readonly isSurvivorSetKnown?: boolean | undefined;
+  /** Why no scan on this host can prove it. */
+  readonly scanImpossible?: string | undefined;
 }
 
 /** Survivors count toward the ceiling and are never adopted (`server/Dispatch.kt:847-865`). */
@@ -53,6 +55,9 @@ export function isCapacityOpen(count: CapacityCount): boolean {
 
 /** The refusal's journal detail, which names the reclaim command for survivors (`server/Dispatch.kt:893-911`). */
 export function describeCapacityRefusal(count: CapacityCount, reclaim: ReclaimCommand): string {
+  if (count.isSurvivorSetKnown === false && count.scanImpossible !== undefined) {
+    return `SEAT_CAPACITY_EXHAUSTED: the seats an earlier seatd left running cannot be counted here: ${count.scanImpossible}`;
+  }
   const live = count.occupied.filter(
     (state) => state.kind !== "exitedAwaitingScope" && state.kind !== "stuck",
   ).length;

@@ -278,7 +278,8 @@ function startSdkMcpBridge(bridge: SdkBridgeOptions): Promise<SdkBridgeHandle> {
     initializedExternalOf: state.external.initializedOf,
     close: (): void => {
       state.external.clear();
-      void server.stop(true).catch((error: unknown) => {
+      // What was refused as the session closed is still told to its caller: only new calls are turned away.
+      void server.stop().catch((error: unknown) => {
         log(`seatd-pipe: MCP bridge server stop failed: ${String(error)}`);
       });
     },

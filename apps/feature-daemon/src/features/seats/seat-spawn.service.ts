@@ -230,7 +230,7 @@ function requesterOf(runtime: SeatRuntime): string | null {
 /**
  * Everything a launch waits for before it is judged: the seat of its name to end, and the survivors of an earlier daemon
  * to be counted. A scan that has not answered, or that failed, says nothing of whether there is room, so it is waited
- * for and asked again rather than told to the caller as a full host.
+ * for and asked again rather than told to the caller as a full host. Where no scan can ever answer, nothing is waited for.
  */
 async function untilJudgeable(
   core: SeatCore,
@@ -240,7 +240,7 @@ async function untilJudgeable(
   const { external, stopped, connectionLost } = options;
   await prepareAdmission(core, request.seat, { adoptedScope: external?.scope?.scope });
   const ended = await untilEnded(core, request.seat, { stopped, connectionLost });
-  if (!ended.ok || core.isSurvivorSetKnown) {
+  if (!ended.ok || core.isSurvivorSetKnown || core.survivorScanImpossible !== undefined) {
     return ended;
   }
   const counted = await untilCountedAgain(core, request.seat, { stopped, connectionLost });

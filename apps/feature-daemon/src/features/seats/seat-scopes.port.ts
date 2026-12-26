@@ -65,11 +65,12 @@ export type SparedProcesses = () => readonly (ExactProcess | PidOnly)[];
 /**
  * One survivor scan. `known` is a scan that answered, and its list is every live seat scope, so an
  * empty list is a real zero. `unknown` is a scan that failed or ran out of time: it knows nothing,
- * and its emptiness proves nothing (`pty/Lifecycle.kt:959-1013`, PR96-T2).
+ * and its emptiness proves nothing (`pty/Lifecycle.kt:959-1013`, PR96-T2). `impossible` says why no later scan on this
+ * host can answer either, for whoever would wait for one.
  */
 export type SurvivorScan =
   | { readonly kind: "known"; readonly scopes: readonly ScopeName[] }
-  | { readonly kind: "unknown" };
+  | { readonly kind: "unknown"; readonly impossible?: string };
 
 /**
  * What seats needs from their containment. The adapter applies the stop timeout and the fallback that ends what

@@ -29,8 +29,10 @@ test("a folder is found from where the session works, from home, or whole, and b
   await Bun.write(`${HOME}/work/file.txt`, "");
   const { find } = foldersIn(HOME);
   const from = `${HOME}/work/a`;
+  // The real place of the folder itself: on macOS /tmp is a link.
+  const real = (await Bun.$`realpath ${HOME}/work/b`.text()).trim();
   for (const path of ["../b", "~/work/b", `${HOME}/work/b`, "../link", `${HOME}/work/link/`]) {
-    expect(await find(path, from), path).toBe(`${HOME}/work/b`);
+    expect(await find(path, from), path).toBe(real);
   }
   for (const path of ["b", "../file.txt", `${HOME}/work/gone`]) {
     expect(await find(path, from), path).toBeUndefined();

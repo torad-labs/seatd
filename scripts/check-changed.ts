@@ -7,14 +7,16 @@
 //   bun run check:changed <path> ...      these files alone, as on a branch that carries other work too
 //
 // A test file that passed is not run again until it or the source it is named after changes, so running this after a
-// fix costs the fix and what had failed.
+// fix costs the fix and what had failed. On a machine whose own Bun is not the pinned one it
+// fetches that one, once, and goes on with it.
 
-import { isOnPinnedBun, RUNNING_BUN, UNPINNED_EXIT } from "./bun-pin.ts";
+import { RUNNING_BUN } from "./bun-pin.ts";
 import { TEMP_FOLDER, withFolderFirstOnPath } from "./environment.ts";
 import { BIOME_FLAGS } from "./lint-scope/biome-run.ts";
 import { mainBase } from "./lint-scope/main-changes.ts";
 import { folderOf, type RootGit, rootGit } from "./lint-scope/tree-texts.ts";
 import { sampleEnvironment } from "./model-sample.ts";
+import { pinnedBun } from "./pinned-bun.ts";
 import { failedTests, reportedTests, skippedTests } from "./skipped-tests.ts";
 import { testCommand, testReportVerdict } from "./test-command.ts";
 import { toolCommand } from "./tool-command.ts";
@@ -191,8 +193,11 @@ async function isChecked(root: string, changed: readonly string[]): Promise<bool
 if (Bun.main === import.meta.path) {
   const root = Bun.fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/u, "");
   let changed: readonly string[] = Bun.argv.slice(2);
-  if (!(await isOnPinnedBun(root, "check-changed", changed))) {
-    process.exit(UNPINNED_EXIT);
+  const bun = await pinnedBun(root);
+  if (bun !== RUNNING_BUN) {
+    process.exit(
+      await Bun.spawn([bun, Bun.main, ...changed], { stdio: ["inherit", "inherit", "inherit"] }).exited,
+    );
   }
   if (changed.length === 0) {
     changed = changedFiles(root);

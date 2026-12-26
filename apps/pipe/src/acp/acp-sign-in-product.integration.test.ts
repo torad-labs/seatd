@@ -47,8 +47,13 @@ async function resultOf(world: ProductWorld, message: JsonRecord): Promise<JsonR
 const RAN = wireObject([
   ["subtype", "success"],
   ["is_error", false],
-  ["result", REPLY],
 ]);
+
+/** How many times Desktop was given the reply, which comes as a message of its own before the result. */
+function repliesIn(world: ProductWorld): number {
+  return world.frames.filter((frame) => frame.type === "assistant" && JSON.stringify(frame).includes(REPLY))
+    .length;
+}
 
 test("a message sent while signed out is run by the same session once the person signed in, sent again or anew", async () => {
   await inWorld({ isSignedOut: true }, async (world) => {
@@ -60,6 +65,7 @@ test("a message sent while signed out is run by the same session once the person
     await layFakeAgy(world.root, ANSWERS);
     expect(await resultOf(world, message)).toMatchObject(RAN);
     expect(await resultOf(world, userLine("And then this."))).toMatchObject(RAN);
+    expect(repliesIn(world)).toBe(2);
     expect((await messagesGivenIn(world.root)).map(({ text }) => text)).toEqual([
       "Start the work.",
       "And then this.",
@@ -79,6 +85,7 @@ test("a session whose password store goes silent at a model change says so, and 
     expect(refused).not.toContain("signed in to no");
     await stallStore(world.root, 1);
     expect(await resultOf(world, message)).toMatchObject(RAN);
+    expect(repliesIn(world)).toBe(2);
     const given = await messagesGivenIn(world.root);
     expect(given.map(({ text }) => text)).toEqual(["Start the work.", "And then this."]);
     expect(new Set(given.map(({ conversation }) => conversation)).size).toBe(1);
