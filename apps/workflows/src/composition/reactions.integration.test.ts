@@ -223,6 +223,7 @@ test("one durable result per obligation, including after restart and late repeat
   }
   using store = new WorkflowStore(path);
   const journal = reactions(store);
+  journal.admit({ ...settled, objective: { ...goal, duties: duties.toReversed() } }, 2);
   for (const action of ["validate", "publish", "dispose"]) {
     const { revision } = journal.read(run);
     journal.commit(run, revision, { input: { kind: "receipt", receipt: original }, at: 2 });
