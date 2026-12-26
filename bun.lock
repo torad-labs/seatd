@@ -98,6 +98,9 @@
         "@seatd/protocol": "workspace:*",
         "@seatd/workflow": "workspace:*",
       },
+      "devDependencies": {
+        "@seatd/signals": "workspace:*",
+      },
     },
     "packages/client": {
       "name": "@seatd/client",
@@ -140,6 +143,12 @@
     },
     "packages/screen-engine": {
       "name": "@seatd/screen-engine",
+    },
+    "packages/signals": {
+      "name": "@seatd/signals",
+      "dependencies": {
+        "@seatd/protocol": "workspace:*",
+      },
     },
     "packages/workflow": {
       "name": "@seatd/workflow",
@@ -290,6 +299,8 @@
     "@seatd/protocol": ["@seatd/protocol@workspace:packages/protocol"],
 
     "@seatd/screen-engine": ["@seatd/screen-engine@workspace:packages/screen-engine"],
+
+    "@seatd/signals": ["@seatd/signals@workspace:packages/signals"],
 
     "@seatd/terminal-holder": ["@seatd/terminal-holder@workspace:apps/terminal-holder"],
 

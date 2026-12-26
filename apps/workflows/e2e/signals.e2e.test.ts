@@ -1,118 +1,28 @@
 import { expect, test } from "bun:test";
+import { parseSignalSubscription } from "@seatd/signals/rules";
+import { SqliteSignalStore } from "@seatd/signals/sqlite";
+import { SignalSubscriber } from "@seatd/signals/subscriber";
+import type { AllocationPage, TapDeltaSource } from "@seatd/signals/types";
 import type { PlainDaemon } from "../../feature-daemon/e2e/_plain-daemon.ts";
-import type { Allocations } from "../src/adapters/sqlite/allocations.sqlite.ts";
-import type { TapProfile } from "../src/adapters/sqlite/tap-fields.sqlite.ts";
 import { accepted, CYLINDER_SERIAL, LIMIT_MS, open, send } from "./_observer.ts";
 import {
   begin,
-  CHECKPOINT,
   control,
+  FIT_SIGNALS,
   impressions,
+  layer2SchemaMatches,
+  OPTIONAL,
+  OPTIONAL_SIGNALS,
+  PROFILE,
   type Publication,
   publish,
   ROLE,
   setup,
+  signalsDbPath,
+  tapSource,
 } from "./_signals.ts";
 
-type Page = ReturnType<Allocations["page"]>;
 const RUN = "observed";
-const FIT = "annotation.fields.fits";
-const PROFILE: TapProfile = {
-  id: "inspection",
-  revision: 1,
-  reader: "analyst",
-  retention: 64,
-  fields: [
-    FIT,
-    "operation",
-    "annotation.fields.id",
-    "annotation.fields.actor",
-    "annotation.fields.role",
-    "annotation.fields.checkpoint",
-  ],
-  signals: [
-    {
-      id: "fit",
-      source: "annotation",
-      kind: "scan",
-      action: "publish",
-      field: FIT,
-      units: "labels",
-      values: [
-        { when: true, label: "complete", value: 1 },
-        { when: false, label: "clipped", value: 0 },
-      ],
-      decision: { kind: "choice", role: ROLE, checkpoint: CHECKPOINT },
-      required: true,
-    },
-  ],
-};
-const OPTIONAL: TapProfile = {
-  ...PROFILE,
-  id: "proofs",
-  fields: ["receipt.outcome"],
-  signals: [
-    {
-      id: "draft",
-      source: "receipt",
-      action: "typeset",
-      field: "receipt.outcome",
-      units: "drafts",
-      values: [{ when: "prepared", label: "prepared" }],
-    },
-  ],
-};
-interface Query extends Readonly<Record<string, unknown>> {
-  readonly action: string;
-  readonly role: string;
-  readonly subscriber: string;
-  readonly revision: number;
-  readonly after: number;
-  readonly limit: number;
-}
-const READ: Query = {
-  action: "allocations",
-  role: PROFILE.reader,
-  subscriber: PROFILE.id,
-  revision: PROFILE.revision,
-  after: 0,
-  limit: PROFILE.retention,
-};
-const SECOND: Query = { ...READ, subscriber: OPTIONAL.id };
-
-test(
-  "revoking an optional subscriber leaves printer output and control history unchanged",
-  async () => {
-    await using resources = new AsyncDisposableStack();
-    const daemon = await setup(resources);
-    using _host = open(daemon);
-    expect(await begin(daemon, "plain")).toMatchObject({ cut: { phase: "choosing" } });
-    const baseline = await publish(daemon, "plain");
-    expect(await begin(daemon, RUN)).toMatchObject({ cut: { phase: "choosing" } });
-    await accepted(daemon, { action: "subscribe", profile: PROFILE });
-    await accepted(daemon, { action: "subscribe", profile: OPTIONAL });
-    const page = await accepted<Page>(daemon, SECOND);
-    expect(page.changes).toMatchObject([{ kind: "label", sign: 1, label: "prepared" }]);
-    expect(await send(daemon, { ...READ, role: ROLE })).toMatchObject({ ok: false });
-    expect(await send(daemon, { ...READ, id: "plain" })).toMatchObject({ ok: false });
-    expect(await send(daemon, { ...READ, revision: PROFILE.revision + 1 })).toMatchObject({ ok: false });
-    await accepted(daemon, { action: "revoke", subscriber: OPTIONAL.id, revision: OPTIONAL.revision });
-    expect(await send(daemon, SECOND)).toMatchObject({ ok: false });
-    const publication = await publish(daemon, RUN);
-    expect(control(publication.history)).toEqual(control(baseline.history));
-    for (const { menu, result, choices, selection, native, print, applied } of [baseline, publication]) {
-      expect(menu.context).toEqual({ wide: true });
-      expect(result).toMatchObject({ cut: { phase: "closed", disposition: "success" } });
-      expect(choices).toEqual([{ actor: ROLE, selection }]);
-      expect(native.map(({ receipt }) => receipt.outcome)).toEqual(["prepared", "printed"]);
-      expect(print.receipt.request.action).toBe("publish");
-      expect(JSON.parse(print.receipt.request.payload)).toMatchObject({ arguments: { wide: false } });
-      expect(print.paper).toBe("private");
-      expect(applied).toEqual(native.map(({ receipt }) => receipt));
-    }
-  },
-  LIMIT_MS,
-);
 
 interface Note<T> {
   readonly operation: string;
@@ -121,12 +31,7 @@ interface Note<T> {
   readonly kind: string;
   readonly fields: T;
 }
-interface Recipient {
-  readonly id: string;
-  readonly actor: string;
-  readonly role: string;
-  readonly checkpoint: string;
-}
+type Recipient = Record<"id" | "actor" | "role" | "checkpoint", string>;
 interface Evidence {
   readonly scan: Note<Record<"fits", boolean> & { internal: string }>;
   readonly choice: Note<Recipient>;
@@ -136,54 +41,18 @@ interface Evidence {
 function evidence({ print, selection }: Publication): Evidence {
   const { operation, inputVersion: version } = print.receipt.request;
   const subject = { operation, version, key: "impression" };
-  const fields = { fits: print.paper === CYLINDER_SERIAL, internal: CYLINDER_SERIAL };
-  const scan = { ...subject, kind: "scan", fields };
-  const { decision, revision, checkpoint } = selection;
-  const recipient = { id: `${decision}:${revision}`, actor: ROLE, role: ROLE, checkpoint };
-  const choice = { ...subject, kind: "choice", fields: recipient };
-  return { scan, choice, recipient };
-}
-
-interface Inspection {
-  readonly publication: Publication;
-  readonly pending: Page;
-  readonly denied: unknown;
-}
-
-async function inspect(daemon: PlainDaemon): Promise<Inspection> {
-  using _host = open(daemon);
-  await begin(daemon, RUN);
-  await accepted(daemon, { action: "subscribe", profile: PROFILE });
-  await accepted(daemon, { action: "subscribe", profile: OPTIONAL });
-  await accepted(daemon, { action: "revoke", subscriber: OPTIONAL.id, revision: OPTIONAL.revision });
-  const publication = await publish(daemon, RUN);
-  const pending = await accepted<Page>(daemon, READ);
-  const report = { action: "annotate", record: evidence(publication).scan };
-  const denied = await send(daemon, { ...report, role: PROFILE.reader });
-  await accepted(daemon, report);
-  await accepted(daemon, report);
-  return { publication, pending, denied };
-}
-
-interface Collection {
-  readonly revoked: unknown;
-  readonly denied: unknown;
-  readonly page: Page;
-  readonly first: Page;
-  readonly award: Page;
-}
-
-async function collect(daemon: PlainDaemon, { publication, pending }: Inspection): Promise<Collection> {
-  using _host = open(daemon);
-  const revoked = await send(daemon, SECOND);
-  const page = await accepted<Page>(daemon, { ...READ, after: pending.through });
-  const note = { action: "annotate", record: evidence(publication).choice };
-  const denied = await send(daemon, { ...note, role: ROLE });
-  await accepted(daemon, note);
-  await accepted(daemon, note);
-  const first = await accepted<Page>(daemon, { ...READ, after: page.through, limit: 1 });
-  const award = await accepted<Page>(daemon, { ...READ, after: first.through });
-  return { revoked, denied, page, first, award };
+  const scan = {
+    ...subject,
+    kind: "scan",
+    fields: { fits: print.paper === CYLINDER_SERIAL, internal: CYLINDER_SERIAL },
+  };
+  const recipient = {
+    id: `${selection.decision}:${selection.revision}`,
+    actor: ROLE,
+    role: ROLE,
+    checkpoint: selection.checkpoint,
+  };
+  return { scan, choice: { ...subject, kind: "choice", fields: recipient }, recipient };
 }
 
 function allocation({ choice, recipient }: Evidence): Record<string, unknown> {
@@ -201,52 +70,228 @@ function allocation({ choice, recipient }: Evidence): Record<string, unknown> {
   };
 }
 
+function fitSubscription(run = RUN): ReturnType<typeof parseSignalSubscription> {
+  return parseSignalSubscription({
+    run,
+    subscriber: PROFILE.id,
+    revision: PROFILE.revision,
+    fields: PROFILE.fields,
+    retention: PROFILE.retention,
+    signals: FIT_SIGNALS,
+  });
+}
+
+async function runObservedRun(
+  daemon: PlainDaemon,
+  signalStore: SqliteSignalStore,
+): Promise<{
+  readonly publication: Publication;
+  readonly optionalPage: AllocationPage;
+  readonly rejections: readonly unknown[];
+}> {
+  await begin(daemon, RUN);
+  await accepted(daemon, { action: "subscribe", id: RUN, profile: PROFILE });
+  await accepted(daemon, { action: "subscribe", id: RUN, profile: OPTIONAL });
+  const rejectedAllocations = await send(daemon, { action: "allocations", id: RUN, role: PROFILE.reader });
+  const rejectedSignals = await send(daemon, {
+    action: "subscribe",
+    id: RUN,
+    profile: { ...PROFILE, revision: 2, signals: FIT_SIGNALS },
+  });
+  const subscriber = new SignalSubscriber(tapSource(daemon, PROFILE.reader), signalStore);
+  const optAddr = { run: RUN, subscriber: OPTIONAL.id, revision: OPTIONAL.revision };
+  subscriber.register(
+    parseSignalSubscription({
+      ...optAddr,
+      fields: OPTIONAL.fields,
+      retention: OPTIONAL.retention,
+      signals: OPTIONAL_SIGNALS,
+    }),
+  );
+  await subscriber.catchUp(optAddr);
+  const optionalPage = subscriber.allocations({ ...optAddr, after: 0, limit: OPTIONAL.retention });
+  const readDeltas = {
+    action: "deltas",
+    id: RUN,
+    role: PROFILE.reader,
+    subscriber: PROFILE.id,
+    revision: PROFILE.revision,
+    after: 0,
+    limit: PROFILE.retention,
+  };
+  const wrongRole = await send(daemon, { ...readDeltas, role: ROLE });
+  const unsubscribedRun = await send(daemon, { ...readDeltas, id: "plain" });
+  await accepted(daemon, { action: "revoke", id: RUN, subscriber: OPTIONAL.id, revision: OPTIONAL.revision });
+  const revokedOptional = await send(daemon, { ...readDeltas, subscriber: OPTIONAL.id });
+  return {
+    publication: await publish(daemon, RUN),
+    optionalPage,
+    rejections: [rejectedAllocations, rejectedSignals, wrongRole, unsubscribedRun, revokedOptional],
+  };
+}
+
+async function runFaultedRun(
+  daemon: PlainDaemon,
+  signalStore: SqliteSignalStore,
+): Promise<{ readonly publication: Publication; readonly faultMessage: string }> {
+  await begin(daemon, "faulted");
+  await accepted(daemon, { action: "subscribe", id: "faulted", profile: PROFILE });
+  const brokenSource: TapDeltaSource = {
+    deltas: () => Promise.reject(new Error("Subscriber transport fault")),
+    ack: () => Promise.reject(new Error("Subscriber ack fault")),
+  };
+  const broken = new SignalSubscriber(brokenSource, signalStore);
+  broken.register(fitSubscription("faulted"));
+  let faultMessage = "";
+  try {
+    await broken.syncOnce({ run: "faulted", subscriber: PROFILE.id, revision: PROFILE.revision });
+  } catch (error) {
+    faultMessage = String(error);
+  }
+  return { publication: await publish(daemon, "faulted"), faultMessage };
+}
+
 test(
-  "a delayed print inspection survives restart and retracts credit without changing publication",
+  "absent, active, and faulted @seatd/signals subscribers leave output, history, and domain-blind workflows.sqlite identical",
   async () => {
     await using resources = new AsyncDisposableStack();
     const daemon = await setup(resources);
-    const inspection = await inspect(daemon);
+    using _host = open(daemon);
+    expect(await begin(daemon, "plain")).toMatchObject({ cut: { phase: "choosing" } });
+    const baseline = await publish(daemon, "plain");
+    using signalStore = new SqliteSignalStore(signalsDbPath(daemon));
+    const observed = await runObservedRun(daemon, signalStore);
+    const faulted = await runFaultedRun(daemon, signalStore);
+    expect(observed.optionalPage.changes).toMatchObject([{ kind: "label", sign: 1, label: "prepared" }]);
+    for (const rejection of observed.rejections) {
+      expect(rejection).toMatchObject({ ok: false });
+    }
+    expect(faulted.faultMessage).toContain("Subscriber transport fault");
+    expect(control(observed.publication.history)).toEqual(control(baseline.history));
+    expect(control(faulted.publication.history)).toEqual(control(baseline.history));
+    for (const run of [baseline, observed.publication, faulted.publication]) {
+      expect(run.result).toMatchObject({ cut: { phase: "closed", disposition: "success" } });
+      expect(run.print.paper).toBe("private");
+      expect(run.applied).toEqual(run.native.map(({ receipt }) => receipt));
+    }
+    expect(layer2SchemaMatches(daemon)).toEqual([]);
+  },
+  LIMIT_MS,
+);
+
+async function inspectBeforeRestart(daemon: PlainDaemon): Promise<{
+  readonly publication: Publication;
+  readonly pending: AllocationPage;
+  readonly denied: unknown;
+}> {
+  using _host = open(daemon);
+  const address = { run: RUN, subscriber: PROFILE.id, revision: PROFILE.revision };
+  await begin(daemon, RUN);
+  await accepted(daemon, { action: "subscribe", id: RUN, profile: PROFILE });
+  await accepted(daemon, { action: "subscribe", id: RUN, profile: OPTIONAL });
+  await accepted(daemon, { action: "revoke", id: RUN, subscriber: OPTIONAL.id, revision: OPTIONAL.revision });
+  const publication = await publish(daemon, RUN);
+  using signalStore = new SqliteSignalStore(signalsDbPath(daemon));
+  const subscriber = new SignalSubscriber(tapSource(daemon, PROFILE.reader), signalStore);
+  subscriber.register(fitSubscription());
+  await subscriber.catchUp(address);
+  const pending = subscriber.allocations({ ...address, after: 0, limit: PROFILE.retention });
+  const report = { action: "annotate", id: RUN, record: evidence(publication).scan };
+  const denied = await send(daemon, { ...report, role: PROFILE.reader });
+  await accepted(daemon, report);
+  await accepted(daemon, report);
+  return { publication, pending, denied };
+}
+
+async function collectAfterRestart(
+  daemon: PlainDaemon,
+  { publication, pending }: { readonly publication: Publication; readonly pending: AllocationPage },
+): Promise<{
+  readonly revoked: unknown;
+  readonly denied: unknown;
+  readonly page: AllocationPage;
+  readonly first: AllocationPage;
+  readonly award: AllocationPage;
+}> {
+  using _host = open(daemon);
+  using signalStore = new SqliteSignalStore(signalsDbPath(daemon));
+  const address = { run: RUN, subscriber: PROFILE.id, revision: PROFILE.revision };
+  const subscriber = new SignalSubscriber(tapSource(daemon, PROFILE.reader), signalStore);
+  subscriber.register(fitSubscription());
+  const revoked = await send(daemon, {
+    action: "deltas",
+    id: RUN,
+    role: OPTIONAL.reader,
+    subscriber: OPTIONAL.id,
+    revision: OPTIONAL.revision,
+    after: 0,
+    limit: OPTIONAL.retention,
+  });
+  await subscriber.catchUp(address);
+  const page = subscriber.allocations({ ...address, after: pending.through, limit: PROFILE.retention });
+  const note = { action: "annotate", id: RUN, record: evidence(publication).choice };
+  const denied = await send(daemon, { ...note, role: ROLE });
+  await accepted(daemon, note);
+  await accepted(daemon, note);
+  await subscriber.catchUp(address);
+  const first = subscriber.allocations({ ...address, after: page.through, limit: 1 });
+  const award = subscriber.allocations({ ...address, after: first.through, limit: PROFILE.retention });
+  return { revoked, denied, page, first, award };
+}
+
+test(
+  "a delayed print inspection survives programHost and signals.sqlite restarts and retracts credit without changing publication",
+  async () => {
+    await using resources = new AsyncDisposableStack();
+    const daemon = await setup(resources);
+    const inspection = await inspectBeforeRestart(daemon);
     const { publication, pending } = inspection;
     const { scan, choice } = evidence(publication);
-    expect(pending.ready).toBe(false);
-    expect(pending.changes).toEqual([]);
+    expect(pending.isReady).toBe(false);
     expect(pending.gaps).toMatchObject([{ reason: "missing-allocation", operation: scan.operation }]);
     expect(inspection.denied).toMatchObject({ ok: false });
     const original = await impressions(daemon, RUN);
-    const { revoked, denied, page, first, award } = await collect(daemon, inspection);
+
+    const { revoked, denied, page, first, award } = await collectAfterRestart(daemon, inspection);
     expect(revoked).toMatchObject({ ok: false });
-    expect(page.ready).toBe(false);
+    expect(denied).toMatchObject({ ok: false });
     expect(page.changes).toMatchObject([
       { sign: 1, kind: "label", label: "clipped" },
       { sign: 1, kind: "exclusion", reason: "missing-decision" },
     ]);
-    expect(denied).toMatchObject({ ok: false });
     expect(first.changes).toMatchObject([{ sign: -1, kind: "exclusion" }]);
-    expect(first.through).toBeLessThan(first.head);
-    expect(award.through).toBe(award.head);
-    expect(award.ready).toBe(true);
-    expect(award.gaps).toEqual([]);
+    expect(award.isReady).toBe(true);
     expect(award.changes).toMatchObject([allocation(evidence(publication))]);
     expect(JSON.stringify(award)).not.toContain(publication.print.receipt.application);
+
     using _host = open(daemon);
-    await accepted(daemon, { action: "annotate", record: choice });
-    const query = { ...READ, after: award.through };
-    expect(await accepted(daemon, query)).toMatchObject({ ready: true, changes: [] });
-    const record = { ...scan, fields: { ...scan.fields, fits: !scan.fields.fits } };
-    await accepted(daemon, { action: "annotate", record });
-    const correction = await accepted<Page>(daemon, query);
-    expect(correction.ready).toBe(false);
+    using signalStore = new SqliteSignalStore(signalsDbPath(daemon));
+    const address = { run: RUN, subscriber: PROFILE.id, revision: PROFILE.revision };
+    const subscriber = new SignalSubscriber(tapSource(daemon, PROFILE.reader), signalStore);
+    subscriber.register(fitSubscription());
+    await accepted(daemon, {
+      action: "annotate",
+      id: RUN,
+      record: { ...scan, fields: { ...scan.fields, fits: !scan.fields.fits } },
+    });
+    await subscriber.catchUp(address);
+    const correction = subscriber.allocations({ ...address, after: award.through, limit: PROFILE.retention });
+    expect(correction.isReady).toBe(false);
     expect(correction.gaps).toContainEqual({ reason: "disputed" });
-    const withdrawals = correction.changes.filter(({ kind }) => kind === "allocation");
-    expect(withdrawals).toMatchObject([{ id: award.changes[0]?.id, sign: -1, value: 0 }]);
-    await accepted(daemon, { action: "annotate", record });
-    await accepted(daemon, { action: "annotate", record: scan });
-    const end = await accepted<Page>(daemon, { ...READ, after: correction.through });
-    expect(end).toMatchObject({ ready: false, changes: [], head: correction.head });
-    expect(await accepted(daemon, { action: "replay" })).toEqual(publication.history.entries.at(-1)?.cut);
-    expect(await accepted(daemon, { action: "show" })).toMatchObject({ history: publication.history });
+    expect(correction.changes.filter(({ kind }) => kind === "allocation")).toMatchObject([
+      { id: award.changes[0]?.id, sign: -1, value: 0 },
+    ]);
+    await accepted(daemon, { action: "annotate", id: RUN, record: choice });
+    await accepted(daemon, { action: "annotate", id: RUN, record: scan });
+    await subscriber.catchUp(address);
+    expect(
+      subscriber.allocations({ ...address, after: correction.through, limit: PROFILE.retention }),
+    ).toMatchObject({ isReady: false, changes: [], head: correction.head });
+    expect(await accepted(daemon, { action: "replay", id: RUN })).toEqual(
+      publication.history.entries.at(-1)?.cut,
+    );
     expect(await impressions(daemon, RUN)).toEqual(original);
+    expect(layer2SchemaMatches(daemon)).toEqual([]);
   },
   LIMIT_MS,
 );

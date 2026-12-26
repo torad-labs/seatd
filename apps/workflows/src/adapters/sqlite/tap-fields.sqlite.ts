@@ -2,11 +2,11 @@ import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { Fields } from "@seatd/workflow/reactions";
 import type { Entry } from "../../run/reactions.types.ts";
-import { readIdentifier, type SignalRule, signalRules } from "./signal-rules.sqlite.ts";
 
 const MAX_FIELDS = 32;
 const MAX_RETENTION = 4096;
-const profileKeys = ["id", "revision", "reader", "fields", "retention", "signals"];
+const profileKeys = ["id", "revision", "reader", "fields", "retention"];
+const validId = /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/u;
 const validReader = /^[a-z][a-z0-9-]{0,127}$/u;
 
 interface TapProfile {
@@ -15,11 +15,13 @@ interface TapProfile {
   readonly reader: string;
   readonly fields: readonly string[];
   readonly retention: number;
-  readonly signals?: readonly SignalRule[];
 }
 
 function identifier(value: unknown): string {
-  return readIdentifier(value, "observation identifier");
+  if (typeof value !== "string" || !validId.test(value)) {
+    throw new Error("Invalid observation identifier");
+  }
+  return value;
 }
 
 function numberIn(value: unknown, min: number, max = Number.MAX_SAFE_INTEGER): number {
@@ -37,9 +39,12 @@ const fixed = new Set([
   "selected",
   "disposition",
   "operation",
+  "operation.digest",
   "action",
   "receipt.outcome",
   "receipt.served",
+  "receipt.version",
+  "receipt.application",
   "selection.decision",
   "selection.revision",
   "selection.checkpoint",
@@ -71,7 +76,7 @@ function profile(value: JsonValue | undefined): TapProfile {
   if (!isJsonObjectValue(value) || Object.keys(value).some((key) => !profileKeys.includes(key))) {
     throw new Error("Expected an observation profile");
   }
-  const { reader, signals } = value;
+  const { reader } = value;
   const fields = paths(value.fields);
   if (typeof reader !== "string" || !validReader.test(reader)) {
     throw new Error("Expected a workflow reader role");
@@ -82,7 +87,6 @@ function profile(value: JsonValue | undefined): TapProfile {
     reader,
     fields,
     retention: numberIn(value.retention, 1, MAX_RETENTION),
-    ...(signals !== undefined && { signals: signalRules(signals, fields) }),
   };
 }
 
@@ -107,6 +111,7 @@ function own(fields: Fields | undefined, name: string): Fields[string] | undefin
 }
 
 function fixedFields({ input, cut }: Entry): Scalars {
+  const operation = cut.request?.operation;
   const source: Scalars = {
     "input.kind": input.kind,
     phase: cut.phase,
@@ -114,16 +119,22 @@ function fixedFields({ input, cut }: Entry): Scalars {
     rule: cut.rule,
     selected: cut.selected,
     disposition: cut.disposition,
-    operation: cut.request?.operation,
+    operation,
     action: cut.request?.action,
     "selection.decision": cut.selection?.decision,
     "selection.revision": cut.selection?.revision,
     "selection.checkpoint": cut.selection?.checkpoint,
     "selection.option": cut.selection?.option,
   };
+  if (operation !== undefined) {
+    source["operation.digest"] = Bun.CryptoHasher.hash("sha256", operation, "hex");
+  }
   if (input.kind === "receipt") {
     source["receipt.outcome"] = input.receipt.outcome;
     source["receipt.served"] = input.receipt.served;
+    source["receipt.version"] = input.receipt.request.inputVersion;
+    source["receipt.application"] =
+      `app:${Bun.CryptoHasher.hash("sha256", JSON.stringify(input.receipt.application), "hex")}`;
   }
   return source;
 }

@@ -11,5 +11,8 @@
     "@seatd/host": "workspace:*",
     "@seatd/protocol": "workspace:*",
     "@seatd/workflow": "workspace:*"
+  },
+  "devDependencies": {
+    "@seatd/signals": "workspace:*"
   }
 }
