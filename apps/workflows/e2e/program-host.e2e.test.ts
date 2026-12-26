@@ -49,7 +49,11 @@ async function invoke(root: string, ...args: string[]): Promise<unknown> {
     stdout: "pipe",
     stderr: "pipe",
   });
-  const [status, out, err] = await Promise.all([result.exited, result.stdout.text(), result.stderr.text()]);
+  const [status, out, err] = await Promise.all([
+    result.exited,
+    new Response(result.stdout).text(),
+    new Response(result.stderr).text(),
+  ]);
   if (status !== 0) {
     throw new Error(err);
   }
