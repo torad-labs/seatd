@@ -2,13 +2,25 @@ import type { JsonRecord } from "../acp/acp.types.ts";
 import { codexDeveloperInstructionsOf } from "../acp/acp-guidance.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexConnection, CodexState } from "./codex.types.ts";
+import type { CodexAnswer } from "./codex-connection.types.ts";
 import { wantedMcpOf } from "./codex-mcp-servers.policy.ts";
 import { approvalPolicyOf, type CodexPlace, sandboxModeOf } from "./codex-permission.policy.ts";
 
 /** The thread a Codex opens the session on, if any: its own, or the one of the session it forks, which it copies. */
 interface EarlierThread {
-  readonly method: "thread/resume" | "thread/fork";
   readonly threadId: string;
+  readonly isForked: boolean;
+}
+
+function openEarlier(
+  connection: CodexConnection,
+  { threadId, isForked }: EarlierThread,
+  common: JsonRecord,
+): Promise<CodexAnswer> {
+  if (isForked) {
+    return connection.request("thread/fork", { ...common, threadId });
+  }
+  return connection.request("thread/resume", { ...common, threadId });
 }
 
 /** Opens the session on `earlier` in the Codex just started, or starts a thread when there is none it can open. */
@@ -36,10 +48,9 @@ async function openCodexThread(
     ...(developerInstructions !== undefined && { developerInstructions }),
   };
   if (options.earlier !== undefined) {
-    const { method, threadId } = options.earlier;
-    const resumed = await connection.request(method, { ...common, threadId });
+    const resumed = await openEarlier(connection, options.earlier, common);
     if (resumed.kind === "result") {
-      const id = stringField(recordField(resumed.result, "thread"), "id") ?? threadId;
+      const id = stringField(recordField(resumed.result, "thread"), "id") ?? options.earlier.threadId;
       return { threadId: id, isResumed: true, error: undefined, place };
     }
   }

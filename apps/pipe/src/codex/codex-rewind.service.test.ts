@@ -4,7 +4,7 @@ import { waitUntil } from "../acp/_acp-wait.ts";
 import type { AcpSessionMapping, JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { forkedLaunchOf } from "../acp/acp-fork.service.ts";
-import { recordField, wireObject } from "../acp/acp-json.policy.ts";
+import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
 import { type CodexEventsWorld, openCodexWorld, resultsOf, userLine } from "./_codex-events-world.ts";
 import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
@@ -29,12 +29,12 @@ function repeatingCodex(threadId: string): FakeRpc {
     }
     turns += 1;
     const turnId = `${threadId}-turn-${turns}`;
-    const { input } = params;
-    const words = Array.isArray(input) ? recordField({ last: input.at(-1) ?? null }, "last")?.text : "";
+    const last = arrayField(params, "input").filter(isJsonRecord).at(-1);
+    const words = stringField(last, "text") ?? "";
     self.emit({
       jsonrpc: "2.0",
       method: "item/agentMessage/delta",
-      params: { threadId, turnId, delta: `Answered: ${String(words)}` },
+      params: { threadId, turnId, delta: `Answered: ${words}` },
     });
     self.emit({
       jsonrpc: "2.0",

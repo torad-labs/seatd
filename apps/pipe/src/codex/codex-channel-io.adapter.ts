@@ -3,6 +3,7 @@ import { describeError, errorCode } from "../acp/acp-error.policy.ts";
 import { bytesOfReadable, linesOfBytes } from "../acp/acp-files.adapter.ts";
 import { isJsonRecord, numberField, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexAnswer } from "./codex-connection.types.ts";
+import { noticeDecisionOf } from "./codex-notifications.policy.ts";
 
 /*
  * Subprocess stdio lifecycle for `codex-channel.adapter.ts`: the serialized stdin writes, the stdout and stderr
@@ -204,7 +205,7 @@ function handleCodexLine(channel: CodexChannel, line: string): void {
     resolvePendingResponse(channel, id, parsed);
     return;
   }
-  if (parsed.method === "serverRequest/resolved") {
+  if (noticeDecisionOf(stringField(parsed, "method") ?? "").kind === "request-resolved") {
     channel.openAsks.delete(recordField(parsed, "params")?.requestId);
   } else if (parsed.id !== undefined) {
     channel.openAsks.add(parsed.id);

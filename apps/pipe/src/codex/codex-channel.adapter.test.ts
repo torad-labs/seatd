@@ -6,6 +6,7 @@ import { jsonRpcChannelContract } from "../jsonrpc-channel.contract.ts";
 import { createCodexChannel } from "./codex-channel.adapter.ts";
 
 const FAST_TIMEOUT_MS = 25;
+const SEVERAL_TIMEOUTS_MS = 100;
 /** Lines Codex wrote that nobody has taken yet. */
 const BUFFERED_LINES = 3;
 
@@ -146,7 +147,7 @@ test("a request is not timed out while what Codex asked waits for the person, an
   stdout.enqueue(new TextEncoder().encode(`${JSON.stringify(asked)}\n`));
   await fixture.connection.incoming()[Symbol.asyncIterator]().next();
   const opened = fixture.connection.request("thread/start", {});
-  await Bun.sleep(FAST_TIMEOUT_MS * 4);
+  await Bun.sleep(SEVERAL_TIMEOUTS_MS);
   expect(fixture.closeCount()).toBe(0);
 
   fixture.connection.respond("ask-1", { action: "accept" });

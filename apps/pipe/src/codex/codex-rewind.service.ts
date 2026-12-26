@@ -20,7 +20,7 @@ import { endCodexToRestart } from "./codex-restart-end.service.ts";
 /** What becomes of a rewind: the message the conversation then ends with (null for none), or why it is not made. */
 type Rewind =
   | { readonly kind: "to"; readonly leafUuid: string | null }
-  | { readonly kind: "kept"; readonly reason: string };
+  | { readonly kind: "kept"; readonly reason: "target_not_found" | "state_changed" | "answered" };
 
 function rewindOf(
   jsonl: string | undefined,

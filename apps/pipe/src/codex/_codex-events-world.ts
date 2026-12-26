@@ -93,7 +93,7 @@ function codexDeps(
       });
     },
     openTranscript: () => ({
-      readExisting: () => {
+      readExisting: (): Promise<string | undefined> => {
         const { transcript } = options.kept;
         return Promise.resolve(transcript && currentTranscriptOf(transcript.join("\n")));
       },
