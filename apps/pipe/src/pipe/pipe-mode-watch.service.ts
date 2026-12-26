@@ -62,7 +62,7 @@ interface ModeWatch {
 interface ModeWatchReads {
   /** The seat's one watch, where the launcher keeps one; everything else here is read only without it. */
   readonly modes?: ModeWatch | undefined;
-  readonly stdoutRelay?: Pick<SwitchStdoutRelay, "takeModeSaid" | "endModeSaid"> | undefined;
+  readonly stdoutRelay?: Pick<SwitchStdoutRelay, "takeModeSaid" | "endProgramSaid"> | undefined;
   readonly openTurn?: { onAccepted(line: string, answer: ModeAnswer): void } | undefined;
 }
 
@@ -141,7 +141,7 @@ function modeWatchOf(launched: ModeRecord, reads: ModeWatchReads): ModeWatch {
   }
   return createModeWatch(launched, {
     takeSaid: (): string | undefined => stdoutRelay?.takeModeSaid(),
-    endSaid: (): void => stdoutRelay?.endModeSaid(),
+    endSaid: (): void => stdoutRelay?.endProgramSaid(),
     ...(openTurn !== undefined && {
       onAccepted: (line: string, answer: ModeAnswer): void => openTurn.onAccepted(line, answer),
     }),

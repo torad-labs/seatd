@@ -28,6 +28,8 @@ interface LateScene {
   /** What Desktop was asked to set, in order. */
   readonly asked: unknown[];
   readonly said: string[];
+  /** Whether the session's program runs a background command, which a model another program serves would end. */
+  readonly work: { isRunning: boolean };
 }
 
 const DONE: JsonObject = { result: { content: [{ type: "text", text: "Done." }] } };
@@ -52,6 +54,7 @@ function lateScene(answer: JsonObject = DONE, onSet?: (late: LateStart) => void)
   const store = createMemoryStartRecords();
   const asked: unknown[] = [];
   const said: string[] = [];
+  const work: LateScene["work"] = { isRunning: false };
   const late: LateStart = createLateStart({
     hostSession: CHILD,
     args: desktopArgs({ model: FABLE_LAUNCH, effort: "xhigh" }),
@@ -64,12 +67,13 @@ function lateScene(answer: JsonObject = DONE, onSet?: (late: LateStart) => void)
       onSet?.(late);
       return Promise.resolve(answer);
     },
+    endsWork: (model: string): boolean => work.isRunning && model !== FABLE_LAUNCH,
     onError: (line: string): void => {
       said.push(line);
     },
     now: () => NOW_MS,
   });
-  return { late, store, asked, said };
+  return { late, store, asked, said, work };
 }
 
 function setting(name: string, more: Readonly<Record<string, string>>): unknown {

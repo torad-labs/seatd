@@ -13,6 +13,8 @@ import { afterDrain, askForDrain, behindSwap, finishSwapWait } from "./pipe-mode
 import type { ControlDecision, SwapResult } from "./pipe-relay.types.ts";
 import type { PipeChild } from "./pipe-run.types.ts";
 import { prepareSwap } from "./pipe-session-learn.service.ts";
+import { clearQuestionOf } from "./pipe-switch-consent.policy.ts";
+import { askForWaiting, endConsent, giveWay, heldForWork } from "./pipe-switch-consent.service.ts";
 
 /*
  * A clear typed on a session that runs on a translator (32-pipe-seats.md section 2.1, `pipe-clear.policy.ts`). The
@@ -90,11 +92,16 @@ async function runClear(
 
 /** What becomes of a user message from Desktop: a typed clear on a translator is run here; the rest go on. */
 function decideTypedClear(state: SwitchState, line: string, hooks: ClearHooks): ControlDecision {
+  const clear = typedClearOf(line);
   const waiting = behindSwap(state, line);
   if (waiting !== undefined) {
+    if (clear === undefined) {
+      askForWaiting(state, "message");
+    } else {
+      askForWaiting(state, "change");
+    }
     return waiting;
   }
-  const clear = typedClearOf(line);
   if (clear === undefined || state.activeSwitch === undefined) {
     finishSwapWait(state, line);
     return "pass";
@@ -103,11 +110,24 @@ function decideTypedClear(state: SwitchState, line: string, hooks: ClearHooks): 
     state.deps.err("seatd-pipe: the conversation was not cleared: translator output is not relayed.");
     return "consume";
   }
+  giveWay(state, line);
+  const held = heldForWork(state, line, clearQuestionOf);
+  if (held !== undefined) {
+    // What the person types meanwhile is for the new conversation, so it waits behind the clear.
+    const done = state.waitingSwap?.done ?? Promise.withResolvers<void>();
+    state.waitingSwap = { line, reason: CLEAR_RUNS_FIRST, done };
+    return held;
+  }
   const drain = state.waitingSwap?.drain;
   if (drain === undefined) {
     return askForDrain(state, line, CLEAR_RUNS_FIRST, false);
   }
-  return afterDrain(state, drain.boundary) ?? clearSwapOf(state, clear, hooks);
+  const waits = afterDrain(state, drain.boundary);
+  if (waits === undefined) {
+    endConsent(state, line);
+    return clearSwapOf(state, clear, hooks);
+  }
+  return waits;
 }
 
 /** The swap that runs a clear, and how the seat ends if it fails: cleared, if the fresh program took over first. */

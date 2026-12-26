@@ -1939,6 +1939,8 @@ stored model follow (`"via":"desktop"`, `"persistedInDesktop":true`). A launcher
 switch locally instead (`"via":"pipe"`, `"persistedInDesktop":false`); Desktop still shows and restores its
 stored model. A refusal ends the operation. A switch sent but not confirmed returns `"status":"uncertain"`
 and `"error":"UNCERTAIN"`. It may still take effect: seatd never repeats it through another session or path.
+That is also the answer while the switch waits for background commands or subagents of the running program, which it
+would end: the person is asked in Desktop, and `answer` can answer that question (`Wait` or `Switch now`).
 
 If Desktop started a fork at a rewind point, a switch or rollback resumes the fork once the running program
 has reported its new session ID. The replacement does not fork again or discard messages after the rewind.
@@ -1958,7 +1960,8 @@ one sent but not confirmed returns `"status":"uncertain"`.
 An ambiguous id answers nothing. `--answers` maps question text to answer text;
 `--annotations` maps question text to `{"notes":"…"}`. A prompt is pending until it is answered, here or in Desktop,
 the program cancels it, its turn ends, or the program is replaced; a prompt a subagent asked does not end with the
-turn. An answer is written only if its prompt is still pending at that moment. An answer that cannot be written within a few seconds is never written later and its prompt
+turn. The launcher's own question, whether a model switch or a clear may end what the program still runs, is
+answered the same way; denying it is `Wait`. An answer is written only if its prompt is still pending at that moment. An answer that cannot be written within a few seconds is never written later and its prompt
 stays pending, unless it fails with `"status":"uncertain"` and `"error":"UNCERTAIN"`: it was already being written and
 may still land, so a caller does not answer again blindly.
 

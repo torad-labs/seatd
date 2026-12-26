@@ -19,7 +19,7 @@ import type { DesktopMcpChannel } from "./pipe-desktop-control.service.ts";
 import { createFleetReport, type FleetReport } from "./pipe-fleet-report.service.ts";
 import { createModeWatch, launchModes, type ModeWatch } from "./pipe-mode-watch.service.ts";
 import { initialProgramOf } from "./pipe-model-switch.policy.ts";
-import type { ChildStartedOptions } from "./pipe-model-switch-swap.types.ts";
+import type { ChildStartedOptions, SwitchWork } from "./pipe-model-switch-swap.types.ts";
 import { createOpenTurnWatch, type OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import type { DecodedChildLine } from "./pipe-open-turn-output.service.ts";
 import { createQuestionTracker, type QuestionTracker } from "./pipe-questions.service.ts";
@@ -28,10 +28,11 @@ import type { PipeChild, PipeRunDeps, Registration } from "./pipe-run.types.ts";
 import { createStartFollow } from "./pipe-start-follow.service.ts";
 import { createStartGate } from "./pipe-start-gate.service.ts";
 import type { StartGate } from "./pipe-start-gate.types.ts";
-import { createLateStart, type LateStart } from "./pipe-start-late.service.ts";
-import { isFirstLaunch, notesSessionsOf } from "./pipe-start-launch.policy.ts";
+import { type LateStart, lateStartOf } from "./pipe-start-late.service.ts";
+import { notesSessionsOf } from "./pipe-start-launch.policy.ts";
 import type { JsonObject } from "./pipe-start-model.policy.ts";
 import { createStdoutRelay, type StdoutRelay, type SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
+import { createSwitchWork } from "./pipe-switch-work.service.ts";
 
 /*
  * What a Desktop pipe seat's launcher puts between its program and Claude Desktop: the stdout relay, the turn watch,
@@ -54,6 +55,7 @@ interface DesktopOutputFacade {
     readonly stdoutRelay: SwitchStdoutRelay;
     readonly modes: ModeWatch;
     readonly settings: AcceptedSettings;
+    readonly work: SwitchWork;
   };
 }
 
@@ -85,8 +87,9 @@ function buildDesktopFacade(input: {
   readonly fleet: FleetReport | undefined;
   readonly modes: ModeWatch;
   readonly settings: AcceptedSettings;
+  readonly work: SwitchWork;
 }): DesktopOutputFacade {
-  const { desktop, stdout, openTurn, calls, gate, questions, baseChildSeats, modes, settings } = input;
+  const { desktop, stdout, openTurn, calls, gate, questions, baseChildSeats, modes, settings, work } = input;
   return {
     childSeats: {
       ...baseChildSeats,
@@ -135,6 +138,7 @@ function buildDesktopFacade(input: {
       stdoutRelay: stdout,
       modes,
       settings,
+      work,
     },
   };
 }
@@ -181,25 +185,6 @@ function startGateOf(input: {
   });
 }
 
-/** What puts in place a model or effort asked of this session too late for its launch; none once it had a turn. */
-function lateStartOf(
-  deps: Pick<PipeRunDeps, "err" | "startRecords" | "now">,
-  launch: { readonly hostSession: string; readonly args: readonly string[]; readonly calls: DesktopCalls },
-): LateStart | undefined {
-  const { hostSession, args, calls } = launch;
-  if (deps.startRecords === undefined || !isFirstLaunch(args)) {
-    return undefined;
-  }
-  return createLateStart({
-    hostSession,
-    args,
-    store: deps.startRecords,
-    forward: calls.forward,
-    onError: deps.err,
-    now: deps.now ?? Date.now,
-  });
-}
-
 function modeWatchOn(
   launched: ReturnType<typeof launchModes>,
   stdout: StdoutRelay,
@@ -207,10 +192,20 @@ function modeWatchOn(
 ): ModeWatch {
   return createModeWatch(launched, {
     takeSaid: (): string | undefined => stdout.takeModeSaid(),
-    endSaid: (): void => stdout.endModeSaid(),
+    endSaid: (): void => stdout.endProgramSaid(),
     onAccepted: (line: string, answer: { accept(): void; refuse(): void }): void =>
       openTurn.onAccepted(line, answer),
   });
+}
+
+function fleetReportOf(
+  deps: Pick<PipeRunDeps, "err" | "programFacts" | "now" | "sleep">,
+  registration: Registration,
+): FleetReport | undefined {
+  if (deps.programFacts === undefined || registration.client?.hasCapability(FLEET_CAPABILITY) !== true) {
+    return undefined;
+  }
+  return createFleetReport(registration, deps.programFacts, deps);
 }
 
 function createDesktopOutputFacade(
@@ -224,17 +219,17 @@ function createDesktopOutputFacade(
   if (hostSession === undefined || desktop === undefined) {
     return undefined;
   }
-  let fleet: FleetReport | undefined;
-  if (deps.programFacts !== undefined && registration.client?.hasCapability(FLEET_CAPABILITY) === true) {
-    fleet = createFleetReport(registration, deps.programFacts, deps);
-  }
+  const { frames } = desktop;
+  const fleet = fleetReportOf(deps, registration);
+  const work = createSwitchWork(() => ({ stdout, questions, late }));
   const stdout = createStdoutRelay(desktop.write, {
     onLine: (line: string): void => openTurn.onChildLine(line),
     takeLine: (line: string): boolean => isToldLine(line) || gate.takeChildLine(line),
     onError: deps.err,
+    onWorkChanged: work.changed,
   });
   const openTurn = createOpenTurnWatch(stdout, {
-    frames: desktop.frames,
+    frames,
     onTurn: (isOpen: boolean): void => {
       fleet?.onTurn(isOpen);
       late?.onTurn(isOpen);
@@ -253,13 +248,8 @@ function createDesktopOutputFacade(
     onHeld: (): void => gate.onSettingsHeld(),
   });
   const gate = startGateOf({ deps, hostSession, args, calls, openTurn, modes, settings });
-  const late = lateStartOf(deps, { hostSession, args, calls });
-  const questions = createQuestionTracker({
-    bridge: desktop.startSession,
-    frames: desktop.frames,
-    stdout,
-    openTurn,
-  });
+  const late = lateStartOf(deps, { registration, hostSession, args, calls, stdout });
+  const questions = createQuestionTracker({ bridge: desktop.startSession, frames, stdout, openTurn });
   openTurn.attach(firstChild);
   const baseChildSeats = createChildSeatWatcher({
     source: createChildSeatSource(registration),
@@ -278,6 +268,7 @@ function createDesktopOutputFacade(
     fleet,
     modes,
     settings,
+    work,
   });
 }
 

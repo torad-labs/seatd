@@ -9,6 +9,7 @@ import type { FolderBinding } from "./pipe-permission-replay.policy.ts";
 import type { SwapResult } from "./pipe-relay.types.ts";
 import type { ChildExit, ModelSwitchDeps, PipeChild, Registration } from "./pipe-run.types.ts";
 import type { SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
+import type { ChangeQuestion, RunningNames } from "./pipe-switch-consent.policy.ts";
 
 /*
  * The state of a pipe seat whose program can be replaced (32-pipe-seats.md section 2.1), shared by the model switch
@@ -56,6 +57,7 @@ type SwitchOpenTurn = Pick<
   | "hasQueuedMessages"
   | "onceRead"
   | "waitUntilIdle"
+  | "waitUntilStill"
   | "payOwed"
   | "untilOutputRead"
   | "untilAnswersRead"
@@ -84,6 +86,30 @@ interface UnansweredSwitch extends AnswerWait {
   endIfDropped?: (() => void) | undefined;
 }
 
+/** What the running program runs beside its turns, which a replacement would end, and how the person is asked of it. */
+interface SwitchWork {
+  running(): RunningNames;
+  onChanged(listener: () => void): void;
+  /** Shows the question, tells the labels picked, and answers what withdraws it. */
+  ask(question: ChangeQuestion, onAnswer: (picked: readonly string[]) => void): () => void;
+  /** Whether nobody at this session picked the model `line` sets. */
+  isUnpicked(line: string): boolean;
+}
+
+/** A change that waits for the running program's work, or whose person agreed to end it. */
+interface SwitchConsent {
+  line: string;
+  readonly questionOf: ((running: RunningNames) => ChangeQuestion) | undefined;
+  /** The work the last question named, by its ids. */
+  named: ReadonlySet<string>;
+  /** `unanswered` once a Stop took the question away. */
+  answer: "now" | "wait" | "unanswered" | undefined;
+  /** Takes the open question back; absent while none is open. */
+  withdraw: (() => void) | undefined;
+  /** Let go once the change is to be decided again; absent while it is under way. */
+  held: PromiseWithResolvers<void> | undefined;
+}
+
 interface SwitchState {
   readonly deps: ModelSwitchDeps;
   readonly plan: PipeSpawnResult;
@@ -98,6 +124,10 @@ interface SwitchState {
   readonly initial: InitialProgram;
   switches: readonly PipeModelSwitch[];
   refreshSwitches?(): Promise<readonly PipeModelSwitch[] | undefined>;
+  /** The route Splice's map gives `model` now, asked when seatd cannot say which it has. */
+  mapRouteOf?(model: string): Promise<PipeModelSwitch | undefined>;
+  /** The model selection seatd could not be asked for: it is decided on the routes held then, however often. */
+  routesMissedBy?: string | undefined;
   readonly isStdoutRelayed: boolean;
   readonly isStartedOnTranslator: boolean;
   readonly finished: PromiseWithResolvers<ChildExit>;
@@ -129,6 +159,10 @@ interface SwitchState {
         readonly drain?: { boundary: Boundary; cancel(): void };
       }
     | undefined;
+  readonly work?: SwitchWork | undefined;
+  consent?: SwitchConsent | undefined;
+  /** Model selections a later one took the place of, answered already and still to leave the relay's hold. */
+  readonly passedOver: Set<string>;
   unanswered?: UnansweredSwitch | undefined;
 }
 
@@ -159,7 +193,9 @@ export type {
   OpeningLines,
   PreviousProgram,
   SwapRequest,
+  SwitchConsent,
   SwitchOpenTurn,
   SwitchState,
+  SwitchWork,
   UnansweredSwitch,
 };
