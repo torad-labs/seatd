@@ -10,6 +10,12 @@ import { Broker } from "./broker.sqlite.ts";
 import type { reactions } from "./reactions.sqlite.ts";
 import { captureStreamObservations } from "./stream-capture.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
+import {
+  acquireWorkspaceLockRow,
+  ensureWorkspaceLocksSchema,
+  releaseWorkspaceLockRow,
+  resetWorkspaceLockRow,
+} from "./workspace-locks.sqlite.ts";
 
 type Journal = ReturnType<typeof reactions>;
 
@@ -38,6 +44,7 @@ CREATE TABLE IF NOT EXISTS service_endpoints(
 );
 CREATE TABLE IF NOT EXISTS workspace_locks(
   environment_id TEXT PRIMARY KEY,
+  workspace_path TEXT NOT NULL DEFAULT '',
   run TEXT NOT NULL,
   cap_id TEXT NOT NULL,
   state TEXT NOT NULL
@@ -52,6 +59,7 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
     this.db = store.db;
     this.broker = new Broker(store.db);
     this.db.run(SCHEMA);
+    ensureWorkspaceLocksSchema(this.db);
   }
 
   read(run: string): Lifetime | undefined {
@@ -216,7 +224,9 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
     this.db.run("DELETE FROM service_tickets WHERE service_id=? AND run=?", [serviceId, run]);
   }
 
-  readServiceEndpoint(serviceId: string): { readonly key: string; readonly live: Live } | undefined {
+  readServiceEndpoint(
+    serviceId: string,
+  ): { readonly key: string; readonly live: Live; readonly endpointDigest?: string } | undefined {
     const row = this.db
       .query<{ record: string }, [string]>("SELECT record FROM service_endpoints WHERE service_id=?")
       .get(serviceId);
@@ -226,10 +236,10 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
     return JSON.parse(row.record);
   }
 
-  saveServiceEndpoint(serviceId: string, key: string, live: Live): void {
+  saveServiceEndpoint(serviceId: string, key: string, live: Live, endpointDigest?: string): void {
     this.db.run(
       "INSERT INTO service_endpoints VALUES(?,?) ON CONFLICT(service_id) DO UPDATE SET record=excluded.record",
-      [serviceId, JSON.stringify({ key, live })],
+      [serviceId, JSON.stringify({ key, live, ...(endpointDigest !== undefined && { endpointDigest }) })],
     );
   }
 
@@ -237,46 +247,16 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
     this.db.run("DELETE FROM service_endpoints WHERE service_id=?", [serviceId]);
   }
 
-  acquireWorkspaceLock(environmentId: string, run: string, capId: string): void {
-    this.db
-      .transaction(() => {
-        const existing = this.db
-          .query<{ run: string; capId: string; state: string }, [string]>(
-            "SELECT run, cap_id AS capId, state FROM workspace_locks WHERE environment_id=?",
-          )
-          .get(environmentId);
-        if (existing !== null) {
-          if (existing.state === "quarantined") {
-            throw new Error(`Exclusive workspace ${environmentId} is quarantined and requires reset`);
-          }
-          if (existing.run !== run || existing.capId !== capId) {
-            throw new Error(`Exclusive workspace ${environmentId} is already locked by run ${existing.run}`);
-          }
-          return;
-        }
-        this.db.run("INSERT INTO workspace_locks(environment_id, run, cap_id, state) VALUES(?,?,?,?)", [
-          environmentId,
-          run,
-          capId,
-          "locked",
-        ]);
-      })
-      .immediate();
+  acquireWorkspaceLock(environmentId: string, workspacePath: string, run: string, capId: string): void {
+    acquireWorkspaceLockRow(this.db, { environmentId, workspacePath, run, capId });
   }
 
   releaseWorkspaceLock(environmentId: string, run: string, isClean: boolean): void {
-    this.db
-      .transaction(() => {
-        if (isClean) {
-          this.db.run("DELETE FROM workspace_locks WHERE environment_id=? AND run=?", [environmentId, run]);
-        } else {
-          this.db.run("UPDATE workspace_locks SET state='quarantined' WHERE environment_id=? AND run=?", [
-            environmentId,
-            run,
-          ]);
-        }
-      })
-      .immediate();
+    releaseWorkspaceLockRow(this.db, environmentId, run, isClean);
+  }
+
+  resetWorkspaceLock(environmentId: string): boolean {
+    return resetWorkspaceLockRow(this.db, environmentId);
   }
 
   commitStreamBatch(
@@ -288,19 +268,21 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
       readonly subject: string;
       readonly at: number;
     },
-  ): void {
+  ): number {
     const { observations, cursorUpdate, journal, subject, at } = options;
     if (observations.length === 0 && cursorUpdate === undefined) {
-      return;
+      return 0;
     }
+    let stored = 0;
     this.db
       .transaction(() => {
-        captureStreamObservations(run, { observations, journal, subject, at });
-        if (cursorUpdate !== undefined) {
+        ({ stored } = captureStreamObservations(run, { observations, journal, subject, at }));
+        if (cursorUpdate !== undefined && (observations.length === 0 || stored > 0)) {
           this.saveStreamCursor(cursorUpdate);
         }
       })
       .immediate();
+    return stored;
   }
 }
 

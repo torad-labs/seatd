@@ -6,17 +6,17 @@ import { clusterChecker } from "./cluster-runtime.service.ts";
 import {
   type ClusterRuntimeContext,
   canonicalEnvironmentId,
-  serviceEndpointSpecFor,
+  retireServiceCap,
 } from "./cluster-service.service.ts";
 import { retireEndpoint, type Spec } from "./endpoint.adapter.ts";
+import { drainFinalizerStack } from "./finalizer-drain.service.ts";
 import { revokeIsolateScope } from "./isolate-endpoint.adapter.ts";
 import { releaseExclusiveLease } from "./lease-fence.adapter.ts";
 import type { CapabilityLive, Lifetime, Live } from "./lifetime.types.ts";
-import type { Cut, Journal } from "./reactions.policy.ts";
+import type { Cut, Journal, Receipt, Request } from "./reactions.policy.ts";
 import type { FinalizerRecord } from "./reactions.types.ts";
 import { pollDaemonStreamBatch } from "./stream-observer.adapter.ts";
 import { retireTerminalEndpoint } from "./terminal-endpoint.adapter.ts";
-import { digest } from "./values.policy.ts";
 
 const DEFAULT_CLEANUP_BUDGET_MS = 10_000;
 
@@ -43,8 +43,8 @@ function cleanupBudgetFor(row: Lifetime): number {
 
 /**
  * Drains `cut.finalizers` in strict LIFO order using a dedicated cleanup deadline
- * (independent of an expired run deadline). Refuses unknown actions and never marks
- * a failed finalizer as drained.
+ * (independent of an expired run deadline). Refuses unknown actions and accepts only
+ * known success outcomes.
  */
 async function drainClusterFinalizers(
   ctx: ClusterRuntimeContext,
@@ -54,59 +54,35 @@ async function drainClusterFinalizers(
   const { journal, primary } = options;
   const cleanupDeadline = Date.now() + cleanupBudgetFor(row);
   const checker = clusterChecker(ctx, row, primary, { deadlineOverride: cleanupDeadline });
-
-  async function drainTop(): Promise<void> {
-    const { revision, cut } = journal.read(row.run);
-    const draining = (cut.finalizers ?? []).filter((entry: FinalizerRecord) => entry.status === "draining");
-    const top = draining.at(-1);
-    if (top === undefined) {
-      return;
-    }
-    let actionName = top.action;
-    if (top.cap !== undefined && !top.action.startsWith(`${top.cap}.`)) {
-      actionName = `${top.cap}.${top.action}`;
-    }
-    const routed = resolveCapabilityAction(row.plan.caps ?? [], actionName);
-    if (routed === undefined) {
-      throw new Error(`Finalizer ${top.id} references unknown capability action ${actionName}`);
-    }
-    const payload = JSON.stringify({
-      subject: row.subject,
-      ...(top.arguments !== undefined && { arguments: top.arguments }),
-    });
-    const receipt = await checker.send({
-      run: row.run,
-      operation: JSON.stringify(["onExit", top.id, top.epoch]),
-      binding: primary.binding,
-      action: actionName,
-      payload,
-      fingerprint: digest([payload]),
-      inputVersion: 1,
-      family: top.action,
-    });
-    if (
-      receipt === undefined ||
-      receipt.outcome === "check.failed" ||
-      receipt.outcome === "check.unknown" ||
-      receipt.outcome === "terminal.failed" ||
-      receipt.outcome === "turn.failed"
-    ) {
-      throw new Error(`Finalizer ${top.id} (${actionName}) did not succeed`);
-    }
-    journal.commit(row.run, revision, { input: { kind: "drainFinalizer", id: top.id }, at: Date.now() });
-    return await drainTop();
-  }
-
-  await drainTop();
+  await drainFinalizerStack({
+    run: row.run,
+    subject: row.subject,
+    journal,
+    binding: primary.binding,
+    resolveAction(entry: FinalizerRecord): string {
+      let actionName = entry.action;
+      if (entry.cap !== undefined && !entry.action.startsWith(`${entry.cap}.`)) {
+        actionName = `${entry.cap}.${entry.action}`;
+      }
+      if (resolveCapabilityAction(row.plan.caps ?? [], actionName) === undefined) {
+        throw new Error(`Finalizer ${entry.id} references unknown capability action ${actionName}`);
+      }
+      return actionName;
+    },
+    send: (request: Request): Promise<Receipt | undefined> => checker.send(request),
+  });
 }
 
 async function pollClusterStreams(
   ctx: ClusterRuntimeContext,
   row: Lifetime,
   journal: ReturnType<typeof reactions>,
-): Promise<void> {
+): Promise<number> {
   const deadline = row.started + row.plan.objective.timeoutMs;
   const streams = (row.plan.caps ?? []).filter((cap) => cap.kind === "daemon-stream");
+  if (streams.length === 0) {
+    return 0;
+  }
   const batches = await Promise.all(
     streams.map((cap) =>
       pollDaemonStreamBatch(ctx.root, {
@@ -119,8 +95,9 @@ async function pollClusterStreams(
     ),
   );
   const now = Date.now();
+  let totalStored = 0;
   for (const batch of batches) {
-    ctx.rows.commitStreamBatch(row.run, {
+    totalStored += ctx.rows.commitStreamBatch(row.run, {
       observations: batch.observations,
       ...(batch.cursorUpdate !== undefined && { cursorUpdate: batch.cursorUpdate }),
       journal,
@@ -128,6 +105,7 @@ async function pollClusterStreams(
       at: now,
     });
   }
+  return totalStored;
 }
 
 async function retireManagedEndpoint(
@@ -155,21 +133,7 @@ async function retireOneCapability(
 ): Promise<void> {
   const { cap, isClean } = options;
   if (cap.kind === "service") {
-    ctx.servicePool.release(cap.id, row.run, cap.capacity);
-    const saved = ctx.rows.readServiceEndpoint(cap.id);
-    if (
-      ctx.servicePool.activeRuns(cap.id).length === 0 &&
-      cap.endpoint !== undefined &&
-      saved !== undefined
-    ) {
-      const cleanupDeadline = Date.now() + cap.endpoint.cleanupMs;
-      await retireEndpoint(
-        ctx.root,
-        serviceEndpointSpecFor(cap, { run: `service:${cap.id}`, key: saved.key, deadline: cleanupDeadline }),
-        ctx.signal,
-      );
-      ctx.rows.deleteServiceEndpoint(cap.id);
-    }
+    await retireServiceCap(ctx, row, cap);
     return;
   }
   if (cap.kind === "daemon-stream") {
@@ -200,6 +164,13 @@ async function retireOneCapability(
   }
   if (lease !== undefined && isClean && retireFailure === undefined) {
     await releaseExclusiveLease(ctx.root, lease, { shouldReset: true, isClean: true, limit: leaseLimit });
+  }
+  if (cap.mode === "exclusive") {
+    ctx.rows.releaseWorkspaceLock(
+      canonicalEnvironmentId(cap.endpoint.template.cwd),
+      row.run,
+      isClean && retireFailure === undefined,
+    );
   }
   if (retireFailure !== undefined) {
     throw retireFailure;
@@ -241,44 +212,44 @@ function advanceIsolateLive(
   broker: Broker,
   row: Lifetime,
   updatedLives: Record<string, CapabilityLive>,
-  maxEpoch: number,
+  nextEpoch: number,
 ): void {
   if (row.plan.endpoint?.confinement !== undefined) {
-    revokeIsolateScope(row.key, broker, maxEpoch - 1);
+    revokeIsolateScope(row.key, broker, nextEpoch - 1);
   }
   for (const cap of row.plan.caps ?? []) {
     if (cap.kind !== "service" && cap.kind !== "daemon-stream" && cap.endpoint.confinement) {
-      revokeIsolateScope(capLaunchKey(row.key, cap.id), broker, maxEpoch - 1);
+      revokeIsolateScope(capLaunchKey(row.key, cap.id), broker, nextEpoch - 1);
       const currentLive = updatedLives[cap.id];
       if (currentLive?.kind === "isolate") {
         updatedLives[cap.id] = {
           ...currentLive,
-          epoch: maxEpoch,
-          binding: { ...currentLive.binding, generation: maxEpoch },
+          epoch: nextEpoch,
         };
       }
     }
   }
 }
 
-/** Immediately revokes superseded K3 broker grants (<= maxEpoch - 1) and advances isolate epochs. */
+/** Immediately revokes superseded K3 broker grants (<= nextEpoch - 1) and advances isolate epochs.
+ * Sums replacements across all keyed scopes so superseding any scope always advances the epoch. */
 function fenceSupersededEpoch(
   broker: Broker,
   row: Lifetime,
   cut: Cut,
 ): { readonly epoch: number; readonly capLives: Lifetime["capLives"] } {
-  let maxEpoch = row.activeEpoch ?? 1;
+  let replacements = 0;
   for (const scopeState of Object.values(cut.keyedScopes ?? {})) {
-    if (scopeState.epoch > maxEpoch) {
-      maxEpoch = scopeState.epoch;
-    }
+    replacements += Math.max(0, scopeState.epoch - 1);
   }
-  if (maxEpoch <= (row.activeEpoch ?? 1)) {
-    return { epoch: maxEpoch, capLives: row.capLives };
+  const nextEpoch = 1 + replacements;
+  const priorEpoch = row.activeEpoch ?? 1;
+  if (nextEpoch <= priorEpoch) {
+    return { epoch: priorEpoch, capLives: row.capLives };
   }
   const updatedLives: Record<string, CapabilityLive> = { ...(row.capLives ?? {}) };
-  advanceIsolateLive(broker, row, updatedLives, maxEpoch);
-  return { epoch: maxEpoch, capLives: updatedLives };
+  advanceIsolateLive(broker, row, updatedLives, nextEpoch);
+  return { epoch: nextEpoch, capLives: updatedLives };
 }
 
 export { drainClusterFinalizers, fenceSupersededEpoch, pollClusterStreams, retireClusterCapabilities };

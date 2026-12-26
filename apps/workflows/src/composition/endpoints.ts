@@ -13,14 +13,19 @@ import { progress } from "../run/reactions.service.ts";
 import { ServicePool } from "../run/service-pool.service.ts";
 import { admit } from "./endpoint-admission.ts";
 import {
+  applyRunInput,
   clusterContext,
   currentRow,
   isMultiCap,
+  resetWorkspace,
   scheduleDeadline,
   settleRun,
+  startLeaseRenewals,
 } from "./endpoint-settlement.ts";
 import { driveSingle, guardedJournal } from "./endpoint-single.ts";
 import type { Command } from "./programs.ts";
+
+const STREAM_POLL_INTERVAL_MS = 100;
 
 interface Host {
   signal: AbortSignal;
@@ -46,6 +51,23 @@ function hasManagedCapabilities(plan: Command["plan"]): boolean {
   return plan?.endpoint !== undefined || (plan?.caps !== undefined && plan.caps.length > 0);
 }
 
+async function waitClusterFrontier(ctx: Context, row: Lifetime, signal: AbortSignal): Promise<boolean> {
+  const hasStreams = (row.plan.caps ?? []).some((cap) => cap.kind === "daemon-stream");
+  const runDeadline = row.started + row.plan.objective.timeoutMs;
+  if (!hasStreams) {
+    scheduleDeadline(ctx, row.run, runDeadline, (id) => wake(ctx, id));
+    return false;
+  }
+  const stored = await pollClusterStreams(clusterContext(ctx, signal), row, ctx.journal);
+  if (stored > 0) {
+    ctx.host.changed(row.run);
+    return true;
+  }
+  const nextPoll = Math.min(runDeadline, Date.now() + STREAM_POLL_INTERVAL_MS);
+  scheduleDeadline(ctx, row.run, nextPoll, (id) => wake(ctx, id));
+  return false;
+}
+
 async function advanceCluster(
   ctx: Context,
   row: Lifetime,
@@ -69,13 +91,15 @@ async function advanceCluster(
       primary,
     });
   }
-  if (cut.phase === "closed" || cut.phase === "waiting" || cut.phase === "choosing") {
-    if (cut.phase === "waiting") {
-      scheduleDeadline(ctx, run, row.started + row.plan.objective.timeoutMs, (id) => wake(ctx, id));
+  if (cut.phase === "closed" || cut.phase === "choosing") {
+    return;
+  }
+  if (cut.phase === "waiting") {
+    if (await waitClusterFrontier(ctx, activeRow, signal)) {
+      return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
     }
     return;
   }
-  await pollClusterStreams(clusterCtx, activeRow, ctx.journal);
   const checker = clusterChecker(clusterCtx, activeRow, primary);
   await progress(guardedJournal(ctx.journal, signal), run, { checker, now: Date.now });
   return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
@@ -104,15 +128,27 @@ function outcome(ctx: Context, row: Lifetime): unknown {
   return { cancelled: Boolean(row.cancelled), expired: !row.cancelled };
 }
 
-async function processLifetime(ctx: Context, row: Lifetime, signal: AbortSignal): Promise<unknown> {
+async function processLifetime(
+  ctx: Context,
+  row: Lifetime,
+  signal: AbortSignal,
+  options?: { readonly isBackground?: boolean },
+): Promise<unknown> {
   const { run: id, key, plan, started } = row;
   const deadline = started + plan.objective.timeoutMs;
   scheduleDeadline(ctx, id, deadline, (runId) => wake(ctx, runId));
+  const leaseTimer = startLeaseRenewals(ctx, id, deadline, signal);
+  const singleCtx = {
+    ...ctx,
+    scheduleWake(runId: string, due: number): void {
+      scheduleDeadline(ctx, runId, due, (target) => wake(ctx, target));
+    },
+  };
   try {
     if (isMultiCap(row)) {
       await driveCluster(ctx, row, signal);
     } else if (plan.endpoint) {
-      await driveSingle(ctx, { run: id, key, endpoint: plan.endpoint, deadline }, { row, signal });
+      await driveSingle(singleCtx, { run: id, key, endpoint: plan.endpoint, deadline }, { row, signal });
     } else {
       throw new Error("Missing endpoint declaration");
     }
@@ -123,9 +159,12 @@ async function processLifetime(ctx: Context, row: Lifetime, signal: AbortSignal)
       if (latest.live) {
         ctx.host.changed(id);
       }
-      throw error;
+      if (options?.isBackground !== true) {
+        throw error;
+      }
     }
   } finally {
+    clearInterval(leaseTimer);
     if (!ctx.host.signal.aborted) {
       await settleRun(ctx, row, deadline);
     }
@@ -133,7 +172,11 @@ async function processLifetime(ctx: Context, row: Lifetime, signal: AbortSignal)
   return outcome(ctx, currentRow(ctx, id));
 }
 
-function resume(ctx: Context, row: Lifetime): Promise<unknown> {
+function resume(
+  ctx: Context,
+  row: Lifetime,
+  options?: { readonly isBackground?: boolean },
+): Promise<unknown> {
   const prior = ctx.active.get(row.run);
   if (prior) {
     return prior.result;
@@ -143,7 +186,7 @@ function resume(ctx: Context, row: Lifetime): Promise<unknown> {
   }
   const stop = new AbortController();
   const signal = AbortSignal.any([ctx.host.signal, stop.signal]);
-  const result = processLifetime(ctx, row, signal).finally(() => ctx.active.delete(row.run));
+  const result = processLifetime(ctx, row, signal, options).finally(() => ctx.active.delete(row.run));
   ctx.active.set(row.run, { stop, result });
   return result;
 }
@@ -154,9 +197,12 @@ function wake(ctx: Context, id: string): void {
   }
   const row = ctx.rows.read(id);
   if (row && !row.settled) {
-    void resume(ctx, row).catch((error: unknown) => {
+    void resume(ctx, row, { isBackground: true }).catch((error: unknown) => {
       if (!ctx.host.signal.aborted) {
-        ctx.host.failed(error);
+        const latest = ctx.rows.read(id);
+        if (latest !== undefined && !latest.settled) {
+          ctx.rows.save({ ...latest, fault: String(error), settled: true });
+        }
       }
     });
   }
@@ -173,49 +219,12 @@ async function cancel(ctx: Context, row: Lifetime): Promise<unknown> {
   return result;
 }
 
-function applyRunInput(ctx: Context, row: Lifetime, command: Command): Lifetime {
-  const { id, action } = command;
-  if (command.observation) {
-    ctx.journal.capture(id, { input: { kind: "observe", fact: command.observation }, at: Date.now() });
-  }
-  if (action === "awakeable" && command.awakeable !== undefined) {
-    const token = command.awakeable.callbackToken ?? command.awakeable.awakeableId;
-    const { revision } = ctx.journal.read(id);
-    ctx.journal.commit(id, revision, {
-      input: { kind: "awake", token, payload: command.awakeable.payload },
-      at: Date.now(),
-    });
-    ctx.host.changed(id);
-    return row;
-  }
-  if (action === "keyed" && command.keyed !== undefined) {
-    const { revision } = ctx.journal.read(id);
-    ctx.journal.commit(id, revision, {
-      input: {
-        kind: "keyed",
-        scope: command.keyed.scope,
-        key: command.keyed.key,
-        event: command.keyed.event,
-        payload: command.keyed.payload,
-      },
-      at: Date.now(),
-    });
-    const { cut } = ctx.journal.read(id);
-    const fenced = fenceSupersededEpoch(ctx.rows.broker, row, cut);
-    let updated = row;
-    if (fenced.epoch !== (row.activeEpoch ?? 1)) {
-      updated = { ...row, activeEpoch: fenced.epoch, ...(fenced.capLives && { capLives: fenced.capLives }) };
-      ctx.rows.save(updated);
-    }
-    ctx.host.changed(id);
-    return updated;
-  }
-  return row;
-}
-
 function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
   ctx.host.signal.throwIfAborted();
   const { id, action } = command;
+  if (action === "resetWorkspace" && command.workspace !== undefined) {
+    return resetWorkspace(ctx, command.workspace);
+  }
   let row = ctx.rows.read(id);
   if (!(row || hasManagedCapabilities(command.plan))) {
     return;

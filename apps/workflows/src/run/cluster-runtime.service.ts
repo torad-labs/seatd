@@ -9,15 +9,17 @@ import {
 import {
   acquireLeaseIfExclusive,
   type ClusterRuntimeContext,
-  canonicalEnvironmentId,
+  canonicalWorkspace,
+  isolateLiveOf,
   openServiceCap,
   openTerminalWithLease,
   serviceCheckerFor,
 } from "./cluster-service.service.ts";
 import { endpointChecker, openEndpoint, retireEndpoint, type Spec } from "./endpoint.adapter.ts";
 import { isolateChecker } from "./isolate-endpoint.adapter.ts";
-import { assertEnvironmentAvailable, verifyAndRenewLease } from "./lease-fence.adapter.ts";
-import type { CapabilityLive, IsolateLive, LeaseFenceRecord, Lifetime, Live } from "./lifetime.types.ts";
+import { verifyAndRenewLease } from "./lease-fence.adapter.ts";
+import { assertEnvironmentAvailable } from "./lease-reset.adapter.ts";
+import type { CapabilityLive, LeaseFenceRecord, Lifetime, Live } from "./lifetime.types.ts";
 import type { Binding, Receipt, Request } from "./reactions.policy.ts";
 import type { Checker } from "./reactions.service.ts";
 import { terminalChecker } from "./terminal-endpoint.adapter.ts";
@@ -40,14 +42,8 @@ function primaryBindingOf(row: Lifetime, capLives: Readonly<Record<string, Capab
       entry.kind === "pipe-tool" || entry.kind === "pipe-agent" || entry.kind === "transform-wasm",
   );
   if (firstPipe !== undefined) {
-    return {
-      binding: firstPipe.binding,
-      source: firstPipe.source,
-      child: firstPipe.child,
-      attempt: firstPipe.attempt,
-      episode: firstPipe.episode,
-      seat: firstPipe.seat,
-    };
+    const { binding, source, child, attempt, episode, seat } = firstPipe;
+    return { binding, source, child, attempt, episode, seat };
   }
   const [first] = Object.values(capLives);
   const binding: Binding = first?.binding ?? {
@@ -73,53 +69,49 @@ async function openEndpointCap(
   deadline: number,
 ): Promise<{ readonly live: CapabilityLive; readonly lease?: LeaseFenceRecord }> {
   const existing = row.capLives?.[cap.id];
+  const workspace = canonicalWorkspace(cap.endpoint.template.cwd);
+  let acquiredLock = false;
   if (cap.mode === "exclusive") {
-    await assertEnvironmentAvailable(ctx.root, canonicalEnvironmentId(cap.endpoint.template.cwd), {
-      runId: deterministicUuidV4(["run", row.run]),
-      episodeId: deterministicUuidV4(["episode", row.run, cap.id]),
-      limit: { deadline, signal: ctx.signal },
-    });
+    ctx.rows.acquireWorkspaceLock(workspace.environmentId, workspace.workspacePath, row.run, cap.id);
+    acquiredLock = true;
   }
-  if (cap.kind === "terminal") {
-    return await openTerminalWithLease(ctx, row, cap, deadline);
-  }
-  if (cap.endpoint.confinement?.provider === "isolate") {
-    if (cap.mode === "exclusive") {
-      ctx.rows.acquireWorkspaceLock(canonicalEnvironmentId(cap.endpoint.template.cwd), row.run, cap.id);
-    }
-    const launchKey = capLaunchKey(row.key, cap.id);
-    const epoch = row.activeEpoch ?? 1;
-    const live: IsolateLive = {
-      kind: "isolate",
-      launchKey,
-      profile: cap.endpoint.confinement.profile,
-      epoch,
-      binding: {
-        launch: launchKey,
-        realm: { run: row.run, id: cap.id, revision: 1 },
-        child: cap.id,
-        generation: epoch,
-      },
-    };
-    return { live };
-  }
-  if (
-    existing !== undefined &&
-    (existing.kind === "pipe-tool" || existing.kind === "pipe-agent" || existing.kind === "transform-wasm")
-  ) {
-    const lease = await acquireLeaseIfExclusive(ctx, row, { cap, seat: existing.seat, deadline });
-    return { live: existing, ...(lease !== undefined && { lease }) };
-  }
-  const spec = endpointSpecFor(row, cap);
-  const opened = await openEndpoint(ctx.root, spec, ctx.signal);
-  const live: CapabilityLive = { ...opened, kind: cap.kind };
   try {
-    const lease = await acquireLeaseIfExclusive(ctx, row, { cap, seat: opened.seat, deadline });
-    return { live, ...(lease !== undefined && { lease }) };
+    if (cap.mode === "exclusive") {
+      await assertEnvironmentAvailable(ctx.root, workspace.environmentId, {
+        runId: deterministicUuidV4(["run", row.run]),
+        episodeId: deterministicUuidV4(["episode", row.run, cap.id]),
+        limit: { deadline, signal: ctx.signal },
+      });
+    }
+    if (cap.kind === "terminal") {
+      return await openTerminalWithLease(ctx, row, cap, deadline);
+    }
+    if (cap.endpoint.confinement?.provider === "isolate") {
+      return { live: isolateLiveOf(row, cap, cap.endpoint.confinement.profile) };
+    }
+    if (
+      existing !== undefined &&
+      (existing.kind === "pipe-tool" || existing.kind === "pipe-agent" || existing.kind === "transform-wasm")
+    ) {
+      const lease = await acquireLeaseIfExclusive(ctx, row, { cap, seat: existing.seat, deadline });
+      return { live: existing, ...(lease !== undefined && { lease }) };
+    }
+    const spec = endpointSpecFor(row, cap);
+    const opened = await openEndpoint(ctx.root, spec, ctx.signal);
+    const live: CapabilityLive = { ...opened, kind: cap.kind };
+    try {
+      const lease = await acquireLeaseIfExclusive(ctx, row, { cap, seat: opened.seat, deadline });
+      return { live, ...(lease !== undefined && { lease }) };
+    } catch (error) {
+      await retireEndpoint(ctx.root, spec, ctx.signal).catch((retireError: unknown) => {
+        throw new AggregateError([error, retireError], "Failed to acquire lease and roll back endpoint");
+      });
+      throw error;
+    }
   } catch (error) {
-    await retireEndpoint(ctx.root, spec, ctx.signal).catch((retireError: unknown) => {
-      throw new AggregateError([error, retireError], "Failed to acquire lease and roll back endpoint");
-    });
+    if (acquiredLock) {
+      ctx.rows.releaseWorkspaceLock(workspace.environmentId, row.run, true);
+    }
     throw error;
   }
 }
@@ -276,18 +268,18 @@ function clusterChecker(
         });
       }
       const reply = await checker.send({ ...request, binding });
-      if (reply === undefined) {
-        return undefined;
+      if (reply !== undefined) {
+        return projectContractReceipt(row, request, reply);
       }
-      return projectContractReceipt(row, request, reply);
+      return undefined;
     },
     async lookup(request: Request): Promise<Receipt | undefined> {
       const { checker, binding } = await resolveDriver(request);
       const reply = await checker.lookup({ ...request, binding });
-      if (reply === undefined) {
-        return undefined;
+      if (reply !== undefined) {
+        return projectContractReceipt(row, request, reply);
       }
-      return projectContractReceipt(row, request, reply);
+      return undefined;
     },
   };
 }

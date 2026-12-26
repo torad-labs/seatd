@@ -10,7 +10,7 @@ import {
 } from "../confinement.port.ts";
 import { BROKER_FD_VARIABLE } from "../scope-variables.ts";
 import { createDarwinBrokerPair, type DarwinBrokerPair } from "./broker-channel.adapter.ts";
-import { killDarwinDescendants } from "./process-tree.adapter.ts";
+import { trackDarwinProcessTree } from "./process-tree.adapter.ts";
 
 interface DarwinConfinementOptions {
   /** Override path to `sandbox-exec`; set to empty string to disable. */
@@ -18,6 +18,8 @@ interface DarwinConfinementOptions {
 }
 
 const DEFAULT_SANDBOX_EXEC = "/usr/bin/sandbox-exec";
+const DARWIN_PERL = "/usr/bin/perl";
+const SETPGID_EXEC = "use POSIX qw(setpgid); setpgid(0, 0); exec { $ARGV[0] } @ARGV or exit 127;";
 const DEFAULT_PATH = "/usr/local/bin:/usr/bin:/bin";
 const PREFLIGHT_TIMEOUT_MS = 5000;
 const UNSAFE_SBPL = /["\\\r\n\0]/u;
@@ -206,9 +208,15 @@ function launchDarwinConfined(binary: string, spec: ConfinementLaunchSpec): Conf
   if (shouldAttachBroker) {
     brokerPair = createDarwinBrokerPair();
   }
+  const hasOwnProcessGroup = existsSync(DARWIN_PERL);
+  const rawCmd = [binary, "-p", profile, ...spec.argv];
+  let launchCmd = rawCmd;
+  if (hasOwnProcessGroup) {
+    launchCmd = [DARWIN_PERL, "-e", SETPGID_EXEC, "--", ...rawCmd];
+  }
   let child: Bun.Subprocess<"ignore", "pipe", "pipe">;
   try {
-    child = spawnSandbox([binary, "-p", profile, ...spec.argv], {
+    child = spawnSandbox(launchCmd, {
       workspace,
       env,
       timeoutMs: spec.timeoutMs,
@@ -223,6 +231,7 @@ function launchDarwinConfined(binary: string, spec: ConfinementLaunchSpec): Conf
     throw error;
   }
   brokerPair?.closeChildFd();
+  const tracker = trackDarwinProcessTree(child.pid, { hasOwnProcessGroup });
   return {
     pid: child.pid,
     backend: "darwin-sandbox-exec",
@@ -231,14 +240,14 @@ function launchDarwinConfined(binary: string, spec: ConfinementLaunchSpec): Conf
     stderr: child.stderr,
     exited: child.exited.finally(() => {
       brokerPair?.channel.close();
-      killDarwinDescendants(child.pid);
+      tracker.killAll();
       if (hasOwnedScratch) {
         rmSync(scratchDir, { recursive: true, force: true });
       }
     }),
     kill(): void {
       brokerPair?.channel.close();
-      killDarwinDescendants(child.pid);
+      tracker.killAll();
       if (child.exitCode === null && child.signalCode === null) {
         child.kill("SIGKILL");
       }

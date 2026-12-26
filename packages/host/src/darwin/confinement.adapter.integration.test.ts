@@ -6,6 +6,7 @@ import { createDarwinConfinement } from "./confinement.adapter.ts";
 
 const CHILD_BROKER_FD = 3;
 const TIMEOUT_MS = 10_000;
+const BG_SETTLE_WAIT_MS = 450;
 const HOME_DIR_REQUIRED_RE = /homeDir is required/u;
 
 test("darwin confinement fails closed when sandbox-exec is unavailable", async () => {
@@ -112,6 +113,29 @@ async function runHardeningProbes(backend: ReturnType<typeof createDarwinConfine
   }
 }
 
+async function runBgChildProbe(): Promise<{ readonly exitCode: number; readonly hasMarker: boolean }> {
+  const root = mkdtempSync("/tmp/seatd-darwin-k3-bg-");
+  try {
+    const workspace = `${root}/workspace`;
+    const fakeHome = `${root}/home`;
+    mkdirSync(workspace, { recursive: true });
+    mkdirSync(fakeHome, { recursive: true });
+    const marker = `${workspace}/bg-survived.txt`;
+    const proc = await createDarwinConfinement().spawn({
+      argv: ["/bin/sh", "-c", `(sleep 0.25; touch ${marker}) & exit 0`],
+      workspace,
+      deniedPaths: [],
+      homeDir: fakeHome,
+      timeoutMs: TIMEOUT_MS,
+    });
+    const exitCode = await proc.exited;
+    await Bun.sleep(BG_SETTLE_WAIT_MS);
+    return { exitCode, hasMarker: await Bun.file(marker).exists() };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
 testsOn("darwin", () => {
   describe("darwin K3 confinement adapter", () => {
     confinementContract({
@@ -167,5 +191,13 @@ testsOn("darwin", () => {
       expect(result.turn2Code).toBe(0);
       expect(result.turn2Out).toBe("DENIED");
     });
+  });
+});
+
+testsOn("darwin", () => {
+  test("terminates background children when the confined process exits normally", async () => {
+    const result = await runBgChildProbe();
+    expect(result.exitCode).toBe(0);
+    expect(result.hasMarker).toBe(false);
   });
 });

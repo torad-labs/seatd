@@ -14,12 +14,15 @@ import { programWakes } from "../run/program-wakes.service.ts";
 import { Attachments, linkCommand } from "./attachments.ts";
 import { endpoints } from "./endpoints.ts";
 import { Groups } from "./groups.ts";
-import { type Command, execute, IDENTIFIER } from "./programs.ts";
+import { type Command, IDENTIFIER, runOrdinary } from "./programs.ts";
 
 function parse(payload: JsonObject): Command {
   const { action, id } = payload;
   if (action === "list" || action === "inventory") {
     return { action, id: "" };
+  }
+  if (action === "resetWorkspace" && typeof payload.workspace === "string" && payload.workspace.length > 0) {
+    return { action, id: "", workspace: payload.workspace };
   }
   if (typeof id !== "string" || !IDENTIFIER.test(id)) {
     throw new Error("invalid run id");
@@ -67,17 +70,8 @@ function admission(id: string, payload: JsonObject): Command {
   requireFit(plan);
   return { action: "run", id, plan, subject: payload.subject };
 }
-function follow(id: string, payload: JsonObject): Command {
+function parseAwakeableOrKeyed(id: string, payload: JsonObject): Command | undefined {
   const { action } = payload;
-  if (action === "observe" && isJsonObjectValue(payload.observation)) {
-    return { action, id, observation: JSON.parse(JSON.stringify(payload.observation)) };
-  }
-  if ((action === "answer" || action === "recover") && isJsonObjectValue(payload.receipt)) {
-    return { action, id, receipt: JSON.parse(JSON.stringify(payload.receipt)) };
-  }
-  if (action === "recover" && payload.receipt === undefined) {
-    return { action, id };
-  }
   if (
     action === "awakeable" &&
     typeof payload.awakeableId === "string" &&
@@ -110,6 +104,23 @@ function follow(id: string, payload: JsonObject): Command {
         payload: JSON.parse(JSON.stringify(payload.payload)),
       },
     };
+  }
+  return undefined;
+}
+function follow(id: string, payload: JsonObject): Command {
+  const { action } = payload;
+  if (action === "observe" && isJsonObjectValue(payload.observation)) {
+    return { action, id, observation: JSON.parse(JSON.stringify(payload.observation)) };
+  }
+  if ((action === "answer" || action === "recover") && isJsonObjectValue(payload.receipt)) {
+    return { action, id, receipt: JSON.parse(JSON.stringify(payload.receipt)) };
+  }
+  if (action === "recover" && payload.receipt === undefined) {
+    return { action, id };
+  }
+  const structured = parseAwakeableOrKeyed(id, payload);
+  if (structured !== undefined) {
+    return structured;
   }
   if (
     action === "withdraw" ||
@@ -231,24 +242,14 @@ function programHost(
   ensureFencedHost(store);
   const journal = reactions(store);
   using resources = new DisposableStack();
-  const changed = programWakes(journal, options.failed, { resources });
+  let wakeRun: ((id: string) => void) | undefined;
+  const changed = programWakes(journal, options.failed, {
+    resources,
+    onReady: (run: string): void => wakeRun?.(run),
+  });
   const lifetime = new AbortController();
   const managed = endpoints(store, root, { signal: lifetime.signal, changed, failed: options.failed });
-  async function ordinary(command: Command): Promise<unknown> {
-    if (command.action === "show" || command.action === "replay") {
-      changed(command.id);
-      return await execute(store, command);
-    }
-    const result = await execute(store, command);
-    if (command.id && command.action !== "archive") {
-      changed(command.id);
-      const { cut } = journal.read(command.id);
-      if (cut.phase === "closed") {
-        return { cut };
-      }
-    }
-    return result;
-  }
+  wakeRun = (run: string): void => managed.wake(run);
   const children = new Attachments(store, managed, { signal: lifetime.signal, failed: options.failed });
   children.restore();
   const groups = new Groups(store, managed, lifetime.signal);
@@ -267,11 +268,7 @@ function programHost(
     if (command.action === "cursors") {
       return journal.cursors(command.id);
     }
-    const endpoint = managed.submit(command);
-    if (endpoint !== undefined) {
-      return await endpoint;
-    }
-    return await ordinary(command);
+    return (await managed.submit(command)) ?? (await runOrdinary(store, journal, changed, command));
   }
   const sideCommand = auxiliary(store, managed);
   resources.use(

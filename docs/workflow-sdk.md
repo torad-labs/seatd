@@ -780,9 +780,10 @@ For a delayed report, set source to `annotation`, declare a distinct kind and gr
 `annotation.fields.NAME`. Use the same key for that report and its decision.
 A host annotation is an attestation by the host, not a credential passed by the program.
 
-```sh
-seatd workflow --root "$ROOT" allocations RUN meter 1 0 32 --role auditor
-```
+Use the Layer-2 `@seatd/signals` subscriber over the Layer-1 post-commit tap delta feed
+(`seatd workflow --root "$ROOT" deltas RUN meter 1 0 32 --role auditor` / `ack`) to compute
+signal mappings, label joins, and credit allocations in a subscriber-owned store outside
+`workflows.sqlite`.
 
 Pass the last `through` as the next offset. The response contains `head`, `through`,
 `changes`, `gaps` and `ready`. A catching-up page may advance the source frontier without

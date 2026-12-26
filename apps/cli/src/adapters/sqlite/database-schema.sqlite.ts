@@ -71,11 +71,16 @@ async function databaseSchemaAt(path: string, reservations?: SchemaReservations)
   }
 }
 
+type LegacyWorkflowsState =
+  | { readonly kind: "none" }
+  | { readonly kind: "active"; readonly runs: readonly string[] }
+  | { readonly kind: "unreadable"; readonly reason: string };
+
 /**
- * Returns active v1 workflow run IDs in an unfenced `workflows.sqlite` beside `seatd.db`,
- * or an empty array when absent, already fenced, or fully drained.
+ * Inspects an unfenced `workflows.sqlite` beside `seatd.db` for active v1 workflow runs.
+ * Reports `"unreadable"` if the file exists but cannot be opened or queried.
  */
-async function activeLegacyWorkflowsAt(workflowsPath: string): Promise<readonly string[]> {
+async function activeLegacyWorkflowsAt(workflowsPath: string): Promise<LegacyWorkflowsState> {
   let reader: Database | undefined;
   try {
     await Bun.file(workflowsPath).stat();
@@ -88,28 +93,36 @@ async function activeLegacyWorkflowsAt(workflowsPath: string): Promise<readonly 
         )
         .get() !== null;
     if (hasFence) {
-      return [];
+      return { kind: "none" };
     }
     const hasRuns =
       reader
         .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name='runs'")
         .get() !== null;
     if (!hasRuns) {
-      return [];
+      return { kind: "none" };
     }
-    return reader
+    const runs = reader
       .query<{ id: string }, []>("SELECT id FROM runs WHERE status = 'running' ORDER BY id")
       .all()
       .map((row) => row.id);
+    if (runs.length === 0) {
+      return { kind: "none" };
+    }
+    return { kind: "active", runs };
   } catch (error: unknown) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-      return [];
+      return { kind: "none" };
     }
-    return [];
+    let reason = String(error);
+    if (error instanceof Error) {
+      reason = error.message;
+    }
+    return { kind: "unreadable", reason };
   } finally {
     reader?.close();
   }
 }
 
-export type { DatabaseSchema };
+export type { DatabaseSchema, LegacyWorkflowsState };
 export { activeLegacyWorkflowsAt, databaseSchemaAt, SchemaReservations };

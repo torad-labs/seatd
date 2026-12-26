@@ -1,7 +1,8 @@
 import type { StreamObservation } from "../../run/stream-observer.adapter.ts";
 import type { reactions } from "./reactions.sqlite.ts";
 
-/** Capture daemon-stream observations into the run journal's waiting frontier. */
+/** Capture daemon-stream observations into the run journal's waiting frontier.
+ * Returns the number of observations actually stored into the journal. */
 function captureStreamObservations(
   run: string,
   options: {
@@ -10,15 +11,19 @@ function captureStreamObservations(
     readonly subject: string;
     readonly at: number;
   },
-): void {
+): { readonly stored: number } {
   const { observations, journal, subject, at } = options;
   const { cut } = journal.read(run);
   if (cut.phase !== "waiting" || cut.frontier === undefined) {
-    return;
+    return { stored: 0 };
   }
   const { ports } = cut.frontier;
+  const capturedPorts = new Set<string>();
+  let stored = 0;
   for (const obs of observations) {
-    const matched = ports.find((port) => port.producer === obs.capId || port.producer === obs.source);
+    const matched = ports.find(
+      (port) => !capturedPorts.has(port.id) && (port.producer === obs.capId || port.producer === obs.source),
+    );
     if (matched !== undefined) {
       let id = `stream:${obs.capId}:${obs.kind}`;
       let sequence: number | undefined;
@@ -44,8 +49,11 @@ function captureStreamObservations(
         },
         at,
       });
+      capturedPorts.add(matched.id);
+      stored += 1;
     }
   }
+  return { stored };
 }
 
 export { captureStreamObservations };

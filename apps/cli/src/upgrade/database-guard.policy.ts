@@ -28,10 +28,11 @@ type DatabaseState =
       readonly newest?: KnownDatabase;
     };
 
-/** Active legacy v1 workflows found in an unfenced `workflows.sqlite` beside `seatd.db`. */
+/** Active legacy v1 workflows (or an unreadable workflows store) beside `seatd.db`. */
 interface ActiveLegacyWorkflows {
   readonly path: string;
   readonly runs: readonly string[];
+  readonly unreadableReason?: string;
 }
 
 /** The database as read now, and its path, which the words about it name. */
@@ -70,6 +71,13 @@ function databaseRefusal(input: {
   readonly activeWorkflows?: ActiveLegacyWorkflows;
 }): DatabaseRefusal | undefined {
   const { database, version, path, activeWorkflows } = input;
+  if (activeWorkflows !== undefined && activeWorkflows.unreadableReason !== undefined) {
+    return {
+      code: "DATABASE_UNKNOWN",
+      reason: `${activeWorkflows.path} could not be read (${activeWorkflows.unreadableReason}), so active legacy workflows cannot be ruled out before upgrading to seatd ${version}`,
+      hint: "inspect permissions or locks on workflows.sqlite, snapshot with `seatd workflow drain-copy`, or start the upgraded daemon on a fresh root",
+    };
+  }
   if (activeWorkflows !== undefined && activeWorkflows.runs.length > 0) {
     return {
       code: "DATABASE_UNKNOWN",

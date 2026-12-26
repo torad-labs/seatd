@@ -14,6 +14,7 @@ import type {
   WorkflowProgramClient,
   WorkflowRecoverRequest,
   WorkflowReplayRequest,
+  WorkflowResetWorkspaceRequest,
   WorkflowRevokeRequest,
   WorkflowRunRequest,
   WorkflowSelectRequest,
@@ -107,7 +108,15 @@ function buildGovernanceMethods(
   call: CallFn,
 ): Pick<
   WorkflowProgramClient,
-  "menu" | "select" | "decisions" | "subscribe" | "annotate" | "revoke" | "awakeable" | "keyed"
+  | "menu"
+  | "select"
+  | "decisions"
+  | "subscribe"
+  | "annotate"
+  | "revoke"
+  | "awakeable"
+  | "keyed"
+  | "resetWorkspace"
 > {
   return {
     menu: (request: WorkflowMenuRequest, options?: WorkflowCallOptions): Promise<WorkflowJsonValue> =>
@@ -152,6 +161,10 @@ function buildGovernanceMethods(
         },
         options,
       ),
+    resetWorkspace: (
+      request: WorkflowResetWorkspaceRequest,
+      options?: WorkflowCallOptions,
+    ): Promise<WorkflowJsonValue> => call("resetWorkspace", { workspace: request.workspace }, options),
   };
 }
 

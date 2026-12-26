@@ -2259,94 +2259,51 @@ A run can also be started by something other than a person, for as long as its s
 
 Build and verify with `--spec FILE`. A local run takes `PLAN SUBJECT --id ID --spec FILE --program-root DIR` after `seatd workflow run`. For served execution replace `--program-root` with `--root` and use a coordinator in program mode. See [command forms](../wiki/Operations.md) and [the SDK](workflow-sdk.md) for receipts, batches, attachments, readers and policy choices.
 
-### Graph workflows
+### Program commands
 
 ```
-seatd workflow build FILE [-o PLAN]
-seatd workflow check PLAN
-seatd workflow test PLAN [CASE]
-seatd workflow replay PLAN CASE [NEW_PLAN]
-seatd workflow run PLAN [--id ID]
-seatd workflow show ID
-seatd workflow list
-seatd workflow resolve ID CASE ANSWER_JSON
-seatd workflow steer ID EFFECT TEXT
-seatd workflow cancel ID
-seatd workflow migrate ID PLAN --from DIGEST
+seatd workflow build FILE --spec SPEC [-o PLAN]
+seatd workflow check PLAN --spec SPEC
+seatd workflow run PLAN SUBJECT --id ID --spec SPEC [--root DIR | --program-root DIR]
+seatd workflow show ID [--root DIR | --program-root DIR]
+seatd workflow list [--root DIR | --program-root DIR]
+seatd workflow replay ID [--root DIR | --program-root DIR]
+seatd workflow cancel ID [--root DIR | --program-root DIR]
+seatd workflow inventory [--root DIR | --program-root DIR]
+seatd workflow drain-copy SOURCE --program-root DIR
 ```
 
 Start with `seatd help workflow` or `seatd workflow --help`. The singular `workflow` runs the **client**.
-The plural `seatd workflows` in a multi-call build runs the **coordinator**, as does `seatd-workflows`
+The plural `seatd workflows` in a multi-call build runs the **program host**, as does `seatd-workflows`
 without arguments. The multi-call client embeds the workflow applet; a standalone client uses the sibling `seatd-workflows client` from the same install. It inherits
 standard input, output and error, and `seatd` returns its exit status. Put `--remote DEST` **before**
 `workflow` to run on another machine; file names then refer to files on that machine.
 
-**Without a daemon.** Build a trusted workflow source file into a portable plan with the bundled
+**Without a daemon.** Build a trusted workflow source file into a portable `version: 2` plan with the bundled
 `@seatd/workflow` SDK. Build prints the plan on stdout unless `-o` names a file. Check verifies the plan
-without running project code. Test simulates an embedded case or a case file against recorded events;
-omit `CASE` to run all embedded cases. Replay compares recorded decisions, optionally against a replacement
-plan. It does not run external activities to fill missing receipts. Build, test, replay and live runs may execute project
-code as your user; use only trusted sources and plans.
+against its independent objective (`--spec`) without running project code. Replay verifies recorded decisions
+without re-running external endpoints. Build, replay and live runs may execute project code as your user; use
+only trusted sources and plans.
 
 ```sh
 seatd workflow build workflow.ts --spec spec.json -o plan.json
-seatd workflow check plan.json
+seatd workflow check plan.json --spec spec.json
 ```
 
-**Live runs.** Start the [coordinator](deployment.md#workflow-coordinator) beside the daemon first. It
-stores runs in `workflows.sqlite` and listens on `workflows.sock` in the same root. Use a run's ID to
-inspect it, answer an open intervention, cancel it or migrate it to another plan at a quiescent boundary.
-Supply the exact plan digest you inspected with `--from`; a concurrent migration invalidates it. The new
-plan says [how renamed steps and changed results are carried over](workflow-sdk.md#changing-the-plan-of-a-running-workflow).
-`steer` adds text to the turn a step is running, by the effect ID `show` gives. The step's `steers`
-must allow the role; the host may steer any step that has `steers`. A steer that comes after the turn has ended is refused.
+**Live runs.** Start `seatd workflows --root DIR` beside the daemon first. It stores runs in `workflows.sqlite`
+and listens on `workflows.sock` in the same root. Use `WorkflowProgramClient` (`@seatd/client/workflow-client`)
+or the CLI to admit runs, deliver `awakeable` callbacks, drive `keyed` scopes, answer `menu`/`select` policy
+choices, stream `deltas`/`ack` taps, reset quarantined exclusive workspaces (`resetWorkspace`), or cancel a run.
 Large requests and responses are split into ordered, bounded frames and put together again at the other end. A plan
-may be at most 1 MiB of JSON: `build`, `check`, `run`, `migrate` and the coordinator all refuse a larger one. A
-coordinator that was started before an upgrade may hang up on a plan over 256 KiB; restart it.
-For `resolve`, pass a JSON object as one argument, quoting it for your shell. The answer can give
-`outcome` and `output` explicitly, or an approval gate can take `'{"approved":true}'`.
+may be at most 1 MiB of JSON.
 
 Use `--root DIR` for an explicit root and `--role ROLE` to act with a role's credential. Only the host
-may run, migrate or cancel workflows. A seat may only inspect runs it participates in. Live commands
-print the result as JSON, not the general CLI envelope. The workflow client exits 1 on errors.
+may admit, awake, drive keyed scopes, reset workspaces, or cancel runs. Configured roles may answer
+policy choices (`menu`/`select`) and read authorized tap deltas (`deltas`/`ack`) subject to their granted role.
+Live commands print the result as JSON, not the general CLI envelope. The workflow client exits 1 on errors.
 
-Each of `show`'s `effects` carries its `state`, the `reason` it failed for and, while something keeps the coordinator
-from going on with it, that as its `fault`: `managed seat or session unavailable`, say, for a step whose session cannot
-start, or `session is still registered, not ready` for one that was launched and is not there yet. The coordinator
-keeps trying, and the `fault` goes once that works. With `--json` the output is the same.
-
-A host inspecting a managed run also sees open permission and question requests in each effect's
-`prompts`. Use the exact `prompt:…` ID as the case in `resolve`. A permission takes
-`{"decision":"allow"}` or `{"decision":"deny"}`; a question takes `{"answers":{...}}`, or
-`{"decision":"deny"}` to decline it. The coordinator
-stores that answer before sending it, and binds it to the originating action, generation, child,
-prompt and call. A definite refusal allows a corrected answer under a fresh action ID.
-An uncertain or accepted delivery does not. Neither a role nor the worker can answer a managed prompt through the coordinator.
-An expired workflow case stays visible for the host to reconcile.
-
-For [read-only observers and translator-enabled workers](workflow-sdk.md#observing-pipes),
-the host's `show` response includes `effects[].facts` in source sequence order. An observed
-prompt is evidence, not a pending `resolve` request. Cancelling a reader does not stop the pipe.
-
-```sh
-seatd workflow run plan.json --id demo
-seatd workflow list
-seatd workflow show demo
-```
-
-A finished run stays in `list` and `show` for 7 days. Then the coordinator removes it. A run with an
-isolated session stays, because it is the only record of where the session's `seatd-<id>` folder is. seatd never removes
-those folders: take what you want from them and delete them yourself. A run also stays while another run uses its
-journal. The ID of a removed run cannot be used again.
-
-A run with a step whose outcome is uncertain is never removed, and no command removes it either. These are runs that
-ended while a session that may have had its input, or an activity that is not `read`, was still under way:
-
-- a run that was cancelled or aborted;
-- one that took the first answer of an `any()` and gave up the other members, even though it ended well;
-- one whose `all()` or panel gave up its other members because one failed, was replaced or ran out of time.
-
-See [Pipes and workflows](pipes-and-workflows.md) for the plan model, gate receipts and replay.
+See [Operations](../wiki/Operations.md) and [Workflow SDK](workflow-sdk.md) for the unified Program v2 model,
+multi-capability clusters, receipts and replay.
 
 ## Maintenance
 
