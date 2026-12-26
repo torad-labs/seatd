@@ -5,6 +5,7 @@ import { buildWorkflow } from "@seatd/workflow/compiler";
 import type { WorkflowCase, WorkflowPlan } from "@seatd/workflow/plan";
 import { verifyPlan } from "@seatd/workflow/verify";
 import { publish } from "../adapters/host-files/workflow-files.adapter.ts";
+import type { Command } from "../composition/programs.ts";
 import { compareDecisions } from "../run/replay.service.ts";
 import { simulate } from "../run/simulation.service.ts";
 import { credential } from "./authority.adapter.ts";
@@ -145,6 +146,29 @@ function validateCommand(
   }
 }
 
+async function sendProgram(path: string, command: Command): Promise<unknown> {
+  const root = await rootOf(path);
+  const proof = await credential(root);
+  const objective = command.plan?.objective;
+  const response = await exchange(`${root}/workflows.sock`, { ...command, ...proof, objective });
+  if (!isJsonObjectValue(response) || response.ok !== true) {
+    if (isJsonObjectValue(response) && typeof response.message === "string") {
+      throw new Error(response.message);
+    }
+    throw new Error("Invalid program response");
+  }
+  return response.reply;
+}
+
+function served(words: string[], spec: string | undefined): boolean {
+  const [action = ""] = words;
+  return (
+    (action === "run" && spec !== undefined) ||
+    ["answer", "recover", "observe", "archive", "inventory"].includes(action) ||
+    (action === "replay" && words.length === 2)
+  );
+}
+
 async function client(argv: readonly string[]): Promise<unknown> {
   const args = [...argv];
   const path = flag(args, "--root");
@@ -162,16 +186,40 @@ async function client(argv: readonly string[]): Promise<unknown> {
   if (words.some((word) => word.startsWith("--"))) {
     throw new Error("unrecognized workflow option");
   }
-  if (programRoot !== undefined || spec !== undefined) {
-    if (path !== undefined || role !== undefined) {
-      throw new Error("Use a separate program root without legacy credentials");
-    }
-    return await programClient(words, { root: programRoot, spec, id, output });
+  if (programRoot !== undefined || spec !== undefined || served(words, spec)) {
+    return await routeProgram(words, { role, path, programRoot, spec, id, output });
   }
   if (["build", "check", "test", "replay"].includes(action)) {
     return local(words, output);
   }
   return await remote(words, { id, output, from, path, role });
+}
+interface Route {
+  role: string | undefined;
+  path: string | undefined;
+  programRoot: string | undefined;
+  spec: string | undefined;
+  id: string | undefined;
+  output: string | undefined;
+}
+async function routeProgram(words: string[], options: Route): Promise<unknown> {
+  const { role, path, programRoot: root, spec, id, output } = options;
+  if (role !== undefined || (root !== undefined && path !== undefined)) {
+    throw new Error("Use one program root without role credentials");
+  }
+  if (root === undefined && served(words, spec)) {
+    if (path === undefined) {
+      throw new Error("Expected --root for the workflow service");
+    }
+    return await programClient(words, {
+      root,
+      spec,
+      id,
+      output,
+      send: (command: Command) => sendProgram(path, command),
+    });
+  }
+  return await programClient(words, { root, spec, id, output });
 }
 async function remote(
   words: string[],

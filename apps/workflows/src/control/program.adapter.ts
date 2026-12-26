@@ -14,6 +14,7 @@ import { MAX_PLAN_BYTES, requireFit } from "./workflow-frames.policy.ts";
 
 interface Options {
   root: string | undefined;
+  send?(command: Command): Promise<unknown>;
   spec: string | undefined;
   id: string | undefined;
   output: string | undefined;
@@ -40,6 +41,13 @@ async function build(path: string, objective: CheckObjective): Promise<ReactionP
   return plan;
 }
 
+async function submit(options: Options, request: Command): Promise<unknown> {
+  if (options.send) {
+    return await options.send(request);
+  }
+  return await programs(required(options.root), request);
+}
+
 async function local(words: string[], options: Options): Promise<unknown> {
   const [action, file, fixture] = words;
   const objective = await json<CheckObjective>(options.spec);
@@ -57,7 +65,7 @@ async function local(words: string[], options: Options): Promise<unknown> {
     return { ok: true, subscriptions: plan.subscriptions, objective: plan.objective };
   }
   if (action === "run") {
-    return await programs(required(options.root), {
+    return await submit(options, {
       action,
       id: required(options.id),
       plan,
@@ -113,7 +121,7 @@ async function programClient(words: string[], options: Options): Promise<unknown
   ) {
     return await local(words, options);
   }
-  return await programs(required(options.root), await command(words));
+  return await submit(options, await command(words));
 }
 
 export { programClient };

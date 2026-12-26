@@ -4,6 +4,7 @@ import { verifyRoot } from "./adapters/host-files/workflow-files.adapter.ts";
 import { fenced } from "./adapters/sqlite/drain.sqlite.ts";
 import { WorkflowStore } from "./adapters/sqlite/workflows.sqlite.ts";
 import { acquire } from "./composition/platform.ts";
+import { programHost } from "./composition/program-host.ts";
 import { client, rootOf, USAGE } from "./control/client.adapter.ts";
 import { respond } from "./control/commands.service.ts";
 import { serve } from "./control/socket.adapter.ts";
@@ -16,24 +17,29 @@ async function serveWorkflows(root: string): Promise<void> {
   const lease = acquire(root);
   try {
     using store = new WorkflowStore(`${root}/workflows.sqlite`);
-    if (fenced(store.db)) {
-      throw new Error("This database belongs to the program writer; use workflow --program-root");
-    }
-    const coordinator = new Coordinator(store, root);
-    using _listener = serve(`${root}/workflows.sock`, (request, authenticated) =>
-      respond(coordinator, request, authenticated),
-    );
     const stop = Promise.withResolvers<void>();
     const finish = (): void => stop.resolve();
     process.on("SIGTERM", finish);
     process.on("SIGINT", finish);
     try {
-      coordinator.start(stop.reject);
-      await stop.promise;
+      if (fenced(store.db)) {
+        using _programs = programHost(store, root, { failed: stop.reject });
+        await stop.promise;
+        return;
+      }
+      const coordinator = new Coordinator(store, root);
+      using _listener = serve(`${root}/workflows.sock`, (request, authenticated) =>
+        respond(coordinator, request, authenticated),
+      );
+      try {
+        coordinator.start(stop.reject);
+        await stop.promise;
+      } finally {
+        await coordinator.stop();
+      }
     } finally {
       process.off("SIGTERM", finish);
       process.off("SIGINT", finish);
-      await coordinator.stop();
     }
   } finally {
     lease.release();

@@ -150,4 +150,4 @@ async function simulateProgram(plan: ReactionPlan, fixture: Fixture): Promise<Hi
 }
 
 export type { Command };
-export { programs, simulateProgram };
+export { execute, programs, simulateProgram };

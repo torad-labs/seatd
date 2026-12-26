@@ -61,8 +61,21 @@ Use a fresh private root for each rehearsal. Instead of `init`, use
 `drain-copy SOURCE_DIR --program-root DEST_DIR` on a disposable copy of a graph root.
 `inventory` lists blockers. `archive ID` reads historical graphs. No program can
 start until the original writer has drained and the new snapshot is clear. The
-graph service refuses the fenced root, and the program writer refuses legacy roots.
-Do not point a live service at the rehearsal directory.
+program writer refuses legacy roots. Never point a live service at a rehearsal directory.
+
+### Serving a program root
+
+On an isolated daemon root initialized as above, start `seatd-workflows --root DIR`.
+The coordinator takes the same writer lease as the offline client. A fenced database
+runs only the program host. A legacy database still runs the graph coordinator.
+The program host resumes pending reductions and arms persisted deadlines on startup.
+It never claims an operation without a recipient and never resends a previous claim.
+
+Use `--root DIR` in place of `--program-root DIR` for run, answer, recover, observe,
+list, show, cancel, replay, inventory and archive while the server holds the lease.
+The workflow socket checks the current daemon host credential on every command.
+The server verifies the plan against the submitted objective before admission.
+Use the offline form only with the server stopped.
 
 ## Single-check subscriptions
 
