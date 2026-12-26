@@ -9,7 +9,6 @@ import type { CodexAsked, CodexState } from "./codex.types.ts";
 import { declineApprovals } from "./codex-asks.service.ts";
 import { stopCommand } from "./codex-background.service.ts";
 import { unpromptedDecisionOf } from "./codex-permission.policy.ts";
-import { codexPhaseOf } from "./codex-send-now.service.ts";
 import { applyCodexPermissions } from "./codex-session-folders.service.ts";
 import { withdrawSentNow } from "./codex-stop.service.ts";
 import { stopStep } from "./codex-stop-step.service.ts";
@@ -38,8 +37,8 @@ function cancelQueuedCodexMessage(state: CodexState, { requestId, request }: Cod
     return;
   }
   const { inFlight } = state;
-  if (inFlight?.uuid === messageUuid && codexPhaseOf(state) === "codex-starting") {
-    // Codex is still being started for it, and Desktop was not told it started: nothing more is done with it.
+  if (inFlight?.uuid === messageUuid && inFlight.stage === "preparing") {
+    // Desktop was not told it started: nothing more is done with it.
     inFlight.stage = "withdrawn";
     state.deps.writeLine(withdrawnReplyOf(requestId, messageUuid));
     return;

@@ -5,6 +5,7 @@ import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts"
 import { notice, type RunningCommand, THREAD_ID } from "./_codex-restart-fake.ts";
 import {
   AGENT_ID,
+  AGENT_TURN,
   answer,
   BUILD,
   DESK,
@@ -37,7 +38,7 @@ import { gate } from "./_codex-send-now-world.ts";
 const A_WHILE_MS = 5;
 const NAMED_AS_LEFT = /make release.*is still running/u;
 const LEFT_ROW = `${THREAD_ID}/task-4242`;
-const AGENT_BUILD: RunningCommand = { ...BUILD, threadId: AGENT_ID };
+const AGENT_BUILD: RunningCommand = { ...BUILD, threadId: AGENT_ID, turnId: AGENT_TURN };
 
 /** Changes the connectors, answers the question about it with "Restart now", and waits until Codex was restarted. */
 async function restartNow(world: RestartWorld): Promise<void> {
@@ -163,7 +164,7 @@ test("a subagent's open approval goes with the Codex that asked, which is told n
   const world = await openRestartWorld();
   await leaveAgentWorking(world, "Rewrite the parser");
   const first = lastCodex(world);
-  const approval = { threadId: AGENT_ID, turnId: "agent-turn", itemId: "cmd-9", command: "rm -r build" };
+  const approval = { threadId: AGENT_ID, turnId: AGENT_TURN, itemId: "cmd-9", command: "rm -r build" };
   first.emit({ ...notice("item/commandExecution/requestApproval", approval), id: 71 });
   const cardOf = (): JsonRecord | undefined =>
     world.emitted.find((line) => JSON.stringify(recordField(line, "request") ?? {}).includes("rm -r build"));

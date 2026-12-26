@@ -40,6 +40,7 @@ function noteCommandStarted({ live, params, agent }: LiveLine, id: string): bool
   }
   live.commands.set(id, {
     threadId: agent ?? live.threadId,
+    turnId: stringField(params, "turnId"),
     terminal,
     command: stringField(step, "command") ?? "",
     task: undefined,
@@ -74,19 +75,21 @@ function noteAgentTurn(live: LiveCodex, threadId: string, turn: StartedTurn | un
 }
 
 /**
- * What ending Codex would end, each by an id of its own and as the person is told it: the subagents that work, and
- * the commands Codex has not said are over, those of a working subagent left out as part of its work.
+ * What ending Codex would end, each by an id of its own and as the person is told it: the turns subagents work in, and
+ * the commands Codex has not said are over, those of such a turn left out as part of its work. A subagent given more to
+ * do works in another turn, which is other work.
  */
 function runningWorkOf(live: LiveCodex): ReadonlyMap<string, string> {
-  const agents = [...live.agents].filter(([, { turn }]) => turn !== undefined);
-  const working = new Set(agents.map(([threadId]) => threadId));
+  const turns = new Map<string, string>();
+  for (const [threadId, { turn, task }] of live.agents) {
+    if (turn !== undefined) {
+      turns.set(`${threadId}/${turn.id}`, agentShownAs(task));
+    }
+  }
   const commands = [...live.commands].filter(
-    ([, { threadId, end }]) => end === undefined && !working.has(threadId),
+    ([, { threadId, turnId, end }]) => end === undefined && !turns.has(`${threadId}/${turnId}`),
   );
-  return new Map([
-    ...commands.map(([id, { command }]): [string, string] => [id, command]),
-    ...agents.map(([threadId, { task }]): [string, string] => [threadId, agentShownAs(task)]),
-  ]);
+  return new Map([...commands.map(([id, { command }]): [string, string] => [id, command]), ...turns]);
 }
 
 function agentShownAs(task: string | undefined): string {

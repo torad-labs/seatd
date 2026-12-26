@@ -11,13 +11,14 @@ import { isRestartChosen, restartAskOf } from "./codex-own-questions.policy.ts";
  * the same thread is opened in a new one (`ensureLiveCodex`), never while a turn runs. Codex lets only one process
  * have a thread, so the new one is opened once the old one is gone, and a command or a subagent the old one still runs
  * would end with it (`codex-restart-end.service.ts`). So with such work running the change waits for it to end, and the
- * person is asked whether to end it and restart now (`codex-own-questions.policy.ts`). "Restart now" is for the work the
- * question named: with other work running since, they are asked again. "Wait" is for the change they were asked about: a
- * later one asks again. What the session holds meanwhile says so: the server is `pending` in Connectors.
+ * person is asked whether to end it and restart now (`codex-own-questions.policy.ts`). "Restart now" is for the work
+ * the question named: with other work running since, a subagent's next task included, they are asked again. "Wait" is
+ * for the change they were asked about: a later one asks again. What the session holds meanwhile says so: the server is
+ * `pending` in Connectors.
  */
 
-function isAllNamed(running: ReadonlyMap<string, string>, named: ReadonlySet<string>): boolean {
-  return [...running.keys()].every((work) => named.has(work));
+function isAllNamed(running: ReadonlyMap<string, string>, named: ReadonlyMap<string, string>): boolean {
+  return [...running].every(([work, shownAs]) => named.get(work) === shownAs);
 }
 
 /** Whether Codex can be restarted, once no turn runs, for a change it is owed. */
@@ -29,7 +30,7 @@ function isRestartDue(state: CodexState): boolean {
   if (live === undefined) {
     return true;
   }
-  let agreed: ReadonlySet<string> = new Set();
+  let agreed: ReadonlyMap<string, string> = new Map();
   if (restartChoice?.answer === "restart") {
     agreed = restartChoice.named;
   }
@@ -92,20 +93,19 @@ function askToRestart(state: CodexState): void {
   if (running.size === 0) {
     return;
   }
-  const named = new Set(running.keys());
   const questionId = putToPerson(state, live, restartAskOf(running.values()), {
     request: undefined,
     agent: undefined,
     isOfTurn: false,
-    reply: (answer: JsonRecord | undefined): void => settleRestartQuestion(state, named, answer),
+    reply: (answer: JsonRecord | undefined): void => settleRestartQuestion(state, running, answer),
   });
-  state.restartQuestion = { questionId, named };
+  state.restartQuestion = { questionId, named: running };
 }
 
 /** Takes the person's answer about `named`. Only "Restart now" ends anything: any other answer leaves Codex be. */
 function settleRestartQuestion(
   state: CodexState,
-  named: ReadonlySet<string>,
+  named: ReadonlyMap<string, string>,
   given: JsonRecord | undefined,
 ): void {
   state.restartQuestion = undefined;

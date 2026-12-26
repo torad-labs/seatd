@@ -92,12 +92,16 @@ interface CorePayloads {
     owner: string;
     /** The subagent that asks, whose prompt may outlive the turn; absent for one of the turn's own. */
     agent?: string;
+    /** Asked while no turn ran, so it is over with none; absent for one of a turn's own. */
+    isBetweenTurns?: true;
     delegate?: string;
     capability?: string;
     tool?: string;
     title?: string;
     input?: Fields;
     callFingerprint?: string;
+    /** The answers it wants that are secret, by name: the program is given them, and no record is. */
+    secretAnswers?: string[];
   };
   promptSettled: PromptIdentity & {
     outcome: "answered" | "allowed" | "denied" | "withdrawn" | "lost";

@@ -87,6 +87,9 @@ such mark. A `usage` fact may name its `model`, the `limit` of what it measures 
 
 A `promptOpened` fact names the `agent` when a subagent asked. Such a prompt can stay open after its turn ended, since
 a background subagent goes on, so it neither keeps the turn open nor puts the turn's reply in doubt.
+So can one asked while no turn ran, as whether to restart `codex` is: it carries `isBetweenTurns`. `secretAnswers`
+names the answers the program asked for as secrets. The program is given them, and the journal and the action ledger
+keep `[secret]` in their place. A workflow's own run record keeps the answer it was told to give.
 
 A message is in one turn. A program that is lost before it did anything with it gives it back: `requeued`, also
 when it had `entered` or was `absorbed`, and its turn ends `requeued` too. The turn that runs it next answers it.

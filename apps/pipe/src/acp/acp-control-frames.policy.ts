@@ -101,6 +101,8 @@ function canUseToolRequest(
     readonly isRuleAsk?: boolean | undefined;
     /** The subagent whose call it is, which may go on after the turn. */
     readonly agentId?: string | undefined;
+    /** Asked while no turn runs, so the turns that come meanwhile leave it open. */
+    readonly isBetweenTurns?: true | undefined;
   } & CanUseToolMcpMetadata,
 ): JsonRecord {
   let reasonType: string | undefined;
@@ -127,6 +129,7 @@ function canUseToolRequest(
         ["input", options.card.input],
         ["tool_use_id", options.toolUseId],
         ["agent_id", options.agentId],
+        ["is_between_turns", options.isBetweenTurns],
         ["title", options.card.title],
         ["display_name", options.card.name],
         ["mcp_server", options.mcpServer],

@@ -9,7 +9,8 @@ type Close = Extract<CoreFact, { name: "promptSettled" }>;
 
 function opened(effect: Effect, fact: Open): void {
   const { prompts } = effect.proof;
-  const { prompt, native, call, kind, agent, callFingerprint, title, tool, input } = fact.payload;
+  const { prompt, native, call, kind, agent, isBetweenTurns, callFingerprint, title, tool, input } =
+    fact.payload;
   if (prompts.some((entry) => entry.prompt === prompt && entry.outcome === undefined)) {
     throw new Error("duplicate open prompt");
   }
@@ -22,6 +23,7 @@ function opened(effect: Effect, fact: Open): void {
     call,
     kind,
     ...(agent !== undefined && { agent }),
+    ...(isBetweenTurns !== undefined && { isBetweenTurns }),
     ...(callFingerprint !== undefined && { callFingerprint }),
     ...(title !== undefined && { title }),
     ...(tool !== undefined && { tool }),

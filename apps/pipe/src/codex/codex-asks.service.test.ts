@@ -105,6 +105,25 @@ test("a question left out is answered so, and declining them all answers none", 
   }
 });
 
+test("a note beside a choice reaches Codex as its own client sends one, apart from the choice", async () => {
+  const scene = await working();
+  ask(scene, "item/tool/requestUserInput", { isBlocking: true, questions: QUESTIONS });
+  const answers = { "Which database?": "SQLite", "Which name?": "web" };
+  const annotations = { "Which name?": { notes: "for now" } };
+  answer(scene, (await onlyAsk(scene)).id, { behavior: "allow", updatedInput: { answers, annotations } });
+  await waitUntil(() => scene.server.replies.length > 0, "Codex answered");
+  await close(scene);
+  expect(scene.server.replies).toEqual([
+    {
+      id: ASK_ID,
+      result: {
+        answers: { db: { answers: ["SQLite"] }, name: { answers: ["web", "user_note: for now"] } },
+      },
+    },
+  ]);
+  expect(drawnResultOf(scene, "ask-1")).toContain('"Which name?"="web; for now"');
+});
+
 test("a question in words or for a secret is asked in a form, and a secret is drawn nowhere", async () => {
   const scene = await working();
   ask(scene, "item/tool/requestUserInput", {

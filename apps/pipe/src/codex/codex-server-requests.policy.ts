@@ -1,8 +1,9 @@
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
 import { stringField, wireObject } from "../acp/acp-json.policy.ts";
-import { accessAskOf, elicitationAskOf, questionAskOf, stepApprovalOf } from "./codex-asks.policy.ts";
+import { accessAskOf, elicitationAskOf, stepApprovalOf } from "./codex-asks.policy.ts";
 import type { CodexAsk } from "./codex-asks.types.ts";
+import { questionAskOf } from "./codex-questions.policy.ts";
 
 /*
  * What the session does with each request `codex app-server` makes of it, by method. The methods are codex-cli
@@ -26,7 +27,7 @@ const SERVER_REQUESTS = [
 ] as const;
 type CodexServerRequest = (typeof SERVER_REQUESTS)[number];
 
-/** A request Codex makes: asked of the person on Desktop (`codex-asks.policy.ts`), or refused with why. */
+/** A request Codex makes: asked of the person on Desktop (`codex-asks.policy.ts`, `codex-questions.policy.ts`), or refused with why. */
 type RequestDecision =
   | { readonly kind: "ask"; askOf(params: JsonRecord): CodexAsk }
   | { readonly kind: "refuse"; readonly why: string };

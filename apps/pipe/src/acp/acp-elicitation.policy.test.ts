@@ -85,19 +85,31 @@ test("chunks >4 questions, deduplicates question texts, caps options at 4, and p
     {
       question: "Which layout leads?",
       answer: "Balanced three-way hero (Recommended); Keep hero compact",
+      said: ["Balanced three-way hero (Recommended)"],
+      note: "Keep hero compact",
     },
     {
       question: "Which qualities matter?",
       answer: "Fast, lean, and simple, Bold, rich, and visual, Custom polish",
+      said: ["Fast, lean, and simple", "Bold, rich, and visual", "Custom polish"],
+      note: undefined,
     },
-    { question: "Pick one of five", answer: "Five" },
-    { question: "Which layout leads? (2)", answer: "Custom fourth note" },
+    { question: "Pick one of five", answer: "Five", said: ["Five"], note: undefined },
+    {
+      question: "Which layout leads? (2)",
+      answer: "Custom fourth note",
+      said: ["Custom fourth note"],
+      note: undefined,
+    },
   ]);
   expect(formatAskUserQuestionResult(parsed.summaries)).toContain("Balanced three-way hero (Recommended)");
 
   // The visible label "1" belongs to the second choice, not the one whose internal id is "1".
   const last = parseElicitationBatchAnswer(secondBatch, { answers: { "Pick a number label": "1" } });
-  expect(last).toEqual({ isComplete: true, summaries: [{ question: "Pick a number label", answer: "1" }] });
+  expect(last).toEqual({
+    isComplete: true,
+    summaries: [{ question: "Pick a number label", answer: "1", said: ["1"], note: undefined }],
+  });
   expect(parseElicitationBatchAnswer(secondBatch, undefined).isComplete).toBe(false);
 });
 

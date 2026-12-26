@@ -1,13 +1,17 @@
 import { expect, test } from "bun:test";
 import { waitUntil } from "../acp/_acp-wait.ts";
+import { claudeStreamAdapter } from "../adapters-v2/claude-stream-adapter.service.ts";
+import { observe } from "../adapters-v2/pipe-adapter.contract.ts";
 import { THREAD_ID } from "./_codex-restart-fake.ts";
 import {
   AGENT_ID,
+  AGENT_TURN,
   answer,
   BUILD,
   DESK,
   endAgent,
   endCommand,
+  giveAgent,
   leaveAgentWorking,
   leaveCommandRunning,
   questionAfter,
@@ -27,8 +31,16 @@ import {
   endTurn,
   lastCodex,
   openRestartWorld,
+  type RestartWorld,
   runTurn,
 } from "./_codex-restart-world.ts";
+
+/** The turns Codex was asked to stop. */
+function stoppedTurns(world: RestartWorld): readonly unknown[] {
+  return world.started.flatMap(({ codex }) =>
+    codex.calls.filter(({ method }) => method === "turn/interrupt").map(({ params }) => params.turnId),
+  );
+}
 
 /*
  * A change to a Codex session's connectors while a command still runs, or a subagent still works, that restarting
@@ -130,7 +142,7 @@ test("a subagent still working after its turn is named in the question, and Code
   const question = await questionAfter(world);
   expect(JSON.stringify(question)).toContain("a subagent (Rewrite the parser)");
   // What it runs is its own work, which the question already names.
-  startCommand(world, { ...BUILD, threadId: AGENT_ID });
+  startCommand(world, { ...BUILD, threadId: AGENT_ID, turnId: AGENT_TURN });
   await runTurn(world, "Meanwhile");
   expect(world.started).toHaveLength(1);
   expect(questionsOf(world)).toHaveLength(1);
@@ -140,5 +152,95 @@ test("a subagent still working after its turn is named in the question, and Code
   await waitUntil(() => world.started.length === 2, "Codex restarted once the subagent was done");
   expect(wasWithdrawn(world, question)).toBe(true);
   expect((await runTurn(world, "Go on")).threadId).toBe(THREAD_ID);
+  await closeWorld(world);
+});
+
+test("Restart now never ends what a subagent was given to do after the question was asked", async () => {
+  const world = await openRestartWorld();
+  await leaveAgentWorking(world, "Rewrite the parser");
+  await ask(world, setServers({ desk: DESK }));
+  const first = await questionAfter(world);
+  await beginTurn(world, "Meanwhile");
+  endAgent(world);
+  giveAgent(world, "Deploy the release", "agent-turn-2");
+  await endTurn(world);
+  const second = await questionAfter(world, first);
+  expect(wasWithdrawn(world, first)).toBe(true);
+  expect(JSON.stringify(second)).toContain("a subagent (Deploy the release)");
+  answer(world, first, "Restart now");
+
+  // The same when it was chosen while the turn that gives it more to do still ran.
+  await beginTurn(world, "And then");
+  answer(world, second, "Restart now");
+  endAgent(world, "agent-turn-2");
+  giveAgent(world, "Publish the notes", "agent-turn-3");
+  await endTurn(world);
+  const third = await questionAfter(world, second);
+  expect(JSON.stringify(third)).toContain("a subagent (Publish the notes)");
+  expect(world.started).toHaveLength(1);
+  expect(stoppedTurns(world)).toEqual([]);
+
+  answer(world, third, "Restart now");
+  await waitUntil(() => world.started.length === 2, "Codex restarted");
+  expect(stoppedTurns(world)).toEqual(["agent-turn-3"]);
+  await closeWorld(world);
+});
+
+test("a command a subagent left running from an earlier turn is named beside what it does now", async () => {
+  const world = await openRestartWorld();
+  await leaveAgentWorking(world, "Rewrite the parser");
+  startCommand(world, { ...BUILD, threadId: AGENT_ID, turnId: AGENT_TURN });
+  await beginTurn(world, "Meanwhile");
+  endAgent(world);
+  giveAgent(world, "Deploy the release", "agent-turn-2");
+  await endTurn(world);
+  await ask(world, setServers({ desk: DESK }));
+  const question = JSON.stringify(await questionAfter(world));
+  expect(question).toContain("make release");
+  expect(question).toContain("a subagent (Deploy the release)");
+  await closeWorld(world);
+});
+
+test("a note beside the choice changes nothing of it: Restart now restarts, and Wait waits", async () => {
+  const world = await openRestartWorld();
+  await leaveCommandRunning(world);
+  await ask(world, setServers({ desk: DESK }));
+  const first = await questionAfter(world);
+  answer(world, first, { label: "Wait", notes: "Restart now" });
+  await runTurn(world, "Meanwhile");
+  expect(world.started).toHaveLength(1);
+
+  await ask(world, setServers({ desk: DESK, two: TWO }));
+  answer(world, await questionAfter(world, first), { label: "Restart now", notes: "go ahead" });
+  await waitUntil(() => world.started.length === 2, "Codex restarted");
+  expect(terminalsEnded(world)).toEqual(["4242"]);
+  await closeWorld(world);
+});
+
+test("a program that drives the session keeps the question through the turn that comes meanwhile, and answers it", async () => {
+  const world = await openRestartWorld();
+  await leaveCommandRunning(world);
+  await ask(world, setServers({ desk: DESK }));
+  await questionAfter(world);
+  await runTurn(world, "Meanwhile");
+  const adapter = claudeStreamAdapter("owner", "codex");
+  await adapter.driver.initialize(1);
+  const facts = await observe(adapter, world.emitted.map((line) => `${JSON.stringify(line)}\n`).join(""));
+  expect(facts.map(({ name }) => name)).not.toContain("promptSettled");
+  const prompt = facts.find(({ name }) => name === "promptOpened")?.payload;
+  const input = JSON.parse(JSON.stringify(prompt?.input));
+  const payload = {
+    native: prompt?.native,
+    call: prompt?.call,
+    prompt: prompt?.prompt,
+    answers: { [input.questions[0].question]: "Restart now" },
+  };
+  const action = { generation: 1, id: "answer", actor: "owner", name: "question", payload };
+  const answered = await adapter.driver.act(action);
+  expect(answered.outcome).toBe("accepted");
+  for (const line of answered.input) {
+    world.stdin.push(JSON.parse(line));
+  }
+  await waitUntil(() => world.started.length === 2, "Codex restarted");
   await closeWorld(world);
 });

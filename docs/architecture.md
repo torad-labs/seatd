@@ -432,8 +432,9 @@ interruptible turn.
 After the history, the next turn carries any stopped message, marked `[Request interrupted by
 user]` as Claude Code marks one, so Codex's conversation holds what Desktop shows. With nothing
 running Stop changes nothing. Until the stop a Send now owes is sent, which is once Codex names the
-turn, withdrawing the message it was pressed for takes it back. A message Codex is still being started for
-can be withdrawn too: it is never given to Codex, and the next one waiting is.
+turn, withdrawing the message it was pressed for takes it back. A message being prepared can be withdrawn too
+until Desktop is told it started, while Codex is started for it as while the one before is ended: it is never
+given to Codex, and the next one waiting is.
 
 Stopping one task ends that command's terminal and leaves the turn running, in the turn it runs in as
 after it (`codex-background.service.ts`); a second stop of it waits for the first and gets the same answer. The
@@ -461,7 +462,8 @@ restarted during a turn: the change is answered at once, `mcp_status` shows the 
 new Codex is opened only once the old one has gone, and a command left running, or a subagent
 still working, would end with it. Then the change waits for them to end, and the person is asked,
 as an `AskUserQuestion` that names them, whether to end them and restart now. "Restart now" ends
-only what the question named: if Codex runs something else by then, the person is asked again.
+only what the question named: if Codex runs something else by then, a subagent's next task included, the
+person is asked again.
 "Wait" holds for that change, and a later one asks again. Ending goes in rounds
 (`codex-restart-end.service.ts`): the working subagents are interrupted first, as each could start
 another command, then the commands are ended, and one that started meanwhile takes another round, up
@@ -501,11 +503,14 @@ approval of the exact call shown is accepted, answered to the Codex that asked. 
 edited input, so an edited approval is declined.
 
 Whatever Codex asks the person goes to Desktop, and `codex-asks.policy.ts` says how each kind is shown and how
-its answer reads to Codex. Leave for a command, a file change, more access or a connector's tool call follows
-the permission mode. A question from Codex or from a connector, and a connector's sign-in link, is put to the
+its answer reads to Codex (`codex-questions.policy.ts` for its own questions). Leave for a command, a file change,
+more access or a connector's tool call follows the permission mode, also once Desktop has closed its input, when only
+what still needs the person goes unanswered. A connector's call is shown with what it was given, since a subagent's
+after the turn is drawn nowhere else. A question from Codex or from a connector, and a connector's sign-in link, is put to the
 person in every mode, since no mode can answer it. Codex's choices are a question card; a question to be
-answered in words, one for a secret, or more questions than a card holds are a form, and what is typed there
-is written nowhere else. When Codex goes on without the answer, or the turn that asked ends, the question is taken
+answered in words, one for a secret, or more questions than a card holds are a form, and what is typed there is
+drawn nowhere. The form names the fields that hold a secret, and the journal and ledger of a driven seat keep
+`[secret]` in place of their answers. A note beside a choice reaches Codex apart from the choice. When Codex goes on without the answer, or the turn that asked ends, the question is taken
 back and a late answer does nothing. What a subagent asks names it (`agent_id`) and stays open when the session's
 turn ends or is stopped, since the subagent goes on; Codex says when it no longer waits. The session's own
 questions, whether to stop a turn and whether to restart Codex, are asked the same way

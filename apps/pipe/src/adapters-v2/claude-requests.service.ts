@@ -20,8 +20,8 @@ interface Card {
   /** A connector's own question, which is answered as an elicitation and not as a call. */
   isElicitation: boolean;
   id: string;
-  /** Asked by a subagent, which may go on after the turn that started it. */
-  isAgents: boolean;
+  /** Asked by the turn, and so over with it. A subagent may go on, and what is asked between turns waits. */
+  isTurns: boolean;
 }
 /** What the program asks: leave for a call, answers to its questions, or a connector's own question. */
 function askedOf(request: Fields): { readonly kind: string; readonly input: Fields } | undefined {
@@ -47,6 +47,8 @@ function promptDetailsOf(request: Fields): {
   readonly tool?: string;
   readonly title?: string;
   readonly callFingerprint: string;
+  readonly secretAnswers?: readonly unknown[];
+  readonly isBetweenTurns?: true;
 } {
   let tool: string | undefined;
   if (isName(request.tool_name)) {
@@ -75,6 +77,8 @@ function promptDetailsOf(request: Fields): {
     ...(tool !== undefined && { tool }),
     ...(title !== undefined && { title }),
     callFingerprint,
+    ...(request.is_between_turns === true && { isBetweenTurns: true }),
+    ...(Array.isArray(request.secret_fields) && { secretAnswers: request.secret_fields }),
   };
 }
 /** A person's message, as the program reads one. */
@@ -178,7 +182,7 @@ class ClaudeRequests {
       callFingerprint: details.callFingerprint,
       isElicitation: request.subtype === "elicitation",
       id: fact.id,
-      isAgents: details.agent !== undefined,
+      isTurns: details.agent === undefined && details.isBetweenTurns === undefined,
     });
     return [fact];
   }
@@ -203,10 +207,10 @@ class ClaudeRequests {
     }
     return [this.settle(card, { outcome })];
   }
-  /** The turn ended, and with it what it asked. What a subagent asked waits on, until it is answered or cancelled. */
+  /** The turn ended, and with it what it asked. Anything else waits on, until it is answered or cancelled. */
   endTurn(): AdapterFact[] {
     return [...this.cards.values()]
-      .filter((card) => !card.isAgents)
+      .filter((card) => card.isTurns)
       .flatMap((card) => this.withdraw(card, "withdrawn"));
   }
   /** The program is gone, and nothing it asked can be answered. */

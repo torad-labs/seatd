@@ -159,16 +159,17 @@ type QueuedCodexAction =
 
 /**
  * The person's message the queue is giving to Codex, from when it is taken off the queue until it is done with:
- * `preparing` while Codex is started for it, `turn` from when its own turn starts until
- * that turn ends, `after-turn` while the ended turn is recorded, `stopped` once the person stopped it while it was
- * prepared: it was answered cancelled then, and its own turn never starts; and `withdrawn` once the person took it back
- * while Codex was started for it: nothing more is said or kept of it. A Send now cannot stop a turn Codex has not
- * started yet, so a waiting message sent now owes a stop (`sentNowAhead`) until Codex says `turn/started` for the
- * message's own turn and the stop is sent; withdrawing the waiting message before that takes back what it owed.
+ * `preparing` while Codex is started for it, as while the one before is ended; `told` from when Desktop is told it
+ * started, after which it can no longer be withdrawn; `turn` from when its own turn starts until that turn ends,
+ * `after-turn` while the ended turn is recorded, `stopped` once the person stopped it while it was prepared: it was
+ * answered cancelled then, and its own turn never starts; and `withdrawn` once the person took it back before Desktop
+ * was told it started: nothing more is said or kept of it. A Send now cannot stop a turn Codex has not started yet, so
+ * a waiting message sent now owes a stop (`sentNowAhead`) until Codex says `turn/started` for the message's own turn
+ * and the stop is sent; withdrawing the waiting message before that takes back what it owed.
  */
 interface CodexInFlight {
   readonly uuid: string;
-  stage: "preparing" | "stopped" | "withdrawn" | "turn" | "after-turn";
+  stage: "preparing" | "told" | "stopped" | "withdrawn" | "turn" | "after-turn";
   readonly sentNowAhead: Set<string>;
 }
 
@@ -201,16 +202,16 @@ interface RestartWaiter {
   readonly answer: JsonRecord;
 }
 
-/** The open question whether to end what Codex runs to restart it now, and the running work it named. */
+/** The open question whether to end what Codex runs to restart it now, and the running work it named, as it named it. */
 interface RestartQuestion {
   readonly questionId: string;
-  readonly named: ReadonlySet<string>;
+  readonly named: ReadonlyMap<string, string>;
 }
 
 /** The person's answer, and what they answered about: "restart" ends only the work named, "wait" holds one change. */
 interface RestartChoice {
   readonly answer: "restart" | "wait";
-  readonly named: ReadonlySet<string>;
+  readonly named: ReadonlyMap<string, string>;
   readonly change: string;
 }
 
@@ -308,6 +309,7 @@ export type {
   CodexAsked,
   CodexClientMethod,
   CodexConnection,
+  CodexInFlight,
   CodexLineState,
   CodexRoster,
   CodexSessionDeps,

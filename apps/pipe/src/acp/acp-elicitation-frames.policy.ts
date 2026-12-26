@@ -11,6 +11,8 @@ interface Elicitation {
   readonly url: string | undefined;
   readonly elicitationId: string | undefined;
   readonly requestedSchema: JsonValue | undefined;
+  /** The fields whose answer is a secret, for whoever keeps a record of the session. */
+  readonly secretFields?: readonly string[] | undefined;
   /** The subagent whose connector asks, which may go on after the turn. */
   readonly agentId?: string | undefined;
 }
@@ -29,6 +31,7 @@ function elicitationRequest(requestId: string, elicitation: Elicitation): JsonRe
         ["url", elicitation.url],
         ["elicitation_id", elicitation.elicitationId],
         ["requested_schema", elicitation.requestedSchema],
+        ["secret_fields", elicitation.secretFields],
         ["agent_id", elicitation.agentId],
       ]),
     ],

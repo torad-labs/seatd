@@ -1,7 +1,7 @@
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { arrayField, recordField } from "../acp/acp-json.policy.ts";
-import { questionAskOf } from "./codex-asks.policy.ts";
 import type { CodexAsk } from "./codex-asks.types.ts";
+import { questionAskOf } from "./codex-questions.policy.ts";
 
 /*
  * The questions the session itself asks the person: whether to stop a whole turn for a step that stops only with it

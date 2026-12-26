@@ -53,22 +53,23 @@ function putToPerson(state: CodexLineState, live: LiveCodex, ask: CodexAsk, aske
     };
   }
   state.pendingAsks.set(questionId, pending);
-  state.deps.writeLine(
-    canUseToolRequest(questionId, { toolUseId: pending.toolUseId, card: shown.card, agentId: agent }),
-  );
+  const { toolUseId } = pending;
+  const shownAs = { toolUseId, card: shown.card, agentId: agent };
+  if (isOfTurn || agent !== undefined) {
+    state.deps.writeLine(canUseToolRequest(questionId, shownAs));
+  } else {
+    state.deps.writeLine(canUseToolRequest(questionId, { ...shownAs, isBetweenTurns: true }));
+  }
   return questionId;
 }
 
 /**
  * Asks the person `ask`, unless the permission mode answers approvals for them. A question is the person's in every
- * mode, as Claude Code's own `AskUserQuestion` is.
+ * mode, as Claude Code's own `AskUserQuestion` is. Once Desktop's input has closed nobody can answer, so what still
+ * needs the person goes unanswered.
  */
 function askPerson(state: CodexLineState, line: LiveLine, id: JsonValue, ask: CodexAsk): void {
   const { connection } = line.live;
-  if (state.isDesktopInputClosed) {
-    connection.respond(id, ask.unanswered);
-    return;
-  }
   const decision = unpromptedDecisionOf(state.permissionMode);
   if (ask.accepted !== undefined && decision !== undefined) {
     let reply = ask.unanswered;
@@ -76,6 +77,10 @@ function askPerson(state: CodexLineState, line: LiveLine, id: JsonValue, ask: Co
       reply = ask.accepted;
     }
     connection.respond(id, reply);
+    return;
+  }
+  if (state.isDesktopInputClosed) {
+    connection.respond(id, ask.unanswered);
     return;
   }
   putToPerson(state, line.live, ask, {

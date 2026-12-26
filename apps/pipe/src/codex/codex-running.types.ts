@@ -13,6 +13,8 @@ type TerminalEnd = "ended" | "refused" | "running" | "unseen";
 interface CodexCommand {
   /** The thread that runs it, the session's own or a subagent's: Codex finds a terminal only in its own thread. */
   readonly threadId: string;
+  /** The turn that runs it, which a subagent's command can outlive. */
+  readonly turnId: string | undefined;
   /** Codex's own number for the terminal it runs in, which is no process id. */
   readonly terminal: string;
   readonly command: string;

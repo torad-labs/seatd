@@ -113,6 +113,53 @@ test("leave for a connector's tool call is asked like any approval: only the mod
   expect(scene.server.replies).toEqual([{ id: ASK_ID, result: { action: "decline" } }]);
 });
 
+test("once Desktop's input has closed, only what needs the person goes without an answer", async () => {
+  for (const [mode, params, result] of [
+    ["bypassPermissions", TOOL_APPROVAL, { action: "accept" }],
+    ["bypassPermissions", FORM, { action: "cancel" }],
+    ["default", TOOL_APPROVAL, { action: "decline" }],
+  ] as const) {
+    const scene = await working(mode);
+    scene.world.stdin.end();
+    await Bun.sleep(1);
+    ask(scene, "mcpServer/elicitation/request", params);
+    await waitUntil(() => scene.server.replies.length > 0, "Codex answered");
+    await close(scene);
+    expect(askedOf(scene), mode).toEqual([]);
+    expect(scene.server.replies, mode).toEqual([{ id: ASK_ID, result }]);
+  }
+});
+
+test("leave for a subagent's connector call after the turn says what the call was given", async () => {
+  const scene = await working();
+  notifyFrom(scene.server, "turn/completed", { turn: { id: "turn-1", status: "completed" } });
+  await waitUntil(() => resultsOf(scene.world).length === 1, "turn over");
+  const given = Object.fromEntries([
+    ...Object.entries(TOOL_APPROVAL._meta),
+    [
+      "tool_params_display",
+      [
+        { name: "page", value: "Release notes", ...Object.fromEntries([["display_name", "Page"]]) },
+        { name: "options", value: { force: true }, ...Object.fromEntries([["display_name", "options"]]) },
+      ],
+    ],
+  ]);
+  const child = { threadId: "thread-child", turnId: "turn-child" };
+  const step = { id: "call-1", type: "mcpToolCall", server: "docs", tool: "delete_page" };
+  notifyFrom(scene.server, "item/started", { ...child, item: { ...step, status: "inProgress" } });
+  ask(scene, "mcpServer/elicitation/request", { ...TOOL_APPROVAL, ...child, _meta: given });
+  const { id, request } = await onlyAsk(scene);
+  // The turn is over, so the call itself is drawn nowhere.
+  expect(JSON.stringify(scene.world.emitted)).not.toContain("call-1");
+  expect(request.message).toBe(
+    'Allow docs to run tool "delete_page"?\n\nPage: Release notes\noptions: {"force":true}',
+  );
+  answer(scene, id, { action: "accept" });
+  await waitUntil(() => scene.server.replies.length > 0, "Codex answered");
+  await close(scene);
+  expect(scene.server.replies).toEqual([{ id: ASK_ID, result: { action: "accept" } }]);
+});
+
 test("a mode that declines approvals leaves a question open", async () => {
   const scene = await working();
   ask(scene, "mcpServer/elicitation/request", FORM);

@@ -55,7 +55,8 @@ Each owner socket connection exchanges one protocol-framed JSON request and repl
 objects work on the bridge. The receiver binds each grant to its sender. Permission answers additionally
 require the current generation, an open permission target and the displayed call fingerprint in the
 payload. A payload digest is SHA-256 over its UTF-8 JSON encoding. Object order and string whitespace
-are significant. The journal stores grant constraints and exact payloads, never bearer tokens.
+are significant. The journal stores grant constraints and exact payloads, never bearer tokens. An answer the
+prompt asked for as a secret is stored as `[secret]`.
 
 ## Transitions
 

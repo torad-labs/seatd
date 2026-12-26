@@ -12,17 +12,20 @@ import { beginTurn, endTurn, lastCodex, lastStarted, type RestartWorld } from ".
 const DESK = { type: "sdk", name: "desk" };
 const TWO = { type: "http", url: "http://127.0.0.1:9/mcp" };
 const AGENT_ID = "thread-agent";
+const AGENT_TURN = "agent-turn";
 const SERVER: RunningCommand = {
   id: "cmd-1",
   command: "npm run dev",
   processId: "4242",
   threadId: THREAD_ID,
+  turnId: "codex-1-turn-1",
 };
 const BUILD: RunningCommand = {
   id: "cmd-2",
   command: "make release",
   processId: "4343",
   threadId: THREAD_ID,
+  turnId: "codex-1-turn-1",
 };
 
 function setServers(servers: JsonRecord): JsonRecord {
@@ -55,16 +58,26 @@ function terminalsEnded(world: RestartWorld): readonly unknown[] {
   );
 }
 
-function answer(world: RestartWorld, question: JsonRecord, label: string): void {
+/** Answers the question with the choice `label`, or with a choice and a note the person wrote beside it. */
+function answer(
+  world: RestartWorld,
+  question: JsonRecord,
+  given: string | { readonly label: string; readonly notes: string },
+): void {
   const input = recordField(recordField(question, "request"), "input");
   const [first] = arrayField(input, "questions").filter(isJsonRecord);
-  const answers = { [stringField(first, "question") ?? ""]: label };
+  const asked = stringField(first, "question") ?? "";
+  let updatedInput: JsonRecord = { ...input, answers: { [asked]: given } };
+  if (typeof given !== "string") {
+    const { label, notes } = given;
+    updatedInput = { ...input, answers: { [asked]: label }, annotations: { [asked]: { notes } } };
+  }
   world.stdin.push({
     type: "control_response",
     response: {
       subtype: "success",
       ...wireObject([["request_id", question.request_id]]),
-      response: { behavior: "allow", updatedInput: { ...input, answers } },
+      response: { behavior: "allow", updatedInput },
     },
   });
 }
@@ -93,32 +106,39 @@ function endCommand(world: RestartWorld, command: RunningCommand = SERVER): void
 }
 
 /** Codex tells the subagent's turns as it does the session's, by the subagent's thread. */
-function endAgent(world: RestartWorld): void {
-  const turn = { id: "agent-turn", status: "completed" };
+function endAgent(world: RestartWorld, id = AGENT_TURN): void {
+  const turn = { id, status: "completed" };
   lastCodex(world).emit(notice("turn/completed", { threadId: AGENT_ID, turn }));
+}
+
+/** The session's turn gives the subagent `prompt` to do, in the subagent's turn `id`. */
+function giveAgent(world: RestartWorld, prompt: string, id = AGENT_TURN): void {
+  lastCodex(world).emit(notice("turn/started", { threadId: AGENT_ID, turn: { id } }));
+  const given = { id: `give-${id}`, type: "collabAgentToolCall", tool: "spawnAgent", status: "completed" };
+  lastCodex(world).emit(
+    notice("item/completed", {
+      threadId: THREAD_ID,
+      item: { ...given, prompt, receiverThreadIds: [AGENT_ID] },
+    }),
+  );
 }
 
 /** A turn that leaves a subagent working on `prompt`. */
 async function leaveAgentWorking(world: RestartWorld, prompt: string): Promise<void> {
   await beginTurn(world, "Delegate");
-  lastCodex(world).emit(notice("turn/started", { threadId: AGENT_ID, turn: { id: "agent-turn" } }));
-  const spawned = { id: "spawn-1", type: "collabAgentToolCall", tool: "spawnAgent", status: "completed" };
-  lastCodex(world).emit(
-    notice("item/completed", {
-      threadId: THREAD_ID,
-      item: { ...spawned, prompt, receiverThreadIds: [AGENT_ID] },
-    }),
-  );
+  giveAgent(world, prompt);
   await endTurn(world);
 }
 
 export {
   AGENT_ID,
+  AGENT_TURN,
   answer,
   BUILD,
   DESK,
   endAgent,
   endCommand,
+  giveAgent,
   leaveAgentWorking,
   leaveCommandRunning,
   questionAfter,

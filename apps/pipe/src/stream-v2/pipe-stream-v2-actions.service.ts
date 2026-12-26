@@ -6,7 +6,7 @@ import type { ActionReceipt, PipeAction } from "@seatd/protocol/pipe-actions.typ
 import type { PipeControlCommand, PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
 import { encodePipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2";
 import type { PipeActionFrameBody } from "@seatd/protocol/pipe-stream-v2.types";
-import { keptOnFailure } from "../actions-v2/action-ledger.port.ts";
+import { keptOnFailure, recordedAs } from "../actions-v2/action-ledger.port.ts";
 import { connectManagedActions } from "../actions-v2/managed-actions.service.ts";
 import type { Registration } from "../actions-v2/managed-launch.service.ts";
 import {
@@ -142,7 +142,7 @@ class StreamV2ManagedActions {
     return connectManagedActions(directory, {
       lease: pathLease,
       launches,
-      ledger,
+      ledger: recordedAs(ledger, (action) => driver.recorded(action)),
       driver,
       canPublish(action: PipeAction, generation: number): boolean {
         // Admission is durable. Reserve room for the entire NDJSON envelope before committing it.
@@ -160,7 +160,7 @@ class StreamV2ManagedActions {
         );
       },
       publish(receipt: ActionReceipt, admitted?: PipeAction): void {
-        record(options, receipt, admitted);
+        record(options, receipt, admitted && driver.recorded(admitted));
         driver.published(receipt);
       },
       fault(cause: unknown): void {

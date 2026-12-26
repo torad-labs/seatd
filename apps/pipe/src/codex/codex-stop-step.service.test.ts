@@ -85,6 +85,20 @@ test("the person who chooses to stop the turn stops the one that runs the step, 
   }
 });
 
+test("a note beside the choice to stop the turn still stops it", async () => {
+  const scene = await stepping(WAITING, OWN);
+  pressStop(scene, "stop-1");
+  const { id } = await onlyAsk(scene);
+  const annotations = { [STOP]: { notes: "it hangs" } };
+  answer(scene, id, {
+    behavior: "allow",
+    updatedInput: { answers: { [STOP]: "Stop the turn" }, annotations },
+  });
+  expect(await answerTo(scene, "stop-1")).toMatchObject({ response: { subtype: "success" } });
+  expect(interruptsOf(scene)).toEqual([OWN]);
+  await finish(scene, "interrupted");
+});
+
 test("a turn the person does not choose to stop goes on, and Stop can ask again", async () => {
   const scene = await stepping(WAITING, OWN);
   pressStop(scene, "stop-1");

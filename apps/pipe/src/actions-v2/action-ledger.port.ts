@@ -1,3 +1,4 @@
+import type { PipeAction } from "@seatd/protocol/pipe-actions.types";
 import type { Ledger } from "./action-ledger.machine.ts";
 
 // A writer commits against the revision it read. Losing the race must fail
@@ -37,5 +38,16 @@ function keptOnFailure<T>(journal: Journal<T>, failed: (error: Error) => void): 
   };
 }
 
+/** A ledger whose actions are written down as `recorded` gives them. Whoever commits keeps them whole. */
+function recordedAs(ledger: ActionLedger, recorded: (action: PipeAction) => PipeAction): ActionLedger {
+  return {
+    load: (): Snapshot<Ledger> | undefined => ledger.load(),
+    commit(revision: number, value: Ledger): void {
+      const rows = value.rows.map((row) => ({ ...row, action: recorded(row.action) }));
+      ledger.commit(revision, { ...value, rows });
+    },
+  };
+}
+
 export type { ActionLedger, Journal, Snapshot };
-export { keptOnFailure };
+export { keptOnFailure, recordedAs };

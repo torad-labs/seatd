@@ -15,12 +15,13 @@ import type { TerminalEnd } from "./codex-running.types.ts";
 
 const THREAD_ID = "thread-1";
 
-/** A command Codex runs, by its step, and the thread that runs it. */
+/** A command Codex runs, by its step, and the thread and turn that run it. */
 interface RunningCommand {
   readonly id: string;
   readonly command: string;
   readonly processId: string;
   readonly threadId: string;
+  readonly turnId: string;
 }
 
 interface StartedCodex {
@@ -170,8 +171,8 @@ function notice(method: string, params: JsonRecord): JsonRecord {
 }
 
 function commandNotice(method: string, command: RunningCommand, end: JsonRecord): JsonRecord {
-  const { threadId, ...step } = command;
-  return notice(method, { threadId, item: { ...step, type: "commandExecution", ...end } });
+  const { threadId, turnId, ...step } = command;
+  return notice(method, { threadId, turnId, item: { ...step, type: "commandExecution", ...end } });
 }
 
 export type { Lock, RestartFakes, RunningCommand, StartedCodex };
