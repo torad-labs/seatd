@@ -10,6 +10,8 @@ import type { ProcessFacts, Read } from "./process-facts.port.ts";
 const SCOPE_VARIABLE = "SEATD_SCOPE";
 /** The group that scope runs in, for a seat in a group. */
 const SCOPE_GROUP_VARIABLE = "SEATD_SCOPE_GROUP";
+/** The inherited socketpair descriptor number carrying the K3 capability broker channel. */
+const BROKER_FD_VARIABLE = "SEATD_BROKER_FD";
 const ISOLATED_SCOPE_VARIABLE = "PTY_SCOPE_ID";
 const SCOPE_VARIABLES: readonly string[] = [SCOPE_VARIABLE, SCOPE_GROUP_VARIABLE];
 /** Every variable that places a process in a scope. */
@@ -56,6 +58,7 @@ function launchVariablesOf(scope: string, group?: string): Readonly<Record<strin
 
 export type { Placement };
 export {
+  BROKER_FD_VARIABLE,
   ISOLATED_SCOPE_VARIABLE,
   launchVariablesOf,
   PLACEMENT_VARIABLES,

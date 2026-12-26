@@ -113,6 +113,11 @@ function linkContract(instance: WebAssembly.Instance): WebAssembly.Instance {
   return new WebAssembly.Instance(contract, { "": instance.exports });
 }
 
+/**
+ * Optional pure data-transform helper (`transform.wasm` / `wasm-v1`): 64 KiB single-page Core WebAssembly
+ * pure string function with zero WASI, filesystem, process, or network imports.
+ * Not a K3 OS process confinement boundary; use `confined-os.adapter.ts` for real K3 OS workloads.
+ */
 export function prepareGuest(pin: Pin): { transform(subject: string): string } {
   const bytes = pinnedBytes(pin);
   const compiled = new WebAssembly.Module(bytes);

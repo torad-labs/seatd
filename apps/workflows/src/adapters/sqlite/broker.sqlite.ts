@@ -2,6 +2,13 @@ import { type Endpoint, verifyReactions } from "@seatd/workflow/reactions";
 import type { Lifetime } from "../../run/lifetime.types.ts";
 import type { Admission, Cut, Receipt, Request } from "../../run/reactions.policy.ts";
 import { digest } from "../../run/values.policy.ts";
+import {
+  type BrokerArtifact,
+  type BrokerArtifactProposal,
+  type BrokerBinding,
+  type BrokerGrantStatus,
+  BrokerGrants,
+} from "./broker-grants.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 type Confinement = NonNullable<Endpoint["confinement"]>;
@@ -80,14 +87,16 @@ function checkDelivery(delivery: Delivery, expected: Request): void {
   }
 }
 
-/** A single-use grant. Only the claiming receiver can publish, even after a restart. */
+/** A single-use grant broker for pure wasm-v1 transforms and K3 OS-confined SEATD_BROKER_FD workloads. */
 class Broker {
   private readonly db: WorkflowStore["db"];
   private readonly issuer = crypto.randomUUID();
+  private readonly grants: BrokerGrants;
 
   constructor(db: WorkflowStore["db"]) {
     this.db = db;
     db.run(schema);
+    this.grants = new BrokerGrants(db, this.issuer);
   }
 
   private active(key: string): Lifetime {
@@ -232,6 +241,35 @@ class Broker {
 
   revoke(key: string): void {
     this.db.run("INSERT INTO broker_revocations VALUES (?) ON CONFLICT DO NOTHING", [key]);
+    this.grants.fireRevokeHooks(key);
+  }
+
+  onRevoke(launchKey: string, hook: () => void): () => void {
+    return this.grants.onRevoke(launchKey, hook);
+  }
+
+  registerGrant(binding: BrokerBinding): void {
+    this.grants.registerGrant(binding);
+  }
+
+  claimBound(binding: BrokerBinding): BrokerArtifact | undefined {
+    return this.grants.claimBound(binding);
+  }
+
+  completeBound(binding: BrokerBinding, proposal: BrokerArtifactProposal): BrokerArtifact {
+    return this.grants.completeBound(binding, proposal);
+  }
+
+  revokeGrant(launchKey: string): void {
+    this.revoke(launchKey);
+  }
+
+  boundArtifact(run: string, operationId?: string): BrokerArtifact | undefined {
+    return this.grants.boundArtifact(run, operationId);
+  }
+
+  boundStatus(launchKey: string): BrokerGrantStatus | undefined {
+    return this.grants.boundStatus(launchKey);
   }
 
   artifact(run: string): Artifact | undefined {
