@@ -1,5 +1,6 @@
 import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { fenceSupersededEpoch } from "../run/cluster-lifecycle.service.ts";
 import {
   endpointChecker,
   type Live,
@@ -10,6 +11,8 @@ import {
 import { isolateChecker, revokeIsolateScope } from "../run/isolate-endpoint.adapter.ts";
 import type { Cut, Journal } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
+import type { FinalizerRecord } from "../run/reactions.types.ts";
+import { digest } from "../run/values.policy.ts";
 
 const SEAT_LENGTH = 16;
 
@@ -41,16 +44,73 @@ async function checkerForSingle(
 ): Promise<Awaited<ReturnType<typeof endpointChecker>>> {
   if (spec.endpoint.confinement?.provider === "isolate") {
     const { profile } = spec.endpoint.confinement;
+    const epoch = ctx.rows.read(spec.run)?.activeEpoch ?? 1;
     return isolateChecker({
       root: ctx.root,
       broker: ctx.rows.broker,
       endpoint: spec.endpoint,
-      live: { kind: "isolate", launchKey: spec.key, profile, epoch: 1, binding: live.binding },
+      live: {
+        kind: "isolate",
+        launchKey: spec.key,
+        profile,
+        epoch,
+        binding: { ...live.binding, generation: epoch },
+      },
       deadline: spec.deadline,
       signal,
     });
   }
   return await endpointChecker(ctx.root, spec, live, signal);
+}
+
+async function drainSingleFinalizers(
+  ctx: SingleDriveContext,
+  row: Lifetime,
+  options: { readonly live: Live; readonly signal: AbortSignal },
+): Promise<void> {
+  const { plan } = row;
+  if (!plan.endpoint) {
+    return;
+  }
+  const { live, signal } = options;
+  const cleanupSpec: Spec = {
+    run: row.run,
+    key: row.key,
+    endpoint: plan.endpoint,
+    deadline: Date.now() + plan.endpoint.cleanupMs,
+  };
+  const journal = guardedJournal(ctx.journal, signal);
+
+  async function drainTop(): Promise<void> {
+    const { revision, cut } = journal.read(row.run);
+    const draining = (cut.finalizers ?? []).filter((entry: FinalizerRecord) => entry.status === "draining");
+    const top = draining.at(-1);
+    if (top === undefined) {
+      return;
+    }
+    const checker = await checkerForSingle(ctx, cleanupSpec, live, signal);
+    const payload = JSON.stringify({
+      subject: row.subject,
+      ...(top.arguments !== undefined && { arguments: top.arguments }),
+    });
+    const receipt = await checker.send({
+      run: row.run,
+      operation: JSON.stringify(["onExit", top.id, top.epoch]),
+      binding: live.binding,
+      action: top.action,
+      payload,
+      fingerprint: digest([payload]),
+      inputVersion: 1,
+      family: top.action,
+    });
+    if (receipt === undefined || receipt.outcome === "check.failed" || receipt.outcome === "check.unknown") {
+      throw new Error(`Finalizer ${top.id} (${top.action}) did not succeed`);
+    }
+    journal.commit(row.run, revision, { input: { kind: "drainFinalizer", id: top.id }, at: Date.now() });
+    return await drainTop();
+  }
+
+  await drainTop();
 }
 
 async function advanceSingle(
@@ -63,6 +123,19 @@ async function advanceSingle(
   const { run } = spec;
   ctx.host.changed(run);
   const { cut } = ctx.journal.read(run);
+  const existingRow = ctx.rows.read(run);
+  if (existingRow !== undefined) {
+    const fenced = fenceSupersededEpoch(ctx.rows.broker, existingRow, cut);
+    if (fenced.epoch !== (existingRow.activeEpoch ?? 1)) {
+      ctx.rows.save({ ...existingRow, activeEpoch: fenced.epoch });
+    }
+  }
+  if ((cut.finalizers ?? []).some((entry) => entry.status === "draining")) {
+    const row = ctx.rows.read(run);
+    if (row !== undefined) {
+      await drainSingleFinalizers(ctx, row, { live, signal });
+    }
+  }
   if (cut.phase === "closed" || cut.phase === "waiting" || cut.phase === "choosing") {
     return;
   }
@@ -119,10 +192,18 @@ async function settleSingle(
   ctx: SingleDriveContext,
   row: Lifetime,
   options: { readonly deadline: number; readonly signal: AbortSignal },
-): Promise<void> {
+): Promise<unknown> {
   const { run, key, plan } = row;
   if (!plan.endpoint) {
-    return;
+    return undefined;
+  }
+  let finalizerError: unknown;
+  if (row.live !== undefined) {
+    try {
+      await drainSingleFinalizers(ctx, row, { live: row.live, signal: options.signal });
+    } catch (error) {
+      finalizerError = error;
+    }
   }
   if (plan.endpoint.confinement) {
     revokeIsolateScope(key, ctx.rows.broker);
@@ -135,6 +216,7 @@ async function settleSingle(
       options.signal,
     );
   }
+  return finalizerError;
 }
 
 function isReadyToRetire(journal: Journal, deadline: number, row: Lifetime): boolean {

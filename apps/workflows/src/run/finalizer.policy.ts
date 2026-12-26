@@ -18,13 +18,18 @@ function activeScopeOf(cut: Cut): { readonly id?: string; readonly state?: Keyed
   return {};
 }
 
-function cancelScopeAwakeables(awakeables: Cut["awakeables"], scopeKey: string): Cut["awakeables"] {
+function cancelScopeAwakeables(
+  awakeables: Cut["awakeables"],
+  scopeKey: string,
+  scopeId?: string,
+): Cut["awakeables"] {
   if (!awakeables) {
     return undefined;
   }
   const cancelled: Record<string, AwakeableRecord> = {};
   for (const [token, record] of Object.entries(awakeables)) {
-    if (record.status === "pending" && record.scopeKey === scopeKey) {
+    const matchesScope = scopeId === undefined || record.scopeId === undefined || record.scopeId === scopeId;
+    if (record.status === "pending" && record.scopeKey === scopeKey && matchesScope) {
       cancelled[token] = { ...record, status: "cancelled" };
     } else {
       cancelled[token] = record;
@@ -51,6 +56,7 @@ function cancelAllAwakeables(awakeables: Cut["awakeables"]): Cut["awakeables"] {
 function drainFinalizers(
   finalizers: readonly FinalizerRecord[] | undefined,
   scopeKey?: string,
+  scopeId?: string,
 ): readonly FinalizerRecord[] | undefined {
   if (!finalizers || finalizers.length === 0) {
     return finalizers;
@@ -60,6 +66,9 @@ function drainFinalizers(
       return entry;
     }
     if (scopeKey !== undefined && entry.scopeKey !== scopeKey) {
+      return entry;
+    }
+    if (scopeId !== undefined && entry.scopeId !== undefined && entry.scopeId !== scopeId) {
       return entry;
     }
     return { ...entry, status: "draining" as const };
@@ -79,7 +88,7 @@ function pushFinalizers(
   if (!cleanups || cleanups.length === 0) {
     return cut;
   }
-  const { state: activeScope } = activeScopeOf(cut);
+  const { id: scopeId, state: activeScope } = activeScopeOf(cut);
   const prior = cut.finalizers ?? [];
   const added: FinalizerRecord[] = cleanups.map((cleanup, index) => {
     const args: Record<string, Fields[string]> = {};
@@ -97,6 +106,7 @@ function pushFinalizers(
       seq: options.seq,
       action: cleanup.action,
       ...(cleanup.cap !== undefined && { cap: cleanup.cap }),
+      ...(scopeId !== undefined && { scopeId }),
       ...(activeScope?.activeKey !== undefined && { scopeKey: activeScope.activeKey }),
       epoch: activeScope?.epoch ?? 1,
       ...(Object.keys(args).length > 0 && { arguments: args }),

@@ -188,7 +188,6 @@ export type {
   EndpointCapability,
   EndpointCatalog,
   EndpointTemplate,
-  FanoutScopeSpec,
   KeyedScopeSpec,
   MonitorRuntimeState,
   MonitorStateKind,

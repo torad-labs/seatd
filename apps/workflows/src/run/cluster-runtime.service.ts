@@ -1,6 +1,4 @@
 import type { Capability, EndpointCapability } from "@seatd/workflow/capabilities";
-import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
-import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import {
   capLaunchKey,
   deterministicUuidV4,
@@ -8,32 +6,31 @@ import {
   resolveCapabilityAction,
   startupOrder,
 } from "./cluster-order.policy.ts";
-import { endpointChecker, openEndpoint, type Spec } from "./endpoint.adapter.ts";
+import {
+  acquireLeaseIfExclusive,
+  type ClusterRuntimeContext,
+  canonicalEnvironmentId,
+  openServiceCap,
+  openTerminalWithLease,
+  serviceCheckerFor,
+} from "./cluster-service.service.ts";
+import { endpointChecker, openEndpoint, retireEndpoint, type Spec } from "./endpoint.adapter.ts";
 import { isolateChecker } from "./isolate-endpoint.adapter.ts";
-import { acquireExclusiveLease } from "./lease-fence.adapter.ts";
+import { assertEnvironmentAvailable, verifyAndRenewLease } from "./lease-fence.adapter.ts";
 import type { CapabilityLive, IsolateLive, LeaseFenceRecord, Lifetime, Live } from "./lifetime.types.ts";
 import type { Binding, Receipt, Request } from "./reactions.policy.ts";
 import type { Checker } from "./reactions.service.ts";
-import type { ServicePool } from "./service-pool.service.ts";
-import { openTerminalEndpoint, terminalChecker } from "./terminal-endpoint.adapter.ts";
+import { terminalChecker } from "./terminal-endpoint.adapter.ts";
 
 const SEAT_LENGTH = 16;
 const MIN_LEASE_TTL_MS = 1000;
 
-interface ClusterRuntimeContext {
-  readonly root: string;
-  readonly rows: Endpoints;
-  readonly broker: Broker;
-  readonly servicePool: ServicePool;
-  readonly signal: AbortSignal;
-}
-
-function endpointSpecFor(row: Lifetime, cap: EndpointCapability): Spec {
+function endpointSpecFor(row: Lifetime, cap: EndpointCapability, deadlineOverride?: number): Spec {
   return {
     run: row.run,
     key: capLaunchKey(row.key, cap.id),
     endpoint: cap.endpoint,
-    deadline: row.started + row.plan.objective.timeoutMs,
+    deadline: deadlineOverride ?? row.started + row.plan.objective.timeoutMs,
   };
 }
 
@@ -69,30 +66,6 @@ function primaryBindingOf(row: Lifetime, capLives: Readonly<Record<string, Capab
   };
 }
 
-async function acquireLeaseIfExclusive(
-  ctx: ClusterRuntimeContext,
-  row: Lifetime,
-  options: { readonly cap: EndpointCapability; readonly seat: string; readonly deadline: number },
-): Promise<LeaseFenceRecord | undefined> {
-  if (options.cap.mode !== "exclusive") {
-    return undefined;
-  }
-  const existing = row.leaseBindings?.[options.cap.id];
-  if (existing !== undefined) {
-    return existing;
-  }
-  const { id, endpoint } = options.cap;
-  const environmentId = deterministicUuidV4([id, endpoint.template.cwd, endpoint.template.id]);
-  return await acquireExclusiveLease(ctx.root, {
-    seat: options.seat,
-    runId: deterministicUuidV4(["run", row.run]),
-    episodeId: deterministicUuidV4(["episode", row.run, id]),
-    environmentId,
-    ttlMs: Math.max(MIN_LEASE_TTL_MS, options.deadline - Date.now()),
-    limit: { deadline: options.deadline, signal: ctx.signal },
-  });
-}
-
 async function openEndpointCap(
   ctx: ClusterRuntimeContext,
   row: Lifetime,
@@ -100,20 +73,20 @@ async function openEndpointCap(
   deadline: number,
 ): Promise<{ readonly live: CapabilityLive; readonly lease?: LeaseFenceRecord }> {
   const existing = row.capLives?.[cap.id];
+  if (cap.mode === "exclusive") {
+    await assertEnvironmentAvailable(ctx.root, canonicalEnvironmentId(cap.endpoint.template.cwd), {
+      runId: deterministicUuidV4(["run", row.run]),
+      episodeId: deterministicUuidV4(["episode", row.run, cap.id]),
+      limit: { deadline, signal: ctx.signal },
+    });
+  }
   if (cap.kind === "terminal") {
-    let existingTerm: Extract<CapabilityLive, { kind: "terminal" }> | undefined;
-    if (existing?.kind === "terminal") {
-      existingTerm = existing;
-    }
-    const live = await openTerminalEndpoint(
-      ctx.root,
-      { run: row.run, capId: cap.id, key: row.key, endpoint: cap.endpoint, deadline },
-      { signal: ctx.signal, ...(existingTerm !== undefined && { existing: existingTerm }) },
-    );
-    const lease = await acquireLeaseIfExclusive(ctx, row, { cap, seat: live.seat, deadline });
-    return { live, ...(lease !== undefined && { lease }) };
+    return await openTerminalWithLease(ctx, row, cap, deadline);
   }
   if (cap.endpoint.confinement?.provider === "isolate") {
+    if (cap.mode === "exclusive") {
+      ctx.rows.acquireWorkspaceLock(canonicalEnvironmentId(cap.endpoint.template.cwd), row.run, cap.id);
+    }
     const launchKey = capLaunchKey(row.key, cap.id);
     const epoch = row.activeEpoch ?? 1;
     const live: IsolateLive = {
@@ -134,12 +107,21 @@ async function openEndpointCap(
     existing !== undefined &&
     (existing.kind === "pipe-tool" || existing.kind === "pipe-agent" || existing.kind === "transform-wasm")
   ) {
-    return { live: existing };
+    const lease = await acquireLeaseIfExclusive(ctx, row, { cap, seat: existing.seat, deadline });
+    return { live: existing, ...(lease !== undefined && { lease }) };
   }
-  const opened = await openEndpoint(ctx.root, endpointSpecFor(row, cap), ctx.signal);
+  const spec = endpointSpecFor(row, cap);
+  const opened = await openEndpoint(ctx.root, spec, ctx.signal);
   const live: CapabilityLive = { ...opened, kind: cap.kind };
-  const lease = await acquireLeaseIfExclusive(ctx, row, { cap, seat: opened.seat, deadline });
-  return { live, ...(lease !== undefined && { lease }) };
+  try {
+    const lease = await acquireLeaseIfExclusive(ctx, row, { cap, seat: opened.seat, deadline });
+    return { live, ...(lease !== undefined && { lease }) };
+  } catch (error) {
+    await retireEndpoint(ctx.root, spec, ctx.signal).catch((retireError: unknown) => {
+      throw new AggregateError([error, retireError], "Failed to acquire lease and roll back endpoint");
+    });
+    throw error;
+  }
 }
 
 async function openOneCapability(
@@ -149,8 +131,7 @@ async function openOneCapability(
 ): Promise<{ readonly live: CapabilityLive; readonly lease?: LeaseFenceRecord }> {
   const deadline = row.started + row.plan.objective.timeoutMs;
   if (cap.kind === "service") {
-    const live = await ctx.servicePool.acquire(row.run, cap, { signal: ctx.signal, deadline });
-    return { live };
+    return await openServiceCap(ctx, row, cap, deadline);
   }
   if (cap.kind === "daemon-stream") {
     const saved = ctx.rows.readStreamCursor(row.run, cap.id);
@@ -212,11 +193,11 @@ async function checkerForCapability(
   ctx: ClusterRuntimeContext,
   row: Lifetime,
   cap: Capability,
-  capLive: CapabilityLive,
+  options: { readonly capLive: CapabilityLive; readonly deadline: number },
 ): Promise<Checker> {
-  const deadline = row.started + row.plan.objective.timeoutMs;
+  const { capLive, deadline } = options;
   if (cap.kind === "service" && capLive.kind === "service") {
-    return ctx.servicePool.checkerFor(cap, capLive, { run: row.run, signal: ctx.signal });
+    return await serviceCheckerFor(ctx, row, cap, { capLive, deadline });
   }
   if (cap.kind === "terminal" && capLive.kind === "terminal") {
     return terminalChecker(
@@ -240,19 +221,25 @@ async function checkerForCapability(
     cap.kind !== "daemon-stream" &&
     (capLive.kind === "pipe-tool" || capLive.kind === "pipe-agent" || capLive.kind === "transform-wasm")
   ) {
-    return await endpointChecker(ctx.root, endpointSpecFor(row, cap), capLive, ctx.signal);
+    return await endpointChecker(ctx.root, endpointSpecFor(row, cap, deadline), capLive, ctx.signal);
   }
   throw new Error(`Capability ${cap.id} (${cap.kind}) cannot execute actions`);
 }
 
-function clusterChecker(ctx: ClusterRuntimeContext, row: Lifetime, primary: Live): Checker {
+function clusterChecker(
+  ctx: ClusterRuntimeContext,
+  row: Lifetime,
+  primary: Live,
+  options?: { readonly deadlineOverride?: number },
+): Checker {
   const caps = row.plan.caps ?? [];
   const capLives = row.capLives ?? {};
   const cache = new Map<string, Checker>();
+  const effectiveDeadline = options?.deadlineOverride ?? row.started + row.plan.objective.timeoutMs;
 
   async function resolveDriver(
     request: Request,
-  ): Promise<{ readonly checker: Checker; readonly binding: Binding }> {
+  ): Promise<{ readonly capability: Capability; readonly checker: Checker; readonly binding: Binding }> {
     const routed = resolveCapabilityAction(caps, request.action);
     if (routed === undefined) {
       throw new Error(`No capability owns action ${request.action}`);
@@ -263,10 +250,13 @@ function clusterChecker(ctx: ClusterRuntimeContext, row: Lifetime, primary: Live
     }
     let checker = cache.get(routed.capability.id);
     if (checker === undefined) {
-      checker = await checkerForCapability(ctx, row, routed.capability, capLive);
+      checker = await checkerForCapability(ctx, row, routed.capability, {
+        capLive,
+        deadline: effectiveDeadline,
+      });
       cache.set(routed.capability.id, checker);
     }
-    return { checker, binding: capLive.binding };
+    return { capability: routed.capability, checker, binding: capLive.binding };
   }
 
   return {
@@ -277,7 +267,14 @@ function clusterChecker(ctx: ClusterRuntimeContext, row: Lifetime, primary: Live
       return primary.binding;
     },
     async send(request: Request): Promise<Receipt | undefined> {
-      const { checker, binding } = await resolveDriver(request);
+      const { capability, checker, binding } = await resolveDriver(request);
+      const lease = row.leaseBindings?.[capability.id];
+      if (lease !== undefined) {
+        await verifyAndRenewLease(ctx.root, lease, {
+          ttlMs: Math.max(MIN_LEASE_TTL_MS, effectiveDeadline - Date.now()),
+          limit: { deadline: effectiveDeadline, signal: ctx.signal },
+        });
+      }
       const reply = await checker.send({ ...request, binding });
       if (reply === undefined) {
         return undefined;
@@ -295,5 +292,4 @@ function clusterChecker(ctx: ClusterRuntimeContext, row: Lifetime, primary: Live
   };
 }
 
-export type { ClusterRuntimeContext };
 export { clusterChecker, openClusterCapabilities };

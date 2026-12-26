@@ -12,9 +12,11 @@ import type {
   BrokerBinding,
 } from "../adapters/sqlite/broker-grants.sqlite.ts";
 import { confinementBackend } from "../composition/platform.ts";
+import { readBoundedStream } from "./confined-stream.adapter.ts";
 
 const FRAME_OVERHEAD_BYTES = 16_384;
 const DEFAULT_MAX_ARTIFACT_BYTES = 262_144;
+const STREAM_DRAIN_AFTER_EXIT_MS = 100;
 
 interface ConfinedOsRunSpec {
   readonly binding: BrokerBinding;
@@ -55,7 +57,6 @@ interface RawRequest {
   readonly mediaType?: unknown;
   readonly path?: unknown;
 }
-
 function parseRequest(line: string): BrokerRequest {
   const parsed: unknown = JSON.parse(line);
   if (parsed === null || typeof parsed !== "object") {
@@ -78,15 +79,6 @@ function parseRequest(line: string): BrokerRequest {
     };
   }
   throw new Error(`Unsupported broker operation: ${String(op)}`);
-}
-
-async function readStreamText(stream: ReadableStream<Uint8Array>): Promise<string> {
-  const textDecoder = new TextDecoder("utf-8");
-  let output = "";
-  for await (const chunk of stream) {
-    output += textDecoder.decode(chunk, { stream: true });
-  }
-  return output + textDecoder.decode();
 }
 
 async function handleBrokerLine(
@@ -221,49 +213,59 @@ function attachBrokerSession(
     proc.kill();
     throw new Error(`Confinement backend did not attach ${BROKER_FD_VARIABLE}`);
   }
+  const activeChannel = channel;
   let committedArtifact: BrokerArtifact | undefined;
+  const streamStop = new AbortController();
+  const stdoutPromise = readBoundedStream(proc.stdout, streamStop.signal);
+  const stderrPromise = readBoundedStream(proc.stderr, streamStop.signal);
   const unregisterRevoke = broker.onRevoke(options.binding.launchKey, () => {
-    channel.close();
+    activeChannel.close();
     proc.kill();
+    streamStop.abort();
   });
-  const timer = setTimeout(() => {
-    broker.revokeGrant(options.binding.launchKey);
-  }, options.timeoutMs);
-  const brokerLoop = serveBrokerChannel(channel, broker, {
+  const timer = setTimeout(() => broker.revokeGrant(options.binding.launchKey), options.timeoutMs);
+  const brokerLoop = serveBrokerChannel(activeChannel, broker, {
     binding: options.binding,
     onArtifact(artifact: BrokerArtifact): void {
       committedArtifact = artifact;
     },
   });
-  const done = Promise.all([
-    proc.exited,
-    readStreamText(proc.stdout),
-    readStreamText(proc.stderr),
-    brokerLoop.catch((error: unknown): void => {
-      if (!channel.isClosed) {
-        throw error;
+  async function finish(): Promise<ConfinedOsRunResult> {
+    try {
+      const exitCode = await proc.exited;
+      const drainTimer = setTimeout(() => streamStop.abort(), STREAM_DRAIN_AFTER_EXIT_MS);
+      try {
+        const [stdout, stderr] = await Promise.all([
+          stdoutPromise,
+          stderrPromise,
+          brokerLoop.catch((error: unknown): void => {
+            if (!activeChannel.isClosed) {
+              throw error;
+            }
+          }),
+        ]);
+        return {
+          exitCode,
+          backend: proc.backend,
+          ...(committedArtifact !== undefined && { artifact: committedArtifact }),
+          stdout,
+          stderr,
+        };
+      } finally {
+        clearTimeout(drainTimer);
+        streamStop.abort();
       }
-    }),
-  ])
-    .then(
-      ([exitCode, stdout, stderr]): ConfinedOsRunResult => ({
-        exitCode,
-        backend: proc.backend,
-        ...(committedArtifact !== undefined && { artifact: committedArtifact }),
-        stdout,
-        stderr,
-      }),
-    )
-    .finally(() => {
+    } finally {
       clearTimeout(timer);
       unregisterRevoke();
-      channel.close();
-    });
+      activeChannel.close();
+    }
+  }
   return {
     pid: proc.pid,
     backend: proc.backend,
     launchKey: options.binding.launchKey,
-    done,
+    done: finish(),
     revoke(): void {
       broker.revokeGrant(options.binding.launchKey);
     },
@@ -286,18 +288,14 @@ async function startConfinedOs(broker: Broker, spec: ConfinedOsRunSpec): Promise
     throw new Error("Expired confined grant");
   }
   broker.registerGrant(spec.binding);
-  let timeoutMs = remainingMs;
-  if (spec.launch.timeoutMs !== undefined) {
-    timeoutMs = Math.min(spec.launch.timeoutMs, remainingMs);
-  }
+  const timeoutMs = Math.min(spec.launch.timeoutMs ?? remainingMs, remainingMs);
   const proc = await backend.spawn({ ...spec.launch, timeoutMs, shouldAttachBroker: true });
   return attachBrokerSession(proc, broker, { binding: spec.binding, timeoutMs });
 }
 
 /** Runs a K3 OS-confined workload to completion and returns its exit code, streams, and committed artifact. */
 async function runConfinedOs(broker: Broker, spec: ConfinedOsRunSpec): Promise<ConfinedOsRunResult> {
-  const session = await startConfinedOs(broker, spec);
-  return session.done;
+  return (await startConfinedOs(broker, spec)).done;
 }
 
 export type { ConfinedOsRunResult, ConfinedOsRunSpec, ConfinedOsSession };

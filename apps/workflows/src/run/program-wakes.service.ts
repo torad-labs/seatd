@@ -6,6 +6,16 @@ interface Pending extends Journal {
   unfinished(): string[];
 }
 
+function earliestDeadline(cut: Cut): number {
+  let earliest = cut.deadline;
+  for (const record of Object.values(cut.awakeables ?? {})) {
+    if (record.status === "pending" && record.deadline < earliest) {
+      earliest = record.deadline;
+    }
+  }
+  return earliest;
+}
+
 /** Advance committed local work only. Never claim an operation without its recipient. */
 function ready(cut: Cut, at: number): CommitOptions["input"] | undefined {
   if (cut.phase === "answered" || cut.phase === "pending") {
@@ -13,6 +23,12 @@ function ready(cut: Cut, at: number): CommitOptions["input"] | undefined {
   }
   if (cut.phase === "closed") {
     return;
+  }
+  if (
+    cut.phase === "waiting" &&
+    Object.values(cut.awakeables ?? {}).some((entry) => entry.status === "pending" && at >= entry.deadline)
+  ) {
+    return { kind: "expire" };
   }
   if (at >= cut.deadline) {
     if (cut.phase === "sent") {
@@ -35,7 +51,7 @@ function resume(journal: Journal, run: string): number | undefined {
     } else if (cut.phase === "closed") {
       return;
     } else {
-      return cut.deadline;
+      return earliestDeadline(cut);
     }
   }
 }

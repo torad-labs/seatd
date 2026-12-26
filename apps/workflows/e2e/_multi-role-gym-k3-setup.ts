@@ -49,7 +49,8 @@ function confinedBuilderScript(): string {
     "for (const [label, sockPath] of Object.entries(targets.sockets)) {",
     "  try { await Bun.connect({ unix: sockPath, socket: { data() {} } }); probes[label] = 'LEAKED'; } catch (e) { probes[label] = (e && e.code) || 'DENIED'; }",
     "}",
-    "const allDenied = Object.values(probes).every((status) => status !== 'LEAKED');",
+    "const validDenials = new Set(['ENOENT', 'EACCES', 'EPERM', 'ECONNREFUSED', 'ENOTDIR']);",
+    "const allDenied = Object.values(probes).every((status) => status !== 'LEAKED' && status !== 'EISDIR' && validDenials.has(status));",
     "writeFileSync(process.cwd() + '/gym-recipe.json', JSON.stringify({ probes, allDenied }));",
     "function rpc(msg) {",
     "  writeSync(fd, JSON.stringify(msg) + '\\n');",
@@ -71,24 +72,26 @@ function confinedBuilderScript(): string {
 }
 
 async function prepareGymK3Paths(root: string, home: string): Promise<GymK3Paths> {
+  const practiceWorkspace = `${home}/practice-ws`;
   const builderWorkspace = `${home}/builder-ws`;
   const sealedExaminerDir = `${home}/sealed-examiner`;
   const answerKeyPath = `${sealedExaminerDir}/answer-key.json`;
   const builderScript = `${builderWorkspace}/build-gym.ts`;
   const studentLedger = `${home}/student.jsonl`;
   const practiceLedger = `${home}/practice.jsonl`;
+  const trainerLedger = `${home}/trainer.jsonl`;
   const examinerLedger = `${home}/examiner.jsonl`;
-  Bun.spawnSync(["/bin/mkdir", "-p", builderWorkspace, sealedExaminerDir]);
+  Bun.spawnSync(["/bin/mkdir", "-p", practiceWorkspace, builderWorkspace, sealedExaminerDir]);
   await Promise.all([
     Bun.write(answerKeyPath, JSON.stringify(SEALED_ANSWER_KEY)),
     Bun.write(builderScript, confinedBuilderScript()),
     Bun.write(studentLedger, ""),
     Bun.write(practiceLedger, ""),
+    Bun.write(trainerLedger, ""),
     Bun.write(examinerLedger, ""),
   ]);
   const probeTargetsJson = JSON.stringify({
     files: {
-      seatdRoot: root,
       hostToken: `${root}/host.token`,
       workflowDb: `${root}/workflows.sqlite`,
       sealedAnswerKey: answerKeyPath,
@@ -98,6 +101,7 @@ async function prepareGymK3Paths(root: string, home: string): Promise<GymK3Paths
   return {
     root,
     home,
+    practiceWorkspace,
     builderWorkspace,
     builderScript,
     probeTargetsJson,
@@ -105,6 +109,7 @@ async function prepareGymK3Paths(root: string, home: string): Promise<GymK3Paths
     answerKeyPath,
     studentLedger,
     practiceLedger,
+    trainerLedger,
     examinerLedger,
   };
 }

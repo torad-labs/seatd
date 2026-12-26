@@ -134,6 +134,14 @@ interface WorkflowAwakeableRequest {
   readonly callbackToken?: string;
 }
 
+interface WorkflowKeyedRequest {
+  readonly id: string;
+  readonly scope: string;
+  readonly key: string;
+  readonly event: string;
+  readonly payload: WorkflowJsonObject;
+}
+
 interface WorkflowStreamDeltasRequest {
   readonly id: string;
   readonly subscriber: string;
@@ -175,6 +183,7 @@ interface WorkflowProgramClient {
   ack(request: WorkflowAckRequest, options?: WorkflowCallOptions): Promise<WorkflowJsonValue>;
   revoke(request: WorkflowRevokeRequest, options?: WorkflowCallOptions): Promise<WorkflowJsonValue>;
   awakeable(request: WorkflowAwakeableRequest, options?: WorkflowCallOptions): Promise<WorkflowJsonValue>;
+  keyed(request: WorkflowKeyedRequest, options?: WorkflowCallOptions): Promise<WorkflowJsonValue>;
 }
 
 export type {
@@ -195,6 +204,7 @@ export type {
   WorkflowJsonObject,
   WorkflowJsonPrimitive,
   WorkflowJsonValue,
+  WorkflowKeyedRequest,
   WorkflowMenuRequest,
   WorkflowObserveRequest,
   WorkflowProgramClient,

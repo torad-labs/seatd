@@ -45,6 +45,11 @@ type StreamObservation =
       readonly reason: string;
     };
 
+interface StreamPollBatch {
+  readonly observations: readonly StreamObservation[];
+  readonly cursorUpdate?: StreamCursorRecord;
+}
+
 interface ObserveStreamOptions {
   readonly run: string;
   readonly capability: StreamCapability;
@@ -52,6 +57,8 @@ interface ObserveStreamOptions {
   readonly limit: Limit;
   readonly rootPid?: number;
   readonly maxEvents?: number;
+  /** When false, returns `cursorUpdate` for atomic commit with journal observations instead of saving immediately. */
+  readonly shouldAutoSaveCursor?: boolean;
 }
 
 function processPayloadOf(entry: ToldProcess): JsonObject {
@@ -84,13 +91,43 @@ function makeGap(
   return { kind: "gap", capId: capability.id, source: capability.source, fromCursor, toCursor, reason };
 }
 
-async function pollProcessEvents(
-  root: string,
-  options: ObserveStreamOptions,
-): Promise<readonly StreamObservation[]> {
+function collectProcessObservations(
+  capability: StreamCapability,
+  saved: StreamCursorRecord | undefined,
+  reply: { readonly watch: string; readonly next: number; readonly events: readonly ToldProcess[] },
+  observations: StreamObservation[],
+): StreamCursorRecord {
+  const { watch, next, events } = reply;
+  if (saved?.watch !== undefined && saved.watch !== watch) {
+    observations.push(
+      makeGap(capability, saved.cursor, next, "daemon restarted or process-events watch reset"),
+    );
+  }
+  let baseCursor = 0;
+  if (saved !== undefined && saved.watch === watch) {
+    baseCursor = saved.cursor;
+  }
+  let offset = 0;
+  for (const entry of events) {
+    offset += 1;
+    observations.push({
+      kind: "event",
+      capId: capability.id,
+      source: capability.source,
+      cursor: baseCursor + offset,
+      eventKind: entry.kind,
+      payload: processPayloadOf(entry),
+    });
+  }
+  return { run: "", capId: capability.id, source: capability.source, watch, cursor: next };
+}
+
+async function pollProcessEvents(root: string, options: ObserveStreamOptions): Promise<StreamPollBatch> {
   const { run, capability, store, limit, rootPid = process.pid } = options;
+  const shouldAutoSave = options.shouldAutoSaveCursor ?? true;
   const saved = store.readStreamCursor(run, capability.id);
   const observations: StreamObservation[] = [];
+  let cursorUpdate: StreamCursorRecord | undefined;
 
   await withDaemon(
     root,
@@ -116,33 +153,14 @@ async function pollProcessEvents(
         observations.push(makeGap(capability, cur, cur, `process-events stream error: ${reply.error.kind}`));
         return;
       }
-      const { watch, next, events } = reply.value;
-      if (saved?.watch !== undefined && saved.watch !== watch) {
-        observations.push(
-          makeGap(capability, saved.cursor, next, "daemon restarted or process-events watch reset"),
-        );
+      cursorUpdate = { ...collectProcessObservations(capability, saved, reply.value, observations), run };
+      if (shouldAutoSave) {
+        store.saveStreamCursor(cursorUpdate);
       }
-      let baseCursor = 0;
-      if (saved !== undefined && saved.watch === watch) {
-        baseCursor = saved.cursor;
-      }
-      let offset = 0;
-      for (const entry of events) {
-        offset += 1;
-        observations.push({
-          kind: "event",
-          capId: capability.id,
-          source: capability.source,
-          cursor: baseCursor + offset,
-          eventKind: entry.kind,
-          payload: processPayloadOf(entry),
-        });
-      }
-      store.saveStreamCursor({ run, capId: capability.id, source: capability.source, watch, cursor: next });
     },
     limit,
   );
-  return observations;
+  return { observations, ...(cursorUpdate !== undefined && { cursorUpdate }) };
 }
 
 async function collectDaemonEvents(options: {
@@ -183,13 +201,12 @@ async function collectDaemonEvents(options: {
   return await nextStep(options.startCursor);
 }
 
-async function pollDaemonEvents(
-  root: string,
-  options: ObserveStreamOptions,
-): Promise<readonly StreamObservation[]> {
+async function pollDaemonEvents(root: string, options: ObserveStreamOptions): Promise<StreamPollBatch> {
   const { run, capability, store, limit, maxEvents = DEFAULT_MAX_EVENTS } = options;
+  const shouldAutoSave = options.shouldAutoSaveCursor ?? true;
   const saved = store.readStreamCursor(run, capability.id);
   const observations: StreamObservation[] = [];
+  let cursorUpdate: StreamCursorRecord | undefined;
 
   await withDaemon(
     root,
@@ -213,11 +230,26 @@ async function pollDaemonEvents(
         signal: limit.signal,
         startCursor: saved?.cursor ?? 0,
       });
-      store.saveStreamCursor({ run, capId: capability.id, source: capability.source, watch, cursor });
+      cursorUpdate = { run, capId: capability.id, source: capability.source, watch, cursor };
+      if (shouldAutoSave) {
+        store.saveStreamCursor(cursorUpdate);
+      }
     },
     limit,
   );
-  return observations;
+  return { observations, ...(cursorUpdate !== undefined && { cursorUpdate }) };
+}
+
+/**
+ * Polls an authenticated daemon stream (`subscribeEvents`, `process-events`, `channels`, or `task-signals`)
+ * returning observations and cursor update so callers can commit both atomically.
+ */
+async function pollDaemonStreamBatch(root: string, options: ObserveStreamOptions): Promise<StreamPollBatch> {
+  checkTime(options.limit);
+  if (options.capability.source === "process-events") {
+    return await pollProcessEvents(root, options);
+  }
+  return await pollDaemonEvents(root, options);
 }
 
 /**
@@ -228,12 +260,15 @@ async function observeDaemonStream(
   root: string,
   options: ObserveStreamOptions,
 ): Promise<readonly StreamObservation[]> {
-  checkTime(options.limit);
-  if (options.capability.source === "process-events") {
-    return await pollProcessEvents(root, options);
-  }
-  return await pollDaemonEvents(root, options);
+  const batch = await pollDaemonStreamBatch(root, options);
+  return batch.observations;
 }
 
-export type { ObserveStreamOptions, StreamCursorRecord, StreamCursorStore, StreamObservation };
-export { observeDaemonStream };
+export type {
+  ObserveStreamOptions,
+  StreamCursorRecord,
+  StreamCursorStore,
+  StreamObservation,
+  StreamPollBatch,
+};
+export { observeDaemonStream, pollDaemonStreamBatch };

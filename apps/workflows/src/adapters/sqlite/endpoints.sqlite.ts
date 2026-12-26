@@ -1,9 +1,14 @@
 import { capLaunchKey } from "../../run/cluster-order.policy.ts";
 import type { CapabilityLive, LeaseFenceRecord, Lifetime, Live } from "../../run/lifetime.types.ts";
 import type { ServiceTicketRecord, ServiceTicketStore } from "../../run/service-pool.service.ts";
-import type { StreamCursorRecord, StreamCursorStore } from "../../run/stream-observer.adapter.ts";
+import type {
+  StreamCursorRecord,
+  StreamCursorStore,
+  StreamObservation,
+} from "../../run/stream-observer.adapter.ts";
 import { Broker } from "./broker.sqlite.ts";
 import type { reactions } from "./reactions.sqlite.ts";
+import { captureStreamObservations } from "./stream-capture.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 type Journal = ReturnType<typeof reactions>;
@@ -26,6 +31,16 @@ CREATE TABLE IF NOT EXISTS service_tickets(
   state TEXT NOT NULL,
   seq INTEGER NOT NULL,
   PRIMARY KEY(service_id, run)
+);
+CREATE TABLE IF NOT EXISTS service_endpoints(
+  service_id TEXT PRIMARY KEY,
+  record TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS workspace_locks(
+  environment_id TEXT PRIMARY KEY,
+  run TEXT NOT NULL,
+  cap_id TEXT NOT NULL,
+  state TEXT NOT NULL
 );
 `;
 
@@ -199,6 +214,93 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
 
   deleteServiceTicket(serviceId: string, run: string): void {
     this.db.run("DELETE FROM service_tickets WHERE service_id=? AND run=?", [serviceId, run]);
+  }
+
+  readServiceEndpoint(serviceId: string): { readonly key: string; readonly live: Live } | undefined {
+    const row = this.db
+      .query<{ record: string }, [string]>("SELECT record FROM service_endpoints WHERE service_id=?")
+      .get(serviceId);
+    if (row === null) {
+      return undefined;
+    }
+    return JSON.parse(row.record);
+  }
+
+  saveServiceEndpoint(serviceId: string, key: string, live: Live): void {
+    this.db.run(
+      "INSERT INTO service_endpoints VALUES(?,?) ON CONFLICT(service_id) DO UPDATE SET record=excluded.record",
+      [serviceId, JSON.stringify({ key, live })],
+    );
+  }
+
+  deleteServiceEndpoint(serviceId: string): void {
+    this.db.run("DELETE FROM service_endpoints WHERE service_id=?", [serviceId]);
+  }
+
+  acquireWorkspaceLock(environmentId: string, run: string, capId: string): void {
+    this.db
+      .transaction(() => {
+        const existing = this.db
+          .query<{ run: string; capId: string; state: string }, [string]>(
+            "SELECT run, cap_id AS capId, state FROM workspace_locks WHERE environment_id=?",
+          )
+          .get(environmentId);
+        if (existing !== null) {
+          if (existing.state === "quarantined") {
+            throw new Error(`Exclusive workspace ${environmentId} is quarantined and requires reset`);
+          }
+          if (existing.run !== run || existing.capId !== capId) {
+            throw new Error(`Exclusive workspace ${environmentId} is already locked by run ${existing.run}`);
+          }
+          return;
+        }
+        this.db.run("INSERT INTO workspace_locks(environment_id, run, cap_id, state) VALUES(?,?,?,?)", [
+          environmentId,
+          run,
+          capId,
+          "locked",
+        ]);
+      })
+      .immediate();
+  }
+
+  releaseWorkspaceLock(environmentId: string, run: string, isClean: boolean): void {
+    this.db
+      .transaction(() => {
+        if (isClean) {
+          this.db.run("DELETE FROM workspace_locks WHERE environment_id=? AND run=?", [environmentId, run]);
+        } else {
+          this.db.run("UPDATE workspace_locks SET state='quarantined' WHERE environment_id=? AND run=?", [
+            environmentId,
+            run,
+          ]);
+        }
+      })
+      .immediate();
+  }
+
+  commitStreamBatch(
+    run: string,
+    options: {
+      readonly observations: readonly StreamObservation[];
+      readonly cursorUpdate?: StreamCursorRecord;
+      readonly journal: Journal;
+      readonly subject: string;
+      readonly at: number;
+    },
+  ): void {
+    const { observations, cursorUpdate, journal, subject, at } = options;
+    if (observations.length === 0 && cursorUpdate === undefined) {
+      return;
+    }
+    this.db
+      .transaction(() => {
+        captureStreamObservations(run, { observations, journal, subject, at });
+        if (cursorUpdate !== undefined) {
+          this.saveStreamCursor(cursorUpdate);
+        }
+      })
+      .immediate();
   }
 }
 

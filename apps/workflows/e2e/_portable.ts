@@ -111,12 +111,13 @@ function bindWorldEndpoint(
   caps: readonly Capability[] | undefined,
   endpoint: Endpoint,
 ): Capability[] | undefined {
-  if (caps === undefined) {
-    return undefined;
-  }
-  return caps.map((capEntry) => {
+  return caps?.map((capEntry) => {
     if (capEntry.kind === "pipe-tool") {
       return { ...capEntry, endpoint };
+    }
+    if (capEntry.kind === "service") {
+      const template = { ...endpoint.template, id: capEntry.id };
+      return { ...capEntry, endpoint: { ...endpoint, template, actions: [...capEntry.actions] } };
     }
     return capEntry;
   });
@@ -163,10 +164,7 @@ async function execute(daemon: PlainDaemon, name: Example): Promise<Recordings> 
   return { subject: history.admission.input, cut: replay(history), receipts };
 }
 
-/**
- * Compile the multi-role @seatd/gym campaign at build time and write ONLY the standalone
- * ProgramPlan v2 JSON and Batch JSON to disk (zero @seatd/gym or @seatd/signals references).
- */
+/** Compile the multi-role @seatd/gym campaign and write standalone ProgramPlan v2 + Batch JSON. */
 async function compileCampaignBundle(home: string): Promise<StrippedBundle> {
   const modules: AuthorModule[] = [await bundleGymModule()];
   const modulesPath = `${home}/campaign.modules.json`;
@@ -253,10 +251,7 @@ async function waitForBatchStarted(daemon: PlainDaemon): Promise<void> {
 
 type ReplayAnswer = { ok: true; reply: Cut } | { ok: false; message: string };
 
-/**
- * Execute a compiled ProgramPlan v2 JSON on an isolated private SEATD_ROOT without importing
- * @seatd/gym or @seatd/signals, interrupting and recovering the writer mid-flight, then replaying via daemon.
- */
+/** Execute a compiled ProgramPlan v2 JSON on an isolated SEATD_ROOT with mid-flight recovery and replay. */
 async function executeStrippedCampaign(
   daemon: PlainDaemon,
   bundle: StrippedBundle,

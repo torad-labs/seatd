@@ -60,6 +60,7 @@ interface ServiceCapability {
   readonly capacity: number;
   readonly queue: number;
   readonly actions: readonly string[];
+  readonly endpoint?: Endpoint;
   readonly dependsOn?: readonly string[];
 }
 
@@ -148,28 +149,13 @@ interface KeyedScopeSpec {
   readonly cleanupMs?: number;
 }
 
-interface FanoutScopeSpec {
-  readonly kind: "fanout";
-  readonly id: string;
-  readonly concurrency: number;
-  readonly maxRetries?: number;
-  readonly order: "manifest";
-  readonly openEvent: string;
-  readonly itemEvent: string;
-  readonly closeEvent: string;
-}
-
-type ScopeSpec = KeyedScopeSpec | FanoutScopeSpec;
+type ScopeSpec = KeyedScopeSpec;
 
 const scope: {
   keyed(id: string, config: Omit<KeyedScopeSpec, "kind" | "id">): KeyedScopeSpec;
-  fanout(id: string, config: Omit<FanoutScopeSpec, "kind" | "id">): FanoutScopeSpec;
 } = {
   keyed(id: string, config: Omit<KeyedScopeSpec, "kind" | "id">): KeyedScopeSpec {
     return { kind: "keyed", id, ...config };
-  },
-  fanout(id: string, config: Omit<FanoutScopeSpec, "kind" | "id">): FanoutScopeSpec {
-    return { kind: "fanout", id, ...config };
   },
 };
 
@@ -185,7 +171,6 @@ export type {
   EndpointCapability,
   EndpointCatalog,
   EndpointTemplate,
-  FanoutScopeSpec,
   KeyedScopeSpec,
   MonitorRuntimeState,
   MonitorStateKind,

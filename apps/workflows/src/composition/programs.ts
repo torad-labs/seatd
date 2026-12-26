@@ -1,7 +1,7 @@
-import type { Batch, ReactionPlan, Ticket } from "@seatd/workflow/reactions";
+import type { Batch, Fields, ReactionPlan, Ticket } from "@seatd/workflow/reactions";
 import { privateProgramRoot, verifyRoot } from "../adapters/host-files/workflow-files.adapter.ts";
 import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
-import { fenced, historical, inventory } from "../adapters/sqlite/drain.sqlite.ts";
+import { fenceDrainedInPlace, fenced, historical, inventory } from "../adapters/sqlite/drain.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
@@ -26,6 +26,17 @@ interface Command {
   subject?: string;
   receipt?: Receipt;
   observation?: Observation;
+  awakeable?: {
+    readonly awakeableId: string;
+    readonly payload: Fields;
+    readonly callbackToken?: string;
+  };
+  keyed?: {
+    readonly scope: string;
+    readonly key: string;
+    readonly event: string;
+    readonly payload: Fields;
+  };
 }
 
 function initialize(path: string, source: string): unknown {
@@ -60,8 +71,39 @@ function begin(store: WorkflowStore, journal: Journal, command: Command): void {
   journal.admit(launch({ plan, input: subject, run: id }, launchId), Date.now());
 }
 
+function applyDirectInput(journal: Journal, command: Command, version: number): void {
+  const { id, action, observation } = command;
+  if (action === "cancel") {
+    journal.capture(id, { input: { kind: "invalidate", reason: "cancelled", version }, at: Date.now() });
+  }
+  if (observation) {
+    journal.capture(id, { input: { kind: "observe", fact: observation }, at: Date.now() });
+  }
+  if (action === "awakeable" && command.awakeable !== undefined) {
+    const token = command.awakeable.callbackToken ?? command.awakeable.awakeableId;
+    const { revision } = journal.read(id);
+    journal.commit(id, revision, {
+      input: { kind: "awake", token, payload: command.awakeable.payload },
+      at: Date.now(),
+    });
+  }
+  if (action === "keyed" && command.keyed !== undefined) {
+    const { revision } = journal.read(id);
+    journal.commit(id, revision, {
+      input: {
+        kind: "keyed",
+        scope: command.keyed.scope,
+        key: command.keyed.key,
+        event: command.keyed.event,
+        payload: command.keyed.payload,
+      },
+      at: Date.now(),
+    });
+  }
+}
+
 async function execute(store: WorkflowStore, command: Command): Promise<unknown> {
-  const { id, action, observation, receipt } = command;
+  const { id, action, receipt } = command;
   if (!fenced(store.db)) {
     throw new Error("Not an isolated program store; initialize a private root first");
   }
@@ -96,12 +138,7 @@ async function execute(store: WorkflowStore, command: Command): Promise<unknown>
     return replay(history);
   }
   const { binding, version } = history.admission;
-  if (action === "cancel") {
-    journal.capture(id, { input: { kind: "invalidate", reason: "cancelled", version }, at: Date.now() });
-  }
-  if (observation) {
-    journal.capture(id, { input: { kind: "observe", fact: observation }, at: Date.now() });
-  }
+  applyDirectInput(journal, command, version);
   return await drive(journal, id, {
     binding,
     now: Date.now,
@@ -110,19 +147,21 @@ async function execute(store: WorkflowStore, command: Command): Promise<unknown>
   });
 }
 
-/** Under the writer lease, publish only a missing image. Inspect an existing
- * database read-only before opening a writer: never convert a graph in place. */
+/** Under the writer lease, publish a missing image or fence a drained store in place.
+ * Refuses an existing store that still has active v1 workflow blockers. */
 async function preparePrograms(path: string): Promise<void> {
   if (!(await Bun.file(path).exists())) {
     initialize(path, "");
     return;
   }
-  using db = historical(path);
-  if (!fenced(db)) {
-    throw new Error(
-      "Not an isolated program store; choose a fresh daemon root or use drain-copy on a snapshot",
-    );
+  {
+    using db = historical(path);
+    if (fenced(db)) {
+      return;
+    }
   }
+  using store = new WorkflowStore(path);
+  fenceDrainedInPlace(store);
 }
 
 /** A root has a single writer. A copied graph is only ever read by this host. */

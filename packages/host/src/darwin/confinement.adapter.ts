@@ -10,6 +10,7 @@ import {
 } from "../confinement.port.ts";
 import { BROKER_FD_VARIABLE } from "../scope-variables.ts";
 import { createDarwinBrokerPair, type DarwinBrokerPair } from "./broker-channel.adapter.ts";
+import { killDarwinDescendants } from "./process-tree.adapter.ts";
 
 interface DarwinConfinementOptions {
   /** Override path to `sandbox-exec`; set to empty string to disable. */
@@ -60,6 +61,9 @@ function buildSeatbeltProfile(input: {
   const lines = [
     "(version 1)",
     "(allow default)",
+    "(deny signal)",
+    "(allow signal (target self))",
+    "(allow signal (target same-sandbox))",
     "(deny network-outbound (remote ip))",
     "(deny network-inbound)",
     "(deny network-bind)",
@@ -126,36 +130,46 @@ async function probeSandboxExec(binary: string): Promise<boolean> {
   }
 }
 
+function assertDisjoint(path: string, label: string, denied: readonly string[]): void {
+  for (const blocked of denied) {
+    if (isPathWithin(path, blocked) || isPathWithin(blocked, path)) {
+      throw new Error(`confinement_invalid_spec: resolved ${label} overlaps denied path ${blocked}`);
+    }
+  }
+}
+
 function resolveDarwinPaths(spec: ConfinementLaunchSpec): {
   readonly workspace: string;
   readonly scratchDir: string;
+  readonly hasOwnedScratch: boolean;
   readonly denied: readonly string[];
 } {
+  if (spec.homeDir === undefined || spec.homeDir.length === 0) {
+    throw new Error("confinement_invalid_spec: homeDir is required on macOS to deny user credentials");
+  }
   const { workspace, scratchDir: validatedScratch, denied } = validateConfinementSpec(spec);
   if (!(existsSync(workspace) && lstatSync(workspace).isDirectory())) {
     throw new Error(`confinement_invalid_spec: workspace directory does not exist: ${workspace}`);
   }
   const resolvedWorkspace = realpathSync(workspace);
   const expandedDenied = expandPathVariants(denied);
-  for (const blocked of expandedDenied) {
-    if (isPathWithin(resolvedWorkspace, blocked) || isPathWithin(blocked, resolvedWorkspace)) {
-      throw new Error(`confinement_invalid_spec: resolved workspace overlaps denied path ${blocked}`);
-    }
-  }
-  const scratchDir = validatedScratch ?? `${resolvedWorkspace}/.seatd-tmp`;
+  assertDisjoint(resolvedWorkspace, "workspace", expandedDenied);
+  const hasOwnedScratch = validatedScratch === undefined;
+  const scratchDir = validatedScratch ?? mkdtempSync("/tmp/seatd-k3-scratch-");
   if (!existsSync(scratchDir)) {
     mkdirSync(scratchDir, { recursive: true });
   }
   const resolvedScratch = realpathSync(scratchDir);
-  if (resolvedScratch === "/") {
-    throw new Error("confinement_invalid_spec: resolved scratchDir must not be /");
+  if (resolvedScratch === "/" || (!hasOwnedScratch && isPathWithin(resolvedScratch, resolvedWorkspace))) {
+    throw new Error("confinement_invalid_spec: scratchDir must be a non-root path outside workspace");
   }
-  for (const blocked of expandedDenied) {
-    if (isPathWithin(resolvedScratch, blocked) || isPathWithin(blocked, resolvedScratch)) {
-      throw new Error(`confinement_invalid_spec: resolved scratchDir overlaps denied path ${blocked}`);
-    }
-  }
-  return { workspace: resolvedWorkspace, scratchDir: resolvedScratch, denied: expandedDenied };
+  assertDisjoint(resolvedScratch, "scratchDir", expandedDenied);
+  return {
+    workspace: resolvedWorkspace,
+    scratchDir: resolvedScratch,
+    hasOwnedScratch,
+    denied: expandedDenied,
+  };
 }
 
 function spawnSandbox(
@@ -184,11 +198,10 @@ function spawnSandbox(
 }
 
 function launchDarwinConfined(binary: string, spec: ConfinementLaunchSpec): ConfinedProcess {
-  const { workspace, scratchDir, denied } = resolveDarwinPaths(spec);
+  const { workspace, scratchDir, hasOwnedScratch, denied } = resolveDarwinPaths(spec);
   const profile = buildSeatbeltProfile({ writableDirs: [workspace, scratchDir], deniedPaths: denied });
   const shouldAttachBroker = spec.shouldAttachBroker === true;
   const env = buildSafeEnv(spec, { workspace, scratchDir, shouldAttachBroker });
-
   let brokerPair: DarwinBrokerPair | undefined;
   if (shouldAttachBroker) {
     brokerPair = createDarwinBrokerPair();
@@ -204,10 +217,12 @@ function launchDarwinConfined(binary: string, spec: ConfinementLaunchSpec): Conf
   } catch (error) {
     brokerPair?.closeChildFd();
     brokerPair?.channel.close();
+    if (hasOwnedScratch) {
+      rmSync(scratchDir, { recursive: true, force: true });
+    }
     throw error;
   }
   brokerPair?.closeChildFd();
-
   return {
     pid: child.pid,
     backend: "darwin-sandbox-exec",
@@ -216,9 +231,14 @@ function launchDarwinConfined(binary: string, spec: ConfinementLaunchSpec): Conf
     stderr: child.stderr,
     exited: child.exited.finally(() => {
       brokerPair?.channel.close();
+      killDarwinDescendants(child.pid);
+      if (hasOwnedScratch) {
+        rmSync(scratchDir, { recursive: true, force: true });
+      }
     }),
     kill(): void {
       brokerPair?.channel.close();
+      killDarwinDescendants(child.pid);
       if (child.exitCode === null && child.signalCode === null) {
         child.kill("SIGKILL");
       }

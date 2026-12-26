@@ -204,7 +204,10 @@ async function retireTerminalEndpoint(
     async (client) => {
       const alive = await client.alive(live.seat);
       if (alive.ok && alive.value.isAlive) {
-        await client.kill(live.seat);
+        const killed = await client.kill(live.seat);
+        if (!killed.ok) {
+          throw new Error(`Terminal kill failed for ${live.seat}: ${killed.error.kind}`);
+        }
       }
     },
     limit,

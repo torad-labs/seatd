@@ -39,6 +39,7 @@ function confinementContract(subject: ConfinementContractSubject): void {
             argv: env.argv,
             workspace: env.deniedPath,
             deniedPaths: [env.deniedPath],
+            homeDir: "/tmp/seatd-k3-contract-home",
           }),
         ).rejects.toThrow(INVALID_SPEC_RE);
       } finally {
@@ -54,6 +55,7 @@ function confinementContract(subject: ConfinementContractSubject): void {
             argv: [],
             workspace: env.workspace,
             deniedPaths: [env.deniedPath],
+            homeDir: "/tmp/seatd-k3-contract-home",
           }),
         ).rejects.toThrow(INVALID_SPEC_RE);
       } finally {

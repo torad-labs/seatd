@@ -20,6 +20,8 @@ interface Spec {
   readonly key: string;
   readonly endpoint: Endpoint;
   readonly deadline: number;
+  /** Session owner key when a shared service endpoint serves multiple client runs. */
+  readonly sessionRun?: string;
 }
 
 const SEAT_LENGTH = 16;
@@ -32,12 +34,12 @@ interface Identities {
   readonly launchKey: string;
 }
 
-function identities({ key, endpoint, run }: Spec): Identities {
+function identities({ key, endpoint, run, sessionRun }: Spec): Identities {
   return {
     id: `work-${key}`,
     bundle: `capacity-${key}`,
     seat: key.slice(0, SEAT_LENGTH),
-    session: `${run}:${endpoint.template.id}`,
+    session: `${sessionRun ?? run}:${endpoint.template.id}`,
     launchKey: key,
   };
 }

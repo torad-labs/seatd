@@ -26,6 +26,7 @@ const W4_CLEAN = 94;
 interface GymK3Paths {
   readonly root: string;
   readonly home: string;
+  readonly practiceWorkspace: string;
   readonly builderWorkspace: string;
   readonly builderScript: string;
   readonly probeTargetsJson: string;
@@ -33,6 +34,7 @@ interface GymK3Paths {
   readonly answerKeyPath: string;
   readonly studentLedger: string;
   readonly practiceLedger: string;
+  readonly trainerLedger: string;
   readonly examinerLedger: string;
 }
 
@@ -133,7 +135,7 @@ function worldAndBuilderRoles(
       endpoint: {
         template: {
           id: "practice",
-          cwd: paths.home,
+          cwd: paths.practiceWorkspace,
           workspace: "shared",
           argv: [process.execPath, GYM_K3_PEER, "practice-proc", paths.practiceLedger],
           adapter: execAdapter("practice-adapter"),
@@ -203,6 +205,18 @@ function buildGymK3Environment(paths: GymK3Paths): EnvironmentDescriptor {
         queue: TRAINER_QUEUE,
         actions: ["seed", "learn"],
         dependsOn: ["practice"],
+        endpoint: {
+          template: {
+            id: "trainer",
+            cwd: paths.home,
+            workspace: "shared",
+            argv: [process.execPath, GYM_K3_PEER, "trainer-proc", paths.trainerLedger],
+            adapter: execAdapter("trainer-adapter"),
+          },
+          catalog: { adapter: "gym-trainer", revision: "1" },
+          actions: ["seed", "learn"],
+          cleanupMs: CLEANUP_MS,
+        },
       },
     ],
     examiner: examinerRole(paths),

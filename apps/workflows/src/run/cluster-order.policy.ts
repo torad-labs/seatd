@@ -133,14 +133,7 @@ function projectContractReceipt(row: Lifetime, request: Request, receipt: Receip
   if (effect === undefined) {
     return { ...receipt, request };
   }
-  const outcomeNames = Object.keys(effect.outcomes);
-  let { outcome } = receipt;
-  if (!Object.hasOwn(effect.outcomes, outcome) && outcome === "check.passed" && outcomeNames.length > 0) {
-    const [firstOutcome] = outcomeNames;
-    if (firstOutcome !== undefined) {
-      outcome = firstOutcome;
-    }
-  }
+  const { outcome } = receipt;
   if (!Object.hasOwn(effect.outcomes, outcome)) {
     return { ...receipt, outcome, request };
   }

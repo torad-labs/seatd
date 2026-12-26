@@ -24,6 +24,7 @@ interface ServiceLive {
   readonly revision: string;
   readonly ticketId: string;
   readonly binding: Binding;
+  readonly endpointLive?: Live;
 }
 
 interface StreamLive {

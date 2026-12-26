@@ -2,7 +2,7 @@ import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { verifyBatch, verifyReactions } from "@seatd/workflow/reactions";
 import { Choices } from "../adapters/sqlite/choices.sqlite.ts";
-import { fenced, inventory } from "../adapters/sqlite/drain.sqlite.ts";
+import { fenceDrainedInPlace, fenced, inventory } from "../adapters/sqlite/drain.sqlite.ts";
 import type { LinkCommand } from "../adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { Taps } from "../adapters/sqlite/taps.sqlite.ts";
@@ -77,6 +77,39 @@ function follow(id: string, payload: JsonObject): Command {
   }
   if (action === "recover" && payload.receipt === undefined) {
     return { action, id };
+  }
+  if (
+    action === "awakeable" &&
+    typeof payload.awakeableId === "string" &&
+    isJsonObjectValue(payload.payload)
+  ) {
+    return {
+      action: "awakeable",
+      id,
+      awakeable: {
+        awakeableId: payload.awakeableId,
+        payload: JSON.parse(JSON.stringify(payload.payload)),
+        ...(typeof payload.callbackToken === "string" && { callbackToken: payload.callbackToken }),
+      },
+    };
+  }
+  if (
+    action === "keyed" &&
+    typeof payload.scope === "string" &&
+    typeof payload.key === "string" &&
+    typeof payload.event === "string" &&
+    isJsonObjectValue(payload.payload)
+  ) {
+    return {
+      action: "keyed",
+      id,
+      keyed: {
+        scope: payload.scope,
+        key: payload.key,
+        event: payload.event,
+        payload: JSON.parse(JSON.stringify(payload.payload)),
+      },
+    };
   }
   if (
     action === "withdraw" ||
@@ -180,15 +213,22 @@ function auxiliary(
     return reply;
   };
 }
+function ensureFencedHost(store: WorkflowStore): void {
+  if (!fenced(store.db)) {
+    fenceDrainedInPlace(store);
+  }
+  if (inventory(store).blockers.length > 0) {
+    throw new Error("Drain the graph before starting a program writer");
+  }
+}
+
 /** This host and the graph coordinator are mutually exclusive under the same writer lease. */
 function programHost(
   store: WorkflowStore,
   root: string,
   options: { failed(error: unknown): void },
 ): Disposable {
-  if (!fenced(store.db) || inventory(store).blockers.length > 0) {
-    throw new Error("Drain the graph before starting a program writer");
-  }
+  ensureFencedHost(store);
   const journal = reactions(store);
   using resources = new DisposableStack();
   const changed = programWakes(journal, options.failed, { resources });

@@ -159,22 +159,64 @@ async function runInspectScreen(
   }
 }
 
+async function waitForTerminalExit(
+  client: SeatdClient,
+  seat: string,
+  limit: Limit,
+): Promise<{ readonly exitCode?: number; readonly state: string }> {
+  async function poll(): Promise<{ readonly exitCode?: number; readonly state: string }> {
+    checkTime(limit);
+    const seatResult = await client.result({ seat });
+    if (!seatResult.ok) {
+      throw new Error(`Terminal seatResult failed for ${seat}`);
+    }
+    if (seatResult.value.state === "exited") {
+      return {
+        state: "exited",
+        ...(seatResult.value.end?.exitCode !== undefined && { exitCode: seatResult.value.end.exitCode }),
+      };
+    }
+    await Bun.sleep(Math.min(SCREEN_WAIT_POLL_MS, Math.max(1, limit.deadline - Date.now())));
+    return await poll();
+  }
+  return await poll();
+}
+
+function outcomeForExitCode(exitCode: number | undefined): "terminal.ok" | "terminal.failed" {
+  if (exitCode === 0) {
+    return "terminal.ok";
+  }
+  return "terminal.failed";
+}
+
 async function runLifecycleVerb(
   client: SeatdClient,
   live: TerminalLive,
-  bare: string,
-  fields: Record<string, Fields[string]>,
-): Promise<boolean> {
-  if (bare === "waitExit" || bare === "result") {
+  options: { readonly bare: string; readonly limit: Limit; readonly fields: Record<string, Fields[string]> },
+): Promise<"terminal.ok" | "terminal.failed" | undefined> {
+  const { bare, limit, fields } = options;
+  if (bare === "waitExit") {
+    const exited = await waitForTerminalExit(client, live.seat, limit);
+    fields.state = exited.state;
+    if (exited.exitCode !== undefined) {
+      fields.exitCode = exited.exitCode;
+    }
+    return outcomeForExitCode(exited.exitCode);
+  }
+  if (bare === "result") {
     const seatResult = await client.result({ seat: live.seat });
     if (!seatResult.ok) {
       throw new Error(`Terminal seatResult failed for ${live.seat}`);
     }
     fields.state = seatResult.value.state;
-    if (seatResult.value.state === "exited" && seatResult.value.end?.exitCode !== undefined) {
-      fields.exitCode = seatResult.value.end.exitCode;
+    if (seatResult.value.state !== "exited") {
+      return "terminal.ok";
     }
-    return true;
+    const exitCode = seatResult.value.end?.exitCode;
+    if (exitCode !== undefined) {
+      fields.exitCode = exitCode;
+    }
+    return outcomeForExitCode(exitCode);
   }
   if (bare === "kill" || bare === "stop" || bare === "close") {
     const killed = await client.kill(live.seat);
@@ -182,9 +224,9 @@ async function runLifecycleVerb(
       throw new Error(`Terminal kill failed for ${live.seat}`);
     }
     fields.isKilled = killed.value.isKilled;
-    return true;
+    return "terminal.ok";
   }
-  return false;
+  return undefined;
 }
 
 async function runTerminalVerb(
@@ -196,12 +238,12 @@ async function runTerminalVerb(
     readonly limit: Limit;
     readonly fields: Record<string, Fields[string]>;
   },
-): Promise<void> {
+): Promise<"terminal.ok" | "terminal.failed"> {
   const { bare, parsed, limit, fields } = options;
   const args = parsed.arguments ?? {};
   if (bare === "logOutput") {
     await runLogOutput(client, live, args, fields);
-    return;
+    return "terminal.ok";
   }
   if (bare === "submit" || bare === "write" || bare === "exec") {
     await runSubmitOrWrite(client, live, {
@@ -211,19 +253,17 @@ async function runTerminalVerb(
       limit,
       fields,
     });
-    return;
+    return "terminal.ok";
   }
   if (bare === "readScreen" || bare === "inspect" || bare === "status") {
     await runInspectScreen(client, live, { args, limit, fields });
-    return;
+    return "terminal.ok";
   }
-  if (await runLifecycleVerb(client, live, bare, fields)) {
-    return;
+  const lifecycleOutcome = await runLifecycleVerb(client, live, { bare, limit, fields });
+  if (lifecycleOutcome !== undefined) {
+    return lifecycleOutcome;
   }
-  const seatDetails = await client.call("seatInfo", { args: { seat: live.seat }, read: readSeatInfoResult });
-  if (seatDetails.ok) {
-    fields.state = seatDetails.value.state;
-  }
+  throw new Error(`Unsupported terminal action: ${bare}`);
 }
 
 async function executeTerminalAction(
@@ -233,7 +273,7 @@ async function executeTerminalAction(
 ): Promise<Receipt> {
   const { request, limit } = options;
   const fields: Record<string, Fields[string]> = { seat: live.seat, episode: live.episode };
-  await runTerminalVerb(client, live, {
+  const outcome = await runTerminalVerb(client, live, {
     bare: bareActionName(request.action),
     parsed: parsePayload(request.payload),
     limit,
@@ -242,7 +282,7 @@ async function executeTerminalAction(
   return {
     request,
     application: `terminal:${live.seat}:${digest([request.run, request.operation]).slice(0, RECEIPT_HASH_LENGTH)}`,
-    outcome: "check.passed",
+    outcome,
     fields,
     ...(request.ticket && { served: request.ticket.revision }),
   };

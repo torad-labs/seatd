@@ -28,10 +28,17 @@ type DatabaseState =
       readonly newest?: KnownDatabase;
     };
 
+/** Active legacy v1 workflows found in an unfenced `workflows.sqlite` beside `seatd.db`. */
+interface ActiveLegacyWorkflows {
+  readonly path: string;
+  readonly runs: readonly string[];
+}
+
 /** The database as read now, and its path, which the words about it name. */
 interface DatabaseNow {
   readonly state: DatabaseState;
   readonly path: string;
+  readonly activeWorkflows?: ActiveLegacyWorkflows;
 }
 
 /** Unknown compatibility cannot rule out a downgrade. */
@@ -60,8 +67,16 @@ function databaseRefusal(input: {
   readonly inPlace: number | undefined;
   readonly database: DatabaseState;
   readonly path: string;
+  readonly activeWorkflows?: ActiveLegacyWorkflows;
 }): DatabaseRefusal | undefined {
-  const { database, version, path } = input;
+  const { database, version, path, activeWorkflows } = input;
+  if (activeWorkflows !== undefined && activeWorkflows.runs.length > 0) {
+    return {
+      code: "DATABASE_UNKNOWN",
+      reason: `${activeWorkflows.path} has active legacy workflows (${activeWorkflows.runs.join(", ")}) that cannot resume after upgrading to seatd ${version}`,
+      hint: "drain the running workflows before upgrading, take a snapshot with `seatd workflow drain-copy`, or start the upgraded daemon on a fresh root",
+    };
+  }
   const opens = input.schema;
   if (database.kind === "absent") {
     return undefined;
@@ -99,5 +114,5 @@ function databaseRefusal(input: {
   return undefined;
 }
 
-export type { DatabaseNow, DatabaseRefusal, DatabaseState };
+export type { ActiveLegacyWorkflows, DatabaseNow, DatabaseRefusal, DatabaseState };
 export { databaseRefusal, mayOpenLess };

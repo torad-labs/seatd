@@ -7,7 +7,6 @@ import type {
   Exit,
   Fields,
   Reducer,
-  ScopeSpec,
   Shape,
 } from "./program.types.ts";
 import { isRecord } from "./schema.policy.ts";
@@ -40,10 +39,11 @@ function validatePatch(
   for (const [key, field] of Object.entries(patch)) {
     name(field);
     const fieldSchema = options.fields[field];
-    if (!Object.hasOwn(state, key) || fieldSchema === undefined) {
-      throw new Error(`${options.id}: cannot write ${field} to ${key}`);
-    }
-    if (typeof fieldSchema === "string" && fieldSchema !== "null" && typeof state[key] !== fieldSchema) {
+    const isInvalid =
+      !Object.hasOwn(state, key) ||
+      fieldSchema === undefined ||
+      (typeof fieldSchema === "string" && fieldSchema !== "null" && typeof state[key] !== fieldSchema);
+    if (isInvalid) {
       throw new Error(`${options.id}: cannot write ${field} to ${key}`);
     }
   }
@@ -61,16 +61,7 @@ function validatePatch(
 function checkOnExit(cleanups: readonly CleanupIntent[] | undefined, state: Fields, when: string): void {
   for (const cleanup of cleanups ?? []) {
     name(cleanup.action);
-    for (const [field, key] of Object.entries(cleanup.reads ?? {})) {
-      name(field);
-      name(key);
-      if (!Object.hasOwn(state, key)) {
-        throw new Error(`${when}: invalid cleanup read ${key}`);
-      }
-    }
-    for (const expression of Object.values(cleanup.payload ?? {})) {
-      validateExpr(expression);
-    }
+    checkBindingMap(cleanup.reads, cleanup.payload, { state, when, label: "cleanup" });
   }
 }
 
@@ -112,10 +103,11 @@ function checkRequestReads(
   for (const [field, key] of Object.entries(exit.reads)) {
     name(key);
     const fieldSchema = effect.input[field];
-    if (!Object.hasOwn(state, key) || fieldSchema === undefined) {
-      throw new Error(`${when}: invalid read ${key}`);
-    }
-    if (typeof fieldSchema === "string" && fieldSchema !== "null" && typeof state[key] !== fieldSchema) {
+    const isMismatch =
+      !Object.hasOwn(state, key) ||
+      fieldSchema === undefined ||
+      (typeof fieldSchema === "string" && fieldSchema !== "null" && typeof state[key] !== fieldSchema);
+    if (isMismatch) {
       throw new Error(`${when}: invalid read ${key}`);
     }
   }
@@ -271,30 +263,13 @@ function destinations(exits: readonly Exit[], spec: Contract): string[] {
   });
 }
 
-function collectActions(exits: readonly Exit[], actions: Set<string>): void {
-  for (const exit of exits) {
-    if (exit.kind === "request") {
-      actions.add(exit.action);
-    } else if (exit.kind === "awakeable") {
-      collectActions([exit.onExpire], actions);
-    }
-  }
-}
-
-function seedQueue(scopes: readonly ScopeSpec[]): { event: string; depth: number }[] {
-  const keyed = scopes.filter((entry) => entry.kind === "keyed").flatMap((entry) => entry.events);
-  return ["program.started", ...keyed].map((event) => ({ event, depth: 0 }));
-}
-
 export {
   checkChoiceContext,
   checkReads,
-  collectActions,
   destinations,
   maximum,
   name,
   possibleFromIntent,
   record,
-  seedQueue,
   validatePatch,
 };

@@ -2,7 +2,11 @@ import { placeRoot } from "@seatd/client/root-finder";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
-import { databaseSchemaAt, SchemaReservations } from "../adapters/sqlite/database-schema.sqlite.ts";
+import {
+  activeLegacyWorkflowsAt,
+  databaseSchemaAt,
+  SchemaReservations,
+} from "../adapters/sqlite/database-schema.sqlite.ts";
 import type { Environment } from "../cli/cli-environment.types.ts";
 import { rootFailureOf } from "../cli/exit-codes.policy.ts";
 import type { DatabaseNow } from "./database-guard.policy.ts";
@@ -130,7 +134,23 @@ async function databaseNow(
   const read = await Promise.all(
     [...paths].map(async (path) => ({ state: await databaseSchemaAt(path, reservations), path })),
   );
-  return decidingOf([...unknown, ...read]);
+  const decided = decidingOf([...unknown, ...read]);
+  const workflowChecks = await Promise.all(
+    [...paths].map(async (dbPath) => {
+      const slash = dbPath.lastIndexOf("/");
+      let workflowsPath = "workflows.sqlite";
+      if (slash >= 0) {
+        workflowsPath = `${dbPath.slice(0, slash)}/workflows.sqlite`;
+      }
+      const runs = await activeLegacyWorkflowsAt(workflowsPath);
+      return { path: workflowsPath, runs };
+    }),
+  );
+  const active = workflowChecks.find((entry) => entry.runs.length > 0);
+  if (active !== undefined) {
+    return { ...decided, activeWorkflows: active };
+  }
+  return decided;
 }
 
 /** A daemon may exit between reads. Keep every path it revealed until this swap is settled. */

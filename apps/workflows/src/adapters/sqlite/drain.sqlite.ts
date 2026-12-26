@@ -18,13 +18,33 @@ function fenced(db: Database): boolean {
   );
 }
 
+const DRAIN_TRIGGER_SQL = `CREATE TRIGGER IF NOT EXISTS drain_old_admission BEFORE INSERT ON runs
+ BEGIN SELECT RAISE(ABORT, 'Rehearsal: drain existing runs before admitting a new workflow'); END;`;
+
 function stageDrain(source: Pick<WorkflowStore, "db">, path: string): void {
   source.db.run("VACUUM INTO ?", [path]);
   using copy = new WorkflowStore(path);
   // The published image is one file. Commit the fence there, never in a staged WAL.
   copy.db.run("PRAGMA journal_mode = DELETE");
-  copy.db.run(`CREATE TRIGGER drain_old_admission BEFORE INSERT ON runs
- BEGIN SELECT RAISE(ABORT, 'Rehearsal: drain existing runs before admitting a new workflow'); END;`);
+  copy.db.run(DRAIN_TRIGGER_SQL);
+}
+
+/**
+ * Installs the legacy admission fence in place when an existing store has zero active v1 blockers.
+ * Refuses if any running/unsettled v1 workflow remains so active work is never stranded silently.
+ */
+function fenceDrainedInPlace(store: WorkflowStore): void {
+  if (fenced(store.db)) {
+    return;
+  }
+  const audit = inventory(store);
+  if (audit.blockers.length > 0) {
+    const summary = audit.blockers.map((b) => `${b.run}:${b.kind}(${b.id})`).join(", ");
+    throw new Error(
+      `Not an isolated program store: drain active v1 workflows before upgrading (${summary}), use drain-copy on a snapshot, or choose a fresh root`,
+    );
+  }
+  store.db.run(DRAIN_TRIGGER_SQL);
 }
 
 interface Barrier {
@@ -77,4 +97,4 @@ function inventory(store: WorkflowStore): Inventory {
   })();
 }
 
-export { fenced, historical, inventory, stageDrain };
+export { fenceDrainedInPlace, fenced, historical, inventory, stageDrain };

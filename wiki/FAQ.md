@@ -16,7 +16,7 @@ A managed parent can accept a verified child plan on an extension port. That chi
 
 ### Can I switch an existing graph run to subscriptions?
 
-No in-place conversion. Leave existing work with its writer. A fresh coordinator root defaults to graphs without the programs option. See [modes and drain rehearsal](Operations.md).
+No in-place conversion of active v1 runs. Drain existing v1 runs first (or snapshot with `drain-copy`). Once a store has zero active v1 runs, `seatd workflows` fences and accepts it in place. See [modes and recovery](Operations.md).
 
 ### Does replay run my commands a second time?
 

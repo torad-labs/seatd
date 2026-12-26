@@ -1,5 +1,6 @@
 import type { AdapterCatalog, PayloadSchema } from "@seatd/protocol/pipe-interfaces.types";
 import type { Receipt, Request } from "../src/run/reactions.policy.ts";
+import { runTrainerProcess } from "./_multi-role-gym-k3-trainer.ts";
 
 const GYM_K3_PEER: string = import.meta.path;
 const APP_ID_LEN = 8;
@@ -38,17 +39,17 @@ const studentCatalog: AdapterCatalog = {
     "turn.started": {
       type: "object",
       required: ["id", "turnId", "generation"],
-      properties: { id: { type: "string" }, turnId: { type: "string" }, generation: { type: "integer" } },
+      properties: { id: { type: "string" } },
     },
     "turn.output": {
       type: "object",
       required: ["id", "turnId", "text"],
-      properties: { id: { type: "string" }, turnId: { type: "string" }, text: { type: "string" } },
+      properties: { id: { type: "string" } },
     },
     "turn.completed": {
       type: "object",
       required: ["id", "turnId", "outcome", "generation"],
-      properties: { id: { type: "string" }, turnId: { type: "string" }, outcome: { type: "string" } },
+      properties: { id: { type: "string" } },
     },
     application: appFact,
   },
@@ -187,7 +188,7 @@ function buildStudentFacts(
   frame: Pick<AgentFrame, "sequence" | "generation">,
   offset: number,
 ): unknown[] {
-  const base = {
+  const b = {
     generation: frame.generation,
     revision: studentCatalog.revision,
     parents: [],
@@ -195,25 +196,25 @@ function buildStudentFacts(
   };
   return [
     {
-      ...base,
+      ...b,
       id: `st-${frame.sequence}-${offset}`,
       name: "turn.started",
       payload: { id: msg.id, turnId: msg.turnId, generation: frame.generation },
     },
     {
-      ...base,
+      ...b,
       id: `out-${frame.sequence}-${offset + 1}`,
       name: "turn.output",
       payload: { id: msg.id, turnId: msg.turnId, text: `proposal:${msg.brief}` },
     },
     {
-      ...base,
+      ...b,
       id: `dn-${frame.sequence}-${offset + 2}`,
       name: "turn.completed",
       payload: { id: msg.id, turnId: msg.turnId, outcome: "completed", generation: frame.generation },
     },
     {
-      ...base,
+      ...b,
       id: `ap-${frame.sequence}-${offset + APP_FACT_OFFSET}`,
       name: "application",
       payload: {
@@ -275,6 +276,10 @@ if (Bun.main === GYM_K3_PEER) {
     await runToolAdapter(toolCatalog("gym-examiner", ["score"]), "exam");
   } else if (mode === "examiner-proc" && arg1 !== undefined && arg2 !== undefined) {
     await runExaminerProcess(arg1, arg2);
+  } else if (mode === "trainer-adapter") {
+    await runToolAdapter(toolCatalog("gym-trainer", ["seed", "learn"]), "trn");
+  } else if (mode === "trainer-proc" && arg1 !== undefined) {
+    await runTrainerProcess(arg1, appendLedger);
   } else if (mode === "student-adapter") {
     await runStudentAdapter();
   } else if (mode === "student-proc" && arg1 !== undefined) {
