@@ -179,7 +179,7 @@ async function playChange(driving: Driving, name: ChangeScenario): Promise<Scena
   }
   if (pick === undefined) {
     const listed = JSON.stringify(offered.map(({ model }) => model));
-    const note = `Desktop is offered no model to change to: its list is ${listed}`;
+    const note = `Desktop is offered no other model that takes an effort: its list is ${listed}`;
     return runOf(driving, { name, trouble: { verdict: "failed", note } });
   }
   if (name === "changeMidTurn") {

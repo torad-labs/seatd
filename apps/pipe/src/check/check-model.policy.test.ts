@@ -31,11 +31,12 @@ function readCheck(check: AgentCheck | undefined): AgentCheck {
 }
 
 function offering(models: readonly string[]): Observation {
-  const listed = models.map((value) => ({ value, supportedEffortLevels: ["high", "low"] }));
-  const record = {
-    type: "control_response",
-    response: { subtype: "success", response: { models: listed } },
-  };
+  return listing(models.map((value) => ({ value, supportedEffortLevels: ["high", "low"] })));
+}
+
+/** The answer that opens the session, with the models it lists. */
+function listing(models: readonly JsonRecord[]): Observation {
+  const record = { type: "control_response", response: { subtype: "success", response: { models } } };
   return { at: 0, source: "desktopOut", record };
 }
 
@@ -62,6 +63,15 @@ test("a change goes to a model offered that is not in force, and back once that 
   expect(nextPick(taken, input)).toEqual({ model: ONE, effort: undefined });
   const refused = [...opened, ...changed(1, { model: OTHER, subtype: "error" })];
   expect(nextPick(refused, input)).toEqual({ model: OTHER, effort: undefined });
+});
+
+test("a model that takes no effort is passed over: the transcript names the model it runs on, not it", () => {
+  const list = [
+    { value: "claude-antigravity--gem-conductor", supportedEffortLevels: [] },
+    { value: OTHER, supportedEffortLevels: ["high"] },
+  ];
+
+  expect(nextPick([listing(list)], { check: CHECK, isEffortToo: false })?.model).toBe(OTHER);
 });
 
 test("an effort asked for with the model is another than the one in force", () => {
@@ -108,7 +118,7 @@ test("an empty list of models fails the questions: the person has nothing to pic
 
   expect(questions.map(({ verdict }) => verdict)).toEqual(["failed", "failed"]);
   expect(questions[0]?.measures.at(-1)?.note).toBe(
-    "Desktop is offered no model to change to: its list is []",
+    "Desktop is offered no other model that takes an effort: its list is []",
   );
   expect(sent).toEqual([]);
 });

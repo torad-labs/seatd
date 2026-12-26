@@ -8,8 +8,10 @@ import type { Observation } from "./check-timeline.types.ts";
  * The models a run changes between, read from the run itself and never named here: those the translator offered Desktop
  * when the session opened, which is what the person's picker shows, and the one in force, which is the launch's (the
  * check data's `launch`) until a change of it is answered with success. A change goes to the first model offered that is
- * not the one in force. An agent that offers exactly the one in force has none to change to; any other list with nothing
- * to pick, such as an empty one, is a picker that is broken.
+ * not the one in force and takes an effort. One that takes none, as agy's orchestrators, runs its steps on another model,
+ * and the transcript names that one, so it could not be told from a change that was not made. An agent that offers
+ * exactly the model in force has none to change to; any other list with nothing to pick, such as an empty one, is a
+ * picker that is broken.
  */
 
 /** A model as Desktop is offered it: its picker value, and the efforts it takes. */
@@ -80,13 +82,15 @@ function settingsInForce(timeline: readonly Observation[], check: AgentCheck): S
   return settings;
 }
 
-/** The change to ask for: another model than the one in force, and with `isEffortToo` another of its efforts. */
+/** The change to ask for: another model than the one in force, that takes an effort, and with `isEffortToo` another of its efforts. */
 function nextPick(
   timeline: readonly Observation[],
   input: { readonly check: AgentCheck; readonly isEffortToo: boolean },
 ): Pick | undefined {
   const now = settingsInForce(timeline, input.check);
-  const other = offeredModels(timeline)?.find(({ model }) => model !== now.model);
+  const other = offeredModels(timeline)?.find(
+    ({ model, efforts }) => model !== now.model && efforts.length > 0,
+  );
   if (other === undefined) {
     return undefined;
   }

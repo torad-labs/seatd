@@ -2069,8 +2069,9 @@ the agent's answer shown before it. A run in which the agent read the message be
 agent started again also reads the copy the one before it kept is not judged.
 
 The four `model-change` questions pick another model with Desktop's own request while the agent has work running, then
-send the next message. The model is the first Desktop was offered when the session opened that is not the one in force
-(the launch's, until a change is answered with success), so no model is named in the check. An agent whose list holds
+send the next message. The model is the first Desktop was offered when the session opened that takes an effort and is
+not the one in force (the launch's, until a change is answered with success), so no model is named in the check. One that
+takes no effort, as agy's orchestrators, runs on another model, which the transcript names in its place. An agent whose list holds
 exactly the model in force is `NOT APPLICABLE`, and is sent nothing; any other list with nothing to pick, such as an empty
 one, fails. Each request must be answered with success within `answerMs`. A refusal
 fails the question however soon it came, and its words are in the line; the same holds for Send now and for the stop of a
