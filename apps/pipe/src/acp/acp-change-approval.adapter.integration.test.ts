@@ -25,7 +25,7 @@ const SETTINGS_TOOL = "set_setting";
 const NON_APPROVAL_REFUSAL = "The window could not be read (it is not this one).";
 
 test("an approval-class refusal is presented as a card and retried once on allow", async () => {
-  const started = await openWorld(undefined, [SERVER, SETTINGS_SERVER]);
+  const started = await openWorld([SERVER, SETTINGS_SERVER]);
   try {
     const calling = started.call(SETTINGS, {
       server: SETTINGS_SERVER,
@@ -85,7 +85,7 @@ test("dismissal or interruption settles a change once and no late approval retri
     ],
     ["interrupted", { result: { isError: true } }],
   ] as const) {
-    const started = await openWorld(undefined, [SERVER, SETTINGS_SERVER]);
+    const started = await openWorld([SERVER, SETTINGS_SERVER]);
     try {
       const calling = started.call(SETTINGS, { server: SETTINGS_SERVER, tool: SETTINGS_TOOL });
       await waitUntil(() => requests(started.emitted, "mcp_message").length === 1);
@@ -121,7 +121,7 @@ test("dismissal or interruption settles a change once and no late approval retri
 });
 
 test("dontAsk refuses with the reason and never presents a card", async () => {
-  const started = await openWorld(undefined, [SERVER, SETTINGS_SERVER]);
+  const started = await openWorld([SERVER, SETTINGS_SERVER]);
   try {
     started.stdin.push(controlLine("mode-dont-ask", { subtype: "set_permission_mode", mode: "dontAsk" }));
     await waitUntil(() => findControlReply(started.emitted, "mode-dont-ask") !== undefined);
@@ -149,7 +149,7 @@ const LEADING_PHRASE_REJECTION =
   "The app did not get the user's approval for this change because the user declined the card.";
 
 test("only an explicit missing approval step permits a retry; other refusals pass through verbatim", async () => {
-  const started = await openWorld(undefined, [SERVER, SETTINGS_SERVER]);
+  const started = await openWorld([SERVER, SETTINGS_SERVER]);
   try {
     const refusals = [EXPLICIT_REJECTION, CHANGE_REFUSAL, LEADING_PHRASE_REJECTION, NON_APPROVAL_REFUSAL];
     for (const [index, reason] of refusals.entries()) {
@@ -168,7 +168,7 @@ test("only an explicit missing approval step permits a retry; other refusals pas
 });
 
 test("a call to an sdk server Desktop never entrusted a manifest for never presents a card", async () => {
-  const started = await openWorld(undefined, [SERVER]);
+  const started = await openWorld([SERVER]);
   try {
     const calling = started.call(SETTINGS, { server: "ccd_unknown", tool: SETTINGS_TOOL });
     await waitUntil(() => requests(started.emitted, "mcp_message").length === 1);

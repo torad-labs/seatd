@@ -15,7 +15,7 @@ type AgentReply =
 
 /**
  * What the translator asked of `agy`, by name: `open` a new conversation, `reopen` one, give a `prompt`, `configure` a
- * model or effort, `stop` the turn, `stopSubagent`.
+ * model or effort, `stop` the turn, `stopSubagent`, `act` on what the person did.
  */
 interface AgyCallRecord {
   readonly method: string;
@@ -131,6 +131,9 @@ function connectionOf(
     stopSubagent: (conversation: string): boolean => {
       fake.calls.push({ method: "stopSubagent", params: { sessionId: conversation } });
       return true;
+    },
+    act: (text: string): void => {
+      fake.calls.push({ method: "act", params: { text } });
     },
     configure: (settings: AgyChange): void => {
       asked("configure", { ...settings }).catch((error: unknown): void => {

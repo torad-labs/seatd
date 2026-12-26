@@ -3,7 +3,7 @@ import { toolResultTextOf } from "./acp-control.policy.ts";
 import { taskNotificationFrame, taskProgressFrame, taskStartedFrame } from "./acp-control-frames.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { clearSubagentBindings, resolveTrackedTaskId } from "./acp-subagent-bindings.service.ts";
-import { abandonAwaitedStops } from "./acp-subagent-stop.service.ts";
+import { abandonAwaitedStops, tellAwaitedStops } from "./acp-subagent-stop.service.ts";
 import { subagentStepFramesOf } from "./acp-subagent-transcript.policy.ts";
 import type { TrackedTaskMeta } from "./acp-task.types.ts";
 import { noteRow, recordStopOf } from "./acp-task-launch.service.ts";
@@ -56,7 +56,7 @@ function startSubagentWatch(state: DrawerState, toolCallId: string, card: ToolCa
       !claimed.has(conversationId);
     if (canClaim) {
       claimed.set(conversationId, toolCallId);
-      abandonAwaitedStops(state, toolCallId);
+      tellAwaitedStops(state, toolCallId);
     }
   };
   state.subagentWatchers.set(

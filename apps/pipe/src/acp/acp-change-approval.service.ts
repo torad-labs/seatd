@@ -7,12 +7,10 @@ import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 /*
  * The fresh approval Desktop demands for a change of its own (`ccd_settings`, `ccd_session`, any Desktop SDK tool that
  * is ask-first there): the call's own card, presented under `can_use_tool`, answered by the person. One allow runs the
- * call once; a dismissal, an expiry or a different change approved refuses it with the reason Desktop gave, so nothing
+ * call once; a dismissal or a different change approved refuses it with the reason Desktop gave, so nothing
  * runs changed behind the person's back. Used only as a second pass, after Desktop refused a call that ran without a
  * card (`acp-mcp-bridge.adapter.ts`), so auto-approved tools never see a card.
  */
-
-const CHANGE_APPROVAL_TIMEOUT_MS = 120_000;
 
 /*
  * Desktop's own line for a call whose approval step never ran, verbatim from the cross-repo `start_session` failure:
@@ -88,7 +86,6 @@ function requestChangeApproval(
     card,
     inputKey: permissionInputKey(options.input),
     signal: options.signal,
-    fallbackTimeoutMs: CHANGE_APPROVAL_TIMEOUT_MS,
     isForbidden,
   });
 }

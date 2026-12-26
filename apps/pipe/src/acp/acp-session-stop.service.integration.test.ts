@@ -41,8 +41,7 @@ const COMMAND_WORDS = /trap|sleep 0\.05/u;
 const ROW_FRAME = /^task_|^background_tasks_changed$/u;
 const NAMES_A_PID = /pid/iu;
 const NOT_YET_STOPPED =
-  "stop_task: the command was sent SIGTERM and has not exited yet, so it stays listed until it ends; " +
-  "seatd-pipe does not force it";
+  "stop_task: the command was asked to end and has not exited yet; press Stop again to choose what happens to it";
 
 /** The body of the reply to `requestId`. */
 function replied(world: SessionScene, requestId: string): JsonRecord | undefined {
@@ -84,7 +83,8 @@ test("a stop of a command no hook announced is refused with no code, listed agai
     expect(replied(world, "stop-1")).toEqual({
       subtype: "error",
       ...STOP_1,
-      error: "stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped",
+      error:
+        "stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped; press Stop again to choose what happens to it",
     });
     expect(listedAfter(world, "stop-1")).toEqual([row]);
     expect(world.ends(STEP)).toEqual([]);
@@ -96,7 +96,7 @@ test("a stop of a command no hook announced is refused with no code, listed agai
   });
 });
 
-test("a stop of a command whose processes cannot be told apart is refused as unsupported, signals nothing, and keeps the row", async () => {
+test("a stop of a command whose processes cannot be told apart signals nothing, and once the person closes its question unanswered says so and keeps the row", async () => {
   await inSessionScene(async (world) => {
     // In the test runner's own group: a signal to "its group" would end the runner and every test with it.
     const shell = await served(world, { callId: "call-a", step: STEP, command: COMMAND, isUngrouped: true });
@@ -106,15 +106,14 @@ test("a stop of a command whose processes cannot be told apart is refused as uns
     expect(replied(world, "stop-1")).toEqual({
       subtype: "error",
       ...STOP_1,
-      ...wireObject([["error_code", "unsupported_request"]]),
       error:
-        "stop_task: seatd-pipe could not verify which processes are this command's, so nothing was stopped",
+        "stop_task: seatd-pipe could not verify which processes are this command's, so nothing was stopped; press Stop again to choose what happens to it",
     });
     expect(listedAfter(world, "stop-1")).toEqual([row]);
     expect(isProcessRunning(shell.pid)).toBe(true);
     expect(world.ends(STEP)).toEqual([]);
     expect(stopLogs(world, "stop-1")).toEqual([
-      logLine({ event: "answered", rest: "outcome=unverified reply=unsupported_request" }),
+      logLine({ event: "answered", rest: "outcome=unverified reply=error" }),
     ]);
   });
 });

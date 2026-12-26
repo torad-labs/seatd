@@ -28,10 +28,10 @@ function logBridge(bridge: SdkBridgeOptions, line: string): void {
 async function forwardOnce(
   bridge: SdkBridgeOptions,
   serverName: string,
-  message: JsonRecord,
+  call: { readonly message: JsonRecord; readonly signal: AbortSignal },
 ): Promise<JsonRecord | undefined | string> {
   try {
-    return await bridge.forward(serverName, message);
+    return await bridge.forward(serverName, call.message, { signal: call.signal });
   } catch (error: unknown) {
     const detail = describeError(error);
     logBridge(bridge, `seatd-pipe: MCP forward to ${serverName} failed: ${detail}`);
@@ -91,7 +91,8 @@ async function withApprovalRetry(
       },
     };
   }
-  return forwardOnce(bridge, serverName, withApprovedToolUseId(message, approvedToolUseIdOf(decision)));
+  const approved = withApprovedToolUseId(message, approvedToolUseIdOf(decision));
+  return forwardOnce(bridge, serverName, { message: approved, signal });
 }
 
 export { approvedToolUseIdOf, forwardOnce, logBridge, withApprovalRetry };

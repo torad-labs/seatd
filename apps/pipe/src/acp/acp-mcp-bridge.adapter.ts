@@ -128,7 +128,7 @@ async function forwardPost(
     }
     messageToForward = withApprovedToolUseId(prepared.message, approvedToolUseIdOf(decision));
   }
-  const first = await forwardOnce(state.bridge, serverName, messageToForward);
+  const first = await forwardOnce(state.bridge, serverName, { message: messageToForward, signal });
   const reply = await withApprovalRetry(first, state.bridge, {
     serverName,
     message: prepared.message,

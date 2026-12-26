@@ -23,7 +23,7 @@ afterAll(endOwned);
 const CALL = "call-c";
 const STEP = 8;
 const TASK = `${CONVERSATION}/task-${STEP}`;
-const PENDING = { subtype: "error", error: expect.stringContaining("stays listed until it ends") };
+const PENDING = { subtype: "error", error: expect.stringContaining("press Stop again to choose") };
 
 interface Waiting {
   readonly scene: ReconnectScene;
@@ -105,7 +105,7 @@ test(
       expect(endsOf(scene, row).map((end) => end.status)).toEqual(["stopped"]);
       expect(errorOf(await reply)).toEqual({
         subtype: "error",
-        error: expect.stringContaining("sent SIGTERM"),
+        error: expect.stringContaining("its exit was not seen"),
       });
       expect(errorOf(await reply)).not.toEqual(PENDING);
       expect(listedNow(scene)).not.toContain(row);

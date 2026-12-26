@@ -43,12 +43,14 @@ afterAll(endOwned);
 
 const UNIDENTIFIED = {
   subtype: "error",
-  error: "stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped",
+  error:
+    "stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped; press Stop again to choose what happens to it",
 };
 
 const DISPUTED = {
   subtype: "error",
-  error: "stop_task: more than one command could belong to this task, so nothing was stopped",
+  error:
+    "stop_task: more than one command could belong to this task, so nothing was stopped; press Stop again to choose what happens to it",
 };
 
 /**

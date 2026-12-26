@@ -3,8 +3,8 @@ import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 
 /*
  * What closed one approval card, as a typed outcome, decided before anything is written to the program that asked.
- * Desktop's answer is read once here (`cardOutcomeOf`); the translator's own reasons for closing a card (it expired,
- * the session ended, the person typed instead) are outcomes of their own. Only `approved` runs the call, and only for
+ * Desktop's answer is read once here (`cardOutcomeOf`); the translator's own reasons for closing a card (the
+ * session ended, the person typed instead) are outcomes of their own. Only `approved` runs the call, and only for
  * the exact call the card showed: Desktop approving another call or changed arguments is a refusal, never a grant of
  * what was asked. Each program's settlement encodes the outcome its own way (`agy`'s hook decision, Codex
  * accept/decline).
@@ -24,9 +24,7 @@ type CardOutcome =
   | { readonly kind: "mismatched"; readonly what: "call" | "input" }
   /** Desktop's permissions forbid the call, whatever the person chose. */
   | { readonly kind: "prohibited" }
-  | { readonly kind: "cancelled"; readonly by: CancelledBy }
-  /** Nobody answered in the time the card may wait. */
-  | { readonly kind: "expired" };
+  | { readonly kind: "cancelled"; readonly by: CancelledBy };
 
 /** The exact call a card showed: its input, keyed independently of object key order, and its tool call id. */
 interface CardCall {
@@ -112,7 +110,6 @@ interface SubjectWords {
   readonly declined: string;
   readonly invalid: string;
   readonly otherInput: string;
-  readonly expired: string;
 }
 
 const SUBJECT_WORDS: Readonly<Record<"place" | "change", SubjectWords>> = {
@@ -121,14 +118,12 @@ const SUBJECT_WORDS: Readonly<Record<"place" | "change", SubjectWords>> = {
     declined: "Desktop declined the session location",
     invalid: "Desktop returned an invalid session approval.",
     otherInput: "Desktop approved different session arguments.",
-    expired: "Desktop session approval timed out.",
   },
   change: {
     failed: "Desktop approval failed",
     declined: "Desktop declined the change",
     invalid: "Desktop returned an invalid approval.",
     otherInput: "Desktop approved different arguments.",
-    expired: "Desktop change approval timed out.",
   },
 };
 
@@ -161,8 +156,6 @@ function refusalWordsOf(
       return "Desktop permissions prohibit starting a session.";
     case "cancelled":
       return CANCELLED_WORDS[outcome.by];
-    case "expired":
-      return words.expired;
     default:
       return outcome satisfies never;
   }

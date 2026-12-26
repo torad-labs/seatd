@@ -116,6 +116,7 @@ function linkAgy(edges: AgyConnectionEdges): AgyLink {
     prompt: (prompt: AgyPrompt): Promise<AgentAnswer> => session.prompt(prompt),
     stop: (): void => session.stop(),
     stopSubagent: (conversation: string): boolean => pipe.handOver.stopSubagent(conversation),
+    act: (text: string): void => pipe.handOver.act(text),
     configure: (settings: AgySettings): void => pipe.configure(settings),
     instruct: (brief: string | undefined): void => pipe.intake.instruct(brief),
     allow: (ask: string): void => pipe.decide(ask, { kind: "allow" }),

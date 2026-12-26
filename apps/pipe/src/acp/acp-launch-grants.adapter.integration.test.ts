@@ -217,7 +217,7 @@ test("a deny rule that arrives while the second-pass card is open refuses the re
 });
 
 test("a caller that hangs up while the second-pass card is open gets no retry", async () => {
-  const world = await openWorld(undefined, [SERVER, SETTINGS_SERVER]);
+  const world = await openWorld([SERVER, SETTINGS_SERVER]);
   try {
     const hangUp = new AbortController();
     const ended = world

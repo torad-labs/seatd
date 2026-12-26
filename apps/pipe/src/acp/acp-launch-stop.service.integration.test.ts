@@ -34,8 +34,7 @@ const NOT_YET_STOPPED = {
   response: {
     subtype: "error",
     error:
-      "stop_task: the command was sent SIGTERM and has not exited yet, so it stays listed until it ends; " +
-      "seatd-pipe does not force it",
+      "stop_task: the command was asked to end and has not exited yet; press Stop again to choose what happens to it",
   },
 };
 

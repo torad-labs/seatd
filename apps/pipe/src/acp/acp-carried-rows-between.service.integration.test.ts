@@ -18,6 +18,7 @@ import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { inReconnectScene } from "./_acp-reconnect-scene.ts";
 import { repliesTo, stopLine } from "./_acp-stop-connection-scene.ts";
 import { listedRowsOf } from "./_acp-stop-frames.ts";
+import { answerStopQuestion } from "./_acp-stop-question.ts";
 import { untilGroupGone } from "./_acp-unreaped-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
@@ -42,8 +43,8 @@ const MANY_ROWS = 300;
 const SETTLE_MS = 300;
 
 const UNCERTAIN =
-  "stop_task: it is not known whether SIGTERM was sent to this command before, so nothing was sent now; " +
-  "the command stays listed until it ends, and seatd-pipe does not force it";
+  "stop_task: it is not known whether this command was asked to end before, so nothing was sent now; " +
+  "press Stop again to choose what happens to it";
 const GONE = "No longer running; its outcome was not reported.";
 
 /** The digits of the last part of a row's id. */
@@ -145,7 +146,7 @@ test.each([
   {
     first: "pending",
     command: `trap '' TERM; ${SERVE}`,
-    answer: expect.stringContaining("was sent SIGTERM"),
+    answer: expect.stringContaining("was asked to end"),
     end: expect.objectContaining({ subtype: "task_notification", status: "stopped" }),
   },
   {
@@ -180,7 +181,10 @@ test.each([
       const stop = async (): Promise<unknown> => {
         const index = repliesTo(emitted, "same-stop").length;
         input.push(stopLine("same-stop", rowId));
-        await waitUntil(() => repliesTo(emitted, "same-stop").length > index, "the Stop's own reply");
+        await waitUntil(() => {
+          answerStopQuestion({ emitted, send: input.push });
+          return repliesTo(emitted, "same-stop").length > index;
+        }, "the Stop's own reply");
         return recordField(repliesTo(emitted, "same-stop")[index], "response");
       };
       const endings = (): readonly JsonRecord[] => emitted.filter((line) => line.task_id === rowId);

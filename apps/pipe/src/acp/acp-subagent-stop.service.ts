@@ -2,10 +2,11 @@ import type { DrawerState, SubagentStopWaiter } from "./acp-turn-drawer.types.ts
 
 /*
  * A Desktop `stop_task` of a subagent whose `agy` conversation is not known yet (`acp-session-stop.service.ts`).
- * `agy` names the conversation a moment after the spawn, so the stop waits for the name while the subagent's
- * transcript is still being looked for, and is made the moment the name comes to a subagent still running. When the
- * task ends first, or nothing is looking for the name any more, the stop is given up and says so: Desktop is never
- * told a subagent was stopped that was not, and no stop is left unanswered.
+ * `agy` names the conversation a moment after the spawn, so the stop waits for the name, and is made the moment the
+ * name comes to a subagent still running. Once nothing looks for the name any more, or a transcript that only looks
+ * like the subagent's was found, the stop is answered as still to be made (`tell`) and is kept: `agy` may name the
+ * subagent at any time while it runs, and what was guessed is never stopped. When the task ends first the stop is
+ * given up and says so: Desktop is never told a subagent was stopped that was not, and no stop is left unanswered.
  *
  * A stop that was made (its cancel handed to `agy`) waits here too, for the one thing that lets it be called done:
  * the end of its task's row (`whenTaskEnds`). Nothing here guesses that end, and from the stop on only the driver
@@ -82,27 +83,33 @@ function closeEndWatches(state: DrawerState): void {
   }
 }
 
-/** Keeps a stop for a subagent still running, to be made with its conversation once it is known. */
+/** Whether `agy`'s own name is all that can still tell which conversation is the subagent's. */
+function isUnfound(state: DrawerState, taskId: string): boolean {
+  return (
+    state.unfoundSubagents.has(taskId) ||
+    !state.subagentWatchers.has(taskId) ||
+    [...state.subagentTaskByConversationId.values()].includes(taskId)
+  );
+}
+
+/** Keeps a stop for a subagent still running, to be made with its conversation once `agy` names it. */
 function awaitSubagentStop(state: DrawerState, taskId: string, waiter: SubagentStopWaiter): void {
-  if (
-    !(
-      state.trackedTasks.get(taskId)?.isNamedSpawn === true &&
-      state.subagentWatchers.has(taskId) &&
-      !state.unfoundSubagents.has(taskId)
-    )
-  ) {
-    waiter.abandon();
-    return;
-  }
-  if (
-    [...state.subagentTaskByConversationId.values()].includes(taskId) &&
-    !state.authoritativeSubagentTasks.has(taskId)
-  ) {
+  if (!state.trackedTasks.has(taskId)) {
     waiter.abandon();
     return;
   }
   const waiting = state.pendingSubagentStops.get(taskId) ?? [];
   state.pendingSubagentStops.set(taskId, [...waiting, waiter]);
+  if (isUnfound(state, taskId)) {
+    waiter.tell();
+  }
+}
+
+/** Nothing looks for the subagent's conversation any more: the stops kept for it say what they wait for. */
+function tellAwaitedStops(state: DrawerState, taskId: string): void {
+  for (const waiter of state.pendingSubagentStops.get(taskId) ?? []) {
+    waiter.tell();
+  }
 }
 
 /** Makes the stops Desktop asked of a running subagent before its conversation was known, once it is. */
@@ -122,7 +129,7 @@ function stopAwaitedSubagent(state: DrawerState, taskId: string): void {
   }
 }
 
-/** The task ended, or nothing looks for its conversation any more: its waiting stops are given up. */
+/** The task ended, or its connection closed: its waiting stops are given up. */
 function abandonAwaitedStops(state: DrawerState, taskId: string): void {
   const waiting = state.pendingSubagentStops.get(taskId) ?? [];
   state.pendingSubagentStops.delete(taskId);
@@ -132,4 +139,11 @@ function abandonAwaitedStops(state: DrawerState, taskId: string): void {
   settleEndedWatches(state, taskId);
 }
 
-export { abandonAwaitedStops, awaitSubagentStop, closeEndWatches, stopAwaitedSubagent, whenTaskEnds };
+export {
+  abandonAwaitedStops,
+  awaitSubagentStop,
+  closeEndWatches,
+  stopAwaitedSubagent,
+  tellAwaitedStops,
+  whenTaskEnds,
+};

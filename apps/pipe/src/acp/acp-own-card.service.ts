@@ -1,4 +1,3 @@
-import { SYSTEM_TIMER } from "../pipe/pipe-timer.service.ts";
 import type { CallApproval, ToolCard } from "./acp.types.ts";
 import { openCard } from "./acp-card-close.service.ts";
 import { type CardOutcome, refusalWordsOf } from "./acp-card-decision.policy.ts";
@@ -14,8 +13,8 @@ import type { AcpSessionState } from "./acp-session-mcp.service.ts";
  * (`acp-start-session-approval.service.ts`) or a change Desktop demands a fresh approval for
  * (`acp-change-approval.service.ts`). It resolves once with the card's own tool-use id, for an approval of exactly the
  * call shown, so the bridge can name that approval to Desktop when it forwards the call; any other outcome resolves the
- * refusal's words. It is settled through `acp-card-settle.service.ts` like every card, and a card
- * nobody answers in time, or whose caller gave up, is withdrawn there too.
+ * refusal's words. It is settled through `acp-card-settle.service.ts` like every card, waits
+ * for the person as long as they need, and is withdrawn there once its caller hangs up.
  */
 
 const SESSION_GONE = "Session approval cancelled: the requesting session is no longer active.";
@@ -25,19 +24,10 @@ interface OwnCard {
   readonly card: ToolCard;
   readonly inputKey: string;
   readonly signal: AbortSignal;
-  readonly fallbackTimeoutMs: number;
   /** Desktop's rule for the call asks, so the card says a rule asked. */
   readonly isRuleAsk?: boolean | undefined;
   /** Desktop's permissions forbid the call, so even an approval of it refuses. Read when the answer lands. */
   isForbidden(): boolean;
-}
-
-/**
- * Calls `cancel` once a card of the translator's own has waited for Desktop's answer as long as it may, on the session's
- * clock; the function it returns stops that wait.
- */
-function afterCardWait(state: AcpSessionState, fallbackMs: number, cancel: () => void): () => void {
-  return (state.deps.turnTimer ?? SYSTEM_TIMER).after(state.deps.mcpCallTimeoutMs ?? fallbackMs, cancel);
 }
 
 /** Puts `own` to Desktop and resolves the card's approval, or the words of whatever refused it. */
@@ -66,13 +56,12 @@ function askOwnCard(state: AcpSessionState, own: OwnCard): Promise<CallApproval>
     deferred.resolve(words);
   };
   openCard(state, requestId, { kind: own.subject, inputKey: own.inputKey, toolUseId, resolve });
-  const expire = (): void => {
-    if (withdrawCard(state, requestId, "expired") && !state.isClosed && state.live === live) {
+  const hangUp = (): void => {
+    if (withdrawCard(state, requestId, "withdrawn") && !state.isClosed && state.live === live) {
       tellSessionState(state);
     }
   };
-  const stopTimer = afterCardWait(state, own.fallbackTimeoutMs, expire);
-  own.signal.addEventListener("abort", expire, { once: true });
+  own.signal.addEventListener("abort", hangUp, { once: true });
   if (state.isTurnRunning) {
     state.hasTurnDrawnOutput = true;
   }
@@ -96,8 +85,7 @@ function askOwnCard(state: AcpSessionState, own: OwnCard): Promise<CallApproval>
     }),
   );
   return deferred.promise.finally((): void => {
-    stopTimer();
-    own.signal.removeEventListener("abort", expire);
+    own.signal.removeEventListener("abort", hangUp);
   });
 }
 

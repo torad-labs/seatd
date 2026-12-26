@@ -92,7 +92,6 @@ test("each refusal distinguishes a location approval from a change in Desktop's 
       "Desktop approved different session arguments.",
       "Desktop approved different arguments.",
     ],
-    [{ kind: "expired" }, "Desktop session approval timed out.", "Desktop change approval timed out."],
     [
       { kind: "cancelled", by: "typed-over" },
       "Session approval cancelled by a new chat message.",

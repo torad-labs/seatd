@@ -68,11 +68,19 @@ test("a failed request and a replacement typed over the next request each cancel
   }
 });
 
-test("an unanswered approval expires without dispatching a session", async () => {
-  const expiryMs = 25;
-  const world = await openWorld(expiryMs);
+test("an approval nobody answers is withdrawn when its caller hangs up, and an answer that comes after that starts nothing", async () => {
+  const world = await openWorld();
   try {
-    expect(await world.call()).toMatchObject(failure("Desktop session approval timed out."));
+    const caller = new AbortController();
+    const calling = world.call(INPUT, { signal: caller.signal }).catch((error: unknown) => error);
+    await waitUntil(() => requests(world.emitted, "can_use_tool").length === 1);
+    const [ask] = requests(world.emitted, "can_use_tool");
+    caller.abort();
+    await calling;
+    await waitUntil(() => world.emitted.some((line) => line.type === "control_cancel_request"));
+    world.stdin.push(reply(ask, { behavior: "allow", updatedInput: INPUT }));
+    world.stdin.push(controlLine("after", { subtype: "get_binary_version" }));
+    await waitUntil(() => findControlReply(world.emitted, "after") !== undefined);
     expect(requests(world.emitted, "mcp_message")).toHaveLength(0);
   } finally {
     await world.close();

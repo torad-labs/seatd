@@ -12,6 +12,7 @@ import {
   sessionCardServerNamesOf,
   withLaunchMcpConfigs,
 } from "./acp-mcp.policy.ts";
+import { settleMcpResponse } from "./acp-mcp-forward.service.ts";
 import {
   enqueueMcpMutation,
   handleMcpReconnectControl,
@@ -32,7 +33,6 @@ import {
 } from "./acp-request-decisions.policy.ts";
 import { admitToQueue } from "./acp-scheduler.service.ts";
 import { isHeldWhileServed, serveQueuedControl } from "./acp-served-change.service.ts";
-import { settleMcpResponse } from "./acp-session-bridge.service.ts";
 import { renameSession } from "./acp-session-commands.service.ts";
 import { configureSession } from "./acp-session-configuration.service.ts";
 import { writeContextUsage } from "./acp-session-context.service.ts";

@@ -81,10 +81,7 @@ function manifestsOf(servers: readonly string[]): Record<string, JsonValue> {
   return manifests;
 }
 
-async function openWorld(
-  mcpCallTimeoutMs?: number,
-  servers: readonly string[] = [SERVER],
-): Promise<ApprovalWorld> {
+async function openWorld(servers: readonly string[] = [SERVER]): Promise<ApprovalWorld> {
   let bridge: SdkBridgeHandle | undefined;
   let turn = Promise.withResolvers<void>();
   const agy = agyWorkingUntil(() => turn.promise);
@@ -94,7 +91,6 @@ async function openWorld(
   const running = runAgyDesktop(
     {
       ...harness.deps,
-      mcpCallTimeoutMs,
       async startSdkBridge(options: SdkBridgeOptions): Promise<SdkBridgeHandle> {
         bridge = await startSdkMcpBridge(options);
         return bridge;

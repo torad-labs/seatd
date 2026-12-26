@@ -5,10 +5,11 @@ import { describeError } from "./acp-error.policy.ts";
 import { errorResultFrame } from "./acp-frames.policy.ts";
 import { runSessionEnd } from "./acp-hooks.service.ts";
 import { nextRunnableActionIndex } from "./acp-inbox-steer.service.ts";
+import { settlePendingMcpCalls } from "./acp-mcp-forward.service.ts";
 import type { PeerInbox } from "./acp-peer.types.ts";
 import { servedChangeOf } from "./acp-served-change.service.ts";
 import { drawDrop } from "./acp-session-backend-drop.service.ts";
-import { closeSdkBridge, settlePendingMcpCalls } from "./acp-session-bridge.service.ts";
+import { closeSdkBridge } from "./acp-session-bridge.service.ts";
 import {
   dropCards,
   dropPendingPermissions,
@@ -81,7 +82,7 @@ async function drainBeforeClose(
   // close, holds no message waiting behind it (`nextRunnableActionIndex`), nor a mode change waiting behind that
   // message, which an admission may wait for; `agy` is told no, as the close would.
   if (!state.isTurnRunning) {
-    dropCards(state);
+    dropCards(state, "none");
     state.kickActions();
   }
   const { admitting } = state.hookState;
@@ -182,7 +183,7 @@ async function closeAcpSession(
   runCloseStep(log, "end steerable turn", (): void => endSteerableTurn(state));
   runCloseStep(log, "settle pending MCP calls", (): void => settlePendingMcpCalls(state));
   runCloseStep(log, "drop pending permissions", (): void => {
-    dropPendingPermissions(state);
+    dropPendingPermissions(state, "none");
     tellSessionState(state);
   });
   runCloseStep(log, "close SDK bridge", (): void => closeSdkBridge(state));

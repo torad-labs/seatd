@@ -3,6 +3,7 @@ import type { CancelledBy } from "./acp-card-decision.policy.ts";
 import { withdrawCard } from "./acp-card-settle.service.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { describeError } from "./acp-error.policy.ts";
+import { cancelMcpCalls } from "./acp-mcp-forward.service.ts";
 import { notificationFrame } from "./acp-notifications.policy.ts";
 import { resetAgyMcp } from "./acp-session-bridge.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
@@ -16,16 +17,27 @@ import { refuseHeld } from "./acp-waiting-asks.service.ts";
  */
 
 /**
- * Withdraws every open card, as the turn ended or `agy` was let go; a switch to dontAsk withdraws every card but the
- * questions, which ask the person something no mode answers for them.
+ * The cards that outlive what the others are withdrawn for. `own-questions` at a turn's end: what the translator asks
+ * the person about work beside the turn is not the turn's. `questions` at a switch to dontAsk, since no mode answers
+ * for the person. `none` once `agy` is let go or nobody is left to answer.
  */
-function dropPendingPermissions(state: AcpSessionState, isModeChange = false): void {
+type CardsKept = "own-questions" | "questions" | "none";
+
+function isKept(card: PendingPermission, kept: CardsKept): boolean {
+  return (
+    (kept !== "none" && card.kind === "own_question") || (kept === "questions" && card.kind === "elicitation")
+  );
+}
+
+/** Withdraws every open card but those `kept`. */
+function dropPendingPermissions(state: AcpSessionState, kept: CardsKept = "own-questions"): void {
+  const isModeChange = kept === "questions";
   let by: CancelledBy = "turn-ended";
   if (isModeChange) {
     by = "dont-ask";
   }
   for (const [questionId, pending] of [...state.pendingPermissions.entries()]) {
-    if (!isModeChange || pending.kind !== "elicitation") {
+    if (!isKept(pending, kept)) {
       withdrawCard(state, questionId, by);
     }
   }
@@ -69,10 +81,10 @@ function withdrawAgentRequest(state: AcpSessionState, callId: string): void {
   }
 }
 
-/** Drops every card and tells Desktop the state that leaves, while the session can still tell it. */
-function dropCards(state: AcpSessionState, isModeChange = false): void {
+/** Drops the cards and tells Desktop the state that leaves, while the session can still tell it. */
+function dropCards(state: AcpSessionState, kept?: CardsKept): void {
   const hasCards = state.pendingPermissions.size > 0;
-  dropPendingPermissions(state, isModeChange);
+  dropPendingPermissions(state, kept);
   if (hasCards && !state.isClosed) {
     tellSessionState(state);
   }
@@ -84,6 +96,8 @@ function dropCards(state: AcpSessionState, isModeChange = false): void {
  */
 function interruptAgyTurn(state: AcpSessionState): void {
   dropCards(state);
+  // A call that Desktop still answers would hold `agy` in the turn, and may be waiting for the person.
+  cancelMcpCalls(state);
   state.steer.replied = undefined;
   if (!state.isTurnRunning && state.steer.heldPrompt !== undefined) {
     const cancelling = state.steer.heldPrompt.answer;
@@ -115,7 +129,7 @@ function runDetachStep(log: (line: string) => void, label: string, step: () => v
 /** Clears every live-session cache, closes the drawer and connection, and forgets `live`. */
 function detachLiveSession(state: AcpSessionState, live: NonNullable<AcpSessionState["live"]>): void {
   const { log } = state.deps;
-  runDetachStep(log, "drop cards", (): void => dropCards(state));
+  runDetachStep(log, "drop cards", (): void => dropCards(state, "none"));
   // Wakeup detach first: `closeSelfTurn` needs `state.live` set to emit the final result, idle and cursor.
   runDetachStep(log, "detach wakeup", (): void => state.wakeup?.detachLive?.());
   state.live = undefined;

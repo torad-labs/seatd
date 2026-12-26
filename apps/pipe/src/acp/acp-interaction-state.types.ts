@@ -40,7 +40,8 @@ interface OpenInput {
 
 interface OpenPrompt {
   readonly native: string;
-  readonly generation: number;
+  /** None for a question of the translator's own. */
+  readonly generation: number | undefined;
   readonly turn: string | undefined;
 }
 

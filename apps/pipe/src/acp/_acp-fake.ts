@@ -136,7 +136,7 @@ function createSessionHarness(options: HarnessOptions): SessionHarness {
     readAgyRoster: () => Promise.resolve(options.roster ?? ROSTER),
     startSdkBridge: (bridgeOptions: SdkBridgeOptions) => {
       bridged = bridgeOptions;
-      options.onBridgeForward?.((serverName, message) => bridgeOptions.forward(serverName, message));
+      options.onBridgeForward?.(bridgeOptions.forward);
       return Promise.resolve({
         urlPrefix: BRIDGE_URL_PREFIX,
         token: "test-bridge-token",

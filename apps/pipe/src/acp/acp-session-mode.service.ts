@@ -17,7 +17,7 @@ function setPermissionMode(state: AcpSessionState, requestId: string, request: J
   tellSettings(state);
   state.approvedSessionPlaces.drop();
   if (mode === "dontAsk" && state.pendingPermissions.size > 0) {
-    dropPendingPermissions(state, true);
+    dropPendingPermissions(state, "questions");
     if (state.pendingPermissions.size === 0 && state.live !== undefined && !state.isClosed) {
       tellSessionState(state);
       state.wakeup?.onTurnReadyToEnd();

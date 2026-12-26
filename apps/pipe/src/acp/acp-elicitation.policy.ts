@@ -12,12 +12,16 @@ import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.po
 /*
  * Pure normalization from `agy`'s `ask_question` into Claude Desktop's `AskUserQuestion`
  * schema (`1..4` questions per batch, `2..4` options per question, unique question and option labels, and trailing
- * `(Recommended)` badge).
+ * `(Recommended)` badge). The card always takes an answer of the person's own (Other), so a question with fewer options
+ * than it needs is shown with choices that say the person takes none.
  */
 
 const MAX_QUESTIONS_PER_BATCH = 4;
 const MIN_OPTIONS_PER_QUESTION = 2;
 const MAX_OPTIONS_PER_QUESTION = 4;
+/** What fills a question up to the options its card needs. Picked, each reads to `agy` as what the person says. */
+const NO_CHOICES: readonly string[] = ["Skip this question", "I will answer in the chat"];
+const OWN_WORDS = "To answer in your own words, use Other.";
 const RECOMMENDED_PREFIX = /^\(Recommended\)\s*(?<rest>.+)$/iu;
 
 function formatChoiceLabel(rawTitle: string): string {
@@ -47,6 +51,15 @@ function uniqueText(base: string, seen: Set<string>): string {
   return candidate;
 }
 
+/** The question's choices, with as many that take none as the card needs beside them. */
+function withEnoughChoices(choices: readonly RawChoiceSpec[]): readonly RawChoiceSpec[] {
+  const missing = NO_CHOICES.slice(0, Math.max(0, MIN_OPTIONS_PER_QUESTION - choices.length));
+  return [
+    ...choices,
+    ...missing.map((title) => ({ constValue: title, rawTitle: title, description: OWN_WORDS })),
+  ];
+}
+
 function normalizeQuestion(
   spec: RawQuestionSpec,
   options: { readonly globalNumber: number; readonly seenQuestions: Set<string> },
@@ -58,15 +71,16 @@ function normalizeQuestion(
   const questionText = uniqueText(baseQuestion, options.seenQuestions);
   const header = `Question ${options.globalNumber}`;
   const seenLabels = new Set<string>();
-  const allChoices: NormalizedChoice[] = spec.choices.map((choice) => ({
+  const allChoices: NormalizedChoice[] = withEnoughChoices(spec.choices).map((choice) => ({
     constValue: choice.constValue,
     rawTitle: choice.rawTitle.trim(),
     label: uniqueText(formatChoiceLabel(choice.rawTitle), seenLabels),
+    description: choice.description ?? "",
   }));
   const shown = allChoices.slice(0, MAX_OPTIONS_PER_QUESTION);
   const overflow = allChoices.slice(MAX_OPTIONS_PER_QUESTION).map((choice) => choice.label);
   const cardOptions = shown.map((choice, idx) => {
-    let description = "";
+    let { description } = choice;
     if (idx === MAX_OPTIONS_PER_QUESTION - 1 && overflow.length > 0) {
       description = `Or enter in Other: ${overflow.join(" | ")}`;
     }
@@ -89,10 +103,7 @@ function normalizeQuestion(
   };
 }
 
-function buildBatchesFromSpecs(specs: readonly RawQuestionSpec[]): readonly ElicitationBatch[] | undefined {
-  if (specs.length === 0 || specs.some((spec) => spec.choices.length < MIN_OPTIONS_PER_QUESTION)) {
-    return undefined;
-  }
+function buildBatchesFromSpecs(specs: readonly RawQuestionSpec[]): readonly ElicitationBatch[] {
   const batches: ElicitationBatch[] = [];
   for (let offset = 0; offset < specs.length; offset += MAX_QUESTIONS_PER_BATCH) {
     const slice = specs.slice(offset, offset + MAX_QUESTIONS_PER_BATCH);
@@ -118,19 +129,17 @@ function specsFromRawInput(raw: JsonRecord): readonly RawQuestionSpec[] {
     const choices: RawChoiceSpec[] = rawOptions
       .map((title, optionIdx) => ({ constValue: String(optionIdx + 1), rawTitle: title }))
       .filter((choice) => choice.rawTitle.trim().length > 0);
-    specs.push({
-      rawQuestion: stringField(entry, "question") ?? "",
-      isMultiSelect: entry.is_multi_select === true,
-      choices,
-    });
+    const rawQuestion = stringField(entry, "question") ?? "";
+    if (rawQuestion.trim().length > 0 || choices.length > 0) {
+      specs.push({ rawQuestion, isMultiSelect: entry.is_multi_select === true, choices });
+    }
   }
   return specs;
 }
 
 /** Builds the initial `AskUserQuestion` `ToolCard` for `agy`'s `ask_question` `tool_call` update. */
 function askQuestionToolCardOf(raw: JsonRecord): ToolCard | undefined {
-  const batches = buildBatchesFromSpecs(specsFromRawInput(raw));
-  const first = batches?.[0];
+  const [first] = buildBatchesFromSpecs(specsFromRawInput(raw));
   if (first === undefined) {
     return undefined;
   }
@@ -142,13 +151,13 @@ function askQuestionToolCardOf(raw: JsonRecord): ToolCard | undefined {
   };
 }
 
-/** The batches the questions of the call `toolCallId` are asked in; nothing when one cannot be shown. */
+/** The batches the questions of the call `toolCallId` are asked in; nothing when it holds no question. */
 function elicitationPlanOf(toolCallId: string, raw: JsonRecord): ElicitationPlan | undefined {
   const batches = buildBatchesFromSpecs(specsFromRawInput(raw));
-  if (batches === undefined) {
+  if (batches.length === 0) {
     return undefined;
   }
   return { toolCallId, batches };
 }
 
-export { askQuestionToolCardOf, elicitationPlanOf };
+export { askQuestionToolCardOf, buildBatchesFromSpecs, elicitationPlanOf };

@@ -7,7 +7,7 @@ import { type CarriedRowRecord, isRowId } from "./acp-carried-records.policy.ts"
 import { discovered, isDoubted, rivalWhy } from "./acp-carried-rivals.adapter.ts";
 import { isHistoryLost } from "./acp-command-stop-markers.adapter.ts";
 import { describeError } from "./acp-error.policy.ts";
-import type { CarriedRow, CarriedState, CommandStopResult } from "./acp-session-deps.types.ts";
+import type { CarriedRow, CarriedState, CommandStopResult, StopSignal } from "./acp-session-deps.types.ts";
 
 /*
  * The rows of the folders one translator holds (`acp-carried-launches.adapter.ts`), as they are looked up and acted
@@ -294,7 +294,11 @@ function dispatchOf(
  * left was looked at, the folders held are a part of what there is. Then every folder not held is asked whether it
  * lays claim to the row's id, before the host is asked anything and again in the turn that dispatches.
  */
-async function stop(runtime: Runtime, rowId: string): Promise<CommandStopResult | undefined> {
+async function stop(
+  runtime: Runtime,
+  rowId: string,
+  again?: StopSignal,
+): Promise<CommandStopResult | undefined> {
   if (runtime.takingNow > 0) {
     await discovered(runtime);
   }
@@ -331,7 +335,7 @@ async function stop(runtime: Runtime, rowId: string): Promise<CommandStopResult 
   if (dispatch === undefined || "outcome" in dispatch) {
     return dispatch;
   }
-  return await dispatch.kept.launches.stopCommand({ taskId: rowId, token: dispatch.token });
+  return await dispatch.kept.launches.stopCommand({ taskId: rowId, token: dispatch.token, again });
 }
 
 /**

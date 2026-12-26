@@ -6,7 +6,6 @@ import { askOwnCard } from "./acp-own-card.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 
 const PLACE_FIELDS = ["cwd", "host", "target", "preset", "environment", "repository"] as const;
-const PLACE_APPROVAL_TIMEOUT_MS = 120_000;
 
 /** The exact-input key of a start-session call that names a place; undefined when it names none. */
 function startPlaceKey(input: JsonRecord): string | undefined {
@@ -42,7 +41,6 @@ function requestPlaceApproval(
     card,
     inputKey,
     signal,
-    fallbackTimeoutMs: PLACE_APPROVAL_TIMEOUT_MS,
     isRuleAsk: state.launchRules?.shouldAsk,
     isForbidden: (): boolean => state.launchRules?.isDenied === true,
   });

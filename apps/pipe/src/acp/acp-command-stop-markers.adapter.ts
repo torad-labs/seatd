@@ -15,12 +15,12 @@ import { wasAnnouncedUnsignalled } from "../adapters/host-files/launch-token.ada
 import { describeError } from "./acp-error.policy.ts";
 
 /*
- * The mark a command stop leaves on a launch (`acp-command-stop.adapter.ts`), in the launch witness's own folder. A
- * command is sent SIGTERM at most once. The connection that sent it may be gone when Stop is pressed again (its `agy`
+ * The mark a command stop leaves on a launch (`acp-command-stop.adapter.ts`), in the launch witness's own folder. Stop
+ * alone sends a command SIGTERM at most once; the person is asked before anything more is sent. The connection that sent it may be gone when Stop is pressed again (its `agy`
  * was lost, or its translator ended and another took the folder over), so what was done is read from the folder, not
  * from the connection's memory. The mark is written as an intent before the signal and completed after it: a
  * translator that dies between the two leaves an intent, which says the signal may have been sent. Any mark, and a
- * mark that cannot be read, means the launch is only watched from then on. It names the launch by its token alone.
+ * mark that cannot be read, means a press of Stop only watches the launch from then on, until the person says more. It names the launch by its token alone.
  *
  * That no stop was ever begun on a launch is something the folder says too, and never something a missing mark says.
  * A launch has a record of it from the moment its hook announced it (`unsignalled/<token>`,
@@ -48,6 +48,9 @@ import { describeError } from "./acp-error.policy.ts";
 const INTENT = "intent\n";
 const SENT = "sent\n";
 
+/** What stops did to a launch before, as far as its folder says (`markOf`). */
+type StopMark = "none" | "sent" | "uncertain";
+
 /** Where a stop's marks are kept, and where it says what it could not read or write. */
 interface MarkPlace {
   readonly witnessDir: string | undefined;
@@ -62,7 +65,7 @@ interface MarkPlace {
  * mark says so and the record that no stop was begun is gone, as the stop that sent it left them: a completed mark
  * beside that record is `uncertain`.
  */
-function markOf(place: MarkPlace, token: string): "none" | "sent" | "uncertain" {
+function markOf(place: MarkPlace, token: string): StopMark {
   if (place.witnessDir === undefined) {
     return "uncertain";
   }
@@ -97,10 +100,7 @@ function isHistoryLost(witnessDir: string, token: string | undefined): boolean {
 }
 
 /** What the launch's own folder says a stop did to it (`markOf`), with nothing beside it asked. */
-function folderMarkOf(
-  place: MarkPlace & { readonly witnessDir: string },
-  token: string,
-): "none" | "sent" | "uncertain" {
+function folderMarkOf(place: MarkPlace & { readonly witnessDir: string }, token: string): StopMark {
   try {
     const mark = readStopMarkSync(place.witnessDir, token);
     if (mark === SENT) {
@@ -130,7 +130,7 @@ function folderMarkOf(
 
 /**
  * Records that the launch is about to be signalled, in its folder and beside it, and takes away its record that no
- * stop was begun: the mark is in place first, so the launch is never without both. False when either could not be done: then nothing is sent.
+ * stop was begun: the mark is in place first, so the launch is never without both. False when either could not be done.
  */
 function noteIntent(place: MarkPlace, token: string): boolean {
   if (place.witnessDir === undefined) {
@@ -176,4 +176,5 @@ function forgetIntent(place: MarkPlace, token: string): void {
   }
 }
 
+export type { StopMark };
 export { forgetIntent, isHistoryLost, markOf, noteIntent, noteSent };

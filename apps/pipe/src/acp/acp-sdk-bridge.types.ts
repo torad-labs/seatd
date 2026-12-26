@@ -26,7 +26,11 @@ interface SdkBridgeHandle {
   close(): void;
 }
 
-type SdkMessageForwarder = (serverName: string, message: JsonRecord) => Promise<JsonRecord | undefined>;
+type SdkMessageForwarder = (
+  serverName: string,
+  message: JsonRecord,
+  options?: { readonly signal: AbortSignal },
+) => Promise<JsonRecord | undefined>;
 
 /**
  * Outcome of approving a Desktop SDK `tools/call`: `true` when no card ran, `{ approved: true, toolUseId }` when a
@@ -65,7 +69,12 @@ interface SdkBridgeOptions {
     rpc: JsonRecord,
     options?: { target: RemoteMcpServer },
   ): ((reply: JsonRecord) => void) | undefined;
-  forward(serverName: string, message: JsonRecord): Promise<JsonRecord | undefined>;
+  /** Aborting `options.signal` says that the caller hung up: nobody waits for the answer. */
+  forward(
+    serverName: string,
+    message: JsonRecord,
+    options?: { readonly signal: AbortSignal },
+  ): Promise<JsonRecord | undefined>;
   externalHttpOf?(serverName: string, routeId: string): RemoteMcpServer | undefined;
   manifestOf?(serverName: string): SdkMcpManifest | undefined;
   readonly share?: McpShare | undefined;

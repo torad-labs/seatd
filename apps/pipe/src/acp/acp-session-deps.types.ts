@@ -23,8 +23,8 @@ import type { RowStop } from "./acp-task-lifecycle.types.ts";
  * What stopping a command did. Only `stopped` and `pending` signalled anything, and only `stopped` saw an exit:
  * - `stopped`: its process group was signalled, and every process of that group was then seen to have ended;
  * - `pending`: its group was signalled and was not seen to end while the stop waited, so it may still run;
- * - `uncertain`: the stop records cannot tell whether its signal was sent before, so nothing is sent now;
- *   it was not seen to end while the stop waited, and is watched. Its end, when seen, is nobody's stop to claim;
+ * - `uncertain`: the stop records cannot tell whether its signal was sent before, so nothing is sent until the
+ *   person says what to do; it was not seen to end while the stop waited, and is watched. Its end, when seen, is nobody's stop to claim;
  * - `none`: its launch was witnessed and its group verified to hold no running process;
  * - `ambiguous`: more than one launch claims the task;
  * - `unidentified`: no launch of it was witnessed, which says nothing of whether it runs;
@@ -41,6 +41,9 @@ type CommandStop =
   | "unverified"
   | "unversioned";
 
+/** `SIGTERM` asks a command to end; `SIGKILL` ends it as it stands, with whatever it had not saved. */
+type StopSignal = "SIGTERM" | "SIGKILL";
+
 /**
  * The command a `stop_task` names: the launch its invocation was bound to, by that launch's own token. The task is
  * named for the log alone, and is never looked up.
@@ -49,6 +52,11 @@ interface CommandStopTarget {
   readonly taskId: string;
   /** The token the connection's hook gave the invocation; none for an invocation no launch was bound to. */
   readonly token: string | undefined;
+  /**
+   * What the person chose to send a command that an earlier stop signalled, or may have
+   * (`acp-command-stop-ask.service.ts`); nothing for a press of Stop.
+   */
+  readonly again?: StopSignal | undefined;
   /** Stop alone: called before waiting for exit, only on delivery or joining a known delivery. */
   noteDelivered?(): void;
 }
@@ -60,7 +68,13 @@ interface CommandStopTarget {
  */
 type CommandStopResult =
   | { readonly outcome: "stopped" }
-  | { readonly outcome: "pending" | "uncertain"; readonly ended: Promise<boolean> }
+  | {
+      readonly outcome: "pending";
+      readonly ended: Promise<boolean>;
+      /** The signal was an earlier stop's: this one sent nothing. */
+      readonly isEarlier: boolean;
+    }
+  | { readonly outcome: "uncertain"; readonly ended: Promise<boolean> }
   | { readonly outcome: Exclude<CommandStop, "stopped" | "pending" | "uncertain"> };
 
 /**
@@ -70,7 +84,7 @@ type CommandStopResult =
 interface ConnectionLaunches {
   /**
    * Stops only through a handle bound to this invocation. Without one, it must not signal or report exit. A launch
-   * already signalled is not signalled again: a second stop of it waits on the same exit.
+   * already signalled is signalled again only as the person chose (`again`): a press of Stop alone waits on the exit.
    */
   stopCommand(target: CommandStopTarget): Promise<CommandStopResult>;
   /**
@@ -144,7 +158,7 @@ interface CarriedLaunches {
    */
   statesOf(rowIds: readonly string[]): AsyncIterable<readonly CarriedFound[]>;
   /** Stops the row's command through its own folder's witness, as `ConnectionLaunches.stopCommand` does. */
-  stop(rowId: string): Promise<CommandStopResult | undefined>;
+  stop(rowId: string, again?: StopSignal): Promise<CommandStopResult | undefined>;
   /** `true` once the row's command is seen gone, `false` when the translator ends first; nothing when unverified. */
   watch(rowId: string): Promise<boolean> | undefined;
   /** Desktop is shown the row: it is listed among the running rows until it is forgotten. */
@@ -227,8 +241,6 @@ interface AcpSessionEdges extends PeerEdges {
    * transcript to show its read, which `agy` can write after the answer (`acp-inbox-cancel.service.ts`).
    */
   readonly readSettleMs?: number | undefined;
-  /** Maximum wait (ms) for a forwarded SDK MCP call to Desktop before cancelling and returning a timeout error. */
-  readonly mcpCallTimeoutMs?: number | undefined;
   /** Maximum wait (ms) for a cancelling background prompt before detaching a hung `agy` process. */
   readonly cancelTimeoutMs?: number | undefined;
   /**
@@ -255,4 +267,5 @@ export type {
   ConnectionLaunches,
   OwnedScheduleClock,
   RowPlace,
+  StopSignal,
 };

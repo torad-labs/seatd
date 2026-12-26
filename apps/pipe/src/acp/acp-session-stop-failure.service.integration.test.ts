@@ -20,14 +20,12 @@ const RESISTANT = "trap '' TERM; echo ready; exec sleep 60";
 const PENDING = {
   subtype: "error",
   error:
-    "stop_task: the command was sent SIGTERM and has not exited yet, so it stays listed until it ends; " +
-    "seatd-pipe does not force it",
+    "stop_task: the command was asked to end and has not exited yet; press Stop again to choose what happens to it",
 };
 const PENDING_FOREGROUND = {
   subtype: "error",
   error:
-    "stop_task: the command was sent SIGTERM and has not exited yet; " +
-    "its end comes with the call's result, and seatd-pipe does not force it",
+    "stop_task: the command was asked to end and has not exited yet; press Stop again to choose what happens to it",
 };
 
 interface Pending {

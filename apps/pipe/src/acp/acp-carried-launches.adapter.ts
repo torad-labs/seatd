@@ -34,6 +34,7 @@ import type {
   CarriedState,
   CommandStopResult,
   RowPlace,
+  StopSignal,
 } from "./acp-session-deps.types.ts";
 import type { ActiveTaskSummary } from "./acp-task.types.ts";
 
@@ -161,7 +162,8 @@ function carriedOf(runtime: Runtime): CarriedLaunches {
     stateOf: (rowId: string): Promise<CarriedState | undefined> => stateOf(runtime, rowId),
     statesOf: (rowIds: readonly string[]): AsyncIterable<readonly CarriedFound[]> =>
       statesOf(runtime, rowIds),
-    stop: (rowId: string): Promise<CommandStopResult | undefined> => stop(runtime, rowId),
+    stop: (rowId: string, again?: StopSignal): Promise<CommandStopResult | undefined> =>
+      stop(runtime, rowId, again),
     watch: (rowId: string): Promise<boolean> | undefined => watch(runtime, rowId),
     list: (row: ActiveTaskSummary): void => {
       runtime.listed.set(row.taskId, row);
