@@ -3,6 +3,7 @@ import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { MAX_FRAME_BYTES } from "@seatd/protocol/limits";
 import type { WorkflowPlan } from "@seatd/workflow/plan";
+import type { ReactionPlan } from "@seatd/workflow/reactions";
 
 function encode(value: unknown): Uint8Array {
   const wire: JsonValue = JSON.parse(JSON.stringify(value));
@@ -25,7 +26,7 @@ const MAX_REQUEST_BYTES: number = MAX_PLAN_BYTES + MAX_FRAME_BYTES;
 // or a response with history or a large result repeated in a gate.
 const PIECE: number = MAX_FRAME_BYTES / 2;
 /** Whoever hands out a plan or starts one asks this, so that no plan passes the one and is refused by the other. */
-function requireFit(plan: WorkflowPlan): void {
+function requireFit(plan: WorkflowPlan | ReactionPlan): void {
   const bytes = new TextEncoder().encode(JSON.stringify(plan)).byteLength;
   if (bytes > MAX_PLAN_BYTES) {
     throw new Error(`the plan is ${bytes} bytes, and a run takes at most ${MAX_PLAN_BYTES}`);

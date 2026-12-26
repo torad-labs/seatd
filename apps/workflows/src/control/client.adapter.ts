@@ -9,11 +9,12 @@ import { compareDecisions } from "../run/replay.service.ts";
 import { simulate } from "../run/simulation.service.ts";
 import { credential } from "./authority.adapter.ts";
 import { verified } from "./commands.service.ts";
+import { programClient } from "./program.adapter.ts";
 import { exchange } from "./socket.adapter.ts";
 import { requireFit } from "./workflow-frames.policy.ts";
 
 const USAGE =
-  "seatd workflow build FILE [-o PLAN] | check PLAN | test PLAN [CASE] | replay PLAN CASE [EDITED] | run PLAN [--id ID] | list | show ID | case-event ID CURSOR | resolve ID CASE ANSWER_JSON | steer ID EFFECT TEXT | cancel ID | migrate ID PLAN --from DIGEST";
+  "seatd workflow build FILE [-o PLAN] | check PLAN | test PLAN [CASE] | replay PLAN CASE [EDITED] | run PLAN [--id ID] | list | show ID | case-event ID CURSOR | resolve ID CASE ANSWER_JSON | steer ID EFFECT TEXT | cancel ID | migrate ID PLAN --from DIGEST | build/check/test/replay --spec FILE | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
 
 function flag(args: string[], key: string): string | undefined {
   const matches = (word: string): boolean => word === key || word.startsWith(`${key}=`);
@@ -151,17 +152,39 @@ async function client(argv: readonly string[]): Promise<unknown> {
   const id = flag(args, "--id");
   const output = flag(args, "-o");
   const from = flag(args, "--from");
+  const programRoot = flag(args, "--program-root");
+  const spec = flag(args, "--spec");
   const words = args.filter((word) => word !== "--json");
-  const [action, first, second, third] = words;
+  const [action] = words;
   if (action === undefined || action === "--help" || action === "-h") {
     return USAGE;
   }
   if (words.some((word) => word.startsWith("--"))) {
     throw new Error("unrecognized workflow option");
   }
+  if (programRoot !== undefined || spec !== undefined) {
+    if (path !== undefined || role !== undefined) {
+      throw new Error("Use a separate program root without legacy credentials");
+    }
+    return await programClient(words, { root: programRoot, spec, id, output });
+  }
   if (["build", "check", "test", "replay"].includes(action)) {
     return local(words, output);
   }
+  return await remote(words, { id, output, from, path, role });
+}
+async function remote(
+  words: string[],
+  options: {
+    id: string | undefined;
+    output: string | undefined;
+    from: string | undefined;
+    path: string | undefined;
+    role: string | undefined;
+  },
+): Promise<unknown> {
+  const [action = "", first, second, third] = words;
+  const { id, output, from, path, role } = options;
   validateCommand(words, action, { id, output, from });
   const root = await rootOf(path);
   const proof = await credential(root, role);

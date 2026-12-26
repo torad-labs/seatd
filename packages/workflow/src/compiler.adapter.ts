@@ -7,6 +7,7 @@ import { verifyPlan } from "./verify.policy.ts";
 const ENTRY_NAME = /^[A-Za-z_$][\w$]*$/u;
 const BUN_MODE = "BUN_BE_BUN";
 const SDK = /^@seatd\/workflow$/u;
+const PROGRAM = /^@seatd\/workflow\/program$/u;
 const RUNTIME_IMPORT = /\b(?:import|require|__require)\s*\(/u;
 
 async function bundle(dir: string, entry: string): Promise<string> {
@@ -14,9 +15,15 @@ async function bundle(dir: string, entry: string): Promise<string> {
   const sdk = `${dir}.seatd-author/workflow.ts`;
   const author = await authorSource("workflow.ts");
   const graph = await authorSource("graph.policy.ts");
+  const declarations = await authorSource("program.types.ts");
   const built = await Bun.build({
     entrypoints: [script],
-    files: { [script]: entry, [sdk]: author, [`${dir}.seatd-author/graph.policy.ts`]: graph },
+    files: {
+      [script]: entry,
+      [sdk]: author,
+      [`${dir}.seatd-author/program.types.ts`]: declarations,
+      [`${dir}.seatd-author/graph.policy.ts`]: graph,
+    },
     target: "browser",
     metafile: true,
     format: "esm",
@@ -25,6 +32,7 @@ async function bundle(dir: string, entry: string): Promise<string> {
       {
         name: "workflow-sdk",
         setup(builder: Bun.PluginBuilder): void {
+          builder.onResolve({ filter: PROGRAM }, () => ({ path: `${dir}.seatd-author/program.types.ts` }));
           builder.onResolve({ filter: SDK }, () => ({ path: sdk }));
         },
       },
@@ -108,7 +116,7 @@ function construct(code: string): unknown {
 }
 
 /** Only build evaluates the trusted project. A check never imports this module or reads source files. */
-export async function buildWorkflow(path: string): Promise<WorkflowPlan> {
+export async function buildSource(path: string): Promise<unknown> {
   const file = Bun.pathToFileURL(path);
   const dir = Bun.fileURLToPath(new URL("./", file));
   const program = await bundle(
@@ -117,7 +125,12 @@ export async function buildWorkflow(path: string): Promise<WorkflowPlan> {
     import plan from ${JSON.stringify(Bun.fileURLToPath(file))};
     await Bun.write(Bun.stdout, JSON.stringify(plan));`,
   );
-  const draft = construct(program);
+  return construct(program);
+}
+
+export async function buildWorkflow(path: string): Promise<WorkflowPlan> {
+  const dir = Bun.fileURLToPath(new URL("./", Bun.pathToFileURL(path)));
+  const draft = await buildSource(path);
   if (!(isRecord(draft) && isRecord(draft.nodes))) {
     throw new Error("Expected a default workflow export");
   }

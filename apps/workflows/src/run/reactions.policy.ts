@@ -1,8 +1,9 @@
-import { choose, type Duty, type Outcome, verifyReactions } from "@seatd/workflow/reactions";
+import { verifyReactions } from "@seatd/workflow/reactions";
 import { validOutput } from "@seatd/workflow/verify";
 import { validateFindings } from "./assessment.policy.ts";
 import { capture, nextEvidence } from "./evidence.policy.ts";
-import type { Admission, Cut, Entry, Input, Receipt, Request } from "./reactions.types.ts";
+import { issue, propose, settle, verifyOutcome } from "./proposal.policy.ts";
+import type { Admission, Cut, Entry, Input, Receipt } from "./reactions.types.ts";
 
 function positive(value: number): boolean {
   return Number.isSafeInteger(value) && value > 0;
@@ -30,7 +31,10 @@ function initial(admission: Admission, at: number): Cut {
     event: "program.started",
     cause: 0,
     deadline,
-    remaining: (plan.objective.criterion?.limit ?? 1) + (plan.objective.duties?.length ?? 0),
+    ...(plan.initial && { values: plan.initial }),
+    remaining:
+      (plan.objective.contract?.limit ?? plan.objective.criterion?.limit ?? 1) +
+      (plan.objective.duties?.length ?? 0),
     state: {},
   };
   if (requires?.length) {
@@ -39,13 +43,42 @@ function initial(admission: Admission, at: number): Cut {
   return base;
 }
 
+function terminal(event: string): "uncertain" | "expired" | "failure" {
+  if (event === "check.unknown") {
+    return "uncertain";
+  }
+  if (event === "check.expired") {
+    return "expired";
+  }
+  return "failure";
+}
 function reduce(admission: Admission, before: Cut, { seq }: { seq: number }): Cut {
   const { plan } = admission;
   const { event } = before;
+  if (plan.objective.contract && before.phase === "answered") {
+    if (event === "check.unknown" || event === "check.expired" || event === "check.failed") {
+      return { ...before, phase: "closed", owner: admission.principal, disposition: terminal(event) };
+    }
+    if (before.finish !== undefined) {
+      return settle(admission, before, { seq, rule: before.selected ?? event });
+    }
+  }
   const rule = plan.bank[event];
-  if (plan.subscriptions[event] !== "root" || !rule) {
+  if (plan.subscriptions[event] !== (plan.objective.contract?.scope ?? "root") || !rule) {
     throw new Error(`No control for root → ${event}`);
   }
+  if (typeof rule.intent !== "string") {
+    return propose(admission, before, { seq, rule: { id: rule.id, when: rule.when, intent: rule.intent } });
+  }
+  return check(admission, before, { seq, rule: { id: rule.id, intent: rule.intent } });
+}
+function check(
+  admission: Admission,
+  before: Cut,
+  { seq, rule }: { seq: number; rule: { id: string; intent: string } },
+): Cut {
+  const { plan } = admission;
+  const { event } = before;
   if (event === "program.started") {
     return issue(admission, before, { seq, id: rule.id, action: rule.intent, after: [] });
   }
@@ -88,65 +121,6 @@ function reduce(admission: Admission, before: Cut, { seq }: { seq: number }): Cu
   }
   return settle(admission, before, { seq, rule: rule.id });
 }
-function settle(admission: Admission, before: Cut, { seq, rule }: { seq: number; rule: string }): Cut {
-  const { plan } = admission;
-  if (!before.receipt || before.rule === undefined) {
-    throw new Error("Missing proof");
-  }
-  const state = { ...before.state, result: before.receipt.outcome };
-  const proofs = [
-    ...(before.proofs ?? []),
-    { id: before.rule, cause: before.cause, receipt: before.receipt },
-  ];
-  const frozen = { ...before, finish: before.finish ?? seq, proofs, state };
-  const next = choose(plan.objective.duties ?? [], new Set(proofs.map((proof) => proof.id)));
-  if (next) {
-    return issue(admission, frozen, { ...next, seq });
-  }
-  if (before.remaining !== 0) {
-    throw new Error("Unsatisfied settlement obligations");
-  }
-  return { ...frozen, phase: "closed", rule, disposition: "success" };
-}
-
-interface IssueOptions extends Duty {
-  seq: number;
-}
-function issue(admission: Admission, before: Cut, options: IssueOptions): Cut {
-  const { binding, version, input } = admission;
-  const { seq, id, action, after } = options;
-  const state = { ...before.state, subject: input };
-  const dependencies = before.proofs
-    ?.filter((proof, index) => index === 0 || after.includes(proof.id))
-    .map((proof) => ({ id: proof.id, cause: proof.cause, application: proof.receipt.application }));
-  const payload = JSON.stringify({
-    subject: state.subject,
-    prior: before.assessments?.at(-1)?.application,
-    dependencies,
-    evidence: before.frontier?.consumed,
-  });
-  const request: Request = {
-    run: binding.realm.run,
-    operation: JSON.stringify(["root", before.cause, id, 0]),
-    binding,
-    action,
-    payload,
-    fingerprint: Bun.CryptoHasher.hash("sha256", payload, "hex"),
-    inputVersion: version,
-    family: "check",
-  };
-  const { receipt: _previous, ...cut } = before;
-  return {
-    ...cut,
-    phase: "committed",
-    state,
-    cause: seq,
-    remaining: before.remaining - 1,
-    rule: id,
-    request,
-  };
-}
-
 function answer(before: Cut, receipt: Receipt, { seq, at }: { seq: number; at: number }): Cut {
   const fields = 3;
   if (
@@ -154,13 +128,12 @@ function answer(before: Cut, receipt: Receipt, { seq, at }: { seq: number; at: n
       validOutput({ application: "string", outcome: "string", request: "object" }, receipt) &&
       receipt.application
     ) ||
-    Object.keys(receipt).filter((key) => key !== "findings").length !== fields ||
-    JSON.stringify(before.request) !== JSON.stringify(receipt.request) ||
-    !(receipt.outcome === "check.passed" || receipt.outcome === "check.failed")
+    Object.keys(receipt).filter((key) => key !== "findings" && key !== "fields").length !== fields ||
+    JSON.stringify(before.request) !== JSON.stringify(receipt.request)
   ) {
     throw new Error("Conflicting application evidence");
   }
-  let event: Outcome = receipt.outcome;
+  let event = receipt.outcome;
   if (at >= before.deadline) {
     event = "check.unknown";
   }
@@ -249,6 +222,7 @@ function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
     return { ...before, phase: "sent", cause: seq };
   }
   if (input.kind === "receipt" && before.phase === "sent") {
+    verifyOutcome(admission, before, input.receipt);
     validateFindings(admission, before, input.receipt);
     return answer(before, input.receipt, { seq, at });
   }

@@ -174,6 +174,13 @@ class ReactionStore {
     })();
   }
 
+  list(): string[] {
+    return this.db
+      .query<{ run: string }, []>("SELECT run FROM reaction_runs ORDER BY started,run")
+      .all()
+      .map((row) => row.run);
+  }
+
   unfinished(): string[] {
     return this.db
       .query<{ run: string }, []>(

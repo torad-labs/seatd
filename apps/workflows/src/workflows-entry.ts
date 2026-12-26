@@ -1,6 +1,7 @@
 import { isVersionAsked, ownBuildIdentity, versionText } from "@seatd/protocol/build-identity";
 import manifest from "../package.json" with { type: "json" };
 import { verifyRoot } from "./adapters/host-files/workflow-files.adapter.ts";
+import { fenced } from "./adapters/sqlite/drain.sqlite.ts";
 import { WorkflowStore } from "./adapters/sqlite/workflows.sqlite.ts";
 import { acquire } from "./composition/platform.ts";
 import { client, rootOf, USAGE } from "./control/client.adapter.ts";
@@ -15,6 +16,9 @@ async function serveWorkflows(root: string): Promise<void> {
   const lease = acquire(root);
   try {
     using store = new WorkflowStore(`${root}/workflows.sqlite`);
+    if (fenced(store.db)) {
+      throw new Error("This database belongs to the program writer; use workflow --program-root");
+    }
     const coordinator = new Coordinator(store, root);
     using _listener = serve(`${root}/workflows.sock`, (request, authenticated) =>
       respond(coordinator, request, authenticated),

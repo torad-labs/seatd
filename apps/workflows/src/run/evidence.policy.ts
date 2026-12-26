@@ -1,4 +1,5 @@
-import { type EvidencePort, eligible } from "@seatd/workflow/reactions";
+import type { EvidencePort } from "@seatd/workflow/reactions";
+import { eligible } from "@seatd/workflow/requirements";
 
 interface Observation {
   readonly id: string;
