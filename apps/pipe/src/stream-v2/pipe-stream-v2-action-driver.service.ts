@@ -60,7 +60,13 @@ function insertionOutcome(result: Insertion): DriverOutcome {
   return { outcome: "refused", detail: result };
 }
 
+/** Why a line is handed back while another action holds the lane. The daemon keeps it and offers it again. */
+const BUSY = "something else this seat was asked for is still finishing";
+
 function refusal(reply: ActionReply): string {
+  if ("error" in reply && reply.error === "busy") {
+    return BUSY;
+  }
   if ("error" in reply) {
     return reply.error;
   }

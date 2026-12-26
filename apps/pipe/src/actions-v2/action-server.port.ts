@@ -19,7 +19,10 @@ interface ActionDriver {
     failure?: NonNullable<ActionReceipt["failure"]>;
   }>;
 }
-type ActionReply = ActionReceipt | { readonly error: "forbidden" | "invalid" | "missing" | "unavailable" };
+/** `busy`: a line at the boundary cannot wait behind the action that holds the lane, so its sender offers it again. */
+type ActionReply =
+  | ActionReceipt
+  | { readonly error: "busy" | "forbidden" | "invalid" | "missing" | "unavailable" };
 interface DaemonBridge {
   pipeInput(request: JsonValue): ActionReply;
   /** The caller already owns the relay. Do not enqueue behind another writer. */

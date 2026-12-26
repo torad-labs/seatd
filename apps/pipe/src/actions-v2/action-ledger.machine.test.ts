@@ -6,6 +6,7 @@ import {
   reconcile,
   recoveredLedger,
   replaceGeneration,
+  resumed,
   retire,
 } from "./action-ledger.machine.ts";
 
@@ -106,6 +107,35 @@ test("entry needs current settlement before abandonment, unlike a completed raw 
     expect(admit(ledger, { ...request, activity: idle }).receipt).toEqual(receipt);
     expect(enqueue(ledger, { ...message, id: "next" }).rows.at(-1)?.receipt.reason).toBe("retired");
   }
+});
+
+test("a replaced program leaves the next one its owner's settings, and nothing that was meant for it alone", () => {
+  const setting = { ...message, kind: "set_effort", payload: "high", expectedGeneration: 1 };
+  const asked = {
+    owned: setting,
+    guest: { ...setting, sender: "guest" },
+    pinned: { ...setting, expectedChild: pipe.child },
+    aimed: { ...setting, targetEntity: { kind: "config", id: "effort" } },
+    text: message,
+  } as const;
+  const waiting = Object.entries(asked).reduce(
+    (ledger, [id, action]) => enqueue(ledger, { ...action, id }),
+    empty(),
+  );
+  const next = replaceGeneration(waiting, { ...pipe, generation: 2 });
+  const [owned, ...others] = next.rows;
+  expect(owned?.receipt).toMatchObject({ outcome: "accepted", generation: 2 });
+  expect(owned?.action.expectedGeneration).toBe(2);
+  expect(owned?.fingerprint).toBe(rowAt(waiting).fingerprint);
+  for (const { receipt } of others) {
+    expect(receipt, receipt.id).toMatchObject({
+      outcome: "refused",
+      reason: "retired",
+      detail: "the program was replaced",
+      generation: 1,
+    });
+  }
+  expect(resumed(waiting, { ...pipe, generation: 2 }).rows[0]?.receipt.reason).toBe("retired");
 });
 
 test("retirement and stale targets never actuate queued work", () => {
