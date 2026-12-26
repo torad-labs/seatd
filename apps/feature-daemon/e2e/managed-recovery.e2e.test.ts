@@ -94,7 +94,8 @@ function beforePidCommit(place: PlainPlace): number {
     throw new Error("missing scoped launcher");
   }
   const { pid, start: _start, receipt, ...reservation } = record;
-  const { session, seat, source, directory, cwd, declaration } = receipt;
+  const { session, seat, directory, cwd, declaration } = receipt;
+  const { source } = record;
   const saved = { launchKey, session, seat, source, directory, cwd, declaration };
   store.saveLaunch({ ...reservation, receipt: { ...saved, scoped: true, status: "reserved" } });
   return pid;

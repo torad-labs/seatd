@@ -4,7 +4,7 @@ import { parseManagedRequest, readManagedReply } from "./managed-pipes.ts";
 test("peer authority binds one process life and requires an explicit boolean decision", () => {
   const peer = { op: "peerAuthority", pid: 1, start: "1" } as const;
   expect(parseManagedRequest(peer)).toEqual({ ok: true, value: peer });
-  const numeric = { ...peer, numeric: true };
+  const numeric = { ...peer, numeric: true } as const;
   expect(parseManagedRequest(numeric)).toEqual({ ok: true, value: numeric });
   expect(parseManagedRequest({ ...peer, numeric: false }).ok).toBe(false);
   expect(parseManagedRequest({ ...peer, numeric: "true" }).ok).toBe(false);
