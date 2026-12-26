@@ -304,6 +304,7 @@ class AgyHandOver {
       turn.follow(this.options.endProcess());
     } else {
       this.parked.delete(program);
+      background.subagents.lost();
       program.kill();
     }
     for (const { call, task } of commands) {

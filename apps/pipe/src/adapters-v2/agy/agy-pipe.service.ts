@@ -237,7 +237,7 @@ class AgyPipe {
       run.answer(GOES_ON);
     } else if (run.isIdle) {
       // What a subagent that was killed had started ended with it, and ran no hook of its end either.
-      this.background.subagents.running.clear();
+      this.background.subagents.lost();
       // The pipe's own result follows. It ends the turn, or has the message that waits given to the next process.
       run.answer(LETS_END);
     } else {
