@@ -44,17 +44,6 @@ function writeCall(path: string): JsonRecord {
   };
 }
 
-function startCall(cwd: string): JsonRecord {
-  return {
-    name: "call_mcp_tool",
-    rawInput: wireObject([
-      ["ServerName", "ccd_session"],
-      ["ToolName", "start_session"],
-      ["Arguments", { cwd }],
-    ]),
-  };
-}
-
 function realPlaceOf(path: string): string | undefined {
   if (path === LINK || path.startsWith(`${LINK}/`)) {
     return `${LINK_TARGET}${path.slice(LINK.length)}`;
@@ -178,7 +167,6 @@ export {
   LINK,
   readCall,
   refused,
-  startCall,
   startSession,
   turn,
   write,

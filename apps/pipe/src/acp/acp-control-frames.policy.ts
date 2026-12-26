@@ -103,12 +103,17 @@ function canUseToolRequest(
     readonly agentId?: string | undefined;
     /** Asked while no turn runs, so the turns that come meanwhile leave it open. */
     readonly isBetweenTurns?: true | undefined;
+    /** Why Desktop's own hook wants the person asked; none when no hook did. */
+    readonly hookReason?: string | undefined;
   } & CanUseToolMcpMetadata,
 ): JsonRecord {
   let reasonType: string | undefined;
   let policyOnly = options.isServerPolicyAskOnly;
   let cause = options.askOnlyFalseCause;
   let rule: JsonRecord | undefined;
+  if (options.hookReason !== undefined) {
+    reasonType = "hook";
+  }
   if (options.isRuleAsk === true) {
     reasonType = "rule";
     policyOnly = false;
@@ -135,6 +140,7 @@ function canUseToolRequest(
         ["mcp_server", options.mcpServer],
         ["server_policy_ask_only", policyOnly],
         ["ask_only_false_cause", cause],
+        ["decision_reason", options.hookReason],
         ["decision_reason_type", reasonType],
         ["matched_ask_rule", rule],
       ]),

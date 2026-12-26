@@ -2,6 +2,7 @@ import type { TargetEntity } from "@seatd/protocol/pipe-actions.types";
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import type { TranslatorAction } from "@seatd/protocol/pipe-translators.types";
 import type { JsonRecord, TurnUsage } from "../acp/acp.types.ts";
+import type { CardOwner } from "../acp/acp-card-decision.policy.ts";
 import type { SessionRequest } from "../acp/acp-record-actions.policy.ts";
 import type { DesktopClearRequest } from "./desktop-translator.policy.ts";
 import type { DesktopMessages } from "./desktop-translator-messages.service.ts";
@@ -28,6 +29,7 @@ interface OpenPromptCard {
   /** Exactly the input the card showed: the only one its approval covers. */
   readonly input: Fields;
   readonly callFingerprint?: string | undefined;
+  readonly owner: CardOwner;
 }
 
 /** What a turn used, as far as the program has told it. */
@@ -79,6 +81,12 @@ interface PendingControl {
   readonly isUnsupported?: boolean;
 }
 
+/** A call the program made of Desktop itself: its own id for it, and the action that answers it. */
+interface SdkCall {
+  readonly id: string;
+  readonly reply: "reply_mcp" | "reply_hook";
+}
+
 type SessionStateTold = "idle" | "running" | "requires_action";
 
 /** What the translator knows of one Desktop session, for the parts that speak for it. */
@@ -88,7 +96,8 @@ interface DesktopHost {
   readonly sessionId: string;
   readonly messages: DesktopMessages;
   readonly openCards: Map<string, OpenPromptCard>;
-  readonly mcpCalls: Map<string, string>;
+  /** The calls the program made of Desktop's own tools and hooks, not answered yet, by request id. */
+  readonly sdkCalls: Map<string, SdkCall>;
   /** The tool calls Desktop was shown that have no result yet. */
   readonly openCalls: Set<string>;
   readonly tasks: Map<string, DesktopTaskRecord>;
@@ -137,6 +146,7 @@ export type {
   OpenPromptCard,
   OpenTurn,
   PendingControl,
+  SdkCall,
   SessionStateTold,
   TurnUse,
 };

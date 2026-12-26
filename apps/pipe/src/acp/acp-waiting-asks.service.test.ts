@@ -177,6 +177,7 @@ test("what agy asked as a turn ended with no result, its message given back, is 
   const heard: string[] = [];
   const ask = {
     callId: ASK_ID,
+    isSubagents: false,
     ask: (): void => {
       heard.push("asked");
     },

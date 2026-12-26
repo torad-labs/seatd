@@ -16,6 +16,7 @@ class AgyRequests {
   readonly #used = new Map<string, string>();
   readonly #asked = new Map<string, SessionRequest>();
   readonly #mcp = new Map<string, string>();
+  readonly #hooks = new Map<string, string>();
 
   constructor(turns: Conversation) {
     this.turns = turns;
@@ -66,10 +67,14 @@ class AgyRequests {
       this.#asked.set(id, name);
       return accepted([framed({ action: id, name, payload })]);
     }
-    if (name !== "reply_mcp") {
+    if (name !== "reply_mcp" && name !== "reply_hook") {
       return undefined;
     }
-    if (!(isName(payload.id) && this.#mcp.delete(payload.id))) {
+    let asked: { delete(id: string): boolean } = this.#mcp;
+    if (name === "reply_hook") {
+      asked = this.#hooks;
+    }
+    if (!(isName(payload.id) && asked.delete(payload.id))) {
       return refused("no such SDK call");
     }
     return accepted([framed({ action: id, name, payload })]);
@@ -95,7 +100,7 @@ class AgyRequests {
     return true;
   }
 
-  receive({ kind, id, server, message }: Fields): boolean {
+  receive({ kind, id, server, message, callback, call, input }: Fields): boolean {
     if (!isName(id)) {
       return false;
     }
@@ -105,13 +110,23 @@ class AgyRequests {
       }
       return true;
     }
-    if (kind !== "mcpCancelled") {
+    if (kind === "hookCall" && isName(callback) && isName(call) && isObject(input)) {
+      if (!this.#hooks.has(id)) {
+        this.#hooks.set(id, this.turns.emit("hookCall", { id, callback, call, input }));
+      }
+      return true;
+    }
+    if (kind !== "mcpCancelled" && kind !== "hookCancelled") {
       return false;
     }
-    const parent = this.#mcp.get(id);
+    let asked = this.#mcp;
+    if (kind === "hookCancelled") {
+      asked = this.#hooks;
+    }
+    const parent = asked.get(id);
     if (parent !== undefined) {
-      this.#mcp.delete(id);
-      this.turns.emit("mcpCancelled", { id }, [parent]);
+      asked.delete(id);
+      this.turns.emit(kind, { id }, [parent]);
     }
     return true;
   }

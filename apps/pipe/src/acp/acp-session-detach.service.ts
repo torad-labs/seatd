@@ -1,6 +1,7 @@
 import type { AgyConnection } from "./acp.types.ts";
 import type { CancelledBy } from "./acp-card-decision.policy.ts";
 import { withdrawCard } from "./acp-card-settle.service.ts";
+import { endHookCalls } from "./acp-desktop-check.service.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { warningFrame } from "./acp-notifications.policy.ts";
@@ -16,10 +17,17 @@ import { refuseHeld } from "./acp-waiting-asks.service.ts";
  */
 
 /**
- * Withdraws every open card, as the turn ended or `agy` was let go; a switch to dontAsk withdraws every card but the
- * questions, which ask the person something no mode answers for them.
+ * Why the cards are withdrawn: the turn ended; everything `agy` was at is over, as it was stopped or let go, or nobody
+ * can answer any more; or Desktop switched to dontAsk.
  */
-function dropPendingPermissions(state: AcpSessionState, isModeChange = false): void {
+type CardsEnd = "turn-end" | "all-over" | "mode-change";
+
+/**
+ * Withdraws every open card; a switch to dontAsk withdraws every card but the questions, which ask the person something
+ * no mode answers for them. A turn's end leaves a subagent's call that Desktop still checks, which works on past it.
+ */
+function dropPendingPermissions(state: AcpSessionState, end: CardsEnd = "turn-end"): void {
+  const isModeChange = end === "mode-change";
   let by: CancelledBy = "turn-ended";
   if (isModeChange) {
     by = "dont-ask";
@@ -29,15 +37,16 @@ function dropPendingPermissions(state: AcpSessionState, isModeChange = false): v
       withdrawCard(state, questionId, by);
     }
   }
-  // What waits to be asked is asked under the new mode, or refused with the cards.
-  if (!isModeChange) {
-    refuseHeld(state);
-  }
-  // A mode change is inside the turn, whose calls stay closed; a turn's end leaves no card and no call.
   if (isModeChange) {
-    state.approvedSessionPlaces.drop();
+    // What waits to be asked is asked under the new mode, inside the turn, whose calls stay closed.
+    state.desktopGrants.drop();
+  } else if (end === "turn-end") {
+    refuseHeld(state, (ask) => !ask.isSubagents);
+    state.desktopGrants.endTurn();
   } else {
-    state.approvedSessionPlaces.clear();
+    refuseHeld(state);
+    endHookCalls(state);
+    state.desktopGrants.clear();
   }
 }
 
@@ -70,9 +79,9 @@ function withdrawAgentRequest(state: AcpSessionState, callId: string): void {
 }
 
 /** Drops every card and tells Desktop the state that leaves, while the session can still tell it. */
-function dropCards(state: AcpSessionState, isModeChange = false): void {
+function dropCards(state: AcpSessionState, end: CardsEnd = "turn-end"): void {
   const hasCards = state.pendingPermissions.size > 0;
-  dropPendingPermissions(state, isModeChange);
+  dropPendingPermissions(state, end);
   if (hasCards && !state.isClosed) {
     tellSessionState(state);
   }
@@ -83,7 +92,7 @@ function dropCards(state: AcpSessionState, isModeChange = false): void {
  * prompt, and resets wakeup state.
  */
 function interruptAgyTurn(state: AcpSessionState): void {
-  dropCards(state);
+  dropCards(state, "all-over");
   state.steer.replied = undefined;
   if (!state.isTurnRunning && state.steer.heldPrompt !== undefined) {
     const cancelling = state.steer.heldPrompt.answer;
@@ -115,7 +124,7 @@ function runDetachStep(log: (line: string) => void, label: string, step: () => v
 /** Clears every live-session cache, closes the drawer and connection, and forgets `live`. */
 function detachLiveSession(state: AcpSessionState, live: NonNullable<AcpSessionState["live"]>): void {
   const { log } = state.deps;
-  runDetachStep(log, "drop cards", (): void => dropCards(state));
+  runDetachStep(log, "drop cards", (): void => dropCards(state, "all-over"));
   // Wakeup detach first: `closeSelfTurn` needs `state.live` set to emit the final result, idle and cursor.
   runDetachStep(log, "detach wakeup", (): void => state.wakeup?.detachLive?.());
   state.live = undefined;
@@ -168,6 +177,7 @@ function detachDeadAcpSession(state: AcpSessionState, connection: AgyConnection)
     state.promptStop?.backoff?.end();
     // Nobody waits for the answers any more, and Desktop would read a question from an `agy` that is gone.
     refuseHeld(state);
+    endHookCalls(state);
     return;
   }
   releaseDeadSession(state, live);

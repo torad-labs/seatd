@@ -498,8 +498,9 @@ not ask), invalid, mismatched (another call or changed input), prohibited, cance
 or expired. Both translators settle from that outcome. For `agy`, `acp-card-settle.service.ts` is
 the one settlement: Desktop's answer (`answerCard`) or the translator's own closure (`withdrawCard`)
 takes the card out through `closeCard` before anything is written, so a late or repeated answer
-settles nothing. The translator's own place and change cards are asked by one helper,
-`acp-own-card.service.ts`. Codex settles in `settleAsk` (`codex-asks.service.ts`): only an
+settles nothing. A card the translator asks on its own, for a call of a Desktop tool that reached the
+bridge with no leave waiting, goes through one helper, `acp-own-card.service.ts`. Codex settles in
+`settleAsk` (`codex-asks.service.ts`): only an
 approval of the exact call shown is accepted, answered to the Codex that asked. Codex cannot run
 edited input, so an edited approval is declined.
 
@@ -528,7 +529,7 @@ For `apply_flag_settings`, a `permissions` write is Desktop's whole permission s
 the one before (`acp-permission-scope.policy.ts`). It may hold `allow`, `deny`, `ask` and
 `additionalDirectories`; a write with any other key, or a rule the bridge cannot read, is refused
 whole with `unsupported_request`, and nothing of it is applied. An accepted write clears the
-session's one-time place approvals and binds each granted folder to its real place at that moment.
+leave waiting for calls of Desktop's own tools and binds each granted folder to its real place at that moment.
 The rules then decide each call `agy` asks leave for (`acp-permission-rules.policy.ts`), deny
 first, then ask, then allow, as Claude Code does. A deny answers `agy` no without a card, an ask
 always draws one, even in bypass, and an allow, or a read inside a granted folder (an edit there in
@@ -539,8 +540,25 @@ folder to the next program only while its real place is the one it was granted f
 (`pipe-permission-replay.policy.ts`). A deny is generous: either form of a place, a command's parts with quoting, spacing and
 wrappers set aside (`acp-permission-command.policy.ts`), and a command the shell would rewrite is
 asked wherever a deny or an ask names commands. A deny Desktop writes while a card is open refuses
-the call even if Desktop approves the card. The launch tool `mcp__ccd_session__start_session` is
-never decided by a general rule: its exact-name deny and ask rules are launch rules, deny winning
+the call even if Desktop approves the card.
+
+A tool Desktop serves itself goes through Desktop's own check first (`acp-desktop-check.service.ts`).
+Desktop registers `PreToolUse` hooks in its `initialize`, and Claude Code runs them before each call.
+There Desktop refuses the call, asks for a card, changes its arguments, or notes that it may go ahead,
+under the call's tool-use id; its server later refuses a call it has no note for, such as a session
+started in another folder. In bypass mode the hook is the only place that note is made: a permission
+request is answered with a bare allow. So `agy`'s call is held while the hooks run, and the MCP call that
+follows is forwarded with the same tool-use id and Desktop's arguments (`acp-desktop-grants.service.ts`).
+A deny is told to `agy` in Desktop's words, an ask draws the card whatever an allow rule says, and
+otherwise the rules and the mode decide. A call that reaches the bridge with no leave waiting is checked
+there (`acp-desktop-approval.service.ts`). A check ends with the call it is for: when the turn is stopped, or
+`agy` or the session goes, the call is refused and Desktop is told to drop the check, so a late answer runs
+nothing. The end of a turn ends no check of a subagent's call, which works on past it. A hook that does not
+answer in the time Desktop gave it counts as failed, which refuses the call only where Desktop registered it
+so (`onFailure`). Only Desktop may change a call's arguments, and only for a tool
+it serves.
+
+The launch tool `mcp__ccd_session__start_session` has rules of its own: its exact-name deny and ask rules are launch rules, deny winning
 and ask also covering suggestions with no location. Desktop's `disableBypassPermissionsMode` and
 SSH `workingDirectoriesAsGiven` keys are refused by name. A model switch keeps permission writes
 separate from effort changes. An effort write is `{ effortLevel }`, alone or with `ultracode`

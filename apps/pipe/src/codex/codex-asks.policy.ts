@@ -24,7 +24,7 @@ function approvalAskOf(
     accepted: options.accepted,
     unanswered: options.unanswered,
     answerOf: (response: JsonRecord, call: CardCall): AskAnswer => {
-      if (cardOutcomeOf(response, call).kind === "approved") {
+      if (cardOutcomeOf(response, call, "other").kind === "approved") {
         return { reply: options.accepted, text: "Allowed.", isError: false };
       }
       return { reply: options.unanswered, text: "Not allowed.", isError: true };

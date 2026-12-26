@@ -2,17 +2,12 @@ import type { JsonRecord, JsonValue, SdkBridgeHandle, SdkBridgeOptions } from ".
 import {
   prepareDesktopToolCall,
   withApprovedToolUseId,
+  withArguments,
   withDesktopToolReply,
 } from "./acp-desktop-tools.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { createExternalMcpProxy } from "./acp-external-mcp.adapter.ts";
 import { isJsonRecord, stringField } from "./acp-json.policy.ts";
-import {
-  approvedToolUseIdOf,
-  forwardOnce,
-  logBridge,
-  withApprovalRetry,
-} from "./acp-mcp-approval-retry.adapter.ts";
 import {
   isAuthorized,
   isLoopbackHostHeader,
@@ -57,6 +52,38 @@ function internalErrorResponse(id: JsonValue | undefined, message: string): Resp
   return jsonResponse({ jsonrpc: "2.0", id: id ?? null, error: { code: JSONRPC_INTERNAL_ERROR, message } });
 }
 
+/** A tool's result that says why the call was not run. */
+function refusedResponse(id: JsonValue | undefined, text: string): Response {
+  return jsonResponse({
+    jsonrpc: "2.0",
+    id: id ?? null,
+    result: { isError: true, content: [{ type: "text", text }] },
+  });
+}
+
+function logBridge(bridge: SdkBridgeOptions, line: string): void {
+  if (bridge.log === undefined) {
+    process.stderr.write(`${line}\n`);
+  } else {
+    bridge.log(line);
+  }
+}
+
+/** One forward, or the failure detail; the reply is also `undefined` when Desktop said nothing. */
+async function forwardOnce(
+  bridge: SdkBridgeOptions,
+  serverName: string,
+  call: { readonly message: JsonRecord; readonly caller: SdkCaller },
+): Promise<JsonRecord | undefined | string> {
+  try {
+    return await bridge.forward(serverName, call.message, call.caller);
+  } catch (error: unknown) {
+    const detail = describeError(error);
+    logBridge(bridge, `seatd-pipe: MCP forward to ${serverName} failed: ${detail}`);
+    return `MCP forward to ${serverName} failed: ${detail}`;
+  }
+}
+
 /** Each `initialize` opens a session of its own: an agent's connections number their messages alike. */
 function sessionHeadersOf(method: string | undefined): Record<string, string> {
   if (method !== "initialize") {
@@ -99,42 +126,33 @@ async function forwardPost(
 ): Promise<Response> {
   const { state, serverName, caller } = options;
   const { signal } = caller;
+  // Refused before anyone is asked about it: Desktop could not run the call as `agy` made it.
+  const asMade = prepareDesktopToolCall(serverName, parsed, state.bridge.hostSessionId);
+  if (asMade.kind === "refused") {
+    return jsonResponse(asMade.reply);
+  }
   const observe = state.bridge.observeAppCall?.(serverName, parsed);
-  const prepared = prepareDesktopToolCall(serverName, parsed, state.bridge.hostSessionId);
+  let rpc = parsed;
+  let toolUseId: string | undefined;
+  if (method === "tools/call" && state.bridge.approveCall !== undefined) {
+    const decision = await state.bridge.approveCall(serverName, parsed, { signal });
+    if (signal.aborted) {
+      return refusedResponse(parsed.id, "Session approval cancelled: the caller disconnected.");
+    }
+    if (typeof decision === "string") {
+      return refusedResponse(parsed.id, decision);
+    }
+    if (decision !== true) {
+      ({ toolUseId } = decision);
+      rpc = withArguments(parsed, decision.input);
+    }
+  }
+  const prepared = prepareDesktopToolCall(serverName, rpc, state.bridge.hostSessionId);
   if (prepared.kind === "refused") {
     return jsonResponse(prepared.reply);
   }
-  let messageToForward = prepared.message;
-  if (method === "tools/call" && state.bridge.approveCall !== undefined) {
-    const decision = await state.bridge.approveCall(serverName, prepared.message, { signal });
-    if (signal.aborted) {
-      return jsonResponse({
-        jsonrpc: "2.0",
-        id: parsed.id ?? null,
-        result: {
-          isError: true,
-          content: [{ type: "text", text: "Session approval cancelled: the caller disconnected." }],
-        },
-      });
-    }
-    if (typeof decision === "string") {
-      return jsonResponse({
-        jsonrpc: "2.0",
-        id: parsed.id ?? null,
-        result: {
-          isError: true,
-          content: [{ type: "text", text: decision }],
-        },
-      });
-    }
-    messageToForward = withApprovedToolUseId(prepared.message, approvedToolUseIdOf(decision));
-  }
-  const first = await forwardOnce(state.bridge, serverName, { message: messageToForward, caller });
-  const reply = await withApprovalRetry(first, state.bridge, {
-    serverName,
-    message: prepared.message,
-    method,
-    parsed,
+  const reply = await forwardOnce(state.bridge, serverName, {
+    message: withApprovedToolUseId(prepared.message, toolUseId),
     caller,
   });
   if (typeof reply === "string") {

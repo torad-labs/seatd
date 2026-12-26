@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { controlLine, findControlReply } from "./_acp-fake.ts";
 import { updateOf } from "./_acp-fake-connection.ts";
 import {
-  APPROVAL_REFUSAL,
   type ApprovalWorld,
   askAcpStart,
   callMetaOf,
@@ -10,10 +9,8 @@ import {
   INPUT,
   OK_RESULT,
   openWorld,
-  refuseMcp,
   reply,
   requests,
-  SERVER,
   toolUseIdOf,
 } from "./_acp-start-approval.ts";
 import { waitUntil } from "./_acp-wait.ts";
@@ -22,13 +19,11 @@ import { recordField, wireObject } from "./acp-json.policy.ts";
 import { START_SESSION } from "./acp-launch-rules.policy.ts";
 
 /*
- * An approval given on a card funds one Desktop call: the one it was given for (`acp-place-grants.service.ts`). Each
+ * An approval given on a card funds one Desktop call: the one it was given for (`acp-desktop-grants.service.ts`). Each
  * test approves a launch on `agy`'s own permission card, then shows what a later launch with the same arguments finds
- * waiting; the last two show a second-pass card (`acp-change-approval.service.ts`) that must not retry.
+ * waiting; the last two show the launch's own card (`acp-desktop-approval.service.ts`) approved too late.
  */
 
-const SETTINGS = { key: "auto_archive_on_pr_close", value: "false" };
-const SETTINGS_SERVER = "ccd_settings";
 /** A launch that found no approval waiting: Desktop was asked again, on one new card, and nothing was forwarded. */
 const ASKED_AGAIN = { ended: { result: { isError: true } }, forwarded: 0, asked: 1 };
 
@@ -96,7 +91,7 @@ async function launchOnGrant(world: ApprovalWorld, index: number): Promise<JsonR
 }
 
 test("a card of the same name from another server funds no Desktop launch", async () => {
-  const world = await openWorld();
+  const world = await openWorld({ mode: "default" });
   try {
     askAcpStart(world, { server: "ccd.session" });
     await approveCard(world, 0);
@@ -191,43 +186,35 @@ test("neither an end nor a model change lets an earlier approval fund a launch, 
   }
 });
 
-test("a deny rule that arrives while the second-pass card is open refuses the retry", async () => {
+test("a deny rule that arrives while the launch's own card is open refuses the launch", async () => {
   const world = await openWorld();
   try {
     const calling = world.call();
     await waitUntil(() => requests(world.emitted, "can_use_tool").length === 1);
-    world.stdin.push(reply(requests(world.emitted, "can_use_tool")[0], { behavior: "allow" }));
-    await waitUntil(() => requests(world.emitted, "mcp_message").length === 1);
-    refuseMcp(world, requests(world.emitted, "mcp_message")[0]);
-    await waitUntil(() => requests(world.emitted, "can_use_tool").length === 2);
     const deny = { subtype: "apply_flag_settings", settings: { permissions: { deny: [START_SESSION] } } };
     world.stdin.push(controlLine("deny", deny));
     await waitUntil(() => findControlReply(world.emitted, "deny") !== undefined);
-    world.stdin.push(reply(requests(world.emitted, "can_use_tool")[1], { behavior: "allow" }));
+    world.stdin.push(reply(requests(world.emitted, "can_use_tool")[0], { behavior: "allow" }));
     expect(await calling).toMatchObject({
       result: {
         isError: true,
         content: [{ type: "text", text: "Desktop permissions prohibit starting a session." }],
       },
     });
-    expect(requests(world.emitted, "mcp_message")).toHaveLength(1);
+    expect(requests(world.emitted, "mcp_message")).toHaveLength(0);
   } finally {
     await world.close();
   }
 });
 
-test("a caller that hangs up while the second-pass card is open gets no retry", async () => {
-  const world = await openWorld(undefined, [SERVER, SETTINGS_SERVER]);
+test("a caller that hangs up while its own card is open is not run by a late allow", async () => {
+  const world = await openWorld();
   try {
     const hangUp = new AbortController();
-    const ended = world
-      .call(SETTINGS, { server: SETTINGS_SERVER, tool: "set_setting", signal: hangUp.signal })
-      .then(
-        (): string => "answered",
-        (error: unknown): string => `hung up: ${String(error)}`,
-      );
-    await waitUntil(() => requests(world.emitted, "mcp_message").length === 1);
-    refuseMcp(world, requests(world.emitted, "mcp_message")[0], APPROVAL_REFUSAL);
+    const ended = world.call(INPUT, { signal: hangUp.signal }).then(
+      (): string => "answered",
+      (error: unknown): string => `hung up: ${String(error)}`,
+    );
     await waitUntil(() => requests(world.emitted, "can_use_tool").length === 1);
     const [card] = requests(world.emitted, "can_use_tool");
     hangUp.abort();
@@ -241,7 +228,7 @@ test("a caller that hangs up while the second-pass card is open gets no retry", 
     world.stdin.push(controlLine("after", { subtype: "mcp_status" }));
     await waitUntil(() => findControlReply(world.emitted, "after") !== undefined);
     expect(await ended).toStartWith("hung up: ");
-    expect(requests(world.emitted, "mcp_message")).toHaveLength(1);
+    expect(requests(world.emitted, "mcp_message")).toHaveLength(0);
   } finally {
     await world.close();
   }

@@ -39,11 +39,14 @@ type SdkMessageForwarder = (
 ) => Promise<JsonRecord | undefined>;
 
 /**
- * Outcome of approving a Desktop SDK `tools/call`: `true` when no card ran, `{ approved: true, toolUseId }` when a
- * Desktop permission card approved this exact call (forwarded in `params._meta["claudecode/toolUseId"]`), or a refusal
- * reason string.
+ * Outcome of approving a `tools/call`: `true` for a server Desktop does not serve; for one it does, the tool-use id
+ * Desktop knows the call by (forwarded in `params._meta["claudecode/toolUseId"]`) and the arguments Desktop put in place
+ * of the caller's, if any; or the words of a refusal.
  */
-type CallApproval = true | { readonly approved: true; readonly toolUseId: string } | string;
+type CallApproval =
+  | true
+  | { readonly approved: true; readonly toolUseId: string; readonly input?: JsonRecord | undefined }
+  | string;
 
 /** A `tools/list` result as `agy` was given it, and whether `agy` asked for it by the cursor of an earlier page. */
 interface ListedPage {
@@ -54,18 +57,6 @@ interface ListedPage {
 interface SdkBridgeOptions {
   readonly hostSessionId?: string | undefined;
   approveCall?(
-    serverName: string,
-    message: JsonRecord,
-    options: { signal: AbortSignal },
-  ): Promise<CallApproval>;
-  /** Whether the named server is one of this session's Desktop SDK servers, with a manifest Desktop entrusted us. */
-  isIntendedServer?(serverName: string): boolean;
-  /**
-   * Asked once after Desktop refuses a call as unapproved: presents the call's own card and resolves with the card's
-   * approval (`toolUseId`) once the person approves it, so the bridge may retry the call once. Not called for calls
-   * that ran approved.
-   */
-  onApprovalRefusal?(
     serverName: string,
     message: JsonRecord,
     options: { signal: AbortSignal },
