@@ -91,6 +91,16 @@ test("an answer is written down only for a prompt known to have asked for nothin
       { ...question, payload: { ...CARD, prompt: "other", answers: { pin: PIN } } },
     ],
     ["the wrong kind of answer", { asksNoSecret: () => false }, { ...question, kind: "answer_prompt" }],
+    [
+      "the adapter's name for an answer",
+      { asksNoSecret: () => false },
+      { ...question, class: "ordinary", kind: "question" },
+    ],
+    [
+      "a kind there is none of",
+      { asksNoSecret: () => false },
+      { ...question, class: "ordinary", kind: "answer" },
+    ],
     ["a misspelled field", { asksNoSecret: () => false }, { ...question, payload: { ...CARD, answer: PIN } }],
     [
       "answers that are no fields",

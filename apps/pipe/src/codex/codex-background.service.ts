@@ -62,23 +62,28 @@ function agentOf(live: LiveCodex, threadId: string): CodexAgent {
 }
 
 /**
- * Notes what a finished step gave a subagent to do, by its prompt or, where Codex gives none, the subagent's name. One
- * it spawned works from then on: its first turn can start after the step ends, and can also be over by then.
+ * Notes what a finished step did with a subagent: gave it something to do, by its prompt or, where Codex gives none, the
+ * subagent's name; spawned it, and it works from then on, since its first turn can start after the step ends, and can
+ * also be over by then; or ended it, and a first turn not started never will. A step that failed did neither. True when
+ * a subagent was ended.
  */
-function noteAgentTask(live: LiveCodex, step: JsonRecord): void {
+function noteAgentStep(live: LiveCodex, step: JsonRecord, isError: boolean): boolean {
   const task = stringField(step, "prompt") ?? stringField(step, "agentPath");
-  if (task === undefined) {
-    return;
-  }
+  const { tool, kind } = step;
+  const isSpawned = !isError && (tool === "spawnAgent" || kind === "started");
+  const isEnded = !isError && (tool === "closeAgent" || kind === "interrupted" || kind === "completed");
   for (const threadId of [...arrayField(step, "receiverThreadIds"), step.agentThreadId]) {
     if (typeof threadId === "string") {
       const agent = agentOf(live, threadId);
-      agent.task = task.replace(/\s+/gu, " ").trim();
-      if (step.tool === "spawnAgent" || step.kind === "started") {
+      agent.task = task?.replace(/\s+/gu, " ").trim() ?? agent.task;
+      if (isEnded) {
+        agent.isStarting = false;
+      } else if (isSpawned) {
         agent.isStarting ??= true;
       }
     }
   }
+  return isEnded;
 }
 
 /** Notes the `turn` the subagent `threadId` started, or that its turn is over. */
@@ -259,7 +264,7 @@ export {
   endCommandAlone,
   isStoppingCommand,
   NOT_STOPPED,
-  noteAgentTask,
+  noteAgentStep,
   noteAgentTurn,
   noteCommandStarted,
   releaseCommands,

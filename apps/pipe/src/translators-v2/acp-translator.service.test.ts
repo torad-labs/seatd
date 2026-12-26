@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import { readPipeAction } from "@seatd/protocol/pipe-actions";
 import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
+import { acceptsPayload } from "@seatd/protocol/pipe-interfaces-catalog";
 import { claudeStreamAdapter } from "../adapters-v2/claude-stream-adapter.service.ts";
 import {
+  DESKTOP_FULL_CATALOG,
   factEvent,
   fieldOfFirst,
   INCOMPATIBLE_CATALOG,
@@ -198,7 +200,10 @@ test("an editor that declines a question, or fails at it, declines it for the pr
     const { facts } = await adapter.driver.receive({ generation: 1, chunk });
     const [asked] = await feedFacts(session, facts, { seq: 0 });
     const line = JSON.stringify({ jsonrpc: "2.0", id: asked?.id, ...reply });
-    const settled = await adapter.driver.act(requireAction((await session.onClient(line)).actions));
+    const action = requireAction((await session.onClient(line)).actions);
+    // An adapter may ask for `answers` in its catalog, also of an answer that gives none.
+    expect(acceptsPayload(DESKTOP_FULL_CATALOG.actions, "question", action.payload)).toBe(true);
+    const settled = await adapter.driver.act(action);
     expect(settled.facts).toMatchObject([{ name: "promptSettled", payload: { outcome } }]);
     await session.close();
     await adapter.driver.close();

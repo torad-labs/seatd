@@ -216,8 +216,8 @@ class DriverState {
         this.controls.taskEnded(fact.payload.task, fact.payload.status);
         break;
       case "promptOpened": {
-        const { prompt, kind, callFingerprint, secretAnswers } = fact.payload;
-        this.secrecy.set(prompt, secretAnswers !== undefined);
+        const { prompt, kind, callFingerprint, secretAnswers = [] } = fact.payload;
+        this.secrecy.set(prompt, secretAnswers.length > 0);
         this.entities.set(`prompt:${prompt}`, {
           kind: "prompt",
           id: prompt,

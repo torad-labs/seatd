@@ -7,7 +7,8 @@ import type { ActionDriver } from "./action-server.port.ts";
 
 /*
  * What is written down of an action. An answer to a prompt may be a secret, and one that names the wrong prompt is
- * recorded as the refusal it gets. So an answer is written whole only when it names, as its target and in itself, a
+ * recorded as the refusal it gets. So is one of a kind the pipe does not take, such as `question`, which adapters call
+ * it. So an answer is written whole only when it names, as its target and in itself, a
  * prompt the program is known to have asked for nothing secret. Any other is withheld: `[secret]` stands for what it
  * says, and its fingerprint is taken without that too, since a short secret can be guessed from a digest. So of a
  * withheld answer a retry is known by its id and by what it answers, and one that says something else is given the
@@ -18,8 +19,15 @@ const SECRET = "[secret]";
 /** What an answer says of itself, and a decision, which is no secret. */
 const SHOWN: ReadonlySet<string> = new Set(["native", "prompt", "call", "callFingerprint", "decision"]);
 
-function isWithheld({ kind, payload, targetEntity }: PipeAction, driver: ActionDriver): boolean {
-  if (kind !== "answer_prompt" && kind !== "answer_question") {
+const ANSWERS: ReadonlySet<string> = new Set(["answer_prompt", "answer_question", "permission", "question"]);
+
+function isAnswer({ kind, payload }: PipeAction): boolean {
+  return ANSWERS.has(kind) || (isJsonObjectValue(payload) && payload.answers !== undefined);
+}
+
+function isWithheld(action: PipeAction, driver: ActionDriver): boolean {
+  const { payload, targetEntity } = action;
+  if (!isAnswer(action)) {
     return false;
   }
   return !(

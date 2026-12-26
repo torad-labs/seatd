@@ -147,7 +147,8 @@ function handleAcpClientResponse(host: AcpClientHost, id: RpcId, record: Fields)
   }
   const actionId = host.nextActionId(`acp-${open.kind}`);
   if (open.kind === "question") {
-    let answer: Fields = { decision: "deny" };
+    // Declined with no answers, and not without the field: the catalog of an adapter may ask for it.
+    let answer: Fields = { decision: "deny", answers: {} };
     if (isObject(result.content)) {
       answer = { answers: result.content };
     } else if (isObject(result.answers)) {

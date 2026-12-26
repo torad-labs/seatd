@@ -463,12 +463,14 @@ new Codex is opened only once the old one has gone, and a command left running, 
 still working, would end with it. Then the change waits for them to end, and the person is asked,
 as an `AskUserQuestion` that names them, whether to end them and restart now. "Restart now" ends
 only what the question named: if Codex runs something else by then, a subagent's next task included, the
-person is asked again. A subagent Codex spawned counts as working before its first turn starts.
+person is asked again. A subagent Codex spawned counts as working before its first turn starts, until Codex says it was ended.
 "Wait" holds for that change, and a later one asks again. To end the work
 (`codex-restart-end.service.ts`), the working subagents are interrupted first, as each could start
 another command, then the commands are ended. What runs is looked at again after each wait, the last
 time in the same step that closes Codex: with anything running that the question did not name, that
-goes on, Codex is kept and the person is asked again. A command not
+goes on, Codex is kept and the person is asked again. Subagents that go on starting work would have
+them asked for ever, so the third choice, "End everything", is for whatever Codex runs, also what it
+starts meanwhile, which takes another round, up to a fixed number. A command not
 seen to end, also because Codex went before it answered, is told to the person, in its task's row or
 as a warning. A command or a subagent already being stopped is stopped once, for the person's Stop and the
 restart alike. Whatever the Codex being ended or its subagents still ask is answered to it as unanswered

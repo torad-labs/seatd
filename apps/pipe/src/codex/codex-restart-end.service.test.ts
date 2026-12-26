@@ -9,9 +9,12 @@ import {
   answer,
   BUILD,
   DESK,
+  endAgent,
+  giveAgent,
   leaveAgentWorking,
   leaveCommandRunning,
   questionAfter,
+  questionsOf,
   setServers,
   spawnAgent,
   startAgentTurn,
@@ -192,20 +195,61 @@ test("a subagent spawned while a command is ended is never ended with Codex, its
   }
 });
 
+test("End everything restarts Codex though a subagent goes on to other work, and asks no more", async () => {
+  const world = await openRestartWorld();
+  await leaveAgentWorking(world, "Rewrite the parser");
+  await ask(world, setServers({ desk: DESK }));
+  const first = await questionAfter(world);
+  await beginTurn(world, "Meanwhile");
+  answer(world, first, "End everything");
+  endAgent(world);
+  giveAgent(world, "Deploy the release", "agent-turn-2");
+  await endTurn(world);
+  await waitUntil(() => world.started.length === 2, "Codex restarted");
+  expect(stoppedTurns(world)).toEqual(["agent-turn-2"]);
+  expect(questionsOf(world)).toHaveLength(1);
+  await closeWorld(world);
+});
+
+test("End everything also ends what starts while the rest is ended", async () => {
+  const world = await openRestartWorld();
+  await leaveAgentWorking(world, "Rewrite the parser");
+  const stopping = gate();
+  world.interrupting = stopping;
+  await ask(world, setServers({ desk: DESK }));
+  answer(world, await questionAfter(world), "End everything");
+  await waitUntil(() => stopping.isReached(), "the subagent being stopped");
+  spawnAgent(world, "Deploy the release", OTHER_AGENT);
+  startAgentTurn(world, OTHER_AGENT, "other-turn");
+  startCommand(world, { ...BUILD, threadId: OTHER_AGENT, turnId: "other-turn" });
+  stopping.open();
+  await waitUntil(() => world.started.length === 2, "Codex restarted");
+  expect(stoppedTurns(world)).toEqual([AGENT_TURN, "other-turn"]);
+  expect(terminalsEnded(world)).toEqual(["4343"]);
+  expect(outlivingFirst(world)).toEqual([]);
+  expect(warningsOf(world)).toEqual([]);
+  expect(questionsOf(world)).toHaveLength(1);
+  await closeWorld(world);
+});
+
 test("a named subagent Codex would not stop is ended with it, and what it had just started is told", async () => {
   const world = await openRestartWorld();
   world.isStopRefused = true;
   await leaveAgentWorking(world, "Rewrite the parser");
   startCommand(world, AGENT_BUILD);
-  world.next = (): RunningCommand => ({
-    ...AGENT_BUILD,
-    id: "cmd-3",
-    command: "make more",
-    processId: "4444",
-  });
+  let started = 0;
+  world.next = (): RunningCommand => {
+    started += 1;
+    return {
+      ...AGENT_BUILD,
+      id: `more-${started}`,
+      command: `more ${started}`,
+      processId: `more-${started}`,
+    };
+  };
   await restartNow(world);
-  expect(outlivingFirst(world)).toEqual(["cmd-3"]);
-  expect(warningsOf(world)).toEqual([expect.stringContaining("make more")]);
+  expect(outlivingFirst(world)).toEqual([`more-${started}`]);
+  expect(warningsOf(world)).toEqual([expect.stringContaining(`more ${started}`)]);
   await closeWorld(world);
 });
 

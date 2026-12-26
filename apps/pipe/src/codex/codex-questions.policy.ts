@@ -127,6 +127,7 @@ function fieldOf({ header, text, choices, canSayOther }: AskedQuestion): JsonRec
  * be drawn in the conversation, or more than fit), as a form.
  */
 function formAskOf(questions: readonly AskedQuestion[]): CodexAsk {
+  const secretFields = questions.filter(({ isSecret }) => isSecret).map(({ id }) => id);
   const requestedSchema: JsonRecord = {
     type: "object",
     properties: Object.fromEntries(questions.map((question) => [question.id, fieldOf(question)])),
@@ -141,7 +142,7 @@ function formAskOf(questions: readonly AskedQuestion[]): CodexAsk {
         url: undefined,
         elicitationId: undefined,
         requestedSchema,
-        secretFields: questions.filter(({ isSecret }) => isSecret).map(({ id }) => id),
+        ...(secretFields.length > 0 && { secretFields }),
       },
     },
     accepted: undefined,

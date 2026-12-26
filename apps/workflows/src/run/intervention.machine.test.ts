@@ -59,7 +59,7 @@ test("a question can be declined instead of answered, and nothing else stands fo
   const by = { actor: { kind: "host" }, at: 1 } as const;
   expect(() => answerPrompt(run, "q", { ...by, answer: { decision: "allow" } })).toThrow("answers");
   answerPrompt(run, "q", { ...by, answer: { decision: "deny" } });
-  expect(pendingAnswer(effect)?.answer).toEqual({ decision: "deny" });
+  expect(pendingAnswer(effect)?.answer).toEqual({ decision: "deny", answers: {} });
 });
 
 test("a frozen case cannot import a result outcome outside the new graph", () => {

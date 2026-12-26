@@ -66,13 +66,14 @@ function answerPrompt(
     throw new Error("prompt not open");
   }
   const { decision, answers } = options.answer;
-  if (decision === "deny") {
-    prompt.answer = { decision };
-  } else if (prompt.kind === "permission") {
-    if (decision !== "allow") {
+  if (prompt.kind === "permission") {
+    if (decision !== "allow" && decision !== "deny") {
       throw new Error("permission requires allow or deny");
     }
     prompt.answer = { decision };
+  } else if (decision === "deny") {
+    // Declined with no answers, and not without the field: the catalog of an adapter may ask for it.
+    prompt.answer = { decision, answers: {} };
   } else {
     if (!isJsonObjectValue(answers)) {
       throw new Error("question requires answers, or a decision of deny");

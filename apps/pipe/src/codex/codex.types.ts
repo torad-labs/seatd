@@ -208,9 +208,12 @@ interface RestartQuestion {
   readonly named: ReadonlyMap<string, string>;
 }
 
-/** The person's answer, and what they answered about: "restart" ends only the work named, "wait" holds one change. */
+/**
+ * The person's answer, and what they answered about: "restart" ends only the work named, "everything" ends whatever
+ * runs, "wait" holds one change.
+ */
 interface RestartChoice {
-  readonly answer: "restart" | "wait";
+  readonly answer: "restart" | "everything" | "wait";
   readonly named: ReadonlyMap<string, string>;
   readonly change: string;
 }

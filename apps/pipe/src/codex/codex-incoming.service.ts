@@ -4,7 +4,7 @@ import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexConnection, CodexLineState, CodexState } from "./codex.types.ts";
 import { retireResolvedAsk } from "./codex-asks.service.ts";
-import { endCommand, noteAgentTask, noteCommandStarted } from "./codex-background.service.ts";
+import { endCommand, noteAgentStep, noteCommandStarted } from "./codex-background.service.ts";
 import { addCommandOutput, openCommandOutput, settleCommandOutput } from "./codex-command-output.service.ts";
 import { compactCodexThread } from "./codex-compaction.service.ts";
 import { detachDeadCodexSession } from "./codex-events.service.ts";
@@ -52,13 +52,16 @@ function finishItem(state: CodexLineState, line: LiveLine): void {
   if (shown.kind !== "card" || id === undefined) {
     return;
   }
-  noteAgentTask(line.live, entry);
   endStep(state, line.live, id);
   const printed = stringField(entry, "aggregatedOutput");
   if (shown.isCommand && printed !== undefined) {
     settleCommandOutput(state, id, printed);
   }
   const done = shown.resultOf(entry);
+  if (noteAgentStep(line.live, entry, done.isError)) {
+    // A restart may have waited for the subagent (`codex-restart.service.ts`).
+    state.wake();
+  }
   if (endCommand(line.live, id, done)) {
     // A restart may have waited for the command to end (`codex-restart.service.ts`).
     state.wake();

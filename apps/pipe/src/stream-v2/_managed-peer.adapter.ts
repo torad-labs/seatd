@@ -75,13 +75,13 @@ function codex(line: string): void {
     write({ id, result: {} });
   } else if (method === "thread/start") {
     write({ id, result: { thread: { id: threadId } } });
-  } else if (method === "turn/start" && gate === "secret") {
+  } else if (method === "turn/start" && (gate === "secret" || gate === "form")) {
     const turn = { id: turnId, status: "inProgress" };
     write({ id, result: { turn } });
     write({ method: "turn/started", params: { threadId, turn } });
     const questions = [
       { id: "host", header: "Host", question: "Which host?", options: null },
-      { id: "token", header: "Token", question: "Which token?", isSecret: true, options: null },
+      { id: "token", header: "Token", question: "Which token?", isSecret: gate === "secret", options: null },
     ];
     const asked = { threadId, turnId, itemId: "ask", isBlocking: true, questions };
     write({ id: request, method: "item/tool/requestUserInput", params: asked });

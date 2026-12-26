@@ -136,6 +136,12 @@ function spawnAgent(world: RestartWorld, prompt: string, agent = AGENT_ID): void
   lastCodex(world).emit(notice("item/completed", { threadId: THREAD_ID, item: spawned }));
 }
 
+/** Codex says a step about the subagent `AGENT_ID` is over, one of its own tools or what it tells of a subagent. */
+function agentStep(world: RestartWorld, step: JsonRecord): void {
+  const finished = { id: `step-${JSON.stringify(step)}`, ...step };
+  lastCodex(world).emit(notice("item/completed", { threadId: THREAD_ID, item: finished }));
+}
+
 /** The session's turn gives the subagent `prompt` to do, in the subagent's turn `id`. */
 function giveAgent(world: RestartWorld, prompt: string, id = AGENT_TURN): void {
   startAgentTurn(world, AGENT_ID, id);
@@ -152,6 +158,7 @@ async function leaveAgentWorking(world: RestartWorld, prompt: string): Promise<v
 export {
   AGENT_ID,
   AGENT_TURN,
+  agentStep,
   answer,
   BUILD,
   DESK,

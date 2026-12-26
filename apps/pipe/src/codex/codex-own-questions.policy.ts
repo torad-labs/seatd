@@ -12,6 +12,7 @@ import { questionAskOf } from "./codex-questions.policy.ts";
 const QUESTION = "own";
 const STOP_THE_TURN = "Stop the turn";
 const RESTART_NOW = "Restart now";
+const END_EVERYTHING = "End everything";
 
 function ownQuestionOf(question: {
   readonly header: string;
@@ -54,13 +55,25 @@ function restartAskOf(running: Iterable<string>): CodexAsk {
     question: `Codex has to restart to change its connectors, which ends what it still runs: ${names}. Restart it now?`,
     options: [
       { label: "Wait", description: "Codex restarts by itself once what it runs has ended." },
-      { label: RESTART_NOW, description: "What Codex runs is ended, and the change is made now." },
+      { label: RESTART_NOW, description: "What is named here is ended, and the change is made now." },
+      {
+        label: END_EVERYTHING,
+        description:
+          "Everything Codex runs is ended, also what it starts before it restarts, and the change is made now.",
+      },
     ],
   });
 }
 
-function isRestartChosen(answer: JsonRecord): boolean {
-  return isChosen(answer, RESTART_NOW);
+/** What the person chose: to end what the question named, to end whatever runs, or, by any other answer, to wait. */
+function restartAnswerOf(answer: JsonRecord): "restart" | "everything" | "wait" {
+  if (isChosen(answer, END_EVERYTHING)) {
+    return "everything";
+  }
+  if (isChosen(answer, RESTART_NOW)) {
+    return "restart";
+  }
+  return "wait";
 }
 
-export { isRestartChosen, isTurnStopChosen, restartAskOf, stopTurnAskOf };
+export { isTurnStopChosen, restartAnswerOf, restartAskOf, stopTurnAskOf };
