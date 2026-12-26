@@ -1,0 +1,1388 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Seatd programming handbook</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#152f48;--sea:#016959;--line:#cddde2;--fog:#eef4f6;--gold:#ffcc78;color:var(--ink);font:17px/1.65 system-ui,sans-serif;scroll-padding-top:1rem}
+body{margin:0;display:grid;grid-template-columns:17rem minmax(0,1fr);max-width:95rem;margin:auto}
+aside{background:var(--fog);position:sticky;top:0;height:100vh;overflow:auto;padding:2rem 1.25rem;font-size:.9rem}
+aside strong{font-size:1.3rem;letter-spacing:-.05em}
+input,select,button{font:inherit;padding:.4rem .7rem;background:white;color:var(--ink);border:1px solid #78919d;border-radius:5px;max-width:100%}
+input{width:100%;margin:.8rem 0}
+button,select{cursor:pointer}
+button:hover,a:hover{color:#004137;background:#d4f2ed}
+:focus-visible{outline:3px solid #aa5400;outline-offset:2px}
+a{color:var(--sea);text-underline-offset:.2em}
+aside a{display:block;text-decoration:none;color:var(--ink);padding:.37rem .55rem;border-left:3px solid transparent}
+[aria-current]{border-color:var(--sea);color:var(--sea);background:white;font-weight:650}
+#sections{margin-top:1rem;padding-top:.75rem;border-top:1px solid var(--line);font-size:.84rem}
+main{min-width:0;padding:0 clamp(1rem,5vw,6rem);overflow-wrap:anywhere}
+article{max-width:47rem;margin:auto;padding:3rem 0 5rem}
+article+article{border-top:2px solid var(--ink)}
+h1,h2,h3{line-height:1.14;letter-spacing:-.035em;text-wrap:balance}
+h1{font-size:clamp(2.1rem,4vw,3.6rem);margin:0 0 1.4rem}
+h2{font-size:1.65rem;margin:2.6rem 0 1rem}
+h3{margin-top:2rem}
+li+li{margin-top:.45rem}
+hr{border:0;border-top:1px solid var(--line);margin-top:3rem}
+table{font-size:.9rem;border-collapse:collapse;display:block;overflow:auto}
+td,th{text-align:left;vertical-align:top;padding:.6rem;border-bottom:1px solid var(--line);min-width:7rem}
+th{background:var(--fog)}
+code,pre{font: .9em/1.6 ui-monospace,"DejaVu Sans Mono",monospace}
+code{color:#165a64;background:var(--fog);padding:.09em .2em;border-radius:3px}
+pre{background:var(--ink);color:white;overflow:auto;padding:1rem;margin:0 0 1.5rem;border-radius:0 0 6px 6px}
+pre code{font:inherit;color:inherit;padding:0;background:none}
+.bar,.controls{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;font-size:.87rem}
+.bar{background:#24465f;color:white;padding:.35rem .7rem;border-radius:6px 6px 0 0;justify-content:space-between}
+.bar button{padding:.15rem .7rem}
+#trace{background:var(--ink);color:white;padding:1.25rem;border-radius:6px}
+#trace ol{display:flex;list-style:none;padding:0;gap:.5rem;flex-wrap:wrap;margin:1.2rem 0}
+#trace li{margin:0;font-size:.86rem;flex:auto;border-top:4px solid #7493a5;padding-top:.4rem}
+#trace li[aria-current]{border-color:var(--gold);color:var(--gold);background:none}
+#trace output{display:block;min-height:6rem}
+#trace b{color:var(--gold)}
+#trace button:disabled{opacity:.6;cursor:default}
+#next{background:var(--gold)}
+#toggle{display:none}
+@media(max-width:800px){
+body{display:block}aside{height:auto;z-index:1;padding:.6rem 1rem;max-height:75vh}
+#toggle{display:block;float:right;padding:.2rem .6rem}
+aside:not(.open) #drawer{display:none}
+article{padding:2rem 0}
+:root{scroll-padding-top:4rem;font-size:16px}
+}
+@media print{body{display:block}aside,.bar,#trace{display:none}pre{white-space:pre-wrap;color:black}article{break-before:page}table{display:table}}
+</style>
+<aside>
+<button id="toggle" aria-expanded="false" aria-controls="drawer">Menu &amp; search</button>
+<strong>Seatd handbook</strong>
+<div id="drawer">
+<input id="query" type="search" placeholder="Search chapters  /" aria-label="Search chapters">
+<div id="count" role="status"></div>
+<nav id="chapters" aria-label="Chapters"></nav>
+<nav id="sections" aria-label="In this chapter"></nav>
+</div>
+</aside>
+<main>
+<!-- chapters -->
+<article id="Programming" data-title="Overview">
+<h1>Orchestrating programs with Seatd</h1>
+<p>A label arrives. A scanner checks it. Should the shipment proceed? Write the decision in TypeScript, give Seatd a separate contract for acceptable evidence, and let a worker do the scanning. The journal can explain the decision later without asking the worker to repeat it.</p>
+<p><a href="#First-Run">Start with a local check</a> or <a href="#Managed-Lab">run the managed route lab</a>.</p>
+<h2 id="Programming-1">Follow one label</h2>
+<pre><code class="language-text">Caller            Seatd journal and rules            Scanner
+  │ AB-123 ─────► program.started                       │
+  │               load: code = &quot;AB-123&quot;                │
+  │               ask: request scan                    │
+  │               claim operation ────────────────────►│
+  │                                   check the format│
+  │               label.valid ◄──── receipt + request ┘
+  │ success ◄──── accept: stop
+</code></pre>
+<p>The caller owns the goal and the subject. Seatd records <strong>what should happen</strong>, the scanner reports <strong>what happened</strong>, and the controller decides whether that report proves the goal. A lost connection between claim and receipt leaves a question for recovery, not permission to issue another scan.</p>
+<h2 id="Programming-2">Pick a chapter</h2>
+<ul>
+<li><a href="#First-Run">First run</a> — simulate a decision, run a checker, then lose a reply.</li>
+<li><a href="#Language">Language</a> — map event fields to state and state to requests. Branch on a measurement.</li>
+<li><a href="#Evidence">Evidence</a> — require independent inputs, evaluate findings and settle obligations.</li>
+<li><a href="#Managed-Lab">Managed lab</a> — launch a private service and coordinate two Unix utilities through a worker.</li>
+<li><a href="#Concurrency">Concurrency</a> — set capacity, share a provider and withdraw one item.</li>
+<li><a href="#Delegation">Delegation</a> — pin a child objective and hand over a trigger.</li>
+<li><a href="#Observers">Observers and policy choices</a> — grant limited visibility or delegate a bounded choice.</li>
+<li><a href="#Portability">Portability</a> — compose declarations or confine a transform.</li>
+<li><a href="#Operations">Operations</a> — identify the writer, inspect a run, troubleshoot and recover.</li>
+</ul>
+<h2 id="Programming-3">Three things you can ship separately</h2>
+<table>
+<thead>
+<tr><th>Artifact</th><th>Who controls it</th><th>What it does</th></tr>
+</thead>
+<tbody>
+<tr><td>Source and optional modules</td><td>Author</td><td>Trusted build-time TypeScript constructs declarations. A callback returns data; it does not stay alive to handle events.</td></tr>
+<tr><td>JSON objective and compiled plan</td><td>Caller and verifier</td><td>The objective limits acceptable work. The plan names rules, inputs and bindings. Check them together, even if the plan came from a trusted build.</td></tr>
+<tr><td>Worker and adapter</td><td>Operator</td><td>The worker performs the effect. The adapter translates between Seatd frames and the worker's protocol. A portable plan doesn't install binaries or make native code safe.</td></tr>
+</tbody>
+</table>
+<p>Changing the implementation of the scanner does not require a new branch in the workflow if its contract stays the same. Changing which outcomes count as proof does require a new verified plan. Keep old artifacts with their histories.</p>
+<h2 id="Programming-4">Reading the handbook</h2>
+<p>The first run and managed lab are complete, independent shell sessions. Other chapters use fragments and command patterns: substitute your own IDs, roots and files. External source links are optional. Download the <a href="https://raw.githubusercontent.com/torad-labs/seatd/main/docs/handbook.html">offline handbook</a> as an HTML file and open it in a browser for search and an interactive trace.</p>
+<hr />
+<p><a href="#First-Run">First run</a></p>
+</article>
+<article id="First-Run" data-title="First run">
+<h1>First run: check a label</h1>
+<p>Accept a shipping label only if it starts with two uppercase letters and a dash followed by three digits. The workflow decides what to do with the verdict. A separate program reads the label and supplies it. Start with a recorded verdict, then replace it with a real check.</p>
+<p>Use a new Bash shell with the current Seatd package and Bun 1.4.5 on PATH. Keep the package together, including its workflow executable. No repository checkout, running daemon, service credentials or SDK install is needed. Use the same shell for every block. Each run gets a new ID; start over with a fresh folder to repeat the lab.</p>
+<h2 id="First-Run-1">Write the program and its contract</h2>
+<pre><code class="language-sh">set -eu
+umask 077
+work=$(mktemp -d)
+cd &quot;$work&quot;
+printf 'Working in %s\n' &quot;$work&quot;
+seatd workflow --help
+cat &gt;label.ts &lt;&lt;'TS'
+import { program, reduce, on } from &quot;@seatd/workflow/program&quot;;
+
+export default program({
+  name: &quot;labels&quot;,
+  initial: { code: &quot;&quot; },
+  reducers: [
+    reduce({ id: &quot;load&quot;, when: &quot;program.started&quot; }, { code: &quot;subject&quot; }),
+  ],
+  rules: [
+    on({ id: &quot;ask&quot;, when: &quot;program.started&quot; },
+       ({ request }) =&gt; request(&quot;scan&quot;, { label: &quot;code&quot; })),
+    on({ id: &quot;accept&quot;, when: &quot;label.valid&quot; }, ({ stop }) =&gt; stop(&quot;success&quot;)),
+    on({ id: &quot;reject&quot;, when: &quot;label.invalid&quot; }, ({ stop }) =&gt; stop(&quot;failure&quot;)),
+  ],
+});
+TS
+cat &gt;spec.json &lt;&lt;'JSON'
+{
+  &quot;action&quot;:&quot;scan&quot;, &quot;timeoutMs&quot;:120000,
+  &quot;contract&quot;:{
+    &quot;scope&quot;:&quot;shipping&quot;, &quot;limit&quot;:1, &quot;proof&quot;:&quot;label.valid&quot;,
+    &quot;effects&quot;:{&quot;scan&quot;:{
+      &quot;input&quot;:{&quot;label&quot;:&quot;string&quot;},
+      &quot;outcomes&quot;:{&quot;label.valid&quot;:{}, &quot;label.invalid&quot;:{}}
+    }}
+  }
+}
+JSON
+seatd workflow build label.ts --spec spec.json -o label.plan
+seatd workflow check label.plan --spec spec.json
+</code></pre>
+<p>Look for <code>ok: true</code> in the JSON. The string <code>&quot;code&quot;</code> in the request is a <strong>state key</strong>, not the text to scan. The reducer fills it from the subject before the controller runs. The objective allows one request and names the only successful proof. Build runs trusted TypeScript; keep the JSON objective under the caller's control.</p>
+<h2 id="First-Run-2">Get the first result without a worker</h2>
+<pre><code class="language-sh">cat &gt;case.json &lt;&lt;'JSON'
+{&quot;subject&quot;:&quot;AB-123&quot;,&quot;reports&quot;:[
+  {&quot;application&quot;:&quot;scan1&quot;,&quot;outcome&quot;:&quot;label.valid&quot;,&quot;fields&quot;:{}}
+]}
+JSON
+seatd workflow test label.plan case.json --spec spec.json &gt;history.json
+seatd workflow replay label.plan history.json --spec spec.json &gt;decision.json
+bun -e 'const c=await Bun.file(&quot;decision.json&quot;).json(); console.log(c.phase,c.disposition,c.values.code)'
+</code></pre>
+<p>Expected: <code>closed success AB-123</code>. Test supplies the report in order. Replay recomputes the decision from the history, not the fixture. This proves that a valid report takes the intended branch, not that the label was actually checked.</p>
+<h2 id="First-Run-3">Replace the fixture with an executable</h2>
+<p>The offline writer stores the request before handing it to the winning caller. This small adapter reads that caller's JSON response. It computes the verdict locally, gives this application a unique ID and returns the original request without reconstructing it.</p>
+<pre><code class="language-sh">cat &gt;scan.js &lt;&lt;'JS'
+const { dispatch: request } = await Bun.file(process.argv[2]).json();
+if (request?.action !== &quot;scan&quot;) throw Error(&quot;No new scan to perform&quot;);
+const { label } = JSON.parse(request.payload).arguments;
+const outcome = /^[A-Z]{2}-[0-9]{3}$/.test(label) ? &quot;label.valid&quot; : &quot;label.invalid&quot;;
+console.log(JSON.stringify({request, application:crypto.randomUUID(), outcome, fields:{}}));
+JS
+root=&quot;$work/store&quot;
+wf() { seatd workflow --program-root &quot;$root&quot; &quot;$@&quot;; }
+scan() {
+  wf run label.plan &quot;$2&quot; --spec spec.json --id &quot;$1&quot; &gt;&quot;$1.start&quot;
+  bun scan.js &quot;$1.start&quot; &gt;&quot;$1.receipt&quot;
+  wf answer &quot;$1&quot; &quot;$1.receipt&quot; &gt;&quot;$1.answer&quot;
+  wf show &quot;$1&quot; &gt;&quot;$1.show&quot;
+  bun -e 'const {cut}=await Bun.file(process.argv[1]).json();
+    console.log(cut.values.code,cut.phase,cut.disposition)' &quot;$1.show&quot;
+}
+scan good AB-123
+scan bad typo
+</code></pre>
+<p>Expected:</p>
+<pre><code class="language-text">AB-123 closed success
+typo closed failure
+</code></pre>
+<p>Both commands should complete normally. A business failure is a recorded decision, not a broken CLI. Compare <code>good.start</code> with <code>good.receipt</code> and <code>bad.receipt</code>. For an irreversible operation, also keep a durable record indexed by run and operation at the destination. A fresh UUID by itself cannot prevent a duplicate write.</p>
+<h2 id="First-Run-4">Lose the response, not the evidence</h2>
+<p>Imagine the adapter finished but the caller stopped before submitting its receipt. Recover using the saved evidence. Then simulate a different crash with no evidence at all.</p>
+<pre><code class="language-sh">wf run label.plan CD-456 --spec spec.json --id saved &gt;saved.start
+bun scan.js saved.start &gt;saved.receipt
+wf recover saved saved.receipt &gt;saved.result
+wf run label.plan EF-789 --spec spec.json --id lost &gt;lost.start
+wf recover lost &gt;lost.result
+for id in saved lost; do
+  wf replay &quot;$id&quot; &gt;&quot;$id.replay&quot;
+  bun -e 'console.log((await Bun.file(process.argv[1]).json()).disposition)' &quot;$id.replay&quot;
+done
+</code></pre>
+<p>Expect <code>success</code> then <code>uncertain</code>. The second claim could have reached the checker. Recording uncertainty is a deliberate resolution, not a status query. Use <code>show</code> first in real operations. Never feed an inspected request back into the adapter.</p>
+<p>When finished, remove only this disposable workspace:</p>
+<pre><code class="language-sh">cd /
+rm -r -- &quot;${work:?}&quot;
+</code></pre>
+<hr />
+<p><a href="#Programming">Overview</a> · <a href="#Language">Language</a></p>
+</article>
+<article id="Language" data-title="Language">
+<h1>Language</h1>
+<p>A subscription program answers one question per event: <strong>what should happen next?</strong> It can request one action, stop, or choose between two such exits. An independent objective tells the verifier which actions exist, what they can report, and what counts as proof. The program cannot grant itself success by inventing an event.</p>
+<p>Use a <strong>custom program</strong> for named outcomes, typed state and branching. Use <strong>fixed checks</strong> when one action returns pass or fail, possibly with several Boolean findings. Both can wait for evidence before starting and require more checks before closing.</p>
+<h2 id="Language-1">Source and objective</h2>
+<p>Suppose a shipment must have a readable label. A reader may report a measurement, ask for another reading, or report that the label is missing. The caller supplies this objective as data:</p>
+<pre><code class="language-json">{
+  &quot;action&quot;: &quot;readLabel&quot;,
+  &quot;timeoutMs&quot;: 30000,
+  &quot;contract&quot;: {
+    &quot;scope&quot;: &quot;shipping&quot;,
+    &quot;limit&quot;: 3,
+    &quot;effects&quot;: {
+      &quot;readLabel&quot;: {
+        &quot;input&quot;: { &quot;parcel&quot;: &quot;string&quot;, &quot;minimum&quot;: &quot;number&quot; },
+        &quot;outcomes&quot;: {
+          &quot;label.measured&quot;: { &quot;legible&quot;: &quot;boolean&quot;, &quot;score&quot;: &quot;number&quot; },
+          &quot;label.retry&quot;: {},
+          &quot;label.missing&quot;: {}
+        }
+      }
+    },
+    &quot;proof&quot;: &quot;label.measured&quot;
+  }
+}
+</code></pre>
+<p>The program receives a subject such as <code>&quot;box-17&quot;</code>. The reader interprets <code>minimum</code> and reports <code>legible</code>. The program keeps the score but never tries to evaluate a numeric expression in a handler.</p>
+<pre><code class="language-ts">import { on, program, reduce } from &quot;@seatd/workflow/program&quot;;
+
+export default program({
+  name: &quot;labelQuality&quot;,
+  initial: { box: &quot;&quot;, threshold: 85, readable: false, lastScore: 0 },
+  reducers: [
+    reduce({ id: &quot;remember&quot;, when: &quot;program.started&quot; }, { box: &quot;subject&quot; }),
+    reduce(
+      { id: &quot;measure&quot;, when: &quot;label.measured&quot; },
+      { readable: &quot;legible&quot;, lastScore: &quot;score&quot; },
+    ),
+  ],
+  rules: [
+    on({ id: &quot;first&quot;, when: &quot;program.started&quot; }, ({ request }) =&gt;
+      request(&quot;readLabel&quot;, { parcel: &quot;box&quot;, minimum: &quot;threshold&quot; }),
+    ),
+    on({ id: &quot;again&quot;, when: &quot;label.retry&quot; }, ({ request }) =&gt;
+      request(&quot;readLabel&quot;, { parcel: &quot;box&quot;, minimum: &quot;threshold&quot; }),
+    ),
+    on({ id: &quot;judge&quot;, when: &quot;label.measured&quot; }, ({ choose, stop }) =&gt;
+      choose(&quot;readable&quot;, { yes: stop(&quot;success&quot;), no: stop(&quot;failure&quot;) }),
+    ),
+    on({ id: &quot;missing&quot;, when: &quot;label.missing&quot; }, ({ stop }) =&gt;
+      stop(&quot;failure&quot;),
+    ),
+  ],
+});
+</code></pre>
+<p>The first request has arguments <code>{ &quot;parcel&quot;: &quot;box-17&quot;, &quot;minimum&quot;: 85 }</code>. One <code>label.retry</code> spends a second request, with the same arguments but a different operation identity. A measurement of <code>{ &quot;legible&quot;: false, &quot;score&quot;: 63 }</code> then ends in failure. The proof event <strong>permits</strong> success; it does not force the program to take it.</p>
+<h2 id="Language-2">SDK entry points</h2>
+<p>Import the constructors and authoring types from <code>@seatd/workflow/program</code>. The signatures below use the SDK type names; the records and arrays are read-only inputs.</p>
+<table>
+<thead>
+<tr><th>Expression</th><th>Result</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>program(source: Source)</code></td><td><code>Source</code></td><td>Declare the program, usually the default export.</td></tr>
+<tr><td><code>spec(contract: Contract)</code></td><td><code>Contract</code></td><td>Type a contract literal, not a whole objective.</td></tr>
+<tr><td><code>reduce({ id, when }, patch)</code></td><td><code>Reducer</code></td><td>Copy selected fields of this event into state.</td></tr>
+<tr><td><code>on({ id, when }, handler)</code></td><td><code>Controller</code></td><td>Build an intent for this event.</td></tr>
+<tr><td><code>request(action, reads)</code></td><td><code>Exit</code> of kind <code>&quot;request&quot;</code></td><td>Bind input names to state keys.</td></tr>
+<tr><td><code>stop(disposition)</code></td><td><code>Exit</code> of kind <code>&quot;stop&quot;</code></td><td>Request <code>&quot;success&quot;</code> or <code>&quot;failure&quot;</code>.</td></tr>
+<tr><td><code>choose(field, { yes, no })</code></td><td><code>Choice</code></td><td>Select one of two <code>Exit</code> values using a fresh Boolean.</td></tr>
+</tbody>
+</table>
+<p>The last three are <strong>arguments to the handler</strong>, not module exports. The handler runs at build time. It receives constructors, not a state object, event, clock or dispatcher. Both alternatives are constructed and validated; only the selected one takes effect. A nested <code>choose</code> is not an <code>Exit</code>.</p>
+<p>For library use, pass the source and the separately supplied objective to <code>@seatd/workflow/reactions</code>:</p>
+<pre><code class="language-ts">import type { CheckObjective, ReactionPlan, Source } from &quot;@seatd/workflow/program&quot;;
+import { compileProgram, verifyReactions } from &quot;@seatd/workflow/reactions&quot;;
+
+function prepare(source: Source, objective: CheckObjective): ReactionPlan {
+  return compileProgram(source, objective);
+}
+
+function admitData(candidate: unknown, objective: CheckObjective): ReactionPlan {
+  return verifyReactions(candidate, objective);
+}
+</code></pre>
+<p><code>program</code> and <code>spec</code> preserve their arguments. Compilation checks the declarations and produces a data plan. Verification rebuilds the plan using the caller's objective and compares the serialized result. Keep the original plan intact; editing an index or reordering serialized properties can invalidate it. Do not use an untrusted plan's own objective as the authority for admitting it.</p>
+<h2 id="Language-3">Data types</h2>
+<table>
+<thead>
+<tr><th>SDK type</th><th>Shape and interpretation</th></tr>
+</thead>
+<tbody>
+<tr><td><code>Scalar</code></td><td><code>string</code>, <code>boolean</code> or a finite <code>number</code>.</td></tr>
+<tr><td><code>Fields</code></td><td>Map of names to actual scalars, e.g. <code>{ score: 90 }</code>.</td></tr>
+<tr><td><code>Shape</code></td><td>Map of names to the literal tags <code>&quot;string&quot;</code>, <code>&quot;boolean&quot;</code> or <code>&quot;number&quot;</code>, e.g. <code>{ score: &quot;number&quot; }</code>.</td></tr>
+<tr><td><code>Effect</code></td><td><code>{ input: Shape, outcomes: Record&lt;string, Shape&gt; }</code>. Every outcome has its own complete shape.</td></tr>
+<tr><td><code>Contract</code></td><td><code>{ scope: string, limit: number, effects: Record&lt;string, Effect&gt;, proof: string }</code>. Keys of <code>effects</code> are actions.</td></tr>
+<tr><td><code>Source</code></td><td><code>{ name: string, initial: Fields, reducers: Reducer[], rules: Controller[], endpoint?: Endpoint }</code>. Use <code>{}</code> or <code>[]</code> for empty state or reducers.</td></tr>
+<tr><td><code>Reducer</code></td><td><code>{ id: string, when: string, patch: Record&lt;string, string&gt; }</code>.</td></tr>
+<tr><td><code>Controller</code></td><td><code>{ id: string, when: string, intent: Exit or Choice }</code>.</td></tr>
+<tr><td><code>ReactionPlan</code></td><td>Compiled data including the objective, event subscriptions, rule bank and applicable state and reducer declarations.</td></tr>
+</tbody>
+</table>
+<p>No nullable, optional, array or nested object fields exist inside a <code>Shape</code>. Model alternatives as separate outcomes: an absent label is <code>label.missing</code> with <code>{}</code>, not a measurement with <code>score: null</code>. Dots in names are literal, not property traversal.</p>
+<h2 id="Language-4">Objective fields</h2>
+<p><code>CheckObjective</code> is shared by both forms. Its type has optional properties, but the compiler enforces which combinations make sense.</p>
+<table>
+<thead>
+<tr><th>Field</th><th>Type</th><th>Constraint</th></tr>
+</thead>
+<tbody>
+<tr><td><code>action</code></td><td><code>string</code></td><td>Required. The start rule must request this exact action directly.</td></tr>
+<tr><td><code>timeoutMs</code></td><td><code>number</code></td><td>Required positive safe integer. The absolute deadline must also be a safe integer.</td></tr>
+<tr><td><code>contract</code></td><td><code>Contract</code></td><td>Required by <code>compileProgram</code>, absent for <code>compileReactions</code>.</td></tr>
+<tr><td><code>requires</code></td><td><code>EvidencePort[]</code></td><td>Optional, up to 64 observations consumed before start.</td></tr>
+<tr><td><code>criterion</code></td><td><code>Criterion</code></td><td>Fixed checks only. Names the Boolean findings and assessment limit.</td></tr>
+<tr><td><code>duties</code></td><td><code>Duty[]</code></td><td>Optional, up to 64 settlement checks after finish is requested.</td></tr>
+<tr><td><code>endpoint</code>, <code>extension</code>, <code>routes</code>, <code>policy</code></td><td><code>Endpoint</code>, <code>Extension</code>, <code>Route[]</code>, <code>Policy</code></td><td>Optional specialized declarations. A policy requires a custom program. None is needed for ordinary local decisions.</td></tr>
+</tbody>
+</table>
+<p>Names use <code>^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$</code>: an ASCII letter first, then up to 127 letters, digits, underscores, dots or hyphens. For custom program identities and record keys, avoid properties of <code>Object.prototype</code> such as <code>constructor</code> and <code>toString</code>; the verifier rejects them.</p>
+<h2 id="Language-5">State and binding direction</h2>
+<p>Each event is handled in this order:</p>
+<ol>
+<li>Read its fields. The built-in <code>program.started</code> has exactly <code>{ subject: &quot;string&quot; }</code> as its shape.</li>
+<li>Apply the optional patch to the existing state. Left side = <strong>state destination</strong>, right side = <strong>event field</strong>. Unmentioned keys retain their values.</li>
+<li>Evaluate the controller against the updated state. For requests, left side = <strong>action input</strong>, right side = <strong>state key</strong>. The map must cover the input exactly.</li>
+</ol>
+<p>For example, <code>{ box: &quot;subject&quot; }</code> followed by <code>{ parcel: &quot;box&quot; }</code> copies the subject through state to the reader. Writing <code>{ parcel: &quot;box-17&quot; }</code> instead would look for a state key named <code>box-17</code>. Put constants in <code>initial</code>. A request with no arguments still takes <code>{}</code>.</p>
+<p>Declare each state key once in <code>initial</code>; its value fixes its scalar type. Patches cannot create keys, coerce values or compute new values. A choice must read a Boolean patched <strong>on this event</strong>, not an initial default or a value remembered from an earlier event. Values retained across events are fine for request inputs.</p>
+<h2 id="Language-6">Coverage and bounds</h2>
+<ul>
+<li><code>scope</code> identifies the subscription group. <code>proof</code> names an actual effect outcome, never <code>program.started</code>. Custom outcomes cannot start with <code>check.</code> or duplicate any other outcome, even on a different action.</li>
+<li>Each effect needs at least one outcome. Provide exactly one controller and at most one reducer per event, including start. Controller and reducer IDs share a uniqueness constraint; duty IDs must not collide with them.</li>
+<li>Each program record (including state, shape, effects, outcomes, patch and reads) has at most 64 keys. The controller and reducer arrays each have at most 64 entries. Since start needs a controller, there is room for at most 63 custom outcome names in total.</li>
+<li><code>contract.limit</code> is an integer from 1 through 64. It counts requests, including the first one and every feedback request. At least one success path and every subscription must be reachable from start within that budget. This is a possibility check, not a promise that every run succeeds.</li>
+<li>Only the proof event may use <code>stop(&quot;success&quot;)</code>, including inside a choice. A request beyond the limit closes as <code>exhausted</code>. With the label objective, three successive retry reports leave no fourth reading. Unused ordinary slots are not extra settlement opportunities.</li>
+</ul>
+<h2 id="Language-7">Fixed check subscriptions</h2>
+<p>If the caller needs a check rather than custom events, omit <code>contract</code>. Supply plain <code>Subscription</code> objects with exactly <code>id</code>, <code>when</code> and <code>intent</code>. Notice the wrapper <code>{ objective }</code> in this compiler's third argument.</p>
+<pre><code class="language-ts">import type { CheckObjective, Subscription } from &quot;@seatd/workflow/program&quot;;
+import { compileReactions } from &quot;@seatd/workflow/reactions&quot;;
+
+const objective: CheckObjective = { action: &quot;inspect&quot;, timeoutMs: 30000 };
+const rules: Subscription[] = [
+  { id: &quot;begin&quot;, when: &quot;program.started&quot;, intent: objective.action },
+  { id: &quot;pass&quot;, when: &quot;check.passed&quot;, intent: &quot;success&quot; },
+  { id: &quot;fail&quot;, when: &quot;check.failed&quot;, intent: &quot;failure&quot; },
+  { id: &quot;unknown&quot;, when: &quot;check.unknown&quot;, intent: &quot;uncertain&quot; },
+  { id: &quot;timeout&quot;, when: &quot;check.expired&quot;, intent: &quot;expired&quot; },
+];
+const plan = compileReactions(&quot;inspection&quot;, rules, { objective });
+</code></pre>
+<p>The exported <code>exits</code> map fixes the four non-start pairs above. <code>Outcome</code> is the union of those four event names; <code>EventName</code> adds <code>program.started</code>. These types describe fixed checks, not your custom vocabulary. All five subscriptions are required once each, with unique IDs. Array order does not set priority. A passing check can still require an assessment decision or settlement before the run closes.</p>
+<hr />
+<p><a href="#First-Run">First run</a> · <a href="#Programming">Overview</a> · <a href="#Evidence">Evidence</a></p>
+</article>
+<article id="Evidence" data-title="Evidence">
+<h1>Evidence</h1>
+<p>A dispatch tells you what was requested. A receipt tells you what was applied. A successful run means the program accepted the required proof <strong>and</strong> every settlement duty passed. These are three different claims.</p>
+<p>Consider an inspection of shipment <code>box-17</code>. A scale and a scanner provide observations before inspection. An inspector assesses two findings together. A passing assessment must still be recorded and sealed. Here is the fixed-check objective:</p>
+<pre><code class="language-json">{
+  &quot;action&quot;: &quot;inspect&quot;,
+  &quot;timeoutMs&quot;: 90000,
+  &quot;requires&quot;: [
+    { &quot;id&quot;: &quot;weight&quot;, &quot;producer&quot;: &quot;scale&quot;, &quot;generation&quot;: 2, &quot;after&quot;: [] },
+    { &quot;id&quot;: &quot;front&quot;, &quot;producer&quot;: &quot;scanner&quot;, &quot;generation&quot;: 4, &quot;after&quot;: [] },
+    {
+      &quot;id&quot;: &quot;summary&quot;, &quot;producer&quot;: &quot;desk&quot;, &quot;generation&quot;: 1,
+      &quot;after&quot;: [&quot;weight&quot;], &quot;anyOf&quot;: [&quot;front&quot;, &quot;back&quot;]
+    },
+    { &quot;id&quot;: &quot;back&quot;, &quot;producer&quot;: &quot;camera&quot;, &quot;generation&quot;: 1, &quot;after&quot;: [] }
+  ],
+  &quot;criterion&quot;: { &quot;fields&quot;: [&quot;intact&quot;, &quot;readable&quot;], &quot;limit&quot;: 2 },
+  &quot;duties&quot;: [
+    { &quot;id&quot;: &quot;seal&quot;, &quot;action&quot;: &quot;sealRecord&quot;, &quot;after&quot;: [&quot;record&quot;] },
+    { &quot;id&quot;: &quot;record&quot;, &quot;action&quot;: &quot;saveRecord&quot;, &quot;after&quot;: [] }
+  ]
+}
+</code></pre>
+<p>This objective permits at most two ordinary assessments and two settlement requests. All four share <strong>one 90-second deadline</strong>, including time waiting for observations. The second assessment is optional; neither duty is.</p>
+<h2 id="Evidence-1">Reading the lifecycle</h2>
+<table>
+<thead>
+<tr><th>Phase</th><th>What is known</th><th>What moves it forward</th></tr>
+</thead>
+<tbody>
+<tr><td><code>waiting</code></td><td>Required observations are outstanding or ready to consume.</td><td>Capture facts and consume eligible ones until all ports are satisfied.</td></tr>
+<tr><td><code>pending</code></td><td>The start event is ready.</td><td>Apply the start rule.</td></tr>
+<tr><td><code>committed</code></td><td>A request exists and has consumed a slot. No dispatch claim yet.</td><td>Claim it against the admitted binding before the deadline.</td></tr>
+<tr><td><code>sent</code></td><td>A dispatch claim was recorded before the external send.</td><td>Accept matching application evidence or record uncertainty.</td></tr>
+<tr><td><code>answered</code></td><td>A report or a system outcome is ready for reduction.</td><td>Apply the decision, issue another request, enter settlement or close.</td></tr>
+<tr><td><code>choosing</code></td><td>A decision explicitly delegated by policy is open.</td><td>Accept the matching selection or close on invalidation or expiry. Ordinary Boolean choices need no pause.</td></tr>
+<tr><td><code>closed</code></td><td>A terminal disposition is recorded.</td><td>No later report reopens the run.</td></tr>
+</tbody>
+</table>
+<p>Without <code>requires</code>, admission goes straight to <code>pending</code>. Admission pins the objective and verified plan, subject and version, and the launch identity including realm and child generation. Changing the subject version is not a way to update an existing observation.</p>
+<h2 id="Evidence-2">Observations before the first request</h2>
+<p>Each <code>EvidencePort</code> declares a unique <code>id</code>, a <code>producer</code>, a positive safe integer <code>generation</code> and a required <code>after</code> array. <code>anyOf</code> is optional. There can be at most 64 ports. Use named identifiers and distinct known port IDs within each dependency list. Admission must be able to find an order that consumes every port: a closed dependency loop or an empty <code>anyOf</code> cannot work.</p>
+<p>For subject version 7, an observation for the scale might be:</p>
+<pre><code class="language-json">{
+  &quot;id&quot;: &quot;weight&quot;,
+  &quot;producer&quot;: &quot;scale&quot;,
+  &quot;generation&quot;: 2,
+  &quot;subject&quot;: &quot;box-17&quot;,
+  &quot;version&quot;: 7,
+  &quot;reference&quot;: &quot;weighing-208&quot;,
+  &quot;isPositive&quot;: false,
+  &quot;sequence&quot;: 1
+}
+</code></pre>
+<p>The port identity, producer, generation, subject and version must match. Supply a nonempty reference and a real Boolean, not <code>&quot;false&quot;</code>. Do not add application-specific keys. A port holds one fact: an identical delivery cannot count twice, and changing a fact under the same port ID conflicts. A negative observation is still evidence. The inspector decides what it means; it does not automatically fail the run.</p>
+<p><strong>Capture</strong> records an observation and its arrival ordinal. <strong>Consumption</strong> makes it available to dependants. Eligibility requires all <code>after</code> predecessors and, if specified, at least one <code>anyOf</code> predecessor to have been consumed. Among eligible deliveries the earliest captured wins.</p>
+<p>For example, suppose the mailbox already contains <code>summary</code>, <code>front</code>, <code>weight</code>, <code>back</code> in that order:</p>
+<ol>
+<li><code>summary</code> is blocked. Consume <code>front</code>, then <code>weight</code>.</li>
+<li><code>summary</code> now has <code>weight</code> and one view. It was captured before <code>back</code>, so consume it next.</li>
+<li>Consume <code>back</code>. Only now can inspection begin.</li>
+</ol>
+<p><code>anyOf</code> changes <strong>when a port is eligible</strong>, not <strong>which ports are required</strong>. If the back view never arrives, the run expires without dispatch. The request includes the ordered observations as <code>{ ordinal, fact }</code> entries, not a count or a single combined Boolean.</p>
+<h2 id="Evidence-3">Ordering within a source</h2>
+<p><code>sequence</code> is optional. For ordered delivery, start at 1 and increase by one within each run, producer and generation. Do not mix sequenced and unsequenced facts on one source. A gap is not a reserved slot for a future fact.</p>
+<p>An ordered source may have eight captured but unconsumed facts, each with a reference of at most 4,096 string units. When the window fills, wait for consumption before submitting the next one. A blocked head prevents a later fact from the same ordered source overtaking it. Other sources can still supply a missing predecessor. If two ports share an ordered source, send the prerequisite first.</p>
+<h2 id="Evidence-4">Requests and application receipts</h2>
+<p>Use the pair <code>(run, operation)</code> as the identity of an application. Keep the original request intact. It carries the action, family, binding, input version, serialized payload and fingerprint as well as that identity. A routine custom action uses the action as its family; fixed checks and settlement use <code>check</code>.</p>
+<p>A payload includes <code>subject</code>. Depending on the request it also includes <code>arguments</code> from program state, <code>evidence</code> in consumption order, <code>prior</code> for a later assessment, or <code>dependencies</code> for a duty. These fields are inside the payload, not independent edits to the request.</p>
+<p>The following are <strong>report bodies</strong>. A live receipt must also include <code>request</code>, the exact dispatched object. Use a nonempty <code>application</code> reference that identifies the external application, not merely a queue acknowledgement.</p>
+<table>
+<thead>
+<tr><th>Kind</th><th>Allowed outcome</th><th>Required result data</th></tr>
+</thead>
+<tbody>
+<tr><td>Custom effect</td><td>An outcome declared for this particular action</td><td><code>fields</code> exactly matching the outcome shape, including <code>{}</code> for an empty shape. No <code>findings</code>.</td></tr>
+<tr><td>Simple check or settlement duty</td><td><code>check.passed</code> or <code>check.failed</code></td><td>Neither <code>fields</code> nor <code>findings</code>.</td></tr>
+<tr><td>Assessment completed</td><td><code>check.passed</code></td><td><code>findings</code> with exactly the specified Boolean keys. No <code>fields</code>.</td></tr>
+<tr><td>Assessment failed</td><td><code>check.failed</code></td><td>Neither <code>fields</code> nor <code>findings</code>. This is a failure, not another assessment opportunity.</td></tr>
+</tbody>
+</table>
+<p>A custom measurement:</p>
+<pre><code class="language-json">{
+  &quot;application&quot;: &quot;reading-32&quot;,
+  &quot;outcome&quot;: &quot;label.measured&quot;,
+  &quot;fields&quot;: { &quot;legible&quot;: true, &quot;score&quot;: 92 }
+}
+</code></pre>
+<p>A completed inspection with a negative finding:</p>
+<pre><code class="language-json">{
+  &quot;application&quot;: &quot;inspection-51&quot;,
+  &quot;outcome&quot;: &quot;check.passed&quot;,
+  &quot;findings&quot;: { &quot;intact&quot;: true, &quot;readable&quot;: false }
+}
+</code></pre>
+<p>A live receipt for the record duty, with <code>request</code> bound to the original dispatch:</p>
+<pre><code class="language-ts">const receipt = {
+  request,
+  application: &quot;record-83&quot;,
+  outcome: &quot;check.passed&quot;,
+};
+</code></pre>
+<p>Do not add arbitrary receipt keys. Only a ticketed request also needs <code>served</code>, equal to the ticket revision. An altered request, a result belonging to another action, a missing field or a string in place of a Boolean is rejected as invalid evidence. This is different from an accepted negative result. The system produces <code>check.unknown</code> and <code>check.expired</code>; neither is a report outcome to submit.</p>
+<h2 id="Evidence-5">Assessments must agree in one report</h2>
+<p>A <code>Criterion</code> has <code>fields</code> (1–64 distinct names) and <code>limit</code> (an integer from 1 through 64). Only fixed checks support it. Without it there is one ordinary check. With it, <code>check.passed</code> means the assessment completed; the findings decide whether it met the criterion.</p>
+<table>
+<thead>
+<tr><th>First report</th><th>Second report</th><th>Result</th></tr>
+</thead>
+<tbody>
+<tr><td>Both true</td><td>Not requested</td><td>Enter settlement immediately.</td></tr>
+<tr><td>Only <code>intact</code> true</td><td>Both true</td><td>Enter settlement with the second application as proof.</td></tr>
+<tr><td>Only <code>intact</code> true</td><td>Only <code>readable</code> true</td><td><code>exhausted</code>. Never combine positives across reports.</td></tr>
+<tr><td><code>check.failed</code></td><td>Not requested</td><td><code>failure</code>.</td></tr>
+<tr><td>Application unknown</td><td>Not requested</td><td><code>uncertain</code>.</td></tr>
+</tbody>
+</table>
+<p>After <code>inspection-51</code> the next request names <code>&quot;prior&quot;: &quot;inspection-51&quot;</code>. It is a new operation, not a resend. Missing findings are malformed evidence, not false findings. A missing application is not an assessment at all.</p>
+<h2 id="Evidence-6">Finish and settlement</h2>
+<p>For a custom program, the controller must actually choose <code>stop(&quot;success&quot;)</code> on the declared proof outcome. For a fixed check, the check must pass and any criterion must be satisfied. This requests finish and preserves the receipt as the first proof. With no duties the run can close successfully at once.</p>
+<p>Each <code>Duty</code> has a unique <code>id</code>, an approved <code>action</code> and a required <code>after</code> array of distinct duty IDs. Use <code>[]</code> for a duty with no predecessors. Up to 64 duties are allowed. IDs cannot collide with program rule IDs. Unknown predecessors and cycles prevent admission.</p>
+<p>Only one ready duty runs at a time. The smallest ready identifier wins in string order, regardless of declaration order. The example runs <code>record</code> before <code>seal</code>. Each duty receives the original proof plus proofs of its declared direct predecessors. For example, if the initial request rule was <code>begin</code>, the seal request might carry:</p>
+<pre><code class="language-json">{
+  &quot;dependencies&quot;: [
+    { &quot;id&quot;: &quot;begin&quot;, &quot;cause&quot;: 14, &quot;application&quot;: &quot;inspection-52&quot; },
+    { &quot;id&quot;: &quot;record&quot;, &quot;cause&quot;: 17, &quot;application&quot;: &quot;record-83&quot; }
+  ]
+}
+</code></pre>
+<p>Here <code>cause</code> is the journal sequence of the corresponding answer, not a timestamp. The original proof is identified by the issuing rule, not the name of the success outcome. Settlement uses reserved slots, discards unused ordinary allowance and never restarts the assessment budget. A failed seal means failure even though inspection passed. Only the last required passing receipt permits success.</p>
+<h2 id="Evidence-7">Causality and deterministic decisions</h2>
+<p>For a plain request the operation string encodes a JSON tuple of scope, causal sequence, issuing rule ID and slot. For example, a start rule without preceding observations can yield <code>[&quot;shipping&quot;,0,&quot;first&quot;,0]</code>. With required observations, the reduction consuming the last one supplies the start cause. Later requests refer to the event that caused them. Two readings with identical arguments can therefore be distinct operations.</p>
+<p>For an ordinary unticketed, unrouted request, the fingerprint is the lowercase SHA-256 digest of the UTF-8 payload bytes. Identity answers “which operation?” and the fingerprint answers “which content?” A matching fingerprint alone does not identify an application. Preserve the request rather than regenerating it from selected fields.</p>
+<p>Determinism means <strong>the same admitted data and recorded inputs yield the same decisions</strong>. It does not mean concurrent sources always arrive in the same order. Capture ordinals resolve evidence ties; stable IDs resolve duty ties. State updates precede choices and request projections. A dispatch claim is recorded before sending, so <code>sent</code> alone cannot establish that a receiver applied anything.</p>
+<h2 id="Evidence-8">Terminal results and replay</h2>
+<table>
+<thead>
+<tr><th>Disposition</th><th>Interpretation</th></tr>
+</thead>
+<tbody>
+<tr><td><code>success</code></td><td>Required proof accepted and all duties satisfied.</td></tr>
+<tr><td><code>failure</code></td><td>Explicit failure exit, failed check or duty, or forbidden action.</td></tr>
+<tr><td><code>exhausted</code></td><td>Another ordinary request was needed beyond the limit, or the final assessment did not meet the criterion.</td></tr>
+<tr><td><code>expired</code></td><td>The deadline elapsed while waiting for required input, an open selection or an unclaimed request.</td></tr>
+<tr><td><code>uncertain</code></td><td>A claimed operation lacks timely application proof. Even a matching receipt arriving at or after the deadline is treated as unknown.</td></tr>
+<tr><td><code>invalidated</code></td><td>Withdrawal, supersession or cancellation was recorded before closure. This does not prove external work was undone.</td></tr>
+</tbody>
+</table>
+<p>The journal orders invalidation against finish. A previously read positive result cannot override an invalidation that closes the run first. A deadline is not extended by a new request or the start of settlement.</p>
+<p>Replay takes the admission, start time and ordered entries. Each entry contains its one-based sequence, recorded time, input and resulting state snapshot. Replay re-verifies the plan, reconstructs the initial state, applies each recorded input and compares the complete resulting snapshot at every step. It rejects a sequence gap, a divergent snapshot or a history ending before closure. A faithfully replayed failure is a valid replay.</p>
+<p>Replay needs no live reader, inspector or dispatch. It establishes that the decisions follow from the recorded evidence. It does not independently establish that an external measurement was accurate; that is why application references and observation provenance matter.</p>
+<hr />
+<p><a href="#Language">Language</a> · <a href="#Programming">Overview</a> · <a href="#Managed-Lab">Managed lab</a></p>
+</article>
+<article id="Managed-Lab" data-title="Managed lab">
+<h1>Managed lab: count distinct destinations</h1>
+<p>A delivery manifest lists four stops, but one occurs twice. Have a managed worker run <code>sort -u</code> to prepare the route. Then have the coordinator send a <strong>second request</strong> to the same worker: use <code>wc -l</code> on that exact route and confirm the count. You should see three destinations and two correlated receipts. Replay will recover the answer without running either utility again.</p>
+<h2 id="Managed-Lab-1">What you need</h2>
+<p>Use a fresh Bash session in your own Linux login, <strong>outside a seat</strong>, with a working systemd user manager, <code>XDG_RUNTIME_DIR</code> set, and writable <code>/tmp</code>. Run the shell blocks in order in that same session. The shell exits on error, so don't use a shell with other jobs.</p>
+<ul>
+<li>Put the current packaged <code>seatd</code> on PATH. Keep its matching <code>seatd-pipe</code> and <code>libseatd_screen.so</code> beside the real binary. The package must support <code>workflows --programs</code> and managed endpoints. Use the Linux build for your architecture with libstdc++ and glibc 2.39+ on x86_64 or 2.41+ on aarch64.</li>
+<li>Have Bun 1.4.5 on PATH for the worker, adapter and example scripts. The workflow builder supplies the SDK import. No checkout, package install or network access is needed.</li>
+<li>Use GNU coreutils (including <code>realpath</code>, <code>mktemp</code>, <code>sort</code> and <code>wc</code>), <code>cmp</code> from diffutils, <code>systemd-run</code>, <code>systemctl</code> and util-linux <code>flock</code> in the usual system directories.</li>
+</ul>
+<h2 id="Managed-Lab-2">Create a private workspace</h2>
+<p>The services run as shell children, not installed units. Give them an empty home, a separate root for sockets and state, and a minimal environment. Retain the user runtime directory so the daemon can create its transient scope. This separates service state; it is not a sandbox for untrusted code.</p>
+<pre><code class="language-sh">set -euo pipefail
+umask 077
+: &quot;${XDG_RUNTIME_DIR:?Use a systemd user login}&quot;
+cli=$(realpath &quot;$(type -P seatd)&quot;)
+&quot;$(dirname &quot;$cli&quot;)/seatd-pipe&quot; --help 2&gt;&amp;1 | grep -F -- &quot;[--scoped]&quot; &gt;/dev/null || { echo &quot;Use a matching scoped seatd-pipe&quot; &gt;&amp;2; exit 1; }
+bun=$(realpath &quot;$(type -P bun)&quot;)
+lab=$(mktemp -d /tmp/route.XXXXXXXX)
+root=$lab/state
+holder= daemon= coordinator=
+cleanup() {
+  local pid
+  for pid in &quot;$coordinator&quot; &quot;$daemon&quot; &quot;$holder&quot;; do
+    if [[ -n $pid ]]; then
+      kill -TERM &quot;$pid&quot; 2&gt;/dev/null || :
+      wait &quot;$pid&quot; 2&gt;/dev/null || :
+    fi
+  done
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+mkdir &quot;$lab/home&quot; &quot;$lab/work&quot; &quot;$root&quot;
+cd &quot;$lab/work&quot;
+printf 'Lab: %s\n' &quot;$lab&quot;
+private=(env -i HOME=&quot;$lab/home&quot; PATH=/usr/bin:/bin LC_ALL=C
+  XDG_RUNTIME_DIR=&quot;$XDG_RUNTIME_DIR&quot; SEATD_ROOT=&quot;$root&quot;)
+sd() { &quot;${private[@]}&quot; &quot;$cli&quot; &quot;$@&quot;; }
+js() { &quot;${private[@]}&quot; &quot;$bun&quot; &quot;$@&quot;; }
+</code></pre>
+<h2 id="Managed-Lab-3">Describe the two operations</h2>
+<p>The first request reads the subject from program state. Its result supplies a display string and the proof needed to propose success. The separate <code>audit</code> duty must still pass before the run can close successfully. It does not spend another ordinary request from the limit of one.</p>
+<pre><code class="language-sh">cat &gt;route.ts &lt;&lt;'TS'
+import { on, program, reduce } from &quot;@seatd/workflow/program&quot;;
+
+export default program({
+  name: &quot;route&quot;,
+  initial: { manifest: &quot;&quot;, stops: &quot;&quot; },
+  reducers: [
+    reduce({ id: &quot;load&quot;, when: &quot;program.started&quot; }, { manifest: &quot;subject&quot; }),
+    reduce({ id: &quot;save&quot;, when: &quot;route.ready&quot; }, { stops: &quot;stops&quot; }),
+  ],
+  rules: [
+    on({ id: &quot;prepare&quot;, when: &quot;program.started&quot; },
+       ({ request }) =&gt; request(&quot;arrange&quot;, { list: &quot;manifest&quot; })),
+    on({ id: &quot;finish&quot;, when: &quot;route.ready&quot; }, ({ stop }) =&gt; stop(&quot;success&quot;)),
+  ],
+});
+TS
+
+cat &gt;objective.js &lt;&lt;'JS'
+const cwd = process.cwd();
+const argv = file =&gt; [process.execPath, cwd + &quot;/&quot; + file];
+const objective = {
+  action: &quot;arrange&quot;, timeoutMs: 60000,
+  contract: {
+    scope: &quot;delivery&quot;, proof: &quot;route.ready&quot;, limit: 1,
+    effects: {
+      arrange: { input: { list: &quot;string&quot; },
+                 outcomes: { &quot;route.ready&quot;: { stops: &quot;string&quot; } } },
+    },
+  },
+  duties: [{ id: &quot;audit&quot;, action: &quot;count&quot;, after: [] }],
+  endpoint: {
+    template: {
+      id: &quot;route&quot;, workspace: &quot;shared&quot;, cwd, argv: argv(&quot;worker.js&quot;),
+      adapter: JSON.stringify({ kind: &quot;executable&quot;, argv: argv(&quot;adapter.js&quot;) }),
+    },
+    catalog: { adapter: &quot;route&quot;, revision: &quot;1&quot; },
+    actions: [&quot;arrange&quot;, &quot;count&quot;], cleanupMs: 10000,
+  },
+};
+await Bun.write(&quot;route.json&quot;, JSON.stringify(objective, null, 2));
+JS
+js objective.js
+</code></pre>
+<p>The generator embeds absolute paths without interpolating shell strings into JSON. The adapter descriptor is itself a JSON string. The shared workspace here is just the private <code>work</code> directory.</p>
+<h2 id="Managed-Lab-4">Translate actions and facts</h2>
+<p>The adapter writes its catalog first. For each action it checks the delivery ID against the run and logical operation, then forwards the envelope unchanged as one line. Output chunks may split a line or contain several. Only a complete worker reply becomes an <code>application</code> fact; accepting an input frame alone proves nothing about the result.</p>
+<pre><code class="language-sh">cat &gt;adapter.js &lt;&lt;'JS'
+const schema = key =&gt; ({
+  type: &quot;object&quot;, required: [&quot;id&quot;, key],
+  properties: { id: { type: &quot;string&quot; }, [key]: { type: &quot;object&quot; } },
+});
+const send = value =&gt; Bun.stdout.write(JSON.stringify(value) + &quot;\n&quot;);
+await send({
+  adapter: &quot;route&quot;, revision: &quot;1&quot;, interfaces: [&quot;example/route@1&quot;],
+  evidenceKinds: [&quot;protocol&quot;],
+  actions: { arrange: schema(&quot;request&quot;), count: schema(&quot;request&quot;) },
+  facts: { application: schema(&quot;receipt&quot;) },
+});
+
+let tail = &quot;&quot;;
+for await (const line of console) {
+  const frame = JSON.parse(line);
+  const { sequence, generation } = frame;
+  const input = [], facts = [];
+  if (frame.kind === &quot;action&quot;) {
+    const { id, name, payload } = frame.action;
+    const { run, operation, action } = payload.request;
+    const key = Bun.CryptoHasher.hash(&quot;sha256&quot;, JSON.stringify([run, operation]), &quot;hex&quot;);
+    if (id !== key || payload.id !== id || name !== action)
+      throw Error(&quot;Wrong delivery identity&quot;);
+    input.push(JSON.stringify(payload) + &quot;\n&quot;);
+  }
+  if (frame.kind === &quot;output&quot;) {
+    const lines = (tail + frame.chunk).split(&quot;\n&quot;);
+    tail = lines.pop();
+    for (const result of lines) {
+      facts.push({
+        id: &quot;reply-&quot; + sequence + &quot;-&quot; + facts.length,
+        generation, revision: &quot;1&quot;, parents: [], evidence: &quot;protocol&quot;,
+        name: &quot;application&quot;, payload: JSON.parse(result),
+      });
+    }
+  }
+  await send({ sequence, input, facts, outcome: &quot;accepted&quot; });
+}
+JS
+</code></pre>
+<h2 id="Managed-Lab-5">Run real utilities in the worker</h2>
+<p>Keep the sorted bytes, including the final newline, in worker memory. The second request must reference the first receipt's application ID. Count the saved lines and compare with an independent count of distinct input labels. Only the two fixed argument lists run; the manifest goes to standard input, never a shell.</p>
+<pre><code class="language-sh">cat &gt;worker.js &lt;&lt;'JS'
+import { appendFileSync } from &quot;node:fs&quot;;
+
+function filter(cmd, text) {
+  const child = Bun.spawnSync(cmd, {
+    stdin: new TextEncoder().encode(text), stdout: &quot;pipe&quot;, stderr: &quot;pipe&quot;,
+    env: { LC_ALL: &quot;C&quot; },
+  });
+  if (!child.success) throw Error(child.stderr.toString());
+  return child.stdout.toString();
+}
+
+let saved;
+for await (const line of console) {
+  const { id, request } = JSON.parse(line);
+  const body = JSON.parse(request.payload);
+  const application = crypto.randomUUID();
+  let receipt, cmd, output;
+  if (request.action === &quot;arrange&quot;) {
+    const labels = body.arguments.list.split(&quot;,&quot;);
+    cmd = [&quot;/usr/bin/sort&quot;, &quot;-u&quot;];
+    output = filter(cmd, labels.join(&quot;\n&quot;) + &quot;\n&quot;);
+    saved = { application, output, expected: new Set(labels).size };
+    const fields = { stops: output.trimEnd().split(&quot;\n&quot;).join(&quot;, &quot;) };
+    receipt = { request, application, outcome: &quot;route.ready&quot;, fields };
+  } else if (request.action === &quot;count&quot;) {
+    if (!saved || body.dependencies[0].application !== saved.application)
+      throw Error(&quot;No matching route&quot;);
+    cmd = [&quot;/usr/bin/wc&quot;, &quot;-l&quot;];
+    output = filter(cmd, saved.output).trim();
+    const outcome = Number(output) === saved.expected ? &quot;check.passed&quot; : &quot;check.failed&quot;;
+    receipt = { request, application, outcome };
+  } else {
+    throw Error(&quot;Unknown action&quot;);
+  }
+  const entry = { id, cmd, output, receipt };
+  appendFileSync(import.meta.dir + &quot;/operations.jsonl&quot;, JSON.stringify(entry) + &quot;\n&quot;);
+  await Bun.stdout.write(JSON.stringify({ id, receipt }) + &quot;\n&quot;);
+}
+JS
+
+sd workflow build route.ts --spec route.json -o route.plan
+sd workflow check route.plan --spec route.json &gt;checked.json
+</code></pre>
+<p>Build evaluates the trusted source. Check verifies the resulting plan against the objective without starting the worker. If you change the objective, rebuild the plan too.</p>
+<h2 id="Managed-Lab-6">Start the three processes</h2>
+<p>Start the holder before the daemon, even though the worker uses pipes rather than a terminal. Wait for the private holder socket, an authenticated daemon response, then a program inventory from the coordinator. The startup probes stop on process exit or timeout. The daemon finds its packaged launcher beside the binary.</p>
+<pre><code class="language-sh">ready() {
+  local pid=$1 name=$2
+  shift 2
+  for ((i=0; i&lt;150; i++)); do
+    kill -0 &quot;$pid&quot; 2&gt;/dev/null || break
+    if &quot;$@&quot; &gt;&quot;$lab/$name.probe&quot; 2&gt;&amp;1; then
+      printf '%s ready\n' &quot;$name&quot;
+      return 0
+    fi
+    sleep 0.1
+  done
+  printf '%s did not start; inspect %s\n' &quot;$name&quot; &quot;$lab&quot; &gt;&amp;2
+  tail -n 20 &quot;$lab/$name.log&quot; &quot;$lab/$name.probe&quot; &gt;&amp;2
+  return 1
+}
+
+&quot;${private[@]}&quot; &quot;$cli&quot; holder &gt;&quot;$lab/holder.log&quot; 2&gt;&amp;1 &amp;
+holder=$!
+ready &quot;$holder&quot; holder test -S &quot;$root/holder.sock&quot;
+
+&quot;${private[@]}&quot; &quot;$cli&quot; daemon &gt;&quot;$lab/daemon.log&quot; 2&gt;&amp;1 &amp;
+daemon=$!
+ready &quot;$daemon&quot; daemon sd list
+
+&quot;${private[@]}&quot; &quot;$cli&quot; workflows --programs --root &quot;$root&quot; &gt;&quot;$lab/coordinator.log&quot; 2&gt;&amp;1 &amp;
+coordinator=$!
+ready &quot;$coordinator&quot; coordinator sd workflow inventory --root &quot;$root&quot;
+</code></pre>
+<p>Use <code>--root</code> for the live service. Do not use <code>--program-root</code>: that selects the offline writer. Before dispatch the coordinator waits for a ready managed launch and verifies the adapter catalog.</p>
+<h2 id="Managed-Lab-7">Submit and inspect the run</h2>
+<pre><code class="language-sh">run=morning
+sd workflow run route.plan 'oak,elm,oak,ash' --spec route.json --id &quot;$run&quot; \
+  --root &quot;$root&quot; &gt;result.json
+sd workflow show &quot;$run&quot; --root &quot;$root&quot; &gt;shown.json
+cp operations.jsonl before-replay.jsonl
+sd workflow replay &quot;$run&quot; --root &quot;$root&quot; &gt;replayed.json
+cmp before-replay.jsonl operations.jsonl
+</code></pre>
+<p>The worker log records what ran. The coordinator records which receipts it accepted. Compare both with the replayed decision and check that the endpoint was retired, not just that the program finished.</p>
+<pre><code class="language-sh">cat &gt;evidence.js &lt;&lt;'JS'
+import assert from &quot;node:assert/strict&quot;;
+
+const { cut } = await Bun.file(&quot;result.json&quot;).json();
+const shown = await Bun.file(&quot;shown.json&quot;).json();
+const replay = await Bun.file(&quot;replayed.json&quot;).json();
+const lines = (await Bun.file(&quot;operations.jsonl&quot;).text()).trim().split(&quot;\n&quot;);
+const entries = lines.map(line =&gt; JSON.parse(line));
+assert.equal(entries.length, 2);
+assert.equal(cut.phase, &quot;closed&quot;);
+assert.equal(cut.disposition, &quot;success&quot;);
+assert.equal(cut.values.stops, &quot;ash, elm, oak&quot;);
+assert.equal(shown.endpoint.settled, true);
+assert.deepEqual(shown.cut.proofs, cut.proofs);
+assert.deepEqual(replay.proofs, cut.proofs);
+assert.equal(replay.disposition, cut.disposition);
+assert.deepEqual(cut.proofs.map(p =&gt; p.id), [&quot;prepare&quot;, &quot;audit&quot;]);
+assert.deepEqual(entries.map(e =&gt; e.output), [&quot;ash\nelm\noak\n&quot;, &quot;3&quot;]);
+const [route, audit] = entries.map(e =&gt; e.receipt);
+assert.equal(cut.proof, route.application);
+assert.equal(audit.outcome, &quot;check.passed&quot;);
+assert.equal(JSON.parse(audit.request.payload).dependencies[0].application, route.application);
+assert.deepEqual(route.request.binding, audit.request.binding);
+assert.notEqual(route.request.operation, audit.request.operation);
+for (const [i, entry] of entries.entries()) {
+  const { request, outcome } = entry.receipt;
+  assert.equal(request.run, &quot;morning&quot;);
+  assert.deepEqual(entry.receipt, cut.proofs[i].receipt);
+  console.log(request.action, entry.cmd.join(&quot; &quot;), JSON.stringify(entry.output), outcome);
+}
+console.log(cut.phase, cut.disposition, cut.values.stops);
+JS
+js evidence.js
+</code></pre>
+<p>Expected output from the last command:</p>
+<pre><code class="language-text">arrange /usr/bin/sort -u &quot;ash\nelm\noak\n&quot; route.ready
+count /usr/bin/wc -l &quot;3&quot; check.passed
+closed success ash, elm, oak
+</code></pre>
+<p>The two operations have different IDs but share one binding. The duty references the route application, not the delivery ID. An unchanged log across replay means neither utility ran again.</p>
+<h2 id="Managed-Lab-8">Inspect logs and clean up</h2>
+<pre><code class="language-sh">tail -n 15 &quot;$lab/holder.log&quot; &quot;$lab/daemon.log&quot; &quot;$lab/coordinator.log&quot;
+</code></pre>
+<p>Quiet logs are normal. On failure the exit trap stops only the recorded processes and leaves the printed lab directory for diagnosis. Look at the failing service's log and probe first. For launch errors inspect the launcher's <code>.stderr</code> file under the private root. Keep this directory private; it includes credentials and request data. The worker is a single-run example, not a durable retry handler.</p>
+<p>After success, stop the coordinator, daemon and holder in that order. Remove only this temporary directory. If your shell exited on failure, use the printed lab path to remove that directory after diagnosis.</p>
+<pre><code class="language-sh">cleanup
+trap - EXIT INT TERM
+cd /
+rm -r -- &quot;${lab:?}&quot;
+</code></pre>
+<hr />
+<p><a href="#Evidence">Evidence</a> · <a href="#Programming">Overview</a> · <a href="#Concurrency">Concurrency</a></p>
+</article>
+<article id="Concurrency" data-title="Concurrency">
+<h1>Concurrency</h1>
+<p>Use a batch when several subjects need the same managed program but each needs its own result. A batch of three scans with capacity two can finish the second and third scans while the first is still running. It does not wait for a whole group to finish before admitting more work.</p>
+<h2 id="Concurrency-1">Size a worklist</h2>
+<p>Suppose a scanner can request up to two operations per sample and has one settlement duty. Use a version 3 managed plan and its matching objective. Save this worklist as <code>samples.json</code>:</p>
+<pre><code class="language-json">{
+  &quot;version&quot;: 1,
+  &quot;capacity&quot;: 2,
+  &quot;maxActions&quot;: 9,
+  &quot;slots&quot;: [
+    { &quot;id&quot;: &quot;first&quot;, &quot;subject&quot;: &quot;tile-A&quot; },
+    { &quot;id&quot;: &quot;second&quot;, &quot;subject&quot;: &quot;tile-B&quot; },
+    { &quot;id&quot;: &quot;repeat&quot;, &quot;subject&quot;: &quot;tile-A&quot; }
+  ]
+}
+</code></pre>
+<p>The manifest version describes the worklist, not the plan. Each slot gets a distinct run, endpoint assignment, journal and deadline. Repeating a subject is intentional here. Reusing the slot ID <code>first</code> instead would reject the entire submission before any launch.</p>
+<ul>
+<li><code>slots</code> must be nonempty. An ID starts with an ASCII letter or digit, followed by up to 100 letters, digits, dots, underscores or hyphens. The subject is a string.</li>
+<li><code>capacity</code> is the maximum number of occupied places in this batch. It is not a lifetime launch count.</li>
+<li><code>maxActions</code> covers <strong>all</strong> slots. Use the contract limit, otherwise the criterion limit, otherwise one request. Add the number of duties per slot, then multiply by the slot count. Here <code>3 × (2 + 1) = 9</code>. The budget must cover settlement even if every request allowance is exhausted.</li>
+</ul>
+<p>Both limits are positive safe integers. If admission reports that nine actions are needed, reducing capacity to one won't help. Raise the total allowance if appropriate, or submit a smaller worklist.</p>
+<h2 id="Concurrency-2">Submit and follow a single item</h2>
+<p>Use the authenticated program service. In these commands <code>ROOT</code> selects its configured root. The plan and objective must describe a managed endpoint; a local outbox has no endpoint for the scheduler to retire.</p>
+<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; batch scan.plan samples.json --spec scan.json --id tiles
+seatd workflow --root &quot;$ROOT&quot; show tiles
+seatd workflow --root &quot;$ROOT&quot; show tiles --slot second
+seatd workflow --root &quot;$ROOT&quot; replay tiles --slot second
+</code></pre>
+<p>Use a second terminal for inspection while submission is in progress. With both places occupied, the third item waits without a process. Once either endpoint retires successfully and releases its place, the next eligible item can start. Replay reads the selected history; it does not repeat a scan.</p>
+<p>Read <code>state</code> and <code>disposition</code> separately. A settled item with disposition <code>failure</code> is a completed negative result. It does not mean the scheduler failed. Correlate output by slot ID and run, not by subject or arrival order.</p>
+<h2 id="Concurrency-3">Share one provider across batches</h2>
+<p>Suppose all scanners call one measurement service that can handle only one client at a time. Add this top-level member to the worklist:</p>
+<pre><code class="language-json">{
+  &quot;service&quot;: {
+    &quot;id&quot;: &quot;meter&quot;,
+    &quot;revision&quot;: &quot;r4&quot;,
+    &quot;capacity&quot;: 1,
+    &quot;queue&quot;: 2
+  }
+}
+</code></pre>
+<p>The example now has room for one active client and two waiting. Admission requires at least <code>slots.length - min(capacity, service.capacity)</code> queue places for this worklist. A queue of zero is legal when no waiting places are needed. The host also accounts for other outstanding clients of the same provider, so a worklist that fits alone can still meet a full queue.</p>
+<p>Use the same revision, capacity and queue for concurrent clients of one service ID. The scheduler rotates among waiting clients. Increasing local capacity cannot override provider capacity. For a conflicting binding, align the declarations or drain the old binding before changing it. For a full queue, wait for capacity or split the submission.</p>
+<p>The service declaration does not start a provider. The adapter forwards the issued request ticket (<code>id</code>, <code>provider</code>, <code>revision</code>, <code>client</code>) to the independently operated service. Preserve the original request in the application receipt and set <code>receipt.served</code> to the revision that actually handled it. An edited ticket or a different revision cannot prove the requested work. Arrange for the provider to withdraw work on client disconnect.</p>
+<h2 id="Concurrency-4">Withdraw one item or cancel the batch</h2>
+<p>Choose the scope deliberately. These are alternatives:</p>
+<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; withdraw tiles repeat
+seatd workflow --root &quot;$ROOT&quot; cancel tiles
+</code></pre>
+<table>
+<thead>
+<tr><th>State when withdrawn</th><th>Expected result</th></tr>
+</thead>
+<tbody>
+<tr><td>Queued</td><td>Cancelled before launch.</td></tr>
+<tr><td>Active</td><td>Enters withdrawal. Its endpoint still occupies capacity during cleanup.</td></tr>
+<tr><td>Withdrawing</td><td>Cleanup must finish; a repeated request cannot free the place early.</td></tr>
+<tr><td>Settled or cancelled</td><td>Late completion cannot reopen the item.</td></tr>
+</tbody>
+</table>
+<p>Withdrawal of <code>repeat</code> leaves <code>first</code> alone even though they share a subject. Cancellation is not rollback of work already applied by an external service.</p>
+<h2 id="Concurrency-5">Recover occupied capacity</h2>
+<p>If retirement was interrupted, keep the original service state and use the original batch ID:</p>
+<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; recover tiles
+seatd workflow --root &quot;$ROOT&quot; show tiles
+</code></pre>
+<p>Recovery can complete cleanup without inventing a new operation. If the endpoint has retired but proof is disputed, a quarantined item still occupies capacity. Inspect the member history. Only if you intend to give up that result, copy the exact member <code>run</code> from <code>show</code> into <code>ORIGINAL_RUN</code> and use:</p>
+<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; abandon tiles second &quot;$ORIGINAL_RUN&quot;
+</code></pre>
+<p>Abandonment requires verified retirement. It frees the place without declaring success or issuing a replacement. Do not submit the same subject under a new ID as a recovery mechanism.</p>
+<p>For a generated worklist see the <a href="https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/trials.ts">portable trial recipes</a>. The <a href="https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/batch.e2e.test.ts">batch examples</a> show two places serving twelve items, including one deliberately held open.</p>
+<hr />
+<p><a href="#Managed-Lab">Managed lab</a> · <a href="#Programming">Overview</a> · <a href="#Delegation">Delegation</a></p>
+</article>
+<article id="Delegation" data-title="Delegation">
+<h1>Delegation</h1>
+<p>A packing program needs a weight reading before it can check a parcel. It knows what a valid weighing program may do, but the host will supply the actual plan later. Use an <strong>extension port</strong> for that obligation. The parent fixes the contract before launch. Attaching fills the port; triggering starts the child.</p>
+<h2 id="Delegation-1">Declare the waiting parent</h2>
+<p>In this host-side TypeScript example, <code>packingEndpoint</code> and <code>scaleEndpoint</code> are already configured managed endpoint declarations. The first supports <code>pack</code> and the second supports <code>weigh</code>. The child has a single request, no settlement duties and no children.</p>
+<pre><code class="language-ts">import type { CheckObjective } from &quot;@seatd/workflow/reactions&quot;;
+
+const weighing: CheckObjective = {
+  action: &quot;weigh&quot;,
+  timeoutMs: 15000,
+  endpoint: { ...scaleEndpoint, cleanupMs: 3000 },
+};
+
+const packing: CheckObjective = {
+  action: &quot;pack&quot;,
+  timeoutMs: 45000,
+  endpoint: packingEndpoint,
+  requires: [
+    { id: &quot;weight&quot;, producer: &quot;weight&quot;, generation: 1, after: [] },
+  ],
+  extension: {
+    maxProposals: 3,
+    maxChildren: 1,
+    maxActions: 1,
+    maxDepth: 1,
+    ports: [{
+      id: &quot;weight&quot;,
+      child: weighing,
+      actions: [&quot;weigh&quot;],
+      reserveMs: 8000,
+      successor: &quot;dispatcher&quot;,
+    }],
+  },
+};
+</code></pre>
+<p>Build the parent against <code>packing</code> (version 4) and the candidate child against <code>weighing</code>. The parent needs a matching required evidence entry for every port: <code>id</code> and <code>producer</code> both equal the port name, <code>generation</code> is 1. Here <code>after: []</code> means no earlier sibling evidence is required.</p>
+<p>The program service supplies the child with the original parcel subject and its own scoped endpoint. It does not hand over parent control. The action grant must contain every child endpoint action, including duties. Use distinct ordinary actions, not control verbs. Further grants can narrow this set but cannot expand it.</p>
+<h2 id="Delegation-2">Budget for time and descendants</h2>
+<p>At declaration, the child's timeout plus cleanup plus the parent's reserve must fit the parent timeout. Here that is <code>15 + 3 + 8 = 26</code> seconds. The service checks remaining time at admission too. Waiting 25 seconds before proposing the child leaves only 20 seconds, even though the declaration was valid.</p>
+<p>All four budgets are positive. Account for the entire subtree, not just the work you expect to run:</p>
+<table>
+<thead>
+<tr><th>Limit</th><th>Count</th></tr>
+</thead>
+<tbody>
+<tr><td><code>maxProposals</code></td><td>At least one per direct port plus the proposal allowances of nested extensions. A refused proposal can spend a proposal.</td></tr>
+<tr><td><code>maxChildren</code></td><td>Each direct child plus each child's declared descendant allowance.</td></tr>
+<tr><td><code>maxActions</code></td><td>Each child's request bound plus its settlement duties and its nested action allowance. Do not count the parent's own requests here.</td></tr>
+<tr><td><code>maxDepth</code></td><td>One for a direct child, plus the largest nested depth.</td></tr>
+</tbody>
+</table>
+<p>For example, if weighing grows a calibration port with two proposals, one child and two actions, the outer minimum becomes three proposals, two children, three actions and depth two. Also grant the calibration action at the outer port and give the weighing program its own matching wait. A waiting child needs a bounded producer; it cannot defer the question back up the tree.</p>
+<h2 id="Delegation-3">Register a plan without starting it</h2>
+<p>Assume <code>parcel7</code> is a waiting parent on the authenticated program service, and <code>ROOT</code> selects that service. Inspect the current parent revision first. The example uses revision zero.</p>
+<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; show parcel7
+seatd workflow --root &quot;$ROOT&quot; attach parcel7 weight reading1 0 weigh.plan
+seatd workflow --root &quot;$ROOT&quot; links parcel7
+</code></pre>
+<p>The arguments after <code>attach</code> are parent ID, port, trigger identity, parent journal revision and compiled child plan. Choose a stable trigger such as <code>reading1</code>. Registration verifies and pins the plan and reserves its descendant budget. Expect an attached link owned by the host at epoch 1 and no child launch.</p>
+<p>The <strong>revision</strong> protects the parent decision you inspected. The <strong>epoch</strong> identifies who may start this particular child. Do not use one as the other. After a lost response inspect <code>links</code>; retry the identical proposal rather than rebuilding it under the same identity. A different plan cannot replace the registration.</p>
+<h2 id="Delegation-4">Start directly or transfer the right to start</h2>
+<p>Choose one path from the attached state. To start under host authority:</p>
+<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; trigger parcel7 weight reading1 1
+</code></pre>
+<p>Alternatively, if <code>dispatcher</code> was declared as successor and provisioned as a role, use this sequence <strong>instead</strong>:</p>
+<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; prepare parcel7 weight reading1 1
+seatd workflow --root &quot;$ROOT&quot; ready parcel7 weight reading1 1 --role dispatcher
+seatd workflow --root &quot;$ROOT&quot; barrier parcel7 weight reading1 1
+seatd workflow --root &quot;$ROOT&quot; activate parcel7 weight reading1 2 --role dispatcher
+seatd workflow --root &quot;$ROOT&quot; trigger parcel7 weight reading1 2 --role dispatcher
+</code></pre>
+<table>
+<thead>
+<tr><th>After</th><th>Who can trigger?</th></tr>
+</thead>
+<tbody>
+<tr><td><code>prepare</code></td><td>Nobody. The host has frozen its own start permission.</td></tr>
+<tr><td><code>ready</code></td><td>Nobody. The successor has acknowledged readiness, not taken ownership.</td></tr>
+<tr><td><code>barrier</code></td><td>Nobody. Epoch 1 is permanently fenced, including after a restart.</td></tr>
+<tr><td><code>activate</code></td><td>Only the declared successor at epoch 2.</td></tr>
+<tr><td><code>trigger</code></td><td>The child has been requested. This is not another transferable start permission.</td></tr>
+</tbody>
+</table>
+<p>If a step is interrupted, read <code>links parcel7</code> and continue from the recorded state with the correct role. In particular, a fenced link needs activation, not another epoch-1 trigger. This protocol cannot transfer an already running process or make an external writer stop.</p>
+<h2 id="Delegation-5">Consume a result or stop the tree</h2>
+<p>After verified child settlement, the coordinator delivers the application reference to the matching parent evidence port. The parent runs its own check. A successful weighing does not establish that packing succeeded. An ordinary <code>observe</code> call cannot supply the return. Replay uses the committed reference without weighing again.</p>
+<p>For a nested registration, take the child ID from <code>links</code> and use it as the next parent ID. To withdraw the entire tree, cancel the root:</p>
+<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; cancel parcel7
+</code></pre>
+<p>Cancellation or expiry prevents further descendant starts and retires owned endpoints. If admission says the parent is no longer waiting, inspect its current evidence and deadline before spending another proposal. For an exhausted budget or an incompatible child, change the design for a new run rather than trying to enlarge an accepted grant.</p>
+<p>See the shipped <a href="https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/_attachment.ts">parent and child declarations</a> and <a href="https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/attachment.e2e.test.ts">attachment scenarios</a> for a printing example.</p>
+<hr />
+<p><a href="#Concurrency">Concurrency</a> · <a href="#Programming">Overview</a> · <a href="#Observers">Observers and choices</a></p>
+</article>
+<article id="Observers" data-title="Observers and choices">
+<h1>Observers and policy choices</h1>
+<p>A dashboard wants to display sample quality. A supervisor wants to decide whether to resample. These are different permissions. An observer can read a filtered history without participating in the program. A policy role can answer a particular menu, but cannot invent an action. If a result is necessary for success, require it in the program's evidence or proof contract.</p>
+<h2 id="Observers-1">Grant a reader only the fields it needs</h2>
+<p>Suppose <code>lot42</code> is an existing run that reports a Boolean <code>clear</code> field. Save this profile as <code>display.json</code>:</p>
+<pre><code class="language-json">{
+  &quot;id&quot;: &quot;display&quot;,
+  &quot;revision&quot;: 1,
+  &quot;reader&quot;: &quot;viewer&quot;,
+  &quot;fields&quot;: [&quot;phase&quot;, &quot;receipt.fields.clear&quot;, &quot;annotation.fields.grade&quot;],
+  &quot;retention&quot;: 128
+}
+</code></pre>
+<p>The host registers this profile on the authenticated program service. The provisioned <code>viewer</code> role can then read a first page. <code>ROOT</code> selects the service root.</p>
+<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; subscribe lot42 display.json
+seatd workflow --root &quot;$ROOT&quot; deltas lot42 display 1 0 16 --role viewer
+</code></pre>
+<p>The last three numbers are profile revision, position <strong>after</strong> which to read and maximum page size. The profile revision identifies the grant, not the current program revision. Each run, subscriber ID and revision has its own position. A reader cannot grant access, annotate, revoke, inspect the full run or acknowledge another role's page by virtue of this grant.</p>
+<p>Select up to 32 exact paths. The result uses flat keys: access <code>delta.fields[&quot;receipt.fields.clear&quot;]</code>. Missing fields are omitted; absence is different from <code>false</code>. An entry may have no selected fields.</p>
+<table>
+<thead>
+<tr><th>Data</th><th>Paths</th></tr>
+</thead>
+<tbody>
+<tr><td>Reaction</td><td><code>input.kind</code>, <code>phase</code>, <code>event</code>, <code>rule</code>, <code>selected</code>, <code>disposition</code></td></tr>
+<tr><td>Request and result</td><td><code>operation</code>, <code>action</code>, <code>receipt.outcome</code>, <code>receipt.served</code></td></tr>
+<tr><td>Policy</td><td><code>selection.decision</code>, <code>selection.revision</code>, <code>selection.checkpoint</code>, <code>selection.option</code></td></tr>
+<tr><td>Named scalar</td><td><code>values.NAME</code>, <code>receipt.fields.NAME</code>, <code>receipt.findings.NAME</code>, <code>annotation.fields.NAME</code></td></tr>
+</tbody>
+</table>
+<p>Use a single name starting with an ASCII letter and continuing with letters, digits, underscores or hyphens, at most 64 characters in total. Wildcards, nested paths and sensitive field names are not supported. Only grant fields whose <strong>values</strong> are appropriate for that reader.</p>
+<h2 id="Observers-2">Persist a page before acknowledging</h2>
+<p>A page contains <code>head</code> (latest position), <code>through</code> (end of this page), <code>acknowledged</code> (saved acknowledgement), <code>deltas</code> and possibly <code>gap</code>. Positions order program reactions and host annotations together. Do not substitute a reaction sequence number for the page cursor.</p>
+<ol>
+<li>Start at zero. Request between 1 and 64 changes.</li>
+<li>Apply deltas in cursor order. Persist the changes and <code>through</code> together. Use the grant identity and cursor to recognize a repeated delivery.</li>
+<li>Acknowledge that saved position. Read again from it. If the first page ended at 7, the commands are:</li>
+</ol>
+<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; ack lot42 display 1 7 --role viewer
+seatd workflow --root &quot;$ROOT&quot; deltas lot42 display 1 7 16 --role viewer
+</code></pre>
+<p>Reading advances delivery, not acknowledgement. An acknowledgement cannot move backwards or exceed delivery. A read cannot skip ahead of delivery. After a lost response, resume from the last saved position rather than guessing <code>head</code>.</p>
+<p>Retention is 1–4096 positions. For example, with retention 128 and head 150, reading from zero reports <code>gap: {from: 1, through: 22}</code> and begins at 23. Record the missing interval and mark totals incomplete or rebuild from an authorized baseline. Acknowledging the next page cannot restore missing history. Slow readers never stop dispatch.</p>
+<p>The host can close this grant:</p>
+<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; revoke lot42 display 1
+</code></pre>
+<p>If a profile changes, publish a new revision and retire the old grant explicitly. For an unavailable observation, confirm the run, exact revision, reader role and revocation status with the host.</p>
+<h2 id="Observers-3">Add optional context after a result</h2>
+<p>Suppose a later inspection assigns a grade. The host copies the exact <code>operation</code> from an accepted receipt on this run into <code>grade.json</code>. Replace the illustrative operation below with that value.</p>
+<pre><code class="language-json">{
+  &quot;key&quot;: &quot;finish&quot;,
+  &quot;version&quot;: 1,
+  &quot;operation&quot;: &quot;example-operation&quot;,
+  &quot;kind&quot;: &quot;inspection&quot;,
+  &quot;fields&quot;: { &quot;grade&quot;: &quot;B&quot; }
+}
+</code></pre>
+<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; annotate lot42 grade.json
+</code></pre>
+<p>Use a positive version and scalar fields. A pending dispatch is not an accepted receipt. The first annotation adds an observation. Repeating identical data for the same run, key, version, operation and kind does not add another. Conflicting fields for that identity retract the accepted observation once and record a dispute. Apply negative signs as removals rather than counting every delta as a new sample. Use a new version for an intentionally separate assessment.</p>
+<p>Annotations never replace a verdict or satisfy a mandatory check. The <a href="https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/observer.e2e.test.ts">observer scenarios</a> illustrate conflicting reports, independent readers and permission boundaries.</p>
+<h2 id="Observers-4">Offer a bounded choice</h2>
+<p>Unlike a subscription, a policy is part of the independent objective. Build a standalone version 5 program. For example, let a reducer copy <code>clear</code> from <code>sampled</code> into Boolean state initialized to <code>false</code>. Give the controller two verified requests:</p>
+<pre><code class="language-ts">on({ id: &quot;next&quot;, when: &quot;sampled&quot; }, ({ choose, request }) =&gt;
+  choose(&quot;clear&quot;, {
+    yes: request(&quot;certify&quot;, {}),
+    no: request(&quot;sample&quot;, {}),
+  }),
+)
+</code></pre>
+<p>Declare both effects with empty inputs in this example. The <code>sample</code> result supplies <code>clear</code>; <code>certify</code> must still produce the declared proof. Include this member in the objective:</p>
+<pre><code class="language-json">{
+  &quot;policy&quot;: {
+    &quot;rule&quot;: &quot;next&quot;,
+    &quot;role&quot;: &quot;supervisor&quot;,
+    &quot;checkpoint&quot;: &quot;sampling-v2&quot;,
+    &quot;visible&quot;: [&quot;clear&quot;],
+    &quot;limit&quot;: 1,
+    &quot;mode&quot;: &quot;control&quot;
+  }
+}
+</code></pre>
+<p><code>rule</code> names the controller, not the event. Both branches must request work, not stop. List at most 64 distinct initial state keys for context. The policy limit is 1–64 and is separate from the contract's request budget.</p>
+<ul>
+<li><strong>Control:</strong> the program pauses at a committed choice after applying the reducer. Only the named role can supply the live selection. A <code>yes</code> can request certification even when <code>clear</code> is false; it cannot assert certification succeeded.</li>
+<li><strong>Shadow:</strong> the Boolean still chooses the actual request. A policy answer is recorded separately for comparison. Use this to assess a proposed policy without steering the run.</li>
+</ul>
+<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; menu lot42 --role supervisor
+</code></pre>
+<p>Copy the live menu identifiers into <code>choice.json</code> and add exactly one offered option, <code>yes</code> or <code>no</code>. If the menu revision is 4:</p>
+<pre><code class="language-json">{&quot;run&quot;:&quot;lot42&quot;,&quot;decision&quot;:&quot;next&quot;,&quot;revision&quot;:4,&quot;checkpoint&quot;:&quot;sampling-v2&quot;,&quot;option&quot;:&quot;yes&quot;}
+</code></pre>
+<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; select lot42 choice.json --role supervisor
+seatd workflow --root &quot;$ROOT&quot; decisions lot42
+</code></pre>
+<p>The host reads <code>decisions</code>. The selecting role gets an acknowledgement, not a dispatch. Managed endpoints continue automatically; for a local outbox the host uses <code>recover lot42</code> to obtain the pending request. Retry an identical selection after a lost reply. A conflicting answer cannot replace it. For a stale revision, fetch the current menu. Cancellation, expiry or an exhausted allowance closes the choice.</p>
+<p>Host routes can forbid an action or redirect an intermediate request to a declared binding with identical inputs and outcomes. A prohibition wins. Redirects cannot replace proof or settlement, form cycles or offer multiple destinations for one action. A selection cannot bypass these rules.</p>
+<p>Simulation uses an ordered fixture array such as <code>&quot;selections&quot;: [&quot;yes&quot;]</code> for control choices. Replay consumes recorded decisions without contacting a policy. See the <a href="https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/policy.e2e.test.ts">policy example</a> for selection across restart, stale revisions and prohibited requests.</p>
+<hr />
+<p><a href="#Delegation">Delegation</a> · <a href="#Programming">Overview</a> · <a href="#Portability">Portability</a></p>
+</article>
+<article id="Portability" data-title="Portability">
+<h1>Portable programs and confined transforms</h1>
+<p>A program can be portable in two different ways. You can reuse its declarations across hosts without installing a library at runtime. Or you can ship a small computation with a fixed execution interface. Use fragments and build modules for the first job, a confined WebAssembly endpoint for the second. Import restrictions on trusted TypeScript do not turn it into a sandbox.</p>
+<h2 id="Portability-1">Compose a measurement with a decision</h2>
+<p>Suppose a scanner reports whether a label is legible. A shipping host requires legibility, but an inventory host only needs to know that the scan completed. Keep the action and measurement common. Give each host its own interpretation of the result.</p>
+<pre><code class="language-ts">import { compose, effectPort, fragment } from &quot;@seatd/workflow/fragments&quot;;
+import { on, program, reduce } from &quot;@seatd/workflow/program&quot;;
+
+const scan = effectPort(&quot;scan&quot;, {
+  input: { label: &quot;string&quot; },
+  outcomes: { scanned: { legible: &quot;boolean&quot; } },
+});
+const result = scan.result(&quot;scanned&quot;);
+
+const capture = program({
+  name: &quot;capture&quot;,
+  initial: { code: &quot;&quot; },
+  reducers: [
+    reduce({ id: &quot;load&quot;, when: &quot;program.started&quot; }, { code: &quot;subject&quot; }),
+  ],
+  rules: [
+    on({ id: &quot;read&quot;, when: &quot;program.started&quot; }, () =&gt;
+      scan.request({ label: &quot;code&quot; }),
+    ),
+  ],
+});
+
+const release = program({
+  name: &quot;release&quot;,
+  initial: { ok: false },
+  reducers: [result.reduce(&quot;save&quot;, { ok: &quot;legible&quot; })],
+  rules: [
+    on({ id: &quot;finish&quot;, when: result.when }, ({ choose, stop }) =&gt;
+      choose(&quot;ok&quot;, { yes: stop(&quot;success&quot;), no: stop(&quot;failure&quot;) }),
+    ),
+  ],
+});
+
+export default compose(&quot;shipping&quot;, [
+  fragment(&quot;scanner&quot;, capture),
+  fragment(&quot;gate&quot;, release),
+]);
+</code></pre>
+<p>Read the mappings in opposite directions. In <code>scan.request({ label: &quot;code&quot; })</code> the public input <code>label</code> reads local state <code>code</code>. In <code>result.reduce(&quot;save&quot;, { ok: &quot;legible&quot; })</code> the local state <code>ok</code> receives public field <code>legible</code>. The reducer runs before the controller for that event, so the choice uses the new reading.</p>
+<p>The independent objective still has to authorize the request and identify the proof:</p>
+<pre><code class="language-json">{
+  &quot;action&quot;: &quot;scan&quot;,
+  &quot;timeoutMs&quot;: 10000,
+  &quot;contract&quot;: {
+    &quot;scope&quot;: &quot;labels&quot;,
+    &quot;limit&quot;: 1,
+    &quot;proof&quot;: &quot;scanned&quot;,
+    &quot;effects&quot;: {
+      &quot;scan&quot;: {
+        &quot;input&quot;: { &quot;label&quot;: &quot;string&quot; },
+        &quot;outcomes&quot;: { &quot;scanned&quot;: { &quot;legible&quot;: &quot;boolean&quot; } }
+      }
+    }
+  }
+}
+</code></pre>
+<p>For subject <code>box7</code> the request payload is <code>{&quot;label&quot;:&quot;box7&quot;}</code>. With the following simulation fixture, the shipping program finishes with <code>failure</code>:</p>
+<pre><code class="language-json">{
+  &quot;subject&quot;: &quot;box7&quot;,
+  &quot;reports&quot;: [
+    {&quot;application&quot;:&quot;reading7&quot;,&quot;outcome&quot;:&quot;scanned&quot;,&quot;fields&quot;:{&quot;legible&quot;:false}}
+  ]
+}
+</code></pre>
+<p>For an inventory program, replace the <code>finish</code> rule with <code>on({ id: &quot;finish&quot;, when: result.when }, ({ stop }) =&gt; stop(&quot;success&quot;))</code>. The same reading now succeeds. Both programs still require the <code>scanned</code> proof. Neither one changes the reading.</p>
+<h2 id="Portability-2">Understand what gets renamed</h2>
+<p><code>fragment(instance, source)</code> takes a snapshot. <code>compose(name, parts)</code> flattens those snapshots into one source, not a set of independently scheduled programs. In the shipping example:</p>
+<table>
+<thead>
+<tr><th>Declaration</th><th>Composed name</th></tr>
+</thead>
+<tbody>
+<tr><td>Local state <code>code</code> and <code>ok</code></td><td><code>scanner.code</code> and <code>gate.ok</code></td></tr>
+<tr><td>Controller <code>read</code> and reducer <code>save</code></td><td><code>scanner.read</code> and <code>gate.save</code></td></tr>
+<tr><td>Action <code>scan</code>, event <code>scanned</code>, fields <code>label</code> and <code>legible</code></td><td>Unchanged</td></tr>
+</tbody>
+</table>
+<p>Wrapping the composed source in <code>fragment(&quot;outer&quot;, shipping)</code> adds another prefix, for example <code>outer.gate.ok</code>. Request reads, patches and choice fields follow their local state. A fragment cannot read a sibling's local key by guessing its qualified name. Exchange data through declared events.</p>
+<ul>
+<li>Use distinct instance names. Siblings <code>input</code> and <code>input.fast</code> overlap; compose the inner part first or choose unrelated names.</li>
+<li>One reducer and one controller can share an event. Two controllers for <code>scanned</code> conflict even with different prefixes. Put the decision in one controller. The same one-owner rule applies to reducers.</li>
+<li>Use distinct reducer and controller IDs. Keep fully qualified names within 128 characters, starting with a letter and using letters, digits, dots, underscores or hyphens.</li>
+<li>If parts declare endpoints they must agree. Composition cannot combine different executables into a single endpoint. Keep deployment choices in the independent objective.</li>
+</ul>
+<p>Compare the shipped <a href="https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/lamp.ts">lamp definition</a>, <a href="https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/direct.ts">direct entry</a>, <a href="https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/wrapped.ts">wrapped entry</a> and <a href="https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/nested.ts">nested entry</a>. A dark lamp fails the direct and nested hosts but passes the recording wrapper.</p>
+<h2 id="Portability-3">Supply an exact authoring module</h2>
+<p>For a helper shared across projects, give the builder trusted TypeScript source under an exact name. For example, <code>modules.json</code> could contain:</p>
+<pre><code class="language-json">[
+  {
+    &quot;name&quot;: &quot;@example/labels&quot;,
+    &quot;abi&quot;: 1,
+    &quot;source&quot;: &quot;export const scannerName = 'scanner';&quot;
+  }
+]
+</code></pre>
+<p>In the entry, statically import <code>{ scannerName }</code> from <code>&quot;@example/labels&quot;</code> and use <code>fragment(scannerName, capture)</code>. Build that variant, simulate the fixture and replay the resulting history:</p>
+<pre><code class="language-sh">seatd workflow build shipping.ts --spec labels.json --modules modules.json --map shipping.map -o shipping.plan
+seatd workflow test shipping.plan unreadable.json --spec labels.json &gt; shipping.history
+seatd workflow replay shipping.plan shipping.history --spec labels.json
+</code></pre>
+<p>Only build takes <code>--modules</code>. The same descriptor array is the second argument to <code>buildSource</code> or <code>buildWorkflow</code>. The map explains the plan digest, implementation pins, generated names, reads and assumptions. It does not grant permissions. Verification and replay use the plan and objective, not the authoring library.</p>
+<p>If resolution fails, match the entire import string, including any subpath. Use ABI 1, supply each name once and do not override <code>@seatd/workflow</code> or its subpaths. Project-relative imports must stay under the entry directory and outside <code>node_modules</code>. Supplied modules should import dependencies by their exact registered names. Dynamic imports and runtime <code>require</code> are not supported. The builder does not install missing packages.</p>
+<p>Build runs trusted source. Keep executable placement and adapter configuration separate: moving the plan does not install programs or make a host-specific endpoint portable. The <a href="https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/README.md">portable recipes</a> show how to supply <code>@seatd/gym</code> at build time. That library constructs ordinary declarations and worklists; it does not run the world.</p>
+<h2 id="Portability-4">Use a confined transform for a bounded text operation</h2>
+<p>When the work itself must travel with the plan, a version 6 objective can pin a Core WebAssembly module. The host uses <code>confinedEndpoint</code> from the reactions API, not an extra import in the portable entry. Here <code>bytes</code> is a <code>Uint8Array</code> of compiled module bytes:</p>
+<pre><code class="language-ts">import { confinedEndpoint } from &quot;@seatd/workflow/reactions&quot;;
+
+const objective = {
+  action: &quot;transform&quot;,
+  timeoutMs: 10000,
+  endpoint: confinedEndpoint({ id: &quot;copy&quot;, bytes, cleanupMs: 2000 }),
+};
+</code></pre>
+<p>Use exactly those three objective fields. There are no additional actions or settlement duties. An enclosing parent can request this objective at an extension port and check the returned artifact itself. Use the scoped managed service, not a local outbox.</p>
+<p>This identity transform illustrates the interface in WebAssembly text format. Supply its <strong>binary</strong>, not this text, to the endpoint:</p>
+<pre><code class="language-wat">(module
+  (import &quot;seatd&quot; &quot;memory&quot; (memory 1 1))
+  (func (export &quot;transform&quot;) (param $length i32) (result i32)
+    local.get $length))
+</code></pre>
+<p>The host writes the UTF-8 subject at offset zero. The guest returns the number of output bytes starting at the same offset. Returning the original length without modifying memory copies the input. For <code>café</code> the length is five bytes, not four characters.</p>
+<table>
+<thead>
+<tr><th>Boundary</th><th>Limit</th></tr>
+</thead>
+<tbody>
+<tr><td>Module</td><td>1–32,768 bytes, pinned by digest</td></tr>
+<tr><td>Imports</td><td>Only <code>seatd.memory</code>, one unshared 64 KiB page, minimum and maximum one</td></tr>
+<tr><td>Exports</td><td>Only <code>transform(i32) -&gt; i32</code></td></tr>
+<tr><td>Initialization</td><td>No start function, tables or private memory</td></tr>
+<tr><td>Input and output</td><td>At most 4,096 UTF-8 bytes each; the memory page size is not the payload allowance</td></tr>
+<tr><td>Lifetime</td><td>Single-use VM and memory; no ambient filesystem, network or system imports</td></tr>
+</tbody>
+</table>
+<p>If linking fails, inspect generated imports and exports, including compiler-added memory exports or runtime initialization. If output fails, check the returned byte count and UTF-8 encoding. A changed binary needs a newly pinned objective and plan.</p>
+<p>Use authenticated <code>show</code> for the artifact ID, content and digest, or <code>links</code> on the parent after a child returns. Cancellation fences writes before retirement. Recovery can recover a committed artifact after a lost reply; an interrupted claim without a committed artifact is quarantined rather than transformed a second time. See the <a href="https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/confined.e2e.test.ts">confined module examples</a> and <a href="https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/confined-return.e2e.test.ts">child artifact return</a>.</p>
+<hr />
+<p><a href="#Observers">Observers and choices</a> · <a href="#Programming">Overview</a> · <a href="#Operations">Operations</a></p>
+</article>
+<article id="Operations" data-title="Operations">
+<h1>Operations and recovery</h1>
+<h2 id="Operations-1">Identify the writer</h2>
+<p>Run <code>seatd workflow --help</code>. Look for the note about <code>workflows --programs</code>; the short help emphasizes graph commands and does not enumerate every subscription flag. This identifies the client, not the running service. Use a matching package set. Never select a production root just to see what happens.</p>
+<table>
+<thead>
+<tr><th>Task</th><th>Selection</th><th>What runs automatically</th></tr>
+</thead>
+<tbody>
+<tr><td>Author, verify, simulate, replay files</td><td>Plan operations with <code>--spec FILE</code></td><td>Build evaluates source. Other file commands consume data. No worker starts.</td></tr>
+<tr><td>Offline, one writer</td><td><code>--program-root DIR</code></td><td>The first local run creates a missing private store. Each call holds the lease while it works. No process drives deadlines between calls.</td></tr>
+<tr><td>Served, caller handles effects</td><td><code>--root DIR</code> or service discovery if omitted</td><td>The coordinator resumes pending reductions and schedules deadlines. The caller still handles a new dispatch.</td></tr>
+<tr><td>Served, endpoint handles effects</td><td>Same service, objective pins an endpoint</td><td>The host arranges launch, checks registration, routes actions, collects evidence and retires the assignment. Supply the adapter and worker.</td></tr>
+</tbody>
+</table>
+<p>With a daemon on a <strong>fresh private</strong> root, start <code>seatd workflows --programs --root &quot;$root&quot;</code> from the owner's login. Use <code>seatd workflow inventory --root &quot;$root&quot;</code> in another shell. A program inventory reports <code>plans</code>, <code>archived</code> and <code>blockers</code>. If it fails, check credentials, socket and logs before inferring mode. The service checks current credentials on <code>workflows.sock</code>. A role name does not create a credential. Never put tokens in a plan.</p>
+<p>Without <code>--programs</code> a missing store defaults to graphs. An existing fenced program store selects the program host. Explicit program startup refuses a graph database. Never combine the two root flags or run an offline writer beside the service.</p>
+<h2 id="Operations-2">Read the plan version</h2>
+<p>Look at the top-level <code>version</code> in the built JSON. This is not a release or wire number. Rebuild with the independent objective rather than editing the number.</p>
+<table>
+<thead>
+<tr><th>Plan</th><th>Selected by</th><th>Execution</th></tr>
+</thead>
+<tbody>
+<tr><td>1</td><td>Graph SDK</td><td>Graph coordinator; graph interventions and migration are separate</td></tr>
+<tr><td>2</td><td>Subscriptions without endpoint or policy</td><td>Local outbox, offline or served</td></tr>
+<tr><td>3</td><td>Ordinary managed endpoint</td><td>Program service; also the batch template</td></tr>
+<tr><td>4</td><td>Extension objective</td><td>Managed parent with child ports</td></tr>
+<tr><td>5</td><td>Governed choices or routes</td><td>Standalone service; local delivery or managed endpoint</td></tr>
+<tr><td>6</td><td>Confined transform</td><td>Managed Wasm execution</td></tr>
+</tbody>
+</table>
+<h2 id="Operations-3">Command desk</h2>
+<p>These forms follow <code>seatd workflow</code>. Uppercase words are placeholders, brackets optional groups. Supply JSON as files.</p>
+<pre><code class="language-text">build SOURCE --spec OBJECTIVE -o PLAN [--modules MODULES] [--map MAP]
+check PLAN --spec OBJECTIVE
+test PLAN CASE --spec OBJECTIVE
+replay PLAN HISTORY --spec OBJECTIVE
+</code></pre>
+<p>Keep test output intact for file replay. For a recorded run, select one writer and use:</p>
+<pre><code class="language-text">run PLAN SUBJECT --id ID --spec OBJECTIVE
+list
+show ID
+replay ID
+answer ID RECEIPT
+recover ID [RECEIPT]
+observe ID FACT
+cancel ID
+inventory
+archive ID
+</code></pre>
+<p>Use <code>init</code> with <code>--program-root</code> to create a missing store explicitly. Managed endpoints handle their own reports. <code>observe</code> supplies operational evidence, not a reader annotation. <code>cancel</code> withdraws intent; it cannot undo an external write. Inspect retirement separately.</p>
+<h2 id="Operations-4">Resolve a lost reply</h2>
+<ol>
+<li>Read <code>show ID</code> on the original root. Inspect history, current <code>cut</code> (reduced state), outstanding operation, binding and proofs. Compare <code>replay ID</code>. Replay computes a decision; it cannot prove a worker told the truth.</li>
+<li>If admission was interrupted, reconcile the same ID with the original inputs. Only a fresh <code>dispatch</code> authorizes action. A historical request is not a new command.</li>
+<li>For an existing local claim, query the destination ledger by run and operation. Match payload and original request. With corroboration submit <code>recover ID RECEIPT</code>. Never invent an application ID from a transport acknowledgement.</li>
+<li>Without corroboration use <code>recover ID</code> for a claimed local effect to record uncertainty. Distinguish an unsent expired request from work that might already have happened. Investigate before authorizing any replacement.</li>
+<li>For managed work keep the daemon and original store together. Recover by lookup, not duplicate launch. Inspect settlement and quarantined capacity.</li>
+</ol>
+<h2 id="Operations-5">Symptoms and remedies</h2>
+<table>
+<thead>
+<tr><th>Symptom</th><th>Inspect</th><th>Next action</th></tr>
+</thead>
+<tbody>
+<tr><td>Plan rejected</td><td>Objective, action names, outcome shapes, version</td><td>Rebuild with the caller's spec. Give each outcome one producer and one controller.</td></tr>
+<tr><td>No dispatch</td><td>Earlier claim, evidence dependencies, deadline, policy menu</td><td>Supply missing inputs or reconcile the prior claim.</td></tr>
+<tr><td>Accepted action, no proof</td><td>Adapter facts and correlation</td><td>Emit a protocol application fact with the original request and typed result. Keep diagnostics off stdout.</td></tr>
+<tr><td>Busy root or missing socket</td><td>Writer, selected root and user</td><td>Use the served client for a running host. Never remove locks or databases to force progress.</td></tr>
+<tr><td>Launch fails</td><td>Absolute cwd, argv, scope support, catalog revision</td><td>Check launcher stderr and expected registration.</td></tr>
+<tr><td>Queue stalls despite closure</td><td>Retirement and quarantine</td><td>Recover cleanup first. A closed decision is not a free slot.</td></tr>
+<tr><td>Delta gap</td><td>Reader revision, cursor and retention</td><td>Rebuild from authorized data. Missing evidence is not a negative result.</td></tr>
+</tbody>
+</table>
+<h2 id="Operations-6">Rehearse a graph drain</h2>
+<p>Keep existing graph runs with their original writer. Set <code>snapshot</code> to a consistent disposable copy of a stopped graph store, never the live directory. Use an empty private destination. Do not initialize it first.</p>
+<pre><code class="language-sh">dest=$(mktemp -d)
+seatd workflow drain-copy &quot;$snapshot&quot; --program-root &quot;$dest&quot;
+seatd workflow inventory --program-root &quot;$dest&quot;
+</code></pre>
+<p>Read historical records with <code>archive ID --program-root &quot;$dest&quot;</code>. Resolve blockers on the original graph system, then take a new snapshot and use another empty destination. No pending run is silently converted. An empty blocker list does not switch services. Keep rehearsal roots separate from live services.</p>
+<hr />
+<p><a href="#Portability">Portability</a> · <a href="#Programming">Overview</a></p>
+</article>
+<!-- end chapters -->
+</main>
+<template id="demo">
+<section id="trace" aria-label="Illustrated trace">
+<div class="controls"><label for="branch">Illustration only · no code runs</label>
+<select id="branch"><option>AB-123 · valid</option><option>typo · invalid</option><option>EF-789 · lost reply</option></select></div>
+<ol><li>Event</li><li>Reduce</li><li>Intent</li><li>Claim</li><li>Evidence</li><li>Decision</li></ol>
+<output aria-live="polite"></output>
+<div class="controls"><button id="prev">Back</button><button id="next">Next step</button></div>
+</section>
+</template>
+<script>
+const $=id=>document.getElementById(id), all=q=>Array.from(document.querySelectorAll(q));
+const chapters=all("article"), aside=document.querySelector("aside");
+function menu(open){
+ aside.classList.toggle("open",open);
+ $("toggle").setAttribute("aria-expanded",open);
+}
+$("toggle").onclick=()=>menu(!aside.classList.contains("open"));
+aside.addEventListener("click",e=>{if(e.target.closest("a"))menu(false)});
+function link(el,title){
+ const a=document.createElement("a");a.href="#"+el.id;a.textContent=title;return a;
+}
+function search(){
+ const q=$("query").value.trim().toLowerCase(), nav=$("chapters");
+ nav.replaceChildren();$("sections").hidden=!!q;
+ for(const c of chapters){
+   if(!q){nav.append(link(c,c.dataset.title));continue}
+   let target=c,content="";
+   function match(){
+     if(content.toLowerCase().includes(q))nav.append(link(target,target===c?c.dataset.title:c.dataset.title+" / "+target.textContent));
+   }
+   for(const el of c.children){
+     if(el.matches("h2,h3")){match();target=el;content=""}
+     content+=el.textContent+" ";
+   }
+   match();
+ }
+ $("count").textContent=q?(nav.childElementCount?nav.childElementCount+" matches":"No match. Try receipt or claim."):"";
+ active=null;track();
+}
+let active;
+function track(){
+ const c=chapters.filter(el=>el.getBoundingClientRect().top<110).pop()||chapters[0];
+ if(active===c)return;
+ active=c;
+ for(const a of $("chapters").children){
+   if(a.hash==="#"+c.id)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");
+ }
+ $("sections").replaceChildren(...Array.from(c.querySelectorAll("h2"),h=>link(h,h.textContent)));
+}
+$("query").oninput=search;
+document.addEventListener("keydown",e=>{
+ if(e.key==="/"&&e.target!==$("query")){e.preventDefault();menu(true);$("query").focus()}
+ if(e.key==="Escape"){menu(false);$("query").value="";$("query").blur();search()}
+});
+$("Programming-1").after($("demo").content.cloneNode(true));
+let step=0;
+function paint(){
+ const b=$("branch").selectedIndex,subject=["AB-123","typo","EF-789"][b];
+ const messages=[
+ ["program.started","The caller supplies "+subject+". Seatd records the admission and starts with an empty code."],
+ ["load","The reducer copies subject into code. The controller now sees "+subject+"."],
+ ["ask","The controller requests scan with label = "+subject+". This uses the one permitted request."],
+ ["dispatch","Seatd commits the claim before the adapter acts. Only the winning caller receives the new dispatch."],
+ b===2?["No receipt","The reply is missing. The operator finds no evidence and explicitly recovers without a receipt."]:
+ [b?"label.invalid":"label.valid","The scanner returns its application ID, original request and outcome. The outcome selects one controller."],
+ b===2?["uncertain","Seatd cannot tell whether the scan happened. It does not send a second copy."]:
+ b?["reject · failure","The invalid label triggers a normal failure. No successful proof exists."]:["accept · success","The valid outcome proves the goal. There are no further duties."]];
+ const title=document.createElement("b");title.textContent=(step+1)+"/6   "+messages[step][0];
+ document.querySelector("output").replaceChildren(title,document.createElement("br"),messages[step][1]);
+ all("#trace li").forEach((el,i)=>i===step?el.setAttribute("aria-current","step"):el.removeAttribute("aria-current"));
+ $("prev").disabled=!step;$("next").textContent=step===5?"Restart":"Next step";
+}
+$("prev").onclick=()=>{step--;paint()};
+$("next").onclick=()=>{step=(step+1)%6;paint()};
+$("branch").onchange=()=>{step=0;paint()};paint();
+for(const pre of all("pre")){
+ const bar=document.createElement("div"),btn=document.createElement("button");
+ bar.className="bar";bar.textContent=pre.firstElementChild.className.replace("language-","")||"text";
+ btn.textContent="Copy";btn.setAttribute("aria-live","polite");
+ btn.onclick=async()=>{
+   try{await navigator.clipboard.writeText(pre.textContent);btn.textContent="Copied"}
+   catch{const range=document.createRange();range.selectNodeContents(pre);const sel=getSelection();sel.removeAllRanges();sel.addRange(range);btn.textContent="Selected · press Ctrl/Cmd+C"}
+   setTimeout(()=>btn.textContent="Copy",2500);
+ };
+ bar.append(btn);pre.before(bar);pre.tabIndex=0;
+}
+search();addEventListener("scroll",track,{passive:true});
+</script>
+</html>

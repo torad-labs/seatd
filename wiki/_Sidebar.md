@@ -10,6 +10,18 @@
 - [Agent Fleet Recipes](Agent-Fleet-Recipes)
 - [Desktop Pipe Seats](Desktop-Pipe-Seats)
 
+**Programming**
+- [Overview](Programming)
+- [First run](First-Run)
+- [Language](Language)
+- [Evidence](Evidence)
+- [Managed lab](Managed-Lab)
+- [Concurrency](Concurrency)
+- [Delegation](Delegation)
+- [Observers and choices](Observers)
+- [Portability](Portability)
+- [Operations](Operations)
+
 **Help**
 - [Troubleshooting](Troubleshooting)
 - [FAQ](FAQ)
