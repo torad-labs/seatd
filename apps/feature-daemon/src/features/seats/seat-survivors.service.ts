@@ -100,7 +100,7 @@ function scanInFlight(core: SeatCore): Promise<void> {
 /**
  * Waits for a survivor scan, the one in flight if there is one, `survivorScanTimeoutMs` at most. A scan that takes
  * longer goes on, and whoever asks next joins it. Until it answers, what the last one said stands: the survivors it
- * listed, or, when none has answered, a set that is unknown and admits no spawn.
+ * listed, or, when none has answered, a set that is unknown, which a spawn goes on waiting for (`untilJudgeable`).
  */
 export async function scanSurvivors(core: SeatCore): Promise<void> {
   const { clock, limits, logger } = core.deps;

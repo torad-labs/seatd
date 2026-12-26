@@ -24,7 +24,9 @@ import {
   handleAcpClientRecord,
   type OpenAcpPrompt,
   type PendingAcpConfig,
+  sessionFrames,
 } from "./acp-translator-client.service.ts";
+import { AcpModes } from "./acp-translator-modes.service.ts";
 import type { PipeTranslator, ReplacementNotice, TranslatorSessionContext } from "./pipe-translator.port.ts";
 import {
   buildTranslatorAction,
@@ -38,7 +40,7 @@ const ACP_REQUIREMENTS: TranslatorRequirements = {
   requiredInterfaces: ["conversation@1"],
   optionalInterfaces: ["prompt@1", "task@1", "usage@1", "drain@1"],
   requiredActions: ["input"],
-  optionalActions: ["interrupt", "permission", "question", "set_model", "set_effort"],
+  optionalActions: ["interrupt", "permission", "question", "set_model", "set_effort", "set_mode"],
 };
 
 interface AcpTranslatorOptions {
@@ -61,6 +63,7 @@ class AcpTranslatorState implements PipeTranslator, AcpClientHost {
   readonly openRequests = new Map<string, OpenAcpPrompt>();
   readonly openRequestsByNative = new Map<string, string>();
   readonly pendingConfigs = new Map<string, PendingAcpConfig>();
+  readonly modes = new AcpModes();
 
   constructor(options: AcpTranslatorOptions = {}) {
     this.model = options.model ?? "default";
@@ -99,6 +102,7 @@ class AcpTranslatorState implements PipeTranslator, AcpClientHost {
     this.context = context;
     this.sessionId = context.sessionId;
     this.generation = context.generation;
+    this.modes.open(context.catalog);
     return emptyTranslatorOutput();
   }
 
@@ -195,6 +199,10 @@ class AcpTranslatorState implements PipeTranslator, AcpClientHost {
         }),
       ];
     }
+    if (pending.configId === "mode") {
+      this.modes.current = pending.value;
+      return [jsonRpcResult(pending.rpcId, {})];
+    }
     if (pending.configId === "model") {
       this.model = pending.value;
     } else {
@@ -210,10 +218,14 @@ class AcpTranslatorState implements PipeTranslator, AcpClientHost {
       }
       return { frames: this.handleOutcome(event.receipt), actions: [] };
     }
-    if (event.kind !== "fact" || !isCoreFact(event.fact)) {
+    if (event.kind !== "fact") {
       return emptyTranslatorOutput();
     }
     const { fact } = event;
+    if (!isCoreFact(fact)) {
+      const answered = this.modes.told(fact);
+      return { frames: answered.flatMap((id) => sessionFrames(this, id)), actions: [] };
+    }
     switch (fact.name) {
       case "input":
         return { frames: answerUnrun(this, fact.payload), actions: [] };
@@ -263,7 +275,9 @@ class AcpTranslatorState implements PipeTranslator, AcpClientHost {
   }
 
   close(): TranslatorOutput {
-    return { frames: this.failPending("session closed"), actions: [] };
+    const message = "session closed";
+    const held = this.modes.held.splice(0).map((id) => jsonRpcError(id, SERVER_ERROR_CODE, { message }));
+    return { frames: [...held, ...this.failPending(message)], actions: [] };
   }
 }
 

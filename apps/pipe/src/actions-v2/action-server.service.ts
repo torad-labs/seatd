@@ -212,7 +212,7 @@ class ActionServer {
       result.receipt.outcome === "accepted" &&
       (result.ledger === this.#ledger || this.#next(result.ledger)?.receipt !== result.receipt)
     ) {
-      return { error: "unavailable" };
+      return { error: "busy" };
     }
     this.#commit(result.ledger);
     this.#pump();

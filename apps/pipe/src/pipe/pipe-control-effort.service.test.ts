@@ -109,7 +109,7 @@ test("pipeSetEffort waits for an open turn to end before it is sent", async () =
   await scene.finish(scene.first);
 });
 
-test("an effort whose program was replaced before it answered is refused, since the replacement is given only what was accepted", async () => {
+test("an effort whose program was replaced before it answered is asked of the replacement, whose answer counts", async () => {
   const second = makeFakeChild(SECOND_PID);
   const scene = await createLocalScene({
     callerLines: [initLine("init-r")],
@@ -125,14 +125,10 @@ test("an effort whose program was replaced before it answered is refused, since 
   });
   scene.callerSays(`${switching}\n`);
 
-  expect(await pending).toEqual({
-    id: "ctrl-again",
-    ok: false,
-    errorKind: "refused",
-    reason: "The session was switching models before the program answered, so this was not done.",
-  });
   await until(() => hasLineWith(second.stdinLines, "desktop-switch"), "the replacement was given the switch");
-  expect(hasLineWith(second.stdinLines, "effortLevel")).toBe(false);
+  expect(second.stdinLines.filter((line) => line.includes(`${EFFORT_ID_PREFIX}eff-5`))).toHaveLength(1);
+  second.say(okResponseLine(`${EFFORT_ID_PREFIX}eff-5`));
+  expect(await pending).toMatchObject({ id: "ctrl-again", ok: true, via: "pipe" });
   expect(hasLineWith(scene.toDesktop, EFFORT_ID_PREFIX)).toBe(false);
   await scene.finish(second);
 });

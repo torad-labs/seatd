@@ -65,10 +65,14 @@ function restartBasis(
   return existing;
 }
 
+/** A restart that stopped the seat owes it a start, however long its process takes to leave. */
+const UNTIL_IT_ENDS: number = Number.POSITIVE_INFINITY;
+
 /**
  * Kills the seat if it was live, and waits until nothing ends under its name. The wait begins with the kill, not once
  * the kill has answered, so a stop asked for from then on ends the restart. A seatGone answer means the seat left on
- * its own, which is what restart wants; a stop refused fails the restart, the seat still running.
+ * its own, which is what restart wants; a stop refused fails the restart, the seat still running. Only a stop asked for
+ * meanwhile, or the daemon's end, leaves a seat this stopped down.
  */
 async function stopForRestart(
   state: DeclarationsState,
@@ -79,7 +83,7 @@ async function stopForRestart(
     return await state.seats.untilEnded(seat);
   }
   const stopping = state.seats.stop(seat);
-  const ending = state.seats.untilEnded(seat);
+  const ending = state.seats.untilEnded(seat, { deadline: UNTIL_IT_ENDS });
   const stopped = await stopping;
   if (!stopped.ok && stopped.error.kind === "stopRefused") {
     return err({ kind: "launchFailed", reason: stopped.error.reason });

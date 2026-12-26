@@ -218,10 +218,10 @@ test("a refused switch whose replaced program cannot start again ends the sessio
 const PARTIAL = '{"type":"system","subtype":"status","status":"opening"}';
 
 test("an unanswered switch always restores the fork and delivers held input only there", async () => {
-  for (const [failure, output, context] of [
+  for (const [failure, output, askedAgain] of [
     ["silent exit", [], []],
     ["partial output", [PARTIAL], []],
-    ["broken stdin", [], [expect.stringContaining("The program was restarted before it answered")]],
+    ["broken stdin", [], [CONTEXT_ASK]],
   ] as const) {
     const gate = Promise.withResolvers<void>();
     await onClaudeSession(
@@ -257,12 +257,16 @@ test("an unanswered switch always restores the fork and delivers held input only
         }
         const back = await afterRefusal(scene, "to-gemini");
         expect(back, failure).toMatchObject({ ...BACK_ON_FABLE, answers: [ENDED_UNANSWERED] });
-        expect(answersTo(seen(), "ctx-1"), failure).toEqual([...context]);
         expect(
           seen().filter((line) => line === PARTIAL),
           failure,
         ).toEqual([...output]);
         expect(await nextAnsweredBy(scene, back.restarted), failure).toEqual(ANSWERED_BY_CLAUDE);
+        // What the replacement never answered is asked of the program that runs again, not said undone.
+        expect(answersTo(seen(), "ctx-1"), failure).toEqual([]);
+        for (const line of askedAgain) {
+          expect(inputOf(back.restarted), failure).toContain(line);
+        }
         expect(host.started, failure).toHaveLength(THIRD);
         expect(await endWith(scene, back.restarted), failure).toBe(0);
         expect(answersTo(seen(), "to-gemini"), failure).toEqual([ENDED_UNANSWERED]);

@@ -58,6 +58,7 @@ type SwitchOpenTurn = Pick<
   | "onceRead"
   | "waitUntilIdle"
   | "waitUntilStill"
+  | "askedAgain"
   | "payOwed"
   | "untilOutputRead"
   | "untilAnswersRead"

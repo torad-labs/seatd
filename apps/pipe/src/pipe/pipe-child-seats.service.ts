@@ -25,7 +25,7 @@ import type {
   WatcherState,
 } from "./pipe-child-seats.types.ts";
 import { endTask } from "./pipe-child-seats-end.service.ts";
-import { interceptStopSeat } from "./pipe-child-seats-stop.service.ts";
+import { interceptStopSeat, refuseHeldStops, sendHeldStops } from "./pipe-child-seats-stop.service.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
 import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
 
@@ -150,6 +150,7 @@ async function pollChildren(state: WatcherState): Promise<void> {
     return;
   }
   if (state.isStopped || state.source.isDone) {
+    refuseHeldStops(state);
     return;
   }
   const sessionId = state.stdout.sessionId();
@@ -165,6 +166,7 @@ async function pollChildren(state: WatcherState): Promise<void> {
     const seats = await client.listSeats();
     if (seats !== undefined && !state.isStopped) {
       reconcileRows(state, sessionId, seats);
+      sendHeldStops(state, client);
       state.isCaughtUp = !state.hasPendingPoll;
     }
   } catch (error: unknown) {
@@ -254,6 +256,7 @@ function createChildSeatWatcher(options: {
     stdout: options.stdout,
     active: new Map(),
     stopsInFlight: new Map(),
+    heldStops: [],
     endedByAnswer: new Set(),
     onError: options.onError,
     uuid: options.uuid ?? ((): string => crypto.randomUUID()),
@@ -290,6 +293,7 @@ function createChildSeatWatcher(options: {
     stop: (): void => {
       state.isStopped = true;
       reads.stop();
+      refuseHeldStops(state);
     },
   };
 }

@@ -114,6 +114,36 @@ test("grants bind argument, caller, source and exact live card, and expire toget
   });
   expect(writes).toEqual([action]);
 });
+test("a setting still queued when the program is replaced is given to the next one, once it is ready", () => {
+  const { server, token, writes } = setup();
+  server.ready(pipe);
+  const model = { ...message, id: "model", kind: "set_model", payload: "v2", expectedGeneration: 1 };
+  const effort = { ...model, id: "effort", kind: "set_effort", payload: "high" };
+  const text = { ...message, id: "text" };
+  for (const action of [model, effort, text]) {
+    server.daemon.pipeInput({ token, action });
+  }
+  expect(writes).toEqual([model]);
+
+  server.replace({ ...pipe, generation: 2 });
+  const owner = server.ownerToken;
+  expect(server.socket({ token: owner, lookup: text })).toMatchObject({
+    outcome: "refused",
+    reason: "retired",
+    detail: "the program was replaced",
+  });
+  expect(server.socket({ token: owner, lookup: effort })).toMatchObject({
+    outcome: "accepted",
+    generation: 2,
+  });
+  expect(writes).toEqual([model]);
+
+  server.ready({ ...pipe, generation: 2 });
+  expect(writes).toEqual([model, { ...effort, expectedGeneration: 2 }]);
+  server.evidence({ ...effort, outcome: "applied", generation: 2 });
+  expect(server.configuration("effort").applied?.desired).toBe("high");
+  expect(server.socket({ token: owner, action: effort })).toMatchObject({ outcome: "applied" });
+});
 test("the receiver accounts for blocked messages in drain and cancellation receipts", () => {
   const { server, token, writes } = setup();
   const action = { ...message, workId: "work" };
@@ -208,10 +238,10 @@ test("a busy boundary reserves no ID, but prior receipts remain available and so
   const { server, token } = setup();
   const request = { token, action: message };
   const next = { token, action: { ...message, id: "next" } };
-  expect(server.daemon.atBoundary(request)).toEqual({ error: "unavailable" });
+  expect(server.daemon.atBoundary(request)).toEqual({ error: "busy" });
   server.ready(pipe);
   expect(server.daemon.atBoundary(request)).toMatchObject({ outcome: "accepted" });
-  expect(server.daemon.atBoundary(next)).toEqual({ error: "unavailable" });
+  expect(server.daemon.atBoundary(next)).toEqual({ error: "busy" });
   expect(server.socket({ token, lookup: next.action })).toEqual({ error: "missing" });
   server.evidence({ sender: message.sender, id: message.id, generation: 1, outcome: "applied" });
   expect(server.daemon.atBoundary(next)).toMatchObject({ outcome: "accepted" });

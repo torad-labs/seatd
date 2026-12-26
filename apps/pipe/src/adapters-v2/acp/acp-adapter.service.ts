@@ -35,6 +35,8 @@ function permission(params: JsonRecord, payload: Fields): Fields | undefined {
 class AcpSession extends Session {
   readonly adoption: Adoption;
   observations = new AcpObservations(this);
+  /** The modes the agent offers, in its own words. */
+  modes: JsonRecord | undefined;
   readonly stop: { requestedFor: string | undefined } = { requestedFor: undefined };
   constructor(source: Evidence, life: Lifetime, ledger: SettingsLedger) {
     super(source, life);
@@ -65,6 +67,7 @@ class AcpSession extends Session {
     if (isName(resume)) {
       this.request("session/resume", { ...params, sessionId: resume }, (result, error) => {
         if (result !== undefined) {
+          this.modes = recordField(result, "modes");
           this.adoption.apply(resume);
         } else if (error?.code === AUTH_REQUIRED_CODE) {
           this.adoption.fail("authentication required");
@@ -83,6 +86,7 @@ class AcpSession extends Session {
         this.adoption.fail(stringField(error, "message") ?? "missing session id");
         return;
       }
+      this.modes = recordField(result, "modes");
       this.adoption.apply(session);
     });
   }
@@ -90,7 +94,7 @@ class AcpSession extends Session {
     if (session !== this.session) {
       this.observations = new AcpObservations(this);
     }
-    super.ready(session, settings);
+    super.ready(session, { ...settings, ...(this.modes !== undefined && { modes: this.modes }) });
   }
   override configure(action: DriverAction): boolean {
     return this.adoption.configure(action);

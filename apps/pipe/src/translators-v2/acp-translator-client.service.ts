@@ -15,7 +15,10 @@ import {
   SERVER_ERROR_CODE,
   sessionUpdateFrame,
 } from "./acp-translator.policy.ts";
+import type { AcpModes } from "./acp-translator-modes.service.ts";
 import { emptyTranslatorOutput } from "./translator-wire.policy.ts";
+
+const SET_MODE = "set_mode";
 
 interface OpenAcpPrompt {
   readonly rpcId: string;
@@ -31,7 +34,7 @@ interface OpenAcpPrompt {
 
 interface PendingAcpConfig {
   readonly rpcId: RpcId;
-  readonly configId: "model" | "thought_level";
+  readonly configId: "model" | "thought_level" | "mode";
   readonly value: string;
 }
 
@@ -44,6 +47,7 @@ interface AcpClientHost {
   readonly openRequests: Map<string, OpenAcpPrompt>;
   readonly openRequestsByNative: Map<string, string>;
   readonly pendingConfigs: Map<string, PendingAcpConfig>;
+  readonly modes: AcpModes;
   hasAction(actionName: string): boolean;
   nextActionId(prefix: string): string;
   makeAction(
@@ -61,26 +65,70 @@ function handleSetConfig(host: AcpClientHost, id: RpcId, params: Fields): Transl
       actions: [],
     };
   }
-  let actionName = "set_model";
-  let payload: Fields = { value, model: value };
-  let targetId = "model";
-  if (configId === "thought_level") {
-    actionName = "set_effort";
-    payload = { value, effort: value };
-    targetId = "effort";
+  return setting(host, { rpcId: id, configId, value });
+}
+
+function handleSetMode(host: AcpClientHost, id: RpcId, { modeId }: Fields): TranslatorOutput {
+  if (!isName(modeId)) {
+    return { frames: [jsonRpcError(id, SERVER_ERROR_CODE, { message: "missing modeId" })], actions: [] };
   }
-  if (!host.hasAction(actionName)) {
+  return setting(host, { rpcId: id, configId: "mode", value: modeId });
+}
+
+/** The action that changes what an editor calls `configId`, and what a pipe calls that. */
+function actionFor(configId: PendingAcpConfig["configId"]): {
+  readonly action: string;
+  readonly key: string;
+} {
+  switch (configId) {
+    case "model":
+      return { action: "set_model", key: "model" };
+    case "thought_level":
+      return { action: "set_effort", key: "effort" };
+    default:
+      return { action: SET_MODE, key: "mode" };
+  }
+}
+
+function setting(host: AcpClientHost, asked: PendingAcpConfig): TranslatorOutput {
+  const { rpcId, configId, value } = asked;
+  const { action, key } = actionFor(configId);
+  if (!host.hasAction(action)) {
     return {
-      frames: [jsonRpcError(id, METHOD_NOT_FOUND_CODE, { message: `${actionName} unavailable` })],
+      frames: [jsonRpcError(rpcId, METHOD_NOT_FOUND_CODE, { message: `${action} unavailable` })],
       actions: [],
     };
   }
   const actionId = host.nextActionId("acp-config");
-  host.pendingConfigs.set(actionId, { rpcId: id, configId, value });
+  host.pendingConfigs.set(actionId, asked);
   return {
     frames: [],
-    actions: [host.makeAction(actionId, actionName, { payload, target: { kind: "config", id: targetId } })],
+    actions: [
+      host.makeAction(actionId, action, {
+        payload: { value, [key]: value },
+        target: { kind: "config", id: key },
+      }),
+    ],
   };
+}
+
+/** The answer to an editor's request for a session, which is the one the pipe already has. */
+function sessionFrames(host: AcpClientHost, id: RpcId): string[] {
+  let modes: Fields = {};
+  if (host.hasAction(SET_MODE)) {
+    modes = host.modes.described();
+  }
+  return [
+    jsonRpcResult(id, {
+      sessionId: host.sessionId,
+      ...modes,
+      configOptions: acpConfigOptionsOf(host.model, host.effort),
+    }),
+    sessionUpdateFrame(host.sessionId, {
+      sessionUpdate: "available_commands_update",
+      availableCommands: [],
+    }),
+  ];
 }
 
 function handleAcpClientRequest(
@@ -100,19 +148,11 @@ function handleAcpClientRequest(
     };
   }
   if (options.method === "session/new") {
-    return {
-      frames: [
-        jsonRpcResult(id, {
-          sessionId: host.sessionId,
-          configOptions: acpConfigOptionsOf(host.model, host.effort),
-        }),
-        sessionUpdateFrame(host.sessionId, {
-          sessionUpdate: "available_commands_update",
-          availableCommands: [],
-        }),
-      ],
-      actions: [],
-    };
+    if (host.modes.isAwaited) {
+      host.modes.held.push(id);
+      return emptyTranslatorOutput();
+    }
+    return { frames: sessionFrames(host, id), actions: [] };
   }
   if (options.method === "session/prompt") {
     const inputId = host.nextActionId("acp-input");
@@ -126,6 +166,9 @@ function handleAcpClientRequest(
   }
   if (options.method === "session/set_config_option") {
     return handleSetConfig(host, id, options.params);
+  }
+  if (options.method === "session/set_mode") {
+    return handleSetMode(host, id, options.params);
   }
   return {
     frames: [jsonRpcError(id, METHOD_NOT_FOUND_CODE, { message: `unsupported method ${options.method}` })],
@@ -230,4 +273,4 @@ function handleAcpClientRecord(host: AcpClientHost, record: Fields): TranslatorO
 }
 
 export type { AcpClientHost, OpenAcpPrompt, PendingAcpConfig };
-export { handleAcpClientRecord };
+export { handleAcpClientRecord, sessionFrames };

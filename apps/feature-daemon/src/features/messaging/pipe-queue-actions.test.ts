@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { pipeQueueWorld, queuedWorld } from "./_pipe-queue-world.ts";
 import { message, TICK_MS } from "./_turn-queue-world.ts";
 import { MEMORY_SETTLE_MS } from "./pipe-session-launcher.memory.ts";
@@ -65,16 +65,44 @@ test("now that crosses the turn taking the message in is refused already-entered
   expect(world.session.ran()).toEqual(["Ship it after the docs"]);
 });
 
-test("now while a cancel of the same message is being judged is refused cancel-in-progress", async () => {
-  const { world } = await queuedWorld();
-  // No dequeue shown, so the cancel is judged only at the settle time.
-  world.session.setShowsDequeue(false);
-  const asker = world.listener();
-  await world.send({ kind: "cancel", id: "m1" }, asker);
+describe("a second action while an earlier one of the same message is being judged", () => {
+  test("a cancel hears what the first cancel came to, and a Send now that the message is final", async () => {
+    const { world, caller } = await queuedWorld();
+    // No dequeue shown, so the cancel is judged only at the settle time.
+    world.session.setShowsDequeue(false);
+    const asker = world.listener();
+    for (const kind of ["cancel", "cancel", "now"] as const) {
+      await world.send({ kind, id: "m1" }, asker);
+    }
+    expect(asker.heard).toEqual([]);
 
-  await world.send({ kind: "now", id: "m1" }, asker);
+    await world.tick(SETTLE_TICKS);
 
-  expect(asker.heard).toEqual([{ now: "m1", receipt: "refused", reason: "cancel-in-progress" }]);
+    expect(asker.heard).toEqual([
+      { cancel: "m1", receipt: "done" },
+      { cancel: "m1", receipt: "done" },
+      { now: "m1", receipt: "refused", reason: "already-final" },
+    ]);
+    expect(world.session.written().filter((line) => line.kind === "cancel")).toHaveLength(1);
+    expect(caller.receiptsOf("m1").at(-1)).toBe("cancelled");
+  });
+
+  test("a cancel after a Send now wins: the message is taken back and never sent again", async () => {
+    const { world, caller } = await queuedWorld();
+    world.session.setShowsDequeue(false);
+    const asker = world.listener();
+    await world.send({ kind: "now", id: "m1" }, asker);
+    await world.send({ kind: "cancel", id: "m1" }, asker);
+
+    await world.tick(SETTLE_TICKS);
+
+    expect(asker.heard).toContainEqual({ cancel: "m1", receipt: "done" });
+    expect(asker.heard).toContainEqual({ now: "m1", receipt: "refused", reason: "already-final" });
+    expect(caller.receiptsOf("m1").at(-1)).toBe("cancelled");
+    world.session.endTurn();
+    await world.tick();
+    expect(world.session.ran()).toEqual([]);
+  });
 });
 
 test("stop cannot interrupt without a profile line; enabling it interrupts the same turn", async () => {

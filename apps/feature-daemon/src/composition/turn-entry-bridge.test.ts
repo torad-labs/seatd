@@ -153,18 +153,27 @@ describe("entry past a dialog", () => {
   });
 });
 
-test("a refusal as typing resumes does not claim the earlier pieces were never typed", async () => {
+test("a terminal out of reach as typing resumes holds the message with its earlier pieces, and it goes once back", async () => {
   const world = await bridgeWorld();
   world.program.afterInput((): void => world.program.showDialog(true));
   const paused = await enterText(world, LONG_TEXT);
   expect(typedPiecesOf(paused)).toBeGreaterThan(0);
   const prefix = world.program.box();
   world.program.showDialog(false);
-  world.features.launcher.processes.at(-1)?.refuseInput("holderUnreachable");
-  const resumed = await enterText(world, LONG_TEXT, typedPiecesOf(paused));
-  expect(resumed).toMatchObject({ kind: "uncertain", reason: "terminal-input-refused" });
+  world.program.afterInput((): void => undefined);
+  const terminal = world.features.launcher.processes.at(-1);
+  terminal?.refuseInput("holderUnreachable");
+  const held = await enterText(world, LONG_TEXT, typedPiecesOf(paused));
+  expect(held).toMatchObject({
+    kind: "held",
+    reason: "terminal-unreachable",
+    typedPieces: typedPiecesOf(paused),
+  });
   expect(world.program.box()).toBe(prefix);
   expect(world.program.turns()).toEqual([]);
+  terminal?.refuseInput(undefined);
+  expect(await enterText(world, LONG_TEXT, typedPiecesOf(held))).toMatchObject({ kind: "entered" });
+  expect(world.program.turns()).toEqual([LONG_TEXT]);
 });
 
 test("a dialog freezes the same prefix across retries; only a resumed turn submits, cancellation erases", async () => {

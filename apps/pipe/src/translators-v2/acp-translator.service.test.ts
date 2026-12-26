@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { readPipeAction } from "@seatd/protocol/pipe-actions";
 import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { acceptsPayload } from "@seatd/protocol/pipe-interfaces-catalog";
+import { ACP_CATALOG } from "../adapters-v2/acp/rpc-catalog.policy.ts";
 import { claudeStreamAdapter } from "../adapters-v2/claude-stream-adapter.service.ts";
 import {
   DESKTOP_FULL_CATALOG,
@@ -259,4 +260,71 @@ test("acpTranslator handles session/cancel and fails open prompts on generation 
   expect(fieldOfFirst(replaced.frames, "error", "message")).toBe("generation replaced");
   await session.close();
   await adapter.driver.close();
+});
+
+function rpc(id: number, method: string, params: Fields): string {
+  return JSON.stringify({ jsonrpc: "2.0", id, method, params });
+}
+
+test("an editor is told the modes its program takes, and each it sets is answered with what the program said", async () => {
+  const { catalog } = claudeStreamAdapter("editor");
+  const at = { source: "pipe:acp-mode", sessionId: "s", actor: "editor", generation: 1, catalog };
+  const opened = await openTranslator(acpTranslator(), at);
+  if (!opened.ok) {
+    throw new Error(opened.negotiation.reason);
+  }
+  const { session } = opened;
+  const described = await session.onClient(rpc(1, "session/new", {}));
+  expect(fieldOfFirst(described.frames, "result", "modes")).toMatchObject({
+    currentModeId: "default",
+    availableModes: [{ id: "default" }, { id: "acceptEdits" }, { id: "plan" }, { id: "bypassPermissions" }],
+  });
+
+  for (const [id, receipt, answer] of [
+    [2, { outcome: "applied" }, { result: {} }],
+    [
+      3,
+      {
+        outcome: "refused",
+        reason: "driver_refused",
+        failure: { kind: "refused", words: "not in this mode" },
+      },
+      { error: { message: "not in this mode" } },
+    ],
+  ] as const) {
+    const line = rpc(id, "session/set_mode", { modeId: "plan" });
+    const asked = requireAction((await session.onClient(line)).actions);
+    expect(asked).toMatchObject({ name: "set_mode", payload: { value: "plan", mode: "plan" } });
+    const said = await session.onStream({
+      kind: "outcome",
+      child: 1,
+      seq: id,
+      at: id,
+      receipt: { sender: "editor", id: asked.id, generation: 1, seq: id, ...receipt },
+    });
+    expect(parseFrames(said.frames)).toMatchObject([{ id, ...answer }]);
+  }
+  const now = await session.onClient(rpc(RPC_CANCEL_PROMPT_ID, "session/new", {}));
+  expect(fieldOfFirst(now.frames, "result", "modes")).toMatchObject({ currentModeId: "plan" });
+  await session.close();
+});
+
+test("an editor that asks before an ACP agent has opened is answered with the modes that agent names", async () => {
+  const at = { source: "pipe:acp-own", sessionId: "s", actor: "editor", generation: 1, catalog: ACP_CATALOG };
+  const modes = { currentModeId: "ask", availableModes: [{ id: "ask", name: "Ask" }] };
+  for (const [payload, told] of [
+    [{ status: "ready", session: "n", modes }, modes],
+    [{ status: "failed", reason: "sign in first" }, undefined],
+  ] as const) {
+    const opened = await openTranslator(acpTranslator(), at);
+    if (!opened.ok) {
+      throw new Error(opened.negotiation.reason);
+    }
+    const { session } = opened;
+    expect((await session.onClient(rpc(2, "session/new", {}))).frames).toEqual([]);
+    const { frames } = await session.onStream(factEvent(makeFact("s1", "session", { payload }), 1));
+    expect(fieldOfFirst(frames, "result", "sessionId")).toBe("s");
+    expect(fieldOfFirst(frames, "result", "modes")).toEqual(told);
+    await session.close();
+  }
 });

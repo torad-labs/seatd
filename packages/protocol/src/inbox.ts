@@ -167,6 +167,8 @@ const INBOX_HOLD = {
   questionOpen: "question-open",
   programStarting: "program-starting",
   boxNotShown: "box-not-shown",
+  /** The seat's terminal takes no key just now, as while seatd reconnects to its holder. The message goes once it does. */
+  terminalUnreachable: "terminal-unreachable",
   /** A pipe seat's message its program holds in its queue while a turn runs (34-seat-inbox.md section 14). */
   queuedMidTurn: "queued-mid-turn",
   /** The seat's launcher takes another line first, or its session is switching or clearing. */

@@ -5,10 +5,10 @@
  * changes nothing until it is answered, and then counts by its outcome:
  *
  * - accepted: the mode asked is the session's mode;
- * - refused, or never answered by the time the program is replaced (Desktop is told that request failed): the
- *   session stays in the mode it is in, unless the request could only restrict it, and then the replacement is
- *   still started in the mode asked. A restriction somebody asked for is not dropped because one program could not
- *   apply it.
+ * - refused, or never answered by the time the program is replaced (the replacement is asked again, and its answer
+ *   counts as any program's): the session stays in the mode it is in, unless the request could only restrict it,
+ *   and then the replacement is still started in the mode asked. A restriction somebody asked for is not dropped
+ *   because one program could not apply it.
  *
  * Only two things are known to restrict, and no order of modes is invented beyond them: moving to plan, and moving
  * off a bypass the session is settled in. The mode a program says it is in (`status`) is its own word. Everything
@@ -129,8 +129,9 @@ function modeSaid(record: ModeRecord, mode: string): ModeRecord {
 }
 
 /**
- * The record a replacement program starts from. The program being replaced answers nothing more, and Desktop is told
- * each request it left unanswered failed, so each is settled as refused, oldest first. The mode left is the one the
+ * The record a replacement program starts from. The program being replaced answers nothing more, and what it left
+ * unanswered is nobody's yes yet, so each request is settled as refused here, oldest first, and noted again once the
+ * replacement is asked it. The mode left is the one the
  * replacement is started in; none means its argv is the first launch's, mode and all.
  */
 function modeCarried(record: ModeRecord): ModeRecord {

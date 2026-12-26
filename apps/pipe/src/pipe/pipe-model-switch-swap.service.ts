@@ -147,11 +147,13 @@ async function commitChild(
   }
   state.onChildStarted?.(child, {
     isNative: committed.targetSwitch === undefined,
+    isAskedAgain: true,
     replacedBy: committed.replacedBy,
     ...(failedSwitch !== undefined && { failedSwitch }),
     ...(committed.openingLines !== undefined && { openingLines: committed.openingLines }),
     ...(committed.owed !== undefined && { owed: committed.owed }),
   });
+  const askedAgain = state.openTurn?.askedAgain();
   if (committed.isRolledBack) {
     child.commitDriver?.();
   } else {
@@ -170,7 +172,12 @@ async function commitChild(
   committed.watch(child);
   const { conversationSince = 0 } = state.registration;
   await tellDaemon(state, { kind: "replaced", pid: child.pid, conversationSince });
-  return { sink: input, isRolledBack: committed.isRolledBack, replayable };
+  return {
+    sink: input,
+    isRolledBack: committed.isRolledBack,
+    replayable,
+    askedAgain,
+  };
 }
 
 async function replaceOrRollback(

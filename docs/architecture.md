@@ -139,6 +139,11 @@ flowchart LR
   replaced, is not: the replacement starts in the mode before it, unless the request could only
   restrict the session (to plan, or off bypass), which is still asked of the replacement. The mode
   on a replacement's argv is a seed, not a reading of the mode it runs in.
+  What Desktop asked and the program had not answered when it was replaced is asked of the replacement under the
+  same id, when it only reads or sets a value (`isAskedAgain`, `pipe-control-replay.policy.ts`): the context usage,
+  the settings, a mode, an effort, the MCP servers. It goes in after the settings already accepted, and the
+  replacement gives its own yes or no. A `set_model`, a request about a turn, and a value a later accepted one
+  overtook are answered as not done.
   The model and effort a replacement runs on follow the answers too: each is the one asked last among those a
   program accepted, in whatever order the answers came, or the launch's own. One refused, or not answered
   when the program was replaced, counts for nothing, and the sessions this one starts are told the same
@@ -180,6 +185,10 @@ is open (`pipe-fleet-report.service.ts`). A
 finished turn a program shows again, an echo the launch has seen before and then its earlier result, is history:
 it leaves no turn open, so replacing that program adds nothing for Desktop. An echo not seen before, or any sign
 of work after it, is a turn that runs, and an earlier result coming by again leaves it open.
+
+A Stop of a child seat pressed while seatd is away is held, and sent once the launcher is connected again
+(`pipe-child-seats-stop.service.ts`): it names one episode, so it can reach no other seat. It is answered as failed
+only when the launcher ends or seatd refuses the seat for good.
 
 The `agy` translator takes news from the driver of one connection, never by the most recent prompt.
 What it says beside an answer goes in informational frames and is never a Desktop control request. Model and effort readback reports the session's
@@ -1092,6 +1101,8 @@ store keeps it across a rename.
 
 ## Waiting for a seat slot
 
+A spawn that comes before the daemon knows which scopes of the last one still run waits for that count, and asks
+again five seconds after a listing that failed. Its caller going, a stop of the seat and the quiesce end the wait.
 A spawn at the seat ceiling is refused `SEAT_CAPACITY_EXHAUSTED`. `waitCapacity` (capability `capacity-wait`, the CLI's
 `seatd wait --capacity`) lets the refused program wait for a slot instead of retrying on a timer. The seats feature
 owns it: `seat-capacity.service.ts` counts and releases, `seat-capacity-wait.service.ts` holds the callers.

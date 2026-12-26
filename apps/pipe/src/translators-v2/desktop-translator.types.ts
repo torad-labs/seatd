@@ -103,6 +103,8 @@ interface DesktopHost {
   readonly tasks: Map<string, DesktopTaskRecord>;
   readonly pendingControls: Map<string, PendingControl>;
   pendingClear: DesktopClearRequest | undefined;
+  /** Clears asked while that one is under way, which it answers too. */
+  readonly joinedClears: DesktopClearRequest[];
   activeTurn: OpenTurn | undefined;
   /** A hook's own answer, never a turn or delivery to the program. */
   hookReply?:

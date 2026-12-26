@@ -124,6 +124,16 @@ function stray(line: string): void {
   process.stdin.pause();
 }
 
+/** Takes any setting but the model called `unknown`. */
+function settings(line: string): void {
+  const { request_id: id, request: asked } = JSON.parse(line);
+  let answer: Readonly<Record<string, unknown>> = { subtype: "success", response: {} };
+  if (asked.model === "unknown") {
+    answer = { subtype: "error", error: "no such model" };
+  }
+  write({ type: "control_response", response: { ...Object.fromEntries([["request_id", id]]), ...answer } });
+}
+
 function handover(line: string): void {
   const frame = JSON.parse(line);
   if (frame.uuid === "second") {
@@ -145,6 +155,8 @@ function receive(line: string): void {
     codex(line);
   } else if (gate === "handover" || gate === "open") {
     handover(line);
+  } else if (gate === "settings") {
+    settings(line);
   } else if (gate === "stray") {
     stray(line);
   } else {

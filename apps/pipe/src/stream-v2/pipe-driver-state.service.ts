@@ -151,7 +151,7 @@ class DriverState {
     }
   }
 
-  session({ status, detail }: Fields): void {
+  session({ status, detail, reason }: Fields): void {
     if (status !== "failed" && status !== "ready") {
       return;
     }
@@ -161,6 +161,7 @@ class DriverState {
     const action = this.configuration;
     if (action !== undefined) {
       this.configuration = undefined;
+      const words = detail ?? reason;
       let outcome: "refused" | "applied" = "refused";
       if (status === "ready") {
         outcome = "applied";
@@ -170,7 +171,7 @@ class DriverState {
         id: action.id,
         generation: this.generation,
         outcome,
-        ...(outcome === "refused" && isName(detail) && { detail }),
+        ...(outcome === "refused" && isName(words) && { detail: words }),
       });
     }
     this.ready();

@@ -37,6 +37,7 @@ function newMessage(
     write: "none",
     handedAt: undefined,
     cancelIntent: "cancel",
+    takenBack: undefined,
     answers: [],
     followers: new Set(),
     hold: undefined,

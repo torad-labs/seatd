@@ -249,6 +249,55 @@ test("ACP editor input queued before RPC readiness survives EOF and replay", asy
   }
 });
 
+test("a client changes the settings of a program that speaks Claude's stream, and hears it when that refuses", async () => {
+  const root = folder();
+  try {
+    const asked = [
+      { id: "m1", name: "set_model", payload: { value: "known" } },
+      { id: "e1", name: "set_effort", payload: { value: "high" } },
+      { id: "p1", name: "set_mode", payload: { value: "plan" } },
+      { id: "m2", name: "set_model", payload: { value: "unknown" } },
+    ];
+    const { code, stdout } = await run(
+      root,
+      [
+        "--adapter",
+        "claude-stream",
+        "--translator",
+        "filter",
+        "--",
+        process.execPath,
+        PEER,
+        "claude-stream",
+        "settings",
+      ],
+      asked.map((line) => `${JSON.stringify(line)}\n`).join(""),
+    );
+    expect(code).toBe(0);
+    const frames = stdout
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const settled = frames.flatMap(({ fact }) => {
+      if (fact?.name === "session") {
+        return [[fact.payload.action, fact.payload.status]];
+      }
+      return [];
+    });
+    expect(settled).toEqual([
+      ["m1", "ready"],
+      ["e1", "ready"],
+      ["p1", "ready"],
+      ["m2", "failed"],
+    ]);
+    expect(frames.filter(({ kind }) => kind === "refused")).toEqual([
+      { kind: "refused", id: "m2", reason: "no such model" },
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("JSONL with a selected field feeds a negotiated declarative translator", async () => {
   const root = folder();
   try {

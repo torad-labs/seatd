@@ -143,8 +143,8 @@ async function runStart(context: DeclarationsContext, args: StartArguments): Pro
  * A seat whose spawn is still in flight is waited for first, as long as that spawn takes, and then
  * killed: answering `killed: false` while it waits for admission would be followed by the seat
  * coming up. When that spawn fails, `killed: false` is the truth, and the name was known, since
- * something was spawning it. A start that waits for the seat before it to end is not waited for: it is
- * ended, and its caller told the seat was stopped. `kill` keeps the legacy answer, which never waits.
+ * something was spawning it. A start that waits for the seat before it to end, or for the host to count
+ * what an earlier daemon left running, is not waited for: it is ended, and its caller told the seat was stopped. `kill` keeps the legacy answer, which never waits.
  */
 async function runStop(context: DeclarationsContext, args: SeatArguments): Promise<VerbReply> {
   const { features } = context;

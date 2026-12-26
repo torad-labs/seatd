@@ -17,7 +17,9 @@ The raw driver reports `applied` for a successful pipe write. It cannot attest t
 settlement or safe handover.
 The daemon's relay lines, control requests and native Desktop messages share the ledger.
 A line already at the writer uses the in-process `atBoundary` entry. It cannot wait in the queue
-behind a second caller of that writer. The launcher never sends a native frame through the relay twice.
+behind a second caller of that writer, so while another action holds the lane it is answered `busy` without
+reserving its ID. The launcher hands the line back with that reason, and the daemon offers it again. The launcher
+never sends a native frame through the relay twice.
 The standalone launcher creates no daemon supervision scope.
 
 The daemon's [managed API](../../../../docs/managed-pipes.md) starts `--managed-v2` in its
@@ -79,7 +81,7 @@ stops after admitting such an answer and before giving it, the next one refuses 
 | Cancellation during an unresolved write or after entry but before interaction settlement | Retire the generation and refuse its remaining queue. A late answer cannot reactivate it. |
 | Candidate starts | Capture its descriptors, but do not transfer grants or readiness before the replacement is accepted. |
 | Recovered ledger | Only the same source, owner and launch may resume. Refuse an older generation or a different child within one generation. |
-| Generation advances | Revoke grants and refuse waiting rows. Keep earlier receipts available for lookup and reconciliation. |
+| Generation advances | Revoke grants. Keep the owner's waiting settings that name no target and no child, for the new program once it is ready, and refuse every other waiting row with the reason. A new receiver keeps none. Keep earlier receipts available for lookup and reconciliation. |
 
 The driver takes a complete frame synchronously and may await interaction evidence afterward. It must
 continue accepting control while the ordinary outcome is pending. It supplies current entity evidence
