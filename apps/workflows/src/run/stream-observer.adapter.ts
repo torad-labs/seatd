@@ -11,7 +11,8 @@ import { withDaemon } from "./daemon-connection.adapter.ts";
 import { checkTime, type Limit } from "./endpoint-wait.adapter.ts";
 
 const PROCESS_POLL_MS = 250;
-const EVENT_POLL_MS = 150;
+const EVENT_POLL_MS = 500;
+const EVENT_DRAIN_MS = 10;
 const DEFAULT_MAX_EVENTS = 16;
 
 interface StreamCursorRecord {
@@ -178,7 +179,11 @@ async function collectDaemonEvents(options: {
     if (observations.length >= maxEvents || Date.now() >= pollUntil || signal.aborted) {
       return cursor;
     }
-    const remaining = Math.max(1, pollUntil - Date.now());
+    let maxWait = pollUntil - Date.now();
+    if (observations.length > 0) {
+      maxWait = Math.min(maxWait, EVENT_DRAIN_MS);
+    }
+    const remaining = Math.max(1, maxWait);
     const nextEvent = await Promise.race([
       iterator.next(),
       Bun.sleep(remaining).then(() => ({ done: true as const, value: undefined })),

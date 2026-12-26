@@ -19,6 +19,7 @@ import {
 import { programHost } from "./program-host.ts";
 
 const POLL_WAIT_MS = 100;
+const STREAM_SUBSCRIBE_SETTLE_MS = 150;
 const MAX_POLL_ATTEMPTS = 200;
 const LAUNCHER = Bun.fileURLToPath(new URL("../../../pipe/src/main.ts", import.meta.url));
 
@@ -56,6 +57,7 @@ async function runAuditRound2Suite(
 
   const b3Spec = buildStreamSpec(wsDir);
   await wf.run({ id: "b3-1", plan: b3Spec.plan, objective: b3Spec.objective, subject: "s1" });
+  await Bun.sleep(STREAM_SUBSCRIBE_SETTLE_MS);
   await withDaemon(root, async (client) => {
     await client.spawn({
       seat: "stream-trigger-seat",
