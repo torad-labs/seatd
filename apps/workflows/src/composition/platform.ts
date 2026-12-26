@@ -1,8 +1,11 @@
+import type { ConfinementBackend } from "@seatd/host/confinement.port";
+import { createDarwinConfinement } from "@seatd/host/darwin/confinement.adapter";
 import { watchDarwinFile } from "@seatd/host/darwin/file-events.adapter";
 import { createFlockPathLease } from "@seatd/host/darwin/flock-path-lease.adapter";
 import { createDarwinProcessFacts } from "@seatd/host/darwin/process-facts.adapter";
 import { darwinPeerInspector } from "@seatd/host/darwin/socket-peer.adapter";
 import { createAbstractPathLease } from "@seatd/host/linux/abstract-path-lease.adapter";
+import { createLinuxConfinement } from "@seatd/host/linux/confinement.adapter";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
 import { linuxPeerInspector } from "@seatd/host/linux/socket-peer.adapter";
 import type { HeldPathLease, PathLease } from "@seatd/host/path-lease.port";
@@ -74,4 +77,12 @@ export function watchEndpoint(path: string, changed: (error?: unknown) => void):
     });
   }
   return subscribeEndpoint(path, { changed });
+}
+
+/** Platform-native K3 OS confinement backend (Linux bwrap/unshare, macOS sandbox-exec). */
+export function confinementBackend(): ConfinementBackend {
+  if (process.platform === "darwin") {
+    return createDarwinConfinement();
+  }
+  return createLinuxConfinement();
 }

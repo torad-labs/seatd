@@ -175,3 +175,79 @@ test("recovery rechecks a claim committed during lookup before closing the opera
   expect(resumed.history(run).entries.at(-1)?.input).toEqual({ kind: "receipt", receipt });
   expect(resumed.commit(run, revision, { input: { kind: "unknown" }, at: Date.now() })).toBeUndefined();
 });
+
+const K3_DEADLINE_MS = 60_000;
+const K3_MAX_BYTES = 65_536;
+const LARGE_BODY_BYTES = 8192;
+
+test("K3 bound grants commit structured JSON/file artifacts over 4 KiB and replay idempotently", () => {
+  using store = new WorkflowStore(":memory:");
+  const broker = new Broker(store.db);
+  const k3Binding = {
+    run: "k3-run-1",
+    realm: "realm-builder-1",
+    launchKey: "k3-launch-key-1",
+    epoch: 1,
+    action: "build.proposal",
+    operationId: "op-k3-1",
+    deadlineMs: Date.now() + K3_DEADLINE_MS,
+    maxArtifactBytes: K3_MAX_BYTES,
+  };
+  broker.registerGrant(k3Binding);
+  expect(broker.boundStatus(k3Binding.launchKey)).toEqual({ state: "pending", isRevoked: false });
+  expect(() => broker.claimBound({ ...k3Binding, realm: "other-realm" })).toThrow();
+  expect(() => broker.claimBound({ ...k3Binding, epoch: 2 })).toThrow();
+  expect(broker.claimBound(k3Binding)).toBeUndefined();
+  expect(broker.boundStatus(k3Binding.launchKey)).toEqual({ state: "claimed", isRevoked: false });
+
+  const reopened = new Broker(store.db);
+  expect(() => reopened.claimBound(k3Binding)).toThrow("Uncertain");
+  expect(() => broker.completeBound(k3Binding, { kind: "json", content: "{bad" })).toThrow();
+  expect(() =>
+    broker.completeBound(k3Binding, { kind: "file", content: "x", path: "../escape.txt" }),
+  ).toThrow();
+
+  const largePayload = JSON.stringify({ summary: "ok", body: "a".repeat(LARGE_BODY_BYTES) });
+  const artifact = broker.completeBound(k3Binding, {
+    kind: "json",
+    content: largePayload,
+    mediaType: "application/json",
+    path: "dist/proposal.json",
+  });
+  expect(artifact).toEqual({
+    id: k3Binding.operationId,
+    kind: "json",
+    content: largePayload,
+    digest: Bun.CryptoHasher.hash("sha256", largePayload, "hex"),
+    mediaType: "application/json",
+    path: "dist/proposal.json",
+  });
+  expect(reopened.claimBound(k3Binding)).toEqual(artifact);
+  expect(reopened.boundArtifact(k3Binding.run, k3Binding.operationId)).toEqual(artifact);
+  expect(reopened.boundStatus(k3Binding.launchKey)).toEqual({ state: "committed", isRevoked: false });
+});
+
+test("revoking an in-flight K3 bound grant fires hooks immediately and quarantines it", () => {
+  using store = new WorkflowStore(":memory:");
+  const broker = new Broker(store.db);
+  const second = {
+    run: "k3-run-2",
+    realm: "realm-builder-1",
+    launchKey: "k3-launch-key-2",
+    epoch: 1,
+    action: "build.proposal",
+    operationId: "op-k3-2",
+    deadlineMs: Date.now() + K3_DEADLINE_MS,
+    maxArtifactBytes: K3_MAX_BYTES,
+  };
+  broker.registerGrant(second);
+  let hookCalls = 0;
+  broker.onRevoke(second.launchKey, () => {
+    hookCalls += 1;
+  });
+  expect(broker.claimBound(second)).toBeUndefined();
+  broker.revokeGrant(second.launchKey);
+  expect(hookCalls).toBe(1);
+  expect(() => broker.completeBound(second, { kind: "text", content: "late" })).toThrow();
+  expect(broker.boundStatus(second.launchKey)).toEqual({ state: "quarantined", isRevoked: true });
+});
