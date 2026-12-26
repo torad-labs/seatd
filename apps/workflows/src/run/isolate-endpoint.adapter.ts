@@ -7,6 +7,28 @@ import type { Binding, Receipt, Request } from "./reactions.types.ts";
 import { digest } from "./values.policy.ts";
 
 const MAX_PREVIEW_BYTES = 2048;
+const GRANT_KEY_LENGTH = 32;
+const activeGrantKeys = new Map<string, Set<string>>();
+
+function trackGrantKey(scopeKey: string, grantKey: string): void {
+  let keys = activeGrantKeys.get(scopeKey);
+  if (keys === undefined) {
+    keys = new Set();
+    activeGrantKeys.set(scopeKey, keys);
+  }
+  keys.add(grantKey);
+}
+
+/** Revokes all active per-(epoch, operation) K3 broker grants issued under `scopeKey`. */
+function revokeIsolateScope(scopeKey: string, broker: Broker): void {
+  const keys = activeGrantKeys.get(scopeKey);
+  if (keys !== undefined) {
+    activeGrantKeys.delete(scopeKey);
+    for (const grantKey of keys) {
+      broker.revokeGrant(grantKey);
+    }
+  }
+}
 
 interface IsolateCheckerOptions {
   readonly root: string;
@@ -53,11 +75,13 @@ async function runIsolatedRequest(
     receipts.set(request.operation, receipt);
     return receipt;
   }
+  const grantKey = digest([live.launchKey, String(live.epoch), opId]).slice(0, GRANT_KEY_LENGTH);
+  trackGrantKey(live.launchKey, grantKey);
   const session = await startConfinedOs(broker, {
     binding: {
       run: request.run,
       realm: live.binding.realm.id,
-      launchKey: live.launchKey,
+      launchKey: grantKey,
       epoch: live.epoch,
       action: request.action,
       operationId: opId,
@@ -119,4 +143,4 @@ function isolateChecker(options: IsolateCheckerOptions): Checker {
 }
 
 export type { IsolateCheckerOptions };
-export { isolateChecker };
+export { isolateChecker, revokeIsolateScope };

@@ -7,7 +7,7 @@ import {
   retireEndpoint,
   type Spec,
 } from "../run/endpoint.adapter.ts";
-import { isolateChecker } from "../run/isolate-endpoint.adapter.ts";
+import { isolateChecker, revokeIsolateScope } from "../run/isolate-endpoint.adapter.ts";
 import type { Cut, Journal } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
 
@@ -125,6 +125,7 @@ async function settleSingle(
     return;
   }
   if (plan.endpoint.confinement) {
+    revokeIsolateScope(key, ctx.rows.broker);
     ctx.rows.broker.revoke(key);
   }
   if (plan.endpoint.confinement?.provider !== "isolate") {

@@ -1,14 +1,19 @@
 import { expect, test } from "bun:test";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import { type Capability, type ClusterSpec, cap } from "@seatd/workflow/capabilities";
-import { resolveCapabilityAction, startupOrder, teardownOrder } from "./cluster-order.policy.ts";
+import {
+  deterministicUuidV4,
+  resolveCapabilityAction,
+  startupOrder,
+  teardownOrder,
+} from "./cluster-order.policy.ts";
 import { catalogOf, Evidence } from "./endpoint-evidence.policy.ts";
 import type { Request } from "./reactions.policy.ts";
 import { ServicePool, type ServiceTicketRecord, type ServiceTicketStore } from "./service-pool.service.ts";
-import { isConfinedPath } from "./terminal-actions.adapter.ts";
 
 const WAIT_DEADLINE_MS = 5000;
 const USAGE_TOKENS = 42;
+const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
 class MemoryTicketStore implements ServiceTicketStore {
   private readonly rows = new Map<string, ServiceTicketRecord>();
@@ -109,12 +114,30 @@ test("ServicePool enforces capacity + queue and releases only the cancelled clie
   expect(pool.isTicketActive("builds", "run-c", clientC.ticketId)).toBe(true);
 });
 
-test("isConfinedPath keeps terminal logOutput strictly inside the capability workspace", () => {
-  expect(isConfinedPath("/tmp/work", "/tmp/work/out.log")).toBe(true);
-  expect(isConfinedPath("/tmp/work", "/tmp/work/sub/out.log")).toBe(true);
-  expect(isConfinedPath("/tmp/work", "/tmp/work/../secret.log")).toBe(false);
-  expect(isConfinedPath("/tmp/work", "/etc/passwd")).toBe(false);
-  expect(isConfinedPath("/tmp/work", "relative.log")).toBe(false);
+test("deterministicUuidV4 produces stable UUIDv4 IDs and pre-aborted ServicePool acquire rejects immediately", async () => {
+  const first = deterministicUuidV4(["server", "/tmp/work", "server"]);
+  const second = deterministicUuidV4(["server", "/tmp/work", "server"]);
+  const other = deterministicUuidV4(["server", "/tmp/other", "server"]);
+  expect(first).toBe(second);
+  expect(first).not.toBe(other);
+  expect(first).toMatch(UUID_V4_RE);
+
+  const pool = new ServicePool(new MemoryTicketStore());
+  const service = cap.service("builds", {
+    mode: "shared-service",
+    revision: "r1",
+    capacity: 1,
+    queue: 1,
+    actions: ["compile"],
+  });
+  const deadline = Date.now() + WAIT_DEADLINE_MS;
+  await pool.acquire("run-1", service, { signal: new AbortController().signal, deadline });
+  const preAborted = new AbortController();
+  preAborted.abort(new Error("already-aborted"));
+  await expect(pool.acquire("run-2", service, { signal: preAborted.signal, deadline })).rejects.toThrow(
+    "already-aborted",
+  );
+  expect(pool.activeRuns("builds")).toEqual(["run-1"]);
 });
 
 function buildAgentTurnCatalogFrame(): PipeStreamV2Frame {

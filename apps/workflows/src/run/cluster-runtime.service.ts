@@ -3,6 +3,7 @@ import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
 import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import {
   capLaunchKey,
+  deterministicUuidV4,
   projectContractReceipt,
   resolveCapabilityAction,
   startupOrder,
@@ -71,7 +72,7 @@ function primaryBindingOf(row: Lifetime, capLives: Readonly<Record<string, Capab
 async function acquireLeaseIfExclusive(
   ctx: ClusterRuntimeContext,
   row: Lifetime,
-  options: { readonly cap: Capability; readonly seat: string; readonly deadline: number },
+  options: { readonly cap: EndpointCapability; readonly seat: string; readonly deadline: number },
 ): Promise<LeaseFenceRecord | undefined> {
   if (options.cap.mode !== "exclusive") {
     return undefined;
@@ -80,11 +81,13 @@ async function acquireLeaseIfExclusive(
   if (existing !== undefined) {
     return existing;
   }
+  const { id, endpoint } = options.cap;
+  const environmentId = deterministicUuidV4([id, endpoint.template.cwd, endpoint.template.id]);
   return await acquireExclusiveLease(ctx.root, {
     seat: options.seat,
     runId: crypto.randomUUID(),
     episodeId: crypto.randomUUID(),
-    environmentId: crypto.randomUUID(),
+    environmentId,
     ttlMs: Math.max(MIN_LEASE_TTL_MS, options.deadline - Date.now()),
     limit: { deadline: options.deadline, signal: ctx.signal },
   });
@@ -193,6 +196,11 @@ async function openClusterCapabilities(
     if (opened.lease !== undefined) {
       leaseBindings[cap.id] = opened.lease;
     }
+    ctx.rows.save({
+      ...row,
+      capLives: { ...capLives },
+      ...(Object.keys(leaseBindings).length > 0 && { leaseBindings: { ...leaseBindings } }),
+    });
     return await openNext(index + 1);
   }
 

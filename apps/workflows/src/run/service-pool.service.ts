@@ -108,6 +108,10 @@ class ServicePool {
     capability: ServiceCapability,
     options: { readonly signal: AbortSignal; readonly deadline: number },
   ): Promise<ServiceLive> {
+    if (options.signal.aborted) {
+      this.release(capability.id, run, capability.capacity);
+      return Promise.reject(options.signal.reason);
+    }
     const key = waiterKey(capability.id, run);
     const waiter = this.waiters.get(key) ?? Promise.withResolvers<ServiceTicketRecord>();
     this.waiters.set(key, waiter);

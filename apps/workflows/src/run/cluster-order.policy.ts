@@ -4,9 +4,25 @@ import type { Receipt, Request } from "./reactions.policy.ts";
 import { digest } from "./values.policy.ts";
 
 const CAP_KEY_LENGTH = 32;
+const UUID_P1_END = 8;
+const UUID_P2_END = 12;
+const UUID_P3_END = 15;
+const UUID_P4_END = 18;
+const UUID_P5_END = 30;
 
 function capLaunchKey(runKey: string, capId: string): string {
   return digest([runKey, capId]).slice(0, CAP_KEY_LENGTH);
+}
+
+/** Deterministic UUIDv4-formatted identifier for shared mutable attempt-lease environments. */
+function deterministicUuidV4(parts: readonly string[]): string {
+  const hex = digest(parts);
+  const p1 = hex.slice(0, UUID_P1_END);
+  const p2 = hex.slice(UUID_P1_END, UUID_P2_END);
+  const p3 = `4${hex.slice(UUID_P2_END, UUID_P3_END)}`;
+  const p4 = `8${hex.slice(UUID_P3_END, UUID_P4_END)}`;
+  const p5 = hex.slice(UUID_P4_END, UUID_P5_END);
+  return `${p1}-${p2}-${p3}-${p4}-${p5}`;
 }
 
 interface ResolvedCapabilityAction {
@@ -144,4 +160,11 @@ function projectContractReceipt(row: Lifetime, request: Request, receipt: Receip
 }
 
 export type { ResolvedCapabilityAction };
-export { capLaunchKey, projectContractReceipt, resolveCapabilityAction, startupOrder, teardownOrder };
+export {
+  capLaunchKey,
+  deterministicUuidV4,
+  projectContractReceipt,
+  resolveCapabilityAction,
+  startupOrder,
+  teardownOrder,
+};

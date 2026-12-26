@@ -2,6 +2,7 @@ import type { SeatdClient } from "@seatd/client/seatd-client";
 import { readSeatInfoResult } from "@seatd/protocol/verb-seat-info";
 import type { Endpoint } from "@seatd/workflow/reactions";
 import { withDaemon } from "./daemon-connection.adapter.ts";
+import { bareActionName } from "./endpoint-evidence.policy.ts";
 import { checkTime, type Limit } from "./endpoint-wait.adapter.ts";
 import type { TerminalLive } from "./lifetime.types.ts";
 import type { Binding, Receipt, Request } from "./reactions.policy.ts";
@@ -19,6 +20,7 @@ interface TerminalSpec {
 
 const SEAT_LENGTH = 16;
 const RECONNECT_POLL_MS = 100;
+const READ_ONLY_TERMINAL_VERBS = new Set<string>(["readScreen", "inspect", "status", "waitExit", "result"]);
 
 function seatNameOf(key: string, capId: string): string {
   const hash = digest([key, capId]).slice(0, SEAT_LENGTH);
@@ -108,6 +110,33 @@ async function openTerminalEndpoint(
   );
 }
 
+async function lookupExitedTerminal(
+  root: string,
+  live: TerminalLive,
+  options: { readonly request: Request; readonly limit: Limit },
+): Promise<Receipt | undefined> {
+  const { request, limit } = options;
+  const seatResult = await withRetryDaemon(root, (client) => client.result({ seat: live.seat }), limit);
+  if (!(seatResult.ok && seatResult.value.state === "exited")) {
+    return undefined;
+  }
+  let exitOutcome = "check.failed";
+  if (seatResult.value.end?.exitCode === 0) {
+    exitOutcome = "check.passed";
+  }
+  return {
+    request,
+    application: `terminal:${live.seat}:exited`,
+    outcome: exitOutcome,
+    fields: {
+      seat: live.seat,
+      state: "exited",
+      ...(seatResult.value.end?.exitCode !== undefined && { exitCode: seatResult.value.end.exitCode }),
+    },
+    ...(request.ticket && { served: request.ticket.revision }),
+  };
+}
+
 function terminalChecker(
   root: string,
   spec: TerminalSpec,
@@ -144,6 +173,9 @@ function terminalChecker(
       }
       const alive = await withRetryDaemon(root, (client) => client.alive(live.seat), limit);
       if (alive.ok && alive.value.isAlive) {
+        if (!READ_ONLY_TERMINAL_VERBS.has(bareActionName(request.action))) {
+          return undefined;
+        }
         const receipt = await withRetryDaemon(
           root,
           (client) => executeTerminalAction(client, live, { request, limit }),
@@ -152,27 +184,11 @@ function terminalChecker(
         receipts.set(request.operation, receipt);
         return receipt;
       }
-      const seatResult = await withRetryDaemon(root, (client) => client.result({ seat: live.seat }), limit);
-      if (seatResult.ok && seatResult.value.state === "exited") {
-        let exitOutcome = "check.failed";
-        if (seatResult.value.end?.exitCode === 0) {
-          exitOutcome = "check.passed";
-        }
-        const receipt: Receipt = {
-          request,
-          application: `terminal:${live.seat}:exited`,
-          outcome: exitOutcome,
-          fields: {
-            seat: live.seat,
-            state: "exited",
-            ...(seatResult.value.end?.exitCode !== undefined && { exitCode: seatResult.value.end.exitCode }),
-          },
-          ...(request.ticket && { served: request.ticket.revision }),
-        };
-        receipts.set(request.operation, receipt);
-        return receipt;
+      const exited = await lookupExitedTerminal(root, live, { request, limit });
+      if (exited !== undefined) {
+        receipts.set(request.operation, exited);
       }
-      return undefined;
+      return exited;
     },
   };
 }

@@ -3,8 +3,9 @@ import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
 import { capLaunchKey, resolveCapabilityAction, teardownOrder } from "./cluster-order.policy.ts";
 import { type ClusterRuntimeContext, clusterChecker } from "./cluster-runtime.service.ts";
 import { retireEndpoint, type Spec } from "./endpoint.adapter.ts";
+import { revokeIsolateScope } from "./isolate-endpoint.adapter.ts";
 import { releaseExclusiveLease } from "./lease-fence.adapter.ts";
-import type { Lifetime, Live } from "./lifetime.types.ts";
+import type { CapabilityLive, Lifetime, Live } from "./lifetime.types.ts";
 import type { Cut, Journal } from "./reactions.policy.ts";
 import type { FinalizerRecord } from "./reactions.types.ts";
 import { observeDaemonStream } from "./stream-observer.adapter.ts";
@@ -95,28 +96,38 @@ async function retireOneCapability(
     return;
   }
   if (cap.endpoint.confinement?.provider === "isolate") {
-    ctx.broker.revokeGrant(capLaunchKey(row.key, cap.id));
+    const scopeKey = capLaunchKey(row.key, cap.id);
+    revokeIsolateScope(scopeKey, ctx.broker);
+    ctx.broker.revokeGrant(scopeKey);
     return;
   }
   if (cap.endpoint.confinement?.provider === "wasm-v1") {
     ctx.broker.revoke(capLaunchKey(row.key, cap.id));
   }
-  if (cap.kind === "terminal") {
-    if (capLive?.kind === "terminal") {
-      await retireTerminalEndpoint(ctx.root, capLive, {
-        cleanupMs: cap.endpoint.cleanupMs,
-        signal: ctx.signal,
-      });
+  let retireFailure: unknown;
+  try {
+    if (cap.kind === "terminal") {
+      if (capLive?.kind === "terminal") {
+        await retireTerminalEndpoint(ctx.root, capLive, {
+          cleanupMs: cap.endpoint.cleanupMs,
+          signal: ctx.signal,
+        });
+      }
+    } else {
+      await retireEndpoint(ctx.root, endpointSpecFor(row, cap), ctx.signal);
     }
-  } else {
-    await retireEndpoint(ctx.root, endpointSpecFor(row, cap), ctx.signal);
+  } catch (error) {
+    retireFailure = error;
   }
   if (lease !== undefined) {
     await releaseExclusiveLease(ctx.root, lease, {
       shouldReset: true,
-      isClean,
+      isClean: isClean && retireFailure === undefined,
       limit: { deadline: Date.now() + cap.endpoint.cleanupMs, signal: ctx.signal },
     });
+  }
+  if (retireFailure !== undefined) {
+    throw retireFailure;
   }
 }
 
@@ -128,37 +139,68 @@ async function retireClusterCapabilities(
 ): Promise<readonly string[]> {
   const ordered = teardownOrder(row.plan.caps ?? [], row.plan.clusters);
   const retiredOrder: string[] = [];
+  let firstError: unknown;
 
   async function retireNext(index: number): Promise<void> {
     const cap = ordered[index];
     if (cap === undefined) {
       return;
     }
-    await retireOneCapability(ctx, row, { cap, isClean: options.isClean });
+    try {
+      await retireOneCapability(ctx, row, { cap, isClean: options.isClean });
+    } catch (error) {
+      firstError ??= error;
+    }
     retiredOrder.push(cap.id);
     return await retireNext(index + 1);
   }
 
   await retireNext(0);
+  if (firstError !== undefined) {
+    throw firstError;
+  }
   return retiredOrder;
 }
 
-/** Immediately revokes any K3 broker grants for a run when a `scope.keyed` epoch advances (`replace-by-key`). */
-function fenceSupersededEpoch(broker: Broker, row: Lifetime, cut: Cut): number {
+function advanceIsolateLive(
+  broker: Broker,
+  row: Lifetime,
+  updatedLives: Record<string, CapabilityLive>,
+  maxEpoch: number,
+): void {
+  for (const cap of row.plan.caps ?? []) {
+    if (cap.kind !== "service" && cap.kind !== "daemon-stream" && cap.endpoint.confinement) {
+      revokeIsolateScope(capLaunchKey(row.key, cap.id), broker);
+      const currentLive = updatedLives[cap.id];
+      if (currentLive?.kind === "isolate") {
+        updatedLives[cap.id] = {
+          ...currentLive,
+          epoch: maxEpoch,
+          binding: { ...currentLive.binding, generation: maxEpoch },
+        };
+      }
+    }
+  }
+}
+
+/** Immediately revokes in-flight K3 broker grants and advances isolate epochs when `scope.keyed` supersedes. */
+function fenceSupersededEpoch(
+  broker: Broker,
+  row: Lifetime,
+  cut: Cut,
+): { readonly epoch: number; readonly capLives: Lifetime["capLives"] } {
   let maxEpoch = row.activeEpoch ?? 1;
   for (const scopeState of Object.values(cut.keyedScopes ?? {})) {
     if (scopeState.epoch > maxEpoch) {
       maxEpoch = scopeState.epoch;
     }
   }
-  if (maxEpoch > (row.activeEpoch ?? 1)) {
-    for (const cap of row.plan.caps ?? []) {
-      if (cap.kind !== "service" && cap.kind !== "daemon-stream" && cap.endpoint.confinement) {
-        broker.revokeGrant(capLaunchKey(row.key, cap.id));
-      }
-    }
+  if (maxEpoch <= (row.activeEpoch ?? 1)) {
+    return { epoch: maxEpoch, capLives: row.capLives };
   }
-  return maxEpoch;
+  const updatedLives: Record<string, CapabilityLive> = { ...(row.capLives ?? {}) };
+  advanceIsolateLive(broker, row, updatedLives, maxEpoch);
+  return { epoch: maxEpoch, capLives: updatedLives };
 }
 
 export { drainClusterFinalizers, fenceSupersededEpoch, pollClusterStreams, retireClusterCapabilities };

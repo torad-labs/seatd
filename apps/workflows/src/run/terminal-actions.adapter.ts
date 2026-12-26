@@ -4,6 +4,7 @@ import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { readLogOutputResult } from "@seatd/protocol/verb-output-log";
 import { readSeatInfoResult } from "@seatd/protocol/verb-seat-info";
 import type { Fields } from "@seatd/workflow/reactions";
+import { canonicalConfinedPath } from "../adapters/host-files/confined-path.adapter.ts";
 import { bareActionName } from "./endpoint-evidence.policy.ts";
 import { checkTime, type Limit } from "./endpoint-wait.adapter.ts";
 import type { TerminalLive } from "./lifetime.types.ts";
@@ -13,30 +14,6 @@ import { digest } from "./values.policy.ts";
 const SCREEN_WAIT_POLL_MS = 50;
 const SCREEN_PREVIEW_LIMIT = 2048;
 const RECEIPT_HASH_LENGTH = 12;
-
-function normalizeSegments(raw: string): string[] {
-  const parts: string[] = [];
-  for (const part of raw.split("/")) {
-    if (part === "..") {
-      parts.pop();
-    } else if (part !== "" && part !== ".") {
-      parts.push(part);
-    }
-  }
-  return parts;
-}
-
-function isConfinedPath(workspace: string, candidate: string): boolean {
-  if (!candidate.startsWith("/") || candidate.includes("\0")) {
-    return false;
-  }
-  const base = normalizeSegments(workspace);
-  const target = normalizeSegments(candidate);
-  if (target.length < base.length) {
-    return false;
-  }
-  return base.every((segment, index) => target[index] === segment);
-}
 
 interface ParsedRequestPayload {
   readonly subject?: string;
@@ -100,9 +77,13 @@ async function runLogOutput(
   args: Readonly<Record<string, unknown>>,
   fields: Record<string, Fields[string]>,
 ): Promise<void> {
-  const path = optionalString(args, "path");
-  if (path !== undefined && !isConfinedPath(live.cwd, path)) {
-    throw new Error(`Terminal logOutput path outside workspace confinement: ${path}`);
+  const rawPath = optionalString(args, "path");
+  let canonicalPath: string | undefined;
+  if (rawPath !== undefined) {
+    canonicalPath = canonicalConfinedPath(live.cwd, rawPath);
+    if (canonicalPath === undefined) {
+      throw new Error(`Terminal logOutput path outside workspace confinement: ${rawPath}`);
+    }
   }
   let maxBytes: number | undefined;
   if (typeof args.maxBytes === "number") {
@@ -111,7 +92,7 @@ async function runLogOutput(
   const reply = await client.call("logOutput", {
     args: {
       seat: live.seat,
-      ...(path !== undefined && { path }),
+      ...(canonicalPath !== undefined && { path: canonicalPath }),
       ...(maxBytes !== undefined && { maxBytes }),
     },
     read: readLogOutputResult,
@@ -267,4 +248,4 @@ async function executeTerminalAction(
   };
 }
 
-export { executeTerminalAction, isConfinedPath };
+export { executeTerminalAction };

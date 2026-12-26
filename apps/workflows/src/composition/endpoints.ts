@@ -78,10 +78,10 @@ async function advanceCluster(
   ctx.host.changed(run);
   const { cut } = ctx.journal.read(run);
   const clusterCtx = clusterContext(ctx, signal);
-  const nextEpoch = fenceSupersededEpoch(ctx.rows.broker, row, cut);
+  const fenced = fenceSupersededEpoch(ctx.rows.broker, row, cut);
   let activeRow = row;
-  if (nextEpoch !== (row.activeEpoch ?? 1)) {
-    activeRow = { ...row, activeEpoch: nextEpoch };
+  if (fenced.epoch !== (row.activeEpoch ?? 1)) {
+    activeRow = { ...row, activeEpoch: fenced.epoch, ...(fenced.capLives && { capLives: fenced.capLives }) };
     ctx.rows.save(activeRow);
   }
   if ((cut.finalizers ?? []).some((entry) => entry.status === "draining")) {
