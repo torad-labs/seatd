@@ -93,7 +93,7 @@ function settle(admission: Admission, before: Cut, { seq, rule }: { seq: number;
   if (!before.receipt || before.rule === undefined) {
     throw new Error("Missing proof");
   }
-  const state = { ...before.state, result: before.event };
+  const state = { ...before.state, result: before.receipt.outcome };
   const proofs = [
     ...(before.proofs ?? []),
     { id: before.rule, cause: before.cause, receipt: before.receipt },
