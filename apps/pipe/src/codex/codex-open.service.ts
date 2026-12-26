@@ -1,5 +1,4 @@
 import type { JsonRecord, ParsedMcpServers, TranscriptStore } from "../acp/acp.types.ts";
-import { bridgeClientInfoOf } from "../acp/acp-client-info.policy.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
 import { systemInitFrame } from "../acp/acp-frames.policy.ts";
 import { gatewayModelsNoteForServer } from "../acp/acp-gateway-models.policy.ts";
@@ -11,21 +10,17 @@ import { createTurnDrawer } from "../acp/acp-turn.service.ts";
 import type { CodexConnection, CodexRoster, CodexState, LiveCodex } from "./codex.types.ts";
 import { tellUntoldQueued } from "./codex-command-lifecycle.service.ts";
 import { forwardSdkToDesktop } from "./codex-events.service.ts";
+import { codexRosterFrom, greetCodex } from "./codex-greeting.service.ts";
 import { drainCodexIncoming } from "./codex-incoming.service.ts";
 import { codexBridgeReshapeOf } from "./codex-mcp-reshape.policy.ts";
 import { codexMcpRowsOf, mcpToOpenOf, wantedMcpOf } from "./codex-mcp-servers.policy.ts";
 import { owedOnOpenOf } from "./codex-owed.policy.ts";
 import type { CodexPlace } from "./codex-permission.policy.ts";
-import {
-  CODEX_DEFAULT_CONTEXT_WINDOW,
-  codexRosterOf,
-  desktopCodexModelOf,
-  upstreamCodexModelOf,
-} from "./codex-protocol.policy.ts";
+import { desktopCodexModelOf, upstreamCodexModelOf } from "./codex-protocol.policy.ts";
 import { answerRestartWaiters, askToRestart, isRestartDue } from "./codex-restart.service.ts";
 import { endCodexToRestart } from "./codex-restart-end.service.ts";
 import { recordUnrecordedStops } from "./codex-stopped.service.ts";
-import { openCodexThread } from "./codex-thread.service.ts";
+import { type EarlierThread, openCodexThread } from "./codex-thread.service.ts";
 
 /*
  * Codex `app-server` startup for `seatd-pipe --codex`, and its restart on the same thread for a change it takes only as
@@ -93,6 +88,7 @@ async function finalizeLiveCodex(
   state.openedMcp = options.openedMcp;
   state.resumeSessionId = sessionId;
   state.resumeThreadId = options.threadId;
+  state.isThreadLeft = false;
   const live: LiveCodex = {
     connection: options.connection,
     threadId: options.threadId,
@@ -172,6 +168,37 @@ function failOpen(state: CodexState, connection: CodexConnection, reason: string
   connection.close();
 }
 
+/**
+ * The thread the session goes on with, and what the session map says it holds. A fork that keeps the whole
+ * conversation copies the thread of the session it began from, so Codex remembers it as its own. One that keeps part
+ * of it, as a rewound session does, has none: Codex is told the kept part as text.
+ */
+async function earlierThreadOf(state: CodexState): Promise<{
+  readonly earlier: EarlierThread | undefined;
+  readonly lastSyncedUuid: string | null | undefined;
+}> {
+  const { launch, sessionMap } = state.deps;
+  const resumeId = state.resumeSessionId ?? launch.resume;
+  if (resumeId === undefined || state.isThreadLeft) {
+    return { earlier: undefined, lastSyncedUuid: undefined };
+  }
+  const own = await sessionMap?.read(resumeId);
+  const threadId = own?.agySessionId ?? state.resumeThreadId;
+  if (threadId !== undefined) {
+    return { earlier: { method: "thread/resume", threadId }, lastSyncedUuid: own?.lastSyncedUuid };
+  }
+  if (launch.fork !== undefined && launch.fork.through === undefined) {
+    const forked = await sessionMap?.read(launch.fork.from);
+    if (forked !== undefined) {
+      return {
+        earlier: { method: "thread/fork", threadId: forked.agySessionId },
+        lastSyncedUuid: forked.lastSyncedUuid,
+      };
+    }
+  }
+  return { earlier: undefined, lastSyncedUuid: undefined };
+}
+
 async function openCodex(state: CodexState): Promise<LiveCodex | undefined> {
   // What this Codex is given: a change made while it opens is not among it, and is owed another restart.
   const openedMcp = mcpToOpenOf(state);
@@ -188,26 +215,13 @@ async function openCodex(state: CodexState): Promise<LiveCodex | undefined> {
   }
   const { connection } = started;
   drainCodexIncoming(state, connection);
-  const hello = await connection.request("initialize", {
-    clientInfo: bridgeClientInfoOf({ hasTitle: true }),
-    // Codex takes its background-terminal requests only from a client that says this; it changes nothing else.
-    capabilities: { experimentalApi: true },
-  });
-  if (hello.kind !== "result") {
+  if (!(await greetCodex(connection))) {
     return failOpen(state, connection, `codex initialize failed: ${connection.lastWords()}`);
   }
-  connection.notify("initialized", {});
   const roster = await codexRosterFrom(connection);
   const upstreamModel = resolveCodexModel(state, roster);
-  const resumeId = state.resumeSessionId ?? state.deps.launch.resume;
-  let mapped: { readonly agySessionId: string; readonly lastSyncedUuid: string | null } | undefined;
-  if (resumeId !== undefined) {
-    mapped = await state.deps.sessionMap?.read(resumeId);
-  }
-  const opened = await openCodexThread(state, connection, {
-    model: upstreamModel,
-    resumeThreadId: mapped?.agySessionId ?? state.resumeThreadId,
-  });
+  const { earlier, lastSyncedUuid } = await earlierThreadOf(state);
+  const opened = await openCodexThread(state, connection, { model: upstreamModel, earlier });
   if (opened.threadId === undefined) {
     return failOpen(state, connection, opened.error ?? "codex returned no thread id");
   }
@@ -217,7 +231,7 @@ async function openCodex(state: CodexState): Promise<LiveCodex | undefined> {
       connection,
       threadId: opened.threadId,
       isResumed: opened.isResumed,
-      lastSyncedUuid: mapped?.lastSyncedUuid,
+      lastSyncedUuid,
       roster,
       place: opened.place,
       openedMcp,
@@ -274,14 +288,6 @@ async function settleCodexRestart(state: CodexState): Promise<void> {
   }
   askToRestart(state);
   answerRestartWaiters(state);
-}
-
-async function codexRosterFrom(connection: CodexConnection): Promise<CodexRoster> {
-  const listed = await connection.request("model/list", {});
-  if (listed.kind === "result") {
-    return codexRosterOf(listed.result);
-  }
-  return { models: [], contextWindow: CODEX_DEFAULT_CONTEXT_WINDOW, current: undefined };
 }
 
 export { ensureLiveCodex, settleCodexRestart };

@@ -5,11 +5,17 @@ import type { CodexConnection, CodexState } from "./codex.types.ts";
 import { wantedMcpOf } from "./codex-mcp-servers.policy.ts";
 import { approvalPolicyOf, type CodexPlace, sandboxModeOf } from "./codex-permission.policy.ts";
 
-/** Resumes the session's thread in the Codex just started, or starts one when there is none it can resume. */
+/** The thread a Codex opens the session on, if any: its own, or the one of the session it forks, which it copies. */
+interface EarlierThread {
+  readonly method: "thread/resume" | "thread/fork";
+  readonly threadId: string;
+}
+
+/** Opens the session on `earlier` in the Codex just started, or starts a thread when there is none it can open. */
 async function openCodexThread(
   state: CodexState,
   connection: CodexConnection,
-  options: { readonly model: string | undefined; readonly resumeThreadId: string | undefined },
+  options: { readonly model: string | undefined; readonly earlier: EarlierThread | undefined },
 ): Promise<{
   readonly threadId: string | undefined;
   readonly isResumed: boolean;
@@ -29,13 +35,11 @@ async function openCodexThread(
     sandbox: place.sandbox,
     ...(developerInstructions !== undefined && { developerInstructions }),
   };
-  if (options.resumeThreadId !== undefined) {
-    const resumed = await connection.request("thread/resume", {
-      ...common,
-      threadId: options.resumeThreadId,
-    });
+  if (options.earlier !== undefined) {
+    const { method, threadId } = options.earlier;
+    const resumed = await connection.request(method, { ...common, threadId });
     if (resumed.kind === "result") {
-      const id = stringField(recordField(resumed.result, "thread"), "id") ?? options.resumeThreadId;
+      const id = stringField(recordField(resumed.result, "thread"), "id") ?? threadId;
       return { threadId: id, isResumed: true, error: undefined, place };
     }
   }
@@ -55,4 +59,5 @@ async function openCodexThread(
   };
 }
 
+export type { EarlierThread };
 export { openCodexThread };

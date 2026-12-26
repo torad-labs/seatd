@@ -154,4 +154,4 @@ function owedOnOpenOf(
   return { handoff, stopped: [...split.stopped], held };
 }
 
-export { owedOnOpenOf, STOPPED_MARK, stoppedMarkMessage };
+export { isPersonMessage, owedOnOpenOf, STOPPED_MARK, stoppedMarkMessage };

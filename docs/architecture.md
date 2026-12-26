@@ -510,7 +510,9 @@ session's folders or servers, no tool allowed, and the transcript told to it as 
 its turn and its transcript are not touched. It runs in a marked folder that goes with it, which the `--sync-agy`
 mirror leaves out. A title is kept only when Desktop asks for that, as a generated one, so a person's title stands
 before it. Desktop's own recaps (`by: "app"`) are refused, since nobody asked for the start and model call each
-costs.
+costs. A Codex session answers both the same way (`codex-aside.service.ts`), with a Codex of its own on a read-only
+thread that Codex does not keep. That Codex reads the person's own Codex settings, their connectors included, and
+whatever it asks is refused.
 
 Desktop offers a request that sits behind a feature only to a program whose initialize answer or
 `system/init` lists that feature in `capabilities`, and it keeps every feature a session's process
@@ -598,17 +600,27 @@ that can be made at once is answered when the new Codex is open, or with why it 
 that a message or the end of Desktop's input overtakes is answered then, as held. The open question
 is withdrawn when Desktop closes its input.
 
-For MCP Apps, a Gemini session advertises page reads and UI metadata in both initializations; a
-Codex session does not. Only a tool listed on the session's active SDK or opted-in HTTP route can
-offer a `ui://` page. Desktop reads it through that same connection, ahead of a message still
-waiting, since the turn that opened the page is running. The bridge observes the original tool
-response before `agy` reduces it to text, in the person's turn and in one `agy` begins on its own, and carries
-the server's own content, structured content, `_meta` and resource links beside the message and in the
-transcript, for the page alone. The message itself stays the text `agy` gave the model. `_meta` keys that
-begin with `claude/` are left out: they are orders to Claude Code that `agy` does not follow, and Desktop
-draws a turn as ended on `claude/endTurn`. `agy`'s call ids and MCP request ids are independent. Identical
-concurrent inputs need a distinguishing result; an ambiguous call stays text-only. No tool is
-run again to draw a page.
+Desktop goes back to an earlier message, or forks a session, by starting another one from it (`--resume` with
+`--fork-session`, and `--resume-session-at` for the last message kept). On `agy` and Codex alike that session begins
+with a copy of the transcript under its own id (`acp-fork.service.ts`), and its agent is told the copy as text; the
+session it came from is not touched. A Codex fork of the whole conversation copies Codex's own thread instead
+(`thread/fork`). A message the transcript does not hold ends the start with an error naming it. A running Codex session
+also takes `rewind_conversation` (`codex-rewind.service.ts`), after the turn that runs: a mark in the transcript says
+where the conversation goes on from, no reader is given what it took back (`acp-transcript-rewind.policy.ts`), and a
+new thread is told the rest. What no longer fits, or a command still running, is answered `rewound: false` with why,
+and Desktop starts the session again instead. Files stay as they are.
+
+For MCP Apps, a Gemini session advertises page reads and UI metadata in both initializations; a Codex session
+does not, and reads a page only when one drawn before the session was switched to Codex is opened again: Codex
+reads it from the server (`codex-mcp-page.service.ts`). On a Gemini session, only a tool listed on the session's
+active SDK or opted-in HTTP route can offer a `ui://` page. Desktop reads it through that same connection, ahead
+of a message still waiting, since the turn that opened the page is running. The bridge observes the original
+tool response before `agy` reduces it to text, in the person's turn and in one `agy` begins on its own, and
+carries the server's own content, structured content, `_meta` and resource links beside the message and in the
+transcript, for the page alone. The message itself stays the text `agy` gave the model. `_meta` keys that begin
+with `claude/` are left out: they are orders to Claude Code that `agy` does not follow, and Desktop draws a turn
+as ended on `claude/endTurn`. `agy`'s call ids and MCP request ids are independent. Identical concurrent inputs
+need a distinguishing result; an ambiguous call stays text-only. No tool is run again to draw a page.
 
 Desktop owns its SDK servers. An explicit session location requires Desktop's approval even in
 bypass mode. Approval is for the exact arguments shown, once. An edited or mismatched reply
@@ -636,7 +648,8 @@ drawn nowhere. The form names the fields that hold a secret, and the journal and
 `[secret]` in place of what such a form is answered, with no digest of it (`action-record.service.ts`). A note beside a choice reaches Codex apart from the choice. When Codex goes on without the answer, or the turn that asked ends, the question is taken
 back and a late answer does nothing. What a subagent asks names it (`agent_id`) and stays open when the session's
 turn ends or is stopped, since the subagent goes on; Codex says when it no longer waits. What a connector asks
-between turns belongs to no turn, and stays open the same way. The session's own
+between turns belongs to no turn, and stays open the same way. So does what one asks while Codex is still opening the
+session's thread, which may wait for the answer; if that Codex ends without opening, the question is taken back. The session's own
 questions, whether to stop a turn and whether to restart Codex, are asked the same way
 (`codex-own-questions.policy.ts`); both can be open at once, and each answer is for the question it names.
 

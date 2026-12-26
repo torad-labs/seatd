@@ -136,6 +136,24 @@ test("an unanswered RPC times out, records the reason, settles ended, and closes
   expect(fixture.errors.some((line) => line.includes('RPC "initialize" timed out'))).toBe(true);
 });
 
+test("a request is not timed out while what Codex asked waits for the person, and is once that is over", async () => {
+  const fixture = openChannel({
+    stdin: { write: (): number => 0, flush: (): number => 0 },
+    requestTimeoutMs: FAST_TIMEOUT_MS,
+  });
+  const stdout = await fixture.stdout;
+  const asked = { jsonrpc: "2.0", id: "ask-1", method: "mcpServer/elicitation/request", params: {} };
+  stdout.enqueue(new TextEncoder().encode(`${JSON.stringify(asked)}\n`));
+  await fixture.connection.incoming()[Symbol.asyncIterator]().next();
+  const opened = fixture.connection.request("thread/start", {});
+  await Bun.sleep(FAST_TIMEOUT_MS * 4);
+  expect(fixture.closeCount()).toBe(0);
+
+  fixture.connection.respond("ask-1", { action: "accept" });
+  expect(await opened).toEqual({ kind: "ended" });
+  expect(fixture.connection.lastWords()).toContain('RPC "thread/start" timed out');
+});
+
 /** Codex's stdout carrying `count` notifications, read into the channel before anyone takes them. */
 async function channelHolding(count: number): Promise<ChannelFixture> {
   const fixture = openChannel({ stdin: { write: (): number => 0, flush: (): number => 0 } });

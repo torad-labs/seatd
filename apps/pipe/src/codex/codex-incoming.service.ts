@@ -12,7 +12,7 @@ import { readIncoming } from "./codex-incoming-order.service.ts";
 import { handleCodexRequest } from "./codex-incoming-request.service.ts";
 import { endNamedTurn, startNamedTurn } from "./codex-incoming-turns.service.ts";
 import { itemShownOf } from "./codex-items.policy.ts";
-import type { LiveLine } from "./codex-live-line.service.ts";
+import type { LiveLine, RequestLine } from "./codex-live-line.service.ts";
 import { loggedNoticeLineOf, type NoticeDecision, noticeDecisionOf } from "./codex-notifications.policy.ts";
 import { endStep, noteStepStarted } from "./codex-stop-step.service.ts";
 import { planToldOf, settingsToldOf } from "./codex-told.policy.ts";
@@ -244,10 +244,19 @@ function dispatchCodexLine(state: CodexLineState, line: LiveLine): Promise<void>
   return HANDLERS(decision.kind)(state, line, decision);
 }
 
+/** A line of a Codex still being started: what it asks is asked, and what it asks no longer is withdrawn. */
+function takeStartingLine(state: CodexLineState, line: RequestLine): void {
+  if (line.id !== undefined) {
+    handleCodexRequest(state, line, line.id);
+  } else if (noticeDecisionOf(line.method).kind === "request-resolved") {
+    retireResolvedAsk(state, line.connection, line.params.requestId);
+  }
+}
+
 function drainCodexIncoming(state: CodexState, connection: CodexConnection): void {
   void (async (): Promise<void> => {
     try {
-      await readIncoming(state, connection, dispatchCodexLine);
+      await readIncoming(state, connection, { dispatch: dispatchCodexLine, takeStarting: takeStartingLine });
     } catch (error: unknown) {
       state.deps.log(`seatd-pipe --codex: incoming stream failed: ${describeError(error)}`);
     }

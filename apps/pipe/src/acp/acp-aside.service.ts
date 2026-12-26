@@ -1,14 +1,10 @@
 import type { AgyConnection, JsonRecord } from "./acp.types.ts";
 import { upstreamModelOf } from "./acp-args.policy.ts";
-import { sideHistoryOf, sideQuestionWords, titleIn, titleWords } from "./acp-aside.policy.ts";
-import { controlError, controlOk } from "./acp-control-frames.policy.ts";
-import { unsupportedReplyOf } from "./acp-desktop-commands.policy.ts";
-import { handoffPromptOf } from "./acp-handoff.policy.ts";
+import { type AsideSession, answerAsideQuestion, answerAsideTitle } from "./acp-aside-answers.service.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import { askedModelOf } from "./acp-open.service.ts";
 import { sessionTranscriptOf } from "./acp-session-commands.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
-import { appendGeneratedTitle } from "./acp-session-title.service.ts";
 import type { AgentAnswer } from "./agy-connection.types.ts";
 
 /*
@@ -16,11 +12,10 @@ import type { AgentAnswer } from "./agy-connection.types.ts";
  * within a conversation, so another `agy` is started for one answer, in a conversation of its own that is told what it
  * needs, and closed once it answered. The session's own `agy`, its turn and its transcript are not touched. It costs
  * one start and one model call an answer, so what the person did not ask for (Desktop's own recaps, `by: "app"`) is
- * not answered this way.
+ * not answered this way (`acp-aside-answers.service.ts`).
  */
 
 const NO_TOOLS = "Answer from what you were told: no tool runs here.";
-const BY_DESKTOP = "app";
 
 /** What `agy` says until its connection closes, but for what it said before a call. It is let run none. */
 async function saidOn(connection: AgyConnection): Promise<string> {
@@ -90,59 +85,25 @@ async function answerAside(state: AcpSessionState, words: string): Promise<strin
   }
 }
 
-async function answerSideQuestion(
-  state: AcpSessionState,
-  requestId: string,
-  request: JsonRecord,
-): Promise<void> {
-  const question = stringField(request, "question");
-  const history = sideHistoryOf(request);
-  if (question === undefined || history === undefined) {
-    state.deps.writeLine(
-      controlError(
-        requestId,
-        "side_question: question must be a string and history an array of {question, response} strings",
-      ),
-    );
-    return;
-  }
-  if (request.by === BY_DESKTOP) {
-    state.deps.writeLine(
-      unsupportedReplyOf(
-        requestId,
-        "side_question is not offered on agy for Desktop's own recaps: each answer starts another agy",
-      ),
-    );
-    return;
-  }
-  const handoff = handoffPromptOf(await sessionTranscriptOf(state).transcript.readExisting());
-  const response = await answerAside(state, sideQuestionWords(question, { handoff, history }));
-  if (!state.isClosed) {
-    state.deps.writeLine(controlOk(requestId, { response }));
-  }
+function asideOf(state: AcpSessionState): AsideSession {
+  return {
+    agent: "agy",
+    answer: (words: string): Promise<string> => answerAside(state, words),
+    transcript: () => sessionTranscriptOf(state),
+    reply: (line: JsonRecord): void => {
+      if (!state.isClosed) {
+        state.deps.writeLine(line);
+      }
+    },
+  };
 }
 
-async function writeGeneratedTitle(
-  state: AcpSessionState,
-  requestId: string,
-  request: JsonRecord,
-): Promise<void> {
-  const description = stringField(request, "description");
-  if (description === undefined) {
-    state.deps.writeLine(controlError(requestId, "generate_session_title: description must be a string"));
-    return;
-  }
-  const title = titleIn(await answerAside(state, titleWords(description)));
-  if (title === undefined) {
-    throw new Error("generate_session_title: agy answered with no title");
-  }
-  if (request.persist === true) {
-    const { sessionId, transcript } = sessionTranscriptOf(state);
-    await appendGeneratedTitle(transcript, { sessionId, title });
-  }
-  if (!state.isClosed) {
-    state.deps.writeLine(controlOk(requestId, { title }));
-  }
+function answerSideQuestion(state: AcpSessionState, requestId: string, request: JsonRecord): Promise<void> {
+  return answerAsideQuestion(asideOf(state), requestId, request);
+}
+
+function writeGeneratedTitle(state: AcpSessionState, requestId: string, request: JsonRecord): Promise<void> {
+  return answerAsideTitle(asideOf(state), requestId, request);
 }
 
 export { answerSideQuestion, writeGeneratedTitle };

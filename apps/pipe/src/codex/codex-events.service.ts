@@ -4,7 +4,7 @@ import { controlCancelRequest, mcpMessageRequest } from "../acp/acp-control-fram
 import { recordField } from "../acp/acp-json.policy.ts";
 import type { SdkCaller } from "../acp/acp-sdk-bridge.types.ts";
 import type { CodexConnection, CodexLineState, CodexState, LiveCodex, PendingMcp } from "./codex.types.ts";
-import { withdrawAsks } from "./codex-asks.service.ts";
+import { withdrawAsks, withdrawAsksOf } from "./codex-asks.service.ts";
 import { endTurnSteps } from "./codex-stop-step.service.ts";
 import { endTurnAsLost } from "./codex-turn-completion.service.ts";
 
@@ -104,11 +104,13 @@ function endWithCodex(state: CodexLineState, live: LiveCodex): void {
 
 /**
  * Lets go of a dead `codex app-server`: fails its running turn, refuses its open approvals and MCP calls,
- * forgets the live thread, and always closes the connection so no child process is leaked.
+ * forgets the live thread, and always closes the connection so no child process is leaked. One that ended while it was
+ * still being started leaves only what it asked.
  */
 function detachDeadCodexSession(state: CodexState, connection: CodexConnection): void {
   try {
     if (state.live?.connection !== connection) {
+      withdrawAsksOf(state, connection);
       return;
     }
     endTurnAsLost(state, "codex app-server exited");

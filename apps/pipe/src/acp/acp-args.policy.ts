@@ -4,6 +4,8 @@ import {
   collectFlagValues,
   lastNonBlank,
   MCP_CONFIG_FLAG,
+  RESUME_AT_FLAG,
+  type SessionSelectors,
   STAND_IN_FLAG,
   selectorsIn,
 } from "./acp-claude-flags.policy.ts";
@@ -93,6 +95,17 @@ function standInVersionOf(args: readonly string[]): string | undefined {
   return versionFromStandIn(lastNonBlank(collectFlagValues(args).get(STAND_IN_FLAG)));
 }
 
+/** The session a launch goes on with, or the one it forks and up to where. */
+function continuedOf(
+  { resume, isFork }: SessionSelectors,
+  through: string | undefined,
+): Pick<ClaudeLaunchArgs, "resume" | "fork"> {
+  if (isFork && resume !== undefined) {
+    return { resume: undefined, fork: { from: resume, through } };
+  }
+  return { resume };
+}
+
 /** Parses the flags Desktop gives `claude` into the fields `seatd-pipe --agy` uses. */
 function parseClaudeArgs(
   args: readonly string[],
@@ -100,11 +113,11 @@ function parseClaudeArgs(
 ): ClaudeLaunchArgs {
   const collected = collectFlagValues(args);
   const standIn = versionFromStandIn(lastNonBlank(collected.get(STAND_IN_FLAG)));
-  const { resume, sessionId } = selectorsIn(collected, args);
+  const selectors = selectorsIn(collected, args);
   return {
     model: lastNonBlank(collected.get("--model")),
-    resume,
-    sessionId,
+    ...continuedOf(selectors, lastNonBlank(collected.get(RESUME_AT_FLAG))),
+    sessionId: selectors.sessionId,
     permissionMode: lastNonBlank(collected.get("--permission-mode")) ?? DEFAULT_PERMISSION_MODE,
     effort: lastNonBlank(collected.get("--effort")),
     addDirs: (collected.get(ADD_DIR_FLAG) ?? []).filter((dir) => dir.trim().length > 0),

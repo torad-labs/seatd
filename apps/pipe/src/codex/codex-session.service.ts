@@ -8,6 +8,7 @@ import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { folderFrom } from "../acp/acp-permission-rule.policy.ts";
 import { messageTextOf } from "../acp/acp-transcript.policy.ts";
 import type { CodexSessionDeps, CodexState, QueuedCodexAction } from "./codex.types.ts";
+import { closeAsides } from "./codex-aside.service.ts";
 import { withdrawAsks, withdrawTurnAsks } from "./codex-asks.service.ts";
 import { tellCodexCommandLifecycle } from "./codex-command-lifecycle.service.ts";
 import { settlePendingMcp } from "./codex-events.service.ts";
@@ -126,6 +127,7 @@ function createCodexState(deps: CodexSessionDeps): CodexState {
     sessionRecord: deps.openSessionRecord(earlySessionId),
     earlySessionId,
     live: undefined,
+    asides: new Set(),
     unusableReason: undefined,
     bridge: undefined,
     mcpServers: { external: [], sdkNames: [], allNames: [], manifests: new Map() },
@@ -140,6 +142,7 @@ function createCodexState(deps: CodexSessionDeps): CodexState {
     permissionFolders: [],
     resumeSessionId: deps.launch.resume,
     resumeThreadId: undefined,
+    isThreadLeft: false,
     hasEmittedSystemInit: false,
     queuedUntold: [],
     hasAnsweredInitialize: false,
@@ -174,6 +177,7 @@ function closeDesktop(state: CodexState): void {
   state.isDesktopInputClosed = true;
   withdrawAsks(state);
   settlePendingMcp(state);
+  closeAsides(state);
 }
 
 function stopOnSignal(state: CodexState): void {

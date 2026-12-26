@@ -26,6 +26,7 @@ import {
   linesOfBytes,
   translatorFilesOf,
 } from "./acp-files.adapter.ts";
+import { forkedLaunchOf } from "./acp-fork.service.ts";
 import { readGatewayModels } from "./acp-gateway-models.adapter.ts";
 import type { GatewayModels } from "./acp-gateway-models.policy.ts";
 import { hookEdgesOf } from "./acp-hook-edges.adapter.ts";
@@ -156,11 +157,12 @@ async function createAcpProcessDeps(options: AcpProcessOptions): Promise<AcpSess
   const { bridge, launch, cwd, agy } = options;
   const files = translatorFilesOf(cwd, { env: Bun.env, agyState: agy });
   const { configDir, sessionsDir, openTranscript } = files;
+  const begun = await forkedLaunchOf(launch, { openTranscript, uuid: () => crypto.randomUUID() });
   return {
     cwd,
     prefix: bridge.prefix,
     ...(bridge.isScheduleOwner === true && { ownedScheduleClock }),
-    launch: { ...launch, mcpConfigs: resolveMcpLaunchInputs(launch.mcpConfigs ?? []) },
+    launch: { ...begun, mcpConfigs: resolveMcpLaunchInputs(launch.mcpConfigs ?? []) },
     pid: process.pid,
     hostSessionId: Bun.env.CLAUDE_CODE_HOST_SESSION_ID,
     now: () => Date.now(),

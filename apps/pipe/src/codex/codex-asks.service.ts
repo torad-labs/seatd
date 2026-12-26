@@ -5,7 +5,7 @@ import { elicitationRequest } from "../acp/acp-elicitation-frames.policy.ts";
 import { stringField } from "../acp/acp-json.policy.ts";
 import type { CodexConnection, CodexLineState, LiveCodex, PendingCodexAsk } from "./codex.types.ts";
 import type { CodexAsk } from "./codex-asks.types.ts";
-import type { LiveLine } from "./codex-live-line.service.ts";
+import type { RequestLine } from "./codex-live-line.service.ts";
 import { unpromptedDecisionOf } from "./codex-permission.policy.ts";
 
 /*
@@ -16,6 +16,9 @@ import { unpromptedDecisionOf } from "./codex-permission.policy.ts";
  * A subagent goes on after the turn that started it, and so does what it asks: only what the turn's own thread asked
  * is withdrawn as the turn ends or is stopped. Codex says when a subagent no longer waits (`serverRequest/resolved`),
  * as it does when that subagent's own turn ends. A connector can also ask between turns, which is no turn's either.
+ *
+ * A connector can ask before Codex has opened the session's thread, which may wait for the answer: that is asked at
+ * once, between turns too, and withdrawn if that Codex ends without opening.
  *
  * The session's own questions (`codex-own-questions.policy.ts`) are asked and answered the same way.
  */
@@ -32,9 +35,13 @@ interface Asker extends Pick<PendingCodexAsk, "request" | "agent" | "isOfTurn" |
  * Puts `ask` to Desktop, and answers the id it is asked by. The turn's own card is drawn in the conversation; any
  * other is not, since the turn's end would close it there while it is still asked.
  */
-function putToPerson(state: CodexLineState, live: LiveCodex, ask: CodexAsk, asker: Asker): string {
+function putToPerson(
+  state: CodexLineState,
+  live: LiveCodex | undefined,
+  ask: CodexAsk,
+  asker: Asker,
+): string {
   const { request, agent, isOfTurn, reply } = asker;
-  const { drawer } = live;
   const questionId = state.deps.uuid();
   const callId = asker.callId ?? questionId;
   const { shown } = ask;
@@ -50,7 +57,8 @@ function putToPerson(state: CodexLineState, live: LiveCodex, ask: CodexAsk, aske
     return questionId;
   }
   let pending: PendingCodexAsk = { request, agent, isOfTurn, ask, toolUseId: callId, reply };
-  if (shown.isDrawnHere && isOfTurn) {
+  if (shown.isDrawnHere && isOfTurn && live !== undefined) {
+    const { drawer } = live;
     pending = {
       ...pending,
       toolUseId: drawer.presentToolCard(callId, shown.card),
@@ -70,8 +78,8 @@ function putToPerson(state: CodexLineState, live: LiveCodex, ask: CodexAsk, aske
  * mode, as Claude Code's own `AskUserQuestion` is. Once Desktop's input has closed nobody can answer, so what still
  * needs the person goes unanswered.
  */
-function askPerson(state: CodexLineState, line: LiveLine, id: JsonValue, ask: CodexAsk): void {
-  const { connection } = line.live;
+function askPerson(state: CodexLineState, line: RequestLine, id: JsonValue, ask: CodexAsk): void {
+  const { connection } = line;
   const decision = unpromptedDecisionOf(state.permissionMode);
   if (ask.accepted !== undefined && decision !== undefined) {
     let reply = ask.unanswered;
@@ -128,6 +136,15 @@ function withdrawAsks(state: CodexLineState): void {
   }
 }
 
+/** The Codex on `connection` ended: nothing it asked is waited for any more. */
+function withdrawAsksOf(state: CodexLineState, connection: CodexConnection): void {
+  for (const [questionId, pending] of [...state.pendingAsks]) {
+    if (pending.request?.connection === connection) {
+      withdrawAsk(state, questionId, pending);
+    }
+  }
+}
+
 /** The turn is over or being stopped: nothing it asked is waited for any more. The turn's end closes its cards. */
 function withdrawTurnAsks(state: CodexLineState): void {
   for (const [questionId, pending] of [...state.pendingAsks]) {
@@ -177,6 +194,7 @@ export {
   retireResolvedAsk,
   settleAsk,
   withdrawAsks,
+  withdrawAsksOf,
   withdrawQuestion,
   withdrawTurnAsks,
 };

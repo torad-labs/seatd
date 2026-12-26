@@ -103,9 +103,11 @@ type CodexClientMethod =
   | "initialize"
   | "thread/start"
   | "thread/resume"
+  | "thread/fork"
   | "thread/read"
   | "config/read"
   | "model/list"
+  | "mcpServer/resource/read"
   | "turn/start"
   | "turn/interrupt"
   | "thread/backgroundTerminals/terminate";
@@ -237,6 +239,8 @@ interface CodexState {
   readonly earlySessionId: string;
   pendingSessionTitle?: UserSessionTitle | undefined;
   live: LiveCodex | undefined;
+  /** The Codexes started to answer one thing each apart from the conversation (`codex-aside.service.ts`). */
+  readonly asides: Set<CodexConnection>;
   unusableReason: string | undefined;
   bridge: SdkBridgeHandle | undefined;
   /** The MCP servers Desktop last gave the session, those switched off included. */
@@ -261,6 +265,8 @@ interface CodexState {
   permissionFolders: readonly string[];
   resumeSessionId: string | undefined;
   resumeThreadId: string | undefined;
+  /** The conversation was rewound: its next Codex opens a new thread, which is told what was kept. */
+  isThreadLeft: boolean;
   hasEmittedSystemInit: boolean;
   hasAnsweredInitialize: boolean;
   currentModel: string;

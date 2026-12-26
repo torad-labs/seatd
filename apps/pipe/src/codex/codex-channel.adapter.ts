@@ -3,6 +3,7 @@ import {
   type CodexChannel,
   type CodexChannelEdges,
   closeCodexChannel,
+  type PendingRequest,
   reportChannelMessage,
   startDrains,
   writeChannelJson,
@@ -11,7 +12,8 @@ import type { CodexAnswer, CodexRpc } from "./codex-connection.types.ts";
 
 /*
  * Stdio JSON-RPC subprocess channel for `seatd-pipe --codex`: bounds every request and adapts requests,
- * notifications and responses to `CodexRpc`.
+ * notifications and responses to `CodexRpc`. While something Codex asked is still open, a request is given its time
+ * again: Codex may answer it only once the person has answered (`thread/start` waits for a connector's question).
  */
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
@@ -26,11 +28,11 @@ function requestChannel(
   const id = channel.nextId;
   channel.nextId += 1;
   const deferred = Promise.withResolvers<CodexAnswer>();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  if (channel.requestTimeoutMs > 0) {
-    timer = setTimeout(() => {
-      const entry = channel.pending.get(id);
-      if (entry === undefined) {
+  const entry: PendingRequest = { deferred, timer: undefined };
+  const giveTime = (): void => {
+    entry.timer = setTimeout(() => {
+      if (channel.openAsks.size > 0) {
+        giveTime();
         return;
       }
       channel.pending.delete(id);
@@ -41,14 +43,15 @@ function requestChannel(
       entry.deferred.resolve({ kind: "ended" });
       closeCodexChannel(channel);
     }, channel.requestTimeoutMs);
-    timer.unref();
+    entry.timer.unref();
+  };
+  if (channel.requestTimeoutMs > 0) {
+    giveTime();
   }
-  channel.pending.set(id, { deferred, timer });
+  channel.pending.set(id, entry);
   if (!writeChannelJson(channel, { jsonrpc: "2.0", id, ...request })) {
     channel.pending.delete(id);
-    if (timer !== undefined) {
-      clearTimeout(timer);
-    }
+    clearTimeout(entry.timer);
     return Promise.resolve({ kind: "ended" });
   }
   return deferred.promise;
@@ -68,14 +71,18 @@ function connectionOfChannel(channel: CodexChannel): CodexRpc {
     },
     notify: (method: string, params: JsonRecord): boolean =>
       writeChannelJson(channel, { jsonrpc: "2.0", method, params }),
-    respond: (id: JsonValue, result: JsonRecord): boolean =>
-      writeChannelJson(channel, { jsonrpc: "2.0", id, result }),
-    refuse: (id: JsonValue, failure: { readonly code: number; readonly message: string }): boolean =>
-      writeChannelJson(channel, {
+    respond: (id: JsonValue, result: JsonRecord): boolean => {
+      channel.openAsks.delete(id);
+      return writeChannelJson(channel, { jsonrpc: "2.0", id, result });
+    },
+    refuse: (id: JsonValue, failure: { readonly code: number; readonly message: string }): boolean => {
+      channel.openAsks.delete(id);
+      return writeChannelJson(channel, {
         jsonrpc: "2.0",
         id,
         error: { code: failure.code, message: failure.message },
-      }),
+      });
+    },
     incoming: (): AsyncIterable<JsonRecord> => ({
       [Symbol.asyncIterator]: (): AsyncIterator<JsonRecord> => ({
         next: (): Promise<IteratorResult<JsonRecord>> => {
@@ -103,6 +110,7 @@ function createCodexChannel(edges: CodexChannelEdges): CodexRpc {
     edges,
     encoder: new TextEncoder(),
     pending: new Map(),
+    openAsks: new Set(),
     queue: [],
     requestTimeoutMs: edges.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
     writeChain: Promise.resolve(),

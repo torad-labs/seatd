@@ -116,23 +116,23 @@ async function startWorkingCodex(): Promise<CodexWorld> {
 
 test("a request Codex does not serve, sent mid-turn, is refused at once and holds nothing behind it", async () => {
   const world = await startWorkingCodex();
-  world.stdin.push(controlLine("title", { subtype: "generate_session_title", description: "parser" }));
+  world.stdin.push(controlLine("plan", { subtype: "get_plan" }));
   world.stdin.push(controlLine("meter", { subtype: "get_context_usage" }));
   world.stdin.push(controlLine("model", { subtype: "set_model", model: "claude-oai--6.2-astra" }));
   world.stdin.push(controlLine("future", { subtype: "future_desktop_control" }));
   world.stdin.push(userLine("u-2", "Next, the lexer"));
   await waitUntil(
     () =>
-      ["title", "meter", "model", "future"].every((id) => findControlReply(world.emitted, id) !== undefined),
+      ["plan", "meter", "model", "future"].every((id) => findControlReply(world.emitted, id) !== undefined),
     "every request answered while Codex works",
   );
 
-  for (const requestId of ["title", "meter", "model", "future"]) {
+  for (const requestId of ["plan", "meter", "model", "future"]) {
     expect(resultsBefore(world, findControlReply(world.emitted, requestId))).toBe(0);
   }
-  const refusal = recordField(findControlReply(world.emitted, "title"), "response");
+  const refusal = recordField(findControlReply(world.emitted, "plan"), "response");
   expect(refusal?.error_code).toBe("unsupported_request");
-  expect(stringField(refusal, "error")).toContain("generate_session_title is not offered on codex");
+  expect(stringField(refusal, "error")).toContain("get_plan is not offered on codex");
   const broken = recordField(findControlReply(world.emitted, "future"), "response");
   expect(broken?.subtype).toBe("error");
   expect(broken?.error_code).toBeUndefined();

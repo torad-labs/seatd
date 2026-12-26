@@ -28,7 +28,7 @@ interface CodexChannelEdges {
 
 interface PendingRequest {
   readonly deferred: PromiseWithResolvers<CodexAnswer>;
-  readonly timer: ReturnType<typeof setTimeout> | undefined;
+  timer: ReturnType<typeof setTimeout> | undefined;
 }
 
 const STDERR_TAIL_LIMIT = 4096;
@@ -69,6 +69,8 @@ interface CodexChannel {
   readonly edges: CodexChannelEdges;
   readonly encoder: TextEncoder;
   readonly pending: Map<number, PendingRequest>;
+  /** The ids of Codex's own requests that nobody has answered yet, nor Codex said are resolved. */
+  readonly openAsks: Set<unknown>;
   readonly queue: JsonRecord[];
   readonly requestTimeoutMs: number;
   writeChain: Promise<void>;
@@ -202,6 +204,11 @@ function handleCodexLine(channel: CodexChannel, line: string): void {
     resolvePendingResponse(channel, id, parsed);
     return;
   }
+  if (parsed.method === "serverRequest/resolved") {
+    channel.openAsks.delete(recordField(parsed, "params")?.requestId);
+  } else if (parsed.id !== undefined) {
+    channel.openAsks.add(parsed.id);
+  }
   if (channel.waiter !== undefined) {
     const target = channel.waiter;
     channel.waiter = undefined;
@@ -251,5 +258,5 @@ function startDrains(channel: CodexChannel): void {
   });
 }
 
-export type { CodexChannel, CodexChannelEdges };
+export type { CodexChannel, CodexChannelEdges, PendingRequest };
 export { closeCodexChannel, isClosedPipeError, reportChannelMessage, startDrains, writeChannelJson };
