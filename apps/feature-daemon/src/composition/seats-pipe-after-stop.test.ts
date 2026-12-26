@@ -1,13 +1,14 @@
 import { expect, test } from "bun:test";
 import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { REFUSAL_REASON } from "@seatd/protocol/error-codes";
+import type { PipeSpawnArguments } from "@seatd/protocol/verb-pipe-seat";
+import { readPipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import { createFirstLaunchBypass } from "#features/seats/first-launch-bypass.service.ts";
 import { pipeVerbs } from "#features/seats/seat-pipe-verbs.handler.ts";
-import type { ScopeName } from "#kernel/scope-name.ts";
 import { SEAT, settle, started } from "./_pipe-seat-world.ts";
 import { createSeatWorld, type SeatWorld, until } from "./_seat-world.ts";
 import { runStopRetries } from "./_seats-fixtures.ts";
-import { betweenPrograms, NEXT_PID } from "./_switching-pipe-world.ts";
+import { BACK_PID, betweenPrograms, NEXT_PID } from "./_switching-pipe-world.ts";
 
 /*
  * A pipe seat asked for right after the one of its name was stopped, which has not been seen to end: the launcher is
@@ -24,7 +25,7 @@ type PipeAnswer = ReturnType<ReturnType<typeof pipeVerbs>["pipeSpawn"]["run"]>;
 function asks(
   world: SeatWorld,
   options: {
-    readonly adopt?: { readonly pid: number; readonly scope: ScopeName; readonly token: string };
+    readonly adopt?: PipeSpawnArguments["adopt"];
     readonly connectionLost?: AbortSignal;
   } = {},
 ): PipeAnswer {
@@ -50,6 +51,19 @@ async function refusalOf(answer: PipeAnswer): Promise<string> {
     throw new Error("the launcher got a plan");
   }
   return answered.failure.reason;
+}
+
+/** The token of the plan a launcher's ask was answered with. */
+async function tokenOf(answer: PipeAnswer): Promise<string> {
+  const answered = await answer;
+  if (answered.kind !== "reply") {
+    throw new Error("the launcher was refused");
+  }
+  const plan = readPipeSpawnResult(answered.result);
+  if (!plan.ok) {
+    throw new Error("the answer is no plan");
+  }
+  return plan.value.token;
 }
 
 test("a pipe seat asked for right after a stop gets its plan once the stopped one has ended", async () => {
@@ -138,4 +152,40 @@ test("a launcher that registers its next program for a killed seat is answered a
   expect(world.clock.now()).toBe(startedAt);
   await settle();
   expect(seat.isRunning(NEXT_PID)).toBe(false);
+});
+
+test("a launcher that registers again for a killed seat leaves the launch that waits for its name a conversation of its own", async () => {
+  for (const isConnected of [false, true]) {
+    const seat = await betweenPrograms({ isConnected });
+    const { world, pipe } = seat;
+    const { inputs } = world.seats.pipes;
+    await world.seats.kill(SEAT);
+    const waiting = asks(world);
+    await settle();
+    world.scopes.seedSurvivor(pipe.scope);
+    world.pids.run(NEXT_PID);
+    // It switched its program twice with no seatd, and cleared the conversation in between.
+    const adopt = {
+      pid: NEXT_PID,
+      scope: pipe.scope,
+      token: pipe.plan.token,
+      replacement: 2,
+      conversationSince: 1,
+    };
+    expect(await refusalOf(asks(world, { adopt }))).toContain(REFUSAL_REASON.seatKilled);
+    await settle();
+    expect(seat.isRunning(NEXT_PID)).toBe(false);
+    world.clock.advance(LOOKED_AT_WITHIN_MS);
+
+    const token = await tokenOf(waiting);
+    expect(token).not.toBe(pipe.plan.token);
+    world.pids.run(BACK_PID);
+    world.seats.pipes.report(SEAT, { token, event: { kind: "started", pid: BACK_PID } });
+    await until(() => inputs.sessionOf(SEAT) !== undefined);
+    expect(inputs.targetSnapshot(SEAT)).toEqual({ target: undefined, generation: 0, isPending: false });
+    const target = { childId: "child-new" };
+    const asked = inputs.take(SEAT, { token, written: undefined, ...target, replacement: 0 });
+    inputs.offer(SEAT, "{}", { session: inputs.sessionOf(SEAT), target }).catch(reportError);
+    expect(await asked).toMatchObject({ ok: true, value: { line: "{}" } });
+  }
 });

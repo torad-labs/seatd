@@ -170,7 +170,7 @@ function payOnInitialize(state: SwitchState, line: string): (() => void) | undef
 
 /** What seatd's sender is told of a line handed back while a clear waits. */
 const CLEAR_RUNS_FIRST: string =
-  "a /clear typed in the session runs first, once its running turn ends, and this would have gone to the conversation it clears; nothing of it was written";
+  "a /clear typed in the session runs first, once what the session is running has ended, and this would have gone to the conversation it clears; nothing of it was written";
 
 export type { ClearEnding, ClearHooks };
 export { decideTypedClear, payOnInitialize };
