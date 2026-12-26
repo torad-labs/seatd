@@ -10,9 +10,7 @@ import { requireFit } from "../control/workflow-frames.policy.ts";
 import { programWakes } from "../run/program-wakes.service.ts";
 import { endpoints } from "./endpoints.ts";
 import { Groups } from "./groups.ts";
-import { type Command, execute } from "./programs.ts";
-
-const IDENTIFIER = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}$/u;
+import { type Command, execute, IDENTIFIER } from "./programs.ts";
 
 function parse(payload: JsonObject): Command {
   const { action, id } = payload;
@@ -21,6 +19,13 @@ function parse(payload: JsonObject): Command {
   }
   if (typeof id !== "string" || !IDENTIFIER.test(id)) {
     throw new Error("invalid run id");
+  }
+  return selected(payload, id);
+}
+function selected(payload: JsonObject, id: string): Command {
+  const { action } = payload;
+  if (action === "abandon" && typeof payload.slotId === "string" && typeof payload.originalRun === "string") {
+    return { action, id, slotId: payload.slotId, originalRun: payload.originalRun };
   }
   if (action === "batch" && isJsonObjectValue(payload.objective)) {
     const plan = verifyReactions(payload.plan, JSON.parse(JSON.stringify(payload.objective)));

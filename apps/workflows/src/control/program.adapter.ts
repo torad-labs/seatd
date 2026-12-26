@@ -85,12 +85,33 @@ async function local(words: string[], options: Options): Promise<unknown> {
   return replay({ ...history, admission: { ...history.admission, plan, objective } });
 }
 
+async function proof(argument: string | undefined): Promise<Receipt> {
+  const receipt: Receipt | null = await Bun.file(required(argument)).json();
+  if (
+    !receipt ||
+    typeof receipt !== "object" ||
+    !validOutput({ operation: "string" }, receipt.request) ||
+    typeof receipt.application !== "string" ||
+    typeof receipt.outcome !== "string"
+  ) {
+    throw new Error("Expected application receipt with its original operation");
+  }
+  return receipt;
+}
+
 async function command(words: string[]): Promise<Command> {
-  const [action, id, argument] = words;
+  const [action, id, argument, run] = words;
   if (action === "init" || action === "list" || action === "inventory") {
     return { action, id: "" };
   }
   const base = { action: required(action), id: required(id) };
+  if (action === "abandon") {
+    const arity = 4;
+    if (words.length !== arity) {
+      throw new Error("Expected abandon ID SLOT RUN");
+    }
+    return { ...base, slotId: required(argument), originalRun: required(run) };
+  }
   if (action === "withdraw") {
     return { ...base, slotId: required(argument) };
   }
@@ -101,16 +122,7 @@ async function command(words: string[]): Promise<Command> {
     return { ...base, projection: await json(argument) };
   }
   if (action === "answer" || (action === "recover" && argument !== undefined)) {
-    const receipt: Receipt | null = await Bun.file(required(argument)).json();
-    if (
-      !receipt ||
-      typeof receipt !== "object" ||
-      !validOutput({ operation: "string" }, receipt.request) ||
-      typeof receipt.application !== "string" ||
-      typeof receipt.outcome !== "string"
-    ) {
-      throw new Error("Expected application receipt with its original operation");
-    }
+    const receipt = await proof(argument);
     return { ...base, receipt };
   }
   if (action === "observe") {

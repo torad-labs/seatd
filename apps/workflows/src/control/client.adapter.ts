@@ -15,7 +15,7 @@ import { exchange } from "./socket.adapter.ts";
 import { requireFit } from "./workflow-frames.policy.ts";
 
 const USAGE =
-  "seatd workflow build FILE [-o PLAN] | check PLAN | test PLAN [CASE] | replay PLAN CASE [EDITED] | run PLAN [--id ID] | list | show ID | case-event ID CURSOR | resolve ID CASE ANSWER_JSON | steer ID EFFECT TEXT | cancel ID | migrate ID PLAN --from DIGEST | build/check/test/replay --spec FILE | batch PLAN WORK --spec FILE --id ID --root DIR | withdraw ID ITEM | cursors ID | project ID FILE | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
+  "seatd workflow build FILE [-o PLAN] | check PLAN | test PLAN [CASE] | replay PLAN CASE [EDITED] | run PLAN [--id ID] | list | show ID | case-event ID CURSOR | resolve ID CASE ANSWER_JSON | steer ID EFFECT TEXT | cancel ID | migrate ID PLAN --from DIGEST | build/check/test/replay --spec FILE | batch PLAN WORK --spec FILE --id ID --root DIR | withdraw ID SLOT | abandon ID SLOT RUN | cursors ID [--slot SLOT] | project ID FILE [--slot SLOT] | observe ID FACT [--slot SLOT] | show ID --slot SLOT | replay ID [--slot SLOT] | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
 
 function flag(args: string[], key: string): string | undefined {
   const matches = (word: string): boolean => word === key || word.startsWith(`${key}=`);
@@ -177,19 +177,18 @@ function served(words: string[], spec: string | undefined): boolean {
   const [action = ""] = words;
   return (
     (action === "run" && spec !== undefined) ||
-    [
-      "batch",
-      "withdraw",
-      "cursors",
-      "project",
-      "answer",
-      "recover",
-      "observe",
-      "archive",
-      "inventory",
-    ].includes(action) ||
+    ["batch", "withdraw", "abandon", "cursors", "project"].includes(action) ||
+    ["answer", "recover", "observe", "archive", "inventory"].includes(action) ||
     (action === "replay" && words.length === 2)
   );
+}
+
+function selectSlot(words: string[], spec: string | undefined): void {
+  const [action = ""] = words;
+  const arity: Record<string, number> = { observe: 3, project: 3, cursors: 2, show: 2, replay: 2 };
+  if (spec !== undefined || arity[action] !== words.length) {
+    throw new Error(USAGE);
+  }
 }
 
 async function client(argv: readonly string[]): Promise<unknown> {
@@ -201,6 +200,7 @@ async function client(argv: readonly string[]): Promise<unknown> {
   const from = flag(args, "--from");
   const programRoot = flag(args, "--program-root");
   const spec = flag(args, "--spec");
+  const slotId = flag(args, "--slot");
   const words = args.filter((word) => word !== "--json");
   const [action] = words;
   if (action === undefined || action === "--help" || action === "-h") {
@@ -209,8 +209,11 @@ async function client(argv: readonly string[]): Promise<unknown> {
   if (words.some((word) => word.startsWith("--"))) {
     throw new Error("unrecognized workflow option");
   }
-  if (programRoot !== undefined || spec !== undefined || served(words, spec)) {
-    return await routeProgram(words, { role, path, programRoot, spec, id, output });
+  if (slotId !== undefined) {
+    selectSlot(words, spec);
+  }
+  if (slotId !== undefined || programRoot !== undefined || spec !== undefined || served(words, spec)) {
+    return await routeProgram(words, { role, path, programRoot, spec, id, output, slotId });
   }
   if (["build", "check", "test", "replay"].includes(action)) {
     return local(words, output);
@@ -218,6 +221,7 @@ async function client(argv: readonly string[]): Promise<unknown> {
   return await remote(words, { id, output, from, path, role });
 }
 interface Route {
+  slotId: string | undefined;
   role: string | undefined;
   path: string | undefined;
   programRoot: string | undefined;
@@ -226,11 +230,14 @@ interface Route {
   output: string | undefined;
 }
 async function routeProgram(words: string[], options: Route): Promise<unknown> {
-  const { role, path, programRoot: root, spec, id, output } = options;
+  const { role, path, programRoot: root, spec, id, output, slotId } = options;
   if (role !== undefined || (root !== undefined && path !== undefined)) {
     throw new Error("Use one program root without role credentials");
   }
-  if (root === undefined && served(words, spec)) {
+  if (slotId !== undefined && root !== undefined) {
+    throw new Error("Use --root for batch slots");
+  }
+  if (root === undefined && (slotId !== undefined || served(words, spec))) {
     if (path === undefined) {
       throw new Error("Expected --root for the workflow service");
     }
@@ -239,7 +246,7 @@ async function routeProgram(words: string[], options: Route): Promise<unknown> {
       spec,
       id,
       output,
-      send: (command: Command) => sendProgram(path, command),
+      send: (command: Command) => sendProgram(path, { ...command, ...(slotId !== undefined && { slotId }) }),
     });
   }
   return await programClient(words, { root, spec, id, output });

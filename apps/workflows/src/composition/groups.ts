@@ -118,14 +118,11 @@ class Groups {
         return;
       }
       const row = this.leases.read(run);
-      if (!row) {
+      if (!row || state === "withdrawing" || row.cancelled) {
         throw error;
       }
-      if (!(row.settled || row.cancelled)) {
-        await this.controller.submit({ action: "cancel", id: run });
-      }
-      this.signal.throwIfAborted();
-      this.queue.finish(run, { disposition: "uncertain", isQuarantined: true });
+      // A disputed application must remain charged even if retirement outlives this writer.
+      this.queue.dispute(run);
       return;
     }
     if (this.signal.aborted || this.busy.get(run) !== state) {
@@ -134,7 +131,7 @@ class Groups {
     this.finish(slot);
   }
 
-  private finish({ run, state }: Slot): void {
+  private finish({ run, state, disposition: prior }: Slot): void {
     const lifetime = this.leases.read(run);
     if (lifetime && !lifetime.settled) {
       this.park(run, lifetime.started + lifetime.plan.objective.timeoutMs);
@@ -146,6 +143,9 @@ class Groups {
     } else if (state === "active") {
       disposition = "expired";
     }
+    if (prior === "uncertain") {
+      disposition = "uncertain";
+    }
     this.queue.finish(run, { disposition, isQuarantined: disposition === "uncertain" });
   }
 
@@ -156,6 +156,9 @@ class Groups {
 
   private inspect(group: BatchRecord, command: Command): Promise<unknown> {
     if (command.slotId === undefined) {
+      if (command.action !== "show" && command.action !== "replay") {
+        throw new Error("Select the batch slot");
+      }
       return Promise.resolve(this.view(group));
     }
     const slot = group.slots.find((s) => s.id === command.slotId);
@@ -199,6 +202,20 @@ class Groups {
     this.queue.admit(id, plan, batch);
   }
 
+  private abandon(group: BatchRecord, command: Command): Promise<unknown> {
+    const slot = group.slots.find((s) => s.id === command.slotId);
+    if (
+      slot?.state !== "quarantined" ||
+      slot.run !== command.originalRun ||
+      !this.leases.read(slot.run)?.settled
+    ) {
+      throw new Error("Expected the original quarantined run and verified endpoint retirement");
+    }
+    this.queue.finish(slot.run, { disposition: "uncertain", isQuarantined: false });
+    this.pump();
+    return Promise.resolve(this.queue.events(group.id));
+  }
+
   submit(command: Command): Promise<unknown> | undefined {
     const { action, id } = command;
     if (action === "batch") {
@@ -210,6 +227,9 @@ class Groups {
         throw new Error("Unknown batch");
       }
       return;
+    }
+    if (action === "abandon") {
+      return this.abandon(group, command);
     }
     if (["show", "replay", "observe", "project", "cursors"].includes(action)) {
       return this.inspect(group, command);

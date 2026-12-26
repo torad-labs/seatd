@@ -183,6 +183,13 @@ class Batches {
     this.db.run(withdraw, [id, itemId ?? null, itemId ?? null]);
   }
 
+  dispute(run: string): void {
+    this.db.run(
+      "UPDATE batch_items SET state='withdrawing', disposition='uncertain' WHERE run=? AND state='active'",
+      [run],
+    );
+  }
+
   finish(run: string, result: { disposition: string; isQuarantined: boolean }): void {
     const hold = Number(result.isQuarantined);
     this.db.run(complete, [result.disposition, hold, run, hold]);

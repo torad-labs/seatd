@@ -1402,5 +1402,8 @@ projection checkpoints. A blocked source cannot hide an eligible predecessor on 
 | Queued | Withdraw | Cancelled without a launch |
 | Active | Withdraw | Withdrawing, still charged |
 | Active or withdrawing | Verified retirement | Settled or cancelled |
-| Active or withdrawing | Missing or conflicting proof | Quarantined, still charged |
+| Active | Conflicting proof | Withdrawing, with the dispute recorded before cleanup |
+| Withdrawing | Retirement fails | Remain charged until recovery |
+| Active or withdrawing | Uncertain result after retirement | Quarantined, still charged |
+| Quarantined | Host abandons the exact retired run | Release capacity without a verdict |
 | Settled or cancelled | Delayed completion | Unchanged |

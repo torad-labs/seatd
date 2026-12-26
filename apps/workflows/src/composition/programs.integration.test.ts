@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+import type { ReactionPlan } from "@seatd/workflow/reactions";
 import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
+import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { client } from "../control/client.adapter.ts";
 import { running } from "../run/_fixtures.ts";
@@ -181,4 +183,29 @@ test("a history larger than its plan still replays against the original plan", a
   const history = await client(["test", ...plan, fixture]);
   await Bun.write(trace, JSON.stringify(history));
   expect(await client(["replay", ...plan, trace])).toMatchObject({ disposition: "success" });
+});
+
+test("offline runs cannot claim a batch, an internal item run or an invalid host ID", async () => {
+  using dir = replayDirectory();
+  const plan = await build(dir.path);
+  const root = ["--program-root", dir.path];
+  await client(["init", ...root]);
+  {
+    using store = new WorkflowStore(`${dir.path}/workflows.sqlite`);
+    const compiled: ReactionPlan = await Bun.file(`${dir.path}/compiled.json`).json();
+    new Batches(store).admit("lot", compiled, {
+      version: 1,
+      capacity: 1,
+      maxActions: 3,
+      slots: [{ id: "one", subject: "blue" }],
+    });
+  }
+  const start = ["run", ...plan, "blue", ...root, "--id"];
+  const tooLong = 102;
+  for (const id of ["batch:private", ".hidden", "a".repeat(tooLong)]) {
+    await expect(client([...start, id])).rejects.toThrow("invalid run id");
+  }
+  await expect(client([...start, "lot"])).rejects.toThrow("belongs to a batch");
+  expect(await client(["list", ...root])).toEqual([]);
+  expect(await client([...start, "1.other-lot"])).toHaveProperty("dispatch");
 });

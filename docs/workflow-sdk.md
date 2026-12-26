@@ -614,3 +614,10 @@ one-based `sequence` per producer generation. Retry the same bytes after pressur
 a sequence gap is not an acknowledgement. Read cursors, then send project with
 `projection: {consumer, through}` to advance that reader through a committed revision.
 Neither operation dispatches work.
+
+Use `--slot SLOT` with show, replay, observe, project or cursors to select a batch member.
+An interrupted retirement remains charged. Recover the batch to finish cleanup, or restart
+its program host. If the proof is still disputed after retirement, the host may explicitly
+abandon the result with `seatd workflow --root DIR abandon ID SLOT RUN`. Use the original
+member run from show. This frees capacity only after verified retirement, preserves the
+uncertain disposition and issues no replacement request.

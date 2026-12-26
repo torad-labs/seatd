@@ -1,5 +1,6 @@
 import type { Batch, ReactionPlan, Ticket } from "@seatd/workflow/reactions";
 import { verifyRoot } from "../adapters/host-files/workflow-files.adapter.ts";
+import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { fenced, historical, inventory } from "../adapters/sqlite/drain.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
@@ -10,11 +11,14 @@ import { type History, type Receipt, replay } from "../run/reactions.policy.ts";
 import { copyForDrain } from "./drain.ts";
 import { acquire } from "./platform.ts";
 
+const IDENTIFIER = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}$/u;
+
 type Journal = ReturnType<typeof reactions>;
 interface Command {
   batch?: Batch;
   ticket?: Ticket;
   slotId?: string;
+  originalRun?: string;
   projection?: { consumer: string; through: number };
   action: string;
   id: string;
@@ -39,6 +43,12 @@ function begin(store: WorkflowStore, journal: Journal, command: Command): void {
   const { id, plan, subject } = command;
   if (!plan || subject === undefined || !id) {
     throw new Error("Expected a plan, subject and run ID");
+  }
+  if (!IDENTIFIER.test(id)) {
+    throw new Error("invalid run id");
+  }
+  if (new Batches(store).read(id)) {
+    throw new Error("Run ID belongs to a batch");
   }
   if (store.isRemoved(id) || store.list().some((row) => row.id === id)) {
     throw new Error("Run ID belongs to historical evidence");
@@ -161,4 +171,4 @@ async function simulateProgram(plan: ReactionPlan, fixture: Fixture): Promise<Hi
 }
 
 export type { Command };
-export { execute, programs, simulateProgram };
+export { execute, IDENTIFIER, programs, simulateProgram };
