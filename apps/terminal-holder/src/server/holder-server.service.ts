@@ -1,25 +1,19 @@
 import {
   type EncodedFrame,
   encodeHolderMessage,
-  encodeRefused,
   encodeStopping,
   encodeSuperseded,
   encodeWelcome,
 } from "@seatd/holder-protocol/holder-encoders";
 import type { RawFrame } from "@seatd/holder-protocol/holder-frames";
-import type { HelloMessage } from "@seatd/holder-protocol/holder-messages.types";
 import {
-  EXACT_STOP_CAPABILITY,
   FRAME_KIND_BYTES,
   FRAME_LENGTH_BYTES,
-  OUTPUT_GAP_CAPABILITY,
   TERMINAL_ID_BYTES,
-  TERMINAL_WAIT_CAPABILITY,
 } from "@seatd/holder-protocol/holder-protocol";
-import { readControllerFrame } from "@seatd/holder-protocol/holder-readers";
 import { dispatchControllerFrame } from "./controller-dispatch.service.ts";
+import { greetController } from "./controller-greeting.service.ts";
 import { handOverFrames } from "./hand-over.policy.ts";
-import { helloRefusal, isNegotiated } from "./hello.policy.ts";
 import {
   createHolderConnection,
   encodeFrames,
@@ -157,32 +151,33 @@ function _takeControl(state: ServerState, connection: HolderConnection): void {
   });
 }
 
-function _greet(state: ServerState, connection: HolderConnection, frame: RawFrame): void {
-  const read = readControllerFrame(frame);
-  if (!read.ok || read.value?.kind !== "hello") {
-    _drop(state, connection, "its first frame was not hello");
-    return;
-  }
-  _stopHelloTimer(state, connection);
-  const hello: HelloMessage = read.value;
-  const terms = { offered: hello.capabilities, advertised: state.deps.capabilities };
-  connection.canReportGap = isNegotiated(terms, OUTPUT_GAP_CAPABILITY);
-  connection.canObserveWait = isNegotiated(terms, TERMINAL_WAIT_CAPABILITY);
-  connection.canStopExact = isNegotiated(terms, EXACT_STOP_CAPABILITY);
-  const refusal = helloRefusal({ token: state.deps.token, protocol: state.deps.protocol }, hello);
-  if (refusal !== undefined) {
-    state.deps.logger.warn("a controller was refused", { connection: connection.serial, reason: refusal });
-    _retire(state, connection);
-    sendEncodedFrame(connection, encodeRefused({ reason: refusal }));
-    connection.queue.finish();
-    return;
-  }
-  _takeControl(state, connection);
-}
-
 function _frameArrived(state: ServerState, connection: HolderConnection, frame: RawFrame): void {
+  const { control } = connection.transport;
+  if (control !== undefined && connection.isChallenged === true) {
+    const status = control.check(frame);
+    if (status === "invalid") {
+      _drop(state, connection, "the controller proof failed");
+      return;
+    }
+    if (status === "pending") {
+      return;
+    }
+    if (status === "confirmed") {
+      _stopHelloTimer(state, connection);
+      _takeControl(state, connection);
+      return;
+    }
+  }
   if (connection.phase === "greeting") {
-    _greet(state, connection, frame);
+    greetController(connection, frame, {
+      deps: state.deps,
+      drop: (reason: string): void => _drop(state, connection, reason),
+      retire: (): void => _retire(state, connection),
+      accept: (): void => {
+        _stopHelloTimer(state, connection);
+        _takeControl(state, connection);
+      },
+    });
   } else if (connection.phase === "controlling") {
     dispatchControllerFrame(
       {

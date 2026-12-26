@@ -1,4 +1,11 @@
-import { MAX_HOLDER_FRAME_BYTES } from "@seatd/holder-protocol/holder-protocol";
+import {
+  FRAME_KIND_BYTES,
+  FRAME_LENGTH_BYTES,
+  MAX_HOLDER_FRAME_BYTES,
+} from "@seatd/holder-protocol/holder-protocol";
+
+import { CONTROL_TAG_BYTES } from "@seatd/host/control-channel";
+import type { Logger } from "#kernel/logger.port.ts";
 
 /*
  * How much may wait for a holder's socket (20-terminal-holder.md section 4), so a holder that is not reading holds up
@@ -39,4 +46,30 @@ function isOverLimit(
   return unsentBytes > 0 && projected > MAX_UNSENT_BYTES;
 }
 
-export { type Admission, isOverLimit, MAX_UNSENT_BYTES };
+interface Backlog {
+  readonly logger: Logger;
+  readonly unsent: readonly Uint8Array[];
+  readonly unsentBytes: number;
+  isBacklogWarned: boolean;
+}
+function warnBacklog(session: Backlog, byteLength: number): void {
+  if (session.isBacklogWarned) {
+    return;
+  }
+  session.isBacklogWarned = true;
+  session.logger.warn("the terminal holder is not taking frames: new input is refused until it reads", {
+    queuedFrames: session.unsent.length,
+    queuedBytes: session.unsentBytes,
+    refusedBytes: byteLength,
+    limit: MAX_UNSENT_BYTES,
+  });
+}
+
+function proofLength(session: { readonly controller?: unknown }): number {
+  if (session.controller === undefined) {
+    return 0;
+  }
+  return CONTROL_TAG_BYTES + FRAME_KIND_BYTES + FRAME_LENGTH_BYTES;
+}
+
+export { type Admission, isOverLimit, MAX_UNSENT_BYTES, proofLength, warnBacklog };

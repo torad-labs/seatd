@@ -1,3 +1,5 @@
+import { darwinPeerInspector } from "@seatd/host/darwin/socket-peer.adapter";
+import { linuxPeerInspector } from "@seatd/host/linux/socket-peer.adapter";
 import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import { createInboxFolder } from "#adapters/host-files/inbox-folder.adapter.ts";
 import { createPidControl } from "#adapters/process-signals/pid-control.adapter.ts";
@@ -13,6 +15,8 @@ import { isLeaderThere } from "#features/seats/seat-pipe-leader.service.ts";
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { err, ok } from "#kernel/result.ts";
 import { parseSeatName, SEAT_NAME_MAX_BYTES, type SeatName, seatNameByteLength } from "#kernel/seat-name.ts";
+import { senderPeer } from "#server/launch-lineage.service.ts";
+import type { Transport } from "#server/socket-listener.port.ts";
 import type { DaemonSlot, RootBase } from "./daemon-base.ts";
 import { isDaemonReady } from "./daemon-base.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
@@ -122,15 +126,25 @@ function inboxSeatsOf(deps: InboxWiringDeps): InboxSeats {
   };
 }
 
-function defaultInboxListener(): InboxListener {
-  const listener = createUnixSocketListener();
+function defaultInboxListener(base: RootBase): InboxListener {
+  const { facts, platform, machine } = base.host;
+  const control = { facts, bindings: base.storage.launchers, ids: base.ids, boot: machine.bootId() ?? null };
+  const listener = createUnixSocketListener({
+    inspect: { linux: linuxPeerInspector, darwin: darwinPeerInspector }[platform](facts),
+  });
   return {
     listen: async (path: string, handler: InboxConnectionHandler): Promise<Bound> => {
       const socketPath = parseAbsolutePath(path);
       if (!socketPath.ok) {
         return err({ path, detail: "the inbox socket path is not absolute" });
       }
-      const bound = await listener.listen({ socketPath: socketPath.value, handler });
+      const bound = await listener.listen({
+        socketPath: socketPath.value,
+        handler: {
+          opened: (transport: Transport) =>
+            handler.opened({ ...transport, senderPeer: () => senderPeer(control, transport) }),
+        },
+      });
       if (!bound.ok) {
         return err({ path, detail: bound.error.reason });
       }
@@ -143,7 +157,7 @@ function buildInbox(deps: InboxWiringDeps): InboxRuntime {
   const { config, base, seatsGraph, daemon, transcripts } = deps;
   return createInboxRuntime({
     seats: inboxSeatsOf(deps),
-    listener: deps.inboxListener ?? defaultInboxListener(),
+    listener: deps.inboxListener ?? defaultInboxListener(base),
     folder: deps.inboxFolder ?? createInboxFolder({ root: config.rootDir }),
     entry: createTurnEntryBridge({
       seats: seatsGraph.seats,

@@ -18,6 +18,7 @@ import {
   startHolder,
   type TestController,
   WAIT_MS,
+  within,
 } from "./_holder-controller.ts";
 
 /*
@@ -172,6 +173,30 @@ describe("a real holder with concurrent exits", () => {
 });
 
 describe("a real holder's controllers", () => {
+  test(
+    "a token alone cannot take over and an unsigned signal cannot act as the controller",
+    async () => {
+      const holder = await holderForTest();
+      const current = await controllerOf(holder);
+      const legacy = await connect(holder.socketPath);
+      legacy.unsigned(
+        encodeHello({ protocol: HOLDER_PROTOCOL_VERSION, token: await holder.token(), capabilities: [] }),
+      );
+      await within(legacy.closed, "token-only takeover refused");
+      expect(kindsOf(current)).toEqual(["welcome", "heldEnd"]);
+      const id = await spawned(current, spawnOf(1, "exec cat"));
+      current.unsigned(encodeSignal({ id, signal: "SIGKILL" }));
+      await within(current.closed, "unsigned request refused");
+      const next = await controllerOf(holder);
+      expect(next.messages.find((message: HolderMessage) => message.kind === "terminal")).toMatchObject({
+        id,
+        pid: expect.any(Number),
+      });
+      next.send(encodeSignal({ id, signal: "SIGKILL" }));
+      await exitedOf(next, id);
+    },
+    TEST_MS,
+  );
   test(
     "a failed spawn leaves nothing to hand over and only a valid controller can supersede the old one",
     async () => {

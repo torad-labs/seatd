@@ -8,8 +8,16 @@ export function sqliteLaunchers(database: Database): LauncherRepository {
   const write = database.query<unknown, [string, string]>(
     "INSERT INTO pipe_launchers(seat, binding) VALUES (?, ?) ON CONFLICT(seat) DO UPDATE SET binding=excluded.binding",
   );
+  const byPid = database.query<{ binding: string }, [number, number]>(
+    `SELECT binding FROM pipe_launchers
+    WHERE json_extract(binding, '$.childPid') = ?
+       OR json_extract(binding, '$.launcherPid') = ?`,
+  );
   const remove = database.query<unknown, [string]>("DELETE FROM pipe_launchers WHERE seat = ?");
   return {
+    forPid(pid: number): readonly LauncherBinding[] {
+      return byPid.all(pid, pid).map((row) => JSON.parse(row.binding));
+    },
     remove(seat: string): void {
       remove.run(seat);
     },

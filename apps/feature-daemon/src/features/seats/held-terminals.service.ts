@@ -85,6 +85,13 @@ async function spawn(holding: Holding, spec: ProcessSpec): Promise<Result<SeatPr
   if (connection === undefined) {
     return err({ kind: "launchFailed", reason: UNREACHABLE });
   }
+  if (connection.identity.isProtected === false && spec.owner.isolation !== undefined) {
+    return err({
+      kind: "launchFailed",
+      reason:
+        "this isolated launch needs a protected holder; use an upgraded holder without stopping existing terminals",
+    });
+  }
   const { state } = holding;
   // A terminal's id names it only within one life of the holder: one answered after a new life began is not its.
   const { instance } = state;

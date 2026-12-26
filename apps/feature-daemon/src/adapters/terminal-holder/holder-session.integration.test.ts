@@ -70,6 +70,7 @@ test("a legacy holder that cannot report gaps keeps its raw replay", async () =>
   connected.value.checkpoint(1, { offset: 1, size: { cols: 80, rows: 24 }, screen: bytes });
   connected.value.write(1, bytes);
   await waitFor(() => peer.messages.find((frame) => frame.kind === "write"));
+  expect(connected.value.identity.isProtected).toBe(false);
   expect(peer.messages.map((frame) => frame.kind)).toEqual(["hello", "write"]);
   connected.value.detach();
 });

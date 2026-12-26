@@ -12,7 +12,7 @@ import { readSeatName } from "./row-values.policy.ts";
 import { answersCellOf, readAnswersCell, readItemCell, readSeamCell } from "./turn-inbox-cells.policy.ts";
 
 const SELECT_LIST =
-  "seat, id, message_id AS messageId, origin, sender, text, item AS sentCell, text_hash AS textHash, run, stage, answers, seam, admitted_at AS admittedAt, updated_at AS updatedAt, final_at AS finalAt";
+  "seat, id, message_id AS messageId, origin, sender, sender_peer AS senderPeer, text, item AS sentCell, text_hash AS textHash, run, stage, answers, seam, admitted_at AS admittedAt, updated_at AS updatedAt, final_at AS finalAt";
 
 interface TurnInboxRow {
   readonly seat: string;
@@ -20,6 +20,7 @@ interface TurnInboxRow {
   readonly messageId: string;
   readonly origin: string;
   readonly sender: string;
+  readonly senderPeer: string | null;
   readonly text: string;
   readonly sentCell: string;
   readonly textHash: string;
@@ -72,6 +73,7 @@ function toMessage(row: TurnInboxRow): StoredTurnMessage {
     id: row.id,
     origin: readOrigin(row),
     sender: row.sender,
+    ...(row.senderPeer !== null && { senderPeer: JSON.parse(row.senderPeer) }),
     text: row.text,
     sent: readItemCell(row.sentCell, { messageId: row.messageId, isOver }),
     textHash: row.textHash,
@@ -114,6 +116,13 @@ function wordsOf(message: StoredTurnMessage): { readonly text: string; readonly 
   return { text: message.text, sentCell: JSON.stringify(message.sent) };
 }
 
+function senderCell(message: StoredTurnMessage): string | null {
+  if (message.senderPeer === undefined) {
+    return null;
+  }
+  return JSON.stringify(message.senderPeer);
+}
+
 function insertValuesOf(message: StoredTurnMessage): SQLQueryBindings[] {
   const words = wordsOf(message);
   return [
@@ -122,6 +131,7 @@ function insertValuesOf(message: StoredTurnMessage): SQLQueryBindings[] {
     message.messageId,
     message.origin,
     message.sender,
+    senderCell(message),
     words.text,
     words.sentCell,
     message.textHash,
@@ -164,7 +174,7 @@ interface TurnInboxStatements {
 function prepareStatements(database: Database): TurnInboxStatements {
   return {
     insertStmt: database.query<Record<string, never>, SQLQueryBindings[]>(
-      "INSERT INTO turn_inbox (seat, id, message_id, origin, sender, text, item, text_hash, run, stage, answers, seam, admitted_at, updated_at, final_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO turn_inbox (seat, id, message_id, origin, sender, sender_peer, text, item, text_hash, run, stage, answers, seam, admitted_at, updated_at, final_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ),
     // A row that is over is rewritten only by a write that keeps it over: the last condition is the new final_at.
     updateStmt: database.query<Record<string, never>, SQLQueryBindings[]>(

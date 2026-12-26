@@ -162,6 +162,15 @@ seat token. Keep the database and its companions private: they contain the launc
 A transferred connection and a seat token are insufficient for control of a protected pipe. Legacy connections
 do not provide that guarantee for legacy launches.
 
+A protected holder requires a live controller and a fresh response to its challenge before superseding another
+controller. The terminal holder and daemon upgrade separately. A legacy holder continues to serve existing
+terminals but does not provide authenticated handover. An isolated launch needs a protected holder when the
+daemon uses a holder. Never restart a holder to upgrade live sessions.
+
+The turn inbox keeps the original socket peer separately from the supplied sender label. This identifies the
+connector, not necessarily the author of every line on a shared socket. Neither the label nor observation is a
+credential. Known pipe descendants cannot use a host token to turn into the owner for host-only operations.
+
 ### Seat identity is daemon-controlled
 
 The daemon alone sets a seat's identity in its environment (`SEATD_SEAT` and

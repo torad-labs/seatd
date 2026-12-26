@@ -1,3 +1,4 @@
+import type { SenderEvidence } from "#kernel/launcher.repository.ts";
 import type { PipeTarget } from "#kernel/pipe-target.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
@@ -112,6 +113,8 @@ export interface StoredTurnMessage {
   readonly origin: TurnInboxOrigin;
   /** The line's `from`, or the verb's principal: a label, never an authority. */
   readonly sender: string;
+  /** Original live socket peer, never the caller-supplied label or a grant. */
+  readonly senderPeer?: SenderEvidence;
   /** What is entered. `''` once the message is over: the store keeps no words of a message that is over. */
   readonly text: string;
   /** His words and files as sent, the `item` column; `NO_TURN_ITEM` once the message is over. */

@@ -17,6 +17,17 @@ import { storedAnswerOf } from "./turn-inbox-answers.service.ts";
 import { defineOverTests } from "./turn-inbox-over.repository.contract.ts";
 
 function defineInsertTests(create: CreateTurnInboxRepository): void {
+  test("the admission peer stays separate from the label when a retry comes from another process", () => {
+    const store = create();
+    const first = {
+      ...messageFor("m-peer", { id: "same" }),
+      sender: "claimed-name",
+      senderPeer: { pid: 41, start: "82" },
+    };
+    store.insert(first);
+    store.update({ ...first, sender: "changed", senderPeer: { pid: 42, start: "98" } });
+    expect(store.find(SEAT, "same")).toEqual(first);
+  });
   test("seat-local ids and global message ids remain independent after conflicts", () => {
     const repository = create();
     const first = messageFor("m-1", { id: "same" });

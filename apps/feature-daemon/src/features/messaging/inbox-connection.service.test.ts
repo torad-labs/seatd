@@ -46,6 +46,32 @@ function connected(): Connected {
 }
 
 describe("one connection to a seat's inbox", () => {
+  test("a retry from another connector cannot rewrite who admitted the verbatim message", async () => {
+    const world = queueWorld();
+    const original = { pid: 121, start: "1900" };
+    const first = createInboxTransportMemory();
+    const request = { v: 1, id: "receipt", text: "  leave this alone  ", from: "claimed-name" };
+    const connection = createInboxConnection({
+      queue: world.queue,
+      transport: { ...first, senderPeer: () => original },
+    });
+    connection.received(line(request));
+    connection.closed();
+    const retry = createInboxTransportMemory();
+    const second = createInboxConnection({
+      queue: world.queue,
+      transport: { ...retry, senderPeer: () => ({ pid: 122, start: "1911" }) },
+    });
+    second.received(line({ ...request, from: "other" }));
+    expect(retry.lines()[0]).toEqual(first.lines()[0]);
+    expect(world.inbox.find(world.seat, request.id)).toMatchObject({
+      sender: request.from,
+      senderPeer: original,
+      text: request.text,
+    });
+    second.closed();
+    await world.settle();
+  });
   test("hello negotiates durability; messages and unknown ids get durable answers without asking", async () => {
     const { world, transport, connection } = connected();
     connection.received(line({ v: 1, hello: true }));

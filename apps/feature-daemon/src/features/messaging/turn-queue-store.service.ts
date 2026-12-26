@@ -36,6 +36,7 @@ function rowOf(state: AnsweringState, message: AnsweredMessage): StoredTurnMessa
     id: message.id,
     origin: "socket",
     sender: message.from,
+    ...(message.stored.senderPeer !== undefined && { senderPeer: message.stored.senderPeer }),
     text: message.text,
     sent: { text: message.text, attachments: [] },
     textHash: message.stored.textHash,

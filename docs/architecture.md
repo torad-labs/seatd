@@ -869,6 +869,25 @@ An older client retains legacy wire behavior for unprotected seats. It cannot ad
 The database now contains private launch material: protect it and its backups like the daemon's token files.
 This mechanism does not isolate mutually hostile programs sharing an OS account.
 
+### Protected handover and attribution
+
+A new holder challenges the daemon before switching controllers. The controller proves the hello and then each
+controller frame with HMAC-SHA-256 over a per-connection nonce, an ordered counter and the entire framed request.
+A separate tag preserves the frame size limit. The input path signs one frame without a process-table walk.
+A replayed, omitted or invalid tag drops the connection, not the terminals. A legacy holder answers the standard
+hello directly. Its replay and normal I/O remain available and the connection is reported as legacy. An isolated
+launch must use a protected holder or wait for an upgrade.
+
+The daemon assigns every negotiated pipe launch its own ID, a realm (initial run, ID and authority revision),
+its parent realm when nested, and a child ID. Replacement advances the child ID and generation only. The
+private registration records the exact scope, boot, launcher and child lifetimes. Recovery does not derive a
+launch from an episode or a renamed seat. Host-only calls recheck live process ancestry, including a pending
+child of a known launcher. A partial walk cannot establish owner authority.
+
+Inbox admission records a verified connecting lifetime when available and links a known child to that launch.
+It stores no credential with the attribution. The sender label and text are independent; a keyed retry reads
+back the first answers and never rewrites their peer.
+
 ## A program that changes scope
 
 On Linux a seat's program starts in the seat's own systemd scope, and it may leave that scope while it runs:

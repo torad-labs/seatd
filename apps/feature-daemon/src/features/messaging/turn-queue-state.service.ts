@@ -1,5 +1,6 @@
 import type { InboxAnswer, InboxMessageAnswer, InboxRequest } from "@seatd/protocol/inbox";
 import type { Clock } from "#kernel/clock.port.ts";
+import type { SenderEvidence } from "#kernel/launcher.repository.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { TurnEntry } from "./turn-entry.port.ts";
@@ -8,6 +9,7 @@ import type { StoredTurnMessage, TurnSeamFacts, WallMs } from "./turn-inbox.type
 
 /** Whoever listens to a message's answers: a connection, for as long as it stays open. */
 export interface InboxFollower {
+  senderPeer?(): SenderEvidence | undefined;
   write(answer: InboxAnswer): void;
 }
 
@@ -26,6 +28,7 @@ export interface MessageHold {
 
 /** What the store fixed of a message when it was admitted (35-durable-turn-inbox.md section 3.1). */
 export interface StoredIdentity {
+  readonly senderPeer?: SenderEvidence | undefined;
   /** seatd's uuid for the message: its row's key. */
   readonly messageId: string;
   /** SHA-256 of his words as admitted, kept after the words go, for `id-conflict`. */

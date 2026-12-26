@@ -42,6 +42,7 @@ export interface HolderConnection {
   readonly queue: OutboundQueue;
   readonly decoder: HolderFrameDecoder;
   phase: Phase;
+  isChallenged?: boolean;
   helloTimer: TimerId | undefined;
   /** Not cleared by a queue drain: this controller cannot reconstruct bytes it never saw. */
   readonly incomplete: Set<number>;

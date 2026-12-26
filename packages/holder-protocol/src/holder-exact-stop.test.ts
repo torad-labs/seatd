@@ -73,6 +73,11 @@ describe("the capabilities a controller offers in its hello", () => {
   test("are spelled as a holder already running knows them, which includes exact stop and the wait", () => {
     // A holder keeps running across a daemon's upgrade, and negotiates by these exact words: a renamed one is a
     // capability the older side never hears of.
-    expect([...HOLDER_CAPABILITIES]).toEqual(["terminal-wait-v1", "exact-stop-v1", "output-gap-v1"]);
+    expect([...HOLDER_CAPABILITIES]).toEqual([
+      "terminal-wait-v1",
+      "exact-stop-v1",
+      "output-gap-v1",
+      "protected-control-v1",
+    ]);
   });
 });

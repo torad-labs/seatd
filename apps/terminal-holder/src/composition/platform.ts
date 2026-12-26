@@ -1,11 +1,15 @@
 import { createFlockLease } from "@seatd/host/darwin/flock-lease.adapter";
 import { createLaunchdService } from "@seatd/host/darwin/launchd-service.adapter";
+import { createDarwinProcessFacts } from "@seatd/host/darwin/process-facts.adapter";
+import { darwinPeerInspector } from "@seatd/host/darwin/socket-peer.adapter";
 import { type HostPlatform, hostPlatformOf } from "@seatd/host/host-platform";
 import type { HostService } from "@seatd/host/host-service.port";
 import { createAbstractSocketLease } from "@seatd/host/linux/abstract-socket-lease.adapter";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
 import { createSdNotifyService } from "@seatd/host/linux/sd-notify.adapter";
+import { linuxPeerInspector } from "@seatd/host/linux/socket-peer.adapter";
 import type { SocketLease } from "@seatd/host/socket-lease.port";
+import type { InspectPeer } from "@seatd/host/socket-peer.port";
 import { createProcfsTerminalEvidence } from "#adapters/procfs-terminal/terminal-evidence.adapter.ts";
 import type { TerminalEvidence } from "#features/terminals/terminal-evidence.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
@@ -63,4 +67,11 @@ export function holderHost(
     service: createLaunchdService({ env: start.env, label: HOLDER_LAUNCHD_LABEL }),
     lease: createFlockLease(),
   });
+}
+
+export function holderInspector(platform: HostPlatform): InspectPeer {
+  if (platform === "linux") {
+    return linuxPeerInspector(createLinuxProcessFacts());
+  }
+  return darwinPeerInspector(createDarwinProcessFacts());
 }

@@ -261,6 +261,9 @@ With a supporting daemon, `seatd-pipe` protects launch reports, input retrieval 
 the program's seat token. See [launcher control](docs/architecture.md#launcher-control) for reconnect behavior
 and legacy compatibility.
 
+A supporting holder verifies the controller before handing over terminals. A daemon can still reconnect to a
+legacy holder and will identify that mode in its log. Let existing terminals drain before changing holders.
+
 ## Contributing, security and license
 
 - **Contributing:** see [CONTRIBUTING.md](https://github.com/torad-labs/seatd/blob/main/CONTRIBUTING.md). To develop
