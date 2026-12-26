@@ -24,6 +24,17 @@ No proof means uncertainty, including a crash between claim and send. An expired
 request has a distinct disposition. `replay(history)` recomputes the decisions from the
 admission and recorded inputs, with no checker or live credentials.
 
+### Evidence before dispatch
+
+An optional `requires` array names the finite input set. Each port pins an ID,
+producer and generation. All IDs in `after` and at least one ID in `anyOf`
+(when supplied) must have been consumed before reducing it. Admission rejects
+closed waits. The trusted source adapter captures one boolean observation and
+a reference per port for the admitted subject version. A negative value is
+evidence too. Capture does not mean consumption: the least capture ordinal
+among ready observations wins. A missing input expires without a dispatch.
+The request contains the ordered evidence, not a count of arrivals.
+
 ### Required evidence at finish
 
 A launch objective can add up to 64 required checks as `duties`. Each names a unique

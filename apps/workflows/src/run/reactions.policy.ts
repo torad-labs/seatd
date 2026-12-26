@@ -1,88 +1,7 @@
-import {
-  type CheckObjective,
-  choose,
-  type Duty,
-  type EventName,
-  type Outcome,
-  type ReactionPlan,
-  verifyReactions,
-} from "@seatd/workflow/reactions";
+import { choose, type Duty, type Outcome, verifyReactions } from "@seatd/workflow/reactions";
 import { validOutput } from "@seatd/workflow/verify";
-
-interface Binding {
-  readonly launch: string;
-  readonly realm: { readonly run: string; readonly id: string; readonly revision: number };
-  readonly child: string;
-  readonly generation: number;
-}
-
-interface Admission {
-  readonly principal: string;
-  readonly launchKey: string;
-  readonly binding: Binding;
-  readonly input: string;
-  readonly version: number;
-  readonly plan: ReactionPlan;
-  readonly objective: CheckObjective;
-}
-
-interface Request {
-  readonly run: string;
-  readonly operation: string;
-  readonly binding: Binding;
-  readonly action: string;
-  readonly payload: string;
-  readonly fingerprint: string;
-  readonly inputVersion: number;
-  readonly family: "check";
-}
-
-interface Receipt {
-  readonly request: Request;
-  readonly application: string;
-  readonly outcome: Extract<Outcome, "check.passed" | "check.failed">;
-}
-
-type Input =
-  | {
-      readonly kind: "invalidate";
-      readonly reason: "withdrawn" | "superseded" | "cancelled";
-      readonly version: number;
-    }
-  | { readonly kind: "reduce" }
-  | { readonly kind: "dispatch"; readonly binding: Binding }
-  | { readonly kind: "receipt"; readonly receipt: Receipt }
-  | { readonly kind: "unknown" }
-  | { readonly kind: "expire" };
-
-interface Proof {
-  readonly id: string;
-  readonly cause: number;
-  readonly receipt: Receipt;
-}
-interface Cut {
-  readonly proofs?: readonly Proof[];
-  readonly finish?: number;
-  readonly owner?: string;
-  readonly invalidated?: string;
-  readonly phase: "pending" | "committed" | "sent" | "answered" | "closed";
-  readonly event: EventName;
-  readonly cause: number;
-  readonly deadline: number;
-  readonly remaining: number;
-  readonly state: { readonly subject?: string; readonly result?: Outcome };
-  readonly request?: Request;
-  readonly receipt?: Receipt;
-  readonly rule?: string;
-  readonly disposition?: string;
-}
-
-interface Entry {
-  readonly seq: number;
-  readonly at: number;
-  readonly input: Input;
-  readonly cut: Cut;
-}
+import { capture, nextEvidence } from "./evidence.policy.ts";
+import type { Admission, Cut, Entry, Input, Receipt, Request } from "./reactions.types.ts";
 
 function positive(value: number): boolean {
   return Number.isSafeInteger(value) && value > 0;
@@ -104,7 +23,8 @@ function initial(admission: Admission, at: number): Cut {
   ) {
     throw new Error("Invalid check admission");
   }
-  return {
+  const { requires } = plan.objective;
+  const base: Cut = {
     phase: "pending",
     event: "program.started",
     cause: 0,
@@ -112,6 +32,10 @@ function initial(admission: Admission, at: number): Cut {
     remaining: 1 + (plan.objective.duties?.length ?? 0),
     state: {},
   };
+  if (requires?.length) {
+    return { ...base, phase: "waiting", frontier: { ports: requires, mailbox: [], consumed: [] } };
+  }
+  return base;
 }
 
 function reduce(admission: Admission, before: Cut, { seq }: { seq: number }): Cut {
@@ -160,7 +84,11 @@ function issue(admission: Admission, before: Cut, options: IssueOptions): Cut {
   const dependencies = before.proofs
     ?.filter((proof, index) => index === 0 || after.includes(proof.id))
     .map((proof) => ({ id: proof.id, cause: proof.cause, application: proof.receipt.application }));
-  const payload = JSON.stringify({ subject: state.subject, dependencies });
+  const payload = JSON.stringify({
+    subject: state.subject,
+    dependencies,
+    evidence: before.frontier?.consumed,
+  });
   const request: Request = {
     run: binding.realm.run,
     operation: JSON.stringify(["root", before.cause, id, 0]),
@@ -230,11 +158,48 @@ interface Journal {
   commit(run: string, revision: number, options: CommitOptions): Cut | undefined;
 }
 
+function waiting(admission: Admission, before: Cut, step: StepOptions): Cut {
+  const { frontier } = before;
+  const { input, seq, at } = step;
+  if (!frontier) {
+    throw new Error("No registered evidence ports");
+  }
+  if (input.kind === "expire" && at >= before.deadline) {
+    return { ...before, phase: "answered", event: "check.expired", cause: seq };
+  }
+  if (at >= before.deadline) {
+    throw new Error("Evidence deadline elapsed");
+  }
+  if (input.kind === "observe") {
+    return {
+      ...before,
+      frontier: capture(frontier, input.fact, {
+        subject: admission.input,
+        version: admission.version,
+        ordinal: seq,
+      }),
+    };
+  }
+  const ready = nextEvidence(frontier);
+  if (input.kind !== "reduce" || !ready) {
+    throw new Error("No ready evidence");
+  }
+  const consumed = [...frontier.consumed, ready];
+  const next = { ...before, frontier: { ...frontier, consumed } };
+  if (consumed.length === frontier.ports.length) {
+    return { ...next, phase: "pending", cause: seq };
+  }
+  return next;
+}
+
 /** The committed claim precedes the external send. No transition back to committed exists. */
 function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
   const { input, at, seq } = step;
   if (input.kind === "invalidate") {
     return invalidate(admission, before, input);
+  }
+  if (before.phase === "waiting") {
+    return waiting(admission, before, step);
   }
   if (input.kind === "reduce" && (before.phase === "pending" || before.phase === "answered")) {
     return reduce(admission, before, { seq });
@@ -282,5 +247,6 @@ function replay(history: History): Cut {
   return cut;
 }
 
-export type { Admission, Binding, CommitOptions, Cut, Entry, History, Journal, Receipt, Request };
+export type { Admission, Binding, Cut, Entry, Receipt, Request } from "./reactions.types.ts";
+export type { CommitOptions, History, Journal };
 export { advance, initial, replay };
