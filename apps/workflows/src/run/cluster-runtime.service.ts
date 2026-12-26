@@ -82,7 +82,7 @@ async function acquireLeaseIfExclusive(
     return existing;
   }
   const { id, endpoint } = options.cap;
-  const environmentId = deterministicUuidV4([id, endpoint.template.cwd, endpoint.template.id]);
+  const environmentId = deterministicUuidV4([id, endpoint.template.cwd, endpoint.template.id, options.seat]);
   return await acquireExclusiveLease(ctx.root, {
     seat: options.seat,
     runId: crypto.randomUUID(),

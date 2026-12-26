@@ -71,17 +71,29 @@ function launch(template: EndpointTemplate): EndpointTemplate {
   return { id, cwd, workspace, argv: [...argv], adapter };
 }
 
+function pinDeniedPaths(paths: readonly string[] | undefined): readonly string[] | undefined {
+  if (paths === undefined) {
+    return undefined;
+  }
+  if (!(Array.isArray(paths) && paths.every((entry) => text(entry) && entry.startsWith("/")))) {
+    throw new Error("Expected absolute isolate deniedPaths");
+  }
+  return [...new Set(paths)].toSorted();
+}
+
 function pinConfinement(base: Endpoint, confinement: ConfinementSpec): Endpoint {
   if (confinement.provider === "isolate") {
     if (!text(confinement.profile)) {
       throw new Error("Expected a named isolate confinement profile");
     }
+    const deniedPaths = pinDeniedPaths(confinement.deniedPaths);
     return {
       ...base,
       confinement: {
         provider: "isolate",
         profile: confinement.profile,
         ...(confinement.hasBrokerFd !== undefined && { hasBrokerFd: confinement.hasBrokerFd }),
+        ...(deniedPaths !== undefined && deniedPaths.length > 0 && { deniedPaths }),
       },
     };
   }

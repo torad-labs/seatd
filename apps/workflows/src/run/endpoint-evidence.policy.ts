@@ -6,7 +6,7 @@ import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import type { Endpoint, Fields } from "@seatd/workflow/reactions";
 import { matchesReceipt } from "./proposal-issue.policy.ts";
 import type { Receipt, Request } from "./reactions.policy.ts";
-import { digest } from "./values.policy.ts";
+import { digest, isStateFieldValue } from "./values.policy.ts";
 
 type Catalog = Extract<PipeStreamV2Frame, { kind: "catalog" }>;
 const AGENT_TURN_INTERFACE = "seatd/agent-turn@1";
@@ -76,8 +76,7 @@ function isReceipt(value: unknown, request: Request): value is Receipt {
   return (
     matchesReceipt(request, value) &&
     (fields === undefined ||
-      (isObject(fields) &&
-        Object.values(fields).every((field) => ["string", "number", "boolean"].includes(typeof field)))) &&
+      (isObject(fields) && Object.values(fields).every((field) => isStateFieldValue(field)))) &&
     (findings === undefined ||
       (isObject(findings) && Object.values(findings).every((flag) => typeof flag === "boolean")))
   );
@@ -115,7 +114,7 @@ function agentTurnReceiptOf(value: unknown, request: Request): Receipt | undefin
   }
   if (isObject(value.result)) {
     for (const [key, entry] of Object.entries(value.result)) {
-      if (typeof entry === "string" || typeof entry === "number" || typeof entry === "boolean") {
+      if (isStateFieldValue(entry)) {
         fields[key] = entry;
       }
     }
