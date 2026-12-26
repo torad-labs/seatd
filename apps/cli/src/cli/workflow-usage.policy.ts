@@ -20,7 +20,8 @@ export const WORKFLOW_ACTIONS = [
 export const WORKFLOW_NOTES = [
   "Build, check, test and replay are local. Run and the other live commands use seatd-workflows at <root>/workflows.sock.",
   "Build writes the plan to stdout unless -o names a file. Test without CASE runs every embedded case.",
-  "Live commands take --root DIR and --role ROLE. Only the host may run, cancel or migrate a plan.",
+  "Live commands discover the daemon root; override with --root DIR. Only the host may run, cancel or migrate a plan.",
+  "Start seatd workflows --programs for a fresh program store. Use --role ROLE only for delegated work.",
   "Only use code you trust. Pass --remote before workflow to use another host.",
   "Results are JSON on stdout (exit 0). Errors go to stderr (exit 1).",
 ] as const;

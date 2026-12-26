@@ -94,10 +94,11 @@ test("recover the first receipt, resume only settlement on reopen and keep an ex
   using dir = replayDirectory();
   const plan = await build(dir.path);
   const root = ["--program-root", dir.path];
-  await client(["init", ...root]);
   const start = ["run", ...plan, "blue", "--id", "lot", ...root];
   const request = operation(await client(start));
   expect(request.family).toBe("sample");
+  await client(["init", ...root]);
+  await client(["init", ...root]);
   expect(await client(start)).not.toHaveProperty("dispatch");
   const receipt = `${dir.path}/receipt.json`;
   await Bun.write(receipt, JSON.stringify({ ...dry, request }));
@@ -145,6 +146,7 @@ test("the new writer cannot claim a graph root or a copied unfinished graph", as
   using graph = new WorkflowStore(`${original.path}/workflows.sqlite`);
   graph.create(running("legacy"));
   await expect(client(["list", "--program-root", original.path])).rejects.toThrow("Not an isolated");
+  await expect(client(["init", "--program-root", original.path])).rejects.toThrow("Not an isolated");
   await client(["drain-copy", original.path, ...root]);
   expect(await client(["archive", "legacy", ...root])).toMatchObject({ id: "legacy", status: "running" });
   await expect(client(["list", ...root])).rejects.toThrow("Drain");

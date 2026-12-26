@@ -835,8 +835,11 @@ as the same user as the daemon, with the same root. It connects to `seatd.sock` 
 serves the [workflow client](cli-reference.md#workflows) on `workflows.sock`. Keep the root private: the
 coordinator's database contains plans and run state. Do not put the host token in a unit or plist.
 
-Install the full build first. The client needs `seatd-workflows` **beside** `seatd`, not just somewhere on
-`PATH`. To add that link to a multi-call install of this release:
+The multi-call client uses its own embedded workflow applet. For a new subscription program store,
+start `seatd workflows --programs` in the foreground instead of running a separate initialization
+command. Subsequent starts recognize the store without the flag. A new graph store remains the
+default without the flag. A standalone CLI and the service definitions below still use the sibling
+`seatd-workflows`. To add that link to a multi-call install:
 
 ```sh
 ln -sf seatd ~/.local/lib/seatd/seatd-workflows

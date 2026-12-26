@@ -1,4 +1,13 @@
-import { chmodSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync, unlinkSync } from "node:fs";
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  unlinkSync,
+} from "node:fs";
 import { replacePrivateFile } from "@seatd/host/files/private-file";
 import { journalSegmentsOf, segmentAt } from "@seatd/protocol/pipe-journal-segments";
 import { MAX_PIPE_V2_LINE_BYTES, parsePipeStreamV2Line } from "@seatd/protocol/pipe-stream-v2";
@@ -9,6 +18,13 @@ const PRIVATE_FILE = 0o600;
 const PRIVATE_BITS = 0o100;
 const WINDOW = 262_144;
 const LF = 10;
+const OWNER_DIRECTORY = 0o700;
+
+function privateProgramRoot(root: string): string {
+  mkdirSync(root, { recursive: true, mode: OWNER_DIRECTORY });
+  return verifyRoot(root);
+}
+
 function verifyRoot(root: string): string {
   const path = realpathSync(root);
   const stat = lstatSync(path);
@@ -138,6 +154,7 @@ export {
   journalPlace,
   materialize,
   materializeOnce,
+  privateProgramRoot,
   publish,
   readFrames,
   removeSocket,

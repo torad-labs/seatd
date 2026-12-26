@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { isMissingFile } from "@seatd/client/root-finder";
 import { on, program, reduce } from "@seatd/workflow/program";
 import { type CheckObjective, compileProgram } from "@seatd/workflow/reactions";
 import { bootPlainDaemon, plainPlace, removePlace } from "../../feature-daemon/e2e/_plain-daemon.ts";
@@ -8,6 +9,7 @@ import { admission } from "../src/composition/_inspection.ts";
 import { programHost } from "../src/composition/program-host.ts";
 import { client } from "../src/control/client.adapter.ts";
 import { exchange } from "../src/control/socket.adapter.ts";
+import { changed } from "../src/run/endpoint-wait.adapter.ts";
 import type { Request } from "../src/run/reactions.policy.ts";
 
 const LIMIT_MS = 30_000;
@@ -43,7 +45,7 @@ function failed(error: unknown): never {
 
 async function invoke(root: string, ...args: string[]): Promise<unknown> {
   const entry = Bun.fileURLToPath(new URL("../src/main.ts", import.meta.url));
-  const result = Bun.spawn([process.execPath, entry, "client", ...args, "--root", root], {
+  const result = Bun.spawn([process.execPath, entry, "client", ...args], {
     env: Object.fromEntries([["SEATD_ROOT", root]]),
     stdin: "ignore",
     stdout: "pipe",
@@ -136,6 +138,88 @@ test("a restarted host expires a stranded claim without waiting for another clie
     await removePlace(place);
   }
 });
+
+const entryFile = Bun.fileURLToPath(new URL("../src/main.ts", import.meta.url));
+
+async function session(root: string, action: () => Promise<void>): Promise<void> {
+  const child = Bun.spawn([process.execPath, entryFile, "--programs"], {
+    env: Object.fromEntries([["SEATD_ROOT", root]]),
+    stdin: "ignore",
+    stdout: "ignore",
+    stderr: "inherit",
+  });
+  const controller = new AbortController();
+  const limit = { deadline: Date.now() + LIMIT_MS, signal: controller.signal };
+  try {
+    void child.exited.then(
+      () => controller.abort(new Error("Program writer exited")),
+      (error: unknown) => controller.abort(error),
+    );
+    await changed(root, limit, async () => {
+      try {
+        return (await Bun.file(`${root}/workflows.sock`).stat()).isSocket();
+      } catch (error) {
+        if (!isMissingFile(error)) {
+          throw error;
+        }
+      }
+    });
+    await action();
+  } finally {
+    child.kill();
+    await child.exited;
+  }
+}
+
+async function nestedCaller(root: string, token: string): Promise<void> {
+  for (const name of ["SEATD_SEAT", "SEATD_ATTACH_TOKEN", "TORAD_SEAT_TOKEN"]) {
+    const nested = Bun.spawn([process.execPath, entryFile, "client", "list"], {
+      env: Object.fromEntries([
+        ["SEATD_ROOT", root],
+        [name, "invalid"],
+      ]),
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [code, output, error] = await Promise.all([
+      nested.exited,
+      new Response(nested.stdout).text(),
+      new Response(nested.stderr).text(),
+    ]);
+    if (code !== 1 || output !== "" || error.includes(token)) {
+      throw new Error(`Unexpected nested result with ${name}`);
+    }
+  }
+}
+
+test(
+  "a fresh program service discovers the daemon, keeps its history and never promotes a nested caller",
+  async () => {
+    const place = await plainPlace("private");
+    const daemon = await bootPlainDaemon(place);
+    const { root } = place;
+    try {
+      const file = `${root}/plan.json`;
+      const spec = `${root}/objective.json`;
+      await Bun.write(file, JSON.stringify(plan));
+      await Bun.write(spec, JSON.stringify(objective));
+      const args = ["run", file, "P42", "--spec", spec, "--id", "parcel"];
+      await session(root, async () => {
+        expect(await invoke(root, ...args)).toHaveProperty("dispatch");
+        await nestedCaller(root, daemon.token);
+      });
+      await session(root, async () => {
+        expect(await invoke(root, "list")).toEqual(["parcel"]);
+        expect(await invoke(root, ...args)).not.toHaveProperty("dispatch");
+      });
+    } finally {
+      await daemon.close();
+      await removePlace(place);
+    }
+  },
+  LIMIT_MS,
+);
 
 async function largeReceipt(root: string, token: string): Promise<void> {
   const path = `${root}/workflows.sock`;

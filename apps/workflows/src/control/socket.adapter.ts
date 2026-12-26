@@ -8,10 +8,14 @@ import {
 } from "@seatd/protocol/limits";
 import { removeSocket, sealSocket } from "../adapters/host-files/workflow-files.adapter.ts";
 import { controlInspector } from "../composition/platform.ts";
-import { requireWorkflowPeer } from "./authority.adapter.ts";
+import { type OwnerMatch, requireWorkflowPeer } from "./authority.adapter.ts";
 import { MAX_REQUEST_BYTES, MessageReader, messageFrames } from "./workflow-frames.policy.ts";
 
-type Respond = (request: JsonValue, authenticated: () => AbortSignal) => Promise<unknown>;
+type Respond = (
+  request: JsonValue,
+  authenticated: () => AbortSignal,
+  matches: OwnerMatch,
+) => Promise<unknown>;
 const CLIENT_DEADLINE = 30_000;
 
 class Peer {
@@ -50,7 +54,7 @@ class Peer {
 }
 
 interface ControlPeer extends Peer {
-  authorize(): Promise<void>;
+  authorize(): Promise<OwnerMatch>;
 }
 
 async function replyTo(
@@ -59,15 +63,19 @@ async function replyTo(
   options: { respond: Respond; request: JsonValue },
 ): Promise<void> {
   try {
-    await peer.authorize();
+    const matches = await peer.authorize();
     peer.closed.signal.throwIfAborted();
-    const reply = await options.respond(options.request, () => {
-      clearTimeout(peer.deadline);
-      if (!peer.closed.signal.aborted) {
-        peer.deadline = setTimeout(() => socket.terminate(), CLIENT_DEADLINE);
-      }
-      return peer.closed.signal;
-    });
+    const reply = await options.respond(
+      options.request,
+      () => {
+        clearTimeout(peer.deadline);
+        if (!peer.closed.signal.aborted) {
+          peer.deadline = setTimeout(() => socket.terminate(), CLIENT_DEADLINE);
+        }
+        return peer.closed.signal;
+      },
+      matches,
+    );
     peer.pending = messageFrames({ ok: true, reply });
   } catch (error) {
     let message = "workflow request failed";
@@ -102,9 +110,10 @@ function handlers(
       }
       const identity = capturePeer(socket, inspect);
       const peer = Object.assign(new Peer(), {
-        async authorize(): Promise<void> {
-          await requireWorkflowPeer(root, identity());
+        async authorize(): Promise<OwnerMatch> {
+          const matches = await requireWorkflowPeer(root, identity());
           identity();
+          return matches;
         },
       });
       peer.deadline = setTimeout(() => socket.terminate(), AUTH_DEADLINE_MS);
@@ -202,6 +211,17 @@ async function exchange(path: string, request: unknown): Promise<JsonValue> {
         answer.reject(error);
       },
     },
+  }).catch((error: unknown): never => {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      (error.code === "ENOENT" || error.code === "ECONNREFUSED")
+    ) {
+      throw new Error(
+        `Cannot connect to ${path}; start seatd workflows (--programs for a new program store) at the same root`,
+      );
+    }
+    throw error;
   });
   const timer = setTimeout(() => answer.reject(new Error("workflow request deadline")), CLIENT_DEADLINE);
   try {

@@ -1,7 +1,9 @@
 import { readToken, socketPathIn } from "@seatd/client/fleet-connection";
 import { chooseTokenSource } from "@seatd/client/fleet-root";
-import { createSeatdClient } from "@seatd/client/seatd-client";
+import { createSeatdClient, managed } from "@seatd/client/seatd-client";
 import type { ControlPeer } from "@seatd/host/control-peer";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { readVariable } from "@seatd/protocol/variable-names";
 import type { Principal } from "../run/graph.types.ts";
 import { command } from "../run/managed.adapter.ts";
 
@@ -17,10 +19,25 @@ function rolePath(root: string, role: string): string {
   return `${root}/${role}.token`;
 }
 
+function seatEnvironment(): boolean {
+  const seat = readVariable(Bun.env, SEATD_VARIABLE.seat);
+  return !seat.ok || seat.value !== undefined;
+}
+
+function requireOwnerEnvironment(root: string): void {
+  const source = chooseTokenSource({ root, env: Bun.env, mode: "attach" });
+  if (!source.ok || source.value.kind !== "hostFile" || seatEnvironment()) {
+    throw new Error("Start the workflow coordinator from the owner's login session, not inside a seat");
+  }
+}
+
 async function credential(root: string, role?: string): Promise<Credential> {
   const source = chooseTokenSource({ root, env: Bun.env, mode: "attach" });
   if (!source.ok) {
     throw new Error("conflicting credential names");
+  }
+  if (source.value.kind === "hostFile" && seatEnvironment()) {
+    throw new Error("Missing seat credential; reconnect the seat or submit from the owner's login session");
   }
   if (role !== undefined) {
     if (source.value.kind !== "hostFile") {
@@ -29,15 +46,28 @@ async function credential(root: string, role?: string): Promise<Credential> {
     return { token: (await Bun.file(rolePath(root, role)).text()).trim(), role };
   }
   const found = await readToken(source.value);
-  if (!found.ok || found.value === undefined) {
-    throw new Error("workflow client has no credential");
+  if (!found.ok) {
+    throw new Error(`Cannot read ${found.error.tokenPath}: ${found.error.cause}`);
+  }
+  if (found.value === undefined) {
+    throw new Error(`No daemon credential in ${root}; start seatd daemon or select its root with --root DIR`);
   }
   return { token: found.value };
 }
 
-async function authenticate(root: string, proof: Credential): Promise<Principal> {
+interface OwnerMatch {
+  accepts(token: string): boolean;
+}
+
+async function authenticate(root: string, proof: Credential, matches?: OwnerMatch): Promise<Principal> {
   if (typeof proof.token !== "string" || proof.token.length === 0) {
     throw new Error("credential required");
+  }
+  if (proof.role === undefined && matches !== undefined) {
+    if (matches.accepts(proof.token)) {
+      return { kind: "host" };
+    }
+    return episode(root, proof.token);
   }
   let path = `${root}/host.token`;
   if (proof.role !== undefined) {
@@ -48,8 +78,7 @@ async function authenticate(root: string, proof: Credential): Promise<Principal>
     if (proof.role !== undefined) {
       throw new Error("role credential refused");
     }
-    const live = await command(root, { op: "identifyEpisode", token: proof.token });
-    return { kind: "seat", seat: live.seat, episode: live.episode };
+    return episode(root, proof.token);
   }
   const live = await createSeatdClient({ socketPath: socketPathIn(root), token: proof.token });
   if (!live.ok) {
@@ -62,13 +91,30 @@ async function authenticate(root: string, proof: Credential): Promise<Principal>
   return { kind: "host" };
 }
 
-export type { Credential };
-export { authenticate, credential };
+async function episode(root: string, token: string): Promise<Principal> {
+  const live = await command(root, { op: "identifyEpisode", token });
+  return { kind: "seat", seat: live.seat, episode: live.episode };
+}
+
+export type { Credential, OwnerMatch };
+export { authenticate, credential, requireOwnerEnvironment };
 
 /** A coordinator credential authenticates the lookup, not the caller on workflows.sock. */
-export async function requireWorkflowPeer(root: string, peer: ControlPeer): Promise<void> {
-  const decision = await command(root, { op: "peerAuthority", ...peer });
-  if (!decision.isAllowed) {
-    throw new Error("Workflow control requires an unscoped caller; ask the owner to submit the request");
+export async function requireWorkflowPeer(root: string, peer: ControlPeer): Promise<OwnerMatch> {
+  const token = (await Bun.file(`${root}/host.token`).text()).trim();
+  const live = await createSeatdClient({ socketPath: socketPathIn(root), token });
+  if (!live.ok) {
+    throw new Error("Cannot authenticate workflow coordinator; check the daemon and --root DIR");
+  }
+  try {
+    const decision = await managed(live.value, { op: "peerAuthority", ...peer });
+    if (!(decision.ok && decision.value.isAllowed)) {
+      throw new Error("Workflow control requires an unscoped caller and a daemon supporting peer checks");
+    }
+    // Bound to one exchange only. The host-only peer lookup validated this exact
+    // credential. A different token still needs its own live episode lookup.
+    return { accepts: (candidate: string): boolean => candidate === token };
+  } finally {
+    live.value.close();
   }
 }
