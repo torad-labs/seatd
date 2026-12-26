@@ -54,9 +54,9 @@ function rememberOnSuccess(ledger: Ledger, line: string, answer: RequestAnswer):
   ledger.desktopAsked.set(read.requestId, {
     ...read,
     line,
-    onAccepted: (): void => {
-      open?.onAccepted?.();
-      answer.accept();
+    onAccepted: (folder?: string): void => {
+      open?.onAccepted?.(folder);
+      answer.accept(folder);
     },
     onRefused: (): void => {
       open?.onRefused?.();
@@ -191,7 +191,7 @@ function readResponse(ledger: Ledger, read: Extract<SeatLine, { readonly kind: "
   const asked = ledger.desktopAsked.get(read.requestId);
   ledger.desktopAsked.delete(read.requestId);
   if (read.isSuccess === true) {
-    asked?.onAccepted?.();
+    asked?.onAccepted?.(read.folder);
   } else if (read.isSuccess === false) {
     asked?.onRefused?.();
   }

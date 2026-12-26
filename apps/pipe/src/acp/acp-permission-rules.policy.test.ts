@@ -2,11 +2,7 @@ import { expect, test } from "bun:test";
 import type { JsonRecord } from "./acp.types.ts";
 import type { CallFacts } from "./acp-permission-call.policy.ts";
 import { folderPlacesOf, type RuleVerdict, ruleVerdictOf } from "./acp-permission-rules.policy.ts";
-import {
-  type PermissionScope,
-  permissionScopeOf,
-  permissionsRefusalOf,
-} from "./acp-permission-scope.policy.ts";
+import { type PermissionScope, permissionScopeOf } from "./acp-permission-scope.policy.ts";
 
 /*
  * How Desktop's permission rules and folder grants decide `agy`'s permission requests (#135), as expected values. The
@@ -39,7 +35,7 @@ function realPlaceOf(path: string): string | undefined {
 function scopeOf(permissions: JsonRecord): PermissionScope {
   const scope = permissionScopeOf({ permissions }, HOME);
   if (scope === undefined) {
-    throw new Error(`the write was refused: ${permissionsRefusalOf({ permissions }, HOME)}`);
+    throw new Error("the write was refused");
   }
   return scope;
 }
@@ -53,7 +49,7 @@ function verdict(
   const folders = folderPlacesOf([CWD, ...scope.folders], realPlaceOf);
   return ruleVerdictOf(
     { command: undefined, paths: [], url: undefined, ownTool: facts.tool, mcpServer: undefined, ...facts },
-    { scope, mode, cwd: CWD, folders, realPlaceOf },
+    { scope, mode, cwd: CWD, workPlaces: [CWD], folders, realPlaceOf },
   );
 }
 

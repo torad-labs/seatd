@@ -48,7 +48,6 @@ async function connectedTo(script: string): Promise<AgyConnection> {
   }
   const connection = createAgyConnection({
     binary,
-    cwd: root,
     env,
     folders: [],
     witness,

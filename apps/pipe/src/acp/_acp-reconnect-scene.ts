@@ -200,7 +200,14 @@ function sessionOver(
     logs.push(line);
   };
   const held = heldStates(over.witnesses.carried);
-  const deps = { ...harness.deps, ...edges, log, startAgy: over.startAgy, carriedLaunches: held.carried };
+  const deps = {
+    ...harness.deps,
+    cwd: over.cwd,
+    ...edges,
+    log,
+    startAgy: over.startAgy,
+    carriedLaunches: held.carried,
+  };
   const running = runAgyDesktop(deps, stdin.iterable);
   const transcriptSays = (step: WakeupTranscriptStep): void => readers.at(-1)?.(step);
   return { harness, running, said: { transcriptSays, logs, holdStateOf: held.hold } };

@@ -15,6 +15,7 @@ import {
 import {
   enqueueMcpMutation,
   handleMcpReconnectControl,
+  handleMcpToggleControl,
   handleSetMcpServersControl,
   pruneRemovedManifests,
 } from "./acp-mcp-refresh.service.ts";
@@ -36,6 +37,7 @@ import { settleMcpResponse } from "./acp-session-bridge.service.ts";
 import { renameSession } from "./acp-session-commands.service.ts";
 import { configureSession } from "./acp-session-configuration.service.ts";
 import { writeContextUsage } from "./acp-session-context.service.ts";
+import { addDirectory, moveSession } from "./acp-session-folders.service.ts";
 import { type Asked, serveAtOnce } from "./acp-session-immediate.service.ts";
 import { slashCommandsOf } from "./acp-session-live.service.ts";
 import {
@@ -50,7 +52,7 @@ import { noteControlRequest } from "./acp-session-pending-controls.service.ts";
 function persistParsedMcp(state: AcpSessionState, parsed: ParsedMcpServers): void {
   pruneRemovedManifests(state, parsed.sdkNames);
   storeManifests(state, parsed.manifests);
-  state.appliedMcp = appliedListOf(parsed, state.deps.mcpShare);
+  state.appliedMcp = appliedListOf(parsed, state.mcpShare);
   state.lastParsedMcp = parsed;
 }
 
@@ -64,7 +66,7 @@ async function refreshMcpForReinitialize(state: AcpSessionState, parsed: ParsedM
     }
     await refreshMcpServers(state, live, parsed);
     pruneRemovedManifests(state, parsed.sdkNames);
-    state.appliedMcp = appliedListOf(parsed, state.deps.mcpShare);
+    state.appliedMcp = appliedListOf(parsed, state.mcpShare);
     state.lastParsedMcp = parsed;
     live.drawer.setMcpServerNames(sessionCardServerNamesOf(parsed, state.ownMcpServers));
   });
@@ -175,6 +177,13 @@ const FROM_QUEUE = readerOf<QueuedRequest, FromQueue>(
       (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
         handleMcpReconnectControl(state, requestId, request),
     ],
+    [
+      "mcp_toggle",
+      (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
+        handleMcpToggleControl(state, requestId, request),
+    ],
+    ["add_directory", addDirectory],
+    ["set_cwd", moveSession],
   ]),
 );
 

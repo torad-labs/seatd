@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { loseAgy, NEON, refusedWith } from "./_acp-adopt-helpers.ts";
+import { loseAgy, NEON, refusedWith, settingsSaying } from "./_acp-adopt-helpers.ts";
 import { askedOf, letSessionRun, scriptedAgy, startingInTurn } from "./_acp-config-scene.ts";
 import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
@@ -84,7 +84,7 @@ test("an open that refuses effort and then fails leaves the requested effort for
   await running;
 
   expect(findControlReply(harness.emitted, "failed")).toMatchObject(
-    refusedWith("the session store is locked"),
+    settingsSaying(NEON, "the session store is locked"),
   );
   expect(findControlReply(harness.emitted, "retry")).toMatchObject({ response: { subtype: "success" } });
   expect(findControlReply(harness.emitted, "read")).toMatchObject({

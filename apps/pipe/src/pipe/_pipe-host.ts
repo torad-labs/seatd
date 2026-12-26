@@ -23,6 +23,8 @@ const SHORT_WAIT_MS = 1;
 /** A process the launcher started: what it was started with, and the test's hand on its life. */
 interface FakeProcess {
   readonly argv: readonly string[];
+  /** The folder it was started in. */
+  readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
   readonly pid: number;
   /** What reached its input, for a relayed process; undefined when it has the launcher's own. */
@@ -93,6 +95,7 @@ function membershipIn(
 
 /** How a process is started: its environment, and whether the launcher relays its input and its output. */
 interface StartOptions {
+  readonly cwd: string;
   readonly env: Record<string, string>;
   readonly isRelayed?: boolean;
   readonly isStdoutRelayed?: boolean;
@@ -121,6 +124,7 @@ function makeFakeProcess(
   const signals: string[] = [];
   const process: FakeProcess = {
     argv,
+    cwd: options.cwd,
     env: options.env,
     pid,
     read: stdin.read,

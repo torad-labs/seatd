@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ARGON, loseAgy, refusedWith } from "./_acp-adopt-helpers.ts";
+import { ARGON, loseAgy, refusedWith, settingsSaying } from "./_acp-adopt-helpers.ts";
 import { askedOf, letSessionRun, scriptedAgy, startingInTurn } from "./_acp-config-scene.ts";
 import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
 import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
@@ -22,7 +22,7 @@ const UNSUPPORTED_POLICY: { response: Record<string, unknown> } = {
   },
 };
 
-test("a mixed write fails atomically mid-turn while independent model and effort changes take effect", async () => {
+test("permissions, a model and an effort sent mid-turn take effect in it, and one agy has not is named", async () => {
   const gate = Promise.withResolvers<AgentAnswer>();
   const agy = createFakeAgy(async (method) => {
     if (method === "open") {
@@ -57,7 +57,7 @@ test("a mixed write fails atomically mid-turn while independent model and effort
   stdin.end();
   await running;
   expect(isTurnOver).toBe(false);
-  expect(findControlReply(harness.emitted, "mixed")).toMatchObject(UNSUPPORTED_POLICY);
+  expect(findControlReply(harness.emitted, "mixed")).toMatchObject({ response: { subtype: "success" } });
   expect(findControlReply(harness.emitted, "effort-1")).toMatchObject({ response: { subtype: "success" } });
   expect(findControlReply(harness.emitted, "model-1")).toMatchObject({ response: { subtype: "success" } });
   const replies = harness.emitted.filter((line) => line.type === "assistant");
@@ -65,6 +65,9 @@ test("a mixed write fails atomically mid-turn while independent model and effort
     "claude-antigravity--gem-4-argon",
   ]);
   expect(askedOf(agy, "effort")).toEqual(["low"]);
+  expect(harness.emitted.map((line) => line.content)).toContainEqual(
+    expect.stringContaining("The effort was not changed to max"),
+  );
 });
 
 test("a rule-only flag write before initialize is unsupported without changing the launch mode", async () => {
@@ -89,7 +92,7 @@ test("a rule-only flag write before initialize is unsupported without changing t
   expect(harness.emitted.find((line) => line.type === "result")?.user_message_uuid).toBe("first");
 });
 
-test("a model refused at the first open cannot be acknowledged by a later switch or settings read", async () => {
+test("a model refused at the first open is acknowledged by no later switch, and a settings read says why agy does not run", async () => {
   const agy = scriptedAgy({ refuse: () => "unavailable model" });
   const model = "claude-antigravity--unknown";
   const harness = createSessionHarness({ argv: [`--model=${model}`], agy });
@@ -101,7 +104,9 @@ test("a model refused at the first open cannot be acknowledged by a later switch
   stdin.end();
   await running;
   expect(findControlReply(harness.emitted, "model")).toMatchObject(refusedWith("unavailable model"));
-  expect(findControlReply(harness.emitted, "settings")).toMatchObject(refusedWith("unavailable model"));
+  expect(findControlReply(harness.emitted, "settings")).toMatchObject(
+    settingsSaying(model, "unavailable model"),
+  );
 });
 
 test("two switches interrupted by agent loss get separate decisions; settings reflect only the accepted one", async () => {

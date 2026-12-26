@@ -1,7 +1,8 @@
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { ADD_DIR_FLAG, collectFlagValues, takeFlagValues } from "../acp/acp-claude-flags.policy.ts";
 import { arrayField, parseJsonRecordLine, recordField } from "../acp/acp-json.policy.ts";
-import { normalPathOf, permissionScopeOf } from "../acp/acp-permission-scope.policy.ts";
+import { normalPathOf } from "../acp/acp-permission-rule.policy.ts";
+import { permissionScopeOf } from "../acp/acp-permission-scope.policy.ts";
 
 /*
  * The folders a permissions write granted, bound to their real places when the write was taken (#135). A model switch

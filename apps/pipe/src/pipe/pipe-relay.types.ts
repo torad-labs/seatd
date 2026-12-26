@@ -105,8 +105,8 @@ interface RelayOptions {
   /** A stateful control line was kept for replay under `stateKey`, once for each key it holds, as it was taken. */
   onRemembered?(stateKey: string, line: string): void;
   afterAcceptance?(): ((line: string, answer: { accept(): void }) => void) | undefined;
-  /** Rewrites a replayed control line (e.g. with a synthetic request_id) before sending to a replacement. */
-  prepareReplayLine?(line: string): string;
+  /** Rewrites a replayed control line (e.g. with a synthetic request_id) for a replacement; none to leave it out. */
+  prepareReplayLine?(line: string): string | undefined;
   /** Lines that open with this, from the caller or put in, are user messages: each is told as it goes to the program. */
   readonly userPrefix?: string;
   /** A user message goes to the program: its text, or as much of it as the relay read before it went on, when known. */

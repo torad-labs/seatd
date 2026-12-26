@@ -103,7 +103,7 @@ function briefServerOf(state: AcpSessionState, name: string): BriefServer {
 
 /** The session's brief as it is now, for the servers `parsed` names. */
 function sessionBriefTextOf(state: AcpSessionState, parsed: ParsedMcpServers): string | undefined {
-  const offServerNames = offServerNamesOf(parsed, state.deps.mcpShare);
+  const offServerNames = offServerNamesOf(parsed, state.mcpShare);
   const off = new Set(offServerNames);
   const names = parsed.allNames.filter((name) => !off.has(name));
   if (state.ownedSchedules !== undefined && !names.includes(OWNED_SCHEDULE_SERVER)) {

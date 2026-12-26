@@ -3,7 +3,7 @@ import { describeError } from "./acp-error.policy.ts";
 import { sdkListingOf } from "./acp-mcp-listing.service.ts";
 import { type McpStatusRead, readMcpStatus } from "./acp-mcp-readback.service.ts";
 import { unreachedRowsOf } from "./acp-mcp-status.policy.ts";
-import { type AcpSessionState, mcpViewOf } from "./acp-session-mcp.service.ts";
+import { type AcpSessionState, mcpViewOf, ownServersOf } from "./acp-session-mcp.service.ts";
 
 /*
  * Desktop's Connectors for a session on `agy`: reads `agy`'s catalog for every server the session and `agy`'s own
@@ -21,7 +21,7 @@ async function readSessionMcpStatus(state: AcpSessionState): Promise<McpStatusRe
   const { live } = state;
   if (live === undefined) {
     const error = state.unusableReason ?? NOT_RUNNING;
-    const rows = unreachedRowsOf(state.appliedMcp, { own: state.ownMcpServers, error });
+    const rows = unreachedRowsOf(state.appliedMcp, { own: ownServersOf(state), error });
     return { rows, catalog: [] };
   }
   const manifests = new Map(state.previousSdkManifests ?? state.sdkManifests);

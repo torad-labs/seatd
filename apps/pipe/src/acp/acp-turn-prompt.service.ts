@@ -16,7 +16,7 @@ import { messageTextOf, recordedOriginOf } from "./acp-transcript.policy.ts";
 import type { QueueOperationRecord } from "./acp-turn-drawer.types.ts";
 import type { QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts";
 import { isTypedTurn } from "./acp-typed-turn.policy.ts";
-import type { AgyContext } from "./agy-connection.types.ts";
+import type { AgyContext, AttachedFile } from "./agy-connection.types.ts";
 
 /*
  * Turns one queued Desktop user message into what `agy` and Desktop see: the queue `dequeue` record, the user
@@ -36,13 +36,13 @@ const JOIN_BLOCK: JsonRecord = { type: "text", text: "\n\n" };
 /** Tracks user entries already persisted/replayed so concurrent steer/turn handoff never replays twice. */
 const replayedUserEntries = new WeakSet<QueuedUserAction>();
 
-/** The blocks of a message's own content: a typed Claude skill is given as its body, an image as where it is kept. */
+/** The blocks of a message's own content: a typed Claude skill is given as its body, an attached file as where it is kept. */
 function messageBlocksOf(state: AcpSessionState, live: LiveSession, entry: QueuedUserAction): JsonRecord[] {
   let content = recordField(entry.line, "message")?.content;
   if (isTypedTurn(entry)) {
     content = expandedContentOf(content, state.discovered?.commands ?? []);
   }
-  return promptBlocksOf(content, (image: JsonRecord): string => live.connection.saveImage(image));
+  return promptBlocksOf(content, (file: AttachedFile): string => live.connection.saveAttached(file));
 }
 
 /** What `agy` is told with the person's message that the person did not say, each thing once. */

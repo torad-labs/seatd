@@ -16,6 +16,7 @@ import {
   externalHttpTargetsOf,
 } from "./acp-mcp-external.policy.ts";
 import { noteToolsListed } from "./acp-mcp-listing.service.ts";
+import type { McpShare } from "./acp-mcp-share.types.ts";
 import {
   handleOwnedScheduleMcp,
   OWNED_SCHEDULE_SERVER,
@@ -131,7 +132,9 @@ async function openSdkBridgeOnce(state: AcpSessionState): Promise<SdkBridgeHandl
     externalHttpOf: (serverName: string, routeId: string) =>
       externalHttpTargetAt(state.externalHttpTargets, serverName, routeId) ??
       externalHttpTargetAt(state.previousExternalHttpTargets, serverName, routeId),
-    share: state.deps.mcpShare,
+    get share(): McpShare {
+      return state.mcpShare;
+    },
     onInitialized: (serverName: string, initializeResult: JsonRecord): void => {
       state.relayedInitializes.set(serverName, initializeResult);
     },
@@ -206,7 +209,7 @@ async function resolveAgyServers(
   parsed: ParsedMcpServers,
 ): Promise<readonly AcpMcpServer[]> {
   storeManifests(state, parsed.manifests);
-  const targets = externalHttpTargetsOf(parsed, state.deps.mcpShare, state.ownMcpServers);
+  const targets = externalHttpTargetsOf(parsed, state.mcpShare, state.ownMcpServers);
   // Only a same-process resume can reuse route identities.
   state.externalHttpTargets = bindExternalHttpTargets(
     targets,
@@ -216,7 +219,7 @@ async function resolveAgyServers(
   if (parsed.sdkNames.length > 0 || targets.size > 0 || state.ownedSchedules !== undefined) {
     await ensureSdkBridge(state);
   }
-  const servers = agyMcpServersOf(parsed, state.bridge, state.deps.mcpShare, state.externalHttpTargets);
+  const servers = agyMcpServersOf(parsed, state.bridge, state.mcpShare, state.externalHttpTargets);
   const owned = ownedScheduleServerOf(state);
   if (owned !== undefined) {
     return [...servers.filter((server) => server.name !== OWNED_SCHEDULE_SERVER), owned];

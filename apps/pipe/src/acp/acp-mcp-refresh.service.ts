@@ -9,11 +9,14 @@ import {
 } from "./acp-mcp.policy.ts";
 import { rearmServerWatch } from "./acp-mcp-readback.service.ts";
 import { refreshMcpServers } from "./acp-mcp-register.service.ts";
+import { shareWith } from "./acp-mcp-share.policy.ts";
 import { appliedListOf } from "./acp-mcp-status.policy.ts";
+import { untilNoOpen } from "./acp-session-detach.service.ts";
 import { type AcpSessionState, storeManifests } from "./acp-session-mcp.service.ts";
+import { startSettingsOf } from "./acp-session-places.service.ts";
 
 /*
- * Serialized live MCP server updates (`mcp_set_servers` and `mcp_reconnect`) for
+ * Serialized live MCP server updates (`mcp_set_servers`, `mcp_reconnect` and `mcp_toggle`) for
  * a Desktop `agy` session, including re-reading `agy`'s own MCP config and extending reconnect watches.
  */
 
@@ -59,7 +62,7 @@ function pruneRemovedManifests(state: AcpSessionState, nextSdkNames: readonly st
 function persistUpdatedMcpState(state: AcpSessionState, parsed: ParsedMcpServers): void {
   pruneRemovedManifests(state, parsed.sdkNames);
   storeManifests(state, parsed.manifests);
-  state.appliedMcp = appliedListOf(parsed, state.deps.mcpShare);
+  state.appliedMcp = appliedListOf(parsed, state.mcpShare);
   state.lastParsedMcp = parsed;
 }
 
@@ -120,7 +123,7 @@ async function handleSetMcpServersControl(
       return;
     }
     pruneRemovedManifests(state, parsed.sdkNames);
-    state.appliedMcp = appliedListOf(parsed, state.deps.mcpShare);
+    state.appliedMcp = appliedListOf(parsed, state.mcpShare);
     state.lastParsedMcp = parsed;
     live.drawer.setMcpServerNames(sessionCardServerNamesOf(parsed, state.ownMcpServers));
     state.deps.writeLine(controlOk(requestId, { added, removed, errors }));
@@ -187,4 +190,80 @@ async function handleMcpReconnectControl(
   state.deps.writeLine(controlOk(requestId));
 }
 
-export { enqueueMcpMutation, handleMcpReconnectControl, handleSetMcpServersControl, pruneRemovedManifests };
+/** Why a server cannot be turned on or off, or nothing when it can. */
+function toggleRefusalOf(state: AcpSessionState, serverName: string, isEnabled: boolean): string | undefined {
+  if (!isSessionServer(state, serverName)) {
+    return `Server not found: ${serverName}`;
+  }
+  const isDesktops = state.appliedMcp.some(({ name }) => name === serverName);
+  const own = state.ownMcpServers.find(({ name }) => name === serverName);
+  if (isEnabled && !isDesktops && own?.isDisabled === true) {
+    return `${serverName} is turned off in agy's own MCP settings; turn it on there, then reconnect it here`;
+  }
+  return undefined;
+}
+
+/**
+ * Turns the server off or on. `agy` keeps its connection to a server it was given until it ends, so the next message
+ * goes to an `agy` started without it; until then, and in what still runs, each call of it is refused
+ * (`handlePermissionRequest`).
+ */
+async function toggleServer(state: AcpSessionState, serverName: string, isEnabled: boolean): Promise<void> {
+  if (isEnabled) {
+    state.serversOff.delete(serverName);
+  } else {
+    state.serversOff.add(serverName);
+  }
+  state.mcpShare = shareWith(state.mcpShare, serverName, !isEnabled);
+  state.appliedMcp = appliedListOf(state.lastParsedMcp, state.mcpShare);
+  const { live } = state;
+  if (live === undefined) {
+    return;
+  }
+  await refreshMcpServers(state, live, state.lastParsedMcp);
+  live.connection.configure(startSettingsOf(state));
+  if (isEnabled && live.mcpWatches.has(serverName)) {
+    rearmServerWatch(live.mcpWatches, serverName, state.deps.now());
+  }
+}
+
+async function handleMcpToggleControl(
+  state: AcpSessionState,
+  requestId: string,
+  request: JsonRecord,
+): Promise<void> {
+  const serverName = stringField(request, "serverName");
+  if (serverName === undefined) {
+    state.deps.writeLine(controlError(requestId, "mcp_toggle: serverName must be a string"));
+    return;
+  }
+  if (typeof request.enabled !== "boolean") {
+    state.deps.writeLine(controlError(requestId, "mcp_toggle: enabled must be a boolean"));
+    return;
+  }
+  const isEnabled = request.enabled === true;
+  await untilNoOpen(state);
+  await enqueueMcpMutation(state, async (): Promise<void> => {
+    await refreshOwnMcpServers(state);
+    if (state.isClosed) {
+      return;
+    }
+    const refusal = toggleRefusalOf(state, serverName, isEnabled);
+    if (refusal !== undefined) {
+      state.deps.writeLine(controlError(requestId, refusal));
+      return;
+    }
+    await toggleServer(state, serverName, isEnabled);
+    if (!state.isClosed) {
+      state.deps.writeLine(controlOk(requestId));
+    }
+  });
+}
+
+export {
+  enqueueMcpMutation,
+  handleMcpReconnectControl,
+  handleMcpToggleControl,
+  handleSetMcpServersControl,
+  pruneRemovedManifests,
+};

@@ -6,7 +6,6 @@ import {
   replacementArgvOf,
   rollbackArgvOf,
   usesAgyMode,
-  withLauncherFlags,
 } from "./pipe-model-launch.policy.ts";
 import { awaitAnswer } from "./pipe-model-switch-answer.service.ts";
 import {
@@ -16,7 +15,9 @@ import {
   nextLaunchOf,
   releaseStoppedScope,
   tellDaemon,
+  toldArgvOf,
   untilReplayable,
+  workFolderOf,
 } from "./pipe-model-switch-span.service.ts";
 import type {
   AnswerWait,
@@ -52,14 +53,6 @@ interface StartFailure {
   readonly exit: ChildExit | undefined;
 }
 
-/** `argv` with what an `agy` translator is told: which launcher starts it, and at a clear the conversation left. */
-function toldArgvOf(state: SwitchState, start: ChildStart): readonly string[] {
-  const { wrapper, deps } = state;
-  const switches = [start.targetSwitch].filter((entry) => entry !== undefined);
-  const told = { wrapper, switches, self: deps.self(), launcher: deps.launcher, succeeds: start.succeeds };
-  return withLauncherFlags(start.argv, told);
-}
-
 async function tryStartChild(
   state: SwitchState,
   options: ChildStart,
@@ -67,7 +60,7 @@ async function tryStartChild(
   let spawned: PipeChild | undefined;
   try {
     spawned = state.deps.start(toldArgvOf(state, options), {
-      cwd: state.deps.cwd,
+      cwd: await workFolderOf(state),
       env: state.env,
       isRelayed: true,
       isCandidate: true,

@@ -11,6 +11,8 @@ interface WriteAnswer {
   readonly subtype: string | undefined;
   readonly text: string;
   readonly code: string | undefined;
+  /** What the person was shown in the session. */
+  readonly notices: readonly string[];
   readonly agyCalls: readonly { readonly method: string; readonly params: JsonRecord }[];
 }
 
@@ -30,7 +32,13 @@ async function answerTo(settings: JsonValue | undefined): Promise<WriteAnswer> {
   const response = recordField(findControlReply(harness.emitted, "write-1"), "response");
   return {
     subtype: stringField(response, "subtype"),
-    text: stringField(response, "error") ?? "",
+    text: stringField(response, "error") ?? stringField(recordField(response, "response"), "message") ?? "",
+    notices: harness.emitted.flatMap((line) => {
+      if (line.subtype !== "informational") {
+        return [];
+      }
+      return [stringField(line, "content") ?? ""];
+    }),
     code: stringField(response, "error_code"),
     agyCalls: agy.calls,
   };

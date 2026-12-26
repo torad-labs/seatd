@@ -2,7 +2,14 @@ import { createAsyncQueue } from "./_acp-fake-queue.ts";
 import type { AgentAnswer, AgyConnection, AgyRoster, JsonRecord } from "./acp.types.ts";
 import { stringField, wireObject } from "./acp-json.policy.ts";
 import type { ConnectionLaunches } from "./acp-session-deps.types.ts";
-import type { AgyContext, AgyNews, AgyOpened, AgyOpening, AgyPrompt } from "./agy-connection.types.ts";
+import type {
+  AgyContext,
+  AgyNews,
+  AgyOpened,
+  AgyOpening,
+  AgyPrompt,
+  AttachedFile,
+} from "./agy-connection.types.ts";
 
 /* A session's `agy` that is only what the session asks of it and what it is told, for tests of the session. */
 
@@ -50,7 +57,7 @@ const ROSTER: AgyRoster = {
 };
 
 /** Where the pictures a person attached are kept. */
-const IMAGES = "/images";
+const ATTACHED = "/attached";
 
 type Responder = (method: string, params: JsonRecord, agy: FakeAgy) => Promise<AgentAnswer> | AgentAnswer;
 
@@ -103,15 +110,15 @@ function connectionOf(
 ): AgyConnection {
   const { ask, ...rest } = edges;
   const asked = async (method: string, params: JsonRecord): Promise<AgentAnswer> => await ask(method, params);
-  let images = 0;
+  let files = 0;
   const untold = new Map<string, AgyContext>();
   return {
     ...rest,
     open: (opening: AgyOpening): Promise<AgyOpened> => openWith(asked, opening),
-    images: IMAGES,
-    saveImage: (): string => {
-      images += 1;
-      return `${IMAGES}/${images}.png`;
+    attached: ATTACHED,
+    saveAttached: ({ mediaType }: AttachedFile): string => {
+      files += 1;
+      return `${ATTACHED}/${files}.${mediaType.split("/")[1]}`;
     },
     prompt: ({ blocks, context, isPlan }: AgyPrompt): Promise<AgentAnswer> => {
       for (const told of context) {

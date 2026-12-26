@@ -7,6 +7,7 @@ import { recordField, stringField } from "./acp-json.policy.ts";
 import type { JsonRecord } from "./acp-json.types.ts";
 import { START_SESSION } from "./acp-launch-rules.policy.ts";
 import { type CanUseToolMcpMetadata, canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
+import { agyCatalogNameOf } from "./acp-mcp-status.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { type CallFacts, callFactsOf } from "./acp-permission-call.policy.ts";
 import { unpromptedAnswerOf } from "./acp-permission-mode.policy.ts";
@@ -18,7 +19,7 @@ import {
 } from "./acp-permission-rules.policy.ts";
 import { promptAskedOf } from "./acp-prompt-asked.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
-import { sessionPlacesOf } from "./acp-session-places.service.ts";
+import { sessionPlacesOf, workPlacesOf } from "./acp-session-places.service.ts";
 import { placeKeyOfCard } from "./acp-start-session-approval.service.ts";
 import type { ToolCard } from "./acp-subagent.types.ts";
 import { holdAsk, UNANSWERED } from "./acp-waiting-asks.service.ts";
@@ -41,6 +42,7 @@ interface AskedCall {
 
 /** What `agy` reads as the result of a call it was not let run. */
 const REFUSED = "The user's settings do not allow this call, so it was not run.";
+const SERVER_OFF = "The user turned this MCP server off, so the call was not run.";
 
 /**
  * What `agy` is answered here, with no card drawn: a refusal of a place the launch rules deny, what Desktop's rules
@@ -83,7 +85,8 @@ function verdictOf(state: AcpSessionState, facts: CallFacts): RuleVerdict | unde
   return ruleVerdictOf(facts, {
     scope,
     mode: state.permissionMode,
-    cwd: state.deps.cwd,
+    cwd: state.cwd,
+    workPlaces: workPlacesOf(state),
     folders: sessionPlacesOf(state),
     realPlaceOf: state.deps.realPlaceOf,
   });
@@ -92,7 +95,8 @@ function verdictOf(state: AcpSessionState, facts: CallFacts): RuleVerdict | unde
 /** Whether the call goes only where it may go with nobody asked (`reachOf`). */
 function staysInReach(state: AcpSessionState, live: LiveSession, asked: AskedCall): boolean {
   const { facts } = asked;
-  const { cwd, home, realPlaceOf } = state.deps;
+  const { cwd } = state;
+  const { home, realPlaceOf } = state.deps;
   const reach = reachOf(asked, { mode: state.permissionMode, conversation: live.agySessionId });
   let kind: "read" | "edit" = "edit";
   if (isRead(asked.tool)) {
@@ -103,7 +107,7 @@ function staysInReach(state: AcpSessionState, live: LiveSession, asked: AskedCal
   }
   const own = reach.own.map((folder) => `${home}/${folder}`);
   if (kind === "read") {
-    own.push(live.connection.images);
+    own.push(live.connection.attached);
   }
   const folders = [...folderPlacesOf(own, realPlaceOf)];
   if (reach.isSessionOpen) {
@@ -125,18 +129,27 @@ function unpromptedOf(
 }
 
 /**
- * Answers `agy`'s ask with no card, and tells the drawer what `agy` was told of the call: it runs the call only when
+ * Answers `agy`'s ask with no card, refused when there is a reason to, and tells the drawer what `agy` was told of the call: it runs the call only when
  * told it may, so a refused call was never run, and its turn's end ends its row (`DrawerLeaveMethods`).
  */
-function answerItself(live: LiveSession, ask: AgyAsk, answer: "allow" | "reject"): void {
+function answerItself(live: LiveSession, ask: AgyAsk, refusal: string | undefined): void {
   if (!ask.isSubagents) {
-    live.drawer.noteLeaveAnswered(ask.id, answer === "allow");
+    live.drawer.noteLeaveAnswered(ask.id, refusal === undefined);
   }
-  if (answer === "allow") {
+  if (refusal === undefined) {
     live.connection.allow(ask.id);
   } else {
-    live.connection.refuse(ask.id, REFUSED);
+    live.connection.refuse(ask.id, refusal);
   }
+}
+
+/** Whether the person turned off the server whose tool is called. An `agy` it was given to still offers its tools. */
+function isServerOff(state: AcpSessionState, serverName: string | undefined): boolean {
+  if (serverName === undefined) {
+    return false;
+  }
+  const called = agyCatalogNameOf(serverName);
+  return [...state.serversOff].some((name) => agyCatalogNameOf(name) === called);
 }
 
 /**
@@ -152,6 +165,10 @@ function handlePermissionRequest(state: AcpSessionState, live: LiveSession, ask:
     state.wakeup?.onAgentAsk();
   }
   const card = live.drawer.cardForCall(ask.call, "driver");
+  if (isServerOff(state, card.mcpServerName)) {
+    answerItself(live, ask, SERVER_OFF);
+    return;
+  }
   const facts = callFactsOf(card.name, ask.call, card.mcpServerName);
   const unprompted = unpromptedOf(state, live, {
     tool: stringField(ask.call, "name") ?? "",
@@ -166,8 +183,12 @@ function handlePermissionRequest(state: AcpSessionState, live: LiveSession, ask:
   const placeKey = placeKeyOfCard(card, rules?.shouldAsk);
   const verdict = verdictOf(state, facts);
   const own = ownAnswerOf({ rules, verdict, unprompted, placeKey });
-  if (own !== undefined) {
-    answerItself(live, ask, own);
+  if (own === "allow") {
+    answerItself(live, ask, undefined);
+    return;
+  }
+  if (own === "reject") {
+    answerItself(live, ask, REFUSED);
     return;
   }
   const isHeld = holdAsk(state, {

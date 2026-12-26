@@ -14,11 +14,12 @@ import {
   startCall,
   startSession,
   turn,
+  type World,
   write,
   writeCall,
 } from "./_acp-permission-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import { recordField, wireObject } from "./acp-json.policy.ts";
+import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { START_SESSION } from "./acp-launch-rules.policy.ts";
 
 /*
@@ -96,7 +97,10 @@ test("a read in a granted folder runs with no card; one in a lookalike folder or
 });
 
 test("agy reads the pictures the person attached with no card, and nothing beside them", async () => {
-  const world = startSession("default", [readCall("/images/1.png"), readCall("/images/../settings.json")]);
+  const world = startSession("default", [
+    readCall("/attached/1.png"),
+    readCall("/attached/../settings.json"),
+  ]);
   try {
     await turn(world, 1);
     await turn(world, 2);
@@ -174,14 +178,21 @@ test("Desktop asking for the session's permission rules is told those of its las
   }
 });
 
-test("only a successful replacement withdraws an existing command grant", async () => {
+/** What the person was shown in the session. */
+function noticesTo(world: World): readonly string[] {
+  return world.emitted
+    .filter((line) => line.subtype === "informational")
+    .map((line) => stringField(line, "content") ?? "");
+}
+
+test("only a write that sets a scope withdraws an existing command grant", async () => {
   const world = startSession("default", [commandCall("npm test"), commandCall("npm test")]);
   try {
     await write(world, "w-1", { allow: ["Bash(npm test)"] });
     world.stdin.push(
       controlLine("w-2", {
         subtype: "apply_flag_settings",
-        settings: { permissions: { allow: ["Read(./x)"] } },
+        settings: { permissions: { allow: [], defaultMode: "plan" } },
       }),
     );
     await waitUntil(() => findControlReply(world.emitted, "w-2") !== undefined, "the refused write's answer");
@@ -192,6 +203,56 @@ test("only a successful replacement withdraws an existing command grant", async 
     await turn(world, 2);
     expect(world.answers).toEqual([allowed(1)]);
     expect(askedOfDesktop(world.emitted).map((ask) => ask.tool_use_id)).toEqual(["call-2"]);
+  } finally {
+    await end(world);
+  }
+});
+
+test("rules beside one that cannot be read hold, and an unread deny is asked even where the mode allows all", async () => {
+  const calls = [commandCall("npm test"), readCall("/data/a"), writeCall("/data/b")];
+  const world = startSession("bypassPermissions", calls);
+  try {
+    await write(world, "w-1", { deny: ["Bash(npm:*)", "Read(//data/[ab])"], allow: ["Read"] });
+    for (const [index] of calls.entries()) {
+      await turn(world, index + 1);
+    }
+    expect(world.answers).toContainEqual(refused(1, BY_SETTINGS));
+    expect(callsAllowed(world)).toEqual(["call-3"]);
+    expect(askedOfDesktop(world.emitted).map((ask) => ask.tool_use_id)).toEqual(["call-2"]);
+  } finally {
+    await end(world);
+  }
+});
+
+test("the person is told which rule was not applied, once, though Desktop sends the whole scope again", async () => {
+  const world = startSession("default", []);
+  try {
+    await write(world, "w-1", { allow: ["Task(reviewer)", "Bash"] });
+    expect(noticesTo(world)).toEqual([expect.stringContaining("Task(reviewer)")]);
+    await write(world, "w-2", { allow: ["Task(reviewer)", "Bash", "Edit"], deny: ["Bash(a * b)"] });
+    expect(noticesTo(world)).toHaveLength(2);
+    expect(noticesTo(world)[1]).toContain("Bash(a * b)");
+    expect(noticesTo(world)[1]).not.toContain("Task(reviewer)");
+  } finally {
+    await end(world);
+  }
+});
+
+test("a rule on the work folder allows what is in it, by its spelling and its real place, and nothing beside it", async () => {
+  const calls = [
+    writeCall(`${CWD}/src/a.ts`),
+    writeCall("src/b.ts"),
+    writeCall(`${CWD}/docs/a.md`),
+    writeCall("/other/src/a.ts"),
+    writeCall(`${LINK}/a.ts`),
+  ];
+  const world = startSession("default", calls);
+  try {
+    await write(world, "w-1", { allow: ["Edit(./src/**)", "Edit(./escape/**)"] });
+    for (const [index] of calls.entries()) {
+      await turn(world, index + 1);
+    }
+    expect(callsAllowed(world)).toEqual(["call-1", "call-2"]);
   } finally {
     await end(world);
   }

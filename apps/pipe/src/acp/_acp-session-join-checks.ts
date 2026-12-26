@@ -11,8 +11,8 @@ import { stringField } from "./acp-json.policy.ts";
  * - Desktop has not stopped that turn (a Stop is the turn's end), and `agy` waits on nothing it asked, whose card
  *   holds it;
  * - every message Desktop sent before it has reached `agy`, so it goes in the order sent;
- * - no change the person made before writing it is still unanswered: of model, effort, permission mode or MCP servers,
- *   which a message written after it is written for;
+ * - no change the person made before writing it is still unanswered: of model, effort, permission mode, folders or
+ *   MCP servers, which a message written after it is written for;
  * - it was not sent "later", which waits for the turn's end.
  * Any other request Desktop sent, answered or not, holds nothing. The model settles after each operation, so a message
  * that can join reaches `agy` before the next one; the rule asks only that it does before the turn's result.
@@ -27,6 +27,9 @@ const CHANGES: ReadonlySet<string> = new Set([
   "set_permission_mode",
   "mcp_set_servers",
   "mcp_reconnect",
+  "mcp_toggle",
+  "add_directory",
+  "set_cwd",
 ]);
 
 interface OpenTurn {

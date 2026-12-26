@@ -4,6 +4,7 @@ import type { AcpSessionDeps, WakeupWatcher, WakeupWatchPort } from "./acp.types
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
 import { createHookSessionState } from "./acp-hook-runs.service.ts";
 import { sessionInteractionTrace } from "./acp-interaction.service.ts";
+import { EMPTY_SHARE } from "./acp-mcp-share.policy.ts";
 import { openLiveAcpSession } from "./acp-open.service.ts";
 import { createQueue } from "./acp-scheduler.service.ts";
 import { createSessionCollections } from "./acp-session-collections.service.ts";
@@ -45,6 +46,9 @@ function minimalSessionState(deps: AcpSessionDeps): AcpSessionState {
     ...BASE_FIELDS,
     ...createSessionCollections(),
     deps,
+    cwd: deps.cwd,
+    addedFolders: [],
+    mcpShare: EMPTY_SHARE,
     handedServers: [],
     queuedActions: createQueue(),
     pendingImmediate: new Set(),
@@ -178,6 +182,8 @@ async function openDetachHarness(options: {
     hookEnv: {},
     mcpFolderServers: [],
     serverNames: [],
+    startSettings: () => ({}),
+    cwd: () => "/workspace/project",
     brief: () => undefined,
     toGive: (): ReadonlySet<string> => new Set(),
     mcp: { applied: [], toolsListedAt: () => undefined },

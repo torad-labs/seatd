@@ -14,10 +14,9 @@ import {
 } from "./_codex-send-now-world.ts";
 
 /*
- * A settings write on a Codex session gets the answer the agy translator gives: an effort is applied, alone or with
- * the Ultracode setting Desktop pushes beside it, and every other write is refused whole by the names of its keys and
- * permission kinds, never their values. Codex
- * applies none of Claude Code's permission rules, so the start-session launch rule the agy translator takes is
+ * A settings write on a Codex session gets the answer the agy translator gives: an effort is applied whatever rides
+ * along, the keys not taken named in the reply, and a write with nothing to take is refused by the names of its keys and
+ * permission kinds, never their values. Codex applies none of Claude Code's permission rules, so the start-session launch rule the agy translator takes is
  * refused here too, naming its kind. Issue #135: Desktop is never told rules are in force when nothing applies them.
  */
 
@@ -59,7 +58,7 @@ async function codexAnswers<T extends string>(
     const started = world.codex.calls.filter((entry) => entry.method === "turn/start").at(-1);
     answers.set(name, {
       subtype: stringField(response, "subtype"),
-      text: stringField(response, "error") ?? "",
+      text: stringField(response, "error") ?? stringField(recordField(response, "response"), "message") ?? "",
       code: stringField(response, "error_code"),
       nextTurnEffort: started?.params.effort,
     });
@@ -91,14 +90,8 @@ const REFUSED_WRITES = [
     "other keys a program setting carries",
     { model: SETTING_VALUE, autoMode: { rules: [RULE_TEXT] }, [ODD_KEY]: 1 },
   ],
-  ["effort beside other keys", { effortLevel: "high", autoMode: { rules: [RULE_TEXT] } }],
   ["an effort value that is not text", { effortLevel: 7 }],
   ["an effort value of only spaces", { effortLevel: "  " }],
-  ["an Ultracode that is not true or false beside an effort", { effortLevel: "high", ultracode: "false" }],
-  [
-    "another key beside an effort and Ultracode",
-    { effortLevel: "high", ultracode: false, model: SETTING_VALUE },
-  ],
   ["many keys", MANY_KEY_SETTINGS],
 ] as const;
 test("Codex and agy refuse the same unsupported settings without applying effort or exposing values", async () => {
@@ -137,6 +130,29 @@ test("boolean Ultracode preserves the requested effort and cannot set one on its
     const answers = await codexAnswers([[name, settings]]);
     expect(agy.subtype, name).toBe("success");
     expect(answers.get(name), name).toMatchObject({ subtype: "success", nextTurnEffort: effort });
+  }
+});
+
+test("an effort beside keys Codex and agy do not take is applied, and the reply names those keys alone", async () => {
+  const writes = [
+    ["another key", { effortLevel: "high", autoMode: { rules: [RULE_TEXT] } }, "Keys not applied: autoMode."],
+    ["a malformed Ultracode", { effortLevel: "low", ultracode: "false" }, "Keys not applied: ultracode."],
+    [
+      "another key and Ultracode",
+      { effortLevel: "high", ultracode: false, model: SETTING_VALUE },
+      "Keys not applied: model.",
+    ],
+    ["the same again", { effortLevel: "high", model: SETTING_VALUE }, "Keys not applied: model."],
+  ] as const;
+  const answers = await codexAnswers(writes.map(([name, settings]) => [name, settings] as const));
+  for (const [name, settings, text] of writes) {
+    const agy = await agyAnswerTo(settings);
+    expect(agy, name).toMatchObject({ subtype: "success", text });
+    expect(answers.get(name), name).toMatchObject({
+      subtype: "success",
+      text,
+      nextTurnEffort: settings.effortLevel,
+    });
   }
 });
 

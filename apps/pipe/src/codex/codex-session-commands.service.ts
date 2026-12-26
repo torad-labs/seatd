@@ -3,7 +3,11 @@ import { unsupportedReplyOf } from "../acp/acp-desktop-commands.policy.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
 import { flagWriteOf } from "../acp/acp-flag-settings.policy.ts";
 import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
-import { settingsRefusalOf, unappliedPermissionsRefusalOf } from "../acp/acp-refusal-names.policy.ts";
+import {
+  appliedReplyOf,
+  settingsRefusalOf,
+  unappliedPermissionsRefusalOf,
+} from "../acp/acp-refusal-names.policy.ts";
 import { appendUserSessionTitle } from "../acp/acp-session-title.service.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
 import { stopCommand } from "./codex-background.service.ts";
@@ -127,11 +131,11 @@ function setCodexModel(state: CodexState, { requestId, request }: CodexAsked): v
 
 /**
  * A settings write is answered as the agy translator answers one (`acp-flag-settings.policy.ts`): an effort is
- * applied, alone or with the Ultracode setting Desktop pushes beside it, and every other write is refused whole by the
- * names of its keys and permission kinds, never their values. Codex has no Ultracode and refuses `get_settings`, so
- * Desktop is not told here that Ultracode cannot run; the key is taken as asked and changes nothing. Codex applies
- * none of Claude Code's permission rules, so even the start-session launch rule the agy translator takes is refused
- * here.
+ * applied whatever rides along, the keys not taken named in the reply, and a write with nothing to take or with
+ * permissions is refused by the names of its keys and permission kinds, never their values. Codex has no Ultracode
+ * and refuses `get_settings`, so Desktop is not told here that Ultracode cannot run; the key is taken as asked and
+ * changes nothing. Codex applies none of Claude Code's permission rules, so even the start-session launch rule the agy
+ * translator takes is refused here.
  */
 function applyCodexFlags(state: CodexState, { requestId, request }: CodexAsked): void {
   const settings = recordField(request, "settings");
@@ -140,7 +144,7 @@ function applyCodexFlags(state: CodexState, { requestId, request }: CodexAsked):
     return;
   }
   const write = flagWriteOf(settings);
-  if (write === undefined) {
+  if (!write.isTaken) {
     state.deps.writeLine(unsupportedReplyOf(requestId, settingsRefusalOf(request.settings)));
     return;
   }
@@ -148,7 +152,7 @@ function applyCodexFlags(state: CodexState, { requestId, request }: CodexAsked):
   if (write.effort !== undefined) {
     state.effort = write.effort;
   }
-  state.deps.writeLine(controlOk(requestId));
+  state.deps.writeLine(controlOk(requestId, appliedReplyOf({ keys: write.notTaken })));
 }
 
 async function renameCodexSession(state: CodexState, { requestId, request }: CodexAsked): Promise<void> {

@@ -57,24 +57,29 @@ async function renameSession(state: AcpSessionState, requestId: string, request:
   }
 }
 
+/** Reads the skills on disk again; `agy` is told of a change with its next message. */
+async function rediscoverSkills(state: AcpSessionState): Promise<void> {
+  if (state.deps.discoverSkills === undefined) {
+    return;
+  }
+  const previousSignature = skillsSignatureOf(state.discovered);
+  const reloaded = await state.deps.discoverSkills();
+  state.discovered = reloaded;
+  if (state.live !== undefined && skillsSignatureOf(reloaded) !== previousSignature) {
+    state.pendingSkillsRefresh = skillsRefreshNoteOf(reloaded);
+  }
+}
+
 async function reloadSkills(state: AcpSessionState, requestId: string): Promise<void> {
-  if (state.deps.discoverSkills !== undefined) {
-    const previousSignature = skillsSignatureOf(state.discovered);
-    let reloaded: DiscoveredSkills;
-    try {
-      reloaded = await state.deps.discoverSkills();
-    } catch (error: unknown) {
-      const message = describeError(error);
-      state.deps.log(`seatd-pipe: could not reload skills: ${message}`);
-      if (!state.isClosed) {
-        state.deps.writeLine(controlError(requestId, `reload_skills: ${message}`));
-      }
-      return;
+  try {
+    await rediscoverSkills(state);
+  } catch (error: unknown) {
+    const message = describeError(error);
+    state.deps.log(`seatd-pipe: could not reload skills: ${message}`);
+    if (!state.isClosed) {
+      state.deps.writeLine(controlError(requestId, `reload_skills: ${message}`));
     }
-    state.discovered = reloaded;
-    if (state.live !== undefined && skillsSignatureOf(reloaded) !== previousSignature) {
-      state.pendingSkillsRefresh = skillsRefreshNoteOf(reloaded);
-    }
+    return;
   }
   if (state.isClosed) {
     return;
@@ -93,4 +98,4 @@ function answerRewindFiles(state: AcpSessionState, requestId: string): void {
   );
 }
 
-export { answerRewindFiles, reloadSkills, renameSession };
+export { answerRewindFiles, rediscoverSkills, reloadSkills, renameSession };

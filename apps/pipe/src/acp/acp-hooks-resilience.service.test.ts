@@ -11,6 +11,7 @@ import { createHookSessionState } from "./acp-hook-runs.service.ts";
 import { hookTableOf } from "./acp-hook-settings.policy.ts";
 import { runSessionEnd, runSessionStart } from "./acp-hooks.service.ts";
 import { sessionInteractionTrace } from "./acp-interaction.service.ts";
+import { EMPTY_SHARE } from "./acp-mcp-share.policy.ts";
 import { createPlaceGrants } from "./acp-place-grants.service.ts";
 import { createQueue } from "./acp-scheduler.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -57,6 +58,11 @@ function minimalSessionState(deps: AcpSessionDeps): AcpSessionState {
   return {
     ...BASE_FIELDS,
     deps,
+    cwd: deps.cwd,
+    addedFolders: [],
+    places: {},
+    mcpShare: EMPTY_SHARE,
+    serversOff: new Set(),
     pendingPermissions: createOpenCards(),
     waitingAsks: new Set(),
     approvedSessionPlaces: createPlaceGrants(),

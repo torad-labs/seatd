@@ -4,10 +4,10 @@ import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "../acp/_acp-fake-con
 import { endOwned, own } from "../acp/_acp-owned-processes.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { AgentAnswer, JsonRecord, TranscriptStore } from "../acp/acp.types.ts";
-import { createTranscriptStore } from "../acp/acp-files.adapter.ts";
 import { isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
 import { runAcpSession } from "../acp/acp-session.service.ts";
 import { createSessionRecordStore } from "../acp/acp-session-record.adapter.ts";
+import { createTranscriptStore } from "../acp/acp-transcript-store.adapter.ts";
 import { createFakeRpc, type FakeRpc } from "../codex/_codex-fake-rpc.ts";
 import { ownedRecord } from "../codex/codex-process-io.adapter.ts";
 import { runCodexSession } from "../codex/codex-session.service.ts";
@@ -59,7 +59,7 @@ function codexWithHeldTurn(finishTurn: Promise<void>): FakeRpc {
 }
 
 function transcriptAt(root: string, id: string): TranscriptStore {
-  return createTranscriptStore(`${root}/${id}.jsonl`, {
+  return createTranscriptStore(() => `${root}/${id}.jsonl`, {
     roots: {
       agyState: {
         readTranscript: () => Promise.resolve(undefined),

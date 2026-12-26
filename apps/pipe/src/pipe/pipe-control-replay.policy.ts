@@ -5,8 +5,8 @@ import { joined, lineTextOf } from "./pipe-relay-framing.policy.ts";
 
 /*
  * Pure control-frame replay and identification helpers for `seatd-pipe` model switches: identifies stateful
- * post-init control requests (`apply_flag_settings`, `mcp_set_servers`, `set_max_thinking_tokens`, `set_cwd`),
- * rewrites replayed control requests with synthetic `request_id`s so replacement responses can be absorbed
+ * post-init control requests (`apply_flag_settings`, `mcp_set_servers`, `mcp_toggle`, `add_directory`,
+ * `set_max_thinking_tokens`; a move, `set_cwd`, is where the next program is started, `pipe-accepted-settings`), rewrites replayed control requests with synthetic `request_id`s so replacement responses can be absorbed
  * without leaking duplicate `control_response` frames to Desktop, classifies JSON frames in any key order,
  * and collects/prepares the replayable control lines kept by the input relay. A line is classified by its own `type`
  * field, read without parsing the rest, so a user message megabytes long is not parsed whole to learn it is no control.
@@ -22,8 +22,11 @@ const encoder = new TextEncoder();
 const REPLAYED_CONTROL_SUBTYPES: ReadonlySet<string> = new Set([
   "mcp_set_servers",
   "set_max_thinking_tokens",
-  "set_cwd",
 ]);
+/** One MCP server turned off or on. */
+const MCP_TOGGLE = "mcp_toggle";
+/** One more folder for the session. */
+const ADD_DIRECTORY = "add_directory";
 const FLAG_SETTINGS = "apply_flag_settings";
 /** The key of Desktop's permission scope, which each permissions write replaces whole. */
 const PERMISSIONS_KEY = `${FLAG_SETTINGS}.permissions`;
@@ -38,7 +41,7 @@ interface ReplayHooks {
   isInitLine?(line: string): boolean;
   replayStateKeysOf?(line: string): readonly string[];
   afterAcceptance?(): ((line: string, answer: { accept(): void }) => void) | undefined;
-  prepareReplayLine?(line: string): string;
+  prepareReplayLine?(line: string): string | undefined;
   /** A stateful control line was kept for replay under `stateKey`, once for each key it holds, as it was taken. */
   onRemembered?(stateKey: string, line: string): void;
 }
@@ -90,21 +93,45 @@ function replayedStateKeysOf(line: string, onTranslator = false, home?: string):
   }
   if (request.subtype === FLAG_SETTINGS) {
     const keys = flagSettingKeysOf(request.settings);
-    // The translator refuses some writes and keeps the scope before them. A later native child must not inherit a
-    // refused grant.
+    // The translator refuses some permissions and keeps the scope before them, though it takes the rest of the write. A
+    // later native child must not inherit a refused grant.
     const isRefused =
       onTranslator &&
       keys.includes(PERMISSIONS_KEY) &&
       permissionScopeOf(request.settings, home) === undefined;
     if (isRefused) {
-      return [];
+      return keys.filter((key) => key !== PERMISSIONS_KEY);
     }
     return keys;
+  }
+  if (request.subtype === MCP_TOGGLE && typeof request.serverName === "string") {
+    return [`${MCP_TOGGLE}.${request.serverName}`];
+  }
+  if (addedFolderOf(request) !== undefined) {
+    return [`${ADD_DIRECTORY}.${addedFolderOf(request)}`];
   }
   if (REPLAYED_CONTROL_SUBTYPES.has(request.subtype)) {
     return [request.subtype];
   }
   return [];
+}
+
+/** The folder a request adds to the session, when it names it whole. */
+function addedFolderOf(request: Readonly<Record<string, unknown>>): string | undefined {
+  const { subtype, path } = request;
+  if (subtype === ADD_DIRECTORY && typeof path === "string" && path.startsWith("/")) {
+    return path;
+  }
+  return undefined;
+}
+
+/** The folder a control line adds to the session, when it names it whole. */
+function addedFolderOfLine(line: string): string | undefined {
+  const request = parseJsonRecord(line)?.request;
+  if (!isRecord(request)) {
+    return undefined;
+  }
+  return addedFolderOf(request);
 }
 
 /** A flag write without the settings a later write took over; any other line as it is. */
@@ -187,11 +214,24 @@ function recordReplayableLine(store: ReplayStore, hooks: ReplayHooks, text: stri
   }
 }
 
-function prepareReplayBytes(hooks: ReplayHooks, raw: Uint8Array): Uint8Array {
+/** The line to give the next program for `raw`; none for one that may not be given again. */
+function prepareReplayBytes(hooks: ReplayHooks, raw: Uint8Array): Uint8Array | undefined {
   if (hooks.prepareReplayLine === undefined) {
     return raw;
   }
-  return encoder.encode(`${hooks.prepareReplayLine(lineTextOf(raw))}\n`);
+  const line = hooks.prepareReplayLine(lineTextOf(raw));
+  if (line === undefined) {
+    return undefined;
+  }
+  return encoder.encode(`${line}\n`);
+}
+
+/** The kept lines in the order they were asked, each server's switch after the servers it is one of. */
+function keptInOrder(store: ReplayStore): ReturnType<KeptLines["held"]> {
+  const held = store.postInitLines.held();
+  const isToggle = ({ keys }: (typeof held)[number]): boolean =>
+    [...keys].some((key) => key.startsWith(MCP_TOGGLE));
+  return [...held.filter((kept) => !isToggle(kept)), ...held.filter(isToggle)];
 }
 
 /** Builds the ordered list of encoded control lines to replay into a newly swapped child. */
@@ -203,11 +243,13 @@ function collectReplayLines(store: ReplayStore, hooks: ReplayHooks): Uint8Array[
     init = joined(store.firstLine ?? []);
   }
   if (init !== undefined && init.length > 0) {
-    replay.push(prepareReplayBytes(hooks, init));
+    replay.push(prepareReplayBytes(hooks, init) ?? init);
   }
-  for (const { line, keys } of store.postInitLines.held()) {
-    const held = withHeldSettings(lineTextOf(prepareReplayBytes(hooks, line)), keys);
-    replay.push(encoder.encode(`${held}\n`));
+  for (const { line, keys } of keptInOrder(store)) {
+    const prepared = prepareReplayBytes(hooks, line);
+    if (prepared !== undefined) {
+      replay.push(encoder.encode(`${withHeldSettings(lineTextOf(prepared), keys)}\n`));
+    }
   }
   return replay;
 }
@@ -256,6 +298,7 @@ function authoritativeSessionIdFromJsonLine(rawLine: string): string | undefined
 
 export type { ReplayHooks, ReplayStore };
 export {
+  addedFolderOfLine,
   authoritativeSessionIdFromJsonLine,
   collectReplayLines,
   controlResponseRequestIdOf,

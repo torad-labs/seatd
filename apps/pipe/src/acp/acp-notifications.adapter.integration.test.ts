@@ -59,7 +59,7 @@ async function fromTranslator(root: string, ends: End[]): Promise<Told> {
   write([
     controlLine("switch", { subtype: "set_model", model: NEXT_MODEL }),
     controlLine("effort", { subtype: "apply_flag_settings", settings: { effortLevel: "high" } }),
-    controlLine("bad", { subtype: "apply_flag_settings", settings: { effortLevel: "low", unknown: true } }),
+    controlLine("bad", { subtype: "apply_flag_settings", settings: { unknown: true } }),
     controlLine("read", { subtype: "get_settings" }),
   ]);
   const idle = await readUntil(

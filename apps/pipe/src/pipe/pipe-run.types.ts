@@ -187,8 +187,11 @@ export interface PipeRunDeps {
   ): Promise<PipeControlOutcome>;
   /** The session id the running process recorded for `pid`, when the launch argv named no session to resume. */
   sessionIdOfPid(pid: number): Promise<string | undefined>;
-  /** Whether a non-empty Claude transcript file already exists on disk for `sessionId` in `cwd`. */
-  hasTranscript?(sessionId: string, env?: Readonly<Record<string, string | undefined>>): Promise<boolean>;
+  /** Whether a non-empty Claude transcript file already exists on disk for `sessionId`, of a session in `at.cwd`. */
+  hasTranscript?(
+    sessionId: string,
+    at: { readonly cwd: string; readonly env: Readonly<Record<string, string | undefined>> },
+  ): Promise<boolean>;
   /** A path's real place, links followed; undefined when it cannot be known. */
   realPlaceOf?(path: string): string | undefined;
   /** Stops lingering descendants and unloads a transient scope unit before a swap reuses its unit name. */
