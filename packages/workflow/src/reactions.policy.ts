@@ -1,58 +1,37 @@
 import { authorContract, governed, policyFor, routesFor } from "./authority.policy.ts";
 import { type Admission, type Batch, type Demand, manifest, schedule } from "./batch.policy.ts";
-import { endpointFor } from "./endpoint.policy.ts";
+import { type ConfinedInput, endpointFor, pinConfined } from "./endpoint.policy.ts";
 import { controlFields, cost, extensionFor } from "./extension.policy.ts";
 import { indexProgram } from "./program.policy.ts";
-import type {
-  CheckObjective,
-  Controller,
-  Endpoint,
-  Extension,
-  Fields,
-  Reducer,
-  Source,
+import {
+  type CheckObjective,
+  type Controller,
+  type Endpoint,
+  type EventName,
+  exits,
+  type ProgramData,
+  type ReactionPlan,
+  type Source,
+  type Subscription,
 } from "./program.types.ts";
 import { certify, evidence, named, ordered } from "./requirements.policy.ts";
 import { isRecord, json } from "./schema.policy.ts";
 
-const exits = {
-  "check.passed": "success",
-  "check.failed": "failure",
-  "check.unknown": "uncertain",
-  "check.expired": "expired",
-} as const;
-type Outcome = keyof typeof exits;
-type EventName = "program.started" | Outcome;
-interface Subscription {
-  readonly id: string;
-  readonly when: EventName;
-  readonly intent: string;
-}
-
-interface ProgramData {
-  readonly name: string;
-  readonly subscriptions: Readonly<Record<string, string>>;
-  readonly initial?: Fields;
-  readonly reducers?: Readonly<Record<string, Reducer>>;
-  readonly bank: Readonly<Record<string, Subscription | Controller>>;
-  readonly objective: CheckObjective;
-}
-
 const managedVersion = 3;
 const attachedVersion = 4;
 const governedVersion = 5;
+const confinedVersion = 6;
 
-type ReactionPlan = ProgramData &
-  (
-    | { readonly version: 5; readonly endpoint?: Endpoint }
-    | { readonly version: 2; readonly endpoint?: never }
-    | { readonly version: 3; readonly endpoint: Endpoint }
-    | {
-        readonly version: 4;
-        readonly endpoint: Endpoint;
-        readonly objective: CheckObjective & { readonly extension: Extension };
-      }
-  );
+function confinedEndpoint(input: ConfinedInput): Endpoint {
+  return pinConfined(input);
+}
+
+function endpointVersion(endpoint: Endpoint): typeof managedVersion | typeof confinedVersion {
+  if (endpoint.confinement) {
+    return confinedVersion;
+  }
+  return managedVersion;
+}
 
 function serialize(
   details: ProgramData,
@@ -79,7 +58,8 @@ function serialize(
   if (!endpoint) {
     return { version: 2, ...details };
   }
-  return { version: managedVersion, ...details, objective: { ...details.objective, endpoint }, endpoint };
+  const version = endpointVersion(endpoint);
+  return { version, ...details, objective: { ...details.objective, endpoint }, endpoint };
 }
 
 function eventName(value: unknown): value is EventName {
@@ -199,8 +179,8 @@ function verifyReactions(value: unknown, objective: CheckObjective): ReactionPla
     version = governedVersion;
   } else if (objective.extension !== undefined) {
     version = attachedVersion;
-  } else if (managed) {
-    version = managedVersion;
+  } else if (objective.endpoint !== undefined) {
+    version = endpointVersion(objective.endpoint);
   }
   if (
     !isRecord(value) ||
@@ -281,17 +261,21 @@ export type {
   Endpoint,
   EndpointCatalog,
   EndpointTemplate,
+  EventName,
   EvidencePort,
   Extension,
   ExtensionPort,
   Fields,
+  Outcome,
   Policy,
+  ReactionPlan,
   Source,
+  Subscription,
 } from "./program.types.ts";
-export type { EventName, Outcome, ReactionPlan, Subscription };
 export {
   compileProgram,
   compileReactions,
+  confinedEndpoint,
   linkCost,
   simulateBatch,
   verifyBatch,

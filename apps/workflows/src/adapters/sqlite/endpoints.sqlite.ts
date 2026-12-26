@@ -1,5 +1,6 @@
 import type { ReactionPlan, Ticket } from "@seatd/workflow/reactions";
 import type { Live } from "../../run/endpoint.adapter.ts";
+import { Broker } from "./broker.sqlite.ts";
 import type { reactions } from "./reactions.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
@@ -20,9 +21,11 @@ interface Lifetime {
 
 /** Durable before reserve. A restart can reconcile even an unanswered launch. */
 class Endpoints {
+  readonly broker: Broker;
   private readonly db: WorkflowStore["db"];
   constructor(store: WorkflowStore) {
     this.db = store.db;
+    this.broker = new Broker(store.db);
     this.db.run("CREATE TABLE IF NOT EXISTS endpoints(run TEXT PRIMARY KEY, record TEXT NOT NULL)");
   }
 
@@ -76,6 +79,9 @@ class Endpoints {
             input: { kind: "invalidate", reason: "cancelled", version: 1 },
             at: Date.now(),
           });
+        }
+        if (row.plan.endpoint?.confinement) {
+          this.broker.revoke(row.key);
         }
         this.save(cancelled);
       })

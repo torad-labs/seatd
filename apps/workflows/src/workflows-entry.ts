@@ -8,6 +8,7 @@ import { programHost } from "./composition/program-host.ts";
 import { client, rootOf, USAGE } from "./control/client.adapter.ts";
 import { respond } from "./control/commands.service.ts";
 import { serve } from "./control/socket.adapter.ts";
+import { confined } from "./run/confined.adapter.ts";
 import { Coordinator } from "./run/coordinator.service.ts";
 
 const ROOT_MASK = 0o077;
@@ -48,6 +49,11 @@ async function serveWorkflows(root: string): Promise<void> {
 
 async function runWorkflowsEntry(args: readonly string[]): Promise<void> {
   try {
+    const internal = confined(args);
+    if (internal !== undefined) {
+      await internal;
+      return;
+    }
     if (isVersionAsked(args)) {
       await Bun.stdout.write(versionText(ownBuildIdentity(Bun.version), manifest.version));
       return;

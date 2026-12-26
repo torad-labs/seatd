@@ -4,6 +4,7 @@ import {
   type CheckObjective,
   compileProgram,
   compileReactions,
+  confinedEndpoint,
   type Endpoint,
   type Extension,
   type ExtensionPort,
@@ -213,4 +214,79 @@ test("attachment admission cannot discard a child policy or bypass a parent proh
   const routes = [{ action: "archive", forbid: true as const }];
   expect(() => attach({ ...port, child: { ...leaf, routes } })).toThrow("attachment fields");
   expect(() => compile({ ...goal, routes: [{ action: "inspect", forbid: true }] })).toThrow("standalone");
+});
+
+const transform = { action: "transform", timeoutMs: 100 };
+const bytes = new TextEncoder().encode("hello");
+const pinned = confinedEndpoint({ id: "convert", bytes, cleanupMs: 10 });
+const confinedGoal: CheckObjective = { ...transform, endpoint: pinned };
+
+test("the compiler pins opaque module bytes independently of a mutable authoring buffer", () => {
+  const buffer = bytes.slice();
+  const candidate = confinedEndpoint({ id: "convert", bytes: buffer, cleanupMs: 10 });
+  buffer.fill(0);
+  const plan = compile({ ...transform, endpoint: candidate });
+  const confinedVersion = 6;
+  expect(plan.version).toBe(confinedVersion);
+  expect(plan.endpoint?.confinement).toEqual({
+    provider: "wasm-v1",
+    hex: "68656c6c6f",
+    digest: new Bun.SHA256().update("hello").digest("hex"),
+  });
+  expect(verifyReactions(JSON.parse(JSON.stringify(plan)), confinedGoal)).toEqual(plan);
+  expect(() => verifyReactions({ ...plan, version: 3 }, confinedGoal)).toThrow();
+  expect(() => verifyBatch(plan, {})).toThrow("version 3");
+});
+
+test("only the declared transform can return to its managed parent", () => {
+  const parent = attach({ ...port, child: confinedGoal, actions: ["transform"] });
+  const child = compile(confinedGoal);
+  const restored = verifyReactions(JSON.parse(JSON.stringify(parent)), parent.objective);
+  expect(verifyLink(restored, port.id, JSON.parse(JSON.stringify(child)))).toEqual(child);
+  expect(verifyLink(restored, port.id, child)).toEqual(child);
+  for (const altered of [
+    confinedEndpoint({ id: "other", bytes, cleanupMs: 10 }),
+    confinedEndpoint({ id: "convert", bytes: bytes.slice(1), cleanupMs: 10 }),
+    endpoint("convert", ["transform"]),
+  ]) {
+    const proposal = compile({ ...transform, endpoint: altered });
+    expect(() => verifyLink(restored, port.id, proposal)).toThrow();
+  }
+  expect(() => attach({ ...port, child: confinedGoal })).toThrow();
+});
+
+test("module pins and launch sentinels cannot be repurposed as native endpoints", () => {
+  const { template, catalog, cleanupMs, actions, confinement } = pinned;
+  const stripped = { template, catalog, cleanupMs, actions };
+  const native = endpoint("convert", ["transform"]);
+  for (const candidate of [
+    stripped,
+    { ...native, template: { ...native.template, argv: template.argv } },
+    { ...stripped, template: { ...template, argv: ["convert"] } },
+    { ...pinned, template: { ...template, argv: ["convert"] } },
+    { ...pinned, template: { ...template, workspace: "shared" } },
+    { ...pinned, catalog: { ...catalog, revision: "2" } },
+    { ...pinned, actions: ["transform", "publish"] },
+    { ...pinned, confinement: { ...confinement, provider: "native" } },
+    { ...pinned, confinement: { ...confinement, hex: "68656C6C6F" } },
+    { ...pinned, confinement: { ...confinement, hex: "00" } },
+    { ...pinned, confinement: { ...confinement, digest: "wrong" } },
+  ]) {
+    const supplied: Endpoint = JSON.parse(JSON.stringify(candidate));
+    expect(() => compile({ ...transform, endpoint: supplied })).toThrow();
+  }
+});
+
+test("confined objectives have one operation and no independent decision or proof", () => {
+  for (const extra of [
+    { action: "inspect" },
+    { criterion: { fields: ["legible"], limit: 1 } },
+    { requires: [] },
+    { duties: [] },
+    { routes: [] },
+    { extension },
+    { contract: { scope: "module", limit: 1, effects: {}, proof: "verified" } },
+  ]) {
+    expect(() => compile({ ...confinedGoal, ...extra })).toThrow();
+  }
 });

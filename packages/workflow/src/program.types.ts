@@ -44,6 +44,11 @@ interface EndpointCatalog {
 }
 
 interface Endpoint {
+  readonly confinement?: {
+    readonly provider: "wasm-v1";
+    readonly hex: string;
+    readonly digest: string;
+  };
   readonly template: EndpointTemplate;
   readonly catalog: EndpointCatalog;
   readonly actions: readonly string[];
@@ -162,6 +167,42 @@ function spec(contract: Contract): Contract {
   return contract;
 }
 
+const exits = {
+  "check.passed": "success",
+  "check.failed": "failure",
+  "check.unknown": "uncertain",
+  "check.expired": "expired",
+} as const;
+type Outcome = keyof typeof exits;
+type EventName = "program.started" | Outcome;
+interface Subscription {
+  readonly id: string;
+  readonly when: EventName;
+  readonly intent: string;
+}
+
+interface ProgramData {
+  readonly name: string;
+  readonly subscriptions: Readonly<Record<string, string>>;
+  readonly initial?: Fields;
+  readonly reducers?: Readonly<Record<string, Reducer>>;
+  readonly bank: Readonly<Record<string, Subscription | Controller>>;
+  readonly objective: CheckObjective;
+}
+
+type ReactionPlan = ProgramData &
+  (
+    | { readonly version: 6; readonly endpoint: Endpoint }
+    | { readonly version: 5; readonly endpoint?: Endpoint }
+    | { readonly version: 2; readonly endpoint?: never }
+    | { readonly version: 3; readonly endpoint: Endpoint }
+    | {
+        readonly version: 4;
+        readonly endpoint: Endpoint;
+        readonly objective: CheckObjective & { readonly extension: Extension };
+      }
+  );
+
 export type {
   CheckObjective,
   Choice,
@@ -173,17 +214,22 @@ export type {
   Endpoint,
   EndpointCatalog,
   EndpointTemplate,
+  EventName,
   EvidencePort,
   Exit,
   Extension,
   ExtensionPort,
   Fields,
+  Outcome,
   Policy,
+  ProgramData,
+  ReactionPlan,
   Reducer,
   Route,
   Scalar,
   Shape,
   Source,
+  Subscription,
 };
 
-export { on, program, reduce, spec };
+export { exits, on, program, reduce, spec };

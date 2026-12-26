@@ -4,6 +4,7 @@ import {
   type ManagedLaunch,
 } from "@seatd/protocol/managed-pipes";
 import type { Endpoint } from "@seatd/workflow/reactions";
+import { launchTemplate } from "./confined.adapter.ts";
 import { active, archiveAssignment, verifyAssignment } from "./endpoint-assignment.adapter.ts";
 import { payloadOf } from "./endpoint-evidence.policy.ts";
 import { catalog, Recording, reconcile } from "./endpoint-recording.adapter.ts";
@@ -80,7 +81,7 @@ function ready(spec: Spec, row: ManagedLaunch): Omit<Live, "attempt"> {
 
 async function openEndpoint(root: string, spec: Spec, signal: AbortSignal): Promise<Live> {
   const { id, bundle, seat, session, launchKey } = identities(spec);
-  const { template } = spec.endpoint;
+  const template = launchTemplate(root, launchKey, spec.endpoint);
   const limit = { deadline: spec.deadline, signal };
   checkTime(limit);
   const reservation = await command(root, { op: "reserve", bundle, ids: [id] });

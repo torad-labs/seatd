@@ -10,6 +10,7 @@ import {
 } from "../run/endpoint.adapter.ts";
 import { type Cut, type Journal, replay } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
+import { admit } from "./endpoint-admission.ts";
 import type { Command } from "./programs.ts";
 
 interface Host {
@@ -51,37 +52,6 @@ function schedule(ctx: Context, spec: Spec): void {
   ctx.timers.set(run, timer);
 }
 
-function admit(ctx: Context, command: Command, existing: Lifetime | undefined): Lifetime {
-  const { id, plan, subject, ticket } = command;
-  if (!plan?.endpoint || subject === undefined) {
-    throw new Error("Expected managed endpoint");
-  }
-  if (existing) {
-    if (
-      existing.subject !== subject ||
-      JSON.stringify(existing.plan) !== JSON.stringify(plan) ||
-      JSON.stringify(existing.ticket) !== JSON.stringify(ticket)
-    ) {
-      throw new Error("Conflicting endpoint admission");
-    }
-    return existing;
-  }
-  const { store, journal } = ctx;
-  if (store.isRemoved(id) || store.list().some((entry) => entry.id === id) || journal.list().includes(id)) {
-    throw new Error("Run ID already in use");
-  }
-  const row = {
-    run: id,
-    key: crypto.randomUUID(),
-    plan,
-    subject,
-    started: Date.now(),
-    ...(ticket && { ticket }),
-  };
-  ctx.rows.save(row);
-  return row;
-}
-
 // A transport reply can arrive after the host has disposed the database.
 function guarded(journal: Journal, signal: AbortSignal): Journal {
   return {
@@ -103,6 +73,16 @@ async function advance(ctx: Context, spec: Spec, live: Live, signal: AbortSignal
   const { cut } = ctx.journal.read(run);
   if (cut.phase === "closed" || cut.phase === "waiting" || cut.phase === "choosing") {
     return;
+  }
+  if (spec.endpoint.confinement && cut.phase === "sent" && cut.request) {
+    const receipt = ctx.rows.broker.proof(spec.key, cut.request);
+    if (receipt) {
+      ctx.journal.commit(run, ctx.journal.read(run).revision, {
+        input: { kind: "receipt", receipt },
+        at: Date.now(),
+      });
+      return advance(ctx, spec, live, signal);
+    }
   }
   const checker = await endpointChecker(ctx.root, spec, live, signal);
   await progress(guarded(ctx.journal, signal), run, { checker, now: Date.now });
@@ -150,6 +130,9 @@ async function settle(ctx: Context, spec: Spec): Promise<void> {
     return;
   }
   try {
+    if (spec.endpoint.confinement) {
+      ctx.rows.broker.revoke(spec.key);
+    }
     await retireEndpoint(ctx.root, spec, ctx.host.signal);
   } catch (error) {
     ctx.rows.save({ ...current(ctx, run), fault: String(error) });
@@ -256,7 +239,13 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
     if (!row.live) {
       return Promise.resolve({ endpoint: row });
     }
-    return Promise.resolve({ endpoint: row, history: journal.history(id), ...journal.read(id) });
+    const artifact = ctx.rows.broker.artifact(id);
+    return Promise.resolve({
+      endpoint: row,
+      history: journal.history(id),
+      ...journal.read(id),
+      ...(artifact && { artifact }),
+    });
   }
   if (action === "replay") {
     return Promise.resolve(replay(journal.history(id)));
