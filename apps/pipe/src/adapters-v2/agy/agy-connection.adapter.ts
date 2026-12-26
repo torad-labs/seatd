@@ -110,6 +110,7 @@ function createAgyConnection(options: AgyConnectionOptions): AgyConnection {
   const link = linkAgy({
     log,
     start,
+    retryPasswordStore: agy.retryPasswordStore,
     stopCommands: (calls: readonly string[]): void => {
       for (const call of calls) {
         // A call that ran no command has no launch, and nothing is signalled for it.

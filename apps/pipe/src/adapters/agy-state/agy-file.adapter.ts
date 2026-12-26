@@ -128,5 +128,21 @@ async function dirMtimeOf(dir: string): Promise<number | undefined> {
   return stat.mtimeMs;
 }
 
+/** Removes the file; false when there is none, or another process removed it first. */
+async function isRemoved(path: string | undefined): Promise<boolean> {
+  if (path === undefined) {
+    return false;
+  }
+  try {
+    await Bun.file(path).delete();
+    return true;
+  } catch (error: unknown) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return false;
+    }
+    throw error;
+  }
+}
+
 export type { TranscriptRange, TranscriptSlice, TranscriptStat };
-export { dirMtimeOf, entriesOf, sliceOf, statOf, textOf };
+export { dirMtimeOf, entriesOf, isRemoved, sliceOf, statOf, textOf };

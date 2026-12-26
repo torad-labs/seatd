@@ -1,4 +1,4 @@
-import { fixtureBrainOf } from "../adapters/agy-state/_agy-state-fixture.ts";
+import { fixtureBrainOf, fixtureStoreNoteOf } from "../adapters/agy-state/_agy-state-fixture.ts";
 import { runCue } from "./_acp-fake-agy-cues.ts";
 import { killJobs } from "./_acp-fake-agy-jobs.ts";
 import {
@@ -30,8 +30,14 @@ import { complain, type FakeAgyPlan, note, print, shell, type World } from "./_a
 const FAKE_AGY_PROGRAM: string = import.meta.path;
 /** The variable naming the control folder, set by the launcher script alone. */
 const CONTROL_VARIABLE = "FAKE_AGY_CONTROL";
+/** The file in the control folder that says how often more the password store does not answer. */
+const STALLS = "stalls";
 const INTERRUPTED = 1;
 const REFUSED = 2;
+/** What it says without an account (agy 1.6.4). */
+const LISTS_NO_MODELS =
+  "Fetching available models...\nError: Please sign in to view available models. Launch the CLI without arguments to sign in.";
+const OPENS_NO_PIPE = "authentication failed or timed out";
 /** How often it looks whether the test's folder is still there: it ends with it. */
 const LOOK_MS = 200;
 const ROSTER = ["gemini-4-neon", "gemini-4-argon"].flatMap((model) =>
@@ -166,6 +172,28 @@ function messageOf(line: string): string {
     .join("");
 }
 
+/**
+ * Whether it finds no account, as `agy` 1.6.4 looks for one: a store that did not answer is noted in a file, and while
+ * that file is there no `agy` asks the store. The wait of 5 s for the store is left out.
+ */
+async function findsNoAccount(control: string): Promise<boolean> {
+  const storeNote = Bun.file(fixtureStoreNoteOf(Bun.env.HOME ?? ""));
+  if (await storeNote.exists()) {
+    return true;
+  }
+  const stalls = Bun.file(`${control}/${STALLS}`);
+  if (await stalls.exists()) {
+    const left = Number(await stalls.text());
+    if (left > 0) {
+      await stalls.write(String(left - 1));
+      await storeNote.write(new Date().toISOString());
+      return true;
+    }
+  }
+  const plan: FakeAgyPlan = await Bun.file(`${control}/plan.json`).json();
+  return plan.isSignedOut === true;
+}
+
 async function runFakeAgy(control: string): Promise<void> {
   const world = await worldOf(control);
   takeSignals(world);
@@ -201,7 +229,16 @@ async function runFakeAgy(control: string): Promise<void> {
 
 if (Bun.main === import.meta.path) {
   const control = Bun.env[CONTROL_VARIABLE] ?? "";
-  if (Bun.argv[2] === "models") {
+  const isListing = Bun.argv[2] === "models";
+  if (await findsNoAccount(control)) {
+    note({ control }, { event: "found no account", isListing });
+    if (isListing) {
+      complain(LISTS_NO_MODELS);
+      process.exit(1);
+    }
+    refuse(OPENS_NO_PIPE);
+  }
+  if (isListing) {
     note({ control }, { event: "listed models", env: { ...Bun.env } });
     process.stdout.write(`${ROSTER.join("\n")}\n`);
   } else {
@@ -209,4 +246,4 @@ if (Bun.main === import.meta.path) {
   }
 }
 
-export { CONTROL_VARIABLE, FAKE_AGY_PROGRAM };
+export { CONTROL_VARIABLE, FAKE_AGY_PROGRAM, STALLS };

@@ -88,7 +88,9 @@ test("an agy that ends without a word is not said to have written what the one b
 
 test("an agy killed as it lists its models is said to have been killed", async () => {
   const { root, binary } = await agyThat("echo 'Fetching available models...'; kill -9 $$");
-  const read = agyRosterReader({ binary, env: runtimeEnvOf(root), children, log: (): void => undefined });
+  const { retryPasswordStore } = createTranslatorAgyState(root);
+  const env = runtimeEnvOf(root);
+  const read = agyRosterReader({ binary, env, children, retryPasswordStore, log: (): void => undefined });
   // Not through `.rejects`, which can hang the cases that run beside it (oven-sh/bun#45365); remove when Bun > 1.4.5.
   expect(await read().then(() => "it listed its models", describeError)).toContain(KILLED);
 });

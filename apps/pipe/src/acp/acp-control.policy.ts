@@ -11,16 +11,8 @@ const AUTH_REQUIRED_CODE = -32_000;
 const CLOSED_BEFORE_ANSWER = "session closed before agy answered";
 /** Said of any Desktop control request still owed an answer when the session closes (`answerPendingControls`). */
 const CLOSED_UNANSWERED = "session closed before the request was answered";
-const AGY_SIGN_IN_HINT =
-  "agy is signed in to no Google account. Run `agy` in a terminal and sign in, then start a new session.";
 /** Said of an `agy` that ended with no word of why: nothing says that its account had a part in it. */
 const AGY_CRASHED = "it was killed or it crashed, and gave no reason";
-/**
- * What `agy` itself says when it has no account: asked for its models, and started on its pipe (agy 1.6.3). An MCP
- * server that wants a sign-in of its own says other words, which are not these.
- */
-const SIGNED_OUT =
-  /Please sign in to view available models|authentication failed or timed out|Authentication required\. Please visit the URL to log in/u;
 
 const EMPTY_USAGE: TurnUsage = {
   inputTokens: 0,
@@ -129,25 +121,17 @@ function stopReasonOf(result: JsonRecord): string | undefined {
   return stringField(result, "stopReason") ?? stringField(result, "stop_reason");
 }
 
-/** `said` of an `agy` that does not run, with what to do about it where its words say that it has no account. */
-function withSignInHint(said: string): string {
-  if (SIGNED_OUT.test(said)) {
-    return `${said}. ${AGY_SIGN_IN_HINT}`;
-  }
-  return said;
-}
-
 /** Why `agy` could not start, for the person, from what it said of that. */
 function unstartedReasonOf(words: string): string {
-  return withSignInHint(`agy could not start: ${words.trim() || AGY_CRASHED}`);
+  return `agy could not start: ${words.trim() || AGY_CRASHED}`;
 }
 
 /** Why `agy` does not run, for the person. */
 function unusableReasonOf(answer: AgentAnswer, lastWords: string): string {
   if (answer.kind === "refused") {
-    return withSignInHint(`agy refused: ${answer.message}`);
+    return `agy refused: ${answer.message}`;
   }
-  return withSignInHint(`agy exited: ${lastWords.trim() || AGY_CRASHED}`);
+  return `agy exited: ${lastWords.trim() || AGY_CRASHED}`;
 }
 
 function contentEntryTextOf(entry: JsonRecord): string | undefined {

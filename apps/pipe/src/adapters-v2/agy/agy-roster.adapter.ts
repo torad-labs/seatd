@@ -1,13 +1,15 @@
 import type { AgyRoster } from "../../acp/acp.types.ts";
 import type { AgyChildren } from "../../acp/acp-agy-children.adapter.ts";
 import { describeError } from "../../acp/acp-error.policy.ts";
+import type { AgyState } from "../../adapters/agy-state/agy-state.adapter.ts";
 import { stripChildCredentials } from "../../child-credentials.policy.ts";
 import { killedReasonOf } from "./agy-ended-early.policy.ts";
 import { agyRosterOf } from "./agy-roster.policy.ts";
+import { startSignedIn } from "./agy-sign-in.service.ts";
 
 /* Asks `agy` which models it serves. */
 
-interface RosterOptions {
+interface RosterOptions extends Pick<AgyState, "retryPasswordStore"> {
   readonly binary: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly children: AgyChildren;
@@ -43,7 +45,7 @@ async function readRoster(options: RosterOptions): Promise<AgyRoster> {
 function agyRosterReader(options: RosterOptions): () => Promise<AgyRoster> {
   let reading: Promise<AgyRoster> | undefined;
   const read = (): Promise<AgyRoster> => {
-    reading ??= readRoster(options).catch((error: unknown): never => {
+    reading ??= startSignedIn(() => readRoster(options), options).catch((error: unknown): never => {
       reading = undefined;
       throw error;
     });

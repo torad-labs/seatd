@@ -19,8 +19,10 @@ interface FakeAgyPlan {
   readonly failure?: string;
   /** It reads none of the messages it is given, and says nothing of them. */
   readonly isStuck?: boolean;
-  /** Why it opens no conversation, as when it is signed out. */
+  /** Why it opens no conversation. */
   readonly refusal?: string;
+  /** The person has no account, which it finds out from a password store that answers. */
+  readonly isSignedOut?: boolean;
   /** It starts and never says that it is ready. */
   readonly isMute?: boolean;
   /** It ignores SIGTERM and goes on after its input ended: only a kill ends it. */

@@ -4,6 +4,8 @@ const BRAIN_DIR = "antigravity-cli/brain";
 const CATALOG_DIR = "antigravity-cli/mcp";
 const MCP_CONFIG = "config/mcp_config.json";
 const SUMMARIES_DB = "antigravity-cli/conversation_summaries.db";
+/** Written when the password store did not answer: for an hour no `agy` reads the store again (agy 1.6.4). */
+const STORE_SILENT_NOTE = "antigravity-cli/cache/antigravity-keyring-unavailable";
 const TRANSCRIPT_NAME = "transcript.jsonl";
 const FULL_TRANSCRIPT_NAME = "transcript_full.jsonl";
 const SESSION_ID = /^[A-Za-z0-9._-]+$/u;
@@ -97,6 +99,7 @@ export {
   OWN_READS,
   pathUnderRoot,
   ruleRelativeOf,
+  STORE_SILENT_NOTE,
   SUMMARIES_DB,
   serverDirOf,
   TRANSCRIPT_NAME,

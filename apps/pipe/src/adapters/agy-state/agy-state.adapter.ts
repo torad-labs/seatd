@@ -1,6 +1,7 @@
 import {
   dirMtimeOf,
   entriesOf,
+  isRemoved,
   sliceOf,
   statOf,
   type TranscriptRange,
@@ -21,6 +22,7 @@ import {
   messagesDirOf,
   pathUnderRoot,
   ruleRelativeOf,
+  STORE_SILENT_NOTE,
   SUMMARIES_DB,
   serverDirOf,
   TRANSCRIPT_NAME,
@@ -286,6 +288,7 @@ function createAgyState(options: StateOptions): AgyState {
       }
     },
     resolveOutside: (path: string): Promise<string | undefined> => resolveOutside(files, options, path),
+    retryPasswordStore: async (): Promise<boolean> => isRemoved(await files.path(STORE_SILENT_NOTE)),
   };
 }
 

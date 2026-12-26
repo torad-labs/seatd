@@ -189,6 +189,7 @@ async function createAcpProcessDeps(options: AcpProcessOptions): Promise<AcpSess
       binary: bridge.binary,
       env: Bun.env,
       children: processAgyChildren,
+      retryPasswordStore: agy.retryPasswordStore,
       log,
     }),
     ...agyEdgesOf({ cwd, agy, configDir, canSeeWrites: options.canSeeWrites === true }),
