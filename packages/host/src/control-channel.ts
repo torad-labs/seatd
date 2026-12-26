@@ -6,12 +6,12 @@ interface FrameSequence {
 
 const CONTROL_TAG_BYTES = 32;
 
-function sequence(token: string, challenge: Uint8Array): FrameSequence {
+function sequence(token: string, { challenge, pid }: { challenge: Uint8Array; pid: number }): FrameSequence {
   let index = 0;
   const tag = (bytes: Uint8Array): Uint8Array => {
     index += 1;
     return new Bun.CryptoHasher("sha256", token)
-      .update("seatd/control/1:")
+      .update(`seatd/control/1:${pid}:`)
       .update(challenge)
       .update(`:${index}:`)
       .update(bytes)

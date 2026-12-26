@@ -1,3 +1,4 @@
+import { tokenDigest } from "@seatd/host/private-channel";
 import type { ProcessFacts, ProcessIdentity } from "@seatd/host/process-facts.port";
 import type { SocketPeer } from "@seatd/host/socket-peer.port";
 import type { IdSource } from "#kernel/id-source.port.ts";
@@ -67,12 +68,11 @@ function originOf(control: LaunchControl, peer: ProcessIdentity): Origin {
     // A planned child can open the daemon socket before its launcher's start report arrives.
     if (
       walked.length > 1 &&
-      found === "outside" &&
       control.bindings
         .forPid(current.pid)
         .some(
           (row) =>
-            row.childPid === null &&
+            (row.childPid === null || row.isReplacing === true) &&
             row.launcherPid === pid &&
             row.launcherStart === start &&
             row.lineage?.boot === control.boot,
@@ -118,7 +118,11 @@ function isOwnerPeer(control: LaunchControl, source: PeerSource): boolean {
   return peer !== undefined && originOf(control, peer) === "outside";
 }
 
-function newLineage(control: LaunchControl, source: PeerSource, principal: Principal): LaunchLineage {
+async function newLineage(
+  control: LaunchControl,
+  source: PeerSource,
+  { principal, credential }: { principal: Principal; credential: string | undefined },
+): Promise<LaunchLineage> {
   const peer = lifeOf(source);
   let parent: RealmReference | null = null;
   if (peer !== undefined) {
@@ -127,8 +131,17 @@ function newLineage(control: LaunchControl, source: PeerSource, principal: Princ
       parent = found.lineage?.realm ?? null;
     }
   }
-  if (parent === null && principal.kind === "seat") {
-    parent = control.bindings.get(principal.seat)?.lineage?.realm ?? null;
+  if (parent === null && principal.kind === "seat" && credential !== undefined) {
+    const digest = await tokenDigest(credential);
+    const binding = control.bindings.get(principal.seat);
+    if (
+      binding !== undefined &&
+      control.boot !== null &&
+      binding.lineage?.boot === control.boot &&
+      binding.tokenDigest === digest
+    ) {
+      parent = binding.lineage.realm;
+    }
   }
   const run = parent?.run ?? control.ids.uuid();
   return {

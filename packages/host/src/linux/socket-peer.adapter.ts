@@ -44,6 +44,10 @@ export function linuxPeerInspector(facts: ProcessFacts): InspectPeer {
       symbols.getsockopt(fd, 1, SO_PEERPIDFD, ptr(pinned), ptr(length)) !== 0 ||
       length[0] !== pinned.byteLength
     ) {
+      const task = facts.identity(pid);
+      if (task.kind === "known") {
+        return { kind: "numeric", pid, observedStart: task.value.start };
+      }
       return { kind: "numeric", pid };
     }
     const life = pinned[0] ?? -1;

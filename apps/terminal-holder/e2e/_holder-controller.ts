@@ -95,7 +95,7 @@ function sendFrame(state: ControllerState, socket: Bun.Socket<undefined>, frame:
     throw new Error("bad greeting");
   }
   state.challenge = (nonce: Uint8Array): void => {
-    const channel = sequence(token, nonce);
+    const channel = sequence(token, { challenge: nonce, pid: process.pid });
     state.channel = channel;
     socket.write(controllerProof(channel.tag(hello.value)));
   };

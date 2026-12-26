@@ -1,80 +1,19 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
-import { channelKey, openMessage, privateKeyText, sealMessage } from "@seatd/host/private-channel";
+import { privateKeyText } from "@seatd/host/private-channel";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { launcherContext } from "@seatd/protocol/launcher-proof";
 import { sqliteLaunchers } from "#adapters/sqlite/launcher.sqlite.ts";
 import { openSeatdDatabase } from "#adapters/sqlite/seatd-database.ts";
 import type { LaunchLineage } from "#kernel/launcher.repository.ts";
 import { createCleanups } from "./_cleanups.ts";
-import { objectOf } from "./_json-reading.ts";
+import { type Controller, controllers } from "./_launcher-channel.ts";
 import { memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
-import { createRawPayloads, frameObject } from "./_raw-frames.ts";
+import { frameObject } from "./_raw-frames.ts";
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
 
-interface Receipt {
-  result: JsonObject;
-  frame: Uint8Array;
-}
-interface Controller {
-  fd: number;
-  next(): Promise<JsonObject>;
-  request(verb: string, fields: JsonObject, options?: { generation: number }): Promise<Receipt>;
-}
-async function controller(socketPath: string, token: string, secret: string): Promise<Controller> {
-  const incoming = createRawPayloads();
-  const socket = await Bun.connect({
-    unix: socketPath,
-    socket: {
-      data(_peer: Bun.Socket<undefined>, chunk: Uint8Array): void {
-        incoming.accept(chunk);
-      },
-    },
-  });
-  cleanups.add(() => {
-    socket.terminate();
-  });
-  socket.write(frameObject({ token, launcherKey: secret }));
-  const hello = objectOf(await incoming.next()).result;
-  if (
-    !isJsonObjectValue(hello) ||
-    typeof hello.launcherChallenge !== "string" ||
-    !("fd" in socket) ||
-    typeof socket.fd !== "number"
-  ) {
-    throw new Error("no launcher channel");
-  }
-  const challenge = hello.launcherChallenge;
-  const key = await channelKey(secret);
-  let serial = 0;
-  return {
-    fd: socket.fd,
-    next: async (): Promise<JsonObject> => objectOf(await incoming.next()),
-    async request(verb: string, fields: JsonObject, { generation } = { generation: 0 }): Promise<Receipt> {
-      const args = { ...fields, launcherGeneration: generation };
-      serial += 1;
-      const context = launcherContext(challenge, { serial, verb, args });
-      const proof = await sealMessage(key, { context, text: "" });
-      const frame = frameObject({ verb, args: { ...args, launcherProof: { serial, proof } } });
-      socket.write(frame);
-      const reply = objectOf(await incoming.next());
-      if (!isJsonObjectValue(reply.result) || typeof reply.result.launcherReply !== "string") {
-        throw new Error(`launcher request refused: ${JSON.stringify(reply.reason)}`);
-      }
-      const text = await openMessage(key, {
-        context: `reply:${context}`,
-        sealed: reply.result.launcherReply,
-      });
-      if (text === undefined) {
-        throw new Error("reply went to the wrong channel");
-      }
-      return { result: objectOf(text), frame };
-    },
-  };
-}
-
+const controller = controllers(cleanups);
 const alias = "renamed";
 const seat = "shared-control";
 test("a wrapped program holding the authenticated descriptor and seat token cannot speak for its launcher", async () => {
@@ -235,18 +174,30 @@ test("a nested launch rejoins from SQLite with its own proof, not the parent's c
   await restored.request("pipeReport", { seat: nested.seat, token: plan.token, event: "exited", code: 0 });
 });
 
-test("a new child presenting a host credential cannot claim host-only operations before or after registration", async () => {
-  const daemon = await cleanups.startDaemon();
-  const { socketPath } = daemon.root.config;
-  const owner = await controller(socketPath, daemon.hostToken, privateKeyText());
-  const name = "early-child";
-  const { result } = await owner.request("pipeSpawn", {
-    seat: name,
-    provider: "/bin/cat",
-    workDir: daemon.home.dir,
-    extraArgs: [],
+async function beginSwap(owner: Controller, name: string, token: string): Promise<void> {
+  const previous = Bun.spawn(["/bin/cat"], { stdin: "pipe", stdout: "ignore" });
+  cleanups.add(async () => {
+    await previous.stdin.end();
+    await previous.exited;
   });
-  const code = `
+  await owner.request("pipeReport", { seat: name, token, pid: previous.pid, event: "started" });
+  await owner.request("pipeReport", { seat: name, token, event: "replacing", replacement: 1 });
+}
+
+test.each(["started", "replaced"] as const)(
+  "a new child with a host credential stays scoped before and after %s",
+  async (event) => {
+    const daemon = await cleanups.startDaemon();
+    const { socketPath } = daemon.root.config;
+    const owner = await controller(socketPath, daemon.hostToken, privateKeyText());
+    const name = "early-child";
+    const { result } = await owner.request("pipeSpawn", {
+      seat: name,
+      provider: "/bin/cat",
+      workDir: daemon.home.dir,
+      extraArgs: [],
+    });
+    const code = `
     import {createSeatdClient} from "@seatd/client/seatd-client";
     const client=await createSeatdClient({socketPath:process.argv[1],token:process.env.TEST_OWNER});
     if(!client.ok){throw new Error("no connection");}
@@ -256,32 +207,79 @@ test("a new child presenting a host credential cannot claim host-only operations
     }
     client.value.close();
   `;
-  const worker = Bun.spawn([process.execPath, "-e", code, socketPath], {
-    cwd: import.meta.dir,
-    env: Object.fromEntries([["TEST_OWNER", daemon.hostToken]]),
-    stdin: "pipe",
-    stdout: "pipe",
-  });
-  const reader = worker.stdout.getReader();
-  cleanups.add(async () => {
-    await worker.stdin.end();
-    await worker.exited;
-  });
-  const query = async (): Promise<string> => {
-    worker.stdin.write("query");
-    await worker.stdin.flush();
-    return new TextDecoder().decode((await reader.read()).value).trim();
-  };
-  expect(await query()).toBe("PRINCIPAL_DENIED");
-  await owner.request("pipeReport", {
-    seat: name,
+    const generation = Number(event === "replaced");
+    if (event === "replaced") {
+      if (typeof result.token !== "string") {
+        throw new Error("missing plan token");
+      }
+      await beginSwap(owner, name, result.token);
+    }
+    const worker = Bun.spawn([process.execPath, "-e", code, socketPath], {
+      cwd: import.meta.dir,
+      env: Object.fromEntries([["TEST_OWNER", daemon.hostToken]]),
+      stdin: "pipe",
+      stdout: "pipe",
+    });
+    const reader = worker.stdout.getReader();
+    cleanups.add(async () => {
+      await worker.stdin.end();
+      await worker.exited;
+    });
+    const query = async (): Promise<string> => {
+      worker.stdin.write("query");
+      await worker.stdin.flush();
+      return new TextDecoder().decode((await reader.read()).value).trim();
+    };
+    expect(await query()).toBe("PRINCIPAL_DENIED");
+    await owner.request(
+      "pipeReport",
+      {
+        seat: name,
+        token: result.token ?? "",
+        pid: worker.pid,
+        event,
+        replacement: generation,
+      },
+      { generation },
+    );
+    expect(await query()).toBe("PRINCIPAL_DENIED");
+    expect(
+      (await daemon.host.call("isolationStatus", { args: {}, read: () => ({ ok: true, value: true }) })).ok,
+    ).toBe(true);
+    await owner.request(
+      "pipeReport",
+      { seat: name, token: result.token ?? "", event: "exited", code: 0 },
+      { generation },
+    );
+  },
+);
+
+test("a new PTY using a former pipe name does not confer the former launcher's realm", async () => {
+  const daemon = await cleanups.startDaemon({ storage: "sqlite-file" });
+  const { socketPath } = daemon.root.config;
+  const original = await controller(socketPath, daemon.hostToken, privateKeyText());
+  const args = { seat: "reused", provider: "/bin/cat", workDir: daemon.home.dir, extraArgs: [] };
+  const { result } = await original.request("pipeSpawn", args);
+  await original.request("pipeReport", {
+    seat: args.seat,
     token: result.token ?? "",
-    pid: worker.pid,
-    event: "started",
+    event: "failed",
+    reason: "not started",
   });
-  expect(await query()).toBe("PRINCIPAL_DENIED");
-  expect(
-    (await daemon.host.call("isolationStatus", { args: {}, read: () => ({ ok: true, value: true }) })).ok,
-  ).toBe(true);
-  await owner.request("pipeReport", { seat: name, token: result.token ?? "", event: "exited", code: 0 });
+  const pty = await daemon.host.spawn({ seat: args.seat, provider: "claude" });
+  if (!pty.ok) {
+    throw new Error(pty.error.reason);
+  }
+  const next = await controller(socketPath, pty.value.token, privateKeyText());
+  const nested = { ...args, seat: "new-nested" };
+  const plan = await next.request("pipeSpawn", nested);
+  using opened = openSeatdDatabase({ path: `${daemon.home.rootDir}/seatd.db` });
+  const launches = sqliteLaunchers(opened.database);
+  expect(launches.get(nested.seat)?.lineage?.parent).toBeNull();
+  await next.request("pipeReport", {
+    seat: nested.seat,
+    token: plan.result.token ?? "",
+    event: "failed",
+    reason: "not started",
+  });
 });

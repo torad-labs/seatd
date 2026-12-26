@@ -33,6 +33,7 @@ export interface LauncherBinding {
   readonly launcherStart: string | null;
   readonly launcherVersion: number | null;
   readonly generation: number;
+  readonly isReplacing?: boolean;
   readonly childPid: number | null;
   readonly childStart: string | null;
 }

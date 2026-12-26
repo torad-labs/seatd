@@ -120,7 +120,10 @@ async function bindingOf(
     }
     return {
       ...registration(seat, ctx.launcherKey, connector),
-      lineage: newLineage(control, ctx.transport, ctx.principal),
+      lineage: await newLineage(control, ctx.transport, {
+        principal: ctx.principal,
+        credential: ctx.boundToken,
+      }),
     };
   }
   const token = adoptionOf(args)?.token ?? args.token;

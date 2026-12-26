@@ -70,7 +70,7 @@ function childOf(
   ) {
     return undefined;
   }
-  return { ...binding, childPid: pid, childStart: child.value.start, generation };
+  return { ...binding, isReplacing: false, childPid: pid, childStart: child.value.start, generation };
 }
 
 type Operation = "register" | "input" | "report" | "meter";
@@ -123,6 +123,9 @@ function currentChild(
     }
     return childOf(facts, binding, args.pid, generation);
   }
+  if (operation === "report" && args.event === "replacing") {
+    return { ...binding, isReplacing: true };
+  }
   if (operation === "meter" && args.pid !== binding.childPid) {
     return undefined;
   }
@@ -133,6 +136,7 @@ function isCurrent(current: LauncherBinding | undefined, bound: LauncherBinding)
   return (
     current?.secret === bound.secret &&
     current.generation === bound.generation &&
+    current.isReplacing === bound.isReplacing &&
     current.childPid === bound.childPid &&
     current.childStart === bound.childStart
   );

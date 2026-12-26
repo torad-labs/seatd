@@ -53,7 +53,7 @@ function answerChallenge(session: Session, challenge: Uint8Array): void {
     end(session, "invalid holder challenge");
     return;
   }
-  const channel = sequence(greeting.token, challenge);
+  const channel = sequence(greeting.token, { challenge, pid: process.pid });
   const sent = send(session, ok(controllerProof(channel.tag(greeting.bytes))));
   if (sent.ok) {
     session.controller = channel;
