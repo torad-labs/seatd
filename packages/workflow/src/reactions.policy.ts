@@ -1,7 +1,14 @@
 import { isRecord } from "./schema.policy.ts";
 
 /** The launcher's contract, supplied independently of the program being checked. */
+interface Duty {
+  readonly id: string;
+  readonly action: string;
+  readonly after: readonly string[];
+}
+
 interface CheckObjective {
+  readonly duties?: readonly Duty[];
   readonly action: string;
   readonly timeoutMs: number;
 }
@@ -37,6 +44,68 @@ function named(value: unknown): value is string {
 
 function eventName(value: unknown): value is EventName {
   return value === "program.started" || (typeof value === "string" && Object.hasOwn(exits, value));
+}
+
+const maxDuties = 64;
+
+function normalize(duty: Duty): Duty {
+  const { id, action, after } = duty;
+  if (
+    !(
+      named(id) &&
+      named(action) &&
+      Array.isArray(after) &&
+      after.every(named) &&
+      new Set(after).size === after.length
+    )
+  ) {
+    throw new Error(`Invalid settlement dependency: ${id}`);
+  }
+  return { id, action, after: after.toSorted() };
+}
+
+function ordered(objective: CheckObjective, ids: Set<string>): CheckObjective {
+  const { action, timeoutMs, duties } = objective;
+  if (duties === undefined) {
+    return { action, timeoutMs };
+  }
+  if (!Array.isArray(duties) || duties.length > maxDuties) {
+    throw new Error("Settlement budget exceeded");
+  }
+  const pending: Duty[] = duties.map(normalize);
+  if (new Set(pending.map((d) => d.id)).size !== pending.length) {
+    throw new Error("Duplicate rule in settlement");
+  }
+  const done = new Set<string>();
+  const result: Duty[] = [];
+  while (pending.length > 0) {
+    const next = choose(pending, done);
+    if (!next) {
+      throw new Error(`Unreachable settlement proof: ${pending.map((d) => d.id).join(", ")}`);
+    }
+    if (ids.has(next.id) || done.has(next.id)) {
+      throw new Error(`Duplicate rule: ${next.id}`);
+    }
+    result.push(next);
+    done.add(next.id);
+    pending.splice(pending.indexOf(next), 1);
+  }
+  return { action, timeoutMs, duties: result };
+}
+
+/** Resolve ties by stable identifier, never registration order or host locale. */
+function choose(duties: readonly Duty[], done: ReadonlySet<string>): Duty | undefined {
+  let selected: Duty | undefined;
+  for (const duty of duties) {
+    if (
+      !done.has(duty.id) &&
+      duty.after.every((key) => done.has(key)) &&
+      (!selected || duty.id < selected.id)
+    ) {
+      selected = duty;
+    }
+  }
+  return selected;
 }
 
 /** The restricted language has one request slot, no executable callbacks and no implicit success. */
@@ -85,7 +154,7 @@ function compileReactions(
     bank[when] = rule;
     subscriptions[when] = "root";
   }
-  return { version: 2, name, subscriptions, bank, objective: { action, timeoutMs } };
+  return { version: 2, name, subscriptions, bank, objective: ordered(objective, ids) };
 }
 
 /** Rebuild both indexes from data, with the host's objective, before reserving anything. */
@@ -101,5 +170,5 @@ function verifyReactions(value: unknown, objective: CheckObjective): ReactionPla
   return plan;
 }
 
-export type { CheckObjective, EventName, Outcome, ReactionPlan, Subscription };
-export { compileReactions, verifyReactions };
+export type { CheckObjective, Duty, EventName, Outcome, ReactionPlan, Subscription };
+export { choose, compileReactions, verifyReactions };

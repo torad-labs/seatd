@@ -1,5 +1,7 @@
 import {
   type CheckObjective,
+  choose,
+  type Duty,
   type EventName,
   type Outcome,
   type ReactionPlan,
@@ -42,13 +44,27 @@ interface Receipt {
 }
 
 type Input =
+  | {
+      readonly kind: "invalidate";
+      readonly reason: "withdrawn" | "superseded" | "cancelled";
+      readonly version: number;
+    }
   | { readonly kind: "reduce" }
   | { readonly kind: "dispatch"; readonly binding: Binding }
   | { readonly kind: "receipt"; readonly receipt: Receipt }
   | { readonly kind: "unknown" }
   | { readonly kind: "expire" };
 
+interface Proof {
+  readonly id: string;
+  readonly cause: number;
+  readonly receipt: Receipt;
+}
 interface Cut {
+  readonly proofs?: readonly Proof[];
+  readonly finish?: number;
+  readonly owner?: string;
+  readonly invalidated?: string;
   readonly phase: "pending" | "committed" | "sent" | "answered" | "closed";
   readonly event: EventName;
   readonly cause: number;
@@ -88,33 +104,83 @@ function initial(admission: Admission, at: number): Cut {
   ) {
     throw new Error("Invalid check admission");
   }
-  return { phase: "pending", event: "program.started", cause: 0, deadline, remaining: 1, state: {} };
+  return {
+    phase: "pending",
+    event: "program.started",
+    cause: 0,
+    deadline,
+    remaining: 1 + (plan.objective.duties?.length ?? 0),
+    state: {},
+  };
 }
 
 function reduce(admission: Admission, before: Cut, { seq }: { seq: number }): Cut {
-  const { plan, binding, version, input } = admission;
+  const { plan } = admission;
   const { event } = before;
   const rule = plan.bank[event];
   if (plan.subscriptions[event] !== "root" || !rule) {
     throw new Error(`No control for root → ${event}`);
   }
-  if (event !== "program.started") {
-    const state = { ...before.state, result: event };
-    return { ...before, state, phase: "closed", rule: rule.id, disposition: rule.intent };
+  if (event === "program.started") {
+    return issue(admission, before, { seq, id: rule.id, action: rule.intent, after: [] });
   }
-  const state = { subject: input };
-  const payload = JSON.stringify({ subject: state.subject });
+  const state = { ...before.state, result: event };
+  if (event !== "check.passed" || !before.receipt || before.rule === undefined) {
+    return {
+      ...before,
+      state,
+      phase: "closed",
+      rule: rule.id,
+      disposition: rule.intent,
+      owner: admission.principal,
+    };
+  }
+  const proofs = [
+    ...(before.proofs ?? []),
+    { id: before.rule, cause: before.cause, receipt: before.receipt },
+  ];
+  const frozen = { ...before, finish: before.finish ?? seq, proofs, state };
+  const next = choose(plan.objective.duties ?? [], new Set(proofs.map((proof) => proof.id)));
+  if (next) {
+    return issue(admission, frozen, { ...next, seq });
+  }
+  if (before.remaining !== 0) {
+    throw new Error("Unsatisfied settlement obligations");
+  }
+  return { ...frozen, phase: "closed", rule: rule.id, disposition: rule.intent };
+}
+
+interface IssueOptions extends Duty {
+  seq: number;
+}
+function issue(admission: Admission, before: Cut, options: IssueOptions): Cut {
+  const { binding, version, input } = admission;
+  const { seq, id, action, after } = options;
+  const state = { ...before.state, subject: input };
+  const dependencies = before.proofs
+    ?.filter((proof, index) => index === 0 || after.includes(proof.id))
+    .map((proof) => ({ id: proof.id, cause: proof.cause, application: proof.receipt.application }));
+  const payload = JSON.stringify({ subject: state.subject, dependencies });
   const request: Request = {
     run: binding.realm.run,
-    operation: JSON.stringify(["root", before.cause, rule.id, 0]),
+    operation: JSON.stringify(["root", before.cause, id, 0]),
     binding,
-    action: rule.intent,
+    action,
     payload,
     fingerprint: Bun.CryptoHasher.hash("sha256", payload, "hex"),
     inputVersion: version,
     family: "check",
   };
-  return { ...before, phase: "committed", state, cause: seq, remaining: 0, rule: rule.id, request };
+  const { receipt: _previous, ...cut } = before;
+  return {
+    ...cut,
+    phase: "committed",
+    state,
+    cause: seq,
+    remaining: before.remaining - 1,
+    rule: id,
+    request,
+  };
 }
 
 function answer(before: Cut, receipt: Receipt, { seq, at }: { seq: number; at: number }): Cut {
@@ -137,6 +203,23 @@ function answer(before: Cut, receipt: Receipt, { seq, at }: { seq: number; at: n
   return { ...before, phase: "answered", cause: seq, event, receipt };
 }
 
+function invalidate(admission: Admission, before: Cut, input: Extract<Input, { kind: "invalidate" }>): Cut {
+  let expected = admission.version;
+  if (input.reason === "superseded") {
+    expected += 1;
+  }
+  if (before.phase === "closed" || input.version < expected || !positive(input.version)) {
+    throw new Error("Invalidation outside the active cut");
+  }
+  return {
+    ...before,
+    phase: "closed",
+    invalidated: input.reason,
+    disposition: "invalidated",
+    owner: admission.principal,
+  };
+}
+
 type StepOptions = Omit<Entry, "cut">;
 interface CommitOptions {
   input: Input;
@@ -150,6 +233,9 @@ interface Journal {
 /** The committed claim precedes the external send. No transition back to committed exists. */
 function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
   const { input, at, seq } = step;
+  if (input.kind === "invalidate") {
+    return invalidate(admission, before, input);
+  }
   if (input.kind === "reduce" && (before.phase === "pending" || before.phase === "answered")) {
     return reduce(admission, before, { seq });
   }

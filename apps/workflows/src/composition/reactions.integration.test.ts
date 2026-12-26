@@ -1,37 +1,12 @@
 import { expect, test } from "bun:test";
-import { compileReactions, type Subscription, verifyReactions } from "@seatd/workflow/reactions";
+import { compileReactions, verifyReactions } from "@seatd/workflow/reactions";
 import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
 import { applications, receiver } from "../adapters/sqlite/_checker.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
-import { type Admission, replay } from "../run/reactions.policy.ts";
+import { type Admission, type Receipt, replay } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
-
-const rules: Subscription[] = [
-  { id: "open", when: "program.started", intent: "inspect" },
-  { id: "accept", when: "check.passed", intent: "success" },
-  { id: "reject", when: "check.failed", intent: "failure" },
-  { id: "resolve", when: "check.unknown", intent: "uncertain" },
-  { id: "timeout", when: "check.expired", intent: "expired" },
-];
-const objective = { action: "inspect", timeoutMs: 100 };
-const plan = compileReactions("inspection", rules, { objective });
-const run = "batch";
-const binding: Admission["binding"] = {
-  launch: "worker",
-  child: "process",
-  generation: 3,
-  realm: { run, id: "local", revision: 2 },
-};
-const admission: Admission = {
-  principal: "owner",
-  launchKey: "job",
-  binding,
-  input: "sample",
-  version: 1,
-  plan,
-  objective,
-};
+import { admission, binding, objective, plan, rules, run } from "./_inspection.ts";
 
 test("admission verifies the independent outcome family even if a rule and its subscription disappear", () => {
   expect(compileReactions("inspection", rules.toReversed(), { objective })).toEqual(plan);
@@ -180,4 +155,131 @@ test("replay rejects a contradictory result appended after closure", () => {
   const extra = { seq: 5, at: 6, input, cut: journal.read(run).cut };
   expect(() => journal.commit(run, journal.read(run).revision, { input, at: 6 })).toThrow("Conflicting");
   expect(() => replay({ ...history, entries: [...history.entries, extra] })).toThrow("Cannot");
+});
+
+const duties = [
+  { id: "record", action: "publish", after: ["verify"] },
+  { id: "verify", action: "validate", after: [] },
+  { id: "release", action: "dispose", after: ["record"] },
+];
+const goal: Admission["objective"] = { ...objective, duties };
+const settled: Admission = {
+  ...admission,
+  objective: goal,
+  plan: compileReactions("inspection", rules, { objective: goal }),
+};
+
+test("the independent objective requires every proof and rejects circular or absent producers", () => {
+  expect(() => verifyReactions(plan, goal)).toThrow("objective");
+  expect(() =>
+    compileReactions("inspection", rules, { objective: { ...goal, duties: duties.slice(0, 1) } }),
+  ).toThrow("Unreachable");
+  const cycle = [
+    { id: "left", action: "verify", after: ["right"] },
+    { id: "right", action: "record", after: ["left"] },
+  ];
+  expect(() => compileReactions("inspection", rules, { objective: { ...goal, duties: cycle } })).toThrow(
+    "Unreachable",
+  );
+  expect(
+    compileReactions("inspection", rules.toReversed(), {
+      objective: { ...goal, duties: duties.toReversed() },
+    }),
+  ).toEqual(settled.plan);
+});
+
+function complete(journal: ReturnType<typeof reactions>): Receipt {
+  const { revision } = journal.read(run);
+  const claimed = journal.commit(run, revision, { input: { kind: "dispatch", binding }, at: 2 });
+  if (!claimed?.request) {
+    throw new Error("no claim");
+  }
+  const receipt: Receipt = {
+    request: claimed.request,
+    application: claimed.request.operation,
+    outcome: "check.passed",
+  };
+  journal.commit(run, revision + 1, { input: { kind: "receipt", receipt }, at: 2 });
+  return receipt;
+}
+
+function begin(store: WorkflowStore): ReturnType<typeof reactions> {
+  const journal = reactions(store);
+  journal.admit(settled, 1);
+  journal.commit(run, 0, { input: { kind: "reduce" }, at: 1 });
+  return journal;
+}
+
+test("one durable result per obligation, including after restart and late repeated evidence", () => {
+  using dir = replayDirectory();
+  const path = `${dir.path}/store.sqlite`;
+  let original: Receipt;
+  {
+    using store = new WorkflowStore(path);
+    const journal = begin(store);
+    original = complete(journal);
+    journal.commit(run, journal.read(run).revision, { input: { kind: "reduce" }, at: 2 });
+    expect(journal.read(run).cut.request?.action).toBe("validate");
+  }
+  using store = new WorkflowStore(path);
+  const journal = reactions(store);
+  journal.admit({ ...settled, objective: { ...goal, duties: duties.toReversed() } }, 2);
+  for (const action of ["validate", "publish", "dispose"]) {
+    const { revision } = journal.read(run);
+    journal.commit(run, revision, { input: { kind: "receipt", receipt: original }, at: 2 });
+    expect(journal.read(run).revision).toBe(revision);
+    expect(complete(journal).request.action).toBe(action);
+    journal.commit(run, journal.read(run).revision, { input: { kind: "reduce" }, at: 2 });
+  }
+  const cut = replay(journal.history(run));
+  expect(cut.proofs?.map((p) => p.id)).toEqual(["open", "verify", "record", "release"]);
+  expect(cut.disposition).toBe("success");
+  expect(cut.remaining).toBe(0);
+});
+
+for (const moment of ["before finish", "while checking", "before terminal"]) {
+  test(`capture supersedes a pending proof ${moment} and survives reopen`, () => {
+    using dir = replayDirectory();
+    const path = `${dir.path}/store.sqlite`;
+    {
+      using store = new WorkflowStore(path);
+      const journal = begin(store);
+      complete(journal);
+      if (moment !== "before finish") {
+        journal.commit(run, journal.read(run).revision, { input: { kind: "reduce" }, at: 2 });
+      }
+      if (moment === "before terminal") {
+        for (const action of ["validate", "publish"]) {
+          const proof = complete(journal);
+          if (proof.request.action !== action) {
+            throw new Error("incorrect action");
+          }
+          journal.commit(run, journal.read(run).revision, { input: { kind: "reduce" }, at: 2 });
+        }
+        complete(journal);
+      }
+      const { revision } = journal.read(run);
+      using concurrent = new WorkflowStore(path);
+      reactions(concurrent).capture(run, {
+        input: { kind: "invalidate", reason: "superseded", version: 2 },
+        at: 2,
+      });
+      expect(journal.commit(run, revision, { input: { kind: "reduce" }, at: 2 })).toBeUndefined();
+    }
+    using store = new WorkflowStore(path);
+    expect(replay(reactions(store).history(run))).toMatchObject({
+      disposition: "invalidated",
+      owner: "owner",
+    });
+  });
+}
+
+test("missing required proof expires rather than releasing success", () => {
+  using store = new WorkflowStore(":memory:");
+  const journal = begin(store);
+  complete(journal);
+  journal.commit(run, journal.read(run).revision, { input: { kind: "reduce" }, at: 2 });
+  journal.commit(run, journal.read(run).revision, { input: { kind: "expire" }, at: 101 });
+  journal.commit(run, journal.read(run).revision, { input: { kind: "reduce" }, at: 101 });
+  expect(replay(journal.history(run))).toMatchObject({ disposition: "expired", owner: "owner" });
 });
