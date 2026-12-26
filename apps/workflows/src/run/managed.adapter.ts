@@ -1,5 +1,4 @@
-import { connectToDaemon } from "@seatd/client/fleet-connection";
-import { managed } from "@seatd/client/seatd-client";
+import { managed, type SeatdClient } from "@seatd/client/seatd-client";
 import { ERROR_CODE } from "@seatd/protocol/error-codes";
 import {
   MANAGED_UNKNOWN_LAUNCH,
@@ -9,6 +8,8 @@ import {
   PROFILE_ADAPTER,
 } from "@seatd/protocol/managed-pipes";
 import { isAdapterCatalog } from "@seatd/protocol/pipe-interfaces-catalog";
+import { withDaemon } from "./daemon-connection.adapter.ts";
+import type { Limit } from "./endpoint-wait.adapter.ts";
 import type { Effect, Graph } from "./graph.types.ts";
 import { recoveryBrief } from "./resolver.policy.ts";
 import { nodeOf } from "./values.policy.ts";
@@ -23,13 +24,13 @@ class DaemonRefusal extends Error {
   }
 }
 
-async function command<R extends ManagedRequest>(root: string, request: R): Promise<ManagedReply<R["op"]>> {
-  const link = await connectToDaemon({ rootFlag: root, env: {} });
-  if (!link.ok) {
-    throw new Error("workflow daemon connection unavailable");
-  }
-  try {
-    const reply = await managed(link.value, request);
+function command<R extends ManagedRequest>(
+  root: string,
+  request: R,
+  limit?: Limit,
+): Promise<ManagedReply<R["op"]>> {
+  async function execute(client: SeatdClient): Promise<ManagedReply<R["op"]>> {
+    const reply = await managed(client, request);
     if (reply.ok) {
       return reply.value;
     }
@@ -37,9 +38,8 @@ async function command<R extends ManagedRequest>(root: string, request: R): Prom
       throw new DaemonRefusal(reply.error);
     }
     throw new Error("managed command outcome unknown");
-  } finally {
-    link.value.close();
   }
+  return withDaemon(root, execute, limit);
 }
 
 // Leave room for the inbox socket beneath the daemon root. The durable launch

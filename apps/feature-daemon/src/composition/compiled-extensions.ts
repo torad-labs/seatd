@@ -30,11 +30,13 @@ interface AttemptLimits {
   readonly maxStreams?: number;
 }
 
-type OwnExtensions = Record<"signals" | "management" | "managed" | "current", VerbExtensionFactory>;
+type OwnExtensions = Record<"signals" | "management" | "managed" | "current", VerbExtensionFactory> & {
+  readonly canScope: boolean;
+};
 
 function compiledExtensions(
   base: RootBase,
-  { signals, management, managed, current }: OwnExtensions,
+  { signals, management, managed, current, canScope }: OwnExtensions,
   options: SupervisionOptions,
 ): DaemonExtensions {
   const { config, parts, stack } = options;
@@ -72,10 +74,10 @@ function compiledExtensions(
     capabilities: [MANAGED_LAUNCH_GROUP_CAPABILITY, MANAGED_LAUNCH_RESTORE_CAPABILITY],
     verbs: new Map(),
   });
-  const scopedLaunches = (): VerbExtension => ({
-    capabilities: [MANAGED_LAUNCH_SCOPED_CAPABILITY],
-    verbs: new Map(),
-  });
+  const scopedLaunches: VerbExtensionFactory[] = [];
+  if (canScope) {
+    scopedLaunches.push(() => ({ capabilities: [MANAGED_LAUNCH_SCOPED_CAPABILITY], verbs: new Map() }));
+  }
   const withdrawal = (features: FeatureServices): VerbExtension =>
     createMessageWithdrawal({ features, unknownMessage: unknownMessageFailure });
   return {
@@ -88,7 +90,7 @@ function compiledExtensions(
       managedLaunches,
       current,
       withdrawal,
-      scopedLaunches,
+      ...scopedLaunches,
     ],
     episodes: NO_EPISODE_EXTENSIONS,
   };

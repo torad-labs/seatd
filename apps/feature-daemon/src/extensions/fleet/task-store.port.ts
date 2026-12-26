@@ -14,6 +14,7 @@ export interface ManagedDeps {
   readonly sizeRefusalOf: typeof sizeRefusalOf;
   readonly failureKindOf: typeof failureKindOf;
   store(shouldCreate: boolean): TaskStore | undefined;
+  readonly peerSupport: "live" | "legacy" | "unavailable";
   allowsPeer(pid: number, start: string): boolean;
   now(): number;
   note(kind: string, id: string): void;

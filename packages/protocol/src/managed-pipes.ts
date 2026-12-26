@@ -53,7 +53,7 @@ type Launch = Key & {
 };
 type ManagedRequest =
   | Launch
-  | { readonly op: "peerAuthority"; readonly pid: number; readonly start: string }
+  | { readonly op: "peerAuthority"; readonly pid: number; readonly start: string; readonly numeric?: true }
   | (Key & { readonly op: "inspect" })
   | (Fence & { readonly op: "retire" })
   | (Fence & { readonly op: "progress" })
@@ -171,7 +171,12 @@ function action(row: JsonObject): boolean {
   );
 }
 function peerAuthority(row: JsonObject): boolean {
-  return only(row, ["op", "pid", "start"]) && isPositiveSafePid(row.pid) && isProcStart(row.start);
+  return (
+    only(row, ["op", "pid", "start", "numeric"]) &&
+    (row.numeric === undefined || row.numeric === true) &&
+    isPositiveSafePid(row.pid) &&
+    isProcStart(row.start)
+  );
 }
 function isRequest(row: JsonObject): row is JsonObject & ManagedRequest {
   const named = word(row.launchKey);

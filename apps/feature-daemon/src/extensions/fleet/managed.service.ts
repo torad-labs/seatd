@@ -18,6 +18,7 @@ import { fleetReceipt } from "./managed-delivery.service.ts";
 import { busy, intercept, message } from "./managed-dispatch.service.ts";
 import { retire } from "./managed-launch.service.ts";
 import { isRunning } from "./managed-loss.service.ts";
+import { allowsNumericControl } from "./managed-numeric.service.ts";
 import { observe } from "./managed-observation.service.ts";
 import { type Ensure, openings } from "./managed-openings.service.ts";
 import { identify, lineage, lookup } from "./managed-queries.service.ts";
@@ -100,18 +101,31 @@ function missingLaunch(ctx: Context, request: Target): Reply {
   return DENIED;
 }
 
+function reserve(ctx: Context, request: Target): Registration | Reply {
+  const { store, caller, deps } = ctx;
+  if (request.op !== "launch" || store.launch(request.launchKey) !== undefined) {
+    return missingLaunch(ctx, request);
+  }
+  if (request.scoped === true && deps.peerSupport !== "live") {
+    return refuse("scoped launch requires live socket peer identification");
+  }
+  const record = reserveLaunch(store, request, { owner: caller, deps });
+  if (record === undefined) {
+    return refuse("managed seat or session unavailable");
+  }
+  return record;
+}
+
 async function operate(ctx: Context, request: Target, ensure: Ensure): Promise<Reply> {
   const { deps, store, caller } = ctx;
   let record = managedRecord(store, request.launchKey, caller);
   let isNew = false;
   if (record === undefined) {
-    if (request.op !== "launch" || store.launch(request.launchKey) !== undefined) {
-      return missingLaunch(ctx, request);
+    const reserved = reserve(ctx, request);
+    if ("ok" in reserved) {
+      return reserved;
     }
-    record = reserveLaunch(store, request, { owner: caller, deps });
-    if (record === undefined) {
-      return refuse("managed seat or session unavailable");
-    }
+    record = reserved;
     isNew = true;
   } else if (request.op === "launch" && !sameLaunch(record.request, request)) {
     return refuse("launch key conflict");
@@ -200,16 +214,27 @@ function managedVerb(run: (caller: Principal, request: ManagedRequest) => Promis
     },
   };
 }
+function peerAuthority(
+  deps: ManagedDeps,
+  caller: Principal,
+  request: Extract<ManagedRequest, { op: "peerAuthority" }>,
+): Reply {
+  if (caller.kind !== "host") {
+    return DENIED;
+  }
+  if (request.numeric === true) {
+    return ok({ isAllowed: allowsNumericControl(deps) });
+  }
+  return ok({ isAllowed: deps.allowsPeer(request.pid, request.start) });
+}
+
 function createManaged(deps: ManagedDeps): ManagedService {
   const { ensure, restore, close } = openings(deps);
   const usage = createManagedUsage(deps);
   async function run(caller: Principal, request: ManagedRequest): Promise<Reply> {
     try {
       if (request.op === "peerAuthority") {
-        if (caller.kind !== "host") {
-          return DENIED;
-        }
-        return ok({ isAllowed: deps.allowsPeer(request.pid, request.start) });
+        return peerAuthority(deps, caller, request);
       }
       if (request.op === "identifyEpisode") {
         return identify(deps, request.token);

@@ -1,3 +1,4 @@
+import { linuxPeerSupport } from "@seatd/host/linux/socket-peer.adapter";
 import { sealDatabaseFile } from "#adapters/host-files/database-files.adapter.ts";
 import { createExecutableLookup } from "#adapters/host-files/executable-lookup.adapter.ts";
 import { setWork } from "#adapters/host-files/managed-launcher.adapter.ts";
@@ -19,7 +20,7 @@ import { fleetCurrentExtension } from "../extensions/fleet/fleet-current.service
 import { createFleetObserver } from "../extensions/fleet/fleet-observer.service.ts";
 import type { ManagedIo, Registration } from "../extensions/fleet/managed.port.ts";
 import { createManaged, type ManagedService } from "../extensions/fleet/managed.service.ts";
-import type { TaskStore } from "../extensions/fleet/task-store.port.ts";
+import type { ManagedDeps, TaskStore } from "../extensions/fleet/task-store.port.ts";
 import { createTaskSignals } from "../extensions/task-signals/task-signals.service.ts";
 import { compiledExtensions, type DaemonExtensions, type SupervisionOptions } from "./compiled-extensions.ts";
 import { isDaemonReady, type RootBase } from "./daemon-base.ts";
@@ -90,6 +91,7 @@ function managedBridge(
     observer: ReturnType<typeof createFleetObserver>;
     now(): number;
     store: ReturnType<typeof ledgerOf>["store"];
+    peerSupport: ManagedDeps["peerSupport"];
   },
 ): {
   managedOf(features: FeatureServices): ManagedService;
@@ -107,6 +109,7 @@ function managedBridge(
       failureKindOf,
       store,
       episodes: base.storage.episodes,
+      peerSupport: bindings.peerSupport,
       allowsPeer: (pid: number, start: string) =>
         allowsPeer({ bindings: base.storage.launchers, facts: base.host.facts }, pid, start),
       now,
@@ -183,7 +186,12 @@ export function supervisionOf(
     ledger: () => store(false),
     onPrompts: sink.onPromptCounts,
   });
+  let peerSupport: ManagedDeps["peerSupport"] = "live";
+  if (base.host.platform === "linux") {
+    peerSupport = linuxPeerSupport(base.host.facts);
+  }
   const { managedOf, recoverManaged, managed } = managedBridge(base, options, {
+    peerSupport,
     observer,
     now,
     store,
@@ -199,6 +207,7 @@ export function supervisionOf(
         base,
         {
           signals: extension,
+          canScope: peerSupport === "live",
           managed: (features: FeatureServices): VerbExtension => managedOf(features).extension,
           management: (features: FeatureServices): VerbExtension =>
             fleetExtension({

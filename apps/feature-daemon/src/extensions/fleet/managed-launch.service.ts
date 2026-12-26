@@ -5,6 +5,7 @@ import { controlledLaunch, failureName, type Pending } from "./managed-launcher.
 import { isOfEarlierBoot } from "./managed-loss.service.ts";
 import { liveEpisode, observe, save, status } from "./managed-observation.service.ts";
 import { spawnRequest } from "./managed-reservation.service.ts";
+import { ended } from "./managed-restore.policy.ts";
 import { endingTerminal, endTerminal, hasTerminal } from "./managed-terminal.service.ts";
 import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
 
@@ -121,6 +122,16 @@ function unbegun(deps: ManagedDeps, store: TaskStore, record: Registration): Reg
   }
   return status(store, record, "failed", "seatd stopped while it was being started");
 }
+async function launcherGone(
+  deps: ManagedDeps,
+  store: TaskStore,
+  record: Registration,
+): Promise<Registration> {
+  if (record.receipt.episode === undefined) {
+    return await retire(deps, store, record);
+  }
+  return status(store, record, "exited", deps.io.lastWords(record));
+}
 async function adopt(deps: LaunchDeps, store: TaskStore, record: Registration): Promise<Registration> {
   const {
     features: { seats },
@@ -129,6 +140,10 @@ async function adopt(deps: LaunchDeps, store: TaskStore, record: Registration): 
   const { receipt, scope, seat } = record;
   if (scope === undefined) {
     return status(store, record, "failed", "interrupted before launch");
+  }
+  // A launcher PID file cannot prove that the daemon admitted a scoped launch.
+  if (record.request.scoped === true && record.pid === undefined) {
+    return await retire(deps, store, record);
   }
   const pid = record.pid ?? io.launcherPid(receipt.directory);
   if (pid === undefined) {
@@ -139,10 +154,7 @@ async function adopt(deps: LaunchDeps, store: TaskStore, record: Registration): 
     life.kind === "absent" ||
     (life.kind === "known" && record.start !== undefined && record.start !== life.value.start)
   ) {
-    if (receipt.episode === undefined) {
-      return await retire(deps, store, record);
-    }
-    return status(store, record, "exited", deps.io.lastWords(record));
+    return await launcherGone(deps, store, record);
   }
   if (
     life.kind !== "known" ||
@@ -169,6 +181,15 @@ async function adopt(deps: LaunchDeps, store: TaskStore, record: Registration): 
     return record;
   }
   return bind(store, { ...record, pid, start: life.value.start }, result.value.episode, deps);
+}
+function interrupted(store: TaskStore, record: Registration): Registration {
+  const reason = "scoped launch interrupted before launcher PID registration";
+  const { receipt } = record;
+  if (receipt.restore === undefined) {
+    return status(store, record, "failed", reason);
+  }
+  const restore = ended(receipt.restore, reason);
+  return status(store, { ...record, receipt: { ...receipt, restore } }, "failed", reason);
 }
 async function retire(deps: ManagedDeps, store: TaskStore, record: Registration): Promise<Registration> {
   if (record.receipt.status === "settled") {
@@ -198,8 +219,10 @@ async function retire(deps: ManagedDeps, store: TaskStore, record: Registration)
     return pending;
   }
   const latest = store.launch(record.request.launchKey) ?? pending;
-  // A crash after saving the PID but before episode binding leaves no episode the
-  // coordinator could retire. Only a completed scope stop releases that reservation.
+  // Only a completed scope stop releases a reservation interrupted before episode binding.
+  if (latest.request.scoped === true && latest.scope !== undefined && latest.pid === undefined) {
+    return interrupted(store, latest);
+  }
   const hadEpisodes =
     latest.receipt.restore?.state === "ended" && store.earlier(record.request.launchKey).length > 0;
   if (latest.receipt.episode === undefined && !hadEpisodes) {

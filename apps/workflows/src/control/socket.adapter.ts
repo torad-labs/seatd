@@ -1,5 +1,4 @@
-import type { ProcessIdentity } from "@seatd/host/process-facts.port";
-import type { InspectPeer } from "@seatd/host/socket-peer.port";
+import { capturePeer } from "@seatd/host/control-peer";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import {
   AUTH_DEADLINE_MS,
@@ -14,29 +13,6 @@ import { MAX_REQUEST_BYTES, MessageReader, messageFrames } from "./workflow-fram
 
 type Respond = (request: JsonValue, authenticated: () => AbortSignal) => Promise<unknown>;
 const CLIENT_DEADLINE = 30_000;
-
-function capturePeer(socket: Bun.Socket, inspect: InspectPeer): () => ProcessIdentity {
-  if (!("fd" in socket) || typeof socket.fd !== "number") {
-    return () => {
-      throw new Error("Cannot identify the control socket peer");
-    };
-  }
-  const { fd } = socket;
-  const original = inspect(fd);
-  return () => {
-    const current = inspect(fd, original);
-    if (
-      original.kind !== "live" ||
-      current.kind !== "live" ||
-      current.identity.pid !== original.identity.pid ||
-      current.identity.start !== original.identity.start ||
-      current.version !== original.version
-    ) {
-      throw new Error("Control requires a live, identifiable socket peer");
-    }
-    return current.identity;
-  };
-}
 
 class Peer {
   readonly closed = new AbortController();
@@ -127,8 +103,7 @@ function handlers(
       const identity = capturePeer(socket, inspect);
       const peer = Object.assign(new Peer(), {
         async authorize(): Promise<void> {
-          const { pid, start } = identity();
-          await requireWorkflowPeer(root, { pid, start });
+          await requireWorkflowPeer(root, identity());
           identity();
         },
       });

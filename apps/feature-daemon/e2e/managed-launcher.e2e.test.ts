@@ -4,7 +4,7 @@ import type { ManagedRequest } from "@seatd/protocol/managed-pipes";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { createCleanups } from "./_cleanups.ts";
 import { unwrap } from "./_harness.ts";
-import { DEADLINE, launchKey } from "./_managed-pipe.ts";
+import { DEADLINE, launchKey, peerSupport } from "./_managed-pipe.ts";
 import { bootPlainDaemon, type PlainPlace, plainPlace, removePlace } from "./_plain-daemon.ts";
 
 /* A managed session that cannot start is recorded as failed with the reason, and nothing else is started for it. */
@@ -78,11 +78,16 @@ test(
     });
     cleanups.add(() => daemon.close());
     const asked = { ...request(place), scoped: true } as const;
-    expect(unwrap(await managed(daemon.host, asked))).toMatchObject({
+    const reply = await managed(daemon.host, asked);
+    expect(reply.ok).toBe(peerSupport() === "live");
+    expect(await Bun.file(`${old}.--managed-v2`).exists()).toBe(false);
+    if (!reply.ok) {
+      return;
+    }
+    expect(reply.value).toMatchObject({
       status: "failed",
       reason: expect.stringContaining("scoped launch"),
     });
-    expect(await Bun.file(`${old}.--managed-v2`).exists()).toBe(false);
   },
   DEADLINE,
 );
@@ -97,9 +102,13 @@ test(
     const probe = Bun.fileURLToPath(new URL("./_scoped-launch-probe.ts", import.meta.url));
     const marker = `${place.home}/answer`;
     const argv = [process.execPath, probe, place.root, marker];
-    let seen = unwrap(
-      await managed(daemon.host, { ...asked, scoped: true, template: { ...asked.template, argv } }),
-    );
+    const template = { ...asked.template, argv };
+    const reply = await managed(daemon.host, { ...asked, scoped: true, template });
+    expect(reply.ok).toBe(peerSupport() === "live");
+    if (!reply.ok) {
+      return;
+    }
+    let seen = reply.value;
     const until = Date.now() + DEADLINE;
     while (seen.status !== "failed" && seen.status !== "exited" && Date.now() < until) {
       await Bun.sleep(POLL_MS);

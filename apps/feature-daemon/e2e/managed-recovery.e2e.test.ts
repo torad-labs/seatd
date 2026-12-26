@@ -7,45 +7,22 @@ import { openFleetStore } from "#adapters/sqlite/fleet.sqlite.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { seatdAt } from "./_cli.ts";
 import { unwrap } from "./_harness.ts";
-import { applied, DEADLINE, launchKey, ready, settle } from "./_managed-pipe.ts";
-import {
-  bootPlainDaemon,
-  type PlainDaemon,
-  type PlainPlace,
-  plainPlace,
-  removePlace,
-} from "./_plain-daemon.ts";
+import { applied, DEADLINE, launchKey, managedFixture, ready, settle } from "./_managed-pipe.ts";
+import type { PlainPlace } from "./_plain-daemon.ts";
+import { isRunning } from "./_real-holder.ts";
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
 const MAX_BRIEF_BYTES = 65_536;
-const LAUNCHER = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
-const settings: Readonly<Record<string, string>> = {
-  [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
-  [SEATD_VARIABLE.allowUncapped.current]: "1",
-};
+const { home, boot } = managedFixture(cleanups);
 const target = { op: "launch", launchKey, session: "writer-session", seat: "writer" } as const;
 const BASE = { id: "program", argv: ["/bin/cat"], workspace: "shared", adapter: "raw" } as const;
-
-async function home(): Promise<PlainPlace> {
-  const place = await plainPlace("private");
-  cleanups.add(() => removePlace(place));
-  return place;
-}
-async function boot(
-  place: PlainPlace,
-  env: Readonly<Record<string, string>> = settings,
-): Promise<PlainDaemon> {
-  const daemon = await bootPlainDaemon(place, env);
-  cleanups.add(() => daemon.close());
-  return daemon;
-}
 
 test(
   "profiles checks an executable adapter before the launcher starts",
   async () => {
     const place = await home();
-    const { host } = await boot(place, { ...settings, [SEATD_VARIABLE.execPolicy.current]: "profiles" });
+    const { host } = await boot(place, { [SEATD_VARIABLE.execPolicy.current]: "profiles" });
     const marker = `${place.home}/unexpected`;
     const adapter = `  ${JSON.stringify({ kind: "executable", argv: ["/usr/bin/touch", marker] })}`;
     const template = { ...BASE, cwd: place.home, argv: ["/bin/sh"], adapter };
@@ -106,6 +83,42 @@ test(
     expect(unwrap(await host.deliveryStatus(messageId))).toEqual(row);
     expect(unwrap(await host.deliveryStatus(late.messageId)).state).toBe("confirmed");
     await settle(host, fresh.episode, key);
+  },
+  DEADLINE,
+);
+
+function beforePidCommit(place: PlainPlace): number {
+  using store = openFleetStore(`${place.root}/${ROOT_FILE.database}.fleet`);
+  const record = store.launch(launchKey);
+  if (record?.pid === undefined || record.scope === undefined) {
+    throw new Error("missing scoped launcher");
+  }
+  const { pid, start: _start, receipt, ...reservation } = record;
+  const { session, seat, source, directory, cwd, declaration } = receipt;
+  const saved = { launchKey, session, seat, source, directory, cwd, declaration };
+  store.saveLaunch({ ...reservation, receipt: { ...saved, scoped: true, status: "reserved" } });
+  return pid;
+}
+
+test(
+  "a crash before scoped PID commit stops the surviving scope without relaunching",
+  async () => {
+    const place = await home();
+    const first = await boot(place);
+    const asked = { ...target, scoped: true, template: { ...BASE, cwd: place.home } } as const;
+    unwrap(await managed(first.host, asked));
+    const original = await ready(first.host);
+    await first.kill();
+    const pid = beforePidCommit(place);
+    expect(await isRunning(pid)).toBe(true);
+    const { host } = await boot(place);
+    const after = unwrap(await managed(host, { op: "inspect", launchKey }));
+    expect(after).toMatchObject({ status: "failed", source: original.source });
+    expect(after.episode).toBeUndefined();
+    expect(await isRunning(pid)).toBe(false);
+    expect(unwrap(await managed(host, asked))).toEqual(after);
+    const next = unwrap(await managed(host, { ...asked, launchKey: "next" }));
+    expect(next.episode).toBeDefined();
   },
   DEADLINE,
 );

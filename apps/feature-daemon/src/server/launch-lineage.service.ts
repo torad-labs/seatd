@@ -128,28 +128,32 @@ function senderPeer(control: LaunchControl, source: PeerSource): SenderEvidence 
 /** An unidentifiable connector cannot be distinguished from a running scoped receiver. */
 function hasScopedReceiver(control: LaunchControl): boolean {
   return control.bindings.scoped().some((row) => {
-    if (row.launcherPid === null || row.lineage?.boot !== control.boot) {
+    const boot = row.lineage?.boot;
+    if (boot !== undefined && boot !== null && control.boot !== null && boot !== control.boot) {
       return false;
     }
-    const launcher = control.facts.identity(row.launcherPid);
     return (
-      launcher.kind === "unreadable" ||
-      (launcher.kind === "known" && launcher.value.start === row.launcherStart)
+      mayRun(control, row.launcherPid, row.launcherStart) || mayRun(control, row.childPid, row.childStart)
     );
   });
 }
 
-function scopedBinding(
-  control: PeerControl,
-  { pid, start }: ProcessIdentity,
-  boot?: string | null,
-): LauncherBinding | undefined {
+function mayRun(control: LaunchControl, pid: number | null, start: string | null): boolean {
+  if (pid === null) {
+    return false;
+  }
+  const life = control.facts.identity(pid);
+  return (
+    life.kind === "unreadable" || (life.kind === "known" && (start === null || life.value.start === start))
+  );
+}
+
+function scopedBinding(control: PeerControl, { pid, start }: ProcessIdentity): LauncherBinding | undefined {
   return control.bindings
     .forPid(pid)
     .find(
       (row) =>
         row.managedSource !== undefined &&
-        (boot === undefined || row.lineage?.boot === boot) &&
         ((row.launcherPid === pid && row.launcherStart === start) ||
           (row.childPid === pid && row.childStart === start)),
     );
@@ -166,35 +170,15 @@ function allowsPeer(control: PeerControl, pid: number, start: string): boolean {
 
 /** Check the connecting process, independently of the credential it presents. */
 function isScopedPeer(control: LaunchControl, source: PeerSource): boolean {
-  const peer = source.connector;
-  // A numeric observation cannot establish ownership, but can narrow authority on a known scoped path.
-  let current: ProcessIdentity;
-  if (peer?.kind === "numeric") {
-    const life = control.facts.identity(peer.pid);
-    if (life.kind !== "known") {
-      return hasScopedReceiver(control);
-    }
-    current = life.value;
-  } else if (peer?.kind === "live") {
-    current = peer.identity;
-  } else {
+  const peer = lifeOf(source);
+  if (peer === undefined) {
     return hasScopedReceiver(control);
   }
-  for (let depth = 0; depth < MAX_PARENTS; depth += 1) {
-    const { parent } = current;
-    if (scopedBinding(control, current, control.boot) !== undefined) {
-      return true;
-    }
-    if (parent <= 1) {
-      return false;
-    }
-    const next = control.facts.identity(parent);
-    if (next.kind !== "known") {
-      return hasScopedReceiver(control);
-    }
-    current = next.value;
+  const origin = walk(control, peer, (life) => scopedBinding(control, life) ?? "outside");
+  if (origin === "unresolved") {
+    return hasScopedReceiver(control);
   }
-  return hasScopedReceiver(control);
+  return origin !== "outside";
 }
 
 function isOwnerPeer(control: LaunchControl, source: PeerSource): boolean {

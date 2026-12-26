@@ -4,7 +4,7 @@ import {
   type ManagedLaunch,
 } from "@seatd/protocol/managed-pipes";
 import type { Endpoint } from "@seatd/workflow/reactions";
-import { active, verifyAssignment } from "./endpoint-assignment.adapter.ts";
+import { active, archiveAssignment, verifyAssignment } from "./endpoint-assignment.adapter.ts";
 import { payloadOf } from "./endpoint-evidence.policy.ts";
 import { catalog, Recording, reconcile } from "./endpoint-recording.adapter.ts";
 import { changed, checkTime, type Limit } from "./endpoint-wait.adapter.ts";
@@ -233,7 +233,7 @@ async function retireEndpoint(root: string, spec: Spec, signal: AbortSignal): Pr
   const limit = { signal, deadline: Date.now() + spec.endpoint.cleanupMs };
   checkTime(limit);
   try {
-    await command(root, { op: "release", bundle });
+    await command(root, { op: "release", bundle }, limit);
   } catch (error) {
     if (!(error instanceof DaemonRefusal && error.message === MANAGED_UNKNOWN_BUNDLE)) {
       throw error;
@@ -241,7 +241,7 @@ async function retireEndpoint(root: string, spec: Spec, signal: AbortSignal): Pr
   }
   let row: ManagedLaunch;
   try {
-    row = await command(root, { op: "inspect", launchKey });
+    row = await command(root, { op: "inspect", launchKey }, limit);
   } catch (error) {
     if (error instanceof DaemonRefusal && error.message === MANAGED_UNKNOWN_LAUNCH) {
       return;
@@ -251,7 +251,7 @@ async function retireEndpoint(root: string, spec: Spec, signal: AbortSignal): Pr
   owned(spec, row);
   if (row.episode === undefined && row.status !== "failed") {
     row = await changed(row.directory, limit, async () => {
-      const observed = await command(root, { op: "inspect", launchKey });
+      const observed = await command(root, { op: "inspect", launchKey }, limit);
       owned(spec, observed);
       if (observed.episode === undefined && observed.status !== "failed") {
         return;
@@ -262,19 +262,15 @@ async function retireEndpoint(root: string, spec: Spec, signal: AbortSignal): Pr
   if (row.status === "failed") {
     return;
   }
-  const { episode, assignment } = row;
+  const { episode } = row;
   if (episode === undefined) {
     throw new Error("Endpoint registration still in progress");
   }
-  if (assignment !== undefined) {
-    checkTime(limit);
-    await command(root, { op: "cancel", ...assignment, episode });
-    await command(root, { op: "archive", ...assignment, episode });
-  }
-  const retired = await command(root, { op: "retire", launchKey, episode });
+  await archiveAssignment(root, row, limit);
+  const retired = await command(root, { op: "retire", launchKey, episode }, limit);
   if (retired.status !== "settled") {
     await changed(row.directory, limit, async () => {
-      const final = await command(root, { op: "inspect", launchKey });
+      const final = await command(root, { op: "inspect", launchKey }, limit);
       if (final.status !== "settled") {
         return;
       }

@@ -1,4 +1,4 @@
-import type { ProcessIdentity } from "@seatd/host/process-facts.port";
+import { type ControlPeer, capturePeer } from "@seatd/host/control-peer";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
@@ -8,7 +8,7 @@ import { controlInspector } from "../composition/platform.ts";
 import { isWebRole } from "../web-options.policy.ts";
 import type { WebAccessStore } from "./web-access.memory.ts";
 import type { WebAccessMode } from "./web-access.types.ts";
-import { capturePeer, type ManagementPeer, requireManagementPeer } from "./web-control-peer.adapter.ts";
+import { type ManagementPeer, requireManagementPeer } from "./web-control-peer.adapter.ts";
 
 const MAX_CONTROL_BYTES = 4096;
 const CONTROL_TIMEOUT_MS = 15_000;
@@ -145,7 +145,7 @@ async function settleControlPath(rootDir: string): Promise<void> {
 async function answerControl(
   payload: JsonValue,
   options: ControlOptions,
-  identity: () => ProcessIdentity,
+  identity: () => ControlPeer,
 ): Promise<JsonObject> {
   if (!isJsonObjectValue(payload)) {
     throw new Error("Invalid web management request");

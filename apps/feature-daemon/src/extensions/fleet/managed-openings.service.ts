@@ -15,6 +15,9 @@ async function started(deps: LaunchDeps, store: TaskStore, record: Registration)
 }
 /** Starts a lost session again, if it may be by now. */
 async function restarted(deps: LaunchDeps, store: TaskStore, record: Registration): Promise<Registration> {
+  if (record.request.scoped === true && deps.peerSupport !== "live") {
+    return record;
+  }
   const next = await succession(deps, store, record);
   if (next === undefined) {
     return store.launch(record.request.launchKey) ?? record;
