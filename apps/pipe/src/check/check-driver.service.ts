@@ -144,7 +144,7 @@ async function playHeld(driving: Driving, name: "heldAtStop" | "exitHolding"): P
 }
 
 function playScenario(driving: Driving, name: ScenarioName): Promise<ScenarioRun> {
-  if (name === "replyEndsTurn" || name === "parallelCommands") {
+  if (name === "replyEndsTurn" || name === "parallelCommands" || name === "startsSession") {
     return playReplyTurn(driving, name);
   }
   if (name === "sendNow") {

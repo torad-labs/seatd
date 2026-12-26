@@ -1,4 +1,5 @@
 import type { AgentCheck, ScenarioName } from "./check-data.types.ts";
+import { DESKTOP_INITIALIZE } from "./check-desktop-tools.policy.ts";
 import { playScenario } from "./check-driver.service.ts";
 import { resultAt, sentAt } from "./check-events.policy.ts";
 import { unanswered } from "./check-measure.policy.ts";
@@ -141,7 +142,7 @@ async function runScenarios(
 ): Promise<RunResult> {
   const { check } = input;
   const driving: Driving = { session, check, runId: input.runId, newId: input.newId, sent: { count: 0 } };
-  sendRequest(driving, { label: "initialize", request: { subtype: "initialize" } });
+  sendRequest(driving, { label: "initialize", request: DESKTOP_INITIALIZE });
   const conversation = await waitFor(session, {
     ms: check.times.startMs,
     find: () => session.conversation(),

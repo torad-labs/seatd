@@ -129,6 +129,10 @@
       "changeStopTask": {
         "prompt": "Seatd check {marker}. Using your run_command tool, start the shell command `{background}` as a BACKGROUND command (do not wait for it and do not check on it). Right after starting it, reply with exactly the word DONE.",
         "reply": "DONE"
+      },
+      "startsSession": {
+        "prompt": "Seatd check {marker}. Start a new session in the folder /tmp, with the start_session tool of the ccd_session MCP server: its title is Echo, and its prompt is to say hello. It works on its own, so do not wait for it. When you are finished, whether or not it started, reply with exactly the word DONE.",
+        "reply": "DONE"
       }
     }
   }

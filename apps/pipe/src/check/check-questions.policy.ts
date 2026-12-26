@@ -16,6 +16,7 @@ import {
 } from "./check-measure.policy.ts";
 import { outOfQuotaIn } from "./check-quota.policy.ts";
 import type { Measure, QuestionId, QuestionResult, ScenarioRun } from "./check-result.types.ts";
+import { startsSession } from "./check-starts-session.policy.ts";
 import type { Observation, SentMessage } from "./check-timeline.types.ts";
 import { waitingLater } from "./check-waiting-read.policy.ts";
 
@@ -78,6 +79,10 @@ const QUESTIONS: Readonly<Record<ScenarioName, { readonly id: QuestionId; readon
   changeStopTask: {
     id: "model-change-stop-task",
     asks: "After the person picks another model and effort while a background command runs, does Desktop's stop end that command, and does the session still answer, as the model and effort picked?",
+  },
+  startsSession: {
+    id: "starts-session",
+    asks: "When the person asks for a session in another folder, does it start on the agent's first call, with no permission card and no second call?",
   },
 };
 
@@ -197,6 +202,7 @@ const MEASURES: Readonly<Record<ScenarioName, (judging: Judging) => readonly Mea
   changeBackground: backgroundChange,
   changeSubagent: backgroundChange,
   changeStopTask: stopTaskChange,
+  startsSession,
 };
 
 /** The one line of a question that does not apply to the agent, saying why. */

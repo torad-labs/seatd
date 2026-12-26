@@ -1,13 +1,7 @@
 import type { Delivery, ExactProcess } from "@seatd/host/process-signals.port";
 import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
 import { expandHomePath } from "@seatd/pipe-plan/model-switch";
-import {
-  numberField,
-  parseJsonRecordLine,
-  recordField,
-  stringField,
-  wireObject,
-} from "../acp/acp-json.policy.ts";
+import { numberField, parseJsonRecordLine, stringField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.ts";
 import {
@@ -18,6 +12,7 @@ import {
 } from "../adapters/host-files/check-files.adapter.ts";
 import { hostSignals } from "../composition/platform.ts";
 import type { AgentCheck } from "./check-data.types.ts";
+import { desktopAnswerOf } from "./check-desktop-tools.policy.ts";
 import { type CheckEnv, variableOf } from "./check-env.policy.ts";
 import { followWitness, WITNESS_FILE } from "./check-interaction.adapter.ts";
 import { KEPT_TIMELINE_FILE } from "./check-kept.policy.ts";
@@ -42,10 +37,11 @@ import { CHECK_WORKSPACE_MARK, CHECK_WORKSPACE_MARK_TEXT } from "./check-workspa
  * A translator from this build, started as Desktop starts it, with the real agent recorded behind it. Desktop's side
  * is read from the translator's stdout; the agent's side from the recorder's wire record; what the agent read, from
  * its transcript once the conversation's id is known. Every line goes on one timeline, which is also appended to
- * the run's `timeline.jsonl`. Requests the translator makes of Desktop (a tool permission, an MCP message) are
- * answered as Desktop answers them in bypass mode. Closing ends the translator, then everything seen under it. The
- * agent can be ended as a person's kill ends it, through the recorder that started it: the life the recorder's pid
- * named when the agent opened its pipe, and no other process, so never a short command such as `agy models`.
+ * the run's `timeline.jsonl`. Requests the translator makes of Desktop (its hook, a tool permission, an MCP message)
+ * are answered as Desktop answers them in bypass mode (`check-desktop-tools.policy.ts`). Closing ends the translator,
+ * then everything seen under it. The agent can be ended as a person's kill ends it, through the recorder that started
+ * it: the life the recorder's pid named when the agent opened its pipe, and no other process, so never a short command
+ * such as `agy models`.
  */
 
 const POLL_MS = 200;
@@ -117,19 +113,6 @@ async function eachLine(stream: ReadableStream<Uint8Array>, onLine: (line: strin
     pending = lines.pop() ?? "";
     lines.forEach(onLine);
   }
-}
-
-/** Desktop's answer to a request the translator makes of it, as Desktop gives it in bypass mode. */
-function desktopAnswerOf(record: JsonRecord): JsonRecord {
-  const request = recordField(record, "request");
-  let response: JsonRecord = {};
-  if (stringField(request, "subtype") === "can_use_tool") {
-    response = { behavior: "allow", updatedInput: recordField(request, "input") ?? {} };
-  }
-  return {
-    type: "control_response",
-    response: { subtype: "success", ...wireObject([["request_id", record.request_id ?? null]]), response },
-  };
 }
 
 function prepareFolders(start: SessionStart): RunFolders {
@@ -259,7 +242,7 @@ function startSession(start: SessionStart): RunningSession {
       timeline.observe({ source: "desktopOut", record, at: Date.now() });
     }
     if (record?.type === "control_request") {
-      write(desktopAnswerOf(record));
+      write(desktopAnswerOf(timeline.seen, record));
     }
   });
   const recorder = recorderOf();

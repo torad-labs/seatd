@@ -588,7 +588,9 @@ there (`acp-desktop-approval.service.ts`). A check ends with the call it is for:
 nothing. The end of a turn ends no check of a subagent's call, which works on past it. A hook that does not
 answer in the time Desktop gave it counts as failed, which refuses the call only where Desktop registered it
 so (`onFailure`). Only Desktop may change a call's arguments, and only for a tool
-it serves.
+it serves. The agent check holds a real `agy` to this: its stand-in for Desktop registers the hook, serves a
+`start_session` that starts nothing, and refuses a call its hook did not see
+(`check-desktop-tools.policy.ts`, judged in `check-starts-session.policy.ts`).
 
 The launch tool `mcp__ccd_session__start_session` has rules of its own: its exact-name deny and ask rules are launch rules, deny winning
 and ask also covering suggestions with no location. Desktop's `disableBypassPermissionsMode` and

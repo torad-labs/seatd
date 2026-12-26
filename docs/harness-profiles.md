@@ -318,7 +318,9 @@ after its stop), each in milliseconds. The waits are `times`: `startMs` (the age
 turn), `quietMs` (rest between scenarios), `stopMs` (a turn the check stopped, to end),
 `forgetMs` (the agent's own delete of the run's conversation) and `sameMomentMs` (how close a time the
 agent's transcript shows and one the check saw count as one moment). `outOfQuota` is
-text the agent's error holds when its account has no quota left, which leaves the questions unanswered. `forget` is the agent's own command that deletes one conversation, as
+text the agent's error holds when its account has no quota left, which leaves the questions unanswered. `scenarios` holds
+what the agent is asked in each, such as `startsSession.prompt`, which names the folder and the tool of the session it
+asks for. `forget` is the agent's own command that deletes one conversation, as
 arguments after the agent's program with `{session}` as one whole argument, once (for agy,
 `["conversations","clean","--yes","{session}"]`); `[]` asks nothing and leaves the conversation in the agent's
 history. An override may only rename the built-in command's words, argument by argument: it keeps as many arguments,

@@ -79,7 +79,8 @@ type QuestionId =
   | "model-change-mid-turn"
   | "model-change-background"
   | "model-change-subagent"
-  | "model-change-stop-task";
+  | "model-change-stop-task"
+  | "starts-session";
 
 interface QuestionResult {
   readonly id: QuestionId;
