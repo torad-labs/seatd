@@ -1,103 +1,69 @@
 import { compose, fragment } from "@seatd/workflow/fragments";
 import {
   type CheckObjective,
+  type CleanupIntent,
   type Contract,
   type Controller,
-  type Endpoint,
   on,
   program,
   reduce,
+  type Shape,
   type Source,
   spec,
 } from "@seatd/workflow/program";
+import {
+  capture as createCapture,
+  labels as createLabels,
+  prepare as createPrepare,
+  trials as createTrials,
+  view as createView,
+} from "./dialect.ts";
+import { exercise as createExercise } from "./exercise.ts";
+import type {
+  BatchManifest,
+  CaptureClass,
+  CaptureSpec,
+  EnvironmentConfig,
+  EnvironmentDescriptor,
+  ExercisePlan,
+  LabelRule,
+  LessonConfig,
+  LessonPlan,
+  PrepareConfig,
+  PreparePlan,
+  Project,
+  Receipt,
+  Recipe,
+  Slot,
+  TransferExerciseConfig,
+  TrialsConfig,
+  TrialsPlan,
+  ViewSpec,
+  WrapExerciseConfig,
+} from "./gym.types.ts";
+import { lesson as createLesson, wrapExercise as createWrappedExercise } from "./lesson.ts";
+import { environment as createEnvironment, isPositive, isPresent, slotsFor } from "./roles.ts";
 
-interface Trial {
-  readonly id: string;
-  readonly caseId: string;
-  readonly attempt: string;
-  readonly seed: string;
-  readonly worldVersion: string;
-  readonly evidenceVersion: string;
-}
-
-interface Recipe {
-  readonly name: string;
-  readonly trials: readonly Trial[];
-  readonly capacity: number;
-  readonly maxSteps: number;
-  readonly timeoutMs: number;
-  readonly endpoint: Endpoint;
-}
-
-interface Slot {
-  readonly id: string;
-  readonly subject: string;
-}
-
-interface Project {
-  readonly source: Source;
-  readonly objective: CheckObjective;
-  readonly batch: {
-    readonly version: 1;
-    readonly slots: readonly Slot[];
-    readonly capacity: number;
-    readonly maxActions: number;
-  };
-}
-
-interface Receipt extends Slot {
-  readonly evidence: string;
-  readonly observationVersion: string;
-  readonly end: "terminated" | "truncated";
-  readonly cleaned: true;
-  readonly reward: number;
-}
-
-const maxRequests = 64;
-const closed = { evidence: "string", observationVersion: "string", end: "string" } as const;
-const observation = { epoch: "string", observationVersion: "string" } as const;
+const MAX_REQUESTS = 64;
+const closedShape: Shape = { evidence: "string", observationVersion: "string", end: "string" };
+const observationShape: Shape = { epoch: "string", observationVersion: "string" };
 
 function wrap(instance: string, source: Source): Source {
   return compose(instance, [fragment(instance, source)]);
 }
 
-function positive(value: number): boolean {
-  return Number.isSafeInteger(value) && value > 0;
-}
-
-function present(value: unknown): value is string {
-  return typeof value === "string" && value.trim().length > 0;
-}
-
-function slotsFor(recipe: Recipe): Slot[] {
-  const ids = new Set<string>();
-  return recipe.trials.map(({ id, caseId, attempt, seed, worldVersion, evidenceVersion }) => {
-    if (ids.has(id) || ![id, caseId, attempt, seed, worldVersion, evidenceVersion].every(present)) {
-      throw new Error(`Invalid or duplicate trial: ${id}`);
-    }
-    ids.add(id);
-    const subject = JSON.stringify({
-      batch: recipe.name,
-      id,
-      caseId,
-      attempt,
-      seed,
-      worldVersion,
-      evidenceVersion,
-      maxSteps: recipe.maxSteps,
-    });
-    return { id, subject };
-  });
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function project(recipe: Recipe, source: Source, request: { action: string; contract: Contract }): Project {
   const { action, contract } = request;
   const { capacity, maxSteps, timeoutMs, endpoint } = recipe;
   const bounds = [capacity, maxSteps, timeoutMs, recipe.trials.length];
-  if (!bounds.every(positive) || contract.limit > maxRequests) {
+  if (!bounds.every(isPositive) || contract.limit > MAX_REQUESTS) {
     throw new Error("Expected nonempty trials and bounded capacity, duration and steps");
   }
-  const slots = slotsFor(recipe);
+  const slots = slotsFor(recipe.name, recipe.trials, maxSteps);
   const maxActions = slots.length * contract.limit;
   return {
     source,
@@ -106,10 +72,13 @@ function project(recipe: Recipe, source: Source, request: { action: string; cont
   };
 }
 
-function start(action: string): Controller {
-  return on({ id: "begin", when: "program.started" }, ({ request }) =>
-    request(action, { subject: "subject" }),
-  );
+function start(action: string, cleanup?: CleanupIntent): Controller {
+  return on({ id: "begin", when: "program.started" }, ({ request }) => {
+    if (cleanup !== undefined) {
+      return request(action, { subject: "subject" }, { onExit: [cleanup] });
+    }
+    return request(action, { subject: "subject" });
+  });
 }
 
 function failed(when: string): Controller {
@@ -131,19 +100,21 @@ function native(recipe: Recipe): Project {
     scope: recipe.name,
     limit: 1,
     proof: "closed",
-    effects: { episode: { input: { subject: "string" }, outcomes: { closed, interrupted: {} } } },
+    effects: {
+      episode: { input: { subject: "string" }, outcomes: { closed: closedShape, interrupted: {} } },
+    },
   });
   return project(recipe, source, { action: "episode", contract });
 }
 
-function reset(): Controller {
-  return start("reset");
+function reset(action = "reset", cleanup?: CleanupIntent): Controller {
+  return start(action, cleanup);
 }
 
 /** Both fresh and subsequent observations pin the exact epoch and revision consumed by the step. */
-function step(when: "ready" | "advanced"): Controller {
+function step(when: "ready" | "advanced", action = "step"): Controller {
   return on({ id: `act.${when}`, when }, ({ request }) =>
-    request("step", { subject: "subject", epoch: "epoch", observationVersion: "observationVersion" }),
+    request(action, { subject: "subject", epoch: "epoch", observationVersion: "observationVersion" }),
   );
 }
 
@@ -164,10 +135,10 @@ function interactive(recipe: Recipe): Project {
     limit: recipe.maxSteps + 1,
     proof: "closed",
     effects: {
-      reset: { input: { subject: "string" }, outcomes: { ready: observation, unclean: {} } },
+      reset: { input: { subject: "string" }, outcomes: { ready: observationShape, unclean: {} } },
       step: {
-        input: { subject: "string", ...observation },
-        outcomes: { advanced: { observationVersion: "string" }, closed, interrupted: {} },
+        input: { subject: "string", ...observationShape },
+        outcomes: { advanced: { observationVersion: "string" }, closed: closedShape, interrupted: {} },
       },
     },
   });
@@ -181,12 +152,8 @@ function episode(mode: "native" | "interactive", recipe: Recipe): Project {
   return interactive(recipe);
 }
 
-function member(batch: Project["batch"], candidate: Slot): boolean {
+function member(batch: BatchManifest, candidate: Slot): boolean {
   return batch.slots.some(({ id, subject }) => id === candidate.id && subject === candidate.subject);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Validate an independently supplied result; neither a successful stop nor a missing grade is a score. */
@@ -197,8 +164,8 @@ function validReceipt(slot: Slot, row: unknown): row is Receipt {
   return (
     row.id === slot.id &&
     row.subject === slot.subject &&
-    present(row.evidence) &&
-    present(row.observationVersion) &&
+    isPresent(row.evidence) &&
+    isPresent(row.observationVersion) &&
     (row.end === "terminated" || row.end === "truncated") &&
     row.cleaned === true &&
     Number.isFinite(row.reward)
@@ -206,7 +173,7 @@ function validReceipt(slot: Slot, row: unknown): row is Receipt {
 }
 
 /** Strict view in manifest order. Reject duplicate, missing or foreign physical attempts. */
-function results(batch: Project["batch"], receipts: readonly Receipt[]): Receipt[] {
+function results(batch: BatchManifest, receipts: readonly Receipt[]): Receipt[] {
   const byId = new Map(receipts.map((row) => [row.id, row]));
   if (byId.size !== receipts.length || receipts.length !== batch.slots.length) {
     throw new Error("Expected one receipt per trial");
@@ -220,5 +187,107 @@ function results(batch: Project["batch"], receipts: readonly Receipt[]): Receipt
   });
 }
 
-export type { Project, Receipt, Recipe, Slot, Trial };
-export { episode, interactive, member, native, reset, results, step, validReceipt, wrap };
+/** Reduce trial receipts strictly in manifest order, rejecting duplicates or invalid receipts. */
+function reduceTrials(plan: { readonly batch: BatchManifest }, receipts: readonly Receipt[]): Receipt[] {
+  return results(plan.batch, receipts);
+}
+
+function environment(name: string, config: EnvironmentConfig): EnvironmentDescriptor {
+  return createEnvironment(name, config);
+}
+
+function prepare(name: string, config: PrepareConfig): PreparePlan {
+  return createPrepare(name, config);
+}
+
+function trials(name: string, config: TrialsConfig): TrialsPlan {
+  return createTrials(name, config);
+}
+
+function labels(rules: readonly LabelRule[]): readonly LabelRule[] {
+  return createLabels(rules);
+}
+
+function capture(classes: readonly CaptureClass[], options?: { readonly retention?: number }): CaptureSpec {
+  return createCapture(classes, options);
+}
+
+function view(
+  name: string,
+  config: {
+    readonly purpose: ViewSpec["purpose"];
+    readonly subscriber: string;
+    readonly fields: readonly string[];
+    readonly rules: readonly LabelRule[];
+    readonly capture: CaptureSpec;
+    readonly isRequired?: true;
+  },
+): ViewSpec {
+  return createView(name, config);
+}
+
+function lesson(name: string, config: LessonConfig): LessonPlan {
+  return createLesson(name, config);
+}
+
+function exercise(name: string, config: TransferExerciseConfig): ExercisePlan {
+  return createExercise(name, config);
+}
+
+function wrapExercise(
+  name: string,
+  config: WrapExerciseConfig,
+): { readonly source: Source; readonly objective: CheckObjective } {
+  return createWrappedExercise(name, config);
+}
+
+export type {
+  BatchManifest,
+  CaptureClass,
+  CaptureSpec,
+  EnvironmentConfig,
+  EnvironmentDescriptor,
+  ExaminerRole,
+  ExercisePlan,
+  LabelDecision,
+  LabelMapping,
+  LabelRule,
+  LessonConfig,
+  LessonPlan,
+  ParticipantRole,
+  PrepareConfig,
+  PreparePlan,
+  Project,
+  Receipt,
+  Recipe,
+  ServiceRole,
+  Slot,
+  TransferExerciseConfig,
+  Trial,
+  TrialsConfig,
+  TrialsPlan,
+  ViewSpec,
+  WorldRole,
+  WrapExerciseConfig,
+} from "./gym.types.ts";
+export {
+  capture,
+  environment,
+  episode,
+  exercise,
+  interactive,
+  labels,
+  lesson,
+  member,
+  native,
+  prepare,
+  reduceTrials,
+  reset,
+  results,
+  step,
+  trials,
+  validReceipt,
+  view,
+  wrap,
+  wrapExercise,
+};

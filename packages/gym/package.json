@@ -3,9 +3,11 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@seatd/signals": "workspace:*",
     "@seatd/workflow": "workspace:*"
   },
   "exports": {
-    ".": "./src/gym.ts"
+    ".": "./src/gym.ts",
+    "./views": "./src/views.ts"
   }
 }
