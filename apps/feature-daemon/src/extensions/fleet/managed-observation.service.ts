@@ -1,4 +1,4 @@
-import type { ManagedLaunch } from "@seatd/protocol/managed-pipes";
+import type { ManagedBinding, ManagedLaunch } from "@seatd/protocol/managed-pipes";
 import { formatSeatId, parseSeatId } from "#kernel/seat-id.ts";
 import type { Registration } from "./managed.port.ts";
 import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
@@ -67,6 +67,43 @@ function endedBecause(
   }
   return undefined;
 }
+/** Only the daemon's pre-exec registration can establish a scoped receiver. Never mint one on reconnect. */
+function bindingOf(deps: ManagedDeps, record: Registration, generation: number): ManagedBinding | undefined {
+  if (record.request.scoped !== true) {
+    return;
+  }
+  const { io } = deps;
+  const held = io.launchers.get(record.seat);
+  if (
+    held?.managedSource !== record.source ||
+    held.scope !== record.scope ||
+    held.launcherPid !== record.pid ||
+    held.launcherStart !== record.start ||
+    held.lineage === undefined ||
+    held.lineage.boot !== (io.bootId() ?? null) ||
+    held.generation !== generation
+  ) {
+    throw new Error("scoped launcher binding unavailable");
+  }
+  if (held.childPid === null) {
+    const program = io.program(record);
+    if (program?.pid === undefined) {
+      return;
+    }
+    const life = io.facts.identity(program.pid);
+    if (
+      life.kind !== "known" ||
+      life.value.parent !== held.launcherPid ||
+      life.value.start !== program.start
+    ) {
+      return;
+    }
+    io.launchers.put({ ...held, childPid: program.pid, childStart: life.value.start });
+  }
+  const { launch, realm, child } = held.lineage;
+  return { launch, realm: { ...realm }, child, generation };
+}
+
 function observe(deps: ManagedDeps, store: TaskStore, record: Registration): Registration {
   const { receipt } = record;
   if (receipt.status === "settled" || receipt.status === "failed" || receipt.status === "retiring") {
@@ -82,18 +119,45 @@ function observe(deps: ManagedDeps, store: TaskStore, record: Registration): Reg
     }
     return status(store, record, "reserved");
   }
+  return updateRegistration(deps, store, record, seen);
+}
+
+function ensureBinding(original: ManagedBinding | undefined, binding: ManagedBinding | undefined): void {
+  if (binding && original && JSON.stringify(original) !== JSON.stringify(binding)) {
+    throw new Error("scoped launcher binding changed");
+  }
+}
+function updateRegistration(
+  deps: ManagedDeps,
+  store: TaskStore,
+  record: Registration,
+  seen: NonNullable<ReturnType<ManagedDeps["io"]["registration"]>>,
+): Registration {
+  const { receipt } = record;
   if (seen.child < (receipt.child ?? 0) || seen.generation < (receipt.generation ?? 0)) {
     throw new Error("managed generation regressed");
   }
-  const state = stateOf(seen);
-  if (receipt.status === state && receipt.child === seen.child && receipt.generation === seen.generation) {
+  let state = stateOf(seen);
+  let binding: ManagedBinding | undefined;
+  if (state === "ready") {
+    binding = bindingOf(deps, record, seen.generation);
+  }
+  if (record.request.scoped === true && state === "ready" && binding === undefined) {
+    state = "registered";
+  }
+  const unchanged =
+    receipt.status === state && receipt.child === seen.child && receipt.generation === seen.generation;
+  ensureBinding(receipt.binding, binding);
+  if (unchanged && (binding === undefined || receipt.binding !== undefined)) {
     return record;
   }
+  const { binding: _binding, ...base } = receipt;
   const reason = receipt.reason ?? endedBecause(deps, record, state);
   return save(store, {
     ...record,
     receipt: {
-      ...receipt,
+      ...base,
+      ...(binding !== undefined && { binding }),
       child: seen.child,
       generation: seen.generation,
       status: state,

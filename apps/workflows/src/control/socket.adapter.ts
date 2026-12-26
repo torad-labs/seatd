@@ -1,3 +1,4 @@
+import { capturePeer } from "@seatd/host/control-peer";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import {
   AUTH_DEADLINE_MS,
@@ -6,6 +7,8 @@ import {
   MAX_UNAUTHENTICATED_CONNECTIONS,
 } from "@seatd/protocol/limits";
 import { removeSocket, sealSocket } from "../adapters/host-files/workflow-files.adapter.ts";
+import { controlInspector } from "../composition/platform.ts";
+import { requireWorkflowPeer } from "./authority.adapter.ts";
 import { MAX_REQUEST_BYTES, MessageReader, messageFrames } from "./workflow-frames.policy.ts";
 
 type Respond = (request: JsonValue, authenticated: () => AbortSignal) => Promise<unknown>;
@@ -46,12 +49,18 @@ class Peer {
   }
 }
 
+interface ControlPeer extends Peer {
+  authorize(): Promise<void>;
+}
+
 async function replyTo(
   socket: Bun.Socket,
-  peer: Peer,
+  peer: ControlPeer,
   options: { respond: Respond; request: JsonValue },
 ): Promise<void> {
   try {
+    await peer.authorize();
+    peer.closed.signal.throwIfAborted();
     const reply = await options.respond(options.request, () => {
       clearTimeout(peer.deadline);
       if (!peer.closed.signal.aborted) {
@@ -79,14 +88,25 @@ function rejectPeer(socket: Bun.Socket, error: unknown): void {
   }
 }
 
-function handlers(peers: Map<Bun.Socket, Peer>, respond: Respond): Bun.SocketHandler<undefined> {
+function handlers(
+  peers: Map<Bun.Socket, ControlPeer>,
+  respond: Respond,
+  root: string,
+): Bun.SocketHandler<undefined> {
+  const inspect = controlInspector();
   return {
     open(socket: Bun.Socket): void {
       if (peers.size >= MAX_UNAUTHENTICATED_CONNECTIONS) {
         socket.terminate();
         return;
       }
-      const peer = new Peer();
+      const identity = capturePeer(socket, inspect);
+      const peer = Object.assign(new Peer(), {
+        async authorize(): Promise<void> {
+          await requireWorkflowPeer(root, identity());
+          identity();
+        },
+      });
       peer.deadline = setTimeout(() => socket.terminate(), AUTH_DEADLINE_MS);
       peers.set(socket, peer);
     },
@@ -123,8 +143,9 @@ function handlers(peers: Map<Bun.Socket, Peer>, respond: Respond): Bun.SocketHan
 
 function serve(path: string, respond: Respond): Disposable {
   removeSocket(path);
-  const sockets = new Map<Bun.Socket, Peer>();
-  const server = Bun.listen({ unix: path, socket: handlers(sockets, respond) });
+  const sockets = new Map<Bun.Socket, ControlPeer>();
+  const root = path.slice(0, path.lastIndexOf("/"));
+  const server = Bun.listen({ unix: path, socket: handlers(sockets, respond, root) });
   try {
     sealSocket(path);
   } catch (error) {

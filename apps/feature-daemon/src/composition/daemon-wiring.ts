@@ -32,6 +32,7 @@ import type { FleetGraph } from "./daemon-fleet.ts";
 import type { SeatsGraph } from "./daemon-seats.ts";
 import { adoptStep, deferStep } from "./disposal-steps.ts";
 import type { ResumeDrained } from "./drained-seats.ts";
+import { launchControlOf } from "./launch-control.ts";
 import { DAEMON_BUILD } from "./own-build.ts";
 import { finishRecordedDone } from "./seat-done.ts";
 import { createSeatRenames } from "./seat-renames.ts";
@@ -247,18 +248,13 @@ export function buildServer(deps: ServerWiringDeps, stack: AsyncDisposableStack)
   if (clashing.length > 0) {
     throw new Error(`the configured extensions name verbs the daemon already serves: ${clashing.join(", ")}`);
   }
-  const { platform, facts, machine } = base.host;
+  const { platform, facts } = base.host;
   const inspect = { linux: linuxPeerInspector, darwin: darwinPeerInspector }[platform](facts);
   const server = createServer({
     listener: createUnixSocketListener({ seal: sealSocketFile, inspect }),
     features: {
       ...features,
-      launchControl: {
-        bindings: base.storage.launchers,
-        facts,
-        ids: base.ids,
-        boot: machine.bootId() ?? null,
-      },
+      launchControl: launchControlOf(base),
     },
     clock: base.clock,
     logger: base.logger,

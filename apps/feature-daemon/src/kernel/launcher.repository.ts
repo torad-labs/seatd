@@ -26,6 +26,8 @@ export interface SenderEvidence {
 export interface LauncherBinding {
   readonly seat: string;
   readonly lineage?: LaunchLineage;
+  /** The daemon launched this receiver itself. Its descendants have no daemon grant. */
+  readonly managedSource?: string;
   readonly tokenDigest: string;
   readonly secret: string;
   readonly scope: string | null;
@@ -39,6 +41,7 @@ export interface LauncherBinding {
 }
 
 export interface LauncherRepository {
+  scoped(): readonly LauncherBinding[];
   forPid(pid: number): readonly LauncherBinding[];
   get(seat: string): LauncherBinding | undefined;
   put(binding: LauncherBinding): void;

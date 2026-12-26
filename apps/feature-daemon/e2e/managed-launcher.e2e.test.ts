@@ -4,7 +4,7 @@ import type { ManagedRequest } from "@seatd/protocol/managed-pipes";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { createCleanups } from "./_cleanups.ts";
 import { unwrap } from "./_harness.ts";
-import { DEADLINE, launchKey } from "./_managed-pipe.ts";
+import { DEADLINE, launchKey, peerSupport } from "./_managed-pipe.ts";
 import { bootPlainDaemon, type PlainPlace, plainPlace, removePlace } from "./_plain-daemon.ts";
 
 /* A managed session that cannot start is recorded as failed with the reason, and nothing else is started for it. */
@@ -61,6 +61,64 @@ test(
     expect(await Bun.file(`${old}.--help`).exists()).toBe(true);
     expect(await Bun.file(`${old}.--managed-v2`).exists()).toBe(false);
     expect(unwrap(await managed(daemon.host, request(place)))).toEqual(failure);
+  },
+  DEADLINE,
+);
+
+test(
+  "a managed launcher without the admission gate is never invoked for scoped work",
+  async () => {
+    const place = await placeOf();
+    const old = `${place.home}/seatd-pipe`;
+    await Bun.write(old, OLD_LAUNCHER.replace("[--name NAME]", "[--managed-v2 DIR] [--record-program]"));
+    expect(await Bun.spawn(["chmod", "700", old]).exited).toBe(0);
+    const daemon = await bootPlainDaemon(place, {
+      ...settings,
+      [SEATD_VARIABLE.managedLauncher.current]: old,
+    });
+    cleanups.add(() => daemon.close());
+    const asked = { ...request(place), scoped: true } as const;
+    const reply = await managed(daemon.host, asked);
+    expect(reply.ok).toBe(peerSupport() === "live");
+    expect(await Bun.file(`${old}.--managed-v2`).exists()).toBe(false);
+    if (!reply.ok) {
+      return;
+    }
+    expect(reply.value).toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("scoped launch"),
+    });
+  },
+  DEADLINE,
+);
+
+test(
+  "even the first connection from a scoped program is refused with the real host credential",
+  async () => {
+    const place = await placeOf();
+    const daemon = await bootPlainDaemon(place, settings);
+    cleanups.add(() => daemon.close());
+    const asked = request(place);
+    const probe = Bun.fileURLToPath(new URL("./_scoped-launch-probe.ts", import.meta.url));
+    const marker = `${place.home}/answer`;
+    const argv = [process.execPath, probe, place.root, marker];
+    const template = { ...asked.template, argv };
+    const reply = await managed(daemon.host, { ...asked, scoped: true, template });
+    expect(reply.ok).toBe(peerSupport() === "live");
+    if (!reply.ok) {
+      return;
+    }
+    let seen = reply.value;
+    const until = Date.now() + DEADLINE;
+    while (seen.status !== "failed" && seen.status !== "exited" && Date.now() < until) {
+      await Bun.sleep(POLL_MS);
+      seen = unwrap(await managed(daemon.host, { op: "inspect", launchKey }));
+    }
+    expect(await Bun.file(marker).json()).toMatchObject({
+      kind: "refused",
+      error: "PRINCIPAL_DENIED",
+      hasToken: false,
+    });
   },
   DEADLINE,
 );

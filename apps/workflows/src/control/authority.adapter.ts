@@ -1,6 +1,7 @@
 import { readToken, socketPathIn } from "@seatd/client/fleet-connection";
 import { chooseTokenSource } from "@seatd/client/fleet-root";
 import { createSeatdClient } from "@seatd/client/seatd-client";
+import type { ControlPeer } from "@seatd/host/control-peer";
 import type { Principal } from "../run/graph.types.ts";
 import { command } from "../run/managed.adapter.ts";
 
@@ -63,3 +64,11 @@ async function authenticate(root: string, proof: Credential): Promise<Principal>
 
 export type { Credential };
 export { authenticate, credential };
+
+/** A coordinator credential authenticates the lookup, not the caller on workflows.sock. */
+export async function requireWorkflowPeer(root: string, peer: ControlPeer): Promise<void> {
+  const decision = await command(root, { op: "peerAuthority", ...peer });
+  if (!decision.isAllowed) {
+    throw new Error("Workflow control requires an unscoped caller; ask the owner to submit the request");
+  }
+}

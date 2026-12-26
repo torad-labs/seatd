@@ -1,14 +1,23 @@
 import { isActionReceipt } from "./action-receipt.ts";
 import { isJsonObjectValue } from "./field-readers.ts";
 import { type FleetTask, readFleetReply } from "./fleet.ts";
-import { count, key, label, only, seatReference } from "./fleet-fields.ts";
+import { key, label, only, seatReference } from "./fleet-fields.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
-import { launchFields, launchPlaced, word } from "./managed-launch-fields.ts";
+import {
+  attempt,
+  episode,
+  type LaunchStatus,
+  launchFields,
+  launchPlaced,
+  launchReply,
+  word,
+} from "./managed-launch-fields.ts";
 import type { ManagedRestore } from "./managed-restore.types.ts";
 import { readPipeAction } from "./pipe-actions.ts";
 import type { ActionReceipt, PipeAction } from "./pipe-actions.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { isTerminalTurn, type TerminalTurnReading } from "./terminal-turn.ts";
+import { isPositiveSafePid, isProcStart } from "./verb-seat-process-check.ts";
 
 /** The adapter a template asks for to get the one its program's harness profile names (`pipeAdapter`). */
 const PROFILE_ADAPTER = "profile";
@@ -38,10 +47,13 @@ type Launch = Key & {
    * `managed-launch-restore-v1`. Part of the frozen request, as the group is.
    */
   readonly restore?: true;
+  /** A managed endpoint with no delegated daemon access. */
+  readonly scoped?: true;
   readonly template: ManagedTemplate;
 };
 type ManagedRequest =
   | Launch
+  | { readonly op: "peerAuthority"; readonly pid: number; readonly start: string; readonly numeric?: true }
   | (Key & { readonly op: "inspect" })
   | (Fence & { readonly op: "retire" })
   | (Fence & { readonly op: "progress" })
@@ -62,14 +74,20 @@ type ManagedRequest =
   | (Work & { readonly op: "report"; readonly artifact: string })
   | (Work & { readonly op: "cancel" | "archive" });
 
-const STATUS = ["reserved", "registered", "ready", "exited", "failed", "retiring", "settled"] as const;
+interface ManagedBinding extends JsonObject {
+  readonly launch: string;
+  readonly realm: { readonly run: string; readonly id: string; readonly revision: number };
+  readonly child: string;
+  readonly generation: number;
+}
 type ManagedLaunch = Omit<Launch, "op" | "template" | "restore"> & {
   readonly restore?: ManagedRestore;
+  readonly binding?: ManagedBinding;
   readonly declaration: string;
   readonly assignment?: Attempt;
   readonly cwd: string;
   readonly directory: string;
-  readonly status: (typeof STATUS)[number];
+  readonly status: LaunchStatus;
   readonly reason?: string;
   readonly episode?: string;
   readonly origin?: string;
@@ -93,8 +111,11 @@ type ManagedReply<K extends Op = Op> = K extends "launch" | "inspect" | "retire"
           ? Bundle
           : K extends "terminalTurn"
             ? TerminalTurnReading
-            : { readonly task: FleetTask };
+            : K extends "peerAuthority"
+              ? { readonly isAllowed: boolean }
+              : { readonly task: FleetTask };
 
+const MANAGED_LAUNCH_SCOPED_CAPABILITY = "managed-launch-scoped-v1";
 /** Offered when a launch reads `restore`, and with it the `progress` operation. */
 const MANAGED_LAUNCH_RESTORE_CAPABILITY = "managed-launch-restore-v1";
 
@@ -114,6 +135,7 @@ const MANAGED_CAPABILITY: Readonly<Record<Op, string>> = {
   release: "fleet-bundle-v1",
   assign: "fleet-bundle-v1",
   archive: "fleet-bundle-v1",
+  peerAuthority: "peer-authority-v1",
 };
 
 /**
@@ -131,14 +153,6 @@ const MANAGED_UNKNOWN_LAUNCH = "unknown managed launch";
 const MANAGED_UNKNOWN_BUNDLE = "unknown managed bundle";
 
 const MAX_BUNDLE = 64;
-const EPISODE = /^seat_[1-9]\d*$/u;
-function episode(value: JsonValue | undefined): boolean {
-  return (
-    typeof value === "string" &&
-    EPISODE.test(value) &&
-    Number.isSafeInteger(Number(value.slice("seat_".length)))
-  );
-}
 function ids(value: unknown): boolean {
   return (
     Array.isArray(value) &&
@@ -148,9 +162,6 @@ function ids(value: unknown): boolean {
     new Set(value).size === value.length
   );
 }
-function attempt(value: JsonObject): boolean {
-  return key(value.id) && count(value.attempt) && value.attempt > 0;
-}
 function action(row: JsonObject): boolean {
   const { task } = row;
   return (
@@ -159,12 +170,22 @@ function action(row: JsonObject): boolean {
     (task === undefined || (isJsonObjectValue(task) && only(task, ["id", "attempt"]) && attempt(task)))
   );
 }
+function peerAuthority(row: JsonObject): boolean {
+  return (
+    only(row, ["op", "pid", "start", "numeric"]) &&
+    (row.numeric === undefined || row.numeric === true) &&
+    isPositiveSafePid(row.pid) &&
+    isProcStart(row.start)
+  );
+}
 function isRequest(row: JsonObject): row is JsonObject & ManagedRequest {
   const named = word(row.launchKey);
   const fenced = named && episode(row.episode);
   const base = ["op", "launchKey", "episode"];
   const work = ["op", "id", "attempt", "episode"];
   switch (row.op) {
+    case "peerAuthority":
+      return peerAuthority(row);
     case "launch":
       return named && launchFields(row);
     case "inspect":
@@ -219,51 +240,15 @@ function parseManagedRequest(value: JsonObject | undefined): ParseResult<Managed
   return malformed("invalid managed pipe request");
 }
 
-function binding(row: JsonObject): boolean {
-  return (
-    episode(row.episode) &&
-    episode(row.origin) &&
-    word(row.source) &&
-    count(row.generation) &&
-    count(row.child)
-  );
-}
-const LAUNCH_STATES: readonly string[] = STATUS;
-const RESTORE_STATES: ReadonlySet<string> = new Set<ManagedRestore["state"]>(["armed", "waiting", "ended"]);
-function restoration(value: JsonValue | undefined): boolean {
-  return (
-    value === undefined ||
-    (isJsonObjectValue(value) &&
-      word(value.state) &&
-      RESTORE_STATES.has(value.state) &&
-      count(value.starts) &&
-      count(value.limit))
-  );
-}
-function launch(row: JsonObject): boolean {
-  return (
-    word(row.launchKey) &&
-    word(row.session) &&
-    seatReference(row.seat) &&
-    word(row.declaration) &&
-    (row.group === undefined || word(row.group)) &&
-    restoration(row.restore) &&
-    typeof row.cwd === "string" &&
-    typeof row.directory === "string" &&
-    word(row.status) &&
-    LAUNCH_STATES.includes(row.status) &&
-    (row.status !== "ready" || binding(row)) &&
-    (row.episode === undefined || episode(row.episode)) &&
-    (row.assignment === undefined || (isJsonObjectValue(row.assignment) && attempt(row.assignment)))
-  );
-}
 function isReply<K extends Op>(op: K, row: JsonObject): row is JsonObject & ManagedReply<K> {
   switch (op) {
+    case "peerAuthority":
+      return typeof row.isAllowed === "boolean";
     case "launch":
     case "inspect":
     case "retire":
     case "progress":
-      return launch(row);
+      return launchReply(row);
     case "identifyEpisode":
       return seatReference(row.seat) && episode(row.episode);
     case "lineage":
@@ -287,11 +272,12 @@ function readManagedReply<K extends Op>(op: K, value: JsonValue): ParseResult<Ma
   return malformed("invalid managed pipe reply");
 }
 
-export type { ManagedLaunch, ManagedReply, ManagedRequest, ManagedTemplate };
+export type { ManagedBinding, ManagedLaunch, ManagedReply, ManagedRequest, ManagedTemplate };
 export {
   MANAGED_CAPABILITY,
   MANAGED_LAUNCH_GROUP_CAPABILITY,
   MANAGED_LAUNCH_RESTORE_CAPABILITY,
+  MANAGED_LAUNCH_SCOPED_CAPABILITY,
   MANAGED_UNKNOWN_BUNDLE,
   MANAGED_UNKNOWN_LAUNCH,
   MANAGED_VERB_CAPABILITIES,

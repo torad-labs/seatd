@@ -4,6 +4,7 @@ import {
   MANAGED_CAPABILITY,
   MANAGED_LAUNCH_GROUP_CAPABILITY,
   MANAGED_LAUNCH_RESTORE_CAPABILITY,
+  MANAGED_LAUNCH_SCOPED_CAPABILITY,
 } from "@seatd/protocol/managed-pipes";
 import { SEAT_GROUPS_CAPABILITY } from "@seatd/protocol/seat-placement";
 import { connectTo, HELLO, startRecordingDaemon } from "./_fake-daemon.ts";
@@ -14,6 +15,7 @@ test("an unadvertised managed verb never falls back to starting a seat", async (
   const client = await connectTo(daemon);
   try {
     expect((await managed(client, { op: "inspect", launchKey: "launch" })).ok).toBe(false);
+    expect((await managed(client, { op: "peerAuthority", pid: 1, start: "1" })).ok).toBe(false);
     expect(seen).toEqual([]);
   } finally {
     client.close();
@@ -101,6 +103,51 @@ test("a launch that asks to come back is not sent to a daemon that would refuse 
       error: { reason: `daemon does not advertise ${MANAGED_LAUNCH_RESTORE_CAPABILITY}` },
     });
     expect(seen).toEqual([]);
+  } finally {
+    client.close();
+    daemon.stop();
+  }
+});
+
+test("a scoped launch never reaches a daemon offering only ordinary managed launches", async () => {
+  const { daemon, seen } = startRecordingDaemon([], helloWith(MANAGED_CAPABILITY.launch));
+  const client = await connectTo(daemon);
+  try {
+    const reply = await managed(client, {
+      op: "launch",
+      launchKey: "key",
+      session: "run",
+      seat: "writer",
+      scoped: true,
+      template: { id: "cat", workspace: "shared", cwd: "/tmp", argv: ["/bin/cat"], adapter: "raw" },
+    });
+    expect(reply).toMatchObject({
+      ok: false,
+      error: { reason: `daemon does not advertise ${MANAGED_LAUNCH_SCOPED_CAPABILITY}` },
+    });
+    expect(seen).toEqual([]);
+  } finally {
+    client.close();
+    daemon.stop();
+  }
+});
+
+test("a daemon advertising scope cannot answer a scoped request with an ordinary launch", async () => {
+  const identity = { seat: "writer", session: "run", launchKey: "key" };
+  const receipt = { ...identity, status: "reserved", declaration: "cat", cwd: "/tmp", directory: "/tmp/run" };
+  const { daemon } = startRecordingDaemon(
+    [{ ok: true, result: receipt }],
+    helloWith(MANAGED_CAPABILITY.launch, MANAGED_LAUNCH_SCOPED_CAPABILITY),
+  );
+  const client = await connectTo(daemon);
+  try {
+    const reply = await managed(client, {
+      ...identity,
+      op: "launch",
+      scoped: true,
+      template: { id: "cat", workspace: "shared", cwd: "/tmp", argv: ["/bin/cat"], adapter: "raw" },
+    });
+    expect(reply.ok).toBe(false);
   } finally {
     client.close();
     daemon.stop();

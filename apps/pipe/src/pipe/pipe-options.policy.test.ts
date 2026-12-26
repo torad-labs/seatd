@@ -27,6 +27,8 @@ test("only a managed launch records its program", () => {
     isProgramRecorded: true,
     command: "cat",
   });
+  expect(pipeOptionsOf([...managed, "--scoped", "--", "cat"])).toMatchObject({ isScoped: true });
+  expect(pipeOptionsOf(["--scoped", "--", "cat"])).toBe("usage");
   expect(pipeOptionsOf(["--record-program", "--", "cat"])).toBe("usage");
 });
 

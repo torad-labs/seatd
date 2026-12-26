@@ -17,3 +17,11 @@ test("control grants input, never authentication; watch grants only scoped viewp
   expect(canForwardWebFrame({ token: "not-a-daemon-credential", verb: "write" }, "control")).toBe(false);
   expect(canForwardWebFrame(["write"], "control")).toBe(false);
 });
+
+test("a control grant can stop an output log but cannot choose a host destination", () => {
+  const seat = "alpha";
+  const path = "/tmp/browser.log";
+  expect(canForwardWebFrame({ verb: "logOutput", args: { seat } }, "control")).toBe(true);
+  expect(canForwardWebFrame({ verb: "logOutput", args: { seat, path } }, "control")).toBe(false);
+  expect(canForwardWebFrame({ verb: "spawn", args: { seat, outputLog: path } }, "control")).toBe(false);
+});

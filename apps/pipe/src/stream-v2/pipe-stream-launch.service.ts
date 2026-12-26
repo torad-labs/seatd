@@ -149,6 +149,7 @@ function open(
     journalBytes: deps.env[SEATD_VARIABLE.pipeJournalBytes.current],
     ...partsOf(profile, isAlone),
     isManaged,
+    isScoped: asked.isScoped === true,
     ...(isManaged && { onUnhealthy: lost }),
     ...(!isManaged && { callerInput: deps.callerInput }),
     err: deps.err,
@@ -158,7 +159,10 @@ function open(
 async function run(request: Request, requested: string, profile?: Unopened): Promise<number> {
   const { deps, asked } = request;
   const lost = Promise.withResolvers<string>();
-  const processEvents = deps.openProcessEvents?.(asked.root);
+  let processEvents: ReturnType<NonNullable<PipeRunDeps["openProcessEvents"]>> | undefined;
+  if (asked.isScoped !== true) {
+    processEvents = deps.openProcessEvents?.(asked.root);
+  }
   const isAlone = isLeftAlone(request, profile);
   const opening = { processEvents, isAlone, lost: lost.resolve };
   let directory = requested;

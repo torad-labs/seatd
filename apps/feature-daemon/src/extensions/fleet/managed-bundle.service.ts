@@ -2,7 +2,7 @@ import { MANAGED_UNKNOWN_BUNDLE, type ManagedRequest } from "@seatd/protocol/man
 import { formatPrincipal } from "#kernel/principal.ts";
 import { ok } from "#kernel/result.ts";
 import type { Registration } from "./managed.port.ts";
-import { type Context, DENIED, isReady, type Reply, refuse } from "./managed-work.service.ts";
+import { type Context, DENIED, isReady, type Reply, refuse, workId } from "./managed-work.service.ts";
 import { CAPACITY, createTaskManager } from "./task.service.ts";
 
 type Bundle = Extract<ManagedRequest, { op: "reserve" | "release" }>;
@@ -91,6 +91,10 @@ function assign(
   });
   if (!changed.ok) {
     return refuse(changed.error);
+  }
+  const active = store.active(episode);
+  if (record.request.scoped === true && active !== undefined && workId(active) === workId(changed.value)) {
+    deps.io.setWork(record, workId(active));
   }
   if (previous === undefined) {
     deps.note("assign", id);

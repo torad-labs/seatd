@@ -9,6 +9,7 @@ interface Binding {
 }
 
 interface Admission {
+  readonly run?: string;
   readonly principal: string;
   readonly launchKey: string;
   readonly binding: Binding;

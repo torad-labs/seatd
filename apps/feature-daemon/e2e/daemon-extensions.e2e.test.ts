@@ -6,6 +6,7 @@ import {
   MANAGED_CAPABILITY,
   MANAGED_LAUNCH_GROUP_CAPABILITY,
   MANAGED_LAUNCH_RESTORE_CAPABILITY,
+  MANAGED_LAUNCH_SCOPED_CAPABILITY,
 } from "@seatd/protocol/managed-pipes";
 import { WITHDRAW_MESSAGE_CAPABILITY } from "@seatd/protocol/message-withdrawal";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
@@ -195,9 +196,9 @@ describe("claims left seatd (17-evaluation-layer.md section 6.1)", () => {
   const ManagedHello = [...new Set(Object.values(MANAGED_CAPABILITY))].filter(
     (capability) => capability !== MANAGED_LAUNCH_RESTORE_CAPABILITY,
   );
-  const claimsOffHello =
+  const claimsOffHello = (optional: readonly string[]): string =>
     '{"ok":true,"result":{"authenticated":true,"protocolVersion":1,' +
-    `"capabilities":${JSON.stringify([...CORE_HELLO, "task-signals-v1", "fleet-v1", "attempt-leases-v1", ...ManagedHello, "process-events-v1", MANAGED_LAUNCH_GROUP_CAPABILITY, MANAGED_LAUNCH_RESTORE_CAPABILITY, FLEET_CURRENT_CAPABILITY, WITHDRAW_MESSAGE_CAPABILITY])},` +
+    `"capabilities":${JSON.stringify([...CORE_HELLO, "task-signals-v1", "fleet-v1", "attempt-leases-v1", ...ManagedHello, "process-events-v1", MANAGED_LAUNCH_GROUP_CAPABILITY, MANAGED_LAUNCH_RESTORE_CAPABILITY, FLEET_CURRENT_CAPABILITY, WITHDRAW_MESSAGE_CAPABILITY, ...optional])},` +
     '"writeEnc":["latin1","base64"]}}';
 
   test("neither hello nor a labeled spawn exposes claims or their extension fields by default", async () => {
@@ -206,7 +207,8 @@ describe("claims left seatd (17-evaluation-layer.md section 6.1)", () => {
     cleanups.add(() => {
       raw.close();
     });
-    expect(raw.helloPayload).toBe(claimsOffHello);
+    const scoped = daemon.host.hello.capabilities.filter((name) => name === MANAGED_LAUNCH_SCOPED_CAPABILITY);
+    expect(raw.helloPayload).toBe(claimsOffHello(scoped));
     expect(daemon.host.hello.capabilities).not.toContain("claim-window-close");
 
     raw.send({ verb: "spawn", args: { seat: "claim-off", provider: "claude", episodeLabel: "ep-off" } });

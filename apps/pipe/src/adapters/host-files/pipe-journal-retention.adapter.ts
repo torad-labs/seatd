@@ -185,6 +185,7 @@ class JournalRetention {
       // What the daemon kept beside it, which nobody needs without it.
       rmSync(`${directory}.seat`, { force: true });
       rmSync(`${directory}.stderr`, { force: true });
+      rmSync(`${directory}.work`, { force: true });
     }
     return isRemoved;
   }

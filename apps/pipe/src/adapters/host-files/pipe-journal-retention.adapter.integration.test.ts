@@ -104,7 +104,7 @@ test("only what this folder's keeper made can go, whatever else is in there", as
     }
     const kept = endedJournal(`${root}/${crypto.randomUUID()}`, old);
     const gone = endedJournal(`${root}/m-gone`, old);
-    for (const beside of [".seat", ".stderr"]) {
+    for (const beside of [".seat", ".stderr", ".work"]) {
       writeFileSync(gone + beside, "");
     }
     // A copy has the name, the receipt and the age, and is somebody's all the same.

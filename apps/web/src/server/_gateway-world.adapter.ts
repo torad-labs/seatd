@@ -1,6 +1,7 @@
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
-import type { JsonValue } from "@seatd/protocol/json-value.types";
+import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import type { WebSession } from "../control/web-access.types.ts";
 import { requestWebLink } from "../control/web-control-client.adapter.ts";
 import { GatewayBrowser } from "./_gateway-browser.adapter.ts";
@@ -12,9 +13,30 @@ const PUBLIC_ORIGIN = "https://seatd.example.test";
 const HTTP_OK = 200;
 
 interface TestDaemon {
+  scopedPid: number | undefined;
   readonly seen: JsonValue[];
   stop(): void;
 }
+
+function daemonReply(payload: JsonObject, daemon: TestDaemon): JsonValue {
+  if ("token" in payload) {
+    return {
+      ok: true,
+      result: {
+        authenticated: true,
+        protocolVersion: 1,
+        writeEnc: ["base64"],
+        capabilities: [MANAGED_CAPABILITY.peerAuthority],
+      },
+    };
+  }
+  const { args } = payload;
+  if (payload.verb === "managedPipe" && isJsonObjectValue(args) && args.op === "peerAuthority") {
+    return { ok: true, result: { isAllowed: args.pid !== daemon.scopedPid } };
+  }
+  return { ok: true, result: { verb: payload.verb ?? "", observed: true } };
+}
+
 function startTestDaemon(rootDir: string): TestDaemon {
   const seen: JsonValue[] = [];
   const peers = new Set<Bun.Socket<FrameDecoder>>();
@@ -30,14 +52,7 @@ function startTestDaemon(rootDir: string): TestDaemon {
           if (frame.kind === "payload" && isJsonObjectValue(frame.payload)) {
             const { payload } = frame;
             seen.push(payload);
-            let response: JsonValue = { ok: true, result: { verb: payload.verb ?? "", observed: true } };
-            if ("token" in payload) {
-              response = {
-                ok: true,
-                result: { authenticated: true, protocolVersion: 1, writeEnc: ["base64"] },
-              };
-            }
-            const encoded = encodeFrame(response);
+            const encoded = encodeFrame(daemonReply(payload, daemon));
             if (encoded.ok) {
               peer.write(encoded.value);
             }
@@ -49,7 +64,8 @@ function startTestDaemon(rootDir: string): TestDaemon {
       },
     },
   });
-  return {
+  const daemon: TestDaemon = {
+    scopedPid: undefined,
     seen,
     stop(): void {
       listener.stop(true);
@@ -58,6 +74,7 @@ function startTestDaemon(rootDir: string): TestDaemon {
       }
     },
   };
+  return daemon;
 }
 function readSession(payload: unknown): WebSession {
   if (
@@ -80,6 +97,13 @@ function readSession(payload: unknown): WebSession {
     mode: payload.mode,
     expiresAt: payload.expiresAt,
   };
+}
+
+function sessionHeaders(credential: string, origin = PUBLIC_ORIGIN): Headers {
+  return new Headers([
+    ["Authorization", `Bearer ${credential}`],
+    ["Origin", origin],
+  ]);
 }
 
 class GatewayWorld {
@@ -169,4 +193,4 @@ async function createGatewayWorld(): Promise<GatewayWorld> {
   }
 }
 
-export { createGatewayWorld, PUBLIC_ORIGIN };
+export { createGatewayWorld, PUBLIC_ORIGIN, sessionHeaders };

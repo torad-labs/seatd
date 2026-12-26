@@ -7,6 +7,7 @@ import {
   type SeatClassificationInput,
 } from "@seatd/protocol/seat-classification";
 import type { SeatPlacement } from "@seatd/protocol/seat-placement";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import {
   PIPE_SEATS_CAPABILITY,
   PIPE_SWAP_REPORTS_CAPABILITY,
@@ -17,7 +18,7 @@ import { isNameTakenRefusal } from "@seatd/protocol/wire-refusals";
 import { report } from "./pipe-exit-report.service.ts";
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import type { PipeOptions } from "./pipe-options.policy.ts";
-import type { PipeRunDeps } from "./pipe-run.types.ts";
+import type { PipeLaunchDeps, PipeRunDeps } from "./pipe-run.types.ts";
 
 /*
  * Seat admission for `seatd-pipe`: connects to `seatd` within `ADMIT_DEADLINE_MS` and asks for a `pipeSpawn` plan.
@@ -227,5 +228,24 @@ function endedByStop(deps: PipeRunDeps, { stopped }: Unanswered): PipeRunDeps {
   };
 }
 
+/** A scoped launch waits for the caller to confirm this launcher and source before starting the child. */
+async function isCleared(deps: PipeLaunchDeps): Promise<boolean> {
+  const source = deps.env[SEATD_VARIABLE.managedSource.current];
+  if (source === undefined || source.length === 0 || deps.launcher === undefined) {
+    return false;
+  }
+  const expected = new TextEncoder().encode(`${deps.launcher.pid}:${source}`);
+  let offset = 0;
+  for await (const chunk of deps.callerInput()) {
+    for (const byte of chunk) {
+      if (expected[offset] !== byte) {
+        return false;
+      }
+      offset += 1;
+    }
+  }
+  return offset === expected.length;
+}
+
 export type { AdmitInput, Admitted };
-export { ADMIT_DEADLINE_MS, admitWithin, endedByStop };
+export { ADMIT_DEADLINE_MS, admitWithin, endedByStop, isCleared };

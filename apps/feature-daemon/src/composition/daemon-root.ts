@@ -12,6 +12,7 @@ import type { TerminalHolder } from "#features/seats/terminal-holder.port.ts";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
+import type { AttemptLimits, DaemonExtensions } from "./compiled-extensions.ts";
 import {
   type Containment,
   type ContainmentParts,
@@ -25,7 +26,7 @@ import { buildFleet, type FleetGraph } from "./daemon-fleet.ts";
 import { buildGroups } from "./daemon-groups.ts";
 import { buildInbox } from "./daemon-inbox.ts";
 import { buildSeats, type SeatsGraph } from "./daemon-seats.ts";
-import { type AttemptLimits, type DaemonExtensions, supervisionOf } from "./daemon-supervision.ts";
+import { supervisionOf } from "./daemon-supervision.ts";
 import { buildUsage } from "./daemon-usage.ts";
 import { buildDaemon, buildServer, signalsOf } from "./daemon-wiring.ts";
 import { type UnfinishedSteps, unfinishedSteps } from "./disposal-steps.ts";
@@ -243,7 +244,7 @@ async function createDaemonRoot(config: DaemonConfig, parts: DaemonRootParts): P
   }
 }
 
-export type { DaemonExtensions } from "./daemon-supervision.ts";
+export type { DaemonExtensions } from "./compiled-extensions.ts";
 export type { RootExitCode } from "./root-lease.ts";
 export type { DaemonRoot, DaemonRootParts };
 export { createDaemonRoot };

@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import type { Registration } from "../../extensions/fleet/managed.port.ts";
 import type { StoredTask, TaskStore } from "../../extensions/fleet/task-store.port.ts";
 import { managedStore, managedTables } from "./managed.sqlite.ts";
 
@@ -47,10 +48,27 @@ function connect(path: string): Database {
   }
 }
 
-function saveTo(database: () => Database): TaskStore["save"] {
+function saveTo(
+  database: () => Database,
+  managed: ReturnType<typeof managedStore>,
+  releaseWork?: (record: Registration) => void,
+): TaskStore["save"] {
   return (task: Task, mode: "claimed" | "visible" | "archived", { revision }: { revision: number }): void => {
     if (!Number.isSafeInteger(revision) || revision < 1) {
       throw new RangeError("invalid fleet task revision");
+    }
+    // Close the receiver fence before relinquishing the claim, including supervision and archive paths.
+    if (mode !== "claimed" && releaseWork !== undefined) {
+      const record = managed.workLaunch(task);
+      const assignment = record?.receipt.assignment;
+      if (
+        record?.request.scoped === true &&
+        record.receipt.status === "ready" &&
+        assignment?.id === task.id &&
+        assignment.attempt === task.attempt
+      ) {
+        releaseWork(record);
+      }
     }
     let owner: string | null = null;
     if (mode === "claimed") {
@@ -67,15 +85,19 @@ function saveTo(database: () => Database): TaskStore["save"] {
 }
 
 /** The fleet file has its own lifetime and schema. Nothing is opened until the first operation. */
-export function openFleetStore(path: string): TaskStore & Disposable {
+export function openFleetStore(
+  path: string,
+  releaseWork?: (record: Registration) => void,
+): TaskStore & Disposable {
   let connection: Database | undefined;
   function database(): Database {
     connection ??= connect(path);
     return connection;
   }
 
+  const managed = managedStore(database);
   return {
-    ...managedStore(database),
+    ...managed,
     transaction: <T>(run: () => T): T => database().transaction(run).immediate(),
     list: () =>
       database()
@@ -112,7 +134,7 @@ export function openFleetStore(path: string): TaskStore & Disposable {
       }
       return decode(row);
     },
-    save: saveTo(database),
+    save: saveTo(database, managed, releaseWork),
     [Symbol.dispose]: () => connection?.close(),
   };
 }

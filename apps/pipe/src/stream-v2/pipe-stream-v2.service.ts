@@ -36,6 +36,7 @@ interface ChildOptions {
   readonly isDriven?: boolean;
   readonly hasTranslator?: boolean;
   readonly isManaged?: boolean;
+  readonly isScoped?: boolean;
   callerInput?(): AsyncIterable<Uint8Array>;
 }
 

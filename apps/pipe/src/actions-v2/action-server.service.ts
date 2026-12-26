@@ -16,14 +16,13 @@ import {
   retire,
 } from "./action-ledger.machine.ts";
 import { selectAction } from "./action-queue.machine.ts";
-import { admittedIn, markOf, recorded } from "./action-record.service.ts";
-import type { ActionDriver, ActionPorts, ActionReply, DaemonBridge } from "./action-server.port.ts";
+import { admittedIn, live, markOf, recorded } from "./action-record.service.ts";
+import type { ActionPorts, ActionReply, DaemonBridge } from "./action-server.port.ts";
 import { configKey, configuration } from "./config-tickets.machine.ts";
 import { inspectDrain } from "./drain-barriers.service.ts";
 import { currentPipe, type LaunchReceipt } from "./managed-launch.service.ts";
 import {
   type Authority,
-  type CurrentEntity,
   claim,
   delegate,
   type Grant,
@@ -32,12 +31,6 @@ import {
   targetRefusal,
 } from "./pipe-capability.policy.ts";
 
-function live(driver: ActionDriver, action: PipeAction): CurrentEntity | undefined {
-  if (action.targetEntity === undefined) {
-    return undefined;
-  }
-  return driver.entity(action.targetEntity);
-}
 class ActionServer {
   readonly #ports: ActionPorts;
   #revision: number;
@@ -193,11 +186,14 @@ class ActionServer {
     ) {
       return { error: "invalid" };
     }
-    const refusal = permits(this.#authority, action, {
+    let refusal = permits(this.#authority, action, {
       grant,
       digest: digest(action.payload),
       live: live(this.#ports.driver, action),
     });
+    if (this.#ports.hasWork?.(action) === false) {
+      refusal = "forbidden";
+    }
     const result = admit(this.#ledger, {
       action,
       ...markOf(this.#ledger, action, this.#ports.driver),
@@ -258,6 +254,9 @@ class ActionServer {
         digest: digest(action.payload),
         live: current,
       });
+    }
+    if (this.#ports.hasWork?.(action) === false) {
+      refusal = "forbidden";
     }
     if (action.kind === "drain") {
       const drain = inspectDrain(this.#ledger, driver.activity(), row);

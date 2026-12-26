@@ -1,5 +1,5 @@
 import { existsSync, statSync } from "node:fs";
-import { writePrivateFile } from "@seatd/host/files/private-file";
+import { replacePrivateFile, writePrivateFile } from "@seatd/host/files/private-file";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { PROFILE_ADAPTER } from "@seatd/protocol/managed-pipes";
@@ -66,6 +66,7 @@ function lastWords(record: Registration): string | undefined {
 const LAUNCHER_FLAG = "--managed-v2";
 /** What a launcher that starts a session's terminal in the session's group lists. */
 const GROUPED_TERMINAL = "--terminal [--root PATH] [--group GROUP]";
+const SCOPED = "--scoped";
 /** Has a launcher record which process its program is and how that ended, which a session that comes back needs. */
 const RECORD_PROGRAM = "--record-program";
 const USAGE_MS = 10_000;
@@ -106,7 +107,7 @@ const ABLE = new Map<string, string>();
  */
 async function launcherProblem(
   launcher: string,
-  { hasGroupedTerminal, isRestored }: Parameters<ManagedIo["launcherProblem"]>[0],
+  { hasGroupedTerminal, isRestored, isScoped }: Parameters<ManagedIo["launcherProblem"]>[0],
 ): Promise<string | undefined> {
   const file = statSync(launcher, { throwIfNoEntry: false });
   if (file === undefined || !launcher.startsWith("/")) {
@@ -130,7 +131,10 @@ async function launcherProblem(
   if (hasGroupedTerminal && !offered.includes(GROUPED_TERMINAL)) {
     return `${launcher} cannot start a session's terminal in a group: install seatd-pipe from the same release as this daemon`;
   }
-  if (isRestored && !offered.includes(RECORD_PROGRAM)) {
+  if (isScoped === true && !offered.includes(`[${SCOPED}]`)) {
+    return `${launcher} cannot admit a scoped launch: install seatd-pipe from the same release as this daemon`;
+  }
+  if ((isRestored || isScoped === true) && !offered.includes(RECORD_PROGRAM)) {
     return `${launcher} cannot say how a session ended, so it cannot come back: install seatd-pipe from the same release as this daemon`;
   }
 }
@@ -143,18 +147,59 @@ function persist(path: string, text: string): void {
     throw new Error(`could not write ${path}`);
   }
 }
+/** The receiver re-reads the current assignment at admission and again at its write boundary. */
+function setWork(record: Registration, work: string | null): void {
+  if (record.request.scoped !== true) {
+    return;
+  }
+  const bytes = new TextEncoder().encode(JSON.stringify([record.source, work]));
+  const saved = replacePrivateFile(`${record.receipt.directory}.work`, bytes, {
+    mode: OWNER_FILE,
+    unique: crypto.randomUUID(),
+  });
+  if (!saved.ok || saved.value.folderSync !== "confirmed") {
+    throw new Error("managed work fence unavailable");
+  }
+}
+
+function launcherEnv(env: ProcessSpec["env"], isScoped: boolean): ProcessSpec["env"] {
+  if (!isScoped) {
+    return env;
+  }
+  const { current, former } = SEATD_VARIABLE.seatToken;
+  const tokens = new Set<string>([current, ...former]);
+  return Object.fromEntries(Object.entries(env).filter(([key]) => !tokens.has(key)));
+}
+
+function flagsFor(record: Registration): string[] {
+  const { group } = record.request;
+  const flags: string[] = [];
+  if (record.request.scoped === true) {
+    flags.push(SCOPED);
+    setWork(record, null);
+  }
+  if (group !== undefined) {
+    // The scope is in the group already. This is for the terminal the launcher may start beside itself.
+    flags.push("--group", group);
+  }
+  if (record.request.restore === true || record.request.scoped === true) {
+    flags.push(RECORD_PROGRAM);
+  }
+  return flags;
+}
+
+interface LauncherOptions {
+  root: string;
+  launcher: string;
+  resolveAdapter(program: string): string;
+}
 function start(
   record: Registration,
   spec: ProcessSpec,
-  options: {
-    root: string;
-    launcher: string;
-    resolveAdapter(program: string): string;
-  },
+  options: LauncherOptions,
 ): ReturnType<ManagedIo["start"]> {
   const { directory } = record.receipt;
   const { scope, owner } = spec;
-  const { group } = record.request;
   if (scope === undefined || !options.launcher.startsWith("/") || Bun.which(options.launcher) === null) {
     throw new Error("no supervised launcher");
   }
@@ -164,14 +209,7 @@ function start(
   // A file, since the launcher may outlive this daemon and a pipe would not. It says little: what the program itself
   // writes goes into its journal.
   persist(wordsOf(directory), "");
-  const flags: string[] = [];
-  if (group !== undefined) {
-    // The scope is in the group already. This is for the terminal the launcher may start beside itself.
-    flags.push("--group", group);
-  }
-  if (record.request.restore === true) {
-    flags.push(RECORD_PROGRAM);
-  }
+  const flags = flagsFor(record);
   const child = Bun.spawn(
     [
       ...scope.argvPrefix,
@@ -193,13 +231,33 @@ function start(
       stdout: "ignore",
       stderr: Bun.file(wordsOf(directory)),
       env: {
-        ...spec.env,
+        ...launcherEnv(spec.env, record.request.scoped === true),
         [SEATD_VARIABLE.managedAdapter.current]: adapter,
         [SEATD_VARIABLE.managedSource.current]: record.source,
         [SEATD_VARIABLE.managedEpisode.current]: record.source,
       },
     },
   );
+  return admissionOf(record, child);
+}
+function admissionOf(
+  record: Registration,
+  child: Bun.Subprocess<"pipe", "ignore", Bun.BunFile>,
+): ReturnType<ManagedIo["start"]> {
+  // Scoped launchers wait for an explicit admission on this inherited pipe. EOF alone never releases a program.
+  if (record.request.scoped === true) {
+    return {
+      pid: child.pid,
+      exited: child.exited,
+      admit(): void {
+        child.stdin.write(`${child.pid}:${record.source}`);
+        child.stdin.end();
+      },
+      abort(): void {
+        child.stdin.end();
+      },
+    };
+  }
   // Keep stdin open, but never send a first line; only the receiver drives the child.
   return {
     pid: child.pid,
@@ -209,4 +267,4 @@ function start(
   };
 }
 
-export { adapterOf, lastWords, launcherProblem, start };
+export { adapterOf, lastWords, launcherEnv, launcherProblem, setWork, start };

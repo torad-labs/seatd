@@ -1,0 +1,123 @@
+import { expect, test } from "bun:test";
+import { on, program, reduce, spec } from "./program.types.ts";
+import {
+  type CheckObjective,
+  compileProgram,
+  compileReactions,
+  type Endpoint,
+  type Subscription,
+  verifyReactions,
+} from "./reactions.policy.ts";
+
+const endpoint: Endpoint = {
+  template: {
+    id: "printer",
+    cwd: "/jobs",
+    workspace: "isolated",
+    argv: ["printer", "--queue", "proof & final", ""],
+    adapter: "print",
+  },
+  catalog: { adapter: "print", revision: "r1" },
+  actions: ["submit", "inspect"],
+  cleanupMs: 500,
+};
+const source = program({
+  name: "printing",
+  initial: { ready: false, file: "" },
+  rules: [
+    on({ id: "start", when: "program.started" }, ({ request }) => request("inspect", {})),
+    on({ id: "send", when: "inspected" }, ({ choose, request, stop }) =>
+      choose("ready", { yes: request("submit", { path: "file" }), no: stop("failure") }),
+    ),
+    on({ id: "complete", when: "printed" }, ({ stop }) => stop("success")),
+  ],
+  reducers: [
+    reduce({ id: "remember", when: "program.started" }, { file: "subject" }),
+    reduce({ id: "status", when: "inspected" }, { ready: "available" }),
+  ],
+});
+const objective: CheckObjective = {
+  action: "inspect",
+  timeoutMs: 1000,
+  contract: spec({
+    limit: 2,
+    scope: "job",
+    effects: {
+      inspect: { input: {}, outcomes: { inspected: { available: "boolean" } } },
+      submit: { input: { path: "string" }, outcomes: { printed: {} } },
+    },
+    proof: "printed",
+  }),
+};
+
+test("one pinned launch survives serialization, repeated verification and reordered declarations", () => {
+  const goal = { ...objective, endpoint };
+  const plan = compileProgram({ ...source, endpoint }, goal);
+  const managedVersion = 3;
+  expect(plan.version).toBe(managedVersion);
+  expect(plan.endpoint).toEqual({ ...endpoint, actions: ["inspect", "submit"] });
+  expect(plan.endpoint?.template.argv).toEqual(endpoint.template.argv);
+  const restored = verifyReactions(JSON.parse(JSON.stringify(plan)), goal);
+  expect(verifyReactions(restored, restored.objective)).toEqual(plan);
+  expect(compileProgram({ ...source, rules: source.rules.toReversed() }, restored.objective)).toEqual(plan);
+});
+
+test("a plain plan stays v2; crossing the endpoint version boundary requires a rebuild", () => {
+  const goal = { ...objective, endpoint };
+  const plain = compileProgram(source, objective);
+  const managed = compileProgram(source, goal);
+  expect(plain.version).toBe(2);
+  expect(verifyReactions(plain, objective)).toEqual(plain);
+  expect(() => verifyReactions(plain, goal)).toThrow("rebuild");
+  expect(() => verifyReactions(managed, objective)).toThrow("rebuild");
+  expect(() => verifyReactions({ ...plain, endpoint }, objective)).toThrow("rebuild");
+  expect(() => verifyReactions({ ...plain, version: managed.version }, goal)).toThrow("rebuild");
+  expect(() => verifyReactions({ ...managed, version: 4 }, goal)).toThrow("rebuild");
+  expect(() => compileProgram({ ...source, endpoint }, objective)).toThrow("objective");
+});
+
+test("the objective pins executable, catalog and cleanup even if the plan is rewritten consistently", () => {
+  const goal = { ...objective, endpoint };
+  for (const changed of [
+    { ...endpoint, template: { ...endpoint.template, argv: ["other"] } },
+    { ...endpoint, catalog: { ...endpoint.catalog, revision: "r2" } },
+    { ...endpoint, cleanupMs: 501 },
+  ]) {
+    const rewritten = compileProgram(source, { ...objective, endpoint: changed });
+    expect(() => verifyReactions(rewritten, goal)).toThrow("objective");
+  }
+});
+
+test("reject malformed launches, unbounded cleanup and missing or excess action authority", () => {
+  for (const patch of [
+    { template: { ...endpoint.template, argv: [] } },
+    { template: { ...endpoint.template, argv: ["printer", "bad\0arg"] } },
+    { template: { ...endpoint.template, cwd: "" } },
+    { template: { ...endpoint.template, cwd: "jobs" } },
+    { catalog: { ...endpoint.catalog, adapter: "other" } },
+    { catalog: { ...endpoint.catalog, revision: "" } },
+    { actions: ["inspect"] },
+    { actions: ["inspect", "submit", "submit"] },
+    { actions: ["inspect", "submit", "reset"] },
+    { cleanupMs: 0 },
+    { cleanupMs: Number.MAX_SAFE_INTEGER },
+  ]) {
+    expect(() => compileProgram(source, { ...objective, endpoint: { ...endpoint, ...patch } })).toThrow(
+      "endpoint",
+    );
+  }
+});
+
+test("cleanup duties also need action coverage; ordinary requests cannot claim control actions", () => {
+  const duties = [{ id: "receipt", action: "archive", after: [] }];
+  expect(() => compileProgram(source, { ...objective, duties, endpoint })).toThrow("archive");
+  const rules: Subscription[] = [
+    { id: "start", when: "program.started", intent: "interrupt" },
+    { id: "ok", when: "check.passed", intent: "success" },
+    { id: "bad", when: "check.failed", intent: "failure" },
+    { id: "lost", when: "check.unknown", intent: "uncertain" },
+    { id: "late", when: "check.expired", intent: "expired" },
+  ];
+  const goal = { action: "interrupt", timeoutMs: 1000, endpoint: { ...endpoint, actions: ["interrupt"] } };
+  expect(() => compileReactions("control", rules, { objective: goal })).toThrow("reserved");
+});

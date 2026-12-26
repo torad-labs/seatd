@@ -388,3 +388,12 @@ admission. Treat uncertain cleanup as outstanding work and investigate before re
   route, and revoke browser access when it is not needed.
 - Update from `main` regularly while seatd is pre-1.0; security fixes are
   not backported.
+
+### Scoped managed endpoints
+
+A managed launch with `scoped: true` requires negotiated admission. The launcher waits for
+durable registration before starting work. This mode delegates no socket authority to the
+program. Known scoped connectors cannot become host by presenting another token. Workflow
+and web control require daemon verification of the live connector. Upgrade the daemon before
+these services. Keep adapter executables trusted: same-account process attribution is not an
+OS sandbox. The ordinary terminal and unscoped launch contracts are unchanged.

@@ -11,7 +11,6 @@ interface Contract {
   readonly effects: Readonly<Record<string, Effect>>;
   readonly proof: string;
 }
-/** The launcher's contract, supplied independently of the program being checked. */
 interface Duty {
   readonly id: string;
   readonly action: string;
@@ -31,7 +30,29 @@ interface Criterion {
   readonly limit: number;
 }
 
+interface EndpointTemplate {
+  readonly id: string;
+  readonly cwd: string;
+  readonly workspace: "shared" | "isolated";
+  readonly argv: readonly string[];
+  readonly adapter: string;
+}
+
+interface EndpointCatalog {
+  readonly adapter: string;
+  readonly revision: string;
+}
+
+interface Endpoint {
+  readonly template: EndpointTemplate;
+  readonly catalog: EndpointCatalog;
+  readonly actions: readonly string[];
+  readonly cleanupMs: number;
+}
+
+/** The launchers' contract, supplied independently of the program being checked. */
 interface CheckObjective {
+  readonly endpoint?: Endpoint;
   readonly contract?: Contract;
   readonly criterion?: Criterion;
   readonly requires?: readonly EvidencePort[];
@@ -67,6 +88,7 @@ interface Reducer {
   readonly patch: Readonly<Record<string, string>>;
 }
 interface Source {
+  readonly endpoint?: Endpoint;
   readonly name: string;
   readonly initial: Fields;
   readonly rules: readonly Controller[];
@@ -114,6 +136,9 @@ export type {
   Criterion,
   Duty,
   Effect,
+  Endpoint,
+  EndpointCatalog,
+  EndpointTemplate,
   EvidencePort,
   Exit,
   Fields,

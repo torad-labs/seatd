@@ -32,5 +32,14 @@ export function canForwardWebFrame(payload: JsonValue, mode: WebAccessMode): boo
   if (!isJsonObjectValue(payload) || typeof payload.verb !== "string" || "token" in payload) {
     return false;
   }
-  return isVerbName(payload.verb) && isForwardedUnder(verbSpecOf(payload.verb).access.web, mode);
+  if (!isVerbName(payload.verb)) {
+    return false;
+  }
+  // A browser role neither proves a launcher identity nor delegates a host file destination.
+  const { access } = verbSpecOf(payload.verb);
+  const { args } = payload;
+  if ("launcher" in access || (isJsonObjectValue(args) && ("outputLog" in args || "path" in args))) {
+    return false;
+  }
+  return isForwardedUnder(access.web, mode);
 }

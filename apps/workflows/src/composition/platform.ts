@@ -1,9 +1,12 @@
 import { createFlockPathLease } from "@seatd/host/darwin/flock-path-lease.adapter";
 import { createDarwinProcessFacts } from "@seatd/host/darwin/process-facts.adapter";
+import { darwinPeerInspector } from "@seatd/host/darwin/socket-peer.adapter";
 import { createAbstractPathLease } from "@seatd/host/linux/abstract-path-lease.adapter";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
+import { linuxPeerInspector } from "@seatd/host/linux/socket-peer.adapter";
 import type { HeldPathLease, PathLease } from "@seatd/host/path-lease.port";
 import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
+import type { InspectPeer } from "@seatd/host/socket-peer.port";
 
 function platformLease(): PathLease {
   if (process.platform === "darwin") {
@@ -46,3 +49,10 @@ function stopHost(child: Bun.Subprocess): void {
 }
 
 export { acquire, stopHost };
+
+export function controlInspector(): InspectPeer {
+  if (process.platform === "darwin") {
+    return darwinPeerInspector(createDarwinProcessFacts());
+  }
+  return linuxPeerInspector(createLinuxProcessFacts());
+}

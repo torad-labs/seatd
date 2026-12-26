@@ -11,6 +11,7 @@ import type { ConnectionContext } from "./connection-context.types.ts";
 import { destroyForLimit } from "./connection-limit.service.ts";
 import { clearTimerNamed } from "./connection-timers.service.ts";
 import { textFieldOf } from "./frame-fields.policy.ts";
+import { isScopedPeer } from "./launch-lineage.service.ts";
 import { pump, queueVerbFrame } from "./verb-pump.service.ts";
 
 /**
@@ -49,7 +50,7 @@ function noteBuffered(ctx: ConnectionContext): void {
 function refuseToken(
   ctx: ConnectionContext,
   refusal: TokenRefusal,
-  cause: AuthenticationFailure["kind"] | "malformedFrame" | "noToken" | "alreadyConnected",
+  cause: AuthenticationFailure["kind"] | "malformedFrame" | "noToken" | "alreadyConnected" | "scopedEndpoint",
 ): void {
   ctx.logger.warn("token refused", { cause });
   ctx.steer.feed({ kind: "tokenFrame", outcome: { kind: "refused", refusal } });
@@ -60,6 +61,14 @@ function handleTokenFrame(ctx: ConnectionContext, payload: JsonValue): void {
   const token = textFieldOf(payload, "token");
   if (token === undefined) {
     refuseToken(ctx, "invalidToken", "noToken");
+    return;
+  }
+  const { launchControl } = ctx.features;
+  if (
+    launchControl !== undefined &&
+    (launchControl.isScopedToken?.(token) === true || isScopedPeer(launchControl, ctx.transport))
+  ) {
+    refuseToken(ctx, "invalidToken", "scopedEndpoint");
     return;
   }
   const authenticated = ctx.features.access.authenticate(token);

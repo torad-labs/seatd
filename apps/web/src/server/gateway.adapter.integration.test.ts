@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { requestWebLink, revokeWebAccess } from "../control/web-control-client.adapter.ts";
-import { createGatewayWorld, PUBLIC_ORIGIN } from "./_gateway-world.adapter.ts";
+import { createGatewayWorld, sessionHeaders } from "./_gateway-world.adapter.ts";
 import { startGateway } from "./gateway.adapter.ts";
 import { MAX_BROWSER_MESSAGE_BYTES } from "./web-limits.policy.ts";
 
@@ -18,13 +18,6 @@ const BYTE_MAX = 255;
 const PERMISSION_BITS = 0o1000;
 const OWNER_ONLY = 0o600;
 const MALFORMED_HEADER = new Uint8Array([BYTE_MAX, BYTE_MAX, BYTE_MAX, BYTE_MAX]);
-
-function sessionHeaders(credential: string, origin = PUBLIC_ORIGIN): Headers {
-  return new Headers([
-    ["Authorization", `Bearer ${credential}`],
-    ["Origin", origin],
-  ]);
-}
 
 test.serial(
   "pairs single-use invitations through the private socket and validates public Origin",
@@ -88,7 +81,11 @@ test.serial(
       expect(await second.next()).toMatchObject({ ok: true });
       expect(first.socket.protocol).toBe("seatd-v1");
       expect(world.daemon.seen.filter((payload) => isJsonObjectValue(payload) && "token" in payload)).toEqual(
-        [{ token: "test-observer-role-token" }, { token: "test-observer-role-token" }],
+        [
+          { token: "test-host-role-token" },
+          { token: "test-observer-role-token" },
+          { token: "test-observer-role-token" },
+        ],
       );
       first.send({ verb: "watch", args: { seat: "test-seat" } });
       second.send({ verb: "capture", args: { seat: "test-seat", lines: HISTORY_LINES } });
@@ -158,7 +155,14 @@ test.serial(
     const world = await createGatewayWorld();
     try {
       const { session } = await world.pair("host", true);
+      world.daemon.seen.length = 0;
       for (const request of [
+        { verb: "logOutput", args: { seat: "test-seat", path: "/tmp/browser.log" } },
+        { verb: "spawn", args: { seat: "new-seat", outputLog: "/tmp/browser.log" } },
+        { verb: "pipeSpawn", args: {} },
+        { verb: "pipeReport", args: { seat: "test-seat" } },
+        { verb: "pipeInput", args: { seat: "test-seat" } },
+        { verb: "managedPipe", args: { op: "peerAuthority", pid: 1, start: "1" } },
         { verb: "taskSignals", args: { seat: "test-seat", action: "disable" } },
         { verb: "attemptLeases", args: { action: "inspect" } },
         { verb: "spawnIsolated", args: {} },
@@ -262,6 +266,31 @@ test.serial(
       const socket = await Bun.file(`${world.options.rootDir}/web.sock`).stat();
       expect(socket.isSocket()).toBe(true);
       expect(socket.mode % PERMISSION_BITS).toBe(OWNER_ONLY);
+    } finally {
+      await world.stop();
+    }
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test.serial(
+  "a scoped management peer cannot issue invitations or revoke another viewer",
+  async () => {
+    const world = await createGatewayWorld();
+    try {
+      const { session } = await world.pair("observer");
+      world.daemon.scopedPid = process.pid;
+      const { rootDir } = world;
+      for (const isControl of [false, true]) {
+        await expect(requestWebLink({ rootDir, role: "host", isControl })).rejects.toThrow("unscoped");
+      }
+      await expect(revokeWebAccess({ rootDir })).rejects.toThrow("unscoped");
+      const grant = await fetch(`${world.endpoint}/api/session`, {
+        headers: sessionHeaders(session.credential),
+      });
+      expect(grant.status).toBe(HTTP_OK);
+      world.daemon.scopedPid = undefined;
+      expect(await revokeWebAccess({ rootDir })).toBe(1);
     } finally {
       await world.stop();
     }

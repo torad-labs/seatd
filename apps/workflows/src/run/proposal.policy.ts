@@ -47,7 +47,7 @@ function issue(admission: Admission, before: Cut, options: IssueOptions): Cut {
     family = action;
   }
   const request: Request = {
-    run: binding.realm.run,
+    run: admission.run ?? binding.realm.run,
     operation: JSON.stringify([admission.objective.contract?.scope ?? "root", before.cause, id, 0]),
     binding,
     action,

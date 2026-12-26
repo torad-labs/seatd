@@ -1,74 +1,112 @@
-import { createSeatdClient, managed } from "@seatd/client/seatd-client";
+import { createSeatdClient, managed, type SeatdClient } from "@seatd/client/seatd-client";
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { type FleetTask, readFleetReply } from "@seatd/protocol/fleet";
-import type { ManagedRequest } from "@seatd/protocol/managed-pipes";
+import type { JsonValue } from "@seatd/protocol/json-value.types";
+import { MANAGED_LAUNCH_SCOPED_CAPABILITY, readManagedReply } from "@seatd/protocol/managed-pipes";
 import { ROOT_FILE } from "@seatd/protocol/root-folder";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import { openFleetStore } from "#adapters/sqlite/fleet.sqlite.ts";
+import { sqliteLaunchers } from "#adapters/sqlite/launcher.sqlite.ts";
+import { openSeatdDatabase } from "#adapters/sqlite/seatd-database.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { unwrap } from "./_harness.ts";
-import { applied, DEADLINE, launchKey, type Ready, ready, settle } from "./_managed-pipe.ts";
-import { bootPlainDaemon, type PlainPlace, plainPlace, removePlace } from "./_plain-daemon.ts";
+import {
+  ASSIGN,
+  applied,
+  BUNDLE,
+  DEADLINE,
+  input,
+  launchKey,
+  managedFixture,
+  peer,
+  peerSupport,
+  ready,
+  request,
+  restoreReservation,
+  SESSION,
+  settle,
+  task,
+} from "./_managed-pipe.ts";
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
-const LAUNCHER = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
-const settings: Readonly<Record<string, string>> = {
-  [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
-  [SEATD_VARIABLE.allowUncapped.current]: "1",
-};
+const { home, boot } = managedFixture(cleanups);
 
-const SESSION = "run-a:producer";
-const BUNDLE = { op: "reserve", bundle: "run-a", ids: ["producer", "review"] } as const;
-const ASSIGN = {
-  op: "assign",
-  launchKey,
-  id: "producer",
-  goal: "reply",
-  criteria: "receipt",
-  bundle: "run-a",
-} as const;
-const task = { id: "producer", attempt: 1 } as const;
+async function scopedSupport(
+  host: SeatdClient,
+  asked: ReturnType<typeof request>,
+  numeric: ReturnType<typeof peer>,
+): Promise<boolean> {
+  const support = peerSupport();
+  const isSupported = support === "live";
+  expect(host.hasCapability(MANAGED_LAUNCH_SCOPED_CAPABILITY)).toBe(isSupported);
+  expect(unwrap(await managed(host, numeric)).isAllowed).toBe(support === "legacy");
+  const raw = await host.call("managedPipe", {
+    args: asked,
+    read: (value: JsonValue) => readManagedReply("launch", value),
+  });
+  expect(raw.ok).toBe(isSupported);
+  return isSupported;
+}
 
-async function placeOf(): Promise<PlainPlace> {
-  const place = await plainPlace("private");
-  cleanups.add(() => removePlace(place));
-  return place;
-}
-function request(place: PlainPlace): Extract<ManagedRequest, { op: "launch" }> {
-  return {
-    op: "launch",
-    launchKey,
-    session: SESSION,
-    seat: "writer",
-    template: { id: "cat", workspace: "isolated", cwd: place.home, argv: ["/bin/cat"], adapter: "raw" },
-  };
-}
-function input(row: Ready): Extract<ManagedRequest, { op: "action" }> {
-  return {
-    op: "action",
-    launchKey,
-    episode: row.episode,
-    task,
-    action: {
-      id: "brief",
-      sender: row.seat,
-      source: row.source,
-      expectedChild: row.child,
-      expectedGeneration: row.generation,
-      workId: "producer:1",
-      class: "ordinary",
-      kind: "input",
-      payload: { text: "  hello    worker  " },
-    },
-  };
-}
+test(
+  "a scoped admission survives adoption, refuses its seat credential and never downgrades a retry",
+  async () => {
+    const place = await home();
+    const first = await boot(place);
+    const plain = request(place);
+    const asked = { ...plain, scoped: true } as const;
+    const numeric = { ...peer(process.pid), numeric: true } as const;
+    if (!(await scopedSupport(first.host, asked, numeric))) {
+      unwrap(await managed(first.host, plain));
+      return;
+    }
+    unwrap(await managed(first.host, asked));
+    const origin = await ready(first.host);
+    expect((await managed(first.host, plain)).ok).toBe(false);
+    using opened = openSeatdDatabase({ path: `${place.root}/${ROOT_FILE.database}` });
+    const row = sqliteLaunchers(opened.database).get(origin.seat);
+    const lineage = row?.lineage;
+    if (lineage === undefined) {
+      throw new Error("missing scoped launcher identity");
+    }
+    if (row === undefined || row.childPid === null || row.launcherPid === null) {
+      throw new Error("missing scoped processes");
+    }
+    const child = peer(row.childPid);
+    expect(unwrap(await managed(first.host, peer(row.launcherPid))).isAllowed).toBe(false);
+    expect(unwrap(await managed(first.host, child)).isAllowed).toBe(false);
+    expect(origin.binding).toEqual({
+      launch: lineage.launch,
+      realm: { ...lineage.realm },
+      child: lineage.child,
+      generation: origin.generation,
+    });
+    const token = (await Bun.file(`${origin.directory}.seat`).text()).trim();
+    expect((await createSeatdClient({ socketPath: first.socketPath, token })).ok).toBe(false);
+    unwrap(await managed(first.host, BUNDLE));
+    unwrap(await managed(first.host, { ...ASSIGN, episode: origin.episode }));
+    unwrap(await managed(first.host, input(origin)));
+    expect(await applied(first.host)).toBe("applied");
+    await first.kill();
+    const second = await boot(place);
+    const next = await ready(second.host);
+    expect(next.binding).toEqual(origin.binding);
+    expect(unwrap(await managed(second.host, numeric)).isAllowed).toBe(false);
+    expect(unwrap(await managed(second.host, child)).isAllowed).toBe(false);
+    expect(next.episode).not.toBe(origin.episode);
+    expect((await createSeatdClient({ socketPath: second.socketPath, token })).ok).toBe(false);
+    expect(unwrap(await managed(second.host, input(next))).receipt?.outcome).toBe("applied");
+    await settle(second.host, next.episode);
+    expect(unwrap(await managed(second.host, child)).isAllowed).toBe(false);
+  },
+  DEADLINE,
+);
+
 test(
   "managed input is exact, adopted after SIGKILL, and reportable after settlement",
   async () => {
-    const place = await placeOf();
-    const first = await bootPlainDaemon(place, settings);
-    cleanups.add(() => first.close());
+    const place = await home();
+    const first = await boot(place);
     const asked = request(place);
     const { host } = first;
     const receipt = unwrap(await managed(host, asked));
@@ -87,8 +125,7 @@ test(
     unwrap(await managed(host, brief));
     expect(await applied(host)).toBe("applied");
     await first.kill();
-    const second = await bootPlainDaemon(place, settings);
-    cleanups.add(() => second.close());
+    const second = await boot(place);
     const next = await ready(second.host);
     expect(next.source).toBe(origin.source);
     expect(next.episode).not.toBe(origin.episode);
@@ -123,9 +160,8 @@ test(
 test(
   "only the owner dispatches, cancellation reaches the receiver before reassignment",
   async () => {
-    const place = await placeOf();
-    const daemon = await bootPlainDaemon(place, { ...settings, [SEATD_VARIABLE.roles.current]: "other" });
-    cleanups.add(() => daemon.close());
+    const place = await home();
+    const daemon = await boot(place, { [SEATD_VARIABLE.roles.current]: "other" });
     const { host } = daemon;
     const role = unwrap(
       await createSeatdClient({
@@ -134,6 +170,11 @@ test(
       }),
     );
     cleanups.add(() => role.close());
+    const caller = peer(process.pid);
+    expect(unwrap(await managed(host, caller)).isAllowed).toBe(true);
+    expect((await managed(role, caller)).ok).toBe(false);
+    const stale = { ...caller, start: String(BigInt(caller.start) + 1n) };
+    expect(unwrap(await managed(host, stale)).isAllowed).toBe(false);
     unwrap(await managed(host, request(place)));
     const row = await ready(host);
     const { episode } = row;
@@ -177,9 +218,8 @@ test(
 test(
   "a cancellation withdraws queued input behind an unresolved pipe write",
   async () => {
-    const place = await placeOf();
-    const daemon = await bootPlainDaemon(place, settings);
-    cleanups.add(() => daemon.close());
+    const place = await home();
+    const daemon = await boot(place);
     const { host } = daemon;
     const asked = request(place);
     // The child holds its stdin open without reading. Write past the pipe capacity before cancelling.
@@ -223,37 +263,14 @@ test(
 test(
   "recovery across the spawn-to-PID gap locates the one supervised launcher",
   async () => {
-    const place = await placeOf();
-    const first = await bootPlainDaemon(place, settings);
-    cleanups.add(() => first.close());
+    const place = await home();
+    const first = await boot(place);
     const asked = request(place);
     unwrap(await managed(first.host, asked));
     const before = await ready(first.host);
     await first.kill();
-    {
-      // Reconstruct the durable commit immediately before spawn, leaving the real surviving scope,
-      // launcher PID file, journal and credential behind. Nothing in the daemon gets a stub PID.
-      using store = openFleetStore(`${place.root}/${ROOT_FILE.database}.fleet`);
-      const row = store.launch(launchKey);
-      if (row === undefined) {
-        throw new Error("missing reservation");
-      }
-      const { receipt, request: original, owner, source, scope, seat } = row;
-      if (scope === undefined) {
-        throw new Error("missing scope");
-      }
-      const { session, declaration, cwd, directory } = receipt;
-      store.saveLaunch({
-        request: original,
-        owner,
-        source,
-        scope,
-        seat,
-        receipt: { session, declaration, launchKey, seat, source, cwd, directory, status: "reserved" },
-      });
-    }
-    const second = await bootPlainDaemon(place, settings);
-    cleanups.add(() => second.close());
+    restoreReservation(place);
+    const second = await boot(place);
     const restored = await ready(second.host);
     expect(restored.origin).toBe(before.origin);
     expect(unwrap(await managed(second.host, asked)).source).toBe(before.source);
