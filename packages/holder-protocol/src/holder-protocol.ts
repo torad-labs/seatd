@@ -117,6 +117,11 @@ export function holderFrameKindName(kind: number): HolderFrameKindName | undefin
 /** The one holder protocol version there is. `hello` and `welcome` carry it, and a holder refuses any other. */
 export const HOLDER_PROTOCOL_VERSION = 1;
 
+/** A challenge and an authentication tag precede control; neither is a terminal data frame. */
+export const PROTECTED_CONTROL = "protected-control-v1";
+export const CONTROL_CHALLENGE = 27;
+export const CONTROL_TAG = 28;
+
 export const OUTPUT_GAP_CAPABILITY = "output-gap-v1";
 export const TERMINAL_WAIT_CAPABILITY = "terminal-wait-v1";
 /**
@@ -129,6 +134,7 @@ export const HOLDER_CAPABILITIES: readonly string[] = Object.freeze([
   TERMINAL_WAIT_CAPABILITY,
   EXACT_STOP_CAPABILITY,
   OUTPUT_GAP_CAPABILITY,
+  PROTECTED_CONTROL,
 ]);
 
 /**

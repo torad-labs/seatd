@@ -2,6 +2,7 @@ import {
   EXACT_STOP_CAPABILITY,
   HOLDER_PROTOCOL_VERSION,
   OUTPUT_GAP_CAPABILITY,
+  PROTECTED_CONTROL,
 } from "@seatd/holder-protocol/holder-protocol";
 import type { HostPlatform } from "@seatd/host/host-platform";
 import type { HostService } from "@seatd/host/host-service.port";
@@ -31,7 +32,7 @@ import { createHolderServer, type HolderServer } from "#server/holder-server.ser
 import { stopHolder } from "#server/holder-stop.service.ts";
 import type { RunningListener } from "#server/socket-listener.port.ts";
 import { type HolderConfig, loadHolderConfig } from "./holder-config.ts";
-import { type HolderHost, hostPlatform } from "./platform.ts";
+import { type HolderHost, holderInspector, hostPlatform } from "./platform.ts";
 
 /*
  * The holder's root (doc 20 section 3): it reads the settings, makes the root folder 0700, takes the root's lease,
@@ -51,6 +52,7 @@ interface Running {
 }
 
 interface Base {
+  readonly inspect: ReturnType<typeof holderInspector>;
   /** What this holder can prove about its terminals' input, chosen once for its platform: none on macOS. */
   readonly evidence: TerminalEvidence | undefined;
   /** The service manager that runs the holder, if one does, told it is ready and stopping. */
@@ -110,12 +112,20 @@ async function _started(base: Base, config: HolderConfig): Promise<Result<Runnin
     token,
     protocol: HOLDER_PROTOCOL_VERSION,
     // What the evidence can prove is what the holder offers, so the list and the answers cannot disagree.
-    capabilities: [...(base.evidence?.capabilities ?? []), EXACT_STOP_CAPABILITY, OUTPUT_GAP_CAPABILITY],
+    capabilities: [
+      ...(base.evidence?.capabilities ?? []),
+      EXACT_STOP_CAPABILITY,
+      OUTPUT_GAP_CAPABILITY,
+      PROTECTED_CONTROL,
+    ],
     identity: { pid: base.pid, instance: base.ids.uuid(), startedAt: clock.now() },
     build: ownBuildIdentity(Bun.version),
     replayBytes: config.replayBytes,
   });
-  const listener = await createUnixSocketListener({ seal: sealSocketFile }).listen({
+  const listener = await createUnixSocketListener({
+    seal: sealSocketFile,
+    controller: { inspect: base.inspect, token },
+  }).listen({
     socketPath: config.socketPath,
     handler: server,
   });
@@ -198,6 +208,7 @@ export async function runHolder(start: HolderStart): Promise<HolderExitCode> {
     return 1;
   }
   const base: Base = {
+    inspect: holderInspector(platform.value),
     env: start.env,
     pid: start.pid,
     evidence: start.evidenceFor(platform.value),

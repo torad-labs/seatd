@@ -3,6 +3,9 @@ import { channelKey, openMessage, privateKeyText, sealMessage } from "@seatd/hos
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { launcherContext } from "@seatd/protocol/launcher-proof";
+import { sqliteLaunchers } from "#adapters/sqlite/launcher.sqlite.ts";
+import { openSeatdDatabase } from "#adapters/sqlite/seatd-database.ts";
+import type { LaunchLineage } from "#kernel/launcher.repository.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { objectOf } from "./_json-reading.ts";
 import { memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
@@ -176,6 +179,22 @@ test("a new legacy launch can report after a protected plan of the same name fai
   expect(reported.ok).toBe(true);
 });
 
+function readLineage(root: string): LaunchLineage {
+  using opened = openSeatdDatabase({ path: `${root}/seatd.db` });
+  const launches = sqliteLaunchers(opened.database);
+  const outer = launches.get("outer")?.lineage;
+  const nested = launches.get("nested")?.lineage;
+  if (outer === undefined || nested === undefined) {
+    throw new Error("launch lineage is missing");
+  }
+  expect(nested.parent).toEqual(outer.realm);
+  expect(nested.realm.run).toBe(outer.realm.run);
+  expect(nested.realm.id).not.toBe(outer.realm.id);
+  expect(nested.launch).not.toBe(outer.launch);
+  expect(nested.child).not.toBe(outer.child);
+  return nested;
+}
+
 test("a nested launch rejoins from SQLite with its own proof, not the parent's credential", async () => {
   const rig = memoryHolderRig(cleanups);
   const home = await rig.freshHome();
@@ -204,6 +223,7 @@ test("a nested launch rejoins from SQLite with its own proof, not the parent's c
     throw new Error("missing nested credential");
   }
   await inner.request("pipeReport", { ...started, seat: nested.seat, pid: worker.pid, token: plan.token });
+  const prior = readLineage(home.rootDir);
   await first.stop();
   const second = await rig.bootOver(home, holder);
   const adoption = { ...nested, adopt: { token: plan.token, pid: worker.pid } };
@@ -211,5 +231,57 @@ test("a nested launch rejoins from SQLite with its own proof, not the parent's c
   await expect(wrong.request("pipeSpawn", adoption)).rejects.toThrow("launcher not verified");
   const restored = await controller(second.root.config.socketPath, second.hostToken, secret);
   expect((await restored.request("pipeSpawn", adoption)).result.token).toBe(plan.token);
+  expect(readLineage(home.rootDir)).toEqual(prior);
   await restored.request("pipeReport", { seat: nested.seat, token: plan.token, event: "exited", code: 0 });
+});
+
+test("a new child presenting a host credential cannot claim host-only operations before or after registration", async () => {
+  const daemon = await cleanups.startDaemon();
+  const { socketPath } = daemon.root.config;
+  const owner = await controller(socketPath, daemon.hostToken, privateKeyText());
+  const name = "early-child";
+  const { result } = await owner.request("pipeSpawn", {
+    seat: name,
+    provider: "/bin/cat",
+    workDir: daemon.home.dir,
+    extraArgs: [],
+  });
+  const code = `
+    import {createSeatdClient} from "@seatd/client/seatd-client";
+    const client=await createSeatdClient({socketPath:process.argv[1],token:process.env.TEST_OWNER});
+    if(!client.ok){throw new Error("no connection");}
+    for await (const chunk of Bun.stdin.stream()){
+      const reply=await client.value.call("isolationStatus",{args:{},read:()=>({ok:true,value:true})});
+      console.log(reply.ok?"ok":reply.error.error);
+    }
+    client.value.close();
+  `;
+  const worker = Bun.spawn([process.execPath, "-e", code, socketPath], {
+    cwd: import.meta.dir,
+    env: Object.fromEntries([["TEST_OWNER", daemon.hostToken]]),
+    stdin: "pipe",
+    stdout: "pipe",
+  });
+  const reader = worker.stdout.getReader();
+  cleanups.add(async () => {
+    await worker.stdin.end();
+    await worker.exited;
+  });
+  const query = async (): Promise<string> => {
+    worker.stdin.write("query");
+    await worker.stdin.flush();
+    return new TextDecoder().decode((await reader.read()).value).trim();
+  };
+  expect(await query()).toBe("PRINCIPAL_DENIED");
+  await owner.request("pipeReport", {
+    seat: name,
+    token: result.token ?? "",
+    pid: worker.pid,
+    event: "started",
+  });
+  expect(await query()).toBe("PRINCIPAL_DENIED");
+  expect(
+    (await daemon.host.call("isolationStatus", { args: {}, read: () => ({ ok: true, value: true }) })).ok,
+  ).toBe(true);
+  await owner.request("pipeReport", { seat: name, token: result.token ?? "", event: "exited", code: 0 });
 });

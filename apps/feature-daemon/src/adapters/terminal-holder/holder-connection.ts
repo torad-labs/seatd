@@ -239,6 +239,7 @@ export function connectionOf(
     }),
     observeInput: waits.read,
     identity: {
+      isProtected: session.controller !== undefined,
       instance: welcome.holder.instance,
       pid: welcome.holder.pid,
       startedAt: welcome.holder.startedAt,

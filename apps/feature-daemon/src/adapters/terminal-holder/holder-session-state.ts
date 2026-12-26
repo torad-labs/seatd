@@ -1,5 +1,5 @@
 import type { EncodedFrame } from "@seatd/holder-protocol/holder-encoders";
-import type { HolderFrameDecoder } from "@seatd/holder-protocol/holder-frames";
+import { authenticatedFrame, type HolderFrameDecoder } from "@seatd/holder-protocol/holder-frames";
 import type {
   HolderExit,
   StopAnsweredFields,
@@ -7,6 +7,7 @@ import type {
   WelcomeHeard,
 } from "@seatd/holder-protocol/holder-messages.types";
 import { MAX_FRAME_DATA_BYTES, MAX_HOLDER_FRAME_BYTES } from "@seatd/holder-protocol/holder-protocol";
+import type { FrameSequence } from "@seatd/host/control-channel";
 import type { SeatExit } from "#features/seats/seat.types.ts";
 import type {
   HeldTerminal,
@@ -22,7 +23,7 @@ import type { GridSize } from "#kernel/grid-size.ts";
 import type { InputRefusal } from "#kernel/input-refusal.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
-import { type Admission, isOverLimit, MAX_UNSENT_BYTES } from "./holder-session-limits.ts";
+import { type Admission, isOverLimit, proofLength, warnBacklog } from "./holder-session-limits.ts";
 import type { HolderWaits } from "./holder-waits.ts";
 
 /*
@@ -55,19 +56,6 @@ function hasEnded(session: Session): boolean {
   return session.phase.kind === "ended";
 }
 
-function warnBacklog(session: Session, byteLength: number): void {
-  if (session.isBacklogWarned) {
-    return;
-  }
-  session.isBacklogWarned = true;
-  session.logger.warn("the terminal holder is not taking frames: new input is refused until it reads", {
-    queuedFrames: session.unsent.length,
-    queuedBytes: session.unsentBytes,
-    refusedBytes: byteLength,
-    limit: MAX_UNSENT_BYTES,
-  });
-}
-
 /** A frame to queue, and how it meets the limit. */
 interface Queuing {
   readonly frame: EncodedFrame;
@@ -85,7 +73,7 @@ function enqueue(session: Session, queuing: Queuing): Sent {
     });
     return err("tooLarge");
   }
-  const { byteLength } = frame.value;
+  const byteLength = frame.value.byteLength + proofLength(session);
   if (isOverLimit(session.unsentBytes, { byteLength, admission })) {
     if (admission === "bounded") {
       warnBacklog(session, byteLength);
@@ -94,7 +82,11 @@ function enqueue(session: Session, queuing: Queuing): Sent {
     end(session, `the terminal holder is not reading: ${session.unsentBytes} bytes wait for its socket`);
     return err("holderDetached");
   }
-  session.unsent.push(frame.value);
+  if (session.controller === undefined) {
+    session.unsent.push(frame.value);
+  } else {
+    session.unsent.push(authenticatedFrame(frame.value, session.controller.tag(frame.value)));
+  }
   session.unsentBytes += byteLength;
   flush(session);
   // A socket that failed while handing frames over ended the session: this frame may have been partly written, so it
@@ -124,6 +116,8 @@ export interface SessionSocket {
 }
 
 export interface Session {
+  controller?: FrameSequence;
+  greeting?: { token: string; bytes: Uint8Array } | undefined;
   readonly logger: Logger;
   /** The session's time, which its handover deadline and its evidence replies' deadlines both read. */
   readonly clock: Clock;
@@ -245,7 +239,10 @@ export function writeRefusalNow(
     return "tooLarge";
   }
   // The queue counts whole frames, so the check counts the frame this write would be: its bytes and its header.
-  const frame = { byteLength: byteLength + FRAME_OVERHEAD_BYTES, admission: "bounded" } as const;
+  const frame = {
+    byteLength: byteLength + FRAME_OVERHEAD_BYTES + proofLength(session),
+    admission: "bounded",
+  } as const;
   if (isOverLimit(session.unsentBytes, frame)) {
     return "holderBacklogged";
   }

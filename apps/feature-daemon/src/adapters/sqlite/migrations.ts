@@ -154,4 +154,7 @@ export const SEATD_MIGRATIONS: readonly string[] = [
   DECLARATION_MARKS_MIGRATION_SQL,
   JOURNAL_AT_MIGRATION_SQL + OUTBOX_OVER_MIGRATION_SQL,
   "CREATE TABLE pipe_launchers (seat TEXT PRIMARY KEY, binding TEXT NOT NULL);",
+  `ALTER TABLE turn_inbox ADD COLUMN sender_peer TEXT;
+    CREATE INDEX pipe_launchers_child ON pipe_launchers(json_extract(binding, '$.childPid'));
+    CREATE INDEX pipe_launchers_parent ON pipe_launchers(json_extract(binding, '$.launcherPid'));`,
 ];

@@ -1,9 +1,19 @@
 import { type EncodedFrame, encodeHello } from "@seatd/holder-protocol/holder-encoders";
-import { createHolderFrameDecoder } from "@seatd/holder-protocol/holder-frames";
+import {
+  authenticatedFrame,
+  controllerProof,
+  createHolderFrameDecoder,
+} from "@seatd/holder-protocol/holder-frames";
 import type { HolderMessage } from "@seatd/holder-protocol/holder-messages.types";
-import { HOLDER_PROTOCOL_VERSION } from "@seatd/holder-protocol/holder-protocol";
-import { readHolderFrame } from "@seatd/holder-protocol/holder-readers";
+import {
+  CONTROL_CHALLENGE,
+  HOLDER_FRAME_KIND,
+  HOLDER_PROTOCOL_VERSION,
+  PROTECTED_CONTROL,
+} from "@seatd/holder-protocol/holder-protocol";
+import { readControllerFrame, readHolderFrame } from "@seatd/holder-protocol/holder-readers";
 import { reapWithThisRun } from "@seatd/host/_holder-reaper";
+import { type FrameSequence, sequence } from "@seatd/host/control-channel";
 
 /*
  * A real holder, started by its own `main.ts` on a root of its own under /tmp, and a controller that drives it
@@ -24,6 +34,8 @@ async function _collect(
 }
 
 interface ControllerState {
+  channel?: FrameSequence;
+  challenge?(nonce: Uint8Array): void;
   readonly messages: HolderMessage[];
   /** Why each frame the holder wrote that does not read did not, so a test fails on it rather than waits. */
   readonly unreadable: string[];
@@ -43,14 +55,51 @@ function _read(
 ): void {
   const pushed = decoder.push(bytes);
   for (const frame of pushed.frames) {
-    const read = readHolderFrame(frame);
-    if (!read.ok) {
-      state.unreadable.push(`${read.error.frameKind}: ${read.error.reason}`);
-    } else if (read.value !== undefined) {
-      state.messages.push(read.value);
+    if (frame.kind === CONTROL_CHALLENGE) {
+      state.challenge?.(frame.payload);
+    } else {
+      const read = readHolderFrame(frame);
+      if (!read.ok) {
+        state.unreadable.push(`${read.error.frameKind}: ${read.error.reason}`);
+      } else if (read.value !== undefined) {
+        state.messages.push(read.value);
+      }
     }
   }
   _wakeAll(state);
+}
+
+function sendFrame(state: ControllerState, socket: Bun.Socket<undefined>, frame: EncodedFrame): void {
+  if (!frame.ok) {
+    throw new Error("a test frame was too large to encode");
+  }
+  if (state.channel !== undefined) {
+    socket.write(authenticatedFrame(frame.value, state.channel.tag(frame.value)));
+    return;
+  }
+  const [raw] = createHolderFrameDecoder().push(frame.value).frames;
+  if (raw === undefined || raw.kind !== HOLDER_FRAME_KIND.hello) {
+    throw new Error("missing greeting");
+  }
+  const read = readControllerFrame(raw);
+  if (!read.ok || read.value?.kind !== "hello") {
+    throw new Error("bad hello");
+  }
+  const { protocol, token, capabilities } = read.value;
+  const hello = encodeHello({
+    protocol,
+    token,
+    capabilities: [...new Set([...capabilities, PROTECTED_CONTROL])],
+  });
+  if (!hello.ok) {
+    throw new Error("bad greeting");
+  }
+  state.challenge = (nonce: Uint8Array): void => {
+    const channel = sequence(token, nonce);
+    state.channel = channel;
+    socket.write(controllerProof(channel.tag(hello.value)));
+  };
+  socket.write(hello.value);
 }
 
 /** How long a holder has to say it listens, and a controller to see what a test waits for. */
@@ -128,6 +177,7 @@ export async function startHolder(
 
 /** A controller on a real socket: what it read, in order, and a way to wait for the next message it wants. */
 export interface TestController {
+  unsigned(frame: EncodedFrame): void;
   readonly messages: HolderMessage[];
   /** Settles once the holder has closed the connection. */
   readonly closed: Promise<void>;
@@ -173,7 +223,8 @@ export async function connect(socketPath: string): Promise<TestController> {
   return {
     messages: state.messages,
     closed,
-    send: (frame: EncodedFrame): void => {
+    send: (frame: EncodedFrame): void => sendFrame(state, socket, frame),
+    unsigned: (frame: EncodedFrame): void => {
       if (!frame.ok) {
         throw new Error("a test frame was too large to encode");
       }

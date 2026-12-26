@@ -17,6 +17,7 @@ import type { TerminalWaitObservation, TerminalWaitRequest } from "./terminal-wa
 
 /** The holder process reached. `instance` is new for every life of the holder, a restart's included. */
 export interface HolderIdentity {
+  readonly isProtected?: boolean;
   readonly instance: string;
   readonly pid: number;
   /** Wall time in ms since the epoch. */

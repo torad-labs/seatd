@@ -89,6 +89,9 @@ function memoryStorage(now: () => number): Storage {
   const launchers = new Map<string, LauncherBinding>();
   return {
     launchers: {
+      forPid(pid: number): readonly LauncherBinding[] {
+        return [...launchers.values()].filter((row) => row.childPid === pid || row.launcherPid === pid);
+      },
       remove(seat: string): void {
         launchers.delete(seat);
       },

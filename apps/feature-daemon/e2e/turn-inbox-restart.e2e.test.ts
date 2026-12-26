@@ -100,7 +100,7 @@ test.each(["SIGTERM", "SIGKILL"] as const)("a waiting turn survives daemon exit 
     const box = await launchBox(rig);
     const before = await resolved(rig);
     const sender = await connectInbox(before.inbox);
-    sender.send({ id: ID, text: TEXT });
+    sender.send({ id: ID, text: TEXT, from: "claimed-sender" });
     await held(sender);
 
     const exit = await rig.stopDaemon(signal);
@@ -112,9 +112,15 @@ test.each(["SIGTERM", "SIGKILL"] as const)("a waiting turn survives daemon exit 
     const after = await resolved(rig);
     expect(after.run).toBe(before.run);
     const following = await connectInbox(after.inbox);
-    following.send({ status: ID });
+    following.send({ id: ID, text: TEXT, from: "other-label" });
     await held(following);
-    expect(following.heard()[0]).toMatchObject({ id: ID, receipt: "accepted", durable: true });
+    expect(following.heard()[0]).toEqual(sender.heard()[0]);
+    expect(following.heard()[0]).toMatchObject({
+      id: ID,
+      receipt: "accepted",
+      durable: true,
+      from: "claimed-sender",
+    });
     expect(following.receiptsOf(ID)).toEqual(["accepted", "held"]);
     expect(unwrap(await rig.host.inboxStatus(SEAT, ID))).toMatchObject({
       kind: "found",

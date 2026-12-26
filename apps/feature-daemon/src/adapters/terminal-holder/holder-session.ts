@@ -1,19 +1,11 @@
-import { encodeHello } from "@seatd/holder-protocol/holder-encoders";
-import { createHolderFrameDecoder } from "@seatd/holder-protocol/holder-frames";
-import type { HolderMessage, WelcomeHeard } from "@seatd/holder-protocol/holder-messages.types";
-import { HOLDER_CAPABILITIES, HOLDER_PROTOCOL_VERSION } from "@seatd/holder-protocol/holder-protocol";
+import { createHolderFrameDecoder, type RawFrame } from "@seatd/holder-protocol/holder-frames";
+import type { HolderMessage } from "@seatd/holder-protocol/holder-messages.types";
+import { CONTROL_CHALLENGE } from "@seatd/holder-protocol/holder-protocol";
 import { readHolderFrame } from "@seatd/holder-protocol/holder-readers";
-import { describePeerBuild } from "@seatd/protocol/build-identity";
-import type {
-  HeldTerminal,
-  HolderConnection,
-  HolderEvents,
-  HolderRefusal,
-} from "#features/seats/terminal-holder.port.ts";
-import type { Clock } from "#kernel/clock.port.ts";
-import type { Logger } from "#kernel/logger.port.ts";
+import type { HeldTerminal, HolderConnection, HolderRefusal } from "#features/seats/terminal-holder.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { connectionOf } from "./holder-connection.ts";
+import { answerChallenge, greet, type SessionOptions, welcomed } from "./holder-greeting.ts";
 import {
   answerStop,
   createSession,
@@ -23,7 +15,6 @@ import {
   type Handing,
   type Session,
   type SpawnAnswer,
-  send,
   sizeOf,
 } from "./holder-session-state.ts";
 
@@ -33,26 +24,6 @@ import {
  * From there the connection carries spawns and their answers, the terminals' bytes both ways and their
  * exits, until a `detach`, a `superseded`, or the socket closing ends it.
  */
-
-function welcomed(session: Session, welcome: WelcomeHeard): void {
-  if (welcome.protocol !== HOLDER_PROTOCOL_VERSION) {
-    session.answer.resolve(
-      err({ kind: "refused", reason: `the terminal holder speaks protocol ${welcome.protocol}, not 1` }),
-    );
-    end(session, "the terminal holder speaks another protocol");
-    return;
-  }
-  session.logger.info("the terminal holder welcomed this daemon", {
-    holderPid: welcome.holder.pid,
-    instance: welcome.holder.instance,
-    startedAt: new Date(welcome.holder.startedAt).toISOString(),
-    protocol: welcome.protocol,
-    capabilities: welcome.capabilities,
-    replayBytes: welcome.replayBytes,
-    build: describePeerBuild(welcome.build),
-  });
-  session.phase = { kind: "handing", welcome, held: [] };
-}
 
 function heldOf(handing: Handing): HeldTerminal {
   const { fields } = handing;
@@ -173,69 +144,32 @@ function receive(session: Session, chunk: Uint8Array): void {
     if (session.phase.kind === "ended") {
       return;
     }
-    const read = readHolderFrame(frame);
-    if (!read.ok) {
-      session.logger.warn("a frame from the terminal holder does not read", {
-        frameKind: read.error.frameKind,
-        reason: read.error.reason,
-      });
-    } else if (read.value !== undefined) {
-      try {
-        readMessage(session, read.value);
-      } catch (error) {
-        session.logger.error("handling a frame from the terminal holder threw; isolating frame", {
-          frameKind: read.value.kind,
-          error,
-        });
-      }
+    if (frame.kind === CONTROL_CHALLENGE) {
+      answerChallenge(session, frame.payload);
+    } else {
+      readOne(session, frame);
     }
   }
   if (pushed.failure !== undefined) {
     end(session, `the terminal holder's stream broke: ${pushed.failure.kind}`);
   }
 }
-
-interface SessionOptions {
-  readonly socketPath: string;
-  readonly token: string;
-  readonly events: HolderEvents;
-  readonly logger: Logger;
-  readonly clock: Clock;
-  /** The caller's monotonic deadline, shared by every startup attempt. */
-  readonly deadline: number;
-}
-
-/** A completed or refused greeting always cancels its deadline, including when the peer closes. */
-async function greet(
-  session: Session,
-  options: SessionOptions,
-): Promise<Result<HolderConnection, HolderRefusal>> {
-  if (session.phase.kind === "ended") {
-    return session.answer.promise;
-  }
-  const expire = (): void => {
-    if (session.phase.kind !== "live") {
-      end(session, "the terminal holder did not finish its handover before the connection deadline");
+function readOne(session: Session, frame: RawFrame): void {
+  const read = readHolderFrame(frame);
+  if (!read.ok) {
+    session.logger.warn("a frame from the terminal holder does not read", {
+      frameKind: read.error.frameKind,
+      reason: read.error.reason,
+    });
+  } else if (read.value !== undefined) {
+    try {
+      readMessage(session, read.value);
+    } catch (error) {
+      session.logger.error("handling a frame from the terminal holder threw; isolating frame", {
+        frameKind: read.value.kind,
+        error,
+      });
     }
-  };
-  const remaining = options.deadline - options.clock.monotonicMs();
-  const timer = options.clock.setTimer(Math.max(0, remaining), expire);
-  try {
-    if (remaining <= 0) {
-      expire();
-    } else {
-      send(
-        session,
-        encodeHello({
-          protocol: HOLDER_PROTOCOL_VERSION,
-          token: options.token,
-          capabilities: HOLDER_CAPABILITIES,
-        }),
-      );
-    }
-    return await session.answer.promise;
-  } finally {
-    options.clock.clearTimer(timer);
   }
 }
 

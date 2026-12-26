@@ -1,5 +1,7 @@
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { SocketPeer } from "@seatd/host/socket-peer.port";
+import type { JsonObject } from "@seatd/protocol/json-value.types";
+import { adoptionOf } from "@seatd/protocol/launcher-proof";
 import type { LauncherBinding } from "#kernel/launcher.repository.ts";
 
 function matchesLife(peer: SocketPeer, binding: LauncherBinding): boolean {
@@ -71,4 +73,69 @@ function childOf(
   return { ...binding, childPid: pid, childStart: child.value.start, generation };
 }
 
-export { childOf, matchesLife, registration };
+type Operation = "register" | "input" | "report" | "meter";
+function nextBinding(
+  binding: LauncherBinding,
+  facts: ProcessFacts,
+  operation: Operation,
+  args: JsonObject,
+): LauncherBinding | undefined {
+  const generation = args.launcherGeneration;
+  const adopt = adoptionOf(args);
+  if (
+    typeof generation !== "number" ||
+    !Number.isSafeInteger(generation) ||
+    generation < binding.generation
+  ) {
+    return undefined;
+  }
+  if (operation === "register" && adopt !== undefined) {
+    if (
+      (adopt.scope ?? null) !== binding.scope ||
+      generation !== (adopt.replacement ?? 0) ||
+      typeof adopt.pid !== "number"
+    ) {
+      return undefined;
+    }
+    return childOf(facts, binding, adopt.pid, generation);
+  }
+  if (operation === "report" && args.event === "replaced" && typeof args.pid === "number") {
+    if (generation !== args.replacement || generation > binding.generation + 1) {
+      return undefined;
+    }
+    return childOf(facts, binding, args.pid, generation);
+  }
+  return currentChild(binding, facts, operation, { args, generation });
+}
+function currentChild(
+  binding: LauncherBinding,
+  facts: ProcessFacts,
+  operation: Operation,
+  { args, generation }: { args: JsonObject; generation: number },
+): LauncherBinding | undefined {
+  if (generation !== binding.generation) {
+    return undefined;
+  }
+  if (operation === "report" && args.event === "started" && typeof args.pid === "number") {
+    // A very short-lived child may have already exited before its start report. It cannot be adopted then.
+    if (facts.identity(args.pid).kind === "absent" && binding.childPid === null) {
+      return { ...binding, childPid: args.pid };
+    }
+    return childOf(facts, binding, args.pid, generation);
+  }
+  if (operation === "meter" && args.pid !== binding.childPid) {
+    return undefined;
+  }
+  return binding;
+}
+
+function isCurrent(current: LauncherBinding | undefined, bound: LauncherBinding): boolean {
+  return (
+    current?.secret === bound.secret &&
+    current.generation === bound.generation &&
+    current.childPid === bound.childPid &&
+    current.childStart === bound.childStart
+  );
+}
+
+export { isCurrent, matchesLife, nextBinding, type Operation, registration };

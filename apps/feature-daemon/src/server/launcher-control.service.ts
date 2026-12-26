@@ -1,5 +1,4 @@
 import { channelKey, openMessage, sealMessage, tokenDigest } from "@seatd/host/private-channel";
-import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { adoptionOf, launcherContext } from "@seatd/protocol/launcher-proof";
@@ -8,7 +7,8 @@ import type { LauncherBinding } from "#kernel/launcher.repository.ts";
 import type { ConnectionContext } from "./connection-context.types.ts";
 import { targetSpellingOf } from "./dispatch-checks.service.ts";
 import type { DispatchOutcome, DispatchRequest } from "./dispatch-outcome.types.ts";
-import { childOf, matchesLife, registration } from "./launcher-peer.policy.ts";
+import { advanceChild, isOwnerPeer, newLineage } from "./launch-lineage.service.ts";
+import { isCurrent, matchesLife, nextBinding, type Operation, registration } from "./launcher-peer.policy.ts";
 import { extensionVerbOf } from "./verb-extensions.policy.ts";
 
 const UNRESOLVED: DispatchOutcome = {
@@ -16,7 +16,25 @@ const UNRESOLVED: DispatchOutcome = {
   failure: { code: "PRINCIPAL_DENIED", reason: "launcher not verified; reconnect the original launcher" },
 };
 
-type Operation = "register" | "input" | "report" | "meter";
+const UNRESOLVED_OWNER: DispatchOutcome = {
+  kind: "refused",
+  failure: {
+    code: "PRINCIPAL_DENIED",
+    reason: "host-only operation needs a verified owner connection; reconnect outside the seat",
+  },
+};
+
+function allowsOwner(ctx: ConnectionContext, verb: string): boolean {
+  const { launchControl, extensions } = ctx.features;
+  if (launchControl === undefined) {
+    return true;
+  }
+  let callers = extensionVerbOf(extensions, verb)?.access.callers;
+  if (isVerbName(verb)) {
+    ({ callers } = VERB_TABLE[verb].access);
+  }
+  return callers !== "hostOnly" || isOwnerPeer(launchControl, ctx.transport);
+}
 
 function operationOf(ctx: ConnectionContext, verb: string): Operation | undefined {
   if (!isVerbName(verb)) {
@@ -36,70 +54,6 @@ function publicArguments(args: JsonObject | undefined): JsonObject | undefined {
   }
   const { launcherProof, launcherGeneration, ...rest } = args;
   return rest;
-}
-
-function nextBinding(
-  binding: LauncherBinding,
-  facts: ProcessFacts,
-  operation: Operation,
-  args: JsonObject,
-): LauncherBinding | undefined {
-  const generation = args.launcherGeneration;
-  const adopt = adoptionOf(args);
-  if (
-    typeof generation !== "number" ||
-    !Number.isSafeInteger(generation) ||
-    generation < binding.generation
-  ) {
-    return undefined;
-  }
-  if (operation === "register" && adopt !== undefined) {
-    if (
-      (adopt.scope ?? null) !== binding.scope ||
-      generation !== (adopt.replacement ?? 0) ||
-      typeof adopt.pid !== "number"
-    ) {
-      return undefined;
-    }
-    return childOf(facts, binding, adopt.pid, generation);
-  }
-  if (operation === "report" && args.event === "replaced" && typeof args.pid === "number") {
-    if (generation !== args.replacement || generation > binding.generation + 1) {
-      return undefined;
-    }
-    return childOf(facts, binding, args.pid, generation);
-  }
-  return currentChild(binding, facts, operation, { args, generation });
-}
-function currentChild(
-  binding: LauncherBinding,
-  facts: ProcessFacts,
-  operation: Operation,
-  { args, generation }: { args: JsonObject; generation: number },
-): LauncherBinding | undefined {
-  if (generation !== binding.generation) {
-    return undefined;
-  }
-  if (operation === "report" && args.event === "started" && typeof args.pid === "number") {
-    // A very short-lived child may have already exited before its start report. It cannot be adopted then.
-    if (facts.identity(args.pid).kind === "absent" && binding.childPid === null) {
-      return { ...binding, childPid: args.pid };
-    }
-    return childOf(facts, binding, args.pid, generation);
-  }
-  if (operation === "meter" && args.pid !== binding.childPid) {
-    return undefined;
-  }
-  return binding;
-}
-
-function isCurrent(current: LauncherBinding | undefined, bound: LauncherBinding): boolean {
-  return (
-    current?.secret === bound.secret &&
-    current.generation === bound.generation &&
-    current.childPid === bound.childPid &&
-    current.childStart === bound.childStart
-  );
 }
 
 async function withPlan(binding: LauncherBinding, result: JsonValue): Promise<LauncherBinding> {
@@ -160,12 +114,20 @@ async function bindingOf(
     return undefined;
   }
   if (isFresh) {
-    return registration(seat, ctx.launcherKey, connector);
+    const control = ctx.features.launchControl;
+    if (control === undefined || ctx.principal === undefined) {
+      return undefined;
+    }
+    return {
+      ...registration(seat, ctx.launcherKey, connector),
+      lineage: newLineage(control, ctx.transport, ctx.principal),
+    };
   }
   const token = adoptionOf(args)?.token ?? args.token;
   const current = ctx.features.launchControl?.bindings.get(seat);
   if (
     current !== undefined &&
+    (current.lineage === undefined || current.lineage.boot === ctx.features.launchControl?.boot) &&
     typeof token === "string" &&
     current.tokenDigest === (await tokenDigest(token))
   ) {
@@ -199,6 +161,9 @@ async function dispatchWithLauncher(
   request: DispatchRequest,
 ): Promise<DispatchOutcome> {
   const { args, verb } = request;
+  if (request.principal.kind === "host" && !allowsOwner(ctx, verb)) {
+    return UNRESOLVED_OWNER;
+  }
   const operation = operationOf(ctx, verb);
   const { launchControl } = ctx.features;
   if (
@@ -279,7 +244,7 @@ async function executeSigned(
       failure: { code: "UNKNOWN_SEAT", reason: "launcher generation changed; refresh registration" },
     };
   } else if (next !== binding) {
-    bindings.put(next);
+    bindings.put(advanceChild(control, binding, next));
   }
   return {
     kind: "reply",

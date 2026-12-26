@@ -247,14 +247,19 @@ export function buildServer(deps: ServerWiringDeps, stack: AsyncDisposableStack)
   if (clashing.length > 0) {
     throw new Error(`the configured extensions name verbs the daemon already serves: ${clashing.join(", ")}`);
   }
+  const { platform, facts, machine } = base.host;
+  const inspect = { linux: linuxPeerInspector, darwin: darwinPeerInspector }[platform](facts);
   const server = createServer({
-    listener: createUnixSocketListener({
-      seal: sealSocketFile,
-      inspect: { linux: linuxPeerInspector, darwin: darwinPeerInspector }[base.host.platform](
-        base.host.facts,
-      ),
-    }),
-    features: { ...features, launchControl: { bindings: base.storage.launchers, facts: base.host.facts } },
+    listener: createUnixSocketListener({ seal: sealSocketFile, inspect }),
+    features: {
+      ...features,
+      launchControl: {
+        bindings: base.storage.launchers,
+        facts,
+        ids: base.ids,
+        boot: machine.bootId() ?? null,
+      },
+    },
     clock: base.clock,
     logger: base.logger,
   });

@@ -6,6 +6,7 @@ import type {
   SocketListener,
   Transport,
 } from "#server/socket-listener.port.ts";
+import { type ControllerOptions, controlChannel } from "./control-channel.adapter.ts";
 
 /**
  * The unix-socket listener over `Bun.listen({ unix })`.
@@ -26,8 +27,13 @@ function readMessage(error: unknown): string {
 type OpenPeer = Bun.Socket<undefined>;
 type ListenRequest = Parameters<SocketListener["listen"]>[0];
 
-function transportOf(peer: OpenPeer, socketPath: string): Transport {
+function transportOf(peer: OpenPeer, socketPath: string, controller?: ControllerOptions): Transport {
+  let fd = -1;
+  if ("fd" in peer && typeof peer.fd === "number") {
+    ({ fd } = peer);
+  }
   return {
+    ...(controller !== undefined && { control: controlChannel(fd, controller) }),
     write: (bytes: Uint8Array): number => {
       const taken = peer.write(bytes);
       if (taken < 0) {
@@ -45,7 +51,10 @@ function transportOf(peer: OpenPeer, socketPath: string): Transport {
 }
 
 /** Bun's callbacks for one listener, each peer's hooks held in a table private to the listener. */
-function socketHandlers(request: ListenRequest): Bun.SocketHandler<undefined> {
+function socketHandlers(
+  request: ListenRequest,
+  controller?: ControllerOptions,
+): Bun.SocketHandler<undefined> {
   const hooksByPeer = new Map<OpenPeer, ConnectionHooks>();
   const closingDuringOpen = new Map<OpenPeer, () => void>();
   return {
@@ -54,7 +63,7 @@ function socketHandlers(request: ListenRequest): Bun.SocketHandler<undefined> {
       closingDuringOpen.set(peer, () => {
         isClosedInOpen = true;
       });
-      const hooks = request.handler.opened(transportOf(peer, request.socketPath));
+      const hooks = request.handler.opened(transportOf(peer, request.socketPath, controller));
       closingDuringOpen.delete(peer);
       if (isClosedInOpen) {
         hooks.closed();
@@ -117,6 +126,7 @@ function stopBound(bound: { stop(): void }): Promise<void> {
  * makes once the socket is bound. A refused seal stops the listener and refuses the listen.
  */
 interface UnixSocketListenerOptions {
+  readonly controller?: ControllerOptions;
   seal?(socketPath: string): Result<void, ListenRefusal>;
 }
 
@@ -126,7 +136,7 @@ function bind(
 ): Result<RunningListener, ListenRefusal> {
   let bound: { stop(): void };
   try {
-    bound = Bun.listen({ unix: request.socketPath, socket: socketHandlers(request) });
+    bound = Bun.listen({ unix: request.socketPath, socket: socketHandlers(request, options.controller) });
   } catch (error) {
     return err({ reason: `cannot listen on ${request.socketPath}: ${readMessage(error)}` });
   }

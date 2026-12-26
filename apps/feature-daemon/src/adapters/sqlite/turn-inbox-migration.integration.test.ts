@@ -231,6 +231,7 @@ describe("migration 21's table", () => {
         "admitted_at INTEGER NOT NULL",
         "updated_at INTEGER NOT NULL",
         "final_at INTEGER",
+        "sender_peer TEXT",
       ]);
       expect(indexesOfTurnInbox(seatd.database)).toEqual([
         "sqlite_autoindex_turn_inbox_1 (message_id) unique=1 partial=0",

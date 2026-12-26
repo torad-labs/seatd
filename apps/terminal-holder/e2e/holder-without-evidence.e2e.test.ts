@@ -5,6 +5,7 @@ import {
   EXACT_STOP_CAPABILITY,
   HOLDER_CAPABILITIES,
   OUTPUT_GAP_CAPABILITY,
+  PROTECTED_CONTROL,
 } from "@seatd/holder-protocol/holder-protocol";
 import { testsOn } from "@seatd/host/_platform-tests";
 import { SEATED_PLATFORMS } from "@seatd/host/host-platform";
@@ -35,7 +36,11 @@ testsOn(SEATED_PLATFORMS, () => {
         if (welcome.kind !== "welcome") {
           throw new Error("No welcome");
         }
-        expect(welcome.capabilities).toEqual([EXACT_STOP_CAPABILITY, OUTPUT_GAP_CAPABILITY]);
+        expect(welcome.capabilities).toEqual([
+          EXACT_STOP_CAPABILITY,
+          OUTPUT_GAP_CAPABILITY,
+          PROTECTED_CONTROL,
+        ]);
         controller.send(
           encodeSpawn({
             request: 1,

@@ -154,6 +154,7 @@ function admitNew<Message extends AnsweredMessage>(
   const { request, follower } = line;
   const message = admission.create({
     messageId: state.newId(),
+    senderPeer: follower.senderPeer?.(),
     textHash: textHashOf(state, request.text),
     admittedAt: state.clock.now(),
   });

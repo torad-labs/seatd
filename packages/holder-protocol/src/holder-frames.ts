@@ -1,5 +1,10 @@
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
-import { FRAME_KIND_BYTES, FRAME_LENGTH_BYTES, MAX_HOLDER_FRAME_BYTES } from "./holder-protocol.ts";
+import {
+  CONTROL_TAG,
+  FRAME_KIND_BYTES,
+  FRAME_LENGTH_BYTES,
+  MAX_HOLDER_FRAME_BYTES,
+} from "./holder-protocol.ts";
 
 /*
  * The holder protocol's framing (holder-protocol.ts): a 4-byte big-endian length of what follows, a 1-byte kind,
@@ -168,4 +173,21 @@ export function createHolderFrameDecoder(): HolderFrameDecoder {
       return ok(undefined);
     },
   };
+}
+
+/** The proof frame is separate so that an operation may still use the entire frame budget. */
+export function controllerProof(tag: Uint8Array): Uint8Array {
+  const frame = encodeRawFrame({ kind: CONTROL_TAG, payload: tag });
+  if (!frame.ok) {
+    throw new Error("oversized controller proof");
+  }
+  return frame.value;
+}
+
+export function authenticatedFrame(frame: Uint8Array, tag: Uint8Array): Uint8Array {
+  const proof = controllerProof(tag);
+  const joined = new Uint8Array(proof.length + frame.length);
+  joined.set(proof);
+  joined.set(frame, proof.length);
+  return joined;
 }

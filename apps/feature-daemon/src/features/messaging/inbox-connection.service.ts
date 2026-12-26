@@ -212,6 +212,7 @@ function createInboxConnection(deps: {
     isEnded: false,
   };
   const follower: InboxFollower = {
+    senderPeer: () => deps.transport.senderPeer?.(),
     write: (answer: InboxAnswer): void => send(connection, answer, follower),
   };
   return {

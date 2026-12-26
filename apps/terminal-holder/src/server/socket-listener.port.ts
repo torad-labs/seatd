@@ -1,3 +1,4 @@
+import type { RawFrame } from "@seatd/holder-protocol/holder-frames";
 import type { Result } from "#kernel/result.ts";
 
 /** Why `listen` refused, as the listener adapter phrases it. */
@@ -10,6 +11,10 @@ export interface ListenRefusal {
  * stays queued in the connection until `drained`. It throws when the socket is gone.
  */
 export interface Transport {
+  control?: {
+    challenge(hello: RawFrame): Uint8Array;
+    check(frame: RawFrame): "accepted" | "pending" | "invalid" | "confirmed";
+  };
   write(bytes: Uint8Array): number;
   /** No more bytes will be written: the socket closes once its own buffer is sent. */
   end(): void;

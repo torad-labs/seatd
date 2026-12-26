@@ -1,6 +1,31 @@
+export interface RealmReference {
+  readonly run: string;
+  readonly id: string;
+  readonly revision: number;
+}
+
+/** Non-secret identity of one launch. A replacement changes only child and generation. */
+export interface LaunchLineage {
+  readonly launch: string;
+  readonly realm: RealmReference;
+  readonly parent: RealmReference | null;
+  readonly child: string;
+  readonly boot: string | null;
+}
+
+export interface SenderEvidence {
+  readonly pid: number;
+  readonly start: string;
+  readonly launch?: string;
+  readonly child?: string;
+  readonly generation?: number;
+  readonly realm?: RealmReference;
+}
+
 /** A launcher stays put through replacement. Its registration token identifies a seat, not its controller. */
 export interface LauncherBinding {
   readonly seat: string;
+  readonly lineage?: LaunchLineage;
   readonly tokenDigest: string;
   readonly secret: string;
   readonly scope: string | null;
@@ -13,6 +38,7 @@ export interface LauncherBinding {
 }
 
 export interface LauncherRepository {
+  forPid(pid: number): readonly LauncherBinding[];
   get(seat: string): LauncherBinding | undefined;
   put(binding: LauncherBinding): void;
   remove(seat: string): void;
