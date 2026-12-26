@@ -2,6 +2,7 @@ import { isAdapterCatalog, isObject } from "@seatd/protocol/pipe-interfaces-cata
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { TERMINAL_ADAPTER, terminalAdapter } from "../terminal/terminal-adapter.service.ts";
 import { createAcpAdapter } from "./acp/acp-adapter.service.ts";
+import { createAgentTurnAdapter } from "./agent-turn-adapter.service.ts";
 import { agyAdapter } from "./agy/agy-adapter.service.ts";
 import { claudeStreamAdapter } from "./claude-stream-adapter.service.ts";
 import { declarativeAdapter } from "./declarative-adapter.service.ts";
@@ -17,6 +18,19 @@ const NAMED: ReadonlyMap<unknown, (owner: string) => PipeAdapter> = new Map([
   ["codex", (owner: string): PipeAdapter => claudeStreamAdapter(owner, "codex")],
   [TERMINAL_ADAPTER, terminalAdapter],
   ["acp", (owner: string): PipeAdapter => createAcpAdapter({ owner, cwd: process.cwd() })],
+  ["pipe-agent:agy", (owner: string): PipeAdapter => createAgentTurnAdapter(agyAdapter(owner))],
+  [
+    "pipe-agent:claude-stream",
+    (owner: string): PipeAdapter => createAgentTurnAdapter(claudeStreamAdapter(owner, "claude-stream")),
+  ],
+  [
+    "pipe-agent:codex",
+    (owner: string): PipeAdapter => createAgentTurnAdapter(claudeStreamAdapter(owner, "codex")),
+  ],
+  [
+    "pipe-agent:acp",
+    (owner: string): PipeAdapter => createAgentTurnAdapter(createAcpAdapter({ owner, cwd: process.cwd() })),
+  ],
 ]);
 
 /** The adapter a launch profile names, opened for `owner`; none for `raw`. */
@@ -34,6 +48,13 @@ async function openAdapter(
   }
   if (!isObject(spec)) {
     throw new Error(`no adapter is named ${String(spec)}`);
+  }
+  if (spec.kind === "agent-turn") {
+    const inner = await openAdapter(spec.inner, options);
+    if (inner === undefined) {
+      throw new Error("an agent-turn adapter needs an inner adapter");
+    }
+    return createAgentTurnAdapter(inner);
   }
   if (spec.kind === "executable") {
     const { argv } = spec;

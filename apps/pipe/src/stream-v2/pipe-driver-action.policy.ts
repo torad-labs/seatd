@@ -21,12 +21,26 @@ function targetOf(
   return { kind: NAMES.get(kind) ?? "prompt", id };
 }
 
+function targetMatchesPayload(
+  kind: string,
+  targetEntity: PipeAction["targetEntity"],
+  payload: Record<string, unknown>,
+): boolean {
+  const names = NAMES.get(kind);
+  if (names === undefined || targetEntity === undefined) {
+    return true;
+  }
+  if (targetEntity.kind !== names) {
+    return false;
+  }
+  return targetEntity.id === payload[names] || (kind === "steer" && targetEntity.id === payload.turnActionId);
+}
+
 function driverAction(action: PipeAction, generation: number, owner: string): DriverAction | undefined {
   const { sender, id, payload, kind, targetEntity } = action;
   if (!isJsonObjectValue(payload)) {
     return undefined;
   }
-  const names = NAMES.get(kind);
   let name = kind;
   let actor = sender;
   if (kind === "answer_prompt" || kind === "answer_question") {
@@ -46,9 +60,7 @@ function driverAction(action: PipeAction, generation: number, owner: string): Dr
   } else if (
     kind === "permission" ||
     kind === "question" ||
-    (names !== undefined &&
-      targetEntity !== undefined &&
-      (targetEntity.kind !== names || targetEntity.id !== payload[names]))
+    !targetMatchesPayload(kind, targetEntity, payload)
   ) {
     return undefined;
   }
