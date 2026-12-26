@@ -102,7 +102,7 @@ function buildName(build: BuildMark): string {
 }
 
 function checkCommand(harness: string): string {
-  return `run \`seatd-pipe --check ${harness}\` (about twelve minutes, one agent conversation)`;
+  return `run \`seatd-pipe --check ${harness}\` (about fourteen minutes, one agent conversation)`;
 }
 
 function agentName(record: CheckRecord): string {

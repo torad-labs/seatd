@@ -2090,8 +2090,8 @@ After each scenario the agent must come to rest. A turn that does not end even a
 that keeps working, fails the scenario it is in, the last one too; a turn that ended only because of that Stop leaves it
 unanswered.
 
-One complete run with agy 1.6.4 took about twelve minutes in one conversation, with 27 user messages. Counts and durations vary
-with the agent. The agent
+A complete run with agy 1.6.4 takes about fourteen minutes in one conversation, with 27 user messages. Counts and
+durations vary with the agent. The agent
 runs only `sleep` and `echo` commands. It runs in a private folder of its own, with its own Claude config folder. When it ends, its lock is given back and every
 process it started is ended, and that folder is removed unless `--keep DIR` keeps it or a process of the run outlived its
 end. The first stop signal is acknowledged on stderr, and the run ends as usual. A second stop signal ends the run at once: it kills every process of the run it has seen (each as it was seen, by
