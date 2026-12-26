@@ -1,18 +1,14 @@
 import type { Graph } from "../../run/graph.types.ts";
 import { WorkflowStore } from "./workflows.sqlite.ts";
 
-/** A rehearsal may never fence the source. SQLite refuses to overwrite an existing populated database. */
-function copyForDrain(source: WorkflowStore, destination: string): WorkflowStore {
-  source.db.run("VACUUM INTO ?", [destination]);
-  const copy = new WorkflowStore(destination);
-  try {
-    copy.db.run(`CREATE TRIGGER drain_old_admission BEFORE INSERT ON runs
+/** Stage on a private path; never add a trigger to the original store. */
+function stageDrain(source: WorkflowStore, path: string): void {
+  source.db.run("VACUUM INTO ?", [path]);
+  using copy = new WorkflowStore(path);
+  // The published image is one file. Commit the fence there, never in a staged WAL.
+  copy.db.run("PRAGMA journal_mode = DELETE");
+  copy.db.run(`CREATE TRIGGER drain_old_admission BEFORE INSERT ON runs
  BEGIN SELECT RAISE(ABORT, 'Rehearsal: drain existing runs before admitting a new workflow'); END;`);
-    return copy;
-  } catch (error) {
-    copy.db.close();
-    throw error;
-  }
 }
 
 interface Barrier {
@@ -66,4 +62,4 @@ function inventory(store: WorkflowStore): Inventory {
   })();
 }
 
-export { copyForDrain, inventory };
+export { inventory, stageDrain };

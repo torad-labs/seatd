@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
+import { publishDrain } from "../adapters/host-files/drain.adapter.ts";
 import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
-import { copyForDrain, inventory } from "../adapters/sqlite/drain.sqlite.ts";
+import { inventory } from "../adapters/sqlite/drain.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { running } from "../run/_fixtures.ts";
 import { fail, fence, settle } from "../run/advance.machine.ts";
 import type { Graph } from "../run/graph.types.ts";
+import { copyForDrain } from "./drain.service.ts";
 
 function finishCleanup(graph: Graph): void {
   const [effect] = graph.effects;
@@ -68,4 +70,24 @@ test("missing application proof and unattended cases survive cleanup on the copy
   copy.update(run.id, finishCleanup);
   expect(inventory(copy).blockers.map((barrier) => barrier.kind)).toEqual(["running", "effect", "case"]);
   expect(source.read(run.id)).toEqual(run);
+});
+
+test("a failed staging attempt leaves no visible database and cannot overwrite a completed rehearsal", () => {
+  using dir = replayDirectory();
+  using source = new WorkflowStore(":memory:");
+  source.create(running("active"));
+  const destination = `${dir.path}/drain.sqlite`;
+  expect(() => copyForDrain(source, ":memory:")).toThrow("persistent");
+  expect(() => copyForDrain(source, "")).toThrow("persistent");
+  expect(() =>
+    publishDrain(destination, (path) => {
+      using copy = new WorkflowStore(path);
+      copy.create(running("partial"));
+      throw new Error("interruption");
+    }),
+  ).toThrow("interruption");
+  using ready = copyForDrain(source, destination);
+  expect(ready.scheduled()).toEqual(["active"]);
+  expect(() => copyForDrain(source, destination)).toThrow("EEXIST");
+  expect(() => ready.create(running("other"))).toThrow("drain existing runs");
 });
