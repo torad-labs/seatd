@@ -170,7 +170,10 @@ const SPEC_TABLE = {
   whoami: spec({}),
   doctor: spec({}),
   version: spec({}),
-  upgrade: spec({ valueFlags: ["--to"], switchFlags: ["--check", "--rollback"] }),
+  upgrade: spec({
+    valueFlags: ["--to"],
+    switchFlags: ["--check", "--rollback", "--abandon-legacy-workflows"],
+  }),
 };
 
 type CommandName = keyof typeof SPEC_TABLE;

@@ -172,6 +172,7 @@ async function targetOf(
 async function replaceBuild(input: {
   readonly installed: Installed;
   readonly target: string | undefined;
+  readonly shouldAbandonLegacyWorkflows: boolean;
   readonly context: UpgradeContext;
 }): Promise<Result<Placed, CliFailure>> {
   const { install, platform, disk } = input.installed;
@@ -187,6 +188,7 @@ async function replaceBuild(input: {
     staging: staging.value,
     env,
     disk,
+    ...(input.shouldAbandonLegacyWorkflows && { shouldAbandonLegacyWorkflows: true }),
     database: (stage?: "final") => databases.read(stage),
   };
   try {
@@ -208,10 +210,11 @@ async function replaceBuild(input: {
 
 /** Under the lock: settle what an earlier run left, or else move the install and report it. */
 async function changeLocked(
-  mode: UpgradeMode,
+  command: UpgradeCommand,
   installed: Installed,
   context: UpgradeContext,
 ): Promise<number> {
+  const { mode } = command;
   const { report, rootFlag } = context;
   const { env } = context.environment;
   const { folder } = installed.install;
@@ -234,7 +237,12 @@ async function changeLocked(
       err: [],
     });
   }
-  const changed = await replaceBuild({ installed, target: target.value, context });
+  const changed = await replaceBuild({
+    installed,
+    target: target.value,
+    shouldAbandonLegacyWorkflows: command.shouldAbandonLegacyWorkflows === true,
+    context,
+  });
   if (!changed.ok) {
     return reportFailure(report, { failure: changed.error });
   }
@@ -268,7 +276,7 @@ async function changeLocked(
 }
 
 /** Moves the install to the latest release, the one named, or back to its previous build, one run at a time. */
-async function changeCommand(mode: UpgradeMode, context: UpgradeContext): Promise<number> {
+async function changeCommand(command: UpgradeCommand, context: UpgradeContext): Promise<number> {
   const installed = installedOf(context.host ?? {});
   if (!installed.ok) {
     return reportFailure(context.report, { failure: installed.error });
@@ -278,22 +286,22 @@ async function changeCommand(mode: UpgradeMode, context: UpgradeContext): Promis
     return reportFailure(context.report, { failure: lock.error });
   }
   try {
-    return await changeLocked(mode, installed.value, context);
+    return await changeLocked(command, installed.value, context);
   } finally {
     lock.value.release();
   }
 }
 
 /**
- * `upgrade [--check | --to <version> | --rollback]`. It exits 0 when it replaced the build and every running daemon
- * unit runs it, or found nothing to do; and 4 when it refused, replacing nothing, or replaced the build but a daemon
- * unit did not restart onto it.
+ * `upgrade [--check | --to <version> | --rollback] [--abandon-legacy-workflows]`. It exits 0 when it replaced the
+ * build and every running daemon unit runs it, or found nothing to do; and 4 when it refused, replacing nothing, or
+ * replaced the build but a daemon unit did not restart onto it.
  */
 async function upgradeCommand(command: UpgradeCommand, context: UpgradeContext): Promise<number> {
   if (command.mode.kind === "check") {
     return await checkCommand(context);
   }
-  return await changeCommand(command.mode, context);
+  return await changeCommand(command, context);
 }
 
 export type { UpgradeHost };

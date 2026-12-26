@@ -9,7 +9,7 @@ import { Taps } from "../adapters/sqlite/taps.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { authenticate, type OwnerMatch } from "../control/authority.adapter.ts";
 import { serve } from "../control/socket.adapter.ts";
-import { requireFit } from "../control/workflow-frames.policy.ts";
+import { requireBoundServices, requireFit } from "../control/workflow-frames.policy.ts";
 import { programWakes } from "../run/program-wakes.service.ts";
 import { Attachments, linkCommand } from "./attachments.ts";
 import { endpoints } from "./endpoints.ts";
@@ -37,6 +37,7 @@ function selected(payload: JsonObject, id: string): Command {
   if (action === "batch" && isJsonObjectValue(payload.objective)) {
     const plan = verifyReactions(payload.plan, JSON.parse(JSON.stringify(payload.objective)));
     requireFit(plan);
+    requireBoundServices(plan);
     return { action, id, plan, batch: verifyBatch(plan, payload.batch) };
   }
   if (action === "project" && isJsonObjectValue(payload.projection)) {
@@ -68,6 +69,7 @@ function admission(id: string, payload: JsonObject): Command {
   }
   const plan = verifyReactions(payload.plan, JSON.parse(JSON.stringify(payload.objective)));
   requireFit(plan);
+  requireBoundServices(plan);
   return { action: "run", id, plan, subject: payload.subject };
 }
 function parseAwakeableOrKeyed(id: string, payload: JsonObject): Command | undefined {

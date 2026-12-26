@@ -1,4 +1,6 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
+
+const ISOLATED_WORKSPACE_MODE = 0o700;
 
 function splitRelative(raw: string): string[] | undefined {
   const parts: string[] = [];
@@ -86,6 +88,11 @@ function canonicalWorkspacePath(cwd: string): string {
   return resolveCanonical(cwd) ?? cwd;
 }
 
+function ensureDirectory(path: string): string {
+  mkdirSync(path, { recursive: true, mode: ISOLATED_WORKSPACE_MODE });
+  return canonicalWorkspacePath(path);
+}
+
 function hostHomeDir(): string {
   const home = process.env.HOME;
   if (home?.startsWith("/") && existsSync(home)) {
@@ -94,4 +101,4 @@ function hostHomeDir(): string {
   throw new Error("confinement_invalid_spec: HOME must be set to an existing absolute directory");
 }
 
-export { canonicalConfinedPath, canonicalWorkspacePath, hostHomeDir };
+export { canonicalConfinedPath, canonicalWorkspacePath, ensureDirectory, hostHomeDir };

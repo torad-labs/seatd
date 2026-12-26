@@ -5,10 +5,11 @@ import {
   fenceSupersededEpoch,
   retireClusterCapabilities,
 } from "../run/cluster-lifecycle.service.ts";
-import { type ClusterRuntimeContext, canonicalWorkspace } from "../run/cluster-service.service.ts";
+import type { ClusterRuntimeContext } from "../run/cluster-service.service.ts";
 import { LEASE_RENEW_INTERVAL_MS, verifyAndRenewLease } from "../run/lease-fence.adapter.ts";
 import { resetQuarantinedLease } from "../run/lease-reset.adapter.ts";
 import type { ServicePool } from "../run/service-pool.service.ts";
+import { canonicalWorkspace } from "../run/workspace-target.service.ts";
 import { guardedJournal, isReadyToRetire, settleSingle } from "./endpoint-single.ts";
 import type { Command } from "./programs.ts";
 
@@ -83,7 +84,7 @@ function isCleanDisposition(ctx: SettlementContext, row: Lifetime): boolean {
     return false;
   }
   const { cut } = ctx.journal.read(row.run);
-  return cut.disposition === "success" || cut.disposition === "graduated";
+  return cut.disposition === "success" || cut.disposition === "graduated" || cut.disposition === "failure";
 }
 
 function currentRow(ctx: SettlementContext, run: string): Lifetime {
@@ -128,7 +129,7 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
     }
     await retireClusterCapabilities(clusterCtx, latest, { isClean });
   } else {
-    finalizerError = await settleSingle(ctx, latest, { deadline, signal: ctx.host.signal });
+    finalizerError = await settleSingle(ctx, latest, { deadline, signal: ctx.host.signal, isClean });
   }
   const finalRow = currentRow(ctx, run);
   ctx.rows.save({

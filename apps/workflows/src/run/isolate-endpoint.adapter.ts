@@ -1,7 +1,7 @@
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { Endpoint, Fields } from "@seatd/workflow/reactions";
-import { hostHomeDir } from "../adapters/host-files/confined-path.adapter.ts";
+import { canonicalWorkspacePath, hostHomeDir } from "../adapters/host-files/confined-path.adapter.ts";
 import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
 import { startConfinedOs } from "./confined-os.adapter.ts";
 import type { IsolateLive } from "./lifetime.types.ts";
@@ -65,6 +65,8 @@ interface IsolateCheckerOptions {
   readonly live: IsolateLive;
   readonly deadline: number;
   readonly signal: AbortSignal;
+  /** Per-run isolated workspace path when `endpoint.template.workspace === "isolated"`. */
+  readonly isolatedWorkspace?: string;
 }
 
 function parseJsonArtifactFields(artifact: { readonly kind: string; readonly content: string }): {
@@ -123,6 +125,23 @@ function deniedPathsFor(root: string, endpoint: Endpoint): readonly string[] {
   return [root];
 }
 
+function resolveLaunchWorkspace(
+  endpoint: Endpoint,
+  isolatedWorkspace: string | undefined,
+): { readonly workspace: string } {
+  if (isolatedWorkspace === undefined) {
+    return { workspace: endpoint.template.cwd };
+  }
+  const baseCwd = canonicalWorkspacePath(endpoint.template.cwd);
+  const argvReferencesBase = endpoint.template.argv
+    .slice(1)
+    .some((arg) => arg.startsWith(`${baseCwd}/`) || arg.startsWith(`${endpoint.template.cwd}/`));
+  if (argvReferencesBase) {
+    return { workspace: endpoint.template.cwd };
+  }
+  return { workspace: isolatedWorkspace };
+}
+
 async function runIsolatedRequest(
   options: IsolateCheckerOptions,
   receipts: Map<string, Receipt>,
@@ -146,6 +165,7 @@ async function runIsolatedRequest(
   const grantKey = digest([live.launchKey, String(live.epoch), opId]).slice(0, GRANT_KEY_LENGTH);
   trackGrantKey(live.launchKey, live.epoch, grantKey);
   const hostHome = hostHomeDir();
+  const launchDir = resolveLaunchWorkspace(endpoint, options.isolatedWorkspace);
   const session = await startConfinedOs(broker, {
     binding: {
       run: request.run,
@@ -158,7 +178,7 @@ async function runIsolatedRequest(
     },
     launch: {
       argv: endpoint.template.argv,
-      workspace: endpoint.template.cwd,
+      ...launchDir,
       deniedPaths: deniedPathsFor(root, endpoint),
       homeDir: hostHome,
       timeoutMs: Math.max(1, deadline - Date.now()),

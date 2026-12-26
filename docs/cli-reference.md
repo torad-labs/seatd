@@ -2383,12 +2383,14 @@ running now offers, which differs from `result.capabilities` while an older daem
 ### upgrade
 
 ```
-seatd upgrade [--check | --to <version> | --rollback]
+seatd upgrade [--check | --to <version> | --rollback] [--abandon-legacy-workflows]
 ```
 
 Moves the installed seatd to a newer published release while seats keep running. With no flag it installs the latest
 release; `--to v0.2.0` installs that version, older or newer; `--rollback` puts back the build the last upgrade or
-rollback replaced. `--check` only says whether a newer release exists, exit 0:
+rollback replaced. `--abandon-legacy-workflows` overrides only the refusal for active legacy v1 workflows or an
+unreadable `workflows.sqlite` (leaving those legacy v1 runs unable to resume in place); it never bypasses `seatd.db`
+schema downgrade checks (`DATABASE_NEWER`). `--check` only says whether a newer release exists, exit 0:
 
 ```json
 {"ok":true,"command":"upgrade","result":{"current":"0.1.0","latest":"0.2.0","newer":true,"recovered":null}}

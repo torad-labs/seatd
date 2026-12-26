@@ -96,7 +96,7 @@ Wrapping the composed source in `fragment("outer", shipping)` adds another prefi
 - Use distinct instance names. Siblings `input` and `input.fast` overlap; compose the inner part first or choose unrelated names.
 - One reducer and one controller can share an event. Two controllers for `scanned` conflict even with different prefixes. Put the decision in one controller. The same one-owner rule applies to reducers.
 - Use distinct reducer and controller IDs. Keep fully qualified names within 128 characters, starting with a letter and using letters, digits, dots, underscores or hyphens.
-- If parts declare endpoints they must agree. Composition cannot combine different executables into a single endpoint. Keep deployment choices in the independent objective.
+- Fragments may contribute distinct named capabilities in a multi-capability program (`caps`); they are merged automatically while conflicting definitions for the same capability ID or a single-endpoint disagreement are rejected. Keep deployment choices in the independent objective.
 
 Compare the shipped [lamp definition](https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/lamp.ts), [direct entry](https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/direct.ts), [wrapped entry](https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/wrapped.ts) and [nested entry](https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/nested.ts). A dark lamp fails the direct and nested hosts but passes the recording wrapper.
 

@@ -8,9 +8,9 @@ import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { fenceSupersededEpoch } from "../run/cluster-lifecycle.service.ts";
-import { canonicalEnvironmentId, canonicalWorkspace } from "../run/cluster-service.service.ts";
 import { isFinalizerSuccessOutcome } from "../run/finalizer-drain.service.ts";
 import { isolateChecker, revokeIsolateScope } from "../run/isolate-endpoint.adapter.ts";
+import { canonicalEnvironmentId, canonicalWorkspace } from "../run/workspace-target.service.ts";
 
 const TIMEOUT_MS = 60_000;
 const CHECKER_DEADLINE_MS = 5000;
