@@ -1,5 +1,9 @@
 # Workflow SDK
 
+[Programming handbook](../wiki/Programming.md) · [Offline HTML](handbook.html) (download the raw file and open locally)
+
+Maintainers: edit the chapters in `wiki/`, then run `sh docs/render-handbook.sh` from the repository root with the pinned Bun. Pass a new directory as an argument to also stage the Wiki pages with extensionless links. Compare that export with any existing Wiki before publishing; the script does not publish.
+
 ## Subscription programs
 
 The workflow client accepts version 2 subscriptions with an independent JSON objective.

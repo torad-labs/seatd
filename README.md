@@ -265,6 +265,7 @@ integrations include observation and rollback. Neither changes an existing proje
 
 The [wiki](wiki/Home.md) has task-oriented pages:
 
+- [Programming handbook](wiki/Programming.md) · [Offline HTML](docs/handbook.html) (download the raw file and open locally)
 - [Quickstart](wiki/Quickstart.md): Linux and macOS, start to finish
 - [Migration from tmux](wiki/Migration-from-tmux.md): the tmux → seatd command map
 - [CLI cheat sheet](wiki/CLI-Cheat-Sheet.md): the commands and keys you'll use most

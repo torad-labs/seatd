@@ -1,5 +1,7 @@
 # seatd
 
+[Programming handbook](Programming.md) · [Offline HTML](https://github.com/torad-labs/seatd/blob/main/docs/handbook.html) (download the raw file and open locally)
+
 **seatd is a session daemon for long-lived terminal programs, built for fleets of AI coding agents.** Think of it as
 tmux with an API: each program runs as a *seat*, normally in its own PTY with a live model of its screen, and one
 Unix socket lets people and programs start, stop, type into, read, watch and attach to seats.
