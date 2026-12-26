@@ -771,8 +771,10 @@ and [`sgconfig.yml`](sgconfig.yml) for the exact rules.
   isn't required. Use your host's CI completion notice. If none is available,
   run `bun run land:ci <PR-URL>` in the background from that checkout
   (GitHub.com, `gh` with `event listen`). It reads current checks on attach,
-  reconnect and events, and exits when both platform checks pass for the
-  same head. It reports a changed head, conflict, failed CI job or lost
+  reconnect and events. It reads CI jobs directly, not the combined PR
+  status, so a late status update need not wait for another workflow to
+  finish. It requires both platform checks in one run for the
+  same head, current main and proposed merge commit. It reports a changed head, conflict, failed CI job or lost
   stream instead of treating missing checks as success. When it has to wait,
   it makes a GitHub event subscription and deletes it on the way out, also
   when stopped by a signal; one that was already there for the same PR and

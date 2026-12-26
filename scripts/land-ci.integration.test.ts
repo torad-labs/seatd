@@ -12,14 +12,17 @@ const linux = {
   conclusion: "SUCCESS",
 };
 const mac: typeof linux = { ...linux, name: "Check (macos-latest)" };
-const packaging = { workflowName: "Packaged", name: "Intel", status: "IN_PROGRESS" };
+const packaging = { workflowName: "Packaged", name: "Intel", status: "IN_PROGRESS", conclusion: undefined };
 
 // A real child with an open stream even after the last check. No timeout or subsequent
 // event to free a reader that waits for EOF. Only the GitHub boundary is substituted.
 const github = `#!/bin/sh
 set -eu
 case "$1 $2" in
-  "pr view") cat current ;;
+  "api repos/example/project/pulls/543") cat pull ;;
+  "api repos/example/project/actions/workflows/ci.yml/runs?"*) cat runs ;;
+  "api repos/example/project/actions/runs/123/jobs?"*) cat current ;;
+  "api repos/example/project/commits/main") cat main ;;
   "api --include")
     if test -f signal-create; then kill -s "$(cat signal-create)" "$PPID"; fi
     if test -f limit; then
@@ -43,7 +46,9 @@ case "$1 $2" in
       read -r unused <>hold
     fi
     if ! test -f next; then exit 0; fi
+    if test -f changed; then mv changed pull; fi
     mv next current
+    mv finished runs
     if test -f attach; then
       echo 'Stream attached' >&2
     else
@@ -55,9 +60,22 @@ case "$1 $2" in
 esac
 `;
 
+function jobList(checks: readonly (typeof linux | typeof packaging)[]): string {
+  const jobs = checks
+    .filter((check) => check.workflowName === "CI")
+    .map((check) => ({
+      name: check.name,
+      status: check.status.toLowerCase(),
+      conclusion: check.conclusion?.toLowerCase() ?? null,
+    }));
+  return JSON.stringify({ jobs, count: jobs.length });
+}
+
 interface Scenario {
-  readonly checks: readonly unknown[];
-  readonly later?: readonly unknown[];
+  readonly title?: string;
+  readonly main?: string;
+  readonly checks: readonly (typeof linux | typeof packaging)[];
+  readonly later?: readonly (typeof linux | typeof packaging)[];
   readonly isAttach?: boolean;
   readonly hasChanged?: boolean;
   /** Another session already listens to the same PR and events. */
@@ -74,17 +92,31 @@ async function observe(
     await setUp(["chmod", "+x", "bin/gh"], { cwd });
     await commitOnMain(cwd);
     const sha = (await setUpGit(cwd, "rev-parse", "HEAD")).trim();
-    const pr = { headRefOid: sha, baseRefName: "main", state: "OPEN", mergeable: "MERGEABLE" };
-    await Bun.write(`${cwd}/current`, JSON.stringify({ ...pr, statusCheckRollup: scenario.checks }));
+    const pr = {
+      head: { sha },
+      base: { ref: "main", sha: "base" },
+      state: "open",
+      mergeable: true,
+      mergeSha: "merge",
+    };
+    await Bun.write(`${cwd}/pull`, JSON.stringify(pr));
+    const workflow = {
+      id: 123,
+      headSha: sha,
+      displayTitle: scenario.title ?? "CI #543 base merge",
+      status: "completed",
+      conclusion: "success",
+    };
+    const pending = { ...workflow, status: "in_progress", conclusion: null };
+    await Bun.write(`${cwd}/runs`, JSON.stringify({ runs: [pending] }));
+    await Bun.write(`${cwd}/finished`, JSON.stringify({ runs: [workflow] }));
+    await Bun.write(`${cwd}/main`, JSON.stringify({ sha: scenario.main ?? "base" }));
+    await Bun.write(`${cwd}/current`, jobList(scenario.checks));
     if (scenario.later) {
-      let headRefOid = sha;
+      await Bun.write(`${cwd}/next`, jobList(scenario.later));
       if (scenario.hasChanged === true) {
-        headRefOid = "another-head";
+        await Bun.write(`${cwd}/changed`, JSON.stringify({ ...pr, head: { sha: "another-head" } }));
       }
-      await Bun.write(
-        `${cwd}/next`,
-        JSON.stringify({ ...pr, headRefOid, statusCheckRollup: scenario.later }),
-      );
     }
     if (scenario.isAttach === true) {
       await Bun.write(`${cwd}/attach`, "yes");
@@ -177,4 +209,13 @@ test("at the subscription limit the error says no subscription was made and CI w
   expect(waiting.stderr).toContain("Subscription limit exceeded");
   const green = await observe({ checks: [linux, mac], isAtLimit: true });
   expect(green.exit, green.stderr).toBe(0);
+});
+
+test("two passing jobs from another PR, base or merge do not prove this candidate", async () => {
+  for (const title of ["CI #544 base merge", "CI #543 old merge", "CI #543 base old"]) {
+    const result = await observe({ checks: [linux, mac], title });
+    expect(result.exit).not.toBe(0);
+  }
+  const moved = await observe({ checks: [linux, mac], main: "new" });
+  expect(moved.stderr).toContain("stale CI evidence");
 });

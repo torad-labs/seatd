@@ -1,4 +1,6 @@
 name: CI
+# Bind the CI receipt to the PR, base and synthetic merge. Actions reports the head separately.
+run-name: "CI #${{ github.event.pull_request.number || github.ref_name }} ${{ github.event.pull_request.base.sha }} ${{ github.sha }}"
 
 on:
   push:

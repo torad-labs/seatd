@@ -9,21 +9,29 @@ const EVENTS = ["check_suite.status.changed", "head.changed", "state.changed", "
 );
 const CREATED = /^HTTP\/\S+ 201 /u;
 const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+const PULL_FIELDS = "{state,head:.head|{sha},base:.base|{sha,ref},mergeable,mergeSha:.merge_commit_sha}";
 const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*$/u;
 
-interface Check {
-  readonly workflowName?: string;
-  readonly name?: string;
-  readonly status?: string;
-  readonly conclusion?: string;
+interface Pull {
+  readonly state: string;
+  readonly head: { readonly sha: string };
+  readonly base: { readonly ref: string; readonly sha: string };
+  readonly mergeable: boolean | null;
+  readonly mergeSha: string | null;
 }
 
-interface Pull {
-  readonly headRefOid: string;
-  readonly baseRefName: string;
-  readonly state: string;
-  readonly mergeable: string;
-  readonly statusCheckRollup: readonly Check[];
+interface WorkflowRun {
+  readonly id: number;
+  readonly displayTitle: string;
+  readonly headSha: string;
+  readonly status: string;
+  readonly conclusion: string | null;
+}
+
+interface Job {
+  readonly name: string;
+  readonly status: string;
+  readonly conclusion: string | null;
 }
 
 function read(command: string[]): string {
@@ -38,34 +46,77 @@ function head(): string {
   return read(["git", "rev-parse", "--verify", "HEAD"]);
 }
 
-function platformsPassed(url: string, sha: string): boolean {
-  const fields = "headRefOid,baseRefName,state,mergeable,statusCheckRollup";
-  const pr: Pull = JSON.parse(read(["gh", "pr", "view", url, "--json", fields]));
-  if (pr.headRefOid !== sha || head() !== sha) {
-    throw new Error(`Stale candidate: expected ${sha}, PR has ${pr.headRefOid}. Recheck the new head.`);
-  }
-  if (pr.state !== "OPEN" || pr.baseRefName !== "main" || pr.mergeable === "CONFLICTING") {
-    throw new Error(
-      `PR is not open against main without conflicts: ${pr.state} ${pr.baseRefName} ${pr.mergeable}`,
-    );
-  }
-  const checks = (pr.statusCheckRollup ?? []).filter((check) => check.workflowName === "CI");
-  for (const check of checks) {
+function api<T>(path: string, fields: string): T {
+  return JSON.parse(read(["gh", "api", path, "--hostname", "github.com", "--jq", fields]));
+}
+
+function bothPassed(run: WorkflowRun, jobs: Job[], sha: string): boolean {
+  for (const job of jobs) {
     if (
-      check.status === "COMPLETED" &&
-      check.conclusion !== "SUCCESS" &&
-      (check.conclusion !== "SKIPPED" || PLATFORMS.includes(check.name ?? ""))
+      job.status === "completed" &&
+      job.conclusion !== "success" &&
+      (job.conclusion !== "skipped" || PLATFORMS.includes(job.name))
     ) {
-      throw new Error(`${check.name}: ${check.conclusion} on ${sha}`);
+      throw new Error(`${job.name}: ${job.conclusion?.toUpperCase()} on ${sha}`);
     }
   }
-  return PLATFORMS.every((name) => {
-    const matches = checks.filter((check) => check.name === name);
-    return (
-      matches.length > 0 &&
-      matches.every((check) => check.status === "COMPLETED" && check.conclusion === "SUCCESS")
-    );
+  const passed = PLATFORMS.every((name) => {
+    const matches = jobs.filter((job) => job.name === name);
+    return matches.length === 1 && matches[0]?.status === "completed" && matches[0].conclusion === "success";
   });
+  if (run.status === "completed" && (run.conclusion !== "success" || !passed)) {
+    throw new Error(`CI run ${run.id} ended without two passing platform checks on ${sha}`);
+  }
+  return passed;
+}
+
+// The PR rollup can lag a suite completion. Read the workflow and its jobs directly on that
+// notification, without waiting for an unrelated workflow to finish and send another event.
+function platformsPassed(url: string, sha: string): boolean {
+  const [, , , owner, repo, , number] = url.split("/");
+  const root = `repos/${owner}/${repo}`;
+  const pr = api<Pull>(`${root}/pulls/${number}`, PULL_FIELDS);
+  if (pr.head.sha !== sha || head() !== sha) {
+    throw new Error(`Stale candidate: expected ${sha}, PR has ${pr.head.sha}. Recheck the new head.`);
+  }
+  if (pr.state !== "open" || pr.base.ref !== "main" || pr.mergeable === false) {
+    throw new Error(
+      `PR is not open against main without conflicts: ${pr.state} ${pr.base.ref} ${pr.mergeable}`,
+    );
+  }
+  const { runs } = api<{ runs: WorkflowRun[] }>(
+    `${root}/actions/workflows/ci.yml/runs?event=pull_request&head_sha=${sha}`,
+    "{runs:[.workflow_runs[] | {id,headSha:.head_sha,displayTitle:.display_title,status,conclusion}]}",
+  );
+  const prefix = `CI #${number} `;
+  const run = runs.find(
+    (candidate) => candidate.headSha === sha && candidate.displayTitle.startsWith(prefix),
+  );
+  if (run === undefined) {
+    return false;
+  }
+  const { jobs, count } = api<{ jobs: Job[]; count: number }>(
+    `${root}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`,
+    "{count:.total_count,jobs:[.jobs[] | {name,status,conclusion}]}",
+  );
+  if (!bothPassed(run, jobs, sha)) {
+    return false;
+  }
+  const current = api<Pull>(`${root}/pulls/${number}`, PULL_FIELDS);
+  const main = api<{ sha: string }>(`${root}/commits/main`, "{sha}");
+  if (
+    count !== jobs.length ||
+    current.head.sha !== sha ||
+    current.state !== "open" ||
+    current.base.ref !== "main" ||
+    main.sha !== current.base.sha ||
+    current.mergeable !== true ||
+    run.displayTitle !== `${prefix}${main.sha} ${current.mergeSha}` ||
+    head() !== sha
+  ) {
+    throw new Error(`Incomplete or stale CI evidence for ${sha}. Check the current base and merge commit.`);
+  }
+  return true;
 }
 
 interface Subscription {
