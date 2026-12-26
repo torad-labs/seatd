@@ -29,6 +29,10 @@ class FakeProgram implements AgyProgram {
     return this.end.promise;
   }
 
+  isOver(): boolean {
+    return Bun.peek.status(this.end.promise) !== "pending";
+  }
+
   write(record: JsonRecord): void {
     this.onLine(JSON.stringify(record));
   }

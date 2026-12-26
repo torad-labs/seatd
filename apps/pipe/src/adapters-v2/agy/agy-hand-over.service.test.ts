@@ -5,6 +5,7 @@ import {
   COMMAND_STEP,
   ends,
   handedOver,
+  LATER_REPLY_STEP,
   NEON,
   programAt,
   QUIET,
@@ -16,12 +17,14 @@ import {
   COMMAND,
   DONE,
   givenTo,
+  goingOnBesideCommand,
   leftInBackground,
   leftRunning,
   over,
   planner,
   REPLY_STEP,
   settled,
+  text,
 } from "./_agy-pipe-records.ts";
 import { AgyWorld, ROOT } from "./_agy-pipe-world.ts";
 import { WORD_CAME } from "./agy-hand-over-words.policy.ts";
@@ -85,10 +88,48 @@ test("the new agy is told what still runs, since agy itself says that all of it 
 test("the settings agy already runs under leave the conversation where it is", async () => {
   const { agy, held } = await leftRunning();
   agy.pipe.configure({});
+  await agy.look(QUIET);
+  await agy.say(over(COMMAND_STEP));
+  expect(agy.programs).toHaveLength(1);
+  expect(held.reply).toEqual({ decision: "" });
+});
+
+test("a reply is streamed as it is written while a command runs, and the command goes on", async () => {
+  const { agy } = await leftRunning();
+  const turn = agy.pipe.send({ text: "tell me a story" });
+  await settled();
+  expect(programAt(agy, 1)).toMatchObject({ conversation: ROOT, said: ["tell me a story"] });
+  await agy.say(text(LATER_REPLY_STEP, "Once "));
+  expect(agy.said()).toBe("Started.Once ");
+  await agy.say(text(LATER_REPLY_STEP, "upon a time"));
+  expect(agy.said()).toBe("Started.Once upon a time");
+  await agy.say(DONE);
+  expect((await turn).kind).toBe("done");
+  expect(programAt(agy, 0)).toMatchObject({ isInterrupted: false, isKilled: false });
+});
+
+test("a message sent in a turn that left a command running is answered where the reply is streamed", async () => {
+  const { agy, turn } = await goingOnBesideCommand();
+  const steered = agy.pipe.send({ text: "do the docs first" });
+  // What the old one is in the middle of is over by its next model call, and it makes no other.
+  expect((await agy.hook("PreInvocation")).reply).toEqual({ terminationBehavior: "terminate" });
+  await agy.hook("Stop");
+  await settled();
+  expect(programAt(agy, 1).said).toEqual(["do the docs first"]);
+  await agy.say(text(LATER_REPLY_STEP, "The docs "));
+  expect(agy.said()).toBe("The docs ");
+  await agy.say(DONE);
+  expect([(await turn).kind, (await steered).kind]).toEqual(["done", "done"]);
+  expect(programAt(agy, 0)).toMatchObject({ isInterrupted: false, isKilled: false });
+});
+
+test("once the command is over, the next messages stay with the agy that has the conversation", async () => {
+  const agy = await handedOver("and now?");
+  await agy.say(DONE);
   agy.give("go on");
   await settled();
-  expect(agy.programs).toHaveLength(1);
-  expect(held.reply?.decision).toBe("continue");
+  expect(agy.programs).toHaveLength(2);
+  expect(programAt(agy, 1).said).toEqual(["and now?", "go on"]);
 });
 
 test("a model chosen in the middle of a turn holds once that turn leaves its command running", async () => {

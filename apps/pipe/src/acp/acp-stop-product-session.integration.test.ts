@@ -8,6 +8,7 @@ import {
   answer,
   closeSession,
   control,
+  endsTurn,
   held,
   heldPromptsOf,
   inSession,
@@ -160,7 +161,9 @@ test("after a Stop that did not end its command, permissions, a failure's and an
 
     // A command that fails by itself is told as failed, and one that ends well as completed, each once.
     await endsByItself(session, failing);
+    await endsTurn(session, "The build failed.");
     await endsByItself(session, ending);
+    await endsTurn(session, "The other one is done.");
     await turn(session, "What is left?");
     expect([toldOf(session, failing.row), toldOf(session, ending.row)]).toEqual([["failed"], ["completed"]]);
 

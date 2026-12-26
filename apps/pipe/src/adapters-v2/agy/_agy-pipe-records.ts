@@ -86,6 +86,22 @@ async function leftRunning(log?: (line: string) => void): Promise<{
   return { agy, held, answer: await turn };
 }
 
+/** A turn that left a command running in the background and goes on. */
+async function goingOnBesideCommand(): Promise<{
+  readonly agy: AgyWorld;
+  readonly turn: Promise<AgyAnswer>;
+}> {
+  const agy = new AgyWorld();
+  await agy.pipe.open(undefined);
+  const turn = agy.pipe.send({ text: "start the server, then run the tests" });
+  await agy.hook("PreInvocation");
+  await agy.hook("PreToolUse", { call: COMMAND, step: 2 });
+  agy.pipe.decide("call-1", { kind: "allow" });
+  agy.unread.push(leftInBackground(2, "task-2"));
+  await agy.pipe.deps.readTranscript();
+  return { agy, turn };
+}
+
 /** What every process was given, in order. */
 const givenTo = (agy: AgyWorld): readonly string[] => agy.programs.flatMap((program) => program.said);
 
@@ -98,6 +114,7 @@ export {
   COMPACTED,
   DONE,
   givenTo,
+  goingOnBesideCommand,
   leftInBackground,
   leftRunning,
   over,

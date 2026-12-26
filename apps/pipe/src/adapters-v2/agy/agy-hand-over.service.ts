@@ -24,6 +24,10 @@ import type { AgyWord } from "./agy-words.policy.ts";
  * as it starts, and what it left running would end with it. So a process with work left when one changes is parked: it
  * stays, waiting in its `Stop` hook, and another takes the conversation up.
  *
+ * A process with a command left running is parked for the next message too, since its pipe tells nothing of the reply
+ * while that command runs (`AgyBackground.isPipeHeldBack`). The next process streams it as it is written. One that also
+ * runs a subagent keeps the conversation, since only it can speak to that subagent or end it.
+ *
  * What ends in a parked process leaves its word in the conversation's folder, where the newest process reads it before
  * its next model call (agy 1.6.4). That folder is looked in for as long as a process is parked, and `agy` is woken for
  * a word only once it lies there.
@@ -60,9 +64,13 @@ class AgyHandOver {
     this.isLooking = false;
   }
 
-  /** Whether a message waits that is for the next process: the running one started under other settings. */
+  /** Whether a message waits that is for the next process: this one has old settings, or could not stream the reply. */
   isNextAwaited(): boolean {
-    return this.options.runner.isOutdated() && this.options.intake.messages.length > 0;
+    const { runner, intake } = this.options;
+    const isWritten = intake.messages.some(({ text }) => text !== PERSON_ACTED);
+    return (
+      (intake.messages.length > 0 && runner.isOutdated()) || (isWritten && this.current.isPipeHeldBack())
+    );
   }
 
   /** The settings changed. An `agy` that only waits on background work leaves the conversation now. */
@@ -72,14 +80,21 @@ class AgyHandOver {
     }
   }
 
-  /** Gives `agy` a message: over the pipe when it waits for one there, and before its next model call otherwise. */
+  /**
+   * Gives `agy` a message: over the pipe when it waits for one there, to the next process when this one could not
+   * stream the reply, and before its next model call otherwise.
+   */
   give(message: AgyMessage): void {
     const { turn, intake } = this.options;
     if (turn.phase === "idle") {
       turn.follow(turn.say(message));
     } else {
       intake.messages.push(message);
-      this.current.goOn(GOES_ON);
+      if (this.current.isHolding() && this.isNextAwaited()) {
+        this.park();
+      } else {
+        this.current.goOn(GOES_ON);
+      }
     }
   }
 
@@ -89,17 +104,21 @@ class AgyHandOver {
     this.give({ text: PERSON_ACTED });
   }
 
-  /** `agy` would stop with work left: it waits in that hook, and leaves the conversation if its settings are old. */
+  /** `agy` would stop with work left: it waits in that hook, and leaves the conversation when the next is to have it. */
   hold(run: AgyHookRun): void {
     const { current } = this;
-    if (this.options.runner.isOutdated()) {
+    if (this.options.runner.isOutdated() || this.isNextAwaited()) {
       this.park();
     }
     current.hold(run);
   }
 
+  /** A process that has ended is not parked: its loss is about to be told, and what waits goes in the next connection. */
   park(): void {
     const { runner, turn, intake } = this.options;
+    if (runner.program?.isOver() === true) {
+      return;
+    }
     const background = this.current;
     const program = runner.leave();
     if (program === undefined) {

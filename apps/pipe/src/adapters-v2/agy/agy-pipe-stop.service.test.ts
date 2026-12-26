@@ -1,5 +1,14 @@
 import { expect, test } from "bun:test";
-import { CHILD, COMMAND, DONE, givenTo, leftRunning, over, settled } from "./_agy-pipe-records.ts";
+import {
+  CHILD,
+  COMMAND,
+  DONE,
+  givenTo,
+  goingOnBesideCommand,
+  leftRunning,
+  over,
+  settled,
+} from "./_agy-pipe-records.ts";
 import { AgyWorld, ROOT } from "./_agy-pipe-world.ts";
 
 /* A stop of `agy`'s turn, or of one subagent, and what is sent around it (`agy-pipe.service.ts`). */
@@ -19,9 +28,7 @@ test("a stop ends the process, and the next message takes the conversation up ag
 });
 
 test("a stop leaves a background command running", async () => {
-  const { agy } = await leftRunning();
-  const turn = agy.pipe.send({ text: "now run the tests" });
-  await agy.hook("PreInvocation");
+  const { agy, turn } = await goingOnBesideCommand();
   const waiting = await agy.hook("PreToolUse", { call: { ...COMMAND, id: "call-2" }, step: 6 });
   await agy.pipe.stop();
   expect((await turn).kind).toBe("stopped");

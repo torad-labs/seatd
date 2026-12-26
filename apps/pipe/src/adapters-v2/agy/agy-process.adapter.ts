@@ -34,6 +34,16 @@ interface AgyProcess extends AgyProgram {
   endSignal(): NodeJS.Signals | number | null;
 }
 
+function hasEnded(proc: Pick<Bun.Subprocess, "exitCode" | "signalCode">): boolean {
+  return proc.exitCode !== null || proc.signalCode !== null;
+}
+
+/** The end of the process, once what it wrote is read or has had its time. */
+async function endOf(proc: Pick<Bun.Subprocess, "exited">, read: Promise<unknown>): Promise<void> {
+  await proc.exited;
+  await Promise.race([read, Bun.sleep(EXIT_DRAIN_GRACE_MS)]);
+}
+
 /** Asks the process to end with `signal`, and kills it when it outstays its grace. */
 function endProcess(proc: Pick<Bun.Subprocess, "kill" | "exited">, signal: "SIGINT" | "SIGTERM"): void {
   proc.kill(signal);
@@ -84,8 +94,9 @@ function startAgyProcess(
     options.onWords(`agy closed its input: ${describeError(error)}`);
   return {
     id,
+    isOver: (): boolean => hasEnded(proc),
     say: (text: string): boolean => {
-      if (proc.exitCode !== null || proc.signalCode !== null) {
+      if (hasEnded(proc)) {
         return false;
       }
       try {
@@ -105,9 +116,7 @@ function startAgyProcess(
     },
     kill: (): void => proc.kill("SIGKILL"),
     endSignal: (): NodeJS.Signals | number | null => proc.signalCode,
-    exited: proc.exited.then(async (): Promise<void> => {
-      await Promise.race([read, Bun.sleep(EXIT_DRAIN_GRACE_MS)]);
-    }),
+    exited: endOf(proc, read),
   };
 }
 

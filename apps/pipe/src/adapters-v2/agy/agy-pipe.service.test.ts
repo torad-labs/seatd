@@ -77,8 +77,9 @@ test("a turn ends while its background command runs, and the next message goes i
   expect(answer.kind).toBe("done");
   expect(held.reply).toBeUndefined();
   agy.give("what is 2+2?");
-  expect(held.reply?.decision).toBe("continue");
-  expect((await agy.hook("PreInvocation")).reply).toEqual({ injectSteps: [{ userMessage: "what is 2+2?" }] });
+  await settled();
+  expect(agy.programs[1]?.said).toEqual(["what is 2+2?"]);
+  expect(agy.programs[0]?.isInterrupted).toBe(false);
 });
 
 test("the instructions are given once, and again after a compaction, never as the person's words", async () => {

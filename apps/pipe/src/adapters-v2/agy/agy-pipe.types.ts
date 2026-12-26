@@ -50,6 +50,8 @@ interface AgyProgram {
   /** Ends it as it stands: it writes nothing more, and ends nothing it runs. */
   kill(): void;
   readonly exited: Promise<void>;
+  /** Whether it has ended, which `exited` tells only once all it wrote is read. */
+  isOver(): boolean;
 }
 
 type AgyAnswer =
