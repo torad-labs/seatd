@@ -209,11 +209,11 @@ function launchDarwinConfined(binary: string, spec: ConfinementLaunchSpec): Conf
     brokerPair = createDarwinBrokerPair();
   }
   const hasOwnProcessGroup = existsSync(DARWIN_PERL);
-  const rawCmd = [binary, "-p", profile, ...spec.argv];
-  let launchCmd = rawCmd;
+  let innerCmd: readonly string[] = spec.argv;
   if (hasOwnProcessGroup) {
-    launchCmd = [DARWIN_PERL, "-e", SETPGID_EXEC, "--", ...rawCmd];
+    innerCmd = [DARWIN_PERL, "-e", SETPGID_EXEC, "--", ...spec.argv];
   }
+  const launchCmd = [binary, "-p", profile, ...innerCmd];
   let child: Bun.Subprocess<"ignore", "pipe", "pipe">;
   try {
     child = spawnSandbox(launchCmd, {

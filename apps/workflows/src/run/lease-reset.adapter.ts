@@ -74,26 +74,39 @@ async function resetQuarantinedLease(root: string, environmentId: string, limit?
       if (!(inspected.ok && Array.isArray(inspected.value.environments))) {
         return false;
       }
-      let fence: number | undefined;
+      let binding:
+        | { readonly leaseId: string; readonly generation: string; readonly fence: number }
+        | undefined;
       for (const entry of inspected.value.environments) {
         if (
           isJsonObjectValue(entry) &&
           entry.environmentId === environmentId &&
           entry.state === "quarantined" &&
+          typeof entry.leaseId === "string" &&
+          typeof entry.generation === "string" &&
           typeof entry.fence === "number"
         ) {
-          ({ fence } = entry);
+          binding = { leaseId: entry.leaseId, generation: entry.generation, fence: entry.fence };
           break;
         }
       }
-      if (fence === undefined) {
+      if (binding === undefined) {
         return false;
       }
       const resetReply = await client.call(ATTEMPT_LEASES_VERB, {
-        args: { action: "reset", environmentId, fence },
+        args: {
+          action: "reset",
+          environmentId,
+          leaseId: binding.leaseId,
+          generation: binding.generation,
+          fence: binding.fence,
+        },
         read: readAttemptLeaseReply,
       });
-      return resetReply.ok;
+      if (!resetReply.ok) {
+        throw new Error(`Daemon refused attempt-lease reset for ${environmentId}: ${resetReply.error.kind}`);
+      }
+      return true;
     },
     limit,
   );

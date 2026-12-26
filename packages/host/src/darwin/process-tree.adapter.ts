@@ -60,17 +60,31 @@ interface DarwinProcessTracker {
   stop(): void;
 }
 
+function isPidAlive(pid: number): boolean {
+  const probe = Bun.spawnSync(["/bin/kill", "-0", String(pid)], {
+    stdin: "ignore",
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  return probe.exitCode === 0;
+}
+
 /**
- * Tracks all descendants and process-group members while `rootPid` is alive so that
- * background children (including those reparented to PID 1 or moved to a new session)
- * are terminated reliably on exit or kill.
+ * Tracks live descendants and process-group members while `rootPid` is alive (pruning exited PIDs
+ * to avoid PID-recycling hazards) so background children are terminated reliably on exit or kill.
  */
 function trackDarwinProcessTree(
   rootPid: number,
   options?: { readonly hasOwnProcessGroup?: boolean },
 ): DarwinProcessTracker {
   const observed = new Set<number>();
+  let isStopped = false;
   const sample = (): void => {
+    for (const existing of [...observed]) {
+      if (!isPidAlive(existing)) {
+        observed.delete(existing);
+      }
+    }
     for (const pid of collectDescendants(rootPid)) {
       observed.add(pid);
     }
@@ -79,13 +93,20 @@ function trackDarwinProcessTree(
   const timer = setInterval(sample, TRACK_INTERVAL_MS);
 
   const stop = (): void => {
-    clearInterval(timer);
+    if (!isStopped) {
+      isStopped = true;
+      clearInterval(timer);
+    }
   };
 
   const killAll = (): void => {
+    if (isStopped && observed.size === 0) {
+      return;
+    }
     stop();
     sample();
     if (!existsSync("/bin/kill")) {
+      observed.clear();
       return;
     }
     if (options?.hasOwnProcessGroup === true) {
@@ -96,6 +117,7 @@ function trackDarwinProcessTree(
       });
     }
     const targets = [...observed].toReversed();
+    observed.clear();
     if (targets.length > 0) {
       Bun.spawnSync(["/bin/kill", "-KILL", ...targets.map(String)], {
         stdin: "ignore",

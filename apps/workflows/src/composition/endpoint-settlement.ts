@@ -115,7 +115,7 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
   let isClean = isCleanDisposition(ctx, latest);
   if (isMultiCap(latest)) {
     const clusterCtx = clusterContext(ctx, ctx.host.signal);
-    if (latest.live && latest.fault === undefined) {
+    if (latest.live) {
       try {
         await drainClusterFinalizers(clusterCtx, latest, {
           journal: guardedJournal(ctx.journal, ctx.host.signal),
@@ -172,11 +172,11 @@ async function resetWorkspace(
   workspace: string,
 ): Promise<{ readonly workspace: string; readonly environmentId: string; readonly isCleared: boolean }> {
   const target = canonicalWorkspace(workspace);
-  const lockCleared = ctx.rows.resetWorkspaceLock(target.environmentId);
   const leaseCleared = await resetQuarantinedLease(ctx.root, target.environmentId, {
     deadline: Date.now() + RESET_LEASE_TIMEOUT_MS,
     signal: ctx.host.signal,
   });
+  const lockCleared = ctx.rows.resetWorkspaceLock(target.environmentId);
   return {
     workspace: target.workspacePath,
     environmentId: target.environmentId,

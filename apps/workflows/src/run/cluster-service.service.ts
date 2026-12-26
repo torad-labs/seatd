@@ -93,8 +93,8 @@ async function openServiceCap(
   }
   const ticketLive = await ctx.servicePool.acquire(row.run, cap, { signal: ctx.signal, deadline });
   const expectedDigest = serviceEndpointDigest(cap);
-  try {
-    const saved = await withServiceGate(cap.id, async () => {
+  const saved = await withServiceGate(cap.id, async () => {
+    try {
       const existing = ctx.rows.readServiceEndpoint(cap.id);
       if (existing !== undefined) {
         if (existing.endpointDigest !== undefined && existing.endpointDigest !== expectedDigest) {
@@ -112,18 +112,18 @@ async function openServiceCap(
       );
       ctx.rows.saveServiceEndpoint(cap.id, key, endpointLive, expectedDigest);
       return { key, live: endpointLive, endpointDigest: expectedDigest };
-    });
-    return {
-      live: {
-        ...ticketLive,
-        binding: saved.live.binding,
-        endpointLive: saved.live,
-      },
-    };
-  } catch (error) {
-    ctx.servicePool.release(cap.id, row.run, cap.capacity);
-    throw error;
-  }
+    } catch (error) {
+      ctx.servicePool.release(cap.id, row.run, cap.capacity);
+      throw error;
+    }
+  });
+  return {
+    live: {
+      ...ticketLive,
+      binding: saved.live.binding,
+      endpointLive: saved.live,
+    },
+  };
 }
 
 async function retireServiceCap(

@@ -126,6 +126,46 @@ async function retireManagedEndpoint(
   await retireEndpoint(ctx.root, endpointSpecFor(row, cap), ctx.signal);
 }
 
+async function retireLeasedEndpoint(
+  ctx: ClusterRuntimeContext,
+  row: Lifetime,
+  options: { readonly cap: EndpointCapability; readonly isClean: boolean },
+): Promise<void> {
+  const { cap, isClean } = options;
+  const lease = row.leaseBindings?.[cap.id];
+  const leaseLimit = { deadline: Date.now() + cap.endpoint.cleanupMs, signal: ctx.signal };
+  let retireFailure: unknown;
+  if (lease !== undefined) {
+    try {
+      await releaseExclusiveLease(ctx.root, lease, { shouldReset: false, isClean, limit: leaseLimit });
+    } catch (error) {
+      retireFailure = error;
+    }
+  }
+  try {
+    await retireManagedEndpoint(ctx, row, cap, row.capLives?.[cap.id]);
+  } catch (error) {
+    retireFailure ??= error;
+  }
+  if (lease !== undefined && isClean && retireFailure === undefined) {
+    try {
+      await releaseExclusiveLease(ctx.root, lease, { shouldReset: true, isClean: true, limit: leaseLimit });
+    } catch (error) {
+      retireFailure = error;
+    }
+  }
+  if (cap.mode === "exclusive") {
+    ctx.rows.releaseWorkspaceLock(
+      canonicalEnvironmentId(cap.endpoint.template.cwd),
+      row.run,
+      isClean && retireFailure === undefined,
+    );
+  }
+  if (retireFailure !== undefined) {
+    throw retireFailure;
+  }
+}
+
 async function retireOneCapability(
   ctx: ClusterRuntimeContext,
   row: Lifetime,
@@ -151,30 +191,7 @@ async function retireOneCapability(
   if (cap.endpoint.confinement?.provider === "wasm-v1") {
     ctx.broker.revoke(capLaunchKey(row.key, cap.id));
   }
-  const lease = row.leaseBindings?.[cap.id];
-  const leaseLimit = { deadline: Date.now() + cap.endpoint.cleanupMs, signal: ctx.signal };
-  if (lease !== undefined) {
-    await releaseExclusiveLease(ctx.root, lease, { shouldReset: false, isClean, limit: leaseLimit });
-  }
-  let retireFailure: unknown;
-  try {
-    await retireManagedEndpoint(ctx, row, cap, row.capLives?.[cap.id]);
-  } catch (error) {
-    retireFailure = error;
-  }
-  if (lease !== undefined && isClean && retireFailure === undefined) {
-    await releaseExclusiveLease(ctx.root, lease, { shouldReset: true, isClean: true, limit: leaseLimit });
-  }
-  if (cap.mode === "exclusive") {
-    ctx.rows.releaseWorkspaceLock(
-      canonicalEnvironmentId(cap.endpoint.template.cwd),
-      row.run,
-      isClean && retireFailure === undefined,
-    );
-  }
-  if (retireFailure !== undefined) {
-    throw retireFailure;
-  }
+  await retireLeasedEndpoint(ctx, row, { cap, isClean });
 }
 
 /** Retires all capabilities in reverse-dependency `drainOrder` (dependents before providers). */

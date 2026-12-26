@@ -276,9 +276,14 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
     let stored = 0;
     this.db
       .transaction(() => {
-        ({ stored } = captureStreamObservations(run, { observations, journal, subject, at }));
+        const captured = captureStreamObservations(run, { observations, journal, subject, at });
+        ({ stored } = captured);
         if (cursorUpdate !== undefined && (observations.length === 0 || stored > 0)) {
-          this.saveStreamCursor(cursorUpdate);
+          let nextCursor = cursorUpdate.cursor;
+          if (stored > 0 && stored < observations.length && captured.lastStoredCursor !== undefined) {
+            nextCursor = captured.lastStoredCursor;
+          }
+          this.saveStreamCursor({ ...cursorUpdate, cursor: nextCursor });
         }
       })
       .immediate();

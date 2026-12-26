@@ -110,7 +110,8 @@ async function openEndpointCap(
     }
   } catch (error) {
     if (acquiredLock) {
-      ctx.rows.releaseWorkspaceLock(workspace.environmentId, row.run, true);
+      const isCleanRollback = !(error instanceof AggregateError);
+      ctx.rows.releaseWorkspaceLock(workspace.environmentId, row.run, isCleanRollback);
     }
     throw error;
   }
