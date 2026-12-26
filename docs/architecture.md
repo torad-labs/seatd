@@ -631,7 +631,9 @@ folder to the next program only while its real place is the one it was granted f
 (`pipe-permission-replay.policy.ts`). A deny is generous: either form of a place, a command's parts with quoting, spacing and
 wrappers set aside (`acp-permission-command.policy.ts`), and a command the shell would rewrite is
 asked wherever a deny or an ask names commands. A deny Desktop writes while a card is open refuses
-the call even if Desktop approves the card.
+the call even if Desktop approves the card. A call the person declines is shown with the result Claude Code
+gives one, which is how Desktop knows it was declined, and its row ends without a word of a failed task: it
+never ran (`endRefusedCall`, `acp-turn-leave.service.ts`).
 
 A tool Desktop serves itself goes through Desktop's own check first (`acp-desktop-check.service.ts`).
 Desktop registers `PreToolUse` hooks in its `initialize`, and Claude Code runs them before each call.

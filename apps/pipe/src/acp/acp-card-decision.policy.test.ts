@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
 import type { JsonRecord } from "./acp.types.ts";
-import { cardOutcomeOf, permissionInputKey, refusalWordsOf } from "./acp-card-decision.policy.ts";
+import {
+  cardOutcomeOf,
+  declinedResultOf,
+  permissionInputKey,
+  refusalWordsOf,
+} from "./acp-card-decision.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
 
 /* What Desktop's answer to one approval card decides, read once, for the exact call the card showed. */
@@ -88,5 +93,25 @@ test("each refusal says in words what became of the approval", () => {
     [{ kind: "cancelled", by: "typed-over" }, "Session approval cancelled by a new chat message."],
   ] as const) {
     expect(refusalWordsOf(outcome), JSON.stringify(outcome)).toBe(words);
+  }
+});
+
+test("only the person's word makes a call read as declined, in Claude Code's words and with what the person said", () => {
+  const declined = "The user doesn't want to proceed with this tool use. The tool use was rejected";
+  const said = `${declined} (eg. if it was a file edit, the new_string was NOT written to the file). To tell you how to proceed, the user said:\nUse the other port.`;
+  expect(declinedResultOf({ kind: "denied", reason: said })).toBe(said);
+  for (const outcome of [
+    { kind: "denied", reason: undefined },
+    { kind: "denied", reason: "User rejected Bash." },
+    { kind: "cancelled", by: "typed-over" },
+  ] as const) {
+    expect(declinedResultOf(outcome)?.startsWith(declined), JSON.stringify(outcome)).toBe(true);
+  }
+  for (const outcome of [
+    { kind: "unavailable", reason: "unreachable" },
+    { kind: "cancelled", by: "turn-ended" },
+    { kind: "approved" },
+  ] as const) {
+    expect(declinedResultOf(outcome), JSON.stringify(outcome)).toBeUndefined();
   }
 });

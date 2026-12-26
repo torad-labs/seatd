@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { endOwned } from "./_acp-owned-processes.ts";
 import {
+  answerCall,
   beginCommand,
   endsOf,
   listedRows,
@@ -282,5 +283,19 @@ test.each(ENDINGS)("an open command that may have run stays listed when its turn
     expect(endsOf(scene, row), how).toEqual([]);
     expect(listedRows(scene), how).toEqual([row]);
     expect(scene.drawer.lifecycleOfRow(row), how).toMatchObject({ phase: "unconfirmed" });
+  }
+});
+
+test("agy's word on a command it was told it may not run ends it as one that never ran, and tells no failed task", () => {
+  for (const { drawn, how } of REFUSED) {
+    const scene = sceneOf();
+    const row = drawn(scene);
+    expect(row, how).not.toBe("");
+    answerCall(scene, { id: CALL, text: "Not allowed.", status: "failed" });
+
+    expect(resultsOf(scene), how).toEqual([CALL]);
+    expect(endsOf(scene, row), how).toEqual([]);
+    expect(scene.drawer.taskToStop(row), how).toEqual({ kind: "not_found" });
+    expect(scene.drawer.lifecycleOfRow(row), how).toMatchObject({ phase: "ended" });
   }
 });
