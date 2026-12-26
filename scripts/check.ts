@@ -156,6 +156,7 @@ independent.push(
   },
   { name: "knip", command: toolCommand("knip") },
   { name: "ci shards", command: ["bun", "scripts/ci-shards-check.ts"] },
+  { name: "tests that catch nothing, dead ends", command: ["bun", "scripts/worth-check.ts"] },
   { name: "ast-grep", command: toolCommand("ast-grep", "scan", "apps", "packages", "scripts") },
   // One program types every workspace and scripts/, since they share tsconfig.base.json's settings. The packages
   // alone add isolatedDeclarations, which reports what the shared program cannot, so they are a second program.
