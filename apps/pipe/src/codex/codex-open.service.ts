@@ -185,13 +185,13 @@ async function earlierThreadOf(state: CodexState): Promise<{
   const own = await sessionMap?.read(resumeId);
   const threadId = own?.agySessionId ?? state.resumeThreadId;
   if (threadId !== undefined) {
-    return { earlier: { method: "thread/resume", threadId }, lastSyncedUuid: own?.lastSyncedUuid };
+    return { earlier: { threadId, isForked: false }, lastSyncedUuid: own?.lastSyncedUuid };
   }
   if (launch.fork !== undefined && launch.fork.through === undefined) {
     const forked = await sessionMap?.read(launch.fork.from);
     if (forked !== undefined) {
       return {
-        earlier: { method: "thread/fork", threadId: forked.agySessionId },
+        earlier: { threadId: forked.agySessionId, isForked: true },
         lastSyncedUuid: forked.lastSyncedUuid,
       };
     }

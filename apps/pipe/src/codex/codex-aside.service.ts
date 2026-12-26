@@ -9,6 +9,7 @@ import { describeError } from "../acp/acp-error.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexAsked, CodexConnection, CodexState } from "./codex.types.ts";
 import { codexRosterFrom, greetCodex } from "./codex-greeting.service.ts";
+import { noticeDecisionOf } from "./codex-notifications.policy.ts";
 import { JSON_RPC_INTERNAL_ERROR, upstreamCodexModelOf } from "./codex-protocol.policy.ts";
 import { turnEndOf, turnOutcomeOf } from "./codex-turn-outcomes.policy.ts";
 
@@ -32,22 +33,33 @@ function codexTranscriptOf(state: CodexState): {
   return { sessionId, transcript: live?.transcript ?? state.deps.openTranscript(sessionId) };
 }
 
+/** Throws with why the turn Codex says is over, in `told`, ended without an answer. */
+function failUnlessDone(told: JsonRecord): void {
+  const end = turnEndOf(turnOutcomeOf(told).outcome);
+  if (!end.isSuccess) {
+    throw new Error(end.error ?? "codex stopped before it answered");
+  }
+}
+
 /** What Codex last said by the end of its one turn; throws with why when the turn failed or Codex went first. */
 async function saidOn(connection: CodexConnection): Promise<string> {
   let said = "";
+  let sayingStep: string | undefined;
   for await (const message of connection.incoming()) {
-    const { id, method } = message;
     const told = recordField(message, "params") ?? {};
-    const item = recordField(told, "item");
-    if (id !== undefined) {
-      connection.refuse(id, { code: JSON_RPC_INTERNAL_ERROR, message: NO_TOOLS });
-    } else if (method === "item/completed" && stringField(item, "type") === "agentMessage") {
-      said = stringField(item, "text") ?? "";
-    } else if (method === "turn/completed") {
-      const end = turnEndOf(turnOutcomeOf(told).outcome);
-      if (!end.isSuccess) {
-        throw new Error(end.error ?? "codex stopped before it answered");
+    const notice = noticeDecisionOf(stringField(message, "method") ?? "");
+    if (message.id !== undefined) {
+      connection.refuse(message.id, { code: JSON_RPC_INTERNAL_ERROR, message: NO_TOOLS });
+    } else if (notice.kind === "text") {
+      const step = stringField(told, "itemId");
+      if (step !== sayingStep) {
+        // Another message: what it said before was not the answer.
+        sayingStep = step;
+        said = "";
       }
+      said += stringField(told, "delta") ?? "";
+    } else if (notice.kind === "turn-completed") {
+      failUnlessDone(told);
       return said.trim();
     }
   }

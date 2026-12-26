@@ -111,8 +111,8 @@ function answeringCodex(text: string): FakeCodex {
       for (const said of ["Let me look.", text]) {
         self.emit({
           jsonrpc: "2.0",
-          method: "item/completed",
-          params: { threadId: "thread-aside", item: { id: said, type: "agentMessage", text: said } },
+          method: "item/agentMessage/delta",
+          params: { threadId: "thread-aside", turnId: "turn-aside", itemId: said, delta: said },
         });
       }
       self.emit({

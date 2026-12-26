@@ -127,6 +127,8 @@ function codexAskingAsItOpens(opens: (self: FakeRpc) => Promise<CodexAnswer>): F
 async function askedAsItOpens(starting: FakeRpc): Promise<{
   readonly world: CodexEventsWorld;
   readonly questionId: string;
+  /** What the person is asked. */
+  readonly question: unknown;
 }> {
   const world = launchCodexWorld([starting]);
   await waitUntil(
@@ -134,8 +136,11 @@ async function askedAsItOpens(starting: FakeRpc): Promise<{
     "the connector's question put to the person",
   );
   const asked = world.emitted.find((line) => line.type === "control_request");
-  expect(recordField(asked, "request")?.message).toBe("Sign in to docs");
-  return { world, questionId: stringField(asked, "request_id") ?? "" };
+  return {
+    world,
+    questionId: stringField(asked, "request_id") ?? "",
+    question: recordField(asked, "request")?.message,
+  };
 }
 
 test("what a connector asks while Codex opens its thread reaches the person, and their answer opens it", async () => {
@@ -143,7 +148,7 @@ test("what a connector asks while Codex opens its thread reaches the person, and
     await waitUntil(() => self.replies.length > 0, "the startup request answered");
     return { kind: "result", result: { thread: { id: "thread-a" } } };
   });
-  const { world, questionId } = await askedAsItOpens(starting);
+  const { world, questionId, question } = await askedAsItOpens(starting);
   world.stdin.push({
     type: "control_response",
     response: {
@@ -155,6 +160,7 @@ test("what a connector asks while Codex opens its thread reaches the person, and
   await waitUntil(() => findControlReply(world.emitted, "init-1") !== undefined, "the session opened");
   world.stdin.end();
   await world.running;
+  expect(question).toBe("Sign in to docs");
   expect(starting.replies).toEqual([{ id: STARTUP_REQUEST_ID, result: { action: "accept", content: {} } }]);
 });
 
@@ -166,11 +172,12 @@ test("a question asked by a Codex that then fails to open does not stay on the p
   });
   const { world, questionId } = await askedAsItOpens(starting);
   fails.resolve();
-  await waitUntil(
-    () =>
-      world.emitted.some((line) => line.type === "control_cancel_request" && line.request_id === questionId),
-    "the question withdrawn",
-  );
+  const withdrawn = (): readonly unknown[] =>
+    world.emitted.filter((line) => line.type === "control_cancel_request").map((line) => line.request_id);
+  await waitUntil(() => withdrawn().length > 0, "the question withdrawn");
+  const withdrawnBeforeLeaving = withdrawn();
   world.stdin.end();
   await world.running;
+
+  expect(withdrawnBeforeLeaving).toEqual([questionId]);
 });

@@ -2,7 +2,7 @@ import type { JsonRecord } from "../acp/acp.types.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
 import type { CodexConnection, CodexLineState, CodexState } from "./codex.types.ts";
 import { detachDeadCodexSession } from "./codex-events.service.ts";
-import { type LiveLine, liveLineOf, type RequestLine, startingLineOf } from "./codex-live-line.service.ts";
+import { type LiveLine, liveLineOf, type RequestLine } from "./codex-live-line.service.ts";
 import { noticeDecisionOf } from "./codex-notifications.policy.ts";
 
 /** What takes the lines: those of the session's Codex, and those of one still being started. */
@@ -33,7 +33,11 @@ async function readIncoming(
   { dispatch, takeStarting }: LineTakers,
 ): Promise<void> {
   const queued: JsonRecord[] = [];
-  const from = { connection, hasBeenLive: false };
+  const from = {
+    connection,
+    hasBeenLive: false,
+    takeStarting: (line: RequestLine): void => takeStarting(state, line),
+  };
   let writing: Promise<void> | undefined;
 
   /** Recheck ownership at dispatch: another Codex may have replaced this one while the rollout was read. */
@@ -54,11 +58,6 @@ async function readIncoming(
     writing = undefined;
   }
   function accept(message: JsonRecord): void {
-    const starting = startingLineOf(state, from, message);
-    if (starting !== undefined) {
-      takeStarting(state, starting);
-      return;
-    }
     const line = liveLineOf(state, from, message);
     if (line === undefined) {
       return;

@@ -10,7 +10,7 @@ import { JSON_RPC_INTERNAL_ERROR } from "./codex-protocol.policy.ts";
  * `liveLineOf` makes one, when that Codex is the session's, so whatever handles the line acts on the Codex it came
  * from and no other. A line from a Codex the session has let go is dropped, and a request on it refused on its own
  * connection, saying so. A Codex still being started has no thread to draw in, so its notices are dropped, but what it
- * asks is taken (`startingLineOf`): it may open its thread only once a connector's question is answered. A notice the
+ * asks is taken (`takeStarting`): it may open its thread only once a connector's question is answered. A notice the
  * session logs (a warning) is still logged with what Codex said, since logging it acts on no Codex: a starting Codex
  * warns as it opens its thread.
  */
@@ -77,36 +77,14 @@ function dropNotLiveLine(connection: CodexConnection, message: JsonRecord, notLi
 interface LineSource {
   readonly connection: CodexConnection;
   readonly hasBeenLive: boolean;
-}
-
-/**
- * Whether the line is from the Codex being started. While the session has no Codex, a connection that has never been
- * the session's is the one being started; one that has been was let go.
- */
-function isStarting(state: CodexState, from: LineSource): boolean {
-  return state.live === undefined && !from.hasBeenLive;
-}
-
-/** The line `message` of a Codex still being started; nothing when it is no such Codex's, or names no method. */
-function startingLineOf(state: CodexState, from: LineSource, message: JsonRecord): RequestLine | undefined {
-  const method = stringField(message, "method");
-  if (method === undefined || !isStarting(state, from)) {
-    return undefined;
-  }
-  logNotLiveNotice(state, message, method);
-  return {
-    connection: from.connection,
-    live: undefined,
-    method,
-    params: recordField(message, "params") ?? {},
-    id: message.id,
-    agent: undefined,
-  };
+  /** Takes a line sent while that Codex is still being started. */
+  takeStarting(line: RequestLine): void;
 }
 
 /**
  * The line `message` from `connection`, when that connection is the session's Codex; else it is dropped, and a
- * request on it refused saying why. A line of a Codex being started is `startingLineOf`'s.
+ * request on it refused saying why. While the session has no Codex, a connection that has never been the session's is
+ * the one being started, whose lines go to `takeStarting`; one that has been was let go.
  */
 function liveLineOf(state: CodexState, from: LineSource, message: JsonRecord): LiveLine | undefined {
   const { live } = state;
@@ -114,11 +92,17 @@ function liveLineOf(state: CodexState, from: LineSource, message: JsonRecord): L
   if (method === undefined) {
     return dropNotLiveLine(from.connection, message, UNNAMED);
   }
+  const params = recordField(message, "params") ?? {};
+  if (live === undefined && !from.hasBeenLive) {
+    logNotLiveNotice(state, message, method);
+    const { connection } = from;
+    from.takeStarting({ connection, live, method, params, id: message.id, agent: undefined });
+    return undefined;
+  }
   if (live?.connection !== from.connection) {
     logNotLiveNotice(state, message, method);
     return dropNotLiveLine(from.connection, message, LET_GO);
   }
-  const params = recordField(message, "params") ?? {};
   let agent = stringField(params, "threadId");
   if (agent === live.threadId) {
     agent = undefined;
@@ -136,4 +120,4 @@ function liveLineOf(state: CodexState, from: LineSource, message: JsonRecord): L
 }
 
 export type { LiveLine, RequestLine };
-export { liveLineOf, startingLineOf };
+export { liveLineOf };
