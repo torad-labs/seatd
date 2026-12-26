@@ -129,7 +129,7 @@ test("a command that ended by itself as it was stopped is over as it said, and o
   notifyFrom(over.server, "item/completed", { item: { ...COMMAND, status: "completed", exitCode: 0 } });
   over.seen("refused");
   expect(await answerTo(over, "stop-1")).toMatchObject({
-    response: { subtype: "error", error: "stop_task: Codex says the command is no longer running" },
+    response: { subtype: "success" },
   });
   expect(await finishTurn(over)).toBe(true);
   expect(rowEndsOf(over)).toEqual(["completed"]);
@@ -138,9 +138,15 @@ test("a command that ended by itself as it was stopped is over as it said, and o
   pressStop(alive, "stop-1");
   alive.seen("running");
   expect(await answerTo(alive, "stop-1")).toMatchObject({
-    response: { subtype: "error", error: expect.stringContaining("still running") },
+    response: { subtype: "success" },
   });
   expect(rowEndsOf(alive)).toEqual([]);
+  // Success has Desktop drop the row, so a command still running is listed again after it.
+  const answered = alive.world.emitted.findIndex((line) => line.type === "control_response");
+  await waitUntil(
+    () => alive.world.emitted.slice(answered).some((line) => line.subtype === "background_tasks_changed"),
+    "the row listed again",
+  );
   notifyFrom(alive.server, "item/completed", { item: { ...COMMAND, status: "completed", exitCode: 0 } });
   expect(await finishTurn(alive)).toBe(true);
   expect(rowEndsOf(alive)).toEqual(["completed"]);
@@ -161,10 +167,10 @@ test("a command whose turn ends while it is being stopped ends as the task the t
 
 test("a command Codex reports failed while it is being stopped ends as what was seen of it, never as stopped on its word", async () => {
   for (const isTurnOver of [false, true]) {
-    for (const [end, error, ends] of [
-      ["refused", "no longer running", ["failed"]],
-      ["running", "still running", []],
-      ["unseen", "could not be seen to be gone", []],
+    for (const [end, ends] of [
+      ["refused", ["failed"]],
+      ["running", []],
+      ["unseen", []],
     ] as const) {
       const scene = await running(COMMAND);
       pressStop(scene, "stop-1");
@@ -182,7 +188,7 @@ test("a command Codex reports failed while it is being stopped ends as what was 
       const before = rowEndsOf(scene).length;
       scene.seen(end);
       expect(await answerTo(scene, "stop-1"), end).toMatchObject({
-        response: { subtype: "error", error: expect.stringContaining(error) },
+        response: { subtype: "success" },
       });
       expect(rowEndsOf(scene).slice(before), `${end}, turn over: ${isTurnOver}`).toEqual([...ends]);
       if (!isTurnOver) {
@@ -219,11 +225,11 @@ test("a subagent's command is ended in the subagent's own thread, in the turn an
   }
 });
 
-test("a task that does not run is not found", async () => {
+test("Stop on a task that does not run is no error", async () => {
   const scene = await running(COMMAND);
   pressStop(scene, "stop-1", "gone");
   expect(await answerTo(scene, "stop-1")).toMatchObject({
-    response: { subtype: "error", error: "stop_task: no running task gone" },
+    response: { subtype: "success" },
   });
   expect(await finishTurn(scene)).toBe(true);
 });

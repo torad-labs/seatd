@@ -133,12 +133,12 @@ test("Stop and the task's final fact agree with the observed terminal exit, neve
   for (const [end, response, expected] of [
     [
       "refused",
-      { subtype: "error", error: "stop_task: Codex says the command is no longer running" },
+      { subtype: "success" },
       ["succeeded"],
     ],
     ["ended", { subtype: "success" }, ["stopped"]],
-    ["running", { subtype: "error", error: expect.stringContaining("still running") }, []],
-    ["unseen", { subtype: "error", error: expect.stringContaining("could not be seen to be gone") }, []],
+    ["running", { subtype: "success" }, []],
+    ["unseen", { subtype: "success" }, []],
   ] as const) {
     const scene = await leftRunning(end);
     expect(await stopped(scene), end).toMatchObject({ response });

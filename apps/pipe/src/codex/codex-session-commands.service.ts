@@ -12,6 +12,7 @@ import { stopCommand } from "./codex-background.service.ts";
 import { unpromptedDecisionOf } from "./codex-permission.policy.ts";
 import { applyCodexPermissions } from "./codex-session-folders.service.ts";
 import { withdrawSentNow } from "./codex-stop.service.ts";
+import { answerCodexStop } from "./codex-stop-answer.service.ts";
 import { stopStep } from "./codex-stop-step.service.ts";
 
 /*
@@ -71,7 +72,7 @@ function stopCodexTask(state: CodexState, { requestId, request }: CodexAsked): v
   }
   const { live } = state;
   if (live === undefined || live.drawer.taskToStop(taskId).kind === "not_found") {
-    state.deps.writeLine(controlError(requestId, `stop_task: no running task ${taskId}`));
+    answerCodexStop(state, live, { requestId, why: `no running task ${taskId}` });
     return;
   }
   stopStep(state, live, { requestId, id: taskId });

@@ -1,5 +1,4 @@
 import type { JsonRecord } from "../acp/acp.types.ts";
-import { controlError, controlOk } from "../acp/acp-control-frames.policy.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
 import { arrayField, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexLineState, CodexState, LiveCodex } from "./codex.types.ts";
@@ -7,6 +6,7 @@ import { nameCommandOutput } from "./codex-command-output.service.ts";
 import type { LiveLine } from "./codex-live-line.service.ts";
 import type { CodexAgent, CodexCommand, TerminalEnd } from "./codex-running.types.ts";
 import type { StartedTurn } from "./codex-running-turn.policy.ts";
+import { answerCodexStop } from "./codex-stop-answer.service.ts";
 
 /*
  * What Codex goes on running after the turn that started it: commands and subagents.
@@ -232,8 +232,8 @@ function isStoppingCommand(live: LiveCodex): boolean {
 
 /**
  * Stops the command Desktop knows as `name`, by its task once its turn left it running and by its step until then:
- * Codex numbers a command's terminal as it starts it, and ends it by that number in its turn as after it. Answers
- * Desktop with what was seen of it; a stop asked again while one is under way is that stop. False when `name` is no
+ * Codex numbers a command's terminal as it starts it, and ends it by that number in its turn as after it. Desktop
+ * is answered once it was seen what became of it; a stop asked again while one is under way is that stop. False when `name` is no
  * running command.
  */
 function stopCommand(state: CodexState, requestId: string, name: string): boolean {
@@ -245,14 +245,14 @@ function stopCommand(state: CodexState, requestId: string, name: string): boolea
   const [id, command] = found;
   endCommandAlone(live, id, command)
     .then((end) => {
-      if (end === "ended") {
-        state.deps.writeLine(controlOk(requestId));
-      } else {
-        state.deps.writeLine(controlError(requestId, `stop_task: ${NOT_STOPPED[end]}`));
+      let why: string | undefined;
+      if (end !== "ended") {
+        why = NOT_STOPPED[end];
       }
+      answerCodexStop(state, live, { requestId, why });
     })
     .catch((error: unknown) => {
-      state.deps.writeLine(controlError(requestId, `stop_task: ${describeError(error)}`));
+      answerCodexStop(state, live, { requestId, why: describeError(error) });
     })
     // A restart may have waited for the stop to be over (`codex-restart.service.ts`).
     .finally(() => state.wake());

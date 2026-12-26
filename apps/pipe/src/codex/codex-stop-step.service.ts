@@ -1,5 +1,4 @@
 import type { JsonRecord } from "../acp/acp.types.ts";
-import { controlError, controlOk } from "../acp/acp-control-frames.policy.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
 import type { CodexLineState, CodexState, LiveCodex } from "./codex.types.ts";
 import { putToPerson, withdrawQuestion } from "./codex-asks.service.ts";
@@ -7,6 +6,7 @@ import { stopAgentTurn, stopRunningTurn } from "./codex-interrupt.service.ts";
 import type { LiveLine } from "./codex-live-line.service.ts";
 import { isTurnStopChosen, stopTurnAskOf } from "./codex-own-questions.policy.ts";
 import type { CodexStep } from "./codex-running.types.ts";
+import { answerCodexStop } from "./codex-stop-answer.service.ts";
 
 /*
  * Stopping a step that has no terminal of its own (a call to a subagent, a command Codex runs without one). Codex stops
@@ -15,8 +15,9 @@ import type { CodexStep } from "./codex-running.types.ts";
  */
 
 const NOT_CHOSEN =
-  "stop_task: this stops only with the turn it runs in, and the person did not choose to stop that turn";
-const OVER = "stop_task: it ended before the person answered whether to stop its turn";
+  "this stops only with the turn it runs in, and the person did not choose to stop that turn";
+const ASKING = "the person is asked whether to stop its turn";
+const OVER = "it ended before the person answered whether to stop its turn";
 
 function noteStepStarted({ live, agent }: LiveLine, id: string): void {
   live.steps.set(id, { agent, question: undefined, stopping: undefined });
@@ -79,8 +80,6 @@ async function askThenStop(
     isOfTurn: agent === undefined,
     reply: resolve,
   });
-  // Desktop shows the row stopped as soon as Stop is pressed: it still runs.
-  live.drawer.relistBackgroundTasks();
   const answer = await promise;
   if (answer !== undefined && isTurnStopChosen(answer)) {
     if (agent === undefined) {
@@ -93,7 +92,7 @@ async function askThenStop(
       return undefined;
     }
     live.drawer.relistBackgroundTasks();
-    return `stop_task: ${why}`;
+    return why;
   }
   step.stopping = undefined;
   if (answer === undefined) {
@@ -104,8 +103,9 @@ async function askThenStop(
 }
 
 /**
- * Desktop asks to stop the step `id`, whose row it shows: the person is asked whether to stop its turn, and the stop is
- * answered with what came of it. A stop asked again meanwhile is that stop.
+ * Desktop asks to stop the step `id`, whose row it shows: the person is asked whether to stop its turn. The stop is
+ * answered at once and the row listed again, since Desktop waits 20 s for an answer and a person may take longer. What
+ * they choose is done then. A stop asked again meanwhile is that stop.
  */
 function stopStep(
   state: CodexState,
@@ -116,21 +116,21 @@ function stopStep(
   if (step === undefined) {
     // It had only its turn to run in, and that is over.
     drawStopped(live, id);
-    state.deps.writeLine(controlOk(requestId));
+    answerCodexStop(state, live, { requestId, why: undefined });
     return;
   }
-  step.stopping ??= askThenStop(state, live, { id, step });
-  step.stopping
-    .then((why) => {
-      if (why === undefined) {
-        state.deps.writeLine(controlOk(requestId));
-      } else {
-        state.deps.writeLine(controlError(requestId, why));
-      }
-    })
-    .catch((error: unknown) => {
-      state.deps.writeLine(controlError(requestId, `stop_task: ${describeError(error)}`));
-    });
+  if (step.stopping === undefined) {
+    step.stopping = askThenStop(state, live, { id, step });
+    step.stopping.then(
+      (why) => {
+        if (why !== undefined) {
+          state.deps.log(`seatd-pipe: stop_task: ${why}`);
+        }
+      },
+      (error: unknown) => state.deps.log(`seatd-pipe: stop_task: ${describeError(error)}`),
+    );
+  }
+  answerCodexStop(state, live, { requestId, why: ASKING });
 }
 
 export { endStep, endTurnSteps, noteStepStarted, stopStep };

@@ -74,6 +74,7 @@ test("the person who chooses to stop the turn stops the one that runs the step, 
       for (const press of ["stop-1", "stop-2"]) {
         expect(await answerTo(scene, press)).toMatchObject({ response: { subtype: "success" } });
       }
+      await waitUntil(() => interruptsOf(scene).length === 1, "the turn stopped");
       expect(interruptsOf(scene)).toEqual([of]);
       let status = "completed";
       if (of === OWN) {
@@ -95,6 +96,7 @@ test("a note beside the choice to stop the turn still stops it", async () => {
     updatedInput: { answers: { [STOP]: "Stop the turn" }, annotations },
   });
   expect(await answerTo(scene, "stop-1")).toMatchObject({ response: { subtype: "success" } });
+  await waitUntil(() => interruptsOf(scene).length === 1, "the turn stopped");
   expect(interruptsOf(scene)).toEqual([OWN]);
   await finish(scene, "interrupted");
 });
@@ -105,9 +107,9 @@ test("a turn the person does not choose to stop goes on, and Stop can ask again"
   const { id } = await onlyAsk(scene);
   choose(scene, id, STOP, "Leave it running");
   expect(await answerTo(scene, "stop-1")).toMatchObject({
-    response: { subtype: "error", error: expect.stringContaining("did not choose to stop that turn") },
+    response: { subtype: "success" },
   });
-  // Desktop guesses a row stopped when Stop is pressed: it is told what still runs.
+  // Success has Desktop drop the row, before the person has chosen: it is told what still runs.
   expect(scene.world.emitted.some((line) => line.subtype === "background_tasks_changed")).toBe(true);
   expect(rowEndsOf(scene)).toEqual([]);
   pressStop(scene, "stop-2");
@@ -132,8 +134,9 @@ test("a step that ends while the person is asked takes the question back, and a 
         notifyFrom(scene.server, "turn/completed", { threadId: of.threadId, turn });
       }
       expect(await answerTo(scene, "stop-1"), `${end} of ${of.threadId}`).toMatchObject({
-        response: { subtype: "error", error: expect.stringContaining("ended before the person answered") },
+        response: { subtype: "success" },
       });
+      await waitUntil(() => withdrawnIn(scene).length === 1, "the question taken back");
       expect(withdrawnIn(scene)).toEqual([id]);
       choose(scene, id, question, "Stop the turn");
       await finish(scene, "completed");
