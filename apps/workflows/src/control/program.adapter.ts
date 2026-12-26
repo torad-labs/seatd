@@ -1,4 +1,3 @@
-import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { buildSource } from "@seatd/workflow/compiler";
 import {
   type CheckObjective,
@@ -7,6 +6,7 @@ import {
   type Source,
   verifyReactions,
 } from "@seatd/workflow/reactions";
+import { validOutput } from "@seatd/workflow/verify";
 import { publish } from "../adapters/host-files/workflow-files.adapter.ts";
 import { type Command, programs, simulateProgram } from "../composition/programs.ts";
 import { type History, type Receipt, replay } from "../run/reactions.policy.ts";
@@ -85,8 +85,7 @@ async function command(words: string[]): Promise<Command> {
     if (
       !receipt ||
       typeof receipt !== "object" ||
-      !isJsonObjectValue(receipt.request) ||
-      typeof receipt.request.operation !== "string" ||
+      !validOutput({ operation: "string" }, receipt.request) ||
       typeof receipt.application !== "string" ||
       typeof receipt.outcome !== "string"
     ) {
