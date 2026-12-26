@@ -50,7 +50,6 @@ const TAKEN_IN_PART: readonly (readonly [string, string])[] = [
   ['{"permissions":{},"other":1}', "other"],
   ['{"ultracode":false,"outputStyle":"x"}', "outputStyle"],
   ['{"effortLevel":"","ultracode":false}', "effortLevel"],
-  ['{"permissions":{"defaultMode":"plan"},"ultracode":false}', "defaultMode"],
 ];
 
 const REFUSALS: readonly (readonly [string, readonly string[]])[] = [
@@ -74,6 +73,7 @@ const REFUSALS: readonly (readonly [string, readonly string[]])[] = [
       '{"permissions":{"__proto__":["START"]}}',
       '{"permissions":{"constructor":["START"]}}',
       '{"permissions":{"ask":["START"],"defaultMode":"plan"}}',
+      '{"permissions":{"defaultMode":"plan"},"ultracode":false}',
     ],
   ],
   ["Ultracode must be boolean", ['{"ultracode":"false"}', '{"ultracode":null}']],

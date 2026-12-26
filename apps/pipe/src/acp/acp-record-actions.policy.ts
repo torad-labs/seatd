@@ -186,7 +186,7 @@ const REQUEST_FIELDS: ReadonlyMap<SessionRequest, readonly string[]> = new Map<
   ["mcp_set_servers", SERVERS],
   ["mcp_reconnect", ["serverName"]],
   ["mcp_toggle", ["serverName", "enabled"]],
-  ["add_directory", ["path"]],
+  ["add_directory", ["mount_path"]],
   ["set_cwd", ["path", "trust_accepted", "trusted_directory"]],
   ["apply_flag_settings", ["settings"]],
   ["get_binary_version", []],

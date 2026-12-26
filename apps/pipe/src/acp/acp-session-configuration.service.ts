@@ -1,6 +1,7 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { CLOSED_BEFORE_ANSWER } from "./acp-control.policy.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
+import { settingsAnswerOf } from "./acp-flag-settings.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { permissionListingOf } from "./acp-permission-listing.policy.ts";
 import { changeModel, requestedModelOf } from "./acp-session-change.service.ts";
@@ -27,19 +28,6 @@ async function handleSetModelControl(
   await changeModel(state, answerOf(state, requestId), model);
 }
 
-/** What the session holds, whether or not an `agy` runs: the next one starts with it. */
-function settingsOf(state: AcpSessionState): JsonRecord {
-  const { currentModel: model, currentEffort: effort, permissionMode, unusableReason } = state;
-  return {
-    // `agy` has no Ultracode: it is never in effect and cannot be turned on (`acp-flag-settings.policy.ts`).
-    applied: { model, effort, permissionMode, ultracode: false, ultracodeAvailable: false },
-    effective: { model, effortLevel: effort },
-    sources: [],
-    // Why no `agy` could be started with them, when one could not.
-    errors: [unusableReason].filter((reason) => reason !== undefined),
-  };
-}
-
 async function apply(state: AcpSessionState, requestId: string, request: JsonRecord): Promise<void> {
   if (state.isClosed) {
     state.deps.writeLine(controlError(requestId, CLOSED_BEFORE_ANSWER));
@@ -57,7 +45,13 @@ async function apply(state: AcpSessionState, requestId: string, request: JsonRec
     });
     state.deps.writeLine(controlOk(requestId, listing));
   } else {
-    state.deps.writeLine(controlOk(requestId, settingsOf(state)));
+    // `get_settings`: what the session holds, whether or not an `agy` runs, as the next one starts with it.
+    const { currentModel: model, currentEffort: effort, permissionMode, unusableReason } = state;
+    // Why no `agy` could be started with them, when one could not.
+    const errors = [unusableReason].filter((reason) => reason !== undefined);
+    state.deps.writeLine(
+      controlOk(requestId, { ...settingsAnswerOf({ model, effort, permissionMode }), errors }),
+    );
   }
 }
 

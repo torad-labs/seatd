@@ -1,25 +1,22 @@
 import { controlError, controlOk } from "../acp/acp-control-frames.policy.ts";
 import { unsupportedReplyOf } from "../acp/acp-desktop-commands.policy.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
-import { flagWriteOf } from "../acp/acp-flag-settings.policy.ts";
+import { flagWriteOf, settingsAnswerOf } from "../acp/acp-flag-settings.policy.ts";
 import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
-import {
-  appliedReplyOf,
-  settingsRefusalOf,
-  unappliedPermissionsRefusalOf,
-} from "../acp/acp-refusal-names.policy.ts";
+import { appliedReplyOf, settingsRefusalOf } from "../acp/acp-refusal-names.policy.ts";
 import { appendUserSessionTitle } from "../acp/acp-session-title.service.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
 import { stopCommand } from "./codex-background.service.ts";
 import { dropApprovals } from "./codex-events.service.ts";
 import { unpromptedDecisionOf } from "./codex-permission.policy.ts";
+import { applyCodexPermissions } from "./codex-session-folders.service.ts";
 import { withdrawSentNow } from "./codex-stop.service.ts";
 
 /*
  * Handlers for the requests a Codex session serves itself (`codex-request-decisions.policy.ts` says when each runs):
  * withdrawing a queued message (`cancel_async_message`), tasks (`stop_task`, `background_tasks`), checkpoints
- * (`rewind_files`), model and effort (`set_model`, `apply_flag_settings`), mode (`set_permission_mode`) and
- * `rename_session`.
+ * (`rewind_files`), model and effort (`set_model`, `apply_flag_settings`, `get_settings`), mode (`set_permission_mode`)
+ * and `rename_session`. Connectors are `codex-session-servers.service.ts`, folders `codex-session-folders.service.ts`.
  */
 
 /**
@@ -30,9 +27,6 @@ import { withdrawSentNow } from "./codex-stop.service.ts";
  */
 const CODEX_STOP_REFUSAL =
   "stop_task: Codex stops a running turn's work only as a whole; interrupt the turn instead";
-
-/** The translator's name in a refusal that says what Codex does not apply. */
-const CODEX_NAME = "Codex";
 
 function cancelQueuedCodexMessage(state: CodexState, { requestId, request }: CodexAsked): void {
   const messageUuid = stringField(request, "message_uuid");
@@ -130,29 +124,31 @@ function setCodexModel(state: CodexState, { requestId, request }: CodexAsked): v
 }
 
 /**
- * A settings write is answered as the agy translator answers one (`acp-flag-settings.policy.ts`): an effort is
- * applied whatever rides along, the keys not taken named in the reply, and a write with nothing to take or with
- * permissions is refused by the names of its keys and permission kinds, never their values. Codex has no Ultracode
- * and refuses `get_settings`, so Desktop is not told here that Ultracode cannot run; the key is taken as asked and
- * changes nothing. Codex applies none of Claude Code's permission rules, so even the start-session launch rule the agy
- * translator takes is refused here.
+ * A settings write is answered as the agy translator answers one (`acp-settings-write.service.ts`): an effort is applied
+ * whatever rides along, the reply names what is not, by key and permission kind and never by value, and a write of which
+ * nothing is taken is refused. Codex has no Ultracode, which `get_settings` tells Desktop; the key is taken as asked and
+ * changes nothing. Of a permissions write Codex takes the folders and none of the rules (`applyCodexPermissions`).
  */
 function applyCodexFlags(state: CodexState, { requestId, request }: CodexAsked): void {
   const settings = recordField(request, "settings");
+  const write = flagWriteOf(settings);
+  if (write.effort !== undefined) {
+    state.effort = write.effort;
+  }
   if (settings?.permissions !== undefined) {
-    state.deps.writeLine(unsupportedReplyOf(requestId, unappliedPermissionsRefusalOf(settings, CODEX_NAME)));
+    applyCodexPermissions(state, requestId, settings);
     return;
   }
-  const write = flagWriteOf(settings);
   if (!write.isTaken) {
     state.deps.writeLine(unsupportedReplyOf(requestId, settingsRefusalOf(request.settings)));
     return;
   }
-  // Ultracode alone changes nothing Codex holds: it has none.
-  if (write.effort !== undefined) {
-    state.effort = write.effort;
-  }
   state.deps.writeLine(controlOk(requestId, appliedReplyOf({ keys: write.notTaken })));
+}
+
+function writeCodexSettings(state: CodexState, { requestId }: CodexAsked): void {
+  const { currentModel: model, effort, permissionMode } = state;
+  state.deps.writeLine(controlOk(requestId, settingsAnswerOf({ model, effort, permissionMode })));
 }
 
 async function renameCodexSession(state: CodexState, { requestId, request }: CodexAsked): Promise<void> {
@@ -186,4 +182,5 @@ export {
   setCodexModel,
   setCodexPermissionMode,
   stopCodexTask,
+  writeCodexSettings,
 };

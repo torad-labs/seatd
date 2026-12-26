@@ -99,6 +99,8 @@ function sessionDeps(
   return {
     cwd: "/workspace/project",
     prefix: CODEX_MODEL_PREFIX,
+    realFolderOf: (path: string): string => path,
+    moveSession: (): void => undefined,
     launch: parseClaudeArgs(["--model=claude-oai--6.2-sol", `--resume=${SESSION_ID}`]),
     now: () => Date.now(),
     uuid: (): string => {

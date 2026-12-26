@@ -3,7 +3,7 @@ import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { answerDrain } from "./_pipe-clear-scene.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { inScene, PROGRAM, until } from "./_pipe-scene.ts";
-import { acceptSwitch, cliArgv, switchPlan, TRANSLATOR, wireHost } from "./_pipe-switch-scene.ts";
+import { acceptSwitch, cliArgv, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
 import { DESKTOP_SESSION } from "./_pipe-turn-scene.ts";
 import { runPipe } from "./pipe-run.service.ts";
 
@@ -176,42 +176,6 @@ test("a mode the program moves to while it is being stopped for the switch is th
 
     await acceptSwitch(translator, "r1");
     translator?.end({ code: 0, signal: undefined });
-    expect(await running).toBe(0);
-  });
-});
-
-test("of a write whose permissions the translator refused, only the effort it took reaches the native program", async () => {
-  const args = [
-    "--stands-in-for=claude",
-    "--input-format",
-    "stream-json",
-    "--model=claude-antigravity--gem-4-neon",
-  ];
-  await inScene({ pipeSpawn: switchPlan(TRANSLATOR, args) }, async ({ daemon, host, deps }) => {
-    wireHost(host);
-    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
-    host.send(`${INITIALIZE}\n`);
-    const running = runPipe(cliArgv(daemon.root, TRANSLATOR, args), desktop.deps);
-    await until(() => daemon.reports().length === 1, "translator started");
-    const [first] = host.started;
-    host.setSessionId(first?.pid ?? 0, SESSION_ID);
-    const mixed =
-      '{"type":"control_request","request_id":"mixed","request":{"subtype":"apply_flag_settings","settings":{"effortLevel":"high","permissions":{"allow":["Read"],"defaultMode":"bypassPermissions"}}}}';
-    host.send(`${mixed}\n`);
-    await until(() => first?.read?.join("").includes(mixed) === true, "the write reached the translator");
-    const answer =
-      '{"type":"control_response","response":{"request_id":"mixed","subtype":"success","response":{}}}';
-    first?.say(answer);
-    await until(() => desktop.seen().includes(answer), "the answer reached Desktop");
-    host.send(`${SET_PLAIN}\n`);
-    await answerDrain(first);
-    await until(() => host.started.length === SECOND_LAUNCH, "the native program started");
-    const [, plain] = host.started;
-    await acceptSwitch(plain, "r2");
-    const given = plain?.read?.join("") ?? "";
-    expect(given).toContain('"settings":{"effortLevel":"high"}');
-    expect(given).not.toContain('"allow"');
-    plain?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });
 });

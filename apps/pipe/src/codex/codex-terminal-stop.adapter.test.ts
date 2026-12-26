@@ -3,7 +3,7 @@ import type { ProcessFacts, Read } from "@seatd/host/process-facts.port";
 import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import type { ExactProcess, ProcessSignals } from "@seatd/host/process-signals.port";
 import { hostProcesses } from "../composition/platform.ts";
-import { endTerminal } from "./codex-terminal-stop.adapter.ts";
+import { createTerminalEnder } from "./codex-terminal-stop.adapter.ts";
 
 /* What a stop says when the host's processes change while they are read, which real ones do not do on request. */
 
@@ -56,7 +56,10 @@ function scene(): { readonly facts: ProcessFacts; readonly signals: ProcessSigna
 
 test("a command is not said to have ended when one it started may have been missed", async () => {
   const { facts, signals, end } = scene();
-  const answer = await endTerminal({ facts, signals }, CODEX, () => {
+  const answer = await createTerminalEnder(
+    { facts, signals },
+    CODEX,
+  )(() => {
     end(WRAPPER);
     return Promise.resolve(true);
   });
@@ -72,7 +75,10 @@ test("a command is not said to have ended when one it started cannot be read", a
     }
     return signals.lifeOf(pid);
   };
-  const answer = await endTerminal({ facts, signals: { ...signals, lifeOf } }, CODEX, () => {
+  const answer = await createTerminalEnder(
+    { facts, signals: { ...signals, lifeOf } },
+    CODEX,
+  )(() => {
     end(WRAPPER);
     return Promise.resolve(true);
   });

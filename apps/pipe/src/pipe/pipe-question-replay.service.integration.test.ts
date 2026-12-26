@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { ACCEPTED, ASK, launch, NEXT, PLAN, RESULT } from "./_pipe-meter-scene.ts";
-import { asEscapedChild, wireOf } from "./_pipe-question-scene.ts";
+import { asEscapedChild, TURN_LINE, wireOf } from "./_pipe-question-scene.ts";
 import { inScene, PROGRAM, type Scene, SEAT, PLAN as SEAT_PLAN, until } from "./_pipe-scene.ts";
 import { type Script, UNKNOWN_TOKEN } from "./_pipe-stand-in.ts";
 import { acceptSwitch, cliArgv, switchPlan } from "./_pipe-switch-scene.ts";
@@ -190,18 +190,19 @@ test.each([
     daemon,
     name: daemon.name,
     probes: [
-      { frames: HISTORY, command: DECLINE, expected: ANSWERED },
-      { frames: [...HISTORY, NEXT], command: { ...DECLINE, id: "q2" }, expected: REASKED },
+      { before: [], frames: HISTORY, command: DECLINE, expected: ANSWERED },
+      { before: [], frames: [...HISTORY, NEXT], command: { ...DECLINE, id: "q2" }, expected: REASKED },
     ],
   })),
   ...[
-    { name: "no intervening frame", frames: [], expected: ANSWERED },
-    { name: "a legacy result", frames: [LEGACY], expected: OVER },
-    { name: "an autonomous result", frames: [AUTONOMOUS], expected: OVER },
-  ].map(({ name, frames, expected }) => ({
+    { name: "no intervening frame", before: [], frames: [], expected: ANSWERED },
+    { name: "a legacy result", before: [TURN_LINE], frames: [LEGACY], expected: OVER },
+    { name: "an autonomous result", before: [TURN_LINE], frames: [AUTONOMOUS], expected: OVER },
+    { name: "a whole turn after it", before: [], frames: [TURN_LINE, LEGACY], expected: ANSWERED },
+  ].map(({ name, before, frames, expected }) => ({
     daemon: UNMETERED,
     name,
-    probes: [{ frames, command: DECLINE, expected }],
+    probes: [{ before, frames, command: DECLINE, expected }],
   })),
 ])("only a real turn end dismisses a live question: $name", async ({ daemon, name, probes }) => {
   await inScene({ hasPipeControl: true, pipeInput: [], ...daemon.script }, async (scene) => {
@@ -211,7 +212,7 @@ test.each([
     await until(() => peer.sent("pipeInput").length > 0, "the launcher asked for lines");
     const [program] = host.started;
     program?.say(RESULT);
-    for (const [index, { frames, command, expected }] of probes.entries()) {
+    for (const [index, { before, frames, command, expected }] of probes.entries()) {
       if (index > 0) {
         // Acknowledge the control report and the poll, in either order. Only the input socket asks again.
         const reportAndPoll = 3;
@@ -220,8 +221,7 @@ test.each([
         peer.offer({ ok: true, result: {} }, "pipeInput");
         await until(() => peer.sent("pipeInput").length > reportAndPoll, "fresh poll");
       }
-      program?.say(ASK);
-      for (const frame of frames) {
+      for (const frame of [...before, ASK, ...frames]) {
         program?.say(frame);
       }
       expect(await declineLive(scene, running, program, command), `${name} ${command.id}`).toEqual(expected);

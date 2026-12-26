@@ -17,6 +17,8 @@ function wireOf(
   return pipeBindings.process.desktop.startSession.wireObject(entries);
 }
 
+/** A line of the program's own turn, which opens one. */
+const TURN_LINE = '{"type":"assistant","message":{"role":"assistant","content":[]}}';
 const RESULT_TYPE = '"type":"result"';
 
 /**
@@ -100,4 +102,4 @@ function createScene(timer?: PipeTimer): QuestionScene {
 }
 
 export type { QuestionScene };
-export { asEscapedChild, askUserQuestionLine, createScene, desktopReplyLine, wireOf };
+export { asEscapedChild, askUserQuestionLine, createScene, desktopReplyLine, TURN_LINE, wireOf };

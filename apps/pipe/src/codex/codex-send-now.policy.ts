@@ -11,7 +11,9 @@ import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
  * - `before-turn`: that message's Codex is open and its own turn has not started;
  * - `user-turn-running`: a message's own turn runs on Codex;
  * - `after-turn`: that turn has ended and is being recorded, so the next message is about to be given to Codex;
- * - `idle-with-queue`: no message is being given to Codex, and requests or messages wait (a request may be served);
+ * - `codex-restarting`: no message is being given to Codex, which is restarted for a change to what it is started with
+ *   (`codex-restart.service.ts`), and a message waits for that;
+ * - `idle-with-queue`: otherwise, no message is being given to Codex, and requests or messages wait (a request may be served);
  * - `idle-empty`: no message is being given to Codex, and nothing waits.
  * Positions of the named message:
  * - `running`: it is the message being given to Codex, in any phase of that;
@@ -45,6 +47,7 @@ const PHASES = [
   "before-turn",
   "user-turn-running",
   "after-turn",
+  "codex-restarting",
   "idle-with-queue",
   "idle-empty",
 ] as const;
@@ -98,6 +101,13 @@ const DECISIONS = readerOf<Pair, SendNowDecision>(
     ["after-turn:behind-requests", "next"],
     ["after-turn:behind-request-and-message", "too-late"],
     ["after-turn:unknown", "too-late"],
+
+    ["codex-restarting:running", "too-late"],
+    ["codex-restarting:next", "next"],
+    ["codex-restarting:behind-messages", "next"],
+    ["codex-restarting:behind-requests", "next"],
+    ["codex-restarting:behind-request-and-message", "too-late"],
+    ["codex-restarting:unknown", "too-late"],
 
     ["idle-with-queue:running", "too-late"],
     ["idle-with-queue:next", "next"],

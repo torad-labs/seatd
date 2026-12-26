@@ -215,14 +215,16 @@ test("a folder added to the session is given to the next program once, unless it
   ]);
   await inSession(
     async ({ asked, switched }) => {
-      const add = (path: string): Exchange => ({ request: { subtype: "add_directory", path } });
+      const add = (path: string): Exchange => ({
+        request: { subtype: "add_directory", ...Object.fromEntries([["mount_path", path]]) },
+      });
       await asked("notes", add("/data/notes"));
       await asked("notes-again", add("/data/notes"));
       await asked("link", add("/data/link"));
       places.set("/data/link", "/secret");
       const given = (await switched()).read?.join("") ?? "";
       expect(given.match(/add_directory/gu)).toHaveLength(1);
-      expect(given).toContain('"path":"/data/notes"');
+      expect(given).toContain('"mount_path":"/data/notes"');
       expect(given).not.toContain("/data/link");
     },
     { realPlaceOf: (path: string): string | undefined => places.get(path) },

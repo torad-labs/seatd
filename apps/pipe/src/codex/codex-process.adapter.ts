@@ -13,6 +13,7 @@ import { fetchGatewayModelIds } from "../acp/acp-gateway-models.adapter.ts";
 import { startSdkMcpBridge } from "../acp/acp-mcp-bridge.adapter.ts";
 import { createSessionRecordStore } from "../acp/acp-session-record.adapter.ts";
 import { resolveFallbackClaudeVersion } from "../acp/acp-version.adapter.ts";
+import { realFolderOf } from "../adapters/host-files/real-place.adapter.ts";
 import { stripChildCredentials } from "../child-credentials.policy.ts";
 import { hostProcesses, signalsOver } from "../composition/platform.ts";
 import type { CodexConnection, CodexSessionDeps, CodexStartOptions } from "./codex.types.ts";
@@ -28,7 +29,7 @@ import {
 import { readCodexRolloutTail } from "./codex-rollout.adapter.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 import { createCodexShutdown } from "./codex-shutdown.policy.ts";
-import { endTerminal } from "./codex-terminal-stop.adapter.ts";
+import { createTerminalEnder } from "./codex-terminal-stop.adapter.ts";
 
 /*
  * Bun-native process adapter for `seatd-pipe --codex`: spawns `codex app-server` over stdio JSON-RPC with
@@ -44,7 +45,6 @@ function startCodexProcess(
   start: CodexStartOptions,
   options: {
     readonly binary: string;
-    readonly cwd: string;
     readonly env: Readonly<Record<string, string | undefined>>;
     readonly children: Set<CodexProcess>;
     readonly closeKillGraceMs?: number | undefined;
@@ -58,7 +58,7 @@ function startCodexProcess(
   try {
     proc = Bun.spawn({
       cmd,
-      cwd: options.cwd,
+      cwd: start.cwd,
       env: { ...stripChildCredentials(options.env), ...mcpLaunch.env },
       stdin: "pipe",
       stdout: "pipe",
@@ -91,7 +91,7 @@ function startCodexProcess(
   const host = { facts, signals: signalsOver(facts) };
   const connection: CodexConnection = {
     ...channel,
-    endTerminal: (terminate: () => Promise<boolean>) => endTerminal(host, proc.pid, terminate),
+    endTerminal: createTerminalEnder(host, proc.pid),
   };
   return { connection, reason: "" };
 }
@@ -136,7 +136,7 @@ function sessionFiles(options: {
   readonly cwd: string;
   readonly version: string;
   readonly env: Record<string, string | undefined>;
-}): Pick<ReturnType<typeof translatorFilesOf>, "transcriptPathOf" | "openTranscript"> & {
+}): Pick<ReturnType<typeof translatorFilesOf>, "transcriptPathOf" | "openTranscript" | "moveSession"> & {
   readonly record: SessionRecordStore;
   readonly map: ReturnType<typeof createSessionMapStore>;
 } {
@@ -145,7 +145,9 @@ function sessionFiles(options: {
   const record = ownedRecord(
     createSessionRecordStore({
       path: claudeSessionRecordPathOf(files.sessionsDir, process.pid),
-      cwd,
+      get cwd(): string {
+        return files.cwd;
+      },
       version,
       hostSessionId: env.CLAUDE_CODE_HOST_SESSION_ID,
       // The Codex bridge serves no peer socket, so its record names none whatever holds its seat.
@@ -156,7 +158,8 @@ function sessionFiles(options: {
     filePrefix: "codex-map-",
     log: writeCodexStderr,
   });
-  return { record, map, transcriptPathOf: files.transcriptPathOf, openTranscript: files.openTranscript };
+  const { transcriptPathOf, openTranscript, moveSession } = files;
+  return { record, map, transcriptPathOf, openTranscript, moveSession };
 }
 
 interface BridgeRunOptions {
@@ -178,6 +181,7 @@ function sessionDeps(
   options.resources.record = files.record;
   return {
     cwd,
+    home: Bun.env.HOME,
     prefix: bridge.prefix,
     launch,
     pid: process.pid,
@@ -189,6 +193,8 @@ function sessionDeps(
       process.stdout.write(`${JSON.stringify(line)}\n`);
     },
     log: writeCodexStderr,
+    realFolderOf,
+    moveSession: files.moveSession,
     startCodex: (start: CodexStartOptions): ReturnType<CodexSessionDeps["startCodex"]> => {
       if (options.signal.aborted) {
         return Promise.resolve({ connection: undefined, reason: "codex bridge is stopping" });
@@ -196,7 +202,6 @@ function sessionDeps(
       return Promise.resolve(
         startCodexProcess(start, {
           binary: bridge.binary,
-          cwd,
           env: Bun.env,
           children: options.resources.children,
         }),

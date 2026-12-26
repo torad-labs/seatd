@@ -61,7 +61,8 @@ interface Edges {
 }
 
 interface World {
-  readonly codex: FakeRpc;
+  /** The Codex started last. */
+  codex: FakeRpc;
   readonly emitted: JsonRecord[];
   readonly stdin: LineStream;
   readonly running: Promise<void>;
@@ -120,6 +121,8 @@ function sessionDeps(edges: Edges, world: Omit<World, "running" | "stdin">): Cod
   return {
     cwd: "/workspace/project",
     prefix: CODEX_MODEL_PREFIX,
+    realFolderOf: (path: string): string => path,
+    moveSession: (): void => undefined,
     launch: parseClaudeArgs(edges.argv),
     now: () => Date.now(),
     uuid: (): string => {
@@ -132,6 +135,10 @@ function sessionDeps(edges: Edges, world: Omit<World, "running" | "stdin">): Cod
     log: (): void => undefined,
     startCodex: async (): ReturnType<CodexSessionDeps["startCodex"]> => {
       starts += 1;
+      if (starts > 1) {
+        // One that was ended is not started again.
+        world.codex = fakeCodex(world.given, world.ended, edges);
+      }
       const started = await edges.startCodex(starts, world.codex);
       return { connection: started?.connection, reason: "codex is not installed" };
     },
@@ -155,10 +162,15 @@ function sessionDeps(edges: Edges, world: Omit<World, "running" | "stdin">): Cod
 function openWorld(edges: Edges): World {
   const given: string[] = [];
   const ended = new Set<string>();
-  const parts = { codex: fakeCodex(given, ended, edges), emitted: [], given, ended };
+  const parts: Omit<World, "running" | "stdin"> = {
+    codex: fakeCodex(given, ended, edges),
+    emitted: [],
+    given,
+    ended,
+  };
   const stdin = createLineStream();
   const running = runCodexSession(sessionDeps(edges, parts), stdin.iterable);
-  return { ...parts, stdin, running };
+  return Object.assign(parts, { stdin, running });
 }
 
 function endTurn(world: World, turnId: string): void {
@@ -246,7 +258,7 @@ async function finishEveryTurn(
   await waitUntil(() => resultsOf(world).length === messages + answeredBefore, "every message answered");
 }
 
-export type { Edges, World };
+export type { Edges, Gate, World };
 export {
   DEFAULT_EDGES,
   EARLIER_CONVERSATION,

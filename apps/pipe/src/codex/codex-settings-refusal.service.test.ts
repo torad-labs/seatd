@@ -16,8 +16,10 @@ import {
 /*
  * A settings write on a Codex session gets the answer the agy translator gives: an effort is applied whatever rides
  * along, the keys not taken named in the reply, and a write with nothing to take is refused by the names of its keys and
- * permission kinds, never their values. Codex applies none of Claude Code's permission rules, so the start-session launch rule the agy translator takes is
- * refused here too, naming its kind. Issue #135: Desktop is never told rules are in force when nothing applies them.
+ * permission kinds, never their values. Codex enforces none of Claude Code's permission rules, so the start-session
+ * launch rule the agy translator takes is said here not to be in force, naming its kind. Issue #135: Desktop is never
+ * told rules are in force when nothing applies them. What a permissions write does change is
+ * `codex-session-folders.service.test.ts`.
  */
 
 const RULE_TEXT = "Bash(cat /work/zq-owner/zq-notes.txt)";
@@ -156,7 +158,7 @@ test("an effort beside keys Codex and agy do not take is applied, and the reply 
   }
 });
 
-test("Codex rejects permissions as a whole and names only the rejected keys, even for a rule agy accepts", async () => {
+test("Codex takes what it can of a permissions write, and names the rules it does not enforce", async () => {
   const launch = { permissions: { ask: [START_SESSION_RULE] } };
   expect((await agyAnswerTo(launch)).subtype).not.toBe("error");
   const mixed = {
@@ -166,32 +168,26 @@ test("Codex rejects permissions as a whole and names only the rejected keys, eve
   };
   const replies = await codexAnswers([
     ["launch", launch],
-    ["mixed", mixed],
     ["malformed", { permissions: SETTING_VALUE }],
+    ["mixed", mixed],
+    ["effort beside a refused kind", { permissions: { defaultMode: SETTING_VALUE }, effortLevel: "low" }],
   ]);
-  for (const [name, notes] of [
-    ["launch", ["Codex applies none of Claude Code's permission rules.", "Permission kinds refused: ask."]],
+  for (const [name, subtype, note, nextTurnEffort] of [
     [
-      "mixed",
-      [
-        "additionalDirectories, allow",
-        "Other settings keys in the write, none applied: autoMode, effortLevel.",
-      ],
+      "launch",
+      "error",
+      "Codex does not enforce permission rules: the write's ask rules are not in force.",
+      undefined,
     ],
-    ["malformed", ["permissions was not an object."]],
+    ["malformed", "error", "no settings changed. permissions was not an object.", undefined],
+    ["mixed", "success", "Keys not applied: autoMode.", "high"],
+    ["effort beside a refused kind", "error", "Permission kinds refused: defaultMode.", "low"],
   ] as const) {
     const reply = replies.get(name);
-    expect(reply, name).toMatchObject({
-      subtype: "error",
-      code: "unsupported_request",
-      nextTurnEffort: undefined,
-    });
+    expect(reply, name).toMatchObject({ subtype, nextTurnEffort });
     const text = reply?.text ?? "";
-    expect(text, name).toStartWith("Unsupported permissions; no settings changed.");
+    expect(text, name).toContain(note);
     expect(text, name).not.toContain(START_SESSION_RULE);
     expect(leaksIn(text), name).toEqual([]);
-    for (const note of notes) {
-      expect(text, name).toContain(note);
-    }
   }
 });

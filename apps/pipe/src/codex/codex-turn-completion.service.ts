@@ -85,6 +85,11 @@ function markTurnStarted(state: CodexLineState, turnId: string): void {
   }
 }
 
+/** The turn `turnId` of a subagent, which Codex said it started. */
+function startedAgentTurnOf(turnId: string): StartedTurn {
+  return startedTurnOf(namedTurnIdOf(turnId));
+}
+
 /** A completion Codex sent for the turn it names `turnId`. */
 function completeNamedTurn(state: CodexLineState, turnId: string, outcome: TurnOutcome): void {
   if (state.activeTurnDone === undefined) {
@@ -135,4 +140,5 @@ export {
   nameStartedTurn,
   noteStopRefused,
   noteTurnError,
+  startedAgentTurnOf,
 };

@@ -10,25 +10,40 @@ import {
   type WithdrawDecision,
   withdrawDecisionOf,
 } from "./codex-stop.policy.ts";
+import { stoppedOf } from "./codex-stopped.service.ts";
 
 /*
  * The person's Stop, and a withdrawn message's owed stop, done as `codex-stop.policy.ts` decides from the phase the
  * session is in.
  */
 
-/** The message being prepared ends cancelled now, and its own turn is never started. */
+/** Takes the next waiting message off the queue, to be recorded as stopped once the restarted Codex is open. */
+function stopNextWaiting(state: CodexState): string | undefined {
+  const next = state.queued.find((entry) => entry.kind === "user");
+  if (next === undefined) {
+    return undefined;
+  }
+  state.queued.splice(state.queued.indexOf(next), 1);
+  state.stoppedUnrecorded.push(stoppedOf(next, false));
+  return next.uuid;
+}
+
+/** The message being prepared, or else the next one waiting for a restart, ends cancelled and is given no turn. */
 function endBeforeTurn(state: CodexState): void {
   const { inFlight } = state;
-  if (inFlight === undefined) {
+  if (inFlight !== undefined) {
+    inFlight.stage = "stopped";
+  }
+  const uuid = inFlight?.uuid ?? stopNextWaiting(state);
+  if (uuid === undefined) {
     return;
   }
-  inFlight.stage = "stopped";
   state.deps.writeLine(
     resultFrame(
       // The session the seat last ran, once one opened; until then the one it was started as.
       { sessionId: state.resumeSessionId ?? state.earlySessionId, uuid: () => state.deps.uuid() },
       {
-        userMessageUuid: inFlight.uuid,
+        userMessageUuid: uuid,
         stopReason: "cancelled",
         error: undefined,
         durationMs: 0,

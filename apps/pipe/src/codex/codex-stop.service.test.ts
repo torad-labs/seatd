@@ -20,9 +20,9 @@ import {
 /*
  * The person's Stop on a Codex session, in every phase it can arrive in, as the person sees it. A message whose turn
  * runs ends stopped (cancelled), never as an error and never left running. A message still being prepared (Codex
- * starting, the moment before its turn) is answered cancelled at once, while what holds
- * it is still held, and Codex is never given it as a turn: the next message's turn carries
- * the stopped one, marked stopped. With nothing running, Stop changes nothing and waiting messages still run. Send now
+ * starting, or restarted with the message waiting, or the moment before its turn) is answered cancelled at once, while
+ * what holds it is still held, and Codex is never given it as a turn: the next message's turn carries the stopped one,
+ * marked stopped. With nothing running, Stop changes nothing and waiting messages still run. Send now
  * pressed for a waiting message and then withdrawn no longer stops the message being given to Codex, as long as the
  * stop was not yet sent. Codex's app-server is the fake at the edge; each phase is held open at an edge as in
  * `codex-send-now.service.test.ts`.
@@ -32,6 +32,9 @@ const INACTIVE: readonly Phase[] = ["not-initialized", "after-turn", "idle-with-
 
 /** Phases with the person's message `u-1` being prepared for Codex. */
 const PREPARING: readonly Phase[] = ["codex-starting", "before-turn"];
+
+/** Phases a Stop ends `u-1` in before its turn: in hand, or the next one waiting while Codex is restarted. */
+const BEFORE_TURN: readonly Phase[] = [...PREPARING, "codex-restarting"];
 
 const STOPPED_MARK = "[Request interrupted by user]";
 
@@ -91,10 +94,13 @@ test("Stop interrupts only the running message, never an idle phase or a waiting
 });
 
 test("Stop cancels the preparing message immediately and only the next turn carries it", async () => {
-  for (const phase of PREPARING) {
+  for (const phase of BEFORE_TURN) {
     const hold = holdOf(phase);
     const world = openWorld(hold.edges);
     await hold.reach(world);
+    if (phase === "codex-restarting") {
+      world.stdin.push(userLine("u-1"));
+    }
     world.stdin.push(userLine("u-2"));
     world.stdin.push(controlLine("stop", { subtype: "interrupt" }));
     await waitUntil(() => resultsOf(world).length === 1, "the stopped message answered");

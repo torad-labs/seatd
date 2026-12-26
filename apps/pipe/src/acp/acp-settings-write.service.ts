@@ -16,6 +16,7 @@ import {
   PERMISSIONS_REFUSAL,
   settingsRefusalOf,
   type Unapplied,
+  withoutPermissionsRefusalOf,
 } from "./acp-refusal-names.policy.ts";
 import { changeEffort } from "./acp-session-change.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -52,10 +53,16 @@ function writeRefusalOf(settings: JsonValue | undefined, permissions: Permission
   return settingsRefusalOf(settings);
 }
 
-/**
- * A settings write: what the session can take of it is applied, and its one reply names the rest. It is refused only
- * when nothing of it is taken.
- */
+/** The one reply to a write the session took something of. */
+function answerWrite(state: AcpSessionState, requestId: string, unapplied: Unapplied): void {
+  if (unapplied.permissionsReason === undefined) {
+    state.deps.writeLine(controlOk(requestId, appliedReplyOf(unapplied)));
+    return;
+  }
+  state.deps.writeLine(unsupportedReplyOf(requestId, withoutPermissionsRefusalOf(unapplied)));
+}
+
+/** A settings write: what the session can take of it is applied, and its one reply names the rest. */
 async function handleApplyFlagSettings(
   state: AcpSessionState,
   requestId: string,
@@ -78,7 +85,7 @@ async function handleApplyFlagSettings(
   } else {
     unapplied = { ...unapplied, permissionsReason: permissions?.reason };
   }
-  const taken = (): void => state.deps.writeLine(controlOk(requestId, appliedReplyOf(unapplied)));
+  const taken = (): void => answerWrite(state, requestId, unapplied);
   // Ultracode alone changes nothing `agy` holds: it has none, and `get_settings` says it cannot run.
   if (effort === undefined) {
     taken();
@@ -88,7 +95,7 @@ async function handleApplyFlagSettings(
   if (permissions?.kind === "scope") {
     // An error would say of the permissions, which hold now, that they do not.
     const refused = (reason: string): void => {
-      state.deps.writeLine(controlOk(requestId, appliedReplyOf({ ...unapplied, effortReason: reason })));
+      answerWrite(state, requestId, { ...unapplied, effortReason: reason });
       warnPerson(state, `The effort was not changed to ${effort}: ${reason}`);
     };
     answer = { ...answer, refused };

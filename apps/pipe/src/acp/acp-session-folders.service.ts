@@ -28,12 +28,16 @@ interface Asked {
 /** A control or an invisible character: a path that has one is not the path the person reads. */
 const HIDDEN_CHARACTER = /[\p{Cc}\p{Cf}]/u;
 
-/** The words of a request's `path`, or undefined, answered, when it has none. */
-function askedPathOf(state: AcpSessionState, { requestId, request }: Asked): string | undefined {
-  const path = stringField(request, "path");
+/** What a request says in `field`, or undefined, answered, when it says nothing there. */
+function askedPathOf(
+  state: AcpSessionState,
+  { requestId, request }: Asked,
+  field: string,
+): string | undefined {
+  const path = stringField(request, field);
   if (path === undefined || path.trim().length === 0) {
     const name = stringField(request, "subtype") ?? "";
-    state.deps.writeLine(controlError(requestId, `${name}: path must be a non-empty string`));
+    state.deps.writeLine(controlError(requestId, `${name}: ${field} must be a non-empty string`));
     return undefined;
   }
   return path;
@@ -41,7 +45,7 @@ function askedPathOf(state: AcpSessionState, { requestId, request }: Asked): str
 
 async function addDirectory(state: AcpSessionState, asked: Asked): Promise<void> {
   const { requestId } = asked;
-  const path = askedPathOf(state, asked);
+  const path = askedPathOf(state, asked, "mount_path");
   if (path === undefined) {
     return;
   }
@@ -59,7 +63,7 @@ async function addDirectory(state: AcpSessionState, asked: Asked): Promise<void>
     addPlace(state, folder);
     state.live?.connection.configure(startSettingsOf(state));
   }
-  state.deps.writeLine(controlOk(requestId, { directory: folder }));
+  state.deps.writeLine(controlOk(requestId));
 }
 
 function rejectedMove(reason: "not_found" | "unsafe_path", message: string): JsonRecord {
@@ -111,7 +115,7 @@ async function moveTo(state: AcpSessionState, path: string, request: JsonRecord)
 }
 
 async function moveSession(state: AcpSessionState, asked: Asked): Promise<void> {
-  const path = askedPathOf(state, asked);
+  const path = askedPathOf(state, asked, "path");
   if (path === undefined) {
     return;
   }

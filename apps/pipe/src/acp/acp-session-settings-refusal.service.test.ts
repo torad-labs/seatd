@@ -73,11 +73,6 @@ test("what a write may set is applied, and the reply names only by kind or key w
       "not applied as written inside: additionalDirectories, ask.",
       [],
     ],
-    [
-      { permissions: { ...permissions, defaultMode: SETTING_VALUE }, effortLevel: "high" },
-      "permissions not applied: Permission kinds refused: defaultMode.",
-      ["high"],
-    ],
   ] as const;
   for (const [write, words, efforts] of writes) {
     const answer = await answerTo(write);
@@ -99,6 +94,16 @@ test("a permissions write that sets nothing is refused, naming its kinds", async
     expect(answer.text, words).toContain(words);
     expect(leaksIn(answer.text), words).toEqual([]);
   }
+});
+
+test("an effort beside permissions that are refused is applied, and no success says of the permissions that they hold", async () => {
+  const permissions = { deny: [RULE_TEXT], defaultMode: SETTING_VALUE };
+  const answer = await answerTo({ permissions, effortLevel: "high", other: 1 });
+  expect(answer).toMatchObject({ subtype: "error", code: "unsupported_request" });
+  expect(answer.text).toContain("the rest of the write was applied");
+  expect(answer.text).toContain("Permission kinds refused: defaultMode. Keys not applied: other.");
+  expect(leaksIn(answer.text)).toEqual([]);
+  expect(effortsAsked(answer)).toEqual(["high"]);
 });
 
 test("permissions hold though the effort beside them is refused, and the reply and the person are told so", async () => {

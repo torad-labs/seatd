@@ -15,11 +15,10 @@ import type {
   UserSessionTitle,
 } from "../acp/acp.types.ts";
 import type { CardCall } from "../acp/acp-card-decision.policy.ts";
-import type { AppliedMcpServer } from "../acp/acp-mcp-status.types.ts";
 import type { TurnDrawer } from "../acp/acp-turn.service.ts";
 import type { CodexCompactionLog } from "./codex-compaction.types.ts";
 import type { CodexAnswer, CodexRpc } from "./codex-connection.types.ts";
-import type { CodexSandboxMode } from "./codex-permission.policy.ts";
+import type { CodexPlace } from "./codex-permission.policy.ts";
 import type { CodexQueuedRequest } from "./codex-request-decisions.policy.ts";
 import type { NamedTurnId, RunningTurn, StartedTurn, TurnOutcome } from "./codex-running-turn.policy.ts";
 
@@ -28,13 +27,18 @@ import type { NamedTurnId, RunningTurn, StartedTurn, TurnOutcome } from "./codex
  */
 
 interface CodexStartOptions {
+  /** The folder the process runs in: where the session works now, since the one it began in may be gone. */
+  readonly cwd: string;
   readonly launch: ClaudeLaunchArgs;
   readonly mcpServers: readonly AcpMcpServer[];
 }
 
 interface CodexSessionDeps {
   readonly hostSessionId?: string | undefined;
+  /** The folder the session was started in, which names its transcript whatever folder it later works in. */
   readonly cwd: string;
+  /** The person's home folder, which `~/` in a folder Desktop grants stands for. */
+  readonly home?: string | undefined;
   readonly prefix: string;
   readonly launch: ClaudeLaunchArgs;
   readonly pid?: number | undefined;
@@ -43,6 +47,10 @@ interface CodexSessionDeps {
   uuid(): string;
   writeLine(line: JsonRecord): void;
   log(line: string): void;
+  /** The real place of the folder at the absolute `path`; undefined when no folder is there. */
+  realFolderOf(path: string): string | undefined;
+  /** As `WorkFolders.moveSession` (`acp-session-deps.types.ts`). */
+  moveSession(sessionId: string, folder: string): void;
   startCodex(
     options: CodexStartOptions,
   ): Promise<{ readonly connection: CodexConnection | undefined; readonly reason: string }>;
@@ -111,15 +119,23 @@ interface CodexConnection extends Omit<CodexRpc, "request" | "post" | "notify"> 
 
 /** A command Codex started and has not said is over. */
 interface CodexCommand {
+  /** The thread that runs it: the session's, or a subagent's. */
+  readonly threadId: string;
   /** Codex's own number for the terminal it runs in, which is no process id. */
   readonly terminal: string;
   readonly command: string;
   /** The name its task is known by, once its turn has ended without it. */
   task: string | undefined;
-  /** A stop is under way: what Codex says of the command meanwhile is the stop's doing. */
-  isStopping: boolean;
   /** How Codex said it ended while it was being stopped: its word counts if the stop turns out not to have ended it. */
   end?: { readonly status: "completed" | "failed"; readonly summary: string };
+}
+
+/** A subagent: a thread of its own in the same Codex, which goes on after the turn that started it. */
+interface CodexAgent {
+  /** What it was last given to do, or its name when Codex gives only that. */
+  task: string | undefined;
+  /** The turn it works in, once Codex has said it started; none while it does not work. */
+  turn: StartedTurn | undefined;
 }
 
 /** The models Codex offers, and the one it runs when none is asked for. */
@@ -135,12 +151,16 @@ interface LiveCodex {
   readonly sessionRecord: SessionRecordStore;
   readonly drawer: TurnDrawer;
   readonly roster: CodexRoster;
-  /** The sandbox the thread's commands run in now: the one it opened with, or the last a turn moved it to. */
-  sandbox: CodexSandboxMode;
+  /** Where the thread works now: as it opened, or as the last turn moved it. */
+  place: CodexPlace;
   /** The methods of notices this Codex sent that the session does not know, each already written to the log. */
   readonly unknownNoticesLogged: Set<string>;
   /** Commands Codex started and has not said are over, by the id of their step (`codex-background.service.ts`). */
   readonly commands: Map<string, CodexCommand>;
+  /** The subagents Codex has spoken of, by their thread. */
+  readonly agents: Map<string, CodexAgent>;
+  /** Commands being stopped: what Codex says of one meanwhile is the stop's doing. */
+  readonly stopping: Set<CodexCommand>;
 }
 
 /** A Desktop control request as it was read: its id and its body. */
@@ -186,6 +206,25 @@ interface PendingCodexApproval extends CardCall {
   readonly connection: CodexConnection;
 }
 
+/** A connector change the person is told of once Codex has restarted with it (`codex-restart.service.ts`). */
+interface RestartWaiter {
+  readonly requestId: string;
+  readonly answer: JsonRecord;
+}
+
+/** The open question whether to end what Codex runs to restart it now, and the running work it named. */
+interface RestartQuestion {
+  readonly requestId: string;
+  readonly named: ReadonlySet<string>;
+}
+
+/** The person's answer, and what they answered about: "restart" ends only the work named, "wait" holds one change. */
+interface RestartChoice {
+  readonly answer: "restart" | "wait";
+  readonly named: ReadonlySet<string>;
+  readonly change: string;
+}
+
 interface CodexState {
   readonly deps: CodexSessionDeps;
   readonly pendingApprovals: Map<string, PendingCodexApproval>;
@@ -203,8 +242,23 @@ interface CodexState {
   live: LiveCodex | undefined;
   unusableReason: string | undefined;
   bridge: SdkBridgeHandle | undefined;
-  appliedMcp: readonly AppliedMcpServer[];
-  lastParsedMcp: ParsedMcpServers;
+  /** The MCP servers Desktop last gave the session, those switched off included. */
+  mcpServers: ParsedMcpServers;
+  /** The names of the servers the person switched off, which Codex is not given. */
+  readonly mcpOff: Set<string>;
+  /** What the last Codex opened was given of each server, by name (`codex-mcp-servers.policy.ts`). */
+  openedMcp: Map<string, string>;
+  /** Changes to be answered once Codex has restarted with them. */
+  readonly restartWaiters: RestartWaiter[];
+  /** Codex is being restarted with no message in hand; a message that comes waits until that is over. */
+  isRestarting: boolean;
+  restartQuestion: RestartQuestion | undefined;
+  restartChoice: RestartChoice | undefined;
+  /** The folder Codex works in, which Desktop can move. */
+  cwd: string;
+  /** The folders the session was started with or Desktop added, and those of its last `permissions` write. */
+  addedFolders: readonly string[];
+  permissionFolders: readonly string[];
   resumeSessionId: string | undefined;
   resumeThreadId: string | undefined;
   hasEmittedSystemInit: boolean;
@@ -214,14 +268,15 @@ interface CodexState {
   permissionMode: string;
   /** Context carried in the next accepted turn, never run by itself. */
   pendingHandoff: string | undefined;
-  pendingGuidance: string | undefined;
+  /** What Desktop's `initialize` said to tell the model, which each Codex opened is told. */
+  desktopGuidance: string | undefined;
   /**
    * The messages the person stopped before Codex was given them, which the next message's turn carries first, each
    * marked stopped (`codex-owed.policy.ts`). Read from the transcript whenever a Codex opens, and added to as the
    * person stops one, so it always mirrors the stopped messages at the transcript's end.
    */
   stoppedAhead: JsonRecord[];
-  /** Messages the person stopped while no Codex could be started, so not yet recorded; recorded once one is. */
+  /** Messages the person stopped with no Codex open to record them through; recorded once one is. */
   readonly stoppedUnrecorded: StoppedUnrecorded[];
   /**
    * Desktop's messages taken into the queue before the session had an id of its own to say (`--continue`, whose id
@@ -244,6 +299,8 @@ interface CodexState {
   isTurnRunning: boolean;
   isDesktopInputClosed: boolean;
   isClosed: boolean;
+  /** Runs what waits, once nothing runs: for a change outside the queue that something waited for. */
+  wake(): void;
 }
 
 /**
@@ -254,8 +311,10 @@ interface CodexState {
 type CodexLineState = Omit<CodexState, "live">;
 
 export type {
+  CodexAgent,
   CodexAsked,
   CodexClientMethod,
+  CodexCommand,
   CodexConnection,
   CodexLineState,
   CodexRoster,
@@ -266,6 +325,8 @@ export type {
   PendingCodexApproval,
   PendingMcp,
   QueuedCodexAction,
+  RestartChoice,
+  RestartQuestion,
   StoppedUnrecorded,
   TerminalEnd,
 };

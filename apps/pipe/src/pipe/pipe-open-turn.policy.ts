@@ -53,6 +53,7 @@ type SeatLine =
   | DesktopRequest
   | {
       readonly kind: "response";
+      /** Whether the program did what was asked. */
       readonly isSuccess?: boolean;
       readonly requestId: string;
       readonly isCancelled?: true;
@@ -137,7 +138,8 @@ function controlLineOf(record: Readonly<Record<string, unknown>>): SeatLine {
     return {
       kind: "response",
       requestId,
-      isSuccess: response?.subtype === "success",
+      // A folder that is not there (`set_cwd`) is answered success with this status, and the program stays where it was.
+      isSuccess: response?.subtype === "success" && answer?.status !== "rejected",
       folder: stringOf(answer, "cwd"),
     };
   }

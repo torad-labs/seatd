@@ -162,7 +162,7 @@ function leftOutNoticeOf(leftOut: readonly LeftOutRule[]): string {
     }
     return `${kind} ${text}: you are asked about every ${askedInstead} call instead`;
   });
-  return `agy's session cannot read these permission rules as written:\n${told.join("\n")}`;
+  return `These permission rules cannot be read as they are written:\n${told.join("\n")}`;
 }
 
 function isLaunchRule(rule: PermissionRule): boolean {
@@ -179,4 +179,4 @@ function launchRulesOf(scope: PermissionScope): LaunchRules {
 }
 
 export type { LeftOutRule, PermissionScope, PermissionsRead };
-export { launchRulesOf, leftOutNoticeOf, permissionScopeOf, permissionsReadOf, RULE_KINDS };
+export { launchRulesOf, leftOutNoticeOf, permissionScopeOf, permissionsReadOf, RULE_KIND_NAMES, RULE_KINDS };

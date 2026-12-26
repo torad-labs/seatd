@@ -1,4 +1,4 @@
-import { isJsonRecord, recordField } from "./acp-json.policy.ts";
+import { isJsonRecord } from "./acp-json.policy.ts";
 import type { JsonRecord } from "./acp-json.types.ts";
 
 /*
@@ -16,11 +16,9 @@ const CUT_MARK = "...";
 const NO_NAME = "(unnamed)";
 const EFFORT_KEY = "effortLevel";
 const ULTRACODE_KEY = "ultracode";
-const PERMISSIONS_KEY = "permissions";
 
 const SETTINGS_REFUSAL = "Unsupported settings; no settings changed.";
 const PERMISSIONS_REFUSAL = "Unsupported permissions; no settings changed.";
-const NOTHING_APPLIED = "Nothing in the write was applied";
 
 function plainNameOf(raw: string): string {
   const plain = raw.replace(NOT_NAME_CHARACTER, "");
@@ -86,9 +84,11 @@ interface Unapplied {
   readonly effortReason?: string | undefined;
 }
 
-/** The body of the reply to a write the session took: what of it was not applied, or nothing when all of it was. */
-function appliedReplyOf(unapplied: Unapplied): JsonRecord {
+function unappliedTextOf(unapplied: Unapplied): string {
   const parts: string[] = [];
+  if (unapplied.permissionsReason !== undefined) {
+    parts.push(unapplied.permissionsReason);
+  }
   if (unapplied.keys.length > 0) {
     parts.push(`Keys not applied: ${namesListOf(unapplied.keys)}.`);
   }
@@ -96,44 +96,51 @@ function appliedReplyOf(unapplied: Unapplied): JsonRecord {
   if (kinds.length > 0) {
     parts.push(`Rules or folders not applied as written inside: ${namesListOf(kinds)}.`);
   }
-  if (unapplied.permissionsReason !== undefined) {
-    parts.push(`${PERMISSIONS_KEY} not applied: ${unapplied.permissionsReason}`);
-  }
   if (unapplied.effortReason !== undefined) {
     parts.push(`${EFFORT_KEY} not applied: ${unapplied.effortReason}`);
-  }
-  if (parts.length === 0) {
-    return {};
-  }
-  return { message: parts.join(" ") };
-}
-
-/**
- * The refusal of a permissions write a session applies none of, naming its permission kinds and any other keys,
- * never a rule or a folder. `agent` names the program the sentence about Claude Code's rules speaks of.
- */
-function unappliedPermissionsRefusalOf(settings: unknown, agent: string): string {
-  const parts = [
-    PERMISSIONS_REFUSAL,
-    `${NOTHING_APPLIED}.`,
-    `${agent} applies none of Claude Code's permission rules.`,
-  ];
-  if (!isJsonRecord(settings)) {
-    parts.push("The write's settings were not an object.");
-    return parts.join(" ");
-  }
-  const otherKeys = Object.keys(settings).filter((key) => key !== PERMISSIONS_KEY);
-  const rules = recordField(settings, PERMISSIONS_KEY);
-  if (rules === undefined) {
-    parts.push(`${PERMISSIONS_KEY} was not an object.`);
-  } else if (Object.keys(rules).length > 0) {
-    parts.push(`Permission kinds refused: ${namesListOf(Object.keys(rules))}.`);
-  }
-  if (otherKeys.length > 0) {
-    parts.push(`Other settings keys in the write, none applied: ${namesListOf(otherKeys)}.`);
   }
   return parts.join(" ");
 }
 
+/** The body of the reply to a write the session took: what of it was not applied, or nothing when all of it was. */
+function appliedReplyOf(unapplied: Unapplied): JsonRecord {
+  const message = unappliedTextOf(unapplied);
+  if (message.length === 0) {
+    return {};
+  }
+  return { message };
+}
+
+/**
+ * The error a write gets whose permissions are not in force though something else of it is. It is no success: Desktop
+ * takes one as its deny rules holding, and on an error leaves a mode that asks nothing.
+ */
+function withoutPermissionsRefusalOf(unapplied: Unapplied): string {
+  return `Unsupported permissions; the rest of the write was applied, but for what is named here. ${unappliedTextOf(unapplied)}`;
+}
+
+/**
+ * The error to a permissions write whose folders were applied by a program that enforces no rule: the kinds of rule
+ * that forbid or ask, which are not in force. `agent` names the program.
+ */
+function unenforcedRulesRefusalOf(
+  kinds: readonly string[],
+  { agent, unapplied }: { readonly agent: string; readonly unapplied: Unapplied },
+): string {
+  const parts = [
+    `${agent} does not enforce permission rules: the write's ${namesListOf(kinds)} rules are not in force.`,
+    "Its folders were applied, and the rest of the write but for what is named here.",
+    unappliedTextOf(unapplied),
+  ];
+  return parts.join(" ").trimEnd();
+}
+
 export type { Unapplied };
-export { appliedReplyOf, namesListOf, PERMISSIONS_REFUSAL, settingsRefusalOf, unappliedPermissionsRefusalOf };
+export {
+  appliedReplyOf,
+  namesListOf,
+  PERMISSIONS_REFUSAL,
+  settingsRefusalOf,
+  unenforcedRulesRefusalOf,
+  withoutPermissionsRefusalOf,
+};

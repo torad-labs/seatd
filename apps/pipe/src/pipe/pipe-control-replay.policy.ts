@@ -93,14 +93,14 @@ function replayedStateKeysOf(line: string, onTranslator = false, home?: string):
   }
   if (request.subtype === FLAG_SETTINGS) {
     const keys = flagSettingKeysOf(request.settings);
-    // The translator refuses some permissions and keeps the scope before them, though it takes the rest of the write. A
-    // later native child must not inherit a refused grant.
+    // The translator refuses some writes and keeps the scope before them. A later native child must not inherit a
+    // refused grant.
     const isRefused =
       onTranslator &&
       keys.includes(PERMISSIONS_KEY) &&
       permissionScopeOf(request.settings, home) === undefined;
     if (isRefused) {
-      return keys.filter((key) => key !== PERMISSIONS_KEY);
+      return [];
     }
     return keys;
   }
@@ -118,8 +118,8 @@ function replayedStateKeysOf(line: string, onTranslator = false, home?: string):
 
 /** The folder a request adds to the session, when it names it whole. */
 function addedFolderOf(request: Readonly<Record<string, unknown>>): string | undefined {
-  const { subtype, path } = request;
-  if (subtype === ADD_DIRECTORY && typeof path === "string" && path.startsWith("/")) {
+  const path = request.mount_path;
+  if (request.subtype === ADD_DIRECTORY && typeof path === "string" && path.startsWith("/")) {
     return path;
   }
   return undefined;

@@ -47,6 +47,8 @@ function createWorld(options: {
   const deps: CodexSessionDeps = {
     cwd: "/workspace/project",
     prefix: CODEX_MODEL_PREFIX,
+    realFolderOf: (path: string): string => path,
+    moveSession: (): void => undefined,
     launch: parseClaudeArgs(options.argv),
     now: () => CLOCK_MS,
     uuid: () => {

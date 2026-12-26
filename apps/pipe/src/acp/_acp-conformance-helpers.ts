@@ -15,10 +15,14 @@ const OWN_SERVER: OwnMcpServer = { name: "qown", transport: "http", isDisabled: 
 interface RequestNames {
   readonly model?: string;
   readonly taskId?: string;
+  /** The server of Desktop's own the session has, if any. */
+  readonly sdkServer?: string;
 }
 
 /** What a request of each subtype carries besides it; a subtype not here carries nothing. */
 function requestFieldsBySubtype(names: RequestNames): ReadonlyMap<string, JsonRecord> {
+  const serverName = names.sdkServer ?? OWN_SERVER.name;
+  const servers = [names.sdkServer ?? []].flat().map((name) => [name, { type: "sdk", name }]);
   return new Map<string, JsonRecord>([
     ["set_model", { model: names.model ?? "claude-antigravity--gem-4-argon" }],
     ["set_permission_mode", { mode: "acceptEdits" }],
@@ -34,11 +38,11 @@ function requestFieldsBySubtype(names: RequestNames): ReadonlyMap<string, JsonRe
     ["background_tasks", wireObject([["tool_use_id", "toolu-none"]])],
     ["set_message_waiting", { waiting: true }],
     ["rename_session", { title: "Conformance Check" }],
-    ["mcp_set_servers", { servers: {} }],
-    ["mcp_reconnect", { serverName: OWN_SERVER.name }],
-    ["mcp_toggle", { serverName: OWN_SERVER.name, enabled: false }],
-    ["add_directory", { path: "/work/added" }],
-    ["set_cwd", { path: "/work/moved" }],
+    ["mcp_set_servers", { servers: Object.fromEntries(servers) }],
+    ["mcp_reconnect", { serverName }],
+    ["mcp_toggle", { serverName, enabled: true }],
+    ["add_directory", wireObject([["mount_path", "/workspace/added"]])],
+    ["set_cwd", { path: "/workspace/other" }],
     // As Desktop pushes an effort: with the session's Ultracode setting beside it.
     ["apply_flag_settings", { settings: { effortLevel: "high", ultracode: false } }],
   ]);

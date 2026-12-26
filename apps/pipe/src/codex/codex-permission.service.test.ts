@@ -56,6 +56,8 @@ function depsOf(mode: string, connection: CodexRpc, emitted: JsonRecord[]): Code
   return {
     cwd: "/workspace/project",
     prefix: CODEX_MODEL_PREFIX,
+    realFolderOf: (path: string): string => path,
+    moveSession: (): void => undefined,
     launch: parseClaudeArgs(["--model=claude-oai--6.2-sol", `--permission-mode=${mode}`]),
     now: () => Date.now(),
     uuid: (): string => {

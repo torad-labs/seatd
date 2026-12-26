@@ -67,6 +67,7 @@ const PHASES: readonly (readonly [Phase, "preparing" | "running" | "ended" | "no
   ["before-turn", "preparing"],
   ["user-turn-running", "running"],
   ["after-turn", "ended"],
+  ["codex-restarting", "none"],
   ["idle-with-queue", "none"],
   ["idle-empty", "none"],
 ];

@@ -97,6 +97,8 @@ function started(harness: Harness, root: string, resume?: string): Running {
       {
         ...deps,
         openSessionRecord: () => ownedRecord(record),
+        realFolderOf: (folder: string): string => folder,
+        moveSession: (): void => undefined,
         startCodex: () =>
           Promise.resolve({
             connection: {

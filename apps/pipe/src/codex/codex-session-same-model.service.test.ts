@@ -95,6 +95,8 @@ function createDeps(codex: FakeRpc, emitted: JsonRecord[]): CodexSessionDeps {
   return {
     cwd: "/workspace/project",
     prefix: CODEX_MODEL_PREFIX,
+    realFolderOf: (path: string): string => path,
+    moveSession: (): void => undefined,
     launch: parseClaudeArgs([`--model=${LAUNCH_MODEL}`, "--session-id=desktop-codex-same-model"]),
     now: (): number => {
       clock += CLOCK_STEP;

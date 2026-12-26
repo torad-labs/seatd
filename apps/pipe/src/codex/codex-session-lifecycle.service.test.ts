@@ -34,6 +34,17 @@ interface CodexWorld {
   forward(serverName: string, message: JsonRecord): Promise<JsonRecord | undefined>;
 }
 
+function mapStore(): NonNullable<CodexSessionDeps["sessionMap"]> {
+  const mappings = new Map<string, AcpSessionMapping>();
+  return {
+    read: (id: string) => Promise.resolve(mappings.get(id)),
+    write: (id: string, mapping: AcpSessionMapping): Promise<void> => {
+      mappings.set(id, mapping);
+      return Promise.resolve();
+    },
+  };
+}
+
 function createCodexWorld(options: {
   readonly argv: readonly string[];
   readonly existingTranscript?: string;
@@ -42,22 +53,21 @@ function createCodexWorld(options: {
   const emitted: JsonRecord[] = [];
   const transcriptLines: string[] = [];
   const records: { readonly isBusy: boolean; readonly sessionId: string }[] = [];
-  const mappings = new Map<string, AcpSessionMapping>();
   let bridge: SdkBridgeOptions | undefined;
   let isRemoved = false;
   let seq = 0;
   const deps: CodexSessionDeps = {
     cwd: "/workspace/project",
     prefix: CODEX_MODEL_PREFIX,
+    realFolderOf: (path: string): string => path,
+    moveSession: (): void => undefined,
     launch: parseClaudeArgs(options.argv),
     now: () => CLOCK_MS,
     uuid: () => {
       seq += 1;
       return `c-${seq}`;
     },
-    writeLine: (line: JsonRecord): void => {
-      emitted.push(line);
-    },
+    writeLine: (line: JsonRecord): unknown => emitted.push(line),
     log: (): void => undefined,
     startCodex: () => Promise.resolve({ connection: options.start(), reason: "codex not installed" }),
     startSdkBridge: (bridgeOptions: SdkBridgeOptions) => {
@@ -85,13 +95,7 @@ function createCodexWorld(options: {
         return Promise.resolve();
       },
     }),
-    sessionMap: {
-      read: (id: string) => Promise.resolve(mappings.get(id)),
-      write: (id: string, mapping: AcpSessionMapping): Promise<void> => {
-        mappings.set(id, mapping);
-        return Promise.resolve();
-      },
-    },
+    sessionMap: mapStore(),
   };
   return {
     deps,
