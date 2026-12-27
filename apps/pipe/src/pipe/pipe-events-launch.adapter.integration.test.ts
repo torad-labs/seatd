@@ -206,7 +206,7 @@ const FLOOD_BYTES = 100_000_000;
 // Start the flood only after the launcher reaps the child. Earlier bytes are not post-exit output.
 const FLOOD_PROGRAM = `
 mkfifo "$XDG_STATE_HOME/release" || exit 1
-echo $
+echo $$
 (read -r go < "$XDG_STATE_HOME/release" && head -c ${FLOOD_BYTES} /dev/zero >&2) &
 exit 0
 `;
