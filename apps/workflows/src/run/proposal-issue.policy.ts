@@ -9,6 +9,7 @@ import type { Admission, Cut, Request } from "./reactions.types.ts";
 import { ticketFor } from "./service-ticket.policy.ts";
 
 interface IssueOptions extends Duty {
+  readonly attachment?: NonNullable<Request["attachment"]>;
   readonly arguments?: Fields;
   seq: number;
 }
@@ -18,8 +19,9 @@ function matchesReceipt(request: Cut["request"], receipt: unknown): boolean {
     !validOutput({ application: "string", outcome: "string", request: "object" }, receipt) ||
     receipt.application === "" ||
     receipt.outcome === "" ||
+    (!request?.attachment && "attachment" in receipt) ||
     Object.keys(receipt).some(
-      (key) => !["application", "outcome", "request", "fields", "findings", "served"].includes(key),
+      (key) => !["application", "outcome", "request", "fields", "findings", "served", "attachment"].includes(key),
     ) ||
     JSON.stringify(request) !== JSON.stringify(receipt.request)
   ) {
@@ -73,7 +75,13 @@ function issue(admission: Admission, before: Cut, options: IssueOptions): Cut {
       forbidden: proposed,
     };
   }
-  const ticket = ticketFor(admission, action);
+  if (options.attachment && action !== options.attachment.port) {
+    throw new Error("Cannot redirect attachment authority");
+  }
+  let ticket: Admission["ticket"];
+  if (!options.attachment) {
+    ticket = ticketFor(admission, action);
+  }
   const state = { ...before.state, subject: input };
   const payload = bodyOf(before, options, input);
   let family = "check";
@@ -86,6 +94,9 @@ function issue(admission: Admission, before: Cut, options: IssueOptions): Cut {
     operation.push(proposed, action);
     content = JSON.stringify([proposed, action, payload]);
   }
+  if (options.attachment) {
+    content = JSON.stringify([content, options.attachment]);
+  }
   const request: Request = {
     run: admission.run ?? binding.realm.run,
     operation: JSON.stringify(operation),
@@ -93,6 +104,7 @@ function issue(admission: Admission, before: Cut, options: IssueOptions): Cut {
     ...(routed && { proposed }),
     action,
     payload,
+    ...(options.attachment && { attachment: options.attachment }),
     fingerprint: fingerprint(content, ticket),
     inputVersion: version,
     family,

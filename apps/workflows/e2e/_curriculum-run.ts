@@ -1,6 +1,7 @@
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { bootPlainDaemon, plainPlace, removePlace } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { startRealHolder } from "../../feature-daemon/e2e/_real-holder.ts";
+import { Links } from "../src/adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import type { Cut, History } from "../src/run/reactions.policy.ts";
@@ -85,6 +86,17 @@ async function replayResult(
   const journal = reactions(store);
   const { cut, revision } = journal.read(id);
   const history = journal.history(id);
+  const links = new Links(store).list(id);
+  const returns = history.entries.flatMap(({ input }) =>
+    input.kind === "receipt" && input.receipt.request.attachment ? [input.receipt] : [],
+  );
+  if (links.length !== providers.history.length || returns.length !== links.length ||
+    links.some((link, index) => link.state !== "returned" || link.trigger !== returns[index]?.request.operation ||
+      link.child !== returns[index]?.fields?.child || link.child !== providers.history[index]?.admission.run ||
+      link.digest !== returns[index]?.attachment?.digest || !returns[index]?.attachment?.settled ||
+      returns[index]?.attachment?.reference !== providers.history[index]?.entries.at(-1)?.cut.proof)) {
+    throw new Error("The parent history and settled children disagree");
+  }
   await stripped(home, [history, ...providers.history]);
   if (journal.read(id).revision !== revision) {
     throw new Error("Replay changed the source journal");

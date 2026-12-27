@@ -1,5 +1,8 @@
-import type { ReactionPlan } from "@seatd/workflow/reactions";
+import type { ReactionPlan } from "@seatd/program/reactions";
+import type { Request } from "../../run/reactions.policy.ts";
+import type { Broker } from "./broker.sqlite.ts";
 import { admit, checkTime, type Reservation, remaining, waiting } from "./link-escrow.sqlite.ts";
+import { compileProposal } from "./link-proposal.sqlite.ts";
 import { authorize, decode, type Final, type Link, open, type Row, schema } from "./link-state.sqlite.ts";
 import { reactions } from "./reactions.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
@@ -72,7 +75,7 @@ class Links {
       }
       const link = decode(row);
       const { cut } = this.journal.read(link.id);
-      waiting(cut, link.port);
+      waiting(cut, link.port, link.trigger);
       if (Date.now() >= link.deadline) {
         throw new Error("Ancestor attachment expired");
       }
@@ -82,24 +85,28 @@ class Links {
     return deadline;
   }
 
-  private register(command: LinkCommand, reservation: Reservation, fingerprintKey: string): Link {
+  private register(command: LinkCommand, reservation: Reservation, fingerprintKey: string, slot?: string): Link {
     const { id, port, trigger } = command;
     const child = `child:${crypto.randomUUID()}`;
     const digest = Bun.SHA256.hash(JSON.stringify(reservation.plan), "hex");
-    const pin = { id, port, trigger, child, digest, ...reservation };
+    const pin = { id, port, trigger, child, digest, ...reservation, ...(slot && { continuation: true as const }) };
     this.db.run("INSERT INTO extension_attempts VALUES(?,?,1)", [id, fingerprintKey]);
     this.db.run("INSERT INTO extension_links VALUES(?,?,?,?,'host',1,'attached')", [
       id,
-      port,
+      slot ?? port,
       child,
       JSON.stringify(pin),
     ]);
     return { ...pin, owner: "host", epoch: 1, state: "attached" };
   }
 
-  private attach(command: LinkCommand, prior: Link | undefined): Link | Error {
+  private attach(
+    command: LinkCommand,
+    prior: Link | undefined,
+    dynamic?: { slot: string; request: Request; broker: Broker },
+  ): Link | Error {
     const { id } = command;
-    const key = fingerprint(command);
+    const key = dynamic?.slot ?? fingerprint(command);
     const existing = this.db
       .query<{ accepted: number }, [string, string]>(
         "SELECT accepted FROM extension_attempts WHERE id=? AND fingerprint=?",
@@ -125,7 +132,11 @@ class Links {
       attempts?.total ?? 0,
     );
     if (available.proposals < 1) {
-      throw new Error("Attachment proposal budget exhausted");
+      const exhausted = new Error("Attachment proposal budget exhausted");
+      if (dynamic) {
+        return exhausted;
+      }
+      throw exhausted;
     }
     const ceiling = this.ancestors(id);
     const { revision, cut } = this.journal.read(id);
@@ -136,6 +147,12 @@ class Links {
       if (prior) {
         throw new Error("Conflicting attachment at this port");
       }
+      if (cut.request?.attachment && cut.phase === "sent" && !dynamic) {
+        throw new Error("The running program owns this proposal");
+      }
+      if (dynamic) {
+        command.child = compileProposal(dynamic.broker, dynamic.request, parent.plan);
+      }
       reservation = admit(parent, command);
     } catch (error) {
       if (!(error instanceof Error)) {
@@ -144,7 +161,7 @@ class Links {
       this.db.run("INSERT INTO extension_attempts VALUES(?,?,0)", [id, key]);
       return error;
     }
-    return this.register(command, reservation, key);
+    return this.register(command, reservation, key, dynamic?.slot);
   }
 
   private move(command: LinkCommand, actor: string, link: Link): Link {
@@ -157,13 +174,13 @@ class Links {
       .get(child, state);
     if (recorded && link.state === "running" && state === "running") {
       this.ancestors(id);
-      waiting(this.journal.read(id).cut, port);
+      waiting(this.journal.read(id).cut, port, link.trigger);
     }
     if (recorded) {
       return link;
     }
     this.ancestors(id);
-    waiting(this.journal.read(id).cut, port);
+    waiting(this.journal.read(id).cut, port, link.trigger);
     checkTime(link.plan, link.deadline);
     const write = this.db.run(
       `UPDATE extension_links SET state=?,owner=?,epoch=?
@@ -176,6 +193,33 @@ class Links {
     return { ...link, state, owner, epoch };
   }
 
+  /** The private slot is fenced from external transitions. A restart
+   * reuses the registered child even if only the trigger committed before exit. */
+  continueRun(request: Request, broker: Broker): Link | Error {
+    const { run: id, action: port, operation: trigger } = request;
+    const slot = "continuation:" + Bun.SHA256.hash(JSON.stringify([port, trigger]), "hex");
+    return this.db.transaction(() => {
+      const { revision, cut } = this.journal.read(id);
+      if (cut.phase !== "sent" || JSON.stringify(cut.request) !== JSON.stringify(request)) {
+        throw new Error("Stale attachment operation");
+      }
+      const prior = this.read(id, slot);
+      if (prior) {
+        if (!prior.continuation || prior.trigger !== trigger || prior.port !== port || prior.state !== "running") {
+          throw new Error("Attachment is no longer active");
+        }
+        this.ancestors(id);
+        return prior;
+      }
+      const command = { id, port, trigger, revision, action: "attach" };
+      const link = this.attach(command, prior, { slot, request, broker });
+      if (link instanceof Error) {
+        return link;
+      }
+      return this.move({ id, port, trigger, action: "trigger", epoch: 1 }, "host", link);
+    }).immediate();
+  }
+
   apply(command: LinkCommand, actor: string): Link {
     const { id, port, trigger, action } = command;
     if (![id, port, trigger].every(named)) {
@@ -184,6 +228,9 @@ class Links {
     const result = this.db
       .transaction(() => {
         const link = this.read(id, port);
+        if (link?.continuation) {
+          throw new Error("A continuation belongs to its issuing operation");
+        }
         if (actor !== "host" && (link?.successor !== actor || link.trigger !== trigger)) {
           throw new Error("No matching attachment grant");
         }

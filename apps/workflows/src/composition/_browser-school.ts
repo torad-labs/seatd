@@ -92,10 +92,10 @@ function schoolRules(): Controller[] {
         { intent: request("trainer.seed", { clean: "clean", completed: "completed" }) },
       ]),
     ),
-    on({ id: "choose-curriculum", when: "student.ready" }, ({ chooseMenu, attach, stop }) =>
+    on({ id: "choose-curriculum", when: "student.ready" }, ({ chooseMenu, request, stop }) =>
       chooseMenu("curriculum", {
         context: ["checkpoint", "remaining"],
-        options: { practice: attach("builder.attach", { checkpoint: "checkpoint" }), halt: stop("failure") },
+        options: { practice: request("builder.attach", { checkpoint: "checkpoint" }), halt: stop("failure") },
         defaultOption: "practice",
       }),
     ),
@@ -111,11 +111,11 @@ function schoolRules(): Controller[] {
         { intent: emit("exam.continue", { reads: { checkpoint: "checkpoint" } }) },
       ]),
     ),
-    on({ id: "continue-or-exhaust", when: "exam.continue" }, ({ match, attach, stop }) =>
+    on({ id: "continue-or-exhaust", when: "exam.continue" }, ({ match, request, stop }) =>
       match([
         {
           guard: expr.gt(expr.state("remaining"), expr.lit(0)),
-          intent: attach("builder.attach", { checkpoint: "checkpoint" }),
+          intent: request("builder.attach", { checkpoint: "checkpoint" }),
         },
         { intent: stop("exhausted") },
       ]),

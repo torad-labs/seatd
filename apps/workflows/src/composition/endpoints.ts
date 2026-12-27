@@ -10,7 +10,7 @@ import { progress } from "../run/reactions.service.ts";
 import { ServicePool } from "../run/service-pool.service.ts";
 import { outcome, showEndpoint } from "./causal-inspection.ts";
 import { admit } from "./endpoint-admission.ts";
-import type { Controller, Host } from "./endpoint-host.types.ts";
+import type { ContinueRun, Controller, Host } from "./endpoint-host.types.ts";
 import {
   applyRunInput,
   clusterContext,
@@ -27,6 +27,7 @@ import { driveSingle, guardedJournal } from "./endpoint-single.ts";
 import type { Command } from "./programs.ts";
 
 interface Context extends SettlementContext {
+  continuation: Promise<ContinueRun>;
   store: WorkflowStore;
   renewals: Map<string, ReturnType<typeof setInterval>>;
   host: Host;
@@ -68,6 +69,15 @@ async function advanceCluster(
       return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
     }
     return;
+  }
+  if (cut.request?.attachment && (cut.phase === "committed" || cut.phase === "sent")) {
+    const continuation = await ctx.continuation;
+    signal.throwIfAborted();
+    await continuation(cut.request);
+    if (ctx.journal.read(run).cut.phase === "sent") {
+      return;
+    }
+    return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
   }
   const checker = clusterChecker(clusterCtx, activeRow, primary, { deadlineOverride: cut.deadline });
   await progress(guardedJournal(ctx.journal, signal), run, { checker, now: Date.now });
@@ -149,7 +159,8 @@ async function processLifetime(
   try {
     if (isMultiCap(row)) {
       let bound = row;
-      if (isBackground && row.leaseBindings && row.live && ctx.journal.read(id).cut.phase === "waiting") {
+      if (isBackground && row.leaseBindings && row.live &&
+          (ctx.journal.read(id).cut.phase === "waiting" || ctx.journal.read(id).cut.request?.attachment)) {
         const recovered = await recoverLeases(row, { root: ctx.root, limit: { signal, deadline } });
         signal.throwIfAborted();
         bound = { ...currentRow(ctx, id), leaseBindings: recovered.leaseBindings ?? {} };
@@ -250,7 +261,9 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
 function endpoints(store: WorkflowStore, root: string, host: Host): Controller {
   host.signal.throwIfAborted();
   const rows = new Endpoints(store);
+  const binding = Promise.withResolvers<ContinueRun>();
   const ctx: Context = {
+    continuation: binding.promise,
     store,
     root,
     host,
@@ -284,6 +297,7 @@ function endpoints(store: WorkflowStore, root: string, host: Host): Controller {
     }
   }
   return {
+    bindAttachments: binding.resolve,
     submit(command: Command): Promise<unknown> | undefined {
       const ready = restoring.get(command.id);
       if (ready !== undefined) {

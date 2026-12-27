@@ -10,6 +10,7 @@ interface Authority {
 }
 
 interface Link extends Reservation, Authority {
+  readonly continuation?: true;
   id: string;
   port: string;
   trigger: string;

@@ -13,6 +13,7 @@ import {
 } from "./microstep.policy.ts";
 import { issue, settle } from "./proposal-issue.policy.ts";
 import type { Admission, Cut, Receipt, Selection } from "./reactions.types.ts";
+import { issueReply } from "./reply-handle.policy.ts";
 
 function resolveIntent(intent: ControllerIntent, values: Fields, eventPayload: Fields): Exit | Choice {
   if (intent.kind !== "match") {
@@ -184,12 +185,13 @@ function applyRequest(
   options: {
     readonly seq: number;
     readonly id: string;
+    readonly at: number;
     readonly intent: Extract<Exit, { kind: "request" | "attach" }>;
     readonly eventPayload: Fields;
   },
 ): Cut {
   const { seq, id, intent, eventPayload } = options;
-  if (intent.kind === "request" && next.remaining <= (admission.plan.objective.duties?.length ?? 0)) {
+  if (next.remaining <= (admission.plan.objective.duties?.length ?? 0)) {
     const finalizers = drainFinalizers(next.finalizers);
     const awakeables = cancelAllAwakeables(next.awakeables);
     return {
@@ -208,14 +210,16 @@ function applyRequest(
     values: next.values,
     eventPayload,
   });
-  const args = evalArguments(intent.reads, intent.payload, { values: next.values, eventPayload });
-  let action: string;
-  if (intent.kind === "attach") {
-    action = intent.port;
-  } else {
-    ({ action } = intent);
+  if (intent.kind === "request" && intent.reply) {
+    return issueReply(admission, withCleanups, { seq, id, intent, at: options.at, eventPayload });
   }
-  return issue(admission, withCleanups, { seq, id, action, arguments: args, after: [] });
+  const args = evalArguments(intent.reads, intent.payload, { values: next.values, eventPayload });
+  if (intent.kind === "request") {
+    return issue(admission, withCleanups, { seq, id, action: intent.action, arguments: args, after: [] });
+  }
+  const producer = next.receipt?.request.operation;
+  const attachment = { port: intent.port, ...(producer !== undefined && { producer }) };
+  return issue(admission, withCleanups, { seq, id, action: intent.port, arguments: args, after: [], attachment });
 }
 
 function apply(
@@ -249,7 +253,7 @@ function apply(
     return buildAwakeableCut(admission, next, { seq, id, intent, eventPayload, at: at ?? 0 });
   }
   if (intent.kind === "attach" || intent.kind === "request") {
-    return applyRequest(admission, next, { seq, id, intent, eventPayload });
+    return applyRequest(admission, next, { seq, id, intent, eventPayload, at: at ?? 0 });
   }
   return applyStop(admission, next, { seq, id, intent });
 }
@@ -266,6 +270,13 @@ function verifyOutcome(admission: Admission, before: Cut, receipt: Receipt): voi
     return;
   }
   const outcomes = contract.effects[receipt.request.action]?.outcomes;
+  if (receipt.request.attachment && receipt.outcome === Object.keys(outcomes ?? {})[0]) {
+    const proof = receipt.attachment;
+    if (!proof?.settled || !proof.reference || !proof.digest || proof.epoch !== 1 || proof.child !== receipt.application ||
+      (receipt.fields?.child !== undefined && receipt.fields.child !== proof.child)) {
+      throw new Error("Expected the settled child and proof for this attachment");
+    }
+  }
   const schema = outcomes?.[receipt.outcome];
   const registry = { ...contract.schemas, ...admission.plan.schemas };
   if (
