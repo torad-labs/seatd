@@ -1,4 +1,4 @@
-import type { JsonRecord, JsonValue } from "./acp.types.ts";
+import type { JsonRecord, JsonValue, RemoteMcpServer, SdkMcpManifest } from "./acp.types.ts";
 import { type ExternalSession, sendUpstream } from "./acp-external-mcp-http.adapter.ts";
 import { readMcpRpc } from "./acp-external-mcp-response.adapter.ts";
 import { arrayField, recordField, stringField } from "./acp-json.policy.ts";
@@ -24,7 +24,7 @@ async function collectPage(
     return response;
   }
   const result = recordField(await readMcpRpc(response, rpc.id), "result");
-  if (result === undefined) {
+  if (!Array.isArray(result?.tools)) {
     throw new Error("MCP upstream did not list its tools");
   }
   for (const tool of arrayField(result, "tools")) {
@@ -49,4 +49,25 @@ function catalogOf(session: ExternalSession, signal: AbortSignal): Promise<JsonR
   return collectPage(session, signal, { bytes: 0, tools: [], seenCursors: new Set() });
 }
 
-export { catalogOf };
+const HTTP_UNAUTHORIZED = 401;
+const HTTP_FORBIDDEN = 403;
+
+/** The last complete description survives an expired HTTP session on this exact route. It is
+ * only for the brief. Tool dispatch, app rendering and resource reads still require the live session. */
+function rememberDescription(
+  descriptions: Map<RemoteMcpServer, SdkMcpManifest>,
+  route: { readonly target: RemoteMcpServer; readonly request: Request },
+  session: ExternalSession | undefined,
+  status: number,
+): void {
+  if (route.request.method === "DELETE" || status === HTTP_UNAUTHORIZED || status === HTTP_FORBIDDEN) {
+    descriptions.delete(route.target);
+  } else if (session?.isReady === true) {
+    descriptions.set(route.target, {
+      initializeResult: session.initializeResult,
+      toolsListResult: session.tools,
+    });
+  }
+}
+
+export { catalogOf, rememberDescription };

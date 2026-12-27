@@ -87,8 +87,39 @@ function parseJsonRecordLine(raw: string): JsonRecord | undefined {
   return readJsonRecordLine(raw);
 }
 
+/** Object insertion order is not part of a schema. Array order is significant. */
+function canonicalJsonOf(input: JsonRecord): string {
+  return JSON.stringify(input, (_key: string, value: unknown): unknown => {
+    if (!isJsonRecord(value)) {
+      return value;
+    }
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort(compareText)
+        .map((key) => [key, value[key]]),
+    );
+  });
+}
+
+function byName(left: { readonly name: string }, right: { readonly name: string }): -1 | 0 | 1 {
+  return compareText(left.name, right.name);
+}
+
+function compareText(left: string, right: string): -1 | 0 | 1 {
+  if (left === right) {
+    return 0;
+  }
+  if (left < right) {
+    return -1;
+  }
+  return 1;
+}
+
 export {
   arrayField,
+  byName,
+  canonicalJsonOf,
+  compareText,
   isJsonRecord,
   numberField,
   parseJsonRecordLine,

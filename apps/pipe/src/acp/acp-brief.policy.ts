@@ -1,5 +1,12 @@
 import type { JsonRecord } from "./acp.types.ts";
-import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
+import {
+  byName,
+  canonicalJsonOf,
+  compareText,
+  isJsonRecord,
+  recordField,
+  stringField,
+} from "./acp-json.policy.ts";
 
 /*
  * The brief of a Desktop `agy` session: the one text that tells the agent what a Claude session in Claude Desktop
@@ -45,6 +52,14 @@ interface BriefInput {
   readonly skillIndex: string | undefined;
 }
 
+// Claude Code attributes a request with a volatile standalone header. Keep real instructions verbatim.
+const ATTRIBUTION =
+  /^x-anthropic-billing-header: cc_version=[^;\s]+; cc_entrypoint=[^;\s]+;(?: [a-z_]+=[^;\s]+;)*[ \t]*(?:\r?\n|$)/u;
+
+function instructionOf(part: string): string {
+  return part.replace(ATTRIBUTION, "");
+}
+
 function textPartsOf(value: unknown): readonly string[] {
   if (typeof value === "string") {
     if (value.trim().length > 0) {
@@ -60,7 +75,9 @@ function textPartsOf(value: unknown): readonly string[] {
 
 /** Desktop's `systemPrompt` then `appendSystemPrompt` from its `initialize`, each as sent; none when it sent neither. */
 function desktopPromptOf(request: JsonRecord): string | undefined {
-  const parts = [...textPartsOf(request.systemPrompt), ...textPartsOf(request.appendSystemPrompt)];
+  const parts = [...textPartsOf(request.systemPrompt), ...textPartsOf(request.appendSystemPrompt)]
+    .map(instructionOf)
+    .filter((part) => part.trim().length > 0);
   if (parts.length === 0) {
     return undefined;
   }
@@ -90,7 +107,7 @@ function namedToolsOf(tools: readonly JsonRecord[]): readonly { name: string; to
       named.push({ name, tool });
     }
   }
-  return named;
+  return named.sort(byName);
 }
 
 /** `agy` declares no tool of a server from its MCP config: each is called through `call_mcp_tool`. */
@@ -130,7 +147,7 @@ function toolSectionOf(serverName: string, name: string, tool: JsonRecord): stri
   }
   const schema = recordField(tool, "inputSchema");
   if (schema !== undefined) {
-    lines.push(`Input schema:\n\`\`\`json\n${JSON.stringify(schema)}\n\`\`\``);
+    lines.push(`Input schema:\n\`\`\`json\n${canonicalJsonOf(schema)}\n\`\`\``);
   }
   return lines.join("\n");
 }
@@ -193,12 +210,15 @@ function sessionBriefOf(input: BriefInput): string | undefined {
   }
   if (input.servers.length > 0) {
     sections.push("## Claude Desktop's MCP servers");
-    for (const server of input.servers) {
+    for (const server of input.servers.toSorted(byName)) {
       sections.push(...serverSectionOf(server));
     }
   }
   if (input.offServerNames.length > 0) {
-    const off = input.offServerNames.map((name) => `\`${name}\``).join(", ");
+    const off = input.offServerNames
+      .toSorted(compareText)
+      .map((name) => `\`${name}\``)
+      .join(", ");
     sections.push(
       `## MCP servers kept from this session\nThe person's MCP share keeps these servers of Claude Desktop out of this session, so their tools cannot be called here: ${off}.`,
     );

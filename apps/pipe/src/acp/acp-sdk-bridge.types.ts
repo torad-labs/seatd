@@ -20,6 +20,8 @@ interface SdkBridgeHandle {
   retainExternalHttp?(targets: ReadonlySet<RemoteMcpServer>): void;
   /** The tools served to agy by this particular loopback route, not the shared on-disk catalog. */
   readExternalResource?(target: RemoteMcpServer, message: JsonRecord): Promise<JsonRecord | undefined>;
+  /** Description for the brief alone. A disconnected route cannot authorize a tool call. */
+  externalDescriptionOf?(target: RemoteMcpServer): SdkMcpManifest | undefined;
   listedExternalToolsOf?(target: RemoteMcpServer): JsonRecord | undefined;
   /** What an external server answered `initialize` on this particular loopback route. */
   initializedExternalOf?(target: RemoteMcpServer): JsonRecord | undefined;

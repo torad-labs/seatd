@@ -90,8 +90,9 @@ function briefServerOf(state: AcpSessionState, name: string): BriefServer {
     manifest?.toolsListResult ?? state.relayedListings.get(name)?.toolsListResult;
   const route = state.externalHttpTargets?.get(name);
   if (route !== undefined) {
-    initialized = state.bridge?.initializedExternalOf?.(route.target);
-    listed = state.bridge?.listedExternalToolsOf?.(route.target);
+    const description = state.bridge?.externalDescriptionOf?.(route.target);
+    initialized = description?.initializeResult;
+    listed = description?.toolsListResult;
   }
   return {
     name: agyServerNameOf(name),

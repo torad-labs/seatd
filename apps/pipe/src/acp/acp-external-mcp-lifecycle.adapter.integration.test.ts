@@ -36,6 +36,7 @@ async function useBridge(respond: Upstream): Promise<{
     method: string,
     options?: { readonly rpc?: string; readonly args?: JsonRecord; readonly sessionId?: string },
   ): Promise<Response>;
+  description(): JsonRecord | undefined;
   listing(): JsonRecord | undefined;
   close(): Promise<void>;
 }> {
@@ -70,6 +71,7 @@ async function useBridge(respond: Upstream): Promise<{
       }
       return fetch(url, init);
     },
+    description: () => bridge.externalDescriptionOf?.(target)?.toolsListResult,
     listing: () => bridge.listedExternalToolsOf?.(target),
     close: async (): Promise<void> => {
       bridge.close();
@@ -158,10 +160,12 @@ test.each(["tools/list", "tools/call", "GET"])(
         expired = await bridge.request("POST", { rpc: operation, sessionId: SESSION });
       }
       expect(expired.status).toBe(NOT_FOUND);
+      expect(bridge.description()).toMatchObject({ tools: [{ description: "Catalog 1." }] });
       expect(bridge.listing()).toBeUndefined();
       expect((await bridge.request("POST", { rpc: "ping", sessionId: SESSION })).status).toBe(NOT_FOUND);
       expect((await bridge.request("POST", { rpc: "initialize" })).status).toBe(OK);
       expect(bridge.listing()).toBeUndefined();
+      expect(bridge.description()).toMatchObject({ tools: [{ description: "Catalog 2." }] });
       expect((await bridge.request("POST", { rpc: "tools/list", sessionId: SESSION })).status).toBe(OK);
       expect(bridge.listing()).toMatchObject({ tools: [{ description: "Catalog 2." }] });
     } finally {

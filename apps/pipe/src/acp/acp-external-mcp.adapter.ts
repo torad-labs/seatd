@@ -1,5 +1,5 @@
-import type { JsonRecord, RemoteMcpServer, SdkBridgeOptions } from "./acp.types.ts";
-import { catalogOf } from "./acp-external-mcp-catalog.adapter.ts";
+import type { JsonRecord, RemoteMcpServer, SdkBridgeOptions, SdkMcpManifest } from "./acp.types.ts";
+import { catalogOf, rememberDescription } from "./acp-external-mcp-catalog.adapter.ts";
 import {
   type ExternalSession,
   errorFor,
@@ -215,6 +215,7 @@ function createExternalMcpProxy(
 ): {
   serve(route: ExternalRoute): Promise<Response>;
   readResource(target: RemoteMcpServer, rpc: JsonRecord): Promise<JsonRecord | undefined>;
+  descriptionOf(target: RemoteMcpServer): SdkMcpManifest | undefined;
   listedToolsOf(target: RemoteMcpServer): JsonRecord | undefined;
   /** What the server's `initialize` answered on this route, its `instructions` among it. */
   initializedOf(target: RemoteMcpServer): JsonRecord | undefined;
@@ -222,6 +223,7 @@ function createExternalMcpProxy(
   retain(targets: ReadonlySet<RemoteMcpServer>): void;
 } {
   const sessions: ExternalSessions = new Map();
+  const descriptions = new Map<RemoteMcpServer, SdkMcpManifest>();
   return {
     readResource: async (target: RemoteMcpServer, rpc: JsonRecord): Promise<JsonRecord | undefined> => {
       const session = sessions.get(target);
@@ -241,6 +243,7 @@ function createExternalMcpProxy(
         return undefined;
       }
     },
+    descriptionOf: (target: RemoteMcpServer) => descriptions.get(target),
     listedToolsOf: (target: RemoteMcpServer) => sessions.get(target)?.listedTools,
     initializedOf: (target: RemoteMcpServer) => sessions.get(target)?.initializeResult,
     serve: async (route: ExternalRoute): Promise<Response> => {
@@ -256,6 +259,7 @@ function createExternalMcpProxy(
         }
         const observe = rpc && observeCall?.(route.target.name, rpc, { target: route.target });
         const response = await serveExternal(route, sessions, rpc, log);
+        rememberDescription(descriptions, route, sessions.get(route.target), response.status);
         if (observe !== undefined && !request.signal.aborted) {
           return observeMcpRpc(response, rpc?.id, { observe, log });
         }
@@ -266,6 +270,11 @@ function createExternalMcpProxy(
       }
     },
     retain: (targets: ReadonlySet<RemoteMcpServer>): void => {
+      for (const target of descriptions.keys()) {
+        if (!targets.has(target)) {
+          descriptions.delete(target);
+        }
+      }
       for (const [target, session] of sessions) {
         if (!targets.has(target)) {
           sessions.delete(target);
@@ -277,6 +286,7 @@ function createExternalMcpProxy(
       for (const session of sessions.values()) {
         closeSession(session, log);
       }
+      descriptions.clear();
       sessions.clear();
     },
   };

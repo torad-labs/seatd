@@ -2,7 +2,7 @@ import type { ProcessIdentity, Read } from "@seatd/host/process-facts.port";
 import type { AcpMcpServer, JsonRecord, NameValuePair } from "./acp.types.ts";
 import { originScopeOf } from "./acp-carried-launches.policy.ts";
 import type { FolderOrigin } from "./acp-carried-records.policy.ts";
-import { parseJsonRecordLine, stringField } from "./acp-json.policy.ts";
+import { byName, parseJsonRecordLine, stringField } from "./acp-json.policy.ts";
 import {
   type LauncherIdentity,
   launcherLifeOf,
@@ -25,7 +25,7 @@ import { agyCatalogNameOf } from "./acp-mcp-status.policy.ts";
  */
 
 function recordOfPairs(pairs: readonly NameValuePair[]): JsonRecord {
-  return Object.fromEntries(pairs.map((pair) => [pair.name, pair.value]));
+  return Object.fromEntries(pairs.toSorted(byName).map((pair) => [pair.name, pair.value]));
 }
 
 function configEntryOf(server: AcpMcpServer): JsonRecord {
@@ -47,7 +47,10 @@ function agyServerNameOf(serverName: string): string {
 function agyMcpConfigOf(servers: readonly AcpMcpServer[]): JsonRecord {
   return {
     mcpServers: Object.fromEntries(
-      servers.map((server) => [agyServerNameOf(server.name), configEntryOf(server)]),
+      servers
+        .map((server) => ({ name: agyServerNameOf(server.name), entry: configEntryOf(server) }))
+        .sort(byName)
+        .map(({ name, entry }) => [name, entry]),
     ),
   };
 }
