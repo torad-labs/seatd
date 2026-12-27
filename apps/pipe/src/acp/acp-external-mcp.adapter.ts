@@ -1,5 +1,5 @@
 import type { JsonRecord, RemoteMcpServer, SdkBridgeOptions, SdkMcpManifest } from "./acp.types.ts";
-import { catalogOf, rememberDescription } from "./acp-external-mcp-catalog.adapter.ts";
+import { catalogOf, ExternalSessions } from "./acp-external-mcp-catalog.adapter.ts";
 import {
   type ExternalSession,
   errorFor,
@@ -128,8 +128,6 @@ interface ExternalRoute {
   readonly target: RemoteMcpServer;
 }
 
-type ExternalSessions = Map<RemoteMcpServer, ExternalSession>;
-
 async function existingResponse(
   session: ExternalSession,
   request: Request,
@@ -155,17 +153,15 @@ async function serveExisting(
   rpc: JsonRecord | undefined,
   sessions: ExternalSessions,
 ): Promise<Response> {
-  const { request, target } = route;
+  const { request } = route;
   const isDelete = request.method === "DELETE";
   let { signal } = request;
   if (!isDelete) {
     signal = AbortSignal.any([signal, session.controller.signal]);
   }
   const response = await existingResponse(session, request, { rpc, signal });
-  if ((response.status === HTTP_NOT_FOUND || (isDelete && response.ok)) && sessions.get(target) === session) {
-    sessions.delete(target);
-    session.controller.abort();
-  }
+  const method = stringField(rpc, "method") ?? request.method;
+  sessions.observe(session, method, response);
   return response;
 }
 
@@ -193,7 +189,9 @@ async function serveExternal(
     sessions.set(target, session);
     const signal = AbortSignal.any([request.signal, session.controller.signal]);
     try {
-      return await initializeExternal(session, rpc, signal);
+      const response = await initializeExternal(session, rpc, signal);
+      sessions.observe(session, method, response);
+      return response;
     } finally {
       if (!session.isReady) {
         if (sessions.get(target) === session) {
@@ -222,8 +220,8 @@ function createExternalMcpProxy(
   clear(): void;
   retain(targets: ReadonlySet<RemoteMcpServer>): void;
 } {
-  const sessions: ExternalSessions = new Map();
-  const descriptions = new Map<RemoteMcpServer, SdkMcpManifest>();
+  const sessions = new ExternalSessions();
+  const { descriptions } = sessions;
   return {
     readResource: async (target: RemoteMcpServer, rpc: JsonRecord): Promise<JsonRecord | undefined> => {
       const session = sessions.get(target);
@@ -233,6 +231,7 @@ function createExternalMcpProxy(
       const signal = AbortSignal.any([session.controller.signal, AbortSignal.timeout(PAGE_TIMEOUT_MS)]);
       try {
         const response = await sendUpstream(session, "POST", signal, { rpc });
+        sessions.observe(session, "resources/read", response);
         if (!response.ok) {
           await response.body?.cancel();
           return undefined;
@@ -259,7 +258,6 @@ function createExternalMcpProxy(
         }
         const observe = rpc && observeCall?.(route.target.name, rpc, { target: route.target });
         const response = await serveExternal(route, sessions, rpc, log);
-        rememberDescription(descriptions, route, sessions.get(route.target), response.status);
         if (observe !== undefined && !request.signal.aborted) {
           return observeMcpRpc(response, rpc?.id, { observe, log });
         }

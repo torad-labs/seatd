@@ -51,23 +51,35 @@ function catalogOf(session: ExternalSession, signal: AbortSignal): Promise<JsonR
 
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_FORBIDDEN = 403;
+const HTTP_NOT_FOUND = 404;
 
-/** The last complete description survives an expired HTTP session on this exact route. It is
- * only for the brief. Tool dispatch, app rendering and resource reads still require the live session. */
-function rememberDescription(
-  descriptions: Map<RemoteMcpServer, SdkMcpManifest>,
-  route: { readonly target: RemoteMcpServer; readonly request: Request },
-  session: ExternalSession | undefined,
-  status: number,
-): void {
-  if (route.request.method === "DELETE" || status === HTTP_UNAUTHORIZED || status === HTTP_FORBIDDEN) {
-    descriptions.delete(route.target);
-  } else if (session?.isReady === true) {
-    descriptions.set(route.target, {
-      initializeResult: session.initializeResult,
-      toolsListResult: session.tools,
-    });
+/** Only a live session authorizes calls and resources. Its complete description can survive expiry
+ * on the same route. A denied handshake, an explicit close or a changed route removes that description. */
+class ExternalSessions extends Map<RemoteMcpServer, ExternalSession> {
+  readonly descriptions = new Map<RemoteMcpServer, SdkMcpManifest>();
+
+  observe(session: ExternalSession, method: string, response: Response): void {
+    const { target } = session;
+    if (this.get(target) !== session) {
+      return;
+    }
+    const denied = response.status === HTTP_UNAUTHORIZED || response.status === HTTP_FORBIDDEN;
+    const removed = method === "DELETE" && response.ok;
+    if (denied || removed) {
+      this.descriptions.delete(target);
+    }
+    if (denied || removed || response.status === HTTP_NOT_FOUND) {
+      this.delete(target);
+      session.controller.abort();
+      return;
+    }
+    if (session.isReady && response.ok && (method === "initialize" || method === "tools/list")) {
+      this.descriptions.set(target, {
+        initializeResult: session.initializeResult,
+        toolsListResult: session.tools,
+      });
+    }
   }
 }
 
-export { catalogOf, rememberDescription };
+export { catalogOf, ExternalSessions };

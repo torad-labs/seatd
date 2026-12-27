@@ -9,6 +9,7 @@ const ROUTE = "fixture-route";
 const SESSION = "fixture-session";
 const OK = 200;
 const NOT_FOUND = 404;
+const FORBIDDEN = 403;
 const UNAVAILABLE = 503;
 const BAD_GATEWAY = 502;
 const SESSION_HEADER = "mcp-session-id";
@@ -143,6 +144,9 @@ test.each(["tools/list", "tools/call", "GET"])(
       if (rpc.method === "notifications/initialized") {
         return new Response(null, { status: 202 });
       }
+      if (rpc.method === "test/denied") {
+        return new Response(null, { status: FORBIDDEN });
+      }
       if (isExpired) {
         return new Response("expired", { status: NOT_FOUND });
       }
@@ -168,6 +172,12 @@ test.each(["tools/list", "tools/call", "GET"])(
       expect(bridge.description()).toMatchObject({ tools: [{ description: "Catalog 2." }] });
       expect((await bridge.request("POST", { rpc: "tools/list", sessionId: SESSION })).status).toBe(OK);
       expect(bridge.listing()).toMatchObject({ tools: [{ description: "Catalog 2." }] });
+      expect((await bridge.request("POST", { rpc: "test/denied", sessionId: SESSION })).status).toBe(
+        FORBIDDEN,
+      );
+      expect(bridge.description()).toBeUndefined();
+      expect((await bridge.request("POST", { rpc: "ping", sessionId: SESSION })).status).toBe(NOT_FOUND);
+      expect(bridge.description()).toBeUndefined();
     } finally {
       await bridge.close();
     }
