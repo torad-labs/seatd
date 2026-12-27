@@ -12,7 +12,7 @@ import { UnreadLines } from "./unread-lines.service.ts";
 
 interface Protocol {
   act(action: DriverAction): DriverResult;
-  line(line: string): readonly AdapterFact[];
+  line(line: string, stream?: ProgramOutput["stream"]): readonly AdapterFact[];
   retire?(): readonly AdapterFact[];
 }
 function accepted(input: readonly string[] = [], facts: readonly AdapterFact[] = []): DriverResult {
@@ -121,14 +121,16 @@ class LineDriver implements PipeDriver, PipeObserver {
       return [];
     }
     const { skipped } = lines;
-    const facts = lines.push(output.chunk, output.isFinal).flatMap((line) => this.read(protocol, line));
+    const facts = lines
+      .push(output.chunk, output.isFinal)
+      .flatMap((line) => this.read(protocol, line, output.stream));
     if (lines.skipped > skipped) {
       this.unread.note("it was too long");
     }
     return facts;
   }
   /** One line the adapter cannot take costs that line alone: the program wrote it, and goes on. */
-  read(protocol: Protocol, line: string): readonly AdapterFact[] {
+  read(protocol: Protocol, line: string, stream?: ProgramOutput["stream"]): readonly AdapterFact[] {
     const { evidence } = this;
     if (evidence === undefined) {
       return [];
@@ -136,7 +138,7 @@ class LineDriver implements PipeDriver, PipeObserver {
     const made: AdapterFact[] = [];
     evidence.made = made;
     try {
-      return protocol.line(line);
+      return protocol.line(line, stream);
     } catch (error) {
       this.unread.note(describeError(error));
       // What it had established by then stands, and later facts may cite it.
