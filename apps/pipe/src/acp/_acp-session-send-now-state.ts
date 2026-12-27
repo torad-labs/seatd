@@ -29,7 +29,9 @@ interface Pressed {
   /** Whether a stop of that turn leaves no sign but that the turn goes no further (`isReopening`). */
   isStopUnseen: boolean;
   /** The runner had taken another message for `agy`, which may open a turn first, if that turn is stopped. */
-  canOneGoFirst: boolean;
+  taken: string | undefined;
+  /** An opener ahead of the change to which the taken message can yield. */
+  earlierTurn: OpenTurn | undefined;
   /** The turn of the message that went first, until it ends. */
   first: OpenTurn | undefined;
 }
@@ -93,7 +95,8 @@ function onApplied(walk: SendNowWalk, uuid: string): void {
     beforeSettings: beforeSettings(walk, uuid),
     owedStop,
     isStopUnseen: owedStop !== undefined && isReopening(walk, owedStop),
-    canOneGoFirst: walk.atPress?.taken !== undefined && walk.atPress.taken !== uuid,
+    taken: walk.atPress?.taken,
+    earlierTurn: undefined,
     first: undefined,
   };
 }
@@ -195,6 +198,34 @@ function beforeSettings(walk: SendNowWalk, uuid: string): Set<string> {
   return messages;
 }
 
+/**
+ * The runner can put its taken message back behind a promoted opener
+ * (yieldToWaitingNow). If that opener precedes the settings barrier, the
+ * taken message can reach agy as a steer in that same earlier turn. It did
+ * not open a turn of its own. No other waiting message inherits its place.
+ */
+function precedesChange(pressed: Pressed, open: OpenTurn | undefined, message: string): boolean {
+  if (!open) {
+    return false;
+  }
+  if (pressed.beforeSettings.delete(message)) {
+    if (open.opener === message) {
+      pressed.earlierTurn = open;
+    }
+    return true;
+  }
+  if (
+    message === pressed.taken &&
+    message !== pressed.uuid &&
+    pressed.earlierTurn === open &&
+    open.opener !== message
+  ) {
+    pressed.taken = undefined;
+    return true;
+  }
+  return false;
+}
+
 function onTooLate(walk: SendNowWalk, uuid: string): void {
   const isAhead = (message: string): boolean =>
     message === uuid ||
@@ -220,6 +251,7 @@ export {
   onTooLate,
   onWithdrawalAnswered,
   type Pressed,
+  precedesChange,
   report,
   type SendNowWalk,
   turnOf,
