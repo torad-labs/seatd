@@ -38,10 +38,10 @@ function assignmentOf(root: string, { id, attempt }: Assignment, limit?: Limit):
 async function verifyAssignment(
   root: string,
   row: ManagedLaunch,
-  id: string,
-  attempt: number,
+  assignment: Assignment,
+  limit: Limit,
 ): Promise<void> {
-  active(await assignmentOf(root, { id, attempt }), row, id);
+  active(await assignmentOf(root, assignment, limit), row, assignment.id);
 }
 
 async function archiveAssignment(root: string, row: ManagedLaunch, limit: Limit): Promise<void> {

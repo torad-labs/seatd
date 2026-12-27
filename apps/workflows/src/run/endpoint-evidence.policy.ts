@@ -97,11 +97,16 @@ function mapTurnOutcome(outcome: string): "turn.completed" | "check.unknown" | "
   return "turn.failed";
 }
 
+const TURN_METADATA = new Set([
+  "model", "checkpoint", "session", "summary", "turnId", "turnOutcome", "usageQuantity",
+  "assisted", "steerAction", "steerActor",
+]);
+
 function turnFields(result: unknown): Record<string, Fields[string]> {
   const fields: Record<string, Fields[string]> = {};
   if (isObject(result)) {
     for (const [key, entry] of Object.entries(result)) {
-      if (isSafeFieldKey(key) && isStateFieldValue(entry)) {
+      if (!TURN_METADATA.has(key) && isSafeFieldKey(key) && isStateFieldValue(entry)) {
         fields[key] = entry;
       }
     }
@@ -109,18 +114,29 @@ function turnFields(result: unknown): Record<string, Fields[string]> {
   return fields;
 }
 
-function agentTurnReceiptOf(value: unknown, request: Request): Receipt | undefined {
+function agentTurnReceiptOf(value: unknown, request: Request, started?: JsonObject): Receipt | undefined {
   if (
     !isObject(value) ||
     typeof value.application !== "string" ||
     value.application.length === 0 ||
-    typeof value.outcome !== "string" ||
+    (value.outcome !== "completed" && value.outcome !== "cancelled" && value.outcome !== "failed") ||
+    value.generation !== request.binding.generation ||
+    started?.turnId !== value.turnId ||
     (request.ticket !== undefined && value.served !== request.ticket.revision) ||
     typeof value.turnId !== "string"
   ) {
     return undefined;
   }
   const fields = turnFields(value.result);
+  if (value.lastSteer !== undefined) {
+    const steer = value.lastSteer;
+    if (!isObject(steer) || typeof steer.actor !== "string" || typeof steer.action !== "string") {
+      return undefined;
+    }
+    fields.assisted = true;
+    fields.steerAction = steer.action;
+    fields.steerActor = steer.actor;
+  }
   fields.turnId = value.turnId;
   fields.turnOutcome = value.outcome;
   for (const key of ["model", "checkpoint", "session", "summary"]) {
@@ -234,6 +250,15 @@ class Evidence {
       return;
     }
     if (this.isAgentTurn && isTurnFactKind(frame.fact)) {
+      if (
+        !this.admitted || frame.evidence !== "protocol" ||
+        frame.factId === undefined || frame.revision !== this.catalog.revision ||
+        typeof frame.payload.turnId !== "string" || frame.payload.turnId.length === 0 ||
+        (frame.fact === "turn.started" && frame.payload.generation !== this.request.binding.generation) ||
+        (this.turnFacts.length > 0 && frame.payload.turnId !== this.turnFacts[0]?.payload.turnId)
+      ) {
+        throw new Error("Conflicting endpoint turn evidence");
+      }
       this.turnFacts.push({ kind: frame.fact, payload: frame.payload });
     }
   }
@@ -266,10 +291,11 @@ class Evidence {
       throw new Error("Conflicting endpoint application evidence");
     }
     let resolved: Receipt | undefined;
-    if (isReceipt(receipt, this.request)) {
+    if (this.isAgentTurn) {
+      const started = this.turnFacts.find((entry) => entry.kind === "turn.started");
+      resolved = agentTurnReceiptOf(receipt, this.request, started?.payload);
+    } else if (isReceipt(receipt, this.request)) {
       resolved = receipt;
-    } else if (this.isAgentTurn) {
-      resolved = agentTurnReceiptOf(receipt, this.request);
     }
     if (
       resolved === undefined ||

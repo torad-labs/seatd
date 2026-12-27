@@ -86,7 +86,9 @@ test("Codex stream session correlates prompt, provenance, tool, steer fencing, a
     id: "act-codex-1",
     outcome: "completed",
   });
-  expect(receiptOf(findFact(done.facts, "application")).model).toBe("codex-5");
+  const receipt = receiptOf(findFact(done.facts, "application"));
+  expect(receipt.model).toBe("codex-5");
+  expect(receipt.lastSteer).toBeUndefined();
 });
 
 test("Claude-stream session supports targeted steer, cancelTurn without killing seat, and refuses hijack", async () => {
@@ -137,6 +139,10 @@ test("Claude-stream session supports targeted steer, cancelTurn without killing 
     id: "act-claude-1",
     outcome: "cancelled",
     detail: "user requested stop",
+  });
+  expect(receiptOf(findFact(ended.facts, "application")).lastSteer).toEqual({
+    action: "st-1",
+    actor: "host",
   });
   const next = await adapter.driver.act({
     generation: 1,
