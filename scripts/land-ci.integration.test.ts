@@ -3,6 +3,7 @@ import { RUNNING_BUN_ENV, runToEnd, setUp, setUpGit, withTree } from "./_temp-tr
 import { withVariable } from "./environment.ts";
 import { commitOnMain } from "./lint-scope/_lint-scope-tree.ts";
 
+const JOB_URL = "https://github.com/example/project/actions/runs/123/job/456";
 const script = Bun.fileURLToPath(new URL("land-ci.ts", import.meta.url));
 const url = "https://github.com/example/project/pull/543";
 const linux = {
@@ -48,6 +49,10 @@ case "$1 $2" in
     if ! test -f next; then exit 0; fi
     if test -f changed; then mv changed pull; fi
     mv next current
+    if test -f quiet; then
+      read -r unused <>hold
+      exit 0
+    fi
     mv finished runs
     if test -f attach; then
       echo 'Stream attached' >&2
@@ -64,6 +69,7 @@ function jobList(checks: readonly (typeof linux | typeof packaging)[]): string {
   const jobs = checks
     .filter((check) => check.workflowName === "CI")
     .map((check) => ({
+      url: JOB_URL,
       name: check.name,
       status: check.status.toLowerCase(),
       conclusion: check.conclusion?.toLowerCase() ?? null,
@@ -76,6 +82,7 @@ interface Scenario {
   readonly main?: string;
   readonly checks: readonly (typeof linux | typeof packaging)[];
   readonly later?: readonly (typeof linux | typeof packaging)[];
+  readonly isQuiet?: boolean;
   readonly isAttach?: boolean;
   readonly hasChanged?: boolean;
   /** Another session already listens to the same PR and events. */
@@ -83,6 +90,24 @@ interface Scenario {
   readonly isAtLimit?: boolean;
   /** A signal the script gets while gh creates the subscription or listens on it. */
   readonly stop?: { readonly name: "INT" | "TERM" | "HUP"; readonly during: "create" | "listen" };
+}
+
+async function setupStream(cwd: string, scenario: Scenario): Promise<void> {
+  if (scenario.isQuiet === true) {
+    await Bun.write(`${cwd}/quiet`, "yes");
+  }
+  if (scenario.isAttach === true) {
+    await Bun.write(`${cwd}/attach`, "yes");
+  }
+  if (scenario.isShared === true) {
+    await Bun.write(`${cwd}/subscription`, "another session's");
+  }
+  if (scenario.isAtLimit === true) {
+    await Bun.write(`${cwd}/limit`, "yes");
+  }
+  if (scenario.stop) {
+    await Bun.write(`${cwd}/signal-${scenario.stop.during}`, scenario.stop.name);
+  }
 }
 
 async function observe(
@@ -118,18 +143,7 @@ async function observe(
         await Bun.write(`${cwd}/changed`, JSON.stringify({ ...pr, head: { sha: "another-head" } }));
       }
     }
-    if (scenario.isAttach === true) {
-      await Bun.write(`${cwd}/attach`, "yes");
-    }
-    if (scenario.isShared === true) {
-      await Bun.write(`${cwd}/subscription`, "another session's");
-    }
-    if (scenario.isAtLimit === true) {
-      await Bun.write(`${cwd}/limit`, "yes");
-    }
-    if (scenario.stop) {
-      await Bun.write(`${cwd}/signal-${scenario.stop.during}`, scenario.stop.name);
-    }
+    await setupStream(cwd, scenario);
     const env = withVariable(RUNNING_BUN_ENV, ["PATH", `${cwd}/bin:${RUNNING_BUN_ENV.PATH}`]);
     const run = await runToEnd([process.execPath, script, url], { cwd, env });
     return { ...run, sha, hasSubscription: await Bun.file(`${cwd}/subscription`).exists() };
@@ -218,4 +232,44 @@ test("two passing jobs from another PR, base or merge do not prove this candidat
   }
   const moved = await observe({ checks: [linux, mac], main: "new" });
   expect(moved.stderr).toContain("stale CI evidence");
+});
+
+const SILENT_STREAM_LIMIT_MS = 20_000;
+const failedShard: typeof linux = { ...linux, name: "Tests 7/7 (ubuntu-latest)", conclusion: "FAILURE" };
+const busyShard: typeof linux = {
+  ...mac,
+  name: "Tests 9/9 (macos-latest)",
+  status: "IN_PROGRESS",
+  conclusion: "",
+};
+
+test(
+  "a failed shard ends the watcher with its job link while a sibling and the silent suite stay open",
+  async () => {
+    const result = await observe({
+      checks: [busyShard],
+      later: [failedShard, busyShard],
+      isQuiet: true,
+    });
+    expect(result.exit).toBe(1);
+    expect(result.stderr).toContain(`${failedShard.name}: FAILURE on ${result.sha}`);
+    expect(result.stderr).toContain(JOB_URL);
+    expect(result.stdout).not.toContain("CI passed");
+    expect(result.hasSubscription).toBe(false);
+  },
+  SILENT_STREAM_LIMIT_MS,
+);
+
+test("a failed shard from a stale head, base or merge is not attributed to this candidate", async () => {
+  const checks = [failedShard, busyShard];
+  const results = await Promise.all([
+    observe({ checks: [], later: checks, hasChanged: true }),
+    observe({ checks, main: "advanced" }),
+    observe({ checks, title: "CI #543 base previous" }),
+  ]);
+  for (const result of results) {
+    expect(result.exit).toBe(1);
+    expect(result.stderr.toLowerCase()).toContain("stale");
+    expect(result.stderr).not.toContain(JOB_URL);
+  }
 });
