@@ -1,7 +1,9 @@
+import type { Endpoint } from "@seatd/program/reactions";
 import type { SeatdClient } from "@seatd/client/seatd-client";
+import { KILL_EPISODE_VERB } from "@seatd/protocol/verb-kill-episode";
 import { readSeatInfoResult } from "@seatd/protocol/verb-seat-info";
-import type { Endpoint } from "@seatd/workflow/reactions";
 import { withDaemon } from "./daemon-connection.adapter.ts";
+import { declaredReceipt } from "./endpoint-driver.policy.ts";
 import { bareActionName } from "./endpoint-evidence.policy.ts";
 import { checkTime, type Limit } from "./endpoint-wait.adapter.ts";
 import type { TerminalLive } from "./lifetime.types.ts";
@@ -66,21 +68,27 @@ async function openTerminalEndpoint(
   return await withRetryDaemon(
     root,
     async (client) => {
-      const alive = await client.alive(seat);
-      if (alive.ok && alive.value.isAlive) {
-        const seatDetails = await client.call("seatInfo", { args: { seat }, read: readSeatInfoResult });
-        let fallbackEpisode = "seat_1";
-        if (seatDetails.ok) {
-          fallbackEpisode = `seat_${seatDetails.value.pid ?? 1}`;
+      const binding: Binding = {
+        launch: spec.key,
+        realm: { run: spec.run, id: spec.capId, revision: 1 },
+        child: seat,
+        generation: 1,
+      };
+      const current = await client.result({ seat });
+      if (current.ok && current.value.episode !== undefined) {
+        const details = await client.call("seatInfo", { args: { seat }, read: readSeatInfoResult });
+        const { episode } = current.value;
+        if (
+          options.existing
+            ? options.existing.episode !== episode
+            : !details.ok || details.value.tags?.launch !== spec.key
+        ) {
+          throw new Error("Terminal launch identity changed");
         }
-        const episode = options.existing?.episode ?? fallbackEpisode;
-        const binding: Binding = options.existing?.binding ?? {
-          launch: spec.key,
-          realm: { run: spec.run, id: spec.capId, revision: 1 },
-          child: seat,
-          generation: 1,
-        };
         return { kind: "terminal", seat, episode, binding, cwd: template.cwd };
+      }
+      if (options.existing) {
+        throw new Error("Terminal episode unavailable");
       }
 
       const [provider = "/bin/sh", ...extraArgs] = template.argv;
@@ -92,49 +100,20 @@ async function openTerminalEndpoint(
         workDir: template.cwd,
         kind: "worker",
         isEphemeral: false,
+        tags: { launch: spec.key },
         labels: { workflowRun: spec.run, capability: spec.capId },
       });
       if (!spawned.ok) {
         throw new Error(`Terminal spawn failed for ${spec.capId}: ${spawned.error.kind}`);
       }
-      const episode = `seat_${spawned.value.pid}`;
-      const binding: Binding = {
-        launch: spec.key,
-        realm: { run: spec.run, id: spec.capId, revision: 1 },
-        child: seat,
-        generation: 1,
-      };
+      const { episode } = spawned.value;
+      if (episode === undefined) {
+        throw new Error("Missing terminal launch episode");
+      }
       return { kind: "terminal", seat, episode, binding, cwd: template.cwd };
     },
     limit,
   );
-}
-
-async function lookupExitedTerminal(
-  root: string,
-  live: TerminalLive,
-  options: { readonly request: Request; readonly limit: Limit },
-): Promise<Receipt | undefined> {
-  const { request, limit } = options;
-  const seatResult = await withRetryDaemon(root, (client) => client.result({ seat: live.seat }), limit);
-  if (!(seatResult.ok && seatResult.value.state === "exited")) {
-    return undefined;
-  }
-  let exitOutcome = "check.failed";
-  if (seatResult.value.end?.exitCode === 0) {
-    exitOutcome = "check.passed";
-  }
-  return {
-    request,
-    application: `terminal:${live.seat}:exited`,
-    outcome: exitOutcome,
-    fields: {
-      seat: live.seat,
-      state: "exited",
-      ...(seatResult.value.end?.exitCode !== undefined && { exitCode: seatResult.value.end.exitCode }),
-    },
-    ...(request.ticket && { served: request.ticket.revision }),
-  };
 }
 
 function terminalChecker(
@@ -146,6 +125,41 @@ function terminalChecker(
   const limit: Limit = { deadline: spec.deadline, signal };
   const receipts = new Map<string, Receipt>();
 
+  async function dispatch(request: Request, lookup: boolean): Promise<Receipt | undefined> {
+    const bare = bareActionName(request.action);
+    if (
+      request.run !== spec.run ||
+      JSON.stringify(request.binding) !== JSON.stringify(live.binding) ||
+      !(spec.endpoint.actions.includes(bare) || spec.endpoint.actions.includes(request.action))
+    ) {
+      throw new Error("Wrong terminal request");
+    }
+    const prior = receipts.get(request.operation);
+    if (prior !== undefined) {
+      if (JSON.stringify(prior.request) !== JSON.stringify(request)) {
+        throw new Error("Conflicting terminal operation");
+      }
+      return prior;
+    }
+    if (lookup && !READ_ONLY_TERMINAL_VERBS.has(bare)) {
+      return undefined;
+    }
+    const receipt = await withRetryDaemon(
+      root,
+      async (client) => {
+        const current = await client.result({ seat: live.seat });
+        if (!current.ok || current.value.episode !== live.episode) {
+          throw new Error("Terminal episode changed");
+        }
+        return executeTerminalAction(client, live, { request, limit });
+      },
+      limit,
+    );
+    const mapped = declaredReceipt(spec.endpoint, receipt);
+    receipts.set(request.operation, mapped);
+    return mapped;
+  }
+
   return {
     current(): Binding | undefined {
       if (signal.aborted) {
@@ -154,41 +168,10 @@ function terminalChecker(
       return live.binding;
     },
     async send(request: Request): Promise<Receipt | undefined> {
-      const existing = receipts.get(request.operation);
-      if (existing !== undefined) {
-        return existing;
-      }
-      const receipt = await withRetryDaemon(
-        root,
-        (client) => executeTerminalAction(client, live, { request, limit }),
-        limit,
-      );
-      receipts.set(request.operation, receipt);
-      return receipt;
+      return await dispatch(request, false);
     },
     async lookup(request: Request): Promise<Receipt | undefined> {
-      const existing = receipts.get(request.operation);
-      if (existing !== undefined) {
-        return existing;
-      }
-      const alive = await withRetryDaemon(root, (client) => client.alive(live.seat), limit);
-      if (alive.ok && alive.value.isAlive) {
-        if (!READ_ONLY_TERMINAL_VERBS.has(bareActionName(request.action))) {
-          return undefined;
-        }
-        const receipt = await withRetryDaemon(
-          root,
-          (client) => executeTerminalAction(client, live, { request, limit }),
-          limit,
-        );
-        receipts.set(request.operation, receipt);
-        return receipt;
-      }
-      const exited = await lookupExitedTerminal(root, live, { request, limit });
-      if (exited !== undefined) {
-        receipts.set(request.operation, exited);
-      }
-      return exited;
+      return await dispatch(request, true);
     },
   };
 }
@@ -204,7 +187,10 @@ async function retireTerminalEndpoint(
     async (client) => {
       const alive = await client.alive(live.seat);
       if (alive.ok && alive.value.isAlive) {
-        const killed = await client.kill(live.seat);
+        const killed = await client.call("killEpisode", {
+          args: { episodeId: live.episode },
+          read: KILL_EPISODE_VERB.readResult,
+        });
         if (!killed.ok) {
           throw new Error(`Terminal kill failed for ${live.seat}: ${killed.error.kind}`);
         }

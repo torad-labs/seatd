@@ -1,6 +1,7 @@
 import { sayOnStderr } from "@seatd/host/stderr/say-on-stderr";
 import { ownBuildIdentity } from "@seatd/protocol/build-identity";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { runStdio } from "./adapters-v2/program-stdio.adapter.ts";
 import { buildAdapterCommand } from "./adapters/host-files/adapter-build.adapter.ts";
 import { findSource, listSources } from "./adapters/host-files/pipe-sources.adapter.ts";
 import { runCheckCommand } from "./check/check-command.adapter.ts";
@@ -102,6 +103,9 @@ async function runPipeCommand(args: readonly string[]): Promise<number> {
       return USAGE_EXIT;
     }
     return await subscribeToPipe(args[1]);
+  }
+  if (args[0] === "--program-stdio") {
+    return await runStdio(args.slice(1));
   }
   if (args[0] === TERMINAL_MODE_FLAG) {
     return await runTerminal(args.slice(1), (root) =>

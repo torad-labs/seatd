@@ -1,9 +1,9 @@
+import type { Endpoint, Fields } from "@seatd/program/reactions";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
 import { isAdapterCatalog, isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
-import type { Endpoint, Fields } from "@seatd/workflow/reactions";
 import { matchesReceipt } from "./proposal-issue.policy.ts";
 import type { Receipt, Request } from "./reactions.policy.ts";
 import { digest, isSafeFieldKey, isStateFieldValue } from "./values.policy.ts";
@@ -44,15 +44,19 @@ function agentTurnActionSchema(value: unknown): boolean {
 }
 
 function catalogOf(endpoint: Endpoint, frame: PipeStreamV2Frame): Catalog {
+  const expected = endpoint.catalog;
   if (
     frame.kind !== "catalog" ||
     !isAdapterCatalog(frame) ||
-    frame.adapter !== endpoint.catalog.adapter ||
-    frame.revision !== endpoint.catalog.revision ||
+    frame.adapter !== expected.adapter ||
+    frame.revision !== expected.revision ||
     !frame.evidenceKinds.includes("protocol") ||
     !envelope(frame.facts.application, "receipt")
   ) {
     throw new Error("Endpoint catalog does not provide the required actions and application fact");
+  }
+  if (endpoint.template.io === "agent" && !isAgentTurnCatalog(frame)) {
+    throw new Error("Expected a conversational agent binding");
   }
   if (isAgentTurnCatalog(frame)) {
     const hasActions = endpoint.actions.every((name) => agentTurnActionSchema(frame.actions[name]));
@@ -76,7 +80,8 @@ function isReceipt(value: unknown, request: Request): value is Receipt {
   return (
     matchesReceipt(request, value) &&
     (fields === undefined ||
-      (isObject(fields) && Object.values(fields).every((field) => isStateFieldValue(field)))) &&
+      (isObject(fields) &&
+        Object.entries(fields).every(([key, field]) => isSafeFieldKey(key) && isStateFieldValue(field)))) &&
     (findings === undefined ||
       (isObject(findings) && Object.values(findings).every((flag) => typeof flag === "boolean")))
   );
@@ -98,6 +103,7 @@ function agentTurnReceiptOf(value: unknown, request: Request): Receipt | undefin
     typeof value.application !== "string" ||
     value.application.length === 0 ||
     typeof value.outcome !== "string" ||
+    (request.ticket !== undefined && value.served !== request.ticket.revision) ||
     typeof value.turnId !== "string"
   ) {
     return undefined;

@@ -1,9 +1,10 @@
+import type { Fields } from "@seatd/program/reactions";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
+import { KILL_EPISODE_VERB } from "@seatd/protocol/verb-kill-episode";
 import { readLogOutputResult } from "@seatd/protocol/verb-output-log";
 import { readSeatInfoResult } from "@seatd/protocol/verb-seat-info";
-import type { Fields } from "@seatd/workflow/reactions";
 import { canonicalConfinedPath } from "../adapters/host-files/confined-path.adapter.ts";
 import { bareActionName } from "./endpoint-evidence.policy.ts";
 import { checkTime, type Limit } from "./endpoint-wait.adapter.ts";
@@ -112,6 +113,7 @@ async function runSubmitOrWrite(
     readonly bare: string;
     readonly args: Readonly<Record<string, unknown>>;
     readonly subject?: string;
+    readonly isClosing: boolean;
     readonly limit: Limit;
     readonly fields: Record<string, Fields[string]>;
   },
@@ -122,6 +124,9 @@ async function runSubmitOrWrite(
     const wrote = await client.write({ seat: live.seat, bytes: text });
     if (!wrote.ok) {
       throw new Error(`Terminal write failed for ${live.seat}`);
+    }
+    if (args.expect === undefined && options.isClosing) {
+      return;
     }
   } else {
     const submitted = await client.submit({ seat: live.seat, text });
@@ -161,14 +166,14 @@ async function runInspectScreen(
 
 async function waitForTerminalExit(
   client: SeatdClient,
-  seat: string,
+  live: TerminalLive,
   limit: Limit,
 ): Promise<{ readonly exitCode?: number; readonly state: string }> {
   async function poll(): Promise<{ readonly exitCode?: number; readonly state: string }> {
     checkTime(limit);
-    const seatResult = await client.result({ seat });
+    const seatResult = await client.result({ seat: live.seat, episode: live.episode });
     if (!seatResult.ok) {
-      throw new Error(`Terminal seatResult failed for ${seat}`);
+      throw new Error(`Terminal seatResult failed for ${live.seat}`);
     }
     if (seatResult.value.state === "exited") {
       return {
@@ -196,15 +201,19 @@ async function runLifecycleVerb(
 ): Promise<"terminal.ok" | "terminal.failed" | undefined> {
   const { bare, limit, fields } = options;
   if (bare === "waitExit") {
-    const exited = await waitForTerminalExit(client, live.seat, limit);
+    const exited = await waitForTerminalExit(client, live, limit);
     fields.state = exited.state;
     if (exited.exitCode !== undefined) {
       fields.exitCode = exited.exitCode;
     }
+    const final = await client.readScreen(live.seat);
+    if (final.ok && "frame" in final.value) {
+      fields.screen = final.value.frame.slice(-SCREEN_PREVIEW_LIMIT);
+    }
     return outcomeForExitCode(exited.exitCode);
   }
   if (bare === "result") {
-    const seatResult = await client.result({ seat: live.seat });
+    const seatResult = await client.result({ seat: live.seat, episode: live.episode });
     if (!seatResult.ok) {
       throw new Error(`Terminal seatResult failed for ${live.seat}`);
     }
@@ -219,7 +228,10 @@ async function runLifecycleVerb(
     return outcomeForExitCode(exitCode);
   }
   if (bare === "kill" || bare === "stop" || bare === "close") {
-    const killed = await client.kill(live.seat);
+    const killed = await client.call("killEpisode", {
+      args: { episodeId: live.episode },
+      read: KILL_EPISODE_VERB.readResult,
+    });
     if (!killed.ok) {
       throw new Error(`Terminal kill failed for ${live.seat}`);
     }
@@ -235,6 +247,7 @@ async function runTerminalVerb(
   options: {
     readonly bare: string;
     readonly parsed: ParsedRequestPayload;
+    readonly isClosing: boolean;
     readonly limit: Limit;
     readonly fields: Record<string, Fields[string]>;
   },
@@ -250,6 +263,7 @@ async function runTerminalVerb(
       bare,
       args,
       ...(parsed.subject !== undefined && { subject: parsed.subject }),
+      isClosing: options.isClosing,
       limit,
       fields,
     });
@@ -276,6 +290,7 @@ async function executeTerminalAction(
   const outcome = await runTerminalVerb(client, live, {
     bare: bareActionName(request.action),
     parsed: parsePayload(request.payload),
+    isClosing: request.operation.startsWith('["onExit",'),
     limit,
     fields,
   });
