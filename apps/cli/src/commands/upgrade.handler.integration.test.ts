@@ -154,3 +154,31 @@ describe("--rollback after an upgrade", () => {
     expect(buildPicture(installed)).toEqual(upgraded);
   });
 });
+
+test("an active coordinator blocks replacement before any running unit changes", async () => {
+  const { home, installed, root } = newHome();
+  const before = pictureOf(installed);
+  const { base } = await releaseServer(home, { latest: NEWER });
+  await Bun.write(`${root}/marker`, "", { createPath: true });
+  const writer = Bun.listen({
+    unix: `${root}/workflows.sock`,
+    socket: {
+      data(peer: Bun.Socket): void {
+        peer.terminate();
+      },
+    },
+  });
+  try {
+    const done = await upgrade({
+      mode: { kind: "latest" },
+      home,
+      installed,
+      base,
+      systemctl: `${home}/nowhere`,
+    });
+    expect(done.reply).toMatchObject({ ok: false, error: "DATABASE_UNKNOWN" });
+    expect(pictureOf(installed)).toEqual(before);
+  } finally {
+    writer.stop(true);
+  }
+});

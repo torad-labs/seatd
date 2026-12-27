@@ -16,6 +16,7 @@ interface Binding {
 }
 
 interface Admission {
+  readonly serviceTickets?: Readonly<Record<string, Ticket>>;
   readonly ticket?: Ticket;
   readonly run?: string;
   readonly principal: string;

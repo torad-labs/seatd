@@ -1,7 +1,6 @@
 import { routeAction } from "@seatd/program/authority";
 import { initialMonitors } from "@seatd/program/monitor";
 import { type Controller, verifyReactions } from "@seatd/program/reactions";
-import { validOutput } from "@seatd/program/schema";
 import { validateFindings } from "./assessment.policy.ts";
 import { resolveChoice } from "./choice.policy.ts";
 import { cancelAllAwakeables, drainFinalizers, handleDrainFinalizer } from "./finalizer.policy.ts";
@@ -11,24 +10,10 @@ import { propose, selected, verifyOutcome } from "./proposal.policy.ts";
 import { checkCriterion, issue, matchesReceipt, settle } from "./proposal-issue.policy.ts";
 import type { Admission, Cut, Entry, Input, KeyedScopeState, Receipt } from "./reactions.types.ts";
 
+import { verifyServices, verifyTicket } from "./service-ticket.policy.ts";
+
 function positive(value: number): boolean {
   return Number.isSafeInteger(value) && value > 0;
-}
-
-function verifyTicket({ ticket, plan }: Admission): void {
-  if (ticket === undefined) {
-    return;
-  }
-  const schema = { id: "string", provider: "string", revision: "string", client: "string" } as const;
-  const hasEndpoint = plan.endpoint !== undefined || (plan.caps?.length ?? 0) > 0;
-  const parts = [ticket.id, ticket.provider, ticket.revision, ticket.client];
-  if (
-    !(hasEndpoint && validOutput(schema, ticket)) ||
-    Object.keys(ticket).length !== Object.keys(schema).length ||
-    parts.some((name) => !name.trim() || name.includes("\0"))
-  ) {
-    throw new Error("Invalid service ticket");
-  }
 }
 
 function initialScopes(plan: Admission["plan"]): Record<string, KeyedScopeState> | undefined {
@@ -43,6 +28,7 @@ function initial(admission: Admission, at: number): Cut {
   const { binding, objective, plan, principal, launchKey, input, version } = admission;
   verifyReactions(plan, objective);
   verifyTicket(admission);
+  verifyServices(admission);
   const deadline = at + objective.timeoutMs;
   const names = [principal, launchKey, binding.launch, binding.child, binding.realm.id, binding.realm.run];
   if (

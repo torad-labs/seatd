@@ -2,6 +2,7 @@ import { placeRoot } from "@seatd/client/root-finder";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
+import { writerHandoff } from "../adapters/host-files/writer-handoff.adapter.ts";
 import {
   activeLegacyWorkflowsAt,
   databaseSchemaAt,
@@ -135,6 +136,11 @@ async function databaseNow(
     [...paths].map(async (path) => ({ state: await databaseSchemaAt(path, reservations), path })),
   );
   const decided = decidingOf([...unknown, ...read]);
+  return withWorkflowState(paths, decided);
+}
+
+const WORKFLOW_SUFFIX = /workflows\.sqlite$/u;
+async function withWorkflowState(paths: Set<string>, decided: DatabaseNow): Promise<DatabaseNow> {
   const workflowChecks = await Promise.all(
     [...paths].map(async (dbPath) => {
       const slash = dbPath.lastIndexOf("/");
@@ -142,10 +148,15 @@ async function databaseNow(
       if (slash >= 0) {
         workflowsPath = `${dbPath.slice(0, slash)}/workflows.sqlite`;
       }
+      const writer = await writerHandoff(workflowsPath.replace(WORKFLOW_SUFFIX, "workflows.sock"));
       const state = await activeLegacyWorkflowsAt(workflowsPath);
-      return { path: workflowsPath, state };
+      return { path: workflowsPath, state, writer };
     }),
   );
+  const writer = workflowChecks.find((entry) => entry.writer !== undefined)?.writer;
+  if (writer !== undefined) {
+    return { ...decided, writer };
+  }
   const blocked = workflowChecks.find((entry) => entry.state.kind !== "none");
   if (blocked !== undefined && blocked.state.kind === "active") {
     return { ...decided, activeWorkflows: { path: blocked.path, runs: blocked.state.runs } };

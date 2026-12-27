@@ -42,6 +42,11 @@ function pinServiceCapability(
   let endpoint: Endpoint | undefined;
   if (entry.endpoint !== undefined) {
     endpoint = pin(entry.endpoint, timeoutMs);
+    if (endpoint.confinement !== undefined) {
+      throw new Error(
+        `${entry.id}: use an owned isolated command; shared services cannot enforce a private sandbox`,
+      );
+    }
     if (!entry.actions.every((action) => endpoint?.actions.includes(action))) {
       throw new Error(`${entry.id}: service endpoint does not provide all declared actions`);
     }
@@ -89,6 +94,12 @@ function pinEndpointCapability(
   deps: readonly string[] | undefined,
 ): Capability {
   const endpoint = pin(entry.endpoint, timeoutMs);
+  if (
+    entry.kind === "terminal" &&
+    (endpoint.confinement !== undefined || endpoint.template.realmPolicy !== undefined)
+  ) {
+    throw new Error(`${entry.id}: a PTY cannot enforce a sandbox or delegated realm; use a confined command`);
+  }
   if (entry.kind === "pipe-agent") {
     for (const action of endpoint.actions) {
       if (isControlKind(action) || LAUNCHER_CONTROL_ACTIONS.has(action) || !AGENT_TURN_ACTIONS.has(action)) {

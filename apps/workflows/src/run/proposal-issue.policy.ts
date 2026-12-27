@@ -6,6 +6,7 @@ import { validOutput } from "@seatd/workflow/schema";
 import { cancelAllAwakeables, drainFinalizers } from "./finalizer.policy.ts";
 import { hasAwakeableProof } from "./microstep.policy.ts";
 import type { Admission, Cut, Request } from "./reactions.types.ts";
+import { ticketFor } from "./service-ticket.policy.ts";
 
 interface IssueOptions extends Duty {
   readonly arguments?: Fields;
@@ -53,7 +54,7 @@ function bodyOf(before: Cut, options: IssueOptions, input: string): string {
 }
 
 function issue(admission: Admission, before: Cut, options: IssueOptions): Cut {
-  const { binding, version, input, ticket } = admission;
+  const { binding, version, input } = admission;
   const { seq, id, action: proposed } = options;
   const routed = governed(admission.plan.objective);
   const action = routeAction(admission.plan.objective, proposed);
@@ -72,6 +73,7 @@ function issue(admission: Admission, before: Cut, options: IssueOptions): Cut {
       forbidden: proposed,
     };
   }
+  const ticket = ticketFor(admission, action);
   const state = { ...before.state, subject: input };
   const payload = bodyOf(before, options, input);
   let family = "check";

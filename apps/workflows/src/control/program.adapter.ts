@@ -55,7 +55,11 @@ async function local(words: string[], options: Options): Promise<unknown> {
   if (options.spec !== undefined) {
     supplied = await json<CheckObjective>(options.spec);
   }
-  const raw = await loadPlan(required(file), supplied);
+  const input = required(file);
+  if (action === "replay" && input.endsWith(".ts")) {
+    throw new Error("Replay requires a data-only plan, not TypeScript. Build the trusted declaration first.");
+  }
+  const raw = await loadPlan(input, supplied);
   const objective = supplied ?? raw.objective;
   const plan = verifyReactions(raw, objective);
   requireFit(plan);

@@ -1,3 +1,4 @@
+import { resolveCapabilityAction } from "../../run/cluster-order.policy.ts";
 import type { Admission, Cut, Entry } from "../../run/reactions.types.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
@@ -47,8 +48,8 @@ function recordOrigin(db: Database, run: string, before: Cut, entry: Entry): voi
 }
 
 function issuer(admission: Admission, action: string): string | undefined {
-  const cap = admission.plan.caps?.find((candidate) => action.startsWith(`${candidate.id}.`));
-  return cap?.id ?? admission.plan.endpoint?.template.id;
+  const resolved = resolveCapabilityAction(admission.plan.caps ?? [], action);
+  return resolved?.capability.id ?? admission.plan.endpoint?.template.id;
 }
 
 interface Path {

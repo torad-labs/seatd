@@ -192,3 +192,38 @@ test(
   },
   LIMIT_MS,
 );
+
+test(
+  "a shared receipt is replayed only for the admitted client snapshot",
+  async () => {
+    await using resources = new AsyncDisposableStack();
+    const { daemon } = await isolated(resources);
+    const { place } = daemon;
+    await Bun.write(`${place.home}/builds`, "");
+    await startPreview(daemon, "reader");
+    const { history } = await snapshot(daemon, "reader");
+    const receipt = history.entries.find(
+      ({ input }) => input.kind === "receipt" && input.receipt.outcome === "Built",
+    )?.input;
+    if (receipt?.kind !== "receipt") {
+      throw new Error("Missing build receipt");
+    }
+    expect(receipt.receipt.request.ticket).toMatchObject({
+      provider: "pool",
+      revision: "r1",
+      client: "reader",
+    });
+    expect(receipt.receipt.served).toBe("r1");
+    await Bun.write(`${place.home}/plan.json`, JSON.stringify(history.admission.plan));
+    const entries = history.entries.map((entry) => {
+      if (entry.input === receipt) {
+        return { ...entry, input: { ...receipt, receipt: { ...receipt.receipt, served: "old" } } };
+      }
+      return entry;
+    });
+    await Bun.write(`${place.home}/wrong.json`, JSON.stringify({ ...history, entries }));
+    await expect(cli(place, "replay", "plan.json", "wrong.json")).rejects.toThrow();
+    await daemon.host.stopProgram({ id: "reader" });
+  },
+  LIMIT_MS,
+);

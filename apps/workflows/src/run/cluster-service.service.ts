@@ -185,6 +185,9 @@ async function serviceCheckerFor(
     };
     let routed: Request = { ...request, binding: endpointLive.binding };
     if (client.serviceId !== undefined) {
+      if (request.ticket && JSON.stringify(request.ticket) !== JSON.stringify(ticket)) {
+        throw new Error("Service ticket changed since admission");
+      }
       routed = { ...routed, ticket, fingerprint: digest([request.fingerprint, JSON.stringify(ticket)]) };
     }
     const receipt = await inner[method](routed);
@@ -192,11 +195,10 @@ async function serviceCheckerFor(
     if (client.serviceId === undefined || !receipt) {
       return receipt;
     }
-    const { served, ...result } = receipt;
-    if (served !== ticket.revision) {
+    if (receipt.served !== ticket.revision) {
       throw new Error("Service receipt does not prove the requested revision");
     }
-    return { ...result, request };
+    return { ...receipt, request };
   };
   return {
     current,

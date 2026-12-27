@@ -227,3 +227,17 @@ export default program({name:"browse",mode:"attended",caps:[world],
   });
   await expect(build(source.replace("options:view.moves", "options:view.hidden"))).rejects.toThrow();
 });
+
+test("a sandbox or delegated realm cannot disappear when selecting a driver", async () => {
+  const terminal = declaration.replace('cmd:["inspect"]', 'io:"pty",cmd:["inspect"]');
+  const sandbox = 'sandbox:{profile:"private"},cmd:';
+  await expect(build(terminal.replace("cmd:", sandbox))).rejects.toThrow("PTY");
+  await expect(build(terminal.replace("cmd:", "realmPolicy:{grants:[]},cmd:"))).rejects.toThrow("PTY");
+  const shared = declaration
+    .replace(
+      'cap.program("probe",{cmd:',
+      `cap.service("probe",{access:"shared",capacity:1,queue:1,revision:"one",${sandbox}`,
+    )
+    .replace("seats:{probe:Probe},clients:{}", "seats:{},clients:{probe:Probe}");
+  await expect(build(shared)).rejects.toThrow("shared services");
+});

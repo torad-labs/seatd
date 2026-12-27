@@ -81,6 +81,9 @@ function parseDeltasPage(reply: unknown, fallbackThrough: number): WorkflowDelta
   if (Array.isArray(rawGaps)) {
     gaps = rawGaps.filter(isObjectRecord);
   }
+  if (isObjectRecord(reply.gap)) {
+    gaps = [...(gaps ?? []), reply.gap];
+  }
   let hasMore: boolean | undefined;
   if (typeof rawHasMore === "boolean") {
     hasMore = rawHasMore;
@@ -127,6 +130,10 @@ async function* nextDeltaPage(
     return;
   }
   yield page;
+  // A consumer must explicitly reconcile a skipped range before acknowledging it.
+  if (page.gaps !== undefined && page.gaps.length > 0) {
+    return;
+  }
   if (state.shouldAck && page.through > cursor) {
     await state.ack(
       {

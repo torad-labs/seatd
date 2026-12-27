@@ -1,6 +1,7 @@
 import { capLaunchKey } from "../../run/cluster-order.policy.ts";
 import type { CapabilityLive, LeaseFenceRecord, Lifetime, Live } from "../../run/lifetime.types.ts";
 import type { ServiceTicketRecord, ServiceTicketStore } from "../../run/service-pool.service.ts";
+import { admittedServices } from "../../run/service-ticket.policy.ts";
 import type {
   StreamCursorRecord,
   StreamCursorStore,
@@ -127,6 +128,7 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
             {
               run,
               binding: bound.primary.binding,
+              ...admittedServices(plan, bound.capLives),
               principal: "host",
               launchKey: key,
               plan,

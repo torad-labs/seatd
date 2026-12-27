@@ -231,3 +231,15 @@ test("service commands require bounded input and exact cursors even with an infe
   await expect(client([...root, "ack", ...key, "2", "9007199254740993"])).rejects.toThrow("through");
   await expect(client([...root, "ack", ...key, "2"])).rejects.toThrow();
 });
+
+test("replay rejects TypeScript without executing the declaration", async () => {
+  using dir = replayDirectory();
+  const file = `${dir.path}/replay.ts`;
+  const marker = `${dir.path}/dispatched`;
+  await Bun.write(file, `await Bun.write(${JSON.stringify(marker)},"started"); export default {};`);
+  const entry = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
+  const child = Bun.spawnSync([process.execPath, entry, "client", "replay", file, "absent.json"]);
+  expect(child.exitCode).not.toBe(0);
+  expect(child.stderr.toString()).toContain("data-only");
+  expect(await Bun.file(marker).exists()).toBe(false);
+});
