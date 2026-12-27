@@ -78,7 +78,7 @@ test("a disconnect on a large plan identifies framing compatibility without assu
   try {
     const small = { action: "list" };
     const large = { action: "list", pad: "n".repeat(MAX_PLAN_BYTES / 2) };
-    await expect(exchange(path, large)).rejects.toThrow("supports multi-frame requests");
+    await expect(exchange(path, large)).rejects.toThrow("delivery is unknown");
     await expect(exchange(path, small)).rejects.toThrow(GONE);
   } finally {
     old.stop(true);

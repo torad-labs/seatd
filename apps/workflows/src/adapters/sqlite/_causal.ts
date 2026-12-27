@@ -77,7 +77,7 @@ interface Permissions {
   canEffect?: boolean;
   split?: string;
   canReport?: boolean;
-  repeat?: { first: boolean; code: string; split: string };
+  repeat?: { isFirst: boolean; code: string; split: string };
   actor?: string;
   suite?: string;
   served?: string;

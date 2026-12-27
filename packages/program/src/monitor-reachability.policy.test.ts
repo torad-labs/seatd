@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
+import { compile } from "./_compiler.ts";
 import type { Source, SpecMonitor } from "./program-data.types.ts";
-import { compileProgram } from "./reactions.policy.ts";
 
 const ready = "Ready";
 const saved = "Saved";
@@ -38,11 +38,11 @@ function gate(on: SpecMonitor["states"][string]["on"]): SpecMonitor {
 
 test("an earlier producer cannot cool a later state, and an event already consumed cannot re-fire", () => {
   const early = gate({ "program.started": "passed" });
-  expect(() => compileProgram({ ...source, specs: [early] })).toThrow(
+  expect(() => compile("program", { ...source, specs: [early] })).toThrow(
     "HOT_TRAP: gate: idle → Ready → waiting",
   );
   const good = gate({ [saved]: "passed", [lost]: "failed" });
-  const plan = compileProgram({
+  const plan = compile("program", {
     ...source,
     specs: [
       {
@@ -58,9 +58,9 @@ test("literal false guards and transitions shadowed by an unconditional case pro
   const impossible = gate({
     [saved]: [{ guard: { op: "lit", value: false }, to: "passed" }, { to: "waiting" }],
   });
-  expect(() => compileProgram({ ...source, specs: [impossible] })).toThrow("HOT_TRAP");
+  expect(() => compile("program", { ...source, specs: [impossible] })).toThrow("HOT_TRAP");
   const shadowed = gate({ [saved]: [{ to: "waiting" }, { to: "passed" }] });
-  expect(() => compileProgram({ ...source, specs: [shadowed] })).toThrow("HOT_TRAP");
+  expect(() => compile("program", { ...source, specs: [shadowed] })).toThrow("HOT_TRAP");
 });
 
 test("a possibly uncertified branch cannot borrow the other branch's proof", () => {
@@ -70,7 +70,7 @@ test("a possibly uncertified branch cannot borrow the other branch's proof", () 
     right: { op: "lit", value: true },
   } as const;
   const monitor = gate({ [saved]: [{ guard, to: "passed" }, { to: "failed" }], [lost]: "failed" });
-  expect(() => compileProgram({ ...source, specs: [monitor] })).toThrow("UNSEALED_CUT");
+  expect(() => compile("program", { ...source, specs: [monitor] })).toThrow("UNSEALED_CUT");
   const aligned: Source = {
     ...source,
     specs: [monitor],
@@ -90,5 +90,5 @@ test("a possibly uncertified branch cannot borrow the other branch's proof", () 
       };
     }),
   };
-  expect(compileProgram(aligned).objective.contract?.proof).toBe(saved);
+  expect(compile("program", aligned).objective.contract?.proof).toBe(saved);
 });

@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
+import { compile } from "./_compiler.ts";
 import type { Unit } from "./authoring.ts";
 import { compose, fragment } from "./fragments.ts";
 import { cap, cluster, on, program, type Source } from "./program.types.ts";
-import { clustersForAction, compileProgram, verifyReactions } from "./reactions.policy.ts";
+import { clustersForAction, verifyReactions } from "./reactions.policy.ts";
 
 const parsed = "Parsed";
 const saved = "Saved";
@@ -41,10 +42,10 @@ test("sibling declarations have one deterministic root budget and separate membe
   const { read, write } = stages();
   const first = program({ name: "job", clusters: [read, write], rules: [] });
   const second = program({ name: "job", clusters: [write, read], rules: [] });
-  const plan = compileProgram(first);
+  const plan = compile("program", first);
   expect(plan.objective.contract?.limit).toBe(siblingActions);
   expect(plan.objective.timeoutMs).toBe(siblingTimeoutMs);
-  expect(compileProgram(second)).toEqual(plan);
+  expect(compile("program", second)).toEqual(plan);
   expect(clustersForAction(plan, "parser.run").map((unit) => unit.name)).toEqual(["read"]);
   expect(clustersForAction(plan, "writer.run").map((unit) => unit.name)).toEqual(["write"]);
   expect(verifyReactions(JSON.parse(JSON.stringify(plan)), plan.objective)).toEqual(plan);
@@ -60,7 +61,7 @@ test("a nested unit cannot mint budget, escape its parent or spend a sibling's a
   });
   const nested = program({ name: "nested", clusters: [group], rules: [] });
   const scoped = compose("task", [fragment("stage", nested)], { terminals: ["stage"] });
-  const plan = compileProgram(scoped);
+  const plan = compile("program", scoped);
   expect(plan.objective.contract?.limit).toBe(2);
   expect(plan.objective.timeoutMs).toBe(pipelineTimeoutMs);
   expect(clustersForAction(plan, "writer.run", "stage.store").map((unit) => unit.name)).toEqual([
@@ -83,7 +84,9 @@ test("a nested unit cannot mint budget, escape its parent or spend a sibling's a
         return unit;
       }) ?? [],
   };
-  expect(() => compileProgram(narrow)).toThrow("CLUSTER_BUDGET: stage.store → writer.run exceeds pipeline");
+  expect(() => compile("program", narrow)).toThrow(
+    "CLUSTER_BUDGET: stage.store → writer.run exceeds pipeline",
+  );
   const erased = { ...plan, clusters: plan.clusters?.filter((unit) => unit.name !== "pipeline") };
   expect(() => verifyReactions(erased, plan.objective)).toThrow("changed");
 });
@@ -92,9 +95,9 @@ test("cyclic membership and a forged child reference fail before issuing work", 
   const { read, write } = stages();
   const source = program({ name: "job", clusters: [read, write], rules: [], limit: 3, timeoutMs: 500 });
   expect(() =>
-    compileProgram({ ...source, clusters: [{ ...read.spec, children: ["missing"] }, write.spec] }),
+    compile("program", { ...source, clusters: [{ ...read.spec, children: ["missing"] }, write.spec] }),
   ).toThrow("invalid nested cluster");
   expect(() =>
-    compileProgram({ ...source, clusters: [{ ...read.spec, children: ["read"] }, write.spec] }),
+    compile("program", { ...source, clusters: [{ ...read.spec, children: ["read"] }, write.spec] }),
   ).toThrow("Cyclic nested clusters");
 });

@@ -86,7 +86,7 @@ function commitPair(store: WorkflowStore, permissions: Permissions): string[] {
   if (repeat) {
     const denied = { ...pair, learning: false, split: repeat.split, code: repeat.code };
     const ordered = [pair, denied];
-    if (repeat.first) {
+    if (repeat.isFirst) {
       ordered.reverse();
     }
     report("verified", { ...ordered[0], servedCheckpoint: "repeat" });
@@ -251,7 +251,7 @@ for (const first of [false, true]) {
       withTapStore((path) => {
         {
           using store = new WorkflowStore(path);
-          commitPair(store, { repeat: { first, code, split } });
+          commitPair(store, { repeat: { isFirst: first, code, split } });
         }
         using reopened = new WorkflowStore(path);
         const { page, repeated } = lastReport(reopened);

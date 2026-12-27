@@ -64,7 +64,8 @@ test("a counter-report seen first prevents credit and survives replay", () => {
     receipt(third, {}),
   );
   expect(read(store).changes).toMatchObject([
-    { kind: "exclusion", reason: "restricted-report", subject: "" },
+    { kind: "exclusion", rule: rule.label, reason: "restricted-report", subject: "", operation: "" },
+    { kind: "exclusion", rule: "regression@1", reason: "restricted-report", subject: "", operation: "" },
     { kind: "exclusion", reason: "disputed", sign: 1 },
   ]);
 });

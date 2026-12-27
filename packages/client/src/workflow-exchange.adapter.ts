@@ -138,7 +138,8 @@ async function exchangeWorkflowFrame(
     const prefaceBytes = Number(transport === "mux");
     let reason = "workflow service disconnected";
     if (pending.byteLength > MAX_FRAME_BYTES + FRAME_HEADER_BYTES + prefaceBytes) {
-      reason += "; check that the daemon supports multi-frame requests and inspect the run before retrying";
+      reason +=
+        " during a multi-frame request; delivery is unknown. A compatible daemon accepts multiple frames. Use seatd inspect ID to reconcile the original operation.";
     }
     const state: ExchangeState = {
       pending,

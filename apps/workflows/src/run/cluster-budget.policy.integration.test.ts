@@ -6,7 +6,7 @@ import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.t
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { launch } from "./program.service.ts";
-import { replay } from "./reactions.policy.ts";
+import type { History } from "./reactions.policy.ts";
 import type { Cut, Input } from "./reactions.types.ts";
 
 const retryOutcome = "Retry";
@@ -72,6 +72,20 @@ function planFor(inner: number, outer: number): ReactionPlan {
   );
 }
 
+async function replayProgram(history: History): Promise<Cut> {
+  using root = replayDirectory();
+  const plan = `${root.path}/plan.json`;
+  const trace = `${root.path}/history.json`;
+  await Bun.write(plan, JSON.stringify(history.admission.plan));
+  await Bun.write(trace, JSON.stringify(history));
+  const entry = `${import.meta.dir}/../main.ts`;
+  const result = Bun.spawnSync([process.execPath, "--no-install", entry, "client", "replay", plan, trace]);
+  if (!result.success || result.stderr.length > 0) {
+    throw new Error(`Replay exited ${result.exitCode}: ${result.stderr.toString()}`);
+  }
+  return JSON.parse(result.stdout.toString());
+}
+
 function step(store: WorkflowStore, input: Input, at = started): Cut {
   const journal = reactions(store);
   const { revision } = journal.read(run);
@@ -86,7 +100,7 @@ for (const [inner, outer] of [
   [1, 2],
   [2, 1],
 ] as const) {
-  test(`each retry consumes every enclosing allowance (${inner}/${outer}) across reopen`, () => {
+  test(`each retry consumes every enclosing allowance (${inner}/${outer}) across reopen`, async () => {
     using root = replayDirectory();
     const file = `${root.path}/journal.sqlite`;
     const admission = launch({ plan: planFor(inner, outer), run, input: "sample" }, "reader");
@@ -113,11 +127,11 @@ for (const [inner, outer] of [
       deadline: started + timeoutMs,
     });
     expect(closed.request).toBeUndefined();
-    expect(replay(reactions(db).history(run))).toEqual(closed);
+    expect(await replayProgram(reactions(db).history(run))).toEqual(closed);
   });
 }
 
-test("an old committed outbox keeps its debit and start time when the journal is upgraded", () => {
+test("an old committed outbox keeps its debit and start time when the journal is upgraded", async () => {
   using db = new WorkflowStore(":memory:");
   const admission = launch({ plan: planFor(1, 2), run, input: "sample" }, "reader");
   const journal = reactions(db);
@@ -144,10 +158,10 @@ test("an old committed outbox keeps its debit and start time when the journal is
   });
   const end = step(db, { kind: "reduce" });
   expect(end.disposition).toBe("exhausted");
-  expect(replay(journal.history(run))).toEqual(end);
+  expect(await replayProgram(journal.history(run))).toEqual(end);
 });
 
-test("nested deadlines use admission time and a late proof cannot win", () => {
+test("nested deadlines use admission time and a late proof cannot win", async () => {
   using db = new WorkflowStore(":memory:");
   const admission = launch({ plan: planFor(2, 2), run, input: "sample" }, "reader");
   reactions(db).admit(admission, started);
@@ -162,10 +176,12 @@ test("nested deadlines use admission time and a late proof cannot win", () => {
   const receipt = { request, application: "one", outcome: "Measured", fields: {} };
   expect(step(db, { kind: "receipt", receipt }, edge).event).toBe("check.unknown");
   expect(step(db, { kind: "reduce" }, edge).disposition).toBe("uncertain");
-  expect(replay(reactions(db).history(run)).receipt).toEqual(receipt);
+  const replayed = await replayProgram(reactions(db).history(run));
+  expect(replayed.disposition).toBe("uncertain");
+  expect(replayed.receipt).toEqual(receipt);
 });
 
-test("contracted refusal follows its declared branch without dispatch or application evidence", () => {
+test("contracted refusal follows its declared branch without dispatch or application evidence", async () => {
   const plan = compileProgram(
     program({
       name: "publication",
@@ -207,5 +223,8 @@ test("contracted refusal follows its declared branch without dispatch or applica
   expect(refused.request).toBeUndefined();
   expect(refused.receipt).toBeUndefined();
   expect(step(store, { kind: "reduce" }).disposition).toBe("failure");
-  expect(replay(journal.history(run)).forbidden).toBe("publish");
+  expect(await replayProgram(journal.history(run))).toMatchObject({
+    disposition: "failure",
+    forbidden: "publish",
+  });
 });

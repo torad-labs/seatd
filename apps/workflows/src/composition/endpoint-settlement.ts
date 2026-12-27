@@ -137,6 +137,11 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
     cleanupError = await retireRun(ctx, currentRow(ctx, run), deadline);
     isRetired = true;
   } catch (error) {
+    // Before admission there is no journal or application to quarantine.
+    // Keep the reservation withdrawing until its release is acknowledged.
+    if (!latest.live && latest.cancelled && run.startsWith("batch:")) {
+      throw error;
+    }
     cleanupError = error;
   }
   ctx.store.db

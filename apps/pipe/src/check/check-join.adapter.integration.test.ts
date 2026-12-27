@@ -6,8 +6,8 @@ import {
 } from "../adapters/host-files/check-files.adapter.ts";
 import { type ForgetScene, forgetScene, inFolder, lockOf, startCheck, until } from "./_check-run-scene.ts";
 import { readRecords } from "./check-host.adapter.ts";
-import { joinFinished } from "./check-join.adapter.ts";
 
+const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 const TIMEOUT_MS = 90_000;
 const WAIT_MS = 30_000;
 const STOPPED = 130;
@@ -93,16 +93,72 @@ exec "${base.bin}/agy" "$@"
   TIMEOUT_MS,
 );
 
-test("an older writer's interrupted report is never joinable, including its JSON output", () =>
-  inFolder("seatd-check-result-", async (root) => {
-    const path = `${root}/agent-checks/${HARNESS}.shared.json`;
-    const request = { harness: HARNESS, identity: "same-check", owner: "running", isJson: true };
-    const report = { ...request, json: "{}", text: "not run", exit: STOPPED };
-    await Bun.write(path, JSON.stringify(report), { createPath: true });
-    expect(joinFinished(root, request)).toBeUndefined();
-    expect(joinFinished(root, { ...request, isJson: false })).toBeUndefined();
-    await Bun.write(path, JSON.stringify({ ...report, exit: NOT_RUN }));
-    expect(joinFinished(root, { ...request, owner: "earlier" })).toBeUndefined();
-    expect(joinFinished(root, { ...request, identity: "other-check" })).toBeUndefined();
-    expect(joinFinished(root, request)).toEqual({ report: "{}", exit: NOT_RUN });
-  }));
+const NEW_CHECKS = 4;
+// Recreate a writer that exited after publishing but before releasing its lock.
+// The next command observes that owner and takes over without a timing race.
+async function consumeReport(
+  { scene, folder, pid, owner }: { scene: ForgetScene; folder: string; pid: number; owner: string },
+  report: { owner: string; identity: string; exit: number },
+  ...flags: string[]
+): Promise<{ output: string; exit: number }> {
+  const path = `${scene.root}/agent-checks/${HARNESS}`;
+  await Bun.write(`${path}.lock`, `${String(pid)} ${owner}`);
+  await Bun.write(
+    `${path}.shared.json`,
+    JSON.stringify({ ...report, harness: HARNESS, json: "{}", text: "not run" }),
+  );
+  const caller = Bun.spawn([scene.bun, PIPE, "--check", HARNESS, "--root", scene.root, ...flags], {
+    env: Object.fromEntries([
+      ["PATH", `${scene.bin}:${Bun.env.PATH ?? ""}`],
+      ["HOME", folder],
+      ["TMPDIR", folder],
+      ["LANG", "C"],
+    ]),
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: Bun.file(scene.stderr),
+  });
+  const output = await new Response(caller.stdout).text();
+  return { output, exit: await caller.exited };
+}
+
+test(
+  "an older writer's interrupted report is never joinable, including its JSON output",
+  () =>
+    inFolder("seatd-check-result-", async (folder) => {
+      const scene = await forgetScene(folder, {
+        bun: process.execPath,
+        way: { deleteMs: 100, isHanging: false },
+        forgetMs: undefined,
+      });
+      const path = `${scene.root}/agent-checks/${HARNESS}`;
+      const writer = startCheck(folder, scene);
+      const freshExit = await writer.exited;
+      expect(freshExit).not.toBe(STOPPED);
+      const { owner, identity }: { owner: string; identity: string } = JSON.parse(
+        readTextSync(`${path}.shared.json`) ?? "",
+      );
+
+      const previous = { scene, folder, pid: writer.pid, owner };
+      const interrupted = { owner, identity, exit: STOPPED };
+      const finished = { owner, identity, exit: NOT_RUN };
+      const before = readRecords(scene.root, HARNESS);
+      expect(await consumeReport(previous, finished, "--json")).toEqual({ output: "{}\n", exit: NOT_RUN });
+      expect(readRecords(scene.root, HARNESS)).toEqual(before);
+
+      for (const report of [
+        interrupted,
+        { ...finished, owner: "earlier" },
+        { ...finished, identity: "other-check" },
+      ]) {
+        const result = await consumeReport(previous, report, "--json");
+        expect(result.exit).toBe(freshExit);
+        expect(JSON.parse(result.output)).toMatchObject({ harness: HARNESS, trigger: "command" });
+      }
+      const text = await consumeReport(previous, interrupted);
+      expect(text.exit).toBe(freshExit);
+      expect(text.output).toContain(HARNESS);
+      expect(readRecords(scene.root, HARNESS)).toHaveLength(before.length + NEW_CHECKS);
+    }),
+  TIMEOUT_MS,
+);
