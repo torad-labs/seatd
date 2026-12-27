@@ -37,7 +37,7 @@ import type {
  *   nothing ahead of it waits for the work's end, so it begins as the work's turn starts), and the hooks then decide
  *   while the work still runs;
  * - `hooks-deciding`: it is the next message, and its UserPromptSubmit hooks are deciding whether it may run;
- * - `behind-message`: earlier messages yield behind the settings this message requires;
+ * - `behind-message`: stop active work and promote within this message's settings, preserving earlier settings;
  * - `blocked`: its hooks refused it, so it never runs;
  * - `taken`: the runner took it for `agy` and waits for `agy` to open or for its mode, and no message sent now waits to
  *   go before it: it is already next, so nothing moves;

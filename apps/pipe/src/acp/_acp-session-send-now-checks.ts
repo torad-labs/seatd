@@ -170,6 +170,11 @@ function onPrompt(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind:
   if (pressed === undefined || !(isOpening || pressed.waiting.has(message))) {
     return;
   }
+  if (pressed.beforeSettings.delete(message)) {
+    // Keep these messages under their original settings. Still check the owed interrupt and all later messages.
+    pressed.waiting.delete(message);
+    return;
+  }
   if (message !== pressed.uuid && pressed.canOneGoFirst && isOpening) {
     // A message on its way to `agy` as Send now was pressed may open its turn first, if that turn is stopped.
     pressed.canOneGoFirst = false;

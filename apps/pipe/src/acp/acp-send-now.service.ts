@@ -14,7 +14,6 @@ import { isMessageAhead, isPersonsMessage, priorityNowPlaceOf } from "./acp-stop
 import { isTurnInProgress } from "./acp-turn-progress.service.ts";
 import { steerQueuedUser } from "./acp-turn-steer.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
-import { clearPathForUrgent } from "./acp-urgent-order.service.ts";
 
 /*
  * Desktop's Send now on a message it already handed to the session: `update_queued_message` with `message_uuid` and
@@ -57,8 +56,7 @@ function enqueuePriorityNow(
   options: { readonly stop: Stop; readonly sentAt?: number },
 ): void {
   const { stop, sentAt = state.queuedActions.length } = options;
-  const barrier = carryServedChanges(state, priorityNowPlaceOf(state, stop !== "none", sentAt), sentAt);
-  const at = clearPathForUrgent(state, barrier);
+  const at = carryServedChanges(state, priorityNowPlaceOf(state, stop !== "none", sentAt), sentAt);
   const taken = takenMessageOf(state);
   let queued = entry;
   if (stop === "when-admitted") {

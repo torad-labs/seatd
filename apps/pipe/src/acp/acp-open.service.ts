@@ -9,7 +9,12 @@ import type { OpenedAcpResult, OpenedAgy, OpenSessionOptions } from "./acp-open.
 import { openHandoffOf, unresumedNoteOf } from "./acp-open-handoff.policy.ts";
 import { drawerOf, emitSystemInit } from "./acp-open-init.service.ts";
 import { readTranscriptOf, resumedOf } from "./acp-open-transcript.service.ts";
-import { type AgyResume, agyResumeOf } from "./acp-pinned-servers.policy.ts";
+import {
+  type AgyResume,
+  agyResumeOf,
+  deliveredThrough,
+  pendingHistoryOf,
+} from "./acp-pinned-servers.policy.ts";
 import { lastUserSessionTitle } from "./acp-session-title.service.ts";
 import { lastUuidOfTranscript } from "./acp-transcript.policy.ts";
 import type { AttachedFile } from "./agy-connection.types.ts";
@@ -97,17 +102,10 @@ async function buildLiveSession(deps: AcpSessionDeps, opened: OpenedAgy): Promis
     save: (file: AttachedFile): string => connection.saveAttached(file),
     toGive: sessionOptions.toGive(),
   });
-  const isAwaitingHistory = pendingHandoff !== undefined && pendingHandoff.history.length > 0;
-  let cursor = lastUuid;
-  if (isAwaitingHistory) {
-    cursor = null;
-    if (opened.isResumed) {
-      cursor = opened.lastSyncedUuid ?? null;
-    }
-  }
+  const cursor = historyStart(opened, pendingHandoff?.history.length ?? 0);
   return {
     live: {
-      isAwaitingHistory,
+      pendingHistoryAfter: cursor,
       connection,
       agySessionId,
       sessionId,
@@ -121,9 +119,24 @@ async function buildLiveSession(deps: AcpSessionDeps, opened: OpenedAgy): Promis
     currentModel,
     pendingHandoff,
     // The delivery cursor advances only once the open is adopted; a failed adoption leaves it where it was.
-    sessionMapEntry: { agySessionId, lastSyncedUuid: cursor, ...pinnedServersRecordOf(opened) },
+    sessionMapEntry: {
+      agySessionId,
+      lastSyncedUuid: lastUuid,
+      ...pendingHistoryOf(cursor),
+      ...pinnedServersRecordOf(opened),
+    },
     unusableReason: undefined,
   };
+}
+
+function historyStart(opened: OpenedAgy, records: number): string | null | undefined {
+  if (records === 0) {
+    return undefined;
+  }
+  if (opened.isResumed) {
+    return opened.lastSyncedUuid ?? null;
+  }
+  return null;
 }
 
 /**
@@ -164,7 +177,7 @@ async function resumePlanOf(
     resumeId,
     mapped,
     existing,
-    resume: { agySessionId: held, lastSyncedUuid: mapped?.lastSyncedUuid, why: undefined },
+    resume: { agySessionId: held, lastSyncedUuid: deliveredThrough(mapped), why: undefined },
     hasCleanStore: true,
   };
 }

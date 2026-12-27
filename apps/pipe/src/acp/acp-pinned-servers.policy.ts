@@ -32,7 +32,7 @@ function agyResumeOf(resumeId: string | undefined, mapped: AcpSessionMapping | u
   }
   const agySessionId = mapped?.agySessionId ?? resumeId;
   if (mapped?.hasPinnedServers === false) {
-    return { agySessionId, lastSyncedUuid: mapped.lastSyncedUuid, why: undefined };
+    return { agySessionId, lastSyncedUuid: deliveredThrough(mapped), why: undefined };
   }
   if (mapped?.hasPinnedServers === true) {
     return handedOver(
@@ -54,11 +54,12 @@ function sessionMappingOf(parsed: unknown): AcpSessionMapping | undefined {
     return undefined;
   }
   const lastSyncedUuid = stringField(parsed, "lastSyncedUuid") ?? null;
-  const { hasPinnedServers } = parsed;
+  const { hasPinnedServers, pendingHistoryAfter } = parsed;
+  const owed = pendingHistoryOf(pendingHistoryAfter);
   if (typeof hasPinnedServers !== "boolean") {
-    return { agySessionId, lastSyncedUuid };
+    return { agySessionId, lastSyncedUuid, ...owed };
   }
-  return { agySessionId, lastSyncedUuid, hasPinnedServers };
+  return { agySessionId, lastSyncedUuid, hasPinnedServers, ...owed };
 }
 
 /**
@@ -80,5 +81,19 @@ function mappingAfterWrite(
   return { ...next, hasPinnedServers: previous.hasPinnedServers };
 }
 
+function pendingHistoryOf(pendingHistoryAfter: unknown): Pick<AcpSessionMapping, "pendingHistoryAfter"> {
+  if (pendingHistoryAfter === null || typeof pendingHistoryAfter === "string") {
+    return { pendingHistoryAfter };
+  }
+  return {};
+}
+
+function deliveredThrough(mapped: AcpSessionMapping | undefined): string | null | undefined {
+  if (mapped?.pendingHistoryAfter !== undefined) {
+    return mapped.pendingHistoryAfter;
+  }
+  return mapped?.lastSyncedUuid;
+}
+
 export type { AgyResume };
-export { agyResumeOf, mappingAfterWrite, sessionMappingOf };
+export { agyResumeOf, deliveredThrough, mappingAfterWrite, pendingHistoryOf, sessionMappingOf };

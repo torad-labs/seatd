@@ -113,7 +113,7 @@ const SEND_NOW_ORDERINGS: readonly SendNowOrdering[] = [
     expected: { outcomes: ["applied"], isFirstStopped: true },
   },
   {
-    name: "Send now on a message behind a mode change and a message sent before it keeps the mode and moves the selected message first",
+    name: "Send now after the message already reached agy does not dispatch it twice",
     ops: [
       USER,
       SLOW_OPEN,
@@ -129,7 +129,7 @@ const SEND_NOW_ORDERINGS: readonly SendNowOrdering[] = [
       END_TURN,
     ],
     seen: answersAndOrder,
-    expected: { outcomes: ["applied"], given: [0, 2, 1] },
+    expected: { outcomes: ["too_late"], given: [0, 1, 2] },
   },
   {
     name: "Send now on a message behind a mode change and a message sent before it, as agy opens, interrupts the opening work",
@@ -147,7 +147,7 @@ const SEND_NOW_ORDERINGS: readonly SendNowOrdering[] = [
       END_TURN,
     ],
     seen: answersAndOrder,
-    expected: { outcomes: ["applied"], given: [0, 2, 1] },
+    expected: { outcomes: ["applied"], given: [0, 1, 2] },
   },
   {
     name: "Send now after a Stop while agy opens is applied: the message the Stop reached is ahead of nothing",

@@ -64,8 +64,8 @@ function takeContext(state: AcpSessionState, live: LiveSession, entry: QueuedUse
         if (state.live !== live) {
           return;
         }
-        if (live.isAwaitingHistory === true) {
-          live.isAwaitingHistory = false;
+        if (live.pendingHistoryAfter !== undefined) {
+          live.pendingHistoryAfter = undefined;
           writeSessionCursor(state, live);
         }
         markPeersTold(state, live, handoff.peerUuids);
