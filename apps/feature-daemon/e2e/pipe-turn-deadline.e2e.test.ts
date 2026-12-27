@@ -1,18 +1,14 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
-import { awaitValue } from "./_awaits.ts";
+import { awaitDelivery, awaitValue } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { LONG_TEST_TIMEOUT_MS } from "./_cli.ts";
 import { unwrap } from "./_harness.ts";
 import { absolute, memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
 import { desktopSession } from "./_pipe-desktop.ts";
-import { TURN_DEADLINE_MS, turnTo } from "./_pipe-turn.ts";
+import { turnTo } from "./_pipe-turn.ts";
 
-/*
- * The restart tests' turn helper (_pipe-turn.ts) against a launcher that stops asking: a real `seatd-pipe` takes one
- * turn, is then held still, and the daemon's clock runs past its hold and its window for the next ask. The helper
- * sends the turn again and again, every refusal being a launcher not asking, and must end with that refusal named
- * within its own deadline, long before the test's limit would end it without a word.
- */
+// Pause a real launcher across both the ask hold and the old input deadline. The request
+// must remain observable by its original ID and be taken without a second send.
 
 const SEAT = "desk";
 const SESSION = "5e55a0f0-0000-4000-8000-000000000001";
@@ -25,15 +21,12 @@ const GONE_AFTER_MS = 6000;
  * turn. Read first, it is an ask like any other and ends with the hold. Nothing the daemon shows says the socket is empty.
  */
 const IN_TRANSIT_MS = 100;
-/** What the deadline's end may take past the deadline itself: the last send and its wait. */
-const END_SLACK_MS = 10_000;
-
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
 const rig = memoryHolderRig(cleanups);
 
 test(
-  "a turn to a seat whose launcher stopped asking throws with the daemon's refusal within the helper's deadline",
+  "a turn sent while the launcher is paused stays held and reaches it on resume under its original ID",
   async () => {
     const home = await rig.freshHome();
     const holder = memoryHolder();
@@ -65,19 +58,21 @@ test(
     await Bun.sleep(IN_TRANSIT_MS);
     daemon.root.clock.advance(HOLD_MS + 1);
     daemon.root.clock.advance(GONE_AFTER_MS + 1);
-    const startedAt = performance.now();
-    // Not through `.rejects`, which can hang the run silently (oven-sh/bun#45365); remove when Bun > 1.4.5.
-    const failure = await turnTo(daemon, { seat: SEAT, words: "never taken" }).then(
-      () => undefined,
-      (error: unknown) => error,
+    const sent = unwrap(
+      await daemon.host.sendMessage({ seat: SEAT, text: "held turn", delivery: "terminal", verbatim: true }),
     );
-    expect(failure).toBeInstanceOf(Error);
-    expect(failure).toMatchObject({
-      message: expect.stringContaining(
-        "the last refusal was: pipe seat: the seat's launcher has not asked for input in 6000 ms",
-      ),
+    const longGapMs = 120_000;
+    daemon.root.clock.advance(longGapMs);
+    const held = unwrap(await daemon.host.deliveryStatus(sent.messageId));
+    expect(held).toMatchObject({
+      messageId: sent.messageId,
+      text: "held turn",
+      state: "queued",
+      attempts: 0,
     });
-    expect(performance.now() - startedAt).toBeLessThan(TURN_DEADLINE_MS + END_SLACK_MS);
+    process.kill(desk.process.pid, "SIGCONT");
+    const delivered = await awaitDelivery(daemon, sent.messageId, { states: ["actuated", "confirmed"] });
+    expect(delivered.text).toBe("held turn");
   },
   LONG_TEST_TIMEOUT_MS,
 );

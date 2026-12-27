@@ -155,7 +155,7 @@ adds a numeric suffix on a roster collision. This is not an atomic reservation.
 environment lookup of its own — you supply the socket and token. Defaults: 10 s for connect + handshake, 300 s per
 reply.
 
-The public client opens a temporary connection for each direct `submit`, launch, `pipeControl` or timed
+The public client opens a temporary connection for each direct `submit`, native launch, `pipeControl` or timed
 `deliveryStatus` wait. This keeps `stop`, `kill`, `sendMessage` and `withdrawMessage` available while a
 launcher is busy. An unguarded Stop or Kill also cancels a launch still connecting under the same seat
 name. Each socket preserves request order. Independent requests can finish in a different order, so

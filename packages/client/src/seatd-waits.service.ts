@@ -9,7 +9,9 @@ import {
   type VerbRead,
 } from "./seatd-connection.service.ts";
 
-const LAUNCHES = new Set(["spawn", "start", "resume", "restart", "respawn", "spawnIsolated"]);
+// An isolated admission tests the incumbent synchronously with the following native Stop.
+// Keep that pair on the ordered connection. Only a native launch can wait for a retiring owner.
+const LAUNCHES = new Set(["spawn", "start", "resume", "restart", "respawn"]);
 
 interface WaitOwner {
   readonly primary: SeatdConnection;

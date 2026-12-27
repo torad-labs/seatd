@@ -1,6 +1,11 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { ok, type Result } from "@seatd/protocol/protocol-result";
-import { closeStaging, openStaging, PREVIOUS_FOLDER } from "../adapters/host-files/install-folder.adapter.ts";
+import {
+  closeStaging,
+  installedIdentity,
+  openStaging,
+  PREVIOUS_FOLDER,
+} from "../adapters/host-files/install-folder.adapter.ts";
 import { type Recovered, versionAfter } from "../adapters/host-files/swap-recovery.adapter.ts";
 import { JOURNAL_FILE } from "../adapters/host-files/swap-steps.adapter.ts";
 import { CLI_VERSION } from "../cli/cli-version.ts";
@@ -170,7 +175,7 @@ async function replaceBuild(input: {
 async function changeLocked(
   command: UpgradeCommand,
   installed: Installed,
-  context: UpgradeContext & { readonly hasWaited: boolean },
+  context: UpgradeContext & { readonly beforeLock: string | undefined },
 ): Promise<number> {
   const { mode } = command;
   const { report, rootFlag, environment } = context;
@@ -243,9 +248,8 @@ async function changeCommand(command: UpgradeCommand, context: UpgradeContext): 
   if (!installed.ok) {
     return reportFailure(context.report, { failure: installed.error });
   }
-  let hasWaited = false;
+  const beforeLock = installedIdentity(installed.value.install);
   const lock = await lockOf(installed.value.install.folder, () => {
-    hasWaited = true;
     if (!context.report.isJson) {
       context.report.output.err("Waiting for the active seatd upgrade. Ctrl-C cancels this request.");
     }
@@ -254,14 +258,11 @@ async function changeCommand(command: UpgradeCommand, context: UpgradeContext): 
     return reportFailure(context.report, { failure: lock.error });
   }
   try {
-    if (!hasWaited) {
-      return await changeLocked(command, installed.value, { ...context, hasWaited });
-    }
     const current = installedOf(context.host ?? {});
     if (!current.ok) {
       return reportFailure(context.report, { failure: current.error });
     }
-    return await changeLocked(command, current.value, { ...context, hasWaited });
+    return await changeLocked(command, current.value, { ...context, beforeLock });
   } finally {
     lock.value.release();
   }
@@ -279,5 +280,4 @@ async function upgradeCommand(command: UpgradeCommand, context: UpgradeContext):
   return await changeCommand(command, context);
 }
 
-export type { UpgradeHost } from "../upgrade/upgrade-wait.service.ts";
 export { upgradeCommand };

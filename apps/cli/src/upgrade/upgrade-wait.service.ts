@@ -1,7 +1,7 @@
 import { ok, type Result } from "@seatd/protocol/protocol-result";
 import { buildFacts } from "../adapters/host-files/build-version.adapter.ts";
+import { installedIdentity } from "../adapters/host-files/install-folder.adapter.ts";
 import type { CliEnvironment } from "../cli/cli-environment.types.ts";
-import { CLI_VERSION } from "../cli/cli-version.ts";
 import type { CliFailure } from "../cli/exit-codes.policy.ts";
 import { type ReportContext, reportFailure, reportSuccess } from "../cli/report.service.ts";
 import type { UpgradeCommand, UpgradeMode } from "../cli/upgrade-command.policy.ts";
@@ -9,12 +9,11 @@ import { unchangedBlock } from "../views/upgrade-view.policy.ts";
 import type { Installed, InstallHost } from "./installed-folder.service.ts";
 import { latestVersion, upgradeRefusal } from "./release-install.service.ts";
 
-type UpgradeHost = InstallHost;
 interface UpgradeContext {
   readonly environment: CliEnvironment;
   readonly rootFlag: string | undefined;
   readonly report: ReportContext;
-  readonly host?: UpgradeHost | undefined;
+  readonly host?: InstallHost | undefined;
 }
 
 /** The version a change moves to: the one named, the latest, or undefined for the kept build of a rollback. */
@@ -37,9 +36,9 @@ type WriterResult = { kind: "finished"; exit: number } | { kind: "ready" };
 async function afterWriter(
   command: UpgradeCommand,
   installed: Installed,
-  context: UpgradeContext & { readonly hasWaited: boolean },
+  context: UpgradeContext & { readonly beforeLock: string | undefined },
 ): Promise<WriterResult> {
-  if (!context.hasWaited) {
+  if (context.beforeLock !== undefined && context.beforeLock === installedIdentity(installed.install)) {
     return { kind: "ready" };
   }
   const { folder, executable } = installed.install;
@@ -51,12 +50,6 @@ async function afterWriter(
         failure: upgradeRefusal("INSTALL_FAILED", { reason: actual.error }),
       }),
     };
-  }
-  if (
-    actual.value.version === CLI_VERSION &&
-    (actual.value.platform ?? installed.builtPlatform) === installed.builtPlatform
-  ) {
-    return { kind: "ready" };
   }
   const target = await targetOf(command.mode, context);
   if (!target.ok) {
@@ -85,5 +78,5 @@ async function afterWriter(
   };
 }
 
-export type { UpgradeContext, UpgradeHost };
+export type { UpgradeContext };
 export { afterWriter, targetOf };
