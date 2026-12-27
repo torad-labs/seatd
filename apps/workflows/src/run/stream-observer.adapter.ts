@@ -228,7 +228,6 @@ async function observeDaemonStream(
 
 export type {
   ChannelRead,
-  ObserveStreamOptions,
   StreamCursorRecord,
   StreamCursorStore,
   StreamObservation,
