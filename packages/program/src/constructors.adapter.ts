@@ -16,11 +16,21 @@ function forbidden(node: ts.Node): boolean {
     ts.isFunctionLike(node)
   );
 }
+function expressionCall(
+  callee: string,
+  ctx: { isModule: boolean; aliases: ReadonlyMap<string, string> },
+): boolean {
+  const dot = callee.indexOf(".");
+  return (
+    callee.startsWith("expr.") ||
+    (ctx.isModule && dot > 0 && ctx.aliases.get(callee.slice(0, dot)) === "expr")
+  );
+}
 // Constructor callbacks are declaration code, not an escape hatch for side effects.
 function constructors(
   fn: ts.ArrowFunction,
   pattern: ts.ObjectBindingPattern,
-  sdkAliases?: ReadonlyMap<string, string>,
+  ctx: { isModule: boolean; aliases: ReadonlyMap<string, string> },
 ): void {
   const names = new Set<string>();
   for (const entry of pattern.elements) {
@@ -38,10 +48,7 @@ function constructors(
   function inspect(node: ts.Node): void {
     if (ts.isCallExpression(node)) {
       const callee = reference(node.expression);
-      const dot = callee.indexOf(".");
-      const isExpr =
-        callee.startsWith("expr.") || (dot > 0 && sdkAliases?.get(callee.slice(0, dot)) === "expr");
-      if (!(names.has(callee) || isExpr)) {
+      if (!(names.has(callee) || expressionCall(callee, ctx))) {
         fail(node);
       }
     } else if (

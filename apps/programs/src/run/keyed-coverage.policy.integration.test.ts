@@ -30,8 +30,32 @@ function step(db: WorkflowStore, input: Input): void {
   journal.commit(run, revision, { input, at: 2 });
 }
 
+function rootless(): void {
+  using db = new WorkflowStore(":memory:");
+  const requires = [{ ...port("a"), anyOf: ["b", "c"] }, port("b", ["a"]), port("c"), port("d")];
+  const goal = { ...objective, requires };
+  const plan = compileReactions("cycle", rules, { objective: goal });
+  const journal = reactions(db);
+  journal.admit({ ...admission, objective: goal, plan }, 0);
+  arrive(db, "d");
+  step(db, { kind: "reduce" });
+  if (journal.read(run).cut.phase !== "waiting") {
+    throw new Error("A disconnected join has no winner");
+  }
+  arrive(db, "c");
+  step(db, { kind: "reduce" });
+  arrive(db, "b");
+  step(db, { kind: "reduce" });
+  if (journal.read(run).cut.phase !== "pending") {
+    throw new Error("Alternate winner did not break the cycle");
+  }
+}
+
 for (const winner of ["primary", "first", "second"]) {
   test(`evidence from ${winner} unlocks the join without inventing receipts for absent siblings`, async () => {
+    if (winner === "primary") {
+      rootless();
+    }
     using dir = replayDirectory();
     const path = `${dir.path}/work.sqlite`;
     const requires = [

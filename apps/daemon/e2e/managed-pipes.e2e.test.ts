@@ -3,7 +3,7 @@ import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { type FleetTask, readFleetReply } from "@seatd/protocol/fleet";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { createCleanups } from "./_cleanups.ts";
-import { refusalOf, unwrap } from "./_harness.ts";
+import { unwrap } from "./_harness.ts";
 import {
   ASSIGN,
   applied,

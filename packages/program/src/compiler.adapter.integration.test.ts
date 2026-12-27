@@ -350,7 +350,7 @@ test("local constant signatures are lowered, and constructor callbacks are inspe
   );
   expect(plan.bank.reported?.intent).toMatchObject({ kind: "match" });
   for (const body of [
-    "({ stop }) => Math.random() > 0.5 ? " + 'stop("success") : stop("failure")',
+    "({ stop }) => Math.random() > 0.5 ? stop( 'success' ) : stop( 'failure' )",
     '({ stop }) => stop(Date.now() ? "success" : "failure")',
     '({stop})=>{ globalThis.sideEffect=1;return stop("success") }',
     "row=>globalThis.fetch(row.now)",

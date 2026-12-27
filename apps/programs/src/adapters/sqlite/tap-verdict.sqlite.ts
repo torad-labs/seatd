@@ -2,23 +2,11 @@ import type { Endpoint, Fields } from "@seatd/program/reactions";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { Admission, Entry } from "../../run/reactions.types.ts";
 import { issuer, resolvePath, verdictOrigin } from "./causal.sqlite.ts";
-import { training } from "./tap-fields.sqlite.ts";
+import { declarations, training } from "./tap-fields.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 type BindingRule = NonNullable<Endpoint["signals"]>[number];
 type Address = [string, string, number, string, string];
-
-function declarations(admission: Admission, owner: string): readonly BindingRule[] {
-  const { endpoint, caps } = admission.plan;
-  if (endpoint?.template.id === owner) {
-    return endpoint.signals ?? [];
-  }
-  const cap = caps?.find((candidate) => candidate.id === owner);
-  if (!cap || cap.kind === "daemon-stream") {
-    return [];
-  }
-  return cap.endpoint?.signals ?? [];
-}
 
 // Compare normalized values on the approved channel. A host note about a
 // different subject, suite, version or event never enters this projection.

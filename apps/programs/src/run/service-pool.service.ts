@@ -9,6 +9,7 @@ interface ServiceTicketRecord {
   readonly revision: string;
   readonly state: "active" | "queued" | "released";
   readonly seq: number;
+  readonly capacity: number | null;
 }
 
 interface ServiceTicketStore {
@@ -71,8 +72,12 @@ class ServicePool {
     const nextSeq = existing.reduce((max, entry) => Math.max(max, entry.seq), 0) + 1;
     const ticketId = mine?.ticketId ?? crypto.randomUUID();
 
+    if (existing.some((ticket) => ticket.capacity !== null && ticket.capacity !== capability.capacity)) {
+      return Promise.reject(new Error("Shared service capacity conflicts with existing tickets"));
+    }
     if (activeCount < capability.capacity) {
       const record: ServiceTicketRecord = {
+        capacity: capability.capacity,
         serviceId: capability.id,
         run,
         ticketId,
@@ -93,6 +98,7 @@ class ServicePool {
         );
       }
       this.store.saveServiceTicket({
+        capacity: capability.capacity,
         serviceId: capability.id,
         run,
         ticketId,
@@ -142,6 +148,9 @@ class ServicePool {
   }
 
   release(serviceId: string, run: string, capacity = 1): void {
+    if (!this.store.listServiceTickets(serviceId).some((ticket) => ticket.run === run)) {
+      return;
+    }
     this.store.deleteServiceTicket(serviceId, run);
     const key = waiterKey(serviceId, run);
     const waiter = this.waiters.get(key);
@@ -181,7 +190,7 @@ class ServicePool {
     let activeCount = all.filter((entry) => entry.state === "active").length;
     const queued = all.filter((entry) => entry.state === "queued").toSorted((a, b) => a.seq - b.seq);
     for (const next of queued) {
-      if (activeCount >= capacity) {
+      if (activeCount >= (next.capacity ?? capacity)) {
         break;
       }
       const promoted: ServiceTicketRecord = { ...next, state: "active" };

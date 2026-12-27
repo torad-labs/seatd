@@ -1,7 +1,7 @@
-import type { Fields } from "@seatd/program/reactions";
+import type { Endpoint, Fields } from "@seatd/program/reactions";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
-import type { Entry } from "../../run/reactions.types.ts";
+import type { Admission, Entry } from "../../run/reactions.types.ts";
 
 const MAX_FIELDS = 32;
 const MAX_RETENTION = 4096;
@@ -189,5 +189,18 @@ function project(grant: TapProfile, entry: Entry, transfer = false): Fields {
   return select(grant, source);
 }
 
+type BindingRule = NonNullable<Endpoint["signals"]>[number];
+function declarations(admission: Admission, owner: string): readonly BindingRule[] {
+  const { endpoint, caps } = admission.plan;
+  if (endpoint?.template.id === owner) {
+    return endpoint.signals ?? [];
+  }
+  const cap = caps?.find((candidate) => candidate.id === owner);
+  if (!cap || cap.kind === "daemon-stream") {
+    return [];
+  }
+  return cap.endpoint?.signals ?? [];
+}
+
 export type { TapProfile };
-export { attestations, identifier, MAX_FIELDS, numberIn, profile, project, select, training };
+export { attestations, declarations, identifier, MAX_FIELDS, numberIn, profile, project, select, training };

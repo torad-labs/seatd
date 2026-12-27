@@ -31,7 +31,7 @@ function streamInputs(
     return {
       caps: [tool, combined],
       requires: [
-        { id: "last", event: "finished", producer: combined.id, generation: 1, after: [] },
+        { id: "last", event: "finished", producer: combined.source, generation: 1, after: [] },
         { id: "first", event: "ready", producer: combined.id, generation: 1, after: [] },
       ],
     };

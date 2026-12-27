@@ -53,14 +53,13 @@ function streamMatcher(
     ) {
       throw new Error("Observation outside the declared stream");
     }
-    const direct = ports.filter((port) => port.producer === obs.capId);
+
     const unambiguous = !streams.some(
       (cap) => cap.id !== obs.capId && (cap.source === obs.source || cap.id === obs.source),
     );
-    let targets = direct;
-    if (direct.length === 0 && unambiguous) {
-      targets = ports.filter((port) => port.producer === obs.source);
-    }
+    const targets = ports.filter(
+      ({ producer }) => producer === obs.capId || (unambiguous && producer === obs.source),
+    );
     return routeStream(stream, targets, { observation: obs, captured: capturedPorts });
   };
 }

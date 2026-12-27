@@ -34,7 +34,11 @@ test("retiring a provider fences active work but preserves FIFO and drops only t
   await expect(queued).rejects.toThrow("withdrew");
   expect(pool.isTicketActive(service.id, "original", active.ticketId)).toBe(true);
   const last = pool.acquire("last", service, options);
-  pool.retireGeneration(service.id, capacity);
+  const incomingCapacity = 2;
+  pool.retireGeneration(service.id, incomingCapacity);
+  await expect(pool.acquire("wider", { ...service, capacity: incomingCapacity }, options)).rejects.toThrow(
+    "capacity conflicts",
+  );
   const current = await next;
   expect(pool.isTicketActive(service.id, "original", active.ticketId)).toBe(false);
   expect(rows.listServiceTickets(service.id)).toMatchObject([

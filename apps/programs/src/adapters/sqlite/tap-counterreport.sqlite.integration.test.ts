@@ -51,6 +51,7 @@ const source = program({
       choose("write", { yes: request("edit", {}), no: request("inspect", { subject: "subject" }) }),
     ),
     on({ id: "check", when: "edited" }, ({ request }) => request("inspect", { subject: "subject" })),
+    on({ id: "changed", when: "modified" }, ({ request }) => request("inspect", { subject: "subject" })),
     on({ id: "finish", when: "checked" }, ({ request, stop, match }) =>
       match([
         { guard: expr.eq(expr.event("code"), expr.lit("good")), intent: request("prepare", {}) },
@@ -76,7 +77,7 @@ function begin(store: WorkflowStore): (input: Input) => Cut {
       effects: {
         prepare: { input: {}, outcomes: { ready: { write: "boolean" } } },
         edit: { input: {}, outcomes: { edited: subject } },
-        inspect: { input: { subject: "string" }, outcomes: { checked: verdict } },
+        inspect: { input: { subject: "string" }, outcomes: { checked: verdict, modified: subject } },
       },
     },
     endpoint: {
@@ -185,7 +186,7 @@ function firstPage(taps: Taps, path: string): ReturnType<SqliteSignalStore["page
   return store.page({ ...subscription, after: 0, limit: 64 });
 }
 
-for (const mode of ["denied", "late", "later", "exam"] as const) {
+for (const mode of ["denied", "late", "later", "exam", "modified"] as const) {
   test(`a ${mode} recheck from the journal through the reopened credit ledger`, () => {
     using dir = storeDirectory();
     const path = `${dir.path}/signals.sqlite`;
@@ -204,13 +205,17 @@ for (const mode of ["denied", "late", "later", "exam"] as const) {
     ]);
     decide(step, "no");
     const contrary = { ...approved, code: "bad" };
+    let cancellation: ReturnType<typeof cancelBeforeReceipt> | undefined;
     if (mode === "late") {
       accept(step, "checked", { ...approved, code: "equal" });
       step({ kind: "reduce" });
-      const { closed, late } = cancelBeforeReceipt(step, contrary);
-      expect(late).toEqual(closed);
+      cancellation = cancelBeforeReceipt(step, contrary);
     } else if (mode === "later") {
       accept(step, "checked", { ...approved, code: "equal" });
+      step({ kind: "reduce" });
+      accept(step, "checked", contrary);
+    } else if (mode === "modified") {
+      accept(step, "modified", { subject: "edition", split: "train" });
       step({ kind: "reduce" });
       accept(step, "checked", contrary);
     } else if (mode === "exam") {
@@ -223,14 +228,20 @@ for (const mode of ["denied", "late", "later", "exam"] as const) {
     reopened.ingestPage(subscription, page);
     const { changes } = reopened.page({ ...subscription, after: initial.through, limit: 64 });
     expect(JSON.stringify(page)).not.toContain("withheld");
-    if (mode === "exam") {
-      expect(changes.filter(({ sign }) => sign < 0)).toEqual([]);
-      expect(JSON.stringify(page)).not.toContain("bad");
-      expect(JSON.stringify(page)).not.toContain("affectedLabels");
-    } else {
-      const withdrawals = changes.filter(({ sign }) => sign < 0);
-      expect(withdrawals).toMatchObject([{ kind: "allocation" }, { kind: "label" }]);
-      expect(changes.at(-1)).toMatchObject({ kind: "exclusion", reason: "disputed" });
+    expect(cancellation?.late).toEqual(cancellation?.closed);
+    const withdrawals = changes.filter(({ sign }) => sign < 0);
+    let expected: { kind: string }[] = [{ kind: "allocation" }, { kind: "label" }];
+    let dispute = true;
+    if (mode === "exam" || mode === "modified") {
+      expected = [];
+      dispute = false;
     }
+    expect(withdrawals).toMatchObject(expected);
+    expect(withdrawals).toHaveLength(expected.length);
+    expect(changes.some((change) => change.kind === "exclusion" && change.reason === "disputed")).toBe(
+      dispute,
+    );
+    expect(mode === "exam" && JSON.stringify(page).includes("bad")).toBe(false);
+    expect(JSON.stringify(page).includes("affectedLabels")).toBe(dispute);
   });
 }
