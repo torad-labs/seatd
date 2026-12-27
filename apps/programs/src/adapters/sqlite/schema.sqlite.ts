@@ -30,6 +30,11 @@ const SCHEMA = `
 export function initializeJournal(db: Database): void {
   db.transaction(() => {
     db.run(SCHEMA);
+    // Only claims that already existed on upgrade may lack the protocol pin.
+    if (!db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reaction_turn_prefix'").get()) {
+      db.run(`CREATE TABLE reaction_turn_prefix(run TEXT PRIMARY KEY REFERENCES reaction_runs(run) ON DELETE CASCADE, through INTEGER NOT NULL);
+        INSERT INTO reaction_turn_prefix SELECT run,revision FROM reaction_runs WHERE revision>0;`);
+    }
     if (
       !db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reaction_cluster_prefix'").get()
     ) {

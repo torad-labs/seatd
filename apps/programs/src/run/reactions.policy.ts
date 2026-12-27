@@ -228,6 +228,7 @@ function transition(admission: Admission, before: Cut, step: StepOptions): Cut {
 interface History {
   readonly legacyThrough?: number;
   readonly clusterThrough?: number;
+  readonly turnThrough?: number;
   readonly admission: Admission;
   readonly started: number;
   readonly entries: readonly Entry[];
@@ -246,7 +247,7 @@ function replay(history: History): Cut {
       if (entry.input.dispatch >= entry.seq) {
         throw new Error("Late receipt has no matching dispatch");
       }
-      verifyLateReceipt(admission, prior, entry.input.receipt);
+      verifyLateReceipt(admission, prior, entry.input.receipt, history.turnThrough);
     }
     let reducer = admission;
     if (index < (history.legacyThrough ?? 0)) {

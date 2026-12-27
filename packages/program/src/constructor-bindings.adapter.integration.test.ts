@@ -135,3 +135,20 @@ test("program action constructors reject lookalikes, impure inputs and writes th
     await expect(build(source)).rejects.toThrow("impure");
   }
 });
+
+const readonlyFailure = /read.only|readonly|mutated value|not writable/iu;
+test("a container alias cannot replace an SDK request factory or rewrite a saved request", async () => {
+  const setup = `import {programAction} from "@seatd/program";
+ const send = programAction("send", {});
+ const saved = send.from({});
+ const box = {send,saved};`;
+  const rules = [
+    ['box.send.from = () => { throw new Error("replacement ran"); };', "send.from({})"],
+    ['box.saved.action = "other";', "saved"],
+  ];
+  for (const [write, expression] of rules) {
+    const source = `${setup} ${write}
+   export default on(${signature}, ({}) => ${expression});`;
+    await expect(build(source)).rejects.toThrow(readonlyFailure);
+  }
+});

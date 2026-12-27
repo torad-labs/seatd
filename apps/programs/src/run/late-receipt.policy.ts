@@ -5,7 +5,12 @@ import { matchesReceipt } from "./proposal-issue.policy.ts";
 import type { Admission, Entry, Receipt } from "./reactions.types.ts";
 import { digest } from "./values.policy.ts";
 
-function verifyLateReceipt(admission: Admission, prior: Entry | undefined, receipt: Receipt): void {
+function verifyLateReceipt(
+  admission: Admission,
+  prior: Entry | undefined,
+  receipt: Receipt,
+  turnThrough = 0,
+): void {
   if (prior?.input.kind !== "dispatch" || !matchesReceipt(prior.cut.request, receipt)) {
     throw new Error("Late receipt has no matching dispatch");
   }
@@ -31,6 +36,7 @@ function verifyLateReceipt(admission: Admission, prior: Entry | undefined, recei
     // Dispatches recorded before catalog pins existed only supported explicit agents.
     if (
       turn === undefined &&
+      prior.seq <= turnThrough &&
       (member?.kind === "pipe-agent" || admission.plan.endpoint?.template.io === "agent")
     ) {
       return;

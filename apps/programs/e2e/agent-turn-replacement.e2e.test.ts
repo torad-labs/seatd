@@ -66,7 +66,14 @@ function altered(history: History, change: (input: Entry["input"]) => Entry["inp
   return { ...history, entries: history.entries.map((entry) => ({ ...entry, input: change(entry.input) })) };
 }
 function conflicts(history: History): History[] {
-  const changes: History[] = [];
+  const changes: History[] = [
+    altered(history, (input) => {
+      if (input.kind === "dispatch" && typeof input.turn === "string") {
+        return { kind: "dispatch", binding: input.binding };
+      }
+      return input;
+    }),
+  ];
   for (const turn of [null, "different binding"]) {
     changes.push(
       altered(history, (input) => {

@@ -47,3 +47,23 @@ test("an interrupted dispatch can change providers, but a durable send claim can
   expect(() => journal.commit(run, journal.read(run).revision, stale)).toThrow("Cannot dispatch");
   expect(rows.serviceLaunch(run, operation)).toBe(JSON.stringify(replacement));
 });
+
+test("upgrading a journal preserves only the historical prefix for unpinned agent receipts", () => {
+  using dir = storeDirectory();
+  const path = `${dir.path}/turns.sqlite`;
+  {
+    using store = new WorkflowStore(path);
+    admitPair(store, {});
+    const journal = reactions(store);
+    journal.commit(run, 0, { at: 1, input: { kind: "reduce" } });
+    expect(journal.history(run).turnThrough).toBeUndefined();
+    store.db.run("DROP TABLE reaction_turn_prefix");
+  }
+  {
+    using store = new WorkflowStore(path);
+    const journal = reactions(store);
+    journal.commit(run, 1, { input, at: 2 });
+  }
+  using reopened = new WorkflowStore(path);
+  expect(reactions(reopened).history(run).turnThrough).toBe(1);
+});

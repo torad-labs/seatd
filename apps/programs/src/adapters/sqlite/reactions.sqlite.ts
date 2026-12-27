@@ -23,6 +23,7 @@ import {
   receiptBytes,
   repeatedTurn,
   syncSideTables,
+  turnPrefix,
   verifiedInput,
 } from "./reactions-side.sqlite.ts";
 import { initializeJournal } from "./schema.sqlite.ts";
@@ -267,6 +268,7 @@ class ReactionStore {
             "SELECT through AS clusterThrough FROM reaction_cluster_prefix WHERE run=?",
           )
           .get(run),
+        ...turnPrefix(db, run),
         admission: JSON.parse(admission),
         started,
         entries: rows.map((row): Entry => JSON.parse(row.entry)),
