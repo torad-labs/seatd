@@ -20,6 +20,7 @@ test("unified version 2 composes caps, cluster, schemas, specs, scopes, chooseMe
   expect(plan.version).toBe(2);
   expect(plan.caps?.length).toBe(CAP_COUNT);
   expect(plan.specs?.length).toBe(1);
+  expect(plan.bank.aborted?.intent).toMatchObject({ kind: "stop", disposition: "failure" });
   expect(plan.scopes?.length).toBe(1);
   expect(verifyReactions(JSON.parse(JSON.stringify(plan)), objective)).toEqual(plan);
 

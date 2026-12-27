@@ -66,7 +66,7 @@ function buildUnifiedCluster(): ReturnType<typeof cluster> {
 
 function buildUnifiedSource(built: ReturnType<typeof cluster>, schemas: SchemaRegistry): Source {
   const examinerMonitor = spec("examiner", {
-    observes: ["program.started", "verified", "seeded"],
+    observes: ["program.started", "verified", "seeded", "aborted"],
     state: { isChecked: false },
     initial: "idle",
     successStates: ["passed"],
@@ -77,6 +77,7 @@ function buildUnifiedSource(built: ReturnType<typeof cluster>, schemas: SchemaRe
         kind: "hot",
         on: {
           seeded: "failed",
+          aborted: "failed",
           verified: [
             {
               to: "passed",
@@ -102,13 +103,13 @@ function buildUnifiedSource(built: ReturnType<typeof cluster>, schemas: SchemaRe
     reducers: [reduce({ id: "remember", when: "program.started" }, { subject: "subject" })],
     rules: [
       on({ id: "start", when: "program.started" }, ({ request }) => request("reset", { subject: "subject" })),
-      on({ id: "decide", when: "ready" }, ({ chooseMenu, request, stop }) =>
+      on({ id: "decide", when: "ready" }, ({ chooseMenu, request, emit }) =>
         chooseMenu("strategy", {
           context: ["subject"],
           options: {
             step: request("step", { subject: "subject" }),
             seed: request("seed", { subject: "subject" }),
-            abort: stop("failure"),
+            abort: emit("aborted"),
           },
           defaultOption: "step",
         }),
@@ -120,6 +121,7 @@ function buildUnifiedSource(built: ReturnType<typeof cluster>, schemas: SchemaRe
         ]),
       ),
       on({ id: "afterSeed", when: "seeded" }, ({ stop }) => stop("failure")),
+      on({ id: "afterAbort", when: "aborted" }, ({ stop }) => stop("failure")),
     ],
   });
 }
@@ -142,6 +144,7 @@ function buildUnifiedFixture(): {
       scope: "unified",
       limit: 4,
       proof: "verified",
+      emits: { aborted: {} },
       schemas,
       effects: {
         reset: { input: { subject: "string" }, outcomes: { ready: {} } },
