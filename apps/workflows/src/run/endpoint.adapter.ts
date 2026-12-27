@@ -286,4 +286,4 @@ async function retireEndpoint(root: string, spec: Spec, signal: AbortSignal): Pr
 
 export type { Live } from "./lifetime.types.ts";
 export type { Spec };
-export { endpointChecker, openEndpoint, retireEndpoint };
+export { endpointChecker, inspect as inspectEndpoint, openEndpoint, retireEndpoint };
