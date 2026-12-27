@@ -10,6 +10,7 @@ import { active, archiveAssignment, verifyAssignment } from "./endpoint-assignme
 import { declaredReceipt, managedTemplate } from "./endpoint-driver.policy.ts";
 import { agentTurnPayloadOf, bareActionName, payloadOf } from "./endpoint-evidence.policy.ts";
 import { catalog, Recording, reconcile } from "./endpoint-recording.adapter.ts";
+import { confirmRetired } from "./endpoint-settled.adapter.ts";
 import { changed, checkTime, type Limit } from "./endpoint-wait.adapter.ts";
 import type { Live } from "./lifetime.types.ts";
 import { command, DaemonRefusal } from "./managed.adapter.ts";
@@ -279,13 +280,7 @@ async function retireEndpoint(root: string, spec: Spec, signal: AbortSignal): Pr
   await archiveAssignment(root, row, limit);
   const retired = await command(root, { op: "retire", launchKey, episode }, limit);
   if (retired.status !== "settled") {
-    await changed(row.directory, limit, async () => {
-      const final = await command(root, { op: "inspect", launchKey }, limit);
-      if (final.status !== "settled") {
-        return;
-      }
-      return final;
-    });
+    await confirmRetired(root, retired, limit);
   }
 }
 

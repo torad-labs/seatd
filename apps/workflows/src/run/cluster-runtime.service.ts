@@ -271,7 +271,10 @@ function clusterChecker(
     async send(request: Request): Promise<Receipt | undefined> {
       const { capability, checker, binding } = await resolveDriver(request);
       const lease = row.leaseBindings?.[capability.id];
-      if (lease !== undefined) {
+      // A successful close can end the leased process before its exit receipt is read.
+      // The read is fenced by the original episode; it cannot address a replacement.
+      const isExitRead = capability.kind === "terminal" && request.action.endsWith(".waitExit");
+      if (lease !== undefined && !isExitRead) {
         await verifyAndRenewLease(ctx.root, lease, {
           ttlMs: Math.max(MIN_LEASE_TTL_MS, effectiveDeadline - Date.now()),
           limit: { deadline: effectiveDeadline, signal: ctx.signal },

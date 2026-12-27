@@ -58,7 +58,7 @@ test(
 
     const subscription = binding(first.id, second.id);
     const { page, repeated } = await project(host, subscription);
-    expect(page.gaps).toEqual([]);
+    expect(page.gaps).toEqual([{ reason: "disputed" }]);
     expect(repeated.changes).toEqual([]);
     const allocations = page.changes.filter((row) => row.kind === "allocation");
     expect(allocations.filter((row) => row.rule === "build@1")).toMatchObject([

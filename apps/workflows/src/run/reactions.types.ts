@@ -152,6 +152,7 @@ interface Cut {
   readonly frontier?: Frontier;
   readonly proofs?: readonly Proof[];
   readonly finish?: number;
+  readonly requestedDisposition?: "graduated";
   readonly owner?: string;
   readonly invalidated?: string;
   readonly monitors?: Readonly<Record<string, MonitorRuntimeState>>;

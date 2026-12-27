@@ -117,7 +117,7 @@ function closeSuccess(cut: Cut, rule: string): Cut {
     ...(awakeables !== undefined && { awakeables }),
     phase: "closed",
     rule,
-    disposition: "success",
+    disposition: cut.requestedDisposition ?? "success",
   };
 }
 

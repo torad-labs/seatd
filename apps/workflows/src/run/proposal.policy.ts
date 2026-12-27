@@ -169,7 +169,13 @@ function applyStop(
   }
   const remaining = plan.objective.duties?.length ?? 0;
   const proofRef = next.receipt?.application ?? `proof:${next.event}`;
-  return settle(admission, { ...next, remaining, proof: proofRef }, { seq: options.seq, rule: options.id });
+  const proposal = {
+    ...next,
+    remaining,
+    proof: proofRef,
+    ...(options.intent.disposition === "graduated" && { requestedDisposition: "graduated" as const }),
+  };
+  return settle(admission, proposal, { seq: options.seq, rule: options.id });
 }
 
 function applyRequest(
