@@ -174,7 +174,45 @@ interface ProgramStreamDeltasOptions extends ProgramCallOptions {
   readonly shouldAck?: boolean;
 }
 
+interface ProgramSlotRequest {
+  readonly id: string;
+  readonly slotId: string;
+}
+interface ProgramAbandonRequest extends ProgramSlotRequest {
+  readonly originalRun: string;
+}
+interface ProgramProjectRequest extends ProgramShowRequest {
+  readonly projection: { readonly consumer: string; readonly through: number };
+}
+interface ProgramLinkRequest {
+  readonly id: string;
+  readonly port: string;
+  readonly trigger: string;
+}
+interface ProgramAttachRequest extends ProgramLinkRequest {
+  readonly revision: number;
+  readonly child: ProgramJsonObject;
+}
+interface ProgramEpochRequest extends ProgramLinkRequest {
+  readonly epoch: number;
+}
+
 interface ProgramClient {
+  inspect(request: ProgramCancelRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  inventory(options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  archive(request: ProgramCancelRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  withdraw(request: ProgramSlotRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  abandon(request: ProgramAbandonRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  cursors(request: ProgramShowRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  project(request: ProgramProjectRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  attach(request: ProgramAttachRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  links(request: ProgramCancelRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  prepare(request: ProgramEpochRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  ready(request: ProgramEpochRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  barrier(request: ProgramEpochRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  activate(request: ProgramEpochRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  trigger(request: ProgramEpochRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  cancelChild(request: ProgramEpochRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
   readonly socketPath: string;
   call(action: string, fields?: ProgramJsonObject, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
   run(request: ProgramRunRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
@@ -209,9 +247,11 @@ interface ProgramClient {
 }
 
 export type {
+  ProgramAbandonRequest,
   ProgramAckRequest,
   ProgramAnnotateRequest,
   ProgramAnswerRequest,
+  ProgramAttachRequest,
   ProgramAuth,
   ProgramAuthProvider,
   ProgramAwakeableRequest,
@@ -219,17 +259,22 @@ export type {
   ProgramCallOptions,
   ProgramCancelRequest,
   ProgramClient,
+  ProgramClient as WorkflowProgramClient,
   ProgramClientErrorCode,
   ProgramClientOptions,
   ProgramDecisionsRequest,
   ProgramDeltasPage,
   ProgramDeltasRequest,
+  ProgramEpochRequest,
   ProgramJsonObject,
+  ProgramJsonObject as WorkflowJsonObject,
   ProgramJsonPrimitive,
   ProgramJsonValue,
   ProgramKeyedRequest,
+  ProgramLinkRequest,
   ProgramMenuRequest,
   ProgramObserveRequest,
+  ProgramProjectRequest,
   ProgramReceiptRequest,
   ProgramReconcileRequest,
   ProgramRecoverRequest,
@@ -239,6 +284,7 @@ export type {
   ProgramRunRequest,
   ProgramSelectRequest,
   ProgramShowRequest,
+  ProgramSlotRequest,
   ProgramStreamDeltasOptions,
   ProgramStreamDeltasRequest,
   ProgramSubscribeRequest,

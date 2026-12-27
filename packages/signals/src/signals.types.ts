@@ -59,6 +59,7 @@ interface SignalSubscription extends SubscriptionAddress {
 }
 
 interface ReactionTapDelta {
+  readonly affectedLabels?: readonly string[];
   readonly restriction?: "restricted-decision" | "restricted-effect" | "restricted-report";
   /** Populated only by the authorized tap, from committed application edges. */
   readonly causality?: readonly SignalRecipient[];

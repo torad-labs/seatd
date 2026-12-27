@@ -81,13 +81,20 @@ function commitPair(store: WorkflowStore, permissions: Permissions): string[] {
     learning: permissions.canEffect ?? true,
   });
   step({ kind: "reduce" });
-  report("verified", {
-    subject: "primary",
-    contributor: "secondary",
-    split: "train",
-    learning: permissions.canReport ?? true,
-    code: "ok",
-  });
+  const pair = { subject: "primary", contributor: "secondary", split: "train", learning: true, code: "ok" };
+  const { repeat } = permissions;
+  if (repeat) {
+    const denied = { ...pair, learning: false, split: repeat.split, code: repeat.code };
+    const ordered = [pair, denied];
+    if (repeat.isFirst) {
+      ordered.reverse();
+    }
+    report("verified", { ...ordered[0], servedCheckpoint: "repeat" });
+    step({ kind: "reduce" });
+    report("verified", { ...ordered[1] });
+  } else {
+    report("verified", { ...pair, learning: permissions.canReport ?? true });
+  }
   step({ kind: "reduce" });
   return checkpoints;
 }
@@ -233,3 +240,34 @@ test("only the policy role may attest the served checkpoint for its exact outsta
     servedCheckpoint: "original",
   });
 });
+
+for (const first of [false, true]) {
+  for (const [code, split, conflict] of [
+    ["wrong", "train", true],
+    ["same", "train", false],
+    ["wrong", "exam", false],
+  ] as const) {
+    test(`practice verdict comparison after reopen: ${code} / ${split}, denied first=${first}`, () => {
+      withTapStore((path) => {
+        {
+          using store = new WorkflowStore(path);
+          commitPair(store, { repeat: { isFirst: first, code, split } });
+        }
+        using reopened = new WorkflowStore(path);
+        const { page, repeated } = lastReport(reopened);
+        expect(page).toEqual(repeated);
+        expect(JSON.stringify(page)).not.toContain(code);
+        expect(JSON.stringify(page).includes("affectedLabels")).toBe(conflict);
+        let expected: {
+          deltas?: { affectedLabels: string[]; fields: { subject: string; event: string } }[];
+        } = {};
+        if (conflict) {
+          expected = {
+            deltas: [{ affectedLabels: ["verified"], fields: { subject: "primary", event: "verified" } }],
+          };
+        }
+        expect(page).toMatchObject(expected);
+      });
+    });
+  }
+}

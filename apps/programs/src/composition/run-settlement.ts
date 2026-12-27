@@ -5,18 +5,17 @@ import {
   cleanupBudgetFor,
   drainClusterFinalizers,
   fenceSupersededEpoch,
-  pollClusterStreams,
   retireClusterCapabilities,
 } from "../run/cluster-lifecycle.service.ts";
-import { clusterChecker } from "../run/cluster-runtime.service.ts";
 import type { ClusterRuntimeContext } from "../run/cluster-service.service.ts";
-import { exitedTerminals } from "../run/finalizer-terminal.service.ts";
+import { pollClusterStreams } from "../run/cluster-streams.service.ts";
+import { exitedTerminals, terminalRecovery } from "../run/finalizer-terminal.service.ts";
 import { recoverLeases } from "../run/lease-recovery.adapter.ts";
-import type { Checker } from "../run/reactions.service.ts";
 import type { Cut } from "../run/reactions.types.ts";
 import type { ServicePool } from "../run/service-pool.service.ts";
+import { reconcileDisplaced } from "./displaced-requests.ts";
 import type { Command } from "./program-router.ts";
-import { checkerForSingle, guardedJournal, isReadyToRetire, settleSingle } from "./run-single.ts";
+import { guardedJournal, isReadyToRetire, settleSingle } from "./run-single.ts";
 import { scheduleDeadline } from "./run-timers.ts";
 
 interface SettlementContext {
@@ -66,13 +65,7 @@ async function recoverDrainingLeases(
   options: { isRestoring: boolean; cut: Cut | undefined; signal: AbortSignal },
 ): Promise<void> {
   const { isRestoring, cut, signal } = options;
-  if (
-    isRestoring &&
-    row.leaseBindings &&
-    !row.cancelled &&
-    row.fault === undefined &&
-    cut?.cleanup === "pending"
-  ) {
+  if (isRestoring && row.leaseBindings && row.fault === undefined && cut?.cleanup === "pending") {
     const limit = { signal, deadline: Date.now() + cleanupBudgetFor(row) };
     // Release follows the last receipt, even when the stack started empty.
     const isRetiring = !cut.finalizers?.some((entry) => entry.status === "draining");
@@ -80,7 +73,7 @@ async function recoverDrainingLeases(
       root: ctx.root,
       limit,
       isRetiring,
-      exited: exitedTerminals(cut),
+      terminalReads: terminalRecovery(row, cut),
     });
     signal.throwIfAborted();
     ctx.rows.save({ ...currentRow(ctx, row.run), leaseBindings: recovered.leaseBindings ?? {} });
@@ -108,55 +101,12 @@ async function retireRun(ctx: SettlementContext, row: Lifetime, deadline: number
   signal.throwIfAborted();
   let exited: ReadonlySet<string> = new Set<string>();
   if (row.live) {
-    exited = exitedTerminals(ctx.journal.read(row.run).cut);
+    exited = exitedTerminals(row, ctx.journal.read(row.run).cut);
   }
   await retireClusterCapabilities({ ...clusterCtx, exited }, row, {
     isClean: isClean && finalizerError === undefined,
   });
   return finalizerError;
-}
-
-// An invalidation can abort the reader after the endpoint applied the request.
-// Consult the original outbox before retiring it, including on writer recovery.
-async function reconcileInvalidation(ctx: SettlementContext, row: Lifetime): Promise<void> {
-  const { live, run, plan, key } = row;
-  if (!live || row.cancelled || row.fault !== undefined) {
-    return;
-  }
-  const { cut } = ctx.journal.read(run);
-  if (!(cut.invalidated && cut.request) || cut.request.attachment) {
-    return;
-  }
-  const { entries } = ctx.journal.history(run);
-  const dispatch = entries[cut.cause - 1];
-  if (
-    dispatch?.input.kind !== "dispatch" ||
-    entries.some(({ input }) => input.kind === "lateReceipt" && input.dispatch === cut.cause)
-  ) {
-    return;
-  }
-  const { signal } = ctx.host;
-  const deadline = Date.now() + (plan.endpoint?.cleanupMs ?? cleanupBudgetFor(row));
-  let checker: Checker;
-  if (plan.endpoint) {
-    checker = await checkerForSingle(ctx, { run, key, endpoint: plan.endpoint, deadline }, live, signal);
-  } else {
-    checker = clusterChecker(clusterContext(ctx, signal), row, live, { deadlineOverride: deadline });
-  }
-  const receipt = await checker.lookup(cut.request);
-  signal.throwIfAborted();
-  if (!receipt) {
-    throw new Error("Missing application evidence for invalidated dispatch");
-  }
-  const { revision } = ctx.journal.read(run);
-  if (
-    !ctx.journal.commit(run, revision, {
-      input: { kind: "lateReceipt", dispatch: dispatch.seq, receipt },
-      at: Date.now(),
-    })
-  ) {
-    throw new Error("Lost invalidated dispatch receipt");
-  }
 }
 
 async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number): Promise<void> {
@@ -176,10 +126,10 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
     });
   }
   try {
-    await reconcileInvalidation(ctx, latest);
+    await reconcileDisplaced(ctx, latest);
   } catch (error) {
     const current = currentRow(ctx, run);
-    ctx.rows.save({ ...current, fault: String(error) });
+    ctx.rows.save({ ...current, fault: current.fault ?? String(error) });
   }
   let cleanupError: unknown;
   let isRetired = false;
@@ -187,10 +137,12 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
     cleanupError = await retireRun(ctx, currentRow(ctx, run), deadline);
     isRetired = true;
   } catch (error) {
+    // Before admission there is no journal or application to quarantine.
+    // Keep the reservation withdrawing until its release is acknowledged.
+    if (!latest.live && latest.cancelled && run.startsWith("batch:")) {
+      throw error;
+    }
     cleanupError = error;
-  }
-  if (cleanupError !== undefined && latest.cancelled && latest.run.startsWith("batch:")) {
-    throw cleanupError;
   }
   ctx.store.db
     .transaction(() => {
@@ -220,7 +172,7 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
   ctx.timers.delete(run);
   ctx.host.changed(run);
   // An attachment reports its durable failed cleanup to its own continuation.
-  if (cleanupError !== undefined && !run.startsWith("child:")) {
+  if (cleanupError !== undefined && !run.startsWith("child:") && !run.startsWith("batch:")) {
     throw cleanupError;
   }
 }

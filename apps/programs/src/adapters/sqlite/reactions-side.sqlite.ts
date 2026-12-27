@@ -1,4 +1,12 @@
-import type { AwakeableRecord, Cut, FinalizerRecord, Receipt } from "../../run/reactions.types.ts";
+import { verifyLateReceipt } from "../../run/reactions.policy.ts";
+import type {
+  Admission,
+  AwakeableRecord,
+  Cut,
+  Entry,
+  FinalizerRecord,
+  Receipt,
+} from "../../run/reactions.types.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 const SIDE_SCHEMA = `
@@ -149,4 +157,42 @@ function readFinalizers(db: WorkflowStore["db"], run: string): FinalizerRecord[]
     }));
 }
 
-export { findAwakeableRun, readAwakeables, readFinalizers, receiptBytes, SIDE_SCHEMA, syncSideTables };
+function verifiedInput(
+  db: WorkflowStore["db"],
+  run: string,
+  { input, admission, phase }: { input: Entry["input"]; admission: Admission; phase: Cut["phase"] },
+): Entry["input"] {
+  if (phase === "closed" && input.kind === "receipt") {
+    const sent = db
+      .query<{ seq: number }, [string, string]>(
+        `SELECT seq FROM reaction_entries WHERE run=? AND json_extract(entry,'$.input.kind')='dispatch'
+         AND json_extract(entry,'$.cut.request.operation')=?`,
+      )
+      .get(run, input.receipt.request.operation);
+    if (!sent) {
+      throw new Error("Late receipt has no matching dispatch");
+    }
+    input = { kind: "lateReceipt", receipt: input.receipt, dispatch: sent.seq };
+  }
+  if (input.kind === "lateReceipt") {
+    const dispatch = db
+      .query<{ entry: string }, [string, number]>("SELECT entry FROM reaction_entries WHERE run=? AND seq=?")
+      .get(run, input.dispatch);
+    let prior: Entry | undefined;
+    if (dispatch) {
+      prior = JSON.parse(dispatch.entry);
+    }
+    verifyLateReceipt(admission, prior, input.receipt);
+  }
+  return input;
+}
+
+export {
+  findAwakeableRun,
+  readAwakeables,
+  readFinalizers,
+  receiptBytes,
+  SIDE_SCHEMA,
+  syncSideTables,
+  verifiedInput,
+};

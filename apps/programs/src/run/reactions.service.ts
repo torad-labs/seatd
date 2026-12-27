@@ -6,7 +6,7 @@ interface Checker {
   current(): Binding | undefined;
   beforeClaim?(request: Request): Promise<void>;
   send(request: Request): Promise<Receipt | undefined>;
-  lookup(request: Request): Promise<Receipt | undefined>;
+  lookup(request: Request, mode?: "recorded"): Promise<Receipt | undefined>;
 }
 
 function waitForInput(

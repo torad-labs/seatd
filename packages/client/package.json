@@ -5,6 +5,7 @@
   "exports": {
     "./client-failure": "./src/client-failure.ts",
     "./connection-failure": "./src/connection-failure.policy.ts",
+    "./daemon-address": "./src/daemon-address.adapter.ts",
     "./fleet-connection": "./src/fleet-connection.adapter.ts",
     "./fleet-root": "./src/fleet-root.policy.ts",
     "./git-files": "./src/git-files.adapter.ts",
@@ -13,10 +14,14 @@
     "./program-client": "./src/program-client.service.ts",
     "./program-exchange": "./src/program-exchange.adapter.ts",
     "./program-frames": "./src/program-frames.policy.ts",
+    "./program-types": "./src/program-client.types.ts",
     "./root-finder": "./src/root-finder.ts",
     "./seat-name": "./src/seat-name.policy.ts",
     "./seat-naming": "./src/seat-naming.service.ts",
     "./seatd-client": "./src/seatd-client.ts",
+    "./workflow-client": "./src/program-client.service.ts",
+    "./workflow-exchange": "./src/program-exchange.adapter.ts",
+    "./workflow-frames": "./src/program-frames.policy.ts",
     "./working-directory": "./src/working-directory.policy.ts",
     "./working-folder": "./src/working-folder.service.ts"
   },

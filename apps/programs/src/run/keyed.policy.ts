@@ -1,6 +1,6 @@
 import { validateContractPayload } from "./contract-evidence.policy.ts";
 import { capture, nextEvidence } from "./evidence.policy.ts";
-import { cancelAllAwakeables, cancelScopeAwakeables, drainFinalizers } from "./finalizer.policy.ts";
+import { cancelScopeAwakeables, drainFinalizers } from "./finalizer.policy.ts";
 import { apply } from "./proposal.policy.ts";
 import type { Admission, AwakeableRecord, Cut, Entry, Input } from "./reactions.types.ts";
 
@@ -149,6 +149,29 @@ function replaceKeyedScope(
   );
 }
 
+function duplicateTurn(before: Cut, input: Extract<Input, { kind: "keyed" }>, prior?: Entry): boolean {
+  const state = before.keyedScopes?.[input.scope];
+  if (state?.activeKey !== input.key) {
+    // The first stale arrival is diagnostic, not a new turn.
+    return (
+      before.archivedReplies?.some(
+        (entry) =>
+          entry.scope === input.scope &&
+          entry.key === input.key &&
+          entry.event === input.event &&
+          Bun.deepEquals(entry.payload, input.payload),
+      ) === true
+    );
+  }
+  if (prior?.input.kind !== "keyed") {
+    return false;
+  }
+  if (!Bun.deepEquals(prior.input.payload, input.payload)) {
+    throw new Error("Conflicting keyed event payload");
+  }
+  return true;
+}
+
 function handleKeyed(
   admission: Admission,
   before: Cut,
@@ -264,19 +287,4 @@ function waiting(
   return next;
 }
 
-function expireChoice(admission: Admission, before: Cut, seq: number): Cut {
-  const { choice: _menu, ...cut } = before;
-  const finalizers = drainFinalizers(cut.finalizers);
-  const awakeables = cancelAllAwakeables(cut.awakeables);
-  return {
-    ...cut,
-    ...(finalizers !== undefined && { finalizers }),
-    ...(awakeables !== undefined && { awakeables }),
-    phase: "closed",
-    disposition: "expired",
-    cause: seq,
-    owner: admission.principal,
-  };
-}
-
-export { expireAwakeable, expireChoice, handleKeyed, resolveAwakeable, waiting };
+export { duplicateTurn, expireAwakeable, handleKeyed, resolveAwakeable, waiting };

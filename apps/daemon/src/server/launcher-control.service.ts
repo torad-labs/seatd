@@ -9,7 +9,7 @@ import { targetSpellingOf } from "./dispatch-checks.service.ts";
 import type { DispatchOutcome, DispatchRequest } from "./dispatch-outcome.types.ts";
 import { advanceChild, isOwnerPeer, newLineage } from "./launch-lineage.service.ts";
 import { isCurrent, matchesLife, nextBinding, type Operation, registration } from "./launcher-peer.policy.ts";
-import { extensionVerbOf } from "./verb-extensions.policy.ts";
+import { extensionAccessOf, extensionVerbOf } from "./verb-extensions.policy.ts";
 
 const UNRESOLVED: DispatchOutcome = {
   kind: "refused",
@@ -32,16 +32,20 @@ function unresolvedOwner(verb: string, heldRealm: string): DispatchOutcome {
   };
 }
 
-function allowsOwner(ctx: ConnectionContext, verb: string): boolean {
+function allowsOwner(ctx: ConnectionContext, { verb, args }: DispatchRequest): boolean {
   const { launchControl, extensions } = ctx.features;
   if (launchControl === undefined) {
     return true;
   }
-  let callers = extensionVerbOf(extensions, verb)?.access.callers;
   if (isVerbName(verb)) {
-    ({ callers } = VERB_TABLE[verb].access);
+    return VERB_TABLE[verb].access.callers !== "hostOnly" || isOwnerPeer(launchControl, ctx.transport);
   }
-  return callers !== "hostOnly" || isOwnerPeer(launchControl, ctx.transport);
+  const extension = extensionVerbOf(extensions, verb);
+  return (
+    extension === undefined ||
+    extensionAccessOf(extension, args).callers !== "hostOnly" ||
+    isOwnerPeer(launchControl, ctx.transport)
+  );
 }
 
 function operationOf(ctx: ConnectionContext, verb: string): Operation | undefined {
@@ -177,7 +181,7 @@ async function dispatchWithLauncher(
   request: DispatchRequest,
 ): Promise<DispatchOutcome> {
   const { args, verb } = request;
-  if (request.principal.kind === "host" && !allowsOwner(ctx, verb)) {
+  if (request.principal.kind === "host" && !allowsOwner(ctx, request)) {
     let heldRealm = "unverified-peer";
     if (ctx.realm?.kind === "scoped") {
       heldRealm = ctx.realm.realmId;

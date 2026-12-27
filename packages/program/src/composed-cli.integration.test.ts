@@ -115,6 +115,7 @@ test(
       .replace(unavailableRule, "")
       .replace('on({when:"Saved",emits:[Checked]},row=>emit(Checked,{ref:row.ref})),', "");
     const recompiled = await build(removed);
+    expect(recompiled.bank.Saved).toBeUndefined();
     expect(recompiled.objective.contract?.effects["disk.save"]).toBeUndefined();
     await expect(build(removed, plan.objective)).rejects.toThrow("missing resolution");
     expect(candidate.objective.contract?.requiredReceipts).toBeUndefined();

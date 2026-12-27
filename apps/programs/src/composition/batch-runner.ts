@@ -147,7 +147,7 @@ class BatchRunner {
       this.park(run, lifetime.started + lifetime.plan.objective.timeoutMs);
       return;
     }
-    if (lifetime?.settled && lifetime.isRetired === false) {
+    if (lifetime?.settled && (lifetime.isRetired === false || lifetime.fault !== undefined)) {
       this.queue.finish(run, { disposition: "uncertain", isQuarantined: true });
       return;
     }

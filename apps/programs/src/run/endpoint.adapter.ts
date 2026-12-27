@@ -181,8 +181,8 @@ async function endpointChecker(root: string, spec: Spec, live: Live, signal: Abo
     return new Recording(launch, first, request);
   }
 
-  async function result(journal: Recording): Promise<Receipt | undefined> {
-    const receipt = await reconcile(root, journal, limit);
+  async function result(journal: Recording, mode?: "recorded"): Promise<Receipt | undefined> {
+    const receipt = await reconcile(root, journal, limit, mode);
     return receipt && declaredReceipt(spec.endpoint, receipt);
   }
 
@@ -210,7 +210,7 @@ async function endpointChecker(root: string, spec: Spec, live: Live, signal: Abo
       }
       return await result(journal);
     },
-    lookup: (request: Request) => result(recording(request, row)),
+    lookup: (request: Request, mode?: "recorded") => result(recording(request, row), mode),
   };
 }
 

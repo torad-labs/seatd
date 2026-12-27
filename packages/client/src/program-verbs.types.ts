@@ -3,7 +3,7 @@ import type { ProgramClient } from "./program-client.types.ts";
 export interface ProgramVerbs {
   readonly runProgram: ProgramClient["run"];
   readonly listPrograms: ProgramClient["list"];
-  readonly inspectProgram: ProgramClient["show"];
+  readonly inspectProgram: ProgramClient["inspect"];
   readonly stopProgram: ProgramClient["cancel"];
   readonly replayProgram: ProgramClient["replay"];
   readonly programMenu: ProgramClient["menu"];

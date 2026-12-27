@@ -186,6 +186,7 @@ test(
     expect(await observe("draft", 2)).toMatchObject({ proofRevision: { ordinal: 1 } });
     expect(await cli(place, "replay", "draft", "--slot", slotId)).toMatchObject({
       disposition: "invalidated",
+      cleanup: "proven",
       invalidated: "superseded",
     });
     expect(await printer.ledger()).toMatchObject({ active: [], withdrawn: ["draft"], completed: ["other"] });

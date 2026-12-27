@@ -1,5 +1,7 @@
 import type { Fields } from "@seatd/program/reactions";
+import { resumeBudget } from "../../run/cluster-budget.policy.ts";
 import { duplicate } from "../../run/evidence.policy.ts";
+import { duplicateTurn } from "../../run/keyed.policy.ts";
 import {
   type Admission,
   advance,
@@ -9,7 +11,6 @@ import {
   type History,
   initial,
   type Receipt,
-  verifyLateReceipt,
 } from "../../run/reactions.policy.ts";
 import type { AwakeableRecord, FinalizerRecord } from "../../run/reactions.types.ts";
 import { Broker } from "./broker.sqlite.ts";
@@ -22,6 +23,7 @@ import {
   readFinalizers,
   receiptBytes,
   syncSideTables,
+  verifiedInput,
 } from "./reactions-side.sqlite.ts";
 import { initializeJournal } from "./schema.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
@@ -104,41 +106,43 @@ class ReactionStore {
     return { revision: row.revision, cut: JSON.parse(row.snapshot) };
   }
 
+  // An event is unique within its key, not across all events in that scope.
+  // Superseded arrivals still take the archive path; they cannot open a turn.
+  private repeatedTurn(run: string, cut: Cut, input: Extract<Entry["input"], { kind: "keyed" }>): boolean {
+    if (cut.keyedScopes?.[input.scope]?.activeKey !== input.key) {
+      return duplicateTurn(cut, input);
+    }
+    const prior = this.db
+      .query<{ entry: string }, [string, string, string, string]>(
+        `SELECT entry FROM reaction_entries WHERE run=? AND json_extract(entry,'$.input.kind')='keyed'
+         AND json_extract(entry,'$.input.scope')=? AND json_extract(entry,'$.input.key')=?
+         AND json_extract(entry,'$.input.event')=? ORDER BY seq LIMIT 1`,
+      )
+      .get(run, input.scope, input.key, input.event);
+    if (!prior) {
+      return false;
+    }
+    return duplicateTurn(cut, input, JSON.parse(prior.entry));
+  }
+
   /** The row revision fences every input of this single-scope proposal, including its outbox. */
   commit(run: string, revision: number, { input, at }: CommitOptions): Cut | undefined {
     const row = this.current(run);
     if (row.revision !== revision) {
       return;
     }
-    const before: Cut = JSON.parse(row.snapshot);
+    let before: Cut = JSON.parse(row.snapshot);
+    if (input.kind === "keyed" && this.repeatedTurn(run, before, input)) {
+      return before;
+    }
     if (input.kind === "observe" && duplicate(before.frontier, input.fact)) {
       return before;
     }
     const admission: Admission = JSON.parse(row.admission);
-    if (before.phase === "closed" && input.kind === "receipt") {
-      const sent = this.db
-        .query<{ seq: number }, [string, string]>(
-          `SELECT seq FROM reaction_entries WHERE run=? AND json_extract(entry,'$.input.kind')='dispatch'
-         AND json_extract(entry,'$.cut.request.operation')=?`,
-        )
-        .get(run, input.receipt.request.operation);
-      if (!sent) {
-        throw new Error("Late receipt has no matching dispatch");
-      }
-      input = { kind: "lateReceipt", receipt: input.receipt, dispatch: sent.seq };
+    if (admission.plan.clusters?.length && before.clusterStartedAt === undefined) {
+      before = resumeBudget(admission, before, row.started, this.history(run).entries);
     }
-    if (input.kind === "lateReceipt") {
-      const dispatch = this.db
-        .query<{ entry: string }, [string, number]>(
-          "SELECT entry FROM reaction_entries WHERE run=? AND seq=?",
-        )
-        .get(run, input.dispatch);
-      let prior: Entry | undefined;
-      if (dispatch) {
-        prior = JSON.parse(dispatch.entry);
-      }
-      verifyLateReceipt(admission, prior, input.receipt);
-    }
+    input = verifiedInput(this.db, run, { input, admission, phase: before.phase });
     if ((input.kind === "receipt" || input.kind === "lateReceipt") && this.accepted(run, input.receipt)) {
       return before;
     }
@@ -252,6 +256,11 @@ class ReactionStore {
         ...this.db
           .query<{ legacyThrough: number }, [string]>(
             "SELECT through AS legacyThrough FROM reaction_legacy_prefix WHERE run=?",
+          )
+          .get(run),
+        ...this.db
+          .query<{ clusterThrough: number }, [string]>(
+            "SELECT through AS clusterThrough FROM reaction_cluster_prefix WHERE run=?",
           )
           .get(run),
         admission: JSON.parse(admission),

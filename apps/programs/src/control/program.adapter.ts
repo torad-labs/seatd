@@ -1,10 +1,10 @@
+import { MAX_PROGRAM_PLAN_BYTES as MAX_PLAN_BYTES } from "@seatd/client/program-frames";
 import { type CheckObjective, type ProgramPlan, verifyReactions } from "@seatd/program/reactions";
 import { validOutput } from "@seatd/program/schema";
-
 import { type Command, programs, simulateProgram } from "../composition/program-router.ts";
 import { type History, type Receipt, replay } from "../run/reactions.policy.ts";
 import { compile } from "./author.adapter.ts";
-import { MAX_PLAN_BYTES, requireFit } from "./program-frames.policy.ts";
+import { requireFit } from "./program-frames.policy.ts";
 
 interface Options {
   root: string | undefined;
@@ -74,6 +74,14 @@ async function local(words: string[], options: Options): Promise<unknown> {
   }
   const raw = await loadPlan(input, supplied);
   const objective = supplied ?? raw.objective;
+  if (action === "replay") {
+    requireFit(raw);
+    const history: History = await Bun.file(required(fixture)).json();
+    if (JSON.stringify(history.admission.plan) !== JSON.stringify(raw)) {
+      throw new Error("Replay plan mismatch");
+    }
+    return replay({ ...history, admission: { ...history.admission, plan: raw, objective } });
+  }
   const plan = verifyReactions(raw, objective);
   requireFit(plan);
   if (action === "check") {
@@ -91,14 +99,7 @@ async function local(words: string[], options: Options): Promise<unknown> {
       subject: words.slice(2).join(" "),
     });
   }
-  if (action === "test") {
-    return await simulateProgram(plan, await json(fixture));
-  }
-  const history: History = await Bun.file(required(fixture)).json();
-  if (JSON.stringify(history.admission.plan) !== JSON.stringify(plan)) {
-    throw new Error("Replay plan mismatch");
-  }
-  return replay({ ...history, admission: { ...history.admission, plan, objective } });
+  return await simulateProgram(plan, await json(fixture));
 }
 
 async function proof(argument: string | undefined): Promise<Receipt> {

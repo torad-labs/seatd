@@ -8,6 +8,7 @@
 import { authorContract, governed, policyFor, routesFor } from "./authority.policy.ts";
 import { type Admission, type Batch, type Demand, manifest, schedule } from "./batch.policy.ts";
 import { capsFor } from "./capabilities.policy.ts";
+import { clustersForAction as clusterOwners } from "./cluster-budget.policy.ts";
 import { controlFields } from "./control-fields.policy.ts";
 import { completion } from "./declarations.policy.ts";
 import { type ConfinedInput, endpointFor, pinConfined } from "./endpoint.policy.ts";
@@ -15,12 +16,14 @@ import { cost } from "./extension.policy.ts";
 import {
   checkAttachmentPorts,
   checkMode,
+  checkStartIntent,
   checkStartup,
   deriveObjective as objectiveFor,
 } from "./objective.policy.ts";
 import { indexProgram } from "./program.policy.ts";
 import type {
   CheckObjective,
+  Contract,
   Controller,
   Endpoint,
   ProgramPlan,
@@ -75,26 +78,35 @@ function compileReactions(
   );
 }
 
-function checkStartIntent(start: Controller["intent"] | undefined, action: string): void {
-  if (start === undefined) {
-    throw new Error("Unexpected initial action");
-  }
-  const isAllowed =
-    (start.kind === "request" && start.action === action) ||
-    start.kind === "emit" ||
-    start.kind === "match" ||
-    start.kind === "choose" ||
-    start.kind === "awakeable" ||
-    (start.kind === "attach" && start.port === action);
-  if (!isAllowed) {
-    throw new Error("Unexpected initial action");
-  }
-}
-
 function deriveObjective(source: Source): CheckObjective {
   return objectiveFor(source);
 }
+function pinRoutes(source: Source, objective: CheckObjective, contract: Contract): CheckObjective {
+  const ids = new Set([...source.rules, ...source.reducers].map((rule) => rule.id));
+  let pinned: CheckObjective = { ...ordered(objective, ids), contract };
+  if (objective.routes !== undefined || source.routes !== undefined) {
+    const routes = objective.routes ?? [];
+    for (const route of source.routes ?? []) {
+      if (
+        route.forbid &&
+        !routes.some(
+          (candidate) =>
+            candidate.action === route.action && candidate.forbid && candidate.refusal === route.refusal,
+        )
+      ) {
+        throw new Error(`${route.action}: caller objective omits declared prohibition`);
+      }
+    }
+    pinned = { ...pinned, routes: routesFor({ ...objective, contract }, routes) };
+  }
+  return pinned;
+}
+
+type Purpose = "admission" | "historical-prefix";
 function compileProgram(source: Source, objective: CheckObjective = deriveObjective(source)): ProgramPlan {
+  return buildProgramPlan(source, objective, "admission");
+}
+function buildProgramPlan(source: Source, objective: CheckObjective, purpose: Purpose): ProgramPlan {
   checkMode(source, objective);
   checkAttachmentPorts(source, objective);
   const { contract: independent, action, timeoutMs } = objective;
@@ -109,16 +121,14 @@ function compileProgram(source: Source, objective: CheckObjective = deriveObject
   if (objective.extension !== undefined || governed(objective)) {
     controlFields(source.rules, source.reducers);
   }
-  const ids = new Set([...source.rules, ...source.reducers].map((rule) => rule.id));
-  let pinned: CheckObjective = { ...ordered(objective, ids), contract };
-  if (objective.routes !== undefined) {
-    pinned = { ...pinned, routes: routesFor(objective, objective.routes) };
-  }
+  let pinned = pinRoutes(source, objective, contract);
   const effects = authorContract(contract, pinned.routes ?? []);
   const { interests, controllers, reducers, actions, specs } = indexProgram(source, effects, {
+    purpose,
+    // ordered() pins the control fields, not objective-only membership.
+    objective: { ...pinned, ...(objective.clusters && { clusters: objective.clusters }) },
     ...(objective.specs !== undefined && { extraSpecs: objective.specs }),
     ...(objective.scopes !== undefined && { extraScopes: objective.scopes }),
-    ...(objective.clusters !== undefined && { extraClusters: objective.clusters }),
     ...(objective.caps !== undefined && { extraCaps: objective.caps }),
   });
   checkStartIntent(
@@ -150,6 +160,15 @@ function compileProgram(source: Source, objective: CheckObjective = deriveObject
 
 /** Rebuild both indexes from details, with the host's objective, before reserving anything. */
 function verifyReactions(value: unknown, objective: CheckObjective): ProgramPlan {
+  return rebuild(value, objective, "admission");
+}
+
+// Replay only: pinned v2 journal prefixes predate member accounting. All
+// canonical indexes and the independent objective still have to match.
+function verifyHistoricalPrefix(value: unknown, objective: CheckObjective): void {
+  rebuild(value, objective, "historical-prefix");
+}
+function rebuild(value: unknown, objective: CheckObjective, purpose: Purpose): ProgramPlan {
   const managed = objective.endpoint !== undefined;
   if (
     !isRecord(value) ||
@@ -164,7 +183,7 @@ function verifyReactions(value: unknown, objective: CheckObjective): ProgramPlan
   }
   if (objective.contract) {
     const candidate: ProgramPlan = JSON.parse(JSON.stringify(value));
-    const rebuilt = compileProgram(
+    const rebuilt = buildProgramPlan(
       {
         name: candidate.name,
         ...completion([candidate.objective?.contract ?? {}]),
@@ -181,6 +200,7 @@ function verifyReactions(value: unknown, objective: CheckObjective): ProgramPlan
         reducers: Object.values(candidate.reducers ?? {}),
       },
       objective,
+      purpose,
     );
     if (JSON.stringify(value) !== JSON.stringify(rebuilt)) {
       throw new Error("Program indexes or objective changed");
@@ -228,6 +248,7 @@ function verifyLink(parent: ProgramPlan, port: string, child: unknown): ProgramP
   return plan;
 }
 
+const clustersForAction: typeof clusterOwners = clusterOwners;
 const isProofEvent: typeof proofEvent = proofEvent;
 const checkWorkspaceWaits: typeof workspaceWaits = workspaceWaits;
 const verifyProgramPlan: typeof verifyReactions = verifyReactions;
@@ -268,6 +289,7 @@ export type {
 } from "./program.types.ts";
 export {
   checkWorkspaceWaits,
+  clustersForAction,
   compileProgram,
   compileReactions,
   confinedEndpoint,
@@ -276,6 +298,7 @@ export {
   linkCost,
   simulateBatch,
   verifyBatch,
+  verifyHistoricalPrefix,
   verifyLink,
   verifyProgramPlan,
   verifyReactions,

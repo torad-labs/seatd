@@ -19,12 +19,12 @@
  * was refused otherwise).
  */
 import { describeFailure } from "@seatd/client/client-failure";
-import { socketPathIn } from "@seatd/client/fleet-connection";
 import { inboxSocketPathIn, sendInboxTurn } from "@seatd/client/inbox";
 import { resolveRuntimeRoot } from "@seatd/client/root-finder";
 import { createSeatdClient } from "@seatd/client/seatd-client";
 import { describeRootRefusal, pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { daemonSocket } from "../adapters/host-files/daemon-address.adapter.ts";
 import type { CliEnvironment, Output } from "../cli/cli-environment.types.ts";
 import { noTokenFailure } from "../cli/exit-codes.policy.ts";
 import { findToken } from "../cli/fleet-connection.adapter.ts";
@@ -166,7 +166,12 @@ async function sendThroughPty(input: {
     input.output.err(`seatd-send: ${noTokenFailure(tokenPath).reason}`);
     return EXIT_FAILED;
   }
-  const connected = await createSeatdClient({ socketPath: socketPathIn(input.root), token: found.value });
+  const socket = daemonSocket(input.root);
+  if (!socket.ok) {
+    input.output.err(`seatd-send: cannot reach the daemon: ${socket.error}`);
+    return EXIT_FAILED;
+  }
+  const connected = await createSeatdClient({ socketPath: socket.value, token: found.value });
   if (!connected.ok) {
     input.output.err(`seatd-send: cannot reach the daemon: ${describeFailure(connected.error)}`);
     return EXIT_FAILED;

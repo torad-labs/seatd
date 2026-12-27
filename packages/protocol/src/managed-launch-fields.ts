@@ -59,6 +59,7 @@ function delegated(row: JsonObject): boolean {
     (grant: JsonValue) =>
       isJsonObjectValue(grant) &&
       only(grant, ["target", "mode", "partition", "relation"]) &&
+      seatReference(grant.target) &&
       exactTarget(grant.target) &&
       typeof grant.mode === "string" &&
       isBindingMode(grant.mode) &&

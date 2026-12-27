@@ -1,10 +1,12 @@
 import type { Fields } from "@seatd/program/reactions";
-import type { Admission, Entry } from "../../run/reactions.types.ts";
-import { type Decision, issuer, resolvePath } from "./causal.sqlite.ts";
+import type { Admission, Entry, Receipt } from "../../run/reactions.types.ts";
+import { type Decision, issuer, resolvePath, verdictOrigin } from "./causal.sqlite.ts";
 import { project, select, type TapProfile } from "./tap-fields.sqlite.ts";
+import { disputes } from "./tap-verdict.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 interface Projection {
+  affectedLabels?: string[];
   fields: ReturnType<typeof project>;
   causality?: (Decision & { path: "subject" | "contributor" })[];
   restriction?: "restricted-effect" | "restricted-decision" | "restricted-report";
@@ -46,6 +48,71 @@ function channelsFor(
   );
 }
 
+interface Report {
+  fields: Fields;
+  owner: string | undefined;
+  channels: TapProfile["channels"];
+  path: ReturnType<typeof resolvePath>;
+}
+
+function comparison(
+  db: WorkflowStore["db"],
+  entry: Entry,
+  report: Report & { run: string; admission: Admission },
+): { origin: string | undefined; affectedLabels: string[] } {
+  const { run, admission, path, owner, channels, fields } = report;
+  const restricted = path !== undefined && "restriction" in path;
+  let origin: string | undefined;
+  if (restricted && path.restriction === "restricted-report") {
+    origin = verdictOrigin(db, run, entry);
+  } else if (path !== undefined && !("restriction" in path)) {
+    origin = path.operation;
+  }
+  let affectedLabels: string[] = [];
+  if (
+    origin !== undefined &&
+    origin !== "" &&
+    owner !== undefined &&
+    owner !== "" &&
+    channels &&
+    typeof fields.subject === "string"
+  ) {
+    affectedLabels = disputes(db, entry, { run, admission, owner, origin, isRestricted: restricted });
+  }
+  return { origin, affectedLabels };
+}
+
+function publicReceipt(
+  grant: TapProfile,
+  entry: Entry,
+  report: Omit<Report, "path"> & {
+    path: Exclude<Report["path"], { restriction: string }>;
+    request: Receipt["request"];
+    affectedLabels: string[];
+  },
+): Projection {
+  const { fields, request, channels, path, owner, affectedLabels } = report;
+  const { subject, suite, code, split } = fields;
+  return {
+    ...(affectedLabels.length > 0 && { affectedLabels }),
+    fields: select(grant, {
+      ...project(
+        grant,
+        entry,
+        channels?.some((channel) => channel.transfer),
+      ),
+      operation: path?.operation ?? request.operation,
+      issuer: owner,
+      version: request.inputVersion,
+      subject: textField(subject),
+      suite: textField(suite),
+      code: textField(code),
+      split,
+    }),
+    causality: path?.decisions.map(withPath) ?? [],
+  };
+}
+
 function projection(db: WorkflowStore["db"], run: string, grant: TapProfile): (entry: Entry) => Projection {
   if (!grant.fields.includes("operation.decision")) {
     return (entry: Entry): Projection => ({ fields: project(grant, entry) });
@@ -67,27 +134,34 @@ function projection(db: WorkflowStore["db"], run: string, grant: TapProfile): (e
       return { fields: redacted };
     }
     const path = resolvePath(db, run, entry);
+    const { origin, affectedLabels } = comparison(db, entry, {
+      run,
+      admission,
+      path,
+      owner,
+      channels,
+      fields,
+    });
+    if (path && "restriction" in path && affectedLabels.length > 0) {
+      // Only the already public address is released, never the denied verdict.
+      return {
+        affectedLabels,
+        fields: select(grant, {
+          "input.kind": "receipt",
+          event: outcome,
+          issuer: owner,
+          suite: fields.suite,
+          operation: origin,
+          subject: fields.subject,
+          version: request.inputVersion,
+          split: "train",
+        }),
+      };
+    }
     if (path && "restriction" in path) {
       return { fields: redacted, restriction: path.restriction };
     }
-    const { subject, suite, code, split } = fields;
-    return {
-      fields: select(grant, {
-        ...project(
-          grant,
-          entry,
-          channels?.some((channel) => channel.transfer),
-        ),
-        operation: path?.operation ?? request.operation,
-        issuer: owner,
-        version: request.inputVersion,
-        subject: textField(subject),
-        suite: textField(suite),
-        code: textField(code),
-        split,
-      }),
-      causality: path?.decisions.map(withPath) ?? [],
-    };
+    return publicReceipt(grant, entry, { fields, request, channels, path, owner, affectedLabels });
   };
 }
 

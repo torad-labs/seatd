@@ -11,7 +11,7 @@ import {
   hasAwakeableProof,
   project,
 } from "./microstep.policy.ts";
-import { issue, settle } from "./proposal-issue.policy.ts";
+import { issue, type RequestCut, settle } from "./proposal-issue.policy.ts";
 import type { Admission, Cut, Selection } from "./reactions.types.ts";
 import { issueReply } from "./reply-handle.policy.ts";
 
@@ -204,12 +204,10 @@ function applyRequest(
     };
   }
   const run = admission.run ?? admission.binding.realm.run;
-  const withCleanups = pushFinalizers(next, intent.onExit, {
-    run,
-    seq,
-    values: next.values,
-    eventPayload,
-  });
+  const withCleanups: RequestCut = {
+    ...pushFinalizers(next, intent.onExit, { run, seq, values: next.values, eventPayload }),
+    ...(intent.onExit?.length && { priorFinalizers: next.finalizers ?? [] }),
+  };
   if (intent.kind === "request" && intent.reply) {
     return issueReply(admission, withCleanups, { seq, id, intent, at: options.at, eventPayload });
   }

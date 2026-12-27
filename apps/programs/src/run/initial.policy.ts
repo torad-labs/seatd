@@ -1,5 +1,5 @@
 import { initialMonitors } from "@seatd/program/monitor";
-import { verifyReactions } from "@seatd/program/reactions";
+import { verifyHistoricalPrefix, verifyReactions } from "@seatd/program/reactions";
 import { idleWindow } from "./program-status.policy.ts";
 import type { Admission, Cut, KeyedScopeState } from "./reactions.types.ts";
 import { verifyServices, verifyTicket } from "./service-ticket.policy.ts";
@@ -17,8 +17,18 @@ function initialScopes(plan: Admission["plan"]): Record<string, KeyedScopeState>
 }
 
 function initial(admission: Admission, at: number): Cut {
+  verifyReactions(admission.plan, admission.objective);
+  return startingCut(admission, at);
+}
+
+function historicalStart(admission: Admission, at: number): Cut {
+  verifyHistoricalPrefix(admission.plan, admission.objective);
+  const { clusterStartedAt: _started, ...original } = startingCut(admission, at);
+  return original;
+}
+
+function startingCut(admission: Admission, at: number): Cut {
   const { binding, objective, plan, principal, launchKey, input, version } = admission;
-  verifyReactions(plan, objective);
   verifyTicket(admission);
   verifyServices(admission);
   const deadline = at + objective.timeoutMs;
@@ -42,6 +52,7 @@ function initial(admission: Admission, at: number): Cut {
   const keyedScopes = initialScopes(plan);
   const base: Cut = {
     ...(objective.mode !== undefined && { mode: objective.mode }),
+    ...(plan.clusters?.length && { clusterStartedAt: at }),
     phase: "pending",
     event: "program.started",
     cause: 0,
@@ -64,4 +75,26 @@ function initial(admission: Admission, at: number): Cut {
   return base;
 }
 
-export { initial, positive };
+function replayStart(history: {
+  admission: Admission;
+  started: number;
+  clusterThrough?: number;
+  entries: readonly unknown[];
+}): Cut {
+  const { admission, started, clusterThrough } = history;
+  if (
+    history.clusterThrough !== undefined &&
+    (!Number.isSafeInteger(history.clusterThrough) ||
+      history.clusterThrough < 0 ||
+      history.clusterThrough > history.entries.length)
+  ) {
+    throw new Error("Invalid historical cluster prefix");
+  }
+
+  if (clusterThrough === undefined) {
+    return initial(admission, started);
+  }
+  return historicalStart(admission, started);
+}
+
+export { initial, positive, replayStart };

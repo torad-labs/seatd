@@ -1,5 +1,6 @@
 import type { Controller, Fields } from "@seatd/program/reactions";
 import { validOutput } from "@seatd/program/schema";
+import { cancelAllAwakeables, drainFinalizers } from "./finalizer.policy.ts";
 import type { Admission, Cut, Entry, Menu, Selection } from "./reactions.types.ts";
 
 type Option = Selection["option"];
@@ -197,4 +198,19 @@ function resolveChoice(
   return { ...cut, values, selection: input.selection, actor: input.actor };
 }
 
-export { decide, matches, resolveChoice };
+function expireChoice(admission: Admission, before: Cut, seq: number): Cut {
+  const { choice: _menu, ...cut } = before;
+  const finalizers = drainFinalizers(cut.finalizers);
+  const awakeables = cancelAllAwakeables(cut.awakeables);
+  return {
+    ...cut,
+    ...(finalizers !== undefined && { finalizers }),
+    ...(awakeables !== undefined && { awakeables }),
+    phase: "closed",
+    disposition: "expired",
+    cause: seq,
+    owner: admission.principal,
+  };
+}
+
+export { decide, expireChoice, matches, resolveChoice };

@@ -27,8 +27,8 @@ test(
     const { programs } = daemon.host;
     await programs.run(launch(id, setup(home, "none", port, child)));
     const key = { id, port, trigger: "once" };
-    await programs.call("attach", { ...key, revision: 0, child: JSON.parse(JSON.stringify(child)) });
-    await programs.call("trigger", { ...key, epoch: 1 });
+    await programs.attach({ ...key, revision: 0, child: JSON.parse(JSON.stringify(child)) });
+    await programs.trigger({ ...key, epoch: 1 });
     using store = new WorkflowStore(`${root}/workflows.sqlite`);
     const links = new Links(store);
     const childId = links.read(id, port)?.child;
@@ -144,9 +144,11 @@ for (const scenario of [
       await stopBeforeRelease(daemon, id);
       await interrupted;
       const reopened = await session.restart();
-      await observed(reopened, id, "proven");
+      // Join the recovered writer instead of depending on another directory
+      // notification after SQLite makes the final WAL transaction visible.
+      await reopened.host.programs.reconcile({ id }, { timeoutMs: LIMIT_MS });
       const after = await snapshot(reopened, id);
-      expect(after.cut.disposition).toBe("success");
+      expect(after.cut).toMatchObject({ disposition: "success", cleanup: "proven" });
       expect(after.cut.finalizers?.map((entry) => entry.receipt?.outcome) ?? []).toEqual(outcomes);
       expect(await applications(home, last)).toHaveLength(1);
       const inventory = await reopened.host.call(ATTEMPT_LEASES_VERB, {

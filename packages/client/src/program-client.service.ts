@@ -14,6 +14,7 @@ import type {
 } from "./program-client.types.ts";
 import {
   buildGovernanceMethods,
+  buildManagementMethods,
   buildQueryMethods,
   buildRunMethods,
   type CallFn,
@@ -218,6 +219,7 @@ function connectPrograms(
     socketPath,
     call,
     ...buildRunMethods(call),
+    ...buildManagementMethods(call),
     ...buildQueryMethods(call),
     ...buildGovernanceMethods(call),
     deltas,
@@ -226,4 +228,4 @@ function connectPrograms(
   };
 }
 
-export { connectPrograms };
+export { connectPrograms, connectPrograms as connectWorkflows };

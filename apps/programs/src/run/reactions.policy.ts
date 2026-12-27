@@ -1,23 +1,22 @@
 import { routeAction } from "@seatd/program/authority";
 import type { Controller } from "@seatd/program/reactions";
 import { validateFindings } from "./assessment.policy.ts";
-import { resolveChoice } from "./choice.policy.ts";
+import { expireChoice, resolveChoice } from "./choice.policy.ts";
+import { budgeted, resumeBudget } from "./cluster-budget.policy.ts";
 import { verifyOutcome } from "./contract-evidence.policy.ts";
 import { revisedFrontier } from "./evidence.policy.ts";
 import { beginCleanup, cancelAllAwakeables, drainFinalizers, finishCleanup } from "./finalizer.policy.ts";
 import { advanceFinalizer } from "./finalizer-claim.policy.ts";
-import { initial as initialCut, positive } from "./initial.policy.ts";
-import { expireChoice, handleKeyed, resolveAwakeable, waiting } from "./keyed.policy.ts";
+import { initial as initialCut, positive, replayStart } from "./initial.policy.ts";
+import { handleKeyed, resolveAwakeable, waiting } from "./keyed.policy.ts";
 import { localStep } from "./local-step.policy.ts";
 import { idleWindow, resumeWindow, terminal } from "./program-status.policy.ts";
 import { propose, selected } from "./proposal.policy.ts";
 import { checkCriterion, issue, matchesReceipt, settle } from "./proposal-issue.policy.ts";
 import type { Admission, Cut, Entry, Input, Receipt } from "./reactions.types.ts";
-
 import { acknowledge } from "./reply-handle.policy.ts";
 
 const initial: typeof initialCut = initialCut;
-
 function reduce(admission: Admission, before: Cut, { seq, at }: { seq: number; at: number }): Cut {
   const { plan } = admission;
   const { event } = before;
@@ -206,7 +205,11 @@ function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
   }
   const current = resumeWindow(admission, before, step);
   const next = idleWindow(
-    localStep(admission, current, { step, apply: () => transition(admission, current, step) }),
+    budgeted(
+      admission,
+      localStep(admission, current, { step, apply: () => transition(admission, current, step) }),
+      step,
+    ),
   );
   if (
     !admission.isLegacyReduction &&
@@ -238,6 +241,7 @@ function transition(admission: Admission, before: Cut, step: StepOptions): Cut {
 
 interface History {
   readonly legacyThrough?: number;
+  readonly clusterThrough?: number;
   readonly admission: Admission;
   readonly started: number;
   readonly entries: readonly Entry[];
@@ -254,8 +258,11 @@ function verifyLateReceipt(admission: Admission, prior: Entry | undefined, recei
 /** Data only. Never accept a dispatcher, database connection or executable plan. */
 function replay(history: History): Cut {
   const { admission, started, entries } = history;
-  let cut = initial(admission, started);
+  let cut = replayStart(history);
   for (const [index, entry] of entries.entries()) {
+    if (index === history.clusterThrough) {
+      cut = resumeBudget(admission, cut, started, entries.slice(0, index));
+    }
     if (entry.input.kind === "lateReceipt") {
       const prior = entries[entry.input.dispatch - 1];
       if (entry.input.dispatch >= entry.seq) {

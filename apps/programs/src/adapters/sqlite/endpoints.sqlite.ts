@@ -3,13 +3,16 @@ import type { CapabilityLive, LeaseFenceRecord, Lifetime, Live } from "../../run
 import type { ServiceTicketRecord, ServiceTicketStore } from "../../run/service-pool.service.ts";
 import { admittedServices } from "../../run/service-ticket.policy.ts";
 import type {
+  ChannelRead,
   StreamCursorRecord,
   StreamCursorStore,
   StreamObservation,
 } from "../../run/stream-observer.adapter.ts";
 import { Broker } from "./broker.sqlite.ts";
+import { SCHEMA } from "./endpoint-schema.sqlite.ts";
 import type { reactions } from "./reactions.sqlite.ts";
 import { captureStreamObservations } from "./stream-capture.sqlite.ts";
+import { readCursor, writeCursor } from "./stream-cursor.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 import {
   acquireWorkspaceLockRow,
@@ -19,38 +22,6 @@ import {
 } from "./workspace-locks.sqlite.ts";
 
 type Journal = ReturnType<typeof reactions>;
-
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS endpoints(run TEXT PRIMARY KEY, record TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS endpoint_stream_cursors(
-  run TEXT NOT NULL,
-  cap_id TEXT NOT NULL,
-  source TEXT NOT NULL,
-  watch TEXT,
-  cursor INTEGER NOT NULL,
-  PRIMARY KEY(run, cap_id)
-);
-CREATE TABLE IF NOT EXISTS service_tickets(
-  service_id TEXT NOT NULL,
-  run TEXT NOT NULL,
-  ticket_id TEXT NOT NULL,
-  revision TEXT NOT NULL,
-  state TEXT NOT NULL,
-  seq INTEGER NOT NULL,
-  PRIMARY KEY(service_id, run)
-);
-CREATE TABLE IF NOT EXISTS service_endpoints(
-  service_id TEXT PRIMARY KEY,
-  record TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS workspace_locks(
-  environment_id TEXT PRIMARY KEY,
-  workspace_path TEXT NOT NULL DEFAULT '',
-  run TEXT NOT NULL,
-  cap_id TEXT NOT NULL,
-  state TEXT NOT NULL
-);
-`;
 
 /** Durable before reserve. A restart can reconcile even an unanswered launch. */
 class Endpoints implements StreamCursorStore, ServiceTicketStore {
@@ -178,30 +149,41 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
   }
 
   readStreamCursor(run: string, capId: string): StreamCursorRecord | undefined {
-    const row = this.db
-      .query<{ source: string; watch: string | null; cursor: number }, [string, string]>(
-        "SELECT source, watch, cursor FROM endpoint_stream_cursors WHERE run=? AND cap_id=?",
+    return readCursor(this.db, { run, capId });
+  }
+
+  pendingChannelReads(run: string, capId: string): readonly ChannelRead[] {
+    return this.db
+      .query<ChannelRead, [string, string]>(
+        "SELECT id, channel, cursor FROM endpoint_channel_reads WHERE run=? AND cap_id=? ORDER BY cursor",
       )
-      .get(run, capId);
-    if (row === null) {
-      return undefined;
-    }
-    return {
+      .all(run, capId);
+  }
+
+  beginChannelRead({ run, capId, read }: { run: string; capId: string; read: ChannelRead }): void {
+    this.db.run("INSERT INTO endpoint_channel_reads(run, cap_id, cursor, id, channel) VALUES(?,?,?,?,?)", [
       run,
       capId,
-      source: row.source,
-      ...(row.watch !== null && { watch: row.watch }),
-      cursor: row.cursor,
-    };
+      read.cursor,
+      read.id,
+      read.channel,
+    ]);
+  }
+
+  finishChannelRead(id: string): void {
+    this.db.run("DELETE FROM endpoint_channel_reads WHERE id=?", [id]);
   }
 
   saveStreamCursor(record: StreamCursorRecord): void {
-    this.db.run(
-      `INSERT INTO endpoint_stream_cursors(run, cap_id, source, watch, cursor)
-       VALUES(?,?,?,?,?)
-       ON CONFLICT(run, cap_id) DO UPDATE SET source=excluded.source, watch=excluded.watch, cursor=excluded.cursor`,
-      [record.run, record.capId, record.source, record.watch ?? null, record.cursor],
-    );
+    if (!record.channelReadIds?.length) {
+      writeCursor(this.db, record);
+      return;
+    }
+    this.db
+      .transaction(() => {
+        writeCursor(this.db, record);
+      })
+      .immediate();
   }
 
   listServiceTickets(serviceId: string): ServiceTicketRecord[] {
@@ -278,6 +260,15 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
     let stored = 0;
     this.db
       .transaction(() => {
+        const firstRead = cursorUpdate?.channelReadIds?.[0];
+        if (
+          cursorUpdate &&
+          firstRead &&
+          this.pendingChannelReads(run, cursorUpdate.capId)[0]?.id !== firstRead
+        ) {
+          // A late batch cannot supersede a gap already committed by recovery.
+          return;
+        }
         const captured = captureStreamObservations(run, { observations, journal, subject, at });
         ({ stored } = captured);
         if (cursorUpdate !== undefined && (observations.length === 0 || stored > 0)) {
@@ -285,7 +276,13 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
           if (stored > 0 && stored < observations.length && captured.lastStoredCursor !== undefined) {
             nextCursor = captured.lastStoredCursor;
           }
-          this.saveStreamCursor({ ...cursorUpdate, cursor: nextCursor });
+          writeCursor(this.db, {
+            ...cursorUpdate,
+            cursor: nextCursor,
+            ...(cursorUpdate.channelReadIds && {
+              channelReadIds: cursorUpdate.channelReadIds.slice(0, stored),
+            }),
+          });
         }
       })
       .immediate();

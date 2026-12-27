@@ -1,14 +1,16 @@
-import { expr } from "@seatd/program/expr";
+import { expr, MAX_ARRAY } from "@seatd/program/expr";
 import {
   type ControllerIntent,
   type Expr,
+  type Fields,
   type Port,
   port,
+  type Reducer,
   type RequestIntent,
   type Shape,
 } from "@seatd/program/program";
 import type { Rule } from "./binding.ts";
-import type { Common } from "./exercise.ts";
+import type { Common, Limits } from "./exercise.ts";
 import { project } from "./grading.ts";
 
 type Operation = NonNullable<Common["world"]["operations"][string]>;
@@ -79,21 +81,184 @@ function request(
 }
 
 function countStep(intent: ControllerIntent, action: string): boolean {
+  if ("onExit" in intent && intent.onExit?.some((cleanup) => cleanup.action === action)) {
+    throw new Error("Episode transitions cannot run as cleanup");
+  }
+  if (intent.kind === "awakeable" && countStep(intent.onExpire, action)) {
+    throw new Error("Episode transitions require a current observation, not a timeout");
+  }
   if (intent.kind === "request") {
+    if (intent.reply) {
+      countStep(intent.reply.wake, action);
+    }
     return action === intent.action;
   }
   if (intent.kind === "match") {
-    return intent.branches.some((branch) => countStep(branch.intent, action));
+    return intent.branches.map((branch) => countStep(branch.intent, action)).includes(true);
   }
   if (intent.kind === "choose") {
     if ("options" in intent) {
-      return Object.values(intent.options).some((exit) => countStep(exit, action));
+      return Object.values(intent.options)
+        .map((exit) => countStep(exit, action))
+        .includes(true);
     }
     const exits = [intent.yes, intent.no];
-    return exits.some((exit) => countStep(exit, action));
+    return exits.map((exit) => countStep(exit, action)).includes(true);
   }
   return false;
 }
 
-export type { Operation };
-export { countStep, fence, guard, onFailure, outcome, request };
+// Preserve terminal result branches, but never let a custom fallback (or
+// a menu containing a step) send another action after natural termination.
+function terminalFence(rule: Rule, action: string, incomplete: Port): Rule {
+  const terminal = expr.event("terminal");
+  if (rule.intent.kind !== "match") {
+    return guard(rule, expr.not(terminal), incomplete, "Already terminated");
+  }
+  const branches = rule.intent.branches.flatMap((branch) => {
+    if (!countStep(branch.intent, action)) {
+      return [branch];
+    }
+    let condition = terminal;
+    if (branch.guard) {
+      condition = expr.and(terminal, branch.guard);
+    }
+    const blocked = {
+      guard: condition,
+      intent: {
+        kind: "emit" as const,
+        port: incomplete.name,
+        payload: { reason: expr.lit("Already terminated") },
+      },
+    };
+    return [blocked, branch];
+  });
+  return { ...rule, intent: { kind: "match", branches } };
+}
+
+interface WorldEpisode extends Common {
+  readonly limits: Limits;
+  readonly mode?: "interactive" | "native";
+  readonly rules?: readonly (Rule | Reducer)[];
+  readonly input?: Port;
+  readonly result?: Port;
+  readonly initial?: Fields;
+}
+
+interface EpisodePorts {
+  readonly input: Port;
+  readonly result: Port;
+  readonly incomplete: Port;
+  readonly reset: Operation;
+  readonly apply: Operation;
+  readonly allowed: ReadonlyMap<string, string>;
+  readonly rules: Rule[];
+  readonly reducers: Reducer[];
+}
+
+interface EpisodeState {
+  epoch: string;
+  revision: string;
+  revisions: string;
+  pages: string;
+  turns: string;
+  valid: string;
+  ended: string;
+  ready: Port;
+  advanced: Port;
+}
+
+function defaultRules(name: string, config: WorldEpisode, ports: EpisodePorts, state: EpisodeState): void {
+  const { world } = config;
+  const { input, result, reset, apply, rules } = ports;
+  const { ready, advanced } = state;
+  const starting = rules.find((rule) => rule.when === input.name);
+  if (starting && !(starting.intent.kind === "request" && starting.intent.action === `${world.id}.reset`)) {
+    throw new Error("An interactive episode must start with a trusted reset");
+  }
+  if (!starting) {
+    rules.push(request(name, input, world.id, { key: "reset", shape: reset.input }));
+  }
+  if ((config.rules?.length ?? 0) === 0) {
+    rules.push(request(name, ready, world.id, { key: "apply", shape: apply.input }));
+    const next = request(name, advanced, world.id, { key: "apply", shape: apply.input });
+    rules.push({
+      ...next,
+      emits: [result.name],
+      ports: { [result.name]: result.schema },
+      intent: {
+        kind: "match",
+        branches: [
+          {
+            guard: expr.eq(expr.event("terminal"), expr.lit(true)),
+            intent: { kind: "emit", port: result.name, payload: project(result.schema) },
+          },
+          { intent: next.intent },
+        ],
+      },
+    });
+  }
+}
+
+function addReducers(name: string, state: EpisodeState, reducers: Reducer[]): void {
+  const { epoch, revision, revisions, pages, turns, valid, ended, ready, advanced } = state;
+  // Keep exact versions in bounded pages so long episodes never evict earlier observations.
+  const version = expr.event("observationVersion");
+  const page = expr.state(revisions);
+  const history = expr.state(pages);
+  const full = expr.eq(expr.len(page), expr.lit(MAX_ARRAY));
+  const seen = expr.or(
+    expr.includes(page, version),
+    expr.some(history, { binding: "page", predicate: expr.includes(expr.var("page"), version) }),
+  );
+  reducers.push(
+    {
+      id: `${name}.baseline`,
+      when: ready.name,
+      patch: { [epoch]: "epoch", [revision]: "observationVersion" },
+      compute: {
+        [valid]: expr.eq(expr.state(epoch), expr.lit("")),
+        [revisions]: expr.array([version]),
+      },
+    },
+    {
+      id: `${name}.advance`,
+      when: advanced.name,
+      patch: { [revision]: "observationVersion", [ended]: "terminal" },
+      // Computed fields read the pre-patch snapshot; controllers see the new revision.
+      compute: {
+        [valid]: expr.and(expr.state(valid), expr.not(expr.state(ended)), expr.not(seen)),
+        [pages]: expr.if(full, { whenTrue: expr.append(history, page), whenFalse: history }),
+        [revisions]: expr.if(full, {
+          whenTrue: expr.array([version]),
+          whenFalse: expr.append(page, version),
+        }),
+        [turns]: expr.add(expr.state(turns), expr.lit(1)),
+      },
+    },
+  );
+}
+
+function currentObservation(state: EpisodeState, stepValid: Expr, remaining: Expr): Expr {
+  const { revision, ended } = state;
+  return expr.and(
+    stepValid,
+    expr.eq(expr.state(revision), expr.event("observationVersion")),
+    expr.not(expr.state(ended)),
+    remaining,
+  );
+}
+
+export type { EpisodePorts, EpisodeState, Operation, WorldEpisode };
+export {
+  addReducers,
+  countStep,
+  currentObservation,
+  defaultRules,
+  fence,
+  guard,
+  onFailure,
+  outcome,
+  request,
+  terminalFence,
+};

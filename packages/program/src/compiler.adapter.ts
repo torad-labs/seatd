@@ -4,11 +4,11 @@ import { type HelperScope, helperScope } from "./helper-scope.adapter.ts";
 import { lowerSource } from "./lowering.adapter.ts";
 import { type CheckObjective, compileProgram, type ProgramPlan, type Source } from "./reactions.policy.ts";
 import { isRecord } from "./schema.policy.ts";
+import { errorLocation, extractLocations } from "./source-locations.adapter.ts";
 
 const BUN_MODE = "BUN_BE_BUN";
 const SDK = "@seatd/program";
 const MODULE_NAME = /^(?:@[\w-][\w.-]*\/)?[\w-][\w.-]*(?:\/[\w-][\w.-]*)*$/u;
-const ERROR_SEPARATOR = /[^\w.-]+/u;
 const TYPESCRIPT = /\.tsx?$/u;
 const ALL_IMPORTS = /.*/u;
 const RUNTIME_IMPORT = /\b(?:import|require|__require)\s*\(/u;
@@ -122,7 +122,7 @@ async function projectOf(
   for (const [name, source] of Object.entries(embedded)) {
     files[`${home}${name}`] = source;
   }
-  const locations = new Map<string, string>();
+  const locations = new Map<string, string>([["@tag", `__source_${crypto.randomUUID()}`]]);
   const library = sourceLibrary({ dir, files, paths, sources });
   const project: Project = { dir, file, files, paths, helpers, library, locations, sources };
   for (const [target, text] of sources) {
@@ -238,7 +238,8 @@ async function constructSource(project: Project): Promise<unknown> {
     import plan from ${JSON.stringify(entry)};
     await Bun.write(Bun.stdout, JSON.stringify(plan));`,
   );
-  return construct(program, project.dir);
+  const raw = construct(program, project.dir);
+  return extractLocations(raw, project.locations);
 }
 
 interface BuildProgramOptions {
@@ -268,11 +269,7 @@ export async function buildProgram(
     if (!(error instanceof Error)) {
       throw error;
     }
-    const tokens = error.message.split(ERROR_SEPARATOR);
-    const location =
-      tokens.map((key) => key && project.locations.get(key)).find(Boolean) ??
-      project.locations.get("") ??
-      `${path}:1:1`;
+    const location = errorLocation(error, project.locations, path);
     throw new Error(`${location}: ${error.message}`, { cause: error });
   }
 }

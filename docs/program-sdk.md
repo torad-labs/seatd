@@ -86,7 +86,11 @@ const runs = await client.listPrograms();
 const explanation = await client.inspectProgram({ id });
 ```
 
-Use `replayProgram` for recorded decisions and `stopProgram` to withdraw work. A policy role uses `programMenu` and `chooseProgram`; a subscriber uses `programEvents` and `ackProgramEvents`. These operations do not require a second connection or a second daemon.
+Use `replayProgram` for recorded decisions and `stopProgram` to withdraw work. A policy role uses `programMenu` and `chooseProgram`; a subscriber uses `programEvents` and `ackProgramEvents`. These operations use the same client, credentials and socket address. Each program request uses its own short-lived connection to that daemon. For a role, pass both its `role` and its matching `token` to `createSeatdClient`; a name alone confers no authority.
+
+Use `client.programs` for the full interface. Batch controls include `withdraw`, `abandon` (with the original run), `cursors` and `project`. For children, `attach` records a plan; `trigger` starts it. Use `links` to inspect membership, `prepare`, `ready`, `barrier` and `activate` to transfer ownership, and `cancelChild` with the current epoch to stop just that child. `inventory` and `archive` act on the selected store. `inspect` returns causal information; `show` reads the stored run.
+
+A program-only consumer can import `connectPrograms` from `@seatd/client/program-client` (the older `workflow-client` import still works). Pass the actual socket path. When discovering a nondefault listener from a root, use `resolveDaemonSocket(root, files)` from `@seatd/client/daemon-address` with the host’s file adapter. Only an absent record selects the default. A stale or unsafe record is an error, not permission to try a different listener.
 
 ## Choose a binding
 
@@ -99,6 +103,12 @@ Use `replayProgram` for recorded decisions and `stopProgram` to withdraw work. A
 | Human decision | `mode: "attended"` and a human policy | A selection for the open menu and checkpoint. |
 
 See [two Unix commands](../examples/programs/dispatch.ts), [the shared service](../examples/programs/service.ts), [its JSON lines peer](../examples/programs/catalog.ts) and [the attended program](../examples/programs/attended.ts). A cluster owns its seats and borrows clients. Its wires describe allowed connections, not permission to control another member. Set action and wall-time limits together. Cleanup drains dependents before providers.
+
+### Budgets, retries and refusals
+
+A committed request counts once against each enclosing cluster. A nested cluster does not enlarge its parent’s budget. The earliest applicable deadline runs from admission, not from a retry. Reopening the journal preserves time and action charges. A duplicate keyed delivery with identical fields does not start a second operation. Reusing that identity with different fields is a conflict.
+
+To handle an explicit policy refusal, declare the named refusal outcome on the action and provide a controller for it. The refusal does not dispatch the action, generate a receipt or satisfy a proof requirement. Cancellation and replacement reconcile outstanding applications by the original operation ID; late evidence does not reopen the old branch.
 
 ## Integrate an existing owner
 
@@ -232,7 +242,7 @@ seatd --root "$ROOT" decisions RUN
 ```
 
 Return the menu’s run, decision, revision and checkpoint with one offered option. In attended mode a manual choice without a policy waits for the host. Repeating an accepted answer is idempotent; a conflicting answer cannot overwrite it.
-Only the host receives the outbox: recover the run for a local request. A managed
+Only the host receives the outbox. Use `seatd reconcile RUN` to recover a local request or `seatd receipt RUN RECEIPT.json` to supply the original operation’s receipt. `seatd recover` starts declared seats and `seatd answer` answers a terminal question; neither command reconciles a program. A managed
 endpoint continues automatically. Replay consumes committed decisions; simulation accepts
 an ordered `selections` array in its fixture. See the [socket example](../apps/programs/e2e/policy.e2e.test.ts).
 

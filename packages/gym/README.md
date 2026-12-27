@@ -76,8 +76,9 @@ binding substitution, exit cleanup and independent grading as an exercise.
 Pass its `initial`, `limit` and `timeoutMs` to the outer program. Do not
 supply a second controller through `rules` or a native mode for that participant.
 
-When an environment can begin in a solved state, declare `goalAlreadyMet:
-"boolean"` on the reset outcome and report the state **after** injection.
+Every interactive reset must declare `goalAlreadyMet: "boolean"` on its success
+outcome and report the state **after** injection. Each successful apply must
+advance the observation version within that same epoch.
 The episode requires false before handing the observation to the participant.
 For a native or wrapped task, the independent grade can also declare this
 field on its verified port. A solved baseline cannot certify a positive grade.

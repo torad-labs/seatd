@@ -24,50 +24,36 @@ function realmOfBinding(binding: LauncherBinding): ScopedRealm {
   };
 }
 
-/**
- * Whether a connecting peer or token belongs to a zero-grant scoped managed receiver (no `realmPolicy`),
- * which delegates zero daemon socket authority and is refused at token authentication.
- */
-function hasZeroSocketGrant(control: LaunchControl, source: PeerSource, token: string): boolean {
-  const tokenRow = control.tokenBinding?.(token);
-  if (tokenRow !== undefined && tokenRow.managedSource !== undefined && tokenRow.realmPolicy === undefined) {
-    return true;
+/** Resolve token and connector once. Managed grants belong to the admitted receiver, not its bearer. */
+function effectiveRealmOf(
+  control: LaunchControl,
+  source: PeerSource,
+  token: string,
+): CallerRealm | undefined {
+  const peer = scopedPeerBinding(control, source);
+  if (peer === "unresolved") {
+    return undefined;
   }
-  if (control.isScopedToken?.(token) === true && tokenRow?.realmPolicy === undefined) {
-    return true;
+  const binding = control.tokenBinding?.(token);
+  if (binding?.managedSource !== undefined && binding.managedSource !== peer?.managedSource) {
+    return undefined;
   }
-  const peerRow = scopedPeerBinding(control, source);
-  if (peerRow === "unresolved") {
-    return true;
-  }
-  return peerRow !== undefined && peerRow.managedSource !== undefined && peerRow.realmPolicy === undefined;
-}
-
-/** Resolves the monotonic K2 realm (`tokenRealm ∩ peerRealm`) for a socket connection. */
-function effectiveRealmOf(control: LaunchControl, source: PeerSource, token: string): CallerRealm {
-  const tokenRow = control.tokenBinding?.(token);
-  let tokenRealm: CallerRealm = ROOT_REALM;
   if (
-    tokenRow !== undefined &&
-    (tokenRow.realmPolicy !== undefined || tokenRow.managedSource !== undefined)
+    peer?.managedSource !== undefined &&
+    (peer.lineage === undefined ||
+      peer.lineage.boot !== control.boot ||
+      (peer.realmPolicy?.grants?.length ?? 0) === 0)
   ) {
-    tokenRealm = realmOfBinding(tokenRow);
+    return undefined;
   }
-  const peerRow = scopedPeerBinding(control, source);
-  let peerRealm: CallerRealm = ROOT_REALM;
-  if (peerRow === "unresolved") {
-    peerRealm = {
-      kind: "scoped",
-      realmId: "scoped:unresolved",
-      seat: "",
-      revision: 1,
-      ownedChildren: [],
-      grants: [],
-    };
-  } else if (peerRow !== undefined) {
-    peerRealm = realmOfBinding(peerRow);
+  let tokenRealm: CallerRealm = ROOT_REALM;
+  if (binding?.realmPolicy !== undefined) {
+    tokenRealm = realmOfBinding(binding);
   }
-  return intersectRealms(tokenRealm, peerRealm);
+  if (peer === undefined) {
+    return tokenRealm;
+  }
+  return intersectRealms(tokenRealm, realmOfBinding(peer));
 }
 
-export { effectiveRealmOf, hasZeroSocketGrant, realmOfBinding };
+export { effectiveRealmOf };

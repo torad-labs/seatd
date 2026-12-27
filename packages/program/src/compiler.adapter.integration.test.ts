@@ -174,6 +174,12 @@ test("buildProgram lowers monitor() and verifies against ProgramObjective via ve
   const plan = await withTree({ "plan.ts": entry }, (tree) => buildProgram(`${tree}/plan.ts`));
   expect(plan.specs).toHaveLength(1);
   expect(plan.specs?.[0]?.name).toBe("gate");
+  const invalid = entry.replace('initial: "idle"', 'initial: "Checked"');
+  await withTree({ "plan.ts": invalid }, async (tree) => {
+    await expect(buildProgram(`${tree}/plan.ts`)).rejects.toThrow(
+      "plan.ts:9:18: gate: unknown initial state Checked",
+    );
+  });
   expect(verifyProgramPlan(JSON.parse(JSON.stringify(plan)), plan.objective)).toEqual(plan);
 });
 
@@ -260,5 +266,45 @@ test("module names, ABI and transitive imports are checked before construction",
     await expect(load('import "unlisted";')).rejects.toThrow("unlisted");
     await expect(load('import "../../other.ts";')).rejects.toThrow("other.ts");
     await expect(load('await import("@seatd/program");')).rejects.toThrow("static imports");
+  });
+});
+
+test("composition diagnostics point to the actual rule in its declaring module, not the host or the port", async () => {
+  const files = {
+    "entry.ts": `import {compose,fragment} from "@seatd/program/fragments";
+import {work} from "./rules.ts";
+export default compose("desk",[fragment("stage",work)],{terminals:["stage"]});`,
+    "rules.ts": `import {on,port,program,stop} from "@seatd/program";
+const End=port("Finished",{});
+const start=on({id:"prepare",when:"program.started"},({request})=>request("inspect",{}));
+const finish=on({id:"complete",when:End,reads:["missing"],stops:["success"]},()=>stop("success"));
+export const work=program({name:"inner",effects:{inspect:{input:{},outcomes:{Finished:{}}}},rules:[start,finish]});`,
+  };
+  await withTree(files, async (dir) => {
+    await expect(buildProgram(`${dir}/entry.ts`)).rejects.toThrow("rules.ts:4:14:");
+    await Bun.write(`${dir}/rules.ts`, files["rules.ts"].replace('reads:["missing"],', ""));
+    const plan = await buildProgram(`${dir}/entry.ts`);
+    expect(plan.bank.Finished?.id).toBe("stage.complete");
+    expect(JSON.stringify(plan)).not.toContain(dir);
+  });
+});
+
+test("semantic checks resolve imported port values and qualified IDs without persisting build positions", async () => {
+  const files = {
+    "ports.ts": 'import {port} from "@seatd/program"; export const Reply=port("response.accepted",{});',
+    "parts.ts": `import {on,program} from "@seatd/program";
+import {Reply as Answer} from "./ports.ts";
+const send=on({id:"load",when:"program.started"},({request})=>request("read",{}));
+const action=on({id:"publish",when:Answer.name},({request})=>request("missing",{}));
+const done=on({id:"answer",when:"saved"},({stop})=>stop("success"));
+export const work=program({name:"inner",effects:{read:{input:{},outcomes:{[Answer.name]:{}}},save:{input:{},outcomes:{saved:{}}}},rules:[send,action,done]});`,
+    "entry.ts": `import {compose,fragment} from "@seatd/program/fragments";
+import {work} from "./parts.ts";
+export default compose("outer",[fragment("writer",work)],{terminals:["writer"]});`,
+  };
+  await withTree(files, async (directory) => {
+    await expect(buildProgram(`${directory}/entry.ts`)).rejects.toThrow(
+      "parts.ts:4:14: writer.publish: response.accepted: undeclared effect",
+    );
   });
 });

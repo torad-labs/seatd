@@ -1,9 +1,12 @@
+import { checkClusterProgress } from "./cluster-progress.policy.ts";
 import { checkCompletion } from "./completion.policy.ts";
+import { union } from "./declarations.policy.ts";
 import { isStateValue } from "./expr.policy.ts";
 import { compareKey } from "./field-schema.policy.ts";
 import { validateMonitors } from "./monitor.policy.ts";
 import type {
   Capability,
+  CheckObjective,
   ClusterSpec,
   Contract,
   Controller,
@@ -121,46 +124,6 @@ function progress(
   return actions;
 }
 
-function addExitProduced(
-  exit: Exit,
-  outcomesByAction: ReadonlyMap<string, readonly string[]>,
-  produced: Set<string>,
-): void {
-  if (exit.kind === "request" && exit.reply) {
-    produced.add(exit.reply.wake.port);
-    addExitProduced(exit.reply.wake.onExpire, outcomesByAction, produced);
-  }
-  if (exit.kind === "emit" || exit.kind === "awakeable") {
-    produced.add(exit.port);
-  } else if (exit.kind === "attach") {
-    for (const outcome of outcomesByAction.get(exit.port) ?? [exit.port]) {
-      produced.add(outcome);
-    }
-  }
-}
-
-function collectProducedEvents(
-  actions: ReadonlySet<string>,
-  controllers: Readonly<Record<string, Controller>>,
-  options: {
-    readonly reducers: Readonly<Record<string, Reducer>>;
-    readonly outcomesByAction: ReadonlyMap<string, readonly string[]>;
-  },
-): Set<string> {
-  const produced = new Set<string>(["program.started"]);
-  for (const action of actions) {
-    for (const outcome of options.outcomesByAction.get(action) ?? []) {
-      produced.add(outcome);
-    }
-  }
-  for (const [event, rule] of Object.entries(controllers)) {
-    for (const exit of possibleFromIntent(rule.intent, options.reducers[event], rule.id)) {
-      addExitProduced(exit, options.outcomesByAction, produced);
-    }
-  }
-  return produced;
-}
-
 function replyEvents(
   source: Source,
   spec: Contract,
@@ -183,6 +146,23 @@ function replyEvents(
     }
   }
   return acknowledgements;
+}
+
+function checkRuleExits(
+  rule: Controller,
+  reducer: Reducer | undefined,
+  { source, spec }: { source: Source; spec: Contract },
+): void {
+  for (const exit of possibleFromIntent(rule.intent, reducer, rule.id)) {
+    try {
+      checkReads(exit, source.initial, { spec, when: rule.when });
+    } catch (error) {
+      if (!(error instanceof Error)) {
+        throw error;
+      }
+      throw new Error(`${rule.id}: ${error.message}`, { cause: error });
+    }
+  }
 }
 
 function buildTables(
@@ -216,11 +196,9 @@ function buildTables(
       }
     }
     const reducer = patches.get(event);
-    validatePatch(reducer, source.initial, { fields, id: rule.id });
+    validatePatch(reducer, source.initial, { fields, id: reducer?.id ?? rule.id });
     checkChoiceContext(rule.intent, source.initial, rule.id);
-    for (const exit of possibleFromIntent(rule.intent, reducer, rule.id)) {
-      checkReads(exit, source.initial, { spec, when: rule.when });
-    }
+    checkRuleExits(rule, reducer, { source, spec });
     if (reducer) {
       reducers[event] = reducer;
     }
@@ -230,24 +208,36 @@ function buildTables(
   return { controllers, interests, reducers };
 }
 
-function indexProgram(
-  source: Source,
-  spec: Contract,
-  options?: {
-    readonly extraSpecs?: readonly SpecMonitor[];
-    readonly extraScopes?: readonly ScopeSpec[];
-    readonly extraClusters?: readonly ClusterSpec[];
-    readonly extraCaps?: readonly Capability[];
-  },
-): Indexes {
-  name(source.name);
-  const events = vocabulary(spec, source.schemas);
+// Resolve required outcomes before comparing derived cluster rule IDs, so a
+// deleted handler is diagnosed at the missing event rather than its container.
+function declaredClusters(source: Source, objective: CheckObjective): readonly ClusterSpec[] | undefined {
+  if (!objective.clusters) {
+    return source.clusters;
+  }
+  return union("cluster", [...objective.clusters, ...(source.clusters ?? [])], (unit) => unit.name);
+}
+function checkInitial(source: Source): void {
   record(source.initial);
   for (const value of Object.values(source.initial)) {
     if (!isStateValue(value)) {
       throw new Error("Expected bounded JSON initial state");
     }
   }
+}
+function indexProgram(
+  source: Source,
+  spec: Contract,
+  options: {
+    readonly purpose: "admission" | "historical-prefix";
+    readonly objective: CheckObjective;
+    readonly extraSpecs?: readonly SpecMonitor[];
+    readonly extraScopes?: readonly ScopeSpec[];
+    readonly extraCaps?: readonly Capability[];
+  },
+): Indexes {
+  name(source.name);
+  const events = vocabulary(spec, source.schemas);
+  checkInitial(source);
   const { controllers, interests, reducers } = buildTables(source, spec, events);
   checkEmitAcyclicity(
     controllers,
@@ -255,11 +245,11 @@ function indexProgram(
     reducers,
   );
   const allScopes = validateScopes(
-    [...(source.scopes ?? []), ...(options?.extraScopes ?? [])],
+    [...(source.scopes ?? []), ...(options.extraScopes ?? [])],
     new Set(events.keys()),
   );
-  const clusters = options?.extraClusters ?? source.clusters;
-  const caps = options?.extraCaps ?? source.caps;
+  const clusters = declaredClusters(source, options.objective);
+  const caps = options.extraCaps ?? source.caps;
   validateClusters(clusters, caps);
   const canonical: Source = {
     name: source.name,
@@ -267,21 +257,24 @@ function indexProgram(
     rules: Object.values(controllers),
     reducers: Object.values(reducers),
     ...(source.endpoint && { endpoint: source.endpoint }),
-    ...(source.caps && { caps: source.caps }),
-    ...(source.clusters && { clusters: source.clusters }),
+    ...(caps && { caps }),
+    ...(clusters && { clusters }),
     ...(source.specs && { specs: source.specs }),
     ...(source.scopes && { scopes: source.scopes }),
     ...(source.schemas && { schemas: source.schemas }),
   };
   const index = { source: canonical, interests, controllers, reducers };
   const actions = progress(index, spec, allScopes);
+  if (options.purpose === "admission") {
+    checkClusterProgress({ ...index, objective: options.objective }, spec, allScopes);
+  }
   checkCompletion(index, spec, allScopes);
   const outcomesByAction = new Map<string, readonly string[]>(
     Object.entries(spec.effects).map(([action, effect]) => [action, Object.keys(effect.outcomes)]),
   );
-  const producedEvents = collectProducedEvents(actions, controllers, { reducers, outcomesByAction });
-  const allMonitors = [...(source.specs ?? []), ...(options?.extraSpecs ?? [])];
-  const specs = validateMonitors(allMonitors, { producedEvents, controllers, outcomesByAction });
+  const roots = seedQueue(allScopes).map((seed) => seed.event);
+  const allMonitors = [...(source.specs ?? []), ...(options.extraSpecs ?? [])];
+  const specs = validateMonitors(allMonitors, { roots, events, controllers, outcomesByAction });
   return { ...index, actions, specs };
 }
 

@@ -3,6 +3,7 @@ import { requests } from "./batch.policy.ts";
 import { capsFor } from "./capabilities.policy.ts";
 import { fields } from "./control-fields.policy.ts";
 import { endpointFor } from "./endpoint.policy.ts";
+import { checkAttachmentOutcomes } from "./extension-outcomes.policy.ts";
 import { checkDelegation, requireSubset } from "./objective.policy.ts";
 import type { Capability, CheckObjective, Endpoint, Extension, ExtensionPort } from "./program.types.ts";
 import { certify, evidence, named, ordered } from "./requirements.policy.ts";
@@ -257,9 +258,8 @@ function portsFor(parent: CheckObjective, limits: Extension, inherited?: readonl
   const dynamic = [...byId.values()].toSorted((a, b) => Number(a.id > b.id) - Number(a.id < b.id));
   const pinned = [...evidencePorts, ...dynamic].map((original, index): ExtensionPort => {
     const isWait = index < evidencePorts.length;
-    const effect = parent.contract?.effects[original.id];
-    if (!isWait && (!effect || Object.keys(effect.outcomes).length !== 2)) {
-      throw new Error(`${original.id}: expected attachment success and refusal outcomes`);
+    if (!isWait) {
+      checkAttachmentOutcomes(parent, original.id);
     }
     const port = grant(original, inherited);
     requireSubset(port.realmPolicy, parent.realmPolicy, port.id);

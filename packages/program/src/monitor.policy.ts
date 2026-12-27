@@ -1,7 +1,7 @@
 import { isStateValue, validateExpr } from "./expr.policy.ts";
 import { checkUnsealedCut, compareText } from "./monitor-cut.policy.ts";
 import { toTransitions } from "./monitor-runtime.policy.ts";
-import type { Controller, MonitorStateSpec, MonitorTransition, SpecMonitor } from "./program.types.ts";
+import type { Controller, MonitorStateSpec, MonitorTransition, Shape, SpecMonitor } from "./program.types.ts";
 import { named } from "./requirements.policy.ts";
 import { isRecord } from "./schema.policy.ts";
 
@@ -114,103 +114,11 @@ function validateMonitorSpec(monitor: SpecMonitor): SpecMonitor {
   };
 }
 
-function enqueueMonitorEdges(
-  monitor: SpecMonitor,
-  current: string,
-  options: {
-    readonly producedEvents: ReadonlySet<string>;
-    readonly predecessor: Map<string, { from: string; event: string } | null>;
-    readonly queue: string[];
-  },
-): void {
-  const stateSpec = monitor.states[current];
-  for (const [event, raw] of Object.entries(stateSpec?.on ?? {})) {
-    if (options.producedEvents.has(event) || event === stateSpec?.escape) {
-      for (const transition of toTransitions(raw)) {
-        if (!options.predecessor.has(transition.to)) {
-          options.predecessor.set(transition.to, { from: current, event });
-          options.queue.push(transition.to);
-        }
-      }
-    }
-  }
-}
-
-function reachableStates(
-  monitor: SpecMonitor,
-  producedEvents: ReadonlySet<string>,
-): Map<string, { from: string; event: string } | null> {
-  const predecessor = new Map<string, { from: string; event: string } | null>([[monitor.initial, null]]);
-  const queue: string[] = [monitor.initial];
-  for (const current of queue) {
-    enqueueMonitorEdges(monitor, current, { producedEvents, predecessor, queue });
-  }
-  return predecessor;
-}
-
-function coldReachableStates(monitor: SpecMonitor, producedEvents: ReadonlySet<string>): Set<string> {
-  const canReachCold = new Set<string>();
-  for (const [stateName, stateSpec] of Object.entries(monitor.states)) {
-    if (stateSpec.kind === "cold") {
-      canReachCold.add(stateName);
-    }
-  }
-  let hasChanged = true;
-  while (hasChanged) {
-    hasChanged = false;
-    for (const [stateName, stateSpec] of Object.entries(monitor.states)) {
-      const reaches =
-        !canReachCold.has(stateName) &&
-        Object.entries(stateSpec.on ?? {}).some(
-          ([event, raw]) =>
-            (producedEvents.has(event) || event === stateSpec.escape) &&
-            toTransitions(raw).some((t) => canReachCold.has(t.to)),
-        );
-      if (reaches) {
-        canReachCold.add(stateName);
-        hasChanged = true;
-      }
-    }
-  }
-  return canReachCold;
-}
-
-function formatHotPath(
-  predecessor: Map<string, { from: string; event: string } | null>,
-  target: string,
-): string {
-  const path: string[] = [];
-  let cursor: string | null = target;
-  while (cursor !== null) {
-    const prev = predecessor.get(cursor);
-    if (prev) {
-      path.unshift(`${prev.event} → ${cursor}`);
-      cursor = prev.from;
-    } else {
-      path.unshift(cursor);
-      cursor = null;
-    }
-  }
-  return path.join(" → ");
-}
-
-/** Check that every reachable hot state has a produced transition path to a cold state. */
-function checkHotTrap(monitor: SpecMonitor, producedEvents: ReadonlySet<string>): void {
-  const predecessor = reachableStates(monitor, producedEvents);
-  const canReachCold = coldReachableStates(monitor, producedEvents);
-  for (const reachable of predecessor.keys()) {
-    if (monitor.states[reachable]?.kind === "hot" && !canReachCold.has(reachable)) {
-      throw new Error(
-        `HOT_TRAP: ${monitor.name}: ${formatHotPath(predecessor, reachable)} → no produced path to cold`,
-      );
-    }
-  }
-}
-
 function validateMonitors(
   monitors: readonly SpecMonitor[],
   options: {
-    readonly producedEvents: ReadonlySet<string>;
+    readonly roots: readonly string[];
+    readonly events: ReadonlyMap<string, Shape>;
     readonly controllers: Readonly<Record<string, Controller>>;
     readonly outcomesByAction: ReadonlyMap<string, readonly string[]>;
   },
@@ -224,12 +132,11 @@ function validateMonitors(
         throw new Error(`Duplicate monitor: ${pinned.name}`);
       }
     } else {
-      checkHotTrap(pinned, options.producedEvents);
       byName.set(pinned.name, pinned);
     }
   }
   const sorted = [...byName.values()].toSorted((left, right) => compareText(left.name, right.name));
-  checkUnsealedCut(sorted, options.controllers, options.outcomesByAction);
+  checkUnsealedCut(sorted, options);
   return sorted;
 }
 

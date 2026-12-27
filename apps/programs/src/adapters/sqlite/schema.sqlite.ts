@@ -15,6 +15,8 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS reaction_entries(
     run TEXT NOT NULL REFERENCES reaction_runs(run), seq INTEGER NOT NULL,
     entry TEXT NOT NULL, PRIMARY KEY(run,seq));
+  CREATE INDEX IF NOT EXISTS reaction_turns ON reaction_entries(run,json_extract(entry,'$.input.scope'),
+    json_extract(entry,'$.input.key'),json_extract(entry,'$.input.event')) WHERE json_extract(entry,'$.input.kind')='keyed';
   CREATE INDEX IF NOT EXISTS reaction_receipts ON reaction_entries(run,json_extract(entry, '$.input.receipt.request.operation'));
   CREATE TABLE IF NOT EXISTS proof_revisions(
     run TEXT NOT NULL REFERENCES reaction_runs(run) ON DELETE CASCADE,
@@ -28,6 +30,13 @@ const SCHEMA = `
 export function initializeJournal(db: Database): void {
   db.transaction(() => {
     db.run(SCHEMA);
+    if (
+      !db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reaction_cluster_prefix'").get()
+    ) {
+      db.run(`CREATE TABLE reaction_cluster_prefix(run TEXT PRIMARY KEY, through INTEGER NOT NULL);
+        INSERT INTO reaction_cluster_prefix SELECT run,revision FROM reaction_runs
+        WHERE json_array_length(admission,'$.plan.clusters') > 0;`);
+    }
     if (!db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reaction_legacy_prefix'").get()) {
       db.run(`CREATE TABLE reaction_legacy_prefix(run TEXT PRIMARY KEY, through INTEGER NOT NULL);
           INSERT INTO reaction_legacy_prefix SELECT run,revision FROM reaction_runs WHERE revision>0;`);

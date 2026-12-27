@@ -126,6 +126,8 @@ interface ClusterBudget {
 }
 
 interface ClusterSpec {
+  readonly children?: readonly string[];
+  readonly ruleIds?: readonly string[];
   readonly name: string;
   readonly caps: readonly string[];
   readonly wires: readonly ClusterWire[];

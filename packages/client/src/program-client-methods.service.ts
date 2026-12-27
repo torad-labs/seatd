@@ -1,17 +1,21 @@
 import type {
+  ProgramAbandonRequest,
   ProgramAnnotateRequest,
   ProgramAnswerRequest,
+  ProgramAttachRequest,
   ProgramAwakeableRequest,
   ProgramBatchRequest,
   ProgramCallOptions,
   ProgramCancelRequest,
   ProgramClient,
   ProgramDecisionsRequest,
+  ProgramEpochRequest,
   ProgramJsonObject,
   ProgramJsonValue,
   ProgramKeyedRequest,
   ProgramMenuRequest,
   ProgramObserveRequest,
+  ProgramProjectRequest,
   ProgramReceiptRequest,
   ProgramReconcileRequest,
   ProgramRecoverRequest,
@@ -21,6 +25,7 @@ import type {
   ProgramRunRequest,
   ProgramSelectRequest,
   ProgramShowRequest,
+  ProgramSlotRequest,
   ProgramSubscribeRequest,
 } from "./program-client.types.ts";
 
@@ -197,5 +202,66 @@ function buildGovernanceMethods(
   };
 }
 
+type Management = Pick<
+  ProgramClient,
+  | "inspect"
+  | "inventory"
+  | "archive"
+  | "withdraw"
+  | "abandon"
+  | "cursors"
+  | "project"
+  | "attach"
+  | "links"
+  | "prepare"
+  | "ready"
+  | "barrier"
+  | "activate"
+  | "trigger"
+  | "cancelChild"
+>;
+
+function buildManagementMethods(call: CallFn): Management {
+  return {
+    inspect: ({ id }: ProgramCancelRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue> =>
+      call("inspect", { id }, options),
+    inventory: (options?: ProgramCallOptions): Promise<ProgramJsonValue> => call("inventory", {}, options),
+    archive: ({ id }: ProgramCancelRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue> =>
+      call("archive", { id }, options),
+    withdraw: ({ id, slotId }: ProgramSlotRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue> =>
+      call("withdraw", { id, slotId }, options),
+    abandon: (
+      { id, slotId, originalRun }: ProgramAbandonRequest,
+      options?: ProgramCallOptions,
+    ): Promise<ProgramJsonValue> => call("abandon", { id, slotId, originalRun }, options),
+    cursors: ({ id, slotId }: ProgramShowRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue> =>
+      call("cursors", { id, slotId }, options),
+    project: (
+      { id, slotId, projection }: ProgramProjectRequest,
+      options?: ProgramCallOptions,
+    ): Promise<ProgramJsonValue> => call("project", { id, slotId, projection }, options),
+    links: ({ id }: ProgramCancelRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue> =>
+      call("links", { id }, options),
+    attach: (
+      { id, port, trigger, revision, child }: ProgramAttachRequest,
+      options?: ProgramCallOptions,
+    ): Promise<ProgramJsonValue> => call("attach", { id, port, trigger, revision, child }, options),
+    prepare: (request: ProgramEpochRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue> =>
+      call("prepare", { ...request }, options),
+    ready: (request: ProgramEpochRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue> =>
+      call("ready", { ...request }, options),
+    barrier: (request: ProgramEpochRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue> =>
+      call("barrier", { ...request }, options),
+    activate: (request: ProgramEpochRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue> =>
+      call("activate", { ...request }, options),
+    trigger: (request: ProgramEpochRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue> =>
+      call("trigger", { ...request }, options),
+    cancelChild: (
+      { id, port, trigger, epoch }: ProgramEpochRequest,
+      options?: ProgramCallOptions,
+    ): Promise<ProgramJsonValue> => call("cancel", { id, port, trigger, epoch }, options),
+  };
+}
+
 export type { CallFn };
-export { buildGovernanceMethods, buildQueryMethods, buildRunMethods };
+export { buildGovernanceMethods, buildManagementMethods, buildQueryMethods, buildRunMethods };

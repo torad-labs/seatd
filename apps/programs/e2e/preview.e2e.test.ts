@@ -68,6 +68,10 @@ function submit(host: Host, service: Provider, id: string): Promise<unknown> {
   return exchange(host.socket, { token: host.token, action: "batch", id, plan, objective, batch });
 }
 
+function cancelPreview(host: Host, id: string): Promise<unknown> {
+  return exchange(host.socket, { token: host.token, action: "cancel", id });
+}
+
 function show(host: Host, id: string): Promise<unknown> {
   return exchange(host.socket, { token: host.token, action: "show", id });
 }
@@ -205,8 +209,7 @@ test(
         active: ["fern", "rose"],
         arrivals: [fern.job, rose.job],
       });
-      const cancel = { token: host.token, action: "cancel", id: "fern" };
-      expect(await exchange(host.socket, cancel)).toMatchObject({ ok: true });
+      expect(await cancelPreview(host, "fern")).toMatchObject({ ok: true });
       expect(await fern.result).toMatchObject({ ok: true, reply: { slots: [{ state: "cancelled" }] } });
       const iris = await third;
       previews.push(fern, rose, iris);
@@ -216,6 +219,7 @@ test(
         pid: service.pid,
         active: ["rose", "iris"],
         withdrawn: ["fern"],
+        completed: [],
       });
       await service.finish("rose");
       expect(await rose.result).toMatchObject(success(rose.slot));

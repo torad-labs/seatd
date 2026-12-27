@@ -19,7 +19,6 @@ import { unadvertisedFailure } from "./launch-capabilities.service.ts";
 import { nameVerbsOf } from "./name-verbs.service.ts";
 import { pipeControlVerbsOf } from "./pipe-control-verbs.service.ts";
 import { connectPrograms } from "./program-client.service.ts";
-import type { ProgramCallOptions, ProgramJsonValue, ProgramShowRequest } from "./program-client.types.ts";
 import { seatDoneVerbsOf } from "./seat-done-verbs.service.ts";
 import type {
   ClientEvent,
@@ -41,15 +40,16 @@ function clientOver(
   options: SeatdClientOptions & { readonly lifetime: AbortController },
 ): SeatdClient {
   const { lifetime } = options;
-  const programs = connectPrograms(options.socketPath, { token: options.token }, { signal: lifetime.signal });
+  const programs = connectPrograms(
+    options.socketPath,
+    { token: options.token, ...(options.role !== undefined && { role: options.role }) },
+    { signal: lifetime.signal },
+  );
   return {
     programs,
     runProgram: programs.run,
     listPrograms: programs.list,
-    inspectProgram: (
-      { id }: ProgramShowRequest,
-      callOptions?: ProgramCallOptions,
-    ): Promise<ProgramJsonValue> => programs.call("inspect", { id }, callOptions),
+    inspectProgram: programs.inspect,
     stopProgram: programs.cancel,
     replayProgram: programs.replay,
     programMenu: programs.menu,

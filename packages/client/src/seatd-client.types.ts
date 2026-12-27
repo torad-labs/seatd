@@ -37,6 +37,7 @@ import type { InboxStoreClientVerbs } from "./inbox-store-verbs.types.ts";
 import type { NameClientVerbs } from "./name-verbs.types.ts";
 import type { ObservationClientVerbs } from "./observation-verbs.types.ts";
 import type { PipeControlClientVerbs } from "./pipe-control-verbs.types.ts";
+import type { ProgramAuth } from "./program-client.types.ts";
 import type { SubscribeOptions as ClientSubscription, ProgramVerbs } from "./program-verbs.types.ts";
 import type { SeatDoneClientVerbs } from "./seat-done-verbs.types.ts";
 import type { SessionIdentityClientVerbs } from "./session-identity.types.ts";
@@ -53,11 +54,10 @@ export interface LocalViewport {
 
 export type ClientEvent = SeatEventMessage & { readonly localViewport?: LocalViewport };
 
-export interface SeatdClientOptions {
+export interface SeatdClientOptions extends Pick<ProgramAuth, "role"> {
   readonly launcherKey?: string | undefined;
   /** The daemon's unix socket. */
   readonly socketPath: string;
-  /** 64 hex characters. The first frame on the connection, and the only authentication there is. */
   readonly token: string;
   /** Overrides `HANDSHAKE_TIMEOUT_MS`. */
   readonly handshakeTimeoutMs?: number;

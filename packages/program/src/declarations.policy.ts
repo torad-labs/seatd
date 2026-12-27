@@ -112,6 +112,11 @@ function constraints(parts: readonly Metadata[]): Metadata {
     "extension",
     parts.map((part) => part.extension),
   );
+  const routes = union(
+    "route",
+    parts.flatMap((part) => part.routes ?? []),
+    (route) => JSON.stringify([route.action, route.forbid === true]),
+  );
   const resources = union(
     "resource",
     parts.flatMap((part) => part.resources ?? []),
@@ -128,6 +133,7 @@ function constraints(parts: readonly Metadata[]): Metadata {
     ...(policy !== undefined && { policy }),
     ...(extension !== undefined && { extension }),
     ...(resources.length > 0 && { resources }),
+    ...(routes.length > 0 && { routes }),
     ...(requires.length > 0 && { requires }),
   };
 }

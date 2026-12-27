@@ -1,3 +1,4 @@
+import { expr } from "@seatd/program/expr";
 import { on, program, reduce } from "@seatd/program/program";
 import { compileProgram } from "@seatd/program/reactions";
 import type { Binding } from "../../run/reactions.types.ts";
@@ -30,8 +31,8 @@ const endpoint = {
     issuer: "writer",
     suite: "pair",
     label: onEvent,
-    translate: { ok: "pass" },
-    values: { pass: 1 },
+    translate: { ok: "pass", same: "pass", wrong: "fail" },
+    values: { pass: 1, fail: 0 },
     credit: { via: "operation.decision", policy: "isolated@1", role: "author" } as const,
   })),
 } as const;
@@ -59,7 +60,15 @@ const source = program({
     on({ id: "compare", when: "finished" }, ({ request }) =>
       request("inspect", { subject: "first", contributor: "second" }),
     ),
-    on({ id: "close", when: "verified" }, ({ stop }) => stop("success")),
+    on({ id: "close", when: "verified" }, ({ match, request, stop }) =>
+      match([
+        {
+          guard: expr.eq(expr.event("servedCheckpoint"), expr.lit("repeat")),
+          intent: request("inspect", { subject: "first", contributor: "second" }),
+        },
+        { intent: stop("success") },
+      ]),
+    ),
   ],
 });
 
@@ -68,6 +77,7 @@ interface Permissions {
   canEffect?: boolean;
   split?: string;
   canReport?: boolean;
+  repeat?: { isFirst: boolean; code: string; split: string };
   actor?: string;
   suite?: string;
   served?: string;

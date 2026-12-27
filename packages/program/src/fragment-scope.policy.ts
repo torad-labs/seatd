@@ -244,4 +244,36 @@ function scopedReducer(reducer: Reducer, options: ReducerScopeFns): Reducer {
   };
 }
 
-export { scopedController, scopedReducer };
+function positioned<T extends Controller | Reducer>(declaration: T, build: () => T): T {
+  try {
+    return build();
+  } catch (error) {
+    const marker = Object.entries(declaration).find(([key]) => key.startsWith("__source_"))?.[1];
+    if (typeof marker !== "string" || !(error instanceof Error)) {
+      throw error;
+    }
+    throw new Error(`${marker}: ${error.message}`, { cause: error });
+  }
+}
+
+function terminates(intent: ControllerIntent): boolean {
+  switch (intent.kind) {
+    case "stop":
+      return true;
+    case "match":
+      return intent.branches.some((branch) => terminates(branch.intent));
+    case "choose":
+      if ("options" in intent) {
+        return Object.values(intent.options).some(terminates);
+      }
+      return terminates(intent.yes) || terminates(intent.no);
+    case "awakeable":
+      return terminates(intent.onExpire);
+    case "request":
+      return intent.reply !== undefined && terminates(intent.reply.wake);
+    default:
+      return false;
+  }
+}
+
+export { positioned, scopedController, scopedReducer, terminates };

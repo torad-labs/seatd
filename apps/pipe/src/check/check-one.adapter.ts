@@ -170,6 +170,10 @@ async function runOne(
   const runId = crypto.randomUUID().slice(0, RUN_ID_LENGTH);
   const at = new Date();
   const folder = await folderFor(run, runId);
+  let version: string | undefined;
+  if (!signals.isStopped()) {
+    version = await versionOf(run, input);
+  }
   if (signals.isStopped()) {
     if (run.keep === undefined) {
       removeFolderSync(folder);
@@ -177,14 +181,13 @@ async function runOne(
     return recordRun(run, {
       folder,
       session: NO_SESSION,
-      version: undefined,
+      version,
       at,
       result: INTERRUPTED,
       ended: NOTHING_ENDED,
       isInterrupted: true,
     });
   }
-  const version = await versionOf(run, input);
   const session = startSession({
     self: ownSelfCommand(hostLinuxPid()),
     check: run.check,

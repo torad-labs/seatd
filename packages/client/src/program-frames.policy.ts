@@ -1,14 +1,12 @@
-/**
- * Pure, self-contained wire framing for the program control channel on `seatd.sock`.
- * Byte-compatible with `apps/programs/src/control/program-frames.policy.ts` and
- * `@seatd/protocol/frame-codec` with zero workspace or runtime-module imports.
- */
+import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import { FRAME_HEADER_BYTES, MAX_FRAME_BYTES } from "@seatd/protocol/limits";
 
-const PROGRAM_FRAME_HEADER_BYTES = 4;
-const MAX_PROGRAM_FRAME_BYTES = 262_144;
-const PROGRAM_MESSAGE_PIECE_BYTES = 131_072;
+// One framing contract for both daemon and client. A standalone socket only omits the preface.
+const PROGRAM_FRAME_HEADER_BYTES: number = FRAME_HEADER_BYTES;
+const MAX_PROGRAM_FRAME_BYTES: number = MAX_FRAME_BYTES;
+const PROGRAM_MESSAGE_PIECE_BYTES: number = MAX_FRAME_BYTES / 2;
 const MAX_PROGRAM_PLAN_BYTES = 1_048_576;
-const MAX_PROGRAM_REQUEST_BYTES = 1_310_720;
+const MAX_PROGRAM_REQUEST_BYTES: number = MAX_PROGRAM_PLAN_BYTES + MAX_FRAME_BYTES;
 
 const UTF8_ENCODER = new TextEncoder();
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
@@ -18,7 +16,7 @@ const BOM_SECOND = 0xbb;
 const BOM_THIRD = 0xbf;
 const BASE64_CHUNK = 8192;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isRecord(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -96,7 +94,7 @@ function decodeChunkPart(piece: string, isLast: boolean): Uint8Array {
   return part;
 }
 
-function decodeFrameBody(body: Uint8Array): unknown {
+function decodeFrameBody(body: Uint8Array): JsonObject {
   if (body[0] === BOM_FIRST && body[1] === BOM_SECOND && body[2] === BOM_THIRD) {
     throw new Error("invalid workflow message");
   }
@@ -119,7 +117,7 @@ function readFrameLength(view: Uint8Array, position: number): number {
 }
 
 /**
- * Decodes one single- or multi-frame `workflows.sock` message from arbitrary socket chunks.
+ * Decodes one single- or multi-frame program message from arbitrary socket chunks.
  * Rejects trailing bytes after the completed message.
  */
 class ProgramMessageReader {
@@ -136,7 +134,7 @@ class ProgramMessageReader {
     return this.#carried.byteLength;
   }
 
-  read(bytes: Uint8Array): unknown | undefined {
+  read(bytes: Uint8Array): JsonValue | undefined {
     let view = bytes;
     if (this.#carried.byteLength > 0) {
       view = concatBytes([this.#carried, bytes]);
@@ -168,7 +166,7 @@ class ProgramMessageReader {
     return undefined;
   }
 
-  #take(payload: unknown): unknown | undefined {
+  #take(payload: JsonObject): JsonValue | undefined {
     if (!isRecord(payload)) {
       throw new Error("invalid workflow message");
     }
@@ -185,7 +183,7 @@ class ProgramMessageReader {
       throw new Error("workflow message too large");
     }
     this.#parts.push(part);
-    if (!last) {
+    if (last === false) {
       return undefined;
     }
     return JSON.parse(UTF8_DECODER.decode(concatBytes(this.#parts)));
@@ -194,11 +192,19 @@ class ProgramMessageReader {
 
 export {
   encodeProgramFrame,
+  encodeProgramFrame as encodeWorkflowFrame,
   encodeProgramMessage,
+  encodeProgramMessage as encodeWorkflowMessage,
   MAX_PROGRAM_FRAME_BYTES,
+  MAX_PROGRAM_FRAME_BYTES as MAX_WORKFLOW_FRAME_BYTES,
   MAX_PROGRAM_PLAN_BYTES,
+  MAX_PROGRAM_PLAN_BYTES as MAX_WORKFLOW_PLAN_BYTES,
   MAX_PROGRAM_REQUEST_BYTES,
+  MAX_PROGRAM_REQUEST_BYTES as MAX_WORKFLOW_REQUEST_BYTES,
   PROGRAM_FRAME_HEADER_BYTES,
+  PROGRAM_FRAME_HEADER_BYTES as WORKFLOW_FRAME_HEADER_BYTES,
   PROGRAM_MESSAGE_PIECE_BYTES,
+  PROGRAM_MESSAGE_PIECE_BYTES as WORKFLOW_MESSAGE_PIECE_BYTES,
   ProgramMessageReader,
+  ProgramMessageReader as WorkflowMessageReader,
 };

@@ -1,16 +1,15 @@
+import { exchangeProgramFrame } from "@seatd/client/program-exchange";
+import {
+  MAX_PROGRAM_REQUEST_BYTES as MAX_REQUEST_BYTES,
+  ProgramMessageReader as MessageReader,
+  encodeProgramMessage as messageFrames,
+} from "@seatd/client/program-frames";
 import { capturePeer } from "@seatd/host/control-peer";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
-import {
-  AUTH_DEADLINE_MS,
-  FRAME_HEADER_BYTES,
-  MAX_FRAME_BYTES,
-  MAX_UNAUTHENTICATED_CONNECTIONS,
-  PROGRAM_PREFACE,
-} from "@seatd/protocol/limits";
+import { AUTH_DEADLINE_MS, MAX_UNAUTHENTICATED_CONNECTIONS } from "@seatd/protocol/limits";
 import { removeSocket, sealSocket } from "../adapters/host-files/program-files.adapter.ts";
 import { controlInspector } from "../composition/platform.ts";
 import { type OwnerMatch, requireWorkflowPeer } from "./authority.adapter.ts";
-import { MAX_REQUEST_BYTES, MessageReader, messageFrames } from "./program-frames.policy.ts";
 
 type Respond = (
   request: JsonValue,
@@ -171,84 +170,12 @@ function serve(path: string, respond: Respond): Disposable {
   };
 }
 
-/** Why nothing came back. A coordinator from before requests came in pieces hangs up at the first one. */
-function hungUp(sent: number): Error {
-  if (sent <= FRAME_HEADER_BYTES + MAX_FRAME_BYTES) {
-    return new Error("workflow service disconnected");
-  }
-  return new Error(
-    "workflow service disconnected; a plan this large needs a coordinator of this release, so restart one that was started before the upgrade",
-  );
+// Raw-envelope compatibility for protocol fixtures, including standalone servers.
+function exchange(path: string, request: unknown): Promise<JsonValue> {
+  return exchangeProgramFrame(path, request, { timeoutMs: CLIENT_DEADLINE });
 }
-
 function exchangeDedicated(path: string, request: unknown): Promise<JsonValue> {
-  return exchange(path, request, "dedicated");
-}
-
-async function exchange(
-  path: string,
-  request: unknown,
-  transport: "mux" | "dedicated" = "mux",
-): Promise<JsonValue> {
-  const peer = new Peer();
-  const frames = messageFrames(request);
-  if (transport === "mux") {
-    peer.pending = new Uint8Array(frames.length + 1);
-    peer.pending[0] = PROGRAM_PREFACE;
-    peer.pending.set(frames, 1);
-  } else {
-    peer.pending = frames;
-  }
-  const sent = peer.pending.length;
-  const reader = new MessageReader();
-  const answer = Promise.withResolvers<JsonValue>();
-  const socket = await Bun.connect({
-    unix: path,
-    socket: {
-      open(s: Bun.Socket): void {
-        peer.send(s);
-      },
-      drain(s: Bun.Socket): void {
-        peer.send(s);
-      },
-      data(_s: Bun.Socket, bytes: Uint8Array): void {
-        try {
-          const reply = reader.read(bytes);
-          if (reply !== undefined) {
-            answer.resolve(reply);
-          }
-        } catch (error) {
-          answer.reject(error);
-        }
-      },
-      // A peer can finish its write half before the socket closes. No reply can follow EOF.
-      end(): void {
-        answer.reject(hungUp(sent));
-      },
-      close(): void {
-        answer.reject(hungUp(sent));
-      },
-      error(_s: Bun.Socket, error: Error): void {
-        answer.reject(error);
-      },
-    },
-  }).catch((error: unknown): never => {
-    if (
-      error instanceof Error &&
-      "code" in error &&
-      (error.code === "ENOENT" || error.code === "ECONNREFUSED")
-    ) {
-      throw new Error(`Cannot connect to ${path}; start seatd at the same root`);
-    }
-    throw error;
-  });
-  const timer = setTimeout(() => answer.reject(new Error("workflow request deadline")), CLIENT_DEADLINE);
-  try {
-    return await answer.promise;
-  } finally {
-    clearTimeout(timer);
-    socket.terminate();
-  }
+  return exchangeProgramFrame(path, request, { timeoutMs: CLIENT_DEADLINE }, "dedicated");
 }
 
 export type { Respond };

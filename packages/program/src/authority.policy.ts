@@ -1,9 +1,9 @@
 import { isControlKind } from "@seatd/protocol/pipe-actions";
-import type { CheckObjective, Contract, Effect, Policy, Route, Source } from "./program.types.ts";
+import type { CheckObjective, Contract, Effect, Fields, Policy, Route, Source } from "./program.types.ts";
 import { isProofEvent } from "./proof-events.policy.ts";
 import { named } from "./requirements.policy.ts";
 import { isRecord, json, positive } from "./schema.policy.ts";
-import { sameShape } from "./schema-match.policy.ts";
+import { matchesShape, sameShape } from "./schema-match.policy.ts";
 
 const maximum = 64;
 const policyFields = new Set([
@@ -139,9 +139,8 @@ function redirectable(goal: CheckObjective, action: string): Effect {
   return effect;
 }
 
-function pinRoute(goal: CheckObjective, route: Route): Route {
+function validateRoute(goal: CheckObjective, route: Route): void {
   const { action } = route;
-  const redirect = route.redirect ?? route.intercept;
   const forbid: unknown = route.forbid;
   const declared =
     action === goal.action ||
@@ -151,22 +150,34 @@ function pinRoute(goal: CheckObjective, route: Route): Route {
     !(declared && named(action)) ||
     isControlKind(action) ||
     !isRecord(route) ||
-    Object.keys(route).some((key) => !["action", "redirect", "intercept", "forbid"].includes(key)) ||
+    Object.keys(route).some(
+      (key) => !["action", "redirect", "intercept", "forbid", "refusal"].includes(key),
+    ) ||
     (route.redirect !== undefined && route.intercept !== undefined) ||
     (forbid !== undefined && forbid !== true)
   ) {
     throw new Error("Invalid or undeclared action route");
   }
+}
+
+function pinRoute(goal: CheckObjective, route: Route): Route {
+  validateRoute(goal, route);
+  const { action, refusal, forbid } = route;
+  const redirect = route.redirect ?? route.intercept;
+  if (refusal !== undefined && (!named(refusal) || forbid !== true)) {
+    throw new Error(`${action}: refusal requires a named event and forbid`);
+  }
+  const reply = refusal !== undefined && { refusal };
   if (redirect === undefined) {
     if (forbid !== true) {
       throw new Error("Expected a redirect or prohibition");
     }
-    return { action, forbid };
+    return { action, forbid, ...reply };
   }
   if (!compatible(redirectable(goal, action), redirectable(goal, redirect))) {
     throw new Error("Incompatible redirect input or outcomes");
   }
-  return { action, redirect, ...(forbid === true && { forbid: true as const }) };
+  return { action, redirect, ...(forbid === true && { forbid: true as const }), ...reply };
 }
 
 /** Follow the full chain even behind a veto so a dormant cycle cannot be admitted. */
@@ -196,13 +207,69 @@ function routeAction(objective: CheckObjective, action: string): string | undefi
   throw new Error("Cyclic action redirect");
 }
 
+function refusalEvent(objective: CheckObjective, proposed: string): string | undefined {
+  const routes = objective.routes ?? [];
+  const events = new Set<string>();
+  let current: string | undefined = proposed;
+  const visited = new Set<string>();
+  while (current !== undefined && !visited.has(current)) {
+    const action: string = current;
+    visited.add(action);
+    const matches: Route[] = routes.filter((route) => route.action === action);
+    for (const route of matches) {
+      if (route.forbid && route.refusal !== undefined) {
+        events.add(route.refusal);
+      }
+    }
+    const redirect: Route | undefined = matches.find(
+      (route) => route.redirect !== undefined || route.intercept !== undefined,
+    );
+    current = redirect?.redirect ?? redirect?.intercept;
+  }
+  if (events.size > 1) {
+    throw new Error(`${proposed}: ambiguous contracted refusal`);
+  }
+  const [event] = events;
+  return event;
+}
+
+/** The veto has no application receipt. Only project declared, host-known fields. */
+function refusalFor(
+  objective: CheckObjective,
+  proposed: string,
+): { event: string; payload: Fields } | undefined {
+  const event = refusalEvent(objective, proposed);
+  if (event === undefined) {
+    return;
+  }
+  const { contract } = objective;
+  const shape = contract?.effects[proposed]?.outcomes[event];
+  if (
+    !(contract && shape) ||
+    isProofEvent(contract, event) ||
+    contract.requiredReceipts?.some((receipt) => receipt.action === proposed && receipt.outcome === event) ||
+    objective.duties?.some((duty) => duty.action === proposed) ||
+    objective.extension?.ports.some((port) => port.id === proposed)
+  ) {
+    throw new Error(`${proposed}: invalid contracted refusal ${event}`);
+  }
+  const available = { action: proposed, reason: "forbidden", status: "refused" };
+  const payload = Object.fromEntries(Object.entries(available).filter(([key]) => Object.hasOwn(shape, key)));
+  if (!matchesShape(shape, payload, contract.schemas)) {
+    throw new Error(`${proposed}: unsupported refusal payload ${event}`);
+  }
+  return { event, payload };
+}
+
 function routesFor(goal: CheckObjective, routes: readonly Route[]): Route[] {
   if (!Array.isArray(routes) || routes.length > maximum || !json(routes, new Set())) {
     throw new Error("Expected bounded action routes");
   }
   const pinned = routes.map((route: Route) => pinRoute(goal, route));
   for (const { action } of pinned) {
-    routeAction({ ...goal, routes: pinned }, action);
+    const objective = { ...goal, routes: pinned };
+    routeAction(objective, action);
+    refusalFor(objective, action);
   }
   return pinned.toSorted((a, b) => {
     const left = JSON.stringify(a);
@@ -227,4 +294,4 @@ function authorContract(contract: Contract, routes: readonly Route[]): Contract 
   return { ...contract, effects: Object.fromEntries(entries) };
 }
 
-export { authorContract, governed, policyFor, routeAction, routesFor };
+export { authorContract, governed, policyFor, refusalFor, routeAction, routesFor };

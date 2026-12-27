@@ -1,3 +1,4 @@
+import { aggregateBudget } from "./cluster-budget.policy.ts";
 import type {
   AttachIntent,
   CheckObjective,
@@ -10,8 +11,6 @@ import type {
 import { possibleFromIntent } from "./program-checks.policy.ts";
 import { exitsByEvent, firstActions, requireInitialEvidence, terminalProofs } from "./startup.policy.ts";
 
-const defaultTimeoutMs = 60_000;
-const defaultLimit = 64;
 /** Finalizer receipts are consumed by settlement, never by ordinary subscriptions. */
 function operationalEffects(source: Source): Contract["effects"] {
   const cleanups = new Set<string>();
@@ -47,7 +46,7 @@ function objectiveContract(source: Source): { action: string; contract: Contract
     action,
     contract: {
       scope: source.name,
-      limit: source.limit ?? clusters?.[0]?.budget.maxActions ?? defaultLimit,
+      limit: source.limit ?? aggregateBudget(clusters).maxActions,
       effects,
       ...(source.requiredReceipts && { requiredReceipts: source.requiredReceipts }),
       ...(source.members && { members: source.members }),
@@ -76,7 +75,7 @@ function deriveObjective(source: Source): CheckObjective {
   } = source;
   return {
     ...objectiveContract(source),
-    timeoutMs: source.timeoutMs ?? clusters?.[0]?.budget.timeoutMs ?? defaultTimeoutMs,
+    timeoutMs: source.timeoutMs ?? aggregateBudget(clusters).timeoutMs,
     mode: mode ?? "autonomous",
     ...(caps && { caps }),
     ...(clusters && { clusters }),
@@ -84,6 +83,7 @@ function deriveObjective(source: Source): CheckObjective {
     ...(scopes && { scopes }),
     ...(endpoint && { endpoint }),
     ...(policy && { policy }),
+    ...(source.routes && { routes: source.routes }),
     ...(resources && { resources }),
     ...(realmPolicy && { realmPolicy }),
     ...(extension && { extension }),
@@ -207,4 +207,28 @@ function checkDelegation(goal: CheckObjective): void {
   }
 }
 
-export { checkAttachmentPorts, checkDelegation, checkMode, checkStartup, deriveObjective, requireSubset };
+function checkStartIntent(start: Controller["intent"] | undefined, action: string): void {
+  if (start === undefined) {
+    throw new Error("Unexpected initial action");
+  }
+  const isAllowed =
+    (start.kind === "request" && start.action === action) ||
+    start.kind === "emit" ||
+    start.kind === "match" ||
+    start.kind === "choose" ||
+    start.kind === "awakeable" ||
+    (start.kind === "attach" && start.port === action);
+  if (!isAllowed) {
+    throw new Error("Unexpected initial action");
+  }
+}
+
+export {
+  checkAttachmentPorts,
+  checkDelegation,
+  checkMode,
+  checkStartIntent,
+  checkStartup,
+  deriveObjective,
+  requireSubset,
+};

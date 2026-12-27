@@ -1,11 +1,25 @@
 import { expr } from "@seatd/program/expr";
 import { type Fields, type Port, port, type Reducer } from "@seatd/program/program";
 import { activeBindings, bindRule, type Rule } from "./binding.ts";
-import { countStep, fence, guard, type Operation, onFailure, outcome, request } from "./episode-rules.ts";
+import {
+  addReducers,
+  countStep,
+  currentObservation,
+  defaultRules,
+  type EpisodePorts,
+  type EpisodeState,
+  fence,
+  guard,
+  type Operation,
+  onFailure,
+  outcome,
+  request,
+  terminalFence,
+  type WorldEpisode,
+} from "./episode-rules.ts";
 import {
   type Budget,
   budget,
-  type Common,
   cleanup,
   type Exercise,
   type ExerciseConfig,
@@ -15,15 +29,6 @@ import {
 } from "./exercise.ts";
 import { project } from "./grading.ts";
 
-interface WorldEpisode extends Common {
-  readonly limits: Limits;
-  readonly mode?: "interactive" | "native";
-  readonly rules?: readonly (Rule | Reducer)[];
-  readonly input?: Port;
-  readonly result?: Port;
-  readonly initial?: Fields;
-}
-
 interface ParticipantEpisode extends ExerciseConfig {
   readonly limits: Limits;
   readonly mode?: never;
@@ -32,60 +37,9 @@ interface ParticipantEpisode extends ExerciseConfig {
 
 type EpisodeConfig = WorldEpisode | ParticipantEpisode;
 
-interface EpisodePorts {
-  readonly input: Port;
-  readonly result: Port;
-  readonly incomplete: Port;
-  readonly reset: Operation;
-  readonly apply: Operation;
-  readonly allowed: ReadonlyMap<string, string>;
-  readonly rules: Rule[];
-  readonly reducers: Reducer[];
-}
-
-interface EpisodeState {
-  epoch: string;
-  revision: string;
-  turns: string;
-  ready: Port;
-  advanced: Port;
-}
-
 interface Controls {
   actions: Rule[];
   initial: Fields;
-}
-
-function defaultRules(name: string, config: WorldEpisode, ports: EpisodePorts, state: EpisodeState): void {
-  const { world } = config;
-  const { input, result, reset, apply, rules } = ports;
-  const { ready, advanced } = state;
-  const starting = rules.find((rule) => rule.when === input.name);
-  if (starting && !(starting.intent.kind === "request" && starting.intent.action === `${world.id}.reset`)) {
-    throw new Error("An interactive episode must start with a trusted reset");
-  }
-  if (!starting) {
-    rules.push(request(name, input, world.id, { key: "reset", shape: reset.input }));
-  }
-  if ((config.rules?.length ?? 0) === 0) {
-    rules.push(request(name, ready, world.id, { key: "apply", shape: apply.input }));
-    const next = request(name, advanced, world.id, { key: "apply", shape: apply.input });
-    rules.push({
-      ...next,
-      emits: [result.name],
-      ports: { [result.name]: result.schema },
-      intent: {
-        kind: "match",
-        branches: [
-          {
-            guard: expr.eq(expr.event("terminal"), expr.lit(true)),
-            intent: { kind: "emit", port: result.name, payload: project(result.schema) },
-          },
-          { intent: next.intent },
-        ],
-      },
-    });
-  }
 }
 
 function guardedActions(
@@ -96,7 +50,7 @@ function guardedActions(
 ): Rule[] {
   const { world, limits } = config;
   const { input, incomplete, rules } = ports;
-  const { epoch, turns, revision, ready, advanced } = state;
+  const { epoch, turns, ready, advanced, valid } = state;
   const fresh = expr.and(
     expr.gt(expr.len(expr.event("epoch")), expr.lit(0)),
     expr.gt(expr.len(expr.event("observationVersion")), expr.lit(0)),
@@ -104,32 +58,42 @@ function guardedActions(
   const stepValid = expr.and(fresh, expr.eq(expr.state(epoch), expr.event("epoch")));
   const loop = `${name}.observe`;
   const repeats = rules.some((rule) => rule.emits?.includes(ready.name));
+  const remaining = expr.lt(expr.state(turns), expr.lit(limits.turns));
+  const current = currentObservation(state, stepValid, remaining);
   const actions = rules.map((rule) => {
-    if (rule.when !== input.name && countStep(rule.intent, `${world.id}.reset`)) {
+    const resets = countStep(rule.intent, `${world.id}.reset`);
+    const applies = countStep(rule.intent, `${world.id}.apply`);
+    if (rule.when === input.name) {
+      return guard(rule, expr.eq(expr.state(epoch), expr.lit("")), incomplete, "Repeated reset");
+    }
+    if (resets) {
       throw new Error("Reset must open a fresh episode");
     }
     if (rule.when === ready.name) {
-      const reset = guard(rule, fresh, incomplete, "Unverified reset");
-      if (Object.hasOwn(ready.schema, "goalAlreadyMet")) {
-        return guard(
-          reset,
-          expr.eq(expr.event("goalAlreadyMet"), expr.lit(false)),
-          incomplete,
-          "Ineligible baseline",
-        );
-      }
-      return reset;
+      const reset = guard(rule, expr.and(fresh, expr.state(valid)), incomplete, "Unverified reset");
+      return guard(
+        reset,
+        expr.eq(expr.event("goalAlreadyMet"), expr.lit(false)),
+        incomplete,
+        "Ineligible baseline",
+      );
     }
     if (rule.when === advanced.name) {
       const within = expr.or(
-        expr.eq(expr.event("terminal"), expr.lit(true)),
-        expr.lt(expr.state(turns), expr.lit(limits.turns)),
+        remaining,
+        expr.and(
+          expr.eq(expr.event("terminal"), expr.lit(true)),
+          expr.lte(expr.state(turns), expr.lit(limits.turns)),
+        ),
       );
-      const bounded = guard(rule, within, incomplete, "truncated");
-      return guard(bounded, stepValid, incomplete, "Stale world epoch");
+      let step = rule;
+      if (applies) {
+        step = terminalFence(rule, `${world.id}.apply`, incomplete);
+      }
+      const bounded = guard(step, within, incomplete, "truncated");
+      return guard(bounded, expr.and(stepValid, expr.state(valid)), incomplete, "Stale observation");
     }
-    if (countStep(rule.intent, `${world.id}.apply`)) {
-      const current = expr.and(stepValid, expr.eq(expr.state(revision), expr.event("observationVersion")));
+    if (applies) {
       return guard(rule, current, incomplete, "Stale observation");
     }
     return rule;
@@ -139,7 +103,6 @@ function guardedActions(
     if (!choose) {
       throw new Error("Missing observation handler");
     }
-    const current = expr.and(stepValid, expr.eq(expr.state(revision), expr.event("observationVersion")));
     actions.push(guard({ ...choose, id: loop, when: loop }, current, incomplete, "Stale observation"));
   }
   return actions;
@@ -153,30 +116,38 @@ function interactive(name: string, config: WorldEpisode, ports: EpisodePorts): C
   if (advanced.schema.terminal !== "boolean") {
     throw new Error("An applied step must report natural termination");
   }
+  if (ready.schema.goalAlreadyMet !== "boolean") {
+    throw new Error("Reset must attest goalAlreadyMet");
+  }
   fence(ready.schema);
   fence(apply.input);
   fence(advanced.schema);
   const epoch = `${name}.epoch`;
   const revision = `${name}.revision`;
+  const revisions = `${name}.revisions`;
+  const pages = `${name}.pages`;
   const turns = `${name}.turns`;
-  const state: EpisodeState = { epoch, revision, turns, ready, advanced };
+  const valid = `${name}.valid`;
+  const ended = `${name}.ended`;
+  const state: EpisodeState = { epoch, revision, revisions, pages, turns, ready, advanced, valid, ended };
+  const initial = {
+    [epoch]: "",
+    [revision]: "",
+    [revisions]: [],
+    [pages]: [],
+    [turns]: 0,
+    [valid]: false,
+    [ended]: false,
+  };
+  for (const reducer of reducers) {
+    if (Object.keys({ ...reducer.patch, ...reducer.compute }).some((key) => Object.hasOwn(initial, key))) {
+      throw new Error("Episode fence state belongs to the world");
+    }
+  }
   defaultRules(name, config, ports, state);
   const actions = guardedActions(name, config, ports, state);
   const loop = `${name}.observe`;
-  reducers.push(
-    {
-      id: `${name}.baseline`,
-      when: ready.name,
-      patch: { [epoch]: "epoch", [revision]: "observationVersion" },
-      compute: { [turns]: expr.lit(0) },
-    },
-    {
-      id: `${name}.advance`,
-      when: advanced.name,
-      patch: { [revision]: "observationVersion" },
-      compute: { [turns]: expr.add(expr.state(turns), expr.lit(1)) },
-    },
-  );
+  addReducers(name, state, reducers);
   const fenced = actions.map((rule) => {
     const scoped = bindRule(rule, {
       allowed: ports.allowed,
@@ -184,6 +155,7 @@ function interactive(name: string, config: WorldEpisode, ports: EpisodePorts): C
       routes: [],
       sealed: new Set(),
       fence: {
+        advanced: advanced.name,
         action: `${world.id}.apply`,
         epoch: expr.state(epoch),
         observationVersion: expr.state(revision),
@@ -191,7 +163,7 @@ function interactive(name: string, config: WorldEpisode, ports: EpisodePorts): C
     });
     return { ...scoped, when: rule.when };
   });
-  return { actions: fenced, initial: { [epoch]: "", [revision]: "", [turns]: 0 } };
+  return { actions: fenced, initial };
 }
 
 function selectMode(config: WorldEpisode): { start: Operation; input: Port; result: Port } {

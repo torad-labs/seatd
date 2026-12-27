@@ -86,14 +86,14 @@ function databaseRefusal(input: {
     return {
       code: "DATABASE_UNKNOWN",
       reason: `${activeWorkflows.path} could not be read (${activeWorkflows.unreadableReason}), so active legacy workflows cannot be ruled out before upgrading to seatd ${version}`,
-      hint: "inspect permissions or locks on workflows.sqlite, snapshot with `seatd workflow drain-copy`, start the upgraded daemon on a fresh root, or pass `--abandon-legacy-workflows` to upgrade anyway (any active legacy v1 runs will not resume in place)",
+      hint: "inspect permissions or locks on workflows.sqlite, copy a drained store with `seatd workflow drain-copy SOURCE_ROOT --program-root PRIVATE_EMPTY_ROOT`, start the upgraded daemon on a fresh root, or pass `--abandon-legacy-workflows` to upgrade anyway (any active legacy v1 runs will not resume in place)",
     };
   }
   if (!shouldAbandon && activeWorkflows !== undefined && activeWorkflows.runs.length > 0) {
     return {
       code: "DATABASE_UNKNOWN",
       reason: `${activeWorkflows.path} has active legacy workflows (${activeWorkflows.runs.join(", ")}) that cannot resume after upgrading to seatd ${version}`,
-      hint: "drain the running workflows before upgrading, take a snapshot with `seatd workflow drain-copy`, start the upgraded daemon on a fresh root, or pass `--abandon-legacy-workflows` to upgrade anyway (those legacy v1 runs will not resume in place)",
+      hint: "drain the running workflows before upgrading, copy the drained store with `seatd workflow drain-copy SOURCE_ROOT --program-root PRIVATE_EMPTY_ROOT`, start the upgraded daemon on a fresh root, or pass `--abandon-legacy-workflows` to upgrade anyway (those legacy v1 runs will not resume in place)",
     };
   }
   const opens = input.schema;
