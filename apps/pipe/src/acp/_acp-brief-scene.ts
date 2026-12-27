@@ -18,15 +18,16 @@ const APPEND_PROMPT =
   "Desktop appended law kappa-93: a session you start wakes you with a note when it ends a turn.";
 const SESSION_INSTRUCTIONS = `Sessions report back.\n${"More on how notes arrive. ".repeat(LONG_REPEATS)}End of ccd_session instructions.`;
 const START_DESCRIPTION = `Start a session.\n\n${"On initiation, context and model. ".repeat(LONG_REPEATS)}Pass \`model\` as an id.`;
+// The brief orders object keys recursively. The server's required and enum arrays stay in order.
 const START_SCHEMA: JsonRecord = {
-  type: "object",
   additionalProperties: false,
-  required: ["title", "initiation"],
   properties: {
-    title: { type: "string", description: "Under 60 chars." },
-    initiation: { type: "string", enum: ["offer", "user_asked", "own_initiative"] },
-    model: { type: "string", description: "A model id exactly as listed." },
+    initiation: { enum: ["offer", "user_asked", "own_initiative"], type: "string" },
+    model: { description: "A model id exactly as listed.", type: "string" },
+    title: { description: "Under 60 chars.", type: "string" },
   },
+  required: ["title", "initiation"],
+  type: "object",
 };
 const MANIFESTS = wireObject([
   [
