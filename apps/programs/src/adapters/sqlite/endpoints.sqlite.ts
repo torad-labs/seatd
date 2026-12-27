@@ -32,6 +32,9 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
     this.broker = new Broker(store.db);
     this.db.run(SCHEMA);
     ensureWorkspaceLocksSchema(this.db);
+    if (!this.db.query("SELECT 1 FROM pragma_table_info('service_tickets') WHERE name='capacity'").get()) {
+      this.db.run("ALTER TABLE service_tickets ADD COLUMN capacity INTEGER");
+    }
   }
 
   read(run: string): Lifetime | undefined {
@@ -189,18 +192,19 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
   listServiceTickets(serviceId: string): ServiceTicketRecord[] {
     return this.db
       .query<ServiceTicketRecord, [string]>(
-        `SELECT service_id AS serviceId, run, ticket_id AS ticketId, revision, state, seq
+        `SELECT service_id AS serviceId, run, ticket_id AS ticketId, revision, state, seq,capacity
          FROM service_tickets WHERE service_id=? ORDER BY seq ASC`,
       )
       .all(serviceId);
   }
 
   saveServiceTicket(record: ServiceTicketRecord): void {
+    const { serviceId, run, ticketId, revision, state, seq, capacity } = record;
     this.db.run(
-      `INSERT INTO service_tickets(service_id, run, ticket_id, revision, state, seq)
-       VALUES(?,?,?,?,?,?)
-       ON CONFLICT(service_id, run) DO UPDATE SET ticket_id=excluded.ticket_id, revision=excluded.revision, state=excluded.state, seq=excluded.seq`,
-      [record.serviceId, record.run, record.ticketId, record.revision, record.state, record.seq],
+      `INSERT INTO service_tickets(service_id, run, ticket_id, revision, state, seq,capacity)
+       VALUES(?,?,?,?,?,?,?)
+       ON CONFLICT(service_id, run) DO UPDATE SET ticket_id=excluded.ticket_id, revision=excluded.revision, state=excluded.state, seq=excluded.seq,capacity=excluded.capacity`,
+      [serviceId, run, ticketId, revision, state, seq, capacity],
     );
   }
 
@@ -271,16 +275,16 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
         }
         const captured = captureStreamObservations(run, { observations, journal, subject, at });
         ({ stored } = captured);
-        if (cursorUpdate !== undefined && (observations.length === 0 || stored > 0)) {
+        if (cursorUpdate !== undefined && (observations.length === 0 || captured.acknowledged > 0)) {
           let nextCursor = cursorUpdate.cursor;
-          if (stored > 0 && stored < observations.length && captured.lastStoredCursor !== undefined) {
+          if (captured.acknowledged < observations.length && captured.lastStoredCursor !== undefined) {
             nextCursor = captured.lastStoredCursor;
           }
           writeCursor(this.db, {
             ...cursorUpdate,
             cursor: nextCursor,
             ...(cursorUpdate.channelReadIds && {
-              channelReadIds: cursorUpdate.channelReadIds.slice(0, stored),
+              channelReadIds: cursorUpdate.channelReadIds.slice(0, captured.acknowledged),
             }),
           });
         }

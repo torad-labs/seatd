@@ -8,7 +8,7 @@ import { clustersForAction, verifyReactions } from "./reactions.policy.ts";
 const parsed = "Parsed";
 const saved = "Saved";
 const siblingActions = 4;
-const siblingTimeoutMs = 500;
+const siblingTimeoutMs = 400;
 const pipelineTimeoutMs = 300;
 
 function stages(): { read: Unit; write: Unit } {
@@ -100,4 +100,68 @@ test("cyclic membership and a forged child reference fail before issuing work", 
   expect(() =>
     compile("program", { ...source, clusters: [{ ...read.spec, children: ["read"] }, write.spec] }),
   ).toThrow("Cyclic nested clusters");
+});
+
+test("sibling rules borrow one service without consuming each other's action budgets", () => {
+  const longestWallMs = 200;
+  const service = cap.service("render", {
+    access: "shared",
+    revision: "v1",
+    capacity: 1,
+    queue: 1,
+    io: "jsonl",
+    cmd: ["render"],
+    actions: {
+      load: { input: {}, outcomes: { [parsed]: {} } },
+      store: { input: {}, outcomes: { [saved]: {} } },
+    },
+  });
+  const shared = service.client("shared", { use: ["load", "store"] });
+  const first = cluster("first", {
+    seats: {},
+    clients: { shared },
+    budget: { maxActions: 1, maxWallMs: longestWallMs },
+    rules: [on({ id: "begin", when: "program.started" }, ({ request }) => request("shared.load", {}))],
+  });
+  const second = cluster("second", {
+    seats: {},
+    clients: { shared },
+    budget: { maxActions: 1, maxWallMs: 100 },
+    rules: [
+      on({ id: "publish", when: parsed }, ({ request }) => request("shared.store", {})),
+      on({ id: "finish", when: saved }, ({ stop }) => stop("success")),
+    ],
+  });
+  const parent = cluster("parent", {
+    seats: {},
+    clusters: [first, second],
+    budget: { maxActions: 2, maxWallMs: 200 },
+    rules: [],
+  });
+  const plan = compile("program", parent);
+  expect(clustersForAction(plan, "shared.load", "begin").map((unit) => unit.name)).toEqual([
+    "first",
+    "parent",
+  ]);
+  expect(clustersForAction(plan, "shared.store", "publish").map((unit) => unit.name)).toEqual([
+    "parent",
+    "second",
+  ]);
+  const siblings = compile("program", program({ name: "sibling", clusters: [second, first], rules: [] }));
+  expect(siblings.objective.timeoutMs).toBe(longestWallMs);
+});
+
+test("a separately reserved settlement duty is not another member work request", () => {
+  const { read } = stages();
+  const source = program({
+    name: "close",
+    clusters: [read],
+    rules: [on({ id: "done", when: parsed }, ({ stop }) => stop("success"))],
+  });
+  const objective = compile("objective", source);
+  const duty = { id: "release", action: "parser.run", after: [] };
+  const plan = compile("program", source, { ...objective, duties: [duty] });
+  expect(plan.objective.contract?.limit).toBe(1);
+  expect(clustersForAction(plan, duty.action, duty.id)).toEqual([]);
+  expect(clustersForAction(plan, duty.action, "read").map((unit) => unit.name)).toEqual(["read"]);
 });

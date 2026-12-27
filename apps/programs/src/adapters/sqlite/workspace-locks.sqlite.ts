@@ -34,7 +34,7 @@ function checkLockRow(
   const target = existing.workspacePath || input.environmentId;
   if (existing.state === "quarantined") {
     throw new Error(
-      `Exclusive workspace ${target} is quarantined; reset it with action "resetWorkspace" (or ProgramClient.resetWorkspace) after verifying cleanup`,
+      `Exclusive workspace ${target} is quarantined; reset it with seatd reset-workspace ABSOLUTE_PATH (or ProgramClient.resetWorkspace) after verifying cleanup`,
     );
   }
   if (existing.run !== input.run) {

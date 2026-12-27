@@ -25,10 +25,11 @@ const verified: Port = port("Verified", {
 const missing: Port = port("Missing", { reason: "string" });
 const inspect: Effect = { input: input.schema, outcomes: { report: result.schema } };
 const production: Binding<{ inspect: Effect }> = cap.program("production", {
+  io: "jsonl",
   cmd: ["real-command"],
   actions: { inspect },
 });
-const fixture = cap.program("fixture", { cmd: ["isolated"], actions: { inspect } });
+const fixture = cap.program("fixture", { io: "jsonl", cmd: ["isolated"], actions: { inspect } });
 const examiner = cap.program("judge", {
   cmd: ["check"],
   actions: {
@@ -72,7 +73,12 @@ const config: ExerciseConfig = {
   labels,
 };
 
-function nextState(trial: ReturnType<typeof episode>, prior: Fields, when: string, event: Fields): Fields {
+function nextState(
+  trial: Pick<ReturnType<typeof episode>, "rules">,
+  prior: Fields,
+  when: string,
+  event: Fields,
+): Fields {
   const state = { ...prior };
   for (const rule of trial.rules) {
     if (rule.when === when && "patch" in rule) {
@@ -92,7 +98,7 @@ function nextState(trial: ReturnType<typeof episode>, prior: Fields, when: strin
 }
 
 function transition(
-  trial: ReturnType<typeof episode>,
+  trial: Pick<ReturnType<typeof episode>, "rules">,
   prior: Fields,
   when: string,
   event: Fields,
@@ -110,4 +116,32 @@ function transition(
   throw new Error("No transition");
 }
 
-export { config, input, inspect, labels, production, result, review, transition, verified };
+// Only the expanded data crosses from the authoring process to the host.
+function authored<T>(
+  kind: "episode" | "exercise" | "lesson" | "prepare" | "view",
+  name: string,
+  options: unknown,
+): T {
+  const author = Bun.spawnSync({
+    cmd: [
+      process.execPath,
+      "-e",
+      `import { exercise, episode, lesson, prepare, view, capture, labels } from "@seatd/gym";
+      const { kind, name, config } = await Bun.stdin.json();
+      const create = { exercise, episode, lesson, prepare, view }[kind];
+      if (kind === "view") {
+        config.capture = capture(["decisions", "receipts"]);
+        config.rules = labels(config.rules);
+      }
+      console.log(JSON.stringify(create(name, config)));`,
+    ],
+    cwd: import.meta.dir,
+    stdin: new TextEncoder().encode(JSON.stringify({ kind, name, config: options })),
+  });
+  if (!author.success) {
+    throw new Error(author.stderr.toString());
+  }
+  return JSON.parse(author.stdout.toString());
+}
+
+export { authored, config, input, inspect, labels, production, result, review, transition, verified };

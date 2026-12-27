@@ -263,9 +263,9 @@ function clusterChecker(
       }
       return undefined;
     },
-    async lookup(request: Request): Promise<Receipt | undefined> {
+    async lookup(request: Request, mode?: "recorded"): Promise<Receipt | undefined> {
       const { checker, binding } = await resolveDriver(request);
-      const reply = await checker.lookup({ ...request, binding });
+      const reply = await checker.lookup({ ...request, binding }, mode);
       if (reply !== undefined) {
         return projectContractReceipt(row, request, reply);
       }

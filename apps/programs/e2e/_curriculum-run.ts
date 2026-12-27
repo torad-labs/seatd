@@ -175,13 +175,22 @@ async function runCourse(options: Run): Promise<Result> {
   await using transport = new AsyncDisposableStack();
   const interruption = serveCourse(transport, socket, providers, options.interrupt);
   const plan = await campaign(home, { socket, shouldReverse: options.reverse });
-  const pending = wire(daemon, { action: "run", id, plan, objective: plan.objective, subject: "initial" });
+  const request = { action: "run", id, plan, objective: plan.objective, subject: "initial" };
+  const pending = wire(daemon, request);
   if (interruption) {
     await interruption.interrupt(store, id, pending, async () => {
       await daemon.kill();
       daemon = await bootPlainDaemon(place, settings);
       return daemon;
     });
+    const journal = reactions(store);
+    const prior = journal.history(id);
+    const duplicate = await wire<{ cut: Cut }>(daemon, request);
+    if (
+      !(Bun.deepEquals(duplicate.cut, journal.read(id).cut) && Bun.deepEquals(prior, journal.history(id)))
+    ) {
+      throw new Error("Repeated admission changed the recovered parent");
+    }
   } else {
     await pending;
   }

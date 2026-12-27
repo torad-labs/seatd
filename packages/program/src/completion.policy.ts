@@ -67,6 +67,46 @@ function shortestGap(
   }
 }
 
+/** Attribute the counterexample to the edge that left the receipt-producing subgraph. */
+function bypassRule(
+  bank: RouteBank,
+  spec: Contract,
+  receipt: Receipt,
+  trace: readonly string[],
+): string | undefined {
+  const producers = new Set<string>();
+  const incoming = new Map<string, Set<string>>();
+  for (const rule of Object.values(bank.controllers)) {
+    for (const exit of possibleFromIntent(rule.intent, bank.reducers[rule.when], rule.id)) {
+      if (exit.kind === "request" && exit.action === receipt.action) {
+        producers.add(rule.when);
+      }
+      for (const event of destinations([exit], spec)) {
+        const prior = incoming.get(event) ?? new Set<string>();
+        prior.add(rule.when);
+        incoming.set(event, prior);
+      }
+    }
+  }
+  const event = lastProducer(producers, incoming, trace);
+  if (event !== undefined) {
+    return bank.controllers[event]?.id;
+  }
+}
+
+function lastProducer(
+  producers: Set<string>,
+  incoming: ReadonlyMap<string, Set<string>>,
+  trace: readonly string[],
+): string | undefined {
+  for (const event of producers) {
+    for (const prior of incoming.get(event) ?? []) {
+      producers.add(prior);
+    }
+  }
+  return trace.findLast((event) => producers.has(event)) ?? trace[0];
+}
+
 /** Remove one trusted receipt edge at a time. Any remaining path to success is a counterexample. */
 function checkCompletion(bank: RouteBank, spec: Contract, scopes: readonly ScopeSpec[]): void {
   if (!spec.requiredReceipts) {
@@ -76,7 +116,10 @@ function checkCompletion(bank: RouteBank, spec: Contract, scopes: readonly Scope
   for (const receipt of spec.requiredReceipts) {
     const path = shortestGap(bank, spec, receipt, roots);
     if (path) {
-      throw new Error(`MISSING_RECEIPT: ${path.join(" → ")} requires ${receipt.action} → ${receipt.outcome}`);
+      const diagnostic = new Error(
+        `MISSING_RECEIPT: ${path.join(" → ")} requires ${receipt.action} → ${receipt.outcome}`,
+      );
+      throw Object.assign(diagnostic, { ruleId: bypassRule(bank, spec, receipt, path) });
     }
   }
 }

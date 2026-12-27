@@ -5,6 +5,7 @@ export async function authorSources(): Promise<Record<string, string>> {
     "program-data.types.ts",
     "capability-data.types.ts",
     "bindings.ts",
+    "native-outcomes.policy.ts",
     "signal-profile.policy.ts",
     "stdio.policy.ts",
     "authoring.ts",

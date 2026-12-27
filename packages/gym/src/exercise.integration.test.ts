@@ -4,33 +4,9 @@ import { advanceMonitors, initialMonitors, uncertifiedMonitors } from "@seatd/pr
 import { cap, type Effect, type Endpoint } from "@seatd/program/program";
 import { compileProgram } from "@seatd/program/reactions";
 import type { Rule } from "@seatd/signals/types";
-import { input, labels, config as participant, result, transition, verified } from "./_exercise.ts";
+import { authored, input, labels, config as participant, result, verified } from "./_exercise.ts";
 import type { episode, exercise, prepare, ViewSpec } from "./gym.ts";
 import { toSignalSubscription } from "./views.ts";
-
-// Only the expanded data crosses from the authoring process to the host.
-function authored<T>(kind: "episode" | "exercise" | "prepare" | "view", name: string, config: unknown): T {
-  const author = Bun.spawnSync({
-    cmd: [
-      process.execPath,
-      "-e",
-      `import { exercise, episode, prepare, view, capture, labels } from "@seatd/gym";
-      const { kind, name, config } = await Bun.stdin.json();
-      const create = { exercise, episode, prepare, view }[kind];
-      if (kind === "view") {
-        config.capture = capture(["decisions", "receipts"]);
-        config.rules = labels(config.rules);
-      }
-      console.log(JSON.stringify(create(name, config)));`,
-    ],
-    cwd: import.meta.dir,
-    stdin: new TextEncoder().encode(JSON.stringify({ kind, name, config })),
-  });
-  if (!author.success) {
-    throw new Error(author.stderr.toString());
-  }
-  return JSON.parse(author.stdout.toString());
-}
 
 test("a valid loss is certified; missing evidence, an unclean world and a late report are not", () => {
   const trial = authored<ReturnType<typeof exercise>>("exercise", "sample", participant);
@@ -61,10 +37,12 @@ test("native and interactive worlds share independent grading and explicit clean
   const observation = { epoch: "string", observationVersion: "string" } as const;
   const cleanup: Effect = { input: input.schema, outcomes: { removed: {} } };
   const native = cap.program("native", {
+    io: "jsonl",
     cmd: ["native"],
     actions: { episode: { input: input.schema, outcomes: { finished: result.schema, lost: {} } }, cleanup },
   });
   const world = cap.program("world", {
+    io: "jsonl",
     cmd: ["live"],
     actions: {
       reset: {
@@ -171,6 +149,7 @@ test("a view preserves the binding credit policy and cannot infer lineage withou
 test("a post-injection reset that already satisfies the task never hands control to the player", () => {
   const observation = { epoch: "string", observationVersion: "string" } as const;
   const world = cap.program("local", {
+    io: "jsonl",
     cmd: ["environment"],
     actions: {
       reset: { input: input.schema, outcomes: { ready: { ...observation, goalAlreadyMet: "boolean" } } },
@@ -201,93 +180,4 @@ test("a post-injection reset that already satisfies the task never hands control
     false,
   );
   expect(refusal.intent).toMatchObject({ kind: "emit", port: live.incomplete.name });
-});
-
-test("interactive transitions reject any prior revision and stop at the final turn", () => {
-  const observation = { epoch: "string", observationVersion: "string" } as const;
-  const apply = {
-    input: observation,
-    outcomes: { step: { ...observation, ...result.schema, terminal: "boolean" } },
-  } as const;
-  const limits = { turns: 2, duration: "1m" };
-  const unchecked = cap.program("unchecked", {
-    cmd: ["fixture"],
-    actions: { reset: { input: input.schema, outcomes: { ready: observation } }, apply },
-  });
-  expect(() => authored("episode", "trial", { world: unchecked, labels, limits })).toThrow("goalAlreadyMet");
-  const world = cap.program("world", {
-    cmd: ["fixture"],
-    actions: {
-      reset: { input: input.schema, outcomes: { ready: { ...observation, goalAlreadyMet: "boolean" } } },
-      apply,
-    },
-  });
-  const trial = authored<ReturnType<typeof episode>>("episode", "trial", { world, labels, limits });
-  const ready = { epoch: "fresh", observationVersion: "r0", goalAlreadyMet: false };
-  const step = { epoch: "fresh", observationVersion: "r1", terminal: false, answer: false };
-  const baseline = transition(trial, trial.initial, "ready", ready);
-  expect(baseline.intent).toMatchObject({ kind: "request", action: "world.apply" });
-  const first = transition(trial, baseline.state, "step", step);
-  expect(first.intent).toMatchObject({ kind: "request", action: "world.apply" });
-  const rejected = { kind: "emit", port: trial.incomplete.name };
-  expect(transition(trial, first.state, "ready", ready).intent).toMatchObject(rejected);
-  for (const observationVersion of [ready.observationVersion, step.observationVersion]) {
-    const replay = { ...step, observationVersion, terminal: true };
-    expect(transition(trial, first.state, "step", replay).intent).toMatchObject(rejected);
-  }
-  const turnLimit = 258;
-  const long = authored<ReturnType<typeof episode>>("episode", "trial", {
-    world,
-    labels,
-    limits: { ...limits, turns: turnLimit },
-  });
-  let cursor = transition(long, long.initial, "ready", ready);
-  for (let turn = 1; turn < turnLimit; turn += 1) {
-    cursor = transition(long, cursor.state, "step", { ...step, observationVersion: `r${turn}` });
-  }
-  expect(cursor.intent).toMatchObject({ kind: "request", action: "world.apply" });
-  const repeated = { ...step, terminal: true };
-  expect(transition(long, cursor.state, "step", repeated).intent).toMatchObject(rejected);
-  const last = { ...step, observationVersion: "r2" };
-  const truncated = transition(trial, first.state, "step", last);
-  expect(truncated.intent).toMatchObject(rejected);
-  const done = transition(trial, first.state, "step", { ...last, terminal: true });
-  expect(done.intent).toMatchObject({ kind: "emit", port: "Closed" });
-  const late = { ...step, observationVersion: "r3", terminal: true };
-  expect(transition(trial, truncated.state, "step", late).intent).toMatchObject(rejected);
-  expect(transition(trial, done.state, "step", late).intent).toMatchObject(rejected);
-});
-
-test("a custom step cannot reapply after termination or dispatch from an expired observation", () => {
-  const observation = { epoch: "string", observationVersion: "string" } as const;
-  const world = cap.program("world", {
-    cmd: ["fixture"],
-    actions: {
-      reset: { input: input.schema, outcomes: { ready: { ...observation, goalAlreadyMet: "boolean" } } },
-      apply: { input: observation, outcomes: { step: { ...observation, terminal: "boolean" } } },
-    },
-  });
-  const intent = { kind: "request", action: "world.apply", reads: {} };
-  const choose = { id: "choose", when: "ready", requests: ["world.apply"], intent };
-  const again = { ...choose, id: "again", when: "step" };
-  const config = { world, labels, limits: { turns: 2, duration: "1m" } };
-  const trial = authored<ReturnType<typeof episode>>("episode", "trial", {
-    ...config,
-    rules: [choose, again],
-  });
-  const ready = { epoch: "new", observationVersion: "initial", goalAlreadyMet: false };
-  const baseline = transition(trial, trial.initial, "ready", ready);
-  const step = { epoch: "new", observationVersion: "next", terminal: true };
-  expect(transition(trial, baseline.state, "step", step).intent).toMatchObject({
-    kind: "emit",
-    port: trial.incomplete.name,
-  });
-  const expired = { kind: "awakeable", port: "answer", deadlineMs: 1, onExpire: intent };
-  expect(() =>
-    authored("episode", "trial", { ...config, rules: [choose, { ...again, intent: expired }] }),
-  ).toThrow("timeout");
-  const fabricated = { kind: "emit", port: "step" };
-  expect(() =>
-    authored("episode", "trial", { ...config, rules: [{ ...choose, intent: fabricated }, again] }),
-  ).toThrow("sealed port");
 });

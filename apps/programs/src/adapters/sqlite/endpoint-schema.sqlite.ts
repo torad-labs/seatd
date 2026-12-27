@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS service_tickets(
   service_id TEXT NOT NULL,
   run TEXT NOT NULL,
   ticket_id TEXT NOT NULL,
+  capacity INTEGER,
   revision TEXT NOT NULL,
   state TEXT NOT NULL,
   seq INTEGER NOT NULL,

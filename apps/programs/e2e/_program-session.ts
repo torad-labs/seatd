@@ -82,4 +82,4 @@ async function isolated(
   };
 }
 
-export { cli, invoke, isolated, LIMIT_MS, snapshot };
+export { CLI, cli, invoke, isolated, LIMIT_MS, snapshot };

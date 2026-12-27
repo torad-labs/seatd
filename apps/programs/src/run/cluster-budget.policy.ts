@@ -49,6 +49,10 @@ function budgeted(admission: Admission, proposal: RequestCut, step: Omit<Entry, 
     return cut;
   }
   const next = restoreWindow(cut);
+  if (cut.finish !== undefined) {
+    // Settlement owns a separate root reservation, not a controller action.
+    return next;
+  }
   const groups = clustersForAction(admission.plan, cut.request.action, cut.rule);
   if (groups.length === 0) {
     return next;
@@ -72,7 +76,12 @@ function resumeBudget(admission: Admission, cut: Cut, started: number, entries: 
   const clusterActions: Record<string, number> = {};
   for (const entry of entries) {
     const prior = entry.cut;
-    if (prior.phase === "committed" && prior.cause === entry.seq && prior.request) {
+    if (
+      prior.phase === "committed" &&
+      prior.finish === undefined &&
+      prior.cause === entry.seq &&
+      prior.request
+    ) {
       for (const { name } of clustersForAction(admission.plan, prior.request.action, prior.rule)) {
         clusterActions[name] = actionsUsed(clusterActions, name) + 1;
       }
@@ -80,6 +89,10 @@ function resumeBudget(admission: Admission, cut: Cut, started: number, entries: 
   }
   const restored = { ...cut, clusterStartedAt: started, clusterActions };
   if (!(cut.request && (cut.phase === "sent" || cut.phase === "committed"))) {
+    return restored;
+  }
+  if (cut.finish !== undefined) {
+    // Settlement owns a separate root reservation, not a controller action.
     return restored;
   }
   const groups = clustersForAction(admission.plan, cut.request.action, cut.rule);

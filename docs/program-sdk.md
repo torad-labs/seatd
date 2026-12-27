@@ -106,7 +106,7 @@ See [two Unix commands](../examples/programs/dispatch.ts), [the shared service](
 
 ### Budgets, retries and refusals
 
-A committed request counts once against each enclosing cluster. A nested cluster does not enlarge its parent’s budget. The earliest applicable deadline runs from admission, not from a retry. Reopening the journal preserves time and action charges. A duplicate keyed delivery with identical fields does not start a second operation. Reusing that identity with different fields is a conflict.
+A committed request counts once against each enclosing cluster. A nested cluster does not enlarge its parent’s budget. The earliest applicable deadline runs from admission, not from a retry. Reopening the journal preserves time and action charges. Pass a stable `eventId` to `programs.keyed` for each source event within a run, scope and key. Distinct IDs permit repeated event names and identical values. Without an ID, the event name identifies the delivery. A duplicate keyed delivery with identical fields does not start a second operation. Reusing that identity with different fields is a conflict.
 
 To handle an explicit policy refusal, declare the named refusal outcome on the action and provide a controller for it. The refusal does not dispatch the action, generate a receipt or satisfy a proof requirement. Cancellation and replacement reconcile outstanding applications by the original operation ID; late evidence does not reopen the old branch.
 

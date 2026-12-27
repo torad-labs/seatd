@@ -1,51 +1,11 @@
 import ts from "typescript";
+import { constructors } from "./constructors.adapter.ts";
 import { type HelperScope, helperScope } from "./helper-scope.adapter.ts";
 import { lower } from "./lower-branches.adapter.ts";
-import { fail, properties, reference } from "./lower-expression.adapter.ts";
+import { fail, properties } from "./lower-expression.adapter.ts";
+import { signatureOf } from "./signature.adapter.ts";
 import { eventKey } from "./source-locations.adapter.ts";
 
-function forbidden(node: ts.Node): boolean {
-  return (
-    ts.isAwaitExpression(node) ||
-    ts.isNewExpression(node) ||
-    ts.isBinaryExpression(node) ||
-    ts.isPostfixUnaryExpression(node) ||
-    ts.isPrefixUnaryExpression(node) ||
-    ts.isFunctionLike(node)
-  );
-}
-// Constructor callbacks are declaration code, not an escape hatch for side effects.
-function constructors(fn: ts.ArrowFunction, pattern: ts.ObjectBindingPattern): void {
-  const names = new Set<string>();
-  for (const entry of pattern.elements) {
-    if (!(ts.isIdentifier(entry.name) && !entry.initializer && !entry.dotDotDotToken)) {
-      fail(entry);
-    }
-    names.add(entry.name.text);
-  }
-  if ((fn.modifiers?.length ?? 0) > 0 || fn.parameters.length !== 1 || fn.parameters[0]?.initializer) {
-    fail(fn);
-  }
-  function inspect(node: ts.Node): void {
-    if (ts.isCallExpression(node)) {
-      const callee = reference(node.expression);
-      if (!(names.has(callee) || callee.startsWith("expr."))) {
-        fail(node);
-      }
-    } else if (
-      ts.isIdentifier(node) &&
-      ["Date", "Math", "process", "Bun", "globalThis", "fetch"].includes(node.text)
-    ) {
-      fail(node);
-    } else if (ts.isStatement(node) && !(ts.isReturnStatement(node) || ts.isBlock(node))) {
-      fail(node);
-    } else if (forbidden(node)) {
-      fail(node);
-    }
-    ts.forEachChild(node, inspect);
-  }
-  inspect(fn.body);
-}
 interface Edit {
   start: number;
   end: number;
@@ -53,6 +13,7 @@ interface Edit {
 }
 interface Context {
   isModule: boolean;
+  readonly marker: string | undefined;
   namespaces: Set<string>;
   library: HelperScope;
   helpers: Readonly<Record<string, string>>;
@@ -151,19 +112,19 @@ function validateSuccessStops(signature: ReadonlyMap<string, ts.Expression>): vo
 }
 function controller(node: ts.CallExpression, ctx: Context): void {
   const [arg, fn] = node.arguments;
-  if (!(arg && fn && ts.isObjectLiteralExpression(arg))) {
-    return;
+  if (!(arg && fn)) {
+    fail(node, "expected a signature and handler");
   }
-  const signature = properties(arg);
+  const signature = signatureOf(arg);
   validateSuccessStops(signature);
   if (!ts.isArrowFunction(fn)) {
     fail(fn, "expected inline arrow");
   }
   const [parameter] = fn.parameters;
   if (parameter && ts.isObjectBindingPattern(parameter.name) && signature.has("id")) {
-    // Supplied libraries build constructor rules themselves, even through an aliased SDK import.
-    if (!ctx.isModule) {
-      constructors(fn, parameter.name);
+    constructors(fn, parameter.name, ctx);
+    if (ctx.marker !== undefined) {
+      replace(ctx, fn, `Object.assign((${fn.getText()}),{${JSON.stringify(ctx.marker)}:true})`);
     }
     return;
   }
@@ -192,7 +153,14 @@ function rewrite(node: ts.CallExpression, ctx: Context): boolean {
     replace(ctx, fn, lower(fn, { role: "reduce", library: ctx.library, helpers }));
     return true;
   }
-  if (name === "on" && arg && fn && ts.isObjectLiteralExpression(arg)) {
+  if (
+    name === "on" &&
+    arg &&
+    fn &&
+    (ts.isIdentifier(node.expression) ||
+      ctx.namespaces.has(node.expression.getText().split(".")[0] ?? "") ||
+      ts.isObjectLiteralExpression(arg))
+  ) {
     controller(node, ctx);
     return true;
   }
@@ -208,7 +176,12 @@ function tagDeclaration(
     position,
   }: { name: string; arg: ts.Expression; tag: string | undefined; position: string },
 ): void {
-  const declaration = (name === "on" && ts.isObjectLiteralExpression(arg)) || name === "reduce";
+  const declaration =
+    (name === "on" &&
+      (ts.isObjectLiteralExpression(arg) ||
+        ts.isIdentifier(call.expression) ||
+        ctx.namespaces.has(call.expression.getText().split(".")[0] ?? ""))) ||
+    name === "reduce";
   if (
     tag !== undefined &&
     tag !== "" &&
@@ -272,6 +245,7 @@ function lowerSource(
     aliases: new Map(),
     namespaces: new Set(),
     isModule: options.isModule ?? false,
+    marker: options.locations?.get("@tag"),
     sealed: new Set(),
     edits: [],
   };

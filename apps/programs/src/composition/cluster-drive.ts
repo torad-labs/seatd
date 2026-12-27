@@ -2,6 +2,7 @@ import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { drainClusterFinalizers, fenceSupersededEpoch } from "../run/cluster-lifecycle.service.ts";
 import { clusterChecker, openClusterCapabilities } from "../run/cluster-runtime.service.ts";
 import type { Live } from "../run/endpoint.adapter.ts";
+import { nextEvidence } from "../run/evidence.policy.ts";
 import type { Cut } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
 import type { ContinueRun } from "./run-host.types.ts";
@@ -29,6 +30,9 @@ async function advanceCluster(
     return;
   }
   if (cut.phase === "waiting") {
+    if (consumeReady(ctx, run, signal)) {
+      return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
+    }
     if (await waitClusterFrontier(ctx, activeRow, { signal, wake: (id: string) => ctx.wake(id) })) {
       return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
     }
@@ -88,6 +92,24 @@ async function driveCluster(ctx: Context, row: Lifetime, signal: AbortSignal): P
   const updated = ctx.rows.bindCluster(row, bound, ctx.journal);
   ctx.openings.get(row.run)?.resolve();
   return advanceCluster(ctx, updated, bound.primary, signal);
+}
+
+function consumeReady(ctx: Context, run: string, signal: AbortSignal): boolean {
+  signal.throwIfAborted();
+  const { cut, revision } = ctx.journal.read(run);
+  if (cut.phase !== "waiting") {
+    return true;
+  }
+  const at = Date.now();
+  if (at >= cut.deadline) {
+    ctx.journal.commit(run, revision, { input: { kind: "expire" }, at });
+    return true;
+  }
+  if (cut.frontier && nextEvidence(cut.frontier)) {
+    ctx.journal.commit(run, revision, { input: { kind: "reduce" }, at });
+    return true;
+  }
+  return false;
 }
 
 export { driveCluster };

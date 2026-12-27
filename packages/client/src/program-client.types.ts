@@ -151,6 +151,8 @@ interface ProgramAwakeableRequest {
 }
 
 interface ProgramKeyedRequest {
+  /** Source delivery identity. Equal payloads may belong to different occurrences. */
+  readonly eventId?: string;
   readonly id: string;
   readonly scope: string;
   readonly key: string;

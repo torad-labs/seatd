@@ -2,7 +2,7 @@ import { connectPrograms } from "@seatd/client/program-client";
 import type { ProgramClient, ProgramJsonObject } from "@seatd/client/program-types";
 import { resolveRuntimeRoot } from "@seatd/client/root-finder";
 import { describeRootRefusal } from "@seatd/protocol/root-folder";
-import type { Command } from "../composition/program-router.ts";
+import { type Command, IDENTIFIER } from "../composition/program-router.ts";
 import { programAddress } from "../run/daemon-address.adapter.ts";
 import { author } from "./author.adapter.ts";
 import { credential } from "./authority.adapter.ts";
@@ -11,7 +11,7 @@ import { LINK_ARITY, linkRequest, programClient, TAP_ARITY, tapRequest } from ".
 const CLIENT_DEADLINE = 180_000;
 
 const USAGE =
-  "seatd build FILE [--objective FILE] [-o PLAN] [--modules FILE] [--map PATH] | check PROGRAM [--objective FILE] | test PROGRAM FIXTURE | replay PLAN TRACE | run PROGRAM [SUBJECT] [--objective FILE] [--id ID] [--root DIR] | batch PLAN WORK [--objective FILE] --id ID [--root DIR] | list | show ID [--slot SLOT] | cancel ID | receipt ID RECEIPT | reconcile ID [RECEIPT] | answer ID RECEIPT | recover ID [RECEIPT] | observe ID FACT [--slot SLOT] | replay ID [--slot SLOT] | withdraw ID SLOT | abandon ID SLOT RUN | cursors ID [--slot SLOT] | project ID FILE [--slot SLOT] | inventory | archive ID | attach ID PORT TRIGGER REVISION PLAN | links ID | trigger ID PORT TRIGGER 1 | prepare ID PORT TRIGGER 1 | ready ID PORT TRIGGER 1 --role ROLE | barrier ID PORT TRIGGER 1 | activate ID PORT TRIGGER 2 --role ROLE | trigger ID PORT TRIGGER 2 --role ROLE | [--root DIR] subscribe ID PROFILE / annotate ID RECORD / revoke ID SUBSCRIBER REVISION / deltas ID SUBSCRIBER REVISION AFTER LIMIT [--role ROLE] / ack ID SUBSCRIBER REVISION THROUGH [--role ROLE] / menu ID [--role ROLE] / select ID SELECTION [--role ROLE] / decisions ID | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / receipt ID RECEIPT / reconcile ID [RECEIPT] / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
+  "seatd build FILE [--objective FILE] [-o PLAN] [--modules FILE] [--map PATH] | check PROGRAM [--objective FILE] | test PROGRAM FIXTURE | replay PLAN TRACE | run PROGRAM [SUBJECT] [--objective FILE] [--id ID] [--root DIR] | batch PLAN WORK [--objective FILE] --id ID [--root DIR] | reset-workspace ABSOLUTE_PATH | list | show ID [--slot SLOT] | cancel ID | receipt ID RECEIPT | reconcile ID [RECEIPT] | answer ID RECEIPT | recover ID [RECEIPT] | observe ID FACT [--slot SLOT] | replay ID [--slot SLOT] | withdraw ID SLOT | abandon ID SLOT RUN | cursors ID [--slot SLOT] | project ID FILE [--slot SLOT] | inventory | archive ID | attach ID PORT TRIGGER REVISION PLAN | links ID | trigger ID PORT TRIGGER 1 | prepare ID PORT TRIGGER 1 | ready ID PORT TRIGGER 1 --role ROLE | barrier ID PORT TRIGGER 1 | activate ID PORT TRIGGER 2 --role ROLE | trigger ID PORT TRIGGER 2 --role ROLE | [--root DIR] subscribe ID PROFILE / annotate ID RECORD / revoke ID SUBSCRIBER REVISION / deltas ID SUBSCRIBER REVISION AFTER LIMIT [--role ROLE] / ack ID SUBSCRIBER REVISION THROUGH [--role ROLE] / menu ID [--role ROLE] / select ID SELECTION [--role ROLE] / decisions ID | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / receipt ID RECEIPT / reconcile ID [RECEIPT] / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
 
 function flag(args: string[], key: string): string | undefined {
   const matches = (word: string): boolean => word === key || word.startsWith(`${key}=`);
@@ -55,6 +55,7 @@ function validateCommand(words: string[], action: string, options: RemoteOptions
     show: 2,
     inspect: 2,
     cancel: 2,
+    "reset-workspace": 2,
   };
   if (arity[action] !== words.length || output !== undefined || id !== undefined) {
     throw new Error(USAGE);
@@ -69,6 +70,13 @@ async function programsAt(path: string | undefined, role?: string): Promise<Prog
 // Compiled plans use domain types rather than a JSON index signature.
 function fieldsOf(fields: object): ProgramJsonObject {
   return JSON.parse(JSON.stringify(fields));
+}
+
+async function announceRun(id: string): Promise<void> {
+  if (!IDENTIFIER.test(id)) {
+    throw new Error("invalid run id");
+  }
+  await Bun.stderr.write(`Run ID: ${id}\nStatus: seatd inspect ${id}\nRecovery: seatd reconcile ${id}\n`);
 }
 
 async function sendProgram(path: string | undefined, command: Command): Promise<unknown> {
@@ -88,6 +96,9 @@ async function sendProgram(path: string | undefined, command: Command): Promise<
       return programs.receipt(answer);
     }
     return programs.reconcile(answer);
+  }
+  if (action === "run") {
+    await announceRun(id);
   }
   const reply = await programs.call(action, fieldsOf({ id, ...fields, objective: command.plan?.objective }));
   if (action === "run" && typeof reply === "object" && reply !== null && !Array.isArray(reply)) {
@@ -133,7 +144,9 @@ async function sendCommand(
     throw new Error("Use run [--id ID] -- COMMAND [ARG ...]");
   }
   const programs = await programsAt(path);
-  return programs.run({ id: id ?? crypto.randomUUID(), argv: command, cwd: process.cwd() });
+  const runId = id ?? crypto.randomUUID();
+  await announceRun(runId);
+  return programs.run({ id: runId, argv: command, cwd: process.cwd() });
 }
 
 function needsProgram(words: string[], options: Route): boolean {
@@ -240,6 +253,12 @@ async function remote(words: string[], options: RemoteOptions): Promise<unknown>
   const [action = "", first] = words;
   const { path, role } = options;
   validateCommand(words, action, options);
+  if (action === "reset-workspace") {
+    if (role !== undefined) {
+      throw new Error("Workspace reset requires host credentials");
+    }
+    return (await programsAt(path)).resetWorkspace({ workspace: need(first) });
+  }
   let request: Record<string, unknown> = { id: first };
   if (Object.hasOwn(LINK_ARITY, action)) {
     request = await linkRequest(words, role);

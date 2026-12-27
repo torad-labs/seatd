@@ -1,6 +1,6 @@
 import { resolveCapabilityAction } from "../../run/cluster-order.policy.ts";
 import type { Admission, Cut, Entry } from "../../run/reactions.types.ts";
-import { training } from "./tap-fields.sqlite.ts";
+import { declarations, training } from "./tap-fields.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 type Database = WorkflowStore["db"];
@@ -95,6 +95,9 @@ function decision({ id, actor, role, checkpoint, mode }: Origin): Decision {
 
 interface Search {
   refs: Set<string>;
+  reportAction: string;
+  outcome: string;
+  suite: unknown;
   direct: Decision | null;
   operation: string;
   inputVersion: number;
@@ -131,8 +134,25 @@ interface Applied extends Origin {
   assisted: number | null;
 }
 
+function reportCodes(db: Database, run: string, search: Search): string[] {
+  const row = db
+    .query<{ admission: string }, [string]>("SELECT admission FROM reaction_runs WHERE run=?")
+    .get(run);
+  if (!row) {
+    throw new Error("Missing report admission");
+  }
+  const admission: Admission = JSON.parse(row.admission);
+  const owner = issuer(admission, search.reportAction);
+  if (owner === undefined) {
+    return [];
+  }
+  return declarations(admission, owner)
+    .filter((rule) => rule.on === search.outcome && rule.issuer === owner && rule.suite === search.suite)
+    .flatMap((rule) => Object.keys(rule.translate));
+}
+
 function applications(db: Database, run: string, search: Search): (ref: string) => Applied[] {
-  const lookup = db.query<Applied, [string, string, number, number]>(
+  const lookup = db.query<Applied, [string, string, number, number, string, string, string, string]>(
     `SELECT o.*,p.mode,p.learning,json_extract(e.entry,'$.input.receipt.fields') AS fields,
       json_extract(e.entry,'$.input.receipt.assisted') AS assisted
       FROM reaction_entries e
@@ -141,9 +161,26 @@ function applications(db: Database, run: string, search: Search): (ref: string) 
       WHERE e.run=? AND json_extract(e.entry,'$.input.kind')='receipt'
       AND json_extract(e.entry,'$.input.receipt.fields.subject')=?
       AND json_extract(e.entry,'$.input.receipt.request.inputVersion')=? AND e.seq<?
-      AND json_extract(e.entry,'$.cut.event')=json_extract(e.entry,'$.input.receipt.outcome')`,
+      AND json_extract(e.entry,'$.cut.event')=json_extract(e.entry,'$.input.receipt.outcome')
+      AND NOT (p.learning IS 0 AND json_extract(e.entry,'$.input.receipt.request.action')=?
+        AND json_extract(e.entry,'$.input.receipt.outcome') IS ?
+        AND json_extract(e.entry,'$.input.receipt.fields.suite') IS ?
+        AND EXISTS(SELECT 1 FROM json_each(?) WHERE value IS json_extract(e.entry,'$.input.receipt.fields.code'))
+        AND json_extract(json_extract(e.entry,'$.input.receipt.request.payload'),'$.arguments.subject')
+          IS json_extract(e.entry,'$.input.receipt.fields.subject'))`,
   );
-  return (ref: string): Applied[] => lookup.all(run, ref, search.inputVersion, search.seq);
+  const codes = JSON.stringify(reportCodes(db, run, search));
+  return (ref: string): Applied[] =>
+    lookup.all(
+      run,
+      ref,
+      search.inputVersion,
+      search.seq,
+      search.reportAction,
+      search.outcome,
+      String(search.suite),
+      codes,
+    );
 }
 
 function collect(db: Database, run: string, search: Search): Path | Blocked | undefined {
@@ -210,19 +247,29 @@ function verdictOrigin(db: Database, run: string, entry: Entry): string | undefi
   if (split !== "training" && split !== "train") {
     return;
   }
-  const path = appliedPath(db, run, entry);
+  const path = appliedPath(db, run, entry, true);
   if (path && !("restriction" in path)) {
     return path.operation;
   }
 }
 
-function appliedPath(db: Database, run: string, entry: Entry): Path | Blocked | undefined {
+function appliedPath(
+  db: Database,
+  run: string,
+  entry: Entry,
+  comparisonOnly = false,
+): Path | Blocked | undefined {
   if (entry.input.kind !== "receipt" || !entry.input.receipt.fields) {
     return;
   }
   const { request, fields } = entry.input.receipt;
   const { operation, inputVersion } = request;
-  const direct = originFor(db, run, operation);
+  // A recheck selected by a non-teaching decision can contradict the
+  // named application but cannot supply a recipient or become that application.
+  let direct = originFor(db, run, operation);
+  if (comparisonOnly && direct && direct.learning !== 1) {
+    direct = null;
+  }
   if (direct && direct.learning !== 1) {
     return { restriction: "restricted-decision" };
   }
@@ -239,7 +286,17 @@ function appliedPath(db: Database, run: string, entry: Entry): Path | Blocked | 
   }
   const refs = references(request.payload, { subject, contributor, direct });
   if (refs) {
-    const search = { refs, direct: applied, operation, inputVersion, subject, seq: entry.seq };
+    const search = {
+      refs,
+      reportAction: request.action,
+      outcome: entry.input.receipt.outcome,
+      suite: fields.suite,
+      direct: applied,
+      operation,
+      inputVersion,
+      subject,
+      seq: entry.seq,
+    };
     return collect(db, run, search);
   }
 }

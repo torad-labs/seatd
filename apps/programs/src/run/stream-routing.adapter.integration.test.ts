@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { cap } from "@seatd/program/capabilities";
+import { cap, type EndpointCapability, type StreamCapability } from "@seatd/program/capabilities";
 import { on, program } from "@seatd/program/program";
-import { compileProgram } from "@seatd/program/reactions";
+import { compileProgram, type EvidencePort } from "@seatd/program/reactions";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { WAIT_FOR_CAPABILITY } from "@seatd/protocol/verb-channels";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
@@ -18,7 +18,36 @@ const timeoutMs = 10_000;
 const first = cap.stream("primary", { source: "channels", events: ["ready"] });
 const second = cap.stream("secondary", { source: "channels", events: ["finished"] });
 
-function admit(store: WorkflowStore): void {
+const combined = cap.stream("combined", { source: "channels", events: ["ready", "finished"] });
+
+function streamInputs(
+  tool: EndpointCapability,
+  isMixed: boolean,
+): {
+  caps: (EndpointCapability | StreamCapability)[];
+  requires: EvidencePort[];
+} {
+  if (isMixed) {
+    return {
+      caps: [tool, combined],
+      requires: [
+        { id: "last", event: "finished", producer: combined.source, generation: 1, after: [] },
+        { id: "first", event: "ready", producer: combined.id, generation: 1, after: [] },
+      ],
+    };
+  }
+  return {
+    caps: [tool, first, second],
+    requires: [first.id, second.id].map((producer, index) => ({
+      id: `slot${index}`,
+      producer,
+      generation: 1,
+      after: [],
+    })),
+  };
+}
+
+function admit(store: WorkflowStore, isMixed = false): void {
   const tool = cap.endpoint("checker", {
     kind: "pipe-tool",
     mode: "exclusive",
@@ -36,13 +65,7 @@ function admit(store: WorkflowStore): void {
       catalog: { adapter: "seatd:jsonl", revision: "1" },
     },
   });
-  const caps = [tool, first, second];
-  const requires = ["channels", second.id, first.id].map((producer, index) => ({
-    id: `slot${index}`,
-    producer,
-    generation: 1,
-    after: [],
-  }));
+  const { caps, requires } = streamInputs(tool, isMixed);
   const plan = compileProgram(
     program({
       name: run,
@@ -191,3 +214,43 @@ test(
   },
   timeoutMs,
 );
+
+test("two channels on one binding fill only matching ports and repeated kinds do not steal the next slot", async () => {
+  using root = replayDirectory();
+  const pending = new Set<string>();
+  using _edge = standIn(root.path, [WAIT_FOR_CAPABILITY], {
+    undefined: ({ channel }: JsonObject) => {
+      if (typeof channel !== "string") {
+        throw new Error("Expected a channel");
+      }
+      return { ok: true, result: { channel, signaled: pending.delete(channel) } };
+    },
+  });
+  using db = new WorkflowStore(":memory:");
+  admit(db, true);
+  const store = new Endpoints(db);
+  const journal = reactions(db);
+  const limit = { deadline: Date.now() + timeoutMs, signal: new AbortController().signal };
+  const capture = async (eventKind: string): Promise<number> => {
+    pending.add(eventKind);
+    const batch = await pollDaemonStreamBatch(root.path, {
+      run,
+      capability: combined,
+      store,
+      limit,
+      shouldAutoSaveCursor: false,
+    });
+    expect(batch.observations).toMatchObject([{ kind: "event", eventKind }]);
+    return store.commitStreamBatch(run, { ...batch, journal, at: Date.now(), subject: "sample" });
+  };
+  expect(await capture("ready")).toBe(1);
+  expect(await capture("ready")).toBe(0);
+  expect(store.readStreamCursor(run, combined.id)?.cursor).toBe(2);
+  expect(await capture("finished")).toBe(1);
+  expect(
+    journal.read(run).cut.frontier?.mailbox.map(({ fact }) => [fact.id, fact.producer, fact.sequence]),
+  ).toEqual([
+    ["first", combined.id, 1],
+    ["last", combined.source, 1],
+  ]);
+});

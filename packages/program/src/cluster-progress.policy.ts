@@ -105,7 +105,7 @@ function retain(seen: Map<string, Position[]>, position: Position): boolean {
 
 /** Retain incomparable paths: the shortest route may have exhausted a different member. */
 function checkClusterProgress(graph: Graph, contract: Contract, scopes: readonly ScopeSpec[]): void {
-  if (!graph.source.clusters?.length) {
+  if (!(graph.source.clusters?.length || graph.objective.routes?.some((route) => route.forbid))) {
     return;
   }
   const pending = new Set([contract.proof, ...(contract.proofAlternatives ?? [])]);
@@ -169,6 +169,9 @@ function checkClusterProgress(graph: Graph, contract: Contract, scopes: readonly
     }
   }
   if (pending.size > 0) {
+    if (!graph.source.clusters?.length) {
+      throw new Error(`UNREACHABLE_PROOF: forbidden route prevents success → ${[...pending].join(", ")}`);
+    }
     throw new Error(`CLUSTER_BUDGET: ${witness ?? "no affordable route"} → ${[...pending].join(", ")}`);
   }
 }

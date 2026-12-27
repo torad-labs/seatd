@@ -1,3 +1,4 @@
+import { duplicateTurn } from "../../run/keyed.policy.ts";
 import { verifyLateReceipt } from "../../run/reactions.policy.ts";
 import type {
   Admission,
@@ -187,11 +188,46 @@ function verifiedInput(
   return input;
 }
 
+function repeatedTurn(
+  db: WorkflowStore["db"],
+  run: string,
+  { cut, input }: { cut: Cut; input: Extract<Entry["input"], { kind: "keyed" }> },
+): boolean {
+  if (input.eventId !== undefined) {
+    const prior = db
+      .query<{ entry: string }, [string, string, string, string]>(
+        `SELECT entry FROM reaction_entries WHERE run=? AND json_extract(entry,'$.input.kind')='keyed'
+           AND json_extract(entry,'$.input.scope')=? AND json_extract(entry,'$.input.key')=?
+           AND json_extract(entry,'$.input.eventId')=? ORDER BY seq LIMIT 1`,
+      )
+      .get(run, input.scope, input.key, input.eventId);
+    if (!prior) {
+      return duplicateTurn(cut, input);
+    }
+    return duplicateTurn(cut, input, JSON.parse(prior.entry));
+  }
+  if (cut.keyedScopes?.[input.scope]?.activeKey !== input.key) {
+    return duplicateTurn(cut, input);
+  }
+  const prior = db
+    .query<{ entry: string }, [string, string, string, string]>(
+      `SELECT entry FROM reaction_entries WHERE run=? AND json_extract(entry,'$.input.kind')='keyed'
+         AND json_extract(entry,'$.input.scope')=? AND json_extract(entry,'$.input.key')=?
+         AND json_extract(entry,'$.input.event')=? AND json_extract(entry,'$.input.eventId') IS NULL ORDER BY seq LIMIT 1`,
+    )
+    .get(run, input.scope, input.key, input.event);
+  if (!prior) {
+    return false;
+  }
+  return duplicateTurn(cut, input, JSON.parse(prior.entry));
+}
+
 export {
   findAwakeableRun,
   readAwakeables,
   readFinalizers,
   receiptBytes,
+  repeatedTurn,
   SIDE_SCHEMA,
   syncSideTables,
   verifiedInput,

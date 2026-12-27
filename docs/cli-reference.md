@@ -144,6 +144,10 @@ Some programs keep their own conventions; they are listed in their sections (`se
 
 ### JSON output
 
+Both program and literal command runs print their run ID to stderr before submission. If the connection closes or times out, use `seatd inspect ID` and `seatd reconcile ID` before starting another run. A timeout does not cancel work.
+
+After verifying cleanup of a quarantined workspace, the host can run `seatd reset-workspace ABSOLUTE_PATH`. This clears the quarantine, not the files. Active locks cannot be reset.
+
 Program commands such as `run`, `show` and `reconcile` print the result directly as JSON, not an envelope. They use the selected root’s program socket, normally `<root>/seatd.sock`. Use `seatd reconcile ID RECEIPT` to supply a program receipt; `seatd answer` answers a seat’s tool question. The `seatd workflow` compatibility commands and `--spec` spelling still work.
 
 With `--json` placed before the command, an ordinary invocation prints one envelope line:

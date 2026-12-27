@@ -6,6 +6,7 @@ import type {
   StreamCapability,
 } from "./capability-data.types.ts";
 import type { Shape } from "./field-schema.policy.ts";
+import { endpointOutcomes, type NativeOperation } from "./native-outcomes.policy.ts";
 import type { RequestIntent, RequestOptions } from "./program-intents.types.ts";
 import { type BindingRule, bindingRules } from "./signal-profile.policy.ts";
 import { type StdioMapping, stdioFor } from "./stdio.policy.ts";
@@ -29,12 +30,9 @@ function eventName(ref: EventRef): string {
   return ref.name;
 }
 
-interface Operation {
+interface Operation extends NativeOperation {
   readonly stdio?: StdioMapping;
   readonly input: Shape;
-  readonly outcomes: Readonly<Record<string, Shape>>;
-  readonly success?: string;
-  readonly failure?: string;
 }
 type Operations = Readonly<Record<string, Operation>>;
 type Input<S extends Shape> = {
@@ -103,18 +101,6 @@ function portsFor(id: string, operations: Operations): Record<string, Port> {
 }
 
 const defaultCleanupMs = 5000;
-function endpointOutcomes(operations: Operations): NonNullable<Endpoint["outcomes"]> {
-  const outcomes: Record<string, { success: string; failure: string }> = {};
-  for (const [action, op] of Object.entries(operations)) {
-    const names = Object.keys(op.outcomes);
-    const success = op.success ?? names[0];
-    const failure = op.failure ?? names[1];
-    if (success && failure) {
-      outcomes[action] = { success, failure };
-    }
-  }
-  return outcomes;
-}
 function catalogFor(config: Launch, adapter: string): Endpoint["catalog"] {
   const io = config.io ?? "stdio";
   if (config.adapter === undefined && io === "agent") {
@@ -133,7 +119,8 @@ function buildEndpoint(id: string, config: Launch, operations: Operations): Endp
   const io = config.io ?? "stdio";
   const adapter =
     config.adapter ?? { stdio: "stdio", jsonl: "jsonl", agent: "pipe-agent:acp", pty: "terminal" }[io];
-  const outcomes = endpointOutcomes(operations);
+  const isNativeStdio = io === "stdio" && config.adapter === undefined;
+  const outcomes = endpointOutcomes(operations, isNativeStdio);
   let argv = cmd;
   if (typeof argv === "string") {
     argv = [argv];
@@ -150,7 +137,7 @@ function buildEndpoint(id: string, config: Launch, operations: Operations): Endp
     },
     catalog: config.catalog ?? catalogFor(config, adapter),
     actions: Object.keys(operations),
-    ...stdioFor(operations, io === "stdio" && config.adapter === undefined),
+    ...stdioFor(operations, isNativeStdio),
     cleanupMs: config.cleanupMs ?? defaultCleanupMs,
     ...(Object.keys(outcomes).length > 0 && { outcomes }),
     ...(config.sandbox && { confinement: { provider: "isolate", ...config.sandbox } }),

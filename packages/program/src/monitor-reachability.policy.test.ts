@@ -92,3 +92,42 @@ test("a possibly uncertified branch cannot borrow the other branch's proof", () 
   };
   expect(compile("program", aligned).objective.contract?.proof).toBe(saved);
 });
+
+test("one cooling outcome cannot discharge a different reachable hot branch", () => {
+  const monitor = gate({ [saved]: "passed" });
+  expect(() => compile("program", { ...source, specs: [monitor] })).toThrow(
+    "HOT_TRAP: gate: program.started → Ready → Lost",
+  );
+  expect(
+    compile("program", { ...source, specs: [gate({ [saved]: "passed", [lost]: "failed" })] }).specs,
+  ).toHaveLength(1);
+});
+
+test("a same-event failure branch cannot stop hot behind a cooling guard", () => {
+  const guard = {
+    op: "eq",
+    left: { op: "event", path: ["valid"] },
+    right: { op: "lit", value: true },
+  } as const;
+  const monitor = gate({ [saved]: [{ guard, to: "passed" }], [lost]: "failed" });
+  const branching: Source = {
+    ...source,
+    specs: [monitor],
+    rules: source.rules.map((rule) => {
+      if (rule.when !== saved) {
+        return rule;
+      }
+      return {
+        ...rule,
+        intent: {
+          kind: "match",
+          branches: [
+            { guard, intent: { kind: "stop", disposition: "success" } },
+            { intent: { kind: "stop", disposition: "failure" } },
+          ],
+        },
+      };
+    }),
+  };
+  expect(() => compile("program", branching)).toThrow("HOT_TRAP");
+});

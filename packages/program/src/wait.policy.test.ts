@@ -116,3 +116,20 @@ test("the smallest closed resource witness wins over a longer descendant wait", 
   };
   expect(() => compile("waits", prestart)).not.toThrow();
 });
+
+test("either direct delivery or an independent alternate satisfies a join but a required predecessor is never optional", () => {
+  const root = owned("/work");
+  const busy = port("busy", owned("/work"));
+  const spare = port("spare", owned("/other"));
+  const grants = extension(busy, spare);
+  const direct = {
+    ...root,
+    extension: grants,
+    requires: [wait("busy"), { ...wait("spare"), anyOf: ["busy"] }],
+  };
+  expect(() => compile("waits", direct)).not.toThrow();
+  const hard = { ...direct, requires: [wait("busy"), { ...wait("spare"), after: ["busy"] }] };
+  expect(() => compile("waits", hard)).toThrow("WAIT_CYCLE");
+  const both = { ...direct, extension: extension(busy, port("spare", owned("/work"))) };
+  expect(() => compile("waits", both)).toThrow("WAIT_CYCLE");
+});

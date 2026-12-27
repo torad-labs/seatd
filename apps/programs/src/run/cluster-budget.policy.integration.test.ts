@@ -5,13 +5,15 @@ import { type ClusterSpec, compileProgram, type ProgramPlan } from "@seatd/progr
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import { replayProgram } from "./_replay-program.ts";
+import { siblingPlan } from "./_sibling-plan.ts";
 import { launch } from "./program.service.ts";
-import type { History } from "./reactions.policy.ts";
 import type { Cut, Input } from "./reactions.types.ts";
 
 const retryOutcome = "Retry";
 const measuredOutcome = "Measured";
 const publishedOutcome = "Published";
+const reconciled = "Reconciled";
 const deniedOutcome = "Denied";
 const run = "sample";
 const started = 100;
@@ -70,20 +72,6 @@ function planFor(inner: number, outer: number): ProgramPlan {
       },
     },
   );
-}
-
-async function replayProgram(history: History): Promise<Cut> {
-  using root = replayDirectory();
-  const plan = `${root.path}/plan.json`;
-  const trace = `${root.path}/history.json`;
-  await Bun.write(plan, JSON.stringify(history.admission.plan));
-  await Bun.write(trace, JSON.stringify(history));
-  const entry = `${import.meta.dir}/../main.ts`;
-  const result = Bun.spawnSync([process.execPath, "--no-install", entry, "client", "replay", plan, trace]);
-  if (!result.success || result.stderr.length > 0) {
-    throw new Error(`Replay exited ${result.exitCode}: ${result.stderr.toString()}`);
-  }
-  return JSON.parse(result.stdout.toString());
 }
 
 function step(store: WorkflowStore, input: Input, at = started): Cut {
@@ -189,8 +177,9 @@ test("contracted refusal follows its declared branch without dispatch or applica
       reducers: [],
       rules: [
         on({ id: "begin", when: "program.started" }, ({ request }) => request("publish", {})),
-        on({ id: "finished", when: publishedOutcome }, ({ stop }) => stop("success")),
-        on({ id: "refused", when: deniedOutcome }, ({ stop }) => stop("failure")),
+        on({ id: "finished", when: publishedOutcome }, ({ stop }) => stop("failure")),
+        on({ id: "refused", when: deniedOutcome }, ({ request }) => request("reconcile", {})),
+        on({ id: "confirmed", when: reconciled }, ({ stop }) => stop("success")),
       ],
     }),
     {
@@ -200,8 +189,9 @@ test("contracted refusal follows its declared branch without dispatch or applica
       contract: {
         scope: "trial",
         limit: maxActions,
-        proof: "Published",
+        proof: reconciled,
         effects: {
+          reconcile: { input: {}, outcomes: { [reconciled]: {} } },
           publish: {
             input: {},
             outcomes: { [publishedOutcome]: {}, [deniedOutcome]: { reason: "string", action: "string" } },
@@ -222,9 +212,78 @@ test("contracted refusal follows its declared branch without dispatch or applica
   });
   expect(refused.request).toBeUndefined();
   expect(refused.receipt).toBeUndefined();
-  expect(step(store, { kind: "reduce" }).disposition).toBe("failure");
+  expect(step(store, { kind: "reduce" }).request?.action).toBe("reconcile");
+  const { request: reconciliation } = step(store, {
+    kind: "dispatch",
+    binding: journal.admission(run).binding,
+  });
+  if (!reconciliation) {
+    throw new Error("Missing independent reconciliation request");
+  }
+  step(store, {
+    kind: "receipt",
+    receipt: { request: reconciliation, application: "verified", outcome: reconciled, fields: {} },
+  });
+  expect(step(store, { kind: "reduce" }).disposition).toBe("success");
   expect(await replayProgram(journal.history(run))).toMatchObject({
-    disposition: "failure",
+    disposition: "success",
     forbidden: "publish",
+  });
+});
+
+test("shared siblings debit only the issuing rule; the reserved duty survives both exhausted allowances", async () => {
+  const plan = siblingPlan(innerMs, outerMs, timeoutMs);
+  const admission = launch({ plan, input: "sample", run }, "reader");
+  using dir = replayDirectory();
+  const path = `${dir.path}/siblings.sqlite`;
+  const dispatch = { kind: "dispatch", binding: admission.binding } as const;
+  {
+    using db = new WorkflowStore(path);
+    reactions(db).admit(admission, started);
+    expect(step(db, { kind: "reduce" }).clusterActions).toEqual({ left: 1 });
+    const { request } = step(db, dispatch);
+    if (!request) {
+      throw new Error("Missing first sample");
+    }
+    step(db, {
+      kind: "receipt",
+      receipt: { request, application: "left", outcome: retryOutcome, fields: {} },
+    });
+  }
+  using db = new WorkflowStore(path);
+  const rightAt = started + innerMs;
+  const right = step(db, { kind: "reduce" }, rightAt);
+  expect(right.deadline).toBe(started + outerMs);
+  expect(right.clusterActions).toEqual({ left: 1, right: 1 });
+  const sample = step(db, dispatch, rightAt).request;
+  if (!sample) {
+    throw new Error("Missing second sample");
+  }
+  step(
+    db,
+    {
+      kind: "receipt",
+      receipt: { request: sample, application: "right", outcome: measuredOutcome, fields: {} },
+    },
+    rightAt,
+  );
+  const dutyAt = started + outerMs;
+  const duty = step(db, { kind: "reduce" }, dutyAt);
+  expect(duty.request?.action).toBe("meter.release");
+  expect(duty.deadline).toBe(started + timeoutMs);
+  expect(duty.clusterActions).toEqual(right.clusterActions);
+  const release = step(db, dispatch, dutyAt).request;
+  if (!release) {
+    throw new Error("Missing reserved release");
+  }
+  step(
+    db,
+    { kind: "receipt", receipt: { request: release, application: "release", outcome: "check.passed" } },
+    dutyAt,
+  );
+  expect(step(db, { kind: "reduce" }, dutyAt).disposition).toBe("success");
+  expect(await replayProgram(reactions(db).history(run))).toMatchObject({
+    disposition: "success",
+    clusterActions: { left: 1, right: 1 },
   });
 });

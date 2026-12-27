@@ -139,7 +139,7 @@ test("buildProgram lowers monitor() and verifies against ProgramObjective via ve
     import { cap } from "@seatd/program";
     const Checked = port<{ ok: boolean }>("Checked", { ok: "boolean" });
     const Checker = cap.program("checker", {
-      cmd: ["true"],
+      cmd: ["true"], io:"jsonl",
       actions: { verify: { input: { subject: "string" }, outcomes: { Checked: Checked.schema } } },
     });
     const Gate = monitor("gate", {
@@ -245,6 +245,21 @@ test("supplied modules can construct rules through a re-exported SDK alias", asy
   });
 });
 
+test("bundled constructor guards can use a renamed SDK expression import", async () => {
+  const library = {
+    ...LIBRARY,
+    source: `import { on } from "@seatd/program/program";
+      import { expr as expr4 } from "@seatd/program/expr";
+      export const rule = on({ id: "finish", when: "closed" }, ({ match, stop }) => match([
+        { guard: expr4.state("validObservation"), intent: stop("success") },
+        { intent: stop("failure") }
+      ]));`,
+  };
+  const entry = 'import { rule } from "@local/tiles"; export default rule.intent.branches[0].guard;';
+  const guard = await withTree({ "flow.ts": entry }, (tree) => buildSource(`${tree}/flow.ts`, [library]));
+  expect(guard).toEqual({ op: "state", path: ["validObservation"] });
+});
+
 test("module names, ABI and transitive imports are checked before construction", async () => {
   const entry = 'import "@local/tiles"; export default true;';
   await withTree({ "flow.ts": entry, "other.ts": "export default true;" }, async (tree) => {
@@ -306,5 +321,83 @@ export default compose("outer",[fragment("writer",work)],{terminals:["writer"]})
     await expect(buildProgram(`${directory}/entry.ts`)).rejects.toThrow(
       "parts.ts:4:14: writer.publish: response.accepted: undeclared effect",
     );
+  });
+});
+
+function variableSignature(handler: string): string {
+  return `
+import { on, program, stop } from "@seatd/program";
+const start = { id: "begin", when: "program.started" } as const;
+const labels = ["success","failure"] as const;
+const sig = { id:"judge", when:"reported", stops:labels } as const;
+const rules=[
+  on(start,({request})=>request("inspect",{})),
+  on(sig,${handler}),
+];
+export default program({name:"clock",rules,effects:{
+  inspect:{input:{},outcomes:{reported:{expiresAt:"string",now:"string"}}}
+}});
+`;
+}
+const judgment = `row => row.expiresAt < row.now
+  ? stop("failure")
+  : stop("success")`;
+const variablePosition = /plan\.ts:\d+:\d+:/u;
+
+test("local constant signatures are lowered, and constructor callbacks are inspected before invocation", async () => {
+  const plan = await withTree({ "plan.ts": variableSignature(judgment) }, (dir) =>
+    buildProgram(`${dir}/plan.ts`),
+  );
+  expect(plan.bank.reported?.intent).toMatchObject({ kind: "match" });
+  for (const body of [
+    "({ stop }) => Math.random() > 0.5 ? stop( 'success' ) : stop( 'failure' )",
+    '({ stop }) => stop(Date.now() ? "success" : "failure")',
+    '({stop})=>{ globalThis.sideEffect=1;return stop("success") }',
+    "row=>globalThis.fetch(row.now)",
+    '({ [Date.now()]: stop }) => stop("success")',
+    '({ stop }) => stop(delete start.id ? "success" : "failure")',
+  ]) {
+    const text = variableSignature(body);
+    await withTree({ "plan.ts": text }, async (dir) => {
+      await expect(buildProgram(`${dir}/plan.ts`)).rejects.toThrow(variablePosition);
+    });
+  }
+});
+
+test("indirect SDK invocation cannot execute callbacks missed by syntax lowering", async () => {
+  const text = variableSignature(`({ stop }) => {
+    throw Error("must not execute");
+  }`)
+    .replace("const rules=", "const indirect = on; const rules=")
+    .replace("on(sig,", "indirect(sig,");
+  await withTree({ "plan.ts": text }, async (dir) => {
+    await expect(buildProgram(`${dir}/plan.ts`)).rejects.toThrow("Unchecked program handler");
+  });
+});
+
+test("module constructor callbacks get the same purity rules as local declarations", async () => {
+  const code = variableSignature(`({ stop }) =>
+    stop(Math.random() ? "success" : "failure")`);
+  const lib = { ...LIBRARY, source: code };
+  const entry = 'export {default} from "@local/tiles";';
+  await withTree({ "plan.ts": entry }, async (dir) => {
+    await expect(buildProgram(`${dir}/plan.ts`, undefined, { modules: [lib] })).rejects.toThrow("impure");
+  });
+});
+
+test("a required receipt counterexample cites the branching rule, not the successful terminal", async () => {
+  const source = `import {on,emit,program,stop,port} from "@seatd/program";
+const Finish=port("Finish");
+const save={id:"store",when:"Ready"};
+export default program({name:"collection",requiredReceipts:[{action:"save",outcome:"Saved"}],
+effects:{read:{input:{},outcomes:{Ready:{optional:"boolean"}}},save:{input:{},outcomes:{Saved:{}}}},emits:{Finish:{}},
+rules:[
+  on({id:"open",when:"program.started"},({request})=>request("read",{})),
+  on(save,({request,emit,match})=>match([{guard:{op:"event",path:["optional"]},intent:emit("Finish")},{intent:request("save",{})}])),
+  on({when:"Saved",emits:[Finish]},()=>emit(Finish,{})),
+  on({when:Finish,stops:["success"]},()=>stop("success")),
+]});`;
+  await withTree({ "plan.ts": source }, async (dir) => {
+    await expect(buildProgram(`${dir}/plan.ts`)).rejects.toThrow("plan.ts:8:3: MISSING_RECEIPT:");
   });
 });

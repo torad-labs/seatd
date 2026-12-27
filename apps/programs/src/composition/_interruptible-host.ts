@@ -1,5 +1,6 @@
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
-import { type Respond, serve } from "../control/socket.adapter.ts";
+import { serve } from "../control/_socket.ts";
+import type { Respond } from "../control/socket.adapter.ts";
 import { programHost as compose } from "./program-host.ts";
 
 /** Test-only writer disconnection independent of the managed PTY transport. */

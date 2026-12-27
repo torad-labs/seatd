@@ -43,6 +43,7 @@ interface Command {
     readonly callbackToken?: string;
   };
   keyed?: {
+    readonly eventId?: string;
     readonly scope: string;
     readonly key: string;
     readonly event: string;
@@ -107,6 +108,7 @@ function applyDirectInput(journal: Journal, command: Command, version: number): 
         scope: command.keyed.scope,
         key: command.keyed.key,
         event: command.keyed.event,
+        ...(command.keyed.eventId !== undefined && { eventId: command.keyed.eventId }),
         payload: command.keyed.payload,
       },
       at: Date.now(),

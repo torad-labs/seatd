@@ -13,6 +13,7 @@ import { controlFields } from "./control-fields.policy.ts";
 import { completion } from "./declarations.policy.ts";
 import { type ConfinedInput, endpointFor, pinConfined } from "./endpoint.policy.ts";
 import { cost } from "./extension.policy.ts";
+import { checkNativeOutcomes } from "./native-outcomes.policy.ts";
 import {
   checkAttachmentPorts,
   checkMode,
@@ -20,10 +21,10 @@ import {
   checkStartup,
   deriveObjective as objectiveFor,
 } from "./objective.policy.ts";
+import { pinRoutes } from "./pin-routes.policy.ts";
 import { indexProgram } from "./program.policy.ts";
 import type {
   CheckObjective,
-  Contract,
   Controller,
   Endpoint,
   ProgramPlan,
@@ -40,7 +41,10 @@ import {
 } from "./reactions-serialize.policy.ts";
 import { certify, evidence, named, ordered } from "./requirements.policy.ts";
 import { isRecord, json } from "./schema.policy.ts";
+import { checkStreamPorts } from "./stream-ports.policy.ts";
 import { checkWorkspaceWaits as workspaceWaits } from "./wait.policy.ts";
+
+type Purpose = "admission" | "historical-prefix";
 
 function confinedEndpoint(input: ConfinedInput): Endpoint {
   return pinConfined(input);
@@ -71,6 +75,7 @@ function compileReactions(
   }
   const endpoint = endpointFor(objective, new Set([action]));
   const caps = capsFor(objective, new Set([action]));
+  checkStreamPorts(objective);
   return serialize(
     { name, subscriptions, bank, objective: pinned },
     { ...(endpoint !== undefined && { endpoint }), ...(caps !== undefined && { caps }) },
@@ -81,28 +86,6 @@ function compileReactions(
 function deriveObjective(source: Source): CheckObjective {
   return objectiveFor(source);
 }
-function pinRoutes(source: Source, objective: CheckObjective, contract: Contract): CheckObjective {
-  const ids = new Set([...source.rules, ...source.reducers].map((rule) => rule.id));
-  let pinned: CheckObjective = { ...ordered(objective, ids), contract };
-  if (objective.routes !== undefined || source.routes !== undefined) {
-    const routes = objective.routes ?? [];
-    for (const route of source.routes ?? []) {
-      if (
-        route.forbid &&
-        !routes.some(
-          (candidate) =>
-            candidate.action === route.action && candidate.forbid && candidate.refusal === route.refusal,
-        )
-      ) {
-        throw new Error(`${route.action}: caller objective omits declared prohibition`);
-      }
-    }
-    pinned = { ...pinned, routes: routesFor({ ...objective, contract }, routes) };
-  }
-  return pinned;
-}
-
-type Purpose = "admission" | "historical-prefix";
 function compileProgram(source: Source, objective: CheckObjective = deriveObjective(source)): ProgramPlan {
   return buildProgramPlan(source, objective, "admission");
 }
@@ -140,6 +123,10 @@ function buildProgramPlan(source: Source, objective: CheckObjective, purpose: Pu
     pinned = { ...pinned, policy: policyFor(source, objective.policy) };
   }
   const extras = buildPlanExtras(source, objective, { actions, specs });
+  if (purpose === "admission") {
+    checkNativeOutcomes({ ...pinned, ...extras });
+    checkStreamPorts({ ...objective, ...extras });
+  }
   let finalObjective = pinned;
   if (objective.requires) {
     finalObjective = { ...pinned, requires: evidence(objective.requires) };

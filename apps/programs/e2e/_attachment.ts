@@ -6,8 +6,8 @@ import {
   plainPlace,
   removePlace,
 } from "../../daemon/e2e/_plain-daemon.ts";
+import { exchangeDedicated as exchange } from "../src/control/_socket.ts";
 import { client } from "../src/control/client.adapter.ts";
-import { exchangeDedicated as exchange } from "../src/control/socket.adapter.ts";
 import { PRESS } from "./_attachment-peer.ts";
 import { PEER } from "./_endpoint-peer.ts";
 

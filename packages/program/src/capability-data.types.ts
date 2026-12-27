@@ -70,7 +70,16 @@ interface EndpointCatalog {
 }
 
 interface Endpoint {
-  readonly outcomes?: Readonly<Record<string, { readonly success: string; readonly failure: string }>>;
+  readonly outcomes?: Readonly<
+    Record<
+      string,
+      {
+        readonly success: string;
+        readonly failure: string;
+        readonly exitCodes?: Readonly<Record<string, string>>;
+      }
+    >
+  >;
   readonly signals?: readonly BindingRule[];
   readonly stdio?: Readonly<Record<string, StdioMapping>>;
   readonly confinement?: ConfinementSpec;

@@ -6,6 +6,7 @@ import { verifyReactions } from "./reactions.policy.ts";
 
 const published = "Published";
 const denied = "Denied";
+const recorded = "Recorded";
 const veto: Route = { action: "publish", forbid: true, refusal: denied };
 const source: Source = {
   name: "delivery",
@@ -23,14 +24,25 @@ const source: Source = {
 };
 
 test("a veto can emit only its declared refusal, never an application receipt", () => {
-  const plan = compile("program", source);
+  expect(() => compile("program", source)).toThrow("UNREACHABLE_PROOF");
+  const recover: Source = {
+    ...source,
+    effects: { ...source.effects, archive: { input: {}, outcomes: { [recorded]: {} } } },
+    rules: [
+      { id: "open", when: "program.started", intent: { kind: "request", action: "publish", reads: {} } },
+      { id: "unavailable", when: published, intent: { kind: "stop", disposition: "failure" } },
+      { id: "archive", when: denied, intent: { kind: "request", action: "archive", reads: {} } },
+      { id: "recorded", when: recorded, intent: { kind: "stop", disposition: "success" } },
+    ],
+  };
+  const plan = compile("program", recover);
   expect(routeAction(plan.objective, "publish")).toBeUndefined();
   expect(refusalFor(plan.objective, "publish")).toEqual({
     event: denied,
     payload: { reason: "forbidden", action: "publish" },
   });
   expect(verifyReactions(JSON.parse(JSON.stringify(plan)), plan.objective)).toEqual(plan);
-  expect(() => compile("program", source, { ...plan.objective, routes: [] })).toThrow(
+  expect(() => compile("program", recover, { ...plan.objective, routes: [] })).toThrow(
     "omits declared prohibition",
   );
 });

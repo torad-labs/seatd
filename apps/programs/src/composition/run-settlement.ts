@@ -13,6 +13,7 @@ import { exitedTerminals, terminalRecovery } from "../run/finalizer-terminal.ser
 import { recoverLeases } from "../run/lease-recovery.adapter.ts";
 import type { Cut } from "../run/reactions.types.ts";
 import type { ServicePool } from "../run/service-pool.service.ts";
+import { releaseDaemonStreams } from "../run/stream-observer.adapter.ts";
 import { reconcileDisplaced } from "./displaced-requests.ts";
 import type { Command } from "./program-router.ts";
 import { guardedJournal, isReadyToRetire, settleSingle } from "./run-single.ts";
@@ -144,33 +145,13 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
     }
     cleanupError = error;
   }
-  ctx.store.db
-    .transaction(() => {
-      const finalRow = currentRow(ctx, run);
-      let { fault } = finalRow;
-      if (cleanupError !== undefined) {
-        fault = String(cleanupError);
-      }
-      if (finalRow.live) {
-        const { revision } = ctx.journal.read(run);
-        let result: "proven" | "failed" = "proven";
-        if (fault !== undefined) {
-          result = "failed";
-        }
-        const settled = ctx.journal.commit(run, revision, {
-          input: { kind: "settleCleanup", result },
-          at: Date.now(),
-        });
-        if (!settled) {
-          throw new Error("Endpoint changed during cleanup");
-        }
-      }
-      ctx.rows.save({ ...finalRow, ...(fault !== undefined && { fault }), isRetired, settled: true });
-    })
-    .immediate();
+  persistSettlement(ctx, run, isRetired, cleanupError);
+  releaseDaemonStreams(ctx.rows, run);
   clearTimeout(ctx.timers.get(run));
   ctx.timers.delete(run);
-  ctx.host.changed(run);
+  if (latest.live) {
+    ctx.host.changed(run);
+  }
   // An attachment reports its durable failed cleanup to its own continuation.
   if (cleanupError !== undefined && !run.startsWith("child:") && !run.startsWith("batch:")) {
     throw cleanupError;
@@ -197,6 +178,7 @@ function applyRunInput(ctx: SettlementContext, row: Lifetime, command: Command):
         scope: command.keyed.scope,
         key: command.keyed.key,
         event: command.keyed.event,
+        ...(command.keyed.eventId !== undefined && { eventId: command.keyed.eventId }),
         payload: command.keyed.payload,
       },
       at: Date.now(),
@@ -234,6 +216,38 @@ async function waitClusterFrontier(
   const nextPoll = Math.min(runDeadline, Date.now() + STREAM_POLL_INTERVAL_MS);
   scheduleDeadline(ctx, row.run, nextPoll, wake);
   return false;
+}
+
+function persistSettlement(
+  ctx: SettlementContext,
+  run: string,
+  isRetired: boolean,
+  cleanupError: unknown,
+): void {
+  ctx.store.db
+    .transaction(() => {
+      const finalRow = currentRow(ctx, run);
+      let { fault } = finalRow;
+      if (cleanupError !== undefined) {
+        fault = String(cleanupError);
+      }
+      if (finalRow.live) {
+        const { revision } = ctx.journal.read(run);
+        let result: "proven" | "failed" = "proven";
+        if (fault !== undefined) {
+          result = "failed";
+        }
+        const settled = ctx.journal.commit(run, revision, {
+          input: { kind: "settleCleanup", result },
+          at: Date.now(),
+        });
+        if (!settled) {
+          throw new Error("Endpoint changed during cleanup");
+        }
+      }
+      ctx.rows.save({ ...finalRow, ...(fault !== undefined && { fault }), isRetired, settled: true });
+    })
+    .immediate();
 }
 
 export type { SettlementContext };

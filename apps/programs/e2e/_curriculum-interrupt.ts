@@ -1,6 +1,6 @@
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
 import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
-import { Links } from "../src/adapters/sqlite/links.sqlite.ts";
+import { type Link, Links } from "../src/adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { digest } from "./_curriculum-evidence.ts";
@@ -12,7 +12,7 @@ const RECOVERY_MS = 120_000;
 class Interruption {
   private readonly applied = Promise.withResolvers<Frame>();
   private readonly release = Promise.withResolvers<void>();
-  private readonly operations: string[] = [];
+  private readonly operations: Frame[] = [];
   private readonly round: number;
   private count = 0;
 
@@ -26,8 +26,8 @@ class Interruption {
     }
     const frame: Frame = await request.clone().json();
     const response = await fetch(request);
+    this.operations.push(frame);
     if (frame.name === "apply") {
-      this.operations.push(frame.id);
       this.count += 1;
       if (this.count === this.round) {
         this.applied.resolve(frame);
@@ -37,6 +37,14 @@ class Interruption {
     return response;
   }
 
+  private exactSequence(applied: Frame): boolean {
+    return (
+      this.operations
+        .filter((frame) => frame.arguments.unit === applied.arguments.unit)
+        .map((frame) => frame.name)
+        .join(",") === "reset,apply,recheck"
+    );
+  }
   async interrupt(
     store: WorkflowStore,
     id: string,
@@ -81,6 +89,7 @@ class Interruption {
       await lost;
       this.release.resolve();
       await daemon.host.programs.recover({ id }, { timeoutMs: RECOVERY_MS });
+      await rejectRetrigger(daemon, original);
       const after = new Endpoints(store).read(child);
       const link = new Links(store).parent(child);
       const returns = journal
@@ -93,7 +102,8 @@ class Interruption {
         !after?.settled ||
         after.live?.source !== live.source ||
         returns.length !== 1 ||
-        this.operations.filter((key) => key === applied.id).length !== 1
+        this.operations.filter((frame) => frame.id === applied.id).length !== 1 ||
+        !this.exactSequence(applied)
       ) {
         throw new Error("Interrupted child was replaced, repeated or not returned exactly once");
       }
@@ -101,6 +111,19 @@ class Interruption {
       this.release.resolve();
     }
   }
+}
+
+async function rejectRetrigger(daemon: PlainDaemon, original: Link): Promise<void> {
+  const { id, port, trigger, epoch } = original;
+  try {
+    await daemon.host.programs.trigger({ id, port, trigger, epoch });
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("existing attachment")) {
+      return;
+    }
+    throw error;
+  }
+  throw new Error("An external trigger reopened the recovered continuation");
 }
 
 export { Interruption };

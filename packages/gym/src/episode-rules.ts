@@ -10,7 +10,7 @@ import {
   type Shape,
 } from "@seatd/program/program";
 import type { Rule } from "./binding.ts";
-import type { Common, Limits } from "./exercise.ts";
+import type { Common, Limits } from "./exercise-budget.ts";
 import { project } from "./grading.ts";
 
 type Operation = NonNullable<Common["world"]["operations"][string]>;
@@ -200,8 +200,10 @@ function defaultRules(name: string, config: WorldEpisode, ports: EpisodePorts, s
   }
 }
 
-function addReducers(name: string, state: EpisodeState, reducers: Reducer[]): void {
-  const { epoch, revision, revisions, pages, turns, valid, ended, ready, advanced } = state;
+function revisionHistory(
+  revisions: string,
+  pages: string,
+): { seen: Expr; historyPatch: Expr; revisionPatch: Expr } {
   // Keep exact versions in bounded pages so long episodes never evict earlier observations.
   const version = expr.event("observationVersion");
   const page = expr.state(revisions);
@@ -211,6 +213,17 @@ function addReducers(name: string, state: EpisodeState, reducers: Reducer[]): vo
     expr.includes(page, version),
     expr.some(history, { binding: "page", predicate: expr.includes(expr.var("page"), version) }),
   );
+  return {
+    seen,
+    historyPatch: expr.if(full, { whenTrue: expr.append(history, page), whenFalse: history }),
+    revisionPatch: expr.if(full, { whenTrue: expr.array([version]), whenFalse: expr.append(page, version) }),
+  };
+}
+
+function addReducers(name: string, state: EpisodeState, reducers: Reducer[]): void {
+  const { epoch, revision, revisions, pages, turns, valid, ended, ready, advanced } = state;
+  const { seen, historyPatch, revisionPatch } = revisionHistory(revisions, pages);
+  const version = expr.event("observationVersion");
   reducers.push(
     {
       id: `${name}.baseline`,
@@ -228,11 +241,8 @@ function addReducers(name: string, state: EpisodeState, reducers: Reducer[]): vo
       // Computed fields read the pre-patch snapshot; controllers see the new revision.
       compute: {
         [valid]: expr.and(expr.state(valid), expr.not(expr.state(ended)), expr.not(seen)),
-        [pages]: expr.if(full, { whenTrue: expr.append(history, page), whenFalse: history }),
-        [revisions]: expr.if(full, {
-          whenTrue: expr.array([version]),
-          whenFalse: expr.append(page, version),
-        }),
+        [pages]: historyPatch,
+        [revisions]: revisionPatch,
         [turns]: expr.add(expr.state(turns), expr.lit(1)),
       },
     },
@@ -260,5 +270,6 @@ export {
   onFailure,
   outcome,
   request,
+  revisionHistory,
   terminalFence,
 };

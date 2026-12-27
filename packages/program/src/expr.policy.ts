@@ -48,8 +48,13 @@ type Expr =
   | { readonly op: "get"; readonly target: Expr; readonly key: string | Expr }
   | { readonly op: "len"; readonly target: Expr }
   | { readonly op: "trim" | "integer"; readonly target: Expr }
-  | { readonly op: "add" | "sub" | "mul"; readonly left: Expr; readonly right: Expr }
-  | { readonly op: "eq" | "neq" | "gt" | "gte" | "lt" | "lte"; readonly left: Expr; readonly right: Expr }
+  | { readonly op: "add" | "sub" | "mul"; readonly scalar?: true; readonly left: Expr; readonly right: Expr }
+  | {
+      readonly op: "eq" | "neq" | "gt" | "gte" | "lt" | "lte";
+      readonly scalar?: true;
+      readonly left: Expr;
+      readonly right: Expr;
+    }
   | { readonly op: "and" | "or"; readonly operands?: true; readonly args: readonly Expr[] }
   | { readonly op: "not"; readonly truthy?: true; readonly arg: Expr }
   | { readonly op: "if"; readonly cond: Expr; readonly whenTrue: Expr; readonly whenFalse: Expr }
@@ -175,6 +180,9 @@ function validateExpr(expression: unknown, depth = 0): void {
   const { op } = expression;
   const next = depth + 1;
   if (BINARY_OPS.has(op)) {
+    if (expression.scalar !== undefined && expression.scalar !== true) {
+      throw new Error("Invalid scalar operator mode");
+    }
     validateExpr(expression.left, next);
     validateExpr(expression.right, next);
     return;

@@ -1,3 +1,4 @@
+import { evalBinaryMath, evalNumericCmp, scalarOperation } from "./binary-operations.policy.ts";
 import type { EvalScope, Expr, StateValue } from "./expr.policy.ts";
 import { isRecord } from "./schema.policy.ts";
 
@@ -25,35 +26,6 @@ function readPath(root: StateValue | undefined, path: readonly string[]): StateV
 
 function deepEqual(left: StateValue, right: StateValue): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
-}
-
-function evalBinaryMath(op: "add" | "sub" | "mul", left: StateValue, right: StateValue): number {
-  if (typeof left !== "number" || typeof right !== "number") {
-    throw new Error(`Arithmetic ${op} requires numeric operands`);
-  }
-  if (op === "add") {
-    return left + right;
-  }
-  if (op === "sub") {
-    return left - right;
-  }
-  return left * right;
-}
-
-function evalNumericCmp(op: "gt" | "gte" | "lt" | "lte", left: StateValue, right: StateValue): boolean {
-  if (typeof left !== "number" || typeof right !== "number") {
-    return false;
-  }
-  if (op === "gt") {
-    return left > right;
-  }
-  if (op === "gte") {
-    return left >= right;
-  }
-  if (op === "lt") {
-    return left < right;
-  }
-  return left <= right;
 }
 
 function evalGet(target: StateValue, key: StateValue): StateValue {
@@ -216,7 +188,7 @@ function evalBinary(
   expression: Extract<Expr, { op: "add" | "sub" | "mul" | "eq" | "neq" | "gt" | "gte" | "lt" | "lte" }>,
   scope: EvalScope,
   next: number,
-): boolean | number {
+): StateValue {
   const left = evalExpr(expression.left, scope, next);
   const right = evalExpr(expression.right, scope, next);
   if (expression.op === "eq") {
@@ -224,6 +196,9 @@ function evalBinary(
   }
   if (expression.op === "neq") {
     return !deepEqual(left, right);
+  }
+  if (expression.scalar && expression.op !== "sub" && expression.op !== "mul") {
+    return scalarOperation(expression.op, left, right);
   }
   if (expression.op === "add" || expression.op === "sub" || expression.op === "mul") {
     return evalBinaryMath(expression.op, left, right);

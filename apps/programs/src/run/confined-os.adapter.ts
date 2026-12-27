@@ -10,7 +10,7 @@ import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
 import type { BrokerArtifact, BrokerBinding } from "../adapters/sqlite/broker-grants.sqlite.ts";
 import { confinementBackend } from "../composition/platform.ts";
 import { parseRequest } from "./broker-request.policy.ts";
-import { chunksOf, readBoundedStream } from "./confined-stream.adapter.ts";
+import { type Capture, chunksOf, encodeOutput, readBoundedStream } from "./confined-stream.adapter.ts";
 
 const FRAME_OVERHEAD_BYTES = 16_384;
 const DEFAULT_MAX_ARTIFACT_BYTES = 262_144;
@@ -122,23 +122,27 @@ async function serveBrokerChannel(context: BrokerContext): Promise<void> {
 function processArtifact(
   broker: Broker,
   binding: BrokerBinding,
-  options: { readonly exitCode: number; readonly stdout: string },
+  options: { readonly exitCode: number; readonly stdout: Capture },
 ): BrokerArtifact {
   const { exitCode, stdout } = options;
   let outcome = "process.failed";
   if (exitCode === 0) {
     outcome = "process.ok";
   }
-  const fields = { stdout, exitCode, outputDigest: Bun.CryptoHasher.hash("sha256", stdout, "hex") };
-  return broker.completeBound(binding, { kind: "json", content: JSON.stringify({ outcome, fields }) });
+  const content = encodeOutput(stdout, {
+    exitCode,
+    outcome,
+    limit: binding.maxArtifactBytes ?? DEFAULT_MAX_ARTIFACT_BYTES,
+  });
+  return broker.completeBound(binding, { kind: "json", content });
 }
 
 interface FinishOptions {
   readonly binding: BrokerBinding;
   readonly isPlain: boolean;
   readonly stop: AbortController;
-  readonly stdoutRead: Promise<string>;
-  readonly stderrRead: Promise<string>;
+  readonly stdoutRead: Promise<Capture>;
+  readonly stderrRead: Promise<Capture>;
   readonly loop: Promise<void> | undefined;
   artifact(): BrokerArtifact | undefined;
 }
@@ -170,8 +174,8 @@ async function finishProcess(
     return {
       backend: proc.backend,
       exitCode,
-      stdout,
-      stderr,
+      stdout: stdout.text,
+      stderr: stderr.text,
       ...(artifact !== undefined && { artifact }),
     };
   } finally {

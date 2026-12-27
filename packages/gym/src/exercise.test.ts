@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { expr } from "@seatd/program/expr";
 import { cap, program } from "@seatd/program/program";
 import { compileProgram, verifyReactions } from "@seatd/program/reactions";
-import { config, inspect, production, review, verified } from "./_exercise.ts";
+import { authored, config, inspect, production, review, verified } from "./_exercise.ts";
 import { gymConsumer } from "./_gym-consumer.ts";
 import type { Rule } from "./binding.ts";
 import { episode, exercise } from "./gym.ts";
@@ -36,7 +36,7 @@ test("ordinary participant binds to a disposable world and a separate verifier w
 });
 
 test("missing fixture action and forged examiner ports are rejected before dispatch", () => {
-  const other = cap.program("sink", { cmd: ["discard"], actions: { publish: inspect } });
+  const other = cap.program("sink", { io: "jsonl", cmd: ["discard"], actions: { publish: inspect } });
   expect(() => exercise("unsafe", { ...config, world: other })).toThrow("Forbidden");
   expect(() =>
     exercise("unsafe", {
@@ -54,8 +54,12 @@ test("missing fixture action and forged examiner ports are rejected before dispa
 });
 
 test("a combined world substitutes both production bindings even in a choice", () => {
-  const sink = cap.program("sink", { cmd: ["remote-write"], actions: { publish: inspect } });
-  const world = cap.program("local", { cmd: ["fixture"], actions: { inspect, publish: inspect } });
+  const sink = cap.program("sink", { io: "jsonl", cmd: ["remote-write"], actions: { publish: inspect } });
+  const world = cap.program("local", {
+    io: "jsonl",
+    cmd: ["fixture"],
+    actions: { inspect, publish: inspect },
+  });
   const choice = {
     ...review[0],
     requests: ["production.inspect", "sink.publish"],
@@ -95,4 +99,38 @@ test("a bounded episode accepts the unchanged production participant and isolate
   expect(review).toEqual(before);
   expect(JSON.stringify(wrapped)).not.toContain("real-command");
   expect(() => episode("session", { ...config, limits, world: production })).toThrow("Conflicting");
+});
+
+test("participant redirects select the corresponding local operation before substitution", () => {
+  const sender = cap.program("sender", {
+    io: "jsonl",
+    cmd: ["remote"],
+    actions: { send: inspect, preview: inspect },
+  });
+  const world = cap.program("sandbox", {
+    io: "jsonl",
+    cmd: ["fixture"],
+    actions: { send: inspect, preview: inspect },
+  });
+  const inspectRule = {
+    ...review[0],
+    requests: [sender.actions.send.key],
+    intent: { ...review[0].intent, cap: sender.id, action: sender.actions.send.key },
+  };
+  const wrapped = authored<ReturnType<typeof exercise>>("exercise", "route", {
+    ...config,
+    replaces: sender,
+    world,
+    participant: {
+      name: "worker",
+      initial: {},
+      reducers: [],
+      rules: [inspectRule, review[1]],
+      routes: [{ action: sender.actions.send.key, redirect: sender.actions.preview.key }],
+    },
+  });
+  expect(wrapped.rules.find((rule) => rule.when === "route.Candidate")).toMatchObject({
+    intent: { action: "sandbox.preview", cap: "sandbox" },
+  });
+  expect(wrapped.caps.find(({ id }) => id === world.id)?.operations).not.toHaveProperty("send");
 });

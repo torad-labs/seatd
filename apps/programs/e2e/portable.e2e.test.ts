@@ -71,7 +71,7 @@ test(
     const daemon = await fixture(resources);
     const bundle = await compileCampaignBundle(daemon.place.home);
 
-    // Compiled plan JSON is pure Layer-1 ProgramPlan v2 with zero @seatd/gym or @seatd/signals references.
+    // Compiled plan JSON is pure Layer-1 ProgramPlan with zero @seatd/gym or @seatd/signals references.
     expect(bundle.planJson).not.toContain("@seatd/gym");
     expect(bundle.planJson).not.toContain("@seatd/signals");
 

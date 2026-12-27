@@ -121,6 +121,25 @@ SAMPLE_CASES = {
             {"application": "r1", "outcome": "final-receipt.done", "fields": {"ok": False}},
         ],
     },
+    "resume-and-retry": {
+        "subject": "example",
+        "reports": [
+            {"application": "s1", "outcome": "snapshot.done", "fields": {"outcome": "pause", "brief": ""}},
+            {"application": "p1", "outcome": "pause.done", "fields": {"resume": True}},
+            {"application": "s2", "outcome": "snapshot.done", "fields": {"outcome": "wake", "brief": "first"}},
+            {"application": "t1", "outcome": "turn.done", "fields": {"done": False, "channel": "old"}},
+            {"application": "s3", "outcome": "snapshot.done", "fields": {"outcome": "wake", "brief": "second"}},
+            {"application": "t2", "outcome": "turn.done", "fields": {"done": True, "channel": "current"}},
+            {"application": "r1", "outcome": "final-receipt.done", "fields": {"ok": True}},
+        ],
+    },
+    "cancel-pause": {
+        "subject": "example",
+        "reports": [
+            {"application": "s1", "outcome": "snapshot.done", "fields": {"outcome": "pause", "brief": ""}},
+            {"application": "p1", "outcome": "pause.done", "fields": {"resume": False}},
+        ],
+    },
     "refused": {
         "subject": "example",
         "reports": [

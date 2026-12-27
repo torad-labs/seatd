@@ -2,34 +2,46 @@ import type { BrokerChannel } from "@seatd/host/confinement.port";
 
 const MAX_STREAM_CAPTURE_BYTES = 262_144;
 
-function readNextChunk(
+interface Capture {
+  readonly text: string;
+  readonly outputBytes: number;
+  readonly outputDigest: string;
+  readonly isTruncated: boolean;
+}
+
+async function capture(
   reader: ReadableStreamDefaultReader<Uint8Array>,
-  state: { output: string; totalBytes: number; readonly decoder: TextDecoder },
-  stopSignal: AbortSignal,
-): Promise<string> {
-  return reader.read().then(
-    (chunk): Promise<string> | string => {
-      if (chunk.done || chunk.value === undefined) {
-        return state.output + state.decoder.decode();
-      }
-      if (state.totalBytes < MAX_STREAM_CAPTURE_BYTES) {
-        const remaining = MAX_STREAM_CAPTURE_BYTES - state.totalBytes;
-        let slice = chunk.value;
-        if (chunk.value.byteLength > remaining) {
-          slice = chunk.value.subarray(0, remaining);
-        }
-        state.output += state.decoder.decode(slice, { stream: true });
-        state.totalBytes += slice.byteLength;
-      }
-      return readNextChunk(reader, state, stopSignal);
-    },
-    (error: unknown): string => {
-      if (stopSignal.aborted) {
-        return state.output + state.decoder.decode();
-      }
+  signal: AbortSignal,
+): Promise<Capture> {
+  const hash = new Bun.CryptoHasher("sha256");
+  const decoder = new TextDecoder();
+  let text = "";
+  let outputBytes = 0;
+  async function drain(): Promise<void> {
+    const chunk = await reader.read();
+    if (chunk.done) {
+      return;
+    }
+    const remaining = MAX_STREAM_CAPTURE_BYTES - outputBytes;
+    if (remaining > 0) {
+      text += decoder.decode(chunk.value.subarray(0, remaining), { stream: true });
+    }
+    hash.update(chunk.value);
+    outputBytes += chunk.value.byteLength;
+    return drain();
+  }
+  try {
+    await drain();
+  } catch (error) {
+    if (!signal.aborted) {
       throw error;
-    },
-  );
+    }
+  }
+  const truncated = outputBytes > MAX_STREAM_CAPTURE_BYTES;
+  if (!truncated) {
+    text += decoder.decode();
+  }
+  return { text, outputBytes, outputDigest: hash.digest("hex"), isTruncated: truncated };
 }
 
 /**
@@ -40,9 +52,9 @@ function readNextChunk(
 async function readBoundedStream(
   stream: ReadableStream<Uint8Array>,
   stopSignal: AbortSignal,
-): Promise<string> {
+): Promise<Capture> {
   const reader = stream.getReader();
-  const state = { output: "", totalBytes: 0, decoder: new TextDecoder("utf-8") };
+
   const onStop = (): void => {
     void reader.cancel().catch((cancelError: unknown) => {
       if (!stopSignal.aborted) {
@@ -52,12 +64,10 @@ async function readBoundedStream(
   };
   if (stopSignal.aborted) {
     onStop();
-    reader.releaseLock();
-    return "";
   }
   stopSignal.addEventListener("abort", onStop, { once: true });
   try {
-    return await readNextChunk(reader, state, stopSignal);
+    return await capture(reader, stopSignal);
   } finally {
     stopSignal.removeEventListener("abort", onStop);
     reader.releaseLock();
@@ -81,4 +91,37 @@ function chunksOf(channel: BrokerChannel): AsyncIterable<Uint8Array> {
   };
 }
 
-export { chunksOf, readBoundedStream };
+const encoder = new TextEncoder();
+function byteLength(value: string): number {
+  return encoder.encode(value).byteLength;
+}
+function encodeOutput(
+  stdout: Capture,
+  { exitCode, outcome, limit }: { exitCode: number; outcome: string; limit: number },
+): string {
+  const { text, outputDigest, outputBytes, isTruncated } = stdout;
+
+  const encode = (prefix: string, isClipped: boolean): string =>
+    JSON.stringify({
+      outcome,
+      fields: { stdout: prefix, exitCode, outputDigest, outputBytes, truncated: isClipped },
+    });
+  let content = encode(text, isTruncated);
+  // JSON escaping can expand even a short, complete capture beyond the grant.
+  if (byteLength(content) > limit) {
+    let available = limit - byteLength(encode("", true));
+    let end = 0;
+    for (const character of text) {
+      available -= byteLength(JSON.stringify(character)) - 2;
+      if (available < 0) {
+        break;
+      }
+      end += character.length;
+    }
+    content = encode(text.slice(0, end), true);
+  }
+  return content;
+}
+
+export type { Capture };
+export { chunksOf, encodeOutput, readBoundedStream };

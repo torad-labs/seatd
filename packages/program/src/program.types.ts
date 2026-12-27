@@ -38,6 +38,9 @@ import {
   type SpecMonitor,
 } from "./program-data.types.ts";
 
+// Only the authoring bundle sets this marker. An indirect call must not run
+// an unchecked constructor callback that the static lowering pass never saw.
+declare const programCheckedHandlerTag: string | undefined;
 const exits: typeof outcomes = outcomes;
 const cap: typeof capabilities = capabilities;
 const port: typeof makePort = makePort;
@@ -64,6 +67,9 @@ function on(
   ]
 ): Controller {
   if (isConstructorRule(args)) {
+    if (typeof programCheckedHandlerTag === "string" && !Object.hasOwn(args[1], programCheckedHandlerTag)) {
+      throw new Error("Unchecked program handler: use a statically resolved on() declaration");
+    }
     return buildController(args[0], args[1]);
   }
   const [signature, handler] = args;

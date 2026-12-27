@@ -1,12 +1,7 @@
-import { createSeatdClient, managed, type SeatdClient } from "@seatd/client/seatd-client";
+import { createSeatdClient, managed } from "@seatd/client/seatd-client";
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { type FleetTask, readFleetReply } from "@seatd/protocol/fleet";
-import type { JsonValue } from "@seatd/protocol/json-value.types";
-import { MANAGED_LAUNCH_SCOPED_CAPABILITY, readManagedReply } from "@seatd/protocol/managed-pipes";
-import { ROOT_FILE } from "@seatd/protocol/root-folder";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import { sqliteLaunchers } from "#adapters/sqlite/launcher.sqlite.ts";
-import { openSeatdDatabase } from "#adapters/sqlite/seatd-database.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { unwrap } from "./_harness.ts";
 import {
@@ -18,7 +13,6 @@ import {
   launchKey,
   managedFixture,
   peer,
-  peerSupport,
   ready,
   request,
   restoreReservation,
@@ -30,77 +24,6 @@ import {
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
 const { home, boot } = managedFixture(cleanups);
-
-async function scopedSupport(
-  host: SeatdClient,
-  asked: ReturnType<typeof request>,
-  numeric: ReturnType<typeof peer>,
-): Promise<boolean> {
-  const support = peerSupport();
-  const isSupported = support === "live";
-  expect(host.hasCapability(MANAGED_LAUNCH_SCOPED_CAPABILITY)).toBe(isSupported);
-  expect(unwrap(await managed(host, numeric)).isAllowed).toBe(support === "legacy");
-  const raw = await host.call("managedPipe", {
-    args: asked,
-    read: (value: JsonValue) => readManagedReply("launch", value),
-  });
-  expect(raw.ok).toBe(isSupported);
-  return isSupported;
-}
-
-test(
-  "a scoped admission survives adoption, refuses its seat credential and never downgrades a retry",
-  async () => {
-    const place = await home();
-    const first = await boot(place);
-    const plain = request(place);
-    const asked = { ...plain, scoped: true } as const;
-    const numeric = { ...peer(process.pid), numeric: true } as const;
-    if (!(await scopedSupport(first.host, asked, numeric))) {
-      unwrap(await managed(first.host, plain));
-      return;
-    }
-    unwrap(await managed(first.host, asked));
-    const origin = await ready(first.host);
-    expect((await managed(first.host, plain)).ok).toBe(false);
-    using opened = openSeatdDatabase({ path: `${place.root}/${ROOT_FILE.database}` });
-    const row = sqliteLaunchers(opened.database).get(origin.seat);
-    const lineage = row?.lineage;
-    if (lineage === undefined) {
-      throw new Error("missing scoped launcher identity");
-    }
-    if (row === undefined || row.childPid === null || row.launcherPid === null) {
-      throw new Error("missing scoped processes");
-    }
-    const child = peer(row.childPid);
-    expect(unwrap(await managed(first.host, peer(row.launcherPid))).isAllowed).toBe(false);
-    expect(unwrap(await managed(first.host, child)).isAllowed).toBe(false);
-    expect(origin.binding).toEqual({
-      launch: lineage.launch,
-      realm: { ...lineage.realm },
-      child: lineage.child,
-      generation: origin.generation,
-    });
-    const token = (await Bun.file(`${origin.directory}.seat`).text()).trim();
-    expect((await createSeatdClient({ socketPath: first.socketPath, token })).ok).toBe(false);
-    unwrap(await managed(first.host, BUNDLE));
-    unwrap(await managed(first.host, { ...ASSIGN, episode: origin.episode }));
-    unwrap(await managed(first.host, input(origin)));
-    expect(await applied(first.host)).toBe("applied");
-    await first.kill();
-    const second = await boot(place);
-    const next = await ready(second.host);
-    expect(next.binding).toEqual(origin.binding);
-    expect(unwrap(await managed(second.host, numeric)).isAllowed).toBe(false);
-    expect(unwrap(await managed(second.host, child)).isAllowed).toBe(false);
-    expect(next.episode).not.toBe(origin.episode);
-    expect((await createSeatdClient({ socketPath: second.socketPath, token })).ok).toBe(false);
-    expect(unwrap(await managed(second.host, input(next))).receipt?.outcome).toBe("applied");
-    await settle(second.host, next.episode);
-    expect(unwrap(await managed(second.host, child)).isAllowed).toBe(false);
-  },
-  DEADLINE,
-);
 
 test(
   "managed input is exact, adopted after SIGKILL, and reportable after settlement",

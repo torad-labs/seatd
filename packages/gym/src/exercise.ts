@@ -10,25 +10,22 @@ import {
   type Shape,
   type Source,
 } from "@seatd/program/program";
-import { activeBindings, bindRule, type Handle, type Rule, type Scope, substitution } from "./binding.ts";
+import {
+  activeBindings,
+  bindRule,
+  type Handle,
+  type Rule,
+  requested,
+  type Scope,
+  substitution,
+} from "./binding.ts";
 import { capture } from "./dialect.ts";
+import { interactive } from "./episode-controls.ts";
+import { budget, type Common, type Limits } from "./exercise-budget.ts";
 import { type Inherited, inherited } from "./exercise-contract.ts";
-import { type Assessment, type GradingSuite, grading, project } from "./grading.ts";
-import type { CaptureClass, CaptureSpec } from "./gym.types.ts";
-import { isPositive, isPresent } from "./roles.ts";
-
-interface Limits {
-  readonly turns: number;
-  readonly duration: string;
-}
-
-interface Common {
-  readonly world: Handle;
-  readonly builder?: Handle;
-  readonly services?: readonly Handle[];
-  readonly labels: GradingSuite;
-  readonly capture?: CaptureSpec | readonly CaptureClass[];
-}
+import { type Assessment, grading, project } from "./grading.ts";
+import type { CaptureSpec } from "./gym.types.ts";
+import { isPresent } from "./roles.ts";
 
 interface ExerciseConfig<T = unknown> extends Common {
   readonly participant: readonly (Rule | Reducer)[] | Fragment | Source;
@@ -36,11 +33,6 @@ interface ExerciseConfig<T = unknown> extends Common {
   readonly result: Port;
   readonly replaces: Handle | readonly Handle[];
   readonly limits?: Limits;
-}
-
-interface Budget {
-  timeoutMs: number;
-  limit: number;
 }
 
 interface Grants {
@@ -64,26 +56,6 @@ interface Expansion<T> extends Trial<T>, Grants {
 interface Exercise<T = unknown> extends Trial<T>, Inherited {
   initial: Fields;
   rules: (Rule | Reducer)[];
-}
-
-const SECOND = 1000;
-const MINUTE = 60_000;
-const HOUR = 3_600_000;
-const milliseconds = new Map([
-  ["ms", 1],
-  ["s", SECOND],
-  ["m", MINUTE],
-  ["h", HOUR],
-]);
-const durationPattern = /^(?<amount>[1-9]\d*)(?<unit>ms|s|m|h)$/u;
-
-function budget(limits: Limits): Budget {
-  const groups = durationPattern.exec(limits.duration)?.groups;
-  const timeoutMs = Number(groups?.amount) * (milliseconds.get(groups?.unit ?? "") ?? 0);
-  if (!(isPositive(timeoutMs) && isPositive(limits.turns))) {
-    throw new Error("Expected positive turn and duration bounds");
-  }
-  return { timeoutMs, limit: limits.turns + 2 };
 }
 
 function bindings(config: Common, production: readonly Handle[]): Grants {
@@ -224,6 +196,50 @@ function launchRule(name: string, world: Handle, input: Port, open: Port): Rule 
   };
 }
 
+function participantControls(
+  name: string,
+  config: ExerciseConfig,
+  bound: (Rule | Reducer)[],
+  ports: { allowed: Map<string, string>; incomplete: Port; target: Port },
+): Pick<Exercise, "rules" | "initial"> {
+  const { world, limits } = config;
+  const operations = new Map(Object.entries(world.operations));
+  const apply = operations.get("apply");
+  const actions = new Set<string>();
+  const rules: Rule[] = [];
+  const reducers: Reducer[] = [];
+  for (const rule of bound) {
+    if ("intent" in rule) {
+      requested(rule.intent, actions);
+      rules.push(rule);
+    } else {
+      reducers.push(rule);
+    }
+  }
+  if (limits === undefined || apply === undefined || !actions.has(`${world.id}.apply`)) {
+    return { rules: bound, initial: {} };
+  }
+  const reset = operations.get("reset");
+  if (reset === undefined) {
+    throw new Error("Interactive participant requires a trusted reset");
+  }
+  const fenced = interactive(
+    name,
+    { ...config, limits, rules },
+    {
+      input: port(`${name}.${config.input.name}`, config.input.schema),
+      result: ports.target,
+      incomplete: ports.incomplete,
+      allowed: ports.allowed,
+      reset,
+      apply,
+      rules,
+      reducers,
+    },
+  );
+  return { rules: [...reducers, ...fenced.actions], initial: fenced.initial };
+}
+
 function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
   const { result, input, replaces } = config;
   let production: readonly Handle[];
@@ -250,24 +266,26 @@ function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
     }
   }
   const target = port(`${name}.${result.name}`, result.schema);
-  const { gradingRules, allowed, sealed, routes, ...trial } = expansion(name, config, {
-    input,
-    result: target,
-    production,
-  });
+  const options = { input, result: target, production };
+  const { gradingRules, allowed, sealed, routes, ...trial } = expansion(name, config, options);
   const launch = launchRule(name, config.world, input, trial.open);
-  const scope = { locals, allowed, sealed, routes };
+  const scope = { locals, allowed, sealed, routes, participantRoutes: participant.routes ?? [] };
   const bound = scopedRules(scoped, scope);
-  const rules = [launch, ...bound, ...gradingRules];
+  const controls = participantControls(name, config, bound, {
+    allowed,
+    incomplete: trial.incomplete,
+    target,
+  });
+  const rules = [launch, ...controls.rules, ...gradingRules];
   const caps = activeBindings(trial.caps, rules);
   const metadata = inherited(name, scoped, { scope, caps, production, world: config.world });
-  const bounds = config.limits && budget(config.limits);
+  const bounds = config.limits && budget(config.limits, config, bound);
   return {
     ...trial,
     ...metadata,
     specs: [...trial.specs, ...metadata.specs],
     caps,
-    initial: scoped.initial,
+    initial: { ...scoped.initial, ...controls.initial },
     ...(bounds && {
       limit: Math.min(metadata.limit ?? bounds.limit, bounds.limit),
       timeoutMs: Math.min(metadata.timeoutMs ?? bounds.timeoutMs, bounds.timeoutMs),
@@ -276,5 +294,5 @@ function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
   };
 }
 
-export type { Budget, Common, Exercise, ExerciseConfig, Limits };
-export { budget, cleanup, exercise, expansion };
+export type { Exercise, ExerciseConfig };
+export { cleanup, exercise, expansion };

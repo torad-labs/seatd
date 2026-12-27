@@ -55,7 +55,7 @@ Build runs trusted source. Keep executable placement and adapter configuration s
 
 ## Compose capabilities and clusters
 
-A `ProgramPlan` v2 program can declare multiple heterogeneous capabilities (`@seatd/program/capabilities`) and wire them into a single `cluster` (`@seatd/program`) with a shared budget and deterministic reverse-dependency drain order:
+A `ProgramPlan` can declare multiple heterogeneous capabilities (`@seatd/program/capabilities`) and wire them into a single `cluster` (`@seatd/program`) with a shared budget and deterministic reverse-dependency drain order:
 
 | Capability kind | Constructor | Purpose |
 | --- | --- | --- |
@@ -96,7 +96,7 @@ When a capability must run untrusted native code rather than a Core WebAssembly 
 
 ## Use a confined transform for a bounded text operation
 
-When the work itself must travel with the plan, a Program v2 objective can pin a Core WebAssembly module or OS confinement. The host uses `confinedEndpoint` from the reactions API, not an extra import in the portable entry. Here `bytes` is a `Uint8Array` of compiled module bytes:
+When the work itself must travel with the plan, a program objective can pin a Core WebAssembly module or OS confinement. The host uses `confinedEndpoint` from the reactions API, not an extra import in the portable entry. Here `bytes` is a `Uint8Array` of compiled module bytes:
 
 ```ts
 import { confinedEndpoint } from "@seatd/program/reactions";

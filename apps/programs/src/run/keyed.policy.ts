@@ -1,6 +1,7 @@
 import { validateContractPayload } from "./contract-evidence.policy.ts";
 import { capture, nextEvidence } from "./evidence.policy.ts";
 import { cancelScopeAwakeables, drainFinalizers } from "./finalizer.policy.ts";
+import { missingPorts } from "./keyed-coverage.policy.ts";
 import { apply } from "./proposal.policy.ts";
 import type { Admission, AwakeableRecord, Cut, Entry, Input } from "./reactions.types.ts";
 
@@ -151,11 +152,12 @@ function replaceKeyedScope(
 
 function duplicateTurn(before: Cut, input: Extract<Input, { kind: "keyed" }>, prior?: Entry): boolean {
   const state = before.keyedScopes?.[input.scope];
-  if (state?.activeKey !== input.key) {
+  if (input.eventId === undefined && state?.activeKey !== input.key) {
     // The first stale arrival is diagnostic, not a new turn.
     return (
       before.archivedReplies?.some(
         (entry) =>
+          entry.eventId === undefined &&
           entry.scope === input.scope &&
           entry.key === input.key &&
           entry.event === input.event &&
@@ -166,7 +168,7 @@ function duplicateTurn(before: Cut, input: Extract<Input, { kind: "keyed" }>, pr
   if (prior?.input.kind !== "keyed") {
     return false;
   }
-  if (!Bun.deepEquals(prior.input.payload, input.payload)) {
+  if (prior.input.event !== input.event || !Bun.deepEquals(prior.input.payload, input.payload)) {
     throw new Error("Conflicting keyed event payload");
   }
   return true;
@@ -185,7 +187,10 @@ function handleKeyed(
   if (before.phase === "closed") {
     throw new Error("Cannot deliver keyed event to a closed run");
   }
-  const { scope: scopeId, key, event, payload } = options.input;
+  const { scope: scopeId, key, event, payload, eventId } = options.input;
+  if (eventId !== undefined && (typeof eventId !== "string" || !eventId.trim() || eventId.includes("\0"))) {
+    throw new Error("Expected a nonempty keyed event identity");
+  }
   const spec = admission.plan.scopes?.find((entry) => entry.kind === "keyed" && entry.id === scopeId);
   if (spec?.kind !== "keyed") {
     throw new Error(`Unknown keyed scope: ${scopeId}`);
@@ -200,7 +205,7 @@ function handleKeyed(
       ...before,
       archivedReplies: [
         ...(before.archivedReplies ?? []),
-        { scope: scopeId, key, event, seq: options.seq, payload },
+        { scope: scopeId, key, event, ...(eventId !== undefined && { eventId }), seq: options.seq, payload },
       ],
     };
   }
@@ -281,7 +286,7 @@ function waiting(
   }
   const consumed = [...frontier.consumed, ready];
   const next = { ...before, frontier: { ...frontier, consumed } };
-  if (consumed.length === frontier.ports.length) {
+  if (missingPorts(next.frontier).length === 0) {
     return { ...next, phase: "pending", cause: seq };
   }
   return next;

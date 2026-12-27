@@ -1,24 +1,12 @@
 import type { Endpoint, Fields } from "@seatd/program/reactions";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { Admission, Entry } from "../../run/reactions.types.ts";
-import { issuer, verdictOrigin } from "./causal.sqlite.ts";
-import { training } from "./tap-fields.sqlite.ts";
+import { issuer, resolvePath, verdictOrigin } from "./causal.sqlite.ts";
+import { declarations, training } from "./tap-fields.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 type BindingRule = NonNullable<Endpoint["signals"]>[number];
 type Address = [string, string, number, string, string];
-
-function declarations(admission: Admission, owner: string): readonly BindingRule[] {
-  const { endpoint, caps } = admission.plan;
-  if (endpoint?.template.id === owner) {
-    return endpoint.signals ?? [];
-  }
-  const cap = caps?.find((candidate) => candidate.id === owner);
-  if (!cap || cap.kind === "daemon-stream") {
-    return [];
-  }
-  return cap.endpoint?.signals ?? [];
-}
 
 // Compare normalized values on the approved channel. A host note about a
 // different subject, suite, version or event never enters this projection.
@@ -94,6 +82,20 @@ interface Comparison {
   isRestricted: boolean;
 }
 
+// Late receipts were verified against their dispatch before journal commit.
+// They can withdraw an earlier label, never teach or change the terminal cut.
+function observationEntry(entry: Entry): Entry {
+  if (entry.input.kind !== "lateReceipt") {
+    return entry;
+  }
+  const { receipt } = entry.input;
+  return {
+    ...entry,
+    input: { kind: "receipt", receipt: { ...receipt, assisted: true } },
+    cut: { ...entry.cut, event: receipt.outcome },
+  };
+}
+
 function comparableCode(
   db: WorkflowStore["db"],
   context: Comparison,
@@ -101,7 +103,7 @@ function comparableCode(
   wire: string,
 ): string | undefined {
   const { run, admission, owner, origin, isRestricted } = context;
-  const prior: Entry = JSON.parse(wire);
+  const prior = observationEntry(JSON.parse(wire));
   if (prior.input.kind !== "receipt") {
     return;
   }
@@ -110,12 +112,14 @@ function comparableCode(
     typeof other.fields?.code !== "string" ||
     other.fields.suite !== suite ||
     issuer(admission, other.request.action) !== owner ||
-    (training(other.fields) && !other.assisted) !== isRestricted ||
     verdictOrigin(db, run, prior) !== origin
   ) {
     return;
   }
-  return other.fields.code;
+  const path = resolvePath(db, run, prior);
+  if (path && "restriction" in path !== isRestricted) {
+    return other.fields.code;
+  }
 }
 
 // Compare only earlier committed receipts. The later cursor carries the
@@ -135,11 +139,12 @@ function disputes(db: WorkflowStore["db"], entry: Entry, context: Comparison): s
   const labels = new Set<string>();
   const rows = db
     .query<{ entry: string }, [string, string, number, number, string]>(
-      `SELECT entry FROM reaction_entries WHERE run=? AND json_extract(entry,'$.input.kind')='receipt'
+      `SELECT entry FROM reaction_entries WHERE run=? AND json_extract(entry,'$.input.kind') IN ('receipt','lateReceipt')
        AND json_extract(entry,'$.input.receipt.fields.subject')=?
        AND json_extract(entry,'$.input.receipt.request.inputVersion')=? AND seq<?
        AND json_extract(entry,'$.input.receipt.outcome')=?
-       AND json_extract(entry,'$.cut.event')=json_extract(entry,'$.input.receipt.outcome')`,
+       AND (json_extract(entry,'$.input.kind')='lateReceipt'
+         OR json_extract(entry,'$.cut.event')=json_extract(entry,'$.input.receipt.outcome'))`,
     )
     .all(run, fields.subject, request.inputVersion, entry.seq, outcome);
   for (const row of rows) {
@@ -153,4 +158,4 @@ function disputes(db: WorkflowStore["db"], entry: Entry, context: Comparison): s
   return [...labels];
 }
 
-export { contradiction, disputes };
+export { contradiction, disputes, observationEntry };

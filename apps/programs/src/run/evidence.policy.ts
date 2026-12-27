@@ -1,7 +1,6 @@
 import type { EvidencePort } from "@seatd/program/reactions";
-import { eligible } from "@seatd/program/requirements";
-
 import type { ChildResult } from "./child-result.types.ts";
+import { coveredPorts } from "./keyed-coverage.policy.ts";
 
 interface Observation {
   readonly result?: ChildResult;
@@ -143,14 +142,14 @@ function capture(
 
 /** A blocked delivery cannot hide its producer. Ingress order breaks ties between ready deliveries. */
 function nextEvidence(frontier: Frontier): Captured | undefined {
-  const done = new Set(frontier.consumed.map((record) => record.fact.id));
+  const done = coveredPorts(frontier);
   const blocked = new Set<string>();
   for (const record of frontier.mailbox) {
     const { fact } = record;
     const source = `${fact.producer}:${fact.generation}`;
     if (!(done.has(fact.id) || blocked.has(source))) {
       const port = frontier.ports.find((candidate) => candidate.id === fact.id);
-      if (port && eligible(port, done)) {
+      if (port?.after.every((id) => done.has(id))) {
         return record;
       }
       if (fact.sequence !== undefined) {

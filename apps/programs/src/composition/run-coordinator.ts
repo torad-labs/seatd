@@ -11,6 +11,7 @@ import type { Observation } from "../run/evidence.policy.ts";
 import { recoverLeases } from "../run/lease-recovery.adapter.ts";
 import { replay } from "../run/reactions.policy.ts";
 import { ServicePool } from "../run/service-pool.service.ts";
+import { releaseDaemonStreams } from "../run/stream-observer.adapter.ts";
 import { outcome, showEndpoint } from "./causal-inspection.ts";
 import { driveCluster } from "./cluster-drive.ts";
 import { launchTerminal } from "./command-launch.ts";
@@ -18,8 +19,8 @@ import { reconcileDisplaced } from "./displaced-requests.ts";
 import type { Command } from "./program-router.ts";
 import { admit } from "./run-admission.ts";
 import type { ContinueRun, Controller, Host } from "./run-host.types.ts";
+import { captureObservation, resumeInput } from "./run-input.ts";
 import {
-  applyRunInput,
   currentRow,
   isMultiCap,
   recoverDrainingLeases,
@@ -194,15 +195,6 @@ async function cancel(ctx: Context, row: Lifetime): Promise<unknown> {
   return result;
 }
 
-// A replacement must win the journal fence before interrupting its own outstanding delivery.
-// The batch client owns the run, not its provider or any other ticket.
-function captureObservation(ctx: Context, id: string, fact: Observation): void {
-  ctx.journal.capture(id, { input: { kind: "observe", fact }, at: Date.now() });
-  if (ctx.journal.read(id).cut.invalidated !== undefined) {
-    ctx.active.get(id)?.stop.abort();
-  }
-}
-
 function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
   ctx.host.signal.throwIfAborted();
   const { id, action } = command;
@@ -235,10 +227,7 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
   if (action === "cancel" && !row.settled) {
     return cancel(ctx, row);
   }
-  if (command.observation) {
-    captureObservation(ctx, id, command.observation);
-  }
-  return resume(ctx, applyRunInput(ctx, row, command));
+  return resumeInput(ctx, row, command, (updated) => resume(ctx, updated));
 }
 
 function runCoordinator(store: WorkflowStore, root: string, host: Host): Controller {
@@ -267,6 +256,7 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
       clearTimeout(timer);
     }
     ctx.timers.clear();
+    releaseDaemonStreams(ctx.rows);
     for (const timer of ctx.renewals.values()) {
       clearInterval(timer);
     }

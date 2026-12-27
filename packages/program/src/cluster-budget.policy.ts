@@ -15,7 +15,7 @@ function aggregateBudget(clusters: readonly ClusterSpec[] = []): { maxActions: n
   for (const unit of clusters) {
     if (!nested.has(unit.name)) {
       maxActions += unit.budget.maxActions;
-      timeoutMs += unit.budget.timeoutMs;
+      timeoutMs = Math.max(timeoutMs, unit.budget.timeoutMs);
     }
   }
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
@@ -55,18 +55,27 @@ function budgetOwners(plan: Membership, action: string, ruleId?: string): readon
   if (!plan.clusters?.length) {
     return [];
   }
+  if (ruleId !== undefined) {
+    const declared = plan.clusters.filter((unit) => unit.ruleIds?.includes(ruleId));
+    if (declared.length > 0) {
+      return declared.toSorted((a, b) => compareKey(a.name, b.name));
+    }
+  }
   const owners = new Set((plan.caps ?? []).filter((cap) => owns(cap, action)).map((cap) => cap.id));
   const explicit = plan.objective.contract?.effects[action]?.cap;
   if (explicit !== undefined) {
     owners.add(explicit);
   }
-  const selected = plan.clusters.filter(
-    (unit) =>
-      unit.caps.some((cap) => owners.has(cap)) || (ruleId !== undefined && unit.ruleIds?.includes(ruleId)),
-  );
+  const selected = plan.clusters.filter((unit) => unit.caps.some((cap) => owners.has(cap)));
   return selected.toSorted((a, b) => compareKey(a.name, b.name));
 }
 function clustersForAction(plan: ProgramPlan, action: string, ruleId?: string): readonly ClusterSpec[] {
+  if (
+    ruleId !== undefined &&
+    plan.objective.duties?.some((duty) => duty.id === ruleId && duty.action === action)
+  ) {
+    return [];
+  }
   return budgetOwners(plan, action, ruleId);
 }
 
