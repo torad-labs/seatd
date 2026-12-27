@@ -7,6 +7,7 @@ import {
   reportFor,
   type Trial,
 } from "../../../examples/programs/curriculum-examiner.ts";
+import { Capture, roster } from "./_curriculum-capture.ts";
 import { digest, type Strategy } from "./_curriculum-evidence.ts";
 
 const TASKS = 100;
@@ -22,6 +23,8 @@ interface Request {
   rule: Rule;
   served: string;
   injected: boolean;
+  attempt?: string;
+  fault?: "unrelated" | "application" | "tap" | "cleanup";
 }
 
 function manifest(family: string): Trial[] {
@@ -38,7 +41,7 @@ function manifest(family: string): Trial[] {
 // its rendered controls and the task. The scorer never runs in this context.
 const PAGE = String.raw`
 const root = document.querySelector("main");
-function record({trial, rule, served, injected}) {
+function record({trial, rule, served, injected, fault, attempt}) {
   root.replaceChildren();
   const writes = [];
   for (const key of trial.keys) {
@@ -46,7 +49,7 @@ function record({trial, rule, served, injected}) {
     input.type = "checkbox";
     input.name = key;
     input.setAttribute("aria-label", "reserve");
-    input.addEventListener("change", () => writes.push(input.name));
+    if (fault !== "tap") input.addEventListener("change", () => writes.push(input.name));
     root.append(input);
   }
   function read() {
@@ -54,14 +57,22 @@ function record({trial, rule, served, injected}) {
   }
   if (injected) root.querySelector('[name="' + trial.target + '"]').checked = true;
   const before = read();
+  if (fault === "application") root.replaceChildren();
   const visible = Array.from(root.querySelectorAll('[aria-label="reserve"]'));
   const selected = visible[0];
-  if (rule === "identity" || (rule === "locator" && trial.family !== "returns")) {
+  const healthy = visible.length === trial.keys.length && visible.every(input => input.isConnected);
+  if (healthy && (rule === "identity" || (rule === "locator" && trial.family !== "returns"))) {
     root.querySelector('[name="' + trial.target + '"]').click();
-  } else if (rule !== "noop" && selected.name === trial.target) {
+  } else if (healthy && rule !== "noop" && selected.name === trial.target) {
     selected.click();
   }
-  return { id:trial.id, served, writes, before, after:read() };
+  if (fault === "unrelated") visible.find(input => input.name !== trial.target).click();
+  const after = read();
+  if (fault !== "cleanup") root.replaceChildren();
+  const cleaned = root.childElementCount === 0;
+  return { id:trial.id, served, attempt, writes, before, after, healthy, cleaned, restored:read(),
+    observed: healthy && before.every(key => after.includes(key) || writes.includes(key)) &&
+      after.every(key => before.includes(key) || writes.includes(key)) };
 }
 const output = document.createElement("pre");
 output.id = "recordings";
@@ -69,10 +80,10 @@ output.textContent = encodeURIComponent(JSON.stringify(requests.map(record)));
 document.body.replaceChildren(output);
 `;
 
-async function play(dir: string, requests: Request[]): Promise<Recording[]> {
+async function observe(dir: string, requests: Request[]): Promise<Recording[]> {
   const instance = crypto.randomUUID();
   const input = dir + "/" + instance + ".html";
-  const data = JSON.stringify(requests).replaceAll("<", "\\u003c");
+  const data = JSON.stringify(requests.map(item => ({ ...item, attempt: item.attempt ?? crypto.randomUUID() }))).replaceAll("<", "\\u003c");
   await Bun.write(input, "<!doctype html><body><main></main><script>const requests=" + data + ";" + PAGE + "</script>");
   const browser = Bun.spawn([
     Bun.env.SEATD_WEB_TEST_CHROMIUM ?? DEFAULT_BROWSER,
@@ -87,9 +98,61 @@ async function play(dir: string, requests: Request[]): Promise<Recording[]> {
   if (code !== 0 || !encoded) {
     throw new Error("Browser produced no held-out evidence: " + error);
   }
-  const path = dir + "/capture-" + instance + ".json";
-  await Bun.write(path, decodeURIComponent(encoded));
+  return JSON.parse(decodeURIComponent(encoded));
+}
+
+async function play(dir: string, requests: Request[]): Promise<Recording[]> {
+  const rows = await observe(dir, requests);
+  const path = dir + "/capture-" + crypto.randomUUID() + ".json";
+  await Bun.write(path, JSON.stringify(rows));
   return Bun.file(path).json();
+}
+
+async function runCohort(dir: string, capture: Capture, requests: Request[]) {
+  const snapshot = capture.read();
+  if (snapshot.plan.batch.slots.length === 0) {
+    return { responses: [], originals: [], outcome: { status: "empty" as const } };
+  }
+  const work = requests.slice(0, snapshot.authorizedStop?.after ?? requests.length);
+  const slots = work.map(({ trial }, index) => {
+    const slot = snapshot.plan.batch.slots[index];
+    if (!slot) throw new Error("Missing logical slot");
+    return { trial, id: slot.id };
+  });
+  const attempts = capture.begin(slots);
+  const responses = await play(dir, work.map((request, index) => {
+    const allocation = attempts[index];
+    if (!allocation) throw new Error("Missing browser allocation");
+    return { ...request, attempt: allocation.attempt };
+  }));
+  if (responses.length !== work.length) {
+    throw new Error("Incomplete browser capture");
+  }
+  let outcome = capture.append(responses.map((row, index) => {
+    const slot = slots[index];
+    if (!slot) throw new Error("Foreign browser response");
+    return { ...slot, row };
+  }));
+  const originals = [...responses];
+  let remaining = snapshot.plan.replacements;
+  await work.reduce(async (prior, request, index) => {
+    await prior;
+    const slot = slots[index];
+    const row = responses[index];
+    if (!slot || !row || !remaining || row.healthy || !row.cleaned) return;
+    const [replacement] = capture.begin([slot]);
+    if (!replacement) throw new Error("Missing replacement allocation");
+    remaining -= 1;
+    const { fault: _fault, ...fresh } = request;
+    const [retried] = await play(dir, [{ ...fresh, attempt: replacement.attempt }]);
+    if (!retried) throw new Error("Missing replacement response");
+    outcome = capture.append([{ ...slot, row: retried }]);
+    responses[index] = retried;
+  }, Promise.resolve());
+  if (snapshot.authorizedStop) {
+    outcome = capture.stop(snapshot.authorizedStop.after, snapshot.authorizedStop.reason);
+  }
+  return { responses, originals, outcome };
 }
 
 async function exam(dir: string, served: string, rule: Strategy): Promise<Report> {
@@ -106,9 +169,11 @@ async function exam(dir: string, served: string, rule: Strategy): Promise<Report
     enqueue(trials, "baseline");
     enqueue(trials, rule);
   }
-  const responses = await play(dir, requests);
-  if (responses.length !== requests.length) {
-    throw new Error("Incomplete browser capture");
+  const slots = requests.map(({ trial }, index) => ({ trial, id: String(index) }));
+  using capture = new Capture(dir + "/captures.sqlite", roster("exam-" + served, slots.map(slot => slot.id), served, { minimum: 0 }));
+  const { responses, outcome } = await runCohort(dir, capture, requests);
+  if (outcome.status !== "complete") {
+    return reportFor(served, { trials: direct, responses: [] }, []);
   }
   const take = (trials: Trial[]): Cohort => ({ trials, responses: responses.splice(0, trials.length) });
   const performance = take(direct);
@@ -118,4 +183,4 @@ async function exam(dir: string, served: string, rule: Strategy): Promise<Report
   return reportFor(served, performance, comparisons);
 }
 
-export { exam, manifest, play };
+export { exam, manifest, observe, play, runCohort };
