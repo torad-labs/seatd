@@ -97,8 +97,17 @@ async function buildLiveSession(deps: AcpSessionDeps, opened: OpenedAgy): Promis
     save: (file: AttachedFile): string => connection.saveAttached(file),
     toGive: sessionOptions.toGive(),
   });
+  const isAwaitingHistory = pendingHandoff !== undefined && pendingHandoff.history.length > 0;
+  let cursor = lastUuid;
+  if (isAwaitingHistory) {
+    cursor = null;
+    if (opened.isResumed) {
+      cursor = opened.lastSyncedUuid ?? null;
+    }
+  }
   return {
     live: {
+      isAwaitingHistory,
       connection,
       agySessionId,
       sessionId,
@@ -112,7 +121,7 @@ async function buildLiveSession(deps: AcpSessionDeps, opened: OpenedAgy): Promis
     currentModel,
     pendingHandoff,
     // The delivery cursor advances only once the open is adopted; a failed adoption leaves it where it was.
-    sessionMapEntry: { agySessionId, lastSyncedUuid: lastUuid, ...pinnedServersRecordOf(opened) },
+    sessionMapEntry: { agySessionId, lastSyncedUuid: cursor, ...pinnedServersRecordOf(opened) },
     unusableReason: undefined,
   };
 }

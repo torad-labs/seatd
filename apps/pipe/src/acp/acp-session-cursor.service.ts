@@ -12,6 +12,9 @@ import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 
 /** The mapping the adopting generation owes now; none when its stage already holds one. */
 function advanceSessionCursor(state: AcpSessionState, live: LiveSession): Promise<void> | undefined {
+  if (live.isAwaitingHistory === true) {
+    return undefined;
+  }
   const entry: AcpSessionMapping = {
     agySessionId: live.agySessionId,
     lastSyncedUuid: live.drawer.parentUuid,

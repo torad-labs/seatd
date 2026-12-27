@@ -21,6 +21,7 @@ import { type AcpSessionState, mcpViewOf } from "./acp-session-mcp.service.ts";
 import { startSettingsOf } from "./acp-session-places.service.ts";
 import { tellSettings } from "./acp-session-settings-told.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
+import type { AttachedFile } from "./agy-connection.types.ts";
 
 /*
  * The live `agy` connection of one Desktop session: opens or reopens it single-flight on demand (a failed open is
@@ -171,7 +172,9 @@ async function openAndAdoptLiveSession(
     state.interaction.bind(opened.live.connection, opened.live.connection.generation);
     tellSettings(state);
     await adoptOrRollback(state, wakeup, { opened: { ...opened, live: opened.live }, snapshot });
+    const receiving = opened.live.connection;
     state.pendingHandoff = handoffAfterReopen(state.pendingHandoff, {
+      save: (file: AttachedFile): string => receiving.saveAttached(file),
       pendingHandoff: opened.pendingHandoff,
       isResumed: !opened.live.isFreshAgySession,
     });

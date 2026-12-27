@@ -8,6 +8,10 @@ import replies from "./acp-agy-reply-contract.json" with { type: "json" };
  */
 
 test("a failure agy says may work later is a dropped call", () => {
+  for (const reply of replies) {
+    expect(isBackendDrop({ message: reply.message, canRetry: false }), reply.message).toBe(reply.continue);
+  }
+
   const message = "There was a network issue connecting to the server, please try again.";
   expect(isBackendDrop({ message, canRetry: true })).toBe(true);
   expect(isBackendDrop({ message, canRetry: false })).toBe(false);
@@ -36,11 +40,5 @@ test("a failure that does not pass is no dropped call, though agy says it may wo
     "agent executor error: generating and executing: A response attempt was blocked by content safety filters: The model output could not be generated.\nOutput retries exhausted after 4 attempts",
   ]) {
     expect(isBackendDrop({ message, canRetry: true }), message).toBe(false);
-  }
-});
-
-test("the CLI preserves the shared Splice and seatd discarded-reply contract", () => {
-  for (const reply of replies) {
-    expect(isBackendDrop({ message: reply.message, canRetry: false }), reply.message).toBe(reply.continue);
   }
 });

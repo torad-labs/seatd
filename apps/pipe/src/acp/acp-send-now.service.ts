@@ -4,7 +4,7 @@ import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { unsupportedReplyOf } from "./acp-desktop-commands.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { isServedWhileAgyOpen, requestNameOf } from "./acp-request-decisions.policy.ts";
-import { admitToQueue, reorderQueue, reviseQueued, takeFromQueue } from "./acp-scheduler.service.ts";
+import { admitToQueue, reviseQueued, takeFromQueue } from "./acp-scheduler.service.ts";
 import { sendNowDecisionOf } from "./acp-send-now.policy.ts";
 import type { SendNowPhase, SendNowPosition } from "./acp-send-now.types.ts";
 import { carryServedChanges } from "./acp-served-change.service.ts";
@@ -14,6 +14,7 @@ import { isMessageAhead, isPersonsMessage, priorityNowPlaceOf } from "./acp-stop
 import { isTurnInProgress } from "./acp-turn-progress.service.ts";
 import { steerQueuedUser } from "./acp-turn-steer.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
+import { clearPathForUrgent } from "./acp-urgent-order.service.ts";
 
 /*
  * Desktop's Send now on a message it already handed to the session: `update_queued_message` with `message_uuid` and
@@ -41,19 +42,6 @@ const SERVED_KEYS: ReadonlySet<string> = new Set(["subtype", "message_uuid", "pr
 const PRIORITIES: ReadonlySet<string> = new Set(["now", "next", "later"]);
 
 type Stop = "now" | "when-admitted" | "none";
-
-/** Retain all controls in order. Waiting messages yield to the chosen message, even across a
- * settings boundary. Never move a Stop receipt or a withdrawal past it. */
-function clearPathForUrgent(state: AcpSessionState, barrier: number): number {
-  const before = state.queuedActions.slice(0, barrier);
-  const waiting = new Set(before.filter((entry) => entry.kind === "user" && !isReached(state, entry.uuid)));
-  if (waiting.size === 0) {
-    return barrier;
-  }
-  const kept = before.filter((action) => !waiting.has(action));
-  reorderQueue(state, [...kept, ...waiting, ...state.queuedActions.slice(barrier)]);
-  return kept.length;
-}
 
 /**
  * Queues `entry` as a message sent at priority "now" at `sentAt` in the queue (its end for a line just sent, its
@@ -167,7 +155,10 @@ function positionOf(
   if (admission?.verdict?.kind === "block") {
     return "blocked";
   }
-  if (isMessageAhead(state, priorityNowPlaceOf(state, isBusy, sentAt))) {
+  if (
+    (isFree || !admission.hasPromptHooks) &&
+    isMessageAhead(state, priorityNowPlaceOf(state, isBusy, sentAt))
+  ) {
     return "behind-message";
   }
   if (isFree) {

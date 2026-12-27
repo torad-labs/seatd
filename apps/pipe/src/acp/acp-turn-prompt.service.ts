@@ -10,6 +10,7 @@ import { promptBlocksOf } from "./acp-prompt-blocks.policy.ts";
 import { withPromptSent } from "./acp-prompt-reads.policy.ts";
 import { noteOwnPrompt, startReadsOf } from "./acp-read-table.service.ts";
 import { noteFirstPrompt } from "./acp-session-context.service.ts";
+import { writeSessionCursor } from "./acp-session-cursor.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { expandedContentOf } from "./acp-skill-invocation.policy.ts";
 import { messageTextOf, recordedOriginOf } from "./acp-transcript.policy.ts";
@@ -59,7 +60,16 @@ function takeContext(state: AcpSessionState, live: LiveSession, entry: QueuedUse
     }
     context.push({
       text: handoff.text,
-      onTold: (): void => markPeersTold(state, live, handoff.peerUuids),
+      onTold: (): void => {
+        if (state.live !== live) {
+          return;
+        }
+        if (live.isAwaitingHistory === true) {
+          live.isAwaitingHistory = false;
+          writeSessionCursor(state, live);
+        }
+        markPeersTold(state, live, handoff.peerUuids);
+      },
     });
   }
   if (skillsRefresh !== undefined) {
