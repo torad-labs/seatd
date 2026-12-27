@@ -288,4 +288,5 @@ if (Bun.main === PEER) {
   }
 }
 
-export { PEER };
+export type { AgentFrame };
+export { agentCatalog, makeFact, PEER, readPriorText };

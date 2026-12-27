@@ -3,13 +3,13 @@ import type { Controller } from "@seatd/program/reactions";
 import { validateFindings } from "./assessment.policy.ts";
 import { expireChoice, resolveChoice } from "./choice.policy.ts";
 import { budgeted, resumeBudget } from "./cluster-budget.policy.ts";
-import { resolveCapabilityAction } from "./cluster-order.policy.ts";
 import { verifyOutcome } from "./contract-evidence.policy.ts";
 import { revisedFrontier } from "./evidence.policy.ts";
 import { beginCleanup, cancelAllAwakeables, drainFinalizers, finishCleanup } from "./finalizer.policy.ts";
 import { advanceFinalizer } from "./finalizer-claim.policy.ts";
 import { initial as initialCut, positive, replayStart } from "./initial.policy.ts";
 import { handleKeyed, resolveAwakeable, waiting } from "./keyed.policy.ts";
+import { verifyLateReceipt } from "./late-receipt.policy.ts";
 import { localStep } from "./local-step.policy.ts";
 import { idleWindow, resumeWindow, terminal } from "./program-status.policy.ts";
 import { propose, selected } from "./proposal.policy.ts";
@@ -228,31 +228,10 @@ function transition(admission: Admission, before: Cut, step: StepOptions): Cut {
 interface History {
   readonly legacyThrough?: number;
   readonly clusterThrough?: number;
+  readonly turnThrough?: number;
   readonly admission: Admission;
   readonly started: number;
   readonly entries: readonly Entry[];
-}
-
-function verifyLateReceipt(admission: Admission, prior: Entry | undefined, receipt: Receipt): void {
-  if (prior?.input.kind !== "dispatch" || !matchesReceipt(prior.cut.request, receipt)) {
-    throw new Error("Late receipt has no matching dispatch");
-  }
-  validateFindings(admission, prior.cut, receipt);
-  // The agent protocol records cancellation, not a controller outcome.
-  // It may be archived against a displaced prompt, never used as a proof.
-  if (
-    receipt.outcome === "check.unknown" &&
-    receipt.fields?.turnOutcome === "cancelled" &&
-    typeof receipt.fields.turnId === "string" &&
-    receipt.fields.turnId.length > 0 &&
-    (receipt.request.action === "prompt" || receipt.request.action.endsWith(".prompt"))
-  ) {
-    const member = resolveCapabilityAction(admission.plan.caps ?? [], receipt.request.action)?.capability;
-    if (member?.kind === "pipe-agent" || admission.plan.endpoint?.template.io === "agent") {
-      return;
-    }
-  }
-  verifyOutcome(admission, prior.cut, receipt);
 }
 
 /** Data only. Never accept a dispatcher, database connection or executable plan. */
@@ -268,7 +247,7 @@ function replay(history: History): Cut {
       if (entry.input.dispatch >= entry.seq) {
         throw new Error("Late receipt has no matching dispatch");
       }
-      verifyLateReceipt(admission, prior, entry.input.receipt);
+      verifyLateReceipt(admission, prior, entry.input.receipt, history.turnThrough);
     }
     let reducer = admission;
     if (index < (history.legacyThrough ?? 0)) {
@@ -297,4 +276,4 @@ export type {
   Request,
 } from "./reactions.types.ts";
 export type { History };
-export { advance, initial, replay, verifyLateReceipt };
+export { advance, initial, replay };

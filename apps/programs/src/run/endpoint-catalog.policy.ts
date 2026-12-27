@@ -1,6 +1,8 @@
 import type { Endpoint } from "@seatd/program/reactions";
 import { isAdapterCatalog, isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
+import type { Request } from "./reactions.types.ts";
+import { digest } from "./values.policy.ts";
 
 type Catalog = Extract<PipeStreamV2Frame, { kind: "catalog" }>;
 const AGENT_TURN_INTERFACE = "seatd/agent-turn@1";
@@ -61,5 +63,30 @@ function catalogOf(endpoint: Endpoint, frame: PipeStreamV2Frame): Catalog {
   return frame;
 }
 
+// The logical cluster binding may belong to a different member. Pin the
+// physical prompt owner and its verified protocol before sending anything.
+function turnClaim(frame: Catalog, request: Request): string | null {
+  if (
+    !(
+      isAgentTurnCatalog(frame) &&
+      Object.hasOwn(frame.actions, "cancelTurn") &&
+      Object.hasOwn(frame.actions, "prompt")
+    )
+  ) {
+    return null;
+  }
+  const { adapter, revision, source, catalogRev } = frame;
+  return digest([
+    adapter,
+    revision,
+    source,
+    catalogRev,
+    request.binding,
+    request.run,
+    request.operation,
+    request.action,
+  ]);
+}
+
 export type { Catalog };
-export { catalogOf, isAgentTurnCatalog };
+export { catalogOf, isAgentTurnCatalog, turnClaim };

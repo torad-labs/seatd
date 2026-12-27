@@ -106,7 +106,7 @@ See [two Unix commands](../examples/programs/dispatch.ts), [the shared service](
 
 The stdio driver captures a bounded UTF-8 prefix and reports the complete stream’s `outputBytes` and `outputDigest`. It parses JSON only from complete output. A tool’s own JSON field named `truncated` keeps its value; otherwise that field describes the capture.
 
-A replacement fences the old key before interrupting its owned stdio invocation or targeting a supported agent turn. For a JSON lines tool or custom adapter without targeted cancellation, reconciliation waits within the run deadline. A revoked confined operation may remain unresolved; a successor cannot use it as proof. A shared ticket never authorizes stopping the provider.
+A replacement fences the old key before interrupting its owned stdio invocation or targeting a supported agent turn. For a JSON lines tool or custom adapter without targeted cancellation, reconciliation waits within the run deadline. A revoked confined operation may remain unresolved; a successor cannot use it as proof. A shared ticket never authorizes stopping the provider. For a custom adapter, targeted cancellation depends on the verified agent-turn catalog advertising `prompt` and `cancelTurn`, not the capability label. Only a matching original application receipt can record a cancelled turn. It remains late evidence, never proof for the replacement.
 
 An expiring wait can end in failure or exhaustion without proving success, including through a named expiry handler. A retry must spend a finite allowance. A success path must still satisfy the monitor and all required receipts. A policy that forbids a mandatory settlement duty is rejected before launch.
 
@@ -134,6 +134,18 @@ const requestDraft = on({ when: "program.started", requests: [draft] }, start =>
 When constructing an intent synchronously, use `draft.from({ topic: "topic" })`. The value names a state key to read, not a literal or an event field.
 
 Use `programAction` instead when the launch objective decides who handles an action. For example, a portable fragment can run with a host-supplied endpoint. A mixed objective must pin `caller: true` on each caller-owned effect. An action cannot change ownership through a redirect.
+
+In an `on` constructor, you can use a `programAction` handle's key or return its `.from()` intent directly. You can also prepare the intent once and return it from the constructor:
+
+```ts
+import { on, programAction } from "@seatd/program";
+
+const send = programAction("send", { subject: "string" });
+const pending = send.from({ subject: "topic" });
+const dispatch = on({ id: "dispatch", when: "Ready" }, ({}) => pending);
+```
+
+Here `({}) => send.from({ subject: "topic" })` and `({ request }) => request(send.key, { subject: "topic" })` produce the same request. Named import aliases and SDK namespace imports work too. Keep the handle, state-key mapping and saved intent immutable, including through aliases.
 
 If another application already owns a side effect, keep that ownership. The [campaign](../integrations/campaign/) requests checked work on a pinned tree. The [research program](../integrations/research/) waits for independent approval and a final receipt. Neither should infer acceptance from a worker exiting. Return the original request, stable application identity, outcome and matching fields. After a lost reply reconcile by operation identity; replay never dispatches a write.
 

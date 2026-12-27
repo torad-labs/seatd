@@ -35,7 +35,7 @@ async function applyFinalizer(
   }
   // Preflight the exact frozen request before recording an irreversible send claim.
   const candidate = claim(journal.admission(run), top, binding);
-  const serviceLaunch = await checker.beforeClaim?.(candidate);
+  const preflight = await checker.beforeClaim?.(candidate);
   const current = journal.read(run);
   const pending = current.cut.finalizers?.findLast((entry) => entry.status === "draining");
   if (!(pending && Bun.deepEquals(pending, top))) {
@@ -44,7 +44,7 @@ async function applyFinalizer(
   const claimed = journal.commit(run, current.revision, {
     input: { kind: "claimFinalizer", id: top.id, binding },
     at: Date.now(),
-    serviceLaunch,
+    serviceLaunch: preflight?.serviceLaunch,
   });
   const request = claimed?.finalizers?.find((entry) => entry.id === top.id)?.request;
   if (!request) {

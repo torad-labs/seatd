@@ -148,7 +148,7 @@ type Input =
     }
   | { readonly kind: "settleCleanup"; readonly result: "proven" | "failed" }
   | { readonly kind: "reduce" }
-  | { readonly kind: "dispatch"; readonly binding: Binding }
+  | { readonly kind: "dispatch"; readonly binding: Binding; readonly turn?: string | null }
   | { readonly kind: "receipt"; readonly receipt: Receipt }
   | { readonly kind: "lateReceipt"; readonly receipt: Receipt; readonly dispatch: number }
   | { readonly kind: "awake"; readonly token: string; readonly payload: Fields }

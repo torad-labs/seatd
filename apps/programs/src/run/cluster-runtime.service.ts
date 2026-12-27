@@ -22,7 +22,7 @@ import { verifyAndRenewLease } from "./lease-fence.adapter.ts";
 import { assertEnvironmentAvailable } from "./lease-reset.adapter.ts";
 import type { CapabilityLive, LeaseFenceRecord, Lifetime, Live } from "./lifetime.types.ts";
 import type { Binding, Receipt, Request } from "./reactions.policy.ts";
-import type { Checker } from "./reactions.service.ts";
+import type { Checker, Claim } from "./reactions.service.ts";
 import { terminalChecker } from "./terminal-endpoint.adapter.ts";
 import { endpointWithWorkspace, resolveCapWorkspace } from "./workspace-target.service.ts";
 
@@ -255,8 +255,8 @@ function clusterChecker(
       }
       return primary.binding;
     },
-    async beforeClaim(request: Request): Promise<Binding | undefined> {
-      const { capability, binding } = await resolveDriver(request, true);
+    async beforeClaim(request: Request): Promise<Claim | undefined> {
+      const { capability, binding, checker } = await resolveDriver(request, true);
       const lease = row.leaseBindings?.[capability.id];
       // A successful close can end the leased process before its exit receipt is read.
       // The read is fenced by the original episode; it cannot address a replacement.
@@ -268,8 +268,9 @@ function clusterChecker(
         });
       }
       if (capability.kind === "service") {
-        return binding;
+        return { serviceLaunch: binding };
       }
+      return checker.beforeClaim?.({ ...request, binding });
     },
     async send(request: Request): Promise<Receipt | undefined> {
       const { checker, binding } = await resolveDriver(request);

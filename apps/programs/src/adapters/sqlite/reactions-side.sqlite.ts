@@ -1,5 +1,5 @@
 import { duplicateTurn } from "../../run/keyed.policy.ts";
-import { verifyLateReceipt } from "../../run/reactions.policy.ts";
+import { verifyLateReceipt } from "../../run/late-receipt.policy.ts";
 import type {
   Admission,
   AwakeableRecord,
@@ -158,6 +158,14 @@ function readFinalizers(db: WorkflowStore["db"], run: string): FinalizerRecord[]
     }));
 }
 
+function turnPrefix(db: WorkflowStore["db"], run: string): { turnThrough: number } | null {
+  return db
+    .query<{ turnThrough: number }, [string]>(
+      "SELECT through AS turnThrough FROM reaction_turn_prefix WHERE run=?",
+    )
+    .get(run);
+}
+
 function verifiedInput(
   db: WorkflowStore["db"],
   run: string,
@@ -183,7 +191,7 @@ function verifiedInput(
     if (dispatch) {
       prior = JSON.parse(dispatch.entry);
     }
-    verifyLateReceipt(admission, prior, input.receipt);
+    verifyLateReceipt(admission, prior, input.receipt, turnPrefix(db, run)?.turnThrough);
   }
   return input;
 }
@@ -230,5 +238,6 @@ export {
   repeatedTurn,
   SIDE_SCHEMA,
   syncSideTables,
+  turnPrefix,
   verifiedInput,
 };

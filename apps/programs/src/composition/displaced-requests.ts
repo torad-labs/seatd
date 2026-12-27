@@ -35,13 +35,22 @@ async function reconcileDisplaced(
   let settled = Promise.resolve();
   for (const { dispatch, isReplaced } of displaced(entries).values()) {
     settled = settled.then(() => {
-      const sent = entries[dispatch - 1]?.cut;
+      const entry = entries[dispatch - 1];
+      const sent = entry?.cut;
       const request = sent?.request;
-      if (!(sent && request)) {
+      if (!(sent && request && entry?.input.kind === "dispatch")) {
         throw new Error("Missing original dispatch");
       }
       const originalDeadline = sent.runDeadline ?? sent.deadline;
-      return reconcileRequest(ctx, row, { live, request, dispatch, isReplaced, originalDeadline, signal });
+      return reconcileRequest(ctx, row, {
+        live,
+        request,
+        dispatch,
+        isReplaced,
+        originalDeadline,
+        signal,
+        turn: entry.input.turn,
+      });
     });
   }
   await settled;
@@ -134,10 +143,12 @@ async function reconcileRequest(
     isReplaced,
     originalDeadline,
     signal,
+    turn,
   }: Displacement & {
     live: NonNullable<Lifetime["live"]>;
     request: Request;
     originalDeadline: number;
+    turn: string | null | undefined;
     signal: AbortSignal;
   },
 ): Promise<void> {
@@ -173,7 +184,7 @@ async function reconcileRequest(
     if (isIsolated(row, owner)) {
       return;
     }
-    await interruptInvocation(ctx.root, row, request, { deadline, signal });
+    await interruptInvocation(ctx.root, row, request, { deadline, signal, turn });
     // A transport acknowledgement is not proof that the old process stopped.
     // Require its own application result before reusing the command binding.
     receipt = await checker.lookup(request);

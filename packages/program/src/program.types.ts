@@ -56,21 +56,37 @@ interface ProgramAction<S extends Shape> extends Action<Input<S>, undefined> {
   from(reads: Readonly<Record<keyof S, string>>): RequestIntent;
 }
 
-/** The launch objective supplies the binding, including its unqualified action name. */
-function programAction<const S extends Shape>(key: string, input: S): ProgramAction<S> {
-  return Object.assign(
-    (): never => {
-      throw new Error("Compile action calls with buildProgram or use .from() for state reads");
-    },
-    {
-      key,
-      input,
-      owner: undefined,
-      from(reads: Readonly<Record<keyof S, string>>): RequestIntent {
-        return { kind: "request", action: key, reads };
+function actionHandle<const S extends Shape, T extends { readonly isCallerAction?: true }>(
+  key: string,
+  input: S,
+  ownership: T,
+): ProgramAction<S> & T {
+  return Object.freeze(
+    Object.assign(
+      (): never => {
+        throw new Error("Compile action calls with buildProgram or use .from() for state reads");
       },
-    },
+      ownership,
+      {
+        key,
+        input,
+        owner: undefined,
+        from(reads: Readonly<Record<keyof S, string>>): RequestIntent {
+          return Object.freeze({
+            kind: "request",
+            action: key,
+            ...(ownership.isCallerAction && { caller: true as const }),
+            reads: Object.freeze({ ...reads }),
+          });
+        },
+      },
+    ),
   );
+}
+
+/** The launch objective supplies the binding. Aliases must never replace the captured factory. */
+function programAction<const S extends Shape>(key: string, input: S): ProgramAction<S> {
+  return actionHandle(key, input, {});
 }
 
 /** A caller action cannot be rebound to a managed endpoint, even by a matching bare name. */
@@ -78,12 +94,7 @@ function callerAction<const S extends Shape>(
   key: string,
   input: S,
 ): ProgramAction<S> & { readonly isCallerAction: true } {
-  return Object.assign(programAction(key, input), {
-    isCallerAction: true as const,
-    from(reads: Readonly<Record<keyof S, string>>): RequestIntent {
-      return { kind: "request", action: key, caller: true, reads };
-    },
-  });
+  return actionHandle(key, input, { isCallerAction: true });
 }
 
 const cap: typeof capabilities = capabilities;
