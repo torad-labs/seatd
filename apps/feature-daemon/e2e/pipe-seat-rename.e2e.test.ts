@@ -98,10 +98,10 @@ test(
     expect(await namesListed(daemon)).toEqual([RENAMED]);
     expect(unwrap(await daemon.host.status(LAUNCHED)).process.pid).toBe(before.pid);
 
-    unwrap(await daemon.host.spawn({ seat: "eli-1", provider: "claude" }));
+    unwrap(await daemon.host.spawn({ seat: "lab-1", provider: "claude" }));
     unwrap(await daemon.host.declare({ seat: "planned", provider: "claude", workDir: home.dir }));
     for (const [to, error] of [
-      ["eli-1", "DECLARATION_EXISTS"],
+      ["lab-1", "DECLARATION_EXISTS"],
       ["planned", "DECLARATION_EXISTS"],
       ["desk/reviews", "MALFORMED"],
     ] as const) {
@@ -111,7 +111,7 @@ test(
         error,
       });
     }
-    expect((await namesListed(daemon)).toSorted()).toEqual([RENAMED, "eli-1"]);
+    expect((await namesListed(daemon)).toSorted()).toEqual([RENAMED, "lab-1"]);
     expect(await deskRow(daemon, RENAMED)).toMatchObject({ launchedAs: LAUNCHED, pid: before.pid });
   },
   LONG_TEST_TIMEOUT_MS,

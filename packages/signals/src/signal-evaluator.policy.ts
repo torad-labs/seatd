@@ -81,7 +81,7 @@ function matchRuleSubject(
   receipt: ReceiptFact,
   note?: Pick<AnnotationTapDelta, "version" | "kind" | "key">,
 ): string | undefined {
-  if (rule.action !== receipt.action) {
+  if (rule.profile || rule.action !== receipt.action) {
     return undefined;
   }
   if (note && note.version !== receipt.version) {

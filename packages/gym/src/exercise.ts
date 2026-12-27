@@ -1,289 +1,269 @@
+import { compose, type Fragment, fragment } from "@seatd/program/fragments";
 import {
-  type CheckObjective,
+  type Binding,
   type CleanupIntent,
-  type Duty,
-  type Effect,
-  type Expr,
-  type KeyedScopeSpec,
-  type MonitorTransition,
-  on,
-  type Policy,
-  program,
-  reduce,
-  type SchemaRegistry,
-  type ScopeSpec,
+  type Fields,
+  type Port,
+  port,
+  type Reducer,
+  type Route,
   type Shape,
   type Source,
-  type SpecMonitor,
-  spec,
-} from "@seatd/workflow/program";
-import type { ExercisePlan, TransferExerciseConfig } from "./gym.types.ts";
-import { activeRoutesFor, failOn, remember } from "./lesson.ts";
+} from "@seatd/program/program";
+import { activeBindings, bindRule, type Handle, type Rule, type Scope, substitution } from "./binding.ts";
+import { capture } from "./dialect.ts";
+import { type Assessment, type GradingSuite, grading, project } from "./grading.ts";
+import type { CaptureClass, CaptureSpec } from "./gym.types.ts";
 import { isPositive, isPresent } from "./roles.ts";
 
-const TRANSFER_SCHEMAS: SchemaRegistry = {
-  transferArm: {
-    kind: "object",
-    properties: { student: "number", reference: "number" },
-    required: ["student", "reference"],
-  },
-};
-
-const EXAM_REPORT_SHAPE: Shape = {
-  checkpoint: "string",
-  clean: "number",
-  damaged: "number",
-  transfer: { kind: "array", element: { kind: "ref", name: "transferArm" }, maxLength: 16 },
-};
-
-function graduateExpr(minBrowseClean: number, minTransferGain: number): Expr {
-  return {
-    op: "and",
-    args: [
-      { op: "gte", left: { op: "event", path: ["clean"] }, right: { op: "lit", value: minBrowseClean } },
-      { op: "eq", left: { op: "event", path: ["damaged"] }, right: { op: "lit", value: 0 } },
-      {
-        op: "gt",
-        left: { op: "len", target: { op: "event", path: ["transfer"] } },
-        right: { op: "lit", value: 0 },
-      },
-      {
-        op: "every",
-        list: { op: "event", path: ["transfer"] },
-        binding: "arm",
-        predicate: {
-          op: "gte",
-          left: {
-            op: "sub",
-            left: { op: "get", target: { op: "var", name: "arm" }, key: "student" },
-            right: { op: "get", target: { op: "var", name: "arm" }, key: "reference" },
-          },
-          right: { op: "lit", value: minTransferGain },
-        },
-      },
-    ],
-  };
+interface Limits {
+  readonly turns: number;
+  readonly duration: string;
 }
 
-function buildTransferMonitor(
-  examinerId: string,
-  minBrowseClean: number,
-  minTransferGain: number,
-): SpecMonitor {
-  const canGraduate = graduateExpr(minBrowseClean, minTransferGain);
-  const bumpRound: Expr = {
-    op: "add",
-    left: { op: "state", path: ["rounds"] },
-    right: { op: "lit", value: 1 },
-  };
-  const examTransitions: readonly MonitorTransition[] = [
-    {
-      to: "passed",
-      guard: canGraduate,
-      patch: { rounds: bumpRound, isCertified: { op: "lit", value: true } },
-    },
-    { to: "continuing", patch: { rounds: bumpRound } },
-  ];
-  return spec(examinerId, {
-    observes: ["program.started", "exam.reported", "rounds.exhausted"],
-    state: { rounds: 0, isCertified: false },
-    initial: "idle",
-    successStates: ["passed"],
-    isSealed: true,
-    states: {
-      idle: { kind: "cold", on: { "program.started": "checking" } },
-      checking: {
-        kind: "hot",
-        escape: "rounds.exhausted",
-        on: { "exam.reported": examTransitions, "rounds.exhausted": "exhausted" },
-      },
-      continuing: {
-        kind: "cold",
-        on: { "exam.reported": examTransitions, "rounds.exhausted": "exhausted" },
-      },
-      passed: { kind: "cold" },
-      exhausted: { kind: "cold" },
-    },
-  });
+interface Common {
+  readonly world: Handle;
+  readonly builder?: Handle;
+  readonly services?: readonly Handle[];
+  readonly labels: GradingSuite;
+  readonly capture?: CaptureSpec | readonly CaptureClass[];
 }
 
-function buildExerciseSource(
-  name: string,
-  config: TransferExerciseConfig,
-  options: {
-    readonly monitor: SpecMonitor;
-    readonly scopes: readonly ScopeSpec[];
-    readonly resetAction: string;
-    readonly cleanup?: CleanupIntent;
-  },
-): Source {
-  const canGraduate = graduateExpr(config.minBrowseClean, config.minTransferGain);
-  const decrement: Expr = {
-    op: "sub",
-    left: { op: "state", path: ["remaining"] },
-    right: { op: "lit", value: 1 },
-  };
-  return program({
-    name,
-    caps: config.environment.caps,
-    clusters: [config.environment.cluster],
-    specs: [options.monitor],
-    scopes: options.scopes,
-    schemas: TRANSFER_SCHEMAS,
-    initial: { subject: "", checkpoint: "", remaining: config.maxRounds },
-    reducers: [
-      remember,
-      reduce(
-        { id: "trackExam", when: "exam.reported" },
-        { checkpoint: "checkpoint" },
-        { compute: { remaining: decrement } },
-      ),
-    ],
-    rules: [
-      on({ id: "openWorld", when: "program.started" }, ({ request }) => {
-        if (options.cleanup !== undefined) {
-          return request(options.resetAction, { subject: "subject" }, { onExit: [options.cleanup] });
-        }
-        return request(options.resetAction, { subject: "subject" });
-      }),
-      on({ id: "chooseStrategy", when: "ready" }, ({ chooseMenu, request, stop }) =>
-        chooseMenu("curriculum", {
-          context: ["subject", "remaining"],
-          options: {
-            practice: request("step", { subject: "subject" }),
-            examine: request("examine", { subject: "subject" }),
-            abort: stop("failure"),
-          },
-          defaultOption: "practice",
-        }),
-      ),
-      on({ id: "afterPractice", when: "practiced" }, ({ request }) =>
-        request("examine", { subject: "subject" }),
-      ),
-      on({ id: "judgeExam", when: "exam.reported" }, ({ match, request, stop }) =>
-        match([
-          { guard: canGraduate, intent: stop("graduated") },
-          {
-            guard: { op: "gt", left: { op: "state", path: ["remaining"] }, right: { op: "lit", value: 0 } },
-            intent: request("step", { subject: "subject" }),
-          },
-          { intent: stop("exhausted") },
-        ]),
-      ),
-      failOn("unclean"),
-      failOn("interrupted"),
-      failOn("exam.interrupted"),
-    ],
-  });
+interface ExerciseConfig<T = unknown> extends Common {
+  readonly participant: readonly (Rule | Reducer)[] | Fragment | Source;
+  readonly input: Port<T>;
+  readonly result: Port;
+  readonly replaces: Handle | readonly Handle[];
+  readonly limits?: Limits;
 }
 
-function buildExerciseObjective(
-  name: string,
-  config: TransferExerciseConfig,
-  options: {
-    readonly monitor: SpecMonitor;
-    readonly scopes: readonly ScopeSpec[];
-    readonly resetAction: string;
-    readonly duties?: readonly Duty[];
-  },
-): {
-  readonly objective: CheckObjective;
-  readonly limit: number;
-} {
-  const { environment: env, trials: trialPlan } = config;
-  const effects: Record<string, Effect> = {
-    [options.resetAction]: {
-      cap: env.world.id,
-      input: { subject: "string" },
-      outcomes: { ready: {}, unclean: {} },
-    },
-    step: { cap: env.world.id, input: { subject: "string" }, outcomes: { practiced: {}, interrupted: {} } },
-    examine: {
-      input: { subject: "string" },
-      outcomes: { "exam.reported": EXAM_REPORT_SHAPE, "exam.interrupted": {} },
-    },
-  };
-  const activeRoutes = activeRoutesFor(effects, env.routes);
-  const limit = config.maxRounds * 2 + 2;
-  const contract = spec({ scope: name, limit, proof: "exam.reported", schemas: TRANSFER_SCHEMAS, effects });
-  const policy: Policy = env.participant.policy ?? {
-    rule: "chooseStrategy",
-    role: env.participant.id,
-    checkpoint: "seed",
-    visible: ["subject", "remaining"],
-    limit: config.maxRounds,
-    mode: "model",
-  };
-  return {
-    limit,
-    objective: {
-      action: options.resetAction,
-      timeoutMs: trialPlan.timeoutMs,
-      caps: env.caps,
-      clusters: [env.cluster],
-      specs: [options.monitor],
-      scopes: options.scopes,
-      ...(options.duties !== undefined && { duties: options.duties }),
-      ...(activeRoutes.length > 0 && { routes: activeRoutes }),
-      policy,
-      contract,
-    },
-  };
+interface Budget {
+  timeoutMs: number;
+  limit: number;
 }
 
-/** Compose a multi-role curriculum & transfer-gain exercise with a sealed examiner monitor. */
-function exercise(name: string, config: TransferExerciseConfig): ExercisePlan {
-  if (
-    !(
-      isPresent(name) &&
-      isPositive(config.minBrowseClean) &&
-      isPositive(config.minTransferGain) &&
-      isPositive(config.maxRounds)
-    )
-  ) {
-    throw new Error("Exercise requires non-empty name and positive browse, transfer and round bounds");
+interface Grants {
+  allowed: Map<string, string>;
+  caps: Binding[];
+}
+
+interface Trial<T = unknown> extends Pick<Assessment, "graded" | "incomplete"> {
+  open: Port<T>;
+  caps: Binding[];
+  specs: Assessment["monitor"][];
+  capture?: CaptureSpec;
+}
+
+interface Expansion<T> extends Trial<T>, Grants {
+  gradingRules: Rule[];
+  routes: Route[];
+  sealed: Set<string>;
+}
+
+interface Exercise<T = unknown> extends Trial<T>, Partial<Budget> {
+  initial: Fields;
+  rules: (Rule | Reducer)[];
+}
+
+const SECOND = 1000;
+const MINUTE = 60_000;
+const HOUR = 3_600_000;
+const milliseconds = new Map([
+  ["ms", 1],
+  ["s", SECOND],
+  ["m", MINUTE],
+  ["h", HOUR],
+]);
+const durationPattern = /^(?<amount>[1-9]\d*)(?<unit>ms|s|m|h)$/u;
+
+function budget(limits: Limits): Budget {
+  const groups = durationPattern.exec(limits.duration)?.groups;
+  const timeoutMs = Number(groups?.amount) * (milliseconds.get(groups?.unit ?? "") ?? 0);
+  if (!(isPositive(timeoutMs) && isPositive(limits.turns))) {
+    throw new Error("Expected positive turn and duration bounds");
   }
-  const { environment: env, trials: trialPlan } = config;
-  const monitor = buildTransferMonitor(env.examiner.id, config.minBrowseClean, config.minTransferGain);
-  const resetAction = env.world.resetAction ?? "reset";
-  let cleanup: CleanupIntent | undefined;
-  let duties: readonly Duty[] | undefined;
-  if (env.world.cleanupAction !== undefined) {
-    cleanup = { action: env.world.cleanupAction, cap: env.world.id, reads: { subject: "subject" } };
-    duties = [{ id: "cleanup.world", action: env.world.cleanupAction, after: [] }];
+  return { timeoutMs, limit: limits.turns + 2 };
+}
+
+function bindings(config: Common, production: readonly Handle[]): Grants {
+  const { world, builder, services = [], labels } = config;
+  const grants = [world];
+  if (builder) {
+    grants.push(builder);
   }
-  const keyedScope: KeyedScopeSpec = {
-    kind: "keyed",
-    id: `${name}.checkpoints`,
-    keyField: "checkpoint",
-    policy: "replace-by-key",
-    events: ["exam.reported"],
-  };
-  const scopes: readonly ScopeSpec[] = [keyedScope];
-  const { objective, limit } = buildExerciseObjective(name, config, {
-    monitor,
-    scopes,
-    resetAction,
-    ...(duties !== undefined && { duties }),
-  });
-  const source = buildExerciseSource(name, config, {
-    monitor,
-    scopes,
-    resetAction,
-    ...(cleanup !== undefined && { cleanup }),
-  });
+  grants.push(...services);
+  const allowed = new Map<string, string>();
+  const reserved = new Set(production.map((binding) => binding.id));
+  const caps: Binding[] = [];
+  for (const grant of [...grants, labels.examiner]) {
+    const { id, declaration, operations } = grant;
+    if (reserved.has(id) || declaration.id !== id) {
+      throw new Error(`Conflicting exercise binding: ${id}`);
+    }
+    reserved.add(id);
+    if (grant !== labels.examiner) {
+      for (const key of Object.keys(operations)) {
+        allowed.set(`${id}.${key}`, id);
+      }
+    }
+    caps.push({ id, declaration, operations, actions: {} });
+  }
+  return { allowed, caps };
+}
+
+function cleanup(world: Handle, input: Port): readonly CleanupIntent[] {
+  const operations: Partial<typeof world.operations> = world.operations;
+  const { cleanup: operation } = operations;
+  if (operation === undefined) {
+    return [];
+  }
+  for (const field of Object.keys(operation.input)) {
+    if (!Object.hasOwn(input.schema, field)) {
+      throw new Error(`Missing cleanup identity: ${field}`);
+    }
+  }
+  return [{ action: `${world.id}.cleanup`, cap: world.id, payload: project(operation.input) }];
+}
+
+function expansion<T>(
+  name: string,
+  config: Common,
+  options: {
+    readonly input: Port<T>;
+    readonly result: Port;
+    readonly production: readonly Handle[];
+  },
+): Expansion<T> {
+  const { input, result, production } = options;
+  const open = port<T>(`${name}.open`, input.schema);
+  const { allowed, caps } = bindings(config, production);
+  const assessment = grading(name, open, result, config.labels);
+  const { graded, incomplete, monitor } = assessment;
+  const { verified, missing } = config.labels;
+  const sealed = new Set([
+    open.name,
+    graded.name,
+    incomplete.name,
+    verified.name,
+    missing.name,
+    "program.started",
+  ]);
+  let captureSpec = config.capture;
+  if (captureSpec && !("classes" in captureSpec)) {
+    captureSpec = capture(captureSpec);
+  }
+  const routes = substitution(production, config.world);
   return {
-    environment: env,
-    monitor,
-    scopes,
-    source,
-    objective,
-    batch: {
-      ...trialPlan.batch,
-      maxActions: trialPlan.batch.slots.length * (limit + (duties?.length ?? 0)),
-    },
-    views: config.views ?? [],
+    open,
+    graded,
+    incomplete,
+    caps,
+    specs: [monitor],
+    gradingRules: assessment.rules,
+    routes,
+    allowed,
+    sealed,
+    ...(captureSpec && { capture: captureSpec }),
   };
 }
 
-export { exercise };
+function participantSource(name: string, participant: ExerciseConfig["participant"]): Source {
+  if ("source" in participant) {
+    return participant.source;
+  }
+  if ("rules" in participant) {
+    return participant;
+  }
+  const rules: Rule[] = [];
+  const reducers: Reducer[] = [];
+  for (const rule of participant) {
+    if ("patch" in rule) {
+      reducers.push(rule);
+    } else {
+      rules.push(rule);
+    }
+  }
+  return { name, initial: {}, rules, reducers };
+}
+
+function scopedRules(source: Source, scope: Scope): (Rule | Reducer)[] {
+  const rules = source.rules.map((rule: Rule) => {
+    const ports: Record<string, Shape> = { ...rule.ports };
+    for (const key of rule.emits ?? []) {
+      const shape = source.emits?.[key];
+      if (shape) {
+        ports[key] = shape;
+      }
+    }
+    return bindRule({ ...rule, ports }, scope);
+  });
+  const reducers = source.reducers.map((reducer) => {
+    if (scope.sealed.has(reducer.when)) {
+      throw new Error(`Participant cannot reduce sealed port: ${reducer.when}`);
+    }
+    return { ...reducer, when: scope.locals.get(reducer.when) ?? reducer.when };
+  });
+  return [...rules, ...reducers];
+}
+
+function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
+  const { result, input, replaces } = config;
+  let production: readonly Handle[];
+  if ("id" in replaces) {
+    production = [replaces];
+  } else {
+    production = replaces;
+  }
+  if (!isPresent(name) || production.length === 0 || input.name === result.name) {
+    throw new Error("Expected a named exercise with distinct ports and production bindings");
+  }
+  const participant = participantSource(name, config.participant);
+  if (!participant.rules.some((rule) => rule.when === input.name)) {
+    throw new Error("Missing participant input subscription");
+  }
+  const scoped = compose(name, [fragment(name, { ...participant, caps: [] })]);
+  const locals = new Map<string, string>([
+    [input.name, `${name}.${input.name}`],
+    [result.name, `${name}.${result.name}`],
+  ]);
+  for (const rule of participant.rules) {
+    for (const key of [...(rule.emits ?? []), ...(rule.wakes ?? [])]) {
+      locals.set(key, `${name}.${key}`);
+    }
+  }
+  const target = port(`${name}.${result.name}`, result.schema);
+  const { gradingRules, allowed, sealed, routes, ...trial } = expansion(name, config, {
+    input,
+    result: target,
+    production,
+  });
+  const entry = `${name}.${input.name}`;
+  const onExit = cleanup(config.world, input);
+  const launch: Rule = {
+    id: `${name}.enter`,
+    when: trial.open.name,
+    emits: [entry],
+    ports: { [entry]: input.schema },
+    intent: {
+      kind: "emit",
+      port: entry,
+      payload: project(input.schema),
+      ...(onExit.length > 0 && { onExit }),
+    },
+  };
+  const bound = scopedRules(
+    { ...scoped, ...(participant.emits && { emits: participant.emits }) },
+    { locals, allowed, sealed, routes },
+  );
+  const rules = [launch, ...bound, ...gradingRules];
+  return {
+    ...trial,
+    caps: activeBindings(trial.caps, rules),
+    initial: scoped.initial,
+    ...(config.limits && budget(config.limits)),
+    rules,
+  };
+}
+
+export type { Budget, Common, Exercise, ExerciseConfig, Limits };
+export { budget, cleanup, exercise, expansion };

@@ -3,6 +3,20 @@ import type { CliEnvironment } from "./cli-environment.types.ts";
 import { type GlobalTake, takeGlobalOptions } from "./global-options.policy.ts";
 import { printFamilyHelp } from "./help-run.service.ts";
 
+const PROGRAM_HELP = new Map([
+  ["run", "seatd run <program.ts | plan.json | command> [subject or arguments] [--objective FILE]"],
+  ["build", "seatd build PROGRAM.ts [-o PLAN.json] [--map MAP.json]"],
+  ["check", "seatd check PROGRAM.ts|PLAN.json [--objective FILE]"],
+  ["test", "seatd test PROGRAM.ts|PLAN.json FIXTURES.json"],
+  ["replay", "seatd replay RUN-ID | seatd replay PLAN.json HISTORY.json"],
+  ["inspect", "seatd inspect ID"],
+  ["choose", "seatd choose ID [SELECTION.json] [--role ROLE]"],
+  [
+    "events",
+    "seatd events ID [deltas] SUBSCRIBER REVISION AFTER LIMIT | seatd events ID ack SUBSCRIBER REVISION THROUGH",
+  ],
+]);
+
 declare const SEATD_MULTICALL: boolean | undefined;
 
 /** Source and release both use the coordinator from this tree, never a different install on PATH. */
@@ -43,14 +57,65 @@ function workflowHelp(argv: readonly string[], prefix: GlobalTake): GlobalTake |
   }
 }
 
+function actionArgs(command: string, args: string[]): boolean {
+  if (command === "choose") {
+    let action = "menu";
+    if (args[1] !== undefined && !args[1].startsWith("--")) {
+      action = "select";
+    }
+    args.unshift(action);
+  } else if (command === "events") {
+    const id = args.shift();
+    if (id === undefined) {
+      return false;
+    }
+    let action = "deltas";
+    if (args[0] === "ack") {
+      action = "ack";
+    }
+    if (args[0] === action) {
+      args.shift();
+    }
+    args.unshift(action, id);
+  } else {
+    if (args.length === 0) {
+      return false;
+    }
+    args.unshift(command);
+  }
+  return true;
+}
+
+function programCommand(
+  prefix: GlobalTake,
+  args: string[],
+  environment: CliEnvironment,
+): "send" | number | undefined {
+  const [command = ""] = prefix.rest;
+  let name = command;
+  if (command === "help") {
+    name = args[0] ?? "";
+  }
+  const usage = PROGRAM_HELP.get(name);
+  if (usage === undefined) {
+    return;
+  }
+  if (command === "help" || prefix.isHelp || args[0] === "--help" || args[0] === "-h") {
+    environment.output.out(usage);
+    return 0;
+  }
+  if (!actionArgs(command, args)) {
+    environment.output.err(usage);
+    return 2;
+  }
+  return "send";
+}
+
 /** Only family help is seatd's. The client gets the action and all its operands verbatim, including option-like data. */
 export async function runWorkflowCli(
   argv: readonly string[],
   environment: CliEnvironment,
 ): Promise<number | undefined> {
-  if (!argv.includes("workflow")) {
-    return;
-  }
   const prefix = takeGlobalOptions(argv, () => undefined, { isAtArgvEnd: false, shouldStopAtCommand: true });
   if (prefix.failure !== undefined) {
     return;
@@ -60,8 +125,14 @@ export async function runWorkflowCli(
     return printFamilyHelp({ family: "workflow", drawing: help, environment });
   }
   const [command, ...args] = prefix.rest;
-  if (command !== "workflow") {
+  if (command === undefined) {
     return;
+  }
+  if (command !== "workflow") {
+    const result = programCommand(prefix, args, environment);
+    if (result !== "send") {
+      return result;
+    }
   }
   // Workflow results are already JSON. Leading color switches affect help only, never a case or file name.
   const globals: string[] = [];

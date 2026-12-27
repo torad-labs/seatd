@@ -32,7 +32,7 @@ interface Silent {
 async function silentSeat({ isCapping }: { readonly isCapping: boolean }): Promise<Silent> {
   const lives = createProcessSignalsMemory();
   const world = createSeatWorld({ isCapping, lives });
-  const seat = await world.spawned(spawnRequest("eli-1"));
+  const seat = await world.spawned(spawnRequest("lab-1"));
   // The holder never answers the stop, so the connection says at its deadline that nothing was confirmed.
   world.processOf(seat).stopExact = (): Promise<boolean> => Promise.resolve(false);
   return { world, lives, seat };

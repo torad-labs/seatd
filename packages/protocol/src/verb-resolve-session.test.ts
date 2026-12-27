@@ -37,7 +37,7 @@ const RESOLVED_READ: ResolveSessionResult = {
 describe("resolveSession's arguments", () => {
   test("every nonempty reference subset survives, but none can mask a mistyped reference", () => {
     const read = RESOLVE_SESSION_VERB.parseArguments;
-    const reference = { sessionId: SESSION, desktopId: DESKTOP, seat: "eli" };
+    const reference = { sessionId: SESSION, desktopId: DESKTOP, seat: "lab" };
     const keys = Object.keys(reference);
     const combinations = 2 ** keys.length;
     for (let mask = 1; mask < combinations; mask += 1) {

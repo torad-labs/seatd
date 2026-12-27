@@ -26,6 +26,7 @@ interface DecideOptions {
   readonly options?: readonly string[];
   readonly defaultOption?: string;
   readonly contextKeys?: readonly string[];
+  readonly view?: Fields;
 }
 
 function selectFallback(values: Fields, options: DecideOptions, menuOptions: readonly string[]): string {
@@ -35,10 +36,27 @@ function selectFallback(values: Fields, options: DecideOptions, menuOptions: rea
   return options.defaultOption ?? menuOptions[0] ?? "yes";
 }
 
+function admittedMoves(options: DecideOptions): readonly string[] {
+  const menu = options.options ?? ["yes", "no"];
+  if (!options.view) {
+    return menu;
+  }
+  const moves: unknown = options.view.moves;
+  if (
+    Array.isArray(moves) &&
+    moves.length > 0 &&
+    moves.every((key: unknown) => typeof key === "string" && menu.includes(key)) &&
+    new Set(moves).size === moves.length
+  ) {
+    return moves;
+  }
+  throw new Error(`${options.rule.id}: expected distinct moves within the admitted menu`);
+}
+
 /** The menu belongs to the reduction that committed the patch, not to its triggering receipt. */
 function decide(admission: Admission, cut: Cut & { values: Fields }, options: DecideOptions): Decision {
   const { rule, seq, contextKeys } = options;
-  const menuOptions = options.options ?? ["yes", "no"];
+  const menuOptions = admittedMoves(options);
   const { policy } = admission.plan.objective;
   const fallbackOption = selectFallback(cut.values, options, menuOptions);
 
@@ -67,7 +85,8 @@ function decide(admission: Admission, cut: Cut & { values: Fields }, options: De
     visibleKeys = contextKeys;
   }
   const visible = new Set(visibleKeys);
-  const context = Object.fromEntries(Object.entries(cut.values).filter(([key]) => visible.has(key)));
+  const context =
+    options.view ?? Object.fromEntries(Object.entries(cut.values).filter(([key]) => visible.has(key)));
   const choice: Menu = { ...address, role: policy.role, options: menuOptions, context };
   const { selection: _prior, actor: _actor, ...base } = cut;
   const next = { ...base, choices: choices + 1, choice };

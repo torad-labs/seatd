@@ -72,9 +72,7 @@ test("the index carries the schema version, the CLI version, globals, exit codes
     "seatd-attach",
     "seatd-send",
     "seatd-pipe",
-    "seatd-workflows",
     "seatd-daemon",
-    "seatd-holder",
   ]);
   expect(binaries.every((binary) => typeof binary.role === "string" && binary.role.length > 0)).toBe(true);
 });

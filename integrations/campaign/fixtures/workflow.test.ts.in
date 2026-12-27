@@ -13,9 +13,7 @@ if (source) test("explicit seat and attach credentials cannot fall back to the r
   withPrivateCoordinator(source, async ({ client, command, dir, host }) => {
     const plan = campaignPlan("branch");
     const planPath = join(dir, "plan.json");
-    const specPath = join(dir, "spec.json");
     writeFileSync(planPath, JSON.stringify(plan));
-    writeFileSync(specPath, JSON.stringify(plan.objective));
     const seat = "campaign-auth";
     const spawned = await host.spawn({ seat, provider: "/bin/sleep", extraArgs: ["60"] });
     expect(spawned.ok).toBe(true);
@@ -33,7 +31,7 @@ if (source) test("explicit seat and attach credentials cannot fall back to the r
         clear();
         Object.assign(process.env, credentials);
         const id = "denied-" + i;
-        const direct = Bun.spawn([...command, "run", planPath, id, "--spec", specPath, "--id", id, "--json"], {
+        const direct = Bun.spawn([...command, "run", planPath, id, "--id", id, "--json"], {
           env: { PATH: process.env.PATH, ...credentials }, stdin: "ignore", stdout: "ignore", stderr: "ignore",
         });
         expect(await direct.exited).not.toBe(0);

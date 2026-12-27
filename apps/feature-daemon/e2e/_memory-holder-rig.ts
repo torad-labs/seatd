@@ -65,7 +65,7 @@ type HolderBootOptions = Pick<
 >;
 
 /** The seat every test here starts. */
-export const SEAT = "eli-1";
+export const SEAT = "lab-1";
 
 /** The homes and daemons of one test file, each gone once its test ends. */
 export interface MemoryHolderRig {

@@ -1,71 +1,40 @@
 import { Endpoints, type Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
-import {
-  drainClusterFinalizers,
-  fenceSupersededEpoch,
-  pollClusterStreams,
-} from "../run/cluster-lifecycle.service.ts";
+import { drainClusterFinalizers, fenceSupersededEpoch } from "../run/cluster-lifecycle.service.ts";
 import { clusterChecker, openClusterCapabilities } from "../run/cluster-runtime.service.ts";
 import type { Live } from "../run/endpoint.adapter.ts";
+import { recoverLeases } from "../run/lease-recovery.adapter.ts";
 import { replay } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
 import { ServicePool } from "../run/service-pool.service.ts";
+import { outcome, showEndpoint } from "./causal-inspection.ts";
 import { admit } from "./endpoint-admission.ts";
+import type { Controller, Host } from "./endpoint-host.types.ts";
 import {
   applyRunInput,
   clusterContext,
   currentRow,
   isMultiCap,
   resetWorkspace,
+  type SettlementContext,
   scheduleDeadline,
   settleRun,
   startLeaseRenewals,
+  waitClusterFrontier,
 } from "./endpoint-settlement.ts";
 import { driveSingle, guardedJournal } from "./endpoint-single.ts";
 import type { Command } from "./programs.ts";
 
-const STREAM_POLL_INTERVAL_MS = 10;
-
-interface Host {
-  signal: AbortSignal;
-  changed(run: string): void;
-  failed(error: unknown): void;
-}
-interface Controller {
-  submit(command: Command): Promise<unknown> | undefined;
-  wake(id: string): void;
-}
-interface Context {
+interface Context extends SettlementContext {
   store: WorkflowStore;
-  rows: Endpoints;
-  servicePool: ServicePool;
-  journal: ReturnType<typeof reactions>;
-  root: string;
+  renewals: Map<string, ReturnType<typeof setInterval>>;
   host: Host;
-  timers: Map<string, ReturnType<typeof setTimeout>>;
   active: Map<string, { stop: AbortController; result: Promise<unknown> }>;
 }
 
 function hasManagedCapabilities(plan: Command["plan"]): boolean {
   return plan?.endpoint !== undefined || (plan?.caps !== undefined && plan.caps.length > 0);
-}
-
-async function waitClusterFrontier(ctx: Context, row: Lifetime, signal: AbortSignal): Promise<boolean> {
-  const hasStreams = (row.plan.caps ?? []).some((cap) => cap.kind === "daemon-stream");
-  const runDeadline = row.started + row.plan.objective.timeoutMs;
-  if (!hasStreams) {
-    scheduleDeadline(ctx, row.run, runDeadline, (id) => wake(ctx, id));
-    return false;
-  }
-  const stored = await pollClusterStreams(clusterContext(ctx, signal), row, ctx.journal);
-  if (stored > 0) {
-    ctx.host.changed(row.run);
-    return true;
-  }
-  const nextPoll = Math.min(runDeadline, Date.now() + STREAM_POLL_INTERVAL_MS);
-  scheduleDeadline(ctx, row.run, nextPoll, (id) => wake(ctx, id));
-  return false;
 }
 
 async function advanceCluster(
@@ -95,12 +64,12 @@ async function advanceCluster(
     return;
   }
   if (cut.phase === "waiting") {
-    if (await waitClusterFrontier(ctx, activeRow, signal)) {
+    if (await waitClusterFrontier(ctx, activeRow, { signal, wake: (id: string) => wake(ctx, id) })) {
       return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
     }
     return;
   }
-  const checker = clusterChecker(clusterCtx, activeRow, primary);
+  const checker = clusterChecker(clusterCtx, activeRow, primary, { deadlineOverride: cut.deadline });
   await progress(guardedJournal(ctx.journal, signal), run, { checker, now: Date.now });
   return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
 }
@@ -121,32 +90,72 @@ async function driveCluster(ctx: Context, row: Lifetime, signal: AbortSignal): P
   return advanceCluster(ctx, updated, bound.primary, signal);
 }
 
-function outcome(ctx: Context, row: Lifetime): unknown {
-  if (row.live) {
-    return { cut: ctx.journal.read(row.run).cut };
+async function finishLifetime(ctx: Context, row: Lifetime, deadline: number): Promise<void> {
+  if (ctx.host.signal.aborted) {
+    return;
   }
-  return { cancelled: Boolean(row.cancelled), expired: !row.cancelled };
+  const { run: id, plan } = row;
+  await settleRun(ctx, row, deadline);
+  const latest = currentRow(ctx, id);
+  if (latest.settled) {
+    clearInterval(ctx.renewals.get(id));
+    ctx.renewals.delete(id);
+  } else if (latest.live) {
+    const { cut } = ctx.journal.read(id);
+    if (cut.deadline === Number.MAX_SAFE_INTEGER && !plan.caps?.some((cap) => cap.kind === "daemon-stream")) {
+      scheduleDeadline(ctx, id, cut.deadline, (runId) => wake(ctx, runId));
+    }
+  }
+}
+
+function recordFailure(
+  ctx: Context,
+  id: string,
+  options: { readonly error: unknown; readonly isBackground: boolean },
+): void {
+  const { error, isBackground } = options;
+  const latest = currentRow(ctx, id);
+  ctx.rows.save({ ...latest, fault: String(error) });
+  if (latest.live) {
+    ctx.host.changed(id);
+  }
+  if (!isBackground) {
+    throw error;
+  }
 }
 
 async function processLifetime(
   ctx: Context,
   row: Lifetime,
-  signal: AbortSignal,
-  options?: { readonly isBackground?: boolean },
+  options: { readonly signal: AbortSignal; readonly isBackground: boolean },
 ): Promise<unknown> {
+  const { signal, isBackground } = options;
   const { run: id, key, plan, started } = row;
-  const deadline = started + plan.objective.timeoutMs;
-  scheduleDeadline(ctx, id, deadline, (runId) => wake(ctx, runId));
-  const leaseTimer = startLeaseRenewals(ctx, id, deadline, signal);
+  const due = (row.live && ctx.journal.read(id).cut.deadline) ?? started + plan.objective.timeoutMs;
+  let deadline = due;
+  if (due === Number.MAX_SAFE_INTEGER) {
+    deadline = Date.now() + plan.objective.timeoutMs;
+  }
+  scheduleDeadline(ctx, id, due, (runId) => wake(ctx, runId));
+  if (!ctx.renewals.has(id)) {
+    ctx.renewals.set(id, startLeaseRenewals(ctx, id, ctx.host.signal));
+  }
   const singleCtx = {
     ...ctx,
-    scheduleWake(runId: string, due: number): void {
-      scheduleDeadline(ctx, runId, due, (target) => wake(ctx, target));
+    scheduleWake(runId: string, when: number): void {
+      scheduleDeadline(ctx, runId, when, (target) => wake(ctx, target));
     },
   };
   try {
     if (isMultiCap(row)) {
-      await driveCluster(ctx, row, signal);
+      let bound = row;
+      if (isBackground && row.leaseBindings && row.live && ctx.journal.read(id).cut.phase === "waiting") {
+        const recovered = await recoverLeases(row, { root: ctx.root, limit: { signal, deadline } });
+        signal.throwIfAborted();
+        bound = { ...currentRow(ctx, id), leaseBindings: recovered.leaseBindings ?? {} };
+        ctx.rows.save(bound);
+      }
+      await driveCluster(ctx, bound, signal);
     } else if (plan.endpoint) {
       await driveSingle(singleCtx, { run: id, key, endpoint: plan.endpoint, deadline }, { row, signal });
     } else {
@@ -154,29 +163,15 @@ async function processLifetime(
     }
   } catch (error) {
     if (!signal.aborted) {
-      const latest = currentRow(ctx, id);
-      ctx.rows.save({ ...latest, fault: String(error) });
-      if (latest.live) {
-        ctx.host.changed(id);
-      }
-      if (options?.isBackground !== true) {
-        throw error;
-      }
+      recordFailure(ctx, id, { error, isBackground });
     }
   } finally {
-    clearInterval(leaseTimer);
-    if (!ctx.host.signal.aborted) {
-      await settleRun(ctx, row, deadline);
-    }
+    await finishLifetime(ctx, row, deadline);
   }
   return outcome(ctx, currentRow(ctx, id));
 }
 
-function resume(
-  ctx: Context,
-  row: Lifetime,
-  options?: { readonly isBackground?: boolean },
-): Promise<unknown> {
+function resume(ctx: Context, row: Lifetime, isBackground = false): Promise<unknown> {
   const prior = ctx.active.get(row.run);
   if (prior) {
     return prior.result;
@@ -186,7 +181,9 @@ function resume(
   }
   const stop = new AbortController();
   const signal = AbortSignal.any([ctx.host.signal, stop.signal]);
-  const result = processLifetime(ctx, row, signal, options).finally(() => ctx.active.delete(row.run));
+  const result = processLifetime(ctx, row, { signal, isBackground }).finally(() =>
+    ctx.active.delete(row.run),
+  );
   ctx.active.set(row.run, { stop, result });
   return result;
 }
@@ -197,7 +194,7 @@ function wake(ctx: Context, id: string): void {
   }
   const row = ctx.rows.read(id);
   if (row && !row.settled) {
-    void resume(ctx, row, { isBackground: true }).catch((error: unknown) => {
+    void resume(ctx, row, true).catch((error: unknown) => {
       if (!ctx.host.signal.aborted) {
         const latest = ctx.rows.read(id);
         if (latest !== undefined && !latest.settled) {
@@ -239,16 +236,7 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
     throw new Error("Unknown endpoint");
   }
   if (action === "show") {
-    if (!row.live) {
-      return Promise.resolve({ endpoint: row });
-    }
-    const artifact = ctx.rows.broker.artifact(id) ?? ctx.rows.broker.boundArtifact(id);
-    return Promise.resolve({
-      endpoint: row,
-      history: ctx.journal.history(id),
-      ...ctx.journal.read(id),
-      ...(artifact && { artifact }),
-    });
+    return Promise.resolve(showEndpoint(ctx, row));
   }
   if (action === "replay") {
     return Promise.resolve(replay(ctx.journal.history(id)));
@@ -271,17 +259,40 @@ function endpoints(store: WorkflowStore, root: string, host: Host): Controller {
     journal: reactions(store),
     active: new Map(),
     timers: new Map(),
+    renewals: new Map(),
   };
   host.signal.addEventListener("abort", () => {
     for (const timer of ctx.timers.values()) {
       clearTimeout(timer);
     }
     ctx.timers.clear();
+    for (const timer of ctx.renewals.values()) {
+      clearInterval(timer);
+    }
+    ctx.renewals.clear();
   });
+  const restoring = new Map<string, Promise<unknown>>();
   for (const row of ctx.rows.pending()) {
     wake(ctx, row.run);
+    const starting = ctx.active.get(row.run);
+    if (starting && row.leaseBindings && row.live && ctx.journal.read(row.run).cut.phase === "waiting") {
+      const clear = (): void => {
+        restoring.delete(row.run);
+      };
+      restoring.set(row.run, starting.result);
+      void starting.result.then(clear, clear);
+    }
   }
-  return { submit: (command: Command) => submit(ctx, command), wake: (id: string) => wake(ctx, id) };
+  return {
+    submit(command: Command): Promise<unknown> | undefined {
+      const ready = restoring.get(command.id);
+      if (ready !== undefined) {
+        return ready.then(() => submit(ctx, command));
+      }
+      return submit(ctx, command);
+    },
+    wake: (id: string) => wake(ctx, id),
+  };
 }
 
 export { endpoints };

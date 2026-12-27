@@ -234,6 +234,7 @@ async function completeSwap(
         inPlace: fromOpens,
         database: current.state,
         path: current.path,
+        ...(current.writer !== undefined && { writer: current.writer }),
       });
       if (refusal !== undefined) {
         return err(restoreAfterRefusal(swap, refusal));

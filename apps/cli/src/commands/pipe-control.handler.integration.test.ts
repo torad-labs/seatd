@@ -2,11 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { EXIT, runCli } from "./_pipe-control-cli.ts";
 
 test("set-model reports where a change landed and whether a late Desktop call is still possible", async () => {
-  const ran = await runCli(["set-model", "eli", "claude-antigravity--gem-4-carbon", "--json"], {
+  const ran = await runCli(["set-model", "lab", "claude-antigravity--gem-4-carbon", "--json"], {
     reply: {
       ok: true,
       result: {
-        seat: "eli",
+        seat: "lab",
         kind: "setModel",
         model: "claude-antigravity--gem-4-carbon",
         via: "desktop",
@@ -18,7 +18,7 @@ test("set-model reports where a change landed and whether a late Desktop call is
   expect(ran.code).toBe(EXIT.ok);
   expect(ran.asked.map((request) => request.args)).toEqual([
     {
-      seat: "eli",
+      seat: "lab",
       acceptUncertain: true,
       action: { kind: "setModel", model: "claude-antigravity--gem-4-carbon" },
     },
@@ -26,26 +26,26 @@ test("set-model reports where a change landed and whether a late Desktop call is
   expect(JSON.parse(ran.out[0] ?? "")).toMatchObject({
     ok: true,
     command: "setModel",
-    seat: "eli",
+    seat: "lab",
     model: "claude-antigravity--gem-4-carbon",
     via: "desktop",
     persistedInDesktop: true,
     note: "Updated in Desktop",
   });
   const switched = {
-    seat: "eli",
+    seat: "lab",
     kind: "setModel",
     model: "claude-opus-4-6",
     via: "pipe",
     persistedInDesktop: false,
   };
-  const mayLand = await runCli(["set-model", "eli", "claude-opus-4-6", "--json"], {
+  const mayLand = await runCli(["set-model", "lab", "claude-opus-4-6", "--json"], {
     reply: { ok: true, result: { ...switched, note: "Desktop was also asked…", mayStillLand: true } },
   });
   expect(mayLand.code).toBe(EXIT.ok);
   expect(JSON.parse(mayLand.out[0] ?? "")).toMatchObject({ ok: true, via: "pipe", mayStillLand: true });
 
-  const settled = await runCli(["set-model", "eli", "claude-opus-4-6", "--json"], {
+  const settled = await runCli(["set-model", "lab", "claude-opus-4-6", "--json"], {
     reply: { ok: true, result: switched },
   });
   expect(JSON.parse(settled.out[0] ?? "")).not.toHaveProperty("mayStillLand");
@@ -74,7 +74,7 @@ describe("seatd set-model CLI refusals", () => {
       reason: "seat term is not a pipe seat",
     });
 
-    const refused = await runCli(["set-model", "eli", "bad-model", "--json"], {
+    const refused = await runCli(["set-model", "lab", "bad-model", "--json"], {
       reply: { ok: false, error: "BACKEND_DENIED", reason: 'Unknown model "bad-model"' },
     });
     expect(refused.code).toBe(EXIT.refused);
@@ -82,7 +82,7 @@ describe("seatd set-model CLI refusals", () => {
       ok: false,
       command: "setModel",
       status: "refused",
-      seat: "eli",
+      seat: "lab",
       error: "BACKEND_DENIED",
       reason: 'Unknown model "bad-model"',
     });
@@ -99,7 +99,7 @@ describe("seatd set-model CLI refusals", () => {
       error: "UNKNOWN_SEAT",
     });
 
-    const oldDaemon = await runCli(["set-model", "eli", "claude-opus-4-6", "--json"], {
+    const oldDaemon = await runCli(["set-model", "lab", "claude-opus-4-6", "--json"], {
       reply: { ok: false, error: "MALFORMED", reason: "unused" },
       capabilities: [],
     });
@@ -114,7 +114,7 @@ describe("seatd set-model CLI refusals", () => {
 });
 
 const accepted = {
-  seat: "eli",
+  seat: "lab",
   kind: "answerQuestion",
   status: "answered",
   requestId: "req-1",
@@ -124,13 +124,13 @@ const accepted = {
 
 test("answer sends the choice with its annotations and returns the request and tool id", async () => {
   const choice = ["--answers", '{"choice":"Yes"}', "--annotations", '{"choice":{"notes":"fast"}}'];
-  const answered = await runCli(["answer", "eli", "--tool-use", "toolu_1", ...choice, "--json"], {
+  const answered = await runCli(["answer", "lab", "--tool-use", "toolu_1", ...choice, "--json"], {
     reply: { ok: true, result: accepted },
   });
   expect(answered.code).toBe(EXIT.ok);
   expect(answered.asked.map((request) => request.args)).toEqual([
     {
-      seat: "eli",
+      seat: "lab",
       acceptUncertain: true,
       action: {
         kind: "answerQuestion",
@@ -144,7 +144,7 @@ test("answer sends the choice with its annotations and returns the request and t
     ok: true,
     command: "answer",
     status: "answered",
-    seat: "eli",
+    seat: "lab",
     requestId: "req-1",
     toolUseId: "toolu_1",
     behavior: "allow",
@@ -154,13 +154,13 @@ test("answer sends the choice with its annotations and returns the request and t
 test("an answer that was not taken keeps a stable error for its reason", async () => {
   for (const [seat, named, status, error, reason] of [
     [
-      "eli",
+      "lab",
       { toolUseId: "toolu_9" },
       "not-pending",
       "NOT_PENDING",
       'no pending AskUserQuestion matching toolUseId "toolu_9"',
     ],
-    ["eli", {}, "not-pending", "NOT_PENDING", "no pending AskUserQuestion on seat"],
+    ["lab", {}, "not-pending", "NOT_PENDING", "no pending AskUserQuestion on seat"],
     ["term", {}, "unsupported", "UNSUPPORTED", "seat term is not a pipe seat"],
   ] as const) {
     const flags = Object.values<string>(named).flatMap((id) => ["--tool-use-id", id]);
@@ -181,7 +181,7 @@ test("an answer that was not taken keeps a stable error for its reason", async (
       reason,
     });
   }
-  const oldDaemon = await runCli(["answer", "eli", "--deny", "--json"], {
+  const oldDaemon = await runCli(["answer", "lab", "--deny", "--json"], {
     reply: { ok: false, error: "MALFORMED", reason: "unused" },
     capabilities: [],
   });
@@ -190,7 +190,7 @@ test("an answer that was not taken keeps a stable error for its reason", async (
     ok: false,
     command: "answer",
     status: "unsupported",
-    seat: "eli",
+    seat: "lab",
   });
   expect(oldDaemon.asked).toEqual([]);
 });

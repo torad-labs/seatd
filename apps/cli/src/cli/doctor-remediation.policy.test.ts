@@ -16,7 +16,7 @@ const NEXT = "or run 'seatd doctor' to see what is missing";
 test("the hint and doctor give the same holder-first command, and the hint names missing Mac agents instead", () => {
   for (const [platform, command] of [
     ["darwin", `${BOOTSTRAP}.seatd-holder.plist && ${BOOTSTRAP}.seatd.plist`],
-    ["linux", "systemctl --user enable --now seatd-holder seatd"],
+    ["linux", "systemctl --user enable --now seatd"],
   ] as const) {
     expect(startDaemonHint(platform, INSTALLED), platform).toBe(`${START} (${command}), ${NEXT}`);
     const socket = { name: "socket", detail: "/r/seatd.sock" } as const;

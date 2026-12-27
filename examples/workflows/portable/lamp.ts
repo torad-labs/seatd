@@ -1,35 +1,33 @@
-import { compose, effectPort, fragment } from "@seatd/workflow/fragments";
-import { on, program, reduce, type Source } from "@seatd/workflow/program";
+import { compose, fragment } from "@seatd/program/fragments";
+import { on, program, reduce, type Source, stop } from "@seatd/program";
 
-const meter = effectPort("inspect", {
+const meter = {
   input: { lamp: "string" },
   outcomes: { measured: { lit: "boolean" } },
-});
-const measurement = meter.result("measured");
+} as const;
 
 // A measurement reports a fact. Only the caller decides whether darkness is acceptable.
 const lamp = program({
   name: "lamp",
   initial: { lamp: "" },
-  reducers: [reduce({ id: "identify", when: "program.started" }, { lamp: "subject" })],
-  rules: [on({ id: "sample", when: "program.started" }, () => meter.request({ lamp: "lamp" }))],
+  reducers: [reduce("program.started", (_, start) => ({ lamp: start.subject }))],
+  rules: [on({ id: "sample", when: "program.started" }, ({ request }) => request("inspect", { lamp: "lamp" }))],
 });
 
 function host(work: Source, policy: "requireLight" | "record"): Source {
   const reader = program({
     name: policy,
     initial: { lit: false },
-    reducers: [measurement.reduce("read", { lit: "lit" })],
+    reducers: [reduce("measured", (_, sample) => ({ lit: sample.lit }))],
     rules: [
-      on({ id: "finish", when: measurement.when }, ({ choose, stop }) => {
-        if (policy === "record") {
-          return stop("success");
-        }
-        return choose("lit", { yes: stop("success"), no: stop("failure") });
-      }),
+      policy === "record"
+        ? on({ when: "measured", stops: ["success"] }, () => stop("success"))
+        : on({ when: "measured", stops: ["success", "failure"] }, sample =>
+            sample.lit ? stop("success") : stop("failure"),
+          ),
     ],
   });
-  return compose(policy, [fragment("meter", work), fragment("reader", reader)]);
+  return { ...compose(policy, [fragment("meter", work), fragment("reader", reader)]), effects: { inspect: meter }, limit: 1, timeoutMs: 20_000 };
 }
 
 export { host, lamp };

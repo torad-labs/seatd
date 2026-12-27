@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import { bootPlainDaemon, plainPlace, removePlace } from "../../feature-daemon/e2e/_plain-daemon.ts";
+import { bootTransportDaemon, plainPlace, removePlace } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { startRealHolder } from "../../feature-daemon/e2e/_real-holder.ts";
 import { client } from "../src/control/client.adapter.ts";
 import { buildGymK3Campaign } from "./_multi-role-gym-k3.ts";
@@ -18,7 +18,7 @@ test(
   async () => {
     const place = await plainPlace("private");
     const holder = await startRealHolder(place.root);
-    const daemon = await bootPlainDaemon(place, {
+    const daemon = await bootTransportDaemon(place, {
       [HOLDER_ENV]: "on",
       [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
       [SEATD_VARIABLE.allowUncapped.current]: "1",

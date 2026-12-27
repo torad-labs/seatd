@@ -22,6 +22,9 @@ function reserveLaunch(
 ): Registration | undefined {
   const { owner, deps } = options;
   const { session, launchKey, template, group } = request;
+  if (request.realmPolicy !== undefined && (request.scoped !== true || owner.kind !== "host")) {
+    throw new Error("Delegate managed grants from a scoped launch at the host's parent port");
+  }
   const seat = parseSeatName(request.seat);
   if (!seat.ok || parseSeatId(request.seat) !== undefined || deps.features.seats.isAlive(seat.value)) {
     return;
@@ -63,6 +66,7 @@ function sameLaunch(left: Launch, right: Launch): boolean {
     left.group === right.group &&
     left.restore === right.restore &&
     left.scoped === right.scoped &&
+    JSON.stringify(left.realmPolicy) === JSON.stringify(right.realmPolicy) &&
     a.id === b.id &&
     a.cwd === b.cwd &&
     a.workspace === b.workspace &&

@@ -4,6 +4,7 @@ import type { Endpoint, Fields } from "@seatd/workflow/reactions";
 import { canonicalWorkspacePath, hostHomeDir } from "../adapters/host-files/confined-path.adapter.ts";
 import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
 import { startConfinedOs } from "./confined-os.adapter.ts";
+import { declaredReceipt } from "./endpoint-driver.policy.ts";
 import type { IsolateLive } from "./lifetime.types.ts";
 import type { Checker } from "./reactions.service.ts";
 import type { Binding, Receipt, Request } from "./reactions.types.ts";
@@ -155,7 +156,7 @@ async function runIsolatedRequest(
   const opId = digest([request.run, request.operation]);
   const existing = broker.boundArtifact(request.run, opId);
   if (existing !== undefined) {
-    const receipt = buildArtifactReceipt(request, existing);
+    const receipt = declaredReceipt(options.endpoint, buildArtifactReceipt(request, existing));
     receipts.set(request.operation, receipt);
     return receipt;
   }
@@ -178,6 +179,9 @@ async function runIsolatedRequest(
     },
     launch: {
       argv: endpoint.template.argv,
+      ...(endpoint.template.io === "stdio" && {
+        stdin: `${JSON.stringify(JSON.parse(request.payload).arguments ?? {})}\n`,
+      }),
       ...launchDir,
       deniedPaths: deniedPathsFor(root, endpoint),
       homeDir: hostHome,
@@ -196,7 +200,7 @@ async function runIsolatedRequest(
     if (result.artifact === undefined) {
       return undefined;
     }
-    const receipt = buildArtifactReceipt(request, result.artifact);
+    const receipt = declaredReceipt(endpoint, buildArtifactReceipt(request, result.artifact));
     receipts.set(request.operation, receipt);
     return receipt;
   } finally {
@@ -233,7 +237,7 @@ function isolateChecker(options: IsolateCheckerOptions): Checker {
       const opId = digest([request.run, request.operation]);
       const existing = broker.boundArtifact(request.run, opId);
       if (existing !== undefined) {
-        const receipt = buildArtifactReceipt(request, existing);
+        const receipt = declaredReceipt(options.endpoint, buildArtifactReceipt(request, existing));
         receipts.set(request.operation, receipt);
         return Promise.resolve(receipt);
       }

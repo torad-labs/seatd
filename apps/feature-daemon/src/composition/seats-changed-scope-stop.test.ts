@@ -69,7 +69,7 @@ describe("a kill of a moved program the daemon cannot end", () => {
       expect(exits(), why).toEqual([UNOBSERVED_EXIT]);
       await healOnce(world);
       // Each spawn asks the host which scopes still run, and the seat's is gone.
-      for (const asked of [SEAT, "eli-2"]) {
+      for (const asked of [SEAT, "lab-2"]) {
         expect((await world.seats.spawn(spawnRequest(asked))).ok, `${why}, ${asked}`).toBe(false);
       }
       expect(world.seats.liveCount(), why).toBe(1);
@@ -144,7 +144,7 @@ async function stuckTerminal(): Promise<{
 }> {
   const lives = createProcessSignalsMemory();
   const world = createSeatWorld({ isCapping: true, maxSeats: 1, lives });
-  const seat = await world.spawned(spawnRequest("eli-1"));
+  const seat = await world.spawned(spawnRequest("lab-1"));
   const watched = world.watch(seat.seat);
   world.scopes.failNextStops(STOP_ATTEMPT_LIMIT);
   world.processOf(seat).stopExact = (): Promise<boolean> => Promise.resolve(false);

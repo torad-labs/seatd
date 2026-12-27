@@ -1,4 +1,4 @@
-import type { Fields } from "@seatd/workflow/reactions";
+import type { Fields } from "@seatd/program/reactions";
 import { duplicate, sources } from "../../run/evidence.policy.ts";
 import {
   type Admission,
@@ -12,6 +12,7 @@ import {
 } from "../../run/reactions.policy.ts";
 import type { AwakeableRecord, FinalizerRecord } from "../../run/reactions.types.ts";
 import { Broker } from "./broker.sqlite.ts";
+import { causalSchema, recordOrigin } from "./causal.sqlite.ts";
 import {
   findAwakeableRun,
   readAwakeables,
@@ -35,6 +36,7 @@ const SCHEMA = `
     run TEXT NOT NULL REFERENCES reaction_runs(run), seq INTEGER NOT NULL,
     entry TEXT NOT NULL, PRIMARY KEY(run,seq));
   CREATE INDEX IF NOT EXISTS reaction_receipts ON reaction_entries(run,json_extract(entry, '$.input.receipt.request.operation'));
+  ${causalSchema}
   ${SIDE_SCHEMA}`;
 
 function receiptBytes(receipt: Receipt): string {
@@ -151,8 +153,8 @@ class ReactionStore {
         const step = { seq: revision + 1, at, input: this.reconcile(input, admission, before) };
         const cut = advance(admission, before, step);
         const changed = db.run(
-          "UPDATE reaction_runs SET revision=?, phase=?, snapshot=? WHERE run=? AND revision=?",
-          [step.seq, cut.phase, JSON.stringify(cut), run, revision],
+          "UPDATE reaction_runs SET revision=?, phase=?, deadline=?, snapshot=? WHERE run=? AND revision=?",
+          [step.seq, cut.phase, cut.deadline, JSON.stringify(cut), run, revision],
         );
         if (!changed.changes) {
           return;
@@ -162,6 +164,7 @@ class ReactionStore {
           step.seq,
           JSON.stringify({ ...step, cut }),
         ]);
+        recordOrigin(db, run, before, { ...step, cut });
         syncSideTables(db, run, cut);
         return cut;
       })

@@ -1,5 +1,5 @@
 /**
- * Self-contained types for the `workflows.sock` program & mod bridge client.
+ * Self-contained types for the program channel on `seatd.sock`.
  * Zero workspace-relative imports so Splice mods and external integrations can consume directly.
  */
 

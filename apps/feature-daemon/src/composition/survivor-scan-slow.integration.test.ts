@@ -32,7 +32,7 @@ test("a systemctl slower than one look is left to finish, and the spawn that wai
     listSurvivors: newScopes({ binaryDirectories: [folder] }).scopes.listSurvivors,
   });
   const timersBefore = world.clock.pendingTimers;
-  const early = world.seats.spawn(spawnRequest("eli-1"));
+  const early = world.seats.spawn(spawnRequest("lab-1"));
   await until(() => world.clock.pendingTimers === timersBefore + 1);
   world.clock.advance(SCAN_WAIT_MS);
   expect((await early).ok).toBe(true);

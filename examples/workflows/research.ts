@@ -1,18 +1,7 @@
-import { on, program, reduce, spec } from "@seatd/workflow";
-import { cluster } from "@seatd/workflow/cluster";
-import { expr } from "@seatd/workflow/expr";
-import { receiptChecker } from "./checks.ts";
-import { astra, carbon, researcher } from "./sessions.ts";
-
-const studyCluster = cluster("research-study", {
-  caps: [researcher, astra, carbon, receiptChecker],
-  wires: [
-    { from: "researcher", to: "astra", port: "draft.done" },
-    { from: "researcher", to: "carbon", port: "draft.done" },
-    { from: "researcher", to: "receipt-checker", port: "measure.done" },
-  ],
-  budget: { maxActions: 16, timeoutMs: 21_600_000 },
-});
+import { on, program, reduce, stop, spec } from "@seatd/program";
+import { expr } from "@seatd/program/expr";
+import { receipt } from "./checks.ts";
+import { study } from "./sessions.ts";
 
 const approvalAndReceipt = spec("approval-and-receipt", {
   observes: ["program.started", "lock.done", "receipt.checked"],
@@ -47,16 +36,17 @@ const approvalAndReceipt = spec("approval-and-receipt", {
 
 export default program({
   name: "research",
-  caps: studyCluster.caps,
-  clusters: [studyCluster.spec],
+  effects: { ...study, receipt },
+  limit: 16,
+  timeoutMs: 21_600_000,
   specs: [approvalAndReceipt],
   initial: { topic: "", draft: "", channel: "", hasFindings: false, approved: false },
   reducers: [
-    reduce({ id: "load-topic", when: "program.started" }, { topic: "subject" }),
-    reduce({ id: "save-draft", when: "draft.done" }, { draft: "text" }),
-    reduce({ id: "save-review", when: "review.done" }, { hasFindings: "hasBlockingFindings" }),
-    reduce({ id: "save-approval", when: "approval.done" }, { approved: "approved" }),
-    reduce({ id: "save-channel", when: "measure.done" }, { channel: "channel" }),
+    reduce("program.started", (_, event) => ({ topic: event.subject })),
+    reduce("draft.done", (_, event) => ({ draft: event.text })),
+    reduce("review.done", (_, event) => ({ hasFindings: event.hasBlockingFindings })),
+    reduce("approval.done", (_, event) => ({ approved: event.approved })),
+    reduce("measure.done", (_, event) => ({ channel: event.channel })),
   ],
   rules: [
     on({ id: "draft", when: "program.started" }, ({ request }) =>
@@ -83,11 +73,8 @@ export default program({
     on({ id: "verify-receipt", when: "measure.done" }, ({ request }) =>
       request("receipt", { channel: "channel" }),
     ),
-    on({ id: "finish", when: "receipt.checked" }, ({ match, stop }) =>
-      match([
-        { guard: expr.eq(expr.event("ok"), expr.lit(true)), intent: stop("success") },
-        { intent: stop("failure") },
-      ]),
+    on({ when: "receipt.checked", stops: ["success", "failure"] }, event =>
+      event.ok ? stop("success") : stop("failure"),
     ),
   ],
 });

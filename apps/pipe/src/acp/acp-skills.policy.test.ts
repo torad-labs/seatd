@@ -190,11 +190,11 @@ test("discovery keeps the first of each name, file and folder, and a dropped or 
   expect(winners[1]?.folder).toBe("/s/other");
 
   // A project's refused outside link cannot claim a name, file or folder over a valid entry discovered later.
-  const own = "/home/.claude/commands/eli.md";
+  const own = "/home/.claude/commands/lab.md";
   const shielded = winningSkillsOf([
     skill("decoy", own, "/repo/.claude/skills/decoy", own),
-    skill("eli", "/private/secret.md", undefined, "/private/secret.md"),
-    skill("eli", own),
+    skill("lab", "/private/secret.md", undefined, "/private/secret.md"),
+    skill("lab", own),
   ]);
-  expect(shielded.map((winner) => `${winner.name}:${winner.unaccountedFile ?? "ok"}`)).toEqual(["eli:ok"]);
+  expect(shielded.map((winner) => `${winner.name}:${winner.unaccountedFile ?? "ok"}`)).toEqual(["lab:ok"]);
 });

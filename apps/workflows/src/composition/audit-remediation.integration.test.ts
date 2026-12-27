@@ -7,7 +7,6 @@ import { expr } from "@seatd/workflow/expr";
 import { type CheckObjective, on, program, type ReactionPlan, reduce, spec } from "@seatd/workflow/program";
 import { compileProgram } from "@seatd/workflow/reactions";
 import { bootPlainDaemon, plainPlace, removePlace } from "../../../feature-daemon/e2e/_plain-daemon.ts";
-import { fenceDrainedInPlace } from "../adapters/sqlite/drain.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
@@ -15,7 +14,6 @@ import { projectContractReceipt } from "../run/cluster-order.policy.ts";
 import { openClusterCapabilities } from "../run/cluster-runtime.service.ts";
 import { programWakes } from "../run/program-wakes.service.ts";
 import { ServicePool } from "../run/service-pool.service.ts";
-import { programHost } from "./program-host.ts";
 
 const TIMEOUT_MS = 60_000;
 const SHORT_AWAKEABLE_MS = 80;
@@ -154,19 +152,12 @@ test("projectContractReceipt never renames check.passed and unbound cap.service 
   ).rejects.toThrow("requires a bound endpoint");
 });
 
-test("programHost serves awakeable and keyed over workflows.sock and fires short awakeable deadlines", async () => {
+test("programHost serves awakeable and keyed over seatd.sock and fires short awakeable deadlines", async () => {
   const place = await plainPlace("private");
   const daemon = await bootPlainDaemon(place);
   try {
-    using store = new WorkflowStore(`${place.root}/workflows.sqlite`);
-    fenceDrainedInPlace(store);
     const { plan, objective } = buildAwakeablePlan();
-    using _host = programHost(store, place.root, {
-      failed(error: unknown): never {
-        throw error;
-      },
-    });
-    const wf = connectWorkflows(`${place.root}/workflows.sock`, { token: daemon.token });
+    const wf = connectWorkflows(`${place.root}/seatd.sock`, { token: daemon.token });
     const planJson = JSON.parse(JSON.stringify(plan));
     const objJson = JSON.parse(JSON.stringify(objective));
 

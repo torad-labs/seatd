@@ -32,7 +32,7 @@ function stepText(step: ReplayStep): string {
 describe("a lost connection to the same holder", () => {
   test("within the window the process lives on, its screen is rebuilt, and writes meanwhile were refused, never sent later, and logged once", async () => {
     const world = await connected();
-    const { process, read } = await spawned(world, "eli-1");
+    const { process, read } = await spawned(world, "lab-1");
     const terminal = terminalOf(world, process.pid);
     terminal.emit(encoder.encode("before "));
     world.holder.isReachable = false;
@@ -69,8 +69,8 @@ describe("a lost connection to the same holder", () => {
 describe("what changed while the connection was down", () => {
   test("reconnect delivers the actual exit of one seat and releases only the seat disposed while offline", async () => {
     const world = await connected();
-    const { process } = await spawned(world, "eli-1");
-    const { process: released } = await spawned(world, "eli-2");
+    const { process } = await spawned(world, "lab-1");
+    const { process: released } = await spawned(world, "lab-2");
     const terminal = terminalOf(world, released.pid);
     const seen = exitOf(process);
     world.holder.isReachable = false;
@@ -91,7 +91,7 @@ describe("what changed while the connection was down", () => {
 describe("a holder that came back as a new instance", () => {
   test("ends every seat with no code and no signal, the seat told first, and spawns work again", async () => {
     const world = await connected();
-    const { process } = await spawned(world, "eli-1");
+    const { process } = await spawned(world, "lab-1");
     const seen = exitOf(process);
     world.holder.crash();
     await settle();
@@ -102,7 +102,7 @@ describe("a holder that came back as a new instance", () => {
     expect(seen.exit).toEqual(HUNG_UP_UNSEEN);
     // The seats hear a new holder answered, once every process the old one kept has ended.
     expect(world.heard.answers).toEqual([true]);
-    const next = await spawned(world, "eli-2");
+    const next = await spawned(world, "lab-2");
     expect(terminalOf(world, next.process.pid).isOpen).toBe(true);
   });
 });
@@ -110,8 +110,8 @@ describe("a holder that came back as a new instance", () => {
 describe("untracked terminals cleaned up on reconnect", () => {
   test("a reconnect closes an orphan but preserves tracked and deliberately left terminals", async () => {
     const world = await connected();
-    const { process: tracked } = await spawned(world, "eli-1");
-    const { process: leftProcess } = await spawned(world, "eli-2");
+    const { process: tracked } = await spawned(world, "lab-1");
+    const { process: leftProcess } = await spawned(world, "lab-2");
     const trackedTerminal = terminalOf(world, tracked.pid);
     const leftTerminal = terminalOf(world, leftProcess.pid);
     world.holding.leave(leftProcess);
@@ -131,7 +131,7 @@ describe("untracked terminals cleaned up on reconnect", () => {
     if (!guest.ok) {
       throw new Error(guest.error.reason);
     }
-    const orphan = await guest.value.spawn({ ...trackedTerminal.spawn, tag: { seat: "eli-orphan" } });
+    const orphan = await guest.value.spawn({ ...trackedTerminal.spawn, tag: { seat: "lab-orphan" } });
     if (!orphan.ok) {
       throw new Error(orphan.error.reason);
     }
@@ -156,9 +156,9 @@ const ALTERNATING: readonly SeatSignal[] = ["SIGHUP", "SIGQUIT"];
 describe("bounded pending signals across a long outage", () => {
   test("a signal flood cannot evict a peer's controls; each seat keeps its last size and coalesces repeats", async () => {
     const world = await connected();
-    const { process } = await spawned(world, "eli-1");
+    const { process } = await spawned(world, "lab-1");
     const terminal = terminalOf(world, process.pid);
-    const { process: peer } = await spawned(world, "eli-2");
+    const { process: peer } = await spawned(world, "lab-2");
     const peerTerminal = terminalOf(world, peer.pid);
     world.holder.isReachable = false;
     world.holder.dropConnection();

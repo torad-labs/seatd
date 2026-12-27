@@ -48,7 +48,7 @@ const LAYOUT: ProcessRecordsLayout = {
   recordsDir: ".claude/sessions",
   projectsDir: ".claude/projects",
 };
-const WORK_DIR = "/home/m/eli";
+const WORK_DIR = "/home/m/lab";
 const REPLACEMENT_WORK_DIR = "/home/m/other";
 const REPLACEMENT_PID = 7200;
 /** The session the launch resumed, which Claude Code left for a new one as it started: nothing writes it now. */

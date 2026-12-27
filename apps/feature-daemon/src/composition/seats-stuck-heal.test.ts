@@ -14,7 +14,7 @@ import { runStopRetries, STOP_ATTEMPT_LIMIT, STUCK_SCOPE_HEAL_MS } from "./_seat
 /** A world with one seat whose scope would not stop, now stuck, holding its name and its slot. */
 async function stuckSeat(world: SeatWorld): Promise<void> {
   world.scopes.failNextStops(STOP_ATTEMPT_LIMIT);
-  const seat = await world.spawned(spawnRequest("eli-1"));
+  const seat = await world.spawned(spawnRequest("lab-1"));
   const watched = world.watch(seat.seat);
   world.processOf(seat).exit({ code: 0, signal: undefined });
   await until(() => world.scopes.stops.length === 1);

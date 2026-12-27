@@ -52,6 +52,25 @@ function adoptStep<Resource extends AsyncDisposable | Disposable>(
   return resource;
 }
 
+/** A named group that can also be closed synchronously before the root shuts down. */
+function synchronousStep(
+  stack: AsyncDisposableStack,
+  name: string,
+): {
+  hold<Resource extends Disposable>(resource: Resource): Resource;
+  dispose(): void;
+} {
+  const resources = adoptStep(stack, name, new DisposableStack());
+  return {
+    hold<Resource extends Disposable>(resource: Resource): Resource {
+      return resources.use(resource);
+    },
+    dispose(): void {
+      resources.dispose();
+    },
+  };
+}
+
 /** The steps a disposal had not finished, each list in the order the disposal takes them. */
 interface UnfinishedSteps {
   /** The step it is in. */
@@ -70,4 +89,4 @@ function unfinishedSteps(stack: AsyncDisposableStack): UnfinishedSteps {
 }
 
 export type { UnfinishedSteps };
-export { adoptStep, deferStep, unfinishedSteps };
+export { adoptStep, deferStep, synchronousStep, unfinishedSteps };

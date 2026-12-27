@@ -16,11 +16,11 @@ const rows: readonly { readonly name: string; readonly raw: string; readonly exp
     raw: "eval-runner-2",
     expected: { ok: true, value: { kind: "role", role: "eval-runner-2" } },
   },
-  { name: "a seat", raw: "seat:eli-7", expected: { ok: true, value: { kind: "seat", seat: "eli-7" } } },
+  { name: "a seat", raw: "seat:lab-7", expected: { ok: true, value: { kind: "seat", seat: "lab-7" } } },
   {
     name: "an attach capability",
-    raw: "attach:eli-7:m1",
-    expected: { ok: true, value: { kind: "attach", seat: "eli-7", mintId: "m1" } },
+    raw: "attach:lab-7:m1",
+    expected: { ok: true, value: { kind: "attach", seat: "lab-7", mintId: "m1" } },
   },
   {
     name: "a word no role could be named",
@@ -42,12 +42,12 @@ const rows: readonly { readonly name: string; readonly raw: string; readonly exp
   },
   {
     name: "an attach with no mint id",
-    raw: "attach:eli-7",
+    raw: "attach:lab-7",
     expected: { ok: false, error: { kind: "attachMalformed" } },
   },
   {
     name: "an attach with an empty mint id",
-    raw: "attach:eli-7:",
+    raw: "attach:lab-7:",
     expected: { ok: false, error: { kind: "attachMalformed" } },
   },
   {
@@ -62,7 +62,7 @@ const rows: readonly { readonly name: string; readonly raw: string; readonly exp
   },
   {
     name: "an attach with an extra separator",
-    raw: "attach:eli-7:m1:x",
+    raw: "attach:lab-7:m1:x",
     expected: { ok: false, error: { kind: "attachMalformed" } },
   },
 ];

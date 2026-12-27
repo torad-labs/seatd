@@ -16,8 +16,6 @@ import { HELP_GROUPS } from "./usage.policy.ts";
 
 const MOST_SUMMARY_LINES = 75;
 const MOST_SUMMARY_BYTES = 3500;
-/** send-key, send-keys, type, interrupt and submit-draft. */
-const KEYBOARD_COMMANDS = 5;
 
 function pageText(page: HelpPage): string {
   return helpBlock(page, PLAIN_LOOK).map(plainText).join("\n");
@@ -44,21 +42,40 @@ test("the one-screen summary locates every topic and executable in order", () =>
   const headingAt = headings.map((heading) => lines.indexOf(heading));
   expect(headingAt.every((index) => index >= 0)).toBe(true);
   expect([...headingAt].sort((a, b) => a - b)).toEqual(headingAt);
-  for (const topic of [...commandNames(), "workspace", "inbox", "workflow"]) {
-    expect(topicLineCount(summary, canonicalNameOf(topic)), topic).toBe(1);
+  for (const topic of [
+    "start",
+    "stop",
+    "attach",
+    "list",
+    "workspace",
+    "inbox",
+    "workflow",
+    "attemptLeases",
+    "taskSignals",
+  ]) {
+    const internal = ["workflow", "attemptLeases", "taskSignals", "pipeSpawn"].includes(topic);
+    expect(topicLineCount(summary, canonicalNameOf(topic)), topic).toBe(Number(!internal));
   }
-  const keyboard = lines.indexOf("Keyboard");
-  expect(
-    lines
-      .slice(keyboard + 1, keyboard + 1 + KEYBOARD_COMMANDS)
-      .some((line) => line.startsWith("  submit-draft ")),
-  ).toBe(true);
+  expect(summary).toContain("  send-key ");
   const binaries = lines.find((line) => line.startsWith("Binaries:")) ?? "";
-  for (const name of ["seat", "seatd-attach", "seatd-send", "seatd-pipe", "seatd-daemon", "seatd-holder"]) {
+  for (const name of ["seat", "seatd-attach", "seatd-send", "seatd-pipe"]) {
     expect(binaries).toContain(name);
   }
-  expect(binaries).toContain("seatd-workflows");
-  expect(binaries.indexOf("seatd-holder")).toBeLessThan(binaries.indexOf("seatd-daemon"));
+  expect(binaries).not.toContain("seatd-workflows");
+  for (const name of [
+    "run",
+    "build",
+    "check",
+    "test",
+    "replay",
+    "ps",
+    "inspect",
+    "send",
+    "choose",
+    "events",
+  ]) {
+    expect(topicLineCount(summary, name)).toBe(1);
+  }
   expect(lines.at(-1)).toBe("Run 'seatd help <command>' for flags and examples. See docs/architecture.md");
 });
 

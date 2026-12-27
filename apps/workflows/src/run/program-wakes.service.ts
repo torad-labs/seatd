@@ -76,7 +76,7 @@ function programWakes(
   });
   function changed(run: string, fromAlarm = false): void {
     const { due, hasWorkToSend } = resume(journal, run);
-    if (due !== undefined) {
+    if (due !== undefined && due !== Number.MAX_SAFE_INTEGER) {
       alarm.within(Math.min(MAX_DELAY, Math.max(0, due - Date.now())));
     }
     if (fromAlarm && hasWorkToSend) {

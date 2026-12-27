@@ -2,7 +2,7 @@
 
 Choose the smallest setup for your goal. **To orchestrate two commands**, use the [Dispatch lab](../wiki/Dispatch.md) with the current package, Bash, Bun, tr and grep. No service is needed. **To supervise a managed application**, use [the isolated service lab](../wiki/Managed-Lab.md). **To run a persistent terminal**, follow this page.
 
-Install only into a fresh destination. For a machine already running Seatd, read [deployment and upgrades](deployment.md) first. The workflow service has its own [mode and recovery rules](../wiki/Operations.md).
+Install only into a fresh destination. For a machine already running Seatd, read [deployment and upgrades](deployment.md) first. See also [program recovery](../wiki/Operations.md).
 
 This walkthrough takes about ten minutes. You will build seatd from source, start its two processes, run a
 first seat, look at its screen, attach to it and detach, type into it from another terminal, and stop it.
@@ -86,7 +86,7 @@ bun run build
    is missing or older than its sources. `CARGO_BUILD_JOBS` limits how many jobs cargo runs;
 2. compiles the programs into one self-contained multi-call `seatd` executable with `bun build --compile` and
    links the remaining entrypoints (`seatd-daemon`, `seatd-holder`, `seat`, `seatd-attach`, `seatd-send`,
-   `seatd-pipe`, `seatd-web`, `seatd-workflows`) to `seatd` so only one Bun runtime is shipped. Compiled programs never pick up a
+   `seatd-pipe`, `seatd-web`) to `seatd` so only one Bun runtime is shipped. Compiled programs never pick up a
    `.env` or `bunfig.toml` from the folder they run in;
 3. copies the platform's service files beside the programs.
 
@@ -102,9 +102,8 @@ Everything lands in `dist/`, which git ignores:
 | `seatd-send` | types a line into a seat |
 | `seatd-pipe` | runs a program as a *pipe seat*, which keeps its caller's stdin and stdout and has no PTY |
 | `seatd-web` | the optional loopback browser gateway |
-| `seatd-workflows` | the optional workflow coordinator |
 | `libseatd_screen.so` (Linux) or `libseatd_screen.dylib` (macOS) | the Rust screen library. The compiled daemon looks for it in its own folder |
-| `seatd.service`, `seatd-holder.service`, `seatd-web.service`, `seatd-agy-mirror.service`, `seatd-workflows.service` (Linux) or `ai.torad.seatd.plist`, `ai.torad.seatd-holder.plist`, `ai.torad.seatd-web.plist`, `ai.torad.seatd-workflows.plist` (macOS) | the service definitions; see [deployment.md](deployment.md) |
+| `seatd.service`, `seatd-holder.service`, `seatd-web.service`, `seatd-agy-mirror.service` (Linux) or `ai.torad.seatd.plist`, `ai.torad.seatd-holder.plist`, `ai.torad.seatd-web.plist` (macOS) | the service definitions; see [deployment.md](deployment.md) |
 
 The compiled `seatd` binary is roughly 110 MB because it carries the Bun runtime; the other program names in `dist/` are relative symlinks to `seatd`.
 
@@ -139,11 +138,11 @@ with links in `~/.local/bin`:
 cd dist
 install -d ~/.local/lib/seatd ~/.local/bin
 install -m 0755 seatd ~/.local/lib/seatd/
-for p in seatd-daemon seatd-holder seat seatd-attach seatd-send seatd-pipe seatd-web seatd-workflows; do
+for p in seatd-daemon seatd-holder seat seatd-attach seatd-send seatd-pipe seatd-web; do
   ln -sf seatd ~/.local/lib/seatd/$p
 done
 install -m 0644 libseatd_screen.* ~/.local/lib/seatd/
-for p in seat seatd seatd-attach seatd-send seatd-pipe seatd-web seatd-workflows; do ln -sf ~/.local/lib/seatd/$p ~/.local/bin/; done
+for p in seat seatd seatd-attach seatd-send seatd-pipe seatd-web; do ln -sf ~/.local/lib/seatd/$p ~/.local/bin/; done
 ```
 
 Keep `libseatd_screen.*` beside `seatd-daemon`. The compiled daemon looks only there, unless

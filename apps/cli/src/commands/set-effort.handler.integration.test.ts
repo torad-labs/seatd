@@ -12,12 +12,12 @@ const EFFORT_CAPABILITIES = [PIPE_CONTROL_CAPABILITY, "pipe-control-effort"] as 
 
 describe("seatd set-effort", () => {
   test("prints the level, how it was set, and whether Desktop keeps it", async () => {
-    const ran = await runCli(["set-effort", "eli", "high", "--json"], {
+    const ran = await runCli(["set-effort", "lab", "high", "--json"], {
       capabilities: EFFORT_CAPABILITIES,
       reply: {
         ok: true,
         result: {
-          seat: "eli",
+          seat: "lab",
           kind: "setEffort",
           effort: "high",
           via: "desktop",
@@ -30,7 +30,7 @@ describe("seatd set-effort", () => {
     expect(JSON.parse(ran.out[0] ?? "")).toMatchObject({
       ok: true,
       command: "setEffort",
-      seat: "eli",
+      seat: "lab",
       effort: "high",
       via: "desktop",
       persistedInDesktop: true,
@@ -62,9 +62,9 @@ describe("seatd set-effort refusals", () => {
       error: "UNSUPPORTED",
       reason: "seat term is not a pipe seat",
     });
-    const old = await runCli(["set-effort", "eli", "high", "--json"], {
+    const old = await runCli(["set-effort", "lab", "high", "--json"], {
       capabilities: [PIPE_CONTROL_CAPABILITY],
-      reply: { ok: true, result: { seat: "eli", kind: "setEffort", effort: "high" } },
+      reply: { ok: true, result: { seat: "lab", kind: "setEffort", effort: "high" } },
     });
     expect(old.code).not.toBe(EXIT.ok);
     const printed = JSON.parse(old.out[0] ?? "{}");
@@ -72,7 +72,7 @@ describe("seatd set-effort refusals", () => {
     expect(printed).toMatchObject({
       ok: false,
       command: "setEffort",
-      seat: "eli",
+      seat: "lab",
       status: "unsupported",
     });
     expect(JSON.stringify(printed)).toContain("pipe-control-effort");

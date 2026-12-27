@@ -1,0 +1,245 @@
+import type { PlainDaemon } from "../../feature-daemon/e2e/_plain-daemon.ts";
+import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
+import type { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
+import type { History } from "../src/run/reactions.policy.ts";
+import { attachExercise } from "./_curriculum-attachment.ts";
+import {
+  type Artifact,
+  type Course,
+  digest,
+  Examiner,
+  grade,
+  probe,
+  type Report,
+} from "./_curriculum-evidence.ts";
+
+import { error, type Frame, type Reply, reply, World } from "./_curriculum-world.ts";
+
+const FIRST_EXAM = 2;
+
+interface Session {
+  daemon: PlainDaemon;
+  store: WorkflowStore;
+  socket: string;
+  sealed: string;
+  shouldReverse: boolean;
+  id: string;
+  config: Course;
+  shouldDuplicate?: boolean | undefined;
+  shouldRecycle?: boolean | undefined;
+  hasWrongParent?: boolean | undefined;
+}
+
+function checkpoint(
+  prefix: string,
+  { generation, parent, operation, practice }: Omit<Artifact, "checkpoint" | "digest">,
+): { artifact: Artifact; bytes: string } {
+  const bytes = JSON.stringify({ generation, parent, practice, operation });
+  const artifact: Artifact = {
+    checkpoint: `${prefix}${generation}`,
+    digest: digest(bytes),
+    operation,
+    generation,
+    parent,
+    practice,
+  };
+  return { artifact, bytes };
+}
+
+class Providers {
+  readonly reports: Report[] = [];
+  readonly history: History[] = [];
+  readonly writes: string[] = [];
+  readonly world: World;
+  private readonly session: Session;
+  private readonly root: ReturnType<typeof checkpoint>;
+  private current: Artifact;
+  private gate: Examiner | undefined;
+  private pending: Awaited<ReturnType<typeof attachExercise>> | undefined;
+  private candidate: ReturnType<typeof checkpoint> | undefined;
+  private practice = "";
+
+  constructor(session: Session) {
+    this.session = session;
+    const { config, daemon } = session;
+    this.world = new World(daemon.place.home, config);
+    this.root = checkpoint(config.prefix, { generation: 0, parent: "", operation: "", practice: "" });
+    this.current = this.root.artifact;
+  }
+
+  private async assess(frame: Frame): Promise<Reply> {
+    const { candidate, practice, gate, reports } = this;
+    const { store, id, sealed } = this.session;
+    const update = candidate ?? error("No candidate");
+    const publication = reactions(store)
+      .history(id)
+      .entries.findLast(
+        ({ input }) => input.kind === "receipt" && input.receipt.outcome === "checkpoint.published",
+      )?.input;
+    if (
+      publication?.kind !== "receipt" ||
+      frame.arguments.candidate !== update.artifact.digest ||
+      publication.receipt.fields?.candidate !== frame.arguments.candidate ||
+      gate === undefined ||
+      !gate.admit(update.artifact, {
+        practice,
+        operation: publication.receipt.application,
+        bytes: update.bytes,
+      })
+    ) {
+      return reply("exam.incomplete", { reason: "unverified lineage" });
+    }
+    const table: Course["measures"] = await Bun.file(`${sealed}/exam.json`).json();
+    const sample = table[update.artifact.generation - FIRST_EXAM] ?? error("No held-out coverage");
+    const report = probe(update.artifact.checkpoint, sample);
+    reports.push(report);
+    const result = grade(report, update.artifact.checkpoint);
+    if (result === "incomplete") {
+      return reply("exam.incomplete", { reason: "coverage" });
+    }
+    this.current = update.artifact;
+    this.candidate = undefined;
+    this.practice = "";
+    return reply(`exam.${result}`, { checkpoint: this.current.checkpoint });
+  }
+
+  private async practiceGym(child: string | number | undefined): Promise<Reply> {
+    const { pending, history } = this;
+    if (!pending || pending.child !== child) {
+      return error("Wrong attachment");
+    }
+    const result = await pending.practice();
+    if (pending.child !== result.child || this.world.verified.length === 0) {
+      error("Unsettled attachment");
+    }
+    this.pending = undefined;
+    history.push(result.history);
+    this.practice = digest([result.ref, this.world.verified, this.current.digest]);
+    return reply("practice.completed", { ref: this.practice });
+  }
+
+  private learn(frame: Frame): Reply {
+    const { practice, session, current, root } = this;
+    if (practice.length === 0 || frame.arguments.ref !== practice) {
+      error("Missing practice");
+    }
+    let parent = current.digest;
+    if (session.hasWrongParent === true && current.generation > 1) {
+      parent = root.artifact.digest;
+    }
+    this.candidate = checkpoint(session.config.prefix, {
+      generation: current.generation + 1,
+      parent,
+      operation: `jsonl:${frame.id}`,
+      practice,
+    });
+    if (session.shouldRecycle === true && current.generation > 1) {
+      this.candidate = {
+        artifact: { ...this.candidate.artifact, digest: root.artifact.digest },
+        bytes: root.bytes,
+      };
+    }
+    return reply("checkpoint.published", { candidate: this.candidate.artifact.digest });
+  }
+
+  private seed(frame: Frame): Reply {
+    const { arguments: args } = frame;
+    if (!this.world.completed(args.ref) || this.current.generation !== 0) {
+      return error("Missing seed evidence");
+    }
+    this.current = checkpoint(this.session.config.prefix, {
+      generation: 1,
+      parent: this.current.digest,
+      operation: frame.id,
+      practice: String(args.ref),
+    }).artifact;
+    this.gate = new Examiner(this.current, this.root.artifact);
+    return reply("student.ready", { checkpoint: this.current.checkpoint });
+  }
+  private write(args: Frame["arguments"]): Reply {
+    const {
+      current,
+      writes,
+      session: { config },
+    } = this;
+    if (args.checkpoint !== current.checkpoint || Object.keys(args).length !== 1) {
+      error("Excess student input");
+    }
+    const lesson = config.units[current.generation - 1] ?? error("No practice left");
+    this.world.expected = JSON.stringify(lesson);
+    writes.push(current.checkpoint);
+    return reply("gym.proposed", { unit: this.world.expected });
+  }
+
+  private async attach(frame: Frame): Promise<Reply> {
+    const { arguments: args } = frame;
+    const { expected } = this.world;
+    if (args.unit !== expected || !expected) {
+      return reply("gym.refused", { reason: "unknown unit" });
+    }
+    this.pending = await attachExercise({ ...this.session, unit: expected, operation: frame.id });
+    return reply("gym.attached", { child: this.pending.child });
+  }
+
+  private receive(route: string, frame: Frame): Reply | Promise<Reply> {
+    if (route === "bench") {
+      return this.world.bench(frame, this.current.generation);
+    }
+    switch (`${route}.${frame.name}`) {
+      case "publisher.accept":
+        if (this.world.verified.length === 0) {
+          error("No verified practice");
+        }
+        return { outcome: "check.passed" };
+      case "world.play":
+        return this.world.play(frame, this.session.shouldDuplicate);
+      case "trainer.seed":
+        return this.seed(frame);
+      case "student.writeGym":
+        return this.write(frame.arguments);
+      case "builder.attach":
+        return this.attach(frame);
+      case "world.practice":
+        return this.practiceGym(frame.arguments.child);
+      case "trainer.learn":
+        return this.learn(frame);
+      case "examiner.examine":
+        return this.assess(frame);
+      default:
+        return error(`Unknown binding ${route}.${frame.name}`);
+    }
+  }
+  async fetch(request: Request): Promise<Response> {
+    const frame: Frame = await request.json();
+    const result = await this.receive(new URL(request.url).pathname.slice(1), frame);
+    return Response.json({ id: frame.id, ...result });
+  }
+}
+interface Bindings {
+  labels: number[];
+  reports: Report[];
+  history: History[];
+  writes: string[];
+  slots: number[];
+  fetch(request: Request): Promise<Response>;
+}
+
+function bindings(session: Session): Bindings {
+  const providers = new Providers(session);
+  const {
+    reports,
+    history,
+    writes,
+    world: { labels, slots },
+  } = providers;
+  return {
+    reports,
+    history,
+    writes,
+    labels,
+    slots,
+    fetch: (request: Request): Promise<Response> => providers.fetch(request),
+  };
+}
+
+export { bindings, type Session };

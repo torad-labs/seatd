@@ -154,7 +154,7 @@ function remoteArgumentAt(
   const { scan } = options;
   const word = argv[index] ?? "";
   // Everything after workflow belongs to the client, including a filename spelled --remote.
-  if (word === "--" || scan.command === "workflow" || isFreeText(word, scan)) {
+  if (word === "--" || scan.command === "workflow" || scan.command === "run" || isFreeText(word, scan)) {
     return "stop";
   }
   if (word === "--remote" || word.startsWith("--remote=")) {

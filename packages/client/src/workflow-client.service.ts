@@ -81,6 +81,9 @@ function parseDeltasPage(reply: unknown, fallbackThrough: number): WorkflowDelta
   if (Array.isArray(rawGaps)) {
     gaps = rawGaps.filter(isObjectRecord);
   }
+  if (isObjectRecord(reply.gap)) {
+    gaps = [...(gaps ?? []), reply.gap];
+  }
   let hasMore: boolean | undefined;
   if (typeof rawHasMore === "boolean") {
     hasMore = rawHasMore;
@@ -127,6 +130,10 @@ async function* nextDeltaPage(
     return;
   }
   yield page;
+  // A consumer must explicitly reconcile a skipped range before acknowledging it.
+  if (page.gaps !== undefined && page.gaps.length > 0) {
+    return;
+  }
   if (state.shouldAck && page.through > cursor) {
     await state.ack(
       {
@@ -160,7 +167,7 @@ function buildWireRequest(
 }
 
 /**
- * Creates a typed client for `workflows.sock` covering all program, choice, tap-delta,
+ * Creates a typed client for the program channel on `seatd.sock` covering all program, choice, tap-delta,
  * and awakeable operations with clean timeout and abort handling.
  */
 function connectWorkflows(

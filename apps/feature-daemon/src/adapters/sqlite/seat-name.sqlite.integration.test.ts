@@ -29,11 +29,11 @@ describe("a seatd.db a daemon before the pipe mark left", () => {
         older.run(migration);
       }
       older.run(`PRAGMA user_version = ${SCHEMA_BEFORE_PIPE_MARK}`);
-      older.run("INSERT INTO seat_names (seat, name, episode_id) VALUES ('eli-1', 'seatd-dev-composer', 7)");
+      older.run("INSERT INTO seat_names (seat, name, episode_id) VALUES ('lab-1', 'seatd-dev-composer', 7)");
       older.close();
       using seatd = openSeatdDatabase({ path });
       expect(createSeatNameRepositorySqlite(seatd.database).list()).toMatchObject([
-        { seat: "eli-1", name: "seatd-dev-composer", isPipe: false },
+        { seat: "lab-1", name: "seatd-dev-composer", isPipe: false },
       ]);
     } finally {
       removeOwnDatabase(path);

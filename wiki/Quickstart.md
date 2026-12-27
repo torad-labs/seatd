@@ -9,11 +9,11 @@ Choose what you want to run first. A Seatd program can make decisions without a 
 | Dispatch work to a managed endpoint | Linux user systemd, matching scoped launcher, separate service root | [Managed lab](Managed-Lab.md) |
 | Keep a shell or server running | A new installation of the daemon and holder | Continue below |
 
-**Already running Seatd?** Skip installation. Use [Operations](Operations.md) to identify the coordinator mode. Do not replace an existing service or initialize a graph root to try a lab.
+**Already running Seatd?** Skip installation. Use [Operations](Operations.md) to check the active root. Do not replace an existing service or reuse a live root to try a lab.
 
 ## Terminal service path
 
-The steps below install a new terminal service, not a program coordinator. For an existing installation use the deployment guide's upgrade procedure.
+The steps below install one daemon for programs and terminals. For an existing installation use the deployment guide's upgrade procedure.
 
 Build seatd, install it as a user service, run a program in a seat, attach to it, and stop it. About five minutes on
 a machine that already has Bun and Rust. Full details (release archives, pinned builds, every option) are in
@@ -31,11 +31,11 @@ bun install --frozen-lockfile --ignore-scripts
 bun run build
 ```
 
-`dist/` now holds nine programs, the screen library and the service files for your platform:
+`dist/` now holds the executables, the screen library and the service files for your platform:
 
 ```
 dist/
-  seatd-daemon  seatd-holder  seat  seatd  seatd-attach  seatd-send  seatd-pipe  seatd-web  seatd-workflows
+  seatd-daemon  seatd-holder  seat  seatd  seatd-attach  seatd-send  seatd-pipe  seatd-web
   libseatd_screen.so                       # .dylib on macOS
   seatd.service  seatd-holder.service ...  # Linux; ai.torad.*.plist on macOS
 ```
@@ -48,11 +48,11 @@ The service files expect the programs in `~/.local/lib/seatd`. The library must 
 cd dist
 install -d ~/.local/lib/seatd ~/.local/bin
 install -m 0755 seatd ~/.local/lib/seatd/
-for bin in seatd-daemon seatd-holder seat seatd-attach seatd-send seatd-pipe seatd-web seatd-workflows; do
+for bin in seatd-daemon seatd-holder seat seatd-attach seatd-send seatd-pipe seatd-web; do
   ln -sf seatd "$HOME/.local/lib/seatd/$bin"
 done
 install -m 0644 libseatd_screen.* ~/.local/lib/seatd/
-for bin in seat seatd seatd-attach seatd-send seatd-pipe seatd-web seatd-workflows; do
+for bin in seat seatd seatd-attach seatd-send seatd-pipe seatd-web; do
   ln -sf "$HOME/.local/lib/seatd/$bin" "$HOME/.local/bin/$bin"
 done
 ```

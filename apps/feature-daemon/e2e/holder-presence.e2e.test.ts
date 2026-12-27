@@ -29,7 +29,7 @@ const INIT_PID = 1;
 const PAST_LARGEST_PID = 2_147_483_648;
 /** Long enough that a seat the holding ended has had its exit delivered. */
 const SETTLE_MS = 50;
-const SEAT = "eli-1";
+const SEAT = "lab-1";
 const DROPPED = "the connection to the terminal holder dropped; reconnecting";
 const ENDED = "the terminal holder stayed unreachable; every seat it held has ended";
 

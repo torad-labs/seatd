@@ -27,7 +27,7 @@ import {
   splitSynopsis,
   usageLines,
 } from "./help-view.policy.ts";
-import { HELP_GROUPS, type HelpTopic, PROGRAM_SYNOPSIS, usageLineOf } from "./usage.policy.ts";
+import { HELP_GROUPS, PROGRAM_SYNOPSIS, usageLineOf } from "./usage.policy.ts";
 
 /*
  * The three help pages: the one-screen summary `seatd` opens with, one page per command, and the
@@ -37,15 +37,29 @@ import { HELP_GROUPS, type HelpTopic, PROGRAM_SYNOPSIS, usageLineOf } from "./us
 const INDENT = "  ";
 
 /** One topic of the summary: its canonical name in the group's column, its one line beside it. */
+const PROGRAM_TOPICS = [
+  ["run", "start a command, program.ts or plan.json"],
+  ["build", "compile a program and write its plan and route map"],
+  ["check", "verify a source or plan against an optional objective"],
+  ["test", "simulate with recorded fixtures"],
+  ["replay", "reconstruct a run without dispatch"],
+  ["ps", "list seats and programs"],
+  ["inspect", "explain waits, ownership and missing evidence"],
+  ["send", "message a seat"],
+  ["choose", "view a menu or submit a selection"],
+  ["events", "read or acknowledge changes"],
+] as const;
+const PROGRAM_WIDTH = Math.max(...PROGRAM_TOPICS.map(([name]) => Bun.stringWidth(name)));
+
 function topicLines(input: {
-  readonly topic: HelpTopic;
+  readonly name: string;
+  readonly summary: string;
   readonly nameCells: number;
   readonly look: Look;
 }): Block {
-  const { topic, nameCells, look } = input;
-  const name = canonicalNameOf(topic);
+  const { name, summary, nameCells, look } = input;
   const column = INDENT.length + nameCells + 2;
-  const [first = "", ...rest] = wrapToCells(SHORT_SUMMARIES[topic], roomAfter(look, column));
+  const [first = "", ...rest] = wrapToCells(summary, roomAfter(look, column));
   return [
     [INDENT, toned("name", padToCells(name, nameCells)), "  ", toned("dim", first)],
     ...rest.map((text): Line => [" ".repeat(column), toned("dim", text)]),
@@ -57,14 +71,45 @@ function topicLines(input: {
  * once under a heading for its task, the sibling binaries, and where to read more.
  */
 function summaryBlock(look: Look): Block {
+  const primary = new Set([
+    "start",
+    "stop",
+    "attach",
+    "list",
+    "status",
+    "result",
+    "top",
+    "inbox",
+    "sendMessage",
+    "sendKey",
+    "type",
+    "interrupt",
+    "workspace",
+    "doctor",
+    "version",
+    "upgrade",
+  ]);
   const groups = HELP_GROUPS.flatMap(([heading, topics]): Block => {
     const nameCells = Math.max(...topics.map((topic) => Bun.stringWidth(canonicalNameOf(topic))));
-    return [headingLine(heading), ...topics.flatMap((topic) => topicLines({ topic, nameCells, look }))];
+    return [
+      headingLine(heading),
+      ...topics
+        .filter((topic) => primary.has(topic))
+        .flatMap((topic) =>
+          topicLines({ name: canonicalNameOf(topic), summary: SHORT_SUMMARIES[topic], nameCells, look }),
+        ),
+    ];
   });
   return [
     ...usageLines({ name: "", args: `<command> [arguments]  -  ${PROGRAM_TAGLINE}`, look }),
+    headingLine("Programs"),
+    ...PROGRAM_TOPICS.flatMap(([name, summary]) =>
+      topicLines({ name, summary, nameCells: PROGRAM_WIDTH, look }),
+    ),
     headingLine("First seat"),
-    ...quickStartExamples().map((example): Line => [INDENT, example.text]),
+    ...quickStartExamples().flatMap((example) =>
+      hangingLines({ text: example.text, column: INDENT.length, look, isDim: false }),
+    ),
     ...groups,
     ...hangingLines({ text: SIBLINGS_LINE, column: 0, look, isDim: false }),
     ...hangingLines({ text: HELP_FOOTER, column: 0, look, isDim: false }),

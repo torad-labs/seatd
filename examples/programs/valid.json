@@ -1,0 +1,7 @@
+{
+  "subject": "ab-123",
+  "reports": [
+    { "application": "print-1", "outcome": "label.prepared", "fields": { "LABEL": "AB-123" } },
+    { "application": "scan-1", "outcome": "label.valid", "fields": {} }
+  ]
+}

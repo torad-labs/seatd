@@ -20,8 +20,8 @@ const HELD_BACK = "spawns were refused and their lines held back";
 /** A world filled to its ceiling by the `gym` role. */
 async function fullWorld(): Promise<SeatWorld> {
   const world = createSeatWorld({ maxSeats: CEILING });
-  await world.spawned(spawnRequest("eli-1"));
-  await world.spawned(spawnRequest("eli-2"));
+  await world.spawned(spawnRequest("lab-1"));
+  await world.spawned(spawnRequest("lab-2"));
   return world;
 }
 
@@ -38,7 +38,7 @@ async function retry(world: SeatWorld, times: number): Promise<void> {
   if (times === 0) {
     return;
   }
-  await world.seats.spawn(spawnRequest("eli-3"));
+  await world.seats.spawn(spawnRequest("lab-3"));
   await retry(world, times - 1);
 }
 
@@ -56,17 +56,17 @@ const SUMMARY: Readonly<Record<string, unknown>> = {
 describe("a spawn refused at the ceiling", () => {
   test("records occupancy by requester, identifying an attach token only by its kind", async () => {
     const world = await fullWorld();
-    await world.seats.spawn(spawnRequest("eli-3"));
+    await world.seats.spawn(spawnRequest("lab-3"));
     expect(refusalLines(world)).toEqual([{ level: "warn", message: REFUSED, fields: FIRST }]);
-    await world.seats.spawn(spawnRequest("eli-4", { requester: { kind: "host" } }));
-    await world.seats.spawn(spawnRequest("eli-5", { requester: { kind: "seat", seat: seatNamed("eli-1") } }));
-    expect(refusalLines(world).map((line) => line.fields?.requester)).toEqual(["gym", "host", "seat:eli-1"]);
-    const requester = { kind: "attach", seat: seatNamed("eli-1"), mintId: "mint-secret" } as const;
-    await world.seats.spawn(spawnRequest("eli-3", { requester }));
+    await world.seats.spawn(spawnRequest("lab-4", { requester: { kind: "host" } }));
+    await world.seats.spawn(spawnRequest("lab-5", { requester: { kind: "seat", seat: seatNamed("lab-1") } }));
+    expect(refusalLines(world).map((line) => line.fields?.requester)).toEqual(["gym", "host", "seat:lab-1"]);
+    const requester = { kind: "attach", seat: seatNamed("lab-1"), mintId: "mint-secret" } as const;
+    await world.seats.spawn(spawnRequest("lab-3", { requester }));
     expect(fieldsOf(world)).toEqual([
       FIRST,
       { ...FIRST, requester: "host" },
-      { ...FIRST, requester: "seat:eli-1" },
+      { ...FIRST, requester: "seat:lab-1" },
       { ...FIRST, requester: "attach" },
     ]);
     expect(JSON.stringify(world.logger.lines())).not.toContain("mint-secret");
@@ -93,10 +93,10 @@ describe("a retry loop at the ceiling", () => {
 
   test("a full roster rejects once per requester in the journal and reports held retries even after admission reopens", async () => {
     const world = createSeatWorld({ maxSeats: CEILING });
-    const first = await world.spawned(spawnRequest("eli-1"));
-    await world.spawned(spawnRequest("eli-2"));
-    const refused = await world.seats.spawn(spawnRequest("eli-3"));
-    await world.seats.spawn(spawnRequest("eli-4"));
+    const first = await world.spawned(spawnRequest("lab-1"));
+    await world.spawned(spawnRequest("lab-2"));
+    const refused = await world.seats.spawn(spawnRequest("lab-3"));
+    await world.seats.spawn(spawnRequest("lab-4"));
     expect(refused).toEqual({
       ok: false,
       error: {
@@ -110,7 +110,7 @@ describe("a retry loop at the ceiling", () => {
     world.processOf(first).exit(NATURAL_EXIT);
     await until(() => world.seats.liveCount() < CEILING);
     expect(world.seats.liveCount()).toBe(1);
-    await world.spawned(spawnRequest("eli-3"));
+    await world.spawned(spawnRequest("lab-3"));
     expect(world.seats.liveCount()).toBe(CEILING);
     world.clock.advance(REFUSAL_LOG_WINDOW_MS);
     expect(fieldsOf(world)).toEqual([FIRST, SUMMARY]);
@@ -121,11 +121,11 @@ describe("what the log keeps of a requester", () => {
   test("a quiet window releases the requester; a fresh burst is flushed exactly once at drain", async () => {
     const world = await fullWorld();
     const quiet = world.clock.pendingTimers;
-    await world.seats.spawn(spawnRequest("eli-3"));
+    await world.seats.spawn(spawnRequest("lab-3"));
     expect(world.clock.pendingTimers).toBe(quiet + 1);
     world.clock.advance(REFUSAL_LOG_WINDOW_MS);
     expect(world.clock.pendingTimers).toBe(quiet);
-    await world.seats.spawn(spawnRequest("eli-3"));
+    await world.seats.spawn(spawnRequest("lab-3"));
     expect(fieldsOf(world)).toEqual([FIRST, FIRST]);
     await retry(world, RETRIES - 1);
     await world.seats.drain({ deadlineMs: DRAIN_DEADLINE_MS });

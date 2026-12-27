@@ -2,11 +2,11 @@ import { runAttachEntry } from "../apps/cli/src/attach-entry.ts";
 import { runSeatdEntry } from "../apps/cli/src/cli/seatd-run-entry.ts";
 import { runSeatEntry } from "../apps/cli/src/launch/seat-entry.ts";
 import { runSendEntry } from "../apps/cli/src/send/send-entry.ts";
-import { runDaemonEntry } from "../apps/feature-daemon/src/daemon-entry.ts";
 import { runPipeEntry } from "../apps/pipe/src/pipe-entry.ts";
 import { runHolderEntry } from "../apps/terminal-holder/src/holder-entry.ts";
 import { runWebEntry } from "../apps/web/src/web-entry.ts";
 import { runWorkflowsEntry } from "../apps/workflows/src/workflows-entry.ts";
+import { runDaemonEntry } from "./daemon-runtime.ts";
 import { resolveMulticallDispatch } from "./multicall-dispatch.ts";
 
 const ARGV_OFFSET = 2;

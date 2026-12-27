@@ -1,3 +1,4 @@
+import { PROGRAM_PREFACE } from "@seatd/protocol/limits";
 import type {
   WorkflowCallOptions,
   WorkflowClientErrorCode,
@@ -86,6 +87,17 @@ function socketHandlers(state: ExchangeState): Bun.SocketHandler<undefined> {
   };
 }
 
+function programRequest(path: string, request: WorkflowJsonObject): Uint8Array {
+  const frames = encodeWorkflowMessage(request);
+  if (!path.endsWith("/seatd.sock")) {
+    return frames;
+  }
+  const bytes = new Uint8Array(frames.length + 1);
+  bytes[0] = PROGRAM_PREFACE;
+  bytes.set(frames, 1);
+  return bytes;
+}
+
 async function exchangeWorkflowFrame(
   socketPath: string,
   request: WorkflowJsonObject,
@@ -121,7 +133,7 @@ async function exchangeWorkflowFrame(
   }, timeoutMs);
   try {
     const state: ExchangeState = {
-      pending: encodeWorkflowMessage(request),
+      pending: programRequest(socketPath, request),
       reader: new WorkflowMessageReader(),
       fail,
       succeed,

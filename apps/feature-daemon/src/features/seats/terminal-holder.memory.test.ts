@@ -80,7 +80,7 @@ const SPAWN: TerminalSpawn = {
   env: Object.fromEntries([["TERM", "xterm-256color"]]),
   size: SPAWN_SIZE,
   terminalName: "xterm-256color",
-  tag: { seat: "eli-1" },
+  tag: { seat: "lab-1" },
 };
 
 async function connected(memory: TerminalHolderMemory, heard: Heard): Promise<HolderConnection> {

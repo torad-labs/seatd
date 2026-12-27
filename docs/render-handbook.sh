@@ -36,9 +36,14 @@ for (const line of sidebar.split("\n")) {
     await Bun.write("examples/workflows/dispatch.sh",
       "#!/usr/bin/env bash\n# Generated from wiki/Dispatch.md by docs/render-handbook.sh\n"+script+"\n");
   }
+  let chapter = source;
+  if (id === "Dispatch") {
+    const declaration = await Bun.file("examples/programs/dispatch.ts").text();
+    chapter += "\n## Complete program\n\n```ts\n" + declaration + "```\n";
+  }
   const anchors = new Map();
   let n = 0;
-  const body = Bun.markdown.html(source, { tables: true, noHtml: true })
+  const body = Bun.markdown.html(chapter, { tables: true, noHtml: true })
     .replace(/<h([2-6])>(.*?)<\/h\1>/g, (_, level, title) => {
       const key = title.replace(/<[^>]*>|&\w+;/g,"").toLowerCase().replace(/[^\p{L}\p{N} _-]/gu,"").replaceAll(" ","-");
       const anchor = id+"-"+(++n);

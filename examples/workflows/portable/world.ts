@@ -1,7 +1,7 @@
 // The same two switch operations can run locally or one at a time over the managed pipe.
-interface Delivery {
+interface Delivery extends Payload {
   readonly id: string;
-  readonly request: { readonly action: string; readonly payload: string };
+  readonly name: string;
 }
 
 interface Payload {
@@ -76,10 +76,9 @@ class Lamp {
 
 const lamp = new Lamp();
 for await (const line of console) {
-  const { id, request }: Delivery = JSON.parse(line);
-  const result = lamp.apply(request.action, JSON.parse(request.payload));
-  const receipt = { request, application: crypto.randomUUID(), ...result };
-  await Bun.stdout.write(`${JSON.stringify({ id, receipt })}\n`);
+  const message: Delivery = JSON.parse(line);
+  const result = lamp.apply(message.name, message);
+  await Bun.stdout.write(JSON.stringify({ id: message.id, ...result }) + "\n");
 }
 
 export {};

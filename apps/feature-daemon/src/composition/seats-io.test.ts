@@ -19,7 +19,7 @@ const KEYS_TYPED = 4;
 describe("output", () => {
   test("flows to the seat's screen and its observers, and the screen's replies flow back as terminal replies", async () => {
     const world = createSeatWorld();
-    const seat = await world.spawned(spawnRequest("eli-1"));
+    const seat = await world.spawned(spawnRequest("lab-1"));
     const watched = world.watch(seat.seat);
     const seatProcess = world.processOf(seat);
     seatProcess.emit(bytes("hello "));
@@ -35,9 +35,9 @@ describe("output", () => {
     expect(world.seats.writeNow(seat.seat, bytes("x")).ok).toBe(true);
     expect(typedInto(seatProcess)).toEqual(["\u001b[1;12R", HOME_CURSOR_REPLY, "x"]);
     expect(textOf(seatProcess.replies)).toEqual(["\u001b[1;12R", HOME_CURSOR_REPLY]);
-    expect(world.seats.reply(seatNamed("eli-9"), bytes(HOME_CURSOR_REPLY))).toEqual({
+    expect(world.seats.reply(seatNamed("lab-9"), bytes(HOME_CURSOR_REPLY))).toEqual({
       ok: false,
-      error: { kind: "seatGone", seat: seatNamed("eli-9") },
+      error: { kind: "seatGone", seat: seatNamed("lab-9") },
     });
   });
 });
@@ -45,7 +45,7 @@ describe("output", () => {
 describe("output the screen engine rejects", () => {
   test("a chunk the screen engine rejects resets the screen in place without killing the seat, and later output renders", async () => {
     const world = createSeatWorld();
-    const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
+    const seat = await world.spawned(spawnRequest("lab-1", { episodeLabel: "ep-1" }));
     const watched = world.watch(seat.seat);
     const seatProcess = world.processOf(seat);
     seatProcess.emit(bytes("before"));
@@ -71,7 +71,7 @@ describe("output the screen engine rejects", () => {
 
   test("if resetting the screen engine also fails, feeding stops while the seat process stays alive", async () => {
     const world = createSeatWorld();
-    const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
+    const seat = await world.spawned(spawnRequest("lab-1", { episodeLabel: "ep-1" }));
     const watched = world.watch(seat.seat);
     const seatProcess = world.processOf(seat);
     seatProcess.emit(bytes("before"));
@@ -98,9 +98,9 @@ describe("output the screen engine rejects", () => {
 describe("write, resize and signal", () => {
   test("reach only a live seat and resize both process and screen", async () => {
     const world = createSeatWorld();
-    const gone = { ok: false, error: { kind: "seatGone", seat: seatNamed("eli-1") } } as const;
-    expect(world.seats.write(seatNamed("eli-1"), bytes("x"))).toEqual(gone);
-    const seat = await world.spawned(spawnRequest("eli-1"));
+    const gone = { ok: false, error: { kind: "seatGone", seat: seatNamed("lab-1") } } as const;
+    expect(world.seats.write(seatNamed("lab-1"), bytes("x"))).toEqual(gone);
+    const seat = await world.spawned(spawnRequest("lab-1"));
     const watched = world.watch(seat.seat);
     const seatProcess = world.processOf(seat);
     expect(world.seats.write(seat.seat, bytes("ls\r"))).toEqual({ ok: true, value: undefined });
@@ -122,8 +122,8 @@ describe("write, resize and signal", () => {
 describe("keys and the seat's input turn", () => {
   test("a submit queues only its seat's keys, not a DSR reply, the loop's own key or another seat's", async () => {
     const world = createSeatWorld();
-    const seat = await world.spawned(spawnRequest("eli-1"));
-    const other = await world.spawned(spawnRequest("eli-2"));
+    const seat = await world.spawned(spawnRequest("lab-1"));
+    const other = await world.spawned(spawnRequest("lab-2"));
     const seatProcess = world.processOf(seat);
     const turn = await holdTurn(world, seat.seat);
 
@@ -147,14 +147,14 @@ describe("keys and the seat's input turn", () => {
 
   test("keys queued for a seat that ends before their turn are dropped, never typed into its successor", async () => {
     const world = createSeatWorld();
-    const first = await world.spawned(spawnRequest("eli-1"));
+    const first = await world.spawned(spawnRequest("lab-1"));
     const watched = world.watch(first.seat);
     const turn = await holdTurn(world, first.seat);
     expect(world.seats.write(first.seat, bytes("for the first")).ok).toBe(true);
 
     world.processOf(first).exit({ code: 0, signal: undefined });
     await until(() => exitsHeard(watched).length === 1);
-    const second = await world.spawned(spawnRequest("eli-1"));
+    const second = await world.spawned(spawnRequest("lab-1"));
     turn.release();
     await turn.ended;
     expect(world.seats.write(second.seat, bytes("for the second")).ok).toBe(true);

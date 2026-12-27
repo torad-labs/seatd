@@ -1,60 +1,35 @@
 import { describe, expect, test } from "bun:test";
+import { CORE_VERB_ACCESS } from "@seatd/protocol/verb-spec";
+import { verbSpecOf } from "@seatd/protocol/verbs";
+import { intersectRealms } from "#kernel/realm.policy.ts";
 import type { ScopedRealm } from "#kernel/realm.types.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { createFixture, expectOk, seatName as seat } from "./_access-world.ts";
 import { authorize } from "./authorization.policy.ts";
-import type { CallAccess } from "./authorization.types.ts";
+import type { AuthorizationDecision, AuthorizationRequest, CallAccess } from "./authorization.types.ts";
 import { authorizeScopedRealm } from "./realm-authority.policy.ts";
 
-function seat(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad test seat ${raw}`);
-  }
-  return parsed.value;
+function connect(
+  realm: ScopedRealm,
+): (request: Omit<AuthorizationRequest, "principal" | "realm">) => AuthorizationDecision {
+  const { access } = createFixture();
+  const token = access.mintSeatToken(seat(realm.seat));
+  const principal = expectOk(access.authenticate(token));
+  return (request: Omit<AuthorizationRequest, "principal" | "realm">): AuthorizationDecision =>
+    access.authorize({ ...request, realm, principal });
 }
 
-const OBSERVE: CallAccess = {
-  callers: "everyone",
-  attach: "never",
-  mode: "observe",
-  targetRelations: ["self", "owned-child", "granted"],
-};
-const SHARED_SERVICE: CallAccess = {
-  callers: "everyone",
-  attach: "never",
-  mode: "shared-service",
-  targetRelations: ["self", "owned-child", "granted"],
-};
-const PARTITIONED: CallAccess = {
-  callers: "everyone",
-  attach: "never",
-  mode: "partitioned",
-  targetRelations: ["owned-child", "granted"],
-};
-const EXCLUSIVE: CallAccess = {
-  callers: "everyone",
-  attach: "never",
-  mode: "exclusive",
-  targetRelations: ["owned-child", "granted"],
-};
-const EXCLUSIVE_SELF: CallAccess = {
-  callers: "everyone",
-  attach: "never",
-  mode: "exclusive",
-  targetRelations: ["self", "owned-child", "granted"],
-};
+const OBSERVE: CallAccess = CORE_VERB_ACCESS.observeWatch;
+const SHARED_SERVICE: CallAccess = CORE_VERB_ACCESS.sharedSelf;
+const PARTITIONED: CallAccess = verbSpecOf("spawn").access;
+const EXCLUSIVE: CallAccess = verbSpecOf("kill").access;
+const EXCLUSIVE_SELF: CallAccess = verbSpecOf("submit").access;
 const ADMIN_NON_HOST: CallAccess = {
   callers: "everyone",
   attach: "never",
   mode: "admin",
   targetRelations: ["owned-child", "granted"],
 };
-const HOST_ONLY: CallAccess = {
-  callers: "hostOnly",
-  attach: "never",
-  mode: "admin",
-  targetRelations: ["host"],
-};
+const HOST_ONLY: CallAccess = verbSpecOf("isolationStatus").access;
 
 const BASE_REALM: ScopedRealm = {
   kind: "scoped",
@@ -112,6 +87,70 @@ describe("K2 observe and shared-service binding modes", () => {
       realmRefusal: { requiredMode: "exclusive", target: "service-seat" },
     });
   });
+});
+
+test("a managed identity carries no implicit self control or host authority", () => {
+  const realm: ScopedRealm = { ...BASE_REALM, explicitOnly: true, ownedChildren: [] };
+  const request = connect(realm);
+  const read = verbSpecOf("readScreen");
+  const observer = expectOk(read.parseArguments({ seat: "observer-seat" }));
+  expect(request({ verb: "readScreen", access: read.access, target: seat(observer.seat) }).kind).toBe(
+    "allowed",
+  );
+  const write = verbSpecOf("write");
+  const input = expectOk(write.parseArguments({ seat: realm.seat, bytes: "hello" }));
+  expect(request({ verb: "write", access: write.access, target: seat(input.seat) })).toMatchObject({
+    kind: "denied",
+    realmRefusal: { requiredMode: "exclusive" },
+  });
+  expect(request({ verb: "kill", access: EXCLUSIVE_SELF, target: seat(realm.seat) })).toMatchObject({
+    kind: "denied",
+    realmRefusal: { requiredMode: "exclusive" },
+  });
+  expect(request({ verb: "isolationStatus", access: HOST_ONLY, target: undefined })).toMatchObject({
+    kind: "denied",
+    realmRefusal: { requiredMode: "host" },
+  });
+});
+
+test("a delegated peer retains only partitions common to both credentials, regardless of order", () => {
+  const peer: ScopedRealm = {
+    ...BASE_REALM,
+    grants: [
+      { target: "*", mode: "partitioned", partition: "one" },
+      { target: "*", mode: "partitioned", partition: "two" },
+      { target: "index", mode: "partitioned", partition: "one" },
+      { target: "index", mode: "partitioned", partition: "two" },
+    ],
+  };
+  const realm = intersectRealms(
+    {
+      ...BASE_REALM,
+      grants: [
+        { target: "*", mode: "exclusive" },
+        { target: "index", mode: "exclusive" },
+      ],
+    },
+    peer,
+  );
+  if (realm.kind !== "scoped") {
+    throw new Error("Delegated scope was lost");
+  }
+  const request = connect(realm);
+  const spawn = (group: string): AuthorizationDecision => {
+    const spec = verbSpecOf("spawn");
+    const args = expectOk(spec.parseArguments({ seat: "index", provider: "cat", group }));
+    return request({ verb: "spawn", access: spec.access, target: undefined, partition: args.group });
+  };
+  expect(spawn("two").kind).toBe("allowed");
+  expect(spawn("one").kind).toBe("allowed");
+  expect(spawn("three")).toMatchObject({
+    kind: "denied",
+    realmRefusal: { target: "spawn", howToGrant: expect.stringContaining("parent port") },
+  });
+  expect(request({ verb: "kill", access: EXCLUSIVE, target: seat("index"), partition: "two" }).kind).toBe(
+    "denied",
+  );
 });
 
 describe("K2 partitioned, exclusive, and admin modes", () => {
@@ -229,7 +268,7 @@ describe("K2 untargeted observe and partition guards", () => {
       authorizeScopedRealm({
         realm: BASE_REALM,
         verb: "list",
-        access: { ...OBSERVE, isRealmFiltered: true },
+        access: CORE_VERB_ACCESS.observeWatchFiltered,
         target: undefined,
       }).kind,
     ).toBe("allowed");

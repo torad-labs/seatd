@@ -15,7 +15,26 @@ interface SignalDecision extends JsonObject {
   readonly checkpoint: string;
 }
 
+interface Credit extends JsonObject {
+  readonly via: "operation.decision";
+  readonly role: string;
+  readonly policy: "isolated@1" | "shared@1" | "weighted@1";
+  readonly weights?: Readonly<Record<string, number>>;
+}
+
+/** Binding-owned descriptor, not part of the operational plan. */
+interface Rule extends JsonObject {
+  readonly on: string;
+  readonly issuer: string;
+  readonly suite: string;
+  readonly translate: Readonly<Record<string, string>>;
+  readonly label: string;
+  readonly values: Readonly<Record<string, number>>;
+  readonly credit: Credit;
+}
+
 interface SignalRule extends JsonObject {
+  readonly profile?: Rule;
   readonly id: string;
   readonly action: string;
   readonly source: "receipt" | "annotation";
@@ -40,6 +59,8 @@ interface SignalSubscription extends SubscriptionAddress {
 }
 
 interface ReactionTapDelta {
+  /** Populated only by the authorized tap, from committed application edges. */
+  readonly causality?: readonly SignalRecipient[];
   readonly source: "reaction";
   readonly cursor: number;
   readonly seq: number;
@@ -164,6 +185,7 @@ export type {
   AnnotationTapDelta,
   IngestResult,
   ReactionTapDelta,
+  Rule,
   Scalar,
   ScalarMap,
   SignalChange,

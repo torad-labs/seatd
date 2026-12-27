@@ -5,11 +5,11 @@ import {
   type ConfinementBackend,
   type ConfinementLaunchSpec,
   isPathWithin,
-  normalizeAbsolutePath,
   validateConfinementSpec,
 } from "../confinement.port.ts";
 import { BROKER_FD_VARIABLE } from "../scope-variables.ts";
 import { createDarwinBrokerPair, type DarwinBrokerPair } from "./broker-channel.adapter.ts";
+import { expandPathVariants } from "./confinement-paths.adapter.ts";
 import { trackDarwinProcessTree } from "./process-tree.adapter.ts";
 
 interface DarwinConfinementOptions {
@@ -29,24 +29,6 @@ function sbplQuote(path: string): string {
     throw new Error(`confinement_invalid_spec: unsafe character in sandbox path: ${path}`);
   }
   return `"${path}"`;
-}
-
-function expandPathVariants(paths: readonly string[]): readonly string[] {
-  const expanded = new Set<string>();
-  for (const raw of paths) {
-    const normalized = normalizeAbsolutePath(raw);
-    expanded.add(normalized);
-    if (existsSync(normalized)) {
-      expanded.add(realpathSync(normalized));
-    }
-    if (normalized.startsWith("/tmp/") || normalized === "/tmp") {
-      expanded.add(`/private${normalized}`);
-    }
-    if (normalized.startsWith("/var/") || normalized === "/var") {
-      expanded.add(`/private${normalized}`);
-    }
-  }
-  return [...expanded];
 }
 
 function buildSeatbeltProfile(input: {
@@ -180,29 +162,37 @@ function spawnSandbox(
     readonly workspace: string;
     readonly env: Readonly<Record<string, string>>;
     readonly timeoutMs: number | undefined;
+    readonly input: string | undefined;
     readonly brokerPair: DarwinBrokerPair | undefined;
   },
-): Bun.Subprocess<"ignore", "pipe", "pipe"> {
+): Bun.Subprocess<Blob | "ignore", "pipe", "pipe"> {
+  const common = {
+    cwd: options.workspace,
+    env: options.env,
+    ...(options.timeoutMs !== undefined && { timeout: options.timeoutMs, killSignal: "SIGKILL" as const }),
+  };
+  if (options.input !== undefined) {
+    return Bun.spawn([...cmd], {
+      ...common,
+      stdin: new Blob([options.input]),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+  }
   let stdio: ["ignore", "pipe", "pipe"] | ["ignore", "pipe", "pipe", number] = ["ignore", "pipe", "pipe"];
   if (options.brokerPair !== undefined) {
     stdio = ["ignore", "pipe", "pipe", options.brokerPair.childFd];
   }
-  if (options.timeoutMs !== undefined) {
-    return Bun.spawn([...cmd], {
-      cwd: options.workspace,
-      env: options.env,
-      stdio,
-      timeout: options.timeoutMs,
-      killSignal: "SIGKILL",
-    });
-  }
-  return Bun.spawn([...cmd], { cwd: options.workspace, env: options.env, stdio });
+  return Bun.spawn([...cmd], { ...common, stdio });
 }
 
 function launchDarwinConfined(binary: string, spec: ConfinementLaunchSpec): ConfinedProcess {
   const { workspace, scratchDir, hasOwnedScratch, denied } = resolveDarwinPaths(spec);
   const profile = buildSeatbeltProfile({ writableDirs: [workspace, scratchDir], deniedPaths: denied });
   const shouldAttachBroker = spec.shouldAttachBroker === true;
+  if (shouldAttachBroker && spec.stdin !== undefined) {
+    throw new Error("Choose either broker messaging or plain input");
+  }
   const env = buildSafeEnv(spec, { workspace, scratchDir, shouldAttachBroker });
   let brokerPair: DarwinBrokerPair | undefined;
   if (shouldAttachBroker) {
@@ -214,12 +204,13 @@ function launchDarwinConfined(binary: string, spec: ConfinementLaunchSpec): Conf
     innerCmd = [DARWIN_PERL, "-e", SETPGID_EXEC, "--", ...spec.argv];
   }
   const launchCmd = [binary, "-p", profile, ...innerCmd];
-  let child: Bun.Subprocess<"ignore", "pipe", "pipe">;
+  let child: ReturnType<typeof spawnSandbox>;
   try {
     child = spawnSandbox(launchCmd, {
       workspace,
       env,
       timeoutMs: spec.timeoutMs,
+      input: spec.stdin,
       brokerPair,
     });
   } catch (error) {

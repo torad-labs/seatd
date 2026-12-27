@@ -29,13 +29,6 @@ function seatEnvironment(): boolean {
   return !seat.ok || seat.value !== undefined;
 }
 
-function requireOwnerEnvironment(root: string): void {
-  const source = chooseTokenSource({ root, env: Bun.env, mode: "attach" });
-  if (!source.ok || source.value.kind !== "hostFile" || seatEnvironment()) {
-    throw new Error("Start the workflow coordinator from the owner's login session, not inside a seat");
-  }
-}
-
 async function credential(root: string, role?: string): Promise<Credential> {
   const source = chooseTokenSource({ root, env: Bun.env, mode: "attach" });
   if (!source.ok) {
@@ -114,9 +107,9 @@ class WorkflowRealmError extends Error {
 }
 
 export type { Credential, OwnerMatch, Principal };
-export { authenticate, credential, requireOwnerEnvironment, WorkflowRealmError };
+export { authenticate, credential, WorkflowRealmError };
 
-/** A coordinator credential authenticates the lookup, not the caller on workflows.sock. */
+/** A coordinator credential authenticates the lookup, not the caller on seatd.sock. */
 export async function requireWorkflowPeer(root: string, peer: ControlPeer): Promise<OwnerMatch> {
   const token = (await Bun.file(`${root}/host.token`).text()).trim();
   const live = await createSeatdClient({ socketPath: socketPathIn(root), token });
@@ -129,8 +122,8 @@ export async function requireWorkflowPeer(root: string, peer: ControlPeer): Prom
       let refusal: RealmRefusal = {
         heldRealm: `scoped:pid:${peer.pid}`,
         requiredMode: "host",
-        target: "workflows.sock",
-        howToGrant: "Connect to workflows.sock from the owner's Root Realm outside the scoped child.",
+        target: "seatd.sock",
+        howToGrant: "Connect to seatd.sock from the owner's Root Realm outside the scoped child.",
       };
       if (decision.ok && decision.value.realmRefusal !== undefined) {
         refusal = decision.value.realmRefusal;

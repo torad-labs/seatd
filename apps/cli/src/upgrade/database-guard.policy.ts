@@ -39,6 +39,7 @@ interface ActiveLegacyWorkflows {
 interface DatabaseNow {
   readonly state: DatabaseState;
   readonly path: string;
+  readonly writer?: string;
   readonly activeWorkflows?: ActiveLegacyWorkflows;
 }
 
@@ -68,10 +69,18 @@ function databaseRefusal(input: {
   readonly inPlace: number | undefined;
   readonly database: DatabaseState;
   readonly path: string;
+  readonly writer?: string;
   readonly activeWorkflows?: ActiveLegacyWorkflows;
   readonly shouldAbandonLegacyWorkflows?: boolean;
 }): DatabaseRefusal | undefined {
   const { database, version, path, activeWorkflows } = input;
+  if (input.writer !== undefined) {
+    return {
+      code: "DATABASE_UNKNOWN",
+      reason: `The previous program writer at ${input.writer} may still be active`,
+      hint: "The installed build is unchanged. Keep it running, or drain the runs and disable the old coordinator before upgrading (systemctl --user disable --now seatd-workflows on Linux, launchctl bootout for its launch agent on macOS).",
+    };
+  }
   const shouldAbandon = input.shouldAbandonLegacyWorkflows === true;
   if (!shouldAbandon && activeWorkflows !== undefined && activeWorkflows.unreadableReason !== undefined) {
     return {

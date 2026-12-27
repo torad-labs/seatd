@@ -25,24 +25,24 @@ describe("pipeControl verb spec", () => {
 describe("pipeControl arguments", () => {
   test("trim plain spaces but never accept empty models or trim away forbidden controls", () => {
     const parsed = parsePipeControl({
-      seat: "eli",
+      seat: "lab",
       action: { kind: "setModel", model: "  claude-opus-4-6  " },
     });
     if (!parsed.ok) {
       throw new Error(parsed.error.reason);
     }
-    const expected = { seat: "eli", action: { kind: "setModel", model: "claude-opus-4-6" } } as const;
+    const expected = { seat: "lab", action: { kind: "setModel", model: "claude-opus-4-6" } } as const;
     expect(parsed.value).toEqual(expected);
     expect(pipeControlArgumentsOf(parsed.value)).toEqual(expected);
 
     for (const model of ["", "   ", "claude\nopus", "claude\r", "claude\t1", "bad\u0000model"]) {
-      expect(parsePipeControl({ seat: "eli", action: { kind: "setModel", model } }).ok, model).toBe(false);
+      expect(parsePipeControl({ seat: "lab", action: { kind: "setModel", model } }).ok, model).toBe(false);
     }
   });
 
   test("round-trips answerQuestion allow with annotations and deny with message", () => {
     const allow: PipeControlArguments = {
-      seat: "eli",
+      seat: "lab",
       action: {
         kind: "answerQuestion",
         toolUseId: "toolu_123",
@@ -53,7 +53,7 @@ describe("pipeControl arguments", () => {
     expect(parsePipeControl(pipeControlArgumentsOf(allow))).toEqual({ ok: true, value: allow });
 
     const deny: PipeControlArguments = {
-      seat: "eli",
+      seat: "lab",
       action: { kind: "answerQuestion", deny: true, message: "not now" },
     };
     expect(parsePipeControl(pipeControlArgumentsOf(deny))).toEqual({ ok: true, value: deny });
@@ -73,12 +73,12 @@ describe("pipeControl arguments", () => {
       { ...deny, answers: null },
     ];
     for (const action of refused) {
-      expect(parsePipeControl({ seat: "eli", action }), JSON.stringify(action)).toMatchObject({
+      expect(parsePipeControl({ seat: "lab", action }), JSON.stringify(action)).toMatchObject({
         ok: false,
         error: { code: "MALFORMED", reason: expect.stringContaining("answerQuestion") },
       });
     }
-    expect(parsePipeControl({ seat: "eli", action: { kind: "unknown" } })).toMatchObject({
+    expect(parsePipeControl({ seat: "lab", action: { kind: "unknown" } })).toMatchObject({
       ok: false,
       error: { reason: "pipeControl action.kind must be setModel, setEffort or answerQuestion" },
     });
@@ -87,7 +87,7 @@ describe("pipeControl arguments", () => {
 
 test("only an explicit opt-in allows the daemon to send an uncertain result", () => {
   const action = { kind: "setModel", model: "claude-opus-4-6" } as const;
-  const legacy = { seat: "eli", action };
+  const legacy = { seat: "lab", action };
   const modern = { ...legacy, shouldReportUncertain: true } as const;
   expect(pipeControlArgumentsOf(legacy)).toEqual(legacy);
   const wire = pipeControlArgumentsOf(modern);
@@ -99,7 +99,7 @@ test("only an explicit opt-in allows the daemon to send an uncertain result", ()
 describe("pipeControl results", () => {
   test("round-trips setModel switched and unsupported replies with wire persistedInDesktop", () => {
     const switched: PipeControlResult = {
-      seat: "eli",
+      seat: "lab",
       kind: "setModel",
       model: "claude-opus-4-6",
       via: "desktop",
@@ -111,10 +111,10 @@ describe("pipeControl results", () => {
     expect(readPipeControlResult(wire)).toEqual({ ok: true, value: switched });
 
     const unsupported: PipeControlResult = {
-      seat: "eli",
+      seat: "lab",
       kind: "setModel",
       status: "unsupported",
-      reason: "seat eli is not a pipe seat",
+      reason: "seat lab is not a pipe seat",
     };
     expect(readPipeControlResult(pipeControlResultOf(unsupported))).toEqual({ ok: true, value: unsupported });
   });
@@ -122,7 +122,7 @@ describe("pipeControl results", () => {
   test("round-trips answerQuestion answered, not-pending, unsupported, and uncertain replies", () => {
     const replies: readonly PipeControlResult[] = [
       {
-        seat: "eli",
+        seat: "lab",
         kind: "answerQuestion",
         status: "answered",
         requestId: "req-1",
@@ -130,19 +130,19 @@ describe("pipeControl results", () => {
         behavior: "allow",
       },
       {
-        seat: "eli",
+        seat: "lab",
         kind: "answerQuestion",
         status: "not-pending",
         reason: "no pending AskUserQuestion on seat",
       },
       {
-        seat: "eli",
+        seat: "lab",
         kind: "answerQuestion",
         status: "unsupported",
         reason: "launcher predates pipe-control",
       },
       {
-        seat: "eli",
+        seat: "lab",
         kind: "answerQuestion",
         status: "uncertain",
         reason: "the answer was still being written to the program when 7000 ms ran out; it may still land",
@@ -157,7 +157,7 @@ describe("pipeControl results", () => {
 describe("pipeControl results that say what may still take effect", () => {
   test("round-trips an uncertain setModel and a switch a Desktop call may still follow", () => {
     const uncertain: PipeControlResult = {
-      seat: "eli",
+      seat: "lab",
       kind: "setModel",
       status: "uncertain",
       reason: "writing set_model to the program failed part way; the switch may still take effect",
@@ -165,7 +165,7 @@ describe("pipeControl results that say what may still take effect", () => {
     // Only status and reason: a reader that predates `uncertain` finds no model, via or persistedInDesktop in it,
     // so it fails to read it rather than mistaking it for a switch.
     expect(pipeControlResultOf(uncertain)).toEqual({
-      seat: "eli",
+      seat: "lab",
       kind: "setModel",
       status: "uncertain",
       reason: uncertain.reason,
@@ -173,7 +173,7 @@ describe("pipeControl results that say what may still take effect", () => {
     expect(readPipeControlResult(pipeControlResultOf(uncertain))).toEqual({ ok: true, value: uncertain });
 
     const mayLand: PipeControlResult = {
-      seat: "eli",
+      seat: "lab",
       kind: "setModel",
       model: "claude-opus-4-6",
       via: "pipe",
@@ -186,7 +186,7 @@ describe("pipeControl results that say what may still take effect", () => {
 
   test("reads a switch from a daemon that never says mayStillLand as one nothing may still follow", () => {
     const fromOlderDaemon = {
-      seat: "eli",
+      seat: "lab",
       kind: "setModel",
       model: "claude-opus-4-6",
       via: "pipe",
@@ -195,7 +195,7 @@ describe("pipeControl results that say what may still take effect", () => {
     expect(readPipeControlResult(fromOlderDaemon)).toEqual({
       ok: true,
       value: {
-        seat: "eli",
+        seat: "lab",
         kind: "setModel",
         model: "claude-opus-4-6",
         via: "pipe",

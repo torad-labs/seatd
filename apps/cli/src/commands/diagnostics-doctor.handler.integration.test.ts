@@ -245,15 +245,13 @@ testsOn("linux", () => {
       }
     });
 
-    test("with both loaded, the socket's step enables them, holder first", async () => {
+    test("with both loaded, the socket's step starts the daemon with its holder dependency", async () => {
       const root = await newRoot();
       const bin = await systemctlRunning("echo loaded");
 
       const run = await doctorJson(root, Object.fromEntries([["PATH", bin]]));
 
-      expect(named(run.checks, "socket")?.remediation).toContain(
-        "systemctl --user enable --now seatd-holder seatd",
-      );
+      expect(named(run.checks, "socket")?.remediation).toContain("systemctl --user enable --now seatd");
     });
 
     test(
@@ -266,9 +264,7 @@ testsOn("linux", () => {
         const run = await doctorJson(root, Object.fromEntries([["PATH", bin]]));
 
         expect(Date.now() - started).toBeLessThan(LOOKUP_BOUND_MS);
-        expect(named(run.checks, "socket")?.remediation).toContain(
-          "systemctl --user enable --now seatd-holder seatd",
-        );
+        expect(named(run.checks, "socket")?.remediation).toContain("systemctl --user enable --now seatd");
       },
       HANGING_TEST_MS,
     );

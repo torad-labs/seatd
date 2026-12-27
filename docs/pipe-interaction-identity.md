@@ -1,6 +1,6 @@
 # Interaction identity on the agy bridge
 
-Step 1 of [pipes and workflows](pipes-and-workflows.md#part-4-build-plan): the `agy` bridge (`seatd-pipe --agy`, Claude
+[Pipes and programs](pipes-and-workflows.md): the `agy` bridge (`seatd-pipe --agy`, Claude
 Desktop to `agy`'s own pipe) tells, as it runs, which input entered which turn, on which `agy` connection, which permission
 was asked in it, how it ended and what its reply was. The `agy` [adapter](pipe-adapters-v2.md#running-a-driver)
 reads these records in the session process for Desktop, or over `--agy-wire=record` for a separate consumer.

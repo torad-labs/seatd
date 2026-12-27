@@ -25,7 +25,7 @@ const atBound = "é".repeat(NAME_BOUND_LETTERS);
 const pastBound = `${atBound}a`;
 const tooLong = err<DeclarationsFailure>({ kind: "nameRefused", refusal: { kind: "tooLong", bytes: 65 } });
 // A lone high surrogate at UTF-16 index 4: neither a seat's environment nor the store keeps it.
-const loneName = "eli-\ud800";
+const loneName = "lab-\ud800";
 const loneRefused = err<DeclarationsFailure>({
   kind: "nameRefused",
   refusal: { kind: "loneSurrogate", index: 4 },

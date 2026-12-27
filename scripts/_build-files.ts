@@ -12,7 +12,7 @@ export const APPLETS = [
 
 /** Service files copied from the full build on each platform. */
 export function serviceFilesOf(platform: string): string[] {
-  const services = ["seatd", "seatd-holder", "seatd-web", "seatd-workflows"];
+  const services = ["seatd", "seatd-holder", "seatd-web"];
   if (platform === "darwin") {
     return services.map((service) => `ai.torad.${service}.plist`);
   }

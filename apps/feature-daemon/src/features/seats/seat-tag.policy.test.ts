@@ -46,7 +46,7 @@ function absolute(raw: string): AbsolutePath {
 }
 
 const TAG: SeatTag = {
-  seat: seatNamed("eli-7"),
+  seat: seatNamed("lab-7"),
   token: "seat-token",
   isShell: false,
   executable: absolute("/usr/bin/claude"),
@@ -62,7 +62,7 @@ test("version one stays readable without launch data and ignores added fields, b
   const legacy = {
     kind: "seat",
     version: 1,
-    seat: "eli-7",
+    seat: "lab-7",
     token: "seat-token",
     isShell: false,
     executable: "/usr/bin/claude",

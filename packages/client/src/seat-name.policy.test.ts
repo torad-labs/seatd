@@ -50,10 +50,10 @@ describe("what a name holds at its edges", () => {
     const name = seatNameFor({
       place: SEATD_DEV,
       cwd: "/w/seatd",
-      session: "review the whole inkling optimization campaign before it lands on main tonight",
+      session: "review the whole catalog optimization campaign before it lands on main tonight",
     });
     expect(name.length).toBeLessThanOrEqual(NAME_LIMIT);
-    expect(name.startsWith("seatd-dev-review-the-whole-inkling")).toBe(true);
+    expect(name.startsWith("seatd-dev-review-the-whole-catalog")).toBe(true);
     expect(name.endsWith("-")).toBe(false);
     // A single session part is capped before the whole name. Put a separator exactly at byte 64.
     const prefix = "seatd-dev-";

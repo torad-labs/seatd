@@ -6,8 +6,6 @@ import { startRealHolder } from "../../feature-daemon/e2e/_real-holder.ts";
 import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
-import { programHost } from "../src/composition/program-host.ts";
-import { client } from "../src/control/client.adapter.ts";
 import { exchange } from "../src/control/socket.adapter.ts";
 import { ServicePool } from "../src/run/service-pool.service.ts";
 import {
@@ -21,10 +19,6 @@ const LIMIT_MS = 45_000;
 const CLEANUP_MS = 5000;
 const HOLDER_ENV = "SEATD_TERMINAL_HOLDER";
 const LAUNCHER = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
-
-function failed(error: unknown): never {
-  throw error;
-}
 
 async function readLedgerActions(path: string): Promise<string[]> {
   return (await Bun.file(path).text())
@@ -71,7 +65,6 @@ test(
         Bun.write(agentLedger, ""),
         Bun.write(buildsLedger, ""),
       ]);
-      await client(["init", "--program-root", root]);
       const fixture = buildGate1Fixture(home, checkerLedger, agentLedger, buildsLedger);
       const { drainOrder } = fixture.composedSpec;
       expect(drainOrder.indexOf("checker")).toBeLessThan(drainOrder.indexOf("agent"));
@@ -85,8 +78,7 @@ test(
         deadline: Date.now() + LIMIT_MS,
       });
 
-      using _host = programHost(store, root, { failed });
-      const reply = await exchange(`${root}/workflows.sock`, {
+      const reply = await exchange(`${root}/seatd.sock`, {
         id: "cluster-run-1",
         token: daemon.token,
         action: "run",

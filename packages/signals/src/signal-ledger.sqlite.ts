@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { claimValue, evaluateProfile, memberKey, recordId } from "./signal-credit.policy.ts";
 import {
   type AnnotationSlot,
   awardBasis,
@@ -14,6 +15,7 @@ import type {
   SignalRecordValue,
   SignalRule,
   SignalSubscription,
+  TapDelta,
 } from "./signals.types.ts";
 
 const SCHEMA: string = `
@@ -168,10 +170,10 @@ function recordAnnotation(db: Database, viewId: number, delta: AnnotationTapDelt
 
 function claimAward(
   db: Database,
-  scope: { readonly run: string; readonly id: string; readonly rule: SignalRule },
+  scope: { readonly run: string; readonly id: string; readonly rule: SignalRule; readonly award: string },
   record: SignalRecordValue,
 ): SignalRecordValue {
-  const { run, id, rule } = scope;
+  const { run, id, rule, award } = scope;
   const basis = awardBasis(rule);
   if (record.kind === "exclusion" && record.reason === "disputed") {
     db.run("UPDATE signal_awards SET active=0 WHERE id=? AND basis=?", [id, basis]);
@@ -179,7 +181,6 @@ function claimAward(
   if (record.kind !== "allocation") {
     return record;
   }
-  const award = JSON.stringify({ ...record, units: rule.units });
   db.run("INSERT OR IGNORE INTO signal_awards VALUES (?,?,?,?,1)", [id, run, basis, award]);
   const accepted = db
     .query("SELECT 1 FROM signal_awards WHERE id=? AND basis=? AND award=? AND active=1")
@@ -205,9 +206,10 @@ function updateLedger(
   const { address, records } = evaluated;
   const id = awardIdentity(run, address);
   const next = new Map<string, SignalRecordValue>();
+  const award = claimValue(records, rule.units);
   for (const entry of records) {
-    const claimed = claimAward(db, { run, id, rule }, entry);
-    next.set(JSON.stringify({ id, ...address, ...claimed }), claimed);
+    const claimed = claimAward(db, { run, id, rule, award }, entry);
+    next.set(JSON.stringify({ id: recordId(id, claimed, rule), ...address, ...claimed }), claimed);
     if (claimed.kind === "allocation") {
       db.run("DELETE FROM signal_required WHERE view=? AND rule=? AND operation=?", [
         viewId,
@@ -230,9 +232,40 @@ function updateLedger(
   }
   for (const [record, value] of next) {
     const disputed = Number(value.kind === "exclusion" && value.reason === "disputed");
-    db.run("INSERT INTO signal_members VALUES (?,?,?,?,?)", [viewId, id, value.kind, disputed, record]);
+    db.run("INSERT INTO signal_members VALUES (?,?,?,?,?)", [
+      viewId,
+      id,
+      memberKey(value, rule),
+      disputed,
+      record,
+    ]);
     head += 1;
     db.run("INSERT INTO signal_changes VALUES (?,?,?,?)", [viewId, head, 1, record]);
+  }
+  return head;
+}
+
+function applyProfiles(
+  db: Database,
+  viewId: number,
+  context: { readonly subscription: SignalSubscription; readonly delta: TapDelta; readonly head: number },
+): number {
+  const { run, signals } = context.subscription;
+  let { head } = context;
+  for (const rule of signals) {
+    const evaluated = evaluateProfile(rule, context.delta, {
+      run,
+      read: (id: string) =>
+        db
+          .query<{ record: string }, [number, string]>(
+            "SELECT record FROM signal_members WHERE view=? AND id=?",
+          )
+          .all(viewId, id)
+          .map(({ record }) => JSON.parse(record)),
+    });
+    if (evaluated) {
+      head = updateLedger(db, viewId, { run, rule, evaluated, head });
+    }
   }
   return head;
 }
@@ -297,4 +330,4 @@ function collectGaps(db: Database, viewId: number, limit: number): SignalGap[] {
   return gaps;
 }
 
-export { applyReceipt, collectGaps, readReceipt, recordAnnotation, SCHEMA };
+export { applyProfiles, applyReceipt, collectGaps, readReceipt, recordAnnotation, SCHEMA };

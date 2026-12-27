@@ -1,4 +1,3 @@
-import { compose, fragment } from "@seatd/workflow/fragments";
 import {
   type CheckObjective,
   type CleanupIntent,
@@ -11,14 +10,12 @@ import {
   type Route,
   reduce,
   type Shape,
-  type Source,
   spec,
-} from "@seatd/workflow/program";
+} from "@seatd/program/program";
 import { assertParticipantBoundary } from "./boundary.ts";
-import type { LessonConfig, LessonPlan, WrapExerciseConfig } from "./gym.types.ts";
-import { isPresent, validateExaminerRole, validateWorldRole } from "./roles.ts";
+import type { LessonConfig, LessonPlan } from "./gym.types.ts";
+import { isPresent } from "./roles.ts";
 
-const MAX_REQUESTS = 64;
 const closedShape: Shape = { evidence: "string", observationVersion: "string", end: "string" };
 const observationShape: Shape = { epoch: "string", observationVersion: "string" };
 
@@ -128,6 +125,9 @@ function lesson(name: string, config: LessonConfig): LessonPlan {
     throw new Error("Lesson requires a non-empty name");
   }
   const { environment: env, trials: trialPlan, mode } = config;
+  if (mode === "evaluate" && config.views?.some((entry) => entry.purpose === "training")) {
+    throw new Error("Evaluation evidence cannot feed training views");
+  }
   const resetAction = env.world.resetAction ?? "reset";
   let cleanup: CleanupIntent | undefined;
   let duties:
@@ -181,36 +181,4 @@ function lesson(name: string, config: LessonConfig): LessonPlan {
   };
 }
 
-/** Wrap an existing Seatd fragment as an exercise participant under a sealed examiner monitor. */
-function wrapExercise(
-  name: string,
-  config: WrapExerciseConfig,
-): { readonly source: Source; readonly objective: CheckObjective } {
-  const worldCap = validateWorldRole(config.world);
-  const routes = validateExaminerRole(config.examiner);
-  assertParticipantBoundary(config.participant.rules, {
-    proofEvent: config.proofEvent,
-    sealedFields: config.examiner.sealedFields,
-    sealedActions: config.examiner.sealedActions,
-  });
-  const effects: Record<string, Effect> = { ...config.effects };
-  const activeRoutes = activeRoutesFor(effects, routes);
-  const wrapped = compose(name, [fragment(name, config.participant)]);
-  const source: Source = {
-    ...wrapped,
-    caps: [worldCap],
-    specs: [config.examiner.monitor],
-  };
-  const contract = spec({ scope: name, limit: MAX_REQUESTS, proof: config.proofEvent, effects });
-  const objective: CheckObjective = {
-    action: config.action,
-    timeoutMs: config.timeoutMs,
-    caps: [worldCap],
-    specs: [config.examiner.monitor],
-    ...(activeRoutes.length > 0 && { routes: activeRoutes }),
-    contract,
-  };
-  return { source, objective };
-}
-
-export { activeRoutesFor, failOn, lesson, remember, wrapExercise };
+export { lesson };

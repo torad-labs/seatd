@@ -1,4 +1,4 @@
-# Campaign workflow integration
+# Campaign program integration
 
 This is an **opt-in source migration** for the Bun runner in a campaign
 checkout's `torad-campaign/` directory. Nothing here runs from the seatd
@@ -22,7 +22,7 @@ repository. It proves preflight is read-only, checks refusal of changed
 source, applies the integration, and tests observation, handoff, reversal,
 receipt rejection and restart after a lost reply or interrupted Git write.
 It exercises this checkout's actual CLI, verifier, authenticated daemon,
-workflow socket and store under disposable roots. Workers are in-process
+control socket and store under disposable roots. Workers are in-process
 fixtures and GitHub is simulated. The binary smoke test changes modes on a
 paused fixture. Finally it reverses the source change and compares the tree.
 There is no provider call, Git remote, delivery run or binary installation.
@@ -47,15 +47,15 @@ bun integrations/campaign/migrate.ts apply "$CAMPAIGN_CHECKOUT"
 bun integrations/campaign/migrate.ts rollback "$CAMPAIGN_CHECKOUT"
 ```
 
-[runner.edits](runner.edits) contains the new hook, documentation and test
+[runner.edits](runner.edits) contains the new hook and test
 lines. The [installer helper](../source-patch.ts) reads context and removed
 lines from the target's own Git objects. Keep the original blobs available
-for rollback. [workflow](workflow/) contains the client and version-1 plans plus
+for rollback. The migration also installs [the operator guide](program.md) and compiles both program variants with the workspace SDK. [workflow](workflow/) contains the client and compiled program declarations plus
 the target adapters. The `.ts.in` files are literal TypeScript for the
 target's own module tree, not standalone seatd modules. The
 [fixtures](fixtures/) are materialized under the runner's test directory.
 No extra package or sibling checkout is needed after applying the change,
-except for the optional real-coordinator test.
+except for the optional daemon integration test.
 
 ## Stage authority and reversal
 
@@ -64,7 +64,7 @@ publication when applicable, verification and landing. The plan branches
 on review and verification results. There are no workflow sessions,
 escalation workers or activity programs: only the campaign host acts.
 The campaign ledger owns dependencies, capacity, retry limits, wave checks
-and export. Each graph is scoped to a single card attempt.
+and export. Each program run is scoped to a single card attempt.
 
 For a fresh isolated fixture, `watch` accepts these per-run options:
 

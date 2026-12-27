@@ -14,8 +14,8 @@ describe("a daemon of revision 1", () => {
         reason: "daemon-too-old: the daemon does not advertise durable-inbox",
       },
     };
-    expect(await client.resolveSession({ seat: "eli" })).toEqual(tooOld);
-    expect(await client.inboxStatus("eli", "m1")).toEqual(tooOld);
+    expect(await client.resolveSession({ seat: "lab" })).toEqual(tooOld);
+    expect(await client.inboxStatus("lab", "m1")).toEqual(tooOld);
     expect(seen).toEqual([]);
     client.close();
     daemon.stop();

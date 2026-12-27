@@ -128,7 +128,7 @@ describe("a killed pipe seat whose name another seat has by the time its launche
     const { seats } = seat.world;
     await seats.kill(SEAT);
     // Another seat takes the slot, so the name itself is free.
-    await seat.world.spawned(spawnRequest("eli-2"));
+    await seat.world.spawned(spawnRequest("lab-2"));
     expect((await seat.registers(NEXT_PID)).ok).toBe(false);
     expect(seat.world.logger.lines().map(({ fields }) => fields?.kind)).toContain("adoptKilled");
     expect(seat.isRunning(NEXT_PID)).toBe(false);
@@ -219,7 +219,7 @@ describe("a killed pipe seat whose program is found ended while its scope is bei
     const stop = holdStop(world);
     const killed = world.seats.kill(SEAT);
     // A spawn at the ceiling finds that end.
-    expect((await world.seats.spawn(spawnRequest("eli-2"))).ok).toBe(false);
+    expect((await world.seats.spawn(spawnRequest("lab-2"))).ok).toBe(false);
     await seat.starts(NEXT_PID);
     world.scopes.failNextStops(1);
     await stop.answer();
@@ -237,7 +237,7 @@ describe("a killed pipe seat whose program is found ended while its scope is bei
     const { world, pipe } = seat;
     const stop = holdStop(world);
     const killed = world.seats.kill(SEAT);
-    await world.seats.spawn(spawnRequest("eli-2"));
+    await world.seats.spawn(spawnRequest("lab-2"));
     await seat.starts(NEXT_PID);
     world.pids.run(CHILD_PID, NEXT_PID);
     world.scopes.loseLeader(pipe.scope);
@@ -269,7 +269,7 @@ describe("a killed pipe seat whose program is found ended while its scope is bei
 
 describe("a live pipe seat whose launcher switches its program", () => {
   test("keeps its name and its slot against a spawn that asks for either, and runs on with the next program", async () => {
-    for (const asked of [SEAT, "eli-2"]) {
+    for (const asked of [SEAT, "lab-2"]) {
       const seat = await betweenPrograms();
       expect((await seat.world.seats.spawn(spawnRequest(asked))).ok, asked).toBe(false);
       expect(seat.exits(), asked).toEqual([]);

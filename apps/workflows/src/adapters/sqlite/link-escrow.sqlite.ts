@@ -1,4 +1,5 @@
-import { type Extension, linkCost, type ReactionPlan, verifyLink } from "@seatd/workflow/reactions";
+import { type Extension, linkCost, type ReactionPlan, verifyLink } from "@seatd/program/reactions";
+import { checkChildGrants } from "../../run/attachment-realm.policy.ts";
 import type { Cut } from "../../run/reactions.policy.ts";
 
 interface Escrow {
@@ -91,8 +92,20 @@ function admit(parent: Parent, proposal: Proposal): Reservation {
   }
   waiting(cut, port.id);
   const plan = verifyLink(parent.plan, port.id, proposal.child);
+  checkChildGrants(parent.plan.objective, port, plan);
   const escrow = reserveWithin(plan, available, limits.maxDepth);
-  const deadline = cut.deadline - port.reserveMs - (plan.endpoint?.cleanupMs ?? 0);
+  // Owned endpoints drain sequentially. A client withdraws its own ticket, never the provider.
+  let cleanup = plan.endpoint?.cleanupMs ?? 0;
+  for (const cap of plan.caps ?? []) {
+    if (cap.kind !== "service" && cap.kind !== "daemon-stream") {
+      cleanup += cap.endpoint.cleanupMs;
+    }
+  }
+  let horizon = cut.deadline;
+  if (horizon === Number.MAX_SAFE_INTEGER) {
+    horizon = Date.now() + parent.plan.objective.timeoutMs;
+  }
+  const deadline = horizon - port.reserveMs - cleanup;
   checkTime(plan, deadline);
   return { plan, revision, deadline, escrow, ...(port.successor && { successor: port.successor }) };
 }

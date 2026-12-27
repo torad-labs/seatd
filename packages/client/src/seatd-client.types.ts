@@ -37,6 +37,7 @@ import type { InboxStoreClientVerbs } from "./inbox-store-verbs.types.ts";
 import type { NameClientVerbs } from "./name-verbs.types.ts";
 import type { ObservationClientVerbs } from "./observation-verbs.types.ts";
 import type { PipeControlClientVerbs } from "./pipe-control-verbs.types.ts";
+import type { SubscribeOptions as ClientSubscription, ProgramVerbs } from "./program-verbs.types.ts";
 import type { SeatDoneClientVerbs } from "./seat-done-verbs.types.ts";
 import type { SessionIdentityClientVerbs } from "./session-identity.types.ts";
 import type { SignalLeaderClientVerbs } from "./signal-leader-verbs.types.ts";
@@ -240,7 +241,8 @@ export interface SendMessageRequest {
  * and `hasCapability` says up front whether it will.
  */
 export interface SeatdClient
-  extends SessionIdentityClientVerbs,
+  extends ProgramVerbs,
+    SessionIdentityClientVerbs,
     GroupClientVerbs,
     NameClientVerbs,
     InboxStoreClientVerbs,
@@ -363,7 +365,6 @@ export interface CallOptions<Value> extends Pick<ResizeRequest, "localViewportGe
   read(result: JsonValue): ParseResult<Value>;
 }
 
-/** Where `callWaiting` connects, and how long its handshake may take. Its reply time follows from its deadline. */
 export type WaitingCallConnection = Pick<SeatdClientOptions, "socketPath" | "token" | "handshakeTimeoutMs">;
 
 /** One waiting verb's call, which `callWaiting` sends on a connection of its own (09-wire-protocol.md, Waiting verbs). */
@@ -380,12 +381,4 @@ export interface WaitingCallRequest<Value> {
   readonly replySlackMs?: number;
 }
 
-export interface SubscribeOptions {
-  readonly isExitDetailed?: boolean;
-  /**
-   * Behind `silent-for`: the stream also carries `silent` once the seat printed nothing for this many
-   * milliseconds, and `resumed` when it prints again. Refused `BACKEND_DENIED` by a daemon without it.
-   */
-  readonly silentForMs?: number;
-  readonly shouldWatchActivity?: boolean;
-}
+export type SubscribeOptions = ClientSubscription;

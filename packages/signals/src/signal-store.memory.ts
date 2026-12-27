@@ -1,6 +1,7 @@
 import { extractReceiptFact, projectPageOperations, type ReceiptFact } from "./signal-evaluator.policy.ts";
 import {
   type AwardEntry,
+  applyProfiles,
   applyReceipt,
   collectGaps,
   collectUnsupported,
@@ -17,6 +18,7 @@ import type {
   SignalStore,
   SignalSubscription,
   SubscriptionAddress,
+  TapDelta,
   TapDeltaPage,
 } from "./signals.types.ts";
 
@@ -26,7 +28,26 @@ function viewKey({ run, subscriber, revision }: SubscriptionAddress): string {
   return JSON.stringify([run, subscriber, revision]);
 }
 
+function storeDirect(
+  view: ViewState,
+  delta: TapDelta,
+  dirtyReceipts: ReceiptFact[],
+  dirtyNotes: AnnotationTapDelta[],
+): void {
+  if (delta.source === "reaction") {
+    const receipt = extractReceiptFact(delta);
+    if (receipt) {
+      view.receipts.set(receipt.operation, receipt);
+      dirtyReceipts.push(receipt);
+    }
+  } else {
+    recordAnnotation(view, delta);
+    dirtyNotes.push(delta);
+  }
+}
+
 function storeDeltas(
+  awards: Map<string, AwardEntry>,
   view: ViewState,
   page: TapDeltaPage,
 ): { dirtyReceipts: ReceiptFact[]; dirtyNotes: AnnotationTapDelta[] } {
@@ -35,19 +56,14 @@ function storeDeltas(
   }
   const dirtyReceipts: ReceiptFact[] = [];
   const dirtyNotes: AnnotationTapDelta[] = [];
+  const hasDirect = view.subscription.signals.some((rule) => !rule.profile);
   for (const delta of page.deltas) {
     if (delta.cursor > view.tapCursor) {
-      if (delta.source === "reaction") {
-        const receipt = extractReceiptFact(delta);
-        if (receipt) {
-          view.receipts.set(receipt.operation, receipt);
-          dirtyReceipts.push(receipt);
-        }
-      } else {
-        recordAnnotation(view, delta);
-        dirtyNotes.push(delta);
-      }
+      applyProfiles(awards, view, delta);
       view.tapCursor = delta.cursor;
+      if (hasDirect) {
+        storeDirect(view, delta, dirtyReceipts, dirtyNotes);
+      }
     }
   }
   if (page.through > view.tapCursor) {
@@ -117,7 +133,7 @@ class MemorySignalStore implements SignalStore {
 
   ingestPage(address: SubscriptionAddress, page: TapDeltaPage): void {
     const view = this.requireView(address);
-    const { dirtyReceipts, dirtyNotes } = storeDeltas(view, page);
+    const { dirtyReceipts, dirtyNotes } = storeDeltas(this.awards, view, page);
     for (const receipt of dirtyReceipts) {
       applyReceipt(this.awards, view, { receipt });
     }

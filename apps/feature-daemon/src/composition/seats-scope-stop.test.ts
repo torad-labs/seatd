@@ -6,21 +6,21 @@ const SCOPE_STOP_RETRY_MS = 2000;
 describe("runScopeStop rejection handling", () => {
   test("a rejecting scopes.stop does not crash or wedge a seat in killing, and retries cleanly", async () => {
     const world = createSeatWorld({ isCapping: true });
-    await world.spawned(spawnRequest("eli-1"));
+    await world.spawned(spawnRequest("lab-1"));
     const originalStop = world.scopes.stop;
     world.scopes.stop = (): Promise<never> => {
       world.scopes.stop = originalStop;
       return Promise.reject(new Error("dbus connection reset"));
     };
 
-    const killing = world.seats.kill(seatNamed("eli-1"));
+    const killing = world.seats.kill(seatNamed("lab-1"));
     await until(() => world.logger.lines().some((line) => line.message === "stopping a seat's scope threw"));
     world.clock.advance(SCOPE_STOP_RETRY_MS - 1);
     expect(world.scopes.running).toHaveLength(1);
     world.clock.advance(1);
     const killed = await killing;
     expect(killed.ok).toBe(true);
-    await until(() => !world.seats.isAlive(seatNamed("eli-1")));
+    await until(() => !world.seats.isAlive(seatNamed("lab-1")));
     expect(world.scopes.running).toEqual([]);
   });
 });

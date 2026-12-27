@@ -117,6 +117,9 @@ export function authorize(request: AuthorizationRequest): AuthorizationDecision 
       throw new Error(`unknown principal ${JSON.stringify(unreachable)}`);
     }
   }
+  if (realm?.kind === "scoped" && principal.kind !== "attach" && access.callers === "hostOnly") {
+    return authorizeScopedRealm({ realm, verb, access, target, outputPath, partition });
+  }
   if (base.kind === "denied") {
     return base;
   }

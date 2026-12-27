@@ -31,10 +31,31 @@ import { openSeatdConnection, type SeatdConnection } from "./seatd-connection.se
 import { signalLeaderVerbsOf } from "./signal-leader-verbs.service.ts";
 import { submitDraftVerbsOf } from "./submit-draft-verbs.service.ts";
 import { subscribeEventsVerbsOf } from "./subscribe-events-verbs.service.ts";
+import { connectWorkflows } from "./workflow-client.service.ts";
+import type { WorkflowCallOptions, WorkflowJsonValue, WorkflowShowRequest } from "./workflow-client.types.ts";
 
 /** The client over a connection: the verbs, what the connection knows about itself, and its capabilities. */
-function clientOver(connection: SeatdConnection): SeatdClient {
+function clientOver(connection: SeatdConnection, options: SeatdClientOptions): SeatdClient {
+  const lifetime = new AbortController();
+  const programs = connectWorkflows(
+    options.socketPath,
+    { token: options.token },
+    { signal: lifetime.signal },
+  );
   return {
+    programs,
+    runProgram: programs.run,
+    listPrograms: programs.list,
+    inspectProgram: (
+      { id }: WorkflowShowRequest,
+      callOptions?: WorkflowCallOptions,
+    ): Promise<WorkflowJsonValue> => programs.call("inspect", { id }, callOptions),
+    stopProgram: programs.cancel,
+    replayProgram: programs.replay,
+    programMenu: programs.menu,
+    chooseProgram: programs.select,
+    programEvents: programs.deltas,
+    ackProgramEvents: programs.ack,
     hello: connection.hello,
     get isOpen(): boolean {
       return connection.isOpen;
@@ -63,6 +84,7 @@ function clientOver(connection: SeatdConnection): SeatdClient {
       connection.resumeReads();
     },
     close(): void {
+      lifetime.abort();
       connection.close();
     },
   };
@@ -160,7 +182,7 @@ export async function createSeatdClient(
   if (!opened.ok) {
     return err(opened.error);
   }
-  return ok(clientOver(opened.value));
+  return ok(clientOver(opened.value, options));
 }
 
 /**

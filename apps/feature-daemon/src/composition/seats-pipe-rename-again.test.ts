@@ -145,7 +145,7 @@ describe("two pipe seats whose stored renames name one name", () => {
     const desk = await renamedPipe(first);
     const second = await restartedOver(first, RESTART, [desk.scope]);
     // Both worlds mint tokens by the same count: a seat first here keeps the other pipe's token off desk-1's.
-    await second.spawned(spawnRequest("eli-9"));
+    await second.spawned(spawnRequest("lab-9"));
     const other = await started(second, { seat: OTHER_SEAT, pid: LATER_PID });
     renamed(second, OTHER_SEAT, RENAMED);
     const third = await restartedOver(second, RESTART, [desk.scope, other.scope]);

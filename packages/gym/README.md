@@ -1,0 +1,68 @@
+# Gym authoring
+
+Gym builds ordinary program declarations. Neither a daemon import nor a scoring
+process is needed to replay the resulting plan. The host chooses how to settle a
+grade; a verified loss is a grade, not an interruption.
+
+## Mount an existing participant
+
+```ts
+const trial = exercise("sample", {
+  participant: review,
+  input: Candidate,
+  result: Finding,
+  replaces: [Inspector, Publisher],
+  world: fixture,
+  labels: { examiner, verified: Verified, missing: Missing },
+})
+
+export default program({
+  name: "campaign",
+  caps: trial.caps,
+  specs: trial.specs,
+  initial: trial.initial,
+  rules: [
+    on({ when: Started, emits: [trial.open] }, item => emit(trial.open, item)),
+    ...trial.rules,
+    on({ when: trial.graded, stops: ["graded"] }, grade => stop("graded", grade)),
+    on({ when: trial.incomplete, stops: ["incomplete"] }, gap => stop("incomplete", gap)),
+  ],
+})
+```
+
+The fixture implements matching action names, inputs and outcomes, including
+disposable sinks for production writes. Requests are rebound in the local copy,
+including branches and finalizers. Production declarations never enter the
+host's grants. A missing or incompatible replacement is forbidden, not dispatched
+to production. The participant must emit its result rather than settle the
+host. A stateful source or fragment contributes scoped initial state.
+
+The separate examiner's `grade` action accepts the result shape. Its verified
+outcome carries numeric `reward`, a nonempty string `evidence`, string `end`
+(`terminated` or `truncated`) and Boolean `cleaned`; its missing outcome
+carries a string `reason`. A sealed monitor follows the actual independent
+outcome, not a participant claim. The examiner must verify underlying evidence,
+including subject, coverage and cleanup, before attesting to it. A world may
+declare a `cleanup` finalizer keyed by opening fields.
+
+## Episodes and ordered evidence
+
+`episode(name, { world, limits: { turns: 8, duration: "2m" }, labels, rules })`
+uses the same grading boundary. Pass the returned initial state, limit and
+timeoutMs along with rules, caps and specs. Interactive worlds expose reset and
+apply. The first or explicitly named success outcomes supply string epoch and
+observationVersion; apply also reports Boolean terminal. The default step
+forwards the declared inputs. Custom rules consume Opened and emit Closed
+(or supply explicit input and result ports). The wrapper pins each apply to
+the current reset epoch and revision. A nonterminal step at the turn bound
+is truncated without inventing a reward. For native operation set mode to
+"native" and declare one episode action with an independently gradable outcome.
+
+`trials` expands each manifest row into `repeats` independently seeded slots in
+row-major order. `reduceTrials` checks a complete one-receipt-per-slot view.
+For bounded replacements, supply `replacements` and call `settleTrials` with
+the ordered admission history and unordered receipts. Only a fenced or invalid
+head with the same baseline can be superseded. The optional fourth argument
+is an authorized stop boundary, never inferred from how many receipts arrived.
+Preparation accepts imported cases or an explicit generator, with separate
+sealed-input, audited-manifest and publication outcomes for generation.

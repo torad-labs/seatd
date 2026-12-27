@@ -39,7 +39,7 @@ describe("an empty box takes a whole message", () => {
       ["a 3,000-character, 30-line message", {}, LONG_TEXT],
       [
         "a named session, whose box scrolls under a rule that ends in its name",
-        { sessionName: "eli-midday" },
+        { sessionName: "lab-midday" },
         LONG_TEXT,
       ],
       ["a leading ! the box does not show", {}, "!echo hi"],

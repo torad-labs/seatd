@@ -1,18 +1,16 @@
 import type {
   BrokerChannel,
+  ConfinedProcess,
   ConfinementBackend,
   ConfinementBackendKind,
   ConfinementLaunchSpec,
 } from "@seatd/host/confinement.port";
 import { BROKER_FD_VARIABLE } from "@seatd/host/scope-variables";
 import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
-import type {
-  BrokerArtifact,
-  BrokerArtifactKind,
-  BrokerBinding,
-} from "../adapters/sqlite/broker-grants.sqlite.ts";
+import type { BrokerArtifact, BrokerBinding } from "../adapters/sqlite/broker-grants.sqlite.ts";
 import { confinementBackend } from "../composition/platform.ts";
-import { readBoundedStream } from "./confined-stream.adapter.ts";
+import { parseRequest } from "./broker-request.policy.ts";
+import { chunksOf, readBoundedStream } from "./confined-stream.adapter.ts";
 
 const FRAME_OVERHEAD_BYTES = 16_384;
 const DEFAULT_MAX_ARTIFACT_BYTES = 262_144;
@@ -40,131 +38,57 @@ interface ConfinedOsSession {
   revoke(): void;
 }
 
-type BrokerRequest =
-  | { readonly op: "claim" }
-  | {
-      readonly op: "complete";
-      readonly kind: BrokerArtifactKind;
-      readonly content: string;
-      readonly mediaType?: string;
-      readonly path?: string;
-    };
-
-interface RawRequest {
-  readonly op?: unknown;
-  readonly kind?: unknown;
-  readonly content?: unknown;
-  readonly mediaType?: unknown;
-  readonly path?: unknown;
-}
-function parseRequest(line: string): BrokerRequest {
-  const parsed: unknown = JSON.parse(line);
-  if (parsed === null || typeof parsed !== "object") {
-    throw new Error("Malformed broker request");
-  }
-  const { op, kind, content, mediaType, path }: RawRequest = parsed;
-  if (op === "claim") {
-    return { op: "claim" };
-  }
-  if (op === "complete") {
-    if ((kind !== "text" && kind !== "json" && kind !== "file") || typeof content !== "string") {
-      throw new Error("Malformed broker complete request");
-    }
-    return {
-      op: "complete",
-      kind,
-      content,
-      ...(typeof mediaType === "string" && { mediaType }),
-      ...(typeof path === "string" && { path }),
-    };
-  }
-  throw new Error(`Unsupported broker operation: ${String(op)}`);
+interface BrokerContext {
+  readonly channel: BrokerChannel;
+  readonly broker: Broker;
+  readonly binding: BrokerBinding;
+  onArtifact(artifact: BrokerArtifact): void;
 }
 
-async function handleBrokerLine(
-  line: string,
-  context: {
-    readonly channel: BrokerChannel;
-    readonly broker: Broker;
-    readonly binding: BrokerBinding;
-    onArtifact(artifact: BrokerArtifact): void;
-  },
-): Promise<boolean> {
+async function handleBrokerLine(line: string, context: BrokerContext): Promise<boolean> {
   const { channel, broker, binding, onArtifact } = context;
   try {
     const request = parseRequest(line);
-    if (request.op === "claim") {
+    const { op } = request;
+    if (op === "complete") {
+      const artifact = broker.completeBound(binding, request);
+      onArtifact(artifact);
+      await channel.write(`${JSON.stringify({ ok: true, op, artifact })}\n`);
+    } else {
       const prior = broker.claimBound(binding);
       if (prior === undefined) {
-        await channel.write(
-          `${JSON.stringify({
-            ok: true,
-            op: "claim",
-            isReplayed: false,
-            binding: {
-              run: binding.run,
-              realm: binding.realm,
-              epoch: binding.epoch,
-              action: binding.action,
-              operationId: binding.operationId,
-            },
-          })}\n`,
-        );
+        const { run, realm, epoch, action, operationId } = binding;
+        const claim = { run, realm, epoch, action, operationId };
+        await channel.write(`${JSON.stringify({ ok: true, op, isReplayed: false, binding: claim })}\n`);
       } else {
         onArtifact(prior);
-        await channel.write(
-          `${JSON.stringify({ ok: true, op: "claim", isReplayed: true, artifact: prior })}\n`,
-        );
+        const replay = { ok: true, op, isReplayed: true, artifact: prior };
+        await channel.write(`${JSON.stringify(replay)}\n`);
       }
-      return true;
     }
-    const artifact = broker.completeBound(binding, request);
-    onArtifact(artifact);
-    await channel.write(`${JSON.stringify({ ok: true, op: "complete", artifact })}\n`);
     return true;
   } catch (error) {
     let message = "Broker request failed";
     if (error instanceof Error) {
       ({ message } = error);
     }
-    if (!channel.isClosed) {
-      await channel
-        .write(`${JSON.stringify({ ok: false, error: message })}\n`)
-        .catch((writeError: unknown) => {
-          if (!channel.isClosed) {
-            throw writeError;
-          }
-        });
+    try {
+      if (!channel.isClosed) {
+        await channel.write(`${JSON.stringify({ ok: false, error: message })}\n`);
+      }
+    } catch (writeError) {
+      if (!channel.isClosed) {
+        throw writeError;
+      }
     }
     channel.close();
     return false;
   }
 }
 
-function chunksOf(channel: BrokerChannel): AsyncIterable<Uint8Array> {
-  return {
-    [Symbol.asyncIterator]: (): AsyncIterator<Uint8Array> => ({
-      async next(): Promise<IteratorResult<Uint8Array>> {
-        if (channel.isClosed) {
-          return { done: true, value: undefined };
-        }
-        const chunk = await channel.read();
-        if (chunk === null) {
-          return { done: true, value: undefined };
-        }
-        return { done: false, value: chunk };
-      },
-    }),
-  };
-}
-
-async function serveBrokerChannel(
-  channel: BrokerChannel,
-  broker: Broker,
-  options: { readonly binding: BrokerBinding; onArtifact(artifact: BrokerArtifact): void },
-): Promise<void> {
-  const maxFrameBytes =
-    (options.binding.maxArtifactBytes ?? DEFAULT_MAX_ARTIFACT_BYTES) + FRAME_OVERHEAD_BYTES;
+async function serveBrokerChannel(context: BrokerContext): Promise<void> {
+  const { channel, binding } = context;
+  const maxFrameBytes = (binding.maxArtifactBytes ?? DEFAULT_MAX_ARTIFACT_BYTES) + FRAME_OVERHEAD_BYTES;
   const sessionDecoder = new TextDecoder("utf-8", { fatal: true });
   let buffer = "";
 
@@ -178,22 +102,13 @@ async function serveBrokerChannel(
       }
       const lines = buffer.split("\n");
       buffer = lines.pop() ?? "";
-      const nonEmpty = lines.map((line) => line.trim()).filter((line) => line.length > 0);
-      const keepGoing = await nonEmpty.reduce<Promise<boolean>>(
-        (prev, line) =>
-          prev.then((ok) => {
-            if (!ok) {
-              return false;
-            }
-            return handleBrokerLine(line, {
-              channel,
-              broker,
-              binding: options.binding,
-              onArtifact: options.onArtifact,
-            });
-          }),
-        Promise.resolve(true),
-      );
+      const keepGoing = await lines
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .reduce<Promise<boolean>>(
+          (prev, line) => prev.then((ok) => ok && handleBrokerLine(line, context)),
+          Promise.resolve(true),
+        );
       if (!keepGoing) {
         return;
       }
@@ -203,73 +118,132 @@ async function serveBrokerChannel(
   }
 }
 
-function attachBrokerSession(
-  proc: Awaited<ReturnType<ConfinementBackend["spawn"]>>,
+/** Plain stdout is data. Only the host can choose the verdict and complete this claim. */
+function processArtifact(
   broker: Broker,
-  options: { readonly binding: BrokerBinding; readonly timeoutMs: number },
-): ConfinedOsSession {
+  binding: BrokerBinding,
+  options: { readonly exitCode: number; readonly stdout: string },
+): BrokerArtifact {
+  const { exitCode, stdout } = options;
+  let outcome = "process.failed";
+  if (exitCode === 0) {
+    outcome = "process.ok";
+  }
+  const fields = { stdout, exitCode, outputDigest: Bun.CryptoHasher.hash("sha256", stdout, "hex") };
+  return broker.completeBound(binding, { kind: "json", content: JSON.stringify({ outcome, fields }) });
+}
+
+interface FinishOptions {
+  readonly binding: BrokerBinding;
+  readonly isPlain: boolean;
+  readonly stop: AbortController;
+  readonly stdoutRead: Promise<string>;
+  readonly stderrRead: Promise<string>;
+  readonly loop: Promise<void> | undefined;
+  artifact(): BrokerArtifact | undefined;
+}
+
+async function finishProcess(
+  proc: ConfinedProcess,
+  broker: Broker,
+  options: FinishOptions,
+): Promise<ConfinedOsRunResult> {
+  const { binding, isPlain, stop, stdoutRead, stderrRead, loop } = options;
   const channel = proc.broker;
-  if (channel === undefined) {
+  const exitCode = await proc.exited;
+  const drain = setTimeout(() => stop.abort(), STREAM_DRAIN_AFTER_EXIT_MS);
+  try {
+    const [stdout, stderr] = await Promise.all([
+      stdoutRead,
+      stderrRead,
+      loop?.catch((error: unknown): void => {
+        if (channel?.isClosed !== true) {
+          throw error;
+        }
+      }),
+    ]);
+    let artifact = options.artifact();
+    if (isPlain) {
+      stop.signal.throwIfAborted();
+      artifact = processArtifact(broker, binding, { exitCode, stdout });
+    }
+    return {
+      backend: proc.backend,
+      exitCode,
+      stdout,
+      stderr,
+      ...(artifact !== undefined && { artifact }),
+    };
+  } finally {
+    clearTimeout(drain);
+    if (!isPlain) {
+      stop.abort();
+    }
+  }
+}
+
+function attachSession(
+  proc: ConfinedProcess,
+  broker: Broker,
+  options: { readonly binding: BrokerBinding; readonly timeoutMs: number; readonly isPlain: boolean },
+): ConfinedOsSession {
+  const { binding, timeoutMs, isPlain } = options;
+  const { launchKey } = binding;
+  const channel = proc.broker;
+  if (!isPlain && channel === undefined) {
     proc.kill();
     throw new Error(`Confinement backend did not attach ${BROKER_FD_VARIABLE}`);
   }
-  const activeChannel = channel;
-  let committedArtifact: BrokerArtifact | undefined;
-  const streamStop = new AbortController();
-  const stdoutPromise = readBoundedStream(proc.stdout, streamStop.signal);
-  const stderrPromise = readBoundedStream(proc.stderr, streamStop.signal);
-  const unregisterRevoke = broker.onRevoke(options.binding.launchKey, () => {
-    activeChannel.close();
+  const stop = new AbortController();
+  const revoke = (): void => broker.revokeGrant(launchKey);
+  const detach = broker.onRevoke(launchKey, () => {
+    if (isPlain) {
+      stop.abort();
+      proc.kill();
+      return;
+    }
+    channel?.close();
     proc.kill();
-    streamStop.abort();
+    stop.abort();
   });
-  const timer = setTimeout(() => broker.revokeGrant(options.binding.launchKey), options.timeoutMs);
-  const brokerLoop = serveBrokerChannel(activeChannel, broker, {
-    binding: options.binding,
-    onArtifact(artifact: BrokerArtifact): void {
-      committedArtifact = artifact;
-    },
-  });
+  const stdoutRead = readBoundedStream(proc.stdout, stop.signal);
+  const stderrRead = readBoundedStream(proc.stderr, stop.signal);
+  let artifact: BrokerArtifact | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let loop: Promise<void> | undefined;
+  if (!isPlain && channel !== undefined) {
+    timer = setTimeout(revoke, timeoutMs);
+    loop = serveBrokerChannel({
+      channel,
+      broker,
+      binding,
+      onArtifact(value: BrokerArtifact): void {
+        artifact = value;
+      },
+    });
+  }
+
   async function finish(): Promise<ConfinedOsRunResult> {
     try {
-      const exitCode = await proc.exited;
-      const drainTimer = setTimeout(() => streamStop.abort(), STREAM_DRAIN_AFTER_EXIT_MS);
-      try {
-        const [stdout, stderr] = await Promise.all([
-          stdoutPromise,
-          stderrPromise,
-          brokerLoop.catch((error: unknown): void => {
-            if (!activeChannel.isClosed) {
-              throw error;
-            }
-          }),
-        ]);
-        return {
-          exitCode,
-          backend: proc.backend,
-          ...(committedArtifact !== undefined && { artifact: committedArtifact }),
-          stdout,
-          stderr,
-        };
-      } finally {
-        clearTimeout(drainTimer);
-        streamStop.abort();
-      }
+      return await finishProcess(proc, broker, {
+        binding,
+        isPlain,
+        stop,
+        stdoutRead,
+        stderrRead,
+        loop,
+        artifact: (): BrokerArtifact | undefined => artifact,
+      });
     } finally {
       clearTimeout(timer);
-      unregisterRevoke();
-      activeChannel.close();
+      detach();
+      channel?.close();
+      if (isPlain) {
+        revoke();
+      }
     }
   }
-  return {
-    pid: proc.pid,
-    backend: proc.backend,
-    launchKey: options.binding.launchKey,
-    done: finish(),
-    revoke(): void {
-      broker.revokeGrant(options.binding.launchKey);
-    },
-  };
+  return { pid: proc.pid, backend: proc.backend, launchKey, done: finish(), revoke };
 }
 
 /**
@@ -289,8 +263,17 @@ async function startConfinedOs(broker: Broker, spec: ConfinedOsRunSpec): Promise
   }
   broker.registerGrant(spec.binding);
   const timeoutMs = Math.min(spec.launch.timeoutMs ?? remainingMs, remainingMs);
-  const proc = await backend.spawn({ ...spec.launch, timeoutMs, shouldAttachBroker: true });
-  return attachBrokerSession(proc, broker, { binding: spec.binding, timeoutMs });
+  const isPlain = spec.launch.stdin !== undefined;
+  try {
+    if (isPlain && broker.claimBound(spec.binding) !== undefined) {
+      throw new Error("Operation already completed; recover its bound artifact");
+    }
+    const proc = await backend.spawn({ ...spec.launch, timeoutMs, shouldAttachBroker: !isPlain });
+    return attachSession(proc, broker, { binding: spec.binding, timeoutMs, isPlain });
+  } catch (error) {
+    broker.revokeGrant(spec.binding.launchKey);
+    throw error;
+  }
 }
 
 /** Runs a K3 OS-confined workload to completion and returns its exit code, streams, and committed artifact. */

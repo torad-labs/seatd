@@ -4,15 +4,14 @@ import type {
   ClusterSpec,
   ClusterWire,
   Controller,
-  Effect,
   Endpoint,
   Policy,
   Route,
-  ScopeSpec,
   Source,
   SpecMonitor,
   StreamCapability,
-} from "@seatd/workflow/program";
+} from "@seatd/program/program";
+import type { Rule as SignalProfile } from "@seatd/signals/rules";
 
 interface Trial {
   readonly id: string;
@@ -77,7 +76,9 @@ interface LabelDecision {
   readonly checkpoint: string;
 }
 
-interface LabelRule {
+type LabelRule = SignalProfile | FieldLabel;
+
+interface FieldLabel {
   readonly id: string;
   readonly action: string;
   readonly source: "receipt" | "annotation";
@@ -169,6 +170,8 @@ interface EnvironmentDescriptor {
 }
 
 interface PrepareConfig {
+  /** If present, generate and seal before independent native audit and publication. */
+  readonly generator?: string;
   readonly source: string;
   readonly split: string;
   readonly seed: string;
@@ -186,12 +189,13 @@ interface TrialsConfig {
   readonly concurrency: number;
   readonly maxSteps: number;
   readonly timeoutMs: number;
-  readonly openEvent?: string;
-  readonly itemEvent?: string;
-  readonly closeEvent?: string;
+  /** Number of independently seeded logical slots per manifest row. */
+  readonly repeats?: number;
+  readonly replacements?: number;
 }
 
 interface TrialsPlan {
+  readonly replacements: number;
   readonly name: string;
   readonly batch: BatchManifest;
   readonly maxSteps: number;
@@ -216,34 +220,6 @@ interface LessonPlan extends Project {
   readonly views: readonly ViewSpec[];
 }
 
-interface TransferExerciseConfig {
-  readonly environment: EnvironmentDescriptor;
-  readonly trials: TrialsPlan;
-  readonly minBrowseClean: number;
-  readonly minTransferGain: number;
-  readonly maxRounds: number;
-  readonly capture?: CaptureSpec;
-  readonly labels?: readonly LabelRule[];
-  readonly views?: readonly ViewSpec[];
-}
-
-interface ExercisePlan extends Project {
-  readonly environment: EnvironmentDescriptor;
-  readonly monitor: SpecMonitor;
-  readonly scopes: readonly ScopeSpec[];
-  readonly views: readonly ViewSpec[];
-}
-
-interface WrapExerciseConfig {
-  readonly participant: Source;
-  readonly world: WorldRole;
-  readonly examiner: ExaminerRole;
-  readonly proofEvent: string;
-  readonly action: string;
-  readonly timeoutMs: number;
-  readonly effects: Readonly<Record<string, Effect>>;
-}
-
 export type {
   BatchManifest,
   BuilderRole,
@@ -252,7 +228,6 @@ export type {
   EnvironmentConfig,
   EnvironmentDescriptor,
   ExaminerRole,
-  ExercisePlan,
   LabelDecision,
   LabelMapping,
   LabelRule,
@@ -266,11 +241,9 @@ export type {
   Recipe,
   ServiceRole,
   Slot,
-  TransferExerciseConfig,
   Trial,
   TrialsConfig,
   TrialsPlan,
   ViewSpec,
   WorldRole,
-  WrapExerciseConfig,
 };

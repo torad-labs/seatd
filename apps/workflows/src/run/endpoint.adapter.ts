@@ -1,14 +1,16 @@
+import type { Endpoint } from "@seatd/program/reactions";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import {
   MANAGED_UNKNOWN_BUNDLE,
   MANAGED_UNKNOWN_LAUNCH,
   type ManagedLaunch,
 } from "@seatd/protocol/managed-pipes";
-import type { Endpoint } from "@seatd/workflow/reactions";
 import { launchTemplate } from "./confined.adapter.ts";
 import { active, archiveAssignment, verifyAssignment } from "./endpoint-assignment.adapter.ts";
+import { declaredReceipt, managedTemplate } from "./endpoint-driver.policy.ts";
 import { agentTurnPayloadOf, bareActionName, payloadOf } from "./endpoint-evidence.policy.ts";
 import { catalog, Recording, reconcile } from "./endpoint-recording.adapter.ts";
+import { confirmRetired } from "./endpoint-settled.adapter.ts";
 import { changed, checkTime, type Limit } from "./endpoint-wait.adapter.ts";
 import type { Live } from "./lifetime.types.ts";
 import { command, DaemonRefusal } from "./managed.adapter.ts";
@@ -79,6 +81,7 @@ async function openEndpoint(root: string, spec: Spec, signal: AbortSignal): Prom
   const template = launchTemplate(root, launchKey, spec.endpoint);
   const limit = { deadline: spec.deadline, signal };
   checkTime(limit);
+  const { realmPolicy } = template;
   const reservation = await command(root, { op: "reserve", bundle, ids: [id] });
   if (reservation.released) {
     throw new Error("Endpoint capacity already released");
@@ -89,7 +92,8 @@ async function openEndpoint(root: string, spec: Spec, signal: AbortSignal): Prom
     launchKey,
     session,
     seat,
-    template: { ...template },
+    template: managedTemplate(spec.endpoint, template),
+    ...(realmPolicy && { realmPolicy }),
     scoped: true,
   });
   owned(spec, launch);
@@ -206,6 +210,11 @@ async function endpointChecker(root: string, spec: Spec, live: Live, signal: Abo
     return new Recording(launch, first, request);
   }
 
+  async function result(journal: Recording): Promise<Receipt | undefined> {
+    const receipt = await reconcile(root, journal, limit);
+    return receipt && declaredReceipt(spec.endpoint, receipt);
+  }
+
   return {
     current(): Binding | undefined {
       if (signal.aborted) {
@@ -224,9 +233,9 @@ async function endpointChecker(root: string, spec: Spec, live: Live, signal: Abo
           await send(root, journal, limit);
         }
       }
-      return await reconcile(root, journal, limit);
+      return await result(journal);
     },
-    lookup: (request: Request) => reconcile(root, recording(request, row), limit),
+    lookup: (request: Request) => result(recording(request, row)),
   };
 }
 
@@ -271,16 +280,10 @@ async function retireEndpoint(root: string, spec: Spec, signal: AbortSignal): Pr
   await archiveAssignment(root, row, limit);
   const retired = await command(root, { op: "retire", launchKey, episode }, limit);
   if (retired.status !== "settled") {
-    await changed(row.directory, limit, async () => {
-      const final = await command(root, { op: "inspect", launchKey }, limit);
-      if (final.status !== "settled") {
-        return;
-      }
-      return final;
-    });
+    await confirmRetired(root, retired, limit);
   }
 }
 
 export type { Live } from "./lifetime.types.ts";
 export type { Spec };
-export { endpointChecker, openEndpoint, retireEndpoint };
+export { endpointChecker, inspect as inspectEndpoint, openEndpoint, retireEndpoint };

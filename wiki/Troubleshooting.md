@@ -5,7 +5,7 @@
 | Symptom | First evidence | Avoid |
 | --- | --- | --- |
 | Build fails before a run exists | Check imports, source, spec and the version of the packaged client. | Restarting a daemon cannot fix a local type or contract mismatch. |
-| Inventory fails or the writer is busy | Compare the root, service mode and credentials with [Operations](Operations.md). | Never remove a lease or initialize over an existing database. |
+| Inspection fails or the writer is busy | Compare the root, daemon version and credentials with [Operations](Operations.md). | Never remove a lease or initialize over an existing database. |
 | A worker did not start | Inspect the run, launcher stderr, registration and catalog. Compare [the managed lab](Managed-Lab.md). | Do not substitute a terminal for a missing scoped launcher. |
 | Worker accepted input but the run waits | Match the application receipt to the original request; check required observations and policy menus. | Transport acceptance is not completion. |
 | A reply was lost | Look up the original run and operation in the destination ledger. [Recover with evidence](First-Run.md). | Do not issue a fresh ID to force a retry. |

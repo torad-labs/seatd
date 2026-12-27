@@ -46,7 +46,7 @@ describe("whether a frame shows the input box, so a paste may start", () => {
   test("only a live box's own scroll rule counts, with or without a session name", () => {
     const box: InputBox = { ...CLAUDE_CODE_BOX, rulePattern: LABELED_RULE, scrolledRule: SCROLLED_RULE };
     const current = `${RULE}\n❯ some typed text\n${RULE}\n`;
-    for (const header of [`${HALF_RULE} ↑ 3 more ${HALF_RULE}`, `─── ↑ 1 more ${HALF_RULE} eli-midday ─`]) {
+    for (const header of [`${HALF_RULE} ↑ 3 more ${HALF_RULE}`, `─── ↑ 1 more ${HALF_RULE} lab-midday ─`]) {
       const frame = `banner\n${header}\n  the end of a long paste\n${RULE}\n`;
       expect(showsInputBox(frame, box)).toBe(true);
       expect(isInputBoxScrolled(frame, box)).toBe(true);

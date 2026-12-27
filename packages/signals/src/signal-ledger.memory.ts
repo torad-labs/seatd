@@ -1,3 +1,4 @@
+import { claimValue, evaluateProfile, memberKey, recordId } from "./signal-credit.policy.ts";
 import {
   type AnnotationSlot,
   awardBasis,
@@ -13,6 +14,7 @@ import type {
   SignalRecordValue,
   SignalRule,
   SignalSubscription,
+  TapDelta,
   TapGap,
 } from "./signals.types.ts";
 
@@ -73,10 +75,10 @@ function recordAnnotation(view: ViewState, delta: AnnotationTapDelta): void {
 
 function claimAward(
   awards: Map<string, AwardEntry>,
-  scope: { readonly run: string; readonly id: string; readonly rule: SignalRule },
+  scope: { readonly run: string; readonly id: string; readonly rule: SignalRule; readonly award: string },
   record: SignalRecordValue,
 ): SignalRecordValue {
-  const { run, id, rule } = scope;
+  const { run, id, rule, award } = scope;
   const basis = awardBasis(rule);
   if (record.kind === "exclusion" && record.reason === "disputed") {
     const prior = awards.get(id);
@@ -87,7 +89,6 @@ function claimAward(
   if (record.kind !== "allocation") {
     return record;
   }
-  const award = JSON.stringify({ ...record, units: rule.units });
   const existing = awards.get(id);
   if (!existing) {
     awards.set(id, { run, basis, award, isActive: true });
@@ -109,9 +110,10 @@ function updateLedger(
   const { address, records } = evaluated;
   const id = awardIdentity(run, address);
   const next = new Map<string, SignalRecordValue>();
+  const award = claimValue(records, rule.units);
   for (const entry of records) {
-    const claimed = claimAward(awards, { run, id, rule }, entry);
-    next.set(JSON.stringify({ id, ...address, ...claimed }), claimed);
+    const claimed = claimAward(awards, { run, id, rule, award }, entry);
+    next.set(JSON.stringify({ id: recordId(id, claimed, rule), ...address, ...claimed }), claimed);
     if (claimed.kind === "allocation") {
       view.required.delete(requiredKey(rule.id, address.operation));
     }
@@ -133,9 +135,24 @@ function updateLedger(
   }
   for (const [record, value] of next) {
     const isDisputed = value.kind === "exclusion" && value.reason === "disputed";
-    current.set(value.kind, { kind: value.kind, isDisputed, record });
+    const key = memberKey(value, rule);
+    current.set(key, { kind: key, isDisputed, record });
     view.head += 1;
     view.changes.push({ cursor: view.head, sign: 1, record });
+  }
+}
+
+function applyProfiles(awards: Map<string, AwardEntry>, view: ViewState, delta: TapDelta): void {
+  const { run, signals } = view.subscription;
+  for (const rule of signals) {
+    const evaluated = evaluateProfile(rule, delta, {
+      run,
+      read: (id: string) =>
+        [...(view.members.get(id)?.values() ?? [])].map(({ record }) => JSON.parse(record)),
+    });
+    if (evaluated) {
+      updateLedger(awards, view, { rule, evaluated });
+    }
   }
 }
 
@@ -225,4 +242,4 @@ function collectUnsupported(view: ViewState, limit: number): SignalGap[] {
 }
 
 export type { AwardEntry, ViewState };
-export { applyReceipt, collectGaps, collectUnsupported, recordAnnotation, requiredKey };
+export { applyProfiles, applyReceipt, collectGaps, collectUnsupported, recordAnnotation, requiredKey };

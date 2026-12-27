@@ -14,7 +14,7 @@ test("requireWorkflowPeer refuses a scoped peer with structured RealmRefusal and
         realmRefusal: {
           heldRealm: "scoped:pid:4242",
           requiredMode: "host",
-          target: "workflows.sock",
+          target: "seatd.sock",
           howToGrant: "Run this control operation from the owner's Root Realm outside the scoped child.",
         },
       },
@@ -32,7 +32,7 @@ test("requireWorkflowPeer refuses a scoped peer with structured RealmRefusal and
     realmRefusal: {
       heldRealm: "scoped:pid:4242",
       requiredMode: "host",
-      target: "workflows.sock",
+      target: "seatd.sock",
       howToGrant: "Run this control operation from the owner's Root Realm outside the scoped child.",
     },
   });

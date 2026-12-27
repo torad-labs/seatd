@@ -1,8 +1,9 @@
-import { type CheckObjective, type ReactionPlan, verifyReactions } from "@seatd/workflow/reactions";
-import { validOutput } from "@seatd/workflow/schema";
+import { type CheckObjective, type ReactionPlan, verifyReactions } from "@seatd/program/reactions";
+import { validOutput } from "@seatd/program/schema";
 
 import { type Command, programs, simulateProgram } from "../composition/programs.ts";
 import { type History, type Receipt, replay } from "../run/reactions.policy.ts";
+import { compile } from "./author.adapter.ts";
 import { MAX_PLAN_BYTES, requireFit } from "./workflow-frames.policy.ts";
 
 interface Options {
@@ -33,10 +34,34 @@ async function submit(options: Options, request: Command): Promise<unknown> {
   return await programs(required(options.root), request);
 }
 
+const FIXTURE_ARITY = 3;
+
+async function loadPlan(source: string, supplied: CheckObjective | undefined): Promise<ReactionPlan> {
+  if (source.endsWith(".ts")) {
+    return await compile(source, supplied);
+  }
+  return await json<ReactionPlan>(source);
+}
+
 async function local(words: string[], options: Options): Promise<unknown> {
   const [action, file, fixture] = words;
-  const objective = await json<CheckObjective>(options.spec);
-  const plan = verifyReactions(await json(file), objective);
+  if (
+    (action === "check" && words.length !== 2) ||
+    (action !== "check" && action !== "run" && words.length !== FIXTURE_ARITY)
+  ) {
+    throw new Error("Expected a program and the matching fixture or history");
+  }
+  let supplied: CheckObjective | undefined;
+  if (options.spec !== undefined) {
+    supplied = await json<CheckObjective>(options.spec);
+  }
+  const input = required(file);
+  if (action === "replay" && input.endsWith(".ts")) {
+    throw new Error("Replay requires a data-only plan, not TypeScript. Build the trusted declaration first.");
+  }
+  const raw = await loadPlan(input, supplied);
+  const objective = supplied ?? raw.objective;
+  const plan = verifyReactions(raw, objective);
   requireFit(plan);
   if (action === "check") {
     return { ok: true, subscriptions: plan.subscriptions, objective: plan.objective };
@@ -47,9 +72,9 @@ async function local(words: string[], options: Options): Promise<unknown> {
   if (action === "run") {
     return await submit(options, {
       action,
-      id: required(options.id),
+      id: options.id ?? crypto.randomUUID(),
       plan,
-      subject: required(fixture),
+      subject: words.slice(2).join(" "),
     });
   }
   if (action === "test") {
@@ -118,7 +143,7 @@ async function programClient(words: string[], options: Options): Promise<unknown
     action === "check" ||
     action === "test" ||
     action === "run" ||
-    (action === "replay" && options.spec !== undefined)
+    (action === "replay" && (options.spec !== undefined || words.length === FIXTURE_ARITY))
   ) {
     return await local(words, options);
   }

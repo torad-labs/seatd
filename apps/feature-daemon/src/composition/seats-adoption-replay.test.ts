@@ -43,8 +43,8 @@ describe("seat adoption with a throwing replay", () => {
     });
     const firstHolding = makeHolding(holder, clock, logger);
     await firstHolding.takeOver();
-    const firstStarted = await firstHolding.launcher.spawn(specFor("eli-1"));
-    const secondStarted = await firstHolding.launcher.spawn(specFor("eli-2"));
+    const firstStarted = await firstHolding.launcher.spawn(specFor("lab-1"));
+    const secondStarted = await firstHolding.launcher.spawn(specFor("lab-2"));
     if (!(firstStarted.ok && secondStarted.ok)) {
       throw new Error("spawn on memory holder failed");
     }
@@ -58,8 +58,8 @@ describe("seat adoption with a throwing replay", () => {
 
     const world = createSeatWorld({ holding: makeHolding(holder, clock, logger) });
     for (const [name, pid] of [
-      ["eli-1", firstStarted.value.pid],
-      ["eli-2", secondStarted.value.pid],
+      ["lab-1", firstStarted.value.pid],
+      ["lab-2", secondStarted.value.pid],
     ] as const) {
       world.episodes.open({
         seat: seatNamed(name),
@@ -74,11 +74,11 @@ describe("seat adoption with a throwing replay", () => {
     world.engines.breakNextFeed();
 
     await expect(world.seats.takeOver()).resolves.toBeDefined();
-    expect(world.seats.isAlive(seatNamed("eli-1"))).toBe(true);
-    expect(world.seats.isAlive(seatNamed("eli-2"))).toBe(true);
-    expect(frameOf(world, seatNamed("eli-2"))).toContain("healthy replay");
+    expect(world.seats.isAlive(seatNamed("lab-1"))).toBe(true);
+    expect(world.seats.isAlive(seatNamed("lab-2"))).toBe(true);
+    expect(frameOf(world, seatNamed("lab-2"))).toContain("healthy replay");
     firstTerminal.emit(bytes("live after fallback"));
-    expect(frameOf(world, seatNamed("eli-1"))).toContain("live after fallback");
+    expect(frameOf(world, seatNamed("lab-1"))).toContain("live after fallback");
   });
 });
 
@@ -94,7 +94,7 @@ describe("seat adoption with a replay that cannot be restored", () => {
     });
     const firstHolding = makeHolding(holder, clock, logger);
     await firstHolding.takeOver();
-    const started = await firstHolding.launcher.spawn(specFor("eli-1"));
+    const started = await firstHolding.launcher.spawn(specFor("lab-1"));
     if (!started.ok) {
       throw new Error("spawn on memory holder failed");
     }
@@ -104,7 +104,7 @@ describe("seat adoption with a replay that cannot be restored", () => {
 
     const world = createSeatWorld({ holding: makeHolding(holder, clock, logger) });
     world.episodes.open({
-      seat: seatNamed("eli-1"),
+      seat: seatNamed("lab-1"),
       provider: "/usr/bin/claude",
       pid: started.value.pid,
       scope: undefined,
@@ -115,7 +115,7 @@ describe("seat adoption with a replay that cannot be restored", () => {
     world.engines.failNextCreate("the screen library returned no handle");
 
     await expect(world.seats.takeOver()).resolves.toBeDefined();
-    expect(world.seats.isAlive(seatNamed("eli-1"))).toBe(true);
-    expect(world.screens.sizeOf(seatNamed("eli-1"))).toEqual(RESIZED);
+    expect(world.seats.isAlive(seatNamed("lab-1"))).toBe(true);
+    expect(world.screens.sizeOf(seatNamed("lab-1"))).toEqual(RESIZED);
   });
 });

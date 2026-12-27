@@ -1,6 +1,6 @@
-import type { Capability, ClusterSpec } from "@seatd/workflow/capabilities";
-import type { Lifetime } from "./lifetime.types.ts";
-import type { Receipt, Request } from "./reactions.policy.ts";
+import type { Capability, ClusterSpec, EndpointCapability } from "@seatd/program/capabilities";
+import type { IsolateLive, Lifetime } from "./lifetime.types.ts";
+import type { Receipt, Request } from "./reactions.types.ts";
 import { digest } from "./values.policy.ts";
 
 const CAP_KEY_LENGTH = 32;
@@ -23,6 +23,22 @@ function deterministicUuidV4(parts: readonly string[]): string {
   const p4 = `8${hex.slice(UUID_P3_END, UUID_P4_END)}`;
   const p5 = hex.slice(UUID_P4_END, UUID_P5_END);
   return `${p1}-${p2}-${p3}-${p4}-${p5}`;
+}
+
+function isolateLiveOf(row: Lifetime, cap: EndpointCapability, profile: string): IsolateLive {
+  const launchKey = capLaunchKey(row.key, cap.id);
+  return {
+    kind: "isolate",
+    launchKey,
+    profile,
+    epoch: row.activeEpoch ?? 1,
+    binding: {
+      launch: launchKey,
+      realm: { run: row.run, id: cap.id, revision: 1 },
+      child: cap.id,
+      generation: 1,
+    },
+  };
 }
 
 interface ResolvedCapabilityAction {
@@ -105,27 +121,32 @@ function startupOrder(caps: readonly Capability[]): Capability[] {
   return ordered;
 }
 
-/** Reverse-dependency teardown order: explicit `cluster.drainOrder` first, then reverse startup order. */
+/** Explicit preference breaks ties only between independent members, even across nested clusters. */
 function teardownOrder(caps: readonly Capability[], clusters?: readonly ClusterSpec[]): Capability[] {
   const byId = new Map(caps.map((cap) => [cap.id, cap]));
-  const orderedIds: string[] = [];
-  const seen = new Set<string>();
-
+  const pending = new Set<Capability>();
   for (const cluster of clusters ?? []) {
     for (const id of cluster.drainOrder) {
-      if (byId.has(id) && !seen.has(id)) {
-        seen.add(id);
-        orderedIds.push(id);
+      const member = byId.get(id);
+      if (member !== undefined) {
+        pending.add(member);
       }
     }
   }
-  for (const cap of startupOrder(caps).toReversed()) {
-    if (!seen.has(cap.id)) {
-      seen.add(cap.id);
-      orderedIds.push(cap.id);
-    }
+  for (const member of startupOrder(caps).toReversed()) {
+    pending.add(member);
   }
-  return orderedIds.map((id) => byId.get(id)).filter((cap): cap is Capability => cap !== undefined);
+  const result: Capability[] = [];
+  while (pending.size > 0) {
+    const remaining = [...pending];
+    const next = remaining.find(({ id }) => !remaining.some((member) => member.dependsOn?.includes(id)));
+    if (next === undefined) {
+      throw new Error("Cyclic capability drain order");
+    }
+    pending.delete(next);
+    result.push(next);
+  }
+  return result;
 }
 
 function projectContractReceipt(row: Lifetime, request: Request, receipt: Receipt): Receipt {
@@ -159,6 +180,7 @@ export type { ResolvedCapabilityAction };
 export {
   capLaunchKey,
   deterministicUuidV4,
+  isolateLiveOf,
   projectContractReceipt,
   resolveCapabilityAction,
   startupOrder,

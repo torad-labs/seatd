@@ -70,7 +70,7 @@ function runThatLeavesEpisodesOpen(path: string): LeftOpen {
   const run = runs.start(EARLIER_NOW, DAEMON_PID);
   const episodes = createEpisodeRepositorySqlite({ database: first.database, daemonRun: () => run });
   const firstEpisode = episodes.open({
-    seat: seatNamed("eli-1"),
+    seat: seatNamed("lab-1"),
     label: "episode-1",
     provider: "/usr/bin/claude",
     pid: 111,
@@ -81,7 +81,7 @@ function runThatLeavesEpisodesOpen(path: string): LeftOpen {
   const journal = createJournalRepositorySqlite({ database: first.database, now: () => LATER_NOW });
   journal.append({ kind: "episode_labels_stamped", seat: undefined, episode: firstEpisode, body: {} });
   episodes.open({
-    seat: seatNamed("eli-2"),
+    seat: seatNamed("lab-2"),
     label: undefined,
     provider: "/usr/bin/claude",
     pid: 222,
@@ -143,7 +143,7 @@ describe("the SQLite database file, a run that never closed it", () => {
         .get();
       expect(mode?.mode.toLowerCase()).toBe("wal");
       const before = createJournalRepositorySqlite({ database: crashed.database, now: () => EARLIER_NOW });
-      const seat = seatNamed("eli-1");
+      const seat = seatNamed("lab-1");
       const minted = before.append({
         kind: "attach_token_minted",
         seat,
@@ -219,7 +219,7 @@ function writeClaimRows(path: string): void {
     daemonRun: () => daemonRun,
   });
   const episode = episodes.open({
-    seat: seatNamed("eli-1"),
+    seat: seatNamed("lab-1"),
     label: "ep-old",
     provider: "/usr/bin/claude",
     pid: 111,

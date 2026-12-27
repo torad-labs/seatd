@@ -34,7 +34,7 @@ function listedTerminal(id: number): HeldTerminal {
     id,
     pid: ORPHAN_PID,
     size: { cols: 80, rows: 24 },
-    tag: { seat: "eli-orphan" },
+    tag: { seat: "lab-orphan" },
     spawnedAt: 1,
     offset: 0,
     exit: undefined,
@@ -89,7 +89,7 @@ describe("a spawn whose answer straddles a reconnect", () => {
     const world = createWorld();
     const held = withHeldSpawnAnswers(world, [listedTerminal(ORPHAN_ID)]);
     await world.holding.takeOver();
-    const pending = world.holding.launcher.spawn(specFor("eli-1"));
+    const pending = world.holding.launcher.spawn(specFor("lab-1"));
     await settle();
     const [terminal] = world.holder.terminals;
     if (terminal === undefined) {
@@ -117,7 +117,7 @@ describe("a spawn whose answer straddles a reconnect", () => {
     const world = createWorld();
     const held = withHeldSpawnAnswers(world, [listedTerminal(1)]);
     await world.holding.takeOver();
-    const pending = world.holding.launcher.spawn(specFor("eli-1"));
+    const pending = world.holding.launcher.spawn(specFor("lab-1"));
     await settle();
     expect(world.holder.terminals.map((terminal) => terminal.id)).toEqual([1]);
 

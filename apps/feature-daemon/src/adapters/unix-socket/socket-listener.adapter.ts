@@ -128,6 +128,7 @@ function stopBound(bound: { stop(): void }): Promise<void> {
  * the listen, since an unsealed daemon socket is wider authority than the root folder promises.
  */
 interface UnixSocketListenerOptions {
+  readonly wrap?: ((wire: Bun.SocketHandler<undefined>) => Bun.SocketHandler<undefined>) | undefined;
   readonly inspect?: InspectPeer;
   seal?(socketPath: string): Result<void, ListenRefusal>;
 }
@@ -138,7 +139,8 @@ function bind(
 ): Result<RunningListener, ListenRefusal> {
   let bound: { stop(): void };
   try {
-    bound = Bun.listen({ unix: request.socketPath, socket: socketHandlers(request, options.inspect) });
+    const wire = socketHandlers(request, options.inspect);
+    bound = Bun.listen({ unix: request.socketPath, socket: options.wrap?.(wire) ?? wire });
   } catch (error) {
     return err({ reason: `cannot listen on ${request.socketPath}: ${readMessage(error)}` });
   }

@@ -240,3 +240,23 @@ test("surfaces refusals, disconnects, timeouts, and AbortSignal cancellations cl
     await server.stop();
   }
 });
+
+test("a retention gap is visible and prevents automatic acknowledgment past missing evidence", async () => {
+  let acknowledged = 0;
+  const server = startFakeWorkflowServer((request) => {
+    if (request.action === "ack") {
+      acknowledged = Number(request.through);
+    }
+    return { ok: true, reply: { gap: { from: 1, through: 2 }, through: 3, deltas: [{ seq: 3 }] } };
+  });
+  try {
+    const client = connectWorkflows(server.socketPath, { token: "tok" });
+    const pages = await Array.fromAsync(
+      client.streamDeltas({ id: "scope", subscriber: "audit", revision: 1 }, { shouldAck: true }),
+    );
+    expect(pages).toMatchObject([{ gaps: [{ from: 1, through: 2 }], through: 3 }]);
+    expect(acknowledged).toBe(0);
+  } finally {
+    await server.stop();
+  }
+});

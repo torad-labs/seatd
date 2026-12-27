@@ -99,7 +99,7 @@ ab-12    ──► AB-12       ──► no match   ──► reject
 <p>With the current package, Bash, Bun 1.4.5, <code>tr</code> and <code>grep</code>, run this from the repository root:</p>
 <pre><code class="language-sh">bash examples/workflows/dispatch.sh
 </code></pre>
-<p>No running service required. The <a href="#Dispatch">full example</a> includes the script for offline readers. The worker reports a rejection explicitly. If it vanishes before reporting, the right question is different: <strong>did the operation happen?</strong> <a href="#First-Run">Rehearse recovery</a> without repeating the work.</p>
+<p>No running service required. The <a href="#Dispatch">full example</a> includes the rehearsal script. The worker reports a rejection explicitly. If it vanishes before reporting, the right question is different: <strong>did the operation happen?</strong> <a href="#First-Run">Rehearse recovery</a> without repeating the work.</p>
 <h2 id="Home-2">How the pieces fit</h2>
 <table>
 <thead>
@@ -107,8 +107,8 @@ ab-12    ──► AB-12       ──► no match   ──► reject
 </thead>
 <tbody>
 <tr><td>Keep a process available</td><td>A named terminal or pipe seat</td><td>Process state, screen or stream</td></tr>
-<tr><td>Describe the decision</td><td>A program plus a caller-owned objective</td><td>Verified rules, action budget and proof</td></tr>
-<tr><td>Connect an existing executable</td><td>An adapter that translates requests and reports</td><td>Operation identity, typed result and application receipt</td></tr>
+<tr><td>Describe the decision</td><td>A program, optionally checked against a caller's objective</td><td>Verified rules, action budget and proof</td></tr>
+<tr><td>Connect an existing executable</td><td>A command and its standard I/O contract</td><td>Operation identity, typed result and application receipt</td></tr>
 <tr><td>Coordinate the work</td><td>A run in a private store</td><td>Journal, current state, pending obligations and disposition</td></tr>
 <tr><td>Split a job safely</td><td>Bounded items or child programs</td><td>Capacity, authority, deadlines and retirement</td></tr>
 </tbody>
@@ -133,121 +133,97 @@ ab-12    ──► AB-12       ──► no match   ──► reject
 <p>Download the <a href="https://raw.githubusercontent.com/torad-labs/seatd/main/docs/handbook.html">offline handbook</a> and open the file directly. Press <code>/</code> to search. The walkthrough illustrates decisions; only commands you run in your own shell execute programs. The repository wiki is the source for the handbook.</p>
 </article>
 <article id="Dispatch" data-group="Start here" data-title="Dispatch lab">
-<h1>Dispatch: run two programs and explain a rejection</h1>
-<p>A warehouse accepts a parcel ID only after two steps. Normalize the incoming label with <code>tr</code>, then validate the <strong>result</strong> with <code>grep</code>. The original input never goes straight to the validator. Seatd records the decision between the two programs, so you can tell which step ran, what it returned and why the shipment stopped.</p>
-<h2 id="Dispatch-1">Take the short path</h2>
-<p>From the repository root, with the current packaged <code>seatd</code> on PATH, Bun 1.4.5, Bash, <code>tr</code> and <code>grep</code>:</p>
-<pre><code class="language-sh">bash examples/workflows/dispatch.sh
-</code></pre>
-<p>No daemon, network, system service or running seat is needed. The script builds in a new private temporary directory and removes that directory on exit. If you're reading offline without a checkout, copy the complete script below instead.</p>
-<pre><code class="language-text">ab-123 → AB-123 → label.valid → success
-ab-12 → AB-12 → label.invalid → failure
-</code></pre>
-<p>One missing digit changes which controller runs. Both programs actually execute for each parcel. The script replays each recorded decision and checks the result before printing it.</p>
-<h2 id="Dispatch-2">Trace the handoff</h2>
-<pre><code class="language-text">Input     Seatd rule                 Local program
-ab-12  →  remember raw label
-          request normalize    ───→  tr a-z A-Z
-          label.prepared       ←───  AB-12
-          remember cleaned label
-          request validate     ───→  grep -E ...
-          label.invalid        ←───  exit 1 (no match)
-          stop: failure
-</code></pre>
-<p>The adapter maps an exit status of 1 to a business result. A missing executable or a <code>grep</code> error is different: the adapter stops rather than inventing a verdict. The lab intentionally cleans up even on error. Keep the store and application ledger for real work.</p>
-<h2 id="Dispatch-3">Complete script</h2>
-<p>The caller supplies the allowed effects, input types, outcomes, budget and final proof. The TypeScript builds a table of decisions; it does not invoke a shell. The Bun adapter passes data on stdin to fixed argument arrays. Only a newly returned <code>dispatch</code> can start an executable.</p>
+<h1>Dispatch: why did a label fail?</h1>
+<p>A printer uppercases the label. A scanner accepts two letters, a hyphen and three digits. Both <strong>AB-123</strong> and <strong>AB-12</strong> print, but only the first label can ship. The program must see a scanner result before it can succeed.</p>
+<p>Open <a href="https://github.com/torad-labs/seatd/blob/main/examples/programs/dispatch.ts">dispatch.ts</a>. Each command gets one JSON line on stdin. The printer uses <code>tr</code>, so it uppercases the key as well as the value. Its output port and the scanner input agree on <code>LABEL</code>. The rule requests validation only after that fact arrives. A printer failure takes a different path from a rejected label.</p>
+<h2 id="Dispatch-1">Rehearse without a daemon</h2>
+<p>Run <code>bash examples/workflows/dispatch.sh</code> from the checkout with the matching CLI, Bun, Bash, tr and grep. This is the complete script. It runs the two utilities locally to produce reports, then simulates and replays the program. It never opens a live root.</p>
 <pre><code class="language-sh">#!/usr/bin/env bash
 set -eu
 umask 077
 work=$(mktemp -d)
 trap 'rm -r -- &quot;$work&quot;' EXIT
-cd &quot;$work&quot;
 export LC_ALL=C
-cat &gt;dispatch.ts &lt;&lt;'TS'
-import { program, reduce, on } from &quot;@seatd/workflow/program&quot;;
-export default program({
-  name: &quot;dispatch&quot;,
-  initial: { raw: &quot;&quot;, cleaned: &quot;&quot; },
-  reducers: [
-    reduce({id:&quot;load&quot;, when:&quot;program.started&quot;}, {raw:&quot;subject&quot;}),
-    reduce({id:&quot;save&quot;, when:&quot;label.prepared&quot;}, {cleaned:&quot;text&quot;}),
-  ],
+seatd build examples/programs/dispatch.ts -o &quot;$work/dispatch.plan&quot; &gt;&quot;$work/build.json&quot;
+seatd check &quot;$work/dispatch.plan&quot; &gt;&quot;$work/check.json&quot;
+cd &quot;$work&quot;
+for input in ab-123 ab-12; do
+  printed=$(printf '{&quot;label&quot;:&quot;%s&quot;}\n' &quot;$input&quot; | tr a-z A-Z)
+  if printf '%s\n' &quot;$printed&quot; | grep -Exq '^\{&quot;LABEL&quot;:&quot;[A-Z]{2}-[0-9]{3}&quot;\}$'; then
+    verdict=label.valid
+  else
+    code=$?
+    [ &quot;$code&quot; -eq 1 ] || exit &quot;$code&quot;
+    verdict=label.invalid
+  fi
+  cat &gt;&quot;$input.json&quot; &lt;&lt;JSON
+{&quot;subject&quot;:&quot;$input&quot;,&quot;reports&quot;:[
+  {&quot;application&quot;:&quot;print-$input&quot;,&quot;outcome&quot;:&quot;label.prepared&quot;,&quot;fields&quot;:$printed},
+  {&quot;application&quot;:&quot;scan-$input&quot;,&quot;outcome&quot;:&quot;$verdict&quot;,&quot;fields&quot;:{}}
+]}
+JSON
+  seatd test dispatch.plan &quot;$input.json&quot; &gt;&quot;$input.history&quot;
+  seatd replay dispatch.plan &quot;$input.history&quot; &gt;&quot;$input.result&quot;
+  bun -e '
+    const [input, verdict] = Bun.argv.slice(1);
+    const { values, disposition } = await Bun.file(input + &quot;.result&quot;).json();
+    const expected = input === &quot;ab-123&quot; ? &quot;success&quot; : &quot;failure&quot;;
+    if (disposition !== expected || values.cleaned !== input.toUpperCase())
+      throw Error(&quot;Unexpected dispatch result for &quot; + input);
+    console.log([input, values.cleaned, verdict, disposition].join(&quot; → &quot;));
+  ' &quot;$input&quot; &quot;$verdict&quot;
+done
+</code></pre>
+<pre><code class="language-text">ab-123 → AB-123 → label.valid → success
+ab-12 → AB-12 → label.invalid → failure
+</code></pre>
+<p>A rehearsal supplies evidence instead of launching workers. To have Seatd run the commands itself, use the <a href="#Managed-Lab">managed lab</a>. If the scanner disappears without returning a result, neither outcome is justified. See <a href="#First-Run">recovery</a>.</p>
+<h2 id="Dispatch-2">Complete program</h2>
+<pre><code class="language-ts">import { cap, cluster, on, port, reduce, stop } from &quot;@seatd/program&quot;;
+
+// tr uppercases the entire JSON line, including the field name.
+const prepared = port&lt;{ LABEL: string }&gt;(&quot;label.prepared&quot;, { LABEL: &quot;string&quot; });
+const printer = cap.program(&quot;printer&quot;, {
+  cmd: [&quot;tr&quot;, &quot;a-z&quot;, &quot;A-Z&quot;],
+  io: &quot;stdio&quot;,
+  actions: {
+    normalize: {
+      input: { label: &quot;string&quot; },
+      outcomes: { &quot;label.prepared&quot;: prepared.schema, &quot;printer.failed&quot;: {} },
+    },
+  },
+});
+const scanner = cap.program(&quot;scanner&quot;, {
+  cmd: [&quot;grep&quot;, &quot;-Ex&quot;, '^\\{&quot;LABEL&quot;:&quot;[A-Z]{2}-[0-9]{3}&quot;\\}$'],
+  io: &quot;stdio&quot;,
+  actions: {
+    validate: {
+      input: { LABEL: &quot;string&quot; },
+      outcomes: { &quot;label.valid&quot;: {}, &quot;label.invalid&quot;: {} },
+    },
+  },
+});
+
+export default cluster(&quot;dispatch&quot;, {
+  seats: { printer, scanner },
+  clients: {},
+  wires: [[printer.ports[&quot;label.prepared&quot;], scanner.ports.validate]],
+  budget: { maxActions: 2, maxWallMs: 60_000 },
+  initial: { cleaned: &quot;&quot; },
   rules: [
-    on({id:&quot;prepare&quot;, when:&quot;program.started&quot;},
-       ({request}) =&gt; request(&quot;normalize&quot;, {label:&quot;raw&quot;})),
-    on({id:&quot;check&quot;, when:&quot;label.prepared&quot;},
-       ({request}) =&gt; request(&quot;validate&quot;, {label:&quot;cleaned&quot;})),
-    on({id:&quot;pass&quot;, when:&quot;label.valid&quot;}, ({stop}) =&gt; stop(&quot;success&quot;)),
-    on({id:&quot;reject&quot;, when:&quot;label.invalid&quot;}, ({stop}) =&gt; stop(&quot;failure&quot;)),
+    on({ when: &quot;program.started&quot;, requests: [printer.actions.normalize] }, start =&gt;
+      printer.actions.normalize({ label: start.subject }),
+    ),
+    reduce(prepared, (_, label) =&gt; ({ cleaned: label.LABEL })),
+    on({ when: prepared, requests: [scanner.actions.validate] }, label =&gt;
+      scanner.actions.validate({ LABEL: label.LABEL }),
+    ),
+    on({ when: &quot;printer.failed&quot;, stops: [&quot;failure&quot;] }, () =&gt; stop(&quot;failure&quot;)),
+    on({ when: &quot;label.valid&quot;, stops: [&quot;success&quot;] }, () =&gt; stop(&quot;success&quot;)),
+    on({ when: &quot;label.invalid&quot;, stops: [&quot;failure&quot;] }, () =&gt; stop(&quot;failure&quot;)),
   ],
 });
-TS
-cat &gt;spec.json &lt;&lt;'JSON'
-{
-  &quot;action&quot;:&quot;normalize&quot;, &quot;timeoutMs&quot;:60000,
-  &quot;contract&quot;:{
-    &quot;scope&quot;:&quot;depot&quot;, &quot;limit&quot;:2, &quot;proof&quot;:&quot;label.valid&quot;,
-    &quot;effects&quot;:{
-      &quot;normalize&quot;:{&quot;input&quot;:{&quot;label&quot;:&quot;string&quot;},
-                   &quot;outcomes&quot;:{&quot;label.prepared&quot;:{&quot;text&quot;:&quot;string&quot;}}},
-      &quot;validate&quot;:{&quot;input&quot;:{&quot;label&quot;:&quot;string&quot;},
-                  &quot;outcomes&quot;:{&quot;label.valid&quot;:{}, &quot;label.invalid&quot;:{}}}
-    }
-  }
-}
-JSON
-seatd workflow build dispatch.ts --spec spec.json -o dispatch.plan &gt;build.json
-seatd workflow check dispatch.plan --spec spec.json &gt;check.json
-cat &gt;driver.js &lt;&lt;'JS'
-import assert from &quot;node:assert/strict&quot;;
-function run(argv, input, allowed=[0]) {
-  const p = Bun.spawnSync(argv, {
-    stdin:new TextEncoder().encode(input), stdout:&quot;pipe&quot;, stderr:&quot;pipe&quot;,
-  });
-  if (!allowed.includes(p.exitCode)) throw Error(argv[0]+&quot;: &quot;+p.stderr.toString());
-  return p;
-}
-function wf(...args) {
-  const p = run([&quot;seatd&quot;,&quot;workflow&quot;,&quot;--program-root&quot;,process.cwd()+&quot;/store&quot;,...args], &quot;&quot;);
-  return JSON.parse(p.stdout.toString());
-}
-function apply(request) {
-  const {label} = JSON.parse(request.payload).arguments;
-  const application = crypto.randomUUID();
-  if (request.action === &quot;normalize&quot;) {
-    const text = run([&quot;tr&quot;,&quot;a-z&quot;,&quot;A-Z&quot;],label).stdout.toString();
-    return {request,application,outcome:&quot;label.prepared&quot;,fields:{text}};
-  }
-  assert.equal(request.action,&quot;validate&quot;);
-  const p = run([&quot;grep&quot;,&quot;-E&quot;,&quot;^[A-Z]{2}-[0-9]{3}$&quot;],label+&quot;\n&quot;,[0,1]);
-  const outcome = p.exitCode === 0 ? &quot;label.valid&quot; : &quot;label.invalid&quot;;
-  return {request,application,outcome,fields:{}};
-}
-for (const [id,input,expected] of [[&quot;first&quot;,&quot;ab-123&quot;,&quot;success&quot;],[&quot;second&quot;,&quot;ab-12&quot;,&quot;failure&quot;]]) {
-  let reply = wf(&quot;run&quot;,&quot;dispatch.plan&quot;,input,&quot;--spec&quot;,&quot;spec.json&quot;,&quot;--id&quot;,id);
-  let receipt;
-  for (const action of [&quot;normalize&quot;,&quot;validate&quot;]) {
-    assert.equal(reply.dispatch?.action,action);
-    receipt = apply(reply.dispatch);
-    const file = id+&quot;-&quot;+action+&quot;.json&quot;;
-    await Bun.write(file, JSON.stringify(receipt));
-    reply = wf(&quot;answer&quot;,id,file);
-  }
-  const {cut} = wf(&quot;show&quot;,id);
-  assert.equal(cut.disposition,expected);
-  assert.equal(wf(&quot;replay&quot;,id).disposition,expected);
-  console.log([input,cut.values.cleaned,receipt.outcome,cut.disposition].join(&quot; → &quot;));
-}
-JS
-bun driver.js
 </code></pre>
-<h2 id="Dispatch-4">Change one thing</h2>
-<p>In a copy, change <code>ab-12</code> to <code>xy-987</code> and its expectation to <code>success</code>. You should see <code>XY-987</code> and a second valid result. Leave the expectation unchanged to see the assertion catch a mismatch. The adapter is deliberately for the two single-line examples; a production label reader should reject embedded newlines before using a line-oriented matcher.</p>
-<h2 id="Dispatch-5">Where the guarantee ends</h2>
-<p>A shell pipeline is simpler if all you need is text transformation. Seatd earns its place when the next step depends on a verified outcome and a later operator needs to reconstruct the decision. A report carries the original request and application ID. A transport acknowledgement cannot replace it.</p>
-<p>The local driver owns process launch and the truth of each report. Its random IDs are not a durable deduplication mechanism. Before replacing a read-only check with a write, keep application evidence by run and operation at the destination. After interruption, look it up instead of resending. Try <a href="#First-Run">a lost reply</a> or let <a href="#Managed-Lab">a managed endpoint</a> own the execution.</p>
-<p><a href="#Home">Handbook</a> · <a href="#Programming">Learn the language</a> · <a href="#Operations">Inspect and recover</a></p>
 </article>
 <article id="Quickstart" data-group="Start here" data-title="Setup and terminals">
 <h1>Quickstart</h1>
@@ -263,9 +239,9 @@ bun driver.js
 <tr><td>Keep a shell or server running</td><td>A new installation of the daemon and holder</td><td>Continue below</td></tr>
 </tbody>
 </table>
-<p><strong>Already running Seatd?</strong> Skip installation. Use <a href="#Operations">Operations</a> to identify the coordinator mode. Do not replace an existing service or initialize a graph root to try a lab.</p>
+<p><strong>Already running Seatd?</strong> Skip installation. Use <a href="#Operations">Operations</a> to check the active root. Do not replace an existing service or reuse a live root to try a lab.</p>
 <h2 id="Quickstart-1">Terminal service path</h2>
-<p>The steps below install a new terminal service, not a program coordinator. For an existing installation use the deployment guide's upgrade procedure.</p>
+<p>The steps below install one daemon for programs and terminals. For an existing installation use the deployment guide's upgrade procedure.</p>
 <p>Build seatd, install it as a user service, run a program in a seat, attach to it, and stop it. About five minutes on
 a machine that already has Bun and Rust. Full details (release archives, pinned builds, every option) are in
 <a href="https://github.com/torad-labs/seatd/blob/main/docs/getting-started.md">Getting started</a> and
@@ -277,9 +253,9 @@ Xcode Command Line Tools (<code>xcode-select --install</code>).</p>
 bun install --frozen-lockfile --ignore-scripts
 bun run build
 </code></pre>
-<p><code>dist/</code> now holds nine programs, the screen library and the service files for your platform:</p>
+<p><code>dist/</code> now holds the executables, the screen library and the service files for your platform:</p>
 <pre><code>dist/
-  seatd-daemon  seatd-holder  seat  seatd  seatd-attach  seatd-send  seatd-pipe  seatd-web  seatd-workflows
+  seatd-daemon  seatd-holder  seat  seatd  seatd-attach  seatd-send  seatd-pipe  seatd-web
   libseatd_screen.so                       # .dylib on macOS
   seatd.service  seatd-holder.service ...  # Linux; ai.torad.*.plist on macOS
 </code></pre>
@@ -288,11 +264,11 @@ bun run build
 <pre><code class="language-sh">cd dist
 install -d ~/.local/lib/seatd ~/.local/bin
 install -m 0755 seatd ~/.local/lib/seatd/
-for bin in seatd-daemon seatd-holder seat seatd-attach seatd-send seatd-pipe seatd-web seatd-workflows; do
+for bin in seatd-daemon seatd-holder seat seatd-attach seatd-send seatd-pipe seatd-web; do
   ln -sf seatd &quot;$HOME/.local/lib/seatd/$bin&quot;
 done
 install -m 0644 libseatd_screen.* ~/.local/lib/seatd/
-for bin in seat seatd seatd-attach seatd-send seatd-pipe seatd-web seatd-workflows; do
+for bin in seat seatd seatd-attach seatd-send seatd-pipe seatd-web; do
   ln -sf &quot;$HOME/.local/lib/seatd/$bin&quot; &quot;$HOME/.local/bin/$bin&quot;
 done
 </code></pre>
@@ -386,7 +362,7 @@ seatd undeclare api-server   # optional: remove the saved declaration
 <article id="Programming" data-group="Write programs" data-title="Programming model">
 <h1>Orchestrating programs with Seatd</h1>
 <p><a href="#Home">Handbook home</a> · <a href="#Dispatch">Run two executables</a> · <a href="#Patterns">System design recipes</a></p>
-<p>A label arrives. A scanner checks it. Should the shipment proceed? Write the decision in TypeScript, give Seatd a separate contract for acceptable evidence, and let a worker do the scanning. The journal can explain the decision later without asking the worker to repeat it.</p>
+<p>A label arrives. A scanner checks it. Should the shipment proceed? Write the decision in TypeScript, declare what counts as evidence, and let a worker do the scanning. The journal can explain the decision later without asking the worker to repeat it.</p>
 <p><a href="#First-Run">Start with a local check</a> or <a href="#Managed-Lab">run the managed route lab</a>.</p>
 <h2 id="Programming-1">Follow one label</h2>
 <pre><code class="language-text">Caller            Seatd journal and rules            Scanner
@@ -404,12 +380,12 @@ seatd undeclare api-server   # optional: remove the saved declaration
 <li><a href="#First-Run">First run</a> — simulate a decision, run a checker, then lose a reply.</li>
 <li><a href="#Language">Language</a> — map event fields to state and state to requests. Branch on a measurement.</li>
 <li><a href="#Evidence">Evidence</a> — require independent inputs, evaluate findings and settle obligations.</li>
-<li><a href="#Managed-Lab">Managed lab</a> — launch a private service and coordinate two Unix utilities through a worker.</li>
+<li><a href="#Managed-Lab">Managed lab</a> — connect two Unix utilities and borrow a catalog.</li>
 <li><a href="#Concurrency">Concurrency</a> — set capacity, share a provider and withdraw one item.</li>
 <li><a href="#Delegation">Delegation</a> — pin a child objective and hand over a trigger.</li>
 <li><a href="#Observers">Observers and policy choices</a> — grant limited visibility or delegate a bounded choice.</li>
 <li><a href="#Portability">Portability</a> — compose declarations or confine a transform.</li>
-<li><a href="#Operations">Operations</a> — identify the writer, inspect a run, troubleshoot and recover.</li>
+<li><a href="#Operations">Operations</a> — locate the root, inspect a run, troubleshoot and recover.</li>
 </ul>
 <h2 id="Programming-3">Three things you can ship separately</h2>
 <table>
@@ -418,235 +394,94 @@ seatd undeclare api-server   # optional: remove the saved declaration
 </thead>
 <tbody>
 <tr><td>Source and optional modules</td><td>Author</td><td>Trusted build-time TypeScript constructs declarations. A callback returns data; it does not stay alive to handle events.</td></tr>
-<tr><td>JSON objective and compiled plan</td><td>Caller and verifier</td><td>The objective limits acceptable work. The plan names rules, inputs and bindings. Check them together, even if the plan came from a trusted build.</td></tr>
-<tr><td>Worker and adapter</td><td>Operator</td><td>The worker performs the effect. The adapter translates between Seatd frames and the worker's protocol. A portable plan doesn't install binaries or make native code safe.</td></tr>
+<tr><td>Compiled plan and optional independent objective</td><td>Caller and verifier</td><td>The objective limits acceptable work. The plan names rules, inputs and bindings. Check them together, even if the plan came from a trusted build.</td></tr>
+<tr><td>Executable and I/O contract</td><td>Operator</td><td>The worker performs the effect. Choose standard I/O, JSON lines, a terminal or an agent. A portable plan doesn't install binaries or make native code safe.</td></tr>
 </tbody>
 </table>
 <p>Changing the implementation of the scanner does not require a new branch in the workflow if its contract stays the same. Changing which outcomes count as proof does require a new verified plan. Keep old artifacts with their histories.</p>
 <h2 id="Programming-4">Reading the handbook</h2>
-<p>The first run and managed lab are complete, independent shell sessions. Other chapters use fragments and command patterns: substitute your own IDs, roots and files. External source links are optional. Download the <a href="https://raw.githubusercontent.com/torad-labs/seatd/main/docs/handbook.html">offline handbook</a> as an HTML file and open it in a browser for search and an interactive trace.</p>
+<p>Run the first example and managed lab from the matching source checkout. Other chapters use fragments and command patterns: substitute your own IDs, roots and files. The source links point to the files used in the labs. Download the <a href="https://raw.githubusercontent.com/torad-labs/seatd/main/docs/handbook.html">offline handbook</a> as an HTML file and open it in a browser for search and an interactive trace.</p>
 <hr />
 <p><a href="#First-Run">First run</a></p>
 </article>
 <article id="First-Run" data-group="Write programs" data-title="First run and recovery">
-<h1>First run: check a label</h1>
-<p>Accept a shipping label only if it starts with two uppercase letters and a dash followed by three digits. The workflow decides what to do with the verdict. A separate program reads the label and supplies it. Start with a recorded verdict, then replace it with a real check.</p>
-<p>Use a new Bash shell with the current Seatd package and Bun 1.4.5 on PATH. Keep the package together, including its workflow executable. No repository checkout, running daemon, service credentials or SDK install is needed. Use the same shell for every block. Each run gets a new ID; start over with a fresh folder to repeat the lab.</p>
-<h2 id="First-Run-1">Write the program and its contract</h2>
-<pre><code class="language-sh">set -eu
-umask 077
-work=$(mktemp -d)
-cd &quot;$work&quot;
-printf 'Working in %s\n' &quot;$work&quot;
-seatd workflow --help
-cat &gt;label.ts &lt;&lt;'TS'
-import { program, reduce, on } from &quot;@seatd/workflow/program&quot;;
-
-export default program({
-  name: &quot;labels&quot;,
-  initial: { code: &quot;&quot; },
-  reducers: [
-    reduce({ id: &quot;load&quot;, when: &quot;program.started&quot; }, { code: &quot;subject&quot; }),
-  ],
-  rules: [
-    on({ id: &quot;ask&quot;, when: &quot;program.started&quot; },
-       ({ request }) =&gt; request(&quot;scan&quot;, { label: &quot;code&quot; })),
-    on({ id: &quot;accept&quot;, when: &quot;label.valid&quot; }, ({ stop }) =&gt; stop(&quot;success&quot;)),
-    on({ id: &quot;reject&quot;, when: &quot;label.invalid&quot; }, ({ stop }) =&gt; stop(&quot;failure&quot;)),
-  ],
-});
-TS
-cat &gt;spec.json &lt;&lt;'JSON'
-{
-  &quot;action&quot;:&quot;scan&quot;, &quot;timeoutMs&quot;:120000,
-  &quot;contract&quot;:{
-    &quot;scope&quot;:&quot;shipping&quot;, &quot;limit&quot;:1, &quot;proof&quot;:&quot;label.valid&quot;,
-    &quot;effects&quot;:{&quot;scan&quot;:{
-      &quot;input&quot;:{&quot;label&quot;:&quot;string&quot;},
-      &quot;outcomes&quot;:{&quot;label.valid&quot;:{}, &quot;label.invalid&quot;:{}}
-    }}
-  }
-}
-JSON
-seatd workflow build label.ts --spec spec.json -o label.plan
-seatd workflow check label.plan --spec spec.json
+<h1>First run and recovery</h1>
+<p>From the checkout, put each rehearsal in a new directory. Build once to make the plan and its source map easy to compare. A normal launch does not require either file.</p>
+<pre><code class="language-sh">out=$(mktemp -d)
+seatd build examples/programs/dispatch.ts -o &quot;$out/labels.plan&quot; --map &quot;$out/map.json&quot;
+seatd check &quot;$out/labels.plan&quot;
+seatd test &quot;$out/labels.plan&quot; examples/programs/valid.json &gt;&quot;$out/history.json&quot;
+seatd replay &quot;$out/labels.plan&quot; &quot;$out/history.json&quot;
 </code></pre>
-<p>Look for <code>ok: true</code> in the JSON. The string <code>&quot;code&quot;</code> in the request is a <strong>state key</strong>, not the text to scan. The reducer fills it from the subject before the controller runs. The objective allows one request and names the only successful proof. Build runs trusted TypeScript; keep the JSON objective under the caller's control.</p>
-<h2 id="First-Run-2">Get the first result without a worker</h2>
-<pre><code class="language-sh">cat &gt;case.json &lt;&lt;'JSON'
-{&quot;subject&quot;:&quot;AB-123&quot;,&quot;reports&quot;:[
-  {&quot;application&quot;:&quot;scan1&quot;,&quot;outcome&quot;:&quot;label.valid&quot;,&quot;fields&quot;:{}}
-]}
-JSON
-seatd workflow test label.plan case.json --spec spec.json &gt;history.json
-seatd workflow replay label.plan history.json --spec spec.json &gt;decision.json
-bun -e 'const c=await Bun.file(&quot;decision.json&quot;).json(); console.log(c.phase,c.disposition,c.values.code)'
+<p>The final disposition should be <strong>success</strong>, with <code>cleaned</code> equal to <code>AB-123</code>. Repeat the last two commands with <code>invalid.json</code> and a new history file. You should see <strong>failure</strong> and <code>AB-12</code>. The difference is in the scanner report, not a different program.</p>
+<h2 id="First-Run-1">Replace the fixture with a running program</h2>
+<p>Use a <a href="#Managed-Lab">private daemon root</a> and a fresh ID. The source and compiled plan are alternative inputs; do not submit both for the same job.</p>
+<pre><code class="language-sh">seatd --root &quot;$ROOT&quot; run &quot;$out/labels.plan&quot; ab-123 --id shipment7
+seatd --root &quot;$ROOT&quot; inspect shipment7
+seatd --root &quot;$ROOT&quot; replay shipment7
 </code></pre>
-<p>Expected: <code>closed success AB-123</code>. Test supplies the report in order. Replay recomputes the decision from the history, not the fixture. This proves that a valid report takes the intended branch, not that the label was actually checked.</p>
-<h2 id="First-Run-3">Replace the fixture with an executable</h2>
-<p>The offline writer stores the request before handing it to the winning caller. This small adapter reads that caller's JSON response. It computes the verdict locally, gives this application a unique ID and returns the original request without reconstructing it.</p>
-<pre><code class="language-sh">cat &gt;scan.js &lt;&lt;'JS'
-const { dispatch: request } = await Bun.file(process.argv[2]).json();
-if (request?.action !== &quot;scan&quot;) throw Error(&quot;No new scan to perform&quot;);
-const { label } = JSON.parse(request.payload).arguments;
-const outcome = /^[A-Z]{2}-[0-9]{3}$/.test(label) ? &quot;label.valid&quot; : &quot;label.invalid&quot;;
-console.log(JSON.stringify({request, application:crypto.randomUUID(), outcome, fields:{}}));
-JS
-root=&quot;$work/store&quot;
-wf() { seatd workflow --program-root &quot;$root&quot; &quot;$@&quot;; }
-scan() {
-  wf run label.plan &quot;$2&quot; --spec spec.json --id &quot;$1&quot; &gt;&quot;$1.start&quot;
-  bun scan.js &quot;$1.start&quot; &gt;&quot;$1.receipt&quot;
-  wf answer &quot;$1&quot; &quot;$1.receipt&quot; &gt;&quot;$1.answer&quot;
-  wf show &quot;$1&quot; &gt;&quot;$1.show&quot;
-  bun -e 'const {cut}=await Bun.file(process.argv[1]).json();
-    console.log(cut.values.code,cut.phase,cut.disposition)' &quot;$1.show&quot;
-}
-scan good AB-123
-scan bad typo
-</code></pre>
-<p>Expected:</p>
-<pre><code class="language-text">AB-123 closed success
-typo closed failure
-</code></pre>
-<p>Both commands should complete normally. A business failure is a recorded decision, not a broken CLI. Compare <code>good.start</code> with <code>good.receipt</code> and <code>bad.receipt</code>. For an irreversible operation, also keep a durable record indexed by run and operation at the destination. A fresh UUID by itself cannot prevent a duplicate write.</p>
-<h2 id="First-Run-4">Lose the response, not the evidence</h2>
-<p>Imagine the adapter finished but the caller stopped before submitting its receipt. Recover using the saved evidence. Then simulate a different crash with no evidence at all.</p>
-<pre><code class="language-sh">wf run label.plan CD-456 --spec spec.json --id saved &gt;saved.start
-bun scan.js saved.start &gt;saved.receipt
-wf recover saved saved.receipt &gt;saved.result
-wf run label.plan EF-789 --spec spec.json --id lost &gt;lost.start
-wf recover lost &gt;lost.result
-for id in saved lost; do
-  wf replay &quot;$id&quot; &gt;&quot;$id.replay&quot;
-  bun -e 'console.log((await Bun.file(process.argv[1]).json()).disposition)' &quot;$id.replay&quot;
-done
-</code></pre>
-<p>Expect <code>success</code> then <code>uncertain</code>. The second claim could have reached the checker. Recording uncertainty is a deliberate resolution, not a status query. Use <code>show</code> first in real operations. Never feed an inspected request back into the adapter.</p>
-<p>When finished, remove only this disposable workspace:</p>
-<pre><code class="language-sh">cd /
-rm -r -- &quot;${work:?}&quot;
-</code></pre>
-<hr />
-<p><a href="#Programming">Overview</a> · <a href="#Language">Language</a></p>
+<p>Admission can return before the scanner finishes. Follow the operation from the printer receipt through the validation request. A successful process launch is not a scanner verdict.</p>
+<h2 id="First-Run-2">Lose the response, not the evidence</h2>
+<p>Suppose the connection closes after you send the request. Look up <strong>shipment7</strong>, not a new ID. If the journal contains the accepted result, use it. If the scanner accepted work but no result was recorded, ask its owner for the original operation and version. Reconcile that receipt before allowing any write to repeat. If the owner cannot prove the outcome, keep the uncertainty visible.</p>
+<p>Replay never calls the scanner. A missing fact remains missing. Preserve the matching plan, history and destination records together; a different plan cannot explain this run. See <a href="#Operations">Operations</a>.</p>
 </article>
 <article id="Language" data-group="Write programs" data-title="Language">
-<h1>Language</h1>
-<p>A <code>ProgramPlan</code> v2 program answers one question per event: <strong>what should happen next?</strong> A controller can request an effect, emit a synchronous internal event, pause on an awakeable deadline, attach a child program, evaluate guarded <code>match</code> branches, open a binary or multi-option policy choice, attach <code>onExit</code> cleanup finalizers, or stop with a typed disposition. An independent objective tells the verifier which actions, capabilities, monitors and scopes exist, what they can report, and what counts as proof. The program cannot grant itself success by inventing an event.</p>
-<p>Use a <strong>custom program</strong> for named outcomes, typed structured state, pure <code>expr</code> computations and branching. Use <strong>fixed checks</strong> when one action returns pass or fail, possibly with several Boolean findings. Both can wait for evidence before starting and require settlement duties before closing.</p>
+<h1>Write a program</h1>
+<p>Start with an event. Which operation may it request? What can come back? Which result justifies stopping? For a command without decisions, use <code>seatd run</code> directly.</p>
 <h2 id="Language-1">Source and objective</h2>
-<p>Suppose a shipment must have a readable label. A reader may report a measurement, ask for another reading, or report that the label is missing. The caller supplies this objective as data:</p>
-<pre><code class="language-json">{
-  &quot;action&quot;: &quot;readLabel&quot;,
-  &quot;timeoutMs&quot;: 30000,
-  &quot;contract&quot;: {
-    &quot;scope&quot;: &quot;shipping&quot;,
-    &quot;limit&quot;: 3,
-    &quot;effects&quot;: {
-      &quot;readLabel&quot;: {
-        &quot;input&quot;: { &quot;parcel&quot;: &quot;string&quot;, &quot;minimum&quot;: &quot;number&quot; },
-        &quot;outcomes&quot;: {
-          &quot;label.measured&quot;: { &quot;legible&quot;: &quot;boolean&quot;, &quot;score&quot;: &quot;number&quot; },
-          &quot;label.retry&quot;: {},
-          &quot;label.missing&quot;: {}
-        }
-      }
+<p>Save this as <code>read.ts</code>. The built-in stdio driver sends one JSON line to <code>cat</code>. Its exit status selects a declared outcome. The reducer saves the returned text; only the successful outcome permits success.</p>
+<pre><code class="language-ts">import { cap, on, program, reduce, stop } from &quot;@seatd/program&quot;;
+
+const reader = cap.program(&quot;reader&quot;, {
+  cmd: [&quot;cat&quot;],
+  io: &quot;stdio&quot;,
+  actions: {
+    read: {
+      input: { code: &quot;string&quot; },
+      outcomes: { Read: { stdout: &quot;string&quot; }, Failed: {} },
     },
-    &quot;proof&quot;: &quot;label.measured&quot;
-  }
-}
-</code></pre>
-<p>The program receives a subject such as <code>&quot;box-17&quot;</code>. Reducers can copy event fields directly or compute derived state with the pure <code>expr</code> AST from <code>@seatd/workflow/expr</code>, and controllers can branch on expressions with <code>match</code> or on a patched Boolean with <code>choose</code>:</p>
-<pre><code class="language-ts">import { expr } from &quot;@seatd/workflow/expr&quot;;
-import { on, program, reduce } from &quot;@seatd/workflow/program&quot;;
+  },
+});
 
 export default program({
-  name: &quot;labelQuality&quot;,
-  initial: { box: &quot;&quot;, threshold: 85, readable: false, lastScore: 0, passedThreshold: false },
-  reducers: [
-    reduce({ id: &quot;remember&quot;, when: &quot;program.started&quot; }, { box: &quot;subject&quot; }),
-    reduce(
-      { id: &quot;measure&quot;, when: &quot;label.measured&quot; },
-      { readable: &quot;legible&quot;, lastScore: &quot;score&quot; },
-      {
-        compute: {
-          passedThreshold: expr.and(
-            expr.event(&quot;legible&quot;),
-            expr.gte(expr.event(&quot;score&quot;), expr.state(&quot;threshold&quot;)),
-          ),
-        },
-      },
-    ),
-  ],
+  name: &quot;reading&quot;,
+  caps: [reader],
+  initial: { last: &quot;&quot; },
+  limit: 1,
+  timeoutMs: 30_000,
   rules: [
-    on({ id: &quot;first&quot;, when: &quot;program.started&quot; }, ({ request }) =&gt;
-      request(&quot;readLabel&quot;, { parcel: &quot;box&quot;, minimum: &quot;threshold&quot; }),
+    on({ when: &quot;program.started&quot;, requests: [reader.actions.read] }, start =&gt;
+      reader.actions.read({ code: start.subject }),
     ),
-    on({ id: &quot;again&quot;, when: &quot;label.retry&quot; }, ({ request }) =&gt;
-      request(&quot;readLabel&quot;, { parcel: &quot;box&quot;, minimum: &quot;threshold&quot; }),
-    ),
-    on({ id: &quot;judge&quot;, when: &quot;label.measured&quot; }, ({ match, stop }) =&gt;
-      match([
-        { guard: expr.state(&quot;passedThreshold&quot;), intent: stop(&quot;success&quot;) },
-        { intent: stop(&quot;failure&quot;) },
-      ]),
-    ),
-    on({ id: &quot;missing&quot;, when: &quot;label.missing&quot; }, ({ stop }) =&gt;
-      stop(&quot;failure&quot;),
-    ),
+    reduce(&quot;Read&quot;, (_, result) =&gt; ({ last: result.stdout })),
+    on({ when: &quot;Read&quot;, stops: [&quot;success&quot;] }, () =&gt; stop(&quot;success&quot;)),
+    on({ when: &quot;Failed&quot;, stops: [&quot;failure&quot;] }, () =&gt; stop(&quot;failure&quot;)),
   ],
 });
 </code></pre>
-<p>The first request has arguments <code>{ &quot;parcel&quot;: &quot;box-17&quot;, &quot;minimum&quot;: 85 }</code>. One <code>label.retry</code> spends a second request, with the same arguments but a different operation identity. A measurement of <code>{ &quot;legible&quot;: false, &quot;score&quot;: 63 }</code> then ends in failure. The proof event <strong>permits</strong> success; it does not force the program to take it.</p>
-<h2 id="Language-2">SDK entry points</h2>
-<p>Import the core constructors and authoring types from <code>@seatd/workflow/program</code>, expression builders from <code>@seatd/workflow/expr</code>, capability and scope builders from <code>@seatd/workflow/capabilities</code>, and cluster composition from <code>@seatd/workflow/cluster</code>. The records and arrays are read-only inputs.</p>
-<table>
-<thead>
-<tr><th>Expression</th><th>Module / Source</th><th>Meaning</th></tr>
-</thead>
-<tbody>
-<tr><td><code>program(source: Source)</code></td><td><code>@seatd/workflow/program</code></td><td>Declare the program, usually the default export.</td></tr>
-<tr><td><code>spec(contract: Contract)</code></td><td><code>@seatd/workflow/program</code></td><td>Type a contract literal (not a whole objective).</td></tr>
-<tr><td><code>spec(name, definition)</code></td><td><code>@seatd/workflow/program</code></td><td>Declare a stateful <code>hot</code>/<code>cold</code> <code>SpecMonitor</code>.</td></tr>
-<tr><td><code>reduce({ id, when }, patch, { compute? })</code></td><td><code>@seatd/workflow/program</code></td><td>Copy event fields into state and optionally evaluate pure <code>expr</code> computations.</td></tr>
-<tr><td><code>on({ id, when }, handler)</code></td><td><code>@seatd/workflow/program</code></td><td>Build a controller intent for an event.</td></tr>
-<tr><td><code>expr.*</code></td><td><code>@seatd/workflow/expr</code></td><td>Pure AST builders (<code>lit</code>, <code>state</code>, <code>event</code>, <code>var</code>, <code>get</code>, <code>len</code>, <code>add</code>/<code>sub</code>/<code>mul</code>, <code>eq</code>/<code>neq</code>/<code>gt</code>/<code>gte</code>/<code>lt</code>/<code>lte</code>, <code>and</code>/<code>or</code>/<code>not</code>, <code>if</code>, <code>concat</code>, <code>append</code>, <code>includes</code>, <code>every</code>/<code>some</code>, <code>object</code>, <code>array</code>).</td></tr>
-<tr><td><code>cap.endpoint</code> / <code>cap.service</code> / <code>cap.stream</code></td><td><code>@seatd/workflow/capabilities</code></td><td>Declare managed endpoint, concurrent service, or daemon stream capabilities.</td></tr>
-<tr><td><code>scope.keyed(id, config)</code></td><td><code>@seatd/workflow/capabilities</code></td><td>Declare a keyed scope (<code>replace-by-key</code> or <code>reject-duplicate</code>).</td></tr>
-<tr><td><code>cluster(name, options)</code></td><td><code>@seatd/workflow/cluster</code></td><td>Compose capabilities, wires, budget, fragments and reverse-dependency drain order.</td></tr>
-</tbody>
-</table>
-<h3 id="Language-3">Handler constructors</h3>
-<p>The <code>on</code> handler runs at build time. It receives a <code>Handles</code> object of data constructors, not a live state object, event, clock or dispatcher. Every branch is constructed and verified at build time; only the selected intent takes effect at runtime.</p>
-<table>
-<thead>
-<tr><th>Constructor</th><th>Result</th><th>Meaning</th></tr>
-</thead>
-<tbody>
-<tr><td><code>request(action, reads, options?)</code></td><td><code>RequestIntent</code></td><td>Bind action inputs from state keys and optional <code>payload</code> expressions, <code>cap</code>, and <code>onExit</code> finalizers.</td></tr>
-<tr><td><code>emit(port, options?)</code></td><td><code>EmitIntent</code></td><td>Emit an internal synchronous event declared in <code>contract.emits</code> (acyclic, verified at build time).</td></tr>
-<tr><td><code>stop(disposition, evidence?)</code></td><td><code>StopIntent</code></td><td>Close with <code>&quot;success&quot;</code>, <code>&quot;failure&quot;</code>, <code>&quot;exhausted&quot;</code>, or <code>&quot;graduated&quot;</code>, plus optional <code>evidence</code> expression.</td></tr>
-<tr><td><code>awakeable(port, { deadlineMs, onExpire, onExit? })</code></td><td><code>AwakeableIntent</code></td><td>Pause until an external wake arrives on <code>contract.awakeables[port]</code> or <code>deadlineMs</code> elapses.</td></tr>
-<tr><td><code>attach(port, reads?, options?)</code></td><td><code>AttachIntent</code></td><td>Trigger a child program at a declared extension port.</td></tr>
-<tr><td><code>choose(field, { yes, no })</code></td><td><code>BinaryChoice</code></td><td>Select one of two <code>Exit</code> values using a Boolean field (or delegate it via <code>policy</code>).</td></tr>
-<tr><td><code>chooseMenu(port, { context, options, defaultOption? })</code></td><td><code>MenuChoice</code></td><td>Open a named multi-option menu for a policy role with explicit visible <code>context</code> keys.</td></tr>
-<tr><td><code>match(branches)</code></td><td><code>MatchIntent</code></td><td>Evaluate ordered <code>{ guard?, intent }</code> branches using pure <code>expr</code> predicates.</td></tr>
-<tr><td><code>onExit(action, { cap?, reads?, payload? })</code></td><td><code>CleanupIntent</code></td><td>Build a cleanup finalizer passed in <code>options.onExit</code> on non-stop exits.</td></tr>
-</tbody>
-</table>
-<p>For library use, pass the source and the separately supplied objective to <code>@seatd/workflow/reactions</code>:</p>
-<pre><code class="language-ts">import type { CheckObjective, ProgramPlan, Source } from &quot;@seatd/workflow/program&quot;;
-import { compileProgram, verifyReactions } from &quot;@seatd/workflow/reactions&quot;;
-
-function prepare(source: Source, objective: CheckObjective): ProgramPlan {
-  return compileProgram(source, objective);
-}
-
-function admitData(candidate: unknown, objective: CheckObjective): ProgramPlan {
-  return verifyReactions(candidate, objective);
-}
+<pre><code class="language-sh">seatd check read.ts
+seatd run read.ts P42 --id shelf1
+seatd inspect shelf1
+seatd replay shelf1
 </code></pre>
-<p><code>program</code> and <code>spec</code> preserve their arguments. Compilation checks the declarations and produces a unified <code>version: 2</code> <code>ProgramPlan</code> (<code>ReactionPlan</code> is a type alias for <code>ProgramPlan</code>). Verification rebuilds the plan using the caller's objective and compares the serialized result. Keep the original plan intact; editing an index or reordering serialized properties can invalidate it. Do not use an untrusted plan's own objective as the authority for admitting it.</p>
+<p>For an offline rehearsal, save <code>{&quot;subject&quot;:&quot;P42&quot;,&quot;reports&quot;:[{&quot;application&quot;:&quot;r1&quot;,&quot;outcome&quot;:&quot;Read&quot;,&quot;fields&quot;:{&quot;stdout&quot;:&quot;sample&quot;}}]}</code> as <code>case.json</code>.</p>
+<pre><code class="language-sh">seatd build read.ts -o read.plan --map read.map.json
+seatd test read.plan case.json &gt;history.json
+seatd replay read.plan history.json
+</code></pre>
+<p>Build, check and test accept trusted source; use a compiled plan to work with data alone. The compiler lowers the arrows into a version 2 plan. A handler returns a proposal, not a promise or a process. It may read its event and declared state, not the clock, network or filesystem. Keep those operations inside executables.</p>
+<h2 id="Language-2">Who decides what counts?</h2>
+<p>For a trusted launch the compiler can derive the objective. An independent caller can instead supply <code>seatd check read.ts --objective caller.json</code> and <code>seatd run read.ts P42 --objective caller.json</code>. That file pins allowed actions, outcomes, budget, capabilities and proof. A child's declaration does not grant it access to the parent's resources. Retain the original plan and objective for replay.</p>
+<p>Use <code>buildProgram(path, objective?)</code> from <code>@seatd/program/compiler</code> for TypeScript. The data APIs <code>compileProgram(source, objective?)</code> and <code>verifyReactions(plan, objective)</code> live in <code>@seatd/program/reactions</code>. Never dynamically import a handler module to execute a reaction yourself.</p>
+<h2 id="Language-3">SDK entry points</h2>
+<p>Import <code>program</code>, <code>on</code>, <code>reduce</code>, <code>port</code>, <code>stop</code>, <code>emit</code>, <code>cap</code>, <code>cluster</code> and <code>spec</code> from <code>@seatd/program</code>. Use <code>port&lt;T&gt;(name, schema)</code> for typed event data. An action's qualified name joins its capability and operation, for example <code>reader.read</code>.</p>
+<ul>
+<li><code>reduce(event, (state, data) =&gt; patch)</code> computes the next state before the controller reads it.</li>
+<li><code>on({ when, reads, requests, stops }, (data, ctx) =&gt; intent)</code> declares the state keys and exits a handler can use. Access a declared key as <code>ctx.state.key</code>. Return an action, an event or a terminal decision. Declare emitted ports in <code>emits</code>.</li>
+<li>Use <code>cluster</code> to combine owned seats, borrowed clients and typed wires under one action and wall-time budget. The <a href="https://github.com/torad-labs/seatd/blob/main/examples/programs/dispatch.ts">dispatch program</a> passes a printer result to a scanner.</li>
+<li>An autonomous program needs a bounded way forward. For human input, use an attended program with a named policy and <a href="#Observers">menu</a>. For a shared provider, see the <a href="#Managed-Lab">service lab</a>.</li>
+</ul>
+<p>The following tables describe the data that the compiler produces, not another language to learn.</p>
 <h2 id="Language-4">Data types and structured schemas</h2>
 <table>
 <thead>
@@ -677,6 +512,7 @@ function admitData(candidate: unknown, objective: CheckObjective): ProgramPlan {
 <tr><th>Field</th><th>Type</th><th>Constraint</th></tr>
 </thead>
 <tbody>
+<tr><td><code>mode</code></td><td><code>autonomous</code>, <code>attended</code> or <code>service</code></td><td>Defaults to autonomous.</td></tr>
 <tr><td><code>action</code></td><td><code>string</code></td><td>Required. The start rule must request this exact action (or reach it directly).</td></tr>
 <tr><td><code>timeoutMs</code></td><td><code>number</code></td><td>Required positive safe integer. The absolute deadline must also be a safe integer.</td></tr>
 <tr><td><code>contract</code></td><td><code>Contract</code></td><td>Required by <code>compileProgram</code>, absent for <code>compileReactions</code>.</td></tr>
@@ -700,7 +536,7 @@ function admitData(candidate: unknown, objective: CheckObjective): ProgramPlan {
 <p>Declare each state key once in <code>initial</code>; its value fixes its type. A binary <code>choose</code> reads a Boolean patched or computed on this event; use <code>match</code> with <code>expr.state(...)</code> when branching on retained or computed values.</p>
 <h2 id="Language-8">Coverage and bounds</h2>
 <ul>
-<li><code>scope</code> identifies the subscription group. <code>proof</code> names an actual effect outcome, never <code>program.started</code>. Custom outcomes cannot start with <code>check.</code> or duplicate any other outcome, even on a different action.</li>
+<li><code>scope</code> identifies the subscription group. <code>proof</code> names an actual effect outcome, never <code>program.started</code>. Custom outcomes cannot start with <code>check.</code>. Non-proof outcomes can be shared across actions only with the same schema.</li>
 <li>Each effect needs at least one outcome. Provide one controller and at most one reducer per event, including start. Controller and reducer IDs share a uniqueness constraint; duty IDs must not collide with them.</li>
 <li>Each program record (including state, shape, effects, outcomes, patch and reads) has at most 64 keys. Expressions are bounded to depth 32, nested values to depth 8, and arrays to 256 elements.</li>
 <li>Synchronous <code>emit</code> graphs are checked for acyclicity at build time (<code>EMIT_CYCLE</code> is rejected).</li>
@@ -709,8 +545,8 @@ function admitData(candidate: unknown, objective: CheckObjective): ProgramPlan {
 </ul>
 <h2 id="Language-9">Fixed check subscriptions</h2>
 <p>If the caller needs a check rather than custom events, omit <code>contract</code>. Supply plain <code>Subscription</code> objects with exactly <code>id</code>, <code>when</code> and <code>intent</code>. Notice the wrapper <code>{ objective }</code> in this compiler's third argument.</p>
-<pre><code class="language-ts">import type { CheckObjective, Subscription } from &quot;@seatd/workflow/program&quot;;
-import { compileReactions } from &quot;@seatd/workflow/reactions&quot;;
+<pre><code class="language-ts">import type { CheckObjective, Subscription } from &quot;@seatd/program&quot;;
+import { compileReactions } from &quot;@seatd/program/reactions&quot;;
 
 const objective: CheckObjective = { action: &quot;inspect&quot;, timeoutMs: 30000 };
 const rules: Subscription[] = [
@@ -881,275 +717,42 @@ const plan = compileReactions(&quot;inspection&quot;, rules, { objective });
 <p><a href="#Language">Language</a> · <a href="#Programming">Overview</a> · <a href="#Managed-Lab">Managed lab</a></p>
 </article>
 <article id="Managed-Lab" data-group="Write programs" data-title="Managed lab">
-<h1>Managed lab: count distinct destinations</h1>
-<p>A delivery manifest lists four stops, but one occurs twice. Have a managed worker run <code>sort -u</code> to prepare the route. Then have the coordinator send a <strong>second request</strong> to the same worker: use <code>wc -l</code> on that exact route and confirm the count. You should see three destinations and two correlated receipts. Replay will recover the answer without running either utility again.</p>
-<h2 id="Managed-Lab-1">What you need</h2>
-<p>Use a fresh Bash session in your own Linux login, <strong>outside a seat</strong>, with a working systemd user manager, <code>XDG_RUNTIME_DIR</code> set, and writable <code>/tmp</code>. Run the shell blocks in order in that same session. The shell exits on error, so don't use a shell with other jobs.</p>
-<ul>
-<li>Put the current packaged <code>seatd</code> on PATH. Keep its matching <code>seatd-pipe</code> and <code>libseatd_screen.so</code> beside the real binary. The package must support <code>seatd workflows</code> and managed endpoints. Use the Linux build for your architecture with libstdc++ and glibc 2.39+ on x86_64 or 2.41+ on aarch64.</li>
-<li>Have Bun 1.4.5 on PATH for the worker, adapter and example scripts. The workflow builder supplies the SDK import. No checkout, package install or network access is needed.</li>
-<li>Use GNU coreutils (including <code>realpath</code>, <code>mktemp</code>, <code>sort</code> and <code>wc</code>), <code>cmp</code> from diffutils, <code>systemd-run</code>, <code>systemctl</code> and util-linux <code>flock</code> in the usual system directories.</li>
-</ul>
-<h2 id="Managed-Lab-2">Create a private workspace</h2>
-<p>The services run as shell children, not installed units. Give them an empty home, a separate root for sockets and state, and a minimal environment. Retain the user runtime directory so the daemon can create its transient scope. This separates service state; it is not a sandbox for untrusted code.</p>
-<pre><code class="language-sh">set -euo pipefail
-umask 077
-: &quot;${XDG_RUNTIME_DIR:?Use a systemd user login}&quot;
-cli=$(realpath &quot;$(type -P seatd)&quot;)
-&quot;$(dirname &quot;$cli&quot;)/seatd-pipe&quot; --help 2&gt;&amp;1 | grep -F -- &quot;[--scoped]&quot; &gt;/dev/null || { echo &quot;Use a matching scoped seatd-pipe&quot; &gt;&amp;2; exit 1; }
-bun=$(realpath &quot;$(type -P bun)&quot;)
-lab=$(mktemp -d /tmp/route.XXXXXXXX)
-root=$lab/state
-holder= daemon= coordinator=
-cleanup() {
-  local pid
-  for pid in &quot;$coordinator&quot; &quot;$daemon&quot; &quot;$holder&quot;; do
-    if [[ -n $pid ]]; then
-      kill -TERM &quot;$pid&quot; 2&gt;/dev/null || :
-      wait &quot;$pid&quot; 2&gt;/dev/null || :
-    fi
-  done
-}
-trap cleanup EXIT
-trap 'exit 130' INT TERM
-mkdir &quot;$lab/home&quot; &quot;$lab/work&quot; &quot;$root&quot;
-cd &quot;$lab/work&quot;
-printf 'Lab: %s\n' &quot;$lab&quot;
-private=(env -i HOME=&quot;$lab/home&quot; PATH=/usr/bin:/bin LC_ALL=C
-  XDG_RUNTIME_DIR=&quot;$XDG_RUNTIME_DIR&quot; SEATD_ROOT=&quot;$root&quot;)
-sd() { &quot;${private[@]}&quot; &quot;$cli&quot; &quot;$@&quot;; }
-js() { &quot;${private[@]}&quot; &quot;$bun&quot; &quot;$@&quot;; }
+<h1>Run commands, services and attended programs</h1>
+<p>Use a scratch root with the matching daemon, CLI, pipe launcher and screen library. The label program uses <code>tr</code> and <code>grep</code>; the catalog uses Bun. Use a separate shell for this lab, not a seat with inherited authority. Choose a short root path for Unix sockets.</p>
+<h2 id="Managed-Lab-1">Start one private daemon</h2>
+<p>From the checkout, open a shell in <code>examples/programs</code>. Use the installed multi-call executable. The following runs in the foreground. Copy the printed root to a second shell in the same directory.</p>
+<pre><code class="language-sh">umask 077
+ROOT=$(mktemp -d /tmp/labels.XXXXXXXX)
+printf 'ROOT=%s\n' &quot;$ROOT&quot;
+SEATD_ROOT=&quot;$ROOT&quot; SEATD_TERMINAL_HOLDER=off SEATD_MANAGED_LAUNCHER=&quot;$(command -v seatd-pipe)&quot; seatd daemon
 </code></pre>
-<h2 id="Managed-Lab-3">Describe the two operations</h2>
-<p>The first request reads the subject from program state. Its result supplies a display string and the proof needed to propose success. The separate <code>audit</code> duty must still pass before the run can close successfully. It does not spend another ordinary request from the limit of one.</p>
-<pre><code class="language-sh">cat &gt;route.ts &lt;&lt;'TS'
-import { on, program, reduce } from &quot;@seatd/workflow/program&quot;;
-
-export default program({
-  name: &quot;route&quot;,
-  initial: { manifest: &quot;&quot;, stops: &quot;&quot; },
-  reducers: [
-    reduce({ id: &quot;load&quot;, when: &quot;program.started&quot; }, { manifest: &quot;subject&quot; }),
-    reduce({ id: &quot;save&quot;, when: &quot;route.ready&quot; }, { stops: &quot;stops&quot; }),
-  ],
-  rules: [
-    on({ id: &quot;prepare&quot;, when: &quot;program.started&quot; },
-       ({ request }) =&gt; request(&quot;arrange&quot;, { list: &quot;manifest&quot; })),
-    on({ id: &quot;finish&quot;, when: &quot;route.ready&quot; }, ({ stop }) =&gt; stop(&quot;success&quot;)),
-  ],
-});
-TS
-
-cat &gt;objective.js &lt;&lt;'JS'
-const cwd = process.cwd();
-const argv = file =&gt; [process.execPath, cwd + &quot;/&quot; + file];
-const objective = {
-  action: &quot;arrange&quot;, timeoutMs: 60000,
-  contract: {
-    scope: &quot;delivery&quot;, proof: &quot;route.ready&quot;, limit: 1,
-    effects: {
-      arrange: { input: { list: &quot;string&quot; },
-                 outcomes: { &quot;route.ready&quot;: { stops: &quot;string&quot; } } },
-    },
-  },
-  duties: [{ id: &quot;audit&quot;, action: &quot;count&quot;, after: [] }],
-  endpoint: {
-    template: {
-      id: &quot;route&quot;, workspace: &quot;shared&quot;, cwd, argv: argv(&quot;worker.js&quot;),
-      adapter: JSON.stringify({ kind: &quot;executable&quot;, argv: argv(&quot;adapter.js&quot;) }),
-    },
-    catalog: { adapter: &quot;route&quot;, revision: &quot;1&quot; },
-    actions: [&quot;arrange&quot;, &quot;count&quot;], cleanupMs: 10000,
-  },
-};
-await Bun.write(&quot;route.json&quot;, JSON.stringify(objective, null, 2));
-JS
-js objective.js
+<p>The disposable lab disables PTY retention; leave normal installations alone. In the second shell set <code>ROOT</code> to the printed path. Keep the root explicit on every live command.</p>
+<pre><code class="language-sh">seatd --root &quot;$ROOT&quot; doctor
+seatd --root &quot;$ROOT&quot; run dispatch.ts ab-123 --id first
+seatd --root &quot;$ROOT&quot; run dispatch.ts ab-12 --id second
+seatd --root &quot;$ROOT&quot; inspect first
+seatd --root &quot;$ROOT&quot; inspect second
 </code></pre>
-<p>The generator embeds absolute paths without interpolating shell strings into JSON. The adapter descriptor is itself a JSON string. The shared workspace here is just the private <code>work</code> directory.</p>
-<h2 id="Managed-Lab-4">Translate actions and facts</h2>
-<p>The adapter writes its catalog first. For each action it checks the delivery ID against the run and logical operation, then forwards the envelope unchanged as one line. Output chunks may split a line or contain several. Only a complete worker reply becomes an <code>application</code> fact; accepting an input frame alone proves nothing about the result.</p>
-<pre><code class="language-sh">cat &gt;adapter.js &lt;&lt;'JS'
-const schema = key =&gt; ({
-  type: &quot;object&quot;, required: [&quot;id&quot;, key],
-  properties: { id: { type: &quot;string&quot; }, [key]: { type: &quot;object&quot; } },
-});
-const send = value =&gt; Bun.stdout.write(JSON.stringify(value) + &quot;\n&quot;);
-await send({
-  adapter: &quot;route&quot;, revision: &quot;1&quot;, interfaces: [&quot;example/route@1&quot;],
-  evidenceKinds: [&quot;protocol&quot;],
-  actions: { arrange: schema(&quot;request&quot;), count: schema(&quot;request&quot;) },
-  facts: { application: schema(&quot;receipt&quot;) },
-});
-
-let tail = &quot;&quot;;
-for await (const line of console) {
-  const frame = JSON.parse(line);
-  const { sequence, generation } = frame;
-  const input = [], facts = [];
-  if (frame.kind === &quot;action&quot;) {
-    const { id, name, payload } = frame.action;
-    const { run, operation, action } = payload.request;
-    const key = Bun.CryptoHasher.hash(&quot;sha256&quot;, JSON.stringify([run, operation]), &quot;hex&quot;);
-    if (id !== key || payload.id !== id || name !== action)
-      throw Error(&quot;Wrong delivery identity&quot;);
-    input.push(JSON.stringify(payload) + &quot;\n&quot;);
-  }
-  if (frame.kind === &quot;output&quot;) {
-    const lines = (tail + frame.chunk).split(&quot;\n&quot;);
-    tail = lines.pop();
-    for (const result of lines) {
-      facts.push({
-        id: &quot;reply-&quot; + sequence + &quot;-&quot; + facts.length,
-        generation, revision: &quot;1&quot;, parents: [], evidence: &quot;protocol&quot;,
-        name: &quot;application&quot;, payload: JSON.parse(result),
-      });
-    }
-  }
-  await send({ sequence, input, facts, outcome: &quot;accepted&quot; });
-}
-JS
+<p>The first run should reach success, the second failure. If either is waiting, check which command owns the outstanding operation. Compare <a href="#Dispatch">the offline reports</a> with what the executable produced.</p>
+<h2 id="Managed-Lab-2">Borrow a catalog</h2>
+<pre><code class="language-sh">seatd --root &quot;$ROOT&quot; run service.ts AB-123 --id aisle1
+seatd --root &quot;$ROOT&quot; run service.ts ZZ-999 --id aisle2
+seatd --root &quot;$ROOT&quot; inspect aisle1
+seatd --root &quot;$ROOT&quot; inspect aisle2
 </code></pre>
-<h2 id="Managed-Lab-5">Run real utilities in the worker</h2>
-<p>Keep the sorted bytes, including the final newline, in worker memory. The second request must reference the first receipt's application ID. Count the saved lines and compare with an independent count of distinct input labels. Only the two fixed argument lists run; the manifest goes to standard input, never a shell.</p>
-<pre><code class="language-sh">cat &gt;worker.js &lt;&lt;'JS'
-import { appendFileSync } from &quot;node:fs&quot;;
-
-function filter(cmd, text) {
-  const child = Bun.spawnSync(cmd, {
-    stdin: new TextEncoder().encode(text), stdout: &quot;pipe&quot;, stderr: &quot;pipe&quot;,
-    env: { LC_ALL: &quot;C&quot; },
-  });
-  if (!child.success) throw Error(child.stderr.toString());
-  return child.stdout.toString();
-}
-
-let saved;
-for await (const line of console) {
-  const { id, request } = JSON.parse(line);
-  const body = JSON.parse(request.payload);
-  const application = crypto.randomUUID();
-  let receipt, cmd, output;
-  if (request.action === &quot;arrange&quot;) {
-    const labels = body.arguments.list.split(&quot;,&quot;);
-    cmd = [&quot;/usr/bin/sort&quot;, &quot;-u&quot;];
-    output = filter(cmd, labels.join(&quot;\n&quot;) + &quot;\n&quot;);
-    saved = { application, output, expected: new Set(labels).size };
-    const fields = { stops: output.trimEnd().split(&quot;\n&quot;).join(&quot;, &quot;) };
-    receipt = { request, application, outcome: &quot;route.ready&quot;, fields };
-  } else if (request.action === &quot;count&quot;) {
-    if (!saved || body.dependencies[0].application !== saved.application)
-      throw Error(&quot;No matching route&quot;);
-    cmd = [&quot;/usr/bin/wc&quot;, &quot;-l&quot;];
-    output = filter(cmd, saved.output).trim();
-    const outcome = Number(output) === saved.expected ? &quot;check.passed&quot; : &quot;check.failed&quot;;
-    receipt = { request, application, outcome };
-  } else {
-    throw Error(&quot;Unknown action&quot;);
-  }
-  const entry = { id, cmd, output, receipt };
-  appendFileSync(import.meta.dir + &quot;/operations.jsonl&quot;, JSON.stringify(entry) + &quot;\n&quot;);
-  await Bun.stdout.write(JSON.stringify({ id, receipt }) + &quot;\n&quot;);
-}
-JS
-
-sd workflow build route.ts --spec route.json -o route.plan
-sd workflow check route.plan --spec route.json &gt;checked.json
+<p>The <a href="https://github.com/torad-labs/seatd/blob/main/examples/programs/catalog.ts">catalog</a> reads newline-delimited JSON until its input closes. The first lookup returns aisle A7. The second returns Missing. Each client borrows capacity and asks for a specific revision. The provider reports the revision it actually served. Closing one lookup releases its ticket, not another client's work.</p>
+<h2 id="Managed-Lab-3">Wait for a person</h2>
+<pre><code class="language-sh">(umask 077; set -C; bun -e 'console.log(crypto.randomUUID())' &gt;&quot;$ROOT/editor.token&quot;)
+seatd --root &quot;$ROOT&quot; run attended.ts &quot;Parcel label&quot; --id proof1
+seatd --root &quot;$ROOT&quot; choose proof1 --role editor
 </code></pre>
-<p>Build evaluates the trusted source. Check verifies the resulting plan against the objective without starting the worker. If you change the objective, rebuild the plan too.</p>
-<h2 id="Managed-Lab-6">Start the three processes</h2>
-<p>Start the holder before the daemon, even though the worker uses pipes rather than a terminal. Wait for the private holder socket, an authenticated daemon response, then a program inventory from the coordinator. The startup probes stop on process exit or timeout. The daemon finds its packaged launcher beside the binary.</p>
-<pre><code class="language-sh">ready() {
-  local pid=$1 name=$2
-  shift 2
-  for ((i=0; i&lt;150; i++)); do
-    kill -0 &quot;$pid&quot; 2&gt;/dev/null || break
-    if &quot;$@&quot; &gt;&quot;$lab/$name.probe&quot; 2&gt;&amp;1; then
-      printf '%s ready\n' &quot;$name&quot;
-      return 0
-    fi
-    sleep 0.1
-  done
-  printf '%s did not start; inspect %s\n' &quot;$name&quot; &quot;$lab&quot; &gt;&amp;2
-  tail -n 20 &quot;$lab/$name.log&quot; &quot;$lab/$name.probe&quot; &gt;&amp;2
-  return 1
-}
-
-&quot;${private[@]}&quot; &quot;$cli&quot; holder &gt;&quot;$lab/holder.log&quot; 2&gt;&amp;1 &amp;
-holder=$!
-ready &quot;$holder&quot; holder test -S &quot;$root/holder.sock&quot;
-
-&quot;${private[@]}&quot; &quot;$cli&quot; daemon &gt;&quot;$lab/daemon.log&quot; 2&gt;&amp;1 &amp;
-daemon=$!
-ready &quot;$daemon&quot; daemon sd list
-
-&quot;${private[@]}&quot; &quot;$cli&quot; workflows --root &quot;$root&quot; &gt;&quot;$lab/coordinator.log&quot; 2&gt;&amp;1 &amp;
-coordinator=$!
-ready &quot;$coordinator&quot; coordinator sd workflow inventory --root &quot;$root&quot;
+<p>Once the menu is ready, copy its identity, revision and checkpoint into a <a href="#Observers">selection</a> using an offered option (<code>accept</code> or <code>reject</code>). Save it as <code>selection.json</code>.</p>
+<pre><code class="language-sh">seatd --root &quot;$ROOT&quot; choose proof1 selection.json --role editor
+seatd --root &quot;$ROOT&quot; inspect proof1
 </code></pre>
-<p>Use <code>--root</code> for the live service. Do not use <code>--program-root</code>: that selects the offline writer. Before dispatch the coordinator waits for a ready managed launch and verifies the adapter catalog.</p>
-<h2 id="Managed-Lab-7">Submit and inspect the run</h2>
-<pre><code class="language-sh">run=morning
-sd workflow run route.plan 'oak,elm,oak,ash' --spec route.json --id &quot;$run&quot; \
-  --root &quot;$root&quot; &gt;result.json
-sd workflow show &quot;$run&quot; --root &quot;$root&quot; &gt;shown.json
-cp operations.jsonl before-replay.jsonl
-sd workflow replay &quot;$run&quot; --root &quot;$root&quot; &gt;replayed.json
-cmp before-replay.jsonl operations.jsonl
-</code></pre>
-<p>The worker log records what ran. The coordinator records which receipts it accepted. Compare both with the replayed decision and check that the endpoint was retired, not just that the program finished.</p>
-<pre><code class="language-sh">cat &gt;evidence.js &lt;&lt;'JS'
-import assert from &quot;node:assert/strict&quot;;
-
-const { cut } = await Bun.file(&quot;result.json&quot;).json();
-const shown = await Bun.file(&quot;shown.json&quot;).json();
-const replay = await Bun.file(&quot;replayed.json&quot;).json();
-const lines = (await Bun.file(&quot;operations.jsonl&quot;).text()).trim().split(&quot;\n&quot;);
-const entries = lines.map(line =&gt; JSON.parse(line));
-assert.equal(entries.length, 2);
-assert.equal(cut.phase, &quot;closed&quot;);
-assert.equal(cut.disposition, &quot;success&quot;);
-assert.equal(cut.values.stops, &quot;ash, elm, oak&quot;);
-assert.equal(shown.endpoint.settled, true);
-assert.deepEqual(shown.cut.proofs, cut.proofs);
-assert.deepEqual(replay.proofs, cut.proofs);
-assert.equal(replay.disposition, cut.disposition);
-assert.deepEqual(cut.proofs.map(p =&gt; p.id), [&quot;prepare&quot;, &quot;audit&quot;]);
-assert.deepEqual(entries.map(e =&gt; e.output), [&quot;ash\nelm\noak\n&quot;, &quot;3&quot;]);
-const [route, audit] = entries.map(e =&gt; e.receipt);
-assert.equal(cut.proof, route.application);
-assert.equal(audit.outcome, &quot;check.passed&quot;);
-assert.equal(JSON.parse(audit.request.payload).dependencies[0].application, route.application);
-assert.deepEqual(route.request.binding, audit.request.binding);
-assert.notEqual(route.request.operation, audit.request.operation);
-for (const [i, entry] of entries.entries()) {
-  const { request, outcome } = entry.receipt;
-  assert.equal(request.run, &quot;morning&quot;);
-  assert.deepEqual(entry.receipt, cut.proofs[i].receipt);
-  console.log(request.action, entry.cmd.join(&quot; &quot;), JSON.stringify(entry.output), outcome);
-}
-console.log(cut.phase, cut.disposition, cut.values.stops);
-JS
-js evidence.js
-</code></pre>
-<p>Expected output from the last command:</p>
-<pre><code class="language-text">arrange /usr/bin/sort -u &quot;ash\nelm\noak\n&quot; route.ready
-count /usr/bin/wc -l &quot;3&quot; check.passed
-closed success ash, elm, oak
-</code></pre>
-<p>The two operations have different IDs but share one binding. The duty references the route application, not the delivery ID. An unchanged log across replay means neither utility ran again.</p>
-<h2 id="Managed-Lab-8">Inspect logs and clean up</h2>
-<pre><code class="language-sh">tail -n 15 &quot;$lab/holder.log&quot; &quot;$lab/daemon.log&quot; &quot;$lab/coordinator.log&quot;
-</code></pre>
-<p>Quiet logs are normal. On failure the exit trap stops only the recorded processes and leaves the printed lab directory for diagnosis. Look at the failing service's log and probe first. For launch errors inspect the launcher's <code>.stderr</code> file under the private root. Keep this directory private; it includes credentials and request data. The worker is a single-run example, not a durable retry handler.</p>
-<p>After success, stop the coordinator, daemon and holder in that order. Remove only this temporary directory. If your shell exited on failure, use the printed lab path to remove that directory after diagnosis.</p>
-<pre><code class="language-sh">cleanup
-trap - EXIT INT TERM
-cd /
-rm -r -- &quot;${lab:?}&quot;
-</code></pre>
-<hr />
-<p><a href="#Evidence">Evidence</a> · <a href="#Programming">Overview</a> · <a href="#Concurrency">Concurrency</a></p>
+<p>A stale choice does not decide a new revision. Stop any unfinished lab runs with <code>seatd --root &quot;$ROOT&quot; stop ID</code>. After retirement, interrupt only the foreground lab daemon. Keep the directory if you need the journal; it can contain private data.</p>
+<h2 id="Managed-Lab-4">Rehearse the other paths offline</h2>
+<p>From the same examples directory, use <code>seatd test attended.ts accepted.json</code> to supply a selection without a live editor. Use <code>seatd test service.ts missing.json</code> to exercise the absent-item path. These fixtures test decisions, not process startup or provider identity.</p>
 </article>
 <article id="Patterns" data-group="Compose systems" data-title="Design recipes">
 <h1>Design recipes for a group of programs</h1>
@@ -1210,7 +813,7 @@ rm -r -- &quot;${lab:?}&quot;
 <p>Both limits are positive safe integers. If admission reports that nine actions are needed, reducing capacity to one won't help. Raise the total allowance if appropriate, or submit a smaller worklist.</p>
 <h2 id="Concurrency-2">Submit and follow a single item</h2>
 <p>Use the authenticated program service. In these commands <code>ROOT</code> selects its configured root. The plan and objective must describe a managed endpoint; a local outbox has no endpoint for the scheduler to retire.</p>
-<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; batch scan.plan samples.json --spec scan.json --id tiles
+<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; batch scan.plan samples.json --objective scan.json --id tiles
 seatd workflow --root &quot;$ROOT&quot; show tiles
 seatd workflow --root &quot;$ROOT&quot; show tiles --slot second
 seatd workflow --root &quot;$ROOT&quot; replay tiles --slot second
@@ -1266,7 +869,7 @@ seatd workflow --root &quot;$ROOT&quot; show tiles
 <p>A packing program needs a weight reading before it can check a parcel. It knows what a valid weighing program may do, but the host will supply the actual plan later. Use an <strong>extension port</strong> for that obligation. The parent fixes the contract before launch. Attaching fills the port; triggering starts the child.</p>
 <h2 id="Delegation-1">Declare the waiting parent</h2>
 <p>In this host-side TypeScript example, <code>packingEndpoint</code> and <code>scaleEndpoint</code> are already configured managed endpoint declarations. The first supports <code>pack</code> and the second supports <code>weigh</code>. The child has a single request, no settlement duties and no children.</p>
-<pre><code class="language-ts">import type { CheckObjective } from &quot;@seatd/workflow/reactions&quot;;
+<pre><code class="language-ts">import type { CheckObjective } from &quot;@seatd/program/reactions&quot;;
 
 const weighing: CheckObjective = {
   action: &quot;weigh&quot;,
@@ -1370,7 +973,7 @@ seatd workflow --root &quot;$ROOT&quot; trigger parcel7 weight reading1 2 --role
 </code></pre>
 <p>The host registers this profile on the authenticated program service. The provisioned <code>viewer</code> role can then read a first page. <code>ROOT</code> selects the service root.</p>
 <pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; subscribe lot42 display.json
-seatd workflow --root &quot;$ROOT&quot; deltas lot42 display 1 0 16 --role viewer
+seatd --root &quot;$ROOT&quot; events lot42 display 1 0 16 --role viewer
 </code></pre>
 <p>The last three numbers are profile revision, position <strong>after</strong> which to read and maximum page size. The profile revision identifies the grant, not the current program revision. Each run, subscriber ID and revision has its own position. A reader cannot grant access, annotate, revoke, inspect the full run or acknowledge another role's page by virtue of this grant.</p>
 <p>Select up to 32 exact paths. The result uses flat keys: access <code>delta.fields[&quot;receipt.fields.clear&quot;]</code>. Missing fields are omitted; absence is different from <code>false</code>. An entry may have no selected fields.</p>
@@ -1393,8 +996,8 @@ seatd workflow --root &quot;$ROOT&quot; deltas lot42 display 1 0 16 --role viewe
 <li>Apply deltas in cursor order. Persist the changes and <code>through</code> together. Use the grant identity and cursor to recognize a repeated delivery.</li>
 <li>Acknowledge that saved position. Read again from it. If the first page ended at 7, the commands are:</li>
 </ol>
-<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; ack lot42 display 1 7 --role viewer
-seatd workflow --root &quot;$ROOT&quot; deltas lot42 display 1 7 16 --role viewer
+<pre><code class="language-sh">seatd --root &quot;$ROOT&quot; events lot42 ack display 1 7 --role viewer
+seatd --root &quot;$ROOT&quot; events lot42 display 1 7 16 --role viewer
 </code></pre>
 <p>Reading advances delivery, not acknowledgement. An acknowledgement cannot move backwards or exceed delivery. A read cannot skip ahead of delivery. After a lost response, resume from the last saved position rather than guessing <code>head</code>.</p>
 <p>Retention is 1–4096 positions. For example, with retention 128 and head 150, reading from zero reports <code>gap: {from: 1, through: 22}</code> and begins at 23. Record the missing interval and mark totals incomplete or rebuild from an authorized baseline. Acknowledging the next page cannot restore missing history. Slow readers never stop dispatch.</p>
@@ -1444,12 +1047,12 @@ seatd workflow --root &quot;$ROOT&quot; deltas lot42 display 1 7 16 --role viewe
 <li><strong>Shadow:</strong> the program's own rule still chooses the actual request. A policy answer is recorded separately for comparison. Use this to assess a proposed policy without steering the run.</li>
 <li><strong>Rule:</strong> evaluates the program's own choice directly without waiting on an external role.</li>
 </ul>
-<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; menu lot42 --role supervisor
+<pre><code class="language-sh">seatd --root &quot;$ROOT&quot; choose lot42 --role supervisor
 </code></pre>
 <p>Copy the live menu identifiers into <code>choice.json</code> and add exactly one offered option, <code>yes</code> or <code>no</code>. If the menu revision is 4:</p>
 <pre><code class="language-json">{&quot;run&quot;:&quot;lot42&quot;,&quot;decision&quot;:&quot;next&quot;,&quot;revision&quot;:4,&quot;checkpoint&quot;:&quot;sampling-v2&quot;,&quot;option&quot;:&quot;yes&quot;}
 </code></pre>
-<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; select lot42 choice.json --role supervisor
+<pre><code class="language-sh">seatd --root &quot;$ROOT&quot; choose lot42 choice.json --role supervisor
 seatd workflow --root &quot;$ROOT&quot; decisions lot42
 </code></pre>
 <p>The host reads <code>decisions</code>. The selecting role gets an acknowledgement, not a dispatch. Managed endpoints continue automatically; for a local outbox the host uses <code>recover lot42</code> to obtain the pending request. Retry an identical selection after a lost reply. A conflicting answer cannot replace it. For a stale revision, fetch the current menu. Cancellation, expiry or an exhausted allowance closes the choice.</p>
@@ -1462,88 +1065,17 @@ seatd workflow --root &quot;$ROOT&quot; decisions lot42
 <h1>Portable programs and confined transforms</h1>
 <p>A program can be portable in two different ways. You can reuse its declarations across hosts without installing a library at runtime. Or you can ship a small computation with a fixed execution interface. Use fragments and build modules for the first job, a confined WebAssembly endpoint for the second. Import restrictions on trusted TypeScript do not turn it into a sandbox.</p>
 <h2 id="Portability-1">Compose a measurement with a decision</h2>
-<p>Suppose a scanner reports whether a label is legible. A shipping host requires legibility, but an inventory host only needs to know that the scan completed. Keep the action and measurement common. Give each host its own interpretation of the result.</p>
-<pre><code class="language-ts">import { compose, effectPort, fragment } from &quot;@seatd/workflow/fragments&quot;;
-import { on, program, reduce } from &quot;@seatd/workflow/program&quot;;
-
-const scan = effectPort(&quot;scan&quot;, {
-  input: { label: &quot;string&quot; },
-  outcomes: { scanned: { legible: &quot;boolean&quot; } },
-});
-const result = scan.result(&quot;scanned&quot;);
-
-const capture = program({
-  name: &quot;capture&quot;,
-  initial: { code: &quot;&quot; },
-  reducers: [
-    reduce({ id: &quot;load&quot;, when: &quot;program.started&quot; }, { code: &quot;subject&quot; }),
-  ],
-  rules: [
-    on({ id: &quot;read&quot;, when: &quot;program.started&quot; }, () =&gt;
-      scan.request({ label: &quot;code&quot; }),
-    ),
-  ],
-});
-
-const release = program({
-  name: &quot;release&quot;,
-  initial: { ok: false },
-  reducers: [result.reduce(&quot;save&quot;, { ok: &quot;legible&quot; })],
-  rules: [
-    on({ id: &quot;finish&quot;, when: result.when }, ({ choose, stop }) =&gt;
-      choose(&quot;ok&quot;, { yes: stop(&quot;success&quot;), no: stop(&quot;failure&quot;) }),
-    ),
-  ],
-});
-
-export default compose(&quot;shipping&quot;, [
-  fragment(&quot;scanner&quot;, capture),
-  fragment(&quot;gate&quot;, release),
-]);
+<p>A meter reports whether a lamp is lit. A release check needs a lit lamp, but a recording needs only a measurement. Both consume the same event. Only the terminal rule differs.</p>
+<pre><code class="language-ts">on({ when: &quot;measured&quot;, stops: [&quot;success&quot;, &quot;failure&quot;] }, sample =&gt;
+  sample.lit ? stop(&quot;success&quot;) : stop(&quot;failure&quot;),
+)
 </code></pre>
-<p>Read the mappings in opposite directions. In <code>scan.request({ label: &quot;code&quot; })</code> the public input <code>label</code> reads local state <code>code</code>. In <code>result.reduce(&quot;save&quot;, { ok: &quot;legible&quot; })</code> the local state <code>ok</code> receives public field <code>legible</code>. The reducer runs before the controller for that event, so the choice uses the new reading.</p>
-<p>The independent objective still has to authorize the request and identify the proof:</p>
-<pre><code class="language-json">{
-  &quot;action&quot;: &quot;scan&quot;,
-  &quot;timeoutMs&quot;: 10000,
-  &quot;contract&quot;: {
-    &quot;scope&quot;: &quot;labels&quot;,
-    &quot;limit&quot;: 1,
-    &quot;proof&quot;: &quot;scanned&quot;,
-    &quot;effects&quot;: {
-      &quot;scan&quot;: {
-        &quot;input&quot;: { &quot;label&quot;: &quot;string&quot; },
-        &quot;outcomes&quot;: { &quot;scanned&quot;: { &quot;legible&quot;: &quot;boolean&quot; } }
-      }
-    }
-  }
-}
-</code></pre>
-<p>For subject <code>box7</code> the request payload is <code>{&quot;label&quot;:&quot;box7&quot;}</code>. With the following simulation fixture, the shipping program finishes with <code>failure</code>:</p>
-<pre><code class="language-json">{
-  &quot;subject&quot;: &quot;box7&quot;,
-  &quot;reports&quot;: [
-    {&quot;application&quot;:&quot;reading7&quot;,&quot;outcome&quot;:&quot;scanned&quot;,&quot;fields&quot;:{&quot;legible&quot;:false}}
-  ]
-}
-</code></pre>
-<p>For an inventory program, replace the <code>finish</code> rule with <code>on({ id: &quot;finish&quot;, when: result.when }, ({ stop }) =&gt; stop(&quot;success&quot;))</code>. The same reading now succeeds. Both programs still require the <code>scanned</code> proof. Neither one changes the reading.</p>
+<p>For a recording, replace that rule with <code>on({ when: &quot;measured&quot;, stops: [&quot;success&quot;] }, () =&gt; stop(&quot;success&quot;))</code>. The <a href="https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/lamp.ts">complete example</a> imports the constructors from <code>@seatd/program</code> and composes the meter and reader using <code>@seatd/program/fragments</code>.</p>
 <h2 id="Portability-2">Understand what gets renamed</h2>
-<p><code>fragment(instance, source)</code> takes a snapshot. <code>compose(name, parts)</code> flattens those snapshots into one source, not a set of independently scheduled programs. In the shipping example:</p>
-<table>
-<thead>
-<tr><th>Declaration</th><th>Composed name</th></tr>
-</thead>
-<tbody>
-<tr><td>Local state <code>code</code> and <code>ok</code></td><td><code>scanner.code</code> and <code>gate.ok</code></td></tr>
-<tr><td>Controller <code>read</code> and reducer <code>save</code></td><td><code>scanner.read</code> and <code>gate.save</code></td></tr>
-<tr><td>Action <code>scan</code>, event <code>scanned</code>, fields <code>label</code> and <code>legible</code></td><td>Unchanged</td></tr>
-</tbody>
-</table>
-<p>Wrapping the composed source in <code>fragment(&quot;outer&quot;, shipping)</code> adds another prefix, for example <code>outer.gate.ok</code>. Request reads, patches and choice fields follow their local state. A fragment cannot read a sibling's local key by guessing its qualified name. Exchange data through declared events.</p>
+<p>Wrapping a program as a fragment gives private state and rule names a prefix. In the direct example, <code>lamp</code> becomes <code>meter.lamp</code>. The public action <code>inspect</code>, event <code>measured</code> and field <code>lit</code> keep their names. Fragments communicate through events rather than reading each other's private keys.</p>
 <ul>
 <li>Use distinct instance names. Siblings <code>input</code> and <code>input.fast</code> overlap; compose the inner part first or choose unrelated names.</li>
-<li>One reducer and one controller can share an event. Two controllers for <code>scanned</code> conflict even with different prefixes. Put the decision in one controller. The same one-owner rule applies to reducers.</li>
+<li>One reducer and one controller can share an event. Two controllers for <code>measured</code> conflict even with different prefixes. Put the decision in one controller. The same one-owner rule applies to reducers.</li>
 <li>Use distinct reducer and controller IDs. Keep fully qualified names within 128 characters, starting with a letter and using letters, digits, dots, underscores or hyphens.</li>
 <li>Fragments may contribute distinct named capabilities in a multi-capability program (<code>caps</code>); they are merged automatically while conflicting definitions for the same capability ID or a single-endpoint disagreement are rejected. Keep deployment choices in the independent objective.</li>
 </ul>
@@ -1559,15 +1091,15 @@ export default compose(&quot;shipping&quot;, [
 ]
 </code></pre>
 <p>In the entry, statically import <code>{ scannerName }</code> from <code>&quot;@example/labels&quot;</code> and use <code>fragment(scannerName, capture)</code>. Build that variant, simulate the fixture and replay the resulting history:</p>
-<pre><code class="language-sh">seatd workflow build shipping.ts --spec labels.json --modules modules.json --map shipping.map -o shipping.plan
-seatd workflow test shipping.plan unreadable.json --spec labels.json &gt; shipping.history
-seatd workflow replay shipping.plan shipping.history --spec labels.json
+<pre><code class="language-sh">seatd build shipping.ts --objective labels.json --modules modules.json --map shipping.map -o shipping.plan
+seatd test shipping.plan unreadable.json --objective labels.json &gt; shipping.history
+seatd replay shipping.plan shipping.history --objective labels.json
 </code></pre>
-<p>Only build takes <code>--modules</code>. The same descriptor array is the second argument to <code>buildSource</code> or <code>buildWorkflow</code>. The map explains the plan digest, implementation pins, generated names, reads and assumptions. It does not grant permissions. Verification and replay use the plan and objective, not the authoring library.</p>
-<p>If resolution fails, match the entire import string, including any subpath. Use ABI 1, supply each name once and do not override <code>@seatd/workflow</code> or its subpaths. Project-relative imports must stay under the entry directory and outside <code>node_modules</code>. Supplied modules should import dependencies by their exact registered names. Dynamic imports and runtime <code>require</code> are not supported. The builder does not install missing packages.</p>
+<p>Only build takes <code>--modules</code>. The same descriptor array is the second argument to <code>buildSource</code> . The map explains the plan digest, implementation pins, generated names, reads and assumptions. It does not grant permissions. Verification and replay use the plan and objective, not the authoring library.</p>
+<p>If resolution fails, match the entire import string, including any subpath. Use ABI 1, supply each name once and do not override <code>@seatd/program</code> or its subpaths. Project-relative imports must stay under the entry directory and outside <code>node_modules</code>. Supplied modules should import dependencies by their exact registered names. Dynamic imports and runtime <code>require</code> are not supported. The builder does not install missing packages.</p>
 <p>Build runs trusted source. Keep executable placement and adapter configuration separate: moving the plan does not install programs or make a host-specific endpoint portable.</p>
 <h2 id="Portability-4">Compose capabilities and clusters</h2>
-<p>A <code>ProgramPlan</code> v2 program can declare multiple heterogeneous capabilities (<code>@seatd/workflow/capabilities</code>) and wire them into a single <code>cluster</code> (<code>@seatd/workflow/cluster</code>) with a shared budget and deterministic reverse-dependency drain order:</p>
+<p>A <code>ProgramPlan</code> v2 program can declare multiple heterogeneous capabilities (<code>@seatd/program/capabilities</code>) and wire them into a single <code>cluster</code> (<code>@seatd/program</code>) with a shared budget and deterministic reverse-dependency drain order:</p>
 <table>
 <thead>
 <tr><th>Capability kind</th><th>Constructor</th><th>Purpose</th></tr>
@@ -1575,7 +1107,7 @@ seatd workflow replay shipping.plan shipping.history --spec labels.json
 <tbody>
 <tr><td><code>pipe-tool</code></td><td><code>cap.endpoint(id, { kind: &quot;pipe-tool&quot;, mode, endpoint })</code></td><td>Managed pipe process for deterministic tools and utilities.</td></tr>
 <tr><td><code>pipe-agent</code></td><td><code>cap.endpoint(id, { kind: &quot;pipe-agent&quot;, mode, endpoint })</code></td><td>Managed pipe agent implementing the <code>seatd/agent-turn@1</code> catalog interface with turn provenance.</td></tr>
-<tr><td><code>terminal</code></td><td><code>cap.endpoint(id, { kind: &quot;terminal&quot;, mode, endpoint })</code></td><td>Interactive PTY seat bound to a workflow capability.</td></tr>
+<tr><td><code>terminal</code></td><td><code>cap.endpoint(id, { kind: &quot;terminal&quot;, mode, endpoint })</code></td><td>Interactive PTY seat bound to a program capability.</td></tr>
 <tr><td><code>service</code></td><td><code>cap.service(id, { mode, revision, capacity, queue, actions })</code></td><td>Shared provider issuing concurrent tickets with bounded capacity and queue slots.</td></tr>
 <tr><td><code>daemon-stream</code></td><td><code>cap.stream(id, { source, events })</code></td><td>Read-only (<code>observe</code>) subscription to daemon lifecycle or activity events.</td></tr>
 <tr><td><code>transform-wasm</code></td><td><code>cap.endpoint(id, { kind: &quot;transform-wasm&quot;, mode, endpoint })</code></td><td>Confined Core WebAssembly text transform (see below).</td></tr>
@@ -1616,7 +1148,7 @@ seatd workflow replay shipping.plan shipping.history --spec labels.json
 </ul>
 <h2 id="Portability-7">Use a confined transform for a bounded text operation</h2>
 <p>When the work itself must travel with the plan, a Program v2 objective can pin a Core WebAssembly module or OS confinement. The host uses <code>confinedEndpoint</code> from the reactions API, not an extra import in the portable entry. Here <code>bytes</code> is a <code>Uint8Array</code> of compiled module bytes:</p>
-<pre><code class="language-ts">import { confinedEndpoint } from &quot;@seatd/workflow/reactions&quot;;
+<pre><code class="language-ts">import { confinedEndpoint } from &quot;@seatd/program/reactions&quot;;
 
 const objective = {
   action: &quot;transform&quot;,
@@ -1651,104 +1183,69 @@ const objective = {
 <p><a href="#Observers">Observers and choices</a> · <a href="#Programming">Overview</a> · <a href="#Operations">Operations</a></p>
 </article>
 <article id="Operations" data-group="Operate and debug" data-title="Operations">
-<h1>Operations and recovery</h1>
-<h2 id="Operations-1">Identify the writer</h2>
-<p>Run <code>seatd workflow --help</code>. This identifies the client, not the running service. Use a matching package set. Never select a production root just to see what happens.</p>
+<h1>Operate a program</h1>
+<p>One daemon supervises seats and owns program runs under its root. Use <code>seatd doctor</code> to confirm which daemon and identity you are using. Use <code>seatd ps</code> for the inventory and <code>seatd inspect ID</code> for an explanation. A terminal process can stay alive after a single request finishes; a run can be waiting with no process at all.</p>
+<h2 id="Operations-1">Read one wait</h2>
+<p>Suppose the printer has finished but shipment7 has not. Start with the current obligation, not the entire log.</p>
 <table>
 <thead>
-<tr><th>Task</th><th>Selection</th><th>What runs automatically</th></tr>
+<tr><th>Question</th><th>What to follow</th></tr>
 </thead>
 <tbody>
-<tr><td>Author, verify, simulate, replay files</td><td>Plan operations with <code>--spec FILE</code></td><td>Build evaluates source. Other file commands consume data. No worker starts.</td></tr>
-<tr><td>Offline, one writer</td><td><code>--program-root DIR</code></td><td>The first local run creates a missing private store. Each call holds the lease while it works. No process drives deadlines between calls.</td></tr>
-<tr><td>Served, caller handles effects</td><td><code>--root DIR</code> or service discovery if omitted</td><td>The coordinator resumes pending reductions and schedules deadlines. The caller still handles a new dispatch.</td></tr>
-<tr><td>Served, endpoint handles effects</td><td>Same service, objective pins an endpoint</td><td>The host arranges launch, checks registration, routes actions, collects evidence and retires the assignment. Supply the adapter and worker.</td></tr>
+<tr><td>What is waiting?</td><td>The scope, rule and outstanding request</td></tr>
+<tr><td>Which fact is needed?</td><td>Scanner outcome for this label version, not an earlier scan</td></tr>
+<tr><td>Who owns it?</td><td>The endpoint, client ticket or person holding this decision</td></tr>
+<tr><td>Can it repeat?</td><td>The original operation and the owner's replay or reconciliation guarantees</td></tr>
+<tr><td>What evidence is missing?</td><td>Application receipt, independent verdict or cleanup confirmation</td></tr>
 </tbody>
 </table>
-<p>With a daemon on a <strong>fresh private</strong> root, start <code>seatd workflows --root &quot;$root&quot;</code> from the owner's login. Use <code>seatd workflow inventory --root &quot;$root&quot;</code> in another shell. A program inventory reports <code>plans</code>, <code>archived</code> and <code>blockers</code>. If it fails, check credentials, socket and logs before inferring mode. The service checks current credentials on <code>workflows.sock</code>. A role name does not create a credential. Never put tokens in a plan.</p>
-<p>When <code>workflows.sqlite</code> does not exist yet, <code>seatd workflows</code> initializes a fenced Program v2 store automatically. A drained pre-cutover database is fenced and accepted in place; an un-drained database with active legacy runs fails closed until drained or copied with <code>drain-copy</code> (<code>archive</code> and <code>inventory</code> stay available for inspection). Never combine the two root flags or run an offline writer beside the service.</p>
-<h2 id="Operations-2">Read the plan version</h2>
-<p>Every built program uses the single unified <code>version: 2</code> <code>ProgramPlan</code> schema. Capabilities (<code>caps</code> / <code>cluster</code>), <code>specs</code> (<code>hot</code>/<code>cold</code> monitors), <code>scope.keyed</code>, <code>onExit</code> finalizers, <code>awakeable</code> callbacks, <code>chooseMenu</code> policies, <code>forbid</code>/<code>intercept</code> routes, child <code>attach</code> ports, and OS confinement (<code>isolate</code>) all compose freely inside one <code>version: 2</code> plan. Rebuild with the independent objective rather than editing the JSON by hand.</p>
-<h2 id="Operations-3">Command desk</h2>
-<p>These forms follow <code>seatd workflow</code>. Uppercase words are placeholders, brackets optional groups. Supply JSON as files.</p>
-<pre><code class="language-text">build SOURCE --spec OBJECTIVE -o PLAN [--modules MODULES] [--map MAP]
-check PLAN --spec OBJECTIVE
-test PLAN CASE --spec OBJECTIVE
-replay PLAN HISTORY --spec OBJECTIVE
-</code></pre>
-<p>Keep test output intact for file replay. For a recorded run, select one writer and use:</p>
-<pre><code class="language-text">run PLAN SUBJECT --id ID --spec OBJECTIVE
-list
-show ID
-replay ID
-answer ID RECEIPT
-recover ID [RECEIPT]
-observe ID FACT
-cancel ID
-inventory
-archive ID
-</code></pre>
-<p>Use <code>init</code> with <code>--program-root</code> to create a missing store explicitly. Managed endpoints handle their own reports. <code>observe</code> supplies operational evidence, not a reader annotation. <code>cancel</code> withdraws intent; it cannot undo an external write. Inspect retirement separately.</p>
-<h2 id="Operations-4">Resolve a lost reply</h2>
-<ol>
-<li>Read <code>show ID</code> on the original root. Inspect history, current <code>cut</code> (reduced state), outstanding operation, binding and proofs. Compare <code>replay ID</code>. Replay computes a decision; it cannot prove a worker told the truth.</li>
-<li>If admission was interrupted, reconcile the same ID with the original inputs. Only a fresh <code>dispatch</code> authorizes action. A historical request is not a new command.</li>
-<li>For an existing local claim, query the destination ledger by run and operation. Match payload and original request. With corroboration submit <code>recover ID RECEIPT</code>. Never invent an application ID from a transport acknowledgement.</li>
-<li>Without corroboration use <code>recover ID</code> for a claimed local effect to record uncertainty. Distinguish an unsent expired request from work that might already have happened. Investigate before authorizing any replacement.</li>
-<li>For managed work keep the daemon and original store together. Recover by lookup, not duplicate launch. Inspect settlement and quarantined capacity.</li>
-</ol>
-<h2 id="Operations-5">Symptoms and remedies</h2>
-<table>
-<thead>
-<tr><th>Symptom</th><th>Inspect</th><th>Next action</th></tr>
-</thead>
-<tbody>
-<tr><td>Plan rejected</td><td>Objective, action names, outcome shapes, version</td><td>Rebuild with the caller's spec. Give each outcome one producer and one controller.</td></tr>
-<tr><td>No dispatch</td><td>Earlier claim, evidence dependencies, deadline, policy menu</td><td>Supply missing inputs or reconcile the prior claim.</td></tr>
-<tr><td>Accepted action, no proof</td><td>Adapter facts and correlation</td><td>Emit a protocol application fact with the original request and typed result. Keep diagnostics off stdout.</td></tr>
-<tr><td>Busy root or missing socket</td><td>Writer, selected root and user</td><td>Use the served client for a running host. Never remove locks or databases to force progress.</td></tr>
-<tr><td>Launch fails</td><td>Absolute cwd, argv, scope support, catalog revision, OS confinement preflight</td><td>Check launcher stderr, expected registration, and <code>bwrap</code> (Linux) / <code>sandbox-exec</code> (macOS) availability when using <code>isolate</code>.</td></tr>
-<tr><td>Queue stalls despite closure</td><td>Retirement, attempt leases and quarantine</td><td>Recover cleanup and lease reset first. A closed decision is not a free slot.</td></tr>
-<tr><td>Delta gap</td><td>Reader revision, cursor and retention</td><td>Rebuild from authorized data. Missing evidence is not a negative result.</td></tr>
-</tbody>
-</table>
-<h2 id="Operations-6">Rehearse a graph drain</h2>
-<p>Keep existing graph runs with their original writer. Set <code>snapshot</code> to a consistent disposable copy of a stopped graph store, never the live directory. Use an empty private destination. Do not initialize it first.</p>
-<pre><code class="language-sh">dest=$(mktemp -d)
-seatd workflow drain-copy &quot;$snapshot&quot; --program-root &quot;$dest&quot;
-seatd workflow inventory --program-root &quot;$dest&quot;
-</code></pre>
-<p>Read historical records with <code>archive ID --program-root &quot;$dest&quot;</code>. Resolve blockers on the original graph system, then take a new snapshot and use another empty destination. No pending run is silently converted. An empty blocker list does not switch services. Keep rehearsal roots separate from live services.</p>
-<hr />
-<p><a href="#Portability">Portability</a> · <a href="#Programming">Overview</a></p>
+<p>Use <code>seatd replay shipment7</code> to reconstruct decisions. A stale version, duplicate receipt or lost reply is not a new business request. Look up the original operation in the owner's records. Never issue a fresh write to discover whether the first write happened.</p>
+<h2 id="Operations-2">Choose the right intervention</h2>
+<ul>
+<li>For a terminal, use <code>seatd attach NAME</code>. A pipe has no terminal screen.</li>
+<li>For a decision, use <code>seatd choose ID</code> and submit only a current selection. For a reader, use <a href="#Observers">events and acknowledgements</a>.</li>
+<li>To end owned work, use <code>seatd stop ID</code>. Check retirement separately. Do not kill a provider used by other clients.</li>
+<li>If a root is busy, identify its owner. Never delete a lock or start another writer. Preserve active work with its original runtime before changing versions. Rehearse upgrades on a new private root.</li>
+</ul>
+<p>Build, check, fixture simulation and replay from files need no daemon. A run ID, unlike a history file, belongs to the daemon that admitted it. See <a href="#CLI-Cheat-Sheet">the command reference</a>.</p>
 </article>
 <article id="CLI-Cheat-Sheet" data-group="Operate and debug" data-title="CLI cheat sheet">
 <h1>CLI Cheat Sheet</h1>
-<h2 id="CLI-Cheat-Sheet-1">Pick a command family</h2>
-<table>
-<thead>
-<tr><th>Task</th><th>Command pattern</th></tr>
-</thead>
-<tbody>
-<tr><td>Compile trusted source</td><td><code>seatd workflow build FILE --spec SPEC -o PLAN</code></td></tr>
-<tr><td>Check the contract</td><td><code>seatd workflow check PLAN --spec SPEC</code></td></tr>
-<tr><td>Simulate, then replay</td><td><code>seatd workflow test PLAN CASE --spec SPEC &gt;history.json</code> then <code>seatd workflow replay PLAN history.json --spec SPEC</code></td></tr>
-<tr><td>Start an offline run</td><td><code>seatd workflow run PLAN SUBJECT --spec SPEC --id ID --program-root DIR</code></td></tr>
-<tr><td>Inspect that local run</td><td><code>seatd workflow show ID --program-root DIR</code></td></tr>
-<tr><td>Inspect a served run</td><td><code>seatd workflow show ID --root DIR</code></td></tr>
-<tr><td>Read an individual batch item</td><td><code>seatd workflow show BATCH --slot SLOT --root DIR</code></td></tr>
-<tr><td>Check a seat, not a run</td><td><code>seatd --json status NAME</code></td></tr>
-</tbody>
-</table>
-<p>Uppercase words are placeholders. The singular workflow command is a client. The plural workflows command starts a coordinator. For a real session see <a href="#Dispatch">Dispatch</a>; for mode selection and lost replies use <a href="#Operations">Operations</a>.</p>
-<h2 id="CLI-Cheat-Sheet-2">Seat commands</h2>
+<h2 id="CLI-Cheat-Sheet-1">Programs</h2>
+<p>A program can be an ordinary executable or a set of rules that reacts to events. A workflow is one use of a program. Start the daemon once. Use the same root for processes, runs and operator decisions.</p>
+<pre><code class="language-sh">seatd run --id console bash
+seatd ps
+seatd attach console
+seatd stop console
+
+seatd run PROGRAM.ts SUBJECT --id ID
+seatd run PLAN.json SUBJECT --id ID --objective OBJECTIVE.json
+seatd inspect ID
+seatd replay ID
+seatd choose ID --role ROLE
+seatd choose ID SELECTION.json --role ROLE
+seatd events ID SUBSCRIBER REVISION AFTER LIMIT --role ROLE
+seatd events ID ack SUBSCRIBER REVISION THROUGH --role ROLE
+seatd stop ID
+</code></pre>
+<p>Capitalized words stand for your values. Put <code>--root DIR</code> before the command. For an ordinary executable, put Seatd options before the executable; following words are its arguments. Use <code>seatd run -- ./tool.ts</code> to launch an executable whose name looks like a declaration. Use <code>seatd list</code> or <code>seatd ps</code> for the roster. Use <code>seatd send NAME TEXT</code> for a message, not a policy selection.</p>
+<h3 id="CLI-Cheat-Sheet-2">Work with files offline</h3>
+<pre><code class="language-sh">seatd build PROGRAM.ts -o PLAN.json --map MAP.json
+seatd check PROGRAM.ts
+seatd check PLAN.json --objective OBJECTIVE.json
+seatd test PLAN.json FIXTURES.json &gt;history.json
+seatd replay PLAN.json history.json
+</code></pre>
+<p>Build writes the plan to stdout when you omit <code>-o</code>. Source inputs evaluate trusted TypeScript. Check and test can take a source file or compiled plan. Use the original plan for replay. A matching launch can use its embedded objective; an independently supplied objective takes precedence. Never use a proposed child's own objective as its parent's grant.</p>
+<p>See <a href="#Dispatch">Dispatch</a> for fixture input and <a href="#Language">the Program SDK</a> for subscriptions, budgets and evidence.</p>
+<h2 id="CLI-Cheat-Sheet-3">Seat commands</h2>
 <p>The commands and keys you'll use most. Full details: <a href="https://github.com/torad-labs/seatd/blob/main/docs/cli-reference.md">docs/cli-reference.md</a>.
 New here? Start with <a href="#Quickstart">Quickstart</a>. Coming from tmux? See <a href="#Migration-from-tmux">Migration from tmux</a>.</p>
 <p>Command names are case-sensitive camelCase (<code>readScreen</code>, not <code>read-screen</code>). For machine output, put <code>--json</code>
 before the command: <code>seatd --json status worker-1</code>. Ordinary commands print one envelope; help stays text and
 <code>subscribe</code> streams. For <code>type</code> and <code>sendMessage</code>, a separate <code>--json</code> after free text is rejected (exit 2) unless it follows the
 literal <code>--</code>, where it is message text.</p>
-<h2 id="CLI-Cheat-Sheet-3">Start</h2>
+<h2 id="CLI-Cheat-Sheet-4">Start</h2>
 <table>
 <thead>
 <tr><th>Task</th><th>Command</th></tr>
@@ -1767,7 +1264,7 @@ literal <code>--</code>, where it is message text.</p>
 <tr><td>Try fresh launches for declarations that aren't live</td><td><code>seatd recover</code></td></tr>
 </tbody>
 </table>
-<h2 id="CLI-Cheat-Sheet-4">Stop</h2>
+<h2 id="CLI-Cheat-Sheet-5">Stop</h2>
 <table>
 <thead>
 <tr><th>Task</th><th>Command</th></tr>
@@ -1778,7 +1275,7 @@ literal <code>--</code>, where it is message text.</p>
 <tr><td>Send Ctrl-C</td><td><code>seatd interrupt worker-1</code></td></tr>
 </tbody>
 </table>
-<h2 id="CLI-Cheat-Sheet-5">Look</h2>
+<h2 id="CLI-Cheat-Sheet-6">Look</h2>
 <table>
 <thead>
 <tr><th>Task</th><th>Command</th></tr>
@@ -1800,7 +1297,7 @@ literal <code>--</code>, where it is message text.</p>
 <tr><td>Your own fleet assignment, from inside the seat (read-only)</td><td><code>seatd fleet current --json</code></td></tr>
 </tbody>
 </table>
-<h2 id="CLI-Cheat-Sheet-6">Type and message</h2>
+<h2 id="CLI-Cheat-Sheet-7">Type and message</h2>
 <table>
 <thead>
 <tr><th>Task</th><th>Command</th></tr>
@@ -1823,7 +1320,7 @@ literal <code>--</code>, where it is message text.</p>
 <p>Key names: <code>Enter</code> <code>Escape</code> <code>Tab</code> <code>BTab</code> <code>Space</code> <code>BSpace</code> <code>Up</code> <code>Down</code> <code>Left</code> <code>Right</code> <code>Home</code> <code>End</code> <code>PageUp</code> <code>PageDown</code>
 <code>Delete</code>, any single character, <code>C-x</code> (Ctrl, ASCII <code>@</code>–<code>_</code>, letters, <code>?</code> for DEL), <code>M-x</code> (Escape + one printable
 ASCII character).</p>
-<h2 id="CLI-Cheat-Sheet-7">Attach keys</h2>
+<h2 id="CLI-Cheat-Sheet-8">Attach keys</h2>
 <p>Default prefix <strong>Ctrl-A</strong> (change with <code>SEATD_ATTACH_PREFIX</code>, e.g. <code>C-b</code>).</p>
 <table>
 <thead>
@@ -1838,7 +1335,7 @@ ASCII character).</p>
 </tbody>
 </table>
 <p>Any interactive attach can resize the shared terminal to your window.</p>
-<h2 id="CLI-Cheat-Sheet-8">Workspaces (tmux-style layouts)</h2>
+<h2 id="CLI-Cheat-Sheet-9">Workspaces (tmux-style layouts)</h2>
 <table>
 <thead>
 <tr><th>Task</th><th>Command</th></tr>
@@ -1854,7 +1351,7 @@ ASCII character).</p>
 <p>Inside: prefix then <code>%</code> split right, <code>&quot;</code> split below (both prompt for an existing seat), <code>o</code> next pane, <code>h/j/k/l</code>
 focus, <code>c</code> new window, <code>n/p</code> windows, <code>z</code> zoom, <code>s/r</code> save/restore layout, <code>x</code> close pane (type <code>yes</code> to confirm),
 <code>d</code> detach, <code>?</code> help.</p>
-<h2 id="CLI-Cheat-Sheet-9">Groups</h2>
+<h2 id="CLI-Cheat-Sheet-10">Groups</h2>
 <table>
 <thead>
 <tr><th>Task</th><th>Command</th></tr>
@@ -1866,7 +1363,7 @@ focus, <code>c</code> new window, <code>n/p</code> windows, <code>z</code> zoom,
 <tr><td>See a group</td><td><code>seatd groupStatus batch</code></td></tr>
 </tbody>
 </table>
-<h2 id="CLI-Cheat-Sheet-10">Remote and browser</h2>
+<h2 id="CLI-Cheat-Sheet-11">Remote and browser</h2>
 <table>
 <thead>
 <tr><th>Task</th><th>Command</th></tr>
@@ -1879,7 +1376,7 @@ focus, <code>c</code> new window, <code>n/p</code> windows, <code>z</code> zoom,
 <tr><td>Revoke browser access</td><td><code>seatd-web revoke</code></td></tr>
 </tbody>
 </table>
-<h2 id="CLI-Cheat-Sheet-11">Diagnose</h2>
+<h2 id="CLI-Cheat-Sheet-12">Diagnose</h2>
 <table>
 <thead>
 <tr><th>Task</th><th>Command</th></tr>
@@ -1893,7 +1390,7 @@ focus, <code>c</code> new window, <code>n/p</code> windows, <code>z</code> zoom,
 </tbody>
 </table>
 <p>More: <a href="#Troubleshooting">Troubleshooting</a> · <a href="#FAQ">FAQ</a>.</p>
-<h2 id="CLI-Cheat-Sheet-12">Exit codes</h2>
+<h2 id="CLI-Cheat-Sheet-13">Exit codes</h2>
 <table>
 <thead>
 <tr><th>Code</th><th>Meaning</th></tr>
@@ -1918,7 +1415,7 @@ focus, <code>c</code> new window, <code>n/p</code> windows, <code>z</code> zoom,
 </thead>
 <tbody>
 <tr><td>Build fails before a run exists</td><td>Check imports, source, spec and the version of the packaged client.</td><td>Restarting a daemon cannot fix a local type or contract mismatch.</td></tr>
-<tr><td>Inventory fails or the writer is busy</td><td>Compare the root, service mode and credentials with <a href="#Operations">Operations</a>.</td><td>Never remove a lease or initialize over an existing database.</td></tr>
+<tr><td>Inspection fails or the writer is busy</td><td>Compare the root, daemon version and credentials with <a href="#Operations">Operations</a>.</td><td>Never remove a lease or initialize over an existing database.</td></tr>
 <tr><td>A worker did not start</td><td>Inspect the run, launcher stderr, registration and catalog. Compare <a href="#Managed-Lab">the managed lab</a>.</td><td>Do not substitute a terminal for a missing scoped launcher.</td></tr>
 <tr><td>Worker accepted input but the run waits</td><td>Match the application receipt to the original request; check required observations and policy menus.</td><td>Transport acceptance is not completion.</td></tr>
 <tr><td>A reply was lost</td><td>Look up the original run and operation in the destination ledger. <a href="#First-Run">Recover with evidence</a>.</td><td>Do not issue a fresh ID to force a retry.</td></tr>
@@ -2177,97 +1674,95 @@ literally named <code>make test</code>. Write <code>seat make test</code>, or <c
 <article id="FAQ" data-group="Operate and debug" data-title="FAQ">
 <h1>FAQ</h1>
 <h2 id="FAQ-1">Choosing a runtime</h2>
-<h3 id="FAQ-2">When should I use a workflow instead of a script?</h3>
+<h3 id="FAQ-2">When should I use a program instead of a script?</h3>
 <p>Use a script for a simple pipeline. Use a program when the next action needs evidence, several readers need the history or a restart must not cause a blind retry. <a href="#Dispatch">Dispatch</a> shows the difference with two ordinary commands.</p>
-<h3 id="FAQ-3">Does a workflow need a seat or an agent?</h3>
-<p>No. Build, check, simulate and replay files locally. An offline caller can run a checker directly. A managed endpoint uses a program coordinator and a registered execution path. A terminal or pipe seat is a way to supervise a process, not a requirement for every decision.</p>
+<h3 id="FAQ-3">Does a program need a seat or an agent?</h3>
+<p>No. Build, check, simulate and replay files locally. An offline caller can run a checker directly. A managed endpoint uses the daemon and a registered execution path. A terminal or pipe seat is a way to supervise a process, not a requirement for every decision.</p>
 <h3 id="FAQ-4">Can a program start other Seatd programs?</h3>
 <p>A managed parent can accept a verified child plan on an extension port. That child can have ports of its own within the declared bounds. A reusable fragment instead becomes part of one plan. Neither arrangement schedules machines automatically. See <a href="#Patterns">design recipes</a>.</p>
-<h3 id="FAQ-5">Can I switch an existing graph run to subscriptions?</h3>
-<p>No in-place conversion of active v1 runs. Drain existing v1 runs first (or snapshot with <code>drain-copy</code>). Once a store has zero active v1 runs, <code>seatd workflows</code> fences and accepts it in place. See <a href="#Operations">modes and recovery</a>.</p>
-<h3 id="FAQ-6">Does replay run my commands a second time?</h3>
-<p>No. Replay recomputes decisions from recorded inputs. It does not reconstruct a missing external receipt. <a href="#First-Run">Try both recovery outcomes</a>.</p>
-<h3 id="FAQ-7">Is a verified plan safe to run from anyone?</h3>
+<h3 id="FAQ-5">Does replay run my commands a second time?</h3>
+<p>No. Replay recomputes decisions from recorded inputs. It does not reconstruct a missing external receipt. <a href="#First-Run">Investigate a lost reply</a>.</p>
+<h3 id="FAQ-6">Is a verified plan safe to run from anyone?</h3>
 <p>Verification checks declarations against an objective. Build-time code and native executables still require trust. An ephemeral home is not confinement. See the <a href="#Portability">Wasm boundary</a>.</p>
-<h2 id="FAQ-8">General</h2>
-<h3 id="FAQ-9">What is a &quot;seat&quot;?</h3>
+<h2 id="FAQ-7">General</h2>
+<h3 id="FAQ-8">What is a &quot;seat&quot;?</h3>
 <p>One long-lived program running in its own PTY, managed by seatd: an agent CLI, a dev server, a shell, anything.
 seatd keeps a live model of its screen, its process facts, and (for declared seats) a durable record of how to start
 it again. A <em>pipe seat</em> is the exception: it keeps its caller's stdin/stdout and has no screen (see <a href="#Desktop-Pipe-Seats">Desktop Pipe
 Seats</a>).</p>
-<h3 id="FAQ-10">Is seatd a tmux replacement?</h3>
+<h3 id="FAQ-9">Is seatd a tmux replacement?</h3>
 <p>For running long-lived programs, yes: detach/attach, send keys, capture the screen, layouts of several seats
 (workspaces). It doesn't try to be a full terminal multiplexer with status lines, hooks and per-pane key bindings. See
 <a href="#Migration-from-tmux">Migration from tmux</a>.</p>
-<h3 id="FAQ-11">Do I need Bun or Rust to run it?</h3>
+<h3 id="FAQ-10">Do I need Bun or Rust to run it?</h3>
 <p>No. They're needed only to build. The programs are single compiled files that carry their own runtime, plus one
 native screen library (<code>libseatd_screen.so</code> / <code>.dylib</code>) that sits beside <code>seatd-daemon</code>.</p>
-<h3 id="FAQ-12">Which platforms are supported?</h3>
+<h3 id="FAQ-11">Which platforms are supported?</h3>
 <p>Linux x86_64 and aarch64 with systemd user sessions (release builds need glibc 2.39+ on x86_64, 2.41+ on aarch64),
 and macOS 13+ with launchd. A release also carries an Intel Mac archive, cross-built on Apple silicon and only run
 under Rosetta 2 before release, so that one is built but unproven on real hardware. Windows is not supported.</p>
-<h3 id="FAQ-13">Does it only work with Claude Code?</h3>
+<h3 id="FAQ-12">Does it only work with Claude Code?</h3>
 <p>No. Any program runs. seatd ships profiles for <code>claude</code>, <code>codex</code> and <code>openclaw</code> that add program-specific knowledge
 (busy detection, dialogs, resuming sessions, where transcripts are). You can add or override profiles in
 <code>&lt;root&gt;/harness-profiles.json</code> without a new release; see <a href="https://github.com/torad-labs/seatd/blob/main/docs/harness-profiles.md">Harness
 profiles</a>. Unknown programs get a plain
 terminal and still have process and output-based activity.</p>
-<h3 id="FAQ-14">How many seats can it run?</h3>
+<h3 id="FAQ-13">How many seats can it run?</h3>
 <p>64 at once by default; <code>SEATD_MAX_SEATS</code> raises it up to 256. In practice the limit is your machine's memory and CPU,
 which is why each seat is capped.</p>
-<h2 id="FAQ-15">Restarts, upgrades and reboots</h2>
-<h3 id="FAQ-16">What happens to my seats when the daemon restarts or crashes?</h3>
+<h2 id="FAQ-14">Restarts, upgrades and reboots</h2>
+<h3 id="FAQ-15">What happens to my seats when the daemon restarts or crashes?</h3>
 <p>With the default separate holder running, nothing: the terminal holder (<code>seatd-holder</code>) owns the PTYs, the daemon
 hands seats over on a stop, and the next daemon takes them back. Programs never notice. With the holder disabled
 (<code>SEATD_TERMINAL_HOLDER=off</code>), a daemon stop ends its directly owned PTYs. Pipe seats have no PTY: their launchers
 keep the processes running and can re-register them if the daemon admits them. See &quot;Why seats survive&quot; in <a href="#Migration-from-tmux">Migration from tmux</a>.</p>
-<h3 id="FAQ-17">And when the holder restarts?</h3>
+<h3 id="FAQ-16">And when the holder restarts?</h3>
 <p>The PTYs it owns end. That's why the holder is tiny and rarely changes. After a graceful holder restart: Eligible plain programs restart fresh. Automatic recovery of resumable or wake-enabled declarations is off by default. With it on, a resumable seat needs a stored or declared session ID; a wake-only seat starts fresh. To bring one seat back manually, use <code>seatd resume NAME</code> for a resumable conversation or <code>seatd start NAME</code> for a fresh launch. <code>seatd recover</code> attempts fresh starts of all non-live declarations.
 After a holder <em>crash</em>, nothing restarts on its own.</p>
-<h3 id="FAQ-18">How do I upgrade?</h3>
+<h3 id="FAQ-17">How do I upgrade?</h3>
 <p><code>seatd upgrade</code> installs the latest published release into the folder <code>seatd</code> runs from, checking its checksum and
 that it runs before anything is replaced, keeps the old build for <code>seatd upgrade --rollback</code>, and restarts the daemon
 if systemd runs it. <code>seatd upgrade --check</code> only says whether a newer release exists. On a build from source, rebuild,
 reinstall the programs into <code>~/.local/lib/seatd</code>, then restart only the daemon: <code>systemctl --user restart seatd</code> or
 <code>launchctl kickstart -k gui/$(id -u)/ai.torad.seatd</code>. Either way, with the holder running, no seat ends. A new holder
 takes effect the next time you choose to restart the holder; <code>seatd upgrade</code> never restarts it.</p>
-<h3 id="FAQ-19">Why didn't my Claude seat come back after a reboot?</h3>
+<h3 id="FAQ-18">Why didn't my Claude seat come back after a reboot?</h3>
 <p>By default (<code>SEATD_RESUME_AFTER_DRAIN=off</code>) seats with a conversation stay stopped after a graceful stop or reboot,
 because resuming a conversation spends model quota nobody asked for. Eligible plain programs and shells do come
 back. Run <code>seatd resume NAME</code> for that seat; turning the setting on afterwards doesn't revive it. Set
 <code>SEATD_RESUME_AFTER_DRAIN=on</code> on the daemon before future recoveries if they should resume conversations
 automatically.</p>
-<h3 id="FAQ-20">Why did <code>seatd resume</code> refuse with <code>SPAWN_FAILED</code>?</h3>
+<h3 id="FAQ-19">Why did <code>seatd resume</code> refuse with <code>SPAWN_FAILED</code>?</h3>
 <p>Read the reason: other launch failures report <code>SPAWN_FAILED</code> too. When <code>resume</code> knows a concrete session ID and the
 provider's configured session registry identifies a matching live process (for example a Claude Code you opened by
 hand in another terminal), it refuses with <code>session ID is already held by live process PID</code>. Close that process, or
 resume a different session with <code>--session</code>. This is a point-in-time check, not a lock, and <code>restart</code> does not make
 it.</p>
-<h3 id="FAQ-21">Do seats keep running after I log out?</h3>
+<h3 id="FAQ-20">Do seats keep running after I log out?</h3>
 <p>On Linux, only with lingering: <code>loginctl enable-linger &quot;$USER&quot;</code>. On macOS, no: launchd agents live in the login
 session, so seats run while you're logged in at the Mac.</p>
-<h2 id="FAQ-22">Using it</h2>
-<h3 id="FAQ-23">How do I detach? Ctrl-C doesn't work.</h3>
+<h2 id="FAQ-21">Using it</h2>
+<h3 id="FAQ-22">How do I detach? Ctrl-C doesn't work.</h3>
 <p><strong>Ctrl-A, then d.</strong> Ctrl-C goes to the program, as it would in a plain terminal. Change the prefix with
 <code>SEATD_ATTACH_PREFIX=C-b</code> if you prefer tmux's.</p>
-<h3 id="FAQ-24">How do I copy text from a seat?</h3>
+<h3 id="FAQ-23">How do I copy text from a seat?</h3>
 <p>While attached: <strong>Ctrl-A [</strong> freezes your view and gives the mouse to your terminal; select, copy with your terminal
 (usually Ctrl-Shift-C); <strong>Ctrl-A ]</strong> returns to live. Or read it without attaching: <code>seatd capture NAME --lines 500</code>.</p>
-<h3 id="FAQ-25">What's the difference between <code>seat</code> and <code>seatd start</code>?</h3>
+<h3 id="FAQ-24">What's the difference between <code>seat</code> and <code>seatd start</code>?</h3>
 <p><code>seat</code> is the convenience launcher: it picks a name and folder, declares the seat, starts it, and attaches when run
 on a terminal. <code>seatd declare</code> + <code>seatd start</code> do the same steps explicitly, with full control. <code>seatd spawn</code> is a
 one-off launch from JSON that leaves no declaration.</p>
-<h3 id="FAQ-26">What's the difference between <code>stop</code> and <code>undeclare</code>?</h3>
+<h3 id="FAQ-25">What's the difference between <code>stop</code> and <code>undeclare</code>?</h3>
 <p><code>stop</code> ends the process and keeps the declaration, so <code>seatd start NAME</code> brings it back. <code>undeclare</code> forgets the
 declaration.</p>
-<h3 id="FAQ-27">Why does <code>seat &quot;make test&quot;</code> fail?</h3>
+<h3 id="FAQ-26">Why does <code>seat &quot;make test&quot;</code> fail?</h3>
 <p>seatd never runs a shell for you. Arguments are argv, so that asks for a program literally named <code>make test</code>. Write
 <code>seat make test</code>, or <code>seat sh -c 'make test &amp;&amp; make lint'</code> when you want a shell.</p>
-<h3 id="FAQ-28">Which messaging command should I use?</h3>
+<h3 id="FAQ-27">Which messaging command should I use?</h3>
 <p><code>type</code>/<code>sendKeys</code> type immediately. <code>sendMessage</code> queues a tracked message that the daemon delivers through the
 terminal or the program's native messaging channel; <code>--wait</code> waits for confirmation. <code>inbox send</code> queues a whole turn
 until the agent finishes its current one. See <a href="#Agent-Fleet-Recipes">Agent Fleet Recipes</a>.</p>
-<h3 id="FAQ-29">How do I know when an agent is done?</h3>
+<h3 id="FAQ-28">How do I know when an agent is done?</h3>
 <p><code>seatd --json wait NAME --until idle --timeout 30m</code> blocks until the seat is idle and returns its status, including
 the last reply when the profile knows where transcripts live. It observes seat state, not completion of a particular
 message: a seat that is already idle returns at once, even before it picks up a message you just queued. For a
@@ -2275,46 +1770,46 @@ specific task, ask the agent to signal a channel unique to that task (<code>seat
 <code>seatd --json waitFor CHANNEL</code>. Proceed only when <code>.ok</code> and <code>.result.signaled</code> are both true; timeout returns exit 0
 with <code>signaled:false</code>.
 <code>seatd subscribe NAME</code> streams change events.</p>
-<h3 id="FAQ-30">Can I use seatd from a program instead of the CLI?</h3>
+<h3 id="FAQ-29">Can I use seatd from a program instead of the CLI?</h3>
 <p>Yes: put <code>--json</code> before the command for JSON envelopes (<code>seatd --json status NAME</code>), the TypeScript client <code>@seatd/client</code>, or the socket protocol directly (length-prefixed
 JSON over a Unix socket). See <a href="https://github.com/torad-labs/seatd/blob/main/docs/agent-integration.md">Agent integration</a>.</p>
-<h3 id="FAQ-31">Can I watch a seat from my phone or another machine?</h3>
+<h3 id="FAQ-30">Can I watch a seat from my phone or another machine?</h3>
 <p>Over SSH: <code>seatd --remote user@host attach NAME --read-only</code>. In a browser: run the optional <code>seatd-web</code> gateway on
 loopback behind a private HTTPS reverse proxy, then <code>seatd-web link</code> prints a one-use, 60-second watch link
 (<code>--control</code> allows typing). Browser sessions last at most 8 hours. Don't expose the gateway to the public internet.</p>
-<h3 id="FAQ-32">Can I have tmux-style splits?</h3>
+<h3 id="FAQ-31">Can I have tmux-style splits?</h3>
 <p>Yes, with workspaces: <code>seatd workspace create</code>, <code>pane-split</code>, <code>attach</code>. See <a href="#Migration-from-tmux">Migration from
 tmux</a>.</p>
-<h2 id="FAQ-33">Security and resources</h2>
-<h3 id="FAQ-34">Who can control seatd?</h3>
+<h2 id="FAQ-32">Security and resources</h2>
+<h3 id="FAQ-33">Who can control seatd?</h3>
 <p>The owner-only root (mode 0700) restricts who can reach the socket. Control requires a valid token: host, role, and
 seat tokens can drive any seat (every seat gets its own, as a tmux pane can drive another pane). An attach token is
 scoped to one seat, not read-only; it can write and resize. For browser viewers who must not type, use a watch-only
 invitation (<code>seatd-web link</code> without <code>--control</code>). Remote access is through SSH or the authenticated web gateway.</p>
-<h3 id="FAQ-35">Can a program in a seat escape to become the host?</h3>
+<h3 id="FAQ-34">Can a program in a seat escape to become the host?</h3>
 <p>seatd keeps its own configuration and authority paths (<code>SEATD_*</code> variables, the root) out of seats so it doesn't
 happen by accident. But seats run as your Unix user, so seatd doesn't promise isolation from a determined program.
 For untrusted code, use a separate user, container or VM.</p>
-<h3 id="FAQ-36">Can I restrict which programs seatd runs?</h3>
+<h3 id="FAQ-35">Can I restrict which programs seatd runs?</h3>
 <p>Yes: set <code>SEATD_EXEC_POLICY=profiles</code> on the daemon. Then you launch an allowlisted bare executable name (a
 profile's executable name) installed in a trusted directory, never found through the caller's <code>PATH</code>. A terminal
 alias or arbitrary program path is not enough. Trusted system shell paths and the configured local harness are
 separate exceptions. The default (<code>any</code>) runs whatever an authorized caller names.</p>
-<h3 id="FAQ-37">Why are <code>LD_PRELOAD</code> and similar missing in my seat?</h3>
+<h3 id="FAQ-36">Why are <code>LD_PRELOAD</code> and similar missing in my seat?</h3>
 <p>For daemon-launched PTY seats, the default environment denylist strips <code>LD_*</code>, <code>DYLD_*</code> and <code>BASH_FUNC_*</code>. Change
 it with <code>SEATD_ENV_DENYLIST</code> (a JSON array that replaces the default). The denylist does not apply to pipe wrappers
 (<code>seatd-pipe</code>), which remove only seatd's own authority and identity variables. See <a href="#Troubleshooting">Troubleshooting</a>.</p>
-<h3 id="FAQ-38">How are seats resource-limited?</h3>
+<h3 id="FAQ-37">How are seats resource-limited?</h3>
 <p>On Linux each seat normally runs in a systemd user scope with default caps (memory high 4G, max 6G, swap 1G, CPU 800%, 4096
 tasks), all configurable, and seats can share capped groups with <code>seatd groupSet</code>. On macOS usage is measured but
 not capped. See <a href="https://github.com/torad-labs/seatd/blob/main/docs/deployment.md">Deployment</a>.</p>
-<h3 id="FAQ-39">Where is seatd's state?</h3>
+<h3 id="FAQ-38">Where is seatd's state?</h3>
 <p>In one root folder, <code>~/.local/state/seatd</code> by default: the socket, <code>host.token</code> (rewritten at every daemon start; a
 surviving seat keeps its own seat token through takeover), the SQLite
 database of declarations and messages, the per-seat inbox sockets and your <code>harness-profiles.json</code>. If an older
 install left <code>~/.torad/host.token</code>, that folder is used instead. The packaged macOS agents write logs under the job's
 explicit <code>SEATD_ROOT</code>, or <code>~/.local/state/seatd</code> if unset; this can differ from the socket root.</p>
-<h3 id="FAQ-40">What are the <code>TORAD_*</code> variables I see mentioned?</h3>
+<h3 id="FAQ-39">What are the <code>TORAD_*</code> variables I see mentioned?</h3>
 <p>Legacy names. Some settings are also read under an older name, such as <code>TORAD_FLEET_ROOT</code> for <code>SEATD_ROOT</code>; not
 every setting has one, and the suffixes don't always match. Use the <code>SEATD_*</code> names. If both names of a supported
 alias are set differently, the daemon refuses to start; remove the conflict.</p>

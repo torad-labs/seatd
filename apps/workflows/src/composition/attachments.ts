@@ -150,6 +150,9 @@ class Attachments {
 
   private async start(link: Link): Promise<void> {
     const { child, id, plan, deadline } = link;
+    if (this.links.parent(child)?.state !== "running") {
+      return;
+    }
     const { cut } = this.journal.read(id);
     const { admission } = this.journal.history(id);
     const now = Date.now();
@@ -190,7 +193,7 @@ class Attachments {
       this.schedule(link);
       return;
     }
-    if (!row.live || row.cancelled || Date.now() >= deadline) {
+    if (!row.live || row.cancelled || row.fault !== undefined || Date.now() >= deadline) {
       return this.fail(link);
     }
     const { cut } = this.journal.read(child);
@@ -243,12 +246,27 @@ class Attachments {
         this.freeze(id, stops);
       })
       .immediate();
-    await Promise.all(stops.map((run) => this.managed.submit({ id: run, action: "cancel" })));
+    // Freeze the tree atomically above, then release children before their providers.
+    const errors: unknown[] = [];
+    await stops.reduce(async (prior, run) => {
+      await prior;
+      try {
+        await this.managed.submit({ id: run, action: "cancel" });
+      } catch (error) {
+        errors.push(error);
+      }
+    }, Promise.resolve());
+    if (errors.length > 0) {
+      throw new AggregateError(errors, "Attachment cleanup failed");
+    }
     this.signal.throwIfAborted();
     return this.managed.submit({ action: "show", id });
   }
 
   private async fail(link: Link): Promise<void> {
+    if (this.links.parent(link.child)?.state !== link.state) {
+      return;
+    }
     let root = link.id;
     let ancestor = this.links.parent(root);
     while (ancestor) {

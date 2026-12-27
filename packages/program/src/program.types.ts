@@ -1,0 +1,225 @@
+import {
+  type AuthoredRule,
+  assemble,
+  type Context,
+  controller,
+  type Definition,
+  movePort as finiteMenu,
+  attach as lowerAttach,
+  awakeable as lowerAwakeable,
+  choose as lowerChoose,
+  emit as lowerEmit,
+  stop as lowerStop,
+  type MonitorDefinition,
+  type Signature,
+} from "./authoring.ts";
+import { cap as capabilities, eventName, port as makePort, type Port } from "./bindings.ts";
+import { scope as scopes } from "./capabilities.types.ts";
+import { cluster as makeCluster } from "./cluster.ts";
+import { buildController, type Handles } from "./program-builders.ts";
+import {
+  type Contract,
+  type Controller,
+  type ControllerIntent,
+  type Expr,
+  type Fields,
+  type MonitorStateSpec,
+  exits as outcomes,
+  type Reducer,
+  type Source,
+  type SpecMonitor,
+} from "./program-data.types.ts";
+
+const exits: typeof outcomes = outcomes;
+const cap: typeof capabilities = capabilities;
+const port: typeof makePort = makePort;
+const cluster: typeof makeCluster = makeCluster;
+const scope: typeof scopes = scopes;
+const attach: typeof lowerAttach = lowerAttach;
+const awakeable: typeof lowerAwakeable = lowerAwakeable;
+const choose: typeof lowerChoose = lowerChoose;
+const emit: typeof lowerEmit = lowerEmit;
+const movePort: typeof finiteMenu = finiteMenu;
+const stop: typeof lowerStop = lowerStop;
+function on(
+  signature: Omit<Controller, "intent">,
+  handler: (constructors: Handles) => ControllerIntent,
+): Controller;
+function on<T = Fields>(
+  signature: Signature<T>,
+  handler: (event: T, ctx: Context) => ControllerIntent,
+): AuthoredRule;
+function on(
+  ...args: [
+    Signature<unknown> | Omit<Controller, "intent">,
+    ((event: never, ctx: Context) => ControllerIntent) | ControllerIntent,
+  ]
+): Controller {
+  if (isConstructorRule(args)) {
+    return buildController(args[0], args[1]);
+  }
+  const [signature, handler] = args;
+  if (typeof handler === "function" || !isAuthored(signature)) {
+    throw new Error("Compile typed handlers with buildProgram");
+  }
+  return controller(signature, handler);
+}
+function isAuthored(
+  signature: Signature<unknown> | Omit<Controller, "intent">,
+): signature is Signature<unknown> {
+  return signature.requests?.every((request) => typeof request !== "string") ?? true;
+}
+function isConstructorRule(
+  args: readonly [Signature<unknown> | Omit<Controller, "intent">, unknown],
+): args is [Omit<Controller, "intent">, (constructors: Handles) => ControllerIntent] {
+  const [signature, handler] = args;
+  return (
+    typeof handler === "function" && typeof signature.when === "string" && typeof signature.id === "string"
+  );
+}
+function reduce<T = Fields, S = Readonly<Record<string, number>>>(
+  when: string | Port<T>,
+  handler: (state: S, event: T) => Fields,
+): Reducer;
+function reduce(
+  signature: Pick<Reducer, "id" | "when">,
+  patch: Reducer["patch"],
+  options?: { readonly compute?: Readonly<Record<string, Expr>> },
+): Reducer;
+function reduce(
+  signature: Pick<Reducer, "id" | "when"> | string | Port,
+  patch: Reducer["patch"] | ((state: never, event: never) => Fields),
+  options?: { readonly compute?: Readonly<Record<string, Expr>> },
+): Reducer {
+  if (typeof patch === "function") {
+    throw new Error("Compile typed reducers with buildProgram");
+  }
+  if (typeof signature === "string" || "name" in signature) {
+    const when = eventName(signature);
+    return { id: `reduce.${when}`, when, patch: {}, ...options };
+  }
+  return { ...signature, patch, ...options };
+}
+function program(source: Definition): Source {
+  return assemble(source);
+}
+function spec(contract: Contract): Contract;
+function spec(name: string, definition: MonitorDefinition): SpecMonitor;
+function spec(contractOrName: Contract | string, definition?: MonitorDefinition): Contract | SpecMonitor {
+  if (typeof contractOrName !== "string") {
+    return contractOrName;
+  }
+  if (!definition) {
+    throw new Error("Expected monitor definition");
+  }
+  return {
+    name: contractOrName,
+    ...definition,
+    observes: definition.observes.map(eventName),
+    states: Object.fromEntries(
+      Object.entries(definition.states).map(([key, state]) => [key, monitorState(state)]),
+    ),
+  };
+}
+function monitorState(state: MonitorDefinition["states"][string]): MonitorStateSpec {
+  const { on: transitions, ...rest } = state;
+  if (!transitions) {
+    return rest;
+  }
+  const rows: Record<string, NonNullable<MonitorStateSpec["on"]>[string]> = {};
+  for (const [event, target] of Object.entries(transitions)) {
+    if (typeof target === "function") {
+      throw new Error("Compile typed monitors with buildProgram");
+    }
+    rows[event] = target;
+  }
+  return { ...rest, on: rows };
+}
+
+export type { Action, Binding, Operations, Port } from "./bindings.ts";
+export type {
+  AttachIntent,
+  AwakeableIntent,
+  AwakeableOptions,
+  BinaryChoice,
+  BindingMode,
+  Capability,
+  CapabilityKind,
+  CheckObjective,
+  Choice,
+  CleanupIntent,
+  ClusterBudget,
+  ClusterSpec,
+  ClusterWire,
+  ConfinementSpec,
+  Contract,
+  Controller,
+  ControllerIntent,
+  Criterion,
+  Duty,
+  Effect,
+  EmitIntent,
+  EmitOptions,
+  Endpoint,
+  EndpointCapability,
+  EndpointCatalog,
+  EndpointTemplate,
+  EventName,
+  EvidencePort,
+  Exit,
+  Expr,
+  Extension,
+  ExtensionPort,
+  FieldSchema,
+  Fields,
+  GuardedBranch,
+  Handles,
+  KeyedScopeSpec,
+  MatchIntent,
+  MenuChoice,
+  MenuChoiceOptions,
+  MonitorRuntimeState,
+  MonitorStateKind,
+  MonitorStateSpec,
+  MonitorTransition,
+  Outcome,
+  Policy,
+  PolicyMode,
+  ProgramData,
+  ProgramPlan,
+  ReactionPlan,
+  RealmPolicy,
+  Reducer,
+  RequestIntent,
+  RequestOptions,
+  Route,
+  Scalar,
+  SchemaNode,
+  SchemaRegistry,
+  ScopeSpec,
+  ServiceCapability,
+  Shape,
+  Source,
+  SpecMonitor,
+  StateValue,
+  StopIntent,
+  StreamCapability,
+  Subscription,
+} from "./program-data.types.ts";
+export {
+  attach,
+  awakeable,
+  cap,
+  choose,
+  cluster,
+  emit,
+  exits,
+  movePort,
+  on,
+  port,
+  program,
+  reduce,
+  scope,
+  spec,
+  stop,
+};

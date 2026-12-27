@@ -14,7 +14,7 @@ engine nor research data.
 
 Use a trusted local research checkout with the existing research MCP, an
 engine-free base, Python 3.11+, Git, Bash and Bun. The live client requires
-a matching seatd CLI, coordinator and managed pipe launcher, plus a Codex
+a matching seatd CLI, daemon and managed pipe launcher, plus a Codex
 app-server on the daemon's PATH. Run the commands below from this directory.
 All checkout, build and database paths are supplied by the operator.
 
@@ -85,7 +85,7 @@ reset. Neither operation changes the index or deletes workflow state.
 ## Verify against the real target
 
 Supply a trusted local repository containing the target revision and a
-directory of freshly built `seatd`, `seatd-daemon`, `seatd-workflows`,
+directory of freshly built `seatd`, `seatd-daemon`,
 `seatd-pipe` and the screen library. The verifier fetches only a temporary
 checkout from that local history. It checks collision refusal, installation,
 the target's Python and Bun tests, the real CLI/daemon cutover and rollback

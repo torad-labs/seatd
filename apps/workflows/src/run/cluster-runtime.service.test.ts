@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
+import { type Capability, type ClusterSpec, cap } from "@seatd/program/capabilities";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
-import { type Capability, type ClusterSpec, cap } from "@seatd/workflow/capabilities";
 import {
   deterministicUuidV4,
   resolveCapabilityAction,
@@ -65,7 +65,7 @@ test("startupOrder starts dependencies first and teardownOrder drains dependents
     budget: { maxActions: 10, timeoutMs: 10_000 },
     drainOrder: ["agent", "checker", "term"],
   };
-  expect(teardownOrder(caps, [clusterSpec]).map((entry) => entry.id)).toEqual(["agent", "checker", "term"]);
+  expect(teardownOrder(caps, [clusterSpec]).map((entry) => entry.id)).toEqual(["checker", "agent", "term"]);
 });
 
 test("resolveCapabilityAction routes qualified and unique unqualified actions and rejects ambiguity", () => {

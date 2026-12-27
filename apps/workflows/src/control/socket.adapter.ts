@@ -5,6 +5,7 @@ import {
   FRAME_HEADER_BYTES,
   MAX_FRAME_BYTES,
   MAX_UNAUTHENTICATED_CONNECTIONS,
+  PROGRAM_PREFACE,
 } from "@seatd/protocol/limits";
 import { removeSocket, sealSocket } from "../adapters/host-files/workflow-files.adapter.ts";
 import { controlInspector } from "../composition/platform.ts";
@@ -16,7 +17,7 @@ type Respond = (
   authenticated: () => AbortSignal,
   matches: OwnerMatch,
 ) => Promise<unknown>;
-const CLIENT_DEADLINE = 30_000;
+const CLIENT_DEADLINE = 180_000;
 
 class Peer {
   readonly closed = new AbortController();
@@ -100,6 +101,7 @@ function handlers(
   peers: Map<Bun.Socket, ControlPeer>,
   respond: Respond,
   root: string,
+  identities?: WeakMap<Bun.Socket, ReturnType<typeof capturePeer>>,
 ): Bun.SocketHandler<undefined> {
   const inspect = controlInspector();
   return {
@@ -108,7 +110,7 @@ function handlers(
         socket.terminate();
         return;
       }
-      const identity = capturePeer(socket, inspect);
+      const identity = identities?.get(socket) ?? capturePeer(socket, inspect);
       const peer = Object.assign(new Peer(), {
         async authorize(): Promise<OwnerMatch> {
           const matches = await requireWorkflowPeer(root, identity());
@@ -181,7 +183,14 @@ function hungUp(sent: number): Error {
 
 async function exchange(path: string, request: unknown): Promise<JsonValue> {
   const peer = new Peer();
-  peer.pending = messageFrames(request);
+  const frames = messageFrames(request);
+  if (path.endsWith("/seatd.sock")) {
+    peer.pending = new Uint8Array(frames.length + 1);
+    peer.pending[0] = PROGRAM_PREFACE;
+    peer.pending.set(frames, 1);
+  } else {
+    peer.pending = frames;
+  }
   const sent = peer.pending.length;
   const reader = new MessageReader();
   const answer = Promise.withResolvers<JsonValue>();
@@ -217,7 +226,7 @@ async function exchange(path: string, request: unknown): Promise<JsonValue> {
       "code" in error &&
       (error.code === "ENOENT" || error.code === "ECONNREFUSED")
     ) {
-      throw new Error(`Cannot connect to ${path}; start seatd workflows at the same root`);
+      throw new Error(`Cannot connect to ${path}; start seatd at the same root`);
     }
     throw error;
   });
@@ -230,4 +239,5 @@ async function exchange(path: string, request: unknown): Promise<JsonValue> {
   }
 }
 
-export { exchange, serve };
+export type { Respond };
+export { exchange, handlers, serve };

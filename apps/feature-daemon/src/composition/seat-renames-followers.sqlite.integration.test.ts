@@ -50,7 +50,7 @@ describe("a renamed seat whose fold the disk refused, started again under the na
       using _refused = refuseWrites(first.seatd, { statement: "DELETE", table: "seat_declarations" });
       await processEnds(first);
     }
-    const again = await first.world.spawned(spawnRequest("eli-1"));
+    const again = await first.world.spawned(spawnRequest("lab-1"));
     expect(first.world.seats.isAlive(LAUNCHED)).toBe(true);
 
     const next = daemonOver(path);
@@ -88,14 +88,14 @@ describe("a running seat renamed while the disk refuses its workspace's panes", 
   test("answers the rename it kept, with its panes left as they were and the refusal logged", async () => {
     const path = newSeatdFile(cleanup);
     const daemon = daemonOver(path);
-    await daemon.world.spawned(spawnRequest("eli-1"));
+    await daemon.world.spawned(spawnRequest("lab-1"));
     const workspaces = createWorkspaceRepositorySqlite(daemon.seatd.database);
     workspaces.put({
       workspace: {
         id: "w1",
         name: "fleet",
         revision: 1,
-        windows: [{ id: "win1", name: "main", root: { kind: "pane", id: "p1", seat: "eli-1" } }],
+        windows: [{ id: "win1", name: "main", root: { kind: "pane", id: "p1", seat: "lab-1" } }],
         layouts: [],
       },
       expectedRevision: null,
@@ -116,7 +116,7 @@ describe("a running seat renamed while the disk refuses its workspace's panes", 
     expect(renamed).toMatchObject({ ok: true, value: { seat: LAUNCHED, from: LAUNCHED, to: RENAMED } });
     expect(daemon.world.seats.nameOf(LAUNCHED)).toBe(RENAMED);
     expect(renamesAfterRestart(path)).toEqual([[LAUNCHED, RENAMED]]);
-    expect(JSON.stringify(workspaces.list())).toContain('"eli-1"');
+    expect(JSON.stringify(workspaces.list())).toContain('"lab-1"');
     expect(daemon.world.logger.lines().some((line) => line.level === "warn")).toBe(true);
   });
 });

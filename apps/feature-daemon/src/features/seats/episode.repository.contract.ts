@@ -79,9 +79,9 @@ function openingTests(create: () => EpisodeRepository): void {
     const labels = parseLabels(
       '{"episodeLabel":"ep-1","policyLineage.seed":"7","run":"nightly-12","__proto__":"x"}',
     );
-    const labeled = { ...episodeFor("eli-1", "ep-1"), labels };
+    const labeled = { ...episodeFor("lab-1", "ep-1"), labels };
     const inFull = (): ReturnType<EpisodeRepository["listOpenEpisodes"]> =>
-      ["eli-1", "eli-2"]
+      ["lab-1", "lab-2"]
         .flatMap((seat) => repository.openOf(seatNamed(seat)))
         .toSorted((one, other) => one.id - other.id);
     const first = repository.open(labeled);
@@ -89,8 +89,8 @@ function openingTests(create: () => EpisodeRepository): void {
       { id: first, seat: labeled.seat, label: "ep-1", startedAt: 1000 },
     ]);
     expect([repository.get(first)]).toEqual([...repository.openOf(labeled.seat)]);
-    const neighbor = repository.open({ ...episodeFor("eli-2", undefined), startedAt: 1001 });
-    const second = repository.open({ ...episodeFor("eli-1", undefined), startedAt: 1002 });
+    const neighbor = repository.open({ ...episodeFor("lab-2", undefined), startedAt: 1001 });
+    const second = repository.open({ ...episodeFor("lab-1", undefined), startedAt: 1002 });
     expect(second).not.toBe(first);
     expect(repository.stampTerminal(UNKNOWN_EPISODE, KILLED)).toBe(false);
     expect(repository.get(UNKNOWN_EPISODE)).toBeUndefined();
@@ -110,7 +110,7 @@ function openingTests(create: () => EpisodeRepository): void {
     expect(repository.listOpenEpisodes()).toEqual(inFull());
     expect(repository.stampTerminal(second, KILLED)).toBe(true);
     expect(repository.openOf(labeled.seat)).toEqual([]);
-    expect(repository.listOpenEpisodes()).toEqual(repository.openOf(seatNamed("eli-2")));
+    expect(repository.listOpenEpisodes()).toEqual(repository.openOf(seatNamed("lab-2")));
     expect(repository.stampTerminal(neighbor, KILLED)).toBe(true);
     expect(repository.listOpen()).toEqual([]);
     expect(repository.listOpenEpisodes()).toEqual([]);
@@ -121,18 +121,18 @@ function labelTests(create: () => EpisodeRepository): void {
   test("a released label can be reused without a late stamp claiming the new episode, and names the latest one", () => {
     const repository = create();
     expect(repository.hasLabel("ep-1")).toBe(false);
-    const id = repository.open(episodeFor("eli-1", "ep-1"));
+    const id = repository.open(episodeFor("lab-1", "ep-1"));
     expect(repository.hasLabel("ep-1")).toBe(true);
     expect(repository.hasLabel("ep-2")).toBe(false);
-    expect(() => repository.open(episodeFor("eli-2", "ep-1"))).toThrow();
+    expect(() => repository.open(episodeFor("lab-2", "ep-1"))).toThrow();
     expect(repository.listOpen()).toHaveLength(1);
     expect(repository.hasLabel("ep-1")).toBe(true);
     expect(repository.stampTerminal(id, KILLED)).toBe(true);
     expect(repository.hasLabel("ep-1")).toBe(false);
-    expect(repository.openOf(seatNamed("eli-1"))).toEqual([]);
+    expect(repository.openOf(seatNamed("lab-1"))).toEqual([]);
 
     const tags = parseLabels('{"run":"r-9","__proto__":"safe"}');
-    const worker = { ...episodeFor("eli-2", "ep-1"), kind: "worker", isEphemeral: true, tags } as const;
+    const worker = { ...episodeFor("lab-2", "ep-1"), kind: "worker", isEphemeral: true, tags } as const;
     const next = repository.open(worker);
     expect(repository.stampTerminal(id, TRUNCATED)).toBe(false);
     expect(repository.get(id)?.terminal).toEqual(KILLED);
@@ -146,9 +146,9 @@ function labelTests(create: () => EpisodeRepository): void {
     expect(Object.getPrototypeOf(latest?.tags)).toBe(Object.prototype);
 
     repository.stampTerminal(next, endedAt("natural", DRAIN_AT));
-    const last = repository.open(episodeFor("eli-2", "ep-1"));
+    const last = repository.open(episodeFor("lab-2", "ep-1"));
     repository.stampTerminal(last, endedAt("natural", DRAIN_AT));
-    repository.open(episodeFor("eli-2", undefined));
+    repository.open(episodeFor("lab-2", undefined));
     repository.renameSeat(last, seatNamed("desk-2"));
     expect(repository.latestLabeled("ep-1")).toEqual(repository.get(last));
     expect(repository.latestLabeled("another")).toBeUndefined();

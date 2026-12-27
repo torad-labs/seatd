@@ -77,6 +77,22 @@ function filterListReply(listed: ListReply, command: CommandOf<"list">): ListRep
   return { reply, list: { seats } };
 }
 
+async function programsOf(context: CommandContext): Promise<string[]> {
+  const { client } = context;
+  if (!client.hasCapability("program-control-v1")) {
+    return [];
+  }
+  const identity = await client.whoami();
+  if (!identity.ok || identity.value.kind !== "host") {
+    return [];
+  }
+  const programs = await client.listPrograms();
+  if (!(Array.isArray(programs) && programs.every((id: unknown) => typeof id === "string"))) {
+    throw new Error("Invalid program roster");
+  }
+  return programs;
+}
+
 /**
  * `list`: the live seats. `--json` prints the daemon's reply as it came (filtered when `--kind` or
  * `--exclude-ephemeral` is given). A person reads them grouped as `--by` asks, each seat's repository and work read
@@ -97,12 +113,22 @@ export async function listCommand(command: CommandOf<"list">, context: CommandCo
     const folders = filtered.value.list.seats.flatMap((row) => row.workDir ?? []);
     places = await folderPlacesOf({ files: GIT_FILES, folders });
   }
+  let programs: string[] = [];
+  if (filtered.ok) {
+    programs = await programsOf(context);
+  }
   return reportOutcome(context.report, {
     outcome: filtered,
     view: (listed: ListReply) => {
       const seats = placedSeatsOf({ rows: listed.list.seats, places, home: context.environment.env.HOME });
       const recent = records && { records, now: Date.now(), minutes: RECENT_MINUTES };
       const out = rosterBlock({ seats, levels: command.levels, look: context.report.looks.out, recent });
+      if (programs.length > 0 && isJsonObjectValue(listed.reply)) {
+        return viewOf({
+          wire: { ...listed.reply, programs },
+          out: [...out, ["Programs"], ...programs.map((id) => ["  ", id])],
+        });
+      }
       return viewOf({ wire: listed.reply, out });
     },
   });

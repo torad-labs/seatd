@@ -17,6 +17,7 @@ import {
 import { runOnConnection } from "./connected-run.service.ts";
 import { helpForUsageLine, printHelp } from "./help-run.service.ts";
 import { legacyTmuxCommand } from "./legacy-tmux.adapter.ts";
+import { programArguments } from "./program-arguments.policy.ts";
 import { runRemoteIfRequested } from "./remote-ssh.adapter.ts";
 import type { ReportContext } from "./report.service.ts";
 import { reportUsage } from "./usage-report.service.ts";
@@ -153,7 +154,7 @@ export async function runSeatdHere(input: {
   readonly argv: readonly string[];
   readonly environment: CliEnvironment;
 }): Promise<number> {
-  const { argv } = input;
+  const argv = programArguments(input.argv, input.environment.cwd);
   const family = await runFamily(argv, input.environment);
   if (family !== undefined) {
     return family;

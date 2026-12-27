@@ -20,7 +20,7 @@ The host registers this profile on the authenticated program service. The provis
 
 ```sh
 seatd workflow --root "$ROOT" subscribe lot42 display.json
-seatd workflow --root "$ROOT" deltas lot42 display 1 0 16 --role viewer
+seatd --root "$ROOT" events lot42 display 1 0 16 --role viewer
 ```
 
 The last three numbers are profile revision, position **after** which to read and maximum page size. The profile revision identifies the grant, not the current program revision. Each run, subscriber ID and revision has its own position. A reader cannot grant access, annotate, revoke, inspect the full run or acknowledge another role's page by virtue of this grant.
@@ -45,8 +45,8 @@ A page contains `head` (latest position), `through` (end of this page), `acknowl
 3. Acknowledge that saved position. Read again from it. If the first page ended at 7, the commands are:
 
 ```sh
-seatd workflow --root "$ROOT" ack lot42 display 1 7 --role viewer
-seatd workflow --root "$ROOT" deltas lot42 display 1 7 16 --role viewer
+seatd --root "$ROOT" events lot42 ack display 1 7 --role viewer
+seatd --root "$ROOT" events lot42 display 1 7 16 --role viewer
 ```
 
 Reading advances delivery, not acknowledgement. An acknowledgement cannot move backwards or exceed delivery. A read cannot skip ahead of delivery. After a lost response, resume from the last saved position rather than guessing `head`.
@@ -120,7 +120,7 @@ Supported `policy.mode` values are `"rule"`, `"control"`, `"shadow"`, `"human"`,
 - **Rule:** evaluates the program's own choice directly without waiting on an external role.
 
 ```sh
-seatd workflow --root "$ROOT" menu lot42 --role supervisor
+seatd --root "$ROOT" choose lot42 --role supervisor
 ```
 
 Copy the live menu identifiers into `choice.json` and add exactly one offered option, `yes` or `no`. If the menu revision is 4:
@@ -130,7 +130,7 @@ Copy the live menu identifiers into `choice.json` and add exactly one offered op
 ```
 
 ```sh
-seatd workflow --root "$ROOT" select lot42 choice.json --role supervisor
+seatd --root "$ROOT" choose lot42 choice.json --role supervisor
 seatd workflow --root "$ROOT" decisions lot42
 ```
 

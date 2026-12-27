@@ -47,12 +47,12 @@ test("a cold reload and initialization agree on local skills; only the agent see
   await finishSkills(world);
 
   const commands = commandRowsOf(reply);
-  const names = ["audit", "harden", "eli", "goal"];
+  const names = ["audit", "harden", "lab", "goal"];
   expect(commands.map((row) => stringField(row, "name"))).toEqual(names);
   const rows = new Map(commands.map((row) => [stringField(row, "name"), row]));
   expect(stringField(rows.get("audit"), "description")).toBe("Run an audit in depth");
   expect(stringField(rows.get("audit"), "argumentHint")).toBe("[--mode skill]");
-  expect(stringField(rows.get("eli"), "description")).toBe("Ask for help");
+  expect(stringField(rows.get("lab"), "description")).toBe("Ask for help");
   const init = world.harness.emitted.find((line) => line.type === "system" && line.subtype === "init");
   expect(arrayField(init, "slash_commands")).toEqual(names);
   expect(arrayField(init, "skills")).toEqual(["audit", "harden", "goal"]);

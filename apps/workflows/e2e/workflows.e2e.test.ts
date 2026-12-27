@@ -2,9 +2,6 @@ import { expect, test } from "bun:test";
 import { on, program, reduce } from "@seatd/workflow/program";
 import { type CheckObjective, compileProgram } from "@seatd/workflow/reactions";
 import { bootPlainDaemon, plainPlace, removePlace } from "../../feature-daemon/e2e/_plain-daemon.ts";
-import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
-import { programHost } from "../src/composition/program-host.ts";
-import { preparePrograms } from "../src/composition/programs.ts";
 import { exchange } from "../src/control/socket.adapter.ts";
 import type { Request } from "../src/run/reactions.policy.ts";
 
@@ -44,10 +41,6 @@ const PLAN = compileProgram(
   }),
   OBJECTIVE,
 );
-
-function failed(error: unknown): never {
-  throw error;
-}
 
 async function asClient(root: string, ...args: string[]): Promise<number> {
   return await Bun.spawn([process.execPath, CLIENT, "client", ...args], {
@@ -105,11 +98,8 @@ test(
     const place = await plainPlace("private");
     let daemon = await bootPlainDaemon(place);
     const { root } = place;
-    const path = `${root}/workflows.sock`;
+    const path = `${root}/seatd.sock`;
     try {
-      await preparePrograms(`${root}/workflows.sqlite`);
-      using store = new WorkflowStore(`${root}/workflows.sqlite`);
-      using _host = programHost(store, root, { failed });
       const { token: oldToken } = daemon;
       const started = await startVertical(path, oldToken);
       expect(started.reply.dispatch.action).toBe("check");

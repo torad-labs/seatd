@@ -1,19 +1,41 @@
 # CLI Cheat Sheet
 
-## Pick a command family
+## Programs
 
-| Task | Command pattern |
-| --- | --- |
-| Compile trusted source | `seatd workflow build FILE --spec SPEC -o PLAN` |
-| Check the contract | `seatd workflow check PLAN --spec SPEC` |
-| Simulate, then replay | `seatd workflow test PLAN CASE --spec SPEC >history.json` then `seatd workflow replay PLAN history.json --spec SPEC` |
-| Start an offline run | `seatd workflow run PLAN SUBJECT --spec SPEC --id ID --program-root DIR` |
-| Inspect that local run | `seatd workflow show ID --program-root DIR` |
-| Inspect a served run | `seatd workflow show ID --root DIR` |
-| Read an individual batch item | `seatd workflow show BATCH --slot SLOT --root DIR` |
-| Check a seat, not a run | `seatd --json status NAME` |
+A program can be an ordinary executable or a set of rules that reacts to events. A workflow is one use of a program. Start the daemon once. Use the same root for processes, runs and operator decisions.
 
-Uppercase words are placeholders. The singular workflow command is a client. The plural workflows command starts a coordinator. For a real session see [Dispatch](Dispatch.md); for mode selection and lost replies use [Operations](Operations.md).
+```sh
+seatd run --id console bash
+seatd ps
+seatd attach console
+seatd stop console
+
+seatd run PROGRAM.ts SUBJECT --id ID
+seatd run PLAN.json SUBJECT --id ID --objective OBJECTIVE.json
+seatd inspect ID
+seatd replay ID
+seatd choose ID --role ROLE
+seatd choose ID SELECTION.json --role ROLE
+seatd events ID SUBSCRIBER REVISION AFTER LIMIT --role ROLE
+seatd events ID ack SUBSCRIBER REVISION THROUGH --role ROLE
+seatd stop ID
+```
+
+Capitalized words stand for your values. Put `--root DIR` before the command. For an ordinary executable, put Seatd options before the executable; following words are its arguments. Use `seatd run -- ./tool.ts` to launch an executable whose name looks like a declaration. Use `seatd list` or `seatd ps` for the roster. Use `seatd send NAME TEXT` for a message, not a policy selection.
+
+### Work with files offline
+
+```sh
+seatd build PROGRAM.ts -o PLAN.json --map MAP.json
+seatd check PROGRAM.ts
+seatd check PLAN.json --objective OBJECTIVE.json
+seatd test PLAN.json FIXTURES.json >history.json
+seatd replay PLAN.json history.json
+```
+
+Build writes the plan to stdout when you omit `-o`. Source inputs evaluate trusted TypeScript. Check and test can take a source file or compiled plan. Use the original plan for replay. A matching launch can use its embedded objective; an independently supplied objective takes precedence. Never use a proposed child's own objective as its parent's grant.
+
+See [Dispatch](Dispatch.md) for fixture input and [the Program SDK](Language.md) for subscriptions, budgets and evidence.
 
 ## Seat commands
 

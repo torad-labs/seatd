@@ -9,7 +9,7 @@ import type {
 import { on, program, reduce } from "@seatd/workflow/program";
 import { type CheckObjective, compileProgram } from "@seatd/workflow/reactions";
 import {
-  bootPlainDaemon,
+  bootTransportDaemon,
   type PlainDaemon,
   plainPlace,
   removePlace,
@@ -164,7 +164,7 @@ function ledger(daemon: PlainDaemon): string {
 async function setup(resources: AsyncDisposableStack): Promise<PlainDaemon> {
   const place = await plainPlace("private");
   resources.defer(() => removePlace(place));
-  const daemon = await bootPlainDaemon(place, {
+  const daemon = await bootTransportDaemon(place, {
     [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
     [SEATD_VARIABLE.allowUncapped.current]: "1",
     [SEATD_VARIABLE.roles.current]: "analyst,clerk",

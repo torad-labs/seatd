@@ -73,11 +73,11 @@ test("every signal reaches the wire as its Linux number, and anything else as ze
 
 describe("input the terminal did not take", () => {
   test("each reason is a refusal that says nothing was sent, never an unknown seat", () => {
-    const seat = seatNamed("eli-1");
+    const seat = seatNamed("lab-1");
 
     expect(inputRefusedFailure(seat, "holderUnreachable")).toEqual({
       code: "BACKEND_DENIED",
-      reason: "input to eli-1 was not sent: the terminal holder is unreachable",
+      reason: "input to lab-1 was not sent: the terminal holder is unreachable",
     });
     expect(inputRefusedFailure(seat, "holderBacklogged").code).toBe("BACKEND_DENIED");
     expect(inputRefusedFailure(seat, "holderDetached").code).toBe("BACKEND_DENIED");

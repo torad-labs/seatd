@@ -42,7 +42,7 @@ function acceptJournalInserts(seatd: SeatdDatabase): void {
 
 /** A labeled seat killed while the database refuses the journal line of its `killed` stamp. */
 async function killedWhileRefused(world: SeatWorld, seatd: SeatdDatabase): Promise<EpisodeId> {
-  const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
+  const seat = await world.spawned(spawnRequest("lab-1", { episodeLabel: "ep-1" }));
   const watched = world.watch(seat.seat);
   refuseJournalInserts(seatd);
   await world.seats.kill(seat.seat);
@@ -99,7 +99,7 @@ describe("the seat service over seatd.db, when the disk refuses a spawn's labels
     using seatd = openSeatdDatabase({ path: ":memory:" });
     const world = createSeatWorld({ stores: seatStoresOver(seatd) });
     refuseJournalInserts(seatd);
-    const spawned = await world.seats.spawn(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
+    const spawned = await world.seats.spawn(spawnRequest("lab-1", { episodeLabel: "ep-1" }));
     if (spawned.ok) {
       throw new Error("the spawn succeeded over a database that refuses its labels line");
     }
@@ -122,7 +122,7 @@ describe("the seat service over seatd.db on disk, while another process holds it
   test("a stamp the lock refuses stays pending, lands at drain once the lock is free, and a restart reads it", async () => {
     const path = newSeatdFile(cleanup);
     const { seatd, world } = worldOnDisk(path);
-    const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
+    const seat = await world.spawned(spawnRequest("lab-1", { episodeLabel: "ep-1" }));
     const { episode } = seat;
     if (episode === undefined) {
       throw new Error("the spawn opened no episode");

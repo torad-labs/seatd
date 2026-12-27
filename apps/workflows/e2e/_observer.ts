@@ -2,13 +2,13 @@ import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { on, program, reduce } from "@seatd/workflow/program";
 import { type CheckObjective, compileProgram } from "@seatd/workflow/reactions";
 import {
-  bootPlainDaemon,
+  bootTransportDaemon,
   type PlainDaemon,
   plainPlace,
   removePlace,
 } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
-import { programHost } from "../src/composition/program-host.ts";
+import { programHost } from "../src/composition/_interruptible-host.ts";
 import { client } from "../src/control/client.adapter.ts";
 import { exchange } from "../src/control/socket.adapter.ts";
 import type { History, Request } from "../src/run/reactions.policy.ts";
@@ -49,7 +49,7 @@ const START: Command = { action: "run", plan, objective, subject: CYLINDER_SERIA
 async function fixture(resources: AsyncDisposableStack): Promise<PlainDaemon> {
   const place = await plainPlace("private");
   resources.defer(() => removePlace(place));
-  const daemon = await bootPlainDaemon(place, { [SEATD_VARIABLE.roles.current]: "analyst,clerk" });
+  const daemon = await bootTransportDaemon(place, { [SEATD_VARIABLE.roles.current]: "analyst,clerk" });
   resources.defer(() => daemon.close());
   await client(["init", "--program-root", place.root]);
   return daemon;

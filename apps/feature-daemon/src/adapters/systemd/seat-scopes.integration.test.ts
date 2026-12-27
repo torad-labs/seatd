@@ -27,7 +27,7 @@ const SHORT_SCAN_TIMEOUT_MS = 1000;
 const STARTS_PROCESSES_TIMEOUT_MS = 30_000;
 
 const NAME_END = `[0-9a-f]{8}_${TEST_ROOT.tag}\\.scope$`;
-const NAMED_FOR_SEAT = new RegExp(`^seatd-spawn-eli-7-prime-${NAME_END}`, "u");
+const NAMED_FOR_SEAT = new RegExp(`^seatd-spawn-lab-7-prime-${NAME_END}`, "u");
 const NAMED_WITHOUT_SLUG = new RegExp(`^seatd-spawn-${NAME_END}`, "u");
 const SYSTEMD_RUN_PATH = /^\/.*\/systemd-run$/u;
 const CHOOM_PATH = /^\/.*\/choom$/u;
@@ -65,7 +65,7 @@ describe("systemd seat scopes: prepare names the scope", () => {
   test("relaunches share a sanitized slug of at most 32 characters, if any, but never the random suffix", () => {
     const { scopes } = hostScopes();
     for (const [name, pattern] of [
-      ["Eli_7 Prime!", NAMED_FOR_SEAT],
+      ["Lab_7 Prime!", NAMED_FOR_SEAT],
       [NAME_PAST_THE_CUT, new RegExp(`^seatd-spawn-${"a".repeat(SLUG_LIMIT - 1)}-${NAME_END}`, "u")],
       ["!!! ???", NAMED_WITHOUT_SLUG],
     ] as const) {
@@ -115,7 +115,7 @@ describe("systemd seat scopes: prepare wraps the command", () => {
     expect(properties).toContainEqual(["CPUQuota", "1600%"]);
     expect(properties).toContainEqual(["TimeoutStopSec", "30"]);
     expect(launch?.argvPrefix.slice(-CHOOM_OPTION_COUNT)).toEqual(["-n", "100", "--"]);
-    const { scope, argvPrefix } = prepared(scopes, seatNamed("eli"));
+    const { scope, argvPrefix } = prepared(scopes, seatNamed("lab"));
 
     expect(argvPrefix[0]).toMatch(SYSTEMD_RUN_PATH);
     expect(argvPrefix.slice(1, -CHOOM_ARGUMENT_COUNT)).toEqual(scopeArguments(scope));
@@ -126,7 +126,7 @@ describe("systemd seat scopes: prepare wraps the command", () => {
 
   test("without systemd-run a seat is refused unless uncapped seats are allowed; then only the launch itself warns", () => {
     const refusing = newScopes({ binaryDirectories: ["/nonexistent"] });
-    expect(() => refusing.scopes.prepare(seatNamed("eli"), LIMITS)).toThrow(
+    expect(() => refusing.scopes.prepare(seatNamed("lab"), LIMITS)).toThrow(
       "(set SEATD_ALLOW_UNCAPPED=1 to override on Linux)",
     );
 
@@ -137,7 +137,7 @@ describe("systemd seat scopes: prepare wraps the command", () => {
       userBus: NO_USER_BUS,
     });
     expect(lines).toEqual([]);
-    expect(scopes.prepare(seatNamed("eli"), LIMITS)).toBeUndefined();
+    expect(scopes.prepare(seatNamed("lab"), LIMITS)).toBeUndefined();
     expect(lines).toMatchObject([{ level: "warn", message: expect.stringContaining("SECURITY WARNING") }]);
   });
 });
@@ -149,9 +149,9 @@ describe("systemd seat scopes: prepare without choom", () => {
       { level: "warn", message: expect.stringContaining("choom"), fields: { searched: [withoutChoom] } },
     ]);
 
-    const { scope, argvPrefix } = prepared(scopes, seatNamed("eli"));
+    const { scope, argvPrefix } = prepared(scopes, seatNamed("lab"));
     expect(argvPrefix).toEqual([`${withoutChoom}/systemd-run`, ...scopeArguments(scope)]);
-    prepared(scopes, seatNamed("eli-2"));
+    prepared(scopes, seatNamed("lab-2"));
     expect(lines).toHaveLength(1);
   });
 });
@@ -163,7 +163,7 @@ describe("systemd seat scopes: prepare and the user's systemd", () => {
     expect(lines).toMatchObject([
       { level: "error", message: expect.stringContaining("XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS") },
     ]);
-    expect(() => scopes.prepare(seatNamed("eli"), LIMITS)).toThrow(
+    expect(() => scopes.prepare(seatNamed("lab"), LIMITS)).toThrow(
       "XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS are both unset",
     );
     expect(lines).toHaveLength(1);
@@ -194,13 +194,13 @@ describe("systemd seat scopes: systemd's commands", () => {
   test("an explicit control environment replaces rather than extends the daemon's environment", async () => {
     const { folder, seen } = await recordingSystemctl();
     const inherited = newScopes({ binaryDirectories: [folder] }).scopes;
-    expect(await inherited.stop(scopeNamed("seatd-spawn-eli-00000000.scope"))).toBe("stopped");
+    expect(await inherited.stop(scopeNamed("seatd-spawn-lab-00000000.scope"))).toBe("stopped");
     expect((await seen()).split("\n")).toContain(`HOME=${Bun.env.HOME}`);
 
     const controlEnv = Object.fromEntries([["XDG_RUNTIME_DIR", "/run/user/4242"]]);
     const { scopes } = newScopes({ binaryDirectories: [folder], controlEnv });
 
-    expect(await scopes.stop(scopeNamed("seatd-spawn-eli-00000000.scope"))).toBe("stopped");
+    expect(await scopes.stop(scopeNamed("seatd-spawn-lab-00000000.scope"))).toBe("stopped");
     const stopped = (await seen()).split("\n");
     expect(await scopes.listSurvivors(SCAN_TIMEOUT_MS)).toEqual({ kind: "known", scopes: [] });
     const scanned = (await seen()).split("\n");
@@ -225,16 +225,16 @@ describe("systemd seat scopes: without systemd", () => {
       userBus: NO_USER_BUS,
     });
     expect(lines).toEqual([]);
-    expect(scopes.prepare(seatNamed("eli"), LIMITS)).toBeUndefined();
+    expect(scopes.prepare(seatNamed("lab"), LIMITS)).toBeUndefined();
     expect(lines).toMatchObject([{ level: "warn", message: expect.stringContaining("SECURITY WARNING") }]);
-    expect(await scopes.stop(scopeNamed("seatd-spawn-eli-00000000.scope"))).toBe("failed");
+    expect(await scopes.stop(scopeNamed("seatd-spawn-lab-00000000.scope"))).toBe("failed");
     expect(await scopes.listSurvivors(SHORT_SCAN_TIMEOUT_MS)).toMatchObject(NO_SCAN_EVER);
   });
 
   test("systemd-run without systemctl can prepare a scope but cannot prove that no old scopes exist", async () => {
     const folder = await scratch.folderWith(["systemd-run", "true"]);
     const { scopes } = newScopes({ binaryDirectories: [folder] });
-    expect(scopes.prepare(seatNamed("eli"), LIMITS)).toBeDefined();
+    expect(scopes.prepare(seatNamed("lab"), LIMITS)).toBeDefined();
     expect(await scopes.listSurvivors(SHORT_SCAN_TIMEOUT_MS)).toMatchObject(NO_SCAN_EVER);
   });
 });

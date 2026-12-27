@@ -14,7 +14,7 @@ import { createSeatRenames } from "./seat-renames.ts";
  * process exited is renamed in its declaration, and one still starting once it runs.
  */
 
-const LAUNCHED = seatNamed("eli-1");
+const LAUNCHED = seatNamed("lab-1");
 const IDLE = seatNamed("idle");
 const RENAMED = seatNamed("seatd-dev-composer");
 const NOW_MS = 2000;
@@ -58,10 +58,10 @@ function renamingWorld(declared: readonly SeatName[]): RenamingWorld {
   return { world, declarations, renames };
 }
 
-/** The renaming world with `eli-1` running. */
+/** The renaming world with `lab-1` running. */
 async function runningSeat(declared: readonly SeatName[]): Promise<RenamingWorld> {
   const made = renamingWorld(declared);
-  await made.world.spawned(spawnRequest("eli-1"));
+  await made.world.spawned(spawnRequest("lab-1"));
   return made;
 }
 
@@ -88,7 +88,7 @@ describe("a running seat renamed through the daemon's renaming", () => {
 describe("a declared seat that is not running steadily", () => {
   test("is renamed after its process exited by itself, and a refused rename leaves its row", async () => {
     const { world, declarations, renames } = renamingWorld([LAUNCHED, IDLE]);
-    const spawned = await world.spawned(spawnRequest("eli-1"));
+    const spawned = await world.spawned(spawnRequest("lab-1"));
     world.processOf(spawned).exit(NATURAL_EXIT);
     await until(() => !world.seats.isAlive(LAUNCHED));
 
@@ -107,7 +107,7 @@ describe("a declared seat that is not running steadily", () => {
   test("is renamed once it has started, when asked while it is starting", async () => {
     const { world, renames } = renamingWorld([LAUNCHED]);
     const launch = world.launcher.holdNextSpawn();
-    const spawning = world.seats.spawn(spawnRequest("eli-1"));
+    const spawning = world.seats.spawn(spawnRequest("lab-1"));
     await until(() => world.seats.isAlive(LAUNCHED));
     const renaming = renames.rename(LAUNCHED, { to: RENAMED, cause: "caller" });
     launch.answer();

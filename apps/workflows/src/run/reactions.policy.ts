@@ -1,47 +1,34 @@
-import { routeAction } from "@seatd/workflow/authority";
-import { initialMonitors } from "@seatd/workflow/monitor";
-import { type Controller, verifyReactions } from "@seatd/workflow/reactions";
-import { validOutput } from "@seatd/workflow/schema";
+import { routeAction } from "@seatd/program/authority";
+import { initialMonitors } from "@seatd/program/monitor";
+import { type Controller, verifyReactions } from "@seatd/program/reactions";
 import { validateFindings } from "./assessment.policy.ts";
 import { resolveChoice } from "./choice.policy.ts";
 import { cancelAllAwakeables, drainFinalizers, handleDrainFinalizer } from "./finalizer.policy.ts";
 import { expireChoice, handleKeyed, resolveAwakeable, waiting } from "./keyed.policy.ts";
+import { idleWindow, resumeWindow, terminal } from "./program-status.policy.ts";
 import { propose, selected, verifyOutcome } from "./proposal.policy.ts";
 import { checkCriterion, issue, matchesReceipt, settle } from "./proposal-issue.policy.ts";
 import type { Admission, Cut, Entry, Input, KeyedScopeState, Receipt } from "./reactions.types.ts";
+
+import { verifyServices, verifyTicket } from "./service-ticket.policy.ts";
 
 function positive(value: number): boolean {
   return Number.isSafeInteger(value) && value > 0;
 }
 
-function verifyTicket({ ticket, plan }: Admission): void {
-  if (ticket === undefined) {
-    return;
-  }
-  const schema = { id: "string", provider: "string", revision: "string", client: "string" } as const;
-  const hasEndpoint = plan.endpoint !== undefined || (plan.caps?.length ?? 0) > 0;
-  const parts = [ticket.id, ticket.provider, ticket.revision, ticket.client];
-  if (
-    !(hasEndpoint && validOutput(schema, ticket)) ||
-    Object.keys(ticket).length !== Object.keys(schema).length ||
-    parts.some((name) => !name.trim() || name.includes("\0"))
-  ) {
-    throw new Error("Invalid service ticket");
-  }
-}
-
 function initialScopes(plan: Admission["plan"]): Record<string, KeyedScopeState> | undefined {
   const keyedEntries = (plan.scopes ?? []).filter((entry) => entry.kind === "keyed");
-  if (keyedEntries.length === 0) {
-    return undefined;
+  if (keyedEntries.length > 0) {
+    return Object.fromEntries(keyedEntries.map((entry) => [entry.id, { epoch: 0, supersededKeys: [] }]));
   }
-  return Object.fromEntries(keyedEntries.map((entry) => [entry.id, { epoch: 0, supersededKeys: [] }]));
+  return undefined;
 }
 
 function initial(admission: Admission, at: number): Cut {
   const { binding, objective, plan, principal, launchKey, input, version } = admission;
   verifyReactions(plan, objective);
   verifyTicket(admission);
+  verifyServices(admission);
   const deadline = at + objective.timeoutMs;
   const names = [principal, launchKey, binding.launch, binding.child, binding.realm.id, binding.realm.run];
   if (
@@ -62,6 +49,7 @@ function initial(admission: Admission, at: number): Cut {
   }
   const keyedScopes = initialScopes(plan);
   const base: Cut = {
+    ...(objective.mode !== undefined && { mode: objective.mode }),
     phase: "pending",
     event: "program.started",
     cause: 0,
@@ -75,19 +63,13 @@ function initial(admission: Admission, at: number): Cut {
     state: {},
   };
   if (requires?.length) {
-    return { ...base, phase: "waiting", frontier: { ports: requires, mailbox: [], consumed: [] } };
+    return idleWindow({
+      ...base,
+      phase: "waiting",
+      frontier: { ports: requires, mailbox: [], consumed: [] },
+    });
   }
   return base;
-}
-
-function terminal(event: string): "uncertain" | "expired" | "failure" {
-  if (event === "check.unknown") {
-    return "uncertain";
-  }
-  if (event === "check.expired") {
-    return "expired";
-  }
-  return "failure";
 }
 
 function reduce(admission: Admission, before: Cut, { seq, at }: { seq: number; at: number }): Cut {
@@ -256,6 +238,10 @@ function advanceCore(admission: Admission, before: Cut, step: StepOptions): Cut 
 
 /** The committed claim precedes the external send. No transition back to committed exists. */
 function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
+  return idleWindow(transition(admission, resumeWindow(admission, before, step), step));
+}
+
+function transition(admission: Admission, before: Cut, step: StepOptions): Cut {
   const special = advanceSpecial(admission, before, step);
   if (special !== undefined) {
     return special;

@@ -42,7 +42,7 @@ async function killedWhileDiskRefuses(world: SeatWorld, raw: string, label: stri
 describe("a terminal stamp whose write failed", () => {
   test("written, keeps its end when a later stamp of the episode cannot be written: drain's shutdown stamp of a signaled seat whose scope is still stopping changes neither the exit nor the disk", async () => {
     const world = createSeatWorld({ isCapping: true });
-    const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
+    const seat = await world.spawned(spawnRequest("lab-1", { episodeLabel: "ep-1" }));
     const watched = world.watch(seat.seat);
     world.scopes.failNextStops(1);
     world.processOf(seat).exit({ code: undefined, signal: "SIGSEGV" });
@@ -73,9 +73,9 @@ describe("a terminal stamp whose write failed", () => {
 describe("a terminal stamp whose write failed, then taken by the disk", () => {
   test("is written before the next stamp, and before a spawn takes its label, which is refused until then", async () => {
     const world = createSeatWorld();
-    const { seat } = await killedWhileDiskRefuses(world, "eli-1", "ep-1");
+    const { seat } = await killedWhileDiskRefuses(world, "lab-1", "ep-1");
     world.journal.isRefusingAppends = false;
-    const next = await world.spawned(spawnRequest("eli-2"));
+    const next = await world.spawned(spawnRequest("lab-2"));
     await world.seats.kill(next.seat);
     expect(world.stampOf(seat.episode)).toMatchObject({ reason: "killed" });
     expect(world.stampOf(next.episode)).toMatchObject({ reason: "killed" });
@@ -86,20 +86,20 @@ describe("a terminal stamp whose write failed, then taken by the disk", () => {
     ]);
 
     const relabeled = createSeatWorld();
-    const { seat: unwritten } = await killedWhileDiskRefuses(relabeled, "eli-1", "ep-1");
-    expect(await relabeled.seats.spawn(spawnRequest("eli-2", { episodeLabel: "ep-1" }))).toEqual({
+    const { seat: unwritten } = await killedWhileDiskRefuses(relabeled, "lab-1", "ep-1");
+    expect(await relabeled.seats.spawn(spawnRequest("lab-2", { episodeLabel: "ep-1" }))).toEqual({
       ok: false,
       error: { kind: "labelTaken", label: "ep-1" },
     });
     relabeled.journal.isRefusingAppends = false;
-    const again = await relabeled.spawned(spawnRequest("eli-2", { episodeLabel: "ep-1" }));
+    const again = await relabeled.spawned(spawnRequest("lab-2", { episodeLabel: "ep-1" }));
     expect(relabeled.stampOf(unwritten.episode)).toMatchObject({ reason: "killed" });
     expect(relabeled.seats.liveEpisode(again.seat)?.label).toBe("ep-1");
   });
 
   test("frees the name and token before the clock retries the original episode's stamp", async () => {
     const world = createSeatWorld();
-    const { seat, watched } = await killedWhileDiskRefuses(world, "eli-1", "ep-1");
+    const { seat, watched } = await killedWhileDiskRefuses(world, "lab-1", "ep-1");
     expect(exitsHeard(watched)).toEqual([KILL_EXIT]);
     expect(exitReportsHeard(watched)).toEqual([
       { ...KILL_EXIT, end: "killed", pid: seat.pid, labels: { episodeLabel: "ep-1" } },
@@ -112,7 +112,7 @@ describe("a terminal stamp whose write failed, then taken by the disk", () => {
     expect(world.stampOf(seat.episode)).toBeUndefined();
     expect(world.journalKinds()).toEqual(["episode_labels_stamped"]);
     expect(world.logger.errors()).toEqual(["episode terminal stamp failed; it waits to be written"]);
-    const next = await world.spawned(spawnRequest("eli-1"));
+    const next = await world.spawned(spawnRequest("lab-1"));
 
     // Retrying on the clock must stamp the old generation, not the seat now using its name.
     world.clock.advance(STAMP_RETRY_DELAY_MS);
@@ -130,13 +130,13 @@ describe("a terminal stamp whose write failed, then taken by the disk", () => {
 describe("a terminal stamp whose write failed, at drain", () => {
   test("is written once more and settled, or counts as unsettled, so the daemon withholds the graceful marker and the next start recovers its episode", async () => {
     const settled = createSeatWorld();
-    const { seat: written } = await killedWhileDiskRefuses(settled, "eli-1", "ep-1");
+    const { seat: written } = await killedWhileDiskRefuses(settled, "lab-1", "ep-1");
     settled.journal.isRefusingAppends = false;
     expect(await settled.seats.drain({ deadlineMs: DRAIN_DEADLINE_MS })).toEqual({ unsettled: 0 });
     expect(settled.stampOf(written.episode)).toMatchObject({ reason: "killed" });
 
     const world = createSeatWorld();
-    const { seat } = await killedWhileDiskRefuses(world, "eli-1", "ep-1");
+    const { seat } = await killedWhileDiskRefuses(world, "lab-1", "ep-1");
     expect(await world.seats.drain({ deadlineMs: DRAIN_DEADLINE_MS })).toEqual({ unsettled: 1 });
     expect(world.stampOf(seat.episode)).toBeUndefined();
     // The next run, over the same disk: the previous one did not end gracefully.
@@ -150,12 +150,12 @@ describe("a terminal stamp whose write failed, at drain", () => {
 describe("a terminal stamp whose write failed, for a spawn", () => {
   test("of a spawn whose bookkeeping failed still stops the child and revokes its token, and its spawnFailed stamp wins once written", async () => {
     const world = createSeatWorld({ isCapping: true });
-    const watched = world.watch(seatNamed("eli-1"));
+    const watched = world.watch(seatNamed("lab-1"));
     world.engines.failNextCreate("no screen");
     world.journal.isRefusingAppends = true;
     // Unlabeled, so the episode opens with no journal line and the screen is what fails: a labeled
     // spawn's open journals its labels, which the refusing disk would fail first.
-    const failed = await world.seats.spawn(spawnRequest("eli-1"));
+    const failed = await world.seats.spawn(spawnRequest("lab-1"));
     expect(failed).toEqual({ ok: false, error: { kind: "launchFailed", reason: "no screen" } });
     const [attempt] = world.launcher.processes;
     expect(world.isTokenLive(attempt?.spec.env.TORAD_SEAT_TOKEN ?? "")).toBe(false);

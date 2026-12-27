@@ -1,0 +1,105 @@
+import { expect, test } from "bun:test";
+import { bindSignals } from "./signal-rules.policy.ts";
+import { SqliteSignalStore } from "./signal-store.sqlite.ts";
+import type { ReactionTapDelta, TapDelta } from "./signals.types.ts";
+
+const address = { run: "shipment", subscriber: "quality", revision: 1 };
+const subscription = bindSignals({
+  ...address,
+  retention: 64,
+  signals: [
+    {
+      on: "quality.checked",
+      issuer: "inspector",
+      suite: "consistency@1",
+      label: "quality@1",
+      translate: { approved: "pass", denied: "fail" },
+      values: { pass: 1, fail: 0 },
+      credit: {
+        via: "operation.decision",
+        role: "packer",
+        policy: "shared@1",
+        weights: { left: 3, right: 1 },
+      },
+    },
+  ],
+});
+const left = { id: "left", actor: "primary", role: "packer", checkpoint: "a" };
+const right = { id: "right", actor: "helper", role: "packer", checkpoint: "b" };
+const delta: ReactionTapDelta = {
+  source: "reaction",
+  seq: 1,
+  sign: 1,
+  cursor: 1,
+  causality: [right, left, left],
+  fields: {
+    "input.kind": "receipt",
+    operation: "pack",
+    action: "quality.checked",
+    issuer: "inspector",
+    suite: "consistency@1",
+    split: "train",
+    subject: "shipment",
+    version: 1,
+    code: "approved",
+  },
+};
+
+function ingest(store: SqliteSignalStore, report: TapDelta): void {
+  store.ingestPage(address, {
+    through: report.cursor,
+    head: report.cursor,
+    acknowledged: 0,
+    deltas: [report],
+  });
+}
+
+test("a duplicated path earns one share and both recipients retract exactly once across restart", () => {
+  const directory = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-signals.XXXXXX"]).stdout.toString().trim();
+  if (!directory) {
+    throw new Error("Missing temporary directory");
+  }
+  const path = `${directory}/signals.sqlite`;
+  try {
+    let through = 0;
+    {
+      using store = new SqliteSignalStore(path);
+      store.register(subscription);
+      ingest(store, delta);
+      ingest(store, { ...delta, cursor: 2 });
+      const first = store.page({ ...address, limit: 32, after: 0 });
+      ({ through } = first);
+      expect(first.changes).toMatchObject([
+        { kind: "label", label: "pass" },
+        { kind: "allocation", value: 0.75, recipient: left },
+        { kind: "allocation", value: 0.25, recipient: right },
+      ]);
+      expect(first.changes[1]?.id).not.toBe(first.changes[2]?.id);
+    }
+    using reopened = new SqliteSignalStore(path);
+    reopened.register(subscription);
+    const dispute = {
+      source: "annotation",
+      sign: -1,
+      cursor: 3,
+      status: "disputed",
+      key: "shipment",
+      kind: "quality.checked",
+      operation: "pack",
+      version: 1,
+      fields: {},
+    } as const;
+    ingest(reopened, dispute);
+    ingest(reopened, { ...dispute, cursor: 4 });
+    const last = reopened.page({ ...address, limit: 32, after: through });
+    expect(last.changes).toMatchObject([
+      { kind: "allocation", sign: -1, recipient: left },
+      { kind: "allocation", sign: -1, recipient: right },
+      { kind: "label", sign: -1 },
+      { kind: "exclusion", sign: 1, reason: "disputed" },
+    ]);
+    expect(last.gaps).toContainEqual({ reason: "disputed" });
+  } finally {
+    Bun.spawnSync(["rm", "-rf", "--", directory]);
+  }
+});

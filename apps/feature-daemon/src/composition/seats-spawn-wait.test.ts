@@ -12,24 +12,24 @@ describe("a spawn waits for its launcher", () => {
   test("a late refusal frees the name, which the retry holds until its launcher answers", async () => {
     const world = createSeatWorld();
     const first = world.launcher.holdNextSpawn();
-    const refused = world.seats.spawn(spawnRequest("eli-1"));
-    await until(() => world.seats.isAlive(seatNamed("eli-1")));
+    const refused = world.seats.spawn(spawnRequest("lab-1"));
+    await until(() => world.seats.isAlive(seatNamed("lab-1")));
     world.launcher.failNextSpawn("the terminal holder is unreachable");
     first.answer();
     expect(await refused).toEqual({
       ok: false,
       error: { kind: "launchFailed", reason: "the terminal holder is unreachable" },
     });
-    expect(world.seats.isAlive(seatNamed("eli-1"))).toBe(false);
+    expect(world.seats.isAlive(seatNamed("lab-1"))).toBe(false);
 
     const held = world.launcher.holdNextSpawn();
-    const pending = world.seats.spawn(spawnRequest("eli-1"));
-    await until(() => world.seats.isAlive(seatNamed("eli-1")));
+    const pending = world.seats.spawn(spawnRequest("lab-1"));
+    await until(() => world.seats.isAlive(seatNamed("lab-1")));
 
     expect(world.launcher.processes).toEqual([]);
-    expect(await world.seats.spawn(spawnRequest("eli-1"))).toEqual({
+    expect(await world.seats.spawn(spawnRequest("lab-1"))).toEqual({
       ok: false,
-      error: { kind: "alreadyLive", seat: seatNamed("eli-1") },
+      error: { kind: "alreadyLive", seat: seatNamed("lab-1") },
     });
 
     held.answer();
@@ -48,8 +48,8 @@ describe("a drain while a spawn waits", () => {
   test("a drain begun while a seat is spawning ends it once its launcher answers", async () => {
     const world = createSeatWorld();
     const held = world.launcher.holdNextSpawn();
-    const pending = world.seats.spawn(spawnRequest("eli-1"));
-    await until(() => world.seats.isAlive(seatNamed("eli-1")));
+    const pending = world.seats.spawn(spawnRequest("lab-1"));
+    await until(() => world.seats.isAlive(seatNamed("lab-1")));
 
     const drained = world.seats.drain({ deadlineMs: SHUTDOWN_DEADLINE_MS });
     held.answer();

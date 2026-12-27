@@ -1,7 +1,7 @@
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { type CheckObjective, compileReactions, type ReactionPlan } from "@seatd/workflow/reactions";
 import {
-  bootPlainDaemon,
+  bootTransportDaemon,
   type PlainDaemon,
   plainPlace,
   removePlace,
@@ -68,7 +68,7 @@ function publication(home: string, child: CheckObjective): CheckObjective {
 async function fixture(resources: AsyncDisposableStack): Promise<PlainDaemon> {
   const place = await plainPlace("private");
   resources.defer(() => removePlace(place));
-  const daemon = await bootPlainDaemon(place, {
+  const daemon = await bootTransportDaemon(place, {
     [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
     [SEATD_VARIABLE.allowUncapped.current]: "1",
     [SEATD_VARIABLE.roles.current]: ROLE,

@@ -19,7 +19,7 @@ interface Leader {
 async function seatOnMemoryHost(): Promise<Leader> {
   const lives = createProcessSignalsMemory();
   const world = createSeatWorld({ lives });
-  const seat = await world.spawned(spawnRequest("eli-1"));
+  const seat = await world.spawned(spawnRequest("lab-1"));
   return { world, lives, seat };
 }
 
@@ -61,7 +61,7 @@ describe("a signal to a live seat's leader", () => {
 
   test("is sent nothing where the seat's leader has no recorded life", async () => {
     const world = createSeatWorld({});
-    const seat = await world.spawned(spawnRequest("eli-1"));
+    const seat = await world.spawned(spawnRequest("lab-1"));
 
     expect(world.seats.signalLeader(seat.seat, "SIGTERM")).toEqual({ ok: true, value: "unknown" });
   });

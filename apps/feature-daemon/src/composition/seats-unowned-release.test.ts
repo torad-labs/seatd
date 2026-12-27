@@ -22,7 +22,7 @@ import { createSeatWorld, type SeatWorld, seatNamed, until } from "./_seat-world
 const FIRST_HOLDER_PID = 8000;
 const HOLDER_PID = 600;
 const REPLAY_BYTES = 2048;
-const SEAT = seatNamed("eli-1");
+const SEAT = seatNamed("lab-1");
 const ANOTHER_RUN_PID = 9100;
 const ENDED = "a held terminal no seat owns was hung up and its scope stopped; its process has ended";
 const NOT_PROVEN = "a held terminal no seat owns was hung up, but its process is not proven ended";
@@ -36,8 +36,8 @@ function scopeNamed(raw: string): ScopeName {
   return parsed.value;
 }
 
-const SCOPE = scopeNamed("seatd-spawn-eli-1-0a1.scope");
-const ANOTHER_SCOPE = scopeNamed("seatd-spawn-eli-1-0b2.scope");
+const SCOPE = scopeNamed("seatd-spawn-lab-1-0a1.scope");
+const ANOTHER_SCOPE = scopeNamed("seatd-spawn-lab-1-0b2.scope");
 
 function holdingOn(
   holder: TerminalHolderMemory,

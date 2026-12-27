@@ -1,4 +1,5 @@
 import type { AdapterCatalog } from "@seatd/protocol/pipe-interfaces.types";
+import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { isManagedName } from "../adapters/host-files/pipe-journal-retention.adapter.ts";
 import { bridgedCommand, isBridged } from "../adapters-v2/bridged-program.policy.ts";
@@ -51,6 +52,10 @@ function commandOf(asked: PipeOptions, deps: PipeLaunchDeps, adapter: unknown): 
   const path = deps.resolve(asked.command);
   if (path === undefined) {
     throw new Error(`${asked.command}: program not found`);
+  }
+  if (isObject(adapter) && adapter.kind === "program-stdio") {
+    const self = deps.self();
+    return [self.path, ...self.leadingArgs, "--program-stdio", path, ...asked.args];
   }
   if (adapter === TERMINAL_ADAPTER) {
     return terminalCommand(deps.self(), {

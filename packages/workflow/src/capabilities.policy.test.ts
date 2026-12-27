@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { capsFor } from "./capabilities.policy.ts";
+import { capsFor } from "../../program/src/capabilities.policy.ts";
 import { cap } from "./capabilities.types.ts";
 import type { CheckObjective } from "./program.types.ts";
 

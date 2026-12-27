@@ -18,10 +18,10 @@ export const WORKFLOW_ACTIONS = [
 ] as const;
 
 export const WORKFLOW_NOTES = [
-  "Build, check, test and replay are local. Run and the other live commands use seatd-workflows at <root>/workflows.sock.",
+  "Build, check, test and replay are local. Run and the other live commands use seatd at <root>/seatd.sock.",
   "Build writes the plan to stdout unless -o names a file. Pass --modules FILE for authoring libraries and --map PATH for a lowering map.",
   "Live commands discover the daemon root; override with --root DIR. Only the host may admit or cancel a plan.",
-  "Start seatd workflows at the daemon root for managed endpoints. Use --role ROLE only for delegated work.",
+  "Use --role ROLE only for delegated work.",
   "Only use code you trust. Pass --remote before workflow to use another host.",
   "Results are JSON on stdout (exit 0). Errors go to stderr (exit 1).",
 ] as const;

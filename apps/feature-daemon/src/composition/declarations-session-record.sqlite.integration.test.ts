@@ -23,8 +23,8 @@ import { createSeatControlBridge } from "./seat-control-bridge.ts";
  * the disk's refusal is another process holding its write lock.
  */
 
-const SEAT = seatNamed("eli-1");
-const WORK_DIR = "/home/m/eli";
+const SEAT = seatNamed("lab-1");
+const WORK_DIR = "/home/m/lab";
 
 const cleanup = new DisposableStack();
 afterAll(() => {
@@ -45,7 +45,7 @@ interface Rig {
   readonly declarations: DeclarationsService;
 }
 
-/** The declarations service over `seatd.db` on disk and the real seat service, with `eli-1` declared as claude. */
+/** The declarations service over `seatd.db` on disk and the real seat service, with `lab-1` declared as claude. */
 function rigged(): Rig {
   const path = newSeatdFile(cleanup);
   const world = createSeatWorld();

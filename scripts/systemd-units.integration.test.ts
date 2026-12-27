@@ -24,16 +24,6 @@ async function serviceValues(key: string, path = UNIT): Promise<readonly string[
     .map((line) => line.slice(key.length + 1));
 }
 
-test("the workflow coordinator serves from the same user install with private state and crash recovery", async () => {
-  const unit = Bun.fileURLToPath(new URL("../packaging/systemd/seatd-workflows.service", import.meta.url));
-  expect(await serviceValues("ExecStart", unit)).toEqual(["%h/.local/lib/seatd/seatd-workflows"]);
-  expect(await serviceValues("UMask", unit)).toEqual(["0077"]);
-  expect(await serviceValues("Restart", unit)).toEqual(["on-failure"]);
-  const text = await Bun.file(unit).text();
-  expect(text).toContain("Wants=seatd.service");
-  expect(text).toContain("After=seatd.service");
-});
-
 describe("seatd.service's restarts", () => {
   test("a failure starts the daemon again 2 s later", async () => {
     expect(await serviceValues("Restart")).toEqual(["on-failure"]);
@@ -43,4 +33,12 @@ describe("seatd.service's restarts", () => {
   test("a start refused on a root whose socket is not seatd's is not started again: it exits the code the unit names", async () => {
     expect(await serviceValues("RestartPreventExitStatus")).toEqual([String(ROOT_REFUSED_EXIT)]);
   });
+});
+
+test("one private service starts the daemon and its internal terminal holder", async () => {
+  expect(await serviceValues("ExecStart")).toEqual(["%h/.local/lib/seatd/seatd-daemon"]);
+  expect(await serviceValues("UMask")).toEqual(["0077"]);
+  const unit = await Bun.file(UNIT).text();
+  expect(unit).toContain("Wants=seatd-holder.service");
+  expect(unit).not.toContain("seatd-workflows");
 });

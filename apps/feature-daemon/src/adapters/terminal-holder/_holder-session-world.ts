@@ -30,7 +30,7 @@ const SPAWN_REQUEST: TerminalSpawn = {
   env: {},
   size: CHECKPOINT_GRID,
   terminalName: "xterm-256color",
-  tag: { seat: "eli-1" },
+  tag: { seat: "lab-1" },
 };
 
 interface FakeSocket {

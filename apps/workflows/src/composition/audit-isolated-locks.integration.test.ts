@@ -15,8 +15,8 @@ import {
   canonicalWorkspace,
   resolveCapWorkspace,
 } from "../run/workspace-target.service.ts";
+import { programHost } from "./_interruptible-host.ts";
 import { driveSingle, settleSingle } from "./endpoint-single.ts";
-import { programHost } from "./program-host.ts";
 
 const TIMEOUT_MS = 60_000;
 const CHECKER_DEADLINE_MS = 5000;

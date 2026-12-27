@@ -5,8 +5,6 @@ import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { bootPlainDaemon, plainPlace, removePlace } from "../../../feature-daemon/e2e/_plain-daemon.ts";
 import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
-import { fenceDrainedInPlace } from "../adapters/sqlite/drain.sqlite.ts";
-import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { withDaemon } from "../run/daemon-connection.adapter.ts";
 import {
   buildFailingOnExitSpec,
@@ -16,7 +14,6 @@ import {
   buildStreamSpec,
   ISOLATE_SCRIPT,
 } from "./_audit-round2-specs.ts";
-import { programHost } from "./program-host.ts";
 
 const POLL_WAIT_MS = 100;
 const STREAM_SUBSCRIBE_SETTLE_MS = 150;
@@ -104,16 +101,8 @@ test("B3, B5, B6, B11, and concurrent shared-service open all pass through progr
   using wsDir = replayDirectory();
   const scriptPath = `${wsDir.path}/iso.mjs`;
   await Bun.write(scriptPath, ISOLATE_SCRIPT);
-  const hostFailures: unknown[] = [];
   try {
-    using store = new WorkflowStore(`${place.root}/workflows.sqlite`);
-    fenceDrainedInPlace(store);
-    using _host = programHost(store, place.root, {
-      failed(error: unknown): void {
-        hostFailures.push(error);
-      },
-    });
-    const wf = connectWorkflows(`${place.root}/workflows.sock`, { token: daemon.token });
+    const wf = connectWorkflows(`${place.root}/seatd.sock`, { token: daemon.token });
     const res = await runAuditRound2Suite(wf, place.root, wsDir.path, scriptPath);
     expect(res.b3).toMatchObject({ cut: { phase: "closed", disposition: "success" } });
     expect(res.b5).toMatchObject({ cut: { phase: "closed", disposition: "success" } });
@@ -122,7 +111,6 @@ test("B3, B5, B6, B11, and concurrent shared-service open all pass through progr
     expect(res.b6).toMatchObject({ endpoint: { settled: true } });
     expect(res.svc1).toMatchObject({ cut: { phase: "closed", disposition: "success" } });
     expect(res.svc2).toMatchObject({ cut: { phase: "closed", disposition: "success" } });
-    expect(hostFailures).toHaveLength(0);
   } finally {
     await daemon.close();
     await removePlace(place);

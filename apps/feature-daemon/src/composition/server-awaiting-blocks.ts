@@ -21,6 +21,7 @@ export function serverAwaitingBlocks(
   let stopping: Promise<void> | undefined;
   return {
     listen: (socketPath: AbsolutePath): Promise<Result<void, ListenFailure>> => server.listen(socketPath),
+    startPrograms: (): void => server.startPrograms?.(),
     refuseVerbs: (): void => server.refuseVerbs(),
     inFlightSettled: async (): Promise<void> => {
       await Promise.all([server.inFlightSettled(), blocks.settled()]);

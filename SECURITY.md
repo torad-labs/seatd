@@ -131,7 +131,7 @@ Host and role tokens are newly issued at each daemon start, and the previous
 run's tokens no longer resolve. A seat recovered across a restart keeps the
 seat token its process already holds.
 
-### Managed pipes and workflows
+### Managed pipes and programs
 
 [Managed launches](docs/managed-pipes.md) use the authenticated daemon connection, not
 a seat name or knowledge of a journal path. The host or role that controls a launch
@@ -140,19 +140,19 @@ directory private, including the owner token, action ledger and any backup. The
 [default v2 journal](docs/pipe-stream-v2.md) can contain full command output, input
 and answers even without `--record`. Inspect and redact any recording before sharing it.
 
-The [workflow host](docs/architecture.md#workflow-coordinator) holds the host
-credential and serves the single Program v2 engine over a separate private socket (`workflows.sock`).
+The [program host](docs/architecture.md#program-runtime) runs inside the daemon. Its control surface uses the same
+private socket as seats. Permission to attach to a terminal does not grant authority over a program.
 A host may admit, inspect, answer, awake, drive keyed scopes, or cancel a run.
 Configured roles may answer policy choices (`menu`/`select`) and read authorized tap deltas
 (`deltas`/`ack`) subject to their granted role. Attach grants are not accepted here.
-Do not distribute the workflow database: it contains source artifacts, recorded facts and responses.
+Do not distribute the program database: it contains source artifacts, recorded facts and responses.
 
 A workflow observation reads only the journal bound to the specified source and private
 directory. It grants no control or participant identity. Selected facts can contain private
 output, including replies and tool arguments. Treat them as sensitive when passing them
 to a workflow step or a human gate. A fact selector is not a sandbox or a redaction policy.
 
-Building a workflow evaluates trusted project code. Checking a portable plan validates
+Building a program evaluates trusted project code. Checking a portable plan validates
 data, not the safety of its code. Replay runs pinned decisions, and live runs also
 execute activities, under the coordinator's user. Pinning, launch profiles and
 deadlines are not a code sandbox. Only run plans and executable adapters you trust.
@@ -401,7 +401,7 @@ terminal and unscoped launch contracts are unchanged.
 
 Realm access checks evaluate the caller's `TargetRelation` (`"self"`, `"owned-child"`,
 `"granted"`, or `"host"`) against the required binding mode. When a scoped peer lacks
-authority, the daemon or workflow host returns a structured `RealmRefusal` naming
+authority, the daemon or program host returns a structured `RealmRefusal` naming
 `heldRealm`, `requiredMode`, `target`, and an actionable `howToGrant` hint describing how
 an authorized caller can grant or perform the operation.
 
@@ -426,8 +426,8 @@ role receives a projected menu and an acknowledgement, not the underlying effect
 
 ### OS confinement (`isolate`) and `SEATD_BROKER_FD`
 
-When a workflow capability pins `confinement: { provider: "isolate", profile, hasBrokerFd?, deniedPaths? }`,
-the workflow host runs the child inside a platform-native OS sandbox rather than relying on
+When a program capability pins `confinement: { provider: "isolate", profile, hasBrokerFd?, deniedPaths? }`,
+the program host runs the child inside a platform-native OS sandbox rather than relying on
 same-user process attribution:
 
 - **Linux:** bubblewrap (`bwrap`) with an empty `tmpfs` root and only the disposable workspace

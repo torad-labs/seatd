@@ -11,6 +11,9 @@
 /** The length prefix is 4 bytes, big-endian (`server/Framing.kt:10`). */
 export const FRAME_HEADER_BYTES = 4;
 
+/** A legal Wire-1 length always starts with zero. P selects one bounded program exchange instead. */
+export const PROGRAM_PREFACE = 0x50;
+
 /** A frame body is at most 256 KiB. The encoder refuses to emit one larger (`server/Framing.kt:23`). */
 export const MAX_FRAME_BYTES: number = 262_144;
 

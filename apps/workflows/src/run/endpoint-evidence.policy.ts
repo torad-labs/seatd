@@ -1,9 +1,9 @@
+import type { Endpoint, Fields } from "@seatd/program/reactions";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
 import { isAdapterCatalog, isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
-import type { Endpoint, Fields } from "@seatd/workflow/reactions";
 import { matchesReceipt } from "./proposal-issue.policy.ts";
 import type { Receipt, Request } from "./reactions.policy.ts";
 import { digest, isSafeFieldKey, isStateFieldValue } from "./values.policy.ts";
@@ -44,15 +44,19 @@ function agentTurnActionSchema(value: unknown): boolean {
 }
 
 function catalogOf(endpoint: Endpoint, frame: PipeStreamV2Frame): Catalog {
+  const expected = endpoint.catalog;
   if (
     frame.kind !== "catalog" ||
     !isAdapterCatalog(frame) ||
-    frame.adapter !== endpoint.catalog.adapter ||
-    frame.revision !== endpoint.catalog.revision ||
+    frame.adapter !== expected.adapter ||
+    frame.revision !== expected.revision ||
     !frame.evidenceKinds.includes("protocol") ||
     !envelope(frame.facts.application, "receipt")
   ) {
     throw new Error("Endpoint catalog does not provide the required actions and application fact");
+  }
+  if (endpoint.template.io === "agent" && !isAgentTurnCatalog(frame)) {
+    throw new Error("Expected a conversational agent binding");
   }
   if (isAgentTurnCatalog(frame)) {
     const hasActions = endpoint.actions.every((name) => agentTurnActionSchema(frame.actions[name]));
@@ -76,7 +80,8 @@ function isReceipt(value: unknown, request: Request): value is Receipt {
   return (
     matchesReceipt(request, value) &&
     (fields === undefined ||
-      (isObject(fields) && Object.values(fields).every((field) => isStateFieldValue(field)))) &&
+      (isObject(fields) &&
+        Object.entries(fields).every(([key, field]) => isSafeFieldKey(key) && isStateFieldValue(field)))) &&
     (findings === undefined ||
       (isObject(findings) && Object.values(findings).every((flag) => typeof flag === "boolean")))
   );
@@ -92,24 +97,30 @@ function mapTurnOutcome(outcome: string): "turn.completed" | "check.unknown" | "
   return "turn.failed";
 }
 
+function turnFields(result: unknown): Record<string, Fields[string]> {
+  const fields: Record<string, Fields[string]> = {};
+  if (isObject(result)) {
+    for (const [key, entry] of Object.entries(result)) {
+      if (isSafeFieldKey(key) && isStateFieldValue(entry)) {
+        fields[key] = entry;
+      }
+    }
+  }
+  return fields;
+}
+
 function agentTurnReceiptOf(value: unknown, request: Request): Receipt | undefined {
   if (
     !isObject(value) ||
     typeof value.application !== "string" ||
     value.application.length === 0 ||
     typeof value.outcome !== "string" ||
+    (request.ticket !== undefined && value.served !== request.ticket.revision) ||
     typeof value.turnId !== "string"
   ) {
     return undefined;
   }
-  const fields: Record<string, Fields[string]> = {};
-  if (isObject(value.result)) {
-    for (const [key, entry] of Object.entries(value.result)) {
-      if (isSafeFieldKey(key) && isStateFieldValue(entry)) {
-        fields[key] = entry;
-      }
-    }
-  }
+  const fields = turnFields(value.result);
   fields.turnId = value.turnId;
   fields.turnOutcome = value.outcome;
   for (const key of ["model", "checkpoint", "session", "summary"]) {
@@ -130,11 +141,7 @@ function agentTurnReceiptOf(value: unknown, request: Request): Receipt | undefin
 }
 
 function bareActionName(action: string): string {
-  const dot = action.indexOf(".");
-  if (dot >= 0) {
-    return action.slice(dot + 1);
-  }
-  return action;
+  return action.slice(action.indexOf(".") + 1);
 }
 
 function payloadOf(request: Request): { id: string; request: JsonObject } {
@@ -143,17 +150,20 @@ function payloadOf(request: Request): { id: string; request: JsonObject } {
   return { id, request: { ...body, binding: { ...body.binding }, ...(ticket && { ticket: { ...ticket } }) } };
 }
 
+function stringOf(value: JsonValue | undefined): string | undefined {
+  if (typeof value === "string") {
+    return value;
+  }
+  return undefined;
+}
+
 function promptPayloadOf(
   args: Record<string, JsonValue>,
   subject: string | undefined,
   fallback: string,
 ): JsonObject {
-  let brief = fallback;
-  if (typeof args.brief === "string" && args.brief.length > 0) {
-    ({ brief } = args);
-  } else if (typeof subject === "string" && subject.length > 0) {
-    brief = subject;
-  }
+  const brief =
+    [stringOf(args.brief), subject].find((value) => value !== undefined && value.length > 0) ?? fallback;
   return {
     brief,
     ...(isJsonObjectValue(args.context) && { context: args.context }),
@@ -168,16 +178,9 @@ function agentTurnPayloadOf(request: Request): JsonObject {
   if (bare === "prompt") {
     return promptPayloadOf(args, parsed.subject, request.action);
   }
-  let turnActionId = digest([request.run, request.operation]);
-  if (typeof args.turnActionId === "string") {
-    ({ turnActionId } = args);
-  }
+  const turnActionId = stringOf(args.turnActionId) ?? digest([request.run, request.operation]);
   if (bare === "steer") {
-    let guidance = parsed.subject ?? "";
-    if (typeof args.guidance === "string") {
-      ({ guidance } = args);
-    }
-    return { turnActionId, guidance };
+    return { turnActionId, guidance: stringOf(args.guidance) ?? parsed.subject ?? "" };
   }
   return { turnActionId, ...(typeof args.reason === "string" && { reason: args.reason }) };
 }
@@ -201,9 +204,9 @@ class Evidence {
   result?: Receipt;
 
   constructor(request: Request, sender: string, catalog: Catalog) {
+    this.request = request;
     this.admitted = false;
     this.applied = false;
-    this.request = request;
     this.sender = sender;
     this.id = payloadOf(request).id;
     this.catalog = catalog;
@@ -286,10 +289,7 @@ class Evidence {
     ) {
       throw new Error("Wrong endpoint transport receipt");
     }
-    if (this.applied && transport.outcome === "applied") {
-      return this.result;
-    }
-    if (this.isAgentTurn && this.result !== undefined) {
+    if (this.isAgentTurn || (this.applied && transport.outcome === "applied")) {
       return this.result;
     }
     return undefined;

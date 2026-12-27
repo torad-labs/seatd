@@ -124,11 +124,27 @@ export async function stopCommand(command: CommandOf<"stop">, run: StopRun): Pro
   const ended = await stopAcrossRestart({
     seat: command.seat,
     connect: () => connectToDaemon({ env: environment.env, rootFlag }),
-    send: (client: SeatdClient) => {
-      if (command.episodeLabel === undefined) {
-        return client.stop(command.seat);
+    send: async (client: SeatdClient) => {
+      if (command.episodeLabel !== undefined) {
+        return client.kill(command.seat, command.episodeLabel);
       }
-      return client.kill(command.seat, command.episodeLabel);
+      const seat = await client.stop(command.seat);
+      if (
+        !seat.ok &&
+        seat.error.kind === "refused" &&
+        seat.error.error === "UNKNOWN_SEAT" &&
+        client.hasCapability("program-control-v1")
+      ) {
+        const identity = await client.whoami();
+        if (identity.ok && identity.value.kind === "host") {
+          const ids = await client.listPrograms();
+          if (Array.isArray(ids) && ids.includes(command.seat)) {
+            await client.stopProgram({ id: command.seat });
+            return { ok: true as const, value: { isKilled: true } };
+          }
+        }
+      }
+      return seat;
     },
     onWait: (failure: CliFailure): void => {
       if (!report.isJson) {

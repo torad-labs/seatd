@@ -1,17 +1,21 @@
 import { expect, test } from "bun:test";
+import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import { on, program } from "@seatd/workflow/program";
 import { type CheckObjective, compileProgram } from "@seatd/workflow/reactions";
 import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
 import { HOST_TOKEN, standIn } from "../run/_daemon-stand-in.ts";
 import { client } from "./client.adapter.ts";
-import { exchange, serve } from "./socket.adapter.ts";
+import { exchange } from "./socket.adapter.ts";
 import { MAX_PLAN_BYTES } from "./workflow-frames.policy.ts";
+
+function echo(request: JsonValue): Promise<JsonValue> {
+  return Promise.resolve(request);
+}
 
 test("attaching sends the child as a plan, separate from starting it or inspecting its own links", async () => {
   using dir = replayDirectory();
-  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {});
-  using _service = serve(`${dir.path}/workflows.sock`, (request) => Promise.resolve(request));
+  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], { program: echo });
   const root = ["--root", dir.path];
   const file = `${dir.path}/child.json`;
   const child = { version: 3, objective: { name: "lint" } };
@@ -33,8 +37,7 @@ test("attaching sends the child as a plan, separate from starting it or inspecti
 
 test("handoff uses the successor credential only for readiness, activation and later triggers", async () => {
   using dir = replayDirectory();
-  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {});
-  using _service = serve(`${dir.path}/workflows.sock`, (request) => Promise.resolve(request));
+  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], { program: echo });
   const role = "builder";
   const token = "b".repeat(HOST_TOKEN.length);
   await Bun.write(`${dir.path}/${role}.token`, token);
@@ -121,8 +124,7 @@ test("a plan no run would take does not pass a check, which says how large it is
 
 test("the program socket receives the selected slot and the exact abandoned run", async () => {
   using dir = replayDirectory();
-  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {});
-  using _service = serve(`${dir.path}/workflows.sock`, (request) => Promise.resolve(request));
+  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], { program: echo });
   const root = ["--root", dir.path];
   const selected = [...root, "--slot", "0"];
   const slot = { id: "lot", slotId: "0" };
@@ -157,8 +159,7 @@ test("the program socket receives the selected slot and the exact abandoned run"
 
 test("the host grants a reader on one run, annotates an operation and revokes that revision", async () => {
   using dir = replayDirectory();
-  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {});
-  using _service = serve(`${dir.path}/workflows.sock`, (request) => Promise.resolve(request));
+  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], { program: echo });
   const root = ["--root", dir.path];
   const id = "release";
   const host = { id, token: HOST_TOKEN };
@@ -184,8 +185,7 @@ test("the host grants a reader on one run, annotates an operation and revokes th
 
 test("reading, acknowledging and choosing use the caller's credential outside the selection", async () => {
   using dir = replayDirectory();
-  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {});
-  using _service = serve(`${dir.path}/workflows.sock`, (request) => Promise.resolve(request));
+  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], { program: echo });
   const root = ["--root", dir.path];
   const role = "audit";
   const token = "a".repeat(HOST_TOKEN.length);
@@ -230,4 +230,16 @@ test("service commands require bounded input and exact cursors even with an infe
   await expect(client([...root, "deltas", ...key, "2", "0", "0"])).rejects.toThrow("limit");
   await expect(client([...root, "ack", ...key, "2", "9007199254740993"])).rejects.toThrow("through");
   await expect(client([...root, "ack", ...key, "2"])).rejects.toThrow();
+});
+
+test("replay rejects TypeScript without executing the declaration", async () => {
+  using dir = replayDirectory();
+  const file = `${dir.path}/replay.ts`;
+  const marker = `${dir.path}/dispatched`;
+  await Bun.write(file, `await Bun.write(${JSON.stringify(marker)},"started"); export default {};`);
+  const entry = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
+  const child = Bun.spawnSync([process.execPath, entry, "client", "replay", file, "absent.json"]);
+  expect(child.exitCode).not.toBe(0);
+  expect(child.stderr.toString()).toContain("data-only");
+  expect(await Bun.file(marker).exists()).toBe(false);
 });

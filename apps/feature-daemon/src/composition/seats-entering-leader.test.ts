@@ -30,7 +30,7 @@ const UNRELATED_PID = 7300;
 
 /** A seat at a ceiling of one whose leader is still entering its scope. */
 async function enteringAtCeiling(world: SeatWorld): Promise<Awaited<ReturnType<SeatWorld["spawned"]>>> {
-  const seat = await world.spawned(spawnRequest("eli-1"));
+  const seat = await world.spawned(spawnRequest("lab-1"));
   world.scopes.holdLeaderEntering(scopeOf(world, seat));
   return seat;
 }
@@ -39,7 +39,7 @@ describe("a seat whose leader is still entering its scope", () => {
   test("holds its slot through refused admission and a waiter recheck until its own exit", async () => {
     const world = createSeatWorld({ isCapping: true, maxSeats: 1 });
     const seat = await enteringAtCeiling(world);
-    const refused = await world.seats.spawn(spawnRequest("eli-2"));
+    const refused = await world.seats.spawn(spawnRequest("lab-2"));
     expect(refused.ok === false && refused.error.kind).toBe("capacityExhausted");
     expect(world.seats.isAlive(seat.seat)).toBe(true);
     expect(world.stampOf(seat.episode)).toBeUndefined();
@@ -62,7 +62,7 @@ describe("a seat whose leader is still entering its scope", () => {
   test("that ends before it ever reaches the scope is recorded as a failed launch with its own exit, never as a truncation", async () => {
     const world = createSeatWorld({ isCapping: true, maxSeats: 1 });
     const seat = await enteringAtCeiling(world);
-    await world.seats.spawn(spawnRequest("eli-2"));
+    await world.seats.spawn(spawnRequest("lab-2"));
     const watched = world.watch(seat.seat);
     world.processOf(seat).exit(WRAPPER_EXIT);
     await until(() => exitsHeard(watched).length === 1);
@@ -72,7 +72,7 @@ describe("a seat whose leader is still entering its scope", () => {
 
 test("another caller cannot adopt an entering scope or prevent its owner from stopping it exactly once", async () => {
   const world = createSeatWorld({ isCapping: true });
-  const seat = await world.spawned(spawnRequest("eli-1"));
+  const seat = await world.spawned(spawnRequest("lab-1"));
   const scope = scopeOf(world, seat);
   world.scopes.holdLeaderEntering(scope);
   const adopted = await world.seats.pipes.adopt({
@@ -98,7 +98,7 @@ test("another caller cannot adopt an entering scope or prevent its owner from st
 describe("a stop that finds no unit just as the seat's leader moves into its scope", () => {
   test("asks the scope's stop again once the leader is inside, and the seat ends once, as killed, at its exit", async () => {
     const world = createSeatWorld({ isCapping: true });
-    const seat = await world.spawned(spawnRequest("eli-1"));
+    const seat = await world.spawned(spawnRequest("lab-1"));
     const scope = scopeOf(world, seat);
     world.scopes.holdLeaderEntering(scope);
     world.scopes.enterAtNextStop(scope);

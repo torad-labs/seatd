@@ -53,7 +53,7 @@ function keptWarnings(world: World): { message: string; presence: unknown }[] {
 describe("a live stalled holder unreachable past the window", () => {
   test("while the holder PID is still alive past 10 s, every seat stays alive and reconnects when it answers", async () => {
     const world = await connected();
-    const { process, read } = await spawned(world, "eli-1");
+    const { process, read } = await spawned(world, "lab-1");
     const seen = exitOf(process);
     const terminal = terminalOf(world, process.pid);
     world.holder.isReachable = false;
@@ -87,7 +87,7 @@ describe("a live stalled holder unreachable past the window", () => {
 describe("a confirmed-dead holder unreachable past the window", () => {
   test("when the holder PID is confirmed dead past the window, every seat ends and retrying continues in the background", async () => {
     const world = await connected();
-    const { process } = await spawned(world, "eli-1");
+    const { process } = await spawned(world, "lab-1");
     const seen = exitOf(process);
     world.processes.end(HOLDER_PID);
     world.holder.isReachable = false;
@@ -104,7 +104,7 @@ describe("a confirmed-dead holder unreachable past the window", () => {
     expect(world.logger.errors()).toContain(
       "the terminal holder stayed unreachable; every seat it held has ended",
     );
-    expect((await world.holding.launcher.spawn(specFor("eli-2"))).ok).toBe(false);
+    expect((await world.holding.launcher.spawn(specFor("lab-2"))).ok).toBe(false);
 
     const connectionsBefore = world.holder.connections;
     world.holder.isReachable = true;
@@ -112,14 +112,14 @@ describe("a confirmed-dead holder unreachable past the window", () => {
     expect(world.holder.connections).toBe(connectionsBefore);
     await retry(world, DEFAULT_HOLDING_LIMITS.backgroundRetryMs);
     expect(world.holder.connections).toBe(connectionsBefore + 1);
-    expect((await world.holding.launcher.spawn(specFor("eli-2"))).ok).toBe(true);
+    expect((await world.holding.launcher.spawn(specFor("lab-2"))).ok).toBe(true);
   });
 });
 
 describe("a holder whose process the host cannot answer for, unreachable past the window", () => {
   test("every seat stays alive, the answer is logged once as unknown, and the seats reconnect when it answers", async () => {
     const world = await connected();
-    const { process } = await spawned(world, "eli-1");
+    const { process } = await spawned(world, "lab-1");
     const seen = exitOf(process);
     world.processes.obscure(HOLDER_PID);
     world.holder.isReachable = false;
@@ -149,7 +149,7 @@ describe("a holder whose process the host cannot answer for, unreachable past th
 describe("a process at the holder's pid under a start other than the one read when it answered", () => {
   test("keeps every seat and says so: another life of the number and this life read another way look alike", async () => {
     const world = await connected();
-    const { process } = await spawned(world, "eli-1");
+    const { process } = await spawned(world, "lab-1");
     const seen = exitOf(process);
     // The memory host gives the pid a new start: a pid given again, or a start read in another unit or after a sleep.
     world.processes.end(HOLDER_PID);
@@ -173,7 +173,7 @@ describe("a holder whose life could not be read when it answered, as an older re
     const world = createWorld();
     world.processes.obscure(HOLDER_PID);
     await world.holding.takeOver();
-    const { process } = await spawned(world, "eli-1");
+    const { process } = await spawned(world, "lab-1");
     world.processes.reveal(HOLDER_PID);
     await lostPastTheWindow(world);
 
@@ -192,7 +192,7 @@ describe("a welcome whose pid cannot name a process, unreachable past the window
     for (const holderPid of [0, -1, Number.NaN, HALF, PAST_LARGEST_PID, -HOLDER_PID]) {
       const label = `holder pid: ${holderPid}`;
       const world = await connected({ holderPid });
-      const { process } = await spawned(world, "eli-1");
+      const { process } = await spawned(world, "lab-1");
       const seen = exitOf(process);
       world.holder.isReachable = false;
       world.holder.dropConnection();

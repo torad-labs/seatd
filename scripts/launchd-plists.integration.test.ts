@@ -58,13 +58,6 @@ const JOBS = [
   },
   { label: "ai.torad.seatd", program: "seatd-daemon", startsInHome: true, log: "daemon.log", stop: 30 },
   { label: "ai.torad.seatd-web", program: "seatd-web", startsInHome: true, log: "web.log", stop: undefined },
-  {
-    label: "ai.torad.seatd-workflows",
-    program: "seatd-workflows",
-    startsInHome: true,
-    log: "workflows.log",
-    stop: undefined,
-  },
 ] as const;
 
 /** A program in place of the release's, which says its pid, folder and words, and writes a line to standard error. */

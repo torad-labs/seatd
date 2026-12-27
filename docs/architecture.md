@@ -22,7 +22,7 @@ flowchart TD
 
 A reducer updates scalar state from an event. The controller selects an intent against that updated state. The journal records the operation before external delivery. A lost reply requires reconciliation by the original identity; replay evaluates the record without dispatching again. In the managed case the host also tracks registration and retirement. The two delivery paths above are alternatives, not a broadcast.
 
-Use [the SDK](workflow-sdk.md) for plan versions, [design recipes](../wiki/Patterns.md) for child programs and [deployment](deployment.md#workflow-coordinator) for the boundary between the graph and program writers. The next diagram focuses on process supervision.
+Use [the SDK](workflow-sdk.md) for plan versions, [design recipes](../wiki/Patterns.md) for child programs and [deployment](deployment.md#program-runtime) for program storage and recovery. The next diagram focuses on process supervision.
 
 seatd keeps a program running independently of the terminal or agent that launched it. A
 **seat** is a running program and the identity clients use to inspect or control it.
@@ -1035,91 +1035,36 @@ name match. A manual verification and structured check evidence can coexist. Onl
 towards checked-result metrics. The CLI reads explicitly selected Git object stores for the repository
 overview; the daemon does not open repositories or run verification programs.
 
-## Workflow coordinator
+## Program runtime
 
-`seatd-workflows` is a separate process, not a loader in the daemon. The client connects to
-`workflows.sock` under the daemon root. Each request checks current credentials, not a role from
-a prior connection. A host can load a plan or cancel a run; gates check the resolver role. A seat
-can read its own run only while its seat and episode match a participant. Attach grants are not
-workflow credentials.
+The daemon opens the program host under its root. Clients use the same authenticated control socket as terminal seats. The host checks the current principal on each request. A policy role can select only an offered option; an observer sees only granted fields. A terminal attach token grants neither permission.
 
-The [verified plan](workflow-sdk.md), activated graph and accepted versions are separate from Fleet
-execution claims. Each SQLite transaction changes the graph and publishes its new intents together.
-Pipe ingress binds each contiguous sequence to its source, persists the frame and advances its
-cursor with the transition. Replaying the same frame is a no-op; different bytes at that sequence
-are a conflict. A lost worker is never replaced on the strength of a name alone.
+The [compiler](workflow-sdk.md) converts trusted declarations into a plan and checks it against an objective.
+For a trusted local program the compiler can derive the objective. For an independent admission the caller supplies it.
+The daemon verifies the plan before reserving resources. A program's rules never execute arbitrary TypeScript in the daemon.
 
-An intent carries an invocation ID and fingerprint. Before dispatch the coordinator checks the
-activation, attempt, deadline, inputs and gate versions. The daemon enforces the launch, seat,
-episode, generation, child and work fences at delivery. Recovery looks up a managed request by
-its durable key. Decisions and repeatable reads can run again with the same inputs. A keyed
-activity uses the original invocation ID and fingerprint even when the attempt changes. An interrupted
-activity without either guarantee opens a reconciliation case, never an automatic second execution.
-A step whose work never began is retried whatever its kind: a session is given its input only after its Fleet
-attempt is committed to the graph, so without that attempt it has none, and an activity's program that could not
-be started did nothing. Result evidence remains available in the graph when the corresponding Fleet task is archived.
+A run pins a subject, plan and identity. Each input advances the journal from its last committed cut.
+A reducer computes a patch before a controller chooses its intent. An application result names the original
+operation: delivery alone is not a result. A repeated delivery cannot authorize another effect.
 
-| Current state | Event and preconditions | Committed result |
+| Boundary | Durable decision | After interruption |
 | --- | --- | --- |
-| Ready | Local choice, bounded transfer or terminal | Activate the chosen successor, exhaustion edge, or terminal state |
-| Ready | External producer or decision | Freeze inputs and their versions; publish an intended effect |
-| Intended | Current attempts and approvals | Fence before dispatch; a revoked attempt cannot be fenced |
-| Fenced | Read-only observation: pinned registration and matching selected fact | Advance this node's cursor, accept the fact and activate successors without a Fleet claim |
-| Fenced | Observation cancelled or timed out | Revoke the read or use its retry budget; never retire the observed session |
-| Fenced | Registered worker with matching capabilities and assignment | Persist the input receipt; ingest from the original source |
-| Actuated | Quiet journal, and the daemon says the session is over | Read the journal once more; without a reply there, fail the step as uncertain |
-| Actuated | Prompt, answer or settlement | Keep the request open until its exact native call settles |
-| Executing | Something keeps the coordinator from going on | Keep the reason with the effect as its `fault`, try again, and clear it once that works |
-| Fenced | Deadline or failure before the step's work could have begun | Fail as certain, so the step uses its remaining attempts. A `decide` step asks anew and withdraws its last case |
-| Fenced or actuated | Cancelled, or given up by its join | Uncertain if its work may have begun and is not repeatable, else settled or revoked |
-| Executing | Verified result on the current attempt | Accept once, create successors and schedule cleanup |
-| Executing | Recoverable failure with budget | New attempt; repeat a keyed operation only under the same invocation ID |
-| Executing | Uncertain non-repeatable effect or exhausted budget | Frozen case, or the declared failure edge for a known failed member |
-| Failed, resolver declared | Unrouted failure or uncertain worker | Freeze evidence, retire the predecessor, assign a bounded resolver |
-| Resolving | Failed resolver or expired deadline | Rotate within budget, otherwise take the fork failure route or abort |
-| Resolving | Validated substitute or permitted retry | Accept the substitute unless the step is retry-only, or fence a fresh bounded attempt |
-| Waiting | Permitted answer and valid result | Commit the resolver, verdict and protected versions; expired cases require the host |
-| Forked | All winners, or the first winner of an any join | Publish only the accepted members together; revoke losers |
-| Forked | Failure, deadline, replacement or substitute | Route through failed, cancelled, replaced or resolved respectively |
-| Running | Cancel or terminal | Revoke pending work, fence late replies, settle claims and retire the launch |
+| Admission | Plan, subject, identity and limits | Find the original run before submitting new work |
+| Dispatch | Exact request, owner, operation and binding | Reconcile with that owner; never retry a write based on silence |
+| Evidence | Application identity, outcome and declared fields | Replay decisions from recorded inputs, without calling executables |
+| Choice | Menu, eligible role, checkpoint and revision | A late selection cannot replace a committed answer |
+| Replacement | Keyed generation and superseded work | Fence late results from the previous generation |
+| Closure | Disposition and outstanding cleanup | Drain dependent seats before providers; release only this client's service ticket |
 
-Each external reader has a run, node and source cursor. It verifies the private launch
-registration before reading, retains a digest rather than the raw external frame for replay
-conflicts, and commits selected events, cursor and graph together. Each managed attempt
-continues to validate unfiltered evidence. The [workflow translator](workflow-sdk.md#observing-pipes)
-projects facts separately, so a filter cannot turn an unrelated turn into a reply. A translator's own
-program runs outside the coordinator; its state and derived facts are committed with the frame they follow
-from, always as `inferred` evidence. A steer is authorized and recorded in the graph before it is sent, and only
-the journal can say it joined the turn. After each commit the coordinator acknowledges the frames of the
-sessions it launched, so their pipes may let go of them; it acknowledges no pipe it only observes.
+A private endpoint owns its launch. A service client borrows scoped capacity and must supply evidence of the
+revision actually served. Neither a capacity reservation nor a successful launch proves application success.
+An attended program can wait for a person; a service can wait for another input. Idle waiting and an in-flight
+operation's deadline are distinct.
 
-The scheduler rotates over active runs, independently of successful writes. A checked producer and
-its session verifier reserve both Fleet slots together. The verification slot moves to the exact
-accepted report's successor in the same commit, independent of sibling completion order.
-Inspection recovers committed launches and assignments even if their replies were lost. Cancellation
-does not launch a worker to find out whether it started.
-
-The coordinator sleeps until there may be something to do. A command and the end of anything it began wake it, and
-otherwise the next deadline of an open step does. It never sleeps longer than a minute, because timers do not count
-the time the host itself is asleep: a deadline that passed meanwhile is acted on within a minute of its waking. Only a
-step that is under way, or a session still to be retired, is looked at every 100 ms, since its journal is a file and a
-daemon that did not answer is asked again. What keeps a step from going on is kept with it, but when the database
-itself takes no more, the coordinator ends the programs it runs and exits with that error.
-
-A finished run is kept for 7 days, as the daemon keeps finished turn messages, counted from the end that the
-`endings` table records. An hourly look then removes it, with its events, and its plan if no other run was on it. Runs that are due together go one at a time, so the
-steps under way are not held up for long. It never removes
-
-- a run that is running, or has a session left to retire;
-- an uncertain one, with a step that may have done something and that no answer or later attempt has settled. That
-  includes a member of a join that was given up after its work may have begun, also when the run went on to its end;
-- one whose journal another run names;
-- one with an isolated session, for which the daemon made a `seatd-<id>` folder. The run is the only record of where the
-  folder is, and nothing records whether somebody took the work in it, so both stay. The coordinator does not look at
-  the folder, which may be on a volume that is gone or that does not answer.
-
-The row in `endings` outlives the run, so its ID is refused to another run. The daemon and other systems may still
-know launch keys and invocation IDs made of it.
+The daemon's inspection view follows causes: the waiting rule, required fact or version, owner, repeatability
+and missing evidence. A subscriber's projection is separate from full inspection. Acknowledge only an applied
+page; a retained history gap is not an empty page. See [observers](../wiki/Observers.md) and
+[recovery](../wiki/Operations.md).
 
 Keep the daemon root private. `workflows.sqlite` and managed journals may contain project code,
 prompts, responses, resource data and answers. Archiving a task does not erase them.

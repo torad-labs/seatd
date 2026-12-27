@@ -38,6 +38,7 @@ import { finishRecordedDone } from "./seat-done.ts";
 import { createSeatRenames } from "./seat-renames.ts";
 import { serverAwaitingBlocks } from "./server-awaiting-blocks.ts";
 import { daemonSeatsOf, featurePortsOf, hostTokenOf } from "./server-bridges.ts";
+import { programExtensions, type ServerPrograms, serverWithPrograms } from "./server-programs.ts";
 import { workspaceServiceOf } from "./workspaces.ts";
 
 /**
@@ -194,6 +195,7 @@ export function signalsOf(given: ShutdownSignals | undefined, stack: AsyncDispos
 
 /** What the server is built from. */
 export interface ServerWiringDeps {
+  readonly programs?: ServerPrograms | undefined;
   /** The live harness profiles, and the longest name a new seat may have under the root (its inbox socket). */
   readonly config: Pick<DaemonConfig, "harnesses" | "seatLimits">;
   readonly base: RootBase;
@@ -251,29 +253,19 @@ export function buildServer(deps: ServerWiringDeps, stack: AsyncDisposableStack)
   const { platform, facts } = base.host;
   const inspect = { linux: linuxPeerInspector, darwin: darwinPeerInspector }[platform](facts);
   const server = createServer({
-    listener: createUnixSocketListener({ seal: sealSocketFile, inspect }),
+    listener: createUnixSocketListener({ seal: sealSocketFile, inspect, wrap: deps.programs?.wrap }),
     features: {
       ...features,
+      extensions: programExtensions(features.extensions, deps.programs),
       launchControl: launchControlOf(base),
     },
     clock: base.clock,
     logger: base.logger,
   });
   const lease = createHeldLease(base.host.lease, stack);
-  deferStep(stack, "the server", async (): Promise<void> => {
-    await server.close();
-  });
   return {
     lease,
-    server: {
-      ...server,
-      closeAdmission(): void {
-        for (const extension of features.extensions) {
-          extension.shutdown?.();
-        }
-        server.closeAdmission();
-      },
-    },
+    server: serverWithPrograms(server, deps.programs, { extensions: features.extensions, stack }),
   };
 }
 

@@ -195,6 +195,7 @@ async function placeReady(
     inPlace: DATABASE_SCHEMA,
     database: database.state,
     path: database.path,
+    ...(database.writer !== undefined && { writer: database.writer }),
     ...(database.activeWorkflows !== undefined && { activeWorkflows: database.activeWorkflows }),
     ...(site.shouldAbandonLegacyWorkflows === true && { shouldAbandonLegacyWorkflows: true }),
   });

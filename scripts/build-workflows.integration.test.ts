@@ -130,7 +130,6 @@ test("the source CLI runs the same client outside the checkout and preserves lit
     await setUp([...program, "build", INPUT, "--spec", SPEC, "-o", PLAN], options);
     expect(await Bun.file(`${cwd}/${PLAN}`).json()).toMatchObject({ version: 2, name: "smoke" });
     await setUp([...program, "check", PLAN, "--spec", SPEC], options);
-    const bad = await runToEnd([...program, "check", INPUT, "--spec", SPEC], options);
-    expect(bad.exit).not.toBe(0);
+    await setUp([...program, "check", INPUT, "--objective", SPEC], options);
   });
 });

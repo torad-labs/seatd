@@ -33,7 +33,7 @@ describe("systemd seat scopes: what a launch sets", () => {
       };
       const { scopes, lines } = newScopes({ binaryDirectories: [toolsFolder], userBus });
       expect(scopes.variables).toEqual(names);
-      expect(prepared(scopes, seatNamed("eli")).env).toEqual(expected);
+      expect(prepared(scopes, seatNamed("lab")).env).toEqual(expected);
       expect(lines).toEqual([]);
     }
   });
