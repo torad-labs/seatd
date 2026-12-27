@@ -5,19 +5,31 @@ import type {
   Contract,
   Controller,
   ControllerIntent,
+  Exit,
   RealmPolicy,
   Source,
 } from "./program.types.ts";
 import { possibleFromIntent } from "./program-checks.policy.ts";
 import { exitsByEvent, firstActions, requireInitialEvidence, terminalProofs } from "./startup.policy.ts";
 
+function collectCaller(exit: Exit, callers: Set<string>): void {
+  if (exit.kind === "request") {
+    if (exit.caller === true) callers.add(exit.action);
+    if (exit.reply) collectCaller(exit.reply.wake, callers);
+  } else if (exit.kind === "awakeable") {
+    collectCaller(exit.onExpire, callers);
+  }
+}
+
 /** Finalizer receipts are consumed by settlement, never by ordinary subscriptions. */
 function operationalEffects(source: Source): Contract["effects"] {
+  const callers = new Set<string>();
   const cleanups = new Set<string>();
   const actions = new Set<string>();
   for (const rule of source.rules) {
     const reducer = source.reducers.find((patch) => patch.when === rule.when);
     for (const exit of possibleFromIntent(rule.intent, reducer, rule.id)) {
+      collectCaller(exit, callers);
       if (exit.kind === "request") {
         actions.add(exit.action);
       }
@@ -28,9 +40,13 @@ function operationalEffects(source: Source): Contract["effects"] {
       }
     }
   }
-  return Object.fromEntries(
-    Object.entries(source.effects ?? {}).filter(([name]) => !cleanups.has(name) || actions.has(name)),
-  );
+  const effects: Record<string, Contract["effects"][string]> = {};
+  for (const [name, effect] of Object.entries(source.effects ?? {})) {
+    if (!cleanups.has(name) || actions.has(name)) {
+      effects[name] = callers.has(name) ? { ...effect, caller: true } : effect;
+    }
+  }
+  return effects;
 }
 
 function objectiveContract(source: Source): { action: string; contract: Contract } {

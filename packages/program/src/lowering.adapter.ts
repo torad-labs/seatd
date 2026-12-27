@@ -1,5 +1,5 @@
 import ts from "typescript";
-import type { PermittedArgument } from "./constructor-arguments.adapter.ts";
+import type { ConstructorScope } from "./constructor-scope.adapter.ts";
 import { constructors } from "./constructors.adapter.ts";
 import { type HelperScope, helperScope } from "./helper-scope.adapter.ts";
 import { lower } from "./lower-branches.adapter.ts";
@@ -13,7 +13,7 @@ interface Edit {
   value: string;
 }
 interface Context {
-  permitted: PermittedArgument | undefined;
+  scope: ConstructorScope;
   isModule: boolean;
   readonly marker: string | undefined;
   namespaces: Set<string>;
@@ -128,7 +128,7 @@ function controller(node: ts.CallExpression, ctx: Context): void {
   const signature = signatureOf(arg, pattern !== undefined);
   validateSuccessStops(signature);
   if (pattern && signature.has("id")) {
-    constructors(fn, pattern, ctx.permitted);
+    constructors(fn, pattern, ctx.scope);
     if (ctx.marker !== undefined) {
       replace(ctx, fn, `Object.assign((${fn.getText()}),{${JSON.stringify(ctx.marker)}:true})`);
     }
@@ -236,22 +236,22 @@ function locate(call: ts.CallExpression, ctx: Context, locations: Map<string, st
 function lowerSource(
   file: string,
   options: {
-    permitted?: PermittedArgument;
+    scope: ConstructorScope;
     isModule?: boolean;
     library?: HelperScope;
     locations?: Map<string, string>;
-    text: string;
     helpers: Readonly<Record<string, string>>;
   },
 ): string {
-  const { text, helpers } = options;
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const { helpers } = options;
+  const source = options.scope.source(file);
+  const { text } = source;
   const ctx: Context = {
     library: options.library ?? helperScope(() => undefined),
     helpers,
     aliases: new Map(),
     namespaces: new Set(),
-    permitted: options.permitted,
+    scope: options.scope,
     isModule: options.isModule ?? false,
     marker: options.locations?.get("@tag"),
     sealed: new Set(),

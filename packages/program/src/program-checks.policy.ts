@@ -58,9 +58,15 @@ function validatePatch(
   }
 }
 
-function checkOnExit(cleanups: readonly CleanupIntent[] | undefined, state: Fields, when: string): void {
+function checkOnExit(
+  cleanups: readonly CleanupIntent[] | undefined,
+  state: Fields,
+  when: string,
+  spec: Contract,
+): void {
   for (const cleanup of cleanups ?? []) {
     name(cleanup.action);
+    if (spec.effects[cleanup.action]?.caller) throw new Error(when + ": a caller action cannot be cleanup");
     checkBindingMap(cleanup.reads, cleanup.payload, { state, when, label: "cleanup" });
   }
 }
@@ -93,6 +99,12 @@ function checkRequestReads(
   const effect = spec.effects[exit.action];
   if (!effect) {
     throw new Error(`${when}: undeclared effect`);
+  }
+  if (
+    exit.caller !== effect.caller ||
+    (exit.caller !== undefined && (exit.caller !== true || exit.cap !== undefined))
+  ) {
+    throw new Error(when + ": request ownership differs from objective for " + exit.action);
   }
   checkBindingMap(undefined, exit.payload, { state, when, label: "request" });
   record(exit.reads);
@@ -132,7 +144,7 @@ function checkRequestReads(
       throw new Error(`${when}: invalid read ${key}`);
     }
   }
-  checkOnExit(exit.onExit, state, when);
+  checkOnExit(exit.onExit, state, when, spec);
 }
 
 function checkStopReads(
@@ -161,7 +173,7 @@ function checkReads(exit: Exit, state: Fields, options: { spec: Contract; when: 
       throw new Error(`${when}: undeclared emit port ${exit.port}`);
     }
     checkBindingMap(exit.reads, exit.payload, { state, when, label: "emit" });
-    checkOnExit(exit.onExit, state, when);
+    checkOnExit(exit.onExit, state, when, spec);
     return;
   }
   if (exit.kind === "awakeable") {
@@ -173,13 +185,13 @@ function checkReads(exit: Exit, state: Fields, options: { spec: Contract; when: 
       throw new Error(`${when}: expected positive awakeable deadline`);
     }
     checkReads(exit.onExpire, state, options);
-    checkOnExit(exit.onExit, state, when);
+    checkOnExit(exit.onExit, state, when, spec);
     return;
   }
   if (exit.kind === "attach") {
     name(exit.port);
     checkBindingMap(exit.reads, exit.payload, { state, when, label: "attach" });
-    checkOnExit(exit.onExit, state, when);
+    checkOnExit(exit.onExit, state, when, spec);
     return;
   }
   checkRequestReads(exit, state, options);

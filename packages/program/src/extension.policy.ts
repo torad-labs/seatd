@@ -56,7 +56,7 @@ function declaration(objective: CheckObjective): void {
       "members",
     ]);
     for (const effect of Object.values(objective.contract.effects)) {
-      fields(effect, ["input", "outcomes", "cap"]);
+      fields(effect, ["input", "outcomes", "cap", "caller"]);
     }
   }
 }

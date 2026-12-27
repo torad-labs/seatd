@@ -52,6 +52,7 @@ import {
 declare const programCheckedHandlerTag: string | undefined;
 const exits: typeof outcomes = outcomes;
 interface CallerAction<S extends Shape> extends Action<Input<S>, undefined> {
+  readonly caller: true;
   from(reads: Readonly<Record<keyof S, string>>): RequestIntent;
 }
 
@@ -65,8 +66,9 @@ function callerAction<const S extends Shape>(key: string, input: S): CallerActio
       key,
       input,
       owner: undefined,
+      caller: true as const,
       from(reads: Readonly<Record<keyof S, string>>): RequestIntent {
-        return { kind: "request", action: key, reads };
+        return { kind: "request", action: key, caller: true, reads };
       },
     },
   );

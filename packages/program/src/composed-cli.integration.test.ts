@@ -182,3 +182,30 @@ test(
   },
   timeout,
 );
+
+test(
+  "CLI builds keep captured SDK handles separate from a submitting caller's action",
+  async () => {
+    const source = `import {cap,port,callerAction,on,program,stop} from "@seatd/program";
+const Tool=cap.program("tool",{cmd:["inspect"],io:"jsonl",actions:{read:{input:{},outcomes:{Read:{}}}}});
+const Ready=port("Ready",{});
+const review=callerAction("review",{});
+export default program({name:"review",caps:[Tool],emits:{Ready:{}},
+ effects:{review:{input:{},outcomes:{Approved:{}}}},rules:[
+ on({id:"start",when:"program.started"},({request})=>request(Tool.actions.read.key,{})),
+ on({id:"send",when:"Read"},({emit})=>emit(Ready.name)),
+ on({when:Ready,requests:[review]},()=>review({})),
+ on({when:"Approved",stops:["success"]},()=>stop("success")),
+]});`;
+    const plan = await build(source);
+    expect(plan.objective.contract?.effects.review).toMatchObject({ caller: true });
+    expect(plan.bank.Ready?.intent).toMatchObject({ action: "review", caller: true });
+    expect(plan.bank["program.started"]?.intent).toMatchObject({ action: "tool.read" });
+    expect(verifyReactions(plan, plan.objective)).toEqual(plan);
+    const collision = source
+      .replace('callerAction("review"', 'callerAction("read"')
+      .replace("effects:{review:", "effects:{read:");
+    await expect(build(collision)).rejects.toThrow("conflicts with a capability");
+  },
+  timeout,
+);

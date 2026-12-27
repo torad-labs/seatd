@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { literalArguments } from "./constructor-arguments.adapter.ts";
+import { type ConstructorScope, constructorScope } from "./constructor-scope.adapter.ts";
 import { authorSources } from "./embed.adapter.ts" with { type: "macro" };
 import { type HelperScope, helperScope } from "./helper-scope.adapter.ts";
 import { lowerSource } from "./lowering.adapter.ts";
@@ -21,6 +21,7 @@ interface AuthorModule {
 }
 
 interface Project {
+  readonly scope: ConstructorScope;
   readonly sources: Map<string, string>;
   readonly locations: Map<string, string>;
   readonly library: HelperScope;
@@ -35,17 +36,17 @@ function authorModule(descriptor: unknown): AuthorModule {
   if (
     !(isRecord(descriptor) && typeof descriptor.name === "string" && typeof descriptor.source === "string")
   ) {
-    throw new Error("Expected a workflow module with name, TypeScript source and abi");
+    throw new Error("Expected a program module with name, TypeScript source and abi");
   }
   const { name, source, abi } = descriptor;
   if (!MODULE_NAME.test(name)) {
-    throw new Error(`Expected an exact workflow module name, got ${name}`);
+    throw new Error(`Expected an exact program module name, got ${name}`);
   }
   if (name === SDK || name.startsWith(`${SDK}/`)) {
     throw new Error(`Reserved program module: ${name}`);
   }
   if (abi !== 1) {
-    throw new Error(`Unsupported workflow module ABI for ${name}; expected 1`);
+    throw new Error(`Unsupported program module ABI for ${name}; expected 1`);
   }
   return { name, source, abi };
 }
@@ -65,7 +66,11 @@ function sourceLibrary(project: Pick<Project, "dir" | "files" | "paths" | "sourc
   });
 }
 
-async function loadSource(project: Project, file: string, visited = new Set<string>()): Promise<void> {
+async function loadSource(
+  project: Pick<Project, "dir" | "files" | "sources">,
+  file: string,
+  visited = new Set<string>(),
+): Promise<void> {
   if (visited.has(file)) {
     return;
   }
@@ -76,8 +81,9 @@ async function loadSource(project: Project, file: string, visited = new Set<stri
   const dependencies: string[] = [];
   for (const statement of ast.statements) {
     if (
-      ts.isImportDeclaration(statement) &&
-      !statement.importClause?.isTypeOnly &&
+      ((ts.isImportDeclaration(statement) && !statement.importClause?.isTypeOnly) ||
+        (ts.isExportDeclaration(statement) && !statement.isTypeOnly)) &&
+      statement.moduleSpecifier &&
       ts.isStringLiteral(statement.moduleSpecifier) &&
       statement.moduleSpecifier.text.startsWith(".")
     ) {
@@ -112,7 +118,7 @@ async function projectOf(
   for (const descriptor of modules) {
     const { name, source } = authorModule(descriptor);
     if (paths.has(name)) {
-      throw new Error(`Duplicate workflow module: ${name}`);
+      throw new Error(`Duplicate program module: ${name}`);
     }
     const destination = `${home}modules/${name}.ts`;
     paths.set(name, destination);
@@ -125,18 +131,22 @@ async function projectOf(
   }
   const locations = new Map<string, string>([["@tag", `__source_${crypto.randomUUID()}`]]);
   const library = sourceLibrary({ dir, files, paths, sources });
-  const project: Project = { dir, file, files, paths, helpers, library, locations, sources };
-  await loadSource(project, file);
-  for (const { name, source: text } of modules) {
+  const input = { dir, files, sources };
+  await loadSource(input, file);
+  const scope = constructorScope(sources, (importer, specifier) => {
+    if (specifier.startsWith(".")) return localPath(input, importer, specifier);
+    return paths.get(specifier);
+  });
+  const project: Project = { dir, file, files, paths, helpers, library, locations, sources, scope };
+  for (const { name } of modules) {
     const target = paths.get(name);
     if (target !== undefined) {
       files[target] = lowerSource(target, {
-        text,
         helpers,
         library,
         locations,
         isModule: true,
-        permitted: literalArguments(name, sources),
+        scope,
       });
     }
   }
@@ -152,11 +162,11 @@ function localPath(project: Pick<Project, "dir" | "files">, importer: string, pa
     }
   }
   if (importer.startsWith(home) || !(path.startsWith("./") || path.startsWith("../"))) {
-    throw new Error(`Unknown workflow import "${path}" in ${importer}; supply an exact module`);
+    throw new Error(`Unknown program import "${path}" in ${importer}; supply an exact module`);
   }
   const candidate = Bun.fileURLToPath(new URL(path, Bun.pathToFileURL(importer)));
   if (!candidate.startsWith(project.dir) || candidate.startsWith(home)) {
-    throw new Error(`Workflow import outside project: ${path} in ${importer}`);
+    throw new Error(`Program import outside project: ${path} in ${importer}`);
   }
   const resolved = Bun.resolveSync(candidate, project.dir);
   if (
@@ -164,25 +174,25 @@ function localPath(project: Pick<Project, "dir" | "files">, importer: string, pa
     resolved.startsWith(home) ||
     resolved.slice(project.dir.length).split("/").includes("node_modules")
   ) {
-    throw new Error(`Workflow import outside project: ${resolved} in ${importer}`);
+    throw new Error(`Program import outside project: ${resolved} in ${importer}`);
   }
   return resolved;
 }
 
 function resolver(project: Project, script: string): Bun.BunPlugin {
   return {
-    name: "workflow-sdk",
+    name: "program-sdk",
     setup(builder: Bun.PluginBuilder): void {
-      builder.onLoad({ filter: TYPESCRIPT }, async ({ path }) => {
+      builder.onLoad({ filter: TYPESCRIPT }, ({ path }) => {
         if (path === script || Object.hasOwn(project.files, path)) {
           return;
         }
         return {
           loader: "ts",
           contents: lowerSource(path, {
-            text: project.sources.get(path) ?? (await Bun.file(path).text()),
             helpers: project.helpers,
             library: project.library,
+            scope: project.scope,
             locations: project.locations,
           }),
         };
@@ -192,7 +202,7 @@ function resolver(project: Project, script: string): Bun.BunPlugin {
           return { path };
         }
         if (kind === "dynamic-import" || kind === "require-resolve") {
-          throw new Error(`Workflow modules must use static imports: ${path} in ${importer}`);
+          throw new Error(`Program modules must use static imports: ${path} in ${importer}`);
         }
         return { path: project.paths.get(path) ?? localPath(project, importer, path) };
       });
@@ -216,14 +226,14 @@ async function bundle(project: Project, entry: string): Promise<string> {
   const [output] = built.outputs;
   if (!built.success || built.outputs.length !== 1 || output === undefined) {
     const details = built.logs.map((log) => log.message).join("\n");
-    throw new AggregateError(built.logs, `The workflow must bundle to one JavaScript file: ${details}`);
+    throw new AggregateError(built.logs, `The program must bundle to one JavaScript file: ${details}`);
   }
   const code = await output.text();
   const external = Object.values(built.metafile?.inputs ?? {}).some((source) =>
     source.imports.some((entryRef) => entryRef.external === true || entryRef.kind === "dynamic-import"),
   );
   if (external || RUNTIME_IMPORT.test(code)) {
-    throw new Error("Workflow modules must use static imports");
+    throw new Error("Program modules must use static imports");
   }
   return code;
 }
@@ -237,7 +247,7 @@ function construct(code: string, cwd: string): unknown {
     stderr: "pipe",
   });
   if (!child.success) {
-    throw new Error(`Workflow construction failed (${child.exitCode}): ${child.stderr.toString().trim()}`);
+    throw new Error(`Program construction failed (${child.exitCode}): ${child.stderr.toString().trim()}`);
   }
   return JSON.parse(child.stdout.toString());
 }

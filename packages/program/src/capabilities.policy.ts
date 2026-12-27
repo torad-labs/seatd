@@ -203,12 +203,40 @@ function collectRequiredActions(objective: CheckObjective, requests: ReadonlySet
   return required;
 }
 
+function callerActions(objective: CheckObjective): Set<string> {
+  const callers = new Set<string>();
+  for (const [name, effect] of Object.entries(objective.contract?.effects ?? {})) {
+    if (effect.caller === undefined) continue;
+    if (
+      effect.caller !== true ||
+      effect.cap !== undefined ||
+      reservedAction(name) ||
+      objective.endpoint?.actions.includes(name)
+    ) {
+      throw new Error(name + ": invalid caller action ownership");
+    }
+    callers.add(name);
+  }
+  for (const route of objective.routes ?? []) {
+    const target = route.redirect ?? route.intercept;
+    if (target !== undefined && callers.has(route.action) !== callers.has(target)) {
+      throw new Error(route.action + ": redirect changes caller ownership");
+    }
+  }
+  for (const duty of objective.duties ?? []) {
+    if (callers.has(duty.action))
+      throw new Error(duty.action + ": a caller action cannot be a settlement duty");
+  }
+  return callers;
+}
+
 /** Validate multi-capability declarations in the objective and verify every requested action is authorized. */
 function capsFor(
   objective: CheckObjective,
   requests: ReadonlySet<string>,
   declared?: readonly Capability[],
 ): Capability[] | undefined {
+  const callers = callerActions(objective);
   if (objective.caps === undefined) {
     if (declared !== undefined && declared.length > 0 && objective.endpoint === undefined) {
       throw new Error("Supply capabilities in the independent objective");
@@ -237,7 +265,13 @@ function capsFor(
       throw new Error("Declared capabilities do not match the launch objective");
     }
   }
+  for (const action of callers) {
+    if (qualifiedActions.has(action) || unqualifiedCounts.has(action)) {
+      throw new Error(action + ": caller action conflicts with a capability");
+    }
+  }
   for (const action of collectRequiredActions(objective, requests)) {
+    if (callers.has(action)) continue;
     if (!isActionAuthorized(action, qualifiedActions, unqualifiedCounts)) {
       throw new Error(`Reserved or missing capability action: ${action}`);
     }
