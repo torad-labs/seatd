@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { condition } from "./lower-condition.adapter.ts";
 import type { Expr } from "./expr.policy.ts";
 import type { Environment, Helper } from "./helper-scope.adapter.ts";
 
@@ -120,7 +121,7 @@ function collection(node: ts.CallExpression, env: Environment, reader: Reader): 
   const binding = `item${env.level}`;
   const scope = { ...env, level: env.level + 1, locals: new Map(env.locals) };
   bind(parameter.name, { op: "var", name: binding }, scope, reader);
-  return { op, list, binding, predicate: body(arg, scope, reader) };
+  return { op, list, binding, predicate: condition(body(arg, scope, reader)) };
 }
 
 export { bind, collection, localCall };

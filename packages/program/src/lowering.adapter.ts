@@ -134,6 +134,20 @@ function controller(node: ts.CallExpression, ctx: Context): void {
     return;
   }
   const signature = properties(arg);
+  const successes = signature.get("successStops");
+  if (successes) {
+    const stops = signature.get("stops");
+    if (!ts.isArrayLiteralExpression(successes) || !stops || !ts.isArrayLiteralExpression(stops))
+      return fail(successes, "declare successStops as a subset of stops");
+    for (const label of successes.elements) {
+      if (
+        !ts.isStringLiteralLike(label) ||
+        ["failure", "exhausted"].includes(label.text) ||
+        !stops.elements.some((item) => ts.isStringLiteralLike(item) && item.text === label.text)
+      )
+        return fail(label, "invalid successful terminal");
+    }
+  }
   if (!ts.isArrowFunction(fn)) {
     fail(fn, "expected inline arrow");
   }

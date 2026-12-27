@@ -1,5 +1,6 @@
 import { assemble, type Definition, type Unit } from "./authoring.ts";
 import type { Binding, Port } from "./bindings.ts";
+import { union } from "./declarations.policy.ts";
 import { compose, type Fragment } from "./fragments.ts";
 import type { Capability, ClusterBudget, ClusterSpec, ClusterWire, Source } from "./program-data.types.ts";
 
@@ -83,7 +84,13 @@ function group(
     }
     capsById.set(id, entry);
   }
-  const sortedCaps = [...capsById.values()].toSorted((a, b) => compare(a.id, b.id));
+  const composed =
+    options.fragments && compose(clusterName, options.fragments, { terminals: options.terminals ?? [] });
+  const sortedCaps = union(
+    "cluster capability",
+    [...capsById.values(), ...(composed?.caps ?? [])],
+    (entry) => entry.id,
+  ).toSorted((a, b) => compare(a.id, b.id));
   let drainOrder: string[];
   if (options.drainOrder === undefined) {
     drainOrder = computeDrainOrder(sortedCaps);
@@ -100,10 +107,9 @@ function group(
     budget: options.budget,
     drainOrder,
   };
-  if (options.fragments === undefined) {
+  if (composed === undefined) {
     return { spec: clusterSpec, caps: sortedCaps };
   }
-  const composed = compose(clusterName, options.fragments, { terminals: options.terminals ?? [] });
   return {
     spec: clusterSpec,
     caps: sortedCaps,

@@ -1,3 +1,4 @@
+import { declarations, union, dictionary, agreement } from "./declarations.policy.ts";
 import { type Action, type Binding, type EventRef, eventName, type Port } from "./bindings.ts";
 import type { Capability, ClusterSpec, MonitorStateSpec, SpecMonitor } from "./capabilities.types.ts";
 import type { Expr, Fields } from "./expr.policy.ts";
@@ -15,6 +16,8 @@ interface Signature<T> {
   readonly wakes?: readonly EventRef[];
   readonly attaches?: readonly EventRef[];
   readonly stops?: readonly string[];
+  /** Successful custom labels are opt-in. The stops list is an unordered permission set. */
+  readonly successStops?: readonly string[];
 }
 interface Context<S = Fields> {
   readonly state: S;
@@ -167,10 +170,13 @@ interface CollectedRules {
 function addControl(rule: AuthoredRule, result: CollectedRules): void {
   const { ports, ...control } = rule;
   for (const key of rule.emits ?? []) {
-    result.emits[key] = ports?.[key] ?? {};
+    result.emits = dictionary("emission", [result.emits, { [key]: ports?.[key] ?? result.emits[key] ?? {} }]);
   }
   for (const key of rule.wakes ?? []) {
-    result.awakeables[key] = ports?.[key] ?? {};
+    result.awakeables = dictionary("awakeable", [
+      result.awakeables,
+      { [key]: ports?.[key] ?? result.awakeables[key] ?? {} },
+    ]);
   }
   result.controls.push(control);
 }
@@ -178,25 +184,22 @@ function collectRules({
   initial,
   reducers,
   rules,
-  effects,
+  metadata,
   units,
 }: {
   initial: Fields;
   reducers: readonly Reducer[];
   rules: Definition["rules"];
-  effects: Record<string, Effect>;
+  metadata: Pick<Source, "emits" | "awakeables">;
   units: readonly Unit[];
 }): CollectedRules {
-  const emits: Record<string, Shape> = {};
-  const awakeables: Record<string, Shape> = {};
+  const emits: Record<string, Shape> = { ...metadata.emits };
+  const awakeables: Record<string, Shape> = { ...metadata.awakeables };
   const controls: Controller[] = [];
   const patches = [...reducers];
   const state = { ...initial };
   for (const unit of units) {
     mergeDistinct(state, unit.initial, "state");
-    mergeDistinct(effects, unit.effects ?? {}, "action");
-    Object.assign(emits, unit.emits);
-    Object.assign(awakeables, unit.awakeables);
     controls.push(...unit.rules);
     patches.push(...unit.reducers);
   }
@@ -217,43 +220,47 @@ function clusterSpecs(member: ClusterSpec | Unit): readonly ClusterSpec[] {
   }
   return [member];
 }
+
 function assemble(def: Definition): Source {
-  const {
-    caps = [],
-    clusters = [],
-    rules,
-    initial = {},
-    reducers = [],
-    specs = [],
-    scopes = [],
-    ...base
-  } = def;
+  const { caps = [], clusters = [], rules, initial = {}, reducers = [], ...base } = def;
   const units = clusters.filter((member): member is Unit => "spec" in member);
   const effects: Record<string, Effect> = {};
-  const declarations = caps.map((member) => declareCapability(member, effects));
-  mergeDistinct(effects, def.effects ?? {}, "action");
-  const allCaps = [...declarations, ...units.flatMap((unit) => unit.caps ?? [])];
-  const allSpecs = [...specs, ...units.flatMap((unit) => unit.specs ?? [])];
-  const allScopes = [...scopes, ...units.flatMap((unit) => unit.scopes ?? [])];
+  const owned = caps.map((member) => {
+    const local: Record<string, Effect> = {};
+    const cap = declareCapability(member, local);
+    Object.assign(effects, dictionary("effect", [effects, local]));
+    return cap;
+  });
+  const metadata = declarations([base, { effects }, ...units]);
+  const allCaps = union(
+    "capability",
+    [...owned, ...units.flatMap((unit) => unit.caps ?? [])],
+    (member) => member.id,
+  );
+  const allClusters = union("cluster", clusters.flatMap(clusterSpecs), (entry) => entry.name);
+  const endpoint = agreement("endpoint", [def.endpoint, ...units.map((unit) => unit.endpoint)]);
+  const [only] = units;
+  const inherited = units.length === 1 ? only : undefined;
+  const limit = def.limit ?? inherited?.limit;
+  const timeoutMs = def.timeoutMs ?? inherited?.timeoutMs;
   const { state, controls, patches, emits, awakeables } = collectRules({
     initial,
     reducers,
     rules,
-    effects,
+    metadata,
     units,
   });
   return {
     ...base,
+    ...metadata,
+    ...(limit !== undefined && { limit }),
+    ...(timeoutMs !== undefined && { timeoutMs }),
     initial: state,
     rules: controls,
     reducers: patches,
+    ...(endpoint && { endpoint }),
     ...(allCaps.length > 0 && { caps: allCaps }),
-    ...(clusters.length > 0 && {
-      clusters: clusters.flatMap(clusterSpecs),
-    }),
-    ...(allSpecs.length > 0 && { specs: allSpecs }),
-    ...(allScopes.length > 0 && { scopes: allScopes }),
-    ...(Object.keys(effects).length > 0 && { effects }),
+    ...(allClusters.length > 0 && { clusters: allClusters }),
     ...(Object.keys(emits).length > 0 && { emits }),
     ...(Object.keys(awakeables).length > 0 && { awakeables }),
   };

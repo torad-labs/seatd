@@ -155,11 +155,20 @@ function evalLogic(
 ): StateValue {
   switch (expression.op) {
     case "and":
-      return expression.args.every((arg) => evalExpr(arg, scope, next) === true);
-    case "or":
-      return expression.args.some((arg) => evalExpr(arg, scope, next) === true);
-    case "not":
-      return evalExpr(expression.arg, scope, next) !== true;
+    case "or": {
+      const conjunction = expression.op === "and";
+      let result: StateValue = conjunction;
+      for (const arg of expression.args) {
+        const value = evalExpr(arg, scope, next);
+        result = expression.operands ? value : value === true;
+        if (Boolean(result) !== conjunction) break;
+      }
+      return result;
+    }
+    case "not": {
+      const value = evalExpr(expression.arg, scope, next);
+      return expression.truthy ? !value : value !== true;
+    }
     case "if":
       if (evalExpr(expression.cond, scope, next) === true) {
         return evalExpr(expression.whenTrue, scope, next);

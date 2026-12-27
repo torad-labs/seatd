@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { evalExpr } from "./expr-eval.policy.ts";
 import { buildProgram, buildSource } from "./compiler.adapter.ts";
 import { advanceMonitors, initialMonitors } from "./monitor-runtime.policy.ts";
 import type { CheckObjective, ProgramPlan, Source } from "./program.types.ts";
@@ -44,7 +45,7 @@ export default cluster("inspection",{seats:{probe:Probe},clients:{},budget:{maxA
 initial:{remaining:2},rules:[
   reduce(Ready,state=>({remaining:state.remaining-1})),
   on({when:"program.started",requests:[Probe.actions.read]},data=>Probe.actions.read({subject:data.subject})),
-  on({when:Ready,reads:["remaining"],stops:["reviewable","not-ready"]},(data,ctx)=>data.ok && ctx.state.remaining>0 ? stop("reviewable",data) : stop("not-ready")),
+  on({when:Ready,reads:["remaining"],stops:["reviewable","not-ready"],successStops:["reviewable"]},(data,ctx)=>data.ok && ctx.state.remaining>0 ? stop("reviewable",data) : stop("not-ready")),
 ${rejectedRule}
 ]});
 `;
@@ -256,5 +257,26 @@ test("closed helper collections cannot conceal host calls, recursion, a captured
     "const score=async n=>n;",
   ]) {
     await expect(build(`${helper}\n${context}`)).rejects.toThrow(location);
+  }
+});
+
+test("non-Boolean predicates coerce at guard boundaries while logical expressions keep operand values", async () => {
+  const source = declaration
+    .replace("initial:{remaining:2}", "initial:{remaining:2,answer:null,active:false,full:false}")
+    .replace(
+      "remaining:state.remaining-1",
+      `remaining:state.remaining-1,
+    answer:state.answer || "empty",
+    active:state.answer ? true : false,
+    full:[state.answer].every(value=>value) && [state.answer].some(value=>value)`,
+    );
+  const plan = await build(source);
+  const patch = plan.reducers?.Ready?.compute;
+  if (!patch?.answer || !patch.active || !patch.full) throw new Error("Missing computed values");
+  for (const answer of [null, false, true, 0, 2, "", "value", [], { value: "present" }]) {
+    const scope = { event: {}, state: { answer } };
+    expect(evalExpr(patch.answer, scope)).toEqual(answer || "empty");
+    expect(evalExpr(patch.active, scope)).toBe(Boolean(answer));
+    expect(evalExpr(patch.full, scope)).toBe(Boolean(answer));
   }
 });
