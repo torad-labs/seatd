@@ -108,9 +108,10 @@ function checkClusterProgress(graph: Graph, contract: Contract, scopes: readonly
   if (!(graph.source.clusters?.length || graph.objective.routes?.some((route) => route.forbid))) {
     return;
   }
-  const pending = new Set([contract.proof, ...(contract.proofAlternatives ?? [])]);
+  const proofs = new Set([contract.proof, ...(contract.proofAlternatives ?? [])]);
   const queue: Position[] = seedQueue(scopes).map((seed) => ({ ...seed, spent: new Map() }));
   const seen = new Map<string, Position[]>();
+  let found = false;
   let witness: string | undefined;
   function advance(rule: Controller, position: Position, exit: Exit): Position | undefined {
     const proposed = actionOf(exit);
@@ -136,7 +137,7 @@ function checkClusterProgress(graph: Graph, contract: Contract, scopes: readonly
   function follow(rule: Controller, position: Position, exit: Exit): void {
     if (exit.kind === "stop") {
       if (exit.disposition === "success" || exit.disposition === "graduated") {
-        pending.delete(position.event);
+        found ||= proofs.has(position.event);
       }
       return;
     }
@@ -158,7 +159,7 @@ function checkClusterProgress(graph: Graph, contract: Contract, scopes: readonly
     }
   }
   for (const position of queue) {
-    if (pending.size === 0) {
+    if (found) {
       return;
     }
     if (queue.length > maxPositions) {
@@ -168,11 +169,11 @@ function checkClusterProgress(graph: Graph, contract: Contract, scopes: readonly
       expand(position);
     }
   }
-  if (pending.size > 0) {
+  if (!found) {
     if (!graph.source.clusters?.length) {
-      throw new Error(`UNREACHABLE_PROOF: forbidden route prevents success → ${[...pending].join(", ")}`);
+      throw new Error(`UNREACHABLE_PROOF: forbidden route prevents success → ${[...proofs].join(", ")}`);
     }
-    throw new Error(`CLUSTER_BUDGET: ${witness ?? "no affordable route"} → ${[...pending].join(", ")}`);
+    throw new Error(`CLUSTER_BUDGET: ${witness ?? "no affordable route"} → ${[...proofs].join(", ")}`);
   }
 }
 

@@ -39,6 +39,13 @@ function scalar(value: StateValue, op: string): Scalar | null {
 function scalarOperation(op: "add" | "lt" | "lte" | "gt" | "gte", a: StateValue, b: StateValue): Scalar {
   const left = scalar(a, op);
   const right = scalar(b, op);
+  // Paths and indexes use null for missing data. It is not a numeric zero.
+  if (left === null || right === null) {
+    if (op === "add") {
+      throw new Error("Arithmetic add requires present operands");
+    }
+    return false;
+  }
   if (op === "add") {
     if (typeof left === "string" || typeof right === "string") {
       return `${left}${right}`;

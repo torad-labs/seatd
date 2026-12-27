@@ -133,3 +133,39 @@ test("either direct delivery or an independent alternate satisfies a join but a 
   const both = { ...direct, extension: extension(busy, port("spare", owned("/work"))) };
   expect(() => compile("waits", both)).toThrow("WAIT_CYCLE");
 });
+
+test("mutual alternatives accept either independent producer without weakening hard waits", () => {
+  const requires = [
+    { ...wait("lint"), anyOf: ["review"] },
+    { ...wait("review"), anyOf: ["lint"] },
+  ];
+  const root = { ...owned("/work"), requires };
+  const lint = port("lint", owned("/work"));
+  const review = port("review", owned("/other"));
+  expect(() => checkWorkspaceWaits({ ...root, extension: extension(lint, review) })).not.toThrow();
+  expect(() =>
+    checkWorkspaceWaits({ ...root, extension: extension(lint, port("review", owned("/work"))) }),
+  ).toThrow("WAIT_CYCLE");
+  const source: Source = {
+    name: "reports",
+    initial: {},
+    reducers: [],
+    requires,
+    effects: { scan: { input: {}, outcomes: { finished: {} } } },
+    rules: [
+      { id: "scan", when: "program.started", intent: { kind: "request", action: "scan", reads: {} } },
+      { id: "complete", when: "finished", intent: { kind: "stop", disposition: "success" } },
+    ],
+  };
+  const plan = compile("program", source);
+  expect(plan.objective.requires).toEqual(requires);
+  expect(() =>
+    compile("program", {
+      ...source,
+      requires: [
+        { ...wait("lint"), after: ["review"] },
+        { ...wait("review"), after: ["lint"] },
+      ],
+    }),
+  ).toThrow("WAIT_CYCLE");
+});

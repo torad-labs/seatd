@@ -115,14 +115,15 @@ function controller(node: ts.CallExpression, ctx: Context): void {
   if (!(arg && fn)) {
     fail(node, "expected a signature and handler");
   }
-  const signature = signatureOf(arg);
-  validateSuccessStops(signature);
   if (!ts.isArrowFunction(fn)) {
     fail(fn, "expected inline arrow");
   }
   const [parameter] = fn.parameters;
-  if (parameter && ts.isObjectBindingPattern(parameter.name) && signature.has("id")) {
-    constructors(fn, parameter.name, ctx);
+  const pattern = parameter && ts.isObjectBindingPattern(parameter.name) ? parameter.name : undefined;
+  const signature = signatureOf(arg, pattern !== undefined);
+  validateSuccessStops(signature);
+  if (pattern && signature.has("id")) {
+    constructors(fn, pattern);
     if (ctx.marker !== undefined) {
       replace(ctx, fn, `Object.assign((${fn.getText()}),{${JSON.stringify(ctx.marker)}:true})`);
     }

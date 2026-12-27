@@ -131,3 +131,28 @@ test("a same-event failure branch cannot stop hot behind a cooling guard", () =>
   };
   expect(() => compile("program", branching)).toThrow("HOT_TRAP");
 });
+
+test("a hot wait may expire to failure but cannot certify a hot success", () => {
+  const monitor = { ...gate({ [saved]: "passed" }), observes: ["program.started", ready, saved] };
+  function waiting(disposition: "success" | "failure", deadlineMs = 100): Source {
+    return {
+      ...source,
+      specs: [monitor],
+      awakeables: { [saved]: {} },
+      effects: { prepare: { input: {}, outcomes: { [ready]: {} } } },
+      rules: [
+        { id: "open", when: "program.started", intent: { kind: "request", action: "prepare", reads: {} } },
+        {
+          id: "await",
+          when: ready,
+          wakes: [saved],
+          intent: { kind: "awakeable", port: saved, deadlineMs, onExpire: { kind: "stop", disposition } },
+        },
+        { id: "done", when: saved, intent: { kind: "stop", disposition: "success" } },
+      ],
+    };
+  }
+  expect(compile("program", waiting("failure")).objective.contract?.proof).toBe(saved);
+  expect(() => compile("program", waiting("failure", 0))).toThrow("positive awakeable deadline");
+  expect(() => compile("program", waiting("success"))).toThrow("missing independent proof");
+});

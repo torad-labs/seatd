@@ -165,3 +165,46 @@ test("a separately reserved settlement duty is not another member work request",
   expect(clustersForAction(plan, duty.action, duty.id)).toEqual([]);
   expect(clustersForAction(plan, duty.action, "read").map((unit) => unit.name)).toEqual(["read"]);
 });
+
+test("an outside rule spends only the root allowance on a borrowed service", () => {
+  const provider = cap.service("store", {
+    access: "shared",
+    revision: "v1",
+    capacity: 1,
+    queue: 1,
+    io: "jsonl",
+    cmd: ["store"],
+    actions: {
+      load: { input: {}, outcomes: { Loaded: {} } },
+      parse: { input: {}, outcomes: { [parsed]: {} } },
+      save: { input: {}, outcomes: { [saved]: {} } },
+    },
+  });
+  const shared = provider.client("shared", { use: ["load", "parse", "save"] });
+  const budget = { maxActions: 1, maxWallMs: 200 };
+  const first = cluster("first", {
+    seats: {},
+    clients: { shared },
+    budget,
+    rules: [on({ id: "parse", when: "Loaded" }, ({ request }) => request("shared.parse", {}))],
+  });
+  const second = cluster("second", {
+    seats: {},
+    clients: { shared },
+    budget,
+    rules: [
+      on({ id: "save", when: parsed }, ({ request }) => request("shared.save", {})),
+      on({ id: "finish", when: saved }, ({ stop }) => stop("success")),
+    ],
+  });
+  const source = program({
+    name: "document",
+    limit: 3,
+    clusters: [first, second],
+    rules: [on({ id: "load", when: "program.started" }, ({ request }) => request("shared.load", {}))],
+  });
+  const plan = compile("program", source);
+  expect(clustersForAction(plan, "shared.load", "load")).toEqual([]);
+  expect(clustersForAction(plan, "shared.parse", "parse").map((unit) => unit.name)).toEqual(["first"]);
+  expect(clustersForAction(plan, "shared.save", "save").map((unit) => unit.name)).toEqual(["second"]);
+});

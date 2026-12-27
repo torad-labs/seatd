@@ -66,7 +66,14 @@ function budgetOwners(plan: Membership, action: string, ruleId?: string): readon
   if (explicit !== undefined) {
     owners.add(explicit);
   }
-  const selected = plan.clusters.filter((unit) => unit.caps.some((cap) => owners.has(cap)));
+  // A capability-only group meters its whole binding. A cluster declaring
+  // its own rules borrows a service only for those rules, not for root calls.
+  const services = new Set((plan.caps ?? []).filter((cap) => cap.kind === "service").map((cap) => cap.id));
+  const selected = plan.clusters.filter((unit) =>
+    unit.caps.some(
+      (cap) => owners.has(cap) && (ruleId === undefined || unit.ruleIds === undefined || !services.has(cap)),
+    ),
+  );
   return selected.toSorted((a, b) => compareKey(a.name, b.name));
 }
 function clustersForAction(plan: ProgramPlan, action: string, ruleId?: string): readonly ClusterSpec[] {

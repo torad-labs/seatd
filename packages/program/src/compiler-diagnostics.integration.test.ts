@@ -320,3 +320,29 @@ export default program({name:"fresh",initial:{message:"",total:0,valid:false},ef
   );
   expect(evalExpr(computed(compute.valid), { ...scope, event: { start, finish: start } })).toBe(true);
 });
+
+test("missing operands cannot pass a numeric guard or silently add zero", async () => {
+  const plan = await build(`import {on,reduce,program,stop} from "@seatd/program";
+export default program({name:"results",initial:{low:false,total:0},effects:{
+  inspect:{input:{},outcomes:{reported:{errors:{kind:"nullable",of:"number"},scores:{kind:"array",element:"number",maxLength:8}}}}
+},rules:[
+  on({id:"open",when:"program.started"},({request})=>request("inspect",{})),
+  reduce("reported",(s,e)=>({low:e.scores[0]<50,total:s.total+e.errors})),
+  on({when:"reported",stops:["success","failure"]},r=>r.errors<=0?stop("success"):stop("failure"))
+]});`);
+  const patch = plan.reducers?.reported?.compute;
+  const intent = plan.bank.reported?.intent;
+  if (typeof intent === "string" || intent?.kind !== "match") throw new Error("Expected result guard");
+  const guard = computed(intent.branches[0]?.guard);
+  const state = { total: 7 };
+  for (const event of [{ scores: [] }, { scores: [], errors: null }]) {
+    const scope = { event, state };
+    expect(evalExpr(guard, scope)).toBe(false);
+    expect(evalExpr(computed(patch?.low), scope)).toBe(false);
+    expect(() => evalExpr(computed(patch?.total), scope)).toThrow("present operands");
+  }
+  const zero = { event: { errors: 0, scores: [0] }, state };
+  expect(evalExpr(guard, zero)).toBe(true);
+  expect(evalExpr(computed(patch?.low), zero)).toBe(true);
+  expect(evalExpr(computed(patch?.total), zero)).toBe(state.total);
+});

@@ -205,7 +205,12 @@ function expand(
   if (!rule) {
     return;
   }
-  for (const { exit, facts } of paths(rule.intent, graph.events.get(node.event) ?? {})) {
+  for (const { exit, facts, expired } of paths(rule.intent, graph.events.get(node.event) ?? {})) {
+    // A bounded failure expiry ends the wait without claiming a cold success.
+    // The awakeable's producer and every ordinary outcome are still checked.
+    if (expired && exit.kind === "stop" && exit.disposition === "failure") {
+      continue;
+    }
     const events = [...nextEventsFromExit(exit, graph.outcomesByAction)];
     if (node.event === "program.started" && exit.kind !== "stop") {
       events.push(...graph.roots.slice(1));
