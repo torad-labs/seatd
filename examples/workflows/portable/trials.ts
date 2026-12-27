@@ -21,8 +21,8 @@ function recipe(actions: readonly string[]): Recipe {
       },
     ],
     endpoint: {
-      template: { id: "bench", cwd: "/", workspace: "shared", argv: ["lamp"], adapter: "lamp" },
-      catalog: { adapter: "lamp", revision: "1" },
+      template: { id: "bench", cwd: "/", workspace: "shared", argv: ["bun", "world.ts"], io: "jsonl" as const, adapter: "jsonl" },
+      catalog: { adapter: "seatd:jsonl", revision: "1" },
       actions,
       cleanupMs: CLEANUP_MS,
     },

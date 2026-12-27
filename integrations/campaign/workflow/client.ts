@@ -43,7 +43,7 @@ export class SeatdWorkflowClient implements WorkflowClient {
   private readonly dir: string;
   private readonly command: readonly string[];
 
-  constructor(dir: string, command: readonly string[] = ["seatd", "workflow"]) {
+  constructor(dir: string, command: readonly string[] = ["seatd"]) {
     this.dir = dir;
     this.command = command;
   }
@@ -76,12 +76,10 @@ export class SeatdWorkflowClient implements WorkflowClient {
     const planDir = mkdtempSync(join(this.dir, ".workflow-"));
     try {
       const planPath = join(planDir, "plan.json");
-      const specPath = join(planDir, "spec.json");
       writeFileSync(planPath, JSON.stringify(plan), { mode: 0o600, flag: "wx" });
-      writeFileSync(specPath, JSON.stringify(plan.objective), { mode: 0o600, flag: "wx" });
       // Idempotent create-or-read; a different plan or objective for this id is refused.
-      await this.call(["run", planPath, id, "--spec", specPath, "--id", id]);
-      return await this.call(["show", id]);
+      await this.call(["run", planPath, id, "--id", id]);
+      return await this.call(["workflow", "show", id]);
     } finally {
       rmSync(planDir, { recursive: true, force: true });
     }
@@ -98,8 +96,8 @@ export class SeatdWorkflowClient implements WorkflowClient {
         fields: fact.output,
       };
       writeFileSync(path, JSON.stringify(receipt), { mode: 0o600, flag: "wx" });
-      await this.call(["answer", id, path]);
-      return await this.call(["show", id]);
+      await this.call(["workflow", "answer", id, path]);
+      return await this.call(["workflow", "show", id]);
     } finally {
       rmSync(receiptDir, { recursive: true, force: true });
     }

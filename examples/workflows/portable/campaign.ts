@@ -5,7 +5,7 @@ import {
   type LessonPlan,
   trials,
 } from "@seatd/gym";
-import { spec } from "@seatd/workflow/program";
+import { spec } from "@seatd/program";
 
 const SWITCHES = 2;
 const TIMEOUT_MS = 20_000;
@@ -13,8 +13,8 @@ const CLEANUP_MS = 5000;
 
 function makeCampaign(): LessonPlan {
   const worldEndpoint = {
-    template: { id: "bench", cwd: "/", workspace: "shared" as const, argv: ["lamp"], adapter: "lamp" },
-    catalog: { adapter: "lamp", revision: "1" },
+    template: { id: "bench", cwd: "/", workspace: "shared" as const, argv: ["bun", "world.ts"], io: "jsonl" as const, adapter: "jsonl" },
+    catalog: { adapter: "seatd:jsonl", revision: "1" },
     actions: ["reset", "step"],
     cleanupMs: CLEANUP_MS,
   };

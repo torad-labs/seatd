@@ -41,18 +41,11 @@ type PrivateCoordinator = {
 export async function withPrivateCoordinator(source: string, use: (ctx: PrivateCoordinator) => Promise<void>) {
   const load = (path: string) => import(join(source, path));
   const { bootPlainDaemon, plainPlace, removePlace } = await load("apps/feature-daemon/e2e/_plain-daemon.ts");
-  const { WorkflowStore } = await load("apps/workflows/src/adapters/sqlite/workflows.sqlite.ts");
-  const { preparePrograms } = await load("apps/workflows/src/composition/programs.ts");
-  const { programHost } = await load("apps/workflows/src/composition/program-host.ts");
   const place = await plainPlace("private");
   try {
     const daemon = await bootPlainDaemon(place);
     try {
-      const dbPath = join(place.root, "workflows.sqlite");
-      await preparePrograms(dbPath);
-      using store = new WorkflowStore(dbPath);
-      using _host = programHost(store, place.root, { failed(error: unknown) { throw error; } });
-      const command = [process.execPath, join(source, "apps/cli/src/cli/seatd-entry.ts"), "--root", place.root, "workflow"];
+      const command = [process.execPath, join(source, "apps/cli/src/cli/seatd-entry.ts"), "--root", place.root];
       await use({ client: new SeatdWorkflowClient(place.dir, command), command, dir: place.dir, host: daemon.host });
     } finally {
       await daemon.close();

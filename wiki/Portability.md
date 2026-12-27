@@ -4,97 +4,22 @@ A program can be portable in two different ways. You can reuse its declarations 
 
 ## Compose a measurement with a decision
 
-Suppose a scanner reports whether a label is legible. A shipping host requires legibility, but an inventory host only needs to know that the scan completed. Keep the action and measurement common. Give each host its own interpretation of the result.
+A meter reports whether a lamp is lit. A release check needs a lit lamp, but a recording needs only a measurement. Both consume the same event. Only the terminal rule differs.
 
 ```ts
-import { compose, effectPort, fragment } from "@seatd/workflow/fragments";
-import { on, program, reduce } from "@seatd/workflow/program";
-
-const scan = effectPort("scan", {
-  input: { label: "string" },
-  outcomes: { scanned: { legible: "boolean" } },
-});
-const result = scan.result("scanned");
-
-const capture = program({
-  name: "capture",
-  initial: { code: "" },
-  reducers: [
-    reduce({ id: "load", when: "program.started" }, { code: "subject" }),
-  ],
-  rules: [
-    on({ id: "read", when: "program.started" }, () =>
-      scan.request({ label: "code" }),
-    ),
-  ],
-});
-
-const release = program({
-  name: "release",
-  initial: { ok: false },
-  reducers: [result.reduce("save", { ok: "legible" })],
-  rules: [
-    on({ id: "finish", when: result.when }, ({ choose, stop }) =>
-      choose("ok", { yes: stop("success"), no: stop("failure") }),
-    ),
-  ],
-});
-
-export default compose("shipping", [
-  fragment("scanner", capture),
-  fragment("gate", release),
-]);
+on({ when: "measured", stops: ["success", "failure"] }, sample =>
+  sample.lit ? stop("success") : stop("failure"),
+)
 ```
 
-Read the mappings in opposite directions. In `scan.request({ label: "code" })` the public input `label` reads local state `code`. In `result.reduce("save", { ok: "legible" })` the local state `ok` receives public field `legible`. The reducer runs before the controller for that event, so the choice uses the new reading.
-
-The independent objective still has to authorize the request and identify the proof:
-
-```json
-{
-  "action": "scan",
-  "timeoutMs": 10000,
-  "contract": {
-    "scope": "labels",
-    "limit": 1,
-    "proof": "scanned",
-    "effects": {
-      "scan": {
-        "input": { "label": "string" },
-        "outcomes": { "scanned": { "legible": "boolean" } }
-      }
-    }
-  }
-}
-```
-
-For subject `box7` the request payload is `{"label":"box7"}`. With the following simulation fixture, the shipping program finishes with `failure`:
-
-```json
-{
-  "subject": "box7",
-  "reports": [
-    {"application":"reading7","outcome":"scanned","fields":{"legible":false}}
-  ]
-}
-```
-
-For an inventory program, replace the `finish` rule with `on({ id: "finish", when: result.when }, ({ stop }) => stop("success"))`. The same reading now succeeds. Both programs still require the `scanned` proof. Neither one changes the reading.
+For a recording, replace that rule with `on({ when: "measured", stops: ["success"] }, () => stop("success"))`. The [complete example](https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/lamp.ts) imports the constructors from `@seatd/program` and composes the meter and reader using `@seatd/program/fragments`.
 
 ## Understand what gets renamed
 
-`fragment(instance, source)` takes a snapshot. `compose(name, parts)` flattens those snapshots into one source, not a set of independently scheduled programs. In the shipping example:
-
-| Declaration | Composed name |
-| --- | --- |
-| Local state `code` and `ok` | `scanner.code` and `gate.ok` |
-| Controller `read` and reducer `save` | `scanner.read` and `gate.save` |
-| Action `scan`, event `scanned`, fields `label` and `legible` | Unchanged |
-
-Wrapping the composed source in `fragment("outer", shipping)` adds another prefix, for example `outer.gate.ok`. Request reads, patches and choice fields follow their local state. A fragment cannot read a sibling's local key by guessing its qualified name. Exchange data through declared events.
+Wrapping a program as a fragment gives private state and rule names a prefix. In the direct example, `lamp` becomes `meter.lamp`. The public action `inspect`, event `measured` and field `lit` keep their names. Fragments communicate through events rather than reading each other's private keys.
 
 - Use distinct instance names. Siblings `input` and `input.fast` overlap; compose the inner part first or choose unrelated names.
-- One reducer and one controller can share an event. Two controllers for `scanned` conflict even with different prefixes. Put the decision in one controller. The same one-owner rule applies to reducers.
+- One reducer and one controller can share an event. Two controllers for `measured` conflict even with different prefixes. Put the decision in one controller. The same one-owner rule applies to reducers.
 - Use distinct reducer and controller IDs. Keep fully qualified names within 128 characters, starting with a letter and using letters, digits, dots, underscores or hyphens.
 - Fragments may contribute distinct named capabilities in a multi-capability program (`caps`); they are merged automatically while conflicting definitions for the same capability ID or a single-endpoint disagreement are rejected. Keep deployment choices in the independent objective.
 
@@ -117,26 +42,26 @@ For a helper shared across projects, give the builder trusted TypeScript source 
 In the entry, statically import `{ scannerName }` from `"@example/labels"` and use `fragment(scannerName, capture)`. Build that variant, simulate the fixture and replay the resulting history:
 
 ```sh
-seatd workflow build shipping.ts --spec labels.json --modules modules.json --map shipping.map -o shipping.plan
-seatd workflow test shipping.plan unreadable.json --spec labels.json > shipping.history
-seatd workflow replay shipping.plan shipping.history --spec labels.json
+seatd build shipping.ts --objective labels.json --modules modules.json --map shipping.map -o shipping.plan
+seatd test shipping.plan unreadable.json --objective labels.json > shipping.history
+seatd replay shipping.plan shipping.history --objective labels.json
 ```
 
-Only build takes `--modules`. The same descriptor array is the second argument to `buildSource` or `buildWorkflow`. The map explains the plan digest, implementation pins, generated names, reads and assumptions. It does not grant permissions. Verification and replay use the plan and objective, not the authoring library.
+Only build takes `--modules`. The same descriptor array is the second argument to `buildSource` . The map explains the plan digest, implementation pins, generated names, reads and assumptions. It does not grant permissions. Verification and replay use the plan and objective, not the authoring library.
 
-If resolution fails, match the entire import string, including any subpath. Use ABI 1, supply each name once and do not override `@seatd/workflow` or its subpaths. Project-relative imports must stay under the entry directory and outside `node_modules`. Supplied modules should import dependencies by their exact registered names. Dynamic imports and runtime `require` are not supported. The builder does not install missing packages.
+If resolution fails, match the entire import string, including any subpath. Use ABI 1, supply each name once and do not override `@seatd/program` or its subpaths. Project-relative imports must stay under the entry directory and outside `node_modules`. Supplied modules should import dependencies by their exact registered names. Dynamic imports and runtime `require` are not supported. The builder does not install missing packages.
 
 Build runs trusted source. Keep executable placement and adapter configuration separate: moving the plan does not install programs or make a host-specific endpoint portable.
 
 ## Compose capabilities and clusters
 
-A `ProgramPlan` v2 program can declare multiple heterogeneous capabilities (`@seatd/workflow/capabilities`) and wire them into a single `cluster` (`@seatd/workflow/cluster`) with a shared budget and deterministic reverse-dependency drain order:
+A `ProgramPlan` v2 program can declare multiple heterogeneous capabilities (`@seatd/program/capabilities`) and wire them into a single `cluster` (`@seatd/program`) with a shared budget and deterministic reverse-dependency drain order:
 
 | Capability kind | Constructor | Purpose |
 | --- | --- | --- |
 | `pipe-tool` | `cap.endpoint(id, { kind: "pipe-tool", mode, endpoint })` | Managed pipe process for deterministic tools and utilities. |
 | `pipe-agent` | `cap.endpoint(id, { kind: "pipe-agent", mode, endpoint })` | Managed pipe agent implementing the `seatd/agent-turn@1` catalog interface with turn provenance. |
-| `terminal` | `cap.endpoint(id, { kind: "terminal", mode, endpoint })` | Interactive PTY seat bound to a workflow capability. |
+| `terminal` | `cap.endpoint(id, { kind: "terminal", mode, endpoint })` | Interactive PTY seat bound to a program capability. |
 | `service` | `cap.service(id, { mode, revision, capacity, queue, actions })` | Shared provider issuing concurrent tickets with bounded capacity and queue slots. |
 | `daemon-stream` | `cap.stream(id, { source, events })` | Read-only (`observe`) subscription to daemon lifecycle or activity events. |
 | `transform-wasm` | `cap.endpoint(id, { kind: "transform-wasm", mode, endpoint })` | Confined Core WebAssembly text transform (see below). |
@@ -182,7 +107,7 @@ When a capability must run untrusted native code rather than a Core WebAssembly 
 When the work itself must travel with the plan, a Program v2 objective can pin a Core WebAssembly module or OS confinement. The host uses `confinedEndpoint` from the reactions API, not an extra import in the portable entry. Here `bytes` is a `Uint8Array` of compiled module bytes:
 
 ```ts
-import { confinedEndpoint } from "@seatd/workflow/reactions";
+import { confinedEndpoint } from "@seatd/program/reactions";
 
 const objective = {
   action: "transform",

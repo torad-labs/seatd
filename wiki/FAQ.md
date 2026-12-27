@@ -2,25 +2,21 @@
 
 ## Choosing a runtime
 
-### When should I use a workflow instead of a script?
+### When should I use a program instead of a script?
 
 Use a script for a simple pipeline. Use a program when the next action needs evidence, several readers need the history or a restart must not cause a blind retry. [Dispatch](Dispatch.md) shows the difference with two ordinary commands.
 
-### Does a workflow need a seat or an agent?
+### Does a program need a seat or an agent?
 
-No. Build, check, simulate and replay files locally. An offline caller can run a checker directly. A managed endpoint uses a program coordinator and a registered execution path. A terminal or pipe seat is a way to supervise a process, not a requirement for every decision.
+No. Build, check, simulate and replay files locally. An offline caller can run a checker directly. A managed endpoint uses the daemon and a registered execution path. A terminal or pipe seat is a way to supervise a process, not a requirement for every decision.
 
 ### Can a program start other Seatd programs?
 
 A managed parent can accept a verified child plan on an extension port. That child can have ports of its own within the declared bounds. A reusable fragment instead becomes part of one plan. Neither arrangement schedules machines automatically. See [design recipes](Patterns.md).
 
-### Can I switch an existing graph run to subscriptions?
-
-No in-place conversion of active v1 runs. Drain existing v1 runs first (or snapshot with `drain-copy`). Once a store has zero active v1 runs, `seatd workflows` fences and accepts it in place. See [modes and recovery](Operations.md).
-
 ### Does replay run my commands a second time?
 
-No. Replay recomputes decisions from recorded inputs. It does not reconstruct a missing external receipt. [Try both recovery outcomes](First-Run.md).
+No. Replay recomputes decisions from recorded inputs. It does not reconstruct a missing external receipt. [Investigate a lost reply](First-Run.md).
 
 ### Is a verified plan safe to run from anyone?
 

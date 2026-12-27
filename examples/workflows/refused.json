@@ -1,0 +1,7 @@
+{
+  "subject": "sample",
+  "reports": [
+    { "application": "m1", "outcome": "measure.done", "fields": { "channel": "results/sample" } },
+    { "application": "r1", "outcome": "receipt.checked", "fields": { "ok": false } }
+  ]
+}

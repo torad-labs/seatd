@@ -1,5 +1,5 @@
-import { on, program, reduce } from "@seatd/workflow";
-import { expr } from "@seatd/workflow/expr";
+import { on, program, reduce, stop } from "@seatd/program";
+import { expr } from "@seatd/program/expr";
 
 export default program({
   name: "research",
@@ -14,12 +14,12 @@ export default program({
     ok: false,
   },
   reducers: [
-    reduce({ id: "load-protocol", when: "program.started" }, { protocol: "subject" }),
-    reduce({ id: "save-snapshot", when: "snapshot.done" }, { outcome: "outcome", brief: "brief" }),
-    reduce({ id: "save-framing", when: "framing.done" }, { approved: "approved" }),
-    reduce({ id: "save-confirm", when: "confirm.done" }, { valid: "valid" }),
-    reduce({ id: "save-turn", when: "turn.done" }, { done: "done", channel: "channel" }),
-    reduce({ id: "save-final", when: "final-receipt.done" }, { ok: "ok" }),
+    reduce("program.started", (_, event) => ({ protocol: event.subject })),
+    reduce("snapshot.done", (_, event) => ({ outcome: event.outcome, brief: event.brief })),
+    reduce("framing.done", (_, event) => ({ approved: event.approved })),
+    reduce("confirm.done", (_, event) => ({ valid: event.valid })),
+    reduce("turn.done", (_, event) => ({ done: event.done, channel: event.channel })),
+    reduce("final-receipt.done", (_, event) => ({ ok: event.ok })),
   ],
   rules: [
     on({ id: "inspect", when: "program.started" }, ({ request }) =>
@@ -69,11 +69,8 @@ export default program({
         { intent: request("snapshot", { protocol: "protocol" }) },
       ]),
     ),
-    on({ id: "after-final", when: "final-receipt.done" }, ({ match, stop }) =>
-      match([
-        { guard: expr.eq(expr.event("ok"), expr.lit(true)), intent: stop("success") },
-        { intent: stop("failure") },
-      ]),
+    on({ when: "final-receipt.done", stops: ["success", "failure"] }, event =>
+      event.ok ? stop("success") : stop("failure"),
     ),
   ],
 });

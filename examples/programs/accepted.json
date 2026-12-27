@@ -1,0 +1,5 @@
+{
+  "subject": "Parcel label",
+  "reports": [{ "application": "proof-1", "outcome": "Rendered", "fields": {} }],
+  "selections": ["accept"]
+}
