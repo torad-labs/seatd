@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
-import { answer, endedWithNone, result } from "./_acp-model-trace-lines.ts";
+import { answer, endedWithNone, result, sendNow } from "./_acp-model-trace-lines.ts";
 import { sendNowViolations } from "./_acp-session-send-now-checks.ts";
-import { wireObject } from "./acp-json.policy.ts";
 import type { PressQueue } from "./acp-send-now.types.ts";
 
 /*
@@ -18,19 +17,6 @@ const LATER_2: TraceEvent = { kind: "user", uuid: "user-2", priority: "later" };
 const PROMPT_1: TraceEvent = { kind: "prompt", launch: 0, prompt: 1, message: "user-1" };
 const SETTLED: TraceEvent = { kind: "settled", failure: undefined };
 const CANCEL: TraceEvent = { kind: "cancel", launch: 0 };
-
-function sendNow(
-  outcome: "applied" | "too_late",
-  uuid = "user-2",
-  pressed: { readonly atPress?: PressQueue } = {},
-): readonly TraceEvent[] {
-  const request = wireObject([
-    ["subtype", "update_queued_message"],
-    ["message_uuid", uuid],
-    ["priority", "now"],
-  ]);
-  return [{ kind: "control", id: "d-1", request, ...pressed }, answer("d-1", { outcome })];
-}
 
 /** The queue as Send now is pressed, no message in it stopped or withdrawn. */
 function waiting(queue: readonly string[], taken?: string): { readonly atPress: PressQueue } {
@@ -176,6 +162,34 @@ test("a Stop during a turn agy began itself leaves the messages waiting to run, 
   ]);
 });
 
+// The runner had one message out of the queue as Send now promoted
+// user-3. Only that message may join the turn ahead of the mode change.
+function yielded(taken: string, isSeparate = false, servedAt?: number): Trace {
+  const queue = ["user-2", { control: "mode" }, "user-3"];
+  return [
+    OPENED,
+    USER_1,
+    { kind: "user", uuid: "user-2" },
+    {
+      kind: "control",
+      id: "mode",
+      request: { subtype: "set_permission_mode" },
+      ...(servedAt !== undefined && { servedAt }),
+    },
+    { kind: "user", uuid: "user-3" },
+    ...sendNow("applied", "user-3", { atPress: { queue, taken, stopped: [], withdrawn: [] } }),
+    { kind: "prompt", launch: 0, prompt: 1, message: "user-2" },
+    ...[result("user-2")].filter(() => isSeparate),
+    { kind: "prompt", launch: 0, message: "user-1", prompt: 2 },
+    ...[result("user-2")].filter(() => !isSeparate),
+    ...[result("user-1")].filter(() => isSeparate),
+    answer("mode"),
+    { kind: "prompt", launch: 0, prompt: 3, message: "user-3" },
+    result("user-3"),
+    SETTLED,
+  ];
+}
+
 test("a message the runner had taken may go first only if its turn is stopped, however that turn ends", () => {
   const first = (isStopped: boolean, pressed = waiting(["user-2"], "user-1")): Trace => [
     OPENED,
@@ -192,6 +206,13 @@ test("a message the runner had taken may go first only if its turn is stopped, h
     SETTLED,
   ];
   const wentAhead = ["a waiting message went ahead of it"];
+  const steers = [
+    yielded("user-1"),
+    yielded("another"),
+    yielded("user-1", true),
+    yielded("user-1", false, 1),
+  ];
+  expect(steers.map(subjectsOf)).toEqual([[], wentAhead, wentAhead, wentAhead]);
   const untaken = first(true, waiting(["user-1", "user-2"]));
   const isItselfTaken = first(true, waiting(["user-1"], "user-2"));
   const runs = [first(true), first(false), untaken, isItselfTaken];

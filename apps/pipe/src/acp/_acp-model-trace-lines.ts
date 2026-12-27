@@ -2,6 +2,7 @@ import { messageText, resultOf, type Trace, type TraceEvent } from "./_acp-model
 import type { JsonRecord } from "./acp.types.ts";
 import { userReplayFrame } from "./acp-frames.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
+import type { PressQueue } from "./acp-send-now.types.ts";
 
 /* The lines a hand-built session-model trace is made of, for testing the checker without the translator. */
 
@@ -109,4 +110,30 @@ function withdrawal(id: string, uuid: string): readonly TraceEvent[] {
   return [{ kind: "control", id, request }, answer(id, body)];
 }
 
-export { answer, card, drawn, echo, endedWithNone, frame, refusal, result, stop, stoppedResult, withdrawal };
+function sendNow(
+  outcome: "applied" | "too_late",
+  uuid = "user-2",
+  pressed: { readonly atPress?: PressQueue } = {},
+): readonly TraceEvent[] {
+  const request = wireObject([
+    ["subtype", "update_queued_message"],
+    ["message_uuid", uuid],
+    ["priority", "now"],
+  ]);
+  return [{ kind: "control", id: "d-1", request, ...pressed }, answer("d-1", { outcome })];
+}
+
+export {
+  answer,
+  card,
+  drawn,
+  echo,
+  endedWithNone,
+  frame,
+  refusal,
+  result,
+  sendNow,
+  stop,
+  stoppedResult,
+  withdrawal,
+};
