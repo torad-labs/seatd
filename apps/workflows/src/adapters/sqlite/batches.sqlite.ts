@@ -1,32 +1,7 @@
-import type { Batch, ReactionPlan, Ticket } from "@seatd/workflow/reactions";
+import type { Batch, ReactionPlan } from "@seatd/workflow/reactions";
 import { admitClient, archive, complete, grant, schema, withdraw } from "./batch-queue.sqlite.ts";
+import { type BatchRecord, grade, type Item, type Replacement, type State } from "./batch-summary.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
-
-type State = "queued" | "active" | "withdrawing" | "settled" | "cancelled" | "quarantined";
-
-interface Item {
-  readonly id: string;
-  readonly subject: string;
-  readonly run: string;
-  readonly state: State;
-  readonly supersedes?: string;
-  readonly ticket?: Ticket;
-  readonly disposition?: string;
-}
-
-interface Replacement {
-  readonly slot: string;
-  readonly run: string;
-  readonly supersedes: string;
-}
-
-interface BatchRecord {
-  readonly replacements?: readonly Replacement[];
-  readonly id: string;
-  readonly plan: ReactionPlan;
-  readonly batch: Batch;
-  readonly slots: readonly Item[];
-}
 
 interface Header {
   id: string;
@@ -56,73 +31,9 @@ function slotOf(client: string, { service }: Batch, row: Row): Item {
   return {
     ...details,
     run,
-    ...(supersedes && { supersedes }),
+    ...(supersedes !== null && { supersedes }),
     ...(disposition !== null && { disposition }),
     ...(service && { ticket: { id: run, provider: service.id, revision: service.revision, client } }),
-  };
-}
-
-function grade(item: Item): "success" | "loss" | "invalid" | "unresolved" | "skipped" {
-  if (item.state === "cancelled" && item.disposition === "early-stop") {
-    return "skipped";
-  }
-  if (item.state !== "settled" || item.disposition === "uncertain") {
-    return "unresolved";
-  }
-  switch (item.disposition) {
-    case "success":
-    case "graduated":
-      return "success";
-    case "failure":
-    case "exhausted":
-      return "loss";
-    default:
-      return "invalid";
-  }
-}
-
-interface BatchSummary {
-  readonly status: "empty" | "interrupted" | "invalid" | "insufficient" | "stopped" | "complete";
-  readonly counts: {
-    readonly expected: number;
-    readonly success: number;
-    readonly loss: number;
-    readonly graded: number;
-    readonly skipped: number;
-    readonly invalid: number;
-    readonly unresolved: number;
-    readonly physical: number;
-    readonly replacements: number;
-  };
-}
-
-function summary({ batch, slots, replacements }: BatchRecord): BatchSummary {
-  const counts = { success: 0, loss: 0, invalid: 0, skipped: 0, unresolved: 0 };
-  for (const item of slots) {
-    counts[grade(item)] += 1;
-  }
-  const expected = batch.slots.length;
-  const graded = counts.success + counts.loss;
-  const replaced = replacements?.length ?? 0;
-  let status: BatchSummary["status"] = counts.skipped ? "stopped" : "complete";
-  if (!expected) {
-    status = "empty";
-  } else if (counts.unresolved) {
-    status = "interrupted";
-  } else if (counts.invalid) {
-    status = "invalid";
-  } else if (counts.success < (batch.completion?.minimumSuccesses ?? 0)) {
-    status = "insufficient";
-  }
-  return {
-    status,
-    counts: {
-      expected,
-      ...counts,
-      graded,
-      physical: expected - counts.skipped + replaced,
-      replacements: replaced,
-    },
   };
 }
 
@@ -224,7 +135,7 @@ class Batches {
     const byId = new Map(slots.map((slot) => [slot.id, slot]));
     const ordered = batch.slots.map((input) => {
       const slot = byId.get(input.id);
-      if (!slot || slot.subject !== input.subject) {
+      if (slot === undefined || slot.subject !== input.subject) {
         throw new Error(`Missing batch head: ${input.id}`);
       }
       return slot;
@@ -306,14 +217,12 @@ class Batches {
 
   private stop(group: BatchRecord): void {
     const target = group.batch.completion?.stopAfterSuccesses;
-    if (!target) {
+    if (target === undefined || target === 0) {
       return;
     }
     let successes = 0;
-    for (const slot of group.slots) {
-      if (slot.state === "queued" && !slot.supersedes) {
-        continue;
-      }
+    const started = group.slots.filter((slot) => slot.state !== "queued" || slot.supersedes !== undefined);
+    for (const slot of started) {
       const result = grade(slot);
       if (result === "success") {
         successes += 1;
@@ -331,29 +240,37 @@ class Batches {
 
   finish(run: string, result: { disposition: string; isQuarantined: boolean; isUnissued?: boolean }): void {
     const hold = Number(result.isQuarantined);
-    this.db.transaction(() => {
-      const changed = this.db.query(complete).run(result.disposition, hold, run, hold, result.disposition);
-      if (!changed.changes || hold) {
-        return;
-      }
-      const header = this.db
-        .query<Header, [string]>(
-          `SELECT b.id,b.plan,b.batch FROM batches b JOIN batch_items i ON i.client=b.id
+    this.db
+      .transaction(() => {
+        const changed = this.db.query(complete).run(result.disposition, hold, run, hold, result.disposition);
+        if (!changed.changes || hold) {
+          return;
+        }
+        const header = this.db
+          .query<Header, [string]>(
+            `SELECT b.id,b.plan,b.batch FROM batches b JOIN batch_items i ON i.client=b.id
            WHERE i.run=? AND json_type(b.batch,'$.completion')='object'`,
-        )
-        .get(run);
-      if (!header) {
-        return;
-      }
-      const group = this.record(header);
-      const slot = group.slots.find((item) => item.run === run);
-      if (slot && result.isUnissued && slot.state === "settled" && slot.disposition === "expired") {
-        this.replace(group, slot);
-        return;
-      }
-      this.stop(group);
-    }).immediate();
+          )
+          .get(run);
+        if (!header) {
+          return;
+        }
+        const group = this.record(header);
+        const slot = group.slots.find((candidate) => candidate.run === run);
+        if (
+          slot &&
+          result.isUnissued === true &&
+          slot.state === "settled" &&
+          slot.disposition === "expired"
+        ) {
+          this.replace(group, slot);
+          return;
+        }
+        this.stop(group);
+      })
+      .immediate();
   }
 }
 
-export { Batches, type BatchRecord, summary };
+export type { BatchRecord } from "./batch-summary.sqlite.ts";
+export { Batches };

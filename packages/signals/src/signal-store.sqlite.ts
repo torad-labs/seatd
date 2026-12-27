@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
-import { SignalExports } from "./signal-export.sqlite.ts";
 import { ConsumptionLedger } from "./signal-consumption.sqlite.ts";
 import { extractReceiptFact, projectPageOperations, type ReceiptFact } from "./signal-evaluator.policy.ts";
+import { SignalExports } from "./signal-export.sqlite.ts";
 import {
   applyProfiles,
   applyReceipt,
@@ -288,6 +288,13 @@ class SqliteSignalStore implements SignalStore, Disposable {
   }
 }
 
-export type { Consumption, NativeSample, SampleDelivery, ScheduledUse, TrainerReceipt, UseSchedule } from "./signal-consumption.sqlite.ts";
-export { SqliteSignalStore };
+export type {
+  Consumption,
+  NativeSample,
+  SampleDelivery,
+  ScheduledUse,
+  TrainerReceipt,
+  UseSchedule,
+} from "./signal-consumption.sqlite.ts";
 export type { OfflineView, Publication, Withdrawal } from "./signal-export.sqlite.ts";
+export { SqliteSignalStore };

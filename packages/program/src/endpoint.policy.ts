@@ -158,23 +158,15 @@ function checkCatalog(template: EndpointTemplate, catalog: Endpoint["catalog"]):
     throw new Error(`${template.id}: expected matching endpoint catalog and revision`);
   }
 }
-function pinLaunch(value: Endpoint, timeoutMs: number): Endpoint {
-  const { catalog, actions, cleanupMs } = value;
-  const template = launch(value.template);
-  checkCatalog(template, catalog);
-  const { stdio } = pinStdio(value);
+function validateEnvironment(stdio: Endpoint["stdio"]): void {
   for (const mapping of Object.values(stdio ?? {})) {
     for (const key of Object.keys(mapping.env ?? {})) {
       checkProgramEnv(key, []);
     }
   }
-  const { adapter, revision } = catalog;
-  if (!Number.isSafeInteger(cleanupMs) || cleanupMs < 1 || !Number.isSafeInteger(timeoutMs + cleanupMs)) {
-    throw new Error(`${template.id}: expected bounded endpoint cleanup`);
-  }
-  if (!(Array.isArray(actions) && actions.every(named)) || new Set(actions).size !== actions.length) {
-    throw new Error(`${template.id}: expected distinct endpoint actions`);
-  }
+}
+function validateOutcomes(value: Endpoint): void {
+  const { actions } = value;
   for (const [key, pair] of Object.entries(value.outcomes ?? {})) {
     if (
       !(actions.includes(key) && named(pair.success) && named(pair.failure)) ||
@@ -183,6 +175,21 @@ function pinLaunch(value: Endpoint, timeoutMs: number): Endpoint {
       throw new Error("Invalid endpoint outcomes");
     }
   }
+}
+function pinLaunch(value: Endpoint, timeoutMs: number): Endpoint {
+  const { catalog, actions, cleanupMs } = value;
+  const template = launch(value.template);
+  checkCatalog(template, catalog);
+  const { stdio } = pinStdio(value);
+  validateEnvironment(stdio);
+  const { adapter, revision } = catalog;
+  if (!Number.isSafeInteger(cleanupMs) || cleanupMs < 1 || !Number.isSafeInteger(timeoutMs + cleanupMs)) {
+    throw new Error(`${template.id}: expected bounded endpoint cleanup`);
+  }
+  if (!(Array.isArray(actions) && actions.every(named)) || new Set(actions).size !== actions.length) {
+    throw new Error(`${template.id}: expected distinct endpoint actions`);
+  }
+  validateOutcomes(value);
   return {
     template,
     catalog: { adapter, revision },

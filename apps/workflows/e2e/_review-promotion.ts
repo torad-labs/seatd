@@ -12,7 +12,7 @@ interface Delivery {
   name: string;
   subject: string;
   kind: string | undefined;
-  race: boolean;
+  hasRace: boolean;
 }
 
 function initializeTarget(repo: string): void {
@@ -20,7 +20,7 @@ function initializeTarget(repo: string): void {
 }
 
 async function authorize(repo: string, report: Report): Promise<void> {
-  if (!report.passed || !report.complete || report.suite !== "routes@1" || report.tree !== head(repo)) {
+  if (!(report.hasPassed && report.isComplete) || report.suite !== "routes@1" || report.tree !== head(repo)) {
     return;
   }
   const expected = git(repo, "rev-parse", TARGET);
@@ -34,8 +34,17 @@ async function authorize(repo: string, report: Report): Promise<void> {
 function advanceTarget(repo: string, approval: Approval): void {
   // Another writer lands a distinct revision after verification, before publication.
   const competing = git(
-    repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-    "commit-tree", "HEAD^1^{tree}", "-p", approval.expected, "-m", "Concurrent release",
+    repo,
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "commit-tree",
+    "HEAD^^{tree}",
+    "-p",
+    approval.expected,
+    "-m",
+    "Concurrent release",
   );
   git(repo, "update-ref", TARGET, competing, approval.expected);
 }
@@ -46,24 +55,34 @@ interface Result {
 }
 
 async function deliver(repo: string, input: Delivery): Promise<Result> {
-  const { name, kind, subject, race } = input;
+  const { name, kind, subject, hasRace } = input;
   if (name === "queue" && kind !== "green") {
     await Bun.write(`${repo}/.git/repair`, subject);
     return { outcome: "Queued", fields: { subject } };
   }
   const approval: Approval = await Bun.file(`${repo}/.git/approval`).json();
-  if (name !== "promote" || kind !== "green" || approval.subject !== subject ||
-      git(repo, "rev-parse", "HEAD") !== approval.commit || head(repo) !== subject) {
+  if (
+    name !== "promote" ||
+    kind !== "green" ||
+    approval.subject !== subject ||
+    git(repo, "rev-parse", "HEAD") !== approval.commit ||
+    head(repo) !== subject
+  ) {
     throw new Error("Approval does not cover the submitted revision");
   }
-  if (race) {
+  if (hasRace) {
     advanceTarget(repo, approval);
   }
-  const result = Bun.spawnSync(["git", "update-ref", TARGET, approval.commit, approval.expected], { cwd: repo });
+  const result = Bun.spawnSync(["git", "update-ref", TARGET, approval.commit, approval.expected], {
+    cwd: repo,
+  });
   const current = git(repo, "rev-parse", TARGET);
   if (result.exitCode !== 0) {
-    if (current === approval.expected || current === approval.commit ||
-        !result.stderr.toString().includes(approval.expected)) {
+    if (
+      current === approval.expected ||
+      current === approval.commit ||
+      !result.stderr.toString().includes(approval.expected)
+    ) {
       throw new Error(result.stderr.toString());
     }
     return { outcome: "Superseded", fields: { subject, current } };

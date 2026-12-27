@@ -140,14 +140,20 @@ function cleanupFor(
   }
   return cleanup;
 }
-function pinChild(goal: CheckObjective, port: ExtensionPort, deadline: number): CheckObjective {
-  declaration(goal);
-  const pinned = checker(goal);
+function childActions(goal: CheckObjective): Set<string> {
   const actions = new Set(Object.keys(goal.contract?.effects ?? {}));
   actions.add(goal.action);
   for (const nested of goal.extension?.ports ?? []) {
-    if (!goal.requires?.some((wait) => wait.id === nested.id)) actions.delete(nested.id);
+    if (!goal.requires?.some((wait) => wait.id === nested.id)) {
+      actions.delete(nested.id);
+    }
   }
+  return actions;
+}
+function pinChild(goal: CheckObjective, port: ExtensionPort, deadline: number): CheckObjective {
+  declaration(goal);
+  const pinned = checker(goal);
+  const actions = childActions(goal);
   const endpoint = endpointFor(goal, actions);
   const caps = capsFor(goal, actions);
   validateClusters(goal.clusters, caps);
@@ -212,6 +218,15 @@ function grant(port: ExtensionPort, inherited?: readonly string[]): ExtensionPor
   };
 }
 
+function checkInheritedCaps(parent: CheckObjective, port: ExtensionPort): void {
+  for (const cap of port.child.caps ?? []) {
+    const ancestor = parent.caps?.find((candidate) => candidate.id === cap.id);
+    if (ancestor && (ancestor.kind !== cap.kind || ancestor.mode !== cap.mode)) {
+      throw new Error(`${port.id}: widened capability ${cap.id}`);
+    }
+  }
+}
+
 // Every wait is run-local and points strictly down the tree. evidence() already checks sibling cycles.
 function portsFor(parent: CheckObjective, limits: Extension, inherited?: readonly string[]): Extension {
   fields(limits, ["maxProposals", "maxActions", "maxChildren", "maxDepth", "ports"]);
@@ -225,18 +240,22 @@ function portsFor(parent: CheckObjective, limits: Extension, inherited?: readonl
   }
   const byId = new Map<string, ExtensionPort>();
   for (const port of ports) {
-    if (byId.has(port.id)) throw new Error(port.id + ": duplicate extension port");
+    if (byId.has(port.id)) {
+      throw new Error(`${port.id}: duplicate extension port`);
+    }
     byId.set(port.id, port);
   }
   for (const { id, producer, generation } of waits) {
-    if (!byId.has(id) || producer !== id || generation !== 1)
-      throw new Error(id + ": missing or mismatched attachment producer");
+    if (!byId.has(id) || producer !== id || generation !== 1) {
+      throw new Error(`${id}: missing or mismatched attachment producer`);
+    }
   }
   const pinned = ports.map((original): ExtensionPort => {
     const isWait = waits.some((wait) => wait.id === original.id);
     const effect = parent.contract?.effects[original.id];
-    if (!isWait && (!effect || Object.keys(effect.outcomes).length !== 2))
-      throw new Error(original.id + ": expected attachment success and refusal outcomes");
+    if (!isWait && (!effect || Object.keys(effect.outcomes).length !== 2)) {
+      throw new Error(`${original.id}: expected attachment success and refusal outcomes`);
+    }
     const port = grant(original, inherited);
     requireSubset(port.realmPolicy, parent.realmPolicy, port.id);
     if (
@@ -246,12 +265,7 @@ function portsFor(parent: CheckObjective, limits: Extension, inherited?: readonl
     ) {
       throw new Error(`${port.id}: UNBOUNDED_PARK: cannot await ${port.child.mode} termination`);
     }
-    for (const cap of port.child.caps ?? []) {
-      const ancestor = parent.caps?.find((candidate) => candidate.id === cap.id);
-      if (ancestor && (ancestor.kind !== cap.kind || ancestor.mode !== cap.mode)) {
-        throw new Error(`${port.id}: widened capability ${cap.id}`);
-      }
-    }
+    checkInheritedCaps(parent, port);
     return { ...port, child: pinChild(port.child, port, parent.timeoutMs) };
   });
   budget(limits, pinned);

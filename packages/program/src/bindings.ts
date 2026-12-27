@@ -203,26 +203,23 @@ interface Shared<A extends Operations> extends Binding<A> {
 type SharedOptions<A extends Operations> = Omit<ServiceCapability, "id" | "kind" | "mode" | "actions"> &
   Launch & { readonly access: "shared"; readonly actions: A };
 type ServiceOptions = Omit<ServiceCapability, "id" | "kind">;
-function service(id: string, config: ServiceOptions): ServiceCapability;
-function service<const A extends Operations>(id: string, config: SharedOptions<A>): Shared<A>;
-function service(
-  id: string,
-  config: ServiceOptions | SharedOptions<Operations>,
-): ServiceCapability | (Binding & { client(name: string, options: ClientOptions<string>): Binding }) {
-  if (!("access" in config)) {
-    return { id, kind: "service", ...config };
-  }
+function withStdio(provider: Endpoint | undefined, config: SharedOptions<Operations>): Endpoint | undefined {
   const { actions } = config;
-  let provider = config.endpoint;
   if (provider || (config.cmd ?? config.argv) === undefined) {
     const { stdio } = stdioFor(actions, provider?.template.io === "stdio");
     if (provider && stdio) {
       if (provider.stdio) {
         throw new Error("Specify stdio mappings on either the service or endpoint");
       }
-      provider = { ...provider, stdio };
+      return { ...provider, stdio };
     }
   }
+  return provider;
+}
+function serviceProvider(id: string, config: SharedOptions<Operations>): Endpoint | undefined {
+  const { actions } = config;
+  let provider = config.endpoint;
+  provider = withStdio(provider, config);
   if (config.signals !== undefined && provider) {
     if (provider.signals !== undefined) {
       throw new Error("Specify observations on either the service or endpoint");
@@ -235,6 +232,19 @@ function service(
   if (provider === undefined && (config.cmd ?? config.argv) !== undefined) {
     provider = buildEndpoint(id, config, config.actions);
   }
+  return provider;
+}
+function service(id: string, config: ServiceOptions): ServiceCapability;
+function service<const A extends Operations>(id: string, config: SharedOptions<A>): Shared<A>;
+function service(
+  id: string,
+  config: ServiceOptions | SharedOptions<Operations>,
+): ServiceCapability | (Binding & { client(name: string, options: ClientOptions<string>): Binding }) {
+  if (!("access" in config)) {
+    return { id, kind: "service", ...config };
+  }
+  const { actions } = config;
+  const provider = serviceProvider(id, config);
   function bind(name: string, options: ClientOptions<string>): Binding {
     const operations: Record<string, Operation> = {};
     for (const action of options.use) {

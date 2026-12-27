@@ -1,7 +1,7 @@
 import ts from "typescript";
-import type { Environment, Role } from "./helper-scope.adapter.ts";
-import { collection, localCall } from "./lower-helper.adapter.ts";
 import type { Expr } from "./expr.policy.ts";
+import type { Environment } from "./helper-scope.adapter.ts";
+import { collection, localCall } from "./lower-helper.adapter.ts";
 
 const binary = new Map<string, "add" | "sub" | "mul" | "eq" | "neq" | "gt" | "gte" | "lt" | "lte">([
   ["+", "add"],
@@ -79,44 +79,57 @@ function portName(node: ts.Expression): string {
   return `${reference(node)}.name`;
 }
 
+function stateRead(node: ts.Expression, env: Environment, parts: string[]): Expr {
+  if (
+    env.role === "on" &&
+    (parts.shift() !== "state" || !env.reads.has(parts[0] ?? "") || env.sealed.has(parts[0] ?? ""))
+  ) {
+    return fail(node, "undeclared or sealed state read");
+  }
+  if (parts.length === 0) {
+    return fail(node, "whole state is private");
+  }
+  return { op: "state", path: parts };
+}
 function lookup(node: ts.Expression, env: Environment): Expr {
   const parts = reference(node).split(".");
   const root = parts.shift();
   let value = env.locals.get(root ?? "");
   if (value) {
-    for (const key of parts) value = { op: "get", target: value, key };
+    for (const key of parts) {
+      value = { op: "get", target: value, key };
+    }
     return value;
   }
   if (root === env.state && root !== undefined) {
-    if (
-      env.role === "on" &&
-      (parts.shift() !== "state" || !env.reads.has(parts[0] ?? "") || env.sealed.has(parts[0] ?? ""))
-    ) {
-      return fail(node, "undeclared or sealed state read");
-    }
-    if (parts.length === 0) {
-      return fail(node, "whole state is private");
-    }
-    return { op: "state", path: parts };
+    return stateRead(node, env, parts);
   }
   if (root === env.event && root !== undefined) {
     return { op: "event", path: parts };
   }
   return fail(node, "unbound or impure reference");
 }
+const MAX_HELPER_DEPTH = 32;
 function inline(node: ts.CallExpression, env: Environment): Expr {
   const name = reference(node.expression);
-  if (env.locals.has(name) || name === env.state || name === env.event)
+  if (env.locals.has(name) || name === env.state || name === env.event) {
     return fail(node, "not a callable helper");
+  }
   const helper = env.library(node.getSourceFile()).get(name);
   if (helper) {
-    if (env.active.length >= 32) return fail(node, "helper depth exceeded");
+    if (env.active.length >= MAX_HELPER_DEPTH) {
+      return fail(node, "helper depth exceeded");
+    }
     return localCall(node, helper, env, { read: expression, fail });
   }
   const pinned = env.helpers[name];
   if (typeof pinned !== "string" || !Object.hasOwn(env.helpers, name)) {
     return fail(node, "unregistered or impure call");
   }
+  return pinnedCall(node, env, pinned);
+}
+function pinnedCall(node: ts.CallExpression, env: Environment, pinned: string): Expr {
+  const name = reference(node.expression);
   const source = ts.createSourceFile(
     `${name}.ts`,
     `(${pinned})`,
@@ -167,7 +180,12 @@ function operation(node: ts.BinaryExpression, env: Environment): Expr {
 function expression(raw: ts.Expression, env: Environment): Expr {
   const node = unwrap(raw);
   env.budget.remaining -= 1;
-  if (env.budget.remaining < 0) return fail(node, "expression expansion bound exceeded");
+  if (env.budget.remaining < 0) {
+    return fail(node, "expression expansion bound exceeded");
+  }
+  return primitive(node) ?? access(node, env) ?? composite(node, env);
+}
+function primitive(node: ts.Expression): Expr | undefined {
   if (ts.isStringLiteralLike(node)) {
     return { op: "lit", value: node.text };
   }
@@ -180,25 +198,37 @@ function expression(raw: ts.Expression, env: Environment): Expr {
   if (node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword) {
     return { op: "lit", value: node.kind === ts.SyntaxKind.TrueKeyword };
   }
+}
+function access(node: ts.Expression, env: Environment): Expr | undefined {
   if (ts.isPropertyAccessExpression(node)) {
-    if (node.questionDotToken) return fail(node);
-    if (node.name.text === "length") return { op: "len", target: expression(node.expression, env) };
-    if (!ts.isIdentifier(node.expression) && !ts.isPropertyAccessExpression(node.expression))
+    if (node.questionDotToken) {
+      return fail(node);
+    }
+    if (node.name.text === "length") {
+      return { op: "len", target: expression(node.expression, env) };
+    }
+    if (!(ts.isIdentifier(node.expression) || ts.isPropertyAccessExpression(node.expression))) {
       return { op: "get", target: expression(node.expression, env), key: node.name.text };
+    }
   }
-  if (ts.isElementAccessExpression(node) && !node.questionDotToken)
+  if (ts.isElementAccessExpression(node) && !node.questionDotToken) {
     return {
       op: "get",
       target: expression(node.expression, env),
       key: expression(node.argumentExpression, env),
     };
+  }
   if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) {
     return lookup(node, env);
   }
   if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && !node.questionDotToken) {
     return inline(node, env);
   }
-  if (ts.isCallExpression(node)) return collection(node, env, { read: expression, fail });
+  if (ts.isCallExpression(node)) {
+    return collection(node, env, { read: expression, fail });
+  }
+}
+function composite(node: ts.Expression, env: Environment): Expr {
   if (ts.isObjectLiteralExpression(node)) {
     return { op: "object", fields: fields(node, env) };
   }
@@ -206,7 +236,9 @@ function expression(raw: ts.Expression, env: Environment): Expr {
     const [first, ...tail] = node.elements;
     if (first && ts.isSpreadElement(first)) {
       let list = expression(first.expression, env);
-      for (const item of tail) list = { op: "append", list, value: expression(item, env) };
+      for (const element of tail) {
+        list = { op: "append", list, value: expression(element, env) };
+      }
       return list;
     }
     return { op: "array", elements: node.elements.map((e) => expression(e, env)) };
@@ -231,5 +263,4 @@ function fields(node: ts.Expression, env: Environment): Record<string, Expr> {
   return Object.fromEntries([...properties(node)].map(([key, value]) => [key, expression(value, env)]));
 }
 
-export type { Environment, Role };
 export { expression, fail, fields, literal, portName, properties, reference, unwrap };

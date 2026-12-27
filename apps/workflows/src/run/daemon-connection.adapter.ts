@@ -11,7 +11,12 @@ async function connected<T>(root: string, run: Operation<T>, limit?: Limit): Pro
     checkTime(limit);
     deadlineMs = performance.now() + (limit.deadline - Date.now());
   }
-  const link = await connectToDaemon({ rootFlag: root, socketPath: daemonAddress(root), env: {}, deadlineMs });
+  const link = await connectToDaemon({
+    rootFlag: root,
+    socketPath: daemonAddress(root),
+    env: {},
+    deadlineMs,
+  });
   if (!link.ok) {
     throw new Error("workflow daemon connection unavailable");
   }

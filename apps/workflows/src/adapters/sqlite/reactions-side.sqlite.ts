@@ -1,4 +1,4 @@
-import type { AwakeableRecord, Cut, FinalizerRecord } from "../../run/reactions.types.ts";
+import type { AwakeableRecord, Cut, FinalizerRecord, Receipt } from "../../run/reactions.types.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 const SIDE_SCHEMA = `
@@ -25,6 +25,17 @@ const SIDE_SCHEMA = `
     status TEXT NOT NULL,
     PRIMARY KEY(run,id));
   CREATE INDEX IF NOT EXISTS reaction_finalizers_run ON reaction_finalizers(run,status,seq);`;
+
+function receiptBytes(receipt: Receipt): string {
+  const { findings, ...proof } = receipt;
+  if (findings === undefined) {
+    return JSON.stringify(proof);
+  }
+  const entries = Object.keys(findings)
+    .toSorted((left, right) => Number(left > right) - Number(left < right))
+    .map((key) => [key, findings[key]]);
+  return JSON.stringify({ ...proof, findings: entries });
+}
 
 function serializeNullable(value: unknown): string | null {
   if (value === undefined) {
@@ -138,4 +149,4 @@ function readFinalizers(db: WorkflowStore["db"], run: string): FinalizerRecord[]
     }));
 }
 
-export { findAwakeableRun, readAwakeables, readFinalizers, SIDE_SCHEMA, syncSideTables };
+export { findAwakeableRun, readAwakeables, readFinalizers, receiptBytes, SIDE_SCHEMA, syncSideTables };

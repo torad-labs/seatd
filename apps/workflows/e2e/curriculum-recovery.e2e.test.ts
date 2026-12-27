@@ -13,16 +13,19 @@ import type { Frame } from "./_curriculum-world.ts";
 
 const TIMEOUT_MS = 120_000;
 
-test("a crash after child application reuses its trigger and returns once to the original parent", async () => {
-  await using resources = new AsyncDisposableStack();
-  const daemon = await fixture(resources);
-  const { root, home, dir } = daemon.place;
-  const store = resources.use(new WorkflowStore(root + "/workflows.sqlite"));
-  const id = "edition";
-  const socket = dir + "/bindings.sock";
-  const sealed = dir + "/private";
+async function pauseBindings(
+  resources: AsyncDisposableStack,
+  settings: Pick<Parameters<typeof bindings>[0], "id" | "store" | "daemon" | "socket">,
+): Promise<{
+  applied: PromiseWithResolvers<void>;
+  release: PromiseWithResolvers<void>;
+  operations: string[];
+}> {
+  const { id, store, daemon, socket } = settings;
+  const { dir } = daemon.place;
+  const sealed = `${dir}/private`;
   const config = { ...course, strategies: ["identity"] as const };
-  await Bun.write(sealed + "/exam.json", JSON.stringify(config.strategies), { createPath: true });
+  await Bun.write(`${sealed}/exam.json`, JSON.stringify(config.strategies), { createPath: true });
   const providers = bindings({ id, store, daemon, socket, sealed, config, shouldReverse: false });
   const applied = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -45,37 +48,91 @@ test("a crash after child application reuses its trigger and returns once to the
   });
   resources.defer(() => server.stop(true));
   resources.defer(() => release.resolve());
-  const plan = await campaign(home, { socket, shouldReverse: false });
-  const links = new Links(store);
-  const journal = reactions(store);
-  const start = { id, action: "run", subject: "initial", plan, objective: plan.objective };
-  let disconnected: Promise<unknown>;
-  {
-    using _first = writer(root);
-    disconnected = send(daemon, start).catch((error: unknown) => error);
-    await Promise.race([applied.promise, disconnected.then((reply) => {
-      throw new Error("Parent ended before the child applied: " + JSON.stringify(reply));
-    })]);
-    expect(journal.read(id).cut).toMatchObject({ phase: "sent", request: { attachment: { port: "exercise" } } });
+  return { applied, release, operations };
+}
+
+async function waitForApplication(applied: Promise<void>, disconnected: Promise<unknown>): Promise<void> {
+  await Promise.race([
+    applied,
+    disconnected.then((reply) => {
+      throw new Error(`Parent ended before the child applied: ${JSON.stringify(reply)}`);
+    }),
+  ]);
+}
+function childResult(
+  journal: ReturnType<typeof reactions>,
+  id: string,
+): { status: "success"; reference: string; value: string } {
+  const child = replay(journal.history(id));
+  if (
+    child.disposition !== "success" ||
+    typeof child.proof !== "string" ||
+    typeof child.returned !== "string"
+  ) {
+    throw new Error("Missing child proof or result");
   }
-  const [original] = links.list(id);
-  if (!original) {
-    throw new Error("No pinned drill");
-  }
-  expect(original.state).toBe("running");
-  release.resolve();
-  await disconnected;
-  using _second = writer(root);
-  expect(await send(daemon, { id, action: "recover" })).toMatchObject({ ok: true, reply: { cut: { disposition: "graduated" } } });
-  expect(await send(daemon, start)).toMatchObject({ ok: true, reply: { cut: { disposition: "graduated" } } });
-  expect(await send(daemon, { id, action: "trigger", port: original.port, trigger: original.trigger, epoch: 1 }))
-    .toMatchObject({ ok: false });
-  expect(links.list(id)).toEqual([{ ...original, state: "returned" }]);
-  expect(operations).toEqual(["reset", "apply", "recheck"]);
-  expect(new Endpoints(store).read(original.child)?.settled).toBe(true);
-  expect(replay(journal.history(original.child)).disposition).toBe("success");
-  const history = journal.history(id);
-  expect(replay(history).disposition).toBe("graduated");
-  expect(history.entries.filter(({ input }) => input.kind === "receipt" && input.receipt.application === original.child))
-    .toHaveLength(1);
-}, TIMEOUT_MS);
+  return { status: "success", reference: child.proof, value: child.returned };
+}
+test(
+  "a crash after child application reuses its trigger and returns once to the original parent",
+  async () => {
+    await using resources = new AsyncDisposableStack();
+    const daemon = await fixture(resources);
+    const { root, home, dir } = daemon.place;
+    using store = new WorkflowStore(`${root}/workflows.sqlite`);
+    await using bindingsScope = new AsyncDisposableStack();
+    const id = "edition";
+    const socket = `${dir}/bindings.sock`;
+    const { applied, release, operations } = await pauseBindings(bindingsScope, {
+      id,
+      store,
+      daemon,
+      socket,
+    });
+    const plan = await campaign(home, { socket, shouldReverse: false });
+    const links = new Links(store);
+    const journal = reactions(store);
+    const start = { id, action: "run", subject: "initial", plan, objective: plan.objective };
+    let disconnected: Promise<unknown>;
+    {
+      using _first = writer(root);
+      disconnected = send(daemon, start).catch((error: unknown) => error);
+      await waitForApplication(applied.promise, disconnected);
+      expect(journal.read(id).cut).toMatchObject({
+        phase: "sent",
+        request: { attachment: { port: "exercise" } },
+      });
+    }
+    const [original] = links.list(id);
+    if (!original) {
+      throw new Error("No pinned drill");
+    }
+    expect(original.state).toBe("running");
+    release.resolve();
+    await disconnected;
+    using _second = writer(root);
+    expect(await send(daemon, { id, action: "recover" })).toMatchObject({
+      ok: true,
+      reply: { cut: { disposition: "graduated" } },
+    });
+    expect(await send(daemon, start)).toMatchObject({
+      ok: true,
+      reply: { cut: { disposition: "graduated" } },
+    });
+    expect(
+      await send(daemon, { id, action: "trigger", port: original.port, trigger: original.trigger, epoch: 1 }),
+    ).toMatchObject({ ok: false });
+    const result = childResult(journal, original.child);
+    expect(links.list(id)).toEqual([{ ...original, state: "returned", result }]);
+    expect(operations).toEqual(["reset", "apply", "recheck"]);
+    expect(new Endpoints(store).read(original.child)?.settled).toBe(true);
+    const history = journal.history(id);
+    expect(replay(history).disposition).toBe("graduated");
+    expect(
+      history.entries.filter(
+        ({ input }) => input.kind === "receipt" && input.receipt.application === original.child,
+      ),
+    ).toHaveLength(1);
+  },
+  TIMEOUT_MS,
+);

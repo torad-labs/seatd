@@ -1,8 +1,9 @@
-import { Batches, type BatchRecord, summary } from "../adapters/sqlite/batches.sqlite.ts";
+import { type BatchRecord, summary } from "../adapters/sqlite/batch-summary.sqlite.ts";
+import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
-import type { Cut } from "../run/reactions.types.ts";
+import { measured } from "./batch-grade.ts";
 import type { endpoints } from "./endpoints.ts";
 import type { Command } from "./programs.ts";
 
@@ -11,45 +12,6 @@ type Controller = ReturnType<typeof endpoints>;
 const MAX_DELAY = 2_147_483_647;
 function running(slot: Slot): boolean {
   return slot.state === "active" || slot.state === "withdrawing";
-}
-
-// The endpoint's terminal control decision alone is not evidence of a grade.
-// In particular cleanup failure can turn a pending success into "failure".
-function measured(cut: Cut, plan: BatchRecord["plan"]): string {
-  if (cut.phase !== "closed" || cut.cleanup !== "proven") {
-    return "uncertain";
-  }
-  if (cut.invalidated || cut.ruleFailure || cut.forbidden) {
-    return "invalid";
-  }
-  const { disposition, terminalLabel } = cut;
-  if (terminalLabel && ["incomplete", "not-ready", "invalid", "cancelled"].includes(terminalLabel)) {
-    return terminalLabel;
-  }
-  if (disposition === "success" || disposition === "graduated") {
-    return cut.proofs?.[0]?.receipt.application ? disposition : "missing-proof";
-  }
-  if (!disposition || disposition === "uncertain" || disposition === "expired") {
-    return "uncertain";
-  }
-  return negative(cut, plan);
-}
-
-function negative(cut: Cut, plan: BatchRecord["plan"]): string {
-  const { disposition, receipt, terminalLabel } = cut;
-  const { criterion, contract } = plan.objective;
-  if (criterion && disposition === "exhausted" && cut.assessments?.length === criterion.limit) {
-    return disposition;
-  }
-  if (disposition === "failure" && receipt?.application && cut.finish === undefined) {
-    if (!contract && !criterion && receipt.outcome === "check.failed") {
-      return disposition;
-    }
-    if (contract && terminalLabel === "loss" && receipt.outcome === cut.event) {
-      return disposition;
-    }
-  }
-  return "missing-grade";
 }
 
 class Groups {

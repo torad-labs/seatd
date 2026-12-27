@@ -16,13 +16,14 @@ import type {
 import {
   checkChoiceContext,
   checkReads,
-  destinations,
   maximum,
   name,
   possibleFromIntent,
   record,
   validatePatch,
 } from "./program-checks.policy.ts";
+import { acknowledgement, destinations } from "./proof-events.policy.ts";
+import { compareKey } from "./schema-v2.policy.ts";
 import {
   checkEmitAcyclicity,
   collectActions,
@@ -68,12 +69,13 @@ function enqueueDestinations(
 ): void {
   for (const next of destinations(exits, spec)) {
     const isMicrostep = exits.some((exit) => exit.kind === "emit" && exit.port === next);
-    if (!isMicrostep && options.depth >= spec.limit) continue;
-    let nextDepth = options.depth + 1;
-    if (isMicrostep) {
-      nextDepth = options.depth;
+    if (isMicrostep || options.depth < spec.limit) {
+      let nextDepth = options.depth + 1;
+      if (isMicrostep) {
+        nextDepth = options.depth;
+      }
+      options.queue.push({ event: next, depth: nextDepth });
     }
-    options.queue.push({ event: next, depth: nextDepth });
   }
 }
 
@@ -100,8 +102,9 @@ function progress(
           (exit) =>
             exit.kind === "stop" && (exit.disposition === "success" || exit.disposition === "graduated"),
         )
-      )
+      ) {
         pendingProofs.delete(event);
+      }
       enqueueDestinations(exits, spec, { depth, queue });
     }
   }
@@ -158,6 +161,30 @@ function collectProducedEvents(
   return produced;
 }
 
+function replyEvents(
+  source: Source,
+  spec: Contract,
+  tables: { controls: ReadonlyMap<string, Controller>; patches: ReadonlyMap<string, Reducer> },
+): Set<string> {
+  const { controls, patches } = tables;
+  const acknowledgements = new Set<string>();
+  for (const rule of controls.values()) {
+    for (const exit of possibleFromIntent(rule.intent, patches.get(rule.when), rule.id)) {
+      if (exit.kind === "request" && exit.reply) {
+        const expected = acknowledgement(source, spec, exit);
+        if (exit.reply.accepted !== expected) {
+          throw new Error(`${rule.id}: changed acknowledgement outcome`);
+        }
+        if (!rule.wakes?.includes(exit.reply.wake.port)) {
+          throw new Error(`${rule.id}: undeclared reply port`);
+        }
+        acknowledgements.add(exit.reply.accepted);
+      }
+    }
+  }
+  return acknowledgements;
+}
+
 function buildTables(
   source: Source,
   spec: Contract,
@@ -170,28 +197,16 @@ function buildTables(
   const ids = new Set<string>();
   const controls = bind(source.rules, ids, { events });
   const patches = bind(source.reducers, ids, { events });
-  const acknowledgements = new Set<string>();
-  for (const rule of controls.values()) {
-    for (const exit of possibleFromIntent(rule.intent, patches.get(rule.when), rule.id)) {
-      if (exit.kind === "request" && exit.reply) {
-        const matching = source.caps?.find((member) => member.id === exit.cap);
-        const bare = exit.action.slice((exit.cap?.length ?? -1) + 1);
-        const pair =
-          matching && matching.kind !== "daemon-stream" ? matching.endpoint?.outcomes?.[bare] : undefined;
-        const expected = pair?.success ?? Object.keys(spec.effects[exit.action]?.outcomes ?? {})[0];
-        if (exit.reply.accepted !== expected) throw new Error(rule.id + ": changed acknowledgement outcome");
-        if (!rule.wakes?.includes(exit.reply.wake.port)) throw new Error(rule.id + ": undeclared reply port");
-        acknowledgements.add(exit.reply.accepted);
-      }
-    }
-  }
+  const acknowledgements = replyEvents(source, spec, { controls, patches });
   const controllers: Record<string, Controller> = {};
   const interests: Record<string, string> = {};
   const reducers: Record<string, Reducer> = {};
-  for (const event of [...events.keys()].toSorted()) {
+  const resolved = [...events.keys()].filter(
+    (event) => controls.has(event) || !acknowledgements.has(event) || patches.has(event),
+  );
+  for (const event of resolved.toSorted(compareKey)) {
     const rule = controls.get(event);
     const fields = events.get(event);
-    if (!rule && acknowledgements.has(event) && !patches.has(event)) continue;
     if (!(rule && fields)) {
       throw new Error(`${source.name} → ${event}: missing resolution`);
     }

@@ -9,15 +9,12 @@ import {
 } from "../run/cluster-lifecycle.service.ts";
 import type { ClusterRuntimeContext } from "../run/cluster-service.service.ts";
 import { LEASE_RENEW_INTERVAL_MS, verifyAndRenewLease } from "../run/lease-fence.adapter.ts";
-import { resetQuarantinedLease } from "../run/lease-reset.adapter.ts";
 import type { ServicePool } from "../run/service-pool.service.ts";
-import { canonicalWorkspace } from "../run/workspace-target.service.ts";
 import { guardedJournal, isReadyToRetire, settleSingle } from "./endpoint-single.ts";
 import type { Command } from "./programs.ts";
 
 const MAX_DELAY = 2_147_483_647;
 const MIN_LEASE_TTL_MS = 1000;
-const RESET_LEASE_TIMEOUT_MS = 10_000;
 
 interface SettlementContext {
   readonly store: WorkflowStore;
@@ -144,22 +141,33 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
   } catch (error) {
     cleanupError = error;
   }
-  ctx.store.db.transaction(() => {
-    const finalRow = currentRow(ctx, run);
-    const fault = cleanupError === undefined ? finalRow.fault : String(cleanupError);
-    if (finalRow.live) {
-      const { revision } = ctx.journal.read(run);
-      const result = fault === undefined ? "proven" : "failed";
-      const settled = ctx.journal.commit(run, revision, {
-        input: { kind: "settleCleanup", result },
-        at: Date.now(),
-      });
-      if (!settled) {
-        throw new Error("Endpoint changed during cleanup");
+  if (cleanupError !== undefined && latest.cancelled && latest.run.startsWith("batch:")) {
+    throw cleanupError;
+  }
+  ctx.store.db
+    .transaction(() => {
+      const finalRow = currentRow(ctx, run);
+      let { fault } = finalRow;
+      if (cleanupError !== undefined) {
+        fault = String(cleanupError);
       }
-    }
-    ctx.rows.save({ ...finalRow, ...(fault !== undefined && { fault }), settled: true });
-  }).immediate();
+      if (finalRow.live) {
+        const { revision } = ctx.journal.read(run);
+        let result: "proven" | "failed" = "proven";
+        if (fault !== undefined) {
+          result = "failed";
+        }
+        const settled = ctx.journal.commit(run, revision, {
+          input: { kind: "settleCleanup", result },
+          at: Date.now(),
+        });
+        if (!settled) {
+          throw new Error("Endpoint changed during cleanup");
+        }
+      }
+      ctx.rows.save({ ...finalRow, ...(fault !== undefined && { fault }), settled: true });
+    })
+    .immediate();
   clearTimeout(ctx.timers.get(run));
   ctx.timers.delete(run);
   ctx.host.changed(run);
@@ -203,23 +211,6 @@ function startLeaseRenewals(
       });
     }
   }, LEASE_RENEW_INTERVAL_MS);
-}
-
-async function resetWorkspace(
-  ctx: SettlementContext,
-  workspace: string,
-): Promise<{ readonly workspace: string; readonly environmentId: string; readonly isCleared: boolean }> {
-  const target = canonicalWorkspace(workspace);
-  const leaseCleared = await resetQuarantinedLease(ctx.root, target.environmentId, {
-    deadline: Date.now() + RESET_LEASE_TIMEOUT_MS,
-    signal: ctx.host.signal,
-  });
-  const lockCleared = ctx.rows.resetWorkspaceLock(target.environmentId);
-  return {
-    workspace: target.workspacePath,
-    environmentId: target.environmentId,
-    isCleared: lockCleared || leaseCleared,
-  };
 }
 
 function applyRunInput(ctx: SettlementContext, row: Lifetime, command: Command): Lifetime {
@@ -290,7 +281,6 @@ export {
   clusterContext,
   currentRow,
   isMultiCap,
-  resetWorkspace,
   scheduleDeadline,
   settleRun,
   startLeaseRenewals,

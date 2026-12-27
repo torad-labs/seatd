@@ -30,6 +30,7 @@ interface StandInOptions {
   readonly socketPath?: string;
   readonly undefined?: OnLaunch;
   readonly launch?: OnLaunch;
+  readonly lookup?: OnLaunch;
   readonly reserve?: OnLaunch;
   readonly release?: OnLaunch;
   readonly inspect?: OnLaunch;
@@ -39,7 +40,9 @@ interface StandInOptions {
   readonly retire?: OnLaunch;
 }
 
-function responses(overrides: Omit<StandInOptions, "program" | "socketPath">): Readonly<Record<string, OnLaunch>> {
+function responses(
+  overrides: Omit<StandInOptions, "program" | "socketPath">,
+): Readonly<Record<string, OnLaunch>> {
   return {
     reserve: ({ bundle = "", ids = [] }: JsonObject) => ({
       ok: true,

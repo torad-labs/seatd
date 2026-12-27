@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
+import { gymConsumer } from "./_gym-consumer.ts";
 import type { TrialsPlan } from "./gym.types.ts";
 import { trialCounts } from "./trial-counts.ts";
 import type { Attempt, AttemptReceipt } from "./trial-results.ts";
+
+function count(...counts: Parameters<typeof trialCounts>): unknown {
+  return gymConsumer({ counts });
+}
 
 function attempt(id: string, disposition: Attempt["disposition"] = "graded"): Attempt {
   return { id, subject: "case", attempt: id, baseline: "base", disposition };
@@ -42,7 +47,7 @@ for (const { name, left, right, correct, wrong, flat } of [
 ]) {
   test(`raw counts retain both verified grades: ${name}`, () => {
     const rows = [receipt(second, right), receipt(first, left)];
-    expect(trialCounts(plan(first, second), [first, second], rows)).toEqual({
+    expect(count(plan(first, second), [first, second], rows)).toEqual({
       expected: 2,
       physical: 2,
       replacements: 0,
@@ -64,7 +69,7 @@ test("native zero, absent grade and incomplete evidence never manufacture losses
   const incomplete = attempt("incomplete");
   const admitted = [failed, missing, incomplete, first];
   const rows = [receipt(failed, 0), missing, { ...receipt(incomplete, 0), evidence: "" }, receipt(first, 0)];
-  expect(trialCounts(plan(...admitted, second), admitted, rows, admitted.length)).toEqual({
+  expect(count(plan(...admitted, second), admitted, rows, admitted.length)).toEqual({
     expected: 5,
     physical: 4,
     replacements: 0,
@@ -86,7 +91,7 @@ test("native zero, absent grade and incomplete evidence never manufacture losses
 
 test("interruption does not authorize a skip or count a fenced zero", () => {
   const fenced = attempt("first", "fenced");
-  expect(trialCounts(plan(first, second), [fenced], [receipt(fenced, 0)])).toMatchObject({
+  expect(count(plan(first, second), [fenced], [receipt(fenced, 0)])).toMatchObject({
     expected: 2,
     physical: 1,
     graded: 0,
@@ -103,7 +108,7 @@ test("a late original affects only physical counts and cannot fill another slot 
   const replacement = { ...first, attempt: "retry", supersedes: original.attempt };
   const history = [original, replacement];
   const rows = [receipt(replacement, 1), receipt(original, 0)];
-  expect(trialCounts(plan(first), history, rows)).toMatchObject({
+  expect(count(plan(first), history, rows)).toMatchObject({
     expected: 1,
     physical: 2,
     replacements: 1,

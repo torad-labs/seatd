@@ -1,5 +1,6 @@
+import { capsFor } from "./capabilities.policy.ts";
+import { endpointFor } from "./endpoint.policy.ts";
 import { extensionFor } from "./extension.policy.ts";
-import { checkProviders } from "./provider-contract.policy.ts";
 import { checkDelegation } from "./objective.policy.ts";
 import {
   type Capability,
@@ -15,6 +16,7 @@ import {
   type SpecMonitor,
   type Subscription,
 } from "./program.types.ts";
+import { checkProviders } from "./provider-contract.policy.ts";
 import { named } from "./requirements.policy.ts";
 import { isRecord } from "./schema.policy.ts";
 
@@ -27,6 +29,33 @@ interface PlanExtras {
   readonly specs?: readonly SpecMonitor[];
   readonly scopes?: readonly ScopeSpec[];
   readonly schemas?: Source["schemas"];
+}
+
+function mergeScopes(source: Source, objective: CheckObjective): ScopeSpec[] {
+  const uniqueScopes = new Map<string, ScopeSpec>();
+  for (const entry of [...(source.scopes ?? []), ...(objective.scopes ?? [])]) {
+    uniqueScopes.set(entry.id, entry);
+  }
+  return [...uniqueScopes.values()];
+}
+
+function buildPlanExtras(
+  source: Source,
+  objective: CheckObjective,
+  options: { readonly actions: ReadonlySet<string>; readonly specs: readonly SpecMonitor[] },
+): PlanExtras {
+  const endpoint = endpointFor(objective, options.actions, source.endpoint);
+  const caps = capsFor(objective, options.actions, source.caps);
+  const clusters = objective.clusters ?? source.clusters;
+  const scopes = mergeScopes(source, objective);
+  return {
+    ...(endpoint !== undefined && { endpoint }),
+    ...(caps !== undefined && { caps }),
+    ...(clusters !== undefined && { clusters }),
+    ...(options.specs.length > 0 && { specs: options.specs }),
+    ...(scopes.length > 0 && { scopes }),
+    ...(source.schemas !== undefined && { schemas: source.schemas }),
+  };
 }
 
 /** Single unified ProgramPlan (version: 2) where every feature composes orthogonally. */
@@ -114,5 +143,4 @@ function indexReactionRules(
   return { bank, subscriptions, ids };
 }
 
-export type { PlanExtras };
-export { indexReactionRules, PROGRAM_VERSION, serialize, subscription };
+export { buildPlanExtras, indexReactionRules, PROGRAM_VERSION, serialize, subscription };

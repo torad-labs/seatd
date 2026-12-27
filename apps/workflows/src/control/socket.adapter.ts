@@ -185,7 +185,11 @@ function exchangeDedicated(path: string, request: unknown): Promise<JsonValue> {
   return exchange(path, request, "dedicated");
 }
 
-async function exchange(path: string, request: unknown, transport: "mux" | "dedicated" = "mux"): Promise<JsonValue> {
+async function exchange(
+  path: string,
+  request: unknown,
+  transport: "mux" | "dedicated" = "mux",
+): Promise<JsonValue> {
   const peer = new Peer();
   const frames = messageFrames(request);
   if (transport === "mux") {

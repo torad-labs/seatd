@@ -4,6 +4,7 @@ import {
   capLaunchKey,
   deterministicUuidV4,
   isolateLiveOf,
+  primaryBindingOf,
   projectContractReceipt,
   resolveCapabilityAction,
   startupOrder,
@@ -25,7 +26,6 @@ import type { Checker } from "./reactions.service.ts";
 import { terminalChecker } from "./terminal-endpoint.adapter.ts";
 import { endpointWithWorkspace, resolveCapWorkspace } from "./workspace-target.service.ts";
 
-const SEAT_LENGTH = 16;
 const MIN_LEASE_TTL_MS = 1000;
 
 function endpointSpecFor(row: Lifetime, cap: EndpointCapability, deadlineOverride?: number): Spec {
@@ -35,32 +35,6 @@ function endpointSpecFor(row: Lifetime, cap: EndpointCapability, deadlineOverrid
     key: capLaunchKey(row.key, cap.id),
     endpoint: endpointWithWorkspace(cap.endpoint, workspace.workspacePath),
     deadline: deadlineOverride ?? row.started + row.plan.objective.timeoutMs,
-  };
-}
-
-function primaryBindingOf(row: Lifetime, capLives: Readonly<Record<string, CapabilityLive>>): Live {
-  const firstPipe = Object.values(capLives).find(
-    (entry): entry is Live & { readonly kind: "pipe-tool" | "pipe-agent" | "transform-wasm" } =>
-      entry.kind === "pipe-tool" || entry.kind === "pipe-agent" || entry.kind === "transform-wasm",
-  );
-  if (firstPipe !== undefined) {
-    const { binding, source, child, attempt, episode, seat } = firstPipe;
-    return { binding, source, child, attempt, episode, seat };
-  }
-  const [first] = Object.values(capLives);
-  const binding: Binding = first?.binding ?? {
-    launch: row.key,
-    realm: { run: row.run, id: "cluster", revision: 1 },
-    child: "cluster",
-    generation: 1,
-  };
-  return {
-    binding,
-    source: `cluster:${row.run}`,
-    child: 1,
-    attempt: 1,
-    episode: "seat_1",
-    seat: row.key.slice(0, SEAT_LENGTH),
   };
 }
 

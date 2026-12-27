@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { bindSignals } from "./signal-rules.policy.ts";
+import { publishedBinding, signalConsumer } from "./_signal-consumer.ts";
 import { MemorySignalStore } from "./signal-store.memory.ts";
 import { transferValue } from "./signal-transfer.policy.ts";
 import type { ReactionTapDelta } from "./signals.types.ts";
@@ -13,7 +13,26 @@ const author = {
   path: "subject",
 } as const;
 
-function replica(seed: string) {
+interface ReplicaArm {
+  readonly start: string;
+  readonly tasks: string;
+  readonly sampling: string;
+  readonly conditions: string;
+  readonly diagnostic: string;
+  readonly interactions: number;
+  readonly updates: number;
+  readonly expected: number;
+  readonly evaluated: number;
+  readonly cost: number;
+  readonly recipe: string;
+  readonly learner: string;
+  readonly before: number;
+  readonly after: number;
+}
+
+const gain = 15;
+const loss = -5;
+function replica(seed: string): { seed: string; authored: ReplicaArm; control: ReplicaArm } {
   const shared = {
     start: author.checkpoint,
     tasks: "route-set",
@@ -28,8 +47,8 @@ function replica(seed: string) {
   };
   return {
     seed,
-    authored: { ...shared, recipe: "lesson-7", learner: "a-" + seed, before: 8, after: 13 },
-    control: { ...shared, recipe: "standard", learner: "b-" + seed, before: 10, after: 12 },
+    authored: { ...shared, recipe: "lesson-7", learner: `a-${seed}`, before: 8, after: 13 },
+    control: { ...shared, recipe: "standard", learner: `b-${seed}`, before: 10, after: 12 },
   };
 }
 
@@ -48,9 +67,9 @@ const panel = {
   qualityPassed: true,
   uncertainty: 0.5,
   pairs: [first, second],
-};
+} as const;
 
-function receipt(comparison: unknown, split = panel.split): ReactionTapDelta {
+function receipt(comparison: unknown, split: string = panel.split): ReactionTapDelta {
   return {
     source: "reaction",
     sign: 1,
@@ -71,13 +90,22 @@ function receipt(comparison: unknown, split = panel.split): ReactionTapDelta {
 test("only replicated training comparisons credit the admitted designer, not the same model playing", () => {
   const report = receipt(panel);
   const player = { ...author, id: "play:8", role: "player" };
+  const compared = signalConsumer({
+    comparisons: [
+      [report, player],
+      [report, author],
+    ],
+  });
+  expect(compared).toEqual(["unresolved", gain]);
   expect(transferValue(report, player)).toBeUndefined();
   expect(transferValue(receipt({ clean: 20 }), author)).toBeUndefined();
   expect(transferValue(receipt(panel, "exam"), author)).toBeUndefined();
-  expect(transferValue(report, author)).toBeCloseTo(15);
+  expect(transferValue(report, author)).toBeCloseTo(gain);
 });
 
 test("invalid attribution, sampling, coverage or quality leaves the comparison unresolved", () => {
+  const incomplete = receipt({ ...panel, pairs: [first] });
+  expect(signalConsumer({ comparisons: [[incomplete, author]] })).toEqual(["unresolved"]);
   for (const patch of [
     { split: "exam" },
     { operation: "other" },
@@ -113,37 +141,64 @@ test("invalid attribution, sampling, coverage or quality leaves the comparison u
 });
 
 test("a measured zero or loss is not a missing comparison", () => {
-  const pairs = panel.pairs.map((item) => ({ ...item, authored: { ...item.authored, after: 10 } }));
+  const pairs = panel.pairs.map((pair) => ({ ...pair, authored: { ...pair.authored, after: 10 } }));
   expect(transferValue(receipt({ ...panel, pairs }), author)).toBe(0);
-  const losses = pairs.map((item) => ({ ...item, authored: { ...item.authored, after: 9 } }));
-  expect(transferValue(receipt({ ...panel, pairs: losses }), author)).toBeCloseTo(-5);
+  const losses = pairs.map((pair) => ({ ...pair, authored: { ...pair.authored, after: 9 } }));
+  const compared = signalConsumer({
+    comparisons: [
+      [receipt({ ...panel, pairs }), author],
+      [receipt({ ...panel, pairs: losses }), author],
+    ],
+  });
+  expect(compared).toEqual([0, loss]);
+  expect(transferValue(receipt({ ...panel, pairs: losses }), author)).toBeCloseTo(loss);
 });
 
 test("a teaching channel issues the measured gain, never the mapped player score", () => {
   const store = new MemorySignalStore();
-  const subscription = bindSignals({
-    run: "transfer", subscriber: "author", revision: 1, retention: 32,
-    signals: [{
-      on: "practice.assessed", issuer: "panel", suite: "transfer@1",
-      label: "teaching@1", translate: { complete: "covered" }, values: { covered: 1 },
-      credit: { via: "operation.decision", role: author.role, policy: "transfer@1" },
-    }],
+  const subscription = publishedBinding({
+    run: "transfer",
+    subscriber: "author",
+    revision: 1,
+    retention: 32,
+    signals: [
+      {
+        on: "practice.assessed",
+        issuer: "panel",
+        suite: "transfer@1",
+        label: "teaching@1",
+        translate: { complete: "covered" },
+        values: { covered: 1 },
+        credit: { via: "operation.decision", role: author.role, policy: "transfer@1" },
+      },
+    ],
   });
   store.register(subscription);
   function assess(cursor: number, comparison: unknown): void {
     const report = receipt(comparison);
     const fields = {
-      ...report.fields, issuer: "panel", suite: "transfer@1", event: "practice.assessed", code: "complete",
-      "receipt.fields.servedCheckpoint": author.checkpoint, "receipt.fields.unassisted": true,
+      ...report.fields,
+      issuer: "panel",
+      suite: "transfer@1",
+      event: "practice.assessed",
+      code: "complete",
+      "receipt.fields.servedCheckpoint": author.checkpoint,
+      "receipt.fields.unassisted": true,
       "receipt.fields.completeContributors": true,
     };
     store.ingestPage(subscription, {
-      acknowledged: 0, head: cursor, through: cursor, deltas: [{ ...report, cursor, fields }],
+      acknowledged: 0,
+      head: cursor,
+      through: cursor,
+      deltas: [{ ...report, cursor, fields }],
     });
   }
   assess(1, { player: "won" });
   const missing = store.page({ ...subscription, after: 0, limit: 32 });
-  expect(missing.changes).toMatchObject([{ kind: "label" }, { kind: "exclusion", reason: "missing-comparison" }]);
+  expect(missing.changes).toMatchObject([
+    { kind: "label" },
+    { kind: "exclusion", reason: "missing-comparison" },
+  ]);
   assess(2, panel);
   const measured = store.page({ ...subscription, after: missing.through, limit: 32 });
   expect(measured.changes).toMatchObject([
@@ -154,5 +209,5 @@ test("a teaching channel issues the measured gain, never the mapped player score
   if (award?.kind !== "allocation") {
     throw new Error("Missing transfer measurement");
   }
-  expect(award.value).toBeCloseTo(15);
+  expect(award.value).toBeCloseTo(gain);
 });

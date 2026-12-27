@@ -142,12 +142,16 @@ test("an automatic report can precede its applied edges across restart without a
     const another = { ...subscription, run: "next" };
     reopened.register(another);
     const switched = {
-      ...delta, fields: { ...delta.fields, "receipt.fields.servedCheckpoint": "later" },
-      causality: [left, right].map((item) => ({ ...item, checkpoint: "later" })),
+      ...delta,
+      fields: { ...delta.fields, "receipt.fields.servedCheckpoint": "later" },
+      causality: [left, right].map((recipient) => ({ ...recipient, checkpoint: "later" })),
     };
     reopened.ingestPage(another, { through: 1, head: 1, acknowledged: 0, deltas: [switched] });
     const next = reopened.page({ ...another, after: 0, limit: 32 });
-    expect(next.changes[1]).toMatchObject({ kind: "allocation", recipient: { id: left.id, checkpoint: "later" } });
+    expect(next.changes[1]).toMatchObject({
+      kind: "allocation",
+      recipient: { id: left.id, checkpoint: "later" },
+    });
     expect(next.changes[1]?.id).not.toBe(resolved.changes[1]?.id);
     const replay = reopened.page({ ...address, after: 0, limit: 32 });
     expect(replay.changes.at(-1)).toMatchObject({ recipient: { checkpoint: left.checkpoint } });

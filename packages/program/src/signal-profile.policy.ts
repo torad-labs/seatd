@@ -1,30 +1,14 @@
+import type { BindingRule } from "./capability-data.types.ts";
 import type { CheckObjective, Endpoint } from "./program-data.types.ts";
 import { isRecord, text } from "./schema.policy.ts";
-import type { Shape } from "./schema-v2.policy.ts";
-
-// Inert declaration ABI. The runtime can validate a binding and replay the
-// enclosing program without loading the optional projection implementation.
-type BindingRule = {
-  readonly on: string;
-  readonly issuer: string;
-  readonly suite: string;
-  readonly label: string;
-  readonly translate: Readonly<Record<string, string>>;
-  readonly values: Readonly<Record<string, number>>;
-  readonly credit: {
-    readonly via: "operation.decision";
-    readonly role: string;
-    readonly policy: "isolated@1" | "transfer@1" | "shared@1" | "weighted@1";
-    readonly weights?: Readonly<Record<string, number>>;
-  };
-};
+import { compareKey, type Shape } from "./schema-v2.policy.ts";
 
 const MAX_RULES = 32;
 const MAX_NAME = 256;
 const keys = ["on", "issuer", "suite", "label", "translate", "values", "credit"];
 const creditKeys = ["via", "role", "policy", "weights"];
 
-function name(value: unknown): string {
+function observationName(value: unknown): string {
   if (!text(value) || value.length > MAX_NAME) {
     throw new Error("Expected a bounded observation name");
   }
@@ -42,11 +26,11 @@ function mapping<T>(raw: unknown, parse: (value: unknown) => T): Record<string, 
   if (!isRecord(raw)) {
     throw new Error("Expected an observation dictionary");
   }
-  const ids = Object.keys(raw).toSorted();
+  const ids = Object.keys(raw).toSorted(compareKey);
   if (ids.length === 0 || ids.length > MAX_RULES) {
     throw new Error("Expected a bounded nonempty observation dictionary");
   }
-  return Object.fromEntries(ids.map((id) => [name(id), parse(raw[id])]));
+  return Object.fromEntries(ids.map((id) => [observationName(id), parse(raw[id])]));
 }
 
 function attribution(raw: unknown): BindingRule["credit"] {
@@ -54,7 +38,7 @@ function attribution(raw: unknown): BindingRule["credit"] {
     throw new Error("Invalid observation path");
   }
   const { via, policy } = raw;
-  const role = name(raw.role);
+  const role = observationName(raw.role);
   if (via !== "operation.decision") {
     throw new Error("Unknown observation path");
   }
@@ -66,8 +50,8 @@ function attribution(raw: unknown): BindingRule["credit"] {
   }
   const weights = mapping(raw.weights, numeric);
   const list = Object.values(weights);
-  const total = list.reduce((sum, item) => sum + item, 0);
-  if (list.some((item) => item < 0) || !Number.isFinite(total) || total <= 0) {
+  const total = list.reduce((sum, weight) => sum + weight, 0);
+  if (list.some((weight) => weight < 0) || !Number.isFinite(total) || total <= 0) {
     throw new Error("Invalid observation weights");
   }
   return { via, role, policy, weights };
@@ -77,16 +61,16 @@ function declaration(value: unknown, owner: string): BindingRule {
   if (!isRecord(value) || Object.keys(value).some((key) => !keys.includes(key)) || value.issuer !== owner) {
     throw new Error("Expected an observation from its bound issuer");
   }
-  const translate = mapping(value.translate, name);
+  const translate = mapping(value.translate, observationName);
   const values = mapping(value.values, numeric);
   if (Object.values(translate).some((label) => !Object.hasOwn(values, label))) {
     throw new Error("Missing observation value for a translated label");
   }
   return {
-    on: name(value.on),
+    on: observationName(value.on),
     issuer: owner,
-    suite: name(value.suite),
-    label: name(value.label),
+    suite: observationName(value.suite),
+    label: observationName(value.label),
     translate,
     values,
     credit: attribution(value.credit),
@@ -99,18 +83,22 @@ function bindingRules(owner: string, input: unknown, effects?: Effects): Binding
   if (!Array.isArray(input) || input.length > MAX_RULES) {
     throw new Error("Expected bounded binding observations");
   }
-  const rules = Array.from(input, (item: unknown) => declaration(item, owner));
+  const rules = Array.from(input, (raw: unknown) => declaration(raw, owner));
   if (new Set(rules.map((rule) => rule.label)).size !== rules.length) {
     throw new Error("Duplicate observation channel");
   }
   if (effects) {
     for (const { on } of rules) {
-      const outcomes = Object.values(effects).flatMap((effect) => Object.entries(effect.outcomes))
+      const outcomes = Object.values(effects)
+        .flatMap((effect) => Object.entries(effect.outcomes))
         .filter(([event]) => event === on);
-      if (outcomes.length === 0 || outcomes.some(([, shape]) =>
-        ["code", "split", "subject", "suite"].some((field) => shape[field] !== "string")
-      )) {
-        throw new Error(owner + ": missing or incompatible observation outcome " + on);
+      if (
+        outcomes.length === 0 ||
+        outcomes.some(([, shape]) =>
+          ["code", "split", "subject", "suite"].some((field) => shape[field] !== "string"),
+        )
+      ) {
+        throw new Error(`${owner}: missing or incompatible observation outcome ${on}`);
       }
     }
   }
@@ -131,27 +119,35 @@ function checkObservations(objective: CheckObjective): void {
       throw new Error("Ambiguous observation issuer");
     }
     owners.add(id);
-    const supported = Object.fromEntries(effects.filter(([action, effect]) =>
-      (effect.cap === undefined || effect.cap === id) &&
-      actions.some((name) => action === name || action === id + "." + name)
-    ));
+    const supported = Object.fromEntries(
+      effects.filter(
+        ([action, effect]) =>
+          (effect.cap === undefined || effect.cap === id) &&
+          actions.some((name) => action === name || action === `${id}.${name}`),
+      ),
+    );
     const rules = bindingRules(endpoint.template.id, endpoint.signals, supported);
     for (const rule of rules) {
       if (labels.has(rule.label)) {
-        throw new Error("Conflicting observation channel: " + rule.label);
+        throw new Error(`Conflicting observation channel: ${rule.label}`);
       }
       labels.add(rule.label);
     }
   }
-  const { endpoint } = objective;
-  if (endpoint) {
-    check(endpoint.template.id, endpoint, endpoint.actions);
+  const { endpoint: root } = objective;
+  if (root) {
+    check(root.template.id, root, root.actions);
   }
   for (const cap of objective.caps ?? []) {
     if (cap.kind !== "daemon-stream" && cap.endpoint) {
-      check(cap.id, cap.endpoint, cap.kind === "service" ? cap.actions : cap.endpoint.actions);
+      let { actions } = cap.endpoint;
+      if (cap.kind === "service") {
+        ({ actions } = cap);
+      }
+      check(cap.id, cap.endpoint, actions);
     }
   }
 }
 
-export { type BindingRule, bindingRules, checkObservations };
+export type { BindingRule } from "./capability-data.types.ts";
+export { bindingRules, checkObservations };

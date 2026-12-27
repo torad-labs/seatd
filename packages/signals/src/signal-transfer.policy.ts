@@ -4,7 +4,16 @@ import type { ReactionTapDelta, SignalRecipient } from "./signals.types.ts";
 
 const MIN_REPLICATIONS = 2;
 const PERCENT = 100;
-const matchedKeys = ["start", "tasks", "sampling", "conditions", "diagnostic", "interactions", "updates", "expected"];
+const matchedKeys = [
+  "start",
+  "tasks",
+  "sampling",
+  "conditions",
+  "diagnostic",
+  "interactions",
+  "updates",
+  "expected",
+];
 
 function named(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
@@ -43,8 +52,7 @@ function pairedGain(pair: JsonValue, panel: JsonObject, learners: Set<string>): 
   }
   const { authored, control } = pair;
   if (
-    !isJsonObjectValue(authored) ||
-    !isJsonObjectValue(control) ||
+    !(isJsonObjectValue(authored) && isJsonObjectValue(control)) ||
     authored.recipe !== panel.recipe ||
     control.recipe !== panel.reference ||
     authored.start !== panel.checkpoint ||
@@ -84,12 +92,12 @@ function measured(panel: JsonObject): number | undefined {
   const seeds = new Set<string>();
   const learners = new Set<string>();
   let sum = 0;
-  for (const item of pairs) {
-    if (!isJsonObjectValue(item) || !named(item.seed) || seeds.has(item.seed)) {
+  for (const pair of pairs) {
+    if (!(isJsonObjectValue(pair) && named(pair.seed)) || seeds.has(pair.seed)) {
       return undefined;
     }
-    seeds.add(item.seed);
-    const difference = pairedGain(item, panel, learners);
+    seeds.add(pair.seed);
+    const difference = pairedGain(pair, panel, learners);
     if (difference === undefined) {
       return undefined;
     }
@@ -117,7 +125,10 @@ function transferValue(delta: ReactionTapDelta, author: SignalRecipient): number
   let panel: JsonValue;
   try {
     panel = JSON.parse(raw);
-  } catch {
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) {
+      throw error;
+    }
     return undefined;
   }
   if (

@@ -4,6 +4,7 @@ import { cap } from "@seatd/workflow/capabilities";
 import { on, program, spec } from "@seatd/workflow/program";
 import { compileProgram, compileReactions } from "@seatd/workflow/reactions";
 import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
+import { verifiedPlan } from "../adapters/sqlite/_verified-plan.ts";
 import { Endpoints, type Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
@@ -31,7 +32,7 @@ function context(store: WorkflowStore, root: string): SettlementContext {
   };
 }
 
-function bind(store: WorkflowStore, root: string) {
+function bind(store: WorkflowStore, root: string): { ctx: SettlementContext; row: Lifetime } {
   const ctx = context(store, root);
   const { rows, journal } = ctx;
   const plan = compileReactions("inspection", rules, {
@@ -139,7 +140,7 @@ test("a lost cluster member cannot turn an unconfirmed onExit into a successful 
       on({ id: "done", when: "terminal.ok" }, ({ stop }) => stop("success")),
     ],
   });
-  const plan = compileProgram(source, {
+  const draft = compileProgram(source, {
     action: "term.readScreen",
     timeoutMs: cleanupMs,
     caps: [term],
@@ -150,6 +151,7 @@ test("a lost cluster member cannot turn an unconfirmed onExit into a successful 
       effects: { "term.readScreen": { input: {}, outcomes: { "terminal.ok": {} } } },
     }),
   });
+  const plan = verifiedPlan(draft);
   const primary = { binding, source: "stream", child: 1, attempt: 1, episode: "seat_1", seat: "worker" };
   const row = ctx.rows.bindCluster(
     { run, key: "worker", subject: "record", started: 1, plan },

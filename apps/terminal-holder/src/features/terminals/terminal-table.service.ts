@@ -121,7 +121,7 @@ function _register(
   const identity = state.deps.facts?.identity(launched.pid);
   let start: ProcessStart | undefined;
   if (identity?.kind === "known") {
-    start = identity.value.start;
+    ({ start } = identity.value);
   }
   const entry: TerminalEntry = {
     id,

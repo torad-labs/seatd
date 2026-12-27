@@ -40,7 +40,7 @@ function admit(ctx: Context, command: Command, existing: Lifetime | undefined): 
     plan,
     subject,
     started: Date.now(),
-    ...(command.terminalSeat && { terminalSeat: command.terminalSeat }),
+    ...(command.terminalSeat !== undefined && { terminalSeat: command.terminalSeat }),
     ...(ticket && { ticket }),
   };
   ctx.rows.save(row);

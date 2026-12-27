@@ -8,6 +8,7 @@ import { childResult } from "../run/child-result.policy.ts";
 import type { ChildResult } from "../run/child-result.types.ts";
 import type { Request } from "../run/reactions.policy.ts";
 import { claimChild, returnChild } from "./attachment-continuation.ts";
+import { cancellationTarget, listAttachments, summary } from "./attachment-selection.ts";
 import type { endpoints } from "./endpoints.ts";
 import type { Command } from "./programs.ts";
 
@@ -16,7 +17,10 @@ const MAX_DELAY = 2_147_483_647;
 
 function linkCommand(payload: JsonObject): LinkCommand | undefined {
   const { action, id } = payload;
-  if (typeof action !== "string" || !(OPERATIONS.has(action) || (action === "cancel" && payload.port !== undefined))) {
+  if (
+    typeof action !== "string" ||
+    !(OPERATIONS.has(action) || (action === "cancel" && payload.port !== undefined))
+  ) {
     return;
   }
   if (typeof id !== "string") {
@@ -24,11 +28,6 @@ function linkCommand(payload: JsonObject): LinkCommand | undefined {
   }
   const { port, trigger, revision, epoch, child } = payload;
   return JSON.parse(JSON.stringify({ id, action, port, trigger, revision, epoch, child }));
-}
-
-function summary(link: Link): Pick<Link, "id" | "child" | "trigger" | "epoch" | "state" | "port" | "digest" | "result"> {
-  const { id, child, trigger, epoch, state, port, digest } = link;
-  return { id, child, trigger, epoch, state, port, digest, ...(link.result && { result: link.result }) };
 }
 
 class Attachments {
@@ -122,20 +121,11 @@ class Attachments {
   async submit(command: LinkCommand, actor: string): Promise<unknown> {
     const { action, id, port } = command;
     if (action === "links" && actor === "host") {
-      return this.links.list(id).map((entry) => {
-        const description = summary(entry);
-        if (entry.state === "returned" && entry.plan.endpoint?.confinement) {
-          return { ...description, artifact: this.rows.broker.artifact(entry.child) };
-        }
-        return description;
-      });
+      return listAttachments(this.links, this.rows, id);
     }
     if (action === "cancel") {
-      const selected = this.links.list(id).find((entry) => entry.port === port && entry.trigger === command.trigger);
-      if (!selected || selected.epoch !== command.epoch || (actor !== "host" && actor !== selected.owner)) {
-        throw new Error("Missing or stale child cancellation authority");
-      }
-      if (!selected.result && !["returned", "failed", "cancelled"].includes(selected.state)) {
+      const selected = cancellationTarget(this.links, command, actor);
+      if (!(selected.result || ["returned", "failed", "cancelled"].includes(selected.state))) {
         await this.fail(selected, "cancelled");
       }
       return summary(this.links.parent(selected.child) ?? selected);

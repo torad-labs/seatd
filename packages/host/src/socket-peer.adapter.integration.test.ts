@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { ofThisPlatform } from "./_platform-tests.ts";
-import { capturePeer, type ControlPeer } from "./control-peer.ts";
+import { type ControlPeer, capturePeer } from "./control-peer.ts";
 import { createDarwinProcessFacts } from "./darwin/process-facts.adapter.ts";
 import { darwinPeerInspector } from "./darwin/socket-peer.adapter.ts";
 import { createLinuxProcessFacts } from "./linux/process-facts.adapter.ts";

@@ -1,5 +1,12 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { annotate, annotations, changes, observation, ordinal, visibleCorrection } from "./tap-annotations.sqlite.ts";
+import {
+  annotate,
+  annotations,
+  changes,
+  observation,
+  ordinal,
+  visibleCorrection,
+} from "./tap-annotations.sqlite.ts";
 import { bindingGrants, GRANT_PREFIX } from "./tap-bindings.sqlite.ts";
 import { projection } from "./tap-causality.sqlite.ts";
 import { identifier, numberIn, profile, type TapProfile } from "./tap-fields.sqlite.ts";
@@ -47,9 +54,11 @@ class Taps {
    * store must not turn a committed launch into a failure. */
   activate(id: string): void {
     try {
-      const row = this.db.query<{ admission: string }, [string]>(
-        "SELECT admission FROM reaction_runs WHERE run=? AND principal='host'",
-      ).get(id);
+      const row = this.db
+        .query<{ admission: string }, [string]>(
+          "SELECT admission FROM reaction_runs WHERE run=? AND principal='host'",
+        )
+        .get(id);
       if (!row) {
         return;
       }
@@ -60,8 +69,13 @@ class Taps {
         }
       }
     } catch (error) {
-      const reason = error instanceof Error ? error.message : "unavailable";
-      void Bun.stderr.write(`Observation delivery gap for ${JSON.stringify(id)}: ${reason}\n`);
+      let reason = "unavailable";
+      if (error instanceof Error) {
+        reason = error.message;
+      }
+      void Bun.stderr
+        .write(`Observation delivery gap for ${JSON.stringify(id)}: ${reason}\n`)
+        .catch(reportError);
     }
   }
 
@@ -173,7 +187,7 @@ class Taps {
   private page(run: string, grant: TapProfile, range: { start: number; through: number }): unknown[] {
     const { start, through } = range;
     const linked = grant.fields.includes("operation.decision");
-    const notes = changes(this.db, run, start, through, linked);
+    const notes = changes(this.db, run, range, linked);
     const first = start - ordinal(this.db, run, start, linked);
     const count = through - start - notes.length;
     const entries = this.db

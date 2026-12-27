@@ -38,7 +38,9 @@ function nextEventsFromExit(
       return [exit.port];
     case "request": {
       const outcomes = outcomesByAction.get(exit.action) ?? [];
-      if (!exit.reply) return outcomes;
+      if (!exit.reply) {
+        return outcomes;
+      }
       const { accepted, wake } = exit.reply;
       return [
         ...outcomes.filter((event) => event !== accepted),

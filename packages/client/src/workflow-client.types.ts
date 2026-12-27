@@ -30,21 +30,23 @@ interface WorkflowClientOptions {
   readonly signal?: AbortSignal;
 }
 
-type WorkflowRunRequest = {
-  readonly id: string;
-  readonly argv: readonly string[];
-  readonly cwd: string;
-  readonly plan?: never;
-  readonly objective?: never;
-  readonly subject?: never;
-} | {
-  readonly argv?: never;
-  readonly cwd?: never;
-  readonly id: string;
-  readonly plan: WorkflowJsonObject;
-  readonly objective?: WorkflowJsonObject;
-  readonly subject?: string;
-};
+type WorkflowRunRequest =
+  | {
+      readonly id: string;
+      readonly argv: readonly string[];
+      readonly cwd: string;
+      readonly plan?: never;
+      readonly objective?: never;
+      readonly subject?: never;
+    }
+  | {
+      readonly argv?: never;
+      readonly cwd?: never;
+      readonly id: string;
+      readonly plan: WorkflowJsonObject;
+      readonly objective?: WorkflowJsonObject;
+      readonly subject?: string;
+    };
 
 interface WorkflowBatchRequest {
   readonly id: string;

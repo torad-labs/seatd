@@ -5,7 +5,7 @@ import type {
   RealmPolicy,
   ScopeSpec,
   SpecMonitor,
-} from "./capabilities.types.ts";
+} from "./capability-data.types.ts";
 import type { Fields } from "./expr.policy.ts";
 import type { Controller, Reducer } from "./program-intents.types.ts";
 import type { SchemaRegistry, Shape } from "./schema-v2.policy.ts";
@@ -72,13 +72,14 @@ interface Extension {
 
 type PolicyMode = "rule" | "control" | "shadow" | "human" | "model";
 
+type LearningPermission = boolean;
 interface Policy {
-  readonly learning?: boolean;
+  readonly learning?: LearningPermission;
   readonly overrides?: readonly {
     readonly fromChoice: number;
     readonly mode: PolicyMode;
     readonly checkpoint: string;
-    readonly learning?: boolean;
+    readonly learning?: LearningPermission;
   }[];
   readonly rule: string;
   readonly role: string;
@@ -203,7 +204,7 @@ export type {
   ServiceCapability,
   SpecMonitor,
   StreamCapability,
-} from "./capabilities.types.ts";
+} from "./capability-data.types.ts";
 export type { Expr, Fields, Scalar, StateValue } from "./expr.policy.ts";
 export type { Handles } from "./program-builders.ts";
 export type {

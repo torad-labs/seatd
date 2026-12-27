@@ -16,6 +16,13 @@ function textField(value: unknown): string | undefined {
   return undefined;
 }
 
+function withPath(choice: Decision, index: number): Decision & { path: "subject" | "contributor" } {
+  if (index === 0) {
+    return { ...choice, path: "subject" };
+  }
+  return { ...choice, path: "contributor" };
+}
+
 function projection(db: WorkflowStore["db"], run: string, grant: TapProfile): (entry: Entry) => Projection {
   if (!grant.fields.includes("operation.decision")) {
     return (entry: Entry): Projection => ({ fields: project(grant, entry) });
@@ -39,7 +46,7 @@ function projection(db: WorkflowStore["db"], run: string, grant: TapProfile): (e
     }
     const owner = issuer(admission, request.action);
     const channels = grant.channels?.filter(
-      (item) => item.issuer === owner && item.event === outcome && item.suite === fields.suite,
+      (channel) => channel.issuer === owner && channel.event === outcome && channel.suite === fields.suite,
     );
     if (channels?.length === 0) {
       return { fields: redacted };
@@ -51,7 +58,11 @@ function projection(db: WorkflowStore["db"], run: string, grant: TapProfile): (e
     const { subject, suite, code, split } = fields;
     return {
       fields: select(grant, {
-        ...project(grant, entry, channels?.some((item) => item.transfer)),
+        ...project(
+          grant,
+          entry,
+          channels?.some((channel) => channel.transfer),
+        ),
         operation: path?.operation ?? request.operation,
         issuer: owner,
         version: request.inputVersion,
@@ -60,10 +71,7 @@ function projection(db: WorkflowStore["db"], run: string, grant: TapProfile): (e
         code: textField(code),
         split,
       }),
-      causality: path?.decisions.map((item, index): Decision & { path: "subject" | "contributor" } => ({
-        ...item,
-        path: index === 0 ? "subject" : "contributor",
-      })) ?? [],
+      causality: path?.decisions.map(withPath) ?? [],
     };
   };
 }

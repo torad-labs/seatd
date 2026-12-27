@@ -3,6 +3,7 @@ import { expr } from "@seatd/program/expr";
 import { cap, program } from "@seatd/program/program";
 import { compileProgram, verifyReactions } from "@seatd/program/reactions";
 import { config, inspect, production, review, verified } from "./_exercise.ts";
+import { gymConsumer } from "./_gym-consumer.ts";
 import type { Rule } from "./binding.ts";
 import { episode, exercise } from "./gym.ts";
 
@@ -85,9 +86,12 @@ test("a bounded episode accepts the unchanged production participant and isolate
   const limits = { turns: 3, duration: "15s" };
   const before = structuredClone(review);
   const wrapped = episode("session", { ...config, limits });
-  expect(wrapped).toEqual(exercise("session", { ...config, limits }));
-  expect(wrapped.timeoutMs).toBe(15_000);
-  expect(wrapped.limit).toBe(5);
+  expect(gymConsumer({ limits })).toEqual(JSON.parse(JSON.stringify(wrapped)));
+  const durationMs = 15_000;
+  const actionLimit = 5;
+  expect(exercise("session", { ...config, limits })).toEqual(wrapped);
+  expect(wrapped.timeoutMs).toBe(durationMs);
+  expect(wrapped.limit).toBe(actionLimit);
   expect(review).toEqual(before);
   expect(JSON.stringify(wrapped)).not.toContain("real-command");
   expect(() => episode("session", { ...config, limits, world: production })).toThrow("Conflicting");

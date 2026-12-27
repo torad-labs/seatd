@@ -57,7 +57,7 @@ async function drainClusterFinalizers(
     subject: row.subject,
     journal,
     binding: primary.binding,
-    resolveAction(entry: FinalizerRecord) {
+    resolveAction(entry: FinalizerRecord): { action: string; success: string | undefined } {
       let actionName = entry.action;
       if (entry.cap !== undefined && !entry.action.startsWith(`${entry.cap}.`)) {
         actionName = `${entry.cap}.${entry.action}`;

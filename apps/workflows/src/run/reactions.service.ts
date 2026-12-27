@@ -21,15 +21,22 @@ function waitForInput(
   }
 }
 /** Compare-and-swap still fences the old send. A concurrent event cannot erase its evidence. */
-function accept(journal: Journal, run: string, revision: number, receipt: Receipt, at: number): void {
+function accept(
+  journal: Journal,
+  run: string,
+  { revision, receipt, at }: { revision: number; receipt: Receipt; at: number },
+): void {
   if (journal.commit(run, revision, { input: { kind: "receipt", receipt }, at })) {
     return;
   }
   const current = journal.read(run);
   if (current.cut.phase === "sent" && current.cut.request?.operation === receipt.request.operation) {
-    journal.commit(run,current.revision,{input:{kind:"receipt",receipt},at});
+    journal.commit(run, current.revision, { input: { kind: "receipt", receipt }, at });
   } else if (current.cut.phase !== "closed" && current.cut.keyedScopes) {
-    journal.commit(run,current.revision,{input:{kind:"lateReceipt",receipt,dispatch:revision},at});
+    journal.commit(run, current.revision, {
+      input: { kind: "lateReceipt", receipt, dispatch: revision },
+      at,
+    });
   }
 }
 
@@ -75,17 +82,31 @@ async function progress(
   if (cut.phase === "sent") {
     const receipt = await checker.lookup(request);
     if (receipt) {
-      accept(journal,run,revision,receipt,now());
+      accept(journal, run, { revision, receipt, at: now() });
     } else {
       journal.commit(run, revision, { input: { kind: "unknown" }, at: now() });
     }
     return;
   }
+  return send(journal, run, { at, binding, request, revision, checker, now });
+}
+async function send(
+  journal: Journal,
+  run: string,
+  {
+    at,
+    binding,
+    request,
+    revision,
+    checker,
+    now,
+  }: { at: number; binding: Binding; request: Request; revision: number; checker: Checker; now(): number },
+): Promise<void> {
   let claimTime = at;
   if (checker.beforeClaim) {
     await checker.beforeClaim(request);
     claimTime = now();
-    if (claimTime >= cut.deadline) {
+    if (claimTime >= journal.read(run).cut.deadline) {
       journal.commit(run, revision, { input: { kind: "expire" }, at: claimTime });
       return;
     }
@@ -96,7 +117,7 @@ async function progress(
   }
   const receipt = await checker.send(request);
   if (receipt) {
-    accept(journal,run,revision+1,receipt,now());
+    accept(journal, run, { revision: revision + 1, receipt, at: now() });
   }
 }
 

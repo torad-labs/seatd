@@ -1,5 +1,10 @@
 import type { Database } from "bun:sqlite";
-import { type ExportGrant, exportEligibility, type NativeSpan, type OutcomeGrant } from "./signal-export.policy.ts";
+import {
+  type ExportGrant,
+  exportEligibility,
+  type NativeSpan,
+  type OutcomeGrant,
+} from "./signal-export.policy.ts";
 import type { SubscriptionAddress } from "./signals.types.ts";
 
 const schema = `
@@ -76,10 +81,14 @@ class SignalExports {
     const { allocation, consumer, purpose, decision, checkpoint } = grant;
     requireName(consumer);
     const { db } = this;
-    return db.transaction((): Publication => {
-      const member = db.query<{ view: number; label: string; value: number },
-        [string, string, number, string, string, string, string, string, number]>(
-        `SELECT view, json_extract(record,'$.label') AS label, json_extract(record,'$.value') AS value
+    return db
+      .transaction((): Publication => {
+        const member = db
+          .query<
+            { view: number; label: string; value: number },
+            [string, string, number, string, string, string, string, string, number]
+          >(
+            `SELECT view, json_extract(record,'$.label') AS label, json_extract(record,'$.value') AS value
          FROM signal_subscriptions JOIN signal_members USING(view)
          WHERE run=? AND subscriber=? AND revision=? AND json_extract(record,'$.id')=?
            AND json_extract(record,'$.kind')='allocation'
@@ -88,29 +97,44 @@ class SignalExports {
            AND json_extract(record,'$.operation')=? AND json_extract(record,'$.subject')=?
            AND json_extract(record,'$.version')=?
            AND NOT EXISTS (SELECT 1 FROM signal_feed_gaps g WHERE g.view=signal_subscriptions.view)`,
-      ).get(run, subscriber, revision, allocation, decision, checkpoint, grant.operation, grant.subject, grant.version);
-      if (!member) {
-        return excluded("inactive-allocation");
-      }
-      if (purpose === "demonstration" && member.value <= 0) {
-        return excluded("not-a-win");
-      }
-      const delivery = digest([run, subscriber, revision, allocation, consumer, purpose]);
-      db.run(`INSERT OR IGNORE INTO export_deliveries
-        (delivery,view,allocation,consumer,purpose,reference,label) VALUES (?,?,?,?,?,?,?)`, [
-        delivery, member.view, allocation, consumer, purpose, eligibility.reference, member.label,
-      ]);
-      const prior = db.query<Delivery, [string]>(
-        "SELECT reference,withdrawn,receipt FROM export_deliveries WHERE delivery=?",
-      ).get(delivery);
-      if (!prior || prior.reference !== eligibility.reference || prior.withdrawn !== 0) {
-        return excluded("superseded-delivery");
-      }
-      if (prior.receipt !== null) {
-        return { status: "acknowledged", delivery, receipt: prior.receipt };
-      }
-      return { status: "pending", delivery, reference: prior.reference };
-    }).immediate();
+          )
+          .get(
+            run,
+            subscriber,
+            revision,
+            allocation,
+            decision,
+            checkpoint,
+            grant.operation,
+            grant.subject,
+            grant.version,
+          );
+        if (!member) {
+          return excluded("inactive-allocation");
+        }
+        if (purpose === "demonstration" && member.value <= 0) {
+          return excluded("not-a-win");
+        }
+        const delivery = digest([run, subscriber, revision, allocation, consumer, purpose]);
+        db.run(
+          `INSERT OR IGNORE INTO export_deliveries
+        (delivery,view,allocation,consumer,purpose,reference,label) VALUES (?,?,?,?,?,?,?)`,
+          [delivery, member.view, allocation, consumer, purpose, eligibility.reference, member.label],
+        );
+        const prior = db
+          .query<Delivery, [string]>(
+            "SELECT reference,withdrawn,receipt FROM export_deliveries WHERE delivery=?",
+          )
+          .get(delivery);
+        if (!prior || prior.reference !== eligibility.reference || prior.withdrawn !== 0) {
+          return excluded("superseded-delivery");
+        }
+        if (prior.receipt !== null) {
+          return { status: "acknowledged", delivery, receipt: prior.receipt };
+        }
+        return { status: "pending", delivery, reference: prior.reference };
+      })
+      .immediate();
   }
 
   acknowledge(consumer: string, delivery: string, receipt: string): void {
@@ -128,10 +152,12 @@ class SignalExports {
   /** A correction is queued atomically with withdrawal of the original award,
    * even if its receiver committed before acknowledging the publication. */
   withdrawals(consumer: string): Withdrawal[] {
-    return this.db.query<Withdrawal, [string]>(
-      `SELECT delivery,allocation FROM export_deliveries
+    return this.db
+      .query<Withdrawal, [string]>(
+        `SELECT delivery,allocation FROM export_deliveries
        WHERE consumer=? AND withdrawn=1 AND withdrawal_receipt IS NULL ORDER BY delivery LIMIT 64`,
-    ).all(consumer);
+      )
+      .all(consumer);
   }
 
   acknowledgeWithdrawal(consumer: string, delivery: string, receipt: string): void {
@@ -148,19 +174,28 @@ class SignalExports {
 
   /** Reinterpret only the published label. This produces neither an allocation
    * nor a delivery nor a native sample, and cannot be acknowledged as one. */
-  offline(consumer: string, source: string, rule: string, values: Readonly<Record<string, number>>): OfflineView {
+  offline(
+    consumer: string,
+    source: string,
+    rule: string,
+    values: Readonly<Record<string, number>>,
+  ): OfflineView {
     requireName(rule);
-    const row = this.db.query<{ label: string }, [string, string]>(
-      "SELECT label FROM export_deliveries WHERE consumer=? AND delivery=? AND withdrawn=0 AND receipt IS NOT NULL",
-    ).get(consumer, source);
-    if (!row || !Object.hasOwn(values, row.label)) {
+    const row = this.db
+      .query<{ label: string }, [string, string]>(
+        "SELECT label FROM export_deliveries WHERE consumer=? AND delivery=? AND withdrawn=0 AND receipt IS NOT NULL",
+      )
+      .get(consumer, source);
+    if (!(row && Object.hasOwn(values, row.label))) {
       throw new Error("No approved source label for offline replay");
     }
     const value = values[row.label];
     if (typeof value !== "number" || !Number.isFinite(value)) {
       throw new Error("Invalid offline value");
     }
-    const mapping = Object.keys(values).toSorted().map((key) => [key, values[key]]);
+    const mapping = Object.keys(values)
+      .toSorted((left, right) => Number(left > right) - Number(left < right))
+      .map((key) => [key, values[key]]);
     return { purpose: "offline", id: digest(["offline", source, rule, mapping]), source, rule, value };
   }
 }

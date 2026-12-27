@@ -1,10 +1,34 @@
+import type { Observation } from "../../run/evidence.policy.ts";
 import type { StreamObservation } from "../../run/stream-observer.adapter.ts";
 import type { reactions } from "./reactions.sqlite.ts";
 
 function referenceOf(obs: StreamObservation): string {
-  const position =
-    obs.kind === "gap" ? `gap:${obs.fromCursor}:${obs.toCursor}` : `${obs.cursor}:${obs.eventKind}`;
+  let position: string;
+  if (obs.kind === "gap") {
+    position = `gap:${obs.fromCursor}:${obs.toCursor}`;
+  } else {
+    position = `${obs.cursor}:${obs.eventKind}`;
+  }
   return `stream:${obs.capId}:${position}:${JSON.stringify(obs)}`;
+}
+
+function cursorOf(obs: StreamObservation): number {
+  if (obs.kind === "gap") {
+    return obs.toCursor;
+  }
+  return obs.cursor;
+}
+
+function append(journal: ReturnType<typeof reactions>, run: string, fact: Observation, at: number): boolean {
+  try {
+    journal.capture(run, { input: { kind: "observe", fact }, at });
+    return true;
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("Evidence backpressure:")) {
+      return false;
+    }
+    throw error;
+  }
 }
 
 /** The daemon cursor counts raw entries. The journal orders selected facts (including
@@ -51,19 +75,14 @@ function captureStreamObservations(
         isPositive: obs.kind === "event",
         sequence,
       };
-      try {
-        journal.capture(run, { input: { kind: "observe", fact }, at });
-      } catch (error) {
-        if (!(error instanceof Error && error.message.startsWith("Evidence backpressure:"))) {
-          throw error;
-        }
+      if (!append(journal, run, fact, at)) {
         // Commit the accepted prefix; the next poll resumes at the first unaccepted entry.
         break;
       }
       capturedPorts.add(id);
       references.add(reference);
       received.set(key, sequence);
-      lastStoredCursor = obs.kind === "gap" ? obs.toCursor : obs.cursor;
+      lastStoredCursor = cursorOf(obs);
       stored += 1;
     }
   }

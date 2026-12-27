@@ -1,30 +1,12 @@
-import type { ReactionPlan } from "@seatd/program/reactions";
 import type { ChildResult } from "../../run/child-result.types.ts";
 import type { Request } from "../../run/reactions.policy.ts";
 import type { Broker } from "./broker.sqlite.ts";
+import { fingerprint, type LinkCommand, named } from "./link-command.sqlite.ts";
 import { admit, checkTime, type Reservation, remaining, waiting } from "./link-escrow.sqlite.ts";
 import { compileProposal } from "./link-proposal.sqlite.ts";
 import { authorize, decode, type Final, type Link, open, type Row, schema } from "./link-state.sqlite.ts";
 import { reactions } from "./reactions.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
-
-interface LinkCommand {
-  action: string;
-  id: string;
-  port: string;
-  trigger: string;
-  revision?: number;
-  child?: ReactionPlan;
-  epoch?: number;
-}
-
-function fingerprint({ port, trigger, revision, child }: LinkCommand): string {
-  return Bun.SHA256.hash(JSON.stringify({ port, trigger, revision, child }), "hex");
-}
-
-function named(key: string): boolean {
-  return typeof key === "string" && key.trim().length > 0 && !key.includes("\0");
-}
 
 class Links {
   private readonly db: WorkflowStore["db"];
@@ -86,11 +68,24 @@ class Links {
     return deadline;
   }
 
-  private register(command: LinkCommand, reservation: Reservation, fingerprintKey: string, slot?: string): Link {
+  private register(
+    command: LinkCommand,
+    reservation: Reservation,
+    fingerprintKey: string,
+    slot?: string,
+  ): Link {
     const { id, port, trigger } = command;
     const child = `child:${crypto.randomUUID()}`;
     const digest = Bun.SHA256.hash(JSON.stringify(reservation.plan), "hex");
-    const pin = { id, port, trigger, child, digest, ...reservation, ...(slot && { continuation: true as const }) };
+    const pin = {
+      id,
+      port,
+      trigger,
+      child,
+      digest,
+      ...reservation,
+      ...(slot !== undefined && { continuation: true as const }),
+    };
     this.db.run("INSERT INTO extension_attempts VALUES(?,?,1)", [id, fingerprintKey]);
     this.db.run("INSERT INTO extension_links VALUES(?,?,?,?,'host',1,'attached')", [
       id,
@@ -101,13 +96,7 @@ class Links {
     return { ...pin, owner: "host", epoch: 1, state: "attached" };
   }
 
-  private attach(
-    command: LinkCommand,
-    prior: Link | undefined,
-    dynamic?: { slot: string; request: Request; broker: Broker },
-  ): Link | Error {
-    const { id } = command;
-    const key = dynamic?.slot ?? fingerprint(command);
+  private accepted(id: string, key: string, prior: Link | undefined): Link | undefined {
     const existing = this.db
       .query<{ accepted: number }, [string, string]>(
         "SELECT accepted FROM extension_attempts WHERE id=? AND fingerprint=?",
@@ -118,6 +107,19 @@ class Links {
     }
     if (existing) {
       throw new Error("Attachment proposal previously refused");
+    }
+  }
+
+  private attach(
+    command: LinkCommand,
+    prior: Link | undefined,
+    dynamic?: { slot: string; request: Request; broker: Broker },
+  ): Link | Error {
+    const { id } = command;
+    const key = dynamic?.slot ?? fingerprint(command);
+    const accepted = this.accepted(id, key, prior);
+    if (accepted) {
+      return accepted;
     }
     const { admission } = this.journal.history(id);
     const limits = admission.plan.objective.extension;
@@ -198,27 +200,34 @@ class Links {
    * reuses the registered child even if only the trigger committed before exit. */
   continueRun(request: Request, broker: Broker): Link | Error {
     const { run: id, action: port, operation: trigger } = request;
-    const slot = "continuation:" + Bun.SHA256.hash(JSON.stringify([port, trigger]), "hex");
-    return this.db.transaction(() => {
-      const { revision, cut } = this.journal.read(id);
-      if (cut.phase !== "sent" || JSON.stringify(cut.request) !== JSON.stringify(request)) {
-        throw new Error("Stale attachment operation");
-      }
-      const prior = this.read(id, slot);
-      if (prior) {
-        if (!prior.continuation || prior.trigger !== trigger || prior.port !== port || prior.state !== "running") {
-          throw new Error("Attachment is no longer active");
+    const slot = `continuation:${Bun.SHA256.hash(JSON.stringify([port, trigger]), "hex")}`;
+    return this.db
+      .transaction(() => {
+        const { revision, cut } = this.journal.read(id);
+        if (cut.phase !== "sent" || JSON.stringify(cut.request) !== JSON.stringify(request)) {
+          throw new Error("Stale attachment operation");
         }
-        this.ancestors(id);
-        return prior;
-      }
-      const command = { id, port, trigger, revision, action: "attach" };
-      const link = this.attach(command, prior, { slot, request, broker });
-      if (link instanceof Error) {
-        return link;
-      }
-      return this.move({ id, port, trigger, action: "trigger", epoch: 1 }, "host", link);
-    }).immediate();
+        const prior = this.read(id, slot);
+        if (prior) {
+          if (
+            !prior.continuation ||
+            prior.trigger !== trigger ||
+            prior.port !== port ||
+            prior.state !== "running"
+          ) {
+            throw new Error("Attachment is no longer active");
+          }
+          this.ancestors(id);
+          return prior;
+        }
+        const command = { id, port, trigger, revision, action: "attach" };
+        const link = this.attach(command, prior, { slot, request, broker });
+        if (link instanceof Error) {
+          return link;
+        }
+        return this.move({ id, port, trigger, action: "trigger", epoch: 1 }, "host", link);
+      })
+      .immediate();
   }
 
   apply(command: LinkCommand, actor: string): Link {
@@ -280,5 +289,6 @@ class Links {
   }
 }
 
+export type { LinkCommand } from "./link-command.sqlite.ts";
 export type { Link } from "./link-state.sqlite.ts";
-export { type LinkCommand, Links };
+export { Links };

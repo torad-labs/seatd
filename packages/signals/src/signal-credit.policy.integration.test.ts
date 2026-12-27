@@ -201,13 +201,15 @@ test("an authorized correction retracts only its version and does not cross a de
 test("path weights follow verified operands, not delivery order or duplicated provenance", () => {
   const store = new MemorySignalStore();
   const credit = {
-    ...rule.credit, policy: "weighted@1", weights: { $subject: THIRD, $contributor: 1 },
+    ...rule.credit,
+    policy: "weighted@1",
+    weights: { $subject: THIRD, $contributor: 1 },
   } as const;
   store.register(binding([{ ...rule, credit }]));
   const primary = { ...winner, path: "subject" } as const;
   const secondary = { ...contributor, checkpoint: winner.checkpoint, path: "contributor" } as const;
   ingest(store, receipt(1, {}, [secondary, primary, secondary]));
-  expect(read(store).changes.filter((item) => item.kind === "allocation")).toMatchObject([
+  expect(read(store).changes.filter((change) => change.kind === "allocation")).toMatchObject([
     { recipient: primary, value: 0.75 },
     { recipient: secondary, value: 0.25 },
   ]);
@@ -246,7 +248,10 @@ test("a valid result remains labelled when attribution is not justified", () => 
     const store = new MemorySignalStore();
     store.register(subscription);
     ingest(store, receipt(1, { [`receipt.fields.${field}`]: value }));
-    expect(read(store).changes).toMatchObject([{ kind: "label", label: "pass" }, { kind: "exclusion", reason }]);
+    expect(read(store).changes).toMatchObject([
+      { kind: "label", label: "pass" },
+      { kind: "exclusion", reason },
+    ]);
   }
 });
 
@@ -264,13 +269,16 @@ test("late evidence of assistance retracts the share without withdrawing the art
 
 test("untrusted reports and terminal claims cannot create either a positive or negative label", () => {
   const invalid: readonly ScalarMap[] = [
-    { "input.kind": "terminal" }, { issuer: "anonymous" }, { suite: "other" }, { code: "" },
+    { "input.kind": "terminal" },
+    { issuer: "anonymous" },
+    { suite: "other" },
+    { code: "" },
   ];
   for (const fields of invalid) {
     const store = new MemorySignalStore();
     store.register(subscription);
     ingest(store, receipt(1, fields));
-    expect(read(store).changes.every((item) => item.kind === "exclusion")).toBe(true);
+    expect(read(store).changes.every((change) => change.kind === "exclusion")).toBe(true);
   }
 });
 
@@ -281,7 +289,7 @@ test("a restricted link reports only the blocker, not an exam identity or a cont
     ingest(store, receipt(1, {}));
     const original = read(store);
     ingest(store, { ...receipt(2, { event: rule.on, code: "bad", subject: "private" }), restriction });
-    const changes = read(store, original.through).changes;
+    const { changes } = read(store, original.through);
     expect(changes).toMatchObject([
       { kind: "exclusion", reason: restriction, operation: "", subject: "", sign: 1 },
     ]);

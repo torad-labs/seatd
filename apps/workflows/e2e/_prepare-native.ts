@@ -2,7 +2,7 @@ import { publishDrain } from "../src/adapters/host-files/drain.adapter.ts";
 import { publish } from "../src/adapters/host-files/workflow-files.adapter.ts";
 import type { Receipt, Request } from "../src/run/reactions.policy.ts";
 
-const NATIVE = import.meta.path;
+const NATIVE: string = import.meta.path;
 
 function hash(text: string): string {
   return Bun.CryptoHasher.hash("sha256", text, "hex");
@@ -105,7 +105,9 @@ async function audit(home: string, request: Request): Promise<Receipt> {
 async function release(home: string, request: Request): Promise<Receipt> {
   const auditFile = Bun.file(`${home}/audit-${hash(request.run)}`);
   const record: { manifest: string; digest: string } = await auditFile.json();
-  const { arguments: input }: { arguments: { manifest: string; digest: string } } = JSON.parse(request.payload);
+  const { arguments: input }: { arguments: { manifest: string; digest: string } } = JSON.parse(
+    request.payload,
+  );
   const seal: Seal = await Bun.file(sealed(home, request.run)).json();
   if (
     hash(record.manifest) !== input.manifest ||

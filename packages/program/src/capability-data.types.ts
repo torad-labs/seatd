@@ -1,6 +1,27 @@
 import type { Expr, Fields } from "./expr.policy.ts";
-import type { BindingRule } from "./signal-profile.policy.ts";
-import type { StdioMapping } from "./stdio.policy.ts";
+
+// Inert declaration ABI. The runtime can validate a binding and replay the
+// enclosing program without loading the optional projection implementation.
+interface BindingRule {
+  readonly on: string;
+  readonly issuer: string;
+  readonly suite: string;
+  readonly label: string;
+  readonly translate: Readonly<Record<string, string>>;
+  readonly values: Readonly<Record<string, number>>;
+  readonly credit: {
+    readonly via: "operation.decision";
+    readonly role: string;
+    readonly policy: "isolated@1" | "transfer@1" | "shared@1" | "weighted@1";
+    readonly weights?: Readonly<Record<string, number>>;
+  };
+}
+
+interface StdioMapping {
+  readonly stdin?: "json" | "none" | { readonly field: string };
+  readonly argv?: readonly string[];
+  readonly env?: Readonly<Record<string, string>>;
+}
 
 type BindingMode = "observe" | "shared-service" | "partitioned" | "exclusive" | "admin";
 
@@ -155,6 +176,7 @@ type ScopeSpec = KeyedScopeSpec;
 
 export type {
   BindingMode,
+  BindingRule,
   Capability,
   CapabilityKind,
   ClusterBudget,
@@ -174,5 +196,6 @@ export type {
   ScopeSpec,
   ServiceCapability,
   SpecMonitor,
+  StdioMapping,
   StreamCapability,
 };

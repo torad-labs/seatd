@@ -72,8 +72,13 @@ async function authorized(
     throw new Error("Program command requires host credentials");
   }
   const { token, role } = payload;
-  if (role === undefined && !matches.accepts(token) &&
-    (payload.action === "list" || (payload.action === "cancel" && payload.port === undefined) || (payload.action === "run" && payload.argv !== undefined))) {
+  if (
+    role === undefined &&
+    !matches.accepts(token) &&
+    (payload.action === "list" ||
+      (payload.action === "cancel" && payload.port === undefined) ||
+      (payload.action === "run" && payload.argv !== undefined))
+  ) {
     await lifecycleCaller(root, token);
     return { command: parse(payload), lifecycleOnly: true };
   }
@@ -111,6 +116,68 @@ function auxiliary(
     }
     return reply;
   };
+}
+async function inspect(id: string, store: WorkflowStore, { root }: { root: string }): Promise<unknown> {
+  const inspection = causalInspection(store, id);
+  if (inspection !== null) {
+    return inspection;
+  }
+  return await withDaemon(root, async (client) => {
+    const status = await client.status(id);
+    if (!status.ok) {
+      throw new Error(status.error.reason);
+    }
+    return { ...status.value, id, kind: "terminal", seatKind: status.value.kind };
+  });
+}
+function priorCallback(journal: Journal, command: Command): unknown {
+  if (command.awakeable) {
+    const { callbackToken, awakeableId, payload } = command.awakeable;
+    const prior = journal.priorWake(command.id, callbackToken ?? awakeableId, payload);
+    if (prior) {
+      return { cut: prior };
+    }
+  }
+  return null;
+}
+function dispatcher(
+  store: WorkflowStore,
+  root: string,
+  {
+    journal,
+    children,
+    groups,
+    managed,
+    changed,
+  }: {
+    journal: Journal;
+    children: Attachments;
+    groups: Groups;
+    managed: ReturnType<typeof endpoints>;
+    changed(run: string): void;
+  },
+): (command: Command) => Promise<unknown> {
+  async function dispatch(command: Command): Promise<unknown> {
+    if (command.action === "inspect") {
+      return inspect(command.id, store, { root });
+    }
+    const prior = priorCallback(journal, command);
+    if (prior !== null) {
+      return prior;
+    }
+    const handled = children.guard(command) ?? groups.submit(command);
+    if (handled !== undefined) {
+      return await handled;
+    }
+    if (command.projection) {
+      return journal.project(command.id, command.projection.consumer, command.projection.through);
+    }
+    if (command.action === "cursors") {
+      return journal.cursors(command.id);
+    }
+    return (await managed.submit(command)) ?? (await runOrdinary(store, journal, changed, command));
+  }
+  return dispatch;
 }
 function ensureFencedHost(store: WorkflowStore): void {
   if (!fenced(store.db)) {
@@ -150,43 +217,7 @@ function programHost(
   const children = new Attachments(store, managed, { signal: lifetime.signal, failed: options.failed });
   children.restore();
   const groups = new Groups(store, managed, lifetime.signal);
-  async function dispatch(command: Command): Promise<unknown> {
-    if (command.action === "inspect") {
-      const inspection = causalInspection(store, command.id);
-      if (inspection !== null) {
-        return inspection;
-      }
-      return withDaemon(root, async (client) => {
-        const status = await client.status(command.id);
-        if (!status.ok) {
-          throw new Error(status.error.reason);
-        }
-        return { ...status.value, id: command.id, kind: "terminal", seatKind: status.value.kind };
-      });
-    }
-    if (command.awakeable) {
-      const { callbackToken, awakeableId, payload } = command.awakeable;
-      const prior = journal.priorWake(command.id,callbackToken ?? awakeableId,payload);
-      if (prior) {
-        return { cut: prior };
-      }
-    }
-    const guarded = children.guard(command);
-    if (guarded !== undefined) {
-      return await guarded;
-    }
-    const group = groups.submit(command);
-    if (group !== undefined) {
-      return await group;
-    }
-    if (command.projection) {
-      return journal.project(command.id, command.projection.consumer, command.projection.through);
-    }
-    if (command.action === "cursors") {
-      return journal.cursors(command.id);
-    }
-    return (await managed.submit(command)) ?? (await runOrdinary(store, journal, changed, command));
-  }
+  const dispatch = dispatcher(store, root, { journal, children, groups, managed, changed });
   const sideCommand = auxiliary(store, managed, taps);
   resources.use(
     options.bind(async (payload, authenticated, matches) => {

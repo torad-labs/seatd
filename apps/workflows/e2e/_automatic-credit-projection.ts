@@ -1,7 +1,5 @@
-import { connectWorkflows } from "@seatd/client/workflow-client";
-import type { PlainDaemon } from "../../feature-daemon/e2e/_plain-daemon.ts";
-import type { Menu } from "../src/run/reactions.types.ts";
 import type { SeatdClient } from "@seatd/client/seatd-client";
+import { connectWorkflows } from "@seatd/client/workflow-client";
 import { MemorySignalStore } from "@seatd/signals/memory";
 import { SignalSubscriber } from "@seatd/signals/subscriber";
 import type {
@@ -13,11 +11,14 @@ import type {
   TapDeltaRequest,
   TapDeltaSource,
 } from "@seatd/signals/types";
+import type { PlainDaemon } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { Taps } from "../src/adapters/sqlite/taps.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import type { History } from "../src/run/reactions.policy.ts";
+import type { Menu } from "../src/run/reactions.types.ts";
 
+const OPTIONAL = /(?:@seatd|packages)\/(?:gym|signals)(?:\/|$)/u;
 const PAGE = 64;
 const address = { run: "repair", subscriber: "binding-workspace", revision: 1 };
 
@@ -55,7 +56,12 @@ function readerFor(host: SeatdClient, store: SignalStore = new MemorySignalStore
       const page = await host.programs.call("deltas", { id, subscriber, revision, after, limit });
       return JSON.parse(JSON.stringify(page));
     },
-    async ack({ run: id, subscriber, revision, through }: TapAckRequest): Promise<{ readonly acknowledged: number }> {
+    async ack({
+      run: id,
+      subscriber,
+      revision,
+      through,
+    }: TapAckRequest): Promise<{ readonly acknowledged: number }> {
       const ack = await host.programs.ack({ id, subscriber, revision, through });
       return JSON.parse(JSON.stringify(ack));
     },
@@ -63,14 +69,39 @@ function readerFor(host: SeatdClient, store: SignalStore = new MemorySignalStore
   return new SignalSubscriber(source, store, { pageLimit: 2 });
 }
 
+type Plan = History["admission"]["plan"];
+type Binding = NonNullable<Parameters<SignalSubscriber["follow"]>[1]["endpoint"]>;
+
+function binding({ template, signals }: NonNullable<Plan["endpoint"]>): Binding {
+  return { template, signals: (signals ?? []).map((rule) => ({ ...rule })) };
+}
+
+function follow(reader: SignalSubscriber, id: string, plan: Plan): Promise<readonly SignalSubscription[]> {
+  const { endpoint, caps } = plan;
+  return reader.follow(id, {
+    ...(endpoint && { endpoint: binding(endpoint) }),
+    caps: (caps ?? []).map((cap) => {
+      if ("endpoint" in cap && cap.endpoint) {
+        return { id: cap.id, endpoint: binding(cap.endpoint) };
+      }
+      return { id: cap.id };
+    }),
+  });
+}
+
 async function project(
   host: SeatdClient,
   history: History,
   store: SignalStore,
-): Promise<{ page: AllocationPage; repeated: AllocationPage; reader: SignalSubscriber; subscription: SignalSubscription }> {
+): Promise<{
+  page: AllocationPage;
+  repeated: AllocationPage;
+  reader: SignalSubscriber;
+  subscription: SignalSubscription;
+}> {
   const { run: id } = address;
   const reader = readerFor(host, store);
-  const [subscription] = await reader.follow(id, history.admission.plan);
+  const [subscription] = await follow(reader, id, history.admission.plan);
   if (!subscription) {
     throw new Error("Missing binding subscription");
   }
@@ -82,19 +113,24 @@ async function project(
 
 // Reuse the actual admission, clock, dispatch and application identities. Independent
 // launches would have different IDs even with exactly the same business inputs.
+function removeSignals(admission: History["admission"]): void {
+  for (const caps of [admission.plan.caps, admission.plan.objective.caps, admission.objective.caps]) {
+    for (const cap of caps ?? []) {
+      if (cap.kind !== "daemon-stream" && cap.endpoint) {
+        const { signals: _signals, ...endpoint } = cap.endpoint;
+        Object.assign(cap, { endpoint });
+      }
+    }
+  }
+}
+
 function reproduce(history: History, fault?: SignalSubscription): { failures: number; bytes: string } {
   using store = new WorkflowStore(":memory:");
   const journal = reactions(store);
   const { run: id, subscriber, revision } = address;
   const admission = structuredClone(history.admission);
   if (!fault) {
-    for (const caps of [admission.plan.caps, admission.plan.objective.caps, admission.objective.caps]) {
-      for (const cap of caps ?? []) {
-        if (cap.kind !== "daemon-stream" && cap.endpoint) {
-          Reflect.deleteProperty(cap.endpoint, "signals");
-        }
-      }
-    }
+    removeSignals(admission);
   }
   journal.admit(admission, history.started);
   let taps: Taps | undefined;
@@ -126,30 +162,38 @@ async function stripped(home: string, history: History): Promise<void> {
     entrypoints: [Bun.fileURLToPath(new URL("./_automatic-credit-replay.ts", import.meta.url))],
     target: "bun",
     format: "esm",
-    plugins: [{
-      name: "execution-only",
-      setup(builder: Bun.PluginBuilder): void {
-        builder.onResolve({ filter: /(?:@seatd|packages)\/(?:gym|signals)(?:\/|$)/u }, ({ path }) => {
-          throw new Error("Execution cannot depend on " + path);
-        });
+    plugins: [
+      {
+        name: "execution-only",
+        setup(builder: Bun.PluginBuilder): void {
+          builder.onResolve({ filter: OPTIONAL }, ({ path }) => {
+            throw new Error(`Execution cannot depend on ${path}`);
+          });
+        },
       },
-    }],
+    ],
   });
   const [entry] = built.outputs;
   if (!entry || built.outputs.length !== 1) {
     throw new Error("Expected a self-contained replay module");
   }
-  const file = home + "/replay.mjs";
+  const file = `${home}/replay.mjs`;
   await Bun.write(file, entry, { createPath: true });
   const processRun = Bun.spawn([process.execPath, "--no-install", file], {
-    cwd: home, env: {}, stdin: Response.json(history), stdout: "pipe", stderr: "pipe",
+    cwd: home,
+    env: {},
+    stdin: Response.json(history),
+    stdout: "pipe",
+    stderr: "pipe",
   });
   const [status, text, failure] = await Promise.all([
-    processRun.exited, new Response(processRun.stdout).text(), new Response(processRun.stderr).text(),
+    processRun.exited,
+    new Response(processRun.stdout).text(),
+    new Response(processRun.stderr).text(),
   ]);
   if (status !== 0 || text !== JSON.stringify(history.entries.at(-1)?.cut)) {
-    throw new Error("Stripped replay diverged: " + failure);
+    throw new Error(`Stripped replay diverged: ${failure}`);
   }
 }
 
-export { address, chooseAsEditor, decisions, project, readerFor, reproduce, stripped };
+export { address, chooseAsEditor, decisions, follow, project, readerFor, reproduce, stripped };

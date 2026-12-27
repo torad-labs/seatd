@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { signalConsumer } from "./_signal-consumer.ts";
 import {
   type NativeSample,
   type SampleDelivery,
@@ -32,8 +33,8 @@ const delivery: SampleDelivery = {
   snapshot: "interrupted",
   view: "original",
 };
-const resumed = { ...delivery, snapshot: "resumed" };
-const relabeled = { ...resumed, view: "revision-2" };
+const resumed: SampleDelivery = { ...delivery, snapshot: "resumed" };
+const relabeled: SampleDelivery = { ...resumed, view: "revision-2" };
 
 function planned(store: SqliteSignalStore): [ScheduledUse, ScheduledUse] {
   const [initial, reuse] = store.consumption.plan(schedule);
@@ -69,19 +70,24 @@ test("a lost trainer reply survives duplicate exports and relabeling without spe
     using concurrent = new SqliteSignalStore(path);
     const [{ operation }, reuse] = planned(reopened);
     const ledger = reopened.consumption;
-    const pending = { status: "reconcile", operation };
+    const pending = { status: "reconcile", operation } as const;
     expect(ledger.claim(operation, delivery)).toEqual(pending);
     expect(concurrent.consumption.claim(operation, resumed)).toEqual(pending);
     expect(await ledger.reconcile(operation, () => Promise.resolve(undefined))).toEqual(pending);
-    const confirmed = { status: "confirmed", operation, receipt: "published-update" };
-    expect(await ledger.reconcile(operation, async (): Promise<TrainerReceipt> => await trainer.json())).toEqual(confirmed);
+    const confirmed = { status: "confirmed", operation, receipt: "published-update" } as const;
+    expect(
+      await ledger.reconcile(operation, async (): Promise<TrainerReceipt> => await trainer.json()),
+    ).toEqual(confirmed);
     expect(ledger.claim(operation, resumed)).toEqual(confirmed);
     expect(ledger.claim(operation, relabeled)).toEqual(confirmed);
     expect(concurrent.consumption.claim(operation, relabeled)).toEqual(confirmed);
     expect(ledger.confirm(operation, confirmed)).toEqual(confirmed);
     expect(() => ledger.confirm(operation, { operation, receipt: "changed-update" })).toThrow();
     expect(reuse.operation).not.toBe(operation);
-    expect(ledger.claim(reuse.operation, resumed)).toEqual({ status: "dispatch", operation: reuse.operation });
+    expect(ledger.claim(reuse.operation, resumed)).toEqual({
+      status: "dispatch",
+      operation: reuse.operation,
+    });
     expect(() => ledger.confirm(reuse.operation, confirmed)).toThrow();
     expect(ledger.confirm(reuse.operation, { operation: reuse.operation, receipt: "next-update" })).toEqual({
       status: "confirmed",
@@ -95,6 +101,7 @@ test("only the pinned complete training group and its scheduled consumer can cla
   using store = new SqliteSignalStore(":memory:");
   const ledger = store.consumption;
   const [{ operation }] = planned(store);
+  expect(signalConsumer({ schedule })).toEqual(planned(store));
   expect(() => ledger.plan({ ...schedule, uses: ["initial", "extra"] })).toThrow();
   expect(() => ledger.plan({ ...schedule, consumer: "other" })).toThrow();
   expect(() => ledger.plan({ ...schedule, uses: ["initial", "initial"] })).toThrow();
@@ -125,6 +132,7 @@ test("a turn belongs to its physical attempt and learner, not an export snapshot
   };
   const { consumption } = store;
   const first = consumption.plan({ ...schedule, sample: turn });
+  expect(signalConsumer({ schedule: { ...schedule, sample: turn } })).toEqual(first);
   expect(consumption.plan({ ...schedule, sample: turn })).toEqual(first);
   expect(consumption.plan({ ...schedule, sample: turn, learner: "line-8" })).not.toEqual(first);
   expect(consumption.plan({ ...schedule, sample: { ...turn, attempt: "next" } })).not.toEqual(first);

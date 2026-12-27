@@ -215,9 +215,10 @@ function terminates(intent: ControllerIntent): boolean {
     case "match":
       return intent.branches.some((branch) => terminates(branch.intent));
     case "choose":
-      return "options" in intent
-        ? Object.values(intent.options).some(terminates)
-        : terminates(intent.yes) || terminates(intent.no);
+      if ("options" in intent) {
+        return Object.values(intent.options).some(terminates);
+      }
+      return terminates(intent.yes) || terminates(intent.no);
     case "awakeable":
       return terminates(intent.onExpire);
     case "request":
@@ -245,11 +246,12 @@ function compose(
     const controls = part.source.rules.map((rule) => control(part, rule));
     if (!options.terminals?.includes(part.instance)) {
       const abort = controls.find((rule) => terminates(rule.intent));
-      if (abort)
+      if (abort) {
         throw new Error(
           abort.id +
             ": hidden terminal in fragment; return domain evidence or have the host grant terminal ownership",
         );
+      }
     }
     rules.push(...controls);
     reducers.push(...part.source.reducers.map((row) => writer(part, row)));

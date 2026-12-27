@@ -53,9 +53,66 @@ function admittedMoves(options: DecideOptions): readonly string[] {
   throw new Error(`${options.rule.id}: expected distinct moves within the admitted menu`);
 }
 
+function attendedChoice(
+  admission: Admission,
+  cut: Cut & { values: Fields },
+  options: DecideOptions,
+  menuOptions: readonly string[],
+): Decision {
+  const { rule, seq, contextKeys } = options;
+  const { selection: _selection, actor: _actor, ...base } = cut;
+  const context =
+    options.view ??
+    Object.fromEntries(Object.entries(cut.values).filter(([key]) => contextKeys?.includes(key)));
+  const choice: Menu = {
+    run: admission.run ?? admission.binding.realm.run,
+    decision: rule.id,
+    revision: seq,
+    checkpoint: "attended",
+    role: "host",
+    options: menuOptions,
+    context,
+  };
+  return { cut: { ...base, phase: "choosing", choice } };
+}
+
+function choiceLimit(
+  admission: Admission,
+  cut: Cut & { values: Fields },
+  options: {
+    readonly choices: number;
+    readonly policy: { readonly limit: number; readonly mode: string };
+    readonly isManual: boolean;
+    readonly fallbackOption: string;
+  },
+): Decision | undefined {
+  const { choices, policy, isManual, fallbackOption } = options;
+  const { choice: _old, selection: _last, actor: _previous, ...retired } = cut;
+  if (cut.remaining <= (admission.plan.objective.duties?.length ?? 0)) {
+    return { cut: { ...retired, phase: "closed", disposition: "exhausted", owner: admission.principal } };
+  }
+  if (choices >= policy.limit) {
+    if (!isManual && (policy.mode === "shadow" || policy.mode === "rule")) {
+      return { cut: retired, option: fallbackOption };
+    }
+    return { cut: { ...retired, phase: "closed", disposition: "exhausted", owner: admission.principal } };
+  }
+  return undefined;
+}
+
+function visibleContext(values: Fields, options: DecideOptions, keys: readonly string[]): Fields {
+  const { contextKeys } = options;
+  let visibleKeys = keys;
+  if (visibleKeys.length === 0 && contextKeys !== undefined) {
+    visibleKeys = contextKeys;
+  }
+  const visible = new Set(visibleKeys);
+  return options.view ?? Object.fromEntries(Object.entries(values).filter(([key]) => visible.has(key)));
+}
+
 /** The menu belongs to the reduction that committed the patch, not to its triggering receipt. */
 function decide(admission: Admission, cut: Cut & { values: Fields }, options: DecideOptions): Decision {
-  const { rule, seq, contextKeys } = options;
+  const { rule, seq } = options;
   const menuOptions = admittedMoves(options);
   const { policy: declared, mode } = admission.plan.objective;
   const choices = cut.choices ?? 0;
@@ -63,35 +120,16 @@ function decide(admission: Admission, cut: Cut & { values: Fields }, options: De
   const policy = declared && { ...declared, ...override };
   const manual = mode === "attended" && options.options !== undefined && options.defaultOption === undefined;
   if (manual && policy?.rule !== rule.id) {
-    const { selection: _selection, actor: _actor, ...base } = cut;
-    const context = options.view ?? Object.fromEntries(
-      Object.entries(cut.values).filter(([key]) => contextKeys?.includes(key)),
-    );
-    const choice: Menu = {
-      run: admission.run ?? admission.binding.realm.run,
-      decision: rule.id,
-      revision: seq,
-      checkpoint: "attended",
-      role: "host",
-      options: menuOptions,
-      context,
-    };
-    return { cut: { ...base, phase: "choosing", choice } };
+    return attendedChoice(admission, cut, options, menuOptions);
   }
   const fallbackOption = selectFallback(cut.values, options, menuOptions);
 
   if (policy?.rule !== rule.id) {
     return { cut, option: fallbackOption };
   }
-  const { choice: _old, selection: _last, actor: _previous, ...retired } = cut;
-  if (cut.remaining <= (admission.plan.objective.duties?.length ?? 0)) {
-    return { cut: { ...retired, phase: "closed", disposition: "exhausted", owner: admission.principal } };
-  }
-  if (choices >= policy.limit) {
-    if (!manual && (policy.mode === "shadow" || policy.mode === "rule")) {
-      return { cut: retired, option: fallbackOption };
-    }
-    return { cut: { ...retired, phase: "closed", disposition: "exhausted", owner: admission.principal } };
+  const exhausted = choiceLimit(admission, cut, { choices, policy, isManual: manual, fallbackOption });
+  if (exhausted !== undefined) {
+    return exhausted;
   }
   const address = {
     run: admission.run ?? admission.binding.realm.run,
@@ -99,18 +137,12 @@ function decide(admission: Admission, cut: Cut & { values: Fields }, options: De
     revision: seq,
     checkpoint: policy.checkpoint,
   };
-  let visibleKeys = policy.visible;
-  if (visibleKeys.length === 0 && contextKeys !== undefined) {
-    visibleKeys = contextKeys;
-  }
-  const visible = new Set(visibleKeys);
-  const context =
-    options.view ?? Object.fromEntries(Object.entries(cut.values).filter(([key]) => visible.has(key)));
+  const context = visibleContext(cut.values, options, policy.visible);
   const choice: Menu = {
     ...address,
     role: policy.role,
     policyMode: policy.mode,
-    ...(policy.learning !== undefined && { learning: policy.learning }),
+    ...(policy.learning !== undefined && { isLearningAllowed: policy.learning }),
     options: menuOptions,
     context,
   };

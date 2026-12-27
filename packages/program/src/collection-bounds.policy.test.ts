@@ -1,17 +1,19 @@
 import { expect, test } from "bun:test";
-import { evalExpr } from "./expr-eval.policy.ts";
+import { compile } from "./_compiler.ts";
 import { type Expr, MAX_ARRAY, validateExpr } from "./expr.policy.ts";
 
 const list: Expr = { op: "event", path: ["items"] };
 const append: Expr = { op: "append", list, value: { op: "lit", value: "last" } };
-const items = Array.from({ length: MAX_ARRAY }, (_, index) => index);
+const fullList = Array.from({ length: MAX_ARRAY }, (_, index) => index);
 
 test("a spread takes a snapshot, appends up to the bound and rejects the next item", () => {
-  const initial = items.slice(1);
-  expect(evalExpr(append, { event: { items: initial }, state: {} })).toEqual([...initial, "last"]);
-  expect(initial).toEqual(items.slice(1));
-  expect(() => evalExpr(append, { state: {}, event: { items } })).toThrow("bound");
-  expect(() => evalExpr(append, { state: {}, event: { items: null } })).toThrow("array");
+  const initial = fullList.slice(1);
+  const snapshot = compile("expression", append, { event: { items: initial }, state: {} });
+  expect(snapshot.value).toEqual([...initial, "last"]);
+  expect(snapshot.event.items).toEqual(fullList.slice(1));
+  expect(initial).toEqual(fullList.slice(1));
+  expect(() => compile("expression", append, { state: {}, event: { items: fullList } })).toThrow("bound");
+  expect(() => compile("expression", append, { state: {}, event: { items: null } })).toThrow("array");
 });
 
 test("nested quantifiers share a finite operation budget and short-circuit deterministically", () => {
@@ -23,7 +25,10 @@ test("nested quantifiers share a finite operation budget and short-circuit deter
   };
   const outer: Expr = { op: "every", list, binding: "x", predicate: inner };
   validateExpr(outer);
-  expect(() => evalExpr(outer, { state: {}, event: { items } })).toThrow("operation bound");
-  expect(evalExpr(outer, { state: {}, event: { items: [-1, ...items.slice(1)] } })).toBe(false);
-  expect(evalExpr(outer, { state: {}, event: { items: [] } })).toBe(true);
+  expect(() => compile("expression", outer, { state: {}, event: { items: fullList } })).toThrow(
+    "operation bound",
+  );
+  const negative = [-1, ...fullList.slice(1)];
+  expect(compile("expression", outer, { state: {}, event: { items: negative } }).value).toBe(false);
+  expect(compile("expression", outer, { state: {}, event: { items: [] } }).value).toBe(true);
 });

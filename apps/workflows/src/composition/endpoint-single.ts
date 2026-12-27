@@ -76,7 +76,7 @@ async function drainSingleFinalizers(
   options: { readonly live: Live; readonly signal: AbortSignal },
 ): Promise<void> {
   const { endpoint } = row.plan;
-  if (!endpoint || !ctx.journal.read(row.run).cut.finalizers?.some((entry) => entry.status === "draining")) {
+  if (!(endpoint && ctx.journal.read(row.run).cut.finalizers?.some((entry) => entry.status === "draining"))) {
     return;
   }
   const { live, signal } = options;
@@ -93,7 +93,7 @@ async function drainSingleFinalizers(
     subject: row.subject,
     journal,
     binding: live.binding,
-    resolveAction({ action }: FinalizerRecord) {
+    resolveAction({ action }: FinalizerRecord): { action: string; success: string | undefined } {
       const mapping = endpoint.outcomes?.[action] ?? endpoint.outcomes?.[bareActionName(action)];
       return { action, success: mapping?.success };
     },
@@ -145,11 +145,11 @@ async function advanceSingle(
     }
     const continuation = await ctx.continuation;
     signal.throwIfAborted();
-    await continuation(cut.request);
-    if (ctx.journal.read(run).cut.phase === "sent") {
-      return;
-    }
-    return advanceSingle(ctx, spec, live, signal);
+    return continuation(cut.request).then(() => {
+      if (ctx.journal.read(run).cut.phase !== "sent") {
+        return advanceSingle(ctx, spec, live, signal);
+      }
+    });
   }
   if (spec.endpoint.confinement?.provider === "wasm-v1" && cut.phase === "sent" && cut.request) {
     const receipt = ctx.rows.broker.proof(spec.key, cut.request);

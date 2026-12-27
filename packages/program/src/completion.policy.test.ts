@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
+import { compile } from "./_compiler.ts";
 import type { Controller, Source } from "./program-data.types.ts";
-import { compileProgram, verifyBatch, verifyReactions } from "./reactions.policy.ts";
+import { verifyBatch, verifyReactions } from "./reactions.policy.ts";
 
 const publish: Controller = {
   id: "done",
@@ -43,9 +44,11 @@ const release: Source = {
 };
 
 test("rehashing a candidate without its export and receipt cannot replace the admission objective", () => {
-  const original = compileProgram(release);
+  const original = compile("program", release);
   const { endpoint, effects } = release;
-  if (!(endpoint && effects)) throw new Error("Missing binding");
+  if (!(endpoint && effects)) {
+    throw new Error("Missing binding");
+  }
   const { export: _removed, ...other } = effects;
   const weakened: Source = {
     ...release,
@@ -54,11 +57,14 @@ test("rehashing a candidate without its export and receipt cannot replace the ad
     requiredReceipts: [{ action: "coverage", outcome: "covered" }],
     rules: release.rules
       .filter((rule) => rule.when !== "exported")
-      .map((rule) =>
-        rule.when === "covered" ? { ...rule, intent: { kind: "emit", port: "published" } } : rule,
-      ),
+      .map((rule) => {
+        if (rule.when === "covered") {
+          return { ...rule, intent: { kind: "emit", port: "published" } };
+        }
+        return rule;
+      }),
   };
-  const plan = compileProgram(weakened);
+  const plan = compile("program", weakened);
   const candidate = JSON.stringify(plan);
   expect(Bun.CryptoHasher.hash("sha256", candidate, "hex")).not.toBe(
     Bun.CryptoHasher.hash("sha256", JSON.stringify(original), "hex"),
@@ -70,36 +76,37 @@ test("rehashing a candidate without its export and receipt cannot replace the ad
 });
 
 test("an alternate green path cannot discharge a required coverage or export with a manifest", () => {
-  const original = compileProgram(release);
+  const original = compile("program", release);
   for (const [when, expected] of [
     ["manifest", "coverage"],
     ["covered", "export"],
   ] as const) {
     const bypass: Source = {
       ...release,
-      rules: release.rules.map((rule) =>
-        rule.when === when && rule.intent.kind === "request"
-          ? {
-              ...rule,
-              intent: {
-                kind: "match",
-                branches: [
-                  {
-                    guard: {
-                      op: "eq",
-                      left: { op: "event", path: ["skip"] },
-                      right: { op: "lit", value: true },
-                    },
-                    intent: { kind: "emit", port: "published" },
+      rules: release.rules.map((rule) => {
+        if (rule.when === when && rule.intent.kind === "request") {
+          return {
+            ...rule,
+            intent: {
+              kind: "match",
+              branches: [
+                {
+                  guard: {
+                    op: "eq",
+                    left: { op: "event", path: ["skip"] },
+                    right: { op: "lit", value: true },
                   },
-                  { intent: rule.intent },
-                ],
-              },
-            }
-          : rule,
-      ),
+                  intent: { kind: "emit", port: "published" },
+                },
+                { intent: rule.intent },
+              ],
+            },
+          };
+        }
+        return rule;
+      }),
     };
-    expect(() => compileProgram(bypass, original.objective)).toThrow("requires " + expected + " → ");
+    expect(() => compile("program", bypass, original.objective)).toThrow(`requires ${expected} → `);
   }
   const keyed = {
     kind: "keyed" as const,
@@ -108,13 +115,13 @@ test("an alternate green path cannot discharge a required coverage or export wit
     events: ["exported"],
     policy: "replace-by-key" as const,
   };
-  expect(() => compileProgram({ ...release, scopes: [keyed] }, original.objective)).toThrow(
+  expect(() => compile("program", { ...release, scopes: [keyed] }, original.objective)).toThrow(
     "MISSING_RECEIPT: exported → published",
   );
 });
 
 test("batch identity and membership survive admission, including the final member", () => {
-  const plan = compileProgram(release);
+  const plan = compile("program", release);
   const slots = release.members ?? [];
   const batch = { version: 1, capacity: 2, maxActions: 6, slots };
   expect(verifyBatch(plan, batch).slots).toEqual(slots);
@@ -135,7 +142,7 @@ test("startup is not an externally replayable keyed input", () => {
     events: ["program.started"],
     policy: "replace-by-key" as const,
   };
-  expect(() => compileProgram({ ...release, scopes: [keyed] })).toThrow("startup cannot be redelivered");
+  expect(() => compile("program", { ...release, scopes: [keyed] })).toThrow("startup cannot be redelivered");
 });
 
 test("an optional observation cannot replace a required label or a withdrawn publication grant", () => {
@@ -161,15 +168,18 @@ test("an optional observation cannot replace a required label or a withdrawn pub
       publish,
     ],
   };
-  const original = compileProgram(labels);
+  const original = compile("program", labels);
   expect(original.objective.contract?.requiredReceipts).toEqual(labels.requiredReceipts);
   for (const when of ["corrected", "withdrawn"]) {
     const changed: Source = {
       ...labels,
-      rules: labels.rules.map((rule) =>
-        rule.when === when ? { ...rule, intent: { kind: "emit", port: "published" } } : rule,
-      ),
+      rules: labels.rules.map((rule) => {
+        if (rule.when === when) {
+          return { ...rule, intent: { kind: "emit", port: "published" } };
+        }
+        return rule;
+      }),
     };
-    expect(() => compileProgram(changed, original.objective)).toThrow("MISSING_RECEIPT");
+    expect(() => compile("program", changed, original.objective)).toThrow("MISSING_RECEIPT");
   }
 });

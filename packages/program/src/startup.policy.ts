@@ -1,5 +1,6 @@
 import { possibleFromIntent } from "./program-checks.policy.ts";
 import type { Exit, Source } from "./program-data.types.ts";
+import { compareKey } from "./schema-v2.policy.ts";
 
 function exitsByEvent(source: Source): Map<string, readonly Exit[]> {
   const patches = new Map(source.reducers.map((reducer) => [reducer.when, reducer]));
@@ -37,11 +38,27 @@ function firstActions(index: ReadonlyMap<string, readonly Exit[]>): string[] {
     }
   }
   for (const event of queue) {
-    if (seen.has(event)) continue;
-    seen.add(event);
-    for (const exit of index.get(event) ?? []) follow(exit);
+    if (!seen.has(event)) {
+      seen.add(event);
+      for (const exit of index.get(event) ?? []) {
+        follow(exit);
+      }
+    }
   }
-  return [...(actions.size ? actions : wakes)].toSorted();
+  if (actions.size === 0) {
+    return [...wakes].toSorted(compareKey);
+  }
+  return [...actions].toSorted(compareKey);
+}
+
+function initialPath(event: string, prior: ReadonlyMap<string, string>): string[] {
+  const path = [event];
+  let previous = prior.get(event);
+  while (previous !== undefined) {
+    path.unshift(previous);
+    previous = prior.get(previous);
+  }
+  return path;
 }
 
 function requireInitialEvidence(index: ReadonlyMap<string, readonly Exit[]>): void {
@@ -55,13 +72,8 @@ function requireInitialEvidence(index: ReadonlyMap<string, readonly Exit[]>): vo
         queue.push(exit.port);
       }
       if (exit.kind === "stop" && (exit.disposition === "success" || exit.disposition === "graduated")) {
-        const path = [event];
-        let previous = prior.get(event);
-        while (previous !== undefined) {
-          path.unshift(previous);
-          previous = prior.get(previous);
-        }
-        throw new Error(path.join(" → ") + ": missing independent proof");
+        const path = initialPath(event, prior);
+        throw new Error(`${path.join(" → ")}: missing independent proof`);
       }
     }
   }
@@ -75,9 +87,11 @@ function terminalProofs(index: ReadonlyMap<string, readonly Exit[]>): string[] {
         (exit) =>
           exit.kind === "stop" && (exit.disposition === "success" || exit.disposition === "graduated"),
       )
-    )
+    ) {
       events.push(event);
+    }
   }
-  return events.toSorted();
+  return events.toSorted(compareKey);
 }
+
 export { exitsByEvent, firstActions, requireInitialEvidence, terminalProofs };

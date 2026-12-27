@@ -43,6 +43,19 @@ async function loadPlan(source: string, supplied: CheckObjective | undefined): P
   return await json<ReactionPlan>(source);
 }
 
+function sourceOf(
+  input: string,
+  supplied: CheckObjective | undefined,
+): "independent" | "derived" | "embedded" {
+  if (supplied) {
+    return "independent";
+  }
+  if (input.endsWith(".ts")) {
+    return "derived";
+  }
+  return "embedded";
+}
+
 async function local(words: string[], options: Options): Promise<unknown> {
   const [action, file, fixture] = words;
   if (
@@ -64,12 +77,7 @@ async function local(words: string[], options: Options): Promise<unknown> {
   const plan = verifyReactions(raw, objective);
   requireFit(plan);
   if (action === "check") {
-    let objectiveSource = "derived";
-    if (supplied) {
-      objectiveSource = "independent";
-    } else if (!input.endsWith(".ts")) {
-      objectiveSource = "embedded";
-    }
+    const objectiveSource = sourceOf(input, supplied);
     return { ok: true, objectiveSource, subscriptions: plan.subscriptions, objective: plan.objective };
   }
   if (action === "batch") {

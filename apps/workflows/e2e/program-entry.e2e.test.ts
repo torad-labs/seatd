@@ -157,24 +157,29 @@ test(
   LIMIT_MS,
 );
 
-test("literal argv survives command admission, a daemon crash and a repeated launch", async () => {
-  await using resources = new AsyncDisposableStack();
-  const session = await isolated(resources);
-  const { place, host } = session.daemon;
-  const executable = place.home + "/echo.ts";
-  await Bun.write(executable, '#!/bin/sh\nprintf "%s\\n" "$@" >> received\nexec cat\n');
-  expect(await Bun.spawn(["chmod", "700", executable]).exited).toBe(0);
-  const args = ["--root", "other", "--json", "--id", "not-a-run", "one ; two", ""];
-  await cli(place, "run", "--id", "literal", executable, ...args);
-  const before = await host.result({ seat: "literal" });
-  expect(before).toMatchObject({ ok: true, value: { state: "running" } });
-  const again = await session.restart();
-  await again.host.runProgram({ id: "literal", argv: [executable, ...args], cwd: place.home });
-  expect(await again.host.result({ seat: "literal" })).toEqual(before);
-  expect(await Bun.file(place.home + "/received").text()).toBe(args.join("\n") + "\n");
-  expect((await snapshot(again,"literal")).history.entries.filter((entry) => entry.input.kind === "dispatch")).toHaveLength(1);
-  await cli(place,"cancel","literal");
-  expect(await again.host.alive("literal")).toMatchObject({ok:true,value:{isAlive:false}});
-  expect(await again.host.replayProgram({id:"literal"})).toMatchObject({phase:"closed"});
-}, LIMIT_MS);
-
+test(
+  "literal argv survives command admission, a daemon crash and a repeated launch",
+  async () => {
+    await using resources = new AsyncDisposableStack();
+    const session = await isolated(resources);
+    const { place, host } = session.daemon;
+    const executable = `${place.home}/echo.ts`;
+    await Bun.write(executable, '#!/bin/sh\nprintf "%s\\n" "$@" >> received\nexec cat\n');
+    expect(await Bun.spawn(["chmod", "700", executable]).exited).toBe(0);
+    const args = ["--root", "other", "--json", "--id", "not-a-run", "one ; two", ""];
+    await cli(place, "run", "--id", "literal", executable, ...args);
+    const before = await host.result({ seat: "literal" });
+    expect(before).toMatchObject({ ok: true, value: { state: "running" } });
+    const again = await session.restart();
+    await again.host.runProgram({ id: "literal", argv: [executable, ...args], cwd: place.home });
+    expect(await again.host.result({ seat: "literal" })).toEqual(before);
+    expect(await Bun.file(`${place.home}/received`).text()).toBe(`${args.join("\n")}\n`);
+    expect(
+      (await snapshot(again, "literal")).history.entries.filter((entry) => entry.input.kind === "dispatch"),
+    ).toHaveLength(1);
+    await cli(place, "cancel", "literal");
+    expect(await again.host.alive("literal")).toMatchObject({ ok: true, value: { isAlive: false } });
+    expect(await again.host.replayProgram({ id: "literal" })).toMatchObject({ phase: "closed" });
+  },
+  LIMIT_MS,
+);

@@ -20,18 +20,22 @@ async function gymModule(): Promise<AuthorModule> {
 }
 
 function checks(issuer: string): readonly Rule[] {
-  return [{
-    on: "Report",
-    issuer,
-    suite: "routes@1",
-    translate: { valid: "pass", broken: "fail" },
-    label: "review@1",
-    values: { pass: 1, fail: 0 },
-    credit: { via: "operation.decision", role: "editor", policy: "isolated@1" },
-  }];
+  return [
+    {
+      on: "Report",
+      issuer,
+      suite: "routes@1",
+      translate: { valid: "pass", broken: "fail" },
+      label: "review@1",
+      values: { pass: 1, fail: 0 },
+      credit: { via: "operation.decision", role: "editor", policy: "isolated@1" },
+    },
+  ];
 }
 
-async function reviewPrograms(home: string): Promise<{ production: ProgramPlan; wrapped: ProgramPlan; parent: ProgramPlan }> {
+async function reviewPrograms(
+  home: string,
+): Promise<{ production: ProgramPlan; wrapped: ProgramPlan; parent: ProgramPlan }> {
   const launch = (role: string): string =>
     JSON.stringify({
       cmd: [process.execPath, PEER, role, home],
@@ -129,7 +133,9 @@ export default program({
   );
   const wrapped = await buildProgram(campaign, undefined, { modules: [await gymModule()] });
   const outer = `${home}/delivery.ts`;
-  await Bun.write(outer, `
+  await Bun.write(
+    outer,
+    `
 import { cap, emit, on, port, program, stop } from "@seatd/program";
 import { author, writer, policy, Edited, Candidate, Finding, review, CI } from "./review.ts";
 
@@ -153,7 +159,8 @@ export default program({
     on({when:Superseded,stops:["failure"]},receipt=>stop("failure",receipt)),
   ],
 });
-`);
+`,
+  );
   const parent = await buildProgram(outer);
   return { production, wrapped, parent };
 }

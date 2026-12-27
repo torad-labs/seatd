@@ -62,11 +62,15 @@ function identifier(value: string): string {
   return value;
 }
 
-function distinct(items: readonly string[]): string[] {
-  if (!Array.isArray(items) || items.length === 0 || new Set(items).size !== items.length) {
+function distinct(identities: readonly string[]): string[] {
+  if (
+    !Array.isArray(identities) ||
+    identities.length === 0 ||
+    new Set(identities).size !== identities.length
+  ) {
     throw new Error("Expected distinct, nonempty native identities");
   }
-  return items.map(identifier);
+  return identities.map(identifier);
 }
 
 function nativeKey(sample: NativeSample): { key: string; manifest: string } {
@@ -109,24 +113,30 @@ class ConsumptionLedger {
     const uses = distinct(input.uses);
     const encoded = JSON.stringify(uses);
     const { db } = this;
-    return db.transaction(() => {
-      db.run("INSERT OR IGNORE INTO native_samples VALUES (?,?)", [key, manifest]);
-      db.run("INSERT OR IGNORE INTO sample_schedules VALUES (?,?,?,?)", [schedule, key, consumer, encoded]);
-      const match = db.query(
-        `SELECT 1 FROM sample_schedules JOIN native_samples USING(sample)
+    return db
+      .transaction(() => {
+        db.run("INSERT OR IGNORE INTO native_samples VALUES (?,?)", [key, manifest]);
+        db.run("INSERT OR IGNORE INTO sample_schedules VALUES (?,?,?,?)", [schedule, key, consumer, encoded]);
+        const match = db
+          .query(
+            `SELECT 1 FROM sample_schedules JOIN native_samples USING(sample)
          WHERE schedule=? AND manifest=? AND consumer=? AND uses=?`,
-      ).get(schedule, manifest, consumer, encoded);
-      if (!match) {
-        throw new Error("Changed native manifest or consumption schedule");
-      }
-      return uses.map((use) => {
-        const operation = Bun.CryptoHasher.hash("sha256", JSON.stringify([schedule, use]), "hex");
-        db.run("INSERT OR IGNORE INTO scheduled_uses(operation,schedule,use_id) VALUES (?,?,?)", [
-          operation, schedule, use,
-        ]);
-        return { use, operation };
-      });
-    }).immediate();
+          )
+          .get(schedule, manifest, consumer, encoded);
+        if (!match) {
+          throw new Error("Changed native manifest or consumption schedule");
+        }
+        return uses.map((use) => {
+          const operation = Bun.CryptoHasher.hash("sha256", JSON.stringify([schedule, use]), "hex");
+          db.run("INSERT OR IGNORE INTO scheduled_uses(operation,schedule,use_id) VALUES (?,?,?)", [
+            operation,
+            schedule,
+            use,
+          ]);
+          return { use, operation };
+        });
+      })
+      .immediate();
   }
 
   claim(operation: string, input: SampleDelivery): Consumption {
@@ -134,26 +144,35 @@ class ConsumptionLedger {
       throw new Error("Only authorized training deliveries are eligible for consumption");
     }
     const { key, manifest } = nativeKey(input.sample);
-    const delivery = JSON.stringify([identifier(input.snapshot), identifier(input.view), input.consumer, input.purpose]);
+    const delivery = JSON.stringify([
+      identifier(input.snapshot),
+      identifier(input.view),
+      input.consumer,
+      input.purpose,
+    ]);
     const { db } = this;
-    return db.transaction((): Consumption => {
-      const row = db.query<UseRow, [string, string, string, string]>(
-        `SELECT delivery,receipt FROM scheduled_uses JOIN sample_schedules USING(schedule)
+    return db
+      .transaction((): Consumption => {
+        const row = db
+          .query<UseRow, [string, string, string, string]>(
+            `SELECT delivery,receipt FROM scheduled_uses JOIN sample_schedules USING(schedule)
          JOIN native_samples USING(sample) WHERE operation=? AND sample=? AND manifest=? AND consumer=?`,
-      ).get(operation, key, manifest, input.consumer);
-      if (!row) {
-        throw new Error("Delivery does not match a scheduled use");
-      }
-      db.run("INSERT OR IGNORE INTO sample_deliveries VALUES (?,?)", [operation, delivery]);
-      if (row.receipt !== null) {
-        return { status: "confirmed", operation, receipt: row.receipt };
-      }
-      if (row.delivery !== null) {
-        return { status: "reconcile", operation };
-      }
-      db.run("UPDATE scheduled_uses SET delivery=? WHERE operation=?", [delivery, operation]);
-      return { status: "dispatch", operation };
-    }).immediate();
+          )
+          .get(operation, key, manifest, input.consumer);
+        if (!row) {
+          throw new Error("Delivery does not match a scheduled use");
+        }
+        db.run("INSERT OR IGNORE INTO sample_deliveries VALUES (?,?)", [operation, delivery]);
+        if (row.receipt !== null) {
+          return { status: "confirmed", operation, receipt: row.receipt };
+        }
+        if (row.delivery !== null) {
+          return { status: "reconcile", operation };
+        }
+        db.run("UPDATE scheduled_uses SET delivery=? WHERE operation=?", [delivery, operation]);
+        return { status: "dispatch", operation };
+      })
+      .immediate();
   }
 
   /** Accept only the original trainer's acknowledgement or its durable lookup result. */
@@ -177,9 +196,11 @@ class ConsumptionLedger {
     operation: string,
     lookup: (operation: string) => Promise<TrainerReceipt | undefined>,
   ): Promise<Consumption> {
-    const row = this.db.query<UseRow, [string]>(
-      "SELECT delivery,receipt FROM scheduled_uses WHERE operation=? AND delivery IS NOT NULL",
-    ).get(operation);
+    const row = this.db
+      .query<UseRow, [string]>(
+        "SELECT delivery,receipt FROM scheduled_uses WHERE operation=? AND delivery IS NOT NULL",
+      )
+      .get(operation);
     if (!row) {
       throw new Error("No pending trainer operation");
     }

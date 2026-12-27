@@ -141,7 +141,10 @@ function finishCleanup(before: Cut, result: "proven" | "failed"): Cut {
   if (!pendingDisposition) {
     return { ...cut, cleanup: result };
   }
-  return { ...cut, cleanup: result, disposition: result === "proven" ? pendingDisposition : "failure" };
+  if (result === "failed") {
+    return { ...cut, cleanup: result, disposition: "failure" };
+  }
+  return { ...cut, cleanup: result, disposition: pendingDisposition };
 }
 
 function handleDrainFinalizer(before: Cut, id: string): Cut {

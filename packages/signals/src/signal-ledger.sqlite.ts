@@ -1,5 +1,11 @@
 import type { Database } from "bun:sqlite";
-import { claimValue, evaluateProfile, invalidatesAward, memberKey, recordId } from "./signal-credit.policy.ts";
+import {
+  claimValue,
+  evaluateProfile,
+  invalidatesAward,
+  memberKey,
+  recordId,
+} from "./signal-credit.policy.ts";
 import {
   type AnnotationSlot,
   awardBasis,

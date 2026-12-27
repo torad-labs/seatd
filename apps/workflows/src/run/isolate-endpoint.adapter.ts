@@ -146,7 +146,10 @@ function resolveLaunchWorkspace(
   return { workspace: isolatedWorkspace };
 }
 
-function invocation(endpoint: Endpoint, request: Request): {
+function invocation(
+  endpoint: Endpoint,
+  request: Request,
+): {
   readonly argv: readonly string[];
   readonly env?: Readonly<Record<string, string>>;
   readonly stdin?: string;

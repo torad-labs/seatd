@@ -36,7 +36,9 @@ test(
       await Bun.write(source, dispatch(place.home));
       await invoke(place, "run", source, "hello", "--id", "match");
       const before = await daemon.host.programs.show({ id: "match" });
-      expect(before).toMatchObject({ cut: { phase: "closed", disposition: "success", values: { converted: "HELLO" } } });
+      expect(before).toMatchObject({
+        cut: { phase: "closed", disposition: "success", values: { converted: "HELLO" } },
+      });
       await invoke(place, "run", source, "bye", "--id", "miss");
       expect(await daemon.host.programs.show({ id: "miss" })).toMatchObject({
         cut: { phase: "closed", disposition: "failure" },

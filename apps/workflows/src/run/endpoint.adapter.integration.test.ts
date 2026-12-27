@@ -216,22 +216,28 @@ for (const stall of ["handshake", "release"]) {
   );
 }
 
-test("cancelling an opening endpoint stops waiting even if the daemon never finishes its handshake", async () => {
-  using directory = replayDirectory();
-  const spec = specification(directory.path);
-  publish(`${directory.path}/host.token`, HOST_TOKEN);
-  const stop = new AbortController();
-  const listener = Bun.listen<undefined>({
-    unix: `${directory.path}/seatd.sock`,
-    socket: {
-      data(): void {
-        stop.abort(new Error("Withdrawn during admission"));
+test(
+  "cancelling an opening endpoint stops waiting even if the daemon never finishes its handshake",
+  async () => {
+    using directory = replayDirectory();
+    const spec = specification(directory.path);
+    publish(`${directory.path}/host.token`, HOST_TOKEN);
+    const stop = new AbortController();
+    const listener = Bun.listen<undefined>({
+      unix: `${directory.path}/seatd.sock`,
+      socket: {
+        data(): void {
+          stop.abort(new Error("Withdrawn during admission"));
+        },
       },
-    },
-  });
-  try {
-    await expect(openEndpoint(directory.path, spec, stop.signal)).rejects.toThrow("Withdrawn during admission");
-  } finally {
-    listener.stop(true);
-  }
-}, STALLED_MS);
+    });
+    try {
+      await expect(openEndpoint(directory.path, spec, stop.signal)).rejects.toThrow(
+        "Withdrawn during admission",
+      );
+    } finally {
+      listener.stop(true);
+    }
+  },
+  STALLED_MS,
+);

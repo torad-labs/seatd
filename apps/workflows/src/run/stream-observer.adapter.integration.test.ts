@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
+import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { PROCESS_EVENTS_CAPABILITY } from "@seatd/protocol/process-events";
 import { cap } from "@seatd/workflow/capabilities";
-import { compileReactions } from "@seatd/workflow/reactions";
+import { compileReactions, type EvidencePort } from "@seatd/workflow/reactions";
 import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
@@ -23,27 +24,45 @@ const timeoutMs = 5000;
 const started = { kind: "started", pid: 2, parent: 1, at: 1, command: "worker", workDir: null };
 const exited = { kind: "exited", pid: 2, at: 2, signal: null, code: 0 };
 const windowSize = 8;
-const burstSize = windowSize + 1;
+const burstSize: number = windowSize + 1;
+
+type StreamEvent = typeof started | typeof exited;
+
+function eventDaemon(root: string, events: StreamEvent[], current: () => string): Disposable {
+  return standIn(root, [PROCESS_EVENTS_CAPABILITY], {
+    undefined: (args: JsonObject): JsonObject => {
+      const watch = current();
+      let offset = 0;
+      if (args.watch === watch && typeof args.after === "number") {
+        offset = args.after;
+      }
+      return {
+        ok: true,
+        result: { watch, next: events.length, there: 1, coverage: "complete", events: events.slice(offset) },
+      };
+    },
+  });
+}
 
 test("filtered pages advance raw positions without consuming evidence ports, even across a watch reset", async () => {
   using dir = replayDirectory();
   using db = new WorkflowStore(":memory:");
   const store = new Endpoints(db);
   const journal = reactions(db);
-  const requires = ["first", "gap", "last"].map((id) => ({ id, producer: capability.id, generation: 1, after: [] }));
+  const requires = ["first", "gap", "last"].map((id) => ({
+    id,
+    producer: capability.id,
+    generation: 1,
+    after: [],
+  }));
   const goal = { ...objective, requires };
-  journal.admit({ ...admission, objective: goal, plan: compileReactions("inspection", rules, { objective: goal }) }, 1);
+  journal.admit(
+    { ...admission, objective: goal, plan: compileReactions("inspection", rules, { objective: goal }) },
+    1,
+  );
   let watch = "first";
   const events = [started, exited];
-  using _daemon = standIn(dir.path, [PROCESS_EVENTS_CAPABILITY], {
-    undefined: (args) => ({
-      ok: true,
-      result: {
-        watch, next: events.length, there: 1, coverage: "complete",
-        events: events.slice(args.watch === watch && typeof args.after === "number" ? args.after : 0),
-      },
-    }),
-  });
+  using _daemon = eventDaemon(dir.path, events, () => watch);
   const limit = { deadline: Date.now() + timeoutMs, signal: new AbortController().signal };
   const options = { run, capability, store, limit, shouldAutoSaveCursor: false };
   const skipped = await pollDaemonStreamBatch(dir.path, { ...options, maxEvents: 1 });
@@ -67,41 +86,61 @@ test("filtered pages advance raw positions without consuming evidence ports, eve
   ]);
 });
 
+const gate: EvidencePort = { id: "prediction", producer: service.id, generation: 1, after: [] };
+const ports: EvidencePort[] = Array.from({ length: burstSize }, (_, index) => ({
+  id: `slot${index}`,
+  producer: capability.id,
+  generation: 1,
+  after: [gate.id],
+}));
+
+function admitBurst(journal: ReturnType<typeof reactions>): StreamEvent[] {
+  const goal = { ...objective, requires: [gate, ...ports] };
+  journal.admit(
+    { ...admission, objective: goal, plan: compileReactions("inspection", rules, { objective: goal }) },
+    1,
+  );
+  return [started, ...ports.map((_, index) => ({ ...exited, pid: index + 2 }))];
+}
+
+function pendingInference(
+  journal: ReturnType<typeof reactions>,
+  pool: ServicePool,
+): {
+  resolve(value: string): void;
+  ready: Promise<void>;
+} {
+  const inference = Promise.withResolvers<string>();
+  const ready = inference.promise.then((reference) => {
+    const fact = {
+      id: gate.id,
+      producer: gate.producer,
+      generation: gate.generation,
+      sequence: 1,
+      subject: admission.input,
+      version: admission.version,
+      isPositive: true,
+      reference,
+    };
+    journal.capture(run, { at: 2, input: { kind: "observe", fact } });
+    pool.release(service.id, run);
+  });
+  return { resolve: inference.resolve, ready };
+}
+
 test("slow inference bounds queued work and a mandatory burst resumes at the uncommitted suffix", async () => {
   using dir = replayDirectory();
   using db = new WorkflowStore(":memory:");
   const store = new Endpoints(db);
   const pool = new ServicePool(store);
   const journal = reactions(db);
-  const gate = { id: "prediction", producer: service.id, generation: 1, after: [] };
-  const ports = Array.from({ length: burstSize }, (_, index) => ({
-    id: `slot${index}`, producer: capability.id, generation: 1, after: [gate.id],
-  }));
-  const goal = { ...objective, requires: [gate, ...ports] };
-  journal.admit({ ...admission, objective: goal, plan: compileReactions("inspection", rules, { objective: goal }) }, 1);
-  const events = [started, ...ports.map((_, index) => ({ ...exited, pid: index + 2 }))];
-  using _daemon = standIn(dir.path, [PROCESS_EVENTS_CAPABILITY], {
-    undefined: ({ after }) => ({
-      ok: true,
-      result: {
-        watch: "burst", next: events.length, there: 1, coverage: "complete",
-        events: events.slice(typeof after === "number" ? after : 0),
-      },
-    }),
-  });
+  const events = admitBurst(journal);
+  using _daemon = eventDaemon(dir.path, events, () => "burst");
   const limit = { deadline: Date.now() + timeoutMs, signal: new AbortController().signal };
   const options = { run, capability, store, limit, shouldAutoSaveCursor: false };
   const capture = { journal, subject: admission.input, at: 2 };
   await pool.acquire(run, service, limit);
-  const inference = Promise.withResolvers<string>();
-  const ready = inference.promise.then((reference) => {
-    const fact = {
-      id: gate.id, producer: gate.producer, generation: gate.generation, sequence: 1,
-      subject: admission.input, version: admission.version, isPositive: true, reference,
-    };
-    journal.capture(run, { at: 2, input: { kind: "observe", fact } });
-    pool.release(service.id, run);
-  });
+  const inference = pendingInference(journal, pool);
   const cancel = new AbortController();
   const queued = pool.acquire("queued", service, { ...limit, signal: cancel.signal });
   await expect(pool.acquire("overflow", service, limit)).rejects.toThrow("queue (1) full");
@@ -116,7 +155,7 @@ test("slow inference bounds queued work and a mandatory burst resumes at the unc
   expect(pool.activeRuns(service.id)).toEqual([run]);
   const next = pool.acquire("next", service, limit);
   inference.resolve("decision");
-  await ready;
+  await inference.ready;
   await next;
   expect(pool.activeRuns(service.id)).toEqual(["next"]);
   pool.release(service.id, "next");
@@ -134,6 +173,9 @@ test("slow inference bounds queued work and a mandatory burst resumes at the unc
   expect(cut.phase).toBe("pending");
   expect(cut.frontier?.consumed.map(({ fact }) => fact.id)).toEqual([gate, ...ports].map(({ id }) => id));
   expect(journal.cursors(run).sources).toContainEqual({
-    producer: capability.id, generation: 1, received: burstSize, consumed: burstSize,
+    producer: capability.id,
+    generation: 1,
+    received: burstSize,
+    consumed: burstSize,
   });
 });

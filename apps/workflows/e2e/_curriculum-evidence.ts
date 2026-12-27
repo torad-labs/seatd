@@ -50,5 +50,3 @@ function manifest(name: string, tasks: readonly string[]): TrialsPlan["batch"]["
 }
 
 export { type Course, course, digest, manifest, type Strategy, VALID_LOSS };
-export type { Artifact, Report } from "../../../examples/programs/curriculum-examiner.ts";
-export { Examiner, grade } from "../../../examples/programs/curriculum-examiner.ts";

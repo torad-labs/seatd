@@ -52,7 +52,7 @@ function clientKey(row: Lifetime, client: ServiceCapability): string {
 }
 
 function serviceEndpointDigest(cap: ServiceCapability): string {
-  const mapped:string[]=[];
+  const mapped: string[] = [];
   if (cap.endpoint?.stdio) {
     mapped.push(JSON.stringify(cap.endpoint.stdio));
   }
@@ -261,7 +261,7 @@ async function openTerminalWithLease(
     {
       run: row.run,
       capId: cap.id,
-      ...(row.terminalSeat && { seat: row.terminalSeat }),
+      ...(row.terminalSeat !== undefined && row.terminalSeat !== "" && { seat: row.terminalSeat }),
       key: row.key,
       endpoint: endpointWithWorkspace(cap.endpoint, workspace.workspacePath),
       deadline,

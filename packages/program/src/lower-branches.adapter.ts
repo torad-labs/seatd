@@ -1,16 +1,7 @@
 import ts from "typescript";
-import type { HelperScope } from "./helper-scope.adapter.ts";
 import type { Expr } from "./expr.policy.ts";
-import {
-  type Environment,
-  expression,
-  fail,
-  fields,
-  literal,
-  properties,
-  type Role,
-  unwrap,
-} from "./lower-expression.adapter.ts";
+import type { Environment, HelperScope, Role } from "./helper-scope.adapter.ts";
+import { expression, fail, fields, literal, properties, unwrap } from "./lower-expression.adapter.ts";
 import { bind } from "./lower-helper.adapter.ts";
 import { intent, replyExpression } from "./lower-intent.adapter.ts";
 
@@ -78,10 +69,14 @@ function defineLocals(list: ts.VariableDeclarationList, env: Environment): void 
       fail(decl);
     }
     const reply = replyExpression(decl.initializer, env);
-    if (reply) {
-      if (!ts.isIdentifier(decl.name)) return fail(decl);
+    if (reply === undefined) {
+      bind(decl.name, expression(decl.initializer, env), env, { read: expression, fail });
+    } else {
+      if (!ts.isIdentifier(decl.name)) {
+        fail(decl);
+      }
       env.replies.set(decl.name.text, reply);
-    } else bind(decl.name, expression(decl.initializer, env), env, { read: expression, fail });
+    }
   }
 }
 function conditional(
@@ -141,7 +136,10 @@ function environment(
     if (param.initializer || param.dotDotDotToken) {
       return fail(param);
     }
-    return ts.isIdentifier(param.name) ? param.name.text : "";
+    if (ts.isIdentifier(param.name)) {
+      return param.name.text;
+    }
+    return "";
   });
   const reads = signature.get("reads");
   if (reads && !ts.isArrayLiteralExpression(reads)) {
@@ -167,22 +165,55 @@ function environment(
     state,
   };
 }
-function lower(fn: ts.ArrowFunction, options: Options): string {
-  const env = environment(fn, options);
+function bindState(param: ts.ParameterDeclaration, env: Environment): void {
+  if (env.role === "on" || !ts.isObjectBindingPattern(param.name)) {
+    fail(param, "read context through ctx.state");
+  }
+  for (const element of param.name.elements) {
+    const key = element.propertyName ?? element.name;
+    if (!ts.isIdentifier(key) || element.initializer || element.dotDotDotToken) {
+      fail(element);
+    }
+    bind(element.name, { op: "state", path: [key.text] }, env, { read: expression, fail });
+  }
+}
+function bindParameters(fn: ts.ArrowFunction, env: Environment): void {
+  const eventIndex = Number(env.role === "reduce");
   for (const [index, param] of fn.parameters.entries()) {
-    if (ts.isIdentifier(param.name)) continue;
-    if (index === (options.role === "reduce" ? 1 : 0)) {
-      bind(param.name, { op: "event", path: [] }, env, { read: expression, fail });
-    } else {
-      if (options.role === "on" || !ts.isObjectBindingPattern(param.name))
-        return fail(param, "read context through ctx.state");
-      for (const item of param.name.elements) {
-        const key = item.propertyName ?? item.name;
-        if (!ts.isIdentifier(key) || item.initializer || item.dotDotDotToken) return fail(item);
-        bind(item.name, { op: "state", path: [key.text] }, env, { read: expression, fail });
+    if (!ts.isIdentifier(param.name)) {
+      if (index === eventIndex) {
+        bind(param.name, { op: "event", path: [] }, env, { read: expression, fail });
+      } else {
+        bindState(param, env);
       }
     }
   }
+}
+function reduction(rows: Branch[]): string {
+  const results = rows.map((row) => {
+    const patch: Record<string, Expr> = JSON.parse(row.value);
+    return { guard: row.guard, patch };
+  });
+  const keys = new Set(results.flatMap((result) => Object.keys(result.patch)));
+  const compute: Record<string, Expr> = {};
+  for (const key of keys) {
+    const current: Expr = { op: "state", path: [key] };
+    let value: Expr = current;
+    for (const result of results.toReversed()) {
+      const next = result.patch[key] ?? current;
+      if (result.guard) {
+        value = { op: "if", cond: result.guard, whenTrue: next, whenFalse: value };
+      } else {
+        value = next;
+      }
+    }
+    compute[key] = value;
+  }
+  return `{},{compute:${JSON.stringify(compute)}}`;
+}
+function lower(fn: ts.ArrowFunction, options: Options): string {
+  const env = environment(fn, options);
+  bindParameters(fn, env);
   let rows: Branch[];
   if (ts.isBlock(fn.body)) {
     rows = block(fn.body.statements, env, { at: fn });
@@ -194,23 +225,10 @@ function lower(fn: ts.ArrowFunction, options: Options): string {
     return fail(fn);
   }
   if (options.role === "reduce") {
-    if (rows.length === 1) return `{},{compute:${first.value}}`;
-    const results = rows.map((row) => ({
-      guard: row.guard,
-      patch: JSON.parse(row.value) as Record<string, Expr>,
-    }));
-    const fields = new Set(results.flatMap((result) => Object.keys(result.patch)));
-    const compute: Record<string, Expr> = {};
-    for (const key of fields) {
-      const current: Expr = { op: "state", path: [key] };
-      let value: Expr = current;
-      for (const result of results.toReversed()) {
-        const next = result.patch[key] ?? current;
-        value = result.guard ? { op: "if", cond: result.guard, whenTrue: next, whenFalse: value } : next;
-      }
-      compute[key] = value;
+    if (rows.length === 1) {
+      return `{},{compute:${first.value}}`;
     }
-    return "{},{compute:" + JSON.stringify(compute) + "}";
+    return reduction(rows);
   }
   const isController = options.role === "on";
   if (isController && rows.length === 1) {

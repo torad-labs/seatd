@@ -22,28 +22,33 @@ function registerPorts(
   }
 }
 
-function vocabulary(spec: Contract, extraSchemas?: SchemaRegistry): Map<string, Shape> {
-  const { scope, effects, proof, limit, emits, awakeables } = spec;
-  name(scope);
+function declaredProofs(spec: Contract): Set<string> {
+  const { proof } = spec;
   name(proof);
   const { proofAlternatives = [] } = spec;
-  if (!Array.isArray(proofAlternatives) || proofAlternatives.length >= maximum)
+  if (!Array.isArray(proofAlternatives) || proofAlternatives.length >= maximum) {
     throw new Error("Expected bounded proof alternatives");
+  }
   const proofs = new Set([proof]);
   for (const event of proofAlternatives) {
     name(event);
-    if (proofs.has(event)) throw new Error(event + ": duplicate proof");
+    if (proofs.has(event)) {
+      throw new Error(`${event}: duplicate proof`);
+    }
     proofs.add(event);
   }
-  record(effects);
-  if (spec.members !== undefined) worklist(spec.members);
+  return proofs;
+}
+
+function validateReceipts(spec: Contract): void {
+  const { effects } = spec;
   if (spec.requiredReceipts !== undefined) {
     if (
-      !Array.isArray(spec.requiredReceipts) ||
-      !spec.requiredReceipts.length ||
+      !(Array.isArray(spec.requiredReceipts) && spec.requiredReceipts.length > 0) ||
       spec.requiredReceipts.length > maximum
-    )
+    ) {
       throw new Error("Expected bounded required receipts");
+    }
     const seen = new Set<string>();
     for (const receipt of spec.requiredReceipts) {
       record(receipt);
@@ -55,11 +60,23 @@ function vocabulary(spec: Contract, extraSchemas?: SchemaRegistry): Map<string, 
         Object.keys(receipt).length !== 2 ||
         seen.has(key) ||
         !Object.hasOwn(effects[action]?.outcomes ?? {}, outcome)
-      )
-        throw new Error(action + ": duplicate or undeclared mandatory receipt " + outcome);
+      ) {
+        throw new Error(`${action}: duplicate or undeclared mandatory receipt ${outcome}`);
+      }
       seen.add(key);
     }
   }
+}
+
+function vocabulary(spec: Contract, extraSchemas?: SchemaRegistry): Map<string, Shape> {
+  const { scope, effects, limit, emits, awakeables } = spec;
+  name(scope);
+  const proofs = declaredProofs(spec);
+  record(effects);
+  if (spec.members !== undefined) {
+    worklist(spec.members);
+  }
+  validateReceipts(spec);
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > maximum) {
     throw new Error("Expected finite request budget");
   }

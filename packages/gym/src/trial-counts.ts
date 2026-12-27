@@ -4,14 +4,13 @@ import { type Attempt, type AttemptReceipt, settleTrials, validReceipt } from ".
 type RawReceipt = Pick<AttemptReceipt, "id" | "subject" | "attempt"> & Partial<AttemptReceipt>;
 type Exclusion = "invalid" | "fenced" | "missing-grade" | "invalid-receipt" | "skipped" | "unallocated";
 
-interface TrialCounts {
+interface TrialCounts extends Readonly<Record<"flat", boolean>> {
   readonly expected: number;
   readonly physical: number;
   readonly replacements: number;
   readonly graded: number;
   readonly correct: number;
   readonly wrong: number;
-  readonly flat: boolean;
   readonly invalid: number;
   readonly unresolved: number;
   readonly skipped: number;
@@ -23,7 +22,12 @@ function indexRows(admitted: readonly Attempt[], receipts: readonly RawReceipt[]
   const rows = new Map<string, RawReceipt>();
   for (const row of receipts) {
     const entry = ledger.get(row.attempt);
-    if (entry === undefined || entry.id !== row.id || entry.subject !== row.subject || rows.has(row.attempt)) {
+    if (
+      entry === undefined ||
+      entry.id !== row.id ||
+      entry.subject !== row.subject ||
+      rows.has(row.attempt)
+    ) {
       throw new Error("Duplicate or foreign trial receipt");
     }
     rows.set(row.attempt, row);
@@ -38,7 +42,10 @@ function grade(head: Attempt, row: RawReceipt | undefined): number | Exclusion {
   if (row?.reward === undefined) {
     return "missing-grade";
   }
-  return validReceipt(head, row) ? row.reward : "invalid-receipt";
+  if (!validReceipt(head, row)) {
+    return "invalid-receipt";
+  }
+  return row.reward;
 }
 
 /** Count current heads before selection. Only verified binary grades imply correct or wrong. */
@@ -59,11 +66,12 @@ function trialCounts(
   let invalid = 0;
   for (const [index, slot] of slots.entries()) {
     const head = heads.get(slot.id);
-    if (!head) {
-      exclusions.set(slot.id, index >= boundary ? "skipped" : "unallocated");
-      continue;
+    let result: number | Exclusion = "unallocated";
+    if (head !== undefined) {
+      result = grade(head, rows.get(head.attempt));
+    } else if (index >= boundary) {
+      result = "skipped";
     }
-    const result = grade(head, rows.get(head.attempt));
     if (typeof result === "number") {
       rewards.push(result);
     } else {

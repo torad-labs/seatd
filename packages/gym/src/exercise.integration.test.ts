@@ -171,11 +171,16 @@ test("a post-injection reset that already satisfies the task never hands control
     cmd: ["environment"],
     actions: {
       reset: { input: input.schema, outcomes: { ready: { ...observation, goalAlreadyMet: "boolean" } } },
-      apply: { input: observation, outcomes: { observed: { ...observation, ...result.schema, terminal: "boolean" } } },
+      apply: {
+        input: observation,
+        outcomes: { observed: { ...observation, ...result.schema, terminal: "boolean" } },
+      },
     },
   });
   const live = authored<ReturnType<typeof episode>>("episode", "sample", {
-    world, labels, limits: { turns: 2, duration: "1m" },
+    world,
+    labels,
+    limits: { turns: 2, duration: "1m" },
   });
   const ready = live.rules.find((rule) => "intent" in rule && rule.when === "ready");
   if (!(ready && "intent" in ready && ready.intent.kind === "match")) {
@@ -186,7 +191,11 @@ test("a post-injection reset that already satisfies the task never hands control
     throw new Error("Missing baseline guard");
   }
   const event = { epoch: "current", observationVersion: "after-injection" };
-  expect(evalExpr(refusal.guard, { state: live.initial, event: { ...event, goalAlreadyMet: true } })).toBe(true);
-  expect(evalExpr(refusal.guard, { state: live.initial, event: { ...event, goalAlreadyMet: false } })).toBe(false);
+  expect(evalExpr(refusal.guard, { state: live.initial, event: { ...event, goalAlreadyMet: true } })).toBe(
+    true,
+  );
+  expect(evalExpr(refusal.guard, { state: live.initial, event: { ...event, goalAlreadyMet: false } })).toBe(
+    false,
+  );
   expect(refusal.intent).toMatchObject({ kind: "emit", port: live.incomplete.name });
 });

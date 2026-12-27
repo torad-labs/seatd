@@ -1,13 +1,8 @@
+import type { StdioMapping } from "./capability-data.types.ts";
 import { isToken, MAX_ARRAY, MAX_KEYS } from "./expr.policy.ts";
 import type { CheckObjective, Endpoint } from "./program-data.types.ts";
 import { isRecord } from "./schema.policy.ts";
 import type { Shape } from "./schema-v2.policy.ts";
-
-interface StdioMapping {
-  readonly stdin?: "json" | "none" | { readonly field: string };
-  readonly argv?: readonly string[];
-  readonly env?: Readonly<Record<string, string>>;
-}
 
 type Operations = Readonly<Record<string, { readonly input: Shape; readonly stdio?: StdioMapping }>>;
 
@@ -39,27 +34,32 @@ function mapping(value: unknown, input?: Shape): StdioMapping {
   if (env !== undefined && (!isRecord(env) || Object.keys(env).length > MAX_KEYS)) {
     throw new Error("Expected environment variable to input field mappings");
   }
-  if (stdin === undefined && !argv?.length && !Object.keys(env ?? {}).length) {
+  if (stdin === undefined && (argv?.length ?? 0) === 0 && Object.keys(env ?? {}).length === 0) {
     throw new Error("Empty stdio mapping");
   }
   return {
     ...(stdin !== undefined && { stdin: stdinOf(stdin, input) }),
     ...(argv && { argv: Array.from(argv, (key: unknown) => field(key, input)) }),
-    ...(env && { env: Object.fromEntries(Object.entries(env).map(([name, key]) => [name, field(key, input)])) }),
+    ...(env && {
+      env: Object.fromEntries(Object.entries(env).map(([name, key]) => [name, field(key, input)])),
+    }),
   };
 }
 
-function stdioFor(operations: Operations, native: boolean): Pick<Endpoint, "stdio"> {
+function stdioFor(operations: Operations, isNative: boolean): Pick<Endpoint, "stdio"> {
   const stdio: Record<string, StdioMapping> = {};
   for (const [name, operation] of Object.entries(operations)) {
     if (operation.stdio !== undefined) {
-      if (!native) {
+      if (!isNative) {
         throw new Error("Only native stdio actions accept input mappings");
       }
       stdio[name] = mapping(operation.stdio, operation.input);
     }
   }
-  return Object.keys(stdio).length > 0 ? { stdio } : {};
+  if (Object.keys(stdio).length === 0) {
+    return {};
+  }
+  return { stdio };
 }
 
 function pinStdio(endpoint: Endpoint): Pick<Endpoint, "stdio"> {
@@ -67,16 +67,23 @@ function pinStdio(endpoint: Endpoint): Pick<Endpoint, "stdio"> {
   if (stdio === undefined) {
     return {};
   }
-  if (template.io !== "stdio" || template.adapter !== "stdio" || !isRecord(stdio) || !Object.keys(stdio).length) {
+  if (
+    template.io !== "stdio" ||
+    template.adapter !== "stdio" ||
+    !isRecord(stdio) ||
+    Object.keys(stdio).length === 0
+  ) {
     throw new Error("Expected a native stdio action mapping");
   }
   return {
-    stdio: Object.fromEntries(Object.entries(stdio).map(([name, value]) => {
-      if (!isToken(name) || !actions.includes(name)) {
-        throw new Error(`Unknown mapped action: ${name}`);
-      }
-      return [name, mapping(value)];
-    })),
+    stdio: Object.fromEntries(
+      Object.entries(stdio).map(([name, value]) => {
+        if (!(isToken(name) && actions.includes(name))) {
+          throw new Error(`Unknown mapped action: ${name}`);
+        }
+        return [name, mapping(value)];
+      }),
+    ),
   };
 }
 
@@ -85,14 +92,13 @@ function checkStdio(objective: CheckObjective): void {
   const effects = objective.contract?.effects ?? {};
   function check(endpoint: Endpoint, names: readonly string[], prefix: string): void {
     for (const [name, raw] of Object.entries(endpoint.stdio ?? {})) {
-      if (!names.includes(name)) {
-        continue;
+      if (names.includes(name)) {
+        const effect = effects[`${prefix}${name}`] ?? effects[name];
+        if (!effect) {
+          throw new Error(`Missing input contract for mapped action ${prefix}${name}`);
+        }
+        mapping(raw, effect.input);
       }
-      const effect = effects[prefix + name] ?? effects[name];
-      if (!effect) {
-        throw new Error(`Missing input contract for mapped action ${prefix}${name}`);
-      }
-      mapping(raw, effect.input);
     }
   }
   if (objective.endpoint) {
@@ -100,9 +106,14 @@ function checkStdio(objective: CheckObjective): void {
   }
   for (const cap of objective.caps ?? []) {
     if (cap.kind !== "daemon-stream" && cap.endpoint) {
-      check(cap.endpoint, cap.kind === "service" ? cap.actions : cap.endpoint.actions, cap.id + ".");
+      let { actions } = cap.endpoint;
+      if (cap.kind === "service") {
+        ({ actions } = cap);
+      }
+      check(cap.endpoint, actions, `${cap.id}.`);
     }
   }
 }
 
-export { checkStdio, pinStdio, type StdioMapping, stdioFor };
+export type { StdioMapping } from "./capability-data.types.ts";
+export { checkStdio, pinStdio, stdioFor };

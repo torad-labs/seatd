@@ -40,7 +40,7 @@ async function runNested(root: string): Promise<void> {
   }
 }
 
-const [, , outerRoot, nestedRoot] = process.argv;
+const [, , outerRoot, nestedRoot]: string[] = process.argv;
 if (outerRoot === undefined || nestedRoot === undefined) {
   throw new Error("missing holder roots");
 }

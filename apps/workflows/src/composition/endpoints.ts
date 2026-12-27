@@ -1,33 +1,29 @@
-import { launchTerminal } from "./command-launch.ts";
 import { Endpoints, type Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
-import { drainClusterFinalizers, fenceSupersededEpoch } from "../run/cluster-lifecycle.service.ts";
-import { clusterChecker, openClusterCapabilities } from "../run/cluster-runtime.service.ts";
-import type { Live } from "../run/endpoint.adapter.ts";
 import { recoverLeases } from "../run/lease-recovery.adapter.ts";
 import { replay } from "../run/reactions.policy.ts";
-import { progress } from "../run/reactions.service.ts";
 import { ServicePool } from "../run/service-pool.service.ts";
 import { outcome, showEndpoint } from "./causal-inspection.ts";
+import { driveCluster } from "./cluster-drive.ts";
+import { launchTerminal } from "./command-launch.ts";
 import { admit } from "./endpoint-admission.ts";
 import type { ContinueRun, Controller, Host } from "./endpoint-host.types.ts";
 import {
   applyRunInput,
-  clusterContext,
   currentRow,
   isMultiCap,
-  resetWorkspace,
   type SettlementContext,
   scheduleDeadline,
   settleRun,
   startLeaseRenewals,
-  waitClusterFrontier,
 } from "./endpoint-settlement.ts";
-import { driveSingle, guardedJournal } from "./endpoint-single.ts";
+import { driveSingle } from "./endpoint-single.ts";
 import type { Command } from "./programs.ts";
+import { resetWorkspace } from "./workspace-reset.ts";
 
 interface Context extends SettlementContext {
+  wake(id: string): void;
   continuation: Promise<ContinueRun>;
   openings: Map<string, PromiseWithResolvers<void>>;
   store: WorkflowStore;
@@ -43,69 +39,6 @@ function isRecoverablePause(ctx: Context, id: string): boolean {
 
 function hasManagedCapabilities(plan: Command["plan"]): boolean {
   return plan?.endpoint !== undefined || (plan?.caps !== undefined && plan.caps.length > 0);
-}
-
-async function advanceCluster(
-  ctx: Context,
-  row: Lifetime,
-  primary: Live,
-  signal: AbortSignal,
-): Promise<void> {
-  signal.throwIfAborted();
-  const { run } = row;
-  ctx.host.changed(run);
-  const { cut } = ctx.journal.read(run);
-  const clusterCtx = clusterContext(ctx, signal);
-  const fenced = fenceSupersededEpoch(ctx.rows.broker, row, cut);
-  let activeRow = row;
-  if (fenced.epoch !== (row.activeEpoch ?? 1)) {
-    activeRow = { ...row, activeEpoch: fenced.epoch, ...(fenced.capLives && { capLives: fenced.capLives }) };
-    ctx.rows.save(activeRow);
-  }
-  if (cut.phase !== "closed" && (cut.finalizers ?? []).some((entry) => entry.status === "draining")) {
-    await drainClusterFinalizers(clusterCtx, activeRow, {
-      journal: guardedJournal(ctx.journal, signal),
-      primary,
-    });
-  }
-  if (cut.phase === "closed" || cut.phase === "choosing") {
-    return;
-  }
-  if (cut.phase === "waiting") {
-    if (await waitClusterFrontier(ctx, activeRow, { signal, wake: (id: string) => wake(ctx, id) })) {
-      return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
-    }
-    return;
-  }
-  if (cut.request?.attachment && (cut.phase === "committed" || cut.phase === "sent")) {
-    const continuation = await ctx.continuation;
-    signal.throwIfAborted();
-    await continuation(cut.request);
-    if (ctx.journal.read(run).cut.phase === "sent") {
-      return;
-    }
-    return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
-  }
-  const checker = clusterChecker(clusterCtx, activeRow, primary, { deadlineOverride: cut.deadline });
-  await progress(guardedJournal(ctx.journal, signal), run, { checker, now: Date.now });
-  return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
-}
-
-async function driveCluster(ctx: Context, row: Lifetime, signal: AbortSignal): Promise<void> {
-  if (row.cancelled) {
-    return;
-  }
-  if (row.live && row.capLives !== undefined) {
-    return advanceCluster(ctx, row, row.live, signal);
-  }
-  if (Date.now() >= row.started + row.plan.objective.timeoutMs) {
-    return;
-  }
-  const bound = await openClusterCapabilities(clusterContext(ctx, signal), row);
-  signal.throwIfAborted();
-  const updated = ctx.rows.bindCluster(row, bound, ctx.journal);
-  ctx.openings.get(row.run)?.resolve();
-  return advanceCluster(ctx, updated, bound.primary, signal);
 }
 
 async function finishLifetime(ctx: Context, row: Lifetime, deadline: number): Promise<void> {
@@ -146,6 +79,38 @@ function recordFailure(
   }
 }
 
+function startRenewal(ctx: Context, id: string): void {
+  if (!ctx.renewals.has(id)) {
+    ctx.renewals.set(
+      id,
+      startLeaseRenewals(ctx, id, ctx.host.signal, () => {
+        const active = ctx.active.get(id);
+        if (active) {
+          active.stop.abort();
+        } else {
+          wake(ctx, id);
+        }
+      }),
+    );
+  }
+}
+
+async function resumeCluster(
+  ctx: Context,
+  row: Lifetime,
+  { isBackground, signal, deadline }: { isBackground: boolean; signal: AbortSignal; deadline: number },
+): Promise<void> {
+  const id = row.run;
+  let bound = row;
+  if (isBackground && row.leaseBindings && row.live && !row.cancelled) {
+    const recovered = await recoverLeases(row, { root: ctx.root, limit: { signal, deadline } });
+    signal.throwIfAborted();
+    bound = { ...currentRow(ctx, id), leaseBindings: recovered.leaseBindings ?? {} };
+    ctx.rows.save(bound);
+  }
+  await driveCluster(ctx, bound, signal);
+}
+
 async function processLifetime(
   ctx: Context,
   row: Lifetime,
@@ -159,16 +124,7 @@ async function processLifetime(
     deadline = Date.now() + plan.objective.timeoutMs;
   }
   scheduleDeadline(ctx, id, due, (runId) => wake(ctx, runId));
-  if (!ctx.renewals.has(id)) {
-    ctx.renewals.set(id, startLeaseRenewals(ctx, id, ctx.host.signal, () => {
-      const active = ctx.active.get(id);
-      if (active) {
-        active.stop.abort();
-      } else {
-        wake(ctx, id);
-      }
-    }));
-  }
+  startRenewal(ctx, id);
   const singleCtx = {
     ...ctx,
     scheduleWake(runId: string, when: number): void {
@@ -179,14 +135,7 @@ async function processLifetime(
     if (row.fault !== undefined || (row.live && ctx.journal.read(id).cut.phase === "closed")) {
       // The finally block owns retirement even after a restart.
     } else if (isMultiCap(row)) {
-      let bound = row;
-      if (isBackground && row.leaseBindings && row.live && !row.cancelled) {
-        const recovered = await recoverLeases(row, { root: ctx.root, limit: { signal, deadline } });
-        signal.throwIfAborted();
-        bound = { ...currentRow(ctx, id), leaseBindings: recovered.leaseBindings ?? {} };
-        ctx.rows.save(bound);
-      }
-      await driveCluster(ctx, bound, signal);
+      await resumeCluster(ctx, row, { isBackground, signal, deadline });
     } else if (plan.endpoint) {
       await driveSingle(singleCtx, { run: id, key, endpoint: plan.endpoint, deadline }, { row, signal });
     } else {
@@ -269,9 +218,9 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
   if (!row) {
     throw new Error("Unknown endpoint");
   }
-  if (action === "run" && row.terminalSeat) {
+  if (action === "run" && row.terminalSeat !== undefined) {
     const commandRow = row;
-    return launchTerminal(ctx, row, () => resume(ctx, commandRow));
+    return launchTerminal(ctx, row, { resume: () => resume(ctx, commandRow) });
   }
   if (action === "show") {
     return Promise.resolve(showEndpoint(ctx, row));
@@ -290,6 +239,7 @@ function endpoints(store: WorkflowStore, root: string, host: Host): Controller {
   const rows = new Endpoints(store);
   const binding = Promise.withResolvers<ContinueRun>();
   const ctx: Context = {
+    wake: (id: string) => wake(ctx, id),
     continuation: binding.promise,
     openings: new Map(),
     store,

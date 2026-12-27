@@ -59,15 +59,15 @@ interface Report {
   current: string;
   tree: string;
   suite: string;
-  complete: boolean;
-  passed: boolean;
+  isComplete: boolean;
+  hasPassed: boolean;
   split: string;
   code: string;
   proposed: string;
   applied: string;
-  baselineClean: boolean;
-  completeContributors: boolean;
-  unassisted: boolean;
+  isBaselineClean: boolean;
+  hasCompleteContributors: boolean;
+  isUnassisted: boolean;
   servedCheckpoint: string;
 }
 
@@ -76,7 +76,7 @@ async function inspect(repo: string, subject: string, scenario: string): Promise
   if (subject !== current) {
     throw new Error("Request was not bound to the edited tree");
   }
-  const base = git(repo, "rev-parse", "HEAD^1^{tree}");
+  const base = git(repo, "rev-parse", "HEAD^^{tree}");
   const baseline = read(repo, base);
   const baselineClean = baseline["/account"] === "/profile" && baseline["/help"] === "/support";
   let tree = current;
@@ -88,7 +88,11 @@ async function inspect(repo: string, subject: string, scenario: string): Promise
   let suite = "routes@1";
   if (scenario.endsWith("-other-suite")) {
     suite = "syntax@1";
-    checks.splice(0, checks.length, Object.keys(routes).every((key) => key.startsWith("/")));
+    checks.splice(
+      0,
+      checks.length,
+      Object.keys(routes).every((key) => key.startsWith("/")),
+    );
   }
   if (scenario.endsWith("-partial")) {
     checks.pop();
@@ -108,23 +112,37 @@ async function inspect(repo: string, subject: string, scenario: string): Promise
     code = "valid";
   }
   return {
-    subject, current, tree, suite, complete, passed, split, code, proposed, applied,
-    baselineClean, completeContributors, unassisted, servedCheckpoint: "draft-v1",
+    subject,
+    current,
+    tree,
+    suite,
+    isComplete: complete,
+    hasPassed: passed,
+    split,
+    code,
+    proposed,
+    applied,
+    isBaselineClean: baselineClean,
+    hasCompleteContributors: completeContributors,
+    isUnassisted: unassisted,
+    servedCheckpoint: "draft-v1",
   };
 }
 
 // The independent suite inspects both revisions and the complete diff, including
 // the billing route which is not one of the developer checks.
 function independentlyValid(repo: string, subject: string): boolean {
-  const parent = git(repo, "rev-parse", "HEAD^1^{tree}");
+  const parent = git(repo, "rev-parse", "HEAD^^{tree}");
   const original = read(repo, parent);
   const actual = read(repo, subject);
-  return head(repo) === subject &&
+  return (
+    head(repo) === subject &&
     git(repo, "diff", "--name-only", parent, subject) === FILENAME &&
     git(repo, "status", "--porcelain") === "" &&
     original["/billing"] === "/invoices" &&
     original["/account"] === "/profile" &&
-    Bun.deepEquals(actual, { ...original, "/account": "/settings" });
+    Bun.deepEquals(actual, { ...original, "/account": "/settings" })
+  );
 }
 
 export { git, head, independentlyValid, inspect, prepare, type Report, update };

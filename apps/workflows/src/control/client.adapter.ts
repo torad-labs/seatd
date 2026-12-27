@@ -106,6 +106,62 @@ function selectSlot(words: string[], spec: string | undefined): void {
   }
 }
 
+async function sendCommand(
+  words: string[],
+  command: string[],
+  options: Route,
+  build: { modules: string | undefined; map: string | undefined },
+): Promise<unknown> {
+  const { path, id, role, output, programRoot, spec, slotId } = options;
+  const { modules, map } = build;
+  const [action] = words;
+  if (
+    action !== "run" ||
+    words.length !== 1 ||
+    command[0] === undefined ||
+    command[0].length === 0 ||
+    [role, output, programRoot, spec, slotId, modules, map].some((value) => value !== undefined)
+  ) {
+    throw new Error("Use run [--id ID] -- COMMAND [ARG ...]");
+  }
+  const root = await rootOf(path);
+  const proof = await credential(root);
+  const response = await exchange(`${root}/seatd.sock`, {
+    ...proof,
+    action,
+    id: id ?? crypto.randomUUID(),
+    argv: command,
+    cwd: process.cwd(),
+  });
+  if (!isJsonObjectValue(response) || response.ok !== true) {
+    if (isJsonObjectValue(response) && typeof response.message === "string") {
+      throw new Error(response.message);
+    }
+    throw new Error("Invalid program response");
+  }
+  return response.reply;
+}
+
+function needsProgram(words: string[], options: Route): boolean {
+  const [action = ""] = words;
+  return (
+    options.slotId !== undefined ||
+    options.programRoot !== undefined ||
+    options.spec !== undefined ||
+    served(words) ||
+    ["check", "test", "replay"].includes(action)
+  );
+}
+
+function launchObjective(args: string[]): string | undefined {
+  const legacy = flag(args, "--spec");
+  const independent = flag(args, "--objective");
+  if (legacy !== undefined && independent !== undefined) {
+    throw new Error("Supply only one launch objective");
+  }
+  return independent ?? legacy;
+}
+
 async function client(argv: readonly string[]): Promise<unknown> {
   const args = [...argv];
   const separator = args.indexOf("--");
@@ -118,12 +174,7 @@ async function client(argv: readonly string[]): Promise<unknown> {
   const id = flag(args, "--id");
   const output = flag(args, "-o");
   const programRoot = flag(args, "--program-root");
-  const legacy = flag(args, "--spec");
-  const independent = flag(args, "--objective");
-  if (legacy !== undefined && independent !== undefined) {
-    throw new Error("Supply only one launch objective");
-  }
-  const spec = independent ?? legacy;
+  const spec = launchObjective(args);
   const slotId = flag(args, "--slot");
   const modules = flag(args, "--modules");
   const map = flag(args, "--map");
@@ -135,23 +186,9 @@ async function client(argv: readonly string[]): Promise<unknown> {
   if (words.some((word) => word.startsWith("--"))) {
     throw new Error("unrecognized workflow option");
   }
+  const route = { role, path, programRoot, spec, id, output, slotId };
   if (command !== undefined) {
-    if (action !== "run" || words.length !== 1 || !command[0] ||
-        [role, output, programRoot, spec, slotId, modules, map].some((value) => value !== undefined)) {
-      throw new Error("Use run [--id ID] -- COMMAND [ARG ...]");
-    }
-    const root = await rootOf(path);
-    const proof = await credential(root);
-    const response = await exchange(`${root}/seatd.sock`, {
-      ...proof, action, id: id ?? crypto.randomUUID(), argv: command, cwd: process.cwd(),
-    });
-    if (!isJsonObjectValue(response) || response.ok !== true) {
-      if (isJsonObjectValue(response) && typeof response.message === "string") {
-        throw new Error(response.message);
-      }
-      throw new Error("Invalid program response");
-    }
-    return response.reply;
+    return await sendCommand(words, command, route, { modules, map });
   }
   if (action === "build") {
     if (role !== undefined || slotId !== undefined || words.length !== 2) {
@@ -165,16 +202,8 @@ async function client(argv: readonly string[]): Promise<unknown> {
   if (slotId !== undefined) {
     selectSlot(words, spec);
   }
-  if (
-    slotId !== undefined ||
-    programRoot !== undefined ||
-    spec !== undefined ||
-    served(words) ||
-    action === "check" ||
-    action === "test" ||
-    action === "replay"
-  ) {
-    return await routeProgram(words, { role, path, programRoot, spec, id, output, slotId });
+  if (needsProgram(words, route)) {
+    return await routeProgram(words, route);
   }
   return await remote(words, { id, output, path, role });
 }

@@ -210,7 +210,7 @@ interface DaemonRoot extends AsyncDisposable {
 interface DaemonRootParts extends ContainmentParts {
   programs?(root: string): {
     wrap(wire: Bun.SocketHandler<undefined>): Bun.SocketHandler<undefined>;
-    prepare(): Promise<Disposable & { start(): Disposable }>;
+    prepare(socketPath: string): Promise<Disposable & { start(): Disposable }>;
   };
   readonly host: RootHost;
   readonly processObserver?: ProcessObserver | undefined;

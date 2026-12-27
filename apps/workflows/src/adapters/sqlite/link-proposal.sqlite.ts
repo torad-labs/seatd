@@ -7,13 +7,16 @@ import type { Broker } from "./broker.sqlite.ts";
 
 function brokerSource(broker: Broker, request: Request, artifactId: string): JsonValue {
   const producer = request.attachment?.producer;
-  if (!producer) {
+  if (producer === undefined || producer.length === 0) {
     throw new Error("No proposal-producing operation");
   }
   const operation = digest([request.run, producer]);
   const artifact = broker.boundArtifact(request.run, operation);
-  if (!artifact || artifact.kind !== "json" || artifact.id !== artifactId ||
-    artifact.digest !== Bun.SHA256.hash(artifact.content, "hex")) {
+  if (
+    artifact?.kind !== "json" ||
+    artifact.id !== artifactId ||
+    artifact.digest !== Bun.SHA256.hash(artifact.content, "hex")
+  ) {
     throw new Error("No matching committed proposal for this operation");
   }
   const record: JsonValue = JSON.parse(artifact.content);
@@ -25,12 +28,14 @@ function brokerSource(broker: Broker, request: Request, artifactId: string): Jso
 
 /** Construction here consumes data only. Never import a module or run a proposed handler. */
 function compileProposal(broker: Broker, request: Request, parent: ReactionPlan): ReactionPlan {
-  const port = parent.objective.extension?.ports.find((item) => item.id === request.attachment?.port);
+  const port = parent.objective.extension?.ports.find(
+    (candidatePort) => candidatePort.id === request.attachment?.port,
+  );
   if (!port) {
     throw new Error("Unknown proposal port");
   }
   const body: JsonValue = JSON.parse(request.payload);
-  if (!isJsonObjectValue(body) || !isJsonObjectValue(body.arguments)) {
+  if (!(isJsonObjectValue(body) && isJsonObjectValue(body.arguments))) {
     throw new Error("Missing attachment payload");
   }
   const args = body.arguments;

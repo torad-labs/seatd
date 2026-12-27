@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { compileProgram, compileReactions, type EvidencePort, type Source } from "@seatd/workflow/reactions";
 import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
+import { verifiedPlan } from "../adapters/sqlite/_verified-plan.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import type { Observation } from "../run/evidence.policy.ts";
@@ -45,14 +46,17 @@ const sensorGoal = {
 test("an inferred reading wakes verification with only the selected field and cannot certify itself", () => {
   const bypass: Source = {
     ...sensor,
-    rules: sensor.rules.map((rule) =>
-      rule.when === "verify.ready" ? { ...rule, intent: { kind: "stop", disposition: "success" } } : rule,
-    ),
+    rules: sensor.rules.map((rule): Source["rules"][number] => {
+      if (rule.when === "verify.ready") {
+        return { ...rule, intent: { kind: "stop", disposition: "success" } };
+      }
+      return rule;
+    }),
   };
   expect(() => compileProgram(bypass, sensorGoal)).toThrow("missing independent proof");
   using db = new WorkflowStore(":memory:");
   const journal = reactions(db);
-  const plan = compileProgram(sensor, sensorGoal);
+  const plan = verifiedPlan(compileProgram(sensor, sensorGoal));
   journal.admit({ ...admission, plan, objective: plan.objective }, 1);
   const step = { at: 2, input: { kind: "reduce" } } as const;
   const dispatch = { at: 2, input: { kind: "dispatch", binding } } as const;
@@ -99,7 +103,8 @@ const requires: EvidencePort[] = [
 
 function program(ports: readonly EvidencePort[]): Admission {
   const goal = { ...objective, requires: ports };
-  return { ...admission, objective: goal, plan: compileReactions("inspection", rules, { objective: goal }) };
+  const plan = verifiedPlan(compileReactions("inspection", rules, { objective: goal }));
+  return { ...admission, objective: plan.objective, plan };
 }
 
 function observation(

@@ -7,15 +7,22 @@ import type { Admission, Cut, Entry } from "./reactions.types.ts";
 export function localStep(
   admission: Admission,
   before: Cut,
-  step: Omit<Entry, "cut">,
-  apply: () => Cut,
+  { step, apply }: { step: Omit<Entry, "cut">; apply(): Cut },
 ): Cut {
-  const reducing = step.input.kind === "reduce" &&
-    (before.phase === "answered" || before.phase === "pending" || (before.phase === "waiting" && before.frontier && nextEvidence(before.frontier)));
-  const expiring = step.input.kind === "expire" && before.phase === "waiting" &&
-    (step.at >= before.deadline || Object.values(before.awakeables ?? {}).some(
-      (wake) => wake.status === "pending" && step.at >= wake.deadline,
-    ));
+  const reducing =
+    step.input.kind === "reduce" &&
+    (before.phase === "answered" ||
+      before.phase === "pending" ||
+      (before.phase === "waiting" &&
+        before.frontier !== undefined &&
+        nextEvidence(before.frontier) !== undefined));
+  const expiring =
+    step.input.kind === "expire" &&
+    before.phase === "waiting" &&
+    (step.at >= before.deadline ||
+      Object.values(before.awakeables ?? {}).some(
+        (wake) => wake.status === "pending" && step.at >= wake.deadline,
+      ));
   if (!(reducing || expiring)) {
     return apply();
   }

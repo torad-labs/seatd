@@ -105,23 +105,36 @@ function completionFor(value: unknown, objective: CheckObjective): Completion {
   };
 }
 
+function batchSlots(value: unknown, completion: Completion | undefined, budget: number): readonly Item[] {
+  if (completion && Array.isArray(value) && value.length === 0) {
+    return [];
+  }
+  if (budget === 0) {
+    throw new Error("Expected batch version 1 with finite capacity and action budget");
+  }
+  return worklist(value);
+}
+
 /** Each slot owns its own counters, including settlement even after an exhausted request budget. */
 function manifest(objective: CheckObjective, value: unknown): Batch {
   fields(value, ["version", "slots", "capacity", "maxActions", "service", "completion"]);
   const { version, capacity, maxActions } = value;
-  const completion = Object.hasOwn(value, "completion") ? completionFor(value.completion, objective) : undefined;
-  const empty = completion && Array.isArray(value.slots) && value.slots.length === 0;
-  if (!(version === 1 && count(capacity) && count(maxActions, empty ? 0 : 1))) {
+  let completion: Completion | undefined;
+  if (Object.hasOwn(value, "completion")) {
+    completion = completionFor(value.completion, objective);
+  }
+  if (!(version === 1 && count(capacity) && count(maxActions, 0))) {
     throw new Error("Expected batch version 1 with finite capacity and action budget");
   }
-  const slots = empty ? [] : worklist(value.slots);
+  const slots = batchSlots(value.slots, completion, maxActions);
   const members = objective.contract?.members;
   if (
     members &&
     (slots.length !== members.length ||
       slots.some((slot, index) => slot.id !== members[index]?.id || slot.subject !== members[index]?.subject))
-  )
+  ) {
     throw new Error("Batch membership differs from the admitted objective");
+  }
   const attempts = slots.length + (completion?.maxReplacements ?? 0);
   const total = attempts * (requests(objective) + (objective.duties?.length ?? 0));
   if (!Number.isSafeInteger(total) || total > maxActions) {

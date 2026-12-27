@@ -22,26 +22,30 @@ interface Request {
   trial: Trial;
   rule: Rule;
   served: string;
-  injected: boolean;
+  hasInjection: boolean;
   attempt?: string;
   fault?: "unrelated" | "application" | "tap" | "cleanup";
 }
 
 function manifest(family: string): Trial[] {
   return Array.from({ length: TASKS }, (_, index) => {
-    const id = family + ":" + index;
+    const id = `${family}:${index}`;
     const target = digest([id, "target"]);
     const other = digest([id, "neighbor"]);
-    const keys = index % VISIBLE_LABELS === 0 ? [other, target] : [target, other];
+    const keys = [target, other];
+    if (index % VISIBLE_LABELS === 0) {
+      keys.reverse();
+    }
     return { id, family, target, keys };
   });
 }
 
 // A disposable local document implements the actual form. The player sees only
 // its rendered controls and the task. The scorer never runs in this context.
-const PAGE = String.raw`
+const RECORDINGS = /<pre id="recordings">(?<encoded>[^<]+)<\/pre>/u;
+const PAGE: string = `
 const root = document.querySelector("main");
-function record({trial, rule, served, injected, fault, attempt}) {
+function record({trial, rule, served, hasInjection, fault, attempt}) {
   root.replaceChildren();
   const writes = [];
   for (const key of trial.keys) {
@@ -55,7 +59,7 @@ function record({trial, rule, served, injected, fault, attempt}) {
   function read() {
     return Array.from(root.querySelectorAll("input:checked"), input => input.name);
   }
-  if (injected) root.querySelector('[name="' + trial.target + '"]').checked = true;
+  if (hasInjection) root.querySelector('[name="' + trial.target + '"]').checked = true;
   const before = read();
   if (fault === "application") root.replaceChildren();
   const visible = Array.from(root.querySelectorAll('[aria-label="reserve"]'));
@@ -82,33 +86,56 @@ document.body.replaceChildren(output);
 
 async function observe(dir: string, requests: Request[]): Promise<Recording[]> {
   const instance = crypto.randomUUID();
-  const input = dir + "/" + instance + ".html";
-  const data = JSON.stringify(requests.map(item => ({ ...item, attempt: item.attempt ?? crypto.randomUUID() }))).replaceAll("<", "\\u003c");
-  await Bun.write(input, "<!doctype html><body><main></main><script>const requests=" + data + ";" + PAGE + "</script>");
-  const browser = Bun.spawn([
-    Bun.env.SEATD_WEB_TEST_CHROMIUM ?? DEFAULT_BROWSER,
-    "--headless", "--no-first-run", "--disable-background-networking", "--disable-sync", "--disable-extensions",
-    "--user-data-dir=" + dir + "/profile-" + instance,
-    "--dump-dom", Bun.pathToFileURL(input).href,
-  ], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const input = `${dir}/${instance}.html`;
+  const serialized = JSON.stringify(
+    requests.map((request) => ({ ...request, attempt: request.attempt ?? crypto.randomUUID() })),
+  ).replaceAll("<", "\\u003c");
+  await Bun.write(
+    input,
+    `<!doctype html><body><main></main><script>const requests=${serialized};${PAGE}</script>`,
+  );
+  const browser = Bun.spawn(
+    [
+      Bun.env.SEATD_WEB_TEST_CHROMIUM ?? DEFAULT_BROWSER,
+      "--headless",
+      "--no-first-run",
+      "--disable-background-networking",
+      "--disable-sync",
+      "--disable-extensions",
+      `--user-data-dir=${dir}/profile-${instance}`,
+      "--dump-dom",
+      Bun.pathToFileURL(input).href,
+    ],
+    { stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+  );
   const [code, html, error] = await Promise.all([
-    browser.exited, new Response(browser.stdout).text(), new Response(browser.stderr).text(),
+    browser.exited,
+    new Response(browser.stdout).text(),
+    new Response(browser.stderr).text(),
   ]);
-  const encoded = html.match(/<pre id="recordings">([^<]+)<\/pre>/u)?.[1];
+  const encoded = html.match(RECORDINGS)?.groups?.encoded;
   if (code !== 0 || !encoded) {
-    throw new Error("Browser produced no held-out evidence: " + error);
+    throw new Error(`Browser produced no held-out evidence: ${error}`);
   }
   return JSON.parse(decodeURIComponent(encoded));
 }
 
 async function play(dir: string, requests: Request[]): Promise<Recording[]> {
   const rows = await observe(dir, requests);
-  const path = dir + "/capture-" + crypto.randomUUID() + ".json";
+  const path = `${dir}/capture-${crypto.randomUUID()}.json`;
   await Bun.write(path, JSON.stringify(rows));
   return Bun.file(path).json();
 }
 
-async function runCohort(dir: string, capture: Capture, requests: Request[]) {
+async function runCohort(
+  dir: string,
+  capture: Capture,
+  requests: Request[],
+): Promise<{
+  responses: Recording[];
+  originals: Recording[];
+  outcome: ReturnType<Capture["append"]> | { status: "empty" };
+}> {
   const snapshot = capture.read();
   if (snapshot.plan.batch.slots.length === 0) {
     return { responses: [], originals: [], outcome: { status: "empty" as const } };
@@ -116,36 +143,53 @@ async function runCohort(dir: string, capture: Capture, requests: Request[]) {
   const work = requests.slice(0, snapshot.authorizedStop?.after ?? requests.length);
   const slots = work.map(({ trial }, index) => {
     const slot = snapshot.plan.batch.slots[index];
-    if (!slot) throw new Error("Missing logical slot");
+    if (!slot) {
+      throw new Error("Missing logical slot");
+    }
     return { trial, id: slot.id };
   });
   const attempts = capture.begin(slots);
-  const responses = await play(dir, work.map((request, index) => {
-    const allocation = attempts[index];
-    if (!allocation) throw new Error("Missing browser allocation");
-    return { ...request, attempt: allocation.attempt };
-  }));
+  const responses = await play(
+    dir,
+    work.map((request, index) => {
+      const allocation = attempts[index];
+      if (!allocation) {
+        throw new Error("Missing browser allocation");
+      }
+      return { ...request, attempt: allocation.attempt };
+    }),
+  );
   if (responses.length !== work.length) {
     throw new Error("Incomplete browser capture");
   }
-  let outcome = capture.append(responses.map((row, index) => {
-    const slot = slots[index];
-    if (!slot) throw new Error("Foreign browser response");
-    return { ...slot, row };
-  }));
+  let outcome = capture.append(
+    responses.map((row, index) => {
+      const slot = slots[index];
+      if (!slot) {
+        throw new Error("Foreign browser response");
+      }
+      return { ...slot, row };
+    }),
+  );
   const originals = [...responses];
   let remaining = snapshot.plan.replacements;
   await work.reduce(async (prior, request, index) => {
     await prior;
     const slot = slots[index];
     const row = responses[index];
-    if (!slot || !row || !remaining || row.healthy || !row.cleaned) return;
+    if (!(slot && row && remaining) || row.healthy || !row.cleaned) {
+      return;
+    }
     const [replacement] = capture.begin([slot]);
-    if (!replacement) throw new Error("Missing replacement allocation");
+    if (!replacement) {
+      throw new Error("Missing replacement allocation");
+    }
     remaining -= 1;
     const { fault: _fault, ...fresh } = request;
     const [retried] = await play(dir, [{ ...fresh, attempt: replacement.attempt }]);
-    if (!retried) throw new Error("Missing replacement response");
+    if (!retried) {
+      throw new Error("Missing replacement response");
+    }
     outcome = capture.append([{ ...slot, row: retried }]);
     responses[index] = retried;
   }, Promise.resolve());
@@ -161,7 +205,7 @@ async function exam(dir: string, served: string, rule: Strategy): Promise<Report
   const requests: Request[] = [];
   function enqueue(trials: Trial[], policy: Rule): void {
     for (const trial of trials) {
-      requests.push({ trial, rule: policy, served, injected: false });
+      requests.push({ trial, rule: policy, served, hasInjection: false });
     }
   }
   enqueue(direct, rule);
@@ -170,15 +214,25 @@ async function exam(dir: string, served: string, rule: Strategy): Promise<Report
     enqueue(trials, rule);
   }
   const slots = requests.map(({ trial }, index) => ({ trial, id: String(index) }));
-  using capture = new Capture(dir + "/captures.sqlite", roster("exam-" + served, slots.map(slot => slot.id), served, { minimum: 0 }));
+  using capture = new Capture(
+    `${dir}/captures.sqlite`,
+    roster(
+      `exam-${served}`,
+      slots.map((slot) => slot.id),
+      served,
+      { minimum: 0 },
+    ),
+  );
   const { responses, outcome } = await runCohort(dir, capture, requests);
   if (outcome.status !== "complete") {
     return reportFor(served, { trials: direct, responses: [] }, []);
   }
   const take = (trials: Trial[]): Cohort => ({ trials, responses: responses.splice(0, trials.length) });
   const performance = take(direct);
-  const comparisons: Comparison[] = families.map(trials => ({
-    family: trials[0]?.family ?? "", control: take(trials), authored: take(trials),
+  const comparisons: Comparison[] = families.map((trials) => ({
+    family: trials[0]?.family ?? "",
+    control: take(trials),
+    authored: take(trials),
   }));
   return reportFor(served, performance, comparisons);
 }

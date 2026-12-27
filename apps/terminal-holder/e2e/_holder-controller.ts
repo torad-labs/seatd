@@ -1,10 +1,10 @@
-import { type EncodedFrame, encodeHello } from "@seatd/holder-protocol/holder-encoders";
+import { type EncodedFrame, encodeHello, encodeSpawn } from "@seatd/holder-protocol/holder-encoders";
 import {
   authenticatedFrame,
   controllerProof,
   createHolderFrameDecoder,
 } from "@seatd/holder-protocol/holder-frames";
-import type { HolderMessage } from "@seatd/holder-protocol/holder-messages.types";
+import type { HolderMessage, SpawnFields } from "@seatd/holder-protocol/holder-messages.types";
 import {
   CONTROL_CHALLENGE,
   HOLDER_FRAME_KIND,
@@ -269,4 +269,29 @@ export function outputOf(
 export function freshHome(): { readonly root: string; remove(): Promise<number> } {
   const dir = `/tmp/seatd-holder-e2e-${crypto.randomUUID()}`;
   return { root: `${dir}/root`, remove: (): Promise<number> => Bun.spawn(["rm", "-rf", dir]).exited };
+}
+
+export function spawnOf(request: number, script: string): SpawnFields {
+  return {
+    request,
+    argv: ["/bin/sh", "-c", script],
+    cwd: "/tmp",
+    env: Object.fromEntries([["PATH", "/usr/bin:/bin"]]),
+    cols: 80,
+    rows: 24,
+    terminalName: "xterm-256color",
+    tag: { seat: `e2e-${request}` },
+  };
+}
+
+/** Spawns and settles with the terminal's id once the holder answers `spawned`. */
+export async function spawned(controller: TestController, spawn: SpawnFields): Promise<number> {
+  controller.send(encodeSpawn(spawn));
+  const answer = await controller.waitFor(
+    (message: HolderMessage): boolean => message.kind === "spawned" && message.request === spawn.request,
+  );
+  if (answer.kind !== "spawned") {
+    throw new Error("the spawn was not answered spawned");
+  }
+  return answer.id;
 }

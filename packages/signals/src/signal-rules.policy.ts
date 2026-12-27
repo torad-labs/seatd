@@ -1,5 +1,6 @@
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import { exportEligibility as assessExport } from "./signal-export.policy.ts";
 import { lowerProfile, profileFields } from "./signal-profile.policy.ts";
 import type { Rule, SignalDecision, SignalMapping, SignalRule, SignalSubscription } from "./signals.types.ts";
 
@@ -230,8 +231,12 @@ function bindSignals(
 ): SignalSubscription {
   const fields = [
     ...profileFields,
-    "receipt.fields.applied", "receipt.fields.baselineClean", "receipt.fields.unassisted",
-    "receipt.fields.completeContributors", "receipt.fields.servedCheckpoint", "receipt.fields.proposed",
+    "receipt.fields.applied",
+    "receipt.fields.baselineClean",
+    "receipt.fields.unassisted",
+    "receipt.fields.completeContributors",
+    "receipt.fields.servedCheckpoint",
+    "receipt.fields.proposed",
   ];
   if (input.signals.some((rule) => rule.credit.policy === "transfer@1")) {
     fields.push("receipt.fields.comparison");
@@ -256,16 +261,18 @@ async function attachSignals(
   await deployment.subscribe({ id: run, profile: { id: subscriber, reader, revision, retention, fields } });
 }
 
+const exportEligibility: typeof assessExport = assessExport;
+
+export type { ExportEligibility, ExportGrant, NativeSpan, OutcomeGrant } from "./signal-export.policy.ts";
 export type { Rule } from "./signals.types.ts";
 export type { RawSignalSubscription };
 export {
   attachSignals,
   bindSignals,
   channelContractDigest,
+  exportEligibility,
   parseSignalRules,
   parseSignalSubscription,
   readIntegerIn,
   readSignalIdentifier,
 };
-export type { ExportEligibility, ExportGrant, NativeSpan, OutcomeGrant } from "./signal-export.policy.ts";
-export { exportEligibility } from "./signal-export.policy.ts";

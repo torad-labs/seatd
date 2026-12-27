@@ -15,7 +15,9 @@ interface Submission {
 function issueReply(admission: Admission, before: Cut, options: Submission): Cut {
   const { seq, id, at, intent, eventPayload } = options;
   const { reply } = intent;
-  if (!reply) throw new Error("Missing submission return port");
+  if (!reply) {
+    throw new Error("Missing submission return port");
+  }
   const values = before.values ?? {};
   const armed = buildAwakeableCut(
     admission,
@@ -25,11 +27,15 @@ function issueReply(admission: Admission, before: Cut, options: Submission): Cut
   const record = Object.values(armed.awakeables ?? {}).find(
     (entry) => !Object.hasOwn(before.awakeables ?? {}, entry.token),
   );
-  if (!record) throw new Error("Return port already armed");
+  if (!record) {
+    throw new Error("Return port already armed");
+  }
   const args = evalArguments(intent.reads, intent.payload, { values, eventPayload });
   args[reply.field] = record.token;
   const issued = issue(admission, before, { seq, id, action: intent.action, arguments: args, after: [] });
-  if (!issued.request) return issued;
+  if (!issued.request) {
+    return issued;
+  }
   const { operation, action } = issued.request;
   const submission = { operation, action, accepted: reply.accepted };
   return { ...issued, awakeables: { ...before.awakeables, [record.token]: { ...record, submission } } };
@@ -43,9 +49,16 @@ function acknowledge(cut: Cut): Cut {
       entry.submission?.operation === cut.request?.operation &&
       entry.submission !== undefined,
   );
-  if (!pending?.submission) return cut;
-  if (pending.submission.action !== cut.request?.action) throw new Error("Mismatched submission issuer");
-  if (cut.event === pending.submission.accepted) return { ...cut, phase: "waiting" };
+  if (!pending?.submission) {
+    return cut;
+  }
+  if (pending.submission.action !== cut.request?.action) {
+    throw new Error("Mismatched submission issuer");
+  }
+  if (cut.event === pending.submission.accepted) {
+    return { ...cut, phase: "waiting" };
+  }
   return { ...cut, awakeables: { ...cut.awakeables, [pending.token]: { ...pending, status: "cancelled" } } };
 }
+
 export { acknowledge, issueReply };

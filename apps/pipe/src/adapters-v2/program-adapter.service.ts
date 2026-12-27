@@ -109,7 +109,10 @@ function programAdapter(io: "stdio" | "jsonl", actions: unknown, mappings?: unkn
         if (isObject(ticket)) {
           client = { namespace: ticket.client, snapshot: ticket.revision };
         }
-        const mapping = mappings && Object.hasOwn(mappings, name) ? mappings[name] : undefined;
+        let mapping: unknown;
+        if (mappings !== undefined && Object.hasOwn(mappings, name)) {
+          mapping = mappings[name];
+        }
         return accepted([
           framed({ id, name, arguments: body.arguments ?? {}, subject: body.subject, client, mapping }),
         ]);

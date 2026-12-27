@@ -1,78 +1,26 @@
 import { routeAction } from "@seatd/program/authority";
-import { initialMonitors } from "@seatd/program/monitor";
-import { type Controller, verifyReactions } from "@seatd/program/reactions";
+import type { Controller } from "@seatd/program/reactions";
 import { validateFindings } from "./assessment.policy.ts";
 import { resolveChoice } from "./choice.policy.ts";
-import { beginCleanup, cancelAllAwakeables, drainFinalizers, finishCleanup, handleDrainFinalizer } from "./finalizer.policy.ts";
+import { verifyOutcome } from "./contract-evidence.policy.ts";
+import {
+  beginCleanup,
+  cancelAllAwakeables,
+  drainFinalizers,
+  finishCleanup,
+  handleDrainFinalizer,
+} from "./finalizer.policy.ts";
+import { initial as initialCut, positive } from "./initial.policy.ts";
 import { expireChoice, handleKeyed, resolveAwakeable, waiting } from "./keyed.policy.ts";
 import { localStep } from "./local-step.policy.ts";
 import { idleWindow, resumeWindow, terminal } from "./program-status.policy.ts";
-import { propose, selected, verifyOutcome } from "./proposal.policy.ts";
+import { propose, selected } from "./proposal.policy.ts";
 import { checkCriterion, issue, matchesReceipt, settle } from "./proposal-issue.policy.ts";
-import type { Admission, Cut, Entry, Input, KeyedScopeState, Receipt } from "./reactions.types.ts";
+import type { Admission, Cut, Entry, Input, Receipt } from "./reactions.types.ts";
 
 import { acknowledge } from "./reply-handle.policy.ts";
-import { verifyServices, verifyTicket } from "./service-ticket.policy.ts";
 
-function positive(value: number): boolean {
-  return Number.isSafeInteger(value) && value > 0;
-}
-
-function initialScopes(plan: Admission["plan"]): Record<string, KeyedScopeState> | undefined {
-  const keyedEntries = (plan.scopes ?? []).filter((entry) => entry.kind === "keyed");
-  if (keyedEntries.length > 0) {
-    return Object.fromEntries(keyedEntries.map((entry) => [entry.id, { epoch: 0, supersededKeys: [] }]));
-  }
-  return undefined;
-}
-
-function initial(admission: Admission, at: number): Cut {
-  const { binding, objective, plan, principal, launchKey, input, version } = admission;
-  verifyReactions(plan, objective);
-  verifyTicket(admission);
-  verifyServices(admission);
-  const deadline = at + objective.timeoutMs;
-  const names = [principal, launchKey, binding.launch, binding.child, binding.realm.id, binding.realm.run];
-  if (
-    !(
-      names.every((name) => typeof name === "string" && name.length > 0 && !name.includes("\0")) &&
-      [version, binding.generation, binding.realm.revision, deadline].every(positive) &&
-      Number.isSafeInteger(at)
-    ) ||
-    at < 0 ||
-    typeof input !== "string"
-  ) {
-    throw new Error("Invalid check admission");
-  }
-  const { requires } = plan.objective;
-  let monitors: Cut["monitors"];
-  if (plan.specs?.length) {
-    monitors = initialMonitors(plan.specs);
-  }
-  const keyedScopes = initialScopes(plan);
-  const base: Cut = {
-    ...(objective.mode !== undefined && { mode: objective.mode }),
-    phase: "pending",
-    event: "program.started",
-    cause: 0,
-    deadline,
-    ...(plan.initial && { values: plan.initial }),
-    ...(monitors !== undefined && { monitors }),
-    ...(keyedScopes !== undefined && { keyedScopes }),
-    remaining:
-      (plan.objective.contract?.limit ?? plan.objective.criterion?.limit ?? 1) +
-      (plan.objective.duties?.length ?? 0),
-    state: {},
-  };
-  if (requires?.length) {
-    return idleWindow({
-      ...base,
-      phase: "waiting",
-      frontier: { ports: requires, mailbox: [], consumed: [] },
-    });
-  }
-  return base;
-}
+const initial: typeof initialCut = initialCut;
 
 function reduce(admission: Admission, before: Cut, { seq, at }: { seq: number; at: number }): Cut {
   const { plan } = admission;
@@ -247,9 +195,14 @@ function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
     return finishCleanup(before, step.input.result);
   }
   const current = resumeWindow(admission, before, step);
-  const next = idleWindow(localStep(admission, current, step, () => transition(admission, current, step)));
-  if (before.phase !== "closed" && admission.principal === "host" &&
-      (admission.plan.endpoint || admission.plan.caps?.length)) {
+  const next = idleWindow(
+    localStep(admission, current, { step, apply: () => transition(admission, current, step) }),
+  );
+  if (
+    before.phase !== "closed" &&
+    admission.principal === "host" &&
+    (admission.plan.endpoint || admission.plan.caps?.length)
+  ) {
     return beginCleanup(next);
   }
   return next;
@@ -284,12 +237,16 @@ function replay(history: History): Cut {
   let cut = initial(admission, started);
   for (const [index, entry] of entries.entries()) {
     if (entry.input.kind === "lateReceipt") {
-      const prior=entries[entry.input.dispatch-1];
-      if (!prior || prior.seq>=entry.seq || prior.input.kind!=="dispatch" ||
-          !matchesReceipt(prior.cut.request,entry.input.receipt)) {
+      const prior = entries[entry.input.dispatch - 1];
+      if (
+        !prior ||
+        prior.seq >= entry.seq ||
+        prior.input.kind !== "dispatch" ||
+        !matchesReceipt(prior.cut.request, entry.input.receipt)
+      ) {
         throw new Error("Late receipt has no matching dispatch");
       }
-      verifyOutcome(admission,prior.cut,entry.input.receipt);
+      verifyOutcome(admission, prior.cut, entry.input.receipt);
     }
     const expected = advance(admission, cut, entry);
     if (entry.seq !== index + 1 || JSON.stringify(expected) !== JSON.stringify(entry.cut)) {

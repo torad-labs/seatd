@@ -110,8 +110,13 @@ function guardedActions(
     }
     if (rule.when === ready.name) {
       const reset = guard(rule, fresh, incomplete, "Unverified reset");
-      if (ready.schema.goalAlreadyMet !== undefined) {
-        return guard(reset, expr.eq(expr.event("goalAlreadyMet"), expr.lit(false)), incomplete, "Ineligible baseline");
+      if (Object.hasOwn(ready.schema, "goalAlreadyMet")) {
+        return guard(
+          reset,
+          expr.eq(expr.event("goalAlreadyMet"), expr.lit(false)),
+          incomplete,
+          "Ineligible baseline",
+        );
       }
       return reset;
     }

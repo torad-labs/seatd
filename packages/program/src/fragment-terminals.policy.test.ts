@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { compose, fragment } from "./fragments.ts";
+import { compile } from "./_compiler.ts";
+import { fragment } from "./fragments.ts";
 import type { ControllerIntent, Source } from "./program-data.types.ts";
 
 function library(intent: ControllerIntent): Source {
@@ -30,12 +31,15 @@ test("a library cannot abort its enclosing run through a nested menu or expiry",
   ];
   for (const intent of hidden) {
     const part = fragment("child", library(intent));
-    expect(() => compose("desk", [part])).toThrow("child.check: hidden terminal");
-    const inner = compose("desk", [part], { terminals: ["child"] });
+    expect(() => compile("fragment", "desk", [part])).toThrow("child.check: hidden terminal");
+    const inner = compile("fragment", "desk", [part], { terminals: ["child"] });
     expect(inner.rules[0]?.intent).toEqual(intent);
-    expect(() => compose("outer", [fragment("inner", inner)])).toThrow("inner.child.check: hidden terminal");
+    expect(() => compile("fragment", "outer", [fragment("inner", inner)])).toThrow(
+      "inner.child.check: hidden terminal",
+    );
   }
-  expect(compose("desk", [fragment("child", library(progress))]).rules[0]?.intent).toEqual(progress);
+  const desk = compile("fragment", "desk", [fragment("child", library(progress))]);
+  expect(desk.rules[0]?.intent).toEqual(progress);
 });
 
 test("a sibling cannot declare a private read or extract one from a timeout", () => {
@@ -48,8 +52,9 @@ test("a sibling cannot declare a private read or extract one from a timeout", ()
     ...library(progress),
     rules: [{ id: "inspect", when: "opened", reads: ["host.grade"], intent: progress }],
   };
-  for (const source of [thief, reads])
-    expect(() => compose("desk", [host, fragment("child", source)])).toThrow(
+  for (const source of [thief, reads]) {
+    expect(() => compile("fragment", "desk", [host, fragment("child", source)])).toThrow(
       "undeclared local state host.grade",
     );
+  }
 });

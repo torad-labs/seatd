@@ -4,31 +4,32 @@ import { capsFor } from "./capabilities.policy.ts";
 import { controlFields } from "./control-fields.policy.ts";
 import { type ConfinedInput, endpointFor, pinConfined } from "./endpoint.policy.ts";
 import { cost } from "./extension.policy.ts";
-import { checkMode, deriveObjective as objectiveFor } from "./objective.policy.ts";
-import { possibleFromIntent } from "./program-checks.policy.ts";
-import { isProofEvent } from "./proof-events.policy.ts";
-import { checkWorkspaceWaits } from "./wait.policy.ts";
-import { exitsByEvent, firstActions, requireInitialEvidence } from "./startup.policy.ts";
+import {
+  checkAttachmentPorts,
+  checkMode,
+  checkStartup,
+  deriveObjective as objectiveFor,
+} from "./objective.policy.ts";
 import { indexProgram } from "./program.policy.ts";
 import type {
   CheckObjective,
   Controller,
   Endpoint,
   ProgramPlan,
-  ScopeSpec,
   Source,
-  SpecMonitor,
   Subscription,
 } from "./program.types.ts";
+import { isProofEvent as proofEvent } from "./proof-events.policy.ts";
 import {
+  buildPlanExtras,
   indexReactionRules,
-  type PlanExtras,
   PROGRAM_VERSION,
   serialize,
   subscription,
 } from "./reactions-serialize.policy.ts";
 import { certify, evidence, named, ordered } from "./requirements.policy.ts";
 import { isRecord, json } from "./schema.policy.ts";
+import { checkWorkspaceWaits as workspaceWaits } from "./wait.policy.ts";
 
 function confinedEndpoint(input: ConfinedInput): Endpoint {
   return pinConfined(input);
@@ -82,58 +83,8 @@ function checkStartIntent(start: Controller["intent"] | undefined, action: strin
   }
 }
 
-function mergeScopes(source: Source, objective: CheckObjective): ScopeSpec[] {
-  const uniqueScopes = new Map<string, ScopeSpec>();
-  for (const entry of [...(source.scopes ?? []), ...(objective.scopes ?? [])]) {
-    uniqueScopes.set(entry.id, entry);
-  }
-  return [...uniqueScopes.values()];
-}
-
-function buildPlanExtras(
-  source: Source,
-  objective: CheckObjective,
-  options: { readonly actions: ReadonlySet<string>; readonly specs: readonly SpecMonitor[] },
-): PlanExtras {
-  const endpoint = endpointFor(objective, options.actions, source.endpoint);
-  const caps = capsFor(objective, options.actions, source.caps);
-  const clusters = objective.clusters ?? source.clusters;
-  const scopes = mergeScopes(source, objective);
-  return {
-    ...(endpoint !== undefined && { endpoint }),
-    ...(caps !== undefined && { caps }),
-    ...(clusters !== undefined && { clusters }),
-    ...(options.specs.length > 0 && { specs: options.specs }),
-    ...(scopes.length > 0 && { scopes }),
-    ...(source.schemas !== undefined && { schemas: source.schemas }),
-  };
-}
-
 function deriveObjective(source: Source): CheckObjective {
   return objectiveFor(source);
-}
-function checkAttachmentPorts(source: Source, objective: CheckObjective): void {
-  const ports = new Set(objective.extension?.ports.map((port) => port.id));
-  for (const wait of objective.requires ?? []) ports.delete(wait.id);
-  const used = new Set<string>();
-  for (const rule of source.rules) {
-    const reducer = source.reducers.find((item) => item.when === rule.when);
-    for (const exit of possibleFromIntent(rule.intent, reducer, rule.id)) {
-      if (exit.kind !== "attach") continue;
-      if (!ports.has(exit.port) || !rule.attaches?.includes(exit.port))
-        throw new Error(rule.id + ": undeclared attachment port " + exit.port);
-      const input = objective.contract?.effects[exit.port]?.input;
-      const keys = new Set([...Object.keys(exit.reads ?? {}), ...Object.keys(exit.payload ?? {})]);
-      if (
-        !input ||
-        keys.size !== Object.keys(input).length ||
-        Object.keys(input).some((key) => !keys.has(key))
-      )
-        throw new Error(rule.id + ": incompatible attachment payload");
-      used.add(exit.port);
-    }
-  }
-  for (const port of ports) if (!used.has(port)) throw new Error(port + ": missing attachment producer");
 }
 function compileProgram(source: Source, objective: CheckObjective = deriveObjective(source)): ProgramPlan {
   checkMode(source, objective);
@@ -165,11 +116,7 @@ function compileProgram(source: Source, objective: CheckObjective = deriveObject
     Object.values(controllers).find((rule) => rule.when === "program.started")?.intent,
     action,
   );
-  const startup = exitsByEvent(source);
-  if (!specs.length) requireInitialEvidence(startup);
-  const entries = firstActions(startup);
-  if (entries.some((entry) => Object.hasOwn(contract.effects, entry)) && !entries.includes(action))
-    throw new Error("Unexpected initial action: " + action + "; expected " + entries.join(" or "));
+  checkStartup(source, contract, { action, hasSpecs: specs.length > 0 });
   if (objective.policy !== undefined) {
     pinned = { ...pinned, policy: policyFor(source, objective.policy) };
   }
@@ -271,6 +218,9 @@ function verifyLink(parent: ProgramPlan, port: string, child: unknown): ProgramP
   return plan;
 }
 
+const isProofEvent: typeof proofEvent = proofEvent;
+const checkWorkspaceWaits: typeof workspaceWaits = workspaceWaits;
+
 export type { Batch, Ticket } from "./batch.policy.ts";
 export type {
   BindingMode,
@@ -303,12 +253,12 @@ export type {
   Subscription,
 } from "./program.types.ts";
 export {
-  compileProgram,
-  isProofEvent,
   checkWorkspaceWaits,
+  compileProgram,
   compileReactions,
   confinedEndpoint,
   deriveObjective,
+  isProofEvent,
   linkCost,
   simulateBatch,
   verifyBatch,

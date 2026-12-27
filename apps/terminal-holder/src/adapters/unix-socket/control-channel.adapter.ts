@@ -85,9 +85,7 @@ function outsideTerminals(peer: SocketPeer, { facts, liveStarts }: ControllerOpt
   // Check back down to the connector: a replaced parent must not break a held chain.
   return chain.toReversed().every((identity) => {
     const now = facts.identity(identity.pid);
-    return (
-      now.kind === "known" && now.value.start === identity.start && now.value.parent === identity.parent
-    );
+    return now.kind === "known" && now.value.start === identity.start && now.value.parent === identity.parent;
   });
 }
 

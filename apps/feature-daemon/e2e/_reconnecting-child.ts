@@ -3,6 +3,10 @@ import type { JsonObject } from "@seatd/protocol/json-value.types";
 
 // Each line is a barrier: reconnect only when the test has booted the requested daemon.
 for await (const line of console) {
+  // Bun yields an empty final line when the parent closes stdin after a newline.
+  if (line === "") {
+    break;
+  }
   const { socketPath, token, adoption }: { socketPath: string; token: string; adoption: JsonObject } =
     JSON.parse(line);
   const opened = await createSeatdClient({ socketPath, token });

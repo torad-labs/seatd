@@ -1,10 +1,18 @@
 import { expect, test } from "bun:test";
-import { assess, type Checkpoint, Decisions, reportFor } from "../../../examples/programs/curriculum-examiner.ts";
+import {
+  assess,
+  type Checkpoint,
+  Decisions,
+  Examiner,
+  grade,
+  reportFor,
+} from "../../../examples/programs/curriculum-examiner.ts";
 import { replayDirectory } from "../src/adapters/host-files/workflow-files.adapter.ts";
 import { exam, manifest, play } from "./_curriculum-browser.ts";
-import { course, digest, Examiner, grade } from "./_curriculum-evidence.ts";
+import { course, digest } from "./_curriculum-evidence.ts";
 import { runCourse } from "./_curriculum-run.ts";
 
+const NEXT_GENERATION = 3;
 const TIMEOUT_MS = 240_000;
 const SUCCESS = {
   phase: "closed",
@@ -95,7 +103,13 @@ function revision(generation: number, parent: string, practice: string, operatio
   const strategy = "identity";
   const bytes = JSON.stringify({ generation, parent, practice, operation, strategy });
   const artifact = {
-    checkpoint: "revision-" + generation, generation, parent, practice, operation, strategy, digest: digest(bytes),
+    checkpoint: `revision-${generation}`,
+    generation,
+    parent,
+    practice,
+    operation,
+    strategy,
+    digest: digest(bytes),
   };
   return { artifact, bytes };
 }
@@ -105,91 +119,149 @@ test("only a verified successor can consume a practice result or publication", (
   const seed = revision(1, origin.artifact.digest, "start", "seed");
   const examiner = new Examiner(seed, origin);
   const candidate = revision(2, seed.artifact.digest, "p1", "learn");
-  const proof = { practice: "p1", operation: "learn", requested: candidate.artifact.digest, published: candidate.artifact.digest };
+  const proof = {
+    practice: "p1",
+    operation: "learn",
+    requested: candidate.artifact.digest,
+    published: candidate.artifact.digest,
+  };
   expect(examiner.admit(candidate, { ...proof, published: origin.artifact.digest })).toBe(false);
   expect(examiner.admit(candidate, { ...proof, requested: seed.artifact.digest })).toBe(false);
   for (const bytes of [origin.bytes, seed.bytes]) {
     expect(examiner.admit({ ...candidate, bytes }, proof)).toBe(false);
   }
-  for (const invalid of [revision(3, seed.artifact.digest, "p1", "learn"), revision(2, origin.artifact.digest, "p1", "learn")]) {
-    expect(examiner.admit(invalid, { ...proof, requested: invalid.artifact.digest, published: invalid.artifact.digest })).toBe(false);
+  for (const invalid of [
+    revision(NEXT_GENERATION, seed.artifact.digest, "p1", "learn"),
+    revision(2, origin.artifact.digest, "p1", "learn"),
+  ]) {
+    expect(
+      examiner.admit(invalid, {
+        ...proof,
+        requested: invalid.artifact.digest,
+        published: invalid.artifact.digest,
+      }),
+    ).toBe(false);
   }
   expect(examiner.admit(candidate, proof)).toBe(true);
   expect(examiner.admit(candidate, proof)).toBe(false);
-  for (const next of [revision(3, candidate.artifact.digest, "p1", "again"), revision(3, candidate.artifact.digest, "p2", "learn")]) {
+  for (const next of [
+    revision(NEXT_GENERATION, candidate.artifact.digest, "p1", "again"),
+    revision(NEXT_GENERATION, candidate.artifact.digest, "p2", "learn"),
+  ]) {
     const { practice, operation, digest: published } = next.artifact;
     expect(examiner.admit(next, { practice, operation, published, requested: published })).toBe(false);
   }
 });
 
-test("read the injected browser baseline before scoring; a no-op is not a win", async () => {
-  using dir = replayDirectory();
-  const [trial] = manifest("inventory");
-  if (!trial) throw new Error("Missing inventory task");
-  const [already, changed] = await play(dir.path, [
-    { trial, served: "first", rule: "noop", injected: true },
-    { trial, served: "first", rule: "identity", injected: false },
-  ]);
-  if (!already || !changed) throw new Error("Missing browser record");
-  expect(already.before).toEqual([trial.target]);
-  expect(already.writes).toEqual([]);
-  expect(assess(trial, already, "first")).toBe("excluded");
-  expect(assess(trial, changed, "first")).toBe("clean");
-  expect(assess(trial, { ...changed, writes: trial.keys }, "first")).toBe("damaged");
-}, TIMEOUT_MS);
+test(
+  "read the injected browser baseline before scoring; a no-op is not a win",
+  async () => {
+    using dir = replayDirectory();
+    const [trial] = manifest("inventory");
+    if (!trial) {
+      throw new Error("Missing inventory task");
+    }
+    const [already, changed] = await play(dir.path, [
+      { trial, served: "first", rule: "noop", hasInjection: true },
+      { trial, served: "first", rule: "identity", hasInjection: false },
+    ]);
+    if (!(already && changed)) {
+      throw new Error("Missing browser record");
+    }
+    expect(already.before).toEqual([trial.target]);
+    expect(already.writes).toEqual([]);
+    expect(assess(trial, already, "first")).toBe("excluded");
+    expect(assess(trial, changed, "first")).toBe("clean");
+    expect(assess(trial, { ...changed, writes: trial.keys }, "first")).toBe("damaged");
+  },
+  TIMEOUT_MS,
+);
 
-test("publication during a browser request never relabels a decision or merges the two groups", async () => {
-  using dir = replayDirectory();
-  const [first, second] = manifest("requests");
-  if (!first || !second) throw new Error("Missing requests");
-  const decisions = new Decisions("old");
-  const pending = play(dir.path, [{ trial: first, rule: "label", served: decisions.issue(first.id), injected: false }]);
-  decisions.publish("new");
-  const [latest] = await play(dir.path, [{ trial: second, rule: "identity", served: decisions.issue(second.id), injected: false }]);
-  const [late] = await pending;
-  if (!latest || !late) throw new Error("Missing browser result");
-  decisions.complete(latest);
-  expect(() => decisions.complete({ ...late, served: "new" })).toThrow("checkpoint");
-  decisions.complete(late);
-  expect(decisions.records("old")).toEqual([late]);
-  expect(decisions.records("new")).toEqual([latest]);
-  expect(() => decisions.complete(late)).toThrow("checkpoint");
-  const report = reportFor("new", { trials: [first, second], responses: [late, latest] }, []);
-  expect(grade(report, "new")).toBe("incomplete");
-}, TIMEOUT_MS);
+test(
+  "publication during a browser request never relabels a decision or merges the two groups",
+  async () => {
+    using dir = replayDirectory();
+    const [first, second] = manifest("requests");
+    if (!(first && second)) {
+      throw new Error("Missing requests");
+    }
+    const decisions = new Decisions("old");
+    const pending = play(dir.path, [
+      { trial: first, rule: "label", served: decisions.issue(first.id), hasInjection: false },
+    ]);
+    decisions.publish("new");
+    const [latest] = await play(dir.path, [
+      { trial: second, rule: "identity", served: decisions.issue(second.id), hasInjection: false },
+    ]);
+    const [late] = await pending;
+    if (!(latest && late)) {
+      throw new Error("Missing browser result");
+    }
+    decisions.complete(latest);
+    expect(() => decisions.complete({ ...late, served: "new" })).toThrow("checkpoint");
+    decisions.complete(late);
+    expect(decisions.records("old")).toEqual([late]);
+    expect(decisions.records("new")).toEqual([latest]);
+    expect(() => decisions.complete(late)).toThrow("checkpoint");
+    const report = reportFor("new", { trials: [first, second], responses: [late, latest] }, []);
+    expect(grade(report, "new")).toBe("incomplete");
+  },
+  TIMEOUT_MS,
+);
 
-test("only matched, independently reloaded browser recordings can graduate", async () => {
-  using dir = replayDirectory();
-  const report = await exam(dir.path, "candidate", "identity");
-  expect(grade(report, "candidate")).toBe("passed");
-  expect(grade(report, "old")).toBe("incomplete");
-  expect(grade({ ...report, evaluated: 99 }, "candidate")).toBe("incomplete");
-  expect(grade({ ...report, transfer: report.transfer.map(arm => ({ ...arm, family: "same" })) }, "candidate"))
-    .toBe("incomplete");
-}, TIMEOUT_MS);
+test(
+  "only matched, independently reloaded browser recordings can graduate",
+  async () => {
+    using dir = replayDirectory();
+    const report = await exam(dir.path, "candidate", "identity");
+    expect(grade(report, "candidate")).toBe("passed");
+    expect(grade(report, "old")).toBe("incomplete");
+    expect(grade({ ...report, evaluated: 99 }, "candidate")).toBe("incomplete");
+    expect(
+      grade({ ...report, transfer: report.transfer.map((arm) => ({ ...arm, family: "same" })) }, "candidate"),
+    ).toBe("incomplete");
+  },
+  TIMEOUT_MS,
+);
 
-test("an update with the wrong parent consumes no further browser exam", async () => {
-  const run = await runCourse({ config: course, reverse: false, wrongParent: true });
-  expect(run.cut.disposition).toBe("failure");
-  expect(run.trace.at(-1)?.outcome).toBe("exam.incomplete");
-  expect(run.reports.map(report => report.checkpoint)).toEqual(["revision-2"]);
-}, TIMEOUT_MS);
+test(
+  "an update with the wrong parent consumes no further browser exam",
+  async () => {
+    const run = await runCourse({ config: course, reverse: false, wrongParent: true });
+    expect(run.cut.disposition).toBe("failure");
+    expect(run.trace.at(-1)?.outcome).toBe("exam.incomplete");
+    expect(run.reports.map((report) => report.checkpoint)).toEqual(["revision-2"]);
+  },
+  TIMEOUT_MS,
+);
 
-test("the browser distinguishes collateral writes, broken controls, missing observations and failed cleanup", async () => {
-  using dir = replayDirectory();
-  const [trial] = manifest("inventory");
-  if (!trial) throw new Error("Missing inventory task");
-  const normal = { trial, served: "r1", rule: "identity", injected: false } as const;
-  const captures = await play(dir.path, [
-    normal,
-    { ...normal, fault: "unrelated" },
-    { ...normal, fault: "application" },
-    { ...normal, fault: "tap" },
-    { ...normal, fault: "cleanup" },
-    { ...normal, rule: "noop" },
-    { ...normal, rule: "noop", injected: true },
-  ]);
-  expect(captures.map(row => assess(trial, row, "r1"))).toEqual([
-    "clean", "damaged", "infrastructure", "unknown", "infrastructure", "lost", "excluded",
-  ]);
-}, TIMEOUT_MS);
+test(
+  "the browser distinguishes collateral writes, broken controls, missing observations and failed cleanup",
+  async () => {
+    using dir = replayDirectory();
+    const [trial] = manifest("inventory");
+    if (!trial) {
+      throw new Error("Missing inventory task");
+    }
+    const normal = { trial, served: "r1", rule: "identity", hasInjection: false } as const;
+    const captures = await play(dir.path, [
+      normal,
+      { ...normal, fault: "unrelated" },
+      { ...normal, fault: "application" },
+      { ...normal, fault: "tap" },
+      { ...normal, fault: "cleanup" },
+      { ...normal, rule: "noop" },
+      { ...normal, rule: "noop", hasInjection: true },
+    ]);
+    expect(captures.map((row) => assess(trial, row, "r1"))).toEqual([
+      "clean",
+      "damaged",
+      "infrastructure",
+      "unknown",
+      "infrastructure",
+      "lost",
+      "excluded",
+    ]);
+  },
+  TIMEOUT_MS,
+);

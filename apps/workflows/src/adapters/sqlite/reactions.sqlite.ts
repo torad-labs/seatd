@@ -12,43 +12,16 @@ import {
 } from "../../run/reactions.policy.ts";
 import type { AwakeableRecord, FinalizerRecord } from "../../run/reactions.types.ts";
 import { Broker } from "./broker.sqlite.ts";
-import { causalSchema, recordOrigin } from "./causal.sqlite.ts";
+import { recordOrigin } from "./causal.sqlite.ts";
 import {
   findAwakeableRun,
   readAwakeables,
   readFinalizers,
-  SIDE_SCHEMA,
+  receiptBytes,
   syncSideTables,
 } from "./reactions-side.sqlite.ts";
+import { SCHEMA } from "./schema.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
-
-const SCHEMA = `
-  CREATE TABLE IF NOT EXISTS reaction_runs(
-    run TEXT PRIMARY KEY, principal TEXT NOT NULL, launch_key TEXT NOT NULL,
-    admission TEXT NOT NULL, started INTEGER NOT NULL, revision INTEGER NOT NULL,
-    phase TEXT NOT NULL, deadline INTEGER NOT NULL, snapshot TEXT NOT NULL,
-    UNIQUE(principal,launch_key));
-  CREATE INDEX IF NOT EXISTS reaction_ready ON reaction_runs(phase,deadline);
-  CREATE TABLE IF NOT EXISTS reaction_projections(
-    run TEXT NOT NULL REFERENCES reaction_runs(run) ON DELETE CASCADE,
-    consumer TEXT NOT NULL, through INTEGER NOT NULL, PRIMARY KEY(run,consumer));
-  CREATE TABLE IF NOT EXISTS reaction_entries(
-    run TEXT NOT NULL REFERENCES reaction_runs(run), seq INTEGER NOT NULL,
-    entry TEXT NOT NULL, PRIMARY KEY(run,seq));
-  CREATE INDEX IF NOT EXISTS reaction_receipts ON reaction_entries(run,json_extract(entry, '$.input.receipt.request.operation'));
-  ${causalSchema}
-  ${SIDE_SCHEMA}`;
-
-function receiptBytes(receipt: Receipt): string {
-  const { findings, ...proof } = receipt;
-  if (findings === undefined) {
-    return JSON.stringify(proof);
-  }
-  const entries = Object.keys(findings)
-    .toSorted((left, right) => Number(left > right) - Number(left < right))
-    .map((key) => [key, findings[key]]);
-  return JSON.stringify({ ...proof, findings: entries });
-}
 
 interface Cursors {
   revision: number;
@@ -172,13 +145,15 @@ class ReactionStore {
   }
 
   priorWake(run: string, token: string, payload: Fields): Cut | undefined {
-    const row = this.db.query<{entry:string},[string,string]>(
-      "SELECT entry FROM reaction_entries WHERE run=? AND json_extract(entry, '$.input.kind')='awake' AND json_extract(entry,'$.input.token')=? LIMIT 1",
-    ).get(run,token);
+    const row = this.db
+      .query<{ entry: string }, [string, string]>(
+        "SELECT entry FROM reaction_entries WHERE run=? AND json_extract(entry, '$.input.kind')='awake' AND json_extract(entry,'$.input.token')=? LIMIT 1",
+      )
+      .get(run, token);
     if (!row) {
       return;
     }
-    const {input,cut}:Entry=JSON.parse(row.entry);
+    const { input, cut }: Entry = JSON.parse(row.entry);
     if (input.kind !== "awake" || !Bun.deepEquals(input.payload, payload)) {
       throw new Error("Conflicting callback payload");
     }

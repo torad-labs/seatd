@@ -42,6 +42,10 @@ function recordOrigin(db: Database, run: string, before: Cut, entry: Entry): voi
   if (!menu || (input.kind !== "select" && (menu.revision !== seq || !cut.selection))) {
     return;
   }
+  let { checkpoint } = menu;
+  if (input.kind === "select" && actor === menu.role && menu.policyMode === "model") {
+    checkpoint = input.servedCheckpoint ?? checkpoint;
+  }
   db.run("INSERT INTO reaction_origins VALUES (?,?,?,?,?,?,?)", [
     run,
     cut.request.operation,
@@ -49,15 +53,13 @@ function recordOrigin(db: Database, run: string, before: Cut, entry: Entry): voi
     `${menu.decision}:${menu.revision}`,
     actor,
     menu.role,
-    input.kind === "select" && actor === menu.role && menu.policyMode === "model"
-      ? (input.servedCheckpoint ?? menu.checkpoint)
-      : menu.checkpoint,
+    checkpoint,
   ]);
   db.run("INSERT INTO reaction_origin_policies VALUES (?,?,?,?)", [
     run,
     cut.request.operation,
     menu.policyMode ?? "human",
-    Number(menu.learning !== false),
+    Number(menu.isLearningAllowed !== false),
   ]);
 }
 
@@ -82,6 +84,82 @@ interface Origin extends Decision {
 
 function decision({ id, actor, role, checkpoint, mode }: Origin): Decision {
   return { id, actor, role, checkpoint, mode };
+}
+
+interface Search {
+  refs: Set<string>;
+  direct: Origin | null;
+  operation: string;
+  inputVersion: number;
+  subject: string;
+  seq: number;
+}
+
+function references(
+  payload: string,
+  context: { subject: string; contributor: unknown; direct: Origin | null },
+): Set<string> | undefined {
+  const { subject, contributor, direct } = context;
+  const body: { arguments?: Record<string, unknown> } = JSON.parse(payload);
+  if (!direct && body.arguments?.subject !== subject) {
+    return;
+  }
+  const refs = new Set<string>();
+  if (!direct) {
+    refs.add(subject);
+  }
+  if (contributor !== undefined) {
+    if (typeof contributor !== "string" || body.arguments?.contributor !== contributor) {
+      return;
+    }
+    if (contributor !== subject) {
+      refs.add(contributor);
+    }
+  }
+  return refs;
+}
+
+function collect(db: Database, run: string, search: Search): Path | Blocked | undefined {
+  const { refs, direct, operation, inputVersion, subject, seq } = search;
+  // Inspect all matches before treating a missing or ambiguous link as unresolved.
+  // A denied second contributor must not disappear behind a permitted first one.
+  const lookup = db.query<
+    Origin & { fields: string; assisted: number | null },
+    [string, string, number, number]
+  >(
+    `SELECT o.*,p.mode,p.learning,json_extract(e.entry,'$.input.receipt.fields') AS fields, json_extract(e.entry,'$.input.receipt.assisted') AS assisted
+      FROM reaction_entries e
+      JOIN reaction_origins o ON o.run=e.run AND o.operation=json_extract(e.entry,'$.input.receipt.request.operation')
+      LEFT JOIN reaction_origin_policies p ON p.run=o.run AND p.operation=o.operation
+      WHERE e.run=? AND json_extract(e.entry,'$.input.kind')='receipt'
+      AND json_extract(e.entry,'$.input.receipt.fields.subject')=?
+      AND json_extract(e.entry,'$.input.receipt.request.inputVersion')=? AND e.seq<?
+      AND json_extract(e.entry,'$.cut.event')=json_extract(e.entry,'$.input.receipt.outcome')`,
+  );
+  const decisions: Decision[] = [];
+  if (direct) {
+    decisions.push(decision(direct));
+  }
+  let origin = operation;
+  for (const ref of refs) {
+    const rows = lookup.all(run, ref, inputVersion, seq);
+    if (rows.some((match) => Boolean(match.assisted) || !training(JSON.parse(match.fields)))) {
+      return { restriction: "restricted-effect" };
+    }
+    if (rows.some((match) => match.learning !== 1)) {
+      return { restriction: "restricted-decision" };
+    }
+    const [row] = rows;
+    if (row && rows.length === 1) {
+      if (ref === subject) {
+        origin = row.operation;
+      }
+      decisions.push(decision(row));
+    }
+  }
+  if (decisions.length === refs.size + Number(direct !== null)) {
+    return { operation: origin, decisions };
+  }
 }
 
 // A checker can attest an earlier subject only when the dispatched request named
@@ -112,54 +190,9 @@ function resolvePath(db: Database, run: string, entry: Entry): Path | Blocked | 
   if (typeof subject !== "string" || subject.length === 0) {
     return;
   }
-  const body: { arguments?: Record<string, unknown> } = JSON.parse(request.payload);
-  if (!direct && body.arguments?.subject !== subject) {
-    return;
-  }
-  const refs = new Set<string>();
-  if (!direct) {
-    refs.add(subject);
-  }
-  if (contributor !== undefined) {
-    if (typeof contributor !== "string" || body.arguments?.contributor !== contributor) {
-      return;
-    }
-    if (contributor !== subject) {
-      refs.add(contributor);
-    }
-  }
-  // Inspect all matches before treating a missing or ambiguous link as unresolved.
-  // A denied second contributor must not disappear behind a permitted first one.
-  const lookup = db.query<Origin & { fields: string; assisted: number | null }, [string, string, number, number]>(
-    `SELECT o.*,p.mode,p.learning,json_extract(e.entry,'$.input.receipt.fields') AS fields, json_extract(e.entry,'$.input.receipt.assisted') AS assisted
-      FROM reaction_entries e
-      JOIN reaction_origins o ON o.run=e.run AND o.operation=json_extract(e.entry,'$.input.receipt.request.operation')
-      LEFT JOIN reaction_origin_policies p ON p.run=o.run AND p.operation=o.operation
-      WHERE e.run=? AND json_extract(e.entry,'$.input.kind')='receipt'
-      AND json_extract(e.entry,'$.input.receipt.fields.subject')=?
-      AND json_extract(e.entry,'$.input.receipt.request.inputVersion')=? AND e.seq<?
-      AND json_extract(e.entry,'$.cut.event')=json_extract(e.entry,'$.input.receipt.outcome')`,
-  );
-  const decisions = direct ? [decision(direct)] : [];
-  let origin = operation;
-  for (const ref of refs) {
-    const rows = lookup.all(run, ref, inputVersion, entry.seq);
-    if (rows.some((row) => row.assisted || !training(JSON.parse(row.fields)))) {
-      return { restriction: "restricted-effect" };
-    }
-    if (rows.some((row) => row.learning !== 1)) {
-      return { restriction: "restricted-decision" };
-    }
-    const [row] = rows;
-    if (row && rows.length === 1) {
-      if (ref === subject) {
-        origin = row.operation;
-      }
-      decisions.push(decision(row));
-    }
-  }
-  if (decisions.length === refs.size + Number(direct !== null)) {
-    return { operation: origin, decisions };
+  const refs = references(request.payload, { subject, contributor, direct });
+  if (refs) {
+    return collect(db, run, { refs, direct, operation, inputVersion, subject, seq: entry.seq });
   }
 }
 

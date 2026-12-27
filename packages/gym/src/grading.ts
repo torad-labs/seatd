@@ -48,10 +48,11 @@ function checkSuite(result: Port, suite: GradingSuite): void {
   const outcomes: Partial<typeof grade.outcomes> = grade.outcomes;
   const good = outcomes[verified.name];
   const bad = outcomes[missing.name];
-  const baseline = verified.schema.goalAlreadyMet;
-  const verifiedShape = baseline === undefined
-    ? { ...gradeShape, cleaned: "boolean" as const }
-    : { ...gradeShape, cleaned: "boolean" as const, goalAlreadyMet: "boolean" as const };
+  const verifiedShape: Shape = {
+    ...gradeShape,
+    cleaned: "boolean",
+    ...(Object.hasOwn(verified.schema, "goalAlreadyMet") && { goalAlreadyMet: "boolean" as const }),
+  };
   if (
     good === undefined ||
     bad === undefined ||
@@ -68,9 +69,10 @@ function checkSuite(result: Port, suite: GradingSuite): void {
 function grading(name: string, open: Port, result: Port, suite: GradingSuite): Assessment {
   checkSuite(result, suite);
   const { examiner, verified, missing } = suite;
-  const usable = verified.schema.goalAlreadyMet === undefined
-    ? settled
-    : expr.and(settled, expr.eq(expr.event("goalAlreadyMet"), expr.lit(false)));
+  let usable = settled;
+  if (Object.hasOwn(verified.schema, "goalAlreadyMet")) {
+    usable = expr.and(settled, expr.eq(expr.event("goalAlreadyMet"), expr.lit(false)));
+  }
   const graded = port<Grade>(`${name}.graded`, gradeShape);
   const incomplete = port<{ reason: string }>(`${name}.incomplete`, failureShape);
   const action = `${examiner.id}.grade`;

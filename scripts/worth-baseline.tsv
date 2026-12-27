@@ -1092,7 +1092,6 @@ no-entrance	apps/pipe/src/translators-v2/translators-composition.service.test.ts
 no-entrance	apps/terminal-holder/src/adapters/bun-terminal/exact-kill.policy.test.ts	6
 no-entrance	apps/terminal-holder/src/adapters/bun-terminal/terminal-launcher.adapter.integration.test.ts	9
 no-entrance	apps/terminal-holder/src/adapters/host-files/holder-token.adapter.integration.test.ts	3
-no-entrance	apps/terminal-holder/src/adapters/unix-socket/control-channel.adapter.integration.test.ts	1
 no-entrance	apps/terminal-holder/src/composition/holder-config.test.ts	4
 no-entrance	apps/terminal-holder/src/features/terminals/terminal-replay.service.test.ts	5
 no-entrance	apps/terminal-holder/src/server/controller-dispatch-exact-stop.service.test.ts	3
@@ -1121,11 +1120,9 @@ no-entrance	apps/workflows/src/composition/audit-isolated-locks.integration.test
 no-entrance	apps/workflows/src/composition/audit-leases-isolate.integration.test.ts	4
 no-entrance	apps/workflows/src/composition/audit-remediation.integration.test.ts	3
 no-entrance	apps/workflows/src/composition/browser-school.integration.test.ts	1
-no-entrance	apps/workflows/src/composition/causal-ingress.integration.test.ts	4
 no-entrance	apps/workflows/src/composition/criteria.integration.test.ts	2
 no-entrance	apps/workflows/src/composition/drain.integration.test.ts	3
 no-entrance	apps/workflows/src/composition/endpoints.integration.test.ts	2
-no-entrance	apps/workflows/src/composition/evidence.integration.test.ts	3
 no-entrance	apps/workflows/src/composition/groups.integration.test.ts	1
 no-entrance	apps/workflows/src/composition/keyed-awakeable.integration.test.ts	2
 no-entrance	apps/workflows/src/composition/platform.integration.test.ts	1

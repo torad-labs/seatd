@@ -1,3 +1,9 @@
+import {
+  type Artifact,
+  Examiner,
+  grade,
+  type Report,
+} from "../../../examples/programs/curriculum-examiner.ts";
 import type { PlainDaemon } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
 import { Links } from "../src/adapters/sqlite/links.sqlite.ts";
@@ -6,14 +12,7 @@ import type { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import type { History } from "../src/run/reactions.policy.ts";
 import { buildProposal } from "./_curriculum-attachment.ts";
 import { exam } from "./_curriculum-browser.ts";
-import {
-  type Artifact,
-  type Course,
-  digest,
-  Examiner,
-  grade,
-  type Report,
-} from "./_curriculum-evidence.ts";
+import { type Course, digest } from "./_curriculum-evidence.ts";
 
 import { error, type Frame, type Reply, reply, World } from "./_curriculum-world.ts";
 
@@ -65,7 +64,13 @@ class Providers {
     this.session = session;
     const { config, daemon } = session;
     this.world = new World(daemon.place.home, config);
-    this.root = checkpoint(config.prefix, { generation: 0, parent: "", operation: "", practice: "", strategy: "label" });
+    this.root = checkpoint(config.prefix, {
+      generation: 0,
+      parent: "",
+      operation: "",
+      practice: "",
+      strategy: "label",
+    });
     this.current = this.root.artifact;
   }
 
@@ -118,15 +123,27 @@ class Providers {
     const link = new Links(store).parent(child);
     const row = new Endpoints(store).read(child);
     const journal = reactions(store);
-    if (link?.id !== id || !link.continuation || link.state !== "returned" || !row?.settled ||
-        row.fault !== undefined || journal.read(child).cut.disposition !== "success" ||
-        this.world.verified.length === 0 || result !== this.world.verified || link.result?.value !== result || this.history.some((entry) => entry.admission.run === child)) {
+    if (
+      link?.id !== id ||
+      !link.continuation ||
+      link.state !== "returned" ||
+      !row?.settled ||
+      row.fault !== undefined ||
+      journal.read(child).cut.disposition !== "success" ||
+      this.world.verified.length === 0 ||
+      result !== this.world.verified ||
+      link.result?.value !== result ||
+      this.history.some((entry) => entry.admission.run === child)
+    ) {
       return error("Unsettled or repeated attachment");
     }
     const history = journal.history(child);
-    const actions = history.entries.flatMap(({ input }) =>
-      input.kind === "receipt" ? [input.receipt.request.action] : [],
-    );
+    const actions = history.entries.flatMap(({ input }) => {
+      if (input.kind === "receipt") {
+        return [input.receipt.request.action];
+      }
+      return [];
+    });
     if (!Bun.deepEquals(actions, ["reset", "apply", "recheck"])) {
       return error("Incomplete drill");
     }
@@ -197,7 +214,10 @@ class Providers {
     if (args.unit !== expected || !expected) {
       return reply("gym.refused", { reason: "unknown unit" });
     }
-    const artifactId = await buildProposal({ ...this.session, unit: expected, operation: frame.id }, this.session.id);
+    const artifactId = await buildProposal(
+      { ...this.session, unit: expected, operation: frame.id },
+      this.session.id,
+    );
     return reply("proposal.written", { artifactId });
   }
 

@@ -10,7 +10,7 @@ const validId = /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/u;
 const validReader = /^[a-z][a-z0-9-]{0,127}$/u;
 
 interface TapProfile {
-  readonly channels?: readonly { issuer: string; event: string; suite: string; transfer?: boolean }[];
+  readonly channels?: readonly { issuer: string; event: string; suite: string; transfer?: true }[];
   readonly id: string;
   readonly revision: number;
   readonly reader: string;
@@ -156,8 +156,17 @@ function fixedFields({ input, cut }: Entry): Scalars {
   return source;
 }
 function training(fields: Fields): boolean {
-  return (fields.split === "train" || fields.split === "training") &&
-    (!Object.hasOwn(fields, "learning") || fields.learning === true);
+  return (
+    (fields.split === "train" || fields.split === "training") &&
+    (!Object.hasOwn(fields, "learning") || fields.learning === true)
+  );
+}
+
+function readable(grant: TapProfile, key: string, name: string, canTransfer: boolean): boolean {
+  if (name === "comparison" && !canTransfer) {
+    return false;
+  }
+  return !attestations.includes(key) || grant.fields.includes("operation.decision");
 }
 
 function project(grant: TapProfile, entry: Entry, transfer = false): Fields {
@@ -165,20 +174,17 @@ function project(grant: TapProfile, entry: Entry, transfer = false): Fields {
   const source = fixedFields(entry);
   for (const key of grant.fields) {
     const { group, name } = path.exec(key)?.groups ?? {};
-    if (name !== undefined) {
-      if (group === "values") {
-        source[key] = own(cut.values, name);
-      } else if (input.kind === "receipt" && group === "receipt.fields") {
-        if (name === "comparison" && !transfer) {
-          continue;
-        }
-        if (attestations.includes(key) && !grant.fields.includes("operation.decision")) {
-          continue;
-        }
-        source[key] = own(input.receipt.fields, name);
-      } else if (group === "receipt.findings" && input.kind === "receipt") {
-        source[key] = own(input.receipt.findings, name);
-      }
+    if (name !== undefined && group === "values") {
+      source[key] = own(cut.values, name);
+    } else if (
+      input.kind === "receipt" &&
+      name !== undefined &&
+      group === "receipt.fields" &&
+      readable(grant, key, name, transfer)
+    ) {
+      source[key] = own(input.receipt.fields, name);
+    } else if (name !== undefined && group === "receipt.findings" && input.kind === "receipt") {
+      source[key] = own(input.receipt.findings, name);
     }
   }
   return select(grant, source);

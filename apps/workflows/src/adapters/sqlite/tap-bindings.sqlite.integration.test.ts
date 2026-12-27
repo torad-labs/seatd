@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { cap, on, program } from "@seatd/program/program";
-import { compileProgram } from "@seatd/program/reactions";
+import { compileProgram, type ReactionPlan } from "@seatd/program/reactions";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { start, withTapStore } from "./_tap.ts";
+import { start, storeDirectory, withTapStore } from "./_tap.ts";
+import { verifiedPlan } from "./_verified-plan.ts";
 import { reactions } from "./reactions.sqlite.ts";
 import { Taps } from "./taps.sqlite.ts";
 import { WorkflowStore } from "./workflows.sqlite.ts";
@@ -11,11 +12,11 @@ const ANSWERED = 3;
 const CLOSED = 4;
 const id = "document";
 const profile = { id: "events", revision: 1, reader: "auditor", retention: 32 };
-const subscribe = { id, action: "subscribe" };
-const address = { id, subscriber: profile.id, revision: 1 };
-const read = { ...address, action: "deltas", after: 0, limit: 32 };
-const revoke = { ...address, action: "revoke" };
-const lineage = {
+const subscribe: JsonObject = { id, action: "subscribe" };
+const address: JsonObject = { id, subscriber: profile.id, revision: 1 };
+const read: JsonObject = { ...address, action: "deltas", after: 0, limit: 32 };
+const revoke: JsonObject = { ...address, action: "revoke" };
+const lineage: JsonObject = {
   ...profile,
   fields: ["input.kind", "operation.decision", "operation", "version", "subject", "event"],
 };
@@ -43,10 +44,19 @@ test("a linked grant receives only the exact applied dispute, even across a page
       reactions(db).commit(id, ANSWERED, { input: { kind: "reduce" }, at: CLOSED });
       expect(taps.submit({ ...read, after: ANSWERED, limit: 1 }, "auditor")).toMatchObject({
         head: CLOSED + 2,
-        deltas: [{
-          cursor: ANSWERED + 1, source: "annotation", key: "private", version: 1, operation,
-          kind: "inspected", sign: -1, status: "accepted", fields: {},
-        }],
+        deltas: [
+          {
+            cursor: ANSWERED + 1,
+            source: "annotation",
+            key: "private",
+            version: 1,
+            operation,
+            kind: "inspected",
+            sign: -1,
+            status: "accepted",
+            fields: {},
+          },
+        ],
       });
     }
     using reopened = new WorkflowStore(path);
@@ -74,43 +84,73 @@ test("a disputed sealed application does not advance a lineage cursor", () => {
   });
 });
 
-test("an admitted profile creates a host-only grant that cannot be widened or revived", () => {
-  using db = new WorkflowStore(":memory:");
+function inspectionPlan(): ReactionPlan {
   const outcome = { subject: "string", code: "string", split: "string", suite: "string" } as const;
   const tool = cap.program("checker", {
-    cmd: ["checker"], io: "jsonl",
+    cmd: ["checker"],
+    io: "jsonl",
     actions: { inspect: { input: {}, outcomes: { inspected: outcome } } },
-    signals: [{
-      on: "inspected", issuer: "checker", suite: "document@1", label: "document@1",
-      translate: { good: "pass" }, values: { pass: 1 },
-      credit: { via: "operation.decision", policy: "isolated@1", role: "author" },
-    }],
-  });
-  const plan = compileProgram(program({
-    name: "inspection", caps: [tool],
-    rules: [
-      on({ id: "begin", when: "program.started" }, ({ request }) => request("checker.inspect", {}, { cap: "checker" })),
-      on({ id: "done", when: "inspected" }, ({ stop }) => stop("success")),
+    signals: [
+      {
+        on: "inspected",
+        issuer: "checker",
+        suite: "document@1",
+        label: "document@1",
+        translate: { good: "pass" },
+        values: { pass: 1 },
+        credit: { via: "operation.decision", policy: "isolated@1", role: "author" },
+      },
     ],
-  }));
+  });
+  return compileProgram(
+    program({
+      name: "inspection",
+      caps: [tool],
+      rules: [
+        on({ id: "begin", when: "program.started" }, ({ request }) =>
+          request("checker.inspect", {}, { cap: "checker" }),
+        ),
+        on({ id: "done", when: "inspected" }, ({ stop }) => stop("success")),
+      ],
+    }),
+  );
+}
+
+test("an admitted profile creates a host-only grant that cannot be widened or revived", () => {
+  using dir = storeDirectory();
+  using db = new WorkflowStore(`${dir.path}/workflows.sqlite`);
+  const plan = verifiedPlan(inspectionPlan());
   const journal = reactions(db);
   const binding = { launch: id, realm: { run: id, id, revision: 1 }, child: id, generation: 1 };
-  journal.admit({
-    principal: "host", launchKey: id, binding, input: "private", version: 1, plan, objective: plan.objective,
-  }, 0);
+  journal.admit(
+    {
+      principal: "host",
+      launchKey: id,
+      binding,
+      input: "private",
+      version: 1,
+      plan,
+      objective: plan.objective,
+    },
+    0,
+  );
   const taps = new Taps(db);
   taps.activate(id);
   const query = { ...read, subscriber: "binding-checker" };
   expect(taps.submit(query, "host")).toMatchObject({ head: 0 });
   expect(() => taps.submit(query, "auditor")).toThrow();
-  expect(() => taps.submit({ ...subscribe, profile: { ...lineage, id: query.subscriber } }, "host")).toThrow();
+  expect(() =>
+    taps.submit({ ...subscribe, profile: { ...lineage, id: query.subscriber } }, "host"),
+  ).toThrow();
   const request = journal.commit(id, 0, { input: { kind: "reduce" }, at: 1 })?.request;
   if (!request) {
     throw new Error("Missing inspection");
   }
   journal.commit(id, 1, { input: { kind: "dispatch", binding }, at: 2 });
   const receipt = {
-    request, application: "applied", outcome: "inspected",
+    request,
+    application: "applied",
+    outcome: "inspected",
     fields: { subject: "sensitive", code: "good", split: "train", suite: "unapproved@1" },
   };
   journal.commit(id, 2, { input: { kind: "receipt", receipt }, at: ANSWERED });

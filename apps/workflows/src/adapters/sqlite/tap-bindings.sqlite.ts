@@ -6,8 +6,17 @@ const GRANT_PREFIX = "binding-";
 const retention = 4096;
 const MAX_IDENTIFIER = 128;
 const fields = [
-  "input.kind", "operation", "action", "event", "issuer", "suite", "code",
-  "subject", "version", "split", "operation.decision",
+  "input.kind",
+  "operation",
+  "action",
+  "event",
+  "issuer",
+  "suite",
+  "code",
+  "subject",
+  "version",
+  "split",
+  "operation.decision",
   ...attestations,
 ].toSorted();
 
@@ -17,19 +26,23 @@ function bindingGrant(id: string, endpoint: Endpoint): TapProfile | undefined {
   }
   let subscriber = GRANT_PREFIX + id;
   if (subscriber.length > MAX_IDENTIFIER) {
-    subscriber = GRANT_PREFIX + ":" + Bun.CryptoHasher.hash("sha256", id, "hex");
+    subscriber = `${GRANT_PREFIX}:${Bun.CryptoHasher.hash("sha256", id, "hex")}`;
   }
   const channels = endpoint.signals.map(({ on, suite, credit }) => ({
     issuer: id,
     event: on,
     suite,
-    ...(credit.policy === "transfer@1" && { transfer: true }),
+    ...(credit.policy === "transfer@1" && { transfer: true as const }),
   }));
+  let selected = fields;
+  if (channels.some((channel) => channel.transfer === true)) {
+    selected = [...fields, "receipt.fields.comparison"].toSorted();
+  }
   return {
     id: subscriber,
     revision: 1,
     reader: "host",
-    fields: channels.some((item) => item.transfer) ? [...fields, "receipt.fields.comparison"].toSorted() : fields,
+    fields: selected,
     retention,
     channels,
   };
@@ -47,12 +60,11 @@ function bindingGrants(admission: Admission): TapProfile[] {
     }
   }
   for (const cap of caps ?? []) {
-    if (cap.kind === "daemon-stream" || !cap.endpoint) {
-      continue;
-    }
-    const grant = bindingGrant(cap.id, cap.endpoint);
-    if (grant) {
-      grants.push(grant);
+    if (cap.kind !== "daemon-stream" && cap.endpoint) {
+      const grant = bindingGrant(cap.id, cap.endpoint);
+      if (grant) {
+        grants.push(grant);
+      }
     }
   }
   return grants;

@@ -21,18 +21,18 @@ const SETTINGS: Readonly<Record<string, string>> = {
 };
 const LIMIT_MS = 120_000;
 
-async function cli(place: PlainPlace, ...args: string[]): Promise<unknown> {
+function cli(place: PlainPlace, ...args: string[]): Promise<unknown> {
   return invoke(place, {}, args);
 }
 
-async function invoke(place: PlainPlace, credentials: Record<string,string>, args: string[]): Promise<unknown> {
+async function invoke(
+  place: PlainPlace,
+  credentials: Record<string, string>,
+  args: string[],
+): Promise<unknown> {
   const child = Bun.spawn([process.execPath, CLI, "--root", place.root, "--json", ...args], {
     cwd: place.home,
-    env: Object.fromEntries([
-      ...Object.entries(credentials),
-      ["HOME", place.home],
-      ["PATH", Bun.env.PATH],
-    ]),
+    env: Object.fromEntries([...Object.entries(credentials), ["HOME", place.home], ["PATH", Bun.env.PATH]]),
     stdin: "ignore",
     stderr: "pipe",
     stdout: "pipe",

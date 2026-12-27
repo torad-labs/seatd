@@ -98,7 +98,7 @@ async function episode(root: string, token: string): Promise<Principal> {
 
 /** Same unscoped lifecycle principals as Wire-1, not tap administrators.
  * The peer check precedes this lookup. An attach grant cannot call whoami. */
-export async function lifecycleCaller(root: string, token: string): Promise<void> {
+async function lifecycleCaller(root: string, token: string): Promise<void> {
   const connection = await createSeatdClient({ socketPath: daemonAddress(root), token });
   if (!connection.ok) {
     throw new Error("Invalid program credential");
@@ -125,11 +125,8 @@ class WorkflowRealmError extends Error {
   }
 }
 
-export type { Credential, OwnerMatch, Principal };
-export { authenticate, credential, WorkflowRealmError };
-
 /** A coordinator credential authenticates the lookup, not the caller on seatd.sock. */
-export async function requireWorkflowPeer(root: string, peer: ControlPeer): Promise<OwnerMatch> {
+async function requireWorkflowPeer(root: string, peer: ControlPeer): Promise<OwnerMatch> {
   const token = (await Bun.file(`${root}/host.token`).text()).trim();
   const live = await createSeatdClient({ socketPath: daemonAddress(root), token });
   if (!live.ok) {
@@ -156,3 +153,6 @@ export async function requireWorkflowPeer(root: string, peer: ControlPeer): Prom
     live.value.close();
   }
 }
+
+export type { Credential, OwnerMatch, Principal };
+export { authenticate, credential, lifecycleCaller, requireWorkflowPeer, WorkflowRealmError };

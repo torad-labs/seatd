@@ -6,7 +6,7 @@ import {
   encodeSpawn,
   encodeWrite,
 } from "@seatd/holder-protocol/holder-encoders";
-import type { HolderMessage, SpawnFields } from "@seatd/holder-protocol/holder-messages.types";
+import type { HolderMessage } from "@seatd/holder-protocol/holder-messages.types";
 import { HOLDER_PROTOCOL_VERSION } from "@seatd/holder-protocol/holder-protocol";
 import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
 import {
@@ -15,6 +15,8 @@ import {
   freshHome,
   outputOf,
   type RunningHolder,
+  spawned,
+  spawnOf,
   startHolder,
   type TestController,
   WAIT_MS,
@@ -56,31 +58,6 @@ async function holderForTest(): Promise<RunningHolder> {
     return await holder.exited;
   });
   return holder;
-}
-
-function spawnOf(request: number, script: string): SpawnFields {
-  return {
-    request,
-    argv: ["/bin/sh", "-c", script],
-    cwd: "/tmp",
-    env: Object.fromEntries([["PATH", "/usr/bin:/bin"]]),
-    cols: 80,
-    rows: 24,
-    terminalName: "xterm-256color",
-    tag: { seat: `e2e-${request}` },
-  };
-}
-
-/** Spawns and settles with the terminal's id once the holder answers `spawned`. */
-async function spawned(controller: TestController, spawn: SpawnFields): Promise<number> {
-  controller.send(encodeSpawn(spawn));
-  const answer = await controller.waitFor(
-    (message: HolderMessage): boolean => message.kind === "spawned" && message.request === spawn.request,
-  );
-  if (answer.kind !== "spawned") {
-    throw new Error("the spawn was not answered spawned");
-  }
-  return answer.id;
 }
 
 function kindsOf(controller: TestController): HolderMessage["kind"][] {
@@ -222,6 +199,9 @@ describe("a real holder's controllers", () => {
     },
     TEST_MS,
   );
+});
+
+describe("a real holder's handover", () => {
   test(
     "a failed spawn leaves nothing to hand over and only a valid controller can supersede the old one",
     async () => {

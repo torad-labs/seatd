@@ -1,5 +1,5 @@
-import { transferValue } from "./signal-transfer.policy.ts";
 import { awardIdentity, type EvaluatedEvidence } from "./signal-evaluator.policy.ts";
+import { transferValue } from "./signal-transfer.policy.ts";
 import type {
   ReactionTapDelta,
   Rule,
@@ -19,8 +19,12 @@ function exclusion(reason: string): Exclusion {
 }
 
 function invalidatesAward(record: SignalRecordValue): boolean {
-  return record.kind === "exclusion" &&
-    ["disputed", "intervention", "not-model-owned", "changed-effect", "unverified-baseline"].includes(record.reason);
+  return (
+    record.kind === "exclusion" &&
+    ["disputed", "intervention", "not-model-owned", "changed-effect", "unverified-baseline"].includes(
+      record.reason,
+    )
+  );
 }
 
 function recipients(
@@ -43,13 +47,20 @@ function recipients(
       unique.set(id, { id, actor, role, checkpoint, mode, ...(path !== undefined && { path }) });
     }
   }
+  return contributors(credit, unique);
+}
+
+function contributors(
+  credit: Rule["credit"],
+  unique: ReadonlyMap<string, SignalRecipient>,
+): readonly SignalRecipient[] | Exclusion {
   if (unique.size === 0) {
     return exclusion("missing-decision");
   }
   const { weights } = credit;
   if (weights) {
     const required = Object.keys(weights);
-    const ids = new Set([...unique.values()].map((item) => weightKey(weights, item)));
+    const ids = new Set([...unique.values()].map((recipient) => weightKey(weights, recipient)));
     if (required.length !== unique.size || required.some((id) => !ids.has(id))) {
       return exclusion("incomplete-contributors");
     }
@@ -61,11 +72,11 @@ function recipients(
 
 // Symbolic paths resolve from authenticated causal edges before dispatch
 // identities are known to the author. Exact decision IDs remain valid pins.
-function weightKey(weights: Readonly<Record<string, number>>, item: SignalRecipient): string {
-  if (item.path !== undefined && Object.hasOwn(weights, `$${item.path}`)) {
-    return `$${item.path}`;
+function weightKey(weights: Readonly<Record<string, number>>, recipient: SignalRecipient): string {
+  if (recipient.path !== undefined && Object.hasOwn(weights, `$${recipient.path}`)) {
+    return `$${recipient.path}`;
   }
-  return item.id;
+  return recipient.id;
 }
 
 function allocate(
@@ -201,8 +212,8 @@ function matches(profile: Rule, delta: TapDelta): boolean {
   }
   return (
     delta.kind === profile.on &&
-    (fields.issuer === undefined || fields.issuer === profile.issuer) &&
-    (fields.suite === undefined || fields.suite === profile.suite) &&
+    (!Object.hasOwn(fields, "issuer") || fields.issuer === profile.issuer) &&
+    (!Object.hasOwn(fields, "suite") || fields.suite === profile.suite) &&
     (delta.status === "disputed" || delta.sign === -1) &&
     (!Object.hasOwn(fields, "split") || trainingSplit(fields.split))
   );
@@ -221,7 +232,7 @@ function evaluateProfile(
   if (delta.source === "reaction" && delta.restriction) {
     // A permission failure carries no trainable identity, even if a malformed
     // upstream delta also contained private fields.
-    if (delta.fields.event !== undefined && delta.fields.event !== profile.on) {
+    if (Object.hasOwn(delta.fields, "event") && delta.fields.event !== profile.on) {
       return undefined;
     }
     return { address: redacted, records: [exclusion(delta.restriction)] };

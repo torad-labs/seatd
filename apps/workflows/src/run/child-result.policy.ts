@@ -6,7 +6,7 @@ import type { Cut } from "./reactions.types.ts";
 function childResult(cut: Cut): ChildResult {
   const proof = cut.proofs?.[0]?.receipt;
   const reference = cut.proof ?? proof?.application;
-  if (cut.invalidated || cut.terminalLabel === "cancelled") {
+  if ((cut.invalidated !== undefined && cut.invalidated !== "") || cut.terminalLabel === "cancelled") {
     return { status: "cancelled" };
   }
   if (cut.terminalLabel === "incomplete" || cut.terminalLabel === "not-ready") {
@@ -15,10 +15,17 @@ function childResult(cut: Cut): ChildResult {
   if (cut.disposition === "failure") {
     return { status: "failure", ...(cut.returned !== undefined && { value: cut.returned }) };
   }
-  if (!reference || (cut.disposition !== "success" && cut.disposition !== "graduated")) {
+  if (
+    reference === undefined ||
+    reference === "" ||
+    (cut.disposition !== "success" && cut.disposition !== "graduated")
+  ) {
     return { status: "incomplete" };
   }
-  const value = cut.returned === undefined ? proof?.fields : cut.returned;
+  let value = cut.returned;
+  if (value === undefined) {
+    value = proof?.fields;
+  }
   return { status: "success", reference, ...(value !== undefined && { value }) };
 }
 
@@ -37,7 +44,7 @@ function exportedFields(result: ChildResult): Fields {
   }
   fields.status = status;
   fields.reason = status;
-  if (reference) {
+  if (reference !== undefined && reference !== "") {
     fields.ref = reference;
   }
   return fields;

@@ -267,4 +267,4 @@ export type {
   Shape,
   UnionSchema,
 };
-export { normalizeFieldSchema, validateSchemaRegistry, validateShape };
+export { compareKey, normalizeFieldSchema, validateSchemaRegistry, validateShape };

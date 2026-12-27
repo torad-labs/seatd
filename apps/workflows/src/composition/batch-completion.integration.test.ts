@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import { type Batch, compileReactions, verifyBatch } from "@seatd/workflow/reactions";
-import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
-import { Batches, type BatchRecord, summary } from "../adapters/sqlite/batches.sqlite.ts";
+import { storeDirectory } from "../adapters/sqlite/_tap.ts";
+import { verifiedPlan } from "../adapters/sqlite/_verified-plan.ts";
+import { type BatchRecord, summary } from "../adapters/sqlite/batch-summary.sqlite.ts";
+import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
@@ -9,8 +11,11 @@ import { binding, objective, rules } from "./_inspection.ts";
 import { endpoints } from "./endpoints.ts";
 import { Groups } from "./groups.ts";
 
+const THREE_SLOTS = 3;
+const RECEIVED = 3;
+const REDUCED = 4;
 const id = "documents";
-const plan = compileReactions("inspection", rules, {
+const draft = compileReactions("inspection", rules, {
   objective: {
     ...objective,
     endpoint: {
@@ -21,6 +26,8 @@ const plan = compileReactions("inspection", rules, {
     },
   },
 });
+
+const plan = verifiedPlan(draft);
 
 function batch(size: number, completion: NonNullable<Batch["completion"]>): Batch {
   const slots = Array.from({ length: size }, (_, index) => ({ id: String(index), subject: "page" }));
@@ -54,7 +61,8 @@ const loss = { disposition: "failure", isQuarantined: false };
 const unissued = { disposition: "expired", isQuarantined: false, isUnissued: true };
 
 test("optional admission reserves replacements and distinguishes empty from incomplete", () => {
-  using db = new WorkflowStore(":memory:");
+  using dir = storeDirectory();
+  using db = new WorkflowStore(`${dir.path}/workflows.sqlite`);
   const store = new Batches(db);
   const empty = batch(0, {});
   expect(summary(store.admit(id, plan, empty))).toMatchObject({ status: "empty", counts: { physical: 0 } });
@@ -69,7 +77,7 @@ test("optional admission reserves replacements and distinguishes empty from inco
 });
 
 test("twelve logical heads survive replacement, replay, duplicate completion and a late original", () => {
-  using dir = replayDirectory();
+  using dir = storeDirectory();
   const path = `${dir.path}/workflows.sqlite`;
   const size = 12;
   const work = {
@@ -110,13 +118,19 @@ test("twelve logical heads survive replacement, replay, duplicate completion and
     status: "complete",
     counts: { expected: size, physical: size + 1, graded: size, loss: size - 1, success: 1 },
   });
-  expect(store.events(id).filter((entry) => entry.run === original).at(-1)?.disposition).toBe("expired");
+  expect(
+    store
+      .events(id)
+      .filter((entry) => entry.run === original)
+      .at(-1)?.disposition,
+  ).toBe("expired");
 });
 
 test("a replacement exhausts a shared finite budget; cancellation and abandonment are not skips", () => {
-  using db = new WorkflowStore(":memory:");
+  using dir = storeDirectory();
+  using db = new WorkflowStore(`${dir.path}/workflows.sqlite`);
   const store = new Batches(db);
-  store.admit(id, plan, batch(3, { maxReplacements: 1, stopAfterSuccesses: 1 }));
+  store.admit(id, plan, batch(THREE_SLOTS, { maxReplacements: 1, stopAfterSuccesses: 1 }));
   store.claim();
   store.finish(head(store, 0), unissued);
   store.finish(head(store, 1), { disposition: "uncertain", isQuarantined: true });
@@ -133,12 +147,12 @@ test("a replacement exhausts a shared finite budget; cancellation and abandonmen
 });
 
 test("stop drains a concurrently active sibling before sealing the untouched suffix", () => {
-  using dir = replayDirectory();
+  using dir = storeDirectory();
   const path = `${dir.path}/workflows.sqlite`;
   {
     using db = new WorkflowStore(path);
     const store = new Batches(db);
-    store.admit(id, plan, batch(3, { stopAfterSuccesses: 1 }));
+    store.admit(id, plan, batch(THREE_SLOTS, { stopAfterSuccesses: 1 }));
     store.claim();
     store.finish(head(store, 0), win);
     store.claim();
@@ -169,8 +183,8 @@ function settled(db: WorkflowStore, run: string, outcome: string, result: "prove
   journal.commit(run, 1, { at: 1, input: { kind: "dispatch", binding } });
   const receipt = { request, application: run, outcome };
   journal.commit(run, 2, { at: 1, input: { kind: "receipt", receipt } });
-  journal.commit(run, 3, { at: 1, input: { kind: "reduce" } });
-  journal.commit(run, 4, { at: 1, input: { kind: "settleCleanup", result } });
+  journal.commit(run, RECEIVED, { at: 1, input: { kind: "reduce" } });
+  journal.commit(run, REDUCED, { at: 1, input: { kind: "settleCleanup", result } });
   rows.save({ ...row, live, settled: true });
 }
 
@@ -187,7 +201,7 @@ async function recover(db: WorkflowStore, root: string): Promise<unknown> {
 }
 
 test("recovery counts verified losses without retry; failed cleanup cannot fabricate a negative", async () => {
-  using dir = replayDirectory();
+  using dir = storeDirectory();
   const path = `${dir.path}/workflows.sqlite`;
   {
     using db = new WorkflowStore(path);
@@ -205,8 +219,8 @@ test("recovery counts verified losses without retry; failed cleanup cannot fabri
 });
 
 test("a retired pre-dispatch expiry without credit is invalid, not a loss or a skip", async () => {
-  using dir = replayDirectory();
-  using db = new WorkflowStore(":memory:");
+  using dir = storeDirectory();
+  using db = new WorkflowStore(`${dir.path}/workflows.sqlite`);
   const store = new Batches(db);
   store.admit(id, plan, batch(1, {}));
   store.claim();
@@ -219,18 +233,20 @@ test("a retired pre-dispatch expiry without credit is invalid, not a loss or a s
 });
 
 test("flat correct and flat wrong preserve the denominator independently of a promised minimum", async () => {
-  using dir = replayDirectory();
-  for (const outcome of ["check.failed", "check.passed"]) {
-    using db = new WorkflowStore(":memory:");
+  using dir = storeDirectory();
+  for (const [outcome, status, success, lost] of [
+    ["check.failed", "insufficient", 0, 2],
+    ["check.passed", "complete", 2, 0],
+  ] as const) {
+    using db = new WorkflowStore(`${dir.path}/${outcome}.sqlite`);
     const store = new Batches(db);
     store.admit(id, plan, batch(2, { maxReplacements: 1, minimumSuccesses: 1 }));
     store.claim();
     settled(db, head(store, 0), outcome, "proven");
     settled(db, head(store, 1), outcome, "proven");
-    const passed = outcome === "check.passed";
     expect(await recover(db, dir.path)).toMatchObject({
-      status: passed ? "complete" : "insufficient",
-      counts: { graded: 2, success: passed ? 2 : 0, loss: passed ? 0 : 2, replacements: 0 },
+      status,
+      counts: { graded: 2, success, loss: lost, replacements: 0 },
     });
   }
 });

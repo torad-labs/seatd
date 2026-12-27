@@ -2,9 +2,17 @@ import { expect, test } from "bun:test";
 import { MemorySignalStore } from "@seatd/signals/memory";
 import { parseSignalSubscription } from "@seatd/signals/rules";
 import { SignalSubscriber } from "@seatd/signals/subscriber";
-import type { TapDeltaSource } from "@seatd/signals/types";
+import type {
+  AllocationQuery,
+  SubscriptionAddress,
+  TapAckRequest,
+  TapDeltaPage,
+  TapDeltaRequest,
+  TapDeltaSource,
+} from "@seatd/signals/types";
 import { compileReactions, type EvidencePort } from "@seatd/workflow/reactions";
 import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
+import { verifiedPlan } from "../adapters/sqlite/_verified-plan.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { Taps } from "../adapters/sqlite/taps.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
@@ -15,43 +23,54 @@ import { admission, binding, objective, rules, run } from "./_inspection.ts";
 const version = 13;
 const answeredAt = 4;
 const currentHead = { id: "head", producer: "branch", generation: 1, after: [] };
-const suite = { id: "suite", producer: "runner", generation: 1, after: [currentHead.id] };
+const suite: EvidencePort = { id: "suite", producer: "runner", generation: 1, after: [currentHead.id] };
 const profile = {
   id: "results",
   reader: "analyst",
   revision: 1,
   retention: 32,
-  fields: ["input.kind", "action", "operation.digest", "receipt.version", "receipt.application", "receipt.outcome"],
+  fields: [
+    "input.kind",
+    "action",
+    "operation.digest",
+    "receipt.version",
+    "receipt.application",
+    "receipt.outcome",
+  ],
 };
 
 function results(db: WorkflowStore): SignalSubscriber {
   const taps = new Taps(db);
   const source: TapDeltaSource = {
-    deltas({ run: id, ...options }) {
+    deltas({ run: id, ...options }: TapDeltaRequest): Promise<TapDeltaPage> {
       const page = taps.submit({ action: "deltas", id, ...options }, profile.reader);
       return Promise.resolve(JSON.parse(JSON.stringify(page)));
     },
-    ack({ run: id, ...options }) {
+    ack({ run: id, ...options }: TapAckRequest): Promise<{ readonly acknowledged: number }> {
       const reply = taps.submit({ action: "ack", id, ...options }, profile.reader);
       return Promise.resolve(JSON.parse(JSON.stringify(reply)));
     },
   };
   const reader = new SignalSubscriber(source, new MemorySignalStore(), { pageLimit: 2 });
-  reader.register(parseSignalSubscription({
-    run,
-    subscriber: profile.id,
-    revision: profile.revision,
-    fields: profile.fields,
-    retention: profile.retention,
-    signals: [{
-      id: "suite",
-      source: "receipt",
-      action: objective.action,
-      field: "receipt.outcome",
-      units: "checks",
-      values: [{ when: "check.passed", label: "passed" }],
-    }],
-  }));
+  reader.register(
+    parseSignalSubscription({
+      run,
+      subscriber: profile.id,
+      revision: profile.revision,
+      fields: profile.fields,
+      retention: profile.retention,
+      signals: [
+        {
+          id: "suite",
+          source: "receipt",
+          action: objective.action,
+          field: "receipt.outcome",
+          units: "checks",
+          values: [{ when: "check.passed", label: "passed" }],
+        },
+      ],
+    }),
+  );
   return reader;
 }
 
@@ -62,7 +81,8 @@ const reduce = { at: 3, input: { kind: "reduce" } } as const;
 
 function program(requires: EvidencePort[]): Admission {
   const goal = { ...objective, requires };
-  return { ...admission, objective: goal, plan: compileReactions("inspection", rules, { objective: goal }) };
+  const plan = verifiedPlan(compileReactions("inspection", rules, { objective: goal }));
+  return { ...admission, objective: plan.objective, plan };
 }
 
 function record(
@@ -77,11 +97,14 @@ function record(
 
 const changed = record(currentHead, 1, "head:13", version);
 const checked = record(suite, 1, "suite:13", version);
-const address = { run, subscriber: profile.id, revision: profile.revision };
-const query = { ...address, after: 0, limit: profile.retention };
+const address: SubscriptionAddress = { run, subscriber: profile.id, revision: profile.revision };
+const query: AllocationQuery = { ...address, after: 0, limit: profile.retention };
 
 test("either arrival order survives restart after head 13 with one accepted suite and one label", async () => {
-  for (const arrivals of [[changed, checked], [checked, changed]]) {
+  for (const arrivals of [
+    [changed, checked],
+    [checked, changed],
+  ]) {
     using dir = replayDirectory();
     const path = `${dir.path}/heads.sqlite`;
     {
@@ -95,7 +118,9 @@ test("either arrival order survives restart after head 13 with one accepted suit
       expect(journal.read(run).cut.frontier?.mailbox.map(({ fact }) => fact)).toEqual(
         arrivals.map(({ input }) => input.fact),
       );
-      expect(journal.commit(run, 2, reduce)?.frontier?.consumed).toMatchObject([{ fact: changed.input.fact }]);
+      expect(journal.commit(run, 2, reduce)?.frontier?.consumed).toMatchObject([
+        { fact: changed.input.fact },
+      ]);
     }
     using db = new WorkflowStore(path);
     const journal = reactions(db);
@@ -105,7 +130,10 @@ test("either arrival order survives restart after head 13 with one accepted suit
     journal.capture(run, changed);
     journal.capture(run, checked);
     const pending = journal.commit(run, journal.read(run).revision, reduce);
-    expect(pending?.frontier?.consumed.map(({ fact }) => fact)).toEqual([changed.input.fact, checked.input.fact]);
+    expect(pending?.frontier?.consumed.map(({ fact }) => fact)).toEqual([
+      changed.input.fact,
+      checked.input.fact,
+    ]);
     journal.commit(run, journal.read(run).revision, reduce);
     const dispatch = { at: answeredAt, input: { kind: "dispatch", binding } } as const;
     const request = journal.commit(run, journal.read(run).revision, dispatch)?.request;

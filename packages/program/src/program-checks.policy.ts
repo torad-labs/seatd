@@ -1,15 +1,14 @@
-import { isProofEvent } from "./proof-events.policy.ts";
 import { isToken, validateExpr } from "./expr.policy.ts";
 import type {
   CleanupIntent,
   Contract,
   ControllerIntent,
-  Effect,
   Exit,
   Fields,
   Reducer,
   Shape,
 } from "./program.types.ts";
+import { isProofEvent } from "./proof-events.policy.ts";
 import { isRecord } from "./schema.policy.ts";
 
 const maximum = 64;
@@ -110,8 +109,9 @@ function checkRequestReads(
       wake.onExit !== undefined ||
       wake.onExpire.kind === "awakeable" ||
       (wake.onExpire.kind === "request" && wake.onExpire.reply)
-    )
-      throw new Error(when + ": invalid reply correlation");
+    ) {
+      throw new Error(`${when}: invalid reply correlation`);
+    }
     suppliedKeys.add(field);
     checkReads(wake, state, options);
   }
@@ -264,42 +264,4 @@ function checkChoiceContext(intent: ControllerIntent, state: Fields, ruleId: str
   }
 }
 
-function destinations(exits: readonly Exit[], spec: Contract): string[] {
-  return exits.flatMap((exit) => {
-    if (exit.kind === "stop") {
-      return [];
-    }
-    if (exit.kind === "emit") {
-      return [exit.port];
-    }
-    if (exit.kind === "awakeable") {
-      return [exit.port, ...destinations([exit.onExpire], spec)];
-    }
-    if (exit.kind === "attach") {
-      const effect: Effect | undefined = spec.effects[exit.port];
-      if (effect) {
-        return Object.keys(effect.outcomes);
-      }
-      return [exit.port];
-    }
-    const effect: Effect | undefined = spec.effects[exit.action];
-    if (!effect) {
-      throw new Error(`Unknown action ${exit.action}`);
-    }
-    const outcomes = Object.keys(effect.outcomes);
-    if (!exit.reply) return outcomes;
-    const { accepted, wake } = exit.reply;
-    return [...outcomes.filter((event) => event !== accepted), ...destinations([wake], spec)];
-  });
-}
-
-export {
-  checkChoiceContext,
-  checkReads,
-  destinations,
-  maximum,
-  name,
-  possibleFromIntent,
-  record,
-  validatePatch,
-};
+export { checkChoiceContext, checkReads, maximum, name, possibleFromIntent, record, validatePatch };

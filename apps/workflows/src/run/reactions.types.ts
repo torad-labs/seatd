@@ -49,7 +49,7 @@ interface Receipt {
     readonly child: string;
     readonly digest: string;
     readonly epoch: number;
-    readonly settled: boolean;
+    readonly isSettled: boolean;
     readonly status: ChildResult["status"];
     readonly reference?: string;
   };
@@ -70,7 +70,7 @@ interface Address {
 
 interface Menu extends Address {
   readonly policyMode?: string;
-  readonly learning?: boolean;
+  readonly isLearningAllowed?: boolean;
   readonly role: string;
   readonly options: readonly string[];
   readonly context: Fields;
@@ -128,7 +128,12 @@ interface MicrostepRecord {
 }
 
 type Input =
-  | { readonly kind: "select"; readonly servedCheckpoint?: string; readonly selection: Selection; readonly actor: string }
+  | {
+      readonly kind: "select";
+      readonly servedCheckpoint?: string;
+      readonly selection: Selection;
+      readonly actor: string;
+    }
   | { readonly kind: "observe"; readonly fact: Observation }
   | {
       readonly kind: "invalidate";

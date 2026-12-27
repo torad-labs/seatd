@@ -1,10 +1,10 @@
+import { checkWorkspaceWaits, verifyBatch, verifyReactions } from "@seatd/program/reactions";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { checkWorkspaceWaits, verifyBatch, verifyReactions } from "@seatd/workflow/reactions";
 import { canonicalWorkspacePath } from "../adapters/host-files/confined-path.adapter.ts";
 import { type Command, IDENTIFIER } from "../composition/programs.ts";
-import { requireExecutables } from "./native-preflight.adapter.ts";
 import { commandProgram } from "./command-program.policy.ts";
+import { requireExecutables } from "./native-preflight.adapter.ts";
 import { requireBoundServices, requireFit } from "./workflow-frames.policy.ts";
 
 function parse(payload: JsonObject): Command {

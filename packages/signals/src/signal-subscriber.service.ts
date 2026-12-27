@@ -38,11 +38,15 @@ class SignalSubscriber {
    * to the program, no profile chosen by the observer, no role delegation. */
   async follow(run: string, admitted: BoundPlan): Promise<readonly SignalSubscription[]> {
     const subscriptions = subscriptionsFor(run, admitted);
-    const deliveries = await Promise.allSettled(subscriptions.map(async (subscription) => {
-      this.register(subscription);
-      return await this.catchUp(subscription);
-    }));
-    const failed = deliveries.flatMap((item) => item.status === "rejected" ? [item.reason] : []);
+    const deliveries = await Promise.allSettled(
+      subscriptions.map(async (subscription) => {
+        this.register(subscription);
+        return await this.catchUp(subscription);
+      }),
+    );
+    const failed = deliveries
+      .filter((delivery) => delivery.status === "rejected")
+      .map((delivery) => delivery.reason);
     if (failed.length > 0) {
       throw new AggregateError(failed, "Binding delivery incomplete");
     }
