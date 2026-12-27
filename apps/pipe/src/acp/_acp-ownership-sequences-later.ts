@@ -3,6 +3,7 @@ import {
   type Amid,
   FIRST_STEP,
   type Kept,
+  LAST_STEP,
   LATER_STEP,
   type ModelOp,
   type TurnEnd,
@@ -125,6 +126,17 @@ const SWEPT_AMID: readonly Named[] = CHANGES.map(({ how, said }) => ({
 }));
 
 const NAMED_LATER: readonly Named[] = [
+  {
+    name: "a failure after a reused hook id cannot close the earlier background launch",
+    ops: [
+      witnessed("b", LAST_STEP),
+      turnEnded("cancel"),
+      backgrounded("b", LAST_STEP),
+      { kind: "witness", call: "b", step: LATER_STEP, isStubborn: true },
+      stopped(0),
+      FAILED,
+    ],
+  },
   {
     name: "a call id used again while its name record is not there, on the connection",
     ops: [...REUSED_AWAY, stopped(2)],
