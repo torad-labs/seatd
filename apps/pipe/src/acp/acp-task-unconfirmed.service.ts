@@ -190,7 +190,7 @@ function usesShownOf(state: DrawerState, callId: string): number {
 /** A later launch can reuse the raw id without a second row reaching Desktop. An unqualified
  * terminal word then cannot identify the background command. Its named report and Stop still work. */
 function isOtherLaunchPossible(state: DrawerState, record: TaskLifecycle): boolean {
-  if (record.owner !== "launch" || record.alias === undefined) {
+  if (!record.isTurnOver || record.owner !== "launch" || record.alias === undefined) {
     return false;
   }
   const binding = state.deps.launchBindings?.callBindingOf?.(record.callId);
