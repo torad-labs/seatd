@@ -76,9 +76,7 @@ async function announceRun(id: string): Promise<void> {
   if (!IDENTIFIER.test(id)) {
     throw new Error("invalid run id");
   }
-  await Bun.stderr.write(
-    `Run ID: ${id}. If disconnected, use seatd inspect ${id} or seatd reconcile ${id} before retrying.\n`,
-  );
+  await Bun.stderr.write(`Run ID: ${id}\nStatus: seatd inspect ${id}\nRecovery: seatd reconcile ${id}\n`);
 }
 
 async function sendProgram(path: string | undefined, command: Command): Promise<unknown> {
