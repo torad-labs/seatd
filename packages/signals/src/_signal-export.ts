@@ -1,10 +1,10 @@
 import type { ExportGrant, NativeSpan } from "./signal-export.policy.ts";
 import { bindSignals } from "./signal-rules.policy.ts";
 import type { SqliteSignalStore } from "./signal-store.sqlite.ts";
-import type { ReactionTapDelta, SubscriptionAddress } from "./signals.types.ts";
+import type { ReactionTapDelta, SignalSubscription, SubscriptionAddress } from "./signals.types.ts";
 
 const address = { run: "assembly", subscriber: "reader", revision: 1 };
-const subscription = bindSignals({
+const subscription: SignalSubscription = bindSignals({
   ...address,
   retention: 32,
   signals: [

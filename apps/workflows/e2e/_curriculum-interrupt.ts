@@ -6,7 +6,7 @@ import type { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { digest } from "./_curriculum-evidence.ts";
 import type { Frame } from "./_curriculum-world.ts";
 
-const DISCONNECTED = /disconnect|ECONNRESET|connection reset|closed|ended/iu;
+const DISCONNECTED = /disconnect|ECONNRESET|connection reset|closed|ended|workflow request aborted/iu;
 const RECOVERY_MS = 120_000;
 
 class Interruption {

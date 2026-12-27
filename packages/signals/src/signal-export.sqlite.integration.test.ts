@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { signalConsumer } from "./_signal-consumer.ts";
 import {
   address,
   allocations,
@@ -200,7 +201,11 @@ function training(store: SqliteSignalStore): Training {
     sample,
     publication,
   };
-  const [initial, reuse] = store.consumption.plan(schedule);
+  const operations = signalConsumer({ schedule });
+  if (!Bun.deepEquals(store.consumption.plan(schedule), operations)) {
+    throw new Error("Scheduled operations differ across processes");
+  }
+  const [initial, reuse] = operations;
   if (!(initial && reuse)) {
     throw new Error("Expected planned training uses");
   }

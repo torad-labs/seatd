@@ -46,7 +46,7 @@ function binding(signals: readonly Rule[] = [rule, delayed]): SignalSubscription
   }
   return JSON.parse(producer.stdout.toString());
 }
-const subscription = binding();
+const subscription: SignalSubscription = binding();
 const winner = { id: "d2", actor: "editor", mode: "model", role: "editor", checkpoint: "release-2" };
 const contributor: SignalRecipient = { ...winner, id: "d3", checkpoint: "release-3" };
 function receipt(

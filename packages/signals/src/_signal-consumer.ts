@@ -1,6 +1,6 @@
 import { type BoundPlan, subscriptionsFor } from "./signal-bindings.policy.ts";
 import { bindSignals, exportEligibility } from "./signal-rules.policy.ts";
-import { SqliteSignalStore, type UseSchedule } from "./signal-store.sqlite.ts";
+import { type ScheduledUse, SqliteSignalStore, type UseSchedule } from "./signal-store.sqlite.ts";
 import { transferValue } from "./signal-transfer.policy.ts";
 
 type Binding = Parameters<typeof bindSignals>[0];
@@ -45,6 +45,8 @@ function response(request: Request): string {
   return child.stdout.toString();
 }
 
+function signalConsumer(request: { readonly schedule: UseSchedule }): ScheduledUse[];
+function signalConsumer(request: Request): unknown;
 function signalConsumer(request: Request): unknown {
   return JSON.parse(response(request));
 }

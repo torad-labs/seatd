@@ -66,8 +66,18 @@ function verify(actual: unknown, expected: unknown, field: string): void {
   }
 }
 
-function change(daemon: PlainDaemon, id: string, key: string, event = "revision"): Promise<unknown> {
-  return daemon.host.programs.keyed({ id, scope: "changes", key, event, payload: { head: key } });
+async function change(daemon: PlainDaemon, id: string, key: string, event = "revision"): Promise<unknown> {
+  try {
+    return await daemon.host.programs.keyed(
+      { id, scope: "changes", key, event, payload: { head: key } },
+      { timeoutMs: 90_000 },
+    );
+  } catch (cause) {
+    const { cut, endpoint } = await snapshot(daemon, id);
+    throw new Error(`${id} ${event} ${key}: ${cut.phase}, cleanup ${cut.cleanup}, fault ${endpoint.fault}`, {
+      cause,
+    });
+  }
 }
 
 async function recoverySummary(

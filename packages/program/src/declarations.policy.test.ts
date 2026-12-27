@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
+import { compile } from "./_compiler.ts";
 import type { Unit } from "./authoring.ts";
-import { evalExpr } from "./expr-eval.policy.ts";
-import { compose, fragment } from "./fragments.ts";
+import { fragment } from "./fragments.ts";
 import { cluster, program, type Source } from "./program.types.ts";
 
 const idleName = "Idle";
@@ -51,11 +51,12 @@ function nested(): Unit {
 
 test("fragment composition and nested units keep independent metadata and deduplicate identical contracts", () => {
   const parts = [fragment("one", part("reader")), fragment("two", part("writer"))];
-  expect(compose("job", parts)).toMatchObject(declarations);
-  expect(compose("job", parts.toReversed())).toEqual(compose("job", parts));
+  const job = compile("fragment", "job", parts);
+  expect(job).toMatchObject(declarations);
+  expect(compile("fragment", "job", parts.toReversed())).toEqual(job);
   const host = program({ name: "host", clusters: [nested()], rules: [], ...declarations });
   expect(host).toMatchObject(declarations);
-  expect(compose("outer", [fragment("inner", host)])).toMatchObject({
+  expect(compile("fragment", "outer", [fragment("inner", host)])).toMatchObject({
     ...declarations,
     clusters: host.clusters,
   });
@@ -76,9 +77,9 @@ test("declarations with a shared identity cannot silently overwrite the first ow
   for (const value of conflicts) {
     expect(() => program({ name: "outer", clusters: [unit], rules: [], ...value })).toThrow("Conflicting");
     const right = part("writer", value);
-    expect(() => compose("outer", [fragment("one", part("reader")), fragment("two", right)])).toThrow(
-      "Conflicting",
-    );
+    expect(() =>
+      compile("fragment", "outer", [fragment("one", part("reader")), fragment("two", right)]),
+    ).toThrow("Conflicting");
   }
 });
 
@@ -92,7 +93,7 @@ test("nested completion obligations are additive and policy references follow th
     checkpoint: "fixed",
     limit: 2,
   } as const;
-  const scoped = compose("outer", [
+  const scoped = compile("fragment", "outer", [
     fragment("a", part("source", { policy, initial: { ready: false } })),
     fragment(
       "b",
@@ -110,10 +111,16 @@ test("legacy expression plans keep strict Boolean semantics when read by the new
   const state = { current: { id: "existing" } };
   const scope = { state, event: {} };
   const current = { op: "state" as const, path: ["current"] };
-  expect(evalExpr({ op: "not", arg: current }, scope)).toBe(true);
-  expect(evalExpr({ op: "and", args: [current, { op: "lit", value: true }] }, scope)).toBe(false);
-  expect(evalExpr({ op: "not", truthy: true, arg: current }, scope)).toBe(false);
+  expect(compile("expression", { op: "not", arg: current }, scope).value).toBe(true);
+  expect(compile("expression", { op: "and", args: [current, { op: "lit", value: true }] }, scope).value).toBe(
+    false,
+  );
+  expect(compile("expression", { op: "not", truthy: true, arg: current }, scope).value).toBe(false);
   expect(
-    evalExpr({ op: "or", operands: true, args: [current, { op: "lit", value: "fallback" }] }, scope),
+    compile(
+      "expression",
+      { op: "or", operands: true, args: [current, { op: "lit", value: "fallback" }] },
+      scope,
+    ).value,
   ).toEqual(state.current);
 });

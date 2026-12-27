@@ -173,7 +173,13 @@ test("a turn belongs to its physical attempt and learner, not an export snapshot
 test("a different native view cannot retarget an existing schedule; revocation fences future uses", () => {
   using store = new SqliteSignalStore(":memory:");
   const schedule = authorize(store);
-  const [{ operation }] = planned(store, schedule);
+  const operations = signalConsumer({ schedule });
+  expect(planned(store, schedule)).toEqual(operations);
+  const [initial] = operations;
+  if (!initial) {
+    throw new Error("Missing initial operation");
+  }
+  const { operation } = initial;
   const alternate = { ...native, revision: 2 };
   store.register(alternate);
   const publication = store.exports.publishNative(alternate, {

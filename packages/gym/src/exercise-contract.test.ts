@@ -3,9 +3,9 @@ import { expr } from "@seatd/program/expr";
 import { fragment } from "@seatd/program/fragments";
 import { program, type Source } from "@seatd/program/program";
 import { compileProgram, verifyBatch, verifyReactions } from "@seatd/program/reactions";
-import { config, input, production, result, review } from "./_exercise.ts";
+import { input, production, result, review } from "./_exercise.ts";
+import { gymConsumer } from "./_gym-consumer.ts";
 import type { Rule } from "./binding.ts";
-import { exercise } from "./gym.ts";
 
 const members = [{ id: "entry", subject: "sample" }];
 const participant = program({
@@ -32,7 +32,7 @@ const participant = program({
 });
 
 function campaign(source: Source): Source {
-  const trial = exercise("document", { ...config, participant: fragment("work", source) });
+  const trial = gymConsumer({ exerciseName: "document", participant: fragment("work", source) });
   const start: Rule = {
     id: "open",
     when: "program.started",
@@ -119,8 +119,8 @@ test("keyed scopes and wake schemas retain their local identities after substitu
     wakes: [acknowledged],
     intent: { kind: "awakeable", port: acknowledged, deadlineMs: 100, onExpire: review[0].intent },
   };
-  const scoped = exercise("nested", {
-    ...config,
+  const scoped = gymConsumer({
+    exerciseName: "nested",
     participant: {
       ...participant,
       rules: [wake, { ...review[0], id: "retry", when: acknowledged }, review[1]],

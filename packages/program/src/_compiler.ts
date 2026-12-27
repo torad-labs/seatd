@@ -2,6 +2,7 @@ import { endpointFor, pin } from "./endpoint.policy.ts";
 import type { EvalScope, Expr, Fields, StateValue } from "./expr.policy.ts";
 import { evalExpr } from "./expr-eval.policy.ts";
 import { compose } from "./fragments.ts";
+import { cap } from "./program.types.ts";
 import type { CheckObjective, Endpoint } from "./program-data.types.ts";
 import { checkWorkspaceWaits, compileProgram, deriveObjective } from "./reactions.policy.ts";
 import { bindingRules, checkObservations } from "./signal-profile.policy.ts";
@@ -16,7 +17,12 @@ function endpoint(objective: CheckObjective, actions: readonly string[]): Endpoi
   return endpointFor(objective, new Set(actions));
 }
 
+function binding(...args: Parameters<typeof cap.program>): ReturnType<typeof cap.program>["declaration"] {
+  return cap.program(...args).declaration;
+}
+
 interface Stages {
+  binding: typeof binding;
   program: typeof compileProgram;
   objective: typeof deriveObjective;
   waits(goal: CheckObjective): void;
@@ -35,6 +41,8 @@ type Request = {
 
 function run(request: Request): unknown {
   switch (request.stage) {
+    case "binding":
+      return binding(...request.args);
     case "program":
       return compileProgram(...request.args);
     case "objective":

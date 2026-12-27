@@ -1,6 +1,11 @@
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { Report } from "../../../examples/programs/curriculum-examiner.ts";
-import { bootPlainDaemon, plainPlace, removePlace } from "../../feature-daemon/e2e/_plain-daemon.ts";
+import {
+  bootPlainDaemon,
+  type PlainDaemon,
+  plainPlace,
+  removePlace,
+} from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { startRealHolder } from "../../feature-daemon/e2e/_real-holder.ts";
 import { Links } from "../src/adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
@@ -161,7 +166,9 @@ async function runCourse(options: Run): Promise<Result> {
     hasWrongParent: options.wrongParent,
     id,
     store,
-    daemon,
+    get daemon(): PlainDaemon {
+      return daemon;
+    },
     socket,
     sealed,
   });

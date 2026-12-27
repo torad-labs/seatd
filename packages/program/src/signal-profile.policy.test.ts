@@ -99,18 +99,20 @@ test("a JSON objective cannot bind a profile to a port absent from the approved 
 test("each binding outcome declares all evidence required by its allocation policy", () => {
   const partial = { subject: "string", code: "string", suite: "string", split: "string" } as const;
   const effects = { inspect: { input: {}, outcomes: { verified: partial } } };
-  expect(() => cap.program("grader", { ...launch, actions: effects, signals: [observation] })).toThrow(
+  expect(() => compile("binding", "grader", { ...launch, actions: effects, signals: [observation] })).toThrow(
     missingEvidence,
   );
   const transfer = { ...observation, credit: { ...observation.credit, policy: "transfer@1" } } as const;
-  expect(() => cap.program("grader", { ...launch, signals: [transfer] })).toThrow("comparison:string");
+  expect(() => compile("binding", "grader", { ...launch, signals: [transfer] })).toThrow("comparison:string");
   const weighted = {
     ...observation,
     credit: { ...observation.credit, policy: "weighted@1", weights: { $subject: 3, $contributor: 1 } },
   } as const;
-  expect(() => cap.program("grader", { ...launch, signals: [weighted] })).toThrow("contributor:string");
-  const wrong = { ...launch.actions.inspect.outcomes.verified, baselineClean: "string" } as const;
-  expect(() => bindingRules("grader", [observation], { check: { outcomes: { verified: wrong } } })).toThrow(
-    "baselineClean:boolean",
+  expect(() => compile("binding", "grader", { ...launch, signals: [weighted] })).toThrow(
+    "contributor:string",
   );
+  const wrong = { ...launch.actions.inspect.outcomes.verified, baselineClean: "string" } as const;
+  expect(() =>
+    compile("signals", "grader", [observation], { check: { outcomes: { verified: wrong } } }),
+  ).toThrow("baselineClean:boolean");
 });

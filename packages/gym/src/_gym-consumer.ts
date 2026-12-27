@@ -2,9 +2,15 @@ import { expr } from "@seatd/program/expr";
 import { program } from "@seatd/program/program";
 import { compileProgram, type ProgramPlan } from "@seatd/program/reactions";
 import { config } from "./_exercise.ts";
-import { type EpisodeConfig, episode, exercise, trialCounts } from "./gym.ts";
+import { type EpisodeConfig, type ExerciseConfig, episode, exercise, trialCounts } from "./gym.ts";
+
+interface ExerciseRequest {
+  readonly exerciseName: string;
+  readonly participant: ExerciseConfig["participant"];
+}
 
 type Request =
+  | ExerciseRequest
   | { readonly batchGrade: true }
   | { readonly limits: EpisodeConfig["limits"] }
   | { readonly counts: Parameters<typeof trialCounts> };
@@ -37,6 +43,9 @@ function gradeProgram(): ProgramPlan {
 }
 
 function consume(request: Request): unknown {
+  if ("exerciseName" in request) {
+    return exercise(request.exerciseName, { ...config, participant: request.participant });
+  }
   if ("batchGrade" in request) {
     return gradeProgram();
   }
@@ -51,6 +60,8 @@ if (process.argv[1] === import.meta.path) {
   await Bun.write(Bun.stdout, JSON.stringify(consume(request)));
 }
 
+function gymConsumer(request: ExerciseRequest): ReturnType<typeof exercise>;
+function gymConsumer(request: Request): unknown;
 function gymConsumer(request: Request): unknown {
   const child = Bun.spawnSync([process.execPath, import.meta.path], {
     stdin: new TextEncoder().encode(JSON.stringify(request)),
