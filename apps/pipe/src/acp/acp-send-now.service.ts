@@ -4,7 +4,7 @@ import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { unsupportedReplyOf } from "./acp-desktop-commands.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { isServedWhileAgyOpen, requestNameOf } from "./acp-request-decisions.policy.ts";
-import { admitToQueue, reviseQueued, takeFromQueue } from "./acp-scheduler.service.ts";
+import { admitToQueue, reorderQueue, reviseQueued, takeFromQueue } from "./acp-scheduler.service.ts";
 import { sendNowDecisionOf } from "./acp-send-now.policy.ts";
 import type { SendNowPhase, SendNowPosition } from "./acp-send-now.types.ts";
 import { carryServedChanges } from "./acp-served-change.service.ts";
@@ -42,6 +42,19 @@ const PRIORITIES: ReadonlySet<string> = new Set(["now", "next", "later"]);
 
 type Stop = "now" | "when-admitted" | "none";
 
+/** Retain all controls in order. Waiting messages yield to the chosen message, even across a
+ * settings boundary. Never move a Stop receipt or a withdrawal past it. */
+function clearPathForUrgent(state: AcpSessionState, barrier: number): number {
+  const before = state.queuedActions.slice(0, barrier);
+  const waiting = new Set(before.filter((entry) => entry.kind === "user" && !isReached(state, entry.uuid)));
+  if (waiting.size === 0) {
+    return barrier;
+  }
+  const kept = before.filter((action) => !waiting.has(action));
+  reorderQueue(state, [...kept, ...waiting, ...state.queuedActions.slice(barrier)]);
+  return kept.length;
+}
+
 /**
  * Queues `entry` as a message sent at priority "now" at `sentAt` in the queue (its end for a line just sent, its
  * place for one Send now moves): ahead of the messages waiting before it, never past a barrier among them
@@ -56,7 +69,8 @@ function enqueuePriorityNow(
   options: { readonly stop: Stop; readonly sentAt?: number },
 ): void {
   const { stop, sentAt = state.queuedActions.length } = options;
-  const at = carryServedChanges(state, priorityNowPlaceOf(state, stop !== "none", sentAt), sentAt);
+  const barrier = carryServedChanges(state, priorityNowPlaceOf(state, stop !== "none", sentAt), sentAt);
+  const at = clearPathForUrgent(state, barrier);
   const taken = takenMessageOf(state);
   let queued = entry;
   if (stop === "when-admitted") {
@@ -110,7 +124,7 @@ function takenMessageOf(state: AcpSessionState): QueuedUserAction | undefined {
 function takenPositionOf(
   state: AcpSessionState,
   taken: QueuedUserAction,
-): Extract<SendNowPosition, "behind-message" | "taken"> {
+): Extract<SendNowPosition, "not-waiting" | "taken"> {
   const isOwedStop = state.queuedActions.some(
     (action) => action.kind === "user" && action.stopsFor?.work === taken,
   );
@@ -118,7 +132,7 @@ function takenPositionOf(
     isOwedStop ||
     (!isSentNow(taken) && state.queuedActions.some((action) => isMaybeYieldedTo(state, action)))
   ) {
-    return "behind-message";
+    return "not-waiting";
   }
   return "taken";
 }
@@ -145,11 +159,11 @@ function positionOf(
   const sentAt = state.queuedActions.indexOf(waiting);
   const admission = state.hookState.admissions.get(waiting.line);
   const isFree = admission === undefined || admission.verdict?.kind === "allow";
-  if (isMessageAhead(state, priorityNowPlaceOf(state, isBusy, sentAt))) {
-    return "behind-message";
-  }
   if (admission?.verdict?.kind === "block") {
     return "blocked";
+  }
+  if (isMessageAhead(state, priorityNowPlaceOf(state, isBusy, sentAt))) {
+    return "behind-message";
   }
   if (isFree) {
     return "free";

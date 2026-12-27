@@ -169,7 +169,7 @@ test("a mode queued behind taken work lets Send now stop that work even if a set
   }
 });
 
-test("a queued rename keeps Send now behind taken work both before and after that work starts", async () => {
+test("a queued rename lets Send now interrupt once and retains the urgent message through a repeated press", async () => {
   for (const before of ["rename", "mode-then-rename"] as const) {
     const taken = await takenWithModeBehind(before);
     const { scene } = taken;
@@ -184,8 +184,8 @@ test("a queued rename keeps Send now behind taken work both before and after tha
     } finally {
       await finish(taken);
     }
-    expect(outcomes, before).toEqual(["too_late", "too_late"]);
-    expect(taken.stops(), before).toBe(0);
+    expect(outcomes, before).toEqual(["applied", "applied"]);
+    expect(taken.stops(), before).toBe(1);
     expect(promptsOf(scene), before).toEqual([
       expect.stringContaining(TAKEN),
       expect.stringContaining(URGENT),

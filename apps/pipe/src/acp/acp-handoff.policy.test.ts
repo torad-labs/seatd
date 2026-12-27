@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import records from "../../../../fixtures/acp-steer-records/records.json" with { type: "json" };
 import { compactionLinesOf } from "./acp-compaction.policy.ts";
 import { handoffPromptOf } from "./acp-handoff.policy.ts";
+import { wireObject } from "./acp-json.policy.ts";
 
 /*
  * What a model switching into a compacted conversation is told: the compaction's summary, then the turns since. The
@@ -151,4 +152,40 @@ test("a handoff replays only confirmed inbox and delivered peer messages, once e
   expect(recovery).toContain("User: the cache is stale");
   expect(recovery.indexOf("run the build")).toBeLessThan(recovery.indexOf("the cache is stale"));
   expect(recovery.indexOf("the cache is stale")).toBeLessThan(recovery.indexOf("Build is running."));
+});
+
+test("the incoming owner gets the complete ordered delta with an attachment and the sole tool receipt", () => {
+  const files: string[] = [];
+  const save = ({ base64 }: { readonly base64: string }): string => {
+    files.push(new TextDecoder().decode(Uint8Array.fromBase64(base64)));
+    return `/private/${files.length}`;
+  };
+  const call = { type: "tool_use", id: "tool-7", name: "compile", input: { target: "kernel" } };
+  const attachment = { type: "document", source: { type: "base64", data: "YWJj" } };
+  const receipt = {
+    type: "tool_result",
+    ...wireObject([
+      ["tool_use_id", "tool-7"],
+      ["is_error", false],
+    ]),
+    content: [{ type: "text", text: "unique-answer" }, attachment],
+  };
+  const transcript = [
+    turn("prior", "user", "already synchronized"),
+    JSON.stringify({ type: "assistant", message: { content: [call] } }),
+    JSON.stringify({ type: "user", message: { content: [receipt] } }),
+  ].join("\n");
+  const delta = handoffPromptOf(transcript, { save, afterUuid: "prior", isResumed: true }) ?? "";
+  expect(delta).not.toContain("already synchronized");
+  expect(delta).toContain(JSON.stringify(call));
+  expect(delta).toContain('"tool_use_id":"tool-7"');
+  expect(delta.split("unique-answer")).toHaveLength(2);
+  expect(delta).toContain("/private/1");
+  expect(files).toEqual(["abc"]);
+  const large =
+    handoffPromptOf(`${transcript}\n${turn("long", "assistant", "λ".repeat(HANDOFF_LIMIT))}`, { save }) ?? "";
+  expect(large).toContain("/private/3");
+  expect(files.at(-1)).toContain("unique-answer");
+  expect(files.at(-1)).toContain("/private/2");
+  expect(files.at(-1)).toEndWith("λ".repeat(HANDOFF_LIMIT));
 });

@@ -12,6 +12,7 @@ import { readTranscriptOf, resumedOf } from "./acp-open-transcript.service.ts";
 import { type AgyResume, agyResumeOf } from "./acp-pinned-servers.policy.ts";
 import { lastUserSessionTitle } from "./acp-session-title.service.ts";
 import { lastUuidOfTranscript } from "./acp-transcript.policy.ts";
+import type { AttachedFile } from "./agy-connection.types.ts";
 
 /*
  * Opens the session's `agy`: on the conversation the session map names, or on a new one that is told what the Claude
@@ -93,6 +94,7 @@ async function buildLiveSession(deps: AcpSessionDeps, opened: OpenedAgy): Promis
   await emitSystemInit(deps, { sessionId, model: currentModel, ...watched, sessionOptions });
   const { pendingHandoff, unansweredPeers } = openHandoffOf(existingTranscript, {
     ...opened,
+    save: (file: AttachedFile): string => connection.saveAttached(file),
     toGive: sessionOptions.toGive(),
   });
   return {

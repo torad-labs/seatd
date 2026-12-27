@@ -37,7 +37,7 @@ import type {
  *   nothing ahead of it waits for the work's end, so it begins as the work's turn starts), and the hooks then decide
  *   while the work still runs;
  * - `hooks-deciding`: it is the next message, and its UserPromptSubmit hooks are deciding whether it may run;
- * - `behind-message`: a message that will run still waits ahead of it, before the barrier it may not pass;
+ * - `behind-message`: earlier messages yield behind the settings this message requires;
  * - `blocked`: its hooks refused it, so it never runs;
  * - `taken`: the runner took it for `agy` and waits for `agy` to open or for its mode, and no message sent now waits to
  *   go before it: it is already next, so nothing moves;
@@ -52,7 +52,7 @@ import type {
  *   is not stopped (`stopsFor`): `applied`;
  * - `too-late`: nothing changes: `too_late`.
  * A message held behind a mode change that cannot begin until the work it was pressed during ends, and its hooks,
- * cannot stop that work: the hooks run only once the change is in, which needs that work's end. A mode change merely
+ * stops that work so the change and then its hooks can run. Admission is still required. A mode change merely
  * still queued is not that: one nothing ahead holds begins as the work's turn starts (`releaseReadyHead`).
  */
 
@@ -62,17 +62,17 @@ const SEND_NOW_ROWS: SendNowRows = namingEvery<SendNowPair, SendNowDecision>()([
   ["idle:behind-waiting-mode-then-hooks", "next"],
   ["idle:behind-sent-mode-then-hooks", "next"],
   ["idle:hooks-deciding", "next"],
-  ["idle:behind-message", "too-late"],
+  ["idle:behind-message", "next"],
   ["idle:taken", "next"],
   ["idle:blocked", "too-late"],
   ["idle:not-waiting", "too-late"],
 
   ["busy:free", "next-stop-running"],
   ["busy:behind-mode", "next-stop-running"],
-  ["busy:behind-waiting-mode-then-hooks", "too-late"],
+  ["busy:behind-waiting-mode-then-hooks", "next-stop-running"],
   ["busy:behind-sent-mode-then-hooks", "next-stop-when-admitted"],
   ["busy:hooks-deciding", "next-stop-when-admitted"],
-  ["busy:behind-message", "too-late"],
+  ["busy:behind-message", "next-stop-running"],
   ["busy:taken", "next-stop-running"],
   ["busy:blocked", "too-late"],
   ["busy:not-waiting", "too-late"],

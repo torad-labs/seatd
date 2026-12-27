@@ -6,6 +6,7 @@ import {
   unreadPeerMessagesOf,
 } from "./acp-peer-owed.policy.ts";
 import { PEER_MAX_LINE_BYTES } from "./acp-peer-wire.policy.ts";
+import type { AttachedFile } from "./agy-connection.types.ts";
 
 /*
  * What an opened `agy` conversation's first prompt carries of the Claude conversation it continues, and what the log
@@ -114,6 +115,7 @@ function handoffAfterReopen(
 function openHandoffOf(
   existingTranscript: string | undefined,
   options: {
+    readonly save?: ((file: AttachedFile) => string) | undefined;
     readonly resumeId: string | undefined;
     readonly isResumed: boolean;
     readonly lastSyncedUuid: string | null | undefined;
@@ -137,13 +139,14 @@ function openHandoffOf(
       after = options.lastSyncedUuid;
       text = handoffPromptOf(existingTranscript, {
         afterUuid: after,
+        save: options.save,
         isResumed: true,
         resumedAgySessionId: options.agySessionId,
       });
     }
   } else {
     messages = owedPeerMessagesOf(records);
-    text = handoffPromptOf(existingTranscript);
+    text = handoffPromptOf(existingTranscript, { save: options.save });
   }
   const history: History[] = [];
   if (text !== undefined) {
