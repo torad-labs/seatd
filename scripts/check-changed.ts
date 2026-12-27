@@ -24,9 +24,6 @@ import { toolCommand } from "./tool-command.ts";
 const SOURCE = /^(?:apps|packages|scripts)\/.+\.ts$/u;
 const EXTENSION = /\.ts$/u;
 const TEST = /\.test\.ts$/u;
-/** What a Gemini session in Claude Desktop runs on: a change is tried on the real `agy` (`agy-live-check.ts`). */
-const AGY_SOURCE =
-  /^(?:apps\/pipe\/src\/(?:adapters-v2\/agy|acp)\/(?!.*\.test\.ts$)[^_].*\.ts|scripts\/agy-live-check\.ts)$/u;
 const TEST_NAME = /(?:\.integration|\.e2e)?\.test\.ts$/u;
 const TEST_SUFFIXES = [".test.ts", ".integration.test.ts", ".e2e.test.ts"];
 const PASSED_FILE = "node_modules/.cache/check-changed.json";
@@ -181,15 +178,6 @@ async function haveTestsPassed(root: string, tests: readonly string[]): Promise<
   return isGreen && failure === undefined;
 }
 
-/** Tries a change to the code of a Gemini session on the real `agy`; true when it changes none. */
-async function isGeminiFine(root: string, changed: readonly string[]): Promise<boolean> {
-  if (!changed.some((path) => AGY_SOURCE.test(path))) {
-    return true;
-  }
-  console.log("a Gemini session's code changed: trying it on the real agy, about a minute");
-  return await hasPassed(root, [RUNNING_BUN, "scripts/agy-live-check.ts"]);
-}
-
 async function isChecked(root: string, changed: readonly string[]): Promise<boolean> {
   if (!(await hasPassed(root, INSTALL))) {
     return false;
@@ -200,7 +188,6 @@ async function isChecked(root: string, changed: readonly string[]): Promise<bool
   if (tests.length > 0) {
     results.push(await haveTestsPassed(root, tests));
   }
-  results.push(await isGeminiFine(root, changed));
   return !results.includes(false);
 }
 

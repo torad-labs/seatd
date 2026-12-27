@@ -27,7 +27,7 @@ test("a message stopped while the process before it ends is not given, and the n
   expect(givenTo(agy)).toEqual(["the next one"]);
   await agy.pipe.stop();
   expect(await second).toEqual({ kind: "stopped" });
-  expect(agy.programs[1]?.isInterrupted).toBe(true);
+  expect(agy.programs[1]?.isInterrupted).toBe(false);
 });
 
 test("a message stopped before it reached agy is not given, and leaves agy as it was", async () => {
@@ -102,7 +102,6 @@ test("a turn that ends as it is stopped does not end the one sent after it", asy
   const stopping = agy.pipe.stop();
   const next = agy.pipe.send({ text: "and now this" });
   await ended;
-  program?.close();
   await stopping;
   await settled();
   await agy.say(DONE);
@@ -116,6 +115,7 @@ test("a stop that outlives the background work it spared does not reach the next
   await agy.say(over(2));
   await agy.pipe.stop();
   agy.give("start again");
+  expect(JSON.stringify((await agy.hook("PreInvocation")).reply)).toContain("start again");
   await settled();
   const call = await agy.hook("PreToolUse", { call: { ...COMMAND, id: "call-3" }, step: 9 });
   expect(call.reply).toBeUndefined();

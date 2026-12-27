@@ -15,7 +15,7 @@ import type { SpawnFailure } from "./seat-service-deps.port.ts";
  * names it, the occupancy of a capacity refusal and the counts, and nothing the spawn asked to run.
  *
  * A conflict the caller is answered with and retries on purpose, a name or label already taken, is no refusal here.
- * A launch that failed after admission, by the holder or by a pipe launcher's report, is told by its kind alone: its
+ * A launch that failed after admission, by the holder or by a pipe launcher's report, is told by a fixed category: its
  * reason can name what the spawn asked to run.
  */
 
@@ -35,8 +35,19 @@ type RefusalKind =
   | "adoptKilled"
   | "adoptNoScope";
 
+/** Only fixed categories may cross the log boundary. Failure text can include private arguments. */
+const CAUSES = [
+  { pattern: /ENOENT|no such file|not found/iu, label: "missing" },
+  { pattern: /EPERM|EACCES|permission denied/iu, label: "permission" },
+  { pattern: /too large|E2BIG/iu, label: "size" },
+  { pattern: /timeout|timed out/iu, label: "timeout" },
+  { pattern: /scope|systemd/iu, label: "scope" },
+  { pattern: /cannot execute|exec format/iu, label: "binary" },
+] as const;
+
 interface Refusal {
   readonly requester: Principal;
+  readonly launch?: { readonly reason: string; readonly isPipe: boolean } | undefined;
   readonly kind: RefusalKind;
   /** The scope the refused launch would have taken over, which holds its slot already. */
   readonly adoptedScope?: ScopeName | undefined;
@@ -44,6 +55,7 @@ interface Refusal {
 
 /** One requester's one kind: the lines written for it since it was last quiet. */
 interface RefusalWindow {
+  readonly launch: string | undefined;
   readonly requester: string;
   readonly kind: RefusalKind;
   held: number;
@@ -97,11 +109,15 @@ function occupancyOf(count: CapacityCount): string {
 }
 
 function writeHeld(core: SeatCore, window: RefusalWindow): void {
-  core.deps.logger.warn("spawns were refused and their lines held back", {
+  const fields: Record<string, unknown> = {
     kind: window.kind,
     requester: window.requester,
     held: window.held,
-  });
+  };
+  if (window.launch !== undefined) {
+    fields.launch = window.launch;
+  }
+  core.deps.logger.warn("spawns were refused and their lines held back", fields);
 }
 
 function arm(core: SeatCore, key: string, window: RefusalWindow): void {
@@ -129,7 +145,17 @@ function closeWindow(core: SeatCore, key: string): void {
 /** Writes the line for a refusal, or counts it held back when its requester's line of the same kind is in its window. */
 function logRefusal(core: SeatCore, refusal: Refusal): void {
   const requester = requesterOf(refusal.requester);
-  const key = `${requester}\u0000${refusal.kind}`;
+  let launch: string | undefined;
+  if (refusal.launch !== undefined) {
+    const { reason, isPipe } = refusal.launch;
+    let source = "holder";
+    if (isPipe) {
+      source = "pipe";
+    }
+    const cause = CAUSES.find(({ pattern }) => pattern.test(reason))?.label ?? "other";
+    launch = `${source}/${cause}`;
+  }
+  const key = `${requester}\u0000${refusal.kind}\u0000${launch ?? ""}`;
   const windows = windowsOf(core);
   const open = windows.get(key);
   if (open !== undefined) {
@@ -137,11 +163,14 @@ function logRefusal(core: SeatCore, refusal: Refusal): void {
     return;
   }
   const fields: Record<string, unknown> = { kind: refusal.kind, requester };
+  if (launch !== undefined) {
+    fields.launch = launch;
+  }
   if (refusal.kind === "capacityExhausted") {
     fields.occupancy = occupancyOf(capacityCount(core, { adoptedScope: refusal.adoptedScope }));
   }
   core.deps.logger.warn("a spawn was refused", fields);
-  const window: RefusalWindow = { requester, kind: refusal.kind, held: 0, timer: undefined };
+  const window: RefusalWindow = { requester, launch, kind: refusal.kind, held: 0, timer: undefined };
   windows.set(key, window);
   arm(core, key, window);
 }

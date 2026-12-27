@@ -43,11 +43,16 @@ function pipeArgsOf(settings: AgySettings, conversation: string | undefined): re
   return args;
 }
 
-function messageLineOf(given: AgyMessage): string {
+function messageTextOf(given: AgyMessage): string {
   let { text } = given;
   if (given.isPlan === true) {
     text = `${PLAN}${text}`;
   }
+  return text;
+}
+
+function messageLineOf(given: AgyMessage): string {
+  const text = messageTextOf(given);
   const message = { role: "user", content: [{ type: "text", text }] };
   return `${JSON.stringify({ event: "user", message })}\n`;
 }
@@ -211,5 +216,6 @@ export {
   isPipeLine,
   isUnknownConversation,
   messageLineOf,
+  messageTextOf,
   pipeArgsOf,
 };

@@ -106,8 +106,17 @@ async function makeChange(state: AcpSessionState, reply: ChangeAnswer, change: C
   }
   releaseServedChange(state, reply.requestId);
   if (answer.kind === "result") {
-    change.take(live);
-    tellSettings(state);
+    const publish = (): void => {
+      if (!state.isClosed && state.live === live) {
+        change.take(live);
+        tellSettings(state);
+      }
+    };
+    if (live.connection.atIdle === undefined) {
+      publish();
+    } else {
+      live.connection.atIdle(publish);
+    }
     reply.taken();
     return;
   }

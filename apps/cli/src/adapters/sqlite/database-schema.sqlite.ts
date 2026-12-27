@@ -102,8 +102,23 @@ async function activeLegacyWorkflowsAt(workflowsPath: string): Promise<LegacyWor
     if (!hasRuns) {
       return { kind: "none" };
     }
+    // Match the v1 drain's obligations. Even a completed run can still owe an effect or an answer.
+    const graph = reader
+      .query<{ name: string }, []>("SELECT name FROM pragma_table_info('runs') WHERE name='graph'")
+      .get();
+    let sql = "SELECT id FROM runs WHERE status = 'running' ORDER BY id";
+    if (graph !== null) {
+      sql = `SELECT id FROM runs WHERE status = 'running' OR json_extract(graph,'$.status') = 'running'
+        OR EXISTS (SELECT 1 FROM json_each(runs.graph,'$.effects')
+          WHERE json_extract(value,'$.cleanup') = 'required'
+          OR COALESCE(json_extract(value,'$.state'),'') NOT IN ('settled','revoked'))
+        OR EXISTS (SELECT 1 FROM json_each(runs.graph,'$.cases')
+          WHERE COALESCE(json_extract(value,'$.answer'),'') IN ('',0)
+          AND json_extract(value,'$.isWithdrawn') IS NOT 1)
+        ORDER BY id`;
+    }
     const runs = reader
-      .query<{ id: string }, []>("SELECT id FROM runs WHERE status = 'running' ORDER BY id")
+      .query<{ id: string }, []>(sql)
       .all()
       .map((row) => row.id);
     if (runs.length === 0) {

@@ -9,22 +9,21 @@ import {
   over,
   settled,
 } from "./_agy-pipe-records.ts";
-import { AgyWorld, ROOT } from "./_agy-pipe-world.ts";
+import { AgyWorld } from "./_agy-pipe-world.ts";
 
 /* A stop of `agy`'s turn, or of one subagent, and what is sent around it (`agy-pipe.service.ts`). */
 
-test("a stop ends the process, and the next message takes the conversation up again", async () => {
+test("stopping a turn leaves the owner ready to take a new instruction", async () => {
   const agy = new AgyWorld();
   await agy.pipe.open(undefined);
   const turn = agy.pipe.send({ text: "count to a million" });
   await settled();
   await agy.pipe.stop();
   expect((await turn).kind).toBe("stopped");
-  expect(agy.programs[0]?.isInterrupted).toBe(true);
+  expect(agy.programs[0]?.isInterrupted).toBe(false);
   agy.give("go on");
-  await Bun.sleep(0);
-  expect(agy.programs[1]?.conversation).toBe(ROOT);
-  expect(agy.programs[1]?.said).toEqual(["go on"]);
+  expect((await agy.hook("PreInvocation")).reply).toEqual({ injectSteps: [{ userMessage: "go on" }] });
+  expect(agy.programs).toHaveLength(1);
 });
 
 test("a stop leaves a background command running", async () => {
@@ -62,7 +61,8 @@ test("a message sent as a turn agy began itself is stopped is given to agy, not 
   const turn = agy.pipe.send({ text: "sent now" });
   await stopping;
   await settled();
-  expect(givenTo(agy)).toEqual(["start the server", "sent now"]);
+  expect((await agy.hook("PreInvocation")).reply).toEqual({ injectSteps: [{ userMessage: "sent now" }] });
+  expect(givenTo(agy)).toEqual(["start the server"]);
   await agy.say(DONE);
   expect((await turn).kind).toBe("done");
 });

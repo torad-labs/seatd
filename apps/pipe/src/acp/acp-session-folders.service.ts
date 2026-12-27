@@ -43,6 +43,17 @@ function askedPathOf(
   return path;
 }
 
+/** Folder permissions, the record and cwd change together, once the running process is idle. */
+async function folderBoundary(state: AcpSessionState): Promise<void> {
+  await untilNoOpen(state);
+  const connection = state.live?.connection;
+  if (connection?.atIdle !== undefined) {
+    const ready = Promise.withResolvers<void>();
+    connection.atIdle(ready.resolve);
+    await ready.promise;
+  }
+}
+
 async function addDirectory(state: AcpSessionState, asked: Asked): Promise<void> {
   const { requestId } = asked;
   const path = askedPathOf(state, asked, "mount_path");
@@ -50,7 +61,7 @@ async function addDirectory(state: AcpSessionState, asked: Asked): Promise<void>
     return;
   }
   const folder = await state.deps.workFolders.find(path, state.cwd);
-  await untilNoOpen(state);
+  await folderBoundary(state);
   if (state.isClosed) {
     state.deps.writeLine(controlError(requestId, CLOSED_BEFORE_ANSWER));
     return;
@@ -100,7 +111,7 @@ async function moveTo(state: AcpSessionState, path: string, request: JsonRecord)
   if (!(isTrustGiven(request, folder) || (await workFolders.isTrusted(folder)))) {
     return { status: "needs_trust", directory: folder };
   }
-  await untilNoOpen(state);
+  await folderBoundary(state);
   if (state.isClosed) {
     throw new Error(CLOSED_BEFORE_ANSWER);
   }

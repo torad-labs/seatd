@@ -122,13 +122,6 @@ class AgyRunner {
     return this.program !== undefined && !Bun.deepEquals(this.started, this.settings);
   }
 
-  /** The running process goes on without the conversation, which the next message starts another on. */
-  leave(): AgyProgram | undefined {
-    const { program } = this;
-    this.program = undefined;
-    return program;
-  }
-
   /** A process that takes messages under the settings asked for. */
   async current(): Promise<void> {
     if (this.isOutdated()) {

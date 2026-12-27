@@ -16,7 +16,6 @@ import type { AgyPipeDeps } from "./agy-pipe.types.ts";
 import { marksHeldIn } from "./agy-pipe-context.policy.ts";
 import { hookRunOf } from "./agy-pipe-lines.policy.ts";
 import { type AgyProcess, startAgyProcess } from "./agy-process.adapter.ts";
-import { type AgyWord, wordOf } from "./agy-words.policy.ts";
 
 /*
  * The connection of one session to `agy`: its process, the hooks it runs from the session's private folder, and the
@@ -24,8 +23,6 @@ import { type AgyWord, wordOf } from "./agy-words.policy.ts";
  */
 
 const WORDS_LIMIT = 4096;
-/** How often the conversation's folder is looked in for the word of a parked process. */
-const LOOK_MS = 500;
 const PATH_VARIABLE = "PATH";
 /** The first word of a media type's kind, as in `application/pdf` or `image/svg+xml`: all of it a path may take. */
 const MEDIA_KIND = /^[a-z]+\/(?<kind>[a-z0-9]+)/u;
@@ -122,9 +119,6 @@ function createAgyConnection(options: AgyConnectionOptions): AgyConnection {
       const token = bindings.tokenOf?.(call);
       return isToken(token) && (await launches.commandEnds({ taskId: call, token }));
     },
-    unreadWords: async (conversation: string): Promise<readonly AgyWord[]> =>
-      (await agy.readUnreadMessages(conversation)).flatMap((text) => wordOf(text) ?? []),
-    nextLook: (): Promise<void> => Bun.sleep(LOOK_MS),
     watch: (agySessionId: string, onStep: (step: WakeupTranscriptStep) => void) =>
       transcripts.watch({ agySessionId, onStep }),
     marksHeld: (conversation: string) => marksHeldOf(agy, conversation),

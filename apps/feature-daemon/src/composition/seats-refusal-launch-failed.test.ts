@@ -25,7 +25,7 @@ function fieldsOf(world: SeatWorld): readonly unknown[] {
 }
 
 describe("a program the holder could not start", () => {
-  test("logs only the kind and requester of a failed launch burst, not its reason or a successful start", async () => {
+  test("logs only a category, kind and requester of a failed launch burst, not its reason or a successful start", async () => {
     const world = createSeatWorld();
     await world.spawned(spawnRequest("eli-2"));
     expect(refusalLines(world)).toEqual([]);
@@ -35,7 +35,11 @@ describe("a program the holder could not start", () => {
       expect(answer.ok, `attempt ${attempt}`).toBe(false);
     }
     expect(refusalLines(world)).toEqual([
-      { level: "warn", message: REFUSED, fields: { kind: "launchFailed", requester: "gym" } },
+      {
+        level: "warn",
+        message: REFUSED,
+        fields: { kind: "launchFailed", launch: "holder/binary", requester: "gym" },
+      },
     ]);
     const logged = JSON.stringify(refusalLines(world));
     for (const fragment of ["private", "srv", "execute"]) {
@@ -43,8 +47,8 @@ describe("a program the holder could not start", () => {
     }
     world.clock.advance(REFUSAL_LOG_WINDOW_MS);
     expect(fieldsOf(world)).toEqual([
-      { kind: "launchFailed", requester: "gym" },
-      { kind: "launchFailed", requester: "gym", held: RETRIES - 1 },
+      { kind: "launchFailed", launch: "holder/binary", requester: "gym" },
+      { kind: "launchFailed", launch: "holder/binary", requester: "gym", held: RETRIES - 1 },
     ]);
   });
 });
@@ -61,12 +65,12 @@ describe("a program a pipe launcher could not start", () => {
       expect(reported.ok, `attempt ${attempt}`).toBe(true);
       expect((await pipe.spawning).ok, `attempt ${attempt}`).toBe(false);
     }
-    expect(fieldsOf(world)).toEqual([{ kind: "launchFailed", requester: "gym" }]);
+    expect(fieldsOf(world)).toEqual([{ kind: "launchFailed", launch: "pipe/binary", requester: "gym" }]);
     expect(JSON.stringify(refusalLines(world))).not.toContain("private");
     world.clock.advance(REFUSAL_LOG_WINDOW_MS);
     expect(fieldsOf(world)).toEqual([
-      { kind: "launchFailed", requester: "gym" },
-      { kind: "launchFailed", requester: "gym", held: RETRIES - 1 },
+      { kind: "launchFailed", launch: "pipe/binary", requester: "gym" },
+      { kind: "launchFailed", launch: "pipe/binary", requester: "gym", held: RETRIES - 1 },
     ]);
   });
 });

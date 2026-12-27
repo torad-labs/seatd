@@ -30,26 +30,13 @@ class AgyBackground {
   #unread: readonly string[] = [];
   /** The `Stop` hook `agy` waits in. */
   #held: AgyHookRun | undefined;
-  /** Another `agy` has the conversation (`agy-hand-over.service.ts`). */
-  #isParked: boolean;
-
   constructor(options: AgyBackgroundOptions) {
     this.options = options;
     this.subagents = new AgySubagents(options.asks);
-    this.#isParked = false;
   }
 
   isHolding(): boolean {
     return this.#held !== undefined;
-  }
-
-  /**
-   * A command left running holds `agy`'s pipe back: it writes nothing of any later step until that command is over, so
-   * a reply would come whole, from the transcript, once it is finished (agy 1.6.4). Beside a subagent that is put up
-   * with, as no other process can speak to it or end it.
-   */
-  isPipeHeldBack(): boolean {
-    return this.running.size > 0 && this.subagents.running.size === 0;
   }
 
   isAnythingRunning(): boolean {
@@ -70,30 +57,13 @@ class AgyBackground {
 
   /** What still runs, by the names `agy` gave it. */
   names(): readonly string[] {
-    return this.namesBut(() => false);
-  }
-
-  /** The same without each task that `isOver`. A subagent goes on after what it tells the conversation. */
-  namesBut(isOver: (task: string) => boolean): readonly string[] {
-    return [...[...this.running.values()].filter((task) => !isOver(task)), ...this.subagents.running];
-  }
-
-  /** From here on `agy` stays in its hook, and another reads the word of what ends; whose word that may be. */
-  park(): readonly string[] {
-    this.#isParked = true;
-    return [...this.names(), ...this.#unread];
-  }
-
-  /** The process ended, and with it whoever would do as the hook it waited in is answered. */
-  letGo(): void {
-    this.#held?.answer(LETS_END);
-    this.#held = undefined;
+    return [...this.running.values(), ...this.subagents.running];
   }
 
   /** Lets `agy` go on when it waits. It reads all there is first. */
   goOn(answer: JsonRecord): void {
     const held = this.#held;
-    if (held !== undefined && !this.#isParked) {
+    if (held !== undefined) {
       this.#held = undefined;
       this.#unread = [];
       held.answer(answer);
@@ -125,6 +95,9 @@ class AgyBackground {
   }
 
   step(step: WakeupTranscriptStep): void {
+    if (step.kind === "tool_result" && step.subagentConversationId !== undefined) {
+      this.subagents.started(step.subagentConversationId);
+    }
     if (step.kind === "wakeup_message") {
       this.#read(step);
     } else if (step.kind === "tool_result" && step.status === "RUNNING") {
@@ -158,7 +131,11 @@ class AgyBackground {
     if (call !== undefined) {
       commandEnds(call).then((hasEnded): void => {
         if (hasEnded) {
-          take(() => this.over(step));
+          take(() => {
+            if (this.running.get(step) === task) {
+              this.over(step);
+            }
+          });
         }
       }, log);
     }

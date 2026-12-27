@@ -23,7 +23,30 @@ class AgyTurn {
    * `idle` while `agy` waits for a message on its pipe, with nothing under way; `saying` while a message is on its way
    * there, which may wait for a process to end and another to start; `busy` from then on.
    */
-  phase: "idle" | "saying" | "busy";
+  readonly waiting = new Set<() => void>();
+  #phase: "idle" | "saying" | "busy" = "idle";
+
+  get phase(): "idle" | "saying" | "busy" {
+    return this.#phase;
+  }
+
+  set phase(next: "idle" | "saying" | "busy") {
+    this.#phase = next;
+    if (next === "idle") {
+      for (const apply of this.waiting) {
+        apply();
+      }
+      this.waiting.clear();
+    }
+  }
+
+  atIdle(apply: () => void): void {
+    if (this.phase === "idle") {
+      apply();
+    } else {
+      this.waiting.add(apply);
+    }
+  }
 
   constructor(intake: AgyIntake, runner: AgyRunner, edges: AgyTurnEdges) {
     this.intake = intake;
