@@ -1,3 +1,4 @@
+import { announceAddress } from "../adapters/host-files/program-address.adapter.ts";
 import { verifyRoot } from "../adapters/host-files/workflow-files.adapter.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import type { Respond } from "../control/socket.adapter.ts";
@@ -17,6 +18,7 @@ async function prepareRuntime(
   const lease = acquire(root);
   resources.defer(() => lease.release());
   resources.use(bindDaemonAddress(root, socketPath));
+  resources.use(announceAddress(root, socketPath));
   const path = `${root}/workflows.sqlite`;
   await preparePrograms(path);
   return prepared(resources, resources.use(new WorkflowStore(path)), { root, bind });

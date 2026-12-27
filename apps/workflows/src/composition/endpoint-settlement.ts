@@ -8,6 +8,7 @@ import {
   retireClusterCapabilities,
 } from "../run/cluster-lifecycle.service.ts";
 import type { ClusterRuntimeContext } from "../run/cluster-service.service.ts";
+import type { Observation } from "../run/evidence.policy.ts";
 import { LEASE_RENEW_INTERVAL_MS, verifyAndRenewLease } from "../run/lease-fence.adapter.ts";
 import type { ServicePool } from "../run/service-pool.service.ts";
 import { guardedJournal, isReadyToRetire, settleSingle } from "./endpoint-single.ts";
@@ -17,6 +18,7 @@ const MAX_DELAY = 2_147_483_647;
 const MIN_LEASE_TTL_MS = 1000;
 
 interface SettlementContext {
+  active: Map<string, { stop: AbortController; result: Promise<unknown> }>;
   readonly store: WorkflowStore;
   readonly root: string;
   readonly rows: Endpoints;
@@ -215,11 +217,17 @@ function startLeaseRenewals(
   }, LEASE_RENEW_INTERVAL_MS);
 }
 
+// A replacement must win the journal fence before interrupting its own outstanding delivery.
+// The batch client owns the run, not its provider or any other ticket.
+function captureObservation(ctx: SettlementContext, id: string, fact: Observation): void {
+  ctx.journal.capture(id, { input: { kind: "observe", fact }, at: Date.now() });
+  if (ctx.journal.read(id).cut.invalidated !== undefined) {
+    ctx.active.get(id)?.stop.abort();
+  }
+}
+
 function applyRunInput(ctx: SettlementContext, row: Lifetime, command: Command): Lifetime {
   const { id, action } = command;
-  if (command.observation) {
-    ctx.journal.capture(id, { input: { kind: "observe", fact: command.observation }, at: Date.now() });
-  }
   if (action === "awakeable" && command.awakeable !== undefined) {
     const token = command.awakeable.callbackToken ?? command.awakeable.awakeableId;
     const { revision } = ctx.journal.read(id);
@@ -280,6 +288,7 @@ async function waitClusterFrontier(
 export type { SettlementContext };
 export {
   applyRunInput,
+  captureObservation,
   clusterContext,
   currentRow,
   isMultiCap,

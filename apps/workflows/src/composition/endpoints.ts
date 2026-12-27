@@ -1,6 +1,7 @@
 import { Endpoints, type Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import type { Observation } from "../run/evidence.policy.ts";
 import { recoverLeases } from "../run/lease-recovery.adapter.ts";
 import { replay } from "../run/reactions.policy.ts";
 import { ServicePool } from "../run/service-pool.service.ts";
@@ -11,6 +12,7 @@ import { admit } from "./endpoint-admission.ts";
 import type { ContinueRun, Controller, Host } from "./endpoint-host.types.ts";
 import {
   applyRunInput,
+  captureObservation,
   currentRow,
   isMultiCap,
   type SettlementContext,
@@ -29,7 +31,6 @@ interface Context extends SettlementContext {
   store: WorkflowStore;
   renewals: Map<string, ReturnType<typeof setInterval>>;
   host: Host;
-  active: Map<string, { stop: AbortController; result: Promise<unknown> }>;
 }
 
 function isRecoverablePause(ctx: Context, id: string): boolean {
@@ -234,11 +235,10 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
   if (action === "cancel" && !row.settled) {
     return cancel(ctx, row);
   }
-  const updated = applyRunInput(ctx, row, command);
-  if (command.observation && !row.settled && ctx.journal.read(id).cut.invalidated !== undefined) {
-    ctx.active.get(id)?.stop.abort();
+  if (command.observation) {
+    captureObservation(ctx, id, command.observation);
   }
-  return resume(ctx, updated);
+  return resume(ctx, applyRunInput(ctx, row, command));
 }
 
 function endpoints(store: WorkflowStore, root: string, host: Host): Controller {
@@ -283,6 +283,7 @@ function endpoints(store: WorkflowStore, root: string, host: Host): Controller {
   }
   return {
     bindAttachments: binding.resolve,
+    observe: (run: string, fact: Observation): void => captureObservation(ctx, run, fact),
     submit(command: Command): Promise<unknown> | undefined {
       const ready = restoring.get(command.id);
       if (ready !== undefined) {

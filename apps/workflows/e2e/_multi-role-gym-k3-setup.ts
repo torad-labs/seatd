@@ -71,7 +71,8 @@ function confinedBuilderScript(): string {
   ].join("\n");
 }
 
-async function prepareGymK3Paths(root: string, home: string): Promise<GymK3Paths> {
+async function prepareGymK3Paths(daemon: PlainDaemon): Promise<GymK3Paths> {
+  const { root, home } = daemon.place;
   const practiceWorkspace = `${home}/practice-ws`;
   const builderWorkspace = `${home}/builder-ws`;
   const sealedExaminerDir = `${home}/sealed-examiner`;
@@ -96,7 +97,7 @@ async function prepareGymK3Paths(root: string, home: string): Promise<GymK3Paths
       workflowDb: `${root}/workflows.sqlite`,
       sealedAnswerKey: answerKeyPath,
     },
-    sockets: { seatdSock: `${root}/seatd.sock`, workflowsSock: `${root}/workflows.sock` },
+    sockets: { seatdSock: daemon.socketPath },
   });
   return {
     root,

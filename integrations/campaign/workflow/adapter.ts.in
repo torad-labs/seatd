@@ -91,7 +91,7 @@ export class CampaignWorkflow {
       }
       record(true);
     } catch (error) {
-      const detail = error instanceof Error && /^(Workflow mismatch: |Missing or stale checked tree receipt|seatd workflow )/.test(error.message)
+      const detail = error instanceof Error && /^(Workflow mismatch: |Missing or stale checked tree receipt|seatd (?:run|show|reconcile) failed$)/.test(error.message)
         ? error.message : "workflow unavailable or invalid reply";
       record(false, detail);
       if (this.active) throw Error(detail, { cause: error });

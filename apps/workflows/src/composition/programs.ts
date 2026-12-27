@@ -186,7 +186,9 @@ async function programs(directory: string, command: Command): Promise<unknown> {
       return initialize(path, command.id);
     }
     if (!(creating || (await Bun.file(path).exists()))) {
-      throw new Error("Use run --program-root DIR for offline work or seatd workflows for managed endpoints");
+      throw new Error(
+        "Use seatd run --program-root DIR for offline work or seatd --root DIR run for managed endpoints",
+      );
     }
     await preparePrograms(path);
     using store = new WorkflowStore(path);

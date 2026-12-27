@@ -144,6 +144,8 @@ Some programs keep their own conventions; they are listed in their sections (`se
 
 ### JSON output
 
+Program commands such as `run`, `show` and `reconcile` print the result directly as JSON, not an envelope. They use the selected root’s program socket, normally `<root>/seatd.sock`. Use `seatd reconcile ID RECEIPT` to supply a program receipt; `seatd answer` answers a seat’s tool question. The `seatd workflow` compatibility commands and `--spec` spelling still work.
+
 With `--json` placed before the command, an ordinary invocation prints one envelope line:
 
 ```json

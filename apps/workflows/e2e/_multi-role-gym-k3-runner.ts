@@ -7,8 +7,7 @@ import { Broker } from "../src/adapters/sqlite/broker.sqlite.ts";
 import type { BrokerGrantStatus } from "../src/adapters/sqlite/broker-grants.sqlite.ts";
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
-import { programHost } from "../src/composition/_interruptible-host.ts";
-import { exchangeDedicated as exchange } from "../src/control/socket.adapter.ts";
+import { exchange } from "../src/control/socket.adapter.ts";
 import type { Cut, History } from "../src/run/reactions.policy.ts";
 import type { Menu, Receipt, Selection } from "../src/run/reactions.types.ts";
 import type { buildGymK3Campaign } from "./_multi-role-gym-k3.ts";
@@ -16,16 +15,12 @@ import type { GymK3Paths } from "./_multi-role-gym-k3-env.ts";
 
 const RUN_ID = "gate2-school-k3";
 
-function failed(error: unknown): never {
-  throw error;
-}
-
 async function wire<T>(daemon: PlainDaemon, payload: Record<string, unknown>): Promise<T> {
   let { token } = daemon;
   if (typeof payload.role === "string") {
     token = (await Bun.file(`${daemon.place.root}/${payload.role}.token`).text()).trim();
   }
-  const response = await exchange(`${daemon.place.root}/workflows.sock`, { ...payload, token });
+  const response = await exchange(daemon.socketPath, { ...payload, token });
   if (!(isJsonObjectValue(response) && response.ok === true)) {
     throw new Error(`Wire command failed: ${JSON.stringify(response)}`);
   }
@@ -145,7 +140,7 @@ async function startAndCheckDuplicate(
     )
     .at(-1)?.input.receipt;
   const revBeforeDup = journal.read(RUN_ID).revision;
-  const dupReply = await exchange(`${daemon.place.root}/workflows.sock`, {
+  const dupReply = await exchange(daemon.socketPath, {
     token: daemon.token,
     action: "answer",
     id: RUN_ID,
@@ -180,7 +175,6 @@ async function runLiveGymK3Campaign(
   campaign: ReturnType<typeof buildGymK3Campaign>,
 ): Promise<LiveCampaignReport> {
   using store = new WorkflowStore(`${paths.root}/workflows.sqlite`);
-  using _host = programHost(store, paths.root, { failed });
   const start = await startAndCheckDuplicate(daemon, store, campaign);
   const menu = await wire<Menu>(daemon, { action: "menu", id: RUN_ID, role: "student" });
   const selection: Selection = {
@@ -238,7 +232,6 @@ async function replayGymK3Campaign(
   readonly examinerCount: number;
 }> {
   using reopenedStore = new WorkflowStore(`${paths.root}/workflows.sqlite`);
-  using _reopenedHost = programHost(reopenedStore, paths.root, { failed });
   const replayed = await wire<Cut>(daemon, { action: "replay", id: RUN_ID });
   const afterHistory: History = reactions(reopenedStore).history(RUN_ID);
   return {

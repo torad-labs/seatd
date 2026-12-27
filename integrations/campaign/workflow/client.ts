@@ -65,7 +65,7 @@ export class SeatdWorkflowClient implements WorkflowClient {
     const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
     try {
       const [status, json] = await Promise.all([child.exited, new Response(child.stdout).text()]);
-      if (status !== 0) throw Error("seatd workflow " + args[0] + " failed");
+      if (status !== 0) throw Error("seatd " + args[0] + " failed");
       return JSON.parse(json);
     } finally {
       clearTimeout(timer);
@@ -79,7 +79,7 @@ export class SeatdWorkflowClient implements WorkflowClient {
       writeFileSync(planPath, JSON.stringify(plan), { mode: 0o600, flag: "wx" });
       // Idempotent create-or-read; a different plan or objective for this id is refused.
       await this.call(["run", planPath, id, "--id", id]);
-      return await this.call(["workflow", "show", id]);
+      return await this.call(["show", id]);
     } finally {
       rmSync(planDir, { recursive: true, force: true });
     }
@@ -96,8 +96,8 @@ export class SeatdWorkflowClient implements WorkflowClient {
         fields: fact.output,
       };
       writeFileSync(path, JSON.stringify(receipt), { mode: 0o600, flag: "wx" });
-      await this.call(["workflow", "answer", id, path]);
-      return await this.call(["workflow", "show", id]);
+      await this.call(["reconcile", id, path]);
+      return await this.call(["show", id]);
     } finally {
       rmSync(receiptDir, { recursive: true, force: true });
     }

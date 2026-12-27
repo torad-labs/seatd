@@ -1,3 +1,4 @@
+import type { Observation } from "../run/evidence.policy.ts";
 import type { Request } from "../run/reactions.policy.ts";
 import type { Command } from "./programs.ts";
 
@@ -9,6 +10,7 @@ interface Host {
 type ContinueRun = (request: Request) => Promise<void>;
 
 interface Controller {
+  observe(run: string, fact: Observation): void;
   bindAttachments(continuation: ContinueRun): void;
   submit(command: Command): Promise<unknown> | undefined;
   wake(id: string): void;
