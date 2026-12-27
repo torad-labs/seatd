@@ -65,7 +65,13 @@ function segments(
   const active = new Map<string, number>();
   let cycleCost = 0;
   const known = new Map<string, Segment>();
-  function visit(event: string, requests = 0): Segment {
+  function visit(event: string): Segment {
+    // A back edge is unavailable only relative to the current entry path.
+    // In particular a rejected apply can enter the same loop at another node.
+    known.clear();
+    return walk(event, 0);
+  }
+  function walk(event: string, requests: number): Segment {
     // A turn bounds apply, but not a request cycle inside the segment.
     const entry = active.get(event);
     if (entry !== undefined && requests > entry) {
@@ -86,7 +92,7 @@ function segments(
         beforeGrade = Math.max(beforeGrade, 0);
       } else {
         const cost = Number(edge.action !== undefined);
-        const next = visit(edge.event, requests + cost);
+        const next = walk(edge.event, requests + cost);
         beforeApply = Math.max(beforeApply, cost + next.beforeApply);
         beforeGrade = Math.max(beforeGrade, cost + next.beforeGrade);
       }

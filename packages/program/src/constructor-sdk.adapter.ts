@@ -1,7 +1,6 @@
 import ts from "typescript";
 import type { ConstructorScope } from "./constructor-scope.adapter.ts";
 import { expr } from "./expr.policy.ts";
-import { unwrap } from "./lower-expression.adapter.ts";
 
 function sdkName(node: ts.Expression, scope: ConstructorScope): string | undefined {
   const path: string[] = [];
@@ -58,27 +57,4 @@ function sdkMember(specifier: string, path: readonly string[]): string | undefin
   }
 }
 
-// A method name is not sufficient: only a binding built by the imported SDK
-// exposes action factories. Never exempt a user object merely named "actions".
-function sdkAction(receiver: ts.Expression, scope: ConstructorScope): boolean {
-  if (!ts.isPropertyAccessExpression(receiver) || receiver.name.text !== "actions") {
-    return false;
-  }
-  let root = unwrap(receiver.expression);
-  const seen = new Set<ts.Node>();
-  while (ts.isIdentifier(root) && !seen.has(root)) {
-    seen.add(root);
-    const declaration = scope.declaration(root);
-    if (!(declaration && ts.isVariableDeclaration(declaration) && declaration.initializer)) {
-      return false;
-    }
-    root = unwrap(declaration.initializer);
-  }
-  if (!ts.isCallExpression(root)) {
-    return false;
-  }
-  const builder = sdkName(root.expression, scope);
-  return builder === "program" || builder === "endpoint" || builder === "service";
-}
-
-export { actionBuilder, sdkAction, sdkName };
+export { actionBuilder, sdkName };

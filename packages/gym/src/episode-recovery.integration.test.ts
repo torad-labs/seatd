@@ -126,3 +126,11 @@ test("an invalid total allowance cannot enter an episode", () => {
     expect(() => recoveryTrial({ form: "world", path: "rejection", requests })).toThrow("limits.requests");
   }
 });
+
+test("a rejected apply can reenter the planning cycle through a different service", () => {
+  const options = { form: "array", path: "shared" } as const;
+  const required = 8;
+  expect(() => recoveryTrial({ ...options, requests: required - 1 })).toThrow("limit");
+  const trial = recoveryTrial({ ...options, requests: required });
+  expect(compileProgram(hosted(trial)).objective.contract?.limit).toBe(required);
+});

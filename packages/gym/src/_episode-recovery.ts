@@ -6,7 +6,7 @@ import type { episode } from "./gym.ts";
 
 interface Recovery {
   readonly form: "world" | "array" | "program";
-  readonly path: "rejection" | "service" | "stop";
+  readonly path: "rejection" | "service" | "stop" | "shared";
   readonly requests?: number;
   readonly participantLimit?: number;
 }
@@ -16,7 +16,10 @@ const step = { ...observation, terminal: "boolean", answer: "boolean" } as const
 const support = cap.program("support", {
   cmd: ["helper"],
   io: "jsonl",
-  actions: { plan: { input: {}, outcomes: { planned: { again: "boolean" } } } },
+  actions: {
+    diagnose: { input: {}, outcomes: { diagnosed: {} } },
+    plan: { input: {}, outcomes: { planned: { again: "boolean" } } },
+  },
 });
 
 function controls(owner: string, path: Recovery["path"]): Rule[] {
@@ -41,16 +44,21 @@ function controls(owner: string, path: Recovery["path"]): Rule[] {
       },
     },
   ];
-  if (path === "service") {
+  if (path === "service" || path === "shared") {
+    let retry = plan;
+    if (path === "shared") {
+      retry = request("diagnose", "rejected", "support.diagnose");
+      rules.push(retry, request("resume", "diagnosed", "support.plan"));
+    }
     rules.push(
       { ...plan, when: "ready" },
       {
         id: "retry",
         when: "planned",
-        requests: [plan.intent.action, apply.intent.action],
+        requests: [retry.intent.action, apply.intent.action],
         intent: {
           kind: "match",
-          branches: [{ guard: expr.event("again"), intent: plan.intent }, { intent: apply.intent }],
+          branches: [{ guard: expr.event("again"), intent: retry.intent }, { intent: apply.intent }],
         },
       },
     );

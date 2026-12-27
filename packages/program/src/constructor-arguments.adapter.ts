@@ -1,6 +1,6 @@
 import ts from "typescript";
 import type { ConstructorScope } from "./constructor-scope.adapter.ts";
-import { sdkAction } from "./constructor-sdk.adapter.ts";
+import { sdkName } from "./constructor-sdk.adapter.ts";
 import { fail, unwrap } from "./lower-expression.adapter.ts";
 
 function factoryName(fn: ts.SignatureDeclaration): ts.Identifier | undefined {
@@ -127,6 +127,38 @@ function writesTarget(expression: ts.Expression, scope: ConstructorScope): boole
   }
   return writesFirst.has(target.getText());
 }
+// Resolve every static call site before exempting an SDK action from
+// the mutator check. A lookalike collection called actions is not a handle.
+function sdkBinding(input: ts.Expression, scope: ConstructorScope, seen: ReadonlySet<ts.Node>): boolean {
+  const root = unwrap(input);
+  if (ts.isCallExpression(root)) {
+    const builder = sdkName(root.expression, scope);
+    return builder === "program" || builder === "endpoint" || builder === "service";
+  }
+  if (!ts.isIdentifier(root)) {
+    return false;
+  }
+  const owner = scope.declaration(root);
+  if (!owner || seen.has(owner)) {
+    return false;
+  }
+  const visited = new Set(seen).add(owner);
+  if (ts.isParameter(owner)) {
+    return factoryArguments(owner, scope.references).every((value) => sdkBinding(value, scope, visited));
+  }
+  return (
+    ts.isVariableDeclaration(owner) &&
+    owner.initializer !== undefined &&
+    sdkBinding(owner.initializer, scope, visited)
+  );
+}
+function sdkAction(receiver: ts.Expression, scope: ConstructorScope): boolean {
+  return (
+    ts.isPropertyAccessExpression(receiver) &&
+    receiver.name.text === "actions" &&
+    sdkBinding(receiver.expression, scope, new Set())
+  );
+}
 function mutatingCall(call: ts.CallExpression, value: ts.Node, scope: ConstructorScope): boolean {
   if (call.arguments[0] === value) {
     return writesTarget(call.expression, scope);
@@ -172,6 +204,12 @@ function follow(value: ts.Node, aliases: Set<ts.Identifier>, scope: ConstructorS
     const parameter = helperParameter(parent, value, scope);
     if (parameter) {
       bindAliases(parameter, aliases);
+      // A helper may return the argument directly, nested or forwarded.
+      const returned = access(parent);
+      if (writes(returned)) {
+        fail(value, "impure constructor capture: mutated helper result");
+      }
+      follow(returned, aliases, scope);
     }
   }
 }

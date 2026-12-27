@@ -68,6 +68,8 @@ test("container and destructured aliases keep the captured value immutable", asy
   const setup = "const box={inner:{win:true},actions:[]};";
   const end = 'export default on({id:"end",when:"Done"},({stop})=>stop(box.inner.win?"success":"failure"));';
   for (const write of [
+    "const identity = x => x; const alias = identity(box); alias.inner.win = false;",
+    "const identity = x => x; identity(box).inner.win = false;",
     "const holder={box}; holder.box.inner.win=false;",
     "const holder={member:box}; holder.member.inner.win=false;",
     "const {inner}=box; inner.win=false;",
@@ -82,4 +84,24 @@ test("container and destructured aliases keep the captured value immutable", asy
   expect(
     await build(`${setup} const holder={box}; const {inner}=holder.box; const ok=inner.win; ${end}`),
   ).toMatchObject({ intent: { disposition: "success" } });
+});
+
+test("factory parameters keep SDK actions distinct from collection methods at every call", async () => {
+  const source =
+    binding +
+    `
+ function make(tool){
+   return [
+    on({id:"begin",when:"program.started"},({request})=>request(tool.actions.status.key,{})),
+    on({when:"Done",requests:[tool.actions.push]},()=>tool.actions.push({}))
+   ];
+ }
+ export default make(Tool);`;
+  expect(await build(source)).toMatchObject([
+    { intent: { action: "git.status" } },
+    { intent: { action: "git.push" } },
+  ]);
+  await expect(build(source.replace("export default", "make({actions:[]}); export default"))).rejects.toThrow(
+    "impure",
+  );
 });
