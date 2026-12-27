@@ -4,7 +4,6 @@ import {
   type Expr,
   type Fields,
   type Port,
-  port,
   type Reducer,
   type RequestIntent,
   type Shape,
@@ -14,15 +13,6 @@ import type { Common, Limits } from "./exercise-budget.ts";
 import { project } from "./grading.ts";
 
 type Operation = NonNullable<Common["world"]["operations"][string]>;
-
-function outcome(operation: Operation): Port {
-  const outcomes = new Map<string, Shape>(Object.entries(operation.outcomes));
-  const key = operation.success ?? outcomes.keys().next().value;
-  if (key === undefined || key.length === 0 || !outcomes.has(key)) {
-    throw new Error("World operation requires a declared success outcome");
-  }
-  return port(key, outcomes.get(key));
-}
 
 function fence(shape: Shape): void {
   if (shape.epoch !== "string" || shape.observationVersion !== "string") {
@@ -249,14 +239,29 @@ function addReducers(name: string, state: EpisodeState, reducers: Reducer[]): vo
   );
 }
 
-function currentObservation(state: EpisodeState, stepValid: Expr, remaining: Expr): Expr {
-  const { revision, ended } = state;
-  return expr.and(
-    stepValid,
-    expr.eq(expr.state(revision), expr.event("observationVersion")),
+function currentObservation(state: EpisodeState, remaining: Expr, requiresEcho = false): Expr {
+  const { epoch, revision, valid, ended } = state;
+  const active = expr.and(
+    expr.state(valid),
+    expr.neq(expr.state(epoch), expr.lit("")),
+    expr.neq(expr.state(revision), expr.lit("")),
     expr.not(expr.state(ended)),
     remaining,
   );
+  const same = expr.and(
+    expr.eq(expr.state(epoch), expr.event("epoch")),
+    expr.eq(expr.state(revision), expr.event("observationVersion")),
+  );
+  if (requiresEcho) {
+    return expr.and(active, same);
+  }
+  // An auxiliary reply may carry only the move. Never accept a partial
+  // or conflicting echo as a substitute for the pinned world observation.
+  const absent = expr.and(
+    expr.eq(expr.event("epoch"), expr.lit(null)),
+    expr.eq(expr.event("observationVersion"), expr.lit(null)),
+  );
+  return expr.and(active, expr.or(absent, same));
 }
 
 export type { EpisodePorts, EpisodeState, Operation, WorldEpisode };
@@ -268,7 +273,6 @@ export {
   fence,
   guard,
   onFailure,
-  outcome,
   request,
   revisionHistory,
   terminalFence,

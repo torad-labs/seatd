@@ -26,6 +26,7 @@ import {
 } from "./dialect.ts";
 import { episode as createEpisode } from "./episode.ts";
 import { exercise as createExercise } from "./exercise.ts";
+import { MAX_REQUESTS } from "./exercise-budget.ts";
 import type { GradingSuite } from "./grading.ts";
 import type {
   BatchManifest,
@@ -46,7 +47,7 @@ import type {
   TrialsPlan,
   ViewSpec,
 } from "./gym.types.ts";
-import { lesson as createLesson } from "./lesson.ts";
+import { lesson as createLesson, interactiveBody, refused } from "./lesson.ts";
 import { environment as createEnvironment, isPositive, slotsFor } from "./roles.ts";
 import { trialCounts as countTrials } from "./trial-counts.ts";
 import {
@@ -59,9 +60,7 @@ import {
 } from "./trial-results.ts";
 
 const trialCounts: typeof countTrials = countTrials;
-const MAX_REQUESTS = 64;
 const closedShape: Shape = { evidence: "string", observationVersion: "string", end: "string" };
-const observationShape: Shape = { epoch: "string", observationVersion: "string" };
 
 function wrap(instance: string, source: Source): Source {
   return compose(instance, [fragment(instance, source)], { terminals: [instance] });
@@ -130,30 +129,21 @@ function step(when: "ready" | "advanced", action = "step"): Controller {
 }
 
 function interactive(recipe: Recipe): Project {
-  const patch = { observationVersion: "observationVersion" };
+  const body = interactiveBody(recipe.maxSteps, "reset");
   const source = program({
     name: recipe.name,
-    initial: { subject: "", epoch: "", observationVersion: "" },
-    reducers: [
-      remember,
-      reduce({ id: "baseline", when: "ready" }, { epoch: "epoch", ...patch }),
-      reduce({ id: "update", when: "advanced" }, patch),
-    ],
-    rules: [reset(), step("ready"), step("advanced"), finish, failed("unclean"), failed("interrupted")],
+    initial: body.initial,
+    reducers: body.reducers,
+    rules: body.baseRules,
   });
   const contract = spec({
     scope: recipe.name,
-    limit: recipe.maxSteps + 1,
+    limit: body.limit,
     proof: "closed",
-    effects: {
-      reset: { input: { subject: "string" }, outcomes: { ready: observationShape, unclean: {} } },
-      step: {
-        input: { subject: "string", ...observationShape },
-        outcomes: { advanced: { observationVersion: "string" }, closed: closedShape, interrupted: {} },
-      },
-    },
+    emits: { [refused]: {} },
+    effects: body.effects,
   });
-  return project(recipe, source, { action: "reset", contract });
+  return project(recipe, source, { action: body.action, contract });
 }
 
 function member(batch: BatchManifest, candidate: Slot): boolean {

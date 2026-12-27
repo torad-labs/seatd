@@ -22,7 +22,7 @@ import {
 import { capture } from "./dialect.ts";
 import { interactive } from "./episode-controls.ts";
 import { budget, type Common, type Limits } from "./exercise-budget.ts";
-import { type Inherited, inherited } from "./exercise-contract.ts";
+import { type Inherited, inherited, participantRefusals } from "./exercise-contract.ts";
 import { type Assessment, grading, project } from "./grading.ts";
 import type { CaptureSpec } from "./gym.types.ts";
 import { isPresent } from "./roles.ts";
@@ -33,6 +33,7 @@ interface ExerciseConfig<T = unknown> extends Common {
   readonly result: Port;
   readonly replaces: Handle | readonly Handle[];
   readonly limits?: Limits;
+  readonly mode?: "interactive";
 }
 
 interface Grants {
@@ -203,6 +204,9 @@ function participantControls(
   ports: { allowed: Map<string, string>; incomplete: Port; target: Port },
 ): Pick<Exercise, "rules" | "initial"> {
   const { world, limits } = config;
+  if (config.mode !== "interactive") {
+    return { rules: bound, initial: {} };
+  }
   const operations = new Map(Object.entries(world.operations));
   const apply = operations.get("apply");
   const actions = new Set<string>();
@@ -217,7 +221,7 @@ function participantControls(
     }
   }
   if (limits === undefined || apply === undefined || !actions.has(`${world.id}.apply`)) {
-    return { rules: bound, initial: {} };
+    throw new Error("Interactive participants require limits and a world apply action");
   }
   const reset = operations.get("reset");
   if (reset === undefined) {
@@ -269,7 +273,8 @@ function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
   const options = { input, result: target, production };
   const { gradingRules, allowed, sealed, routes, ...trial } = expansion(name, config, options);
   const launch = launchRule(name, config.world, input, trial.open);
-  const scope = { locals, allowed, sealed, routes, participantRoutes: participant.routes ?? [] };
+  const refusals = participantRefusals(participant, production, result.name);
+  const scope = { locals, allowed, sealed, routes, refusals, participantRoutes: participant.routes ?? [] };
   const bound = scopedRules(scoped, scope);
   const controls = participantControls(name, config, bound, {
     allowed,
@@ -279,7 +284,7 @@ function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
   const rules = [launch, ...controls.rules, ...gradingRules];
   const caps = activeBindings(trial.caps, rules);
   const metadata = inherited(name, scoped, { scope, caps, production, world: config.world });
-  const bounds = config.limits && budget(config.limits, config, bound);
+  const bounds = config.limits && budget(config.limits, config, bound, config.mode === "interactive");
   return {
     ...trial,
     ...metadata,

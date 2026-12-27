@@ -10,7 +10,9 @@ import {
   type Fields,
   type Port,
   port,
+  program,
   type RequestIntent,
+  type Source,
 } from "@seatd/program/program";
 import type { ExerciseConfig, episode, GradingSuite } from "./gym.ts";
 
@@ -72,6 +74,26 @@ const config: ExerciseConfig = {
   world: fixture,
   labels,
 };
+
+function hosted(trial: ReturnType<typeof episode>): Source {
+  const open: Controller & { ports: Record<string, Port["schema"]> } = {
+    id: "host.start",
+    when: "program.started",
+    emits: [trial.open.name],
+    ports: { [trial.open.name]: trial.open.schema },
+    intent: { kind: "emit", port: trial.open.name, payload: { subject: expr.event("subject") } },
+  };
+  return program({
+    ...trial,
+    name: "host",
+    rules: [
+      open,
+      ...trial.rules,
+      { id: "host.complete", when: trial.graded.name, intent: { kind: "stop", disposition: "success" } },
+      { id: "host.failed", when: trial.incomplete.name, intent: { kind: "stop", disposition: "failure" } },
+    ],
+  });
+}
 
 function nextState(
   trial: Pick<ReturnType<typeof episode>, "rules">,
@@ -144,4 +166,4 @@ function authored<T>(
   return JSON.parse(author.stdout.toString());
 }
 
-export { authored, config, input, inspect, labels, production, result, review, transition, verified };
+export { authored, config, hosted, input, inspect, labels, production, result, review, transition, verified };

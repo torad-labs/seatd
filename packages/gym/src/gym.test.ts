@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { compileProgram, simulateBatch, verifyBatch, verifyReactions } from "@seatd/program/reactions";
+import { transition } from "./_exercise.ts";
 import {
   interactive,
   member,
@@ -73,7 +74,10 @@ test("native and interactive episodes share identity, terminal evidence and a va
   expect(results(single.batch, [receipt])).toEqual([receipt]);
   const nativeProof = single.objective.contract?.effects.episode?.outcomes.closed;
   expect(nativeProof).toEqual({ evidence: "string", observationVersion: "string", end: "string" });
-  expect(turns.objective.contract?.effects.step?.outcomes.closed).toEqual(nativeProof);
+  expect(turns.objective.contract?.effects.step?.outcomes.closed).toEqual({
+    ...nativeProof,
+    epoch: "string",
+  });
 });
 
 test("wrapped projects admit as ordinary managed batches with different action budgets", () => {
@@ -93,11 +97,30 @@ test("an unclean reset cannot advance and the next step keeps the reset epoch", 
   const { source, objective } = interactive(live);
   const plan = compileProgram(source, objective);
   expect(plan.bank.unclean).toHaveProperty("intent", { kind: "stop", disposition: "failure" });
-  expect(plan.reducers?.advanced?.patch).toEqual({ observationVersion: "observationVersion" });
-  expect(plan.bank.advanced).toHaveProperty("intent", {
+  const rules = [...source.reducers, ...source.rules];
+  const ready = { epoch: "current", observationVersion: "first", goalAlreadyMet: false };
+  const refused = { kind: "emit", port: "lesson.observationRejected" };
+  for (const change of [{ goalAlreadyMet: true }, { epoch: "" }, { observationVersion: "" }]) {
+    expect(transition({ rules }, source.initial, "ready", { ...ready, ...change }).intent).toMatchObject(
+      refused,
+    );
+  }
+  const firstStep = transition({ rules }, source.initial, "ready", ready);
+  expect(firstStep.intent).toMatchObject({ action: "step" });
+  const next = { epoch: ready.epoch, observationVersion: "second" };
+  const advanced = transition({ rules }, firstStep.state, "advanced", next);
+  expect(advanced.intent).toMatchObject({
     kind: "request",
     action: "step",
     reads: { subject: "subject", epoch: "epoch", observationVersion: "observationVersion" },
+  });
+  for (const stale of [ready, next, { epoch: "old", observationVersion: "last" }]) {
+    expect(transition({ rules }, advanced.state, "advanced", stale).intent).toMatchObject(refused);
+    expect(transition({ rules }, advanced.state, "closed", stale).intent).toMatchObject(refused);
+  }
+  const closed = { epoch: ready.epoch, observationVersion: "last", evidence: "receipt", end: "terminated" };
+  expect(transition({ rules }, advanced.state, "closed", closed).intent).toMatchObject({
+    disposition: "success",
   });
 });
 

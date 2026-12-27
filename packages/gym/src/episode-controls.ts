@@ -1,6 +1,6 @@
 import { expr } from "@seatd/program/expr";
 import type { Fields } from "@seatd/program/program";
-import { bindRule, type Rule } from "./binding.ts";
+import { bindRule, outcome, type Rule } from "./binding.ts";
 import {
   addReducers,
   countStep,
@@ -10,7 +10,6 @@ import {
   type EpisodeState,
   fence,
   guard,
-  outcome,
   terminalFence,
   type WorldEpisode,
 } from "./episode-rules.ts";
@@ -37,7 +36,7 @@ function guardedActions(
   const loop = `${name}.observe`;
   const repeats = rules.some((rule) => rule.emits?.includes(ready.name));
   const remaining = expr.lt(expr.state(turns), expr.lit(limits.turns));
-  const current = currentObservation(state, stepValid, remaining);
+  const current = currentObservation(state, remaining);
   const actions = rules.map((rule) => {
     const resets = countStep(rule.intent, `${world.id}.reset`);
     const applies = countStep(rule.intent, `${world.id}.apply`);
@@ -81,7 +80,14 @@ function guardedActions(
     if (!choose) {
       throw new Error("Missing observation handler");
     }
-    actions.push(guard({ ...choose, id: loop, when: loop }, current, incomplete, "Stale observation"));
+    actions.push(
+      guard(
+        { ...choose, id: loop, when: loop },
+        currentObservation(state, remaining, true),
+        incomplete,
+        "Stale observation",
+      ),
+    );
   }
   return actions;
 }

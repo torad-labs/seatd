@@ -1,16 +1,19 @@
+import { refusalFor, routeAction } from "@seatd/program/authority";
 import type {
   Binding,
   ClusterSpec,
   Effect,
   MonitorStateSpec,
+  Route,
   Shape,
   Source,
   SpecMonitor,
 } from "@seatd/program/program";
-import { compatible, type Handle, resolve, type Scope } from "./binding.ts";
+import { compatible, type Handle, requested, resolve, type Scope } from "./binding.ts";
 
 type Inherited = Pick<
   Source,
+  | "routes"
   | "requiredReceipts"
   | "members"
   | "scopes"
@@ -30,6 +33,61 @@ interface Context {
   caps: readonly Binding[];
   production: readonly Handle[];
   world: Handle;
+}
+
+// A veto with an outcome stays a runtime route. Validate it against the
+// participant contract before replacing the proposed binding with the fixture.
+function participantRefusals(
+  source: Source,
+  production: readonly Handle[],
+  proof: string,
+): Map<string, string> {
+  const { routes = [] } = source;
+  const refusals = new Map<string, string>();
+  if (!routes.some((route) => route.refusal !== undefined)) {
+    return refusals;
+  }
+  const effects: Record<string, Effect> = { ...source.effects };
+  for (const binding of production) {
+    for (const [key, operation] of Object.entries(binding.operations)) {
+      effects[`${binding.id}.${key}`] = operation;
+    }
+  }
+  const contract = {
+    scope: source.name,
+    proof,
+    effects,
+    limit: 1,
+    ...(source.schemas && { schemas: source.schemas }),
+    ...(source.requiredReceipts && { requiredReceipts: source.requiredReceipts }),
+  };
+  const actions = new Set<string>();
+  for (const rule of source.rules) {
+    requested(rule.intent, actions);
+  }
+  for (const action of actions) {
+    const objective = { action, routes, timeoutMs: 1, contract };
+    if (routeAction(objective, action) === undefined) {
+      const refusal = refusalFor(objective, action);
+      if (refusal) {
+        refusals.set(action, refusal.event);
+      }
+    }
+  }
+  return refusals;
+}
+
+function reboundVetoes(scope: Scope): Route[] {
+  const routes = new Map<string, Route>();
+  for (const [original, refusal] of scope.refusals ?? []) {
+    const { action } = resolve(original, scope);
+    const previous = routes.get(action);
+    if (previous && previous.refusal !== refusal) {
+      throw new Error(`Ambiguous contracted refusal for ${action}`);
+    }
+    routes.set(action, { action, forbid: true, refusal });
+  }
+  return [...routes.values()];
 }
 
 function monitorFor(monitor: SpecMonitor, name: string, local: (port: string) => string): SpecMonitor {
@@ -110,6 +168,7 @@ function inherited(name: string, source: Source, ctx: Context): Inherited & { sp
   const ports = (shapes: Readonly<Record<string, Shape>>): Record<string, Shape> =>
     Object.fromEntries(Object.entries(shapes).map(([key, shape]) => [local(key), shape]));
   const effects = reboundEffects(source, ctx);
+  const routes = reboundVetoes(ctx.scope);
   const requiredReceipts = source.requiredReceipts?.map(({ action, outcome }) => {
     const target = resolve(action, ctx.scope);
     const binding = ctx.caps.find((cap) => cap.id === target.cap);
@@ -128,6 +187,7 @@ function inherited(name: string, source: Source, ctx: Context): Inherited & { sp
   const clusters = source.clusters?.map((cluster) => clusterFor(cluster, ctx, local));
   return {
     specs,
+    ...(routes.length > 0 && { routes }),
     ...(requiredReceipts && { requiredReceipts }),
     ...(source.members && { members: source.members }),
     ...(source.schemas && { schemas: source.schemas }),
@@ -144,4 +204,4 @@ function inherited(name: string, source: Source, ctx: Context): Inherited & { sp
 }
 
 export type { Inherited };
-export { inherited };
+export { inherited, participantRefusals };

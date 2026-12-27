@@ -1,16 +1,18 @@
 import { routeAction } from "@seatd/program/authority";
-import type {
-  Binding,
-  Choice,
-  CleanupIntent,
-  Controller,
-  ControllerIntent,
-  Effect,
-  Exit,
-  Expr,
-  Reducer,
-  Route,
-  Shape,
+import {
+  type Binding,
+  type Choice,
+  type CleanupIntent,
+  type Controller,
+  type ControllerIntent,
+  type Effect,
+  type Exit,
+  type Expr,
+  type Port,
+  port,
+  type Reducer,
+  type Route,
+  type Shape,
 } from "@seatd/program/program";
 import { sameShape } from "@seatd/program/schema-match";
 
@@ -18,6 +20,15 @@ type Handle = Pick<Binding, "id" | "declaration" | "operations">;
 
 interface Rule extends Controller {
   readonly ports?: Readonly<Record<string, Shape>>;
+}
+
+function outcome(operation: NonNullable<Handle["operations"][string]>): Port {
+  const outcomes = new Map<string, Shape>(Object.entries(operation.outcomes));
+  const key = operation.success ?? outcomes.keys().next().value;
+  if (key === undefined || key.length === 0 || !outcomes.has(key)) {
+    throw new Error("World operation requires a declared success outcome");
+  }
+  return port(key, outcomes.get(key));
 }
 
 function compatible(source: Effect, target: Effect): boolean {
@@ -52,6 +63,7 @@ function substitution(production: readonly Handle[], world: Handle): Route[] {
 interface Scope {
   readonly routes: readonly Route[];
   readonly participantRoutes?: readonly Route[];
+  readonly refusals?: ReadonlyMap<string, string>;
   readonly allowed: ReadonlyMap<string, string>;
   readonly locals: ReadonlyMap<string, string>;
   readonly sealed: ReadonlySet<string>;
@@ -65,10 +77,10 @@ interface Scope {
 
 function resolve(action: string, scope: Scope): { action: string; cap: string } {
   const proposed = routeAction({ action, routes: scope.participantRoutes ?? [], timeoutMs: 1 }, action);
-  if (proposed === undefined) {
+  if (proposed === undefined && !scope.refusals?.has(action)) {
     throw new Error(`Forbidden participant action: ${action}`);
   }
-  const target = routeAction({ action, routes: scope.routes, timeoutMs: 1 }, proposed);
+  const target = routeAction({ action, routes: scope.routes, timeoutMs: 1 }, proposed ?? action);
   if (target !== undefined && target.length > 0) {
     const cap = scope.allowed.get(target);
     if (cap !== undefined && cap.length > 0) {
@@ -203,4 +215,4 @@ function activeBindings(caps: readonly Binding[], rules: readonly (Rule | Reduce
 }
 
 export type { Handle, Rule, Scope };
-export { activeBindings, bindRule, compatible, requested, resolve, substitution };
+export { activeBindings, bindRule, compatible, outcome, requested, resolve, substitution };

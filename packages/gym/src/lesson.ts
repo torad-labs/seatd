@@ -128,18 +128,16 @@ function activeRoutesFor(effects: Record<string, Effect>, routes: readonly Route
   return active;
 }
 
-function buildLessonBody(
-  config: LessonConfig,
-  resetAction: string,
-  cleanup?: CleanupIntent,
-): {
+interface LessonBody {
   readonly action: string;
   readonly limit: number;
   readonly initial: Fields;
   readonly reducers: readonly ReturnType<typeof reduce>[];
   readonly baseRules: readonly Controller[];
   readonly effects: Record<string, Effect>;
-} {
+}
+
+function buildLessonBody(config: LessonConfig, resetAction: string, cleanup?: CleanupIntent): LessonBody {
   const { environment: env, trials: trialPlan, mode } = config;
   if (mode === "native") {
     return {
@@ -157,9 +155,18 @@ function buildLessonBody(
       },
     };
   }
+  return interactiveBody(trialPlan.maxSteps, resetAction, env.world.id, cleanup);
+}
+
+function interactiveBody(
+  maxSteps: number,
+  resetAction: string,
+  cap?: string,
+  cleanup?: CleanupIntent,
+): LessonBody {
   return {
     action: resetAction,
-    limit: trialPlan.maxSteps + 1,
+    limit: maxSteps + 1,
     initial: {
       subject: "",
       epoch: "",
@@ -180,12 +187,12 @@ function buildLessonBody(
     ],
     effects: {
       [resetAction]: {
-        cap: env.world.id,
+        ...(cap !== undefined && { cap }),
         input: { subject: "string" },
         outcomes: { ready: { ...observationShape, goalAlreadyMet: "boolean" }, unclean: {} },
       },
       step: {
-        cap: env.world.id,
+        ...(cap !== undefined && { cap }),
         input: { subject: "string", ...observationShape },
         outcomes: {
           advanced: observationShape,
@@ -282,4 +289,4 @@ function lesson(name: string, config: LessonConfig): LessonPlan {
   };
 }
 
-export { lesson };
+export { interactiveBody, lesson, refused };
