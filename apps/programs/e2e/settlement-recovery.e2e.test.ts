@@ -144,9 +144,11 @@ for (const scenario of [
       await stopBeforeRelease(daemon, id);
       await interrupted;
       const reopened = await session.restart();
-      await observed(reopened, id, "proven");
+      // Join the recovered writer instead of depending on another directory
+      // notification after SQLite makes the final WAL transaction visible.
+      await reopened.host.programs.reconcile({ id }, { timeoutMs: LIMIT_MS });
       const after = await snapshot(reopened, id);
-      expect(after.cut.disposition).toBe("success");
+      expect(after.cut).toMatchObject({ disposition: "success", cleanup: "proven" });
       expect(after.cut.finalizers?.map((entry) => entry.receipt?.outcome) ?? []).toEqual(outcomes);
       expect(await applications(home, last)).toHaveLength(1);
       const inventory = await reopened.host.call(ATTEMPT_LEASES_VERB, {
