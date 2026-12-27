@@ -272,12 +272,13 @@ function planSource(
   // Finish discovery in every module before inserting any protection.
   return (guard: string): string => {
     for (const value of options.scope.captures) {
-      if (value.getSourceFile() !== source) continue;
-      const start = value.getStart();
-      ctx.edits.push(
-        { start, end: start, value: guard + "(" },
-        { start: value.end, end: value.end, value: ")" },
-      );
+      if (value.getSourceFile() === source) {
+        const start = value.getStart();
+        ctx.edits.push(
+          { start, end: start, value: `${guard}(` },
+          { start: value.end, end: value.end, value: ")" },
+        );
+      }
     }
     let result = text;
     for (const edit of ctx.edits.toSorted((left, right) => right.start - left.start)) {

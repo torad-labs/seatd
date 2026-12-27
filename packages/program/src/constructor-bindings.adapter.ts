@@ -15,7 +15,10 @@ function sdkCall(node: ts.Expression, scope: ConstructorScope, isCaptured: boole
   if (!(ts.isPropertyAccessExpression(node) && (node.name.text === "client" || node.name.text === "from"))) {
     return false;
   }
-  return receiver(node.expression, scope, node.name.text === "from" ? "action" : "service");
+  if (node.name.text === "from") {
+    return receiver(node.expression, scope, "action");
+  }
+  return receiver(node.expression, scope, "service");
 }
 
 function initializer(declaration: ts.VariableDeclaration, node: ts.Identifier): ts.Expression {

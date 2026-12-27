@@ -95,10 +95,18 @@ function builtBy(
   seen: ReadonlySet<ts.Node>,
 ): boolean {
   const builder = sdkName(call.expression, scope);
-  if (kind === "action") return actionBuilder(builder);
-  if (builder === "service") return true;
-  if (kind === "service") return false;
-  if (builder === "program" || builder === "endpoint") return true;
+  if (kind === "action") {
+    return actionBuilder(builder);
+  }
+  if (builder === "service") {
+    return true;
+  }
+  if (kind === "service") {
+    return false;
+  }
+  if (builder === "program" || builder === "endpoint") {
+    return true;
+  }
   const method = call.expression;
   return (
     ts.isPropertyAccessExpression(method) &&
@@ -115,10 +123,16 @@ function receiver(
   seen: ReadonlySet<ts.Node> = new Set(),
 ): boolean {
   const root = unwrap(input);
-  if (ts.isCallExpression(root)) return builtBy(root, scope, kind, seen);
-  if (!ts.isIdentifier(root)) return false;
+  if (ts.isCallExpression(root)) {
+    return builtBy(root, scope, kind, seen);
+  }
+  if (!ts.isIdentifier(root)) {
+    return false;
+  }
   const owner = scope.declaration(root);
-  if (!owner || seen.has(owner)) return false;
+  if (!owner || seen.has(owner)) {
+    return false;
+  }
   const visited = new Set(seen).add(owner);
   if (ts.isParameter(owner)) {
     return factoryArguments(owner, scope.references).every((value) => receiver(value, scope, kind, visited));
@@ -131,16 +145,23 @@ function receiver(
 }
 
 function actionReceiver(value: ts.Node): ts.Expression | undefined {
-  if (!(ts.isCallExpression(value.parent) && value.parent.expression === value)) return;
-  if (!(ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value))) return;
+  if (!(ts.isCallExpression(value.parent) && value.parent.expression === value)) {
+    return;
+  }
+  if (!(ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value))) {
+    return;
+  }
   const actions = value.expression;
-  if (ts.isPropertyAccessExpression(actions) && actions.name.text === "actions") return actions.expression;
+  if (ts.isPropertyAccessExpression(actions) && actions.name.text === "actions") {
+    return actions.expression;
+  }
   if (
     ts.isElementAccessExpression(actions) &&
     ts.isStringLiteralLike(actions.argumentExpression) &&
     actions.argumentExpression.text === "actions"
-  )
+  ) {
     return actions.expression;
+  }
 }
 
 /** Reject rebinding and direct writes statically. Indirect writes are checked
@@ -148,10 +169,13 @@ function actionReceiver(value: ts.Node): ts.Expression | undefined {
 function immutable(name: ts.Identifier, scope: ConstructorScope): void {
   for (const use of scope.references(name)) {
     const value = access(use);
-    if (writes(value)) fail(use, "impure constructor capture: mutated value");
+    if (writes(value)) {
+      fail(use, "impure constructor capture: mutated value");
+    }
     const root = actionReceiver(value);
-    if (root && !receiver(root, scope, "binding"))
+    if (root && !receiver(root, scope, "binding")) {
       fail(use, "impure constructor capture: expected an SDK action");
+    }
   }
 }
 

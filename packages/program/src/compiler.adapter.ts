@@ -137,7 +137,7 @@ async function projectOf(
     }
     return paths.get(specifier);
   });
-  const guard = "__capture_" + crypto.randomUUID().replaceAll("-", "");
+  const guard = `__capture_${crypto.randomUUID().replaceAll("-", "")}`;
   const plans = new Map<string, ReturnType<typeof planSource>>();
   for (const target of sources.keys()) {
     plans.set(
@@ -145,7 +145,9 @@ async function projectOf(
       planSource(target, { helpers, library, locations, isModule: target.startsWith(home), scope }),
     );
   }
-  for (const [target, render] of plans) files[target] = render(guard);
+  for (const [target, render] of plans) {
+    files[target] = render(guard);
+  }
   return { dir, file, files, paths, locations, sources, guard };
 }
 
@@ -246,7 +248,10 @@ function construct(code: string, cwd: string): unknown {
   });
   if (!child.success) {
     const detail = child.stderr.toString().trim();
-    const reason = mutationFailure.test(detail) ? "impure constructor capture: mutated value: " : "";
+    let reason = "";
+    if (mutationFailure.test(detail)) {
+      reason = "impure constructor capture: mutated value: ";
+    }
     throw new Error(`Program construction failed (${child.exitCode}): ${reason}${detail}`);
   }
   return JSON.parse(child.stdout.toString());

@@ -185,12 +185,12 @@ test("captured data stays immutable through loop, choice, returned and higher-or
     "const {assign}=Object;assign(box,{win:false});",
     "const call=(fn,x)=>fn(x);call(x=>{x.win=false},box);",
     "const rows=[];rows.push(box);rows[0].win=false;",
-    "const returned=()=>({value:box});returned().value.win=false;",
+    "const returned = () => ({ value: box }); returned().value.win = false;",
   ]) {
     await expect(build(start + change + end)).rejects.toThrow("impure");
   }
   expect(
-    await build(start + "const spare={win:true};const b=false?box:spare;b.win=false;" + end),
+    await build(`${start} const spare = {win:true}; const b = false ? box : spare; b.win = false; ${end}`),
   ).toMatchObject({ intent: { disposition: "success" } });
 });
 
