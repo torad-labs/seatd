@@ -44,6 +44,7 @@ interface Request {
 }
 
 interface Receipt {
+  readonly assisted?: true;
   readonly attachment?: {
     readonly child: string;
     readonly digest: string;
@@ -68,6 +69,8 @@ interface Address {
 }
 
 interface Menu extends Address {
+  readonly policyMode?: string;
+  readonly learning?: boolean;
   readonly role: string;
   readonly options: readonly string[];
   readonly context: Fields;
@@ -125,16 +128,18 @@ interface MicrostepRecord {
 }
 
 type Input =
-  | { readonly kind: "select"; readonly selection: Selection; readonly actor: string }
+  | { readonly kind: "select"; readonly servedCheckpoint?: string; readonly selection: Selection; readonly actor: string }
   | { readonly kind: "observe"; readonly fact: Observation }
   | {
       readonly kind: "invalidate";
       readonly reason: "withdrawn" | "superseded" | "cancelled";
       readonly version: number;
     }
+  | { readonly kind: "settleCleanup"; readonly result: "proven" | "failed" }
   | { readonly kind: "reduce" }
   | { readonly kind: "dispatch"; readonly binding: Binding }
   | { readonly kind: "receipt"; readonly receipt: Receipt }
+  | { readonly kind: "lateReceipt"; readonly receipt: Receipt; readonly dispatch: number }
   | { readonly kind: "awake"; readonly token: string; readonly payload: Fields }
   | {
       readonly kind: "keyed";
@@ -154,6 +159,8 @@ interface Proof {
 }
 
 interface Cut {
+  readonly cleanup?: "pending" | "proven" | "failed";
+  readonly pendingDisposition?: "success" | "graduated";
   readonly returned?: Fields[string];
   readonly terminalLabel?: string;
   readonly mode?: "attended" | "service" | "autonomous";

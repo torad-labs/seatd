@@ -181,10 +181,14 @@ function hungUp(sent: number): Error {
   );
 }
 
-async function exchange(path: string, request: unknown): Promise<JsonValue> {
+function exchangeDedicated(path: string, request: unknown): Promise<JsonValue> {
+  return exchange(path, request, "dedicated");
+}
+
+async function exchange(path: string, request: unknown, transport: "mux" | "dedicated" = "mux"): Promise<JsonValue> {
   const peer = new Peer();
   const frames = messageFrames(request);
-  if (path.endsWith("/seatd.sock")) {
+  if (transport === "mux") {
     peer.pending = new Uint8Array(frames.length + 1);
     peer.pending[0] = PROGRAM_PREFACE;
     peer.pending.set(frames, 1);
@@ -240,4 +244,4 @@ async function exchange(path: string, request: unknown): Promise<JsonValue> {
 }
 
 export type { Respond };
-export { exchange, handlers, serve };
+export { exchange, exchangeDedicated, handlers, serve };

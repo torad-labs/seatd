@@ -268,8 +268,8 @@ function clusterChecker(
       }
       return primary.binding;
     },
-    async send(request: Request): Promise<Receipt | undefined> {
-      const { capability, checker, binding } = await resolveDriver(request);
+    async beforeClaim(request: Request): Promise<void> {
+      const { capability } = await resolveDriver(request);
       const lease = row.leaseBindings?.[capability.id];
       // A successful close can end the leased process before its exit receipt is read.
       // The read is fenced by the original episode; it cannot address a replacement.
@@ -280,6 +280,9 @@ function clusterChecker(
           limit: { deadline: effectiveDeadline, signal: ctx.signal },
         });
       }
+    },
+    async send(request: Request): Promise<Receipt | undefined> {
+      const { checker, binding } = await resolveDriver(request);
       const reply = await checker.send({ ...request, binding });
       if (reply !== undefined) {
         return projectContractReceipt(row, request, reply);

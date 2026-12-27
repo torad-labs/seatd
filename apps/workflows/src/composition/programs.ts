@@ -16,6 +16,7 @@ const IDENTIFIER = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}$/u;
 
 type Journal = ReturnType<typeof reactions>;
 interface Command {
+  terminalSeat?: string;
   batch?: Batch;
   ticket?: Ticket;
   slotId?: string;

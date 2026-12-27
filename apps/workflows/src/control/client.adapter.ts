@@ -108,6 +108,11 @@ function selectSlot(words: string[], spec: string | undefined): void {
 
 async function client(argv: readonly string[]): Promise<unknown> {
   const args = [...argv];
+  const separator = args.indexOf("--");
+  let command: string[] | undefined;
+  if (separator >= 0) {
+    command = args.splice(separator).slice(1);
+  }
   const path = flag(args, "--root");
   const role = flag(args, "--role");
   const id = flag(args, "--id");
@@ -129,6 +134,24 @@ async function client(argv: readonly string[]): Promise<unknown> {
   }
   if (words.some((word) => word.startsWith("--"))) {
     throw new Error("unrecognized workflow option");
+  }
+  if (command !== undefined) {
+    if (action !== "run" || words.length !== 1 || !command[0] ||
+        [role, output, programRoot, spec, slotId, modules, map].some((value) => value !== undefined)) {
+      throw new Error("Use run [--id ID] -- COMMAND [ARG ...]");
+    }
+    const root = await rootOf(path);
+    const proof = await credential(root);
+    const response = await exchange(`${root}/seatd.sock`, {
+      ...proof, action, id: id ?? crypto.randomUUID(), argv: command, cwd: process.cwd(),
+    });
+    if (!isJsonObjectValue(response) || response.ok !== true) {
+      if (isJsonObjectValue(response) && typeof response.message === "string") {
+        throw new Error(response.message);
+      }
+      throw new Error("Invalid program response");
+    }
+    return response.reply;
   }
   if (action === "build") {
     if (role !== undefined || slotId !== undefined || words.length !== 2) {

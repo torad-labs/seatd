@@ -1,11 +1,95 @@
 import { expect, test } from "bun:test";
-import { compileReactions, type EvidencePort } from "@seatd/workflow/reactions";
+import { compileProgram, compileReactions, type EvidencePort, type Source } from "@seatd/workflow/reactions";
 import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import type { Observation } from "../run/evidence.policy.ts";
 import { type Admission, replay } from "../run/reactions.policy.ts";
 import { admission, binding, objective, rules, run } from "./_inspection.ts";
+
+const sensor: Source = {
+  name: "sensor",
+  initial: { station: "" },
+  reducers: [{ id: "select", when: "reading.inferred", patch: { station: "site" } }],
+  rules: [
+    { id: "start", when: "program.started", intent: { kind: "request", action: "read", reads: {} } },
+    {
+      id: "wake",
+      when: "reading.inferred",
+      intent: { kind: "emit", port: "verify.ready", reads: { station: "station" } },
+    },
+    {
+      id: "confirm",
+      when: "verify.ready",
+      intent: { kind: "request", action: "verify", reads: { station: "station" } },
+    },
+    { id: "finish", when: "reading.verified", intent: { kind: "stop", disposition: "success" } },
+  ],
+};
+const sensorGoal = {
+  action: "read",
+  timeoutMs: objective.timeoutMs,
+  contract: {
+    scope: "station",
+    proof: "reading.verified",
+    limit: 2,
+    requiredReceipts: [{ action: "verify", outcome: "reading.verified" }],
+    emits: { "verify.ready": { station: "string" } },
+    effects: {
+      read: { input: {}, outcomes: { "reading.inferred": { site: "string", detail: "string" } } },
+      verify: { input: { station: "string" }, outcomes: { "reading.verified": {} } },
+    },
+  },
+} as const;
+
+test("an inferred reading wakes verification with only the selected field and cannot certify itself", () => {
+  const bypass: Source = {
+    ...sensor,
+    rules: sensor.rules.map((rule) =>
+      rule.when === "verify.ready" ? { ...rule, intent: { kind: "stop", disposition: "success" } } : rule,
+    ),
+  };
+  expect(() => compileProgram(bypass, sensorGoal)).toThrow("missing independent proof");
+  using db = new WorkflowStore(":memory:");
+  const journal = reactions(db);
+  const plan = compileProgram(sensor, sensorGoal);
+  journal.admit({ ...admission, plan, objective: plan.objective }, 1);
+  const step = { at: 2, input: { kind: "reduce" } } as const;
+  const dispatch = { at: 2, input: { kind: "dispatch", binding } } as const;
+  journal.commit(run, 0, step);
+  const read = journal.commit(run, 1, dispatch)?.request;
+  if (!read) {
+    throw new Error("Missing sensor request");
+  }
+  const inferred = {
+    request: read,
+    application: "prediction",
+    outcome: "reading.inferred",
+    fields: { site: "north", detail: "unselected" },
+  };
+  journal.commit(run, 2, { at: 2, input: { kind: "receipt", receipt: inferred } });
+  const wake = journal.commit(run, journal.read(run).revision, step);
+  expect(wake).toMatchObject({
+    phase: "committed",
+    values: { station: "north" },
+    microsteps: [{ from: "reading.inferred", port: "verify.ready", payload: { station: "north" } }],
+    request: { action: "verify" },
+  });
+  expect(wake?.proof).toBeUndefined();
+  const request = journal.commit(run, journal.read(run).revision, dispatch)?.request;
+  if (!request) {
+    throw new Error("Missing verification request");
+  }
+  expect(request.payload).not.toContain("unselected");
+  const { revision } = journal.read(run);
+  expect(() =>
+    journal.commit(run, revision, { at: 2, input: { kind: "receipt", receipt: { ...inferred, request } } }),
+  ).toThrow("Unexpected outcome");
+  const receipt = { request, application: "confirmation", outcome: "reading.verified", fields: {} };
+  journal.commit(run, revision, { at: 2, input: { kind: "receipt", receipt } });
+  journal.commit(run, revision + 1, step);
+  expect(replay(journal.history(run))).toMatchObject({ disposition: "success", proof: "confirmation" });
+});
 
 const requires: EvidencePort[] = [
   { id: "first", producer: "reader", generation: 1, after: [] },

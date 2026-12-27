@@ -8,6 +8,7 @@ import type {
 import type { RequestIntent, RequestOptions } from "./program-intents.types.ts";
 import type { Shape } from "./schema-v2.policy.ts";
 import { type BindingRule, bindingRules } from "./signal-profile.policy.ts";
+import { type StdioMapping, stdioFor } from "./stdio.policy.ts";
 
 interface Port<T = unknown> {
   readonly name: string;
@@ -29,6 +30,7 @@ function eventName(ref: EventRef): string {
 }
 
 interface Operation {
+  readonly stdio?: StdioMapping;
   readonly input: Shape;
   readonly outcomes: Readonly<Record<string, Shape>>;
   readonly success?: string;
@@ -148,6 +150,7 @@ function buildEndpoint(id: string, config: Launch, operations: Operations): Endp
     },
     catalog: config.catalog ?? catalogFor(config, adapter),
     actions: Object.keys(operations),
+    ...stdioFor(operations, io === "stdio" && config.adapter === undefined),
     cleanupMs: config.cleanupMs ?? defaultCleanupMs,
     ...(Object.keys(outcomes).length > 0 && { outcomes }),
     ...(config.sandbox && { confinement: { provider: "isolate", ...config.sandbox } }),
@@ -211,6 +214,15 @@ function service(
   }
   const { actions } = config;
   let provider = config.endpoint;
+  if (provider || (config.cmd ?? config.argv) === undefined) {
+    const { stdio } = stdioFor(actions, provider?.template.io === "stdio");
+    if (provider && stdio) {
+      if (provider.stdio) {
+        throw new Error("Specify stdio mappings on either the service or endpoint");
+      }
+      provider = { ...provider, stdio };
+    }
+  }
   if (config.signals !== undefined && provider) {
     if (provider.signals !== undefined) {
       throw new Error("Specify observations on either the service or endpoint");

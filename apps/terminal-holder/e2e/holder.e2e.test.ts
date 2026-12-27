@@ -174,6 +174,31 @@ describe("a real holder with concurrent exits", () => {
 
 describe("a real holder's controllers", () => {
   test(
+    "a held child cannot displace the replacement controller but can run its own holder",
+    async () => {
+      const holder = await holderForTest();
+      const nested = freshHome();
+      cleanups.push(nested.remove);
+      const first = await controllerOf(holder);
+      const id = await spawned(first, {
+        ...spawnOf(1, ""),
+        argv: [process.execPath, `${import.meta.dir}/_held-controller.ts`, holder.root, nested.root],
+      });
+      await sawOutput(first, id, "held-ready");
+      const current = await controllerOf(holder);
+      await within(first.closed, "the replacement to supersede the first controller");
+      expect(current.messages).toContainEqual(expect.objectContaining({ kind: "terminal", id }));
+      current.send(encodeWrite({ id, bytes: textEncoder.encode("attempt\r") }));
+      await sawOutput(current, id, "takeover-refused");
+      current.send(encodeWrite({ id, bytes: textEncoder.encode("continue\r") }));
+      await sawOutput(current, id, "nested-output");
+      expect(await exitedOf(current, id)).toMatchObject({ code: 0 });
+      expect(kindsOf(current)).not.toContain("superseded");
+    },
+    TEST_MS,
+  );
+
+  test(
     "a token alone cannot take over and an unsigned signal cannot act as the controller",
     async () => {
       const holder = await holderForTest();

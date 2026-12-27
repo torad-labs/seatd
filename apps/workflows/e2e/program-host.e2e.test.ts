@@ -8,6 +8,7 @@ import { admission } from "../src/composition/_inspection.ts";
 import { programHost } from "../src/composition/_interruptible-host.ts";
 import { client } from "../src/control/client.adapter.ts";
 import { exchange } from "../src/control/socket.adapter.ts";
+import { launch } from "../src/run/program.service.ts";
 import type { Request } from "../src/run/reactions.policy.ts";
 
 const LIMIT_MS = 30_000;
@@ -213,3 +214,46 @@ async function largeReceipt(root: string, token: string): Promise<void> {
     throw new Error("Could not settle a large dispatch");
   }
 }
+
+test("a throwing pending reducer closes only its own run on boot and replays the same failure", async () => {
+  const place = await plainPlace("private");
+  const { root } = place;
+  try {
+    await client(["init", "--program-root", root]);
+    const broken = compileProgram(program({
+      name: "parcels",
+      initial: { label: "", count: 0 },
+      reducers: [
+        reduce({ id:"remember", when:"program.started" }, { label:"subject" }, {
+          compute:{count:{op:"add",left:{op:"state",path:["count"]},right:{op:"event",path:["subject"]}}},
+        }),
+      ],
+      rules: [
+        on({id:"measure",when:"program.started"},({request})=>request("weigh",{parcel:"label"})),
+        on({id:"done",when:"parcel.weighed"},({stop})=>stop("success")),
+      ],
+    }), objective);
+    {
+      using store = new WorkflowStore(root+"/workflows.sqlite");
+      const journal = reactions(store);
+      const launchId = crypto.randomUUID();
+      journal.admit(launch({ run:"broken", plan:broken, input:"not a number" },launchId),Date.now());
+      journal.admit(launch({ run:"next", plan, input:"next parcel" },crypto.randomUUID()),Date.now());
+    }
+    for (const attempt of ["initial","repeat"]) {
+      const daemon = await bootPlainDaemon(place);
+      try {
+        const result = await daemon.host.replayProgram({id:"broken"});
+        expect(result,attempt).toMatchObject({
+          phase:"closed",disposition:"failure",ruleFailure:{event:"program.started",message:expect.stringContaining("numeric")},
+          values:{label:"",count:0},
+        });
+        expect(await daemon.host.programs.show({id:"next"})).toMatchObject({cut:{phase:"committed"}});
+      } finally {
+        await daemon.close();
+      }
+    }
+  } finally {
+    await removePlace(place);
+  }
+},LIMIT_MS);

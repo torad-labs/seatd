@@ -150,6 +150,9 @@ function teardownOrder(caps: readonly Capability[], clusters?: readonly ClusterS
 }
 
 function projectContractReceipt(row: Lifetime, request: Request, receipt: Receipt): Receipt {
+  if (receipt.fields?.assisted === true) {
+    receipt = { ...receipt, assisted: true };
+  }
   const effect = row.plan.objective.contract?.effects[request.action];
   if (effect === undefined) {
     return { ...receipt, request };

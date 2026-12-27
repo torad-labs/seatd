@@ -57,14 +57,18 @@ All four budgets are positive. Account for the entire subtree, not just the work
 
 For example, if weighing grows a calibration port with two proposals, one child and two actions, the outer minimum becomes three proposals, two children, three actions and depth two. Also grant the calibration action at the outer port and give the weighing program its own matching wait. A waiting child needs a bounded producer; it cannot defer the question back up the tree.
 
+## Start a child from a decision
+
+A program can issue an attachment on an admitted extension port after work begins. The parent binds the proposal to its outstanding operation, verifies the child against the grant and reserves its budget. On restart the same trigger identifies the same child. Only settled evidence can satisfy the success route. Handle failure, incomplete work and cancellation explicitly; an independent sibling may still finish. Use `seatd link cancel PARENT PORT TRIGGER EPOCH` to withdraw one child without cancelling the parent.
+
 ## Register a plan without starting it
 
 Assume `parcel7` is a waiting parent on the authenticated program service, and `ROOT` selects that service. Inspect the current parent revision first. The example uses revision zero.
 
 ```sh
-seatd workflow --root "$ROOT" show parcel7
-seatd workflow --root "$ROOT" attach parcel7 weight reading1 0 weigh.plan
-seatd workflow --root "$ROOT" links parcel7
+seatd --root "$ROOT" show parcel7
+seatd --root "$ROOT" link attach parcel7 weight reading1 0 weigh.plan
+seatd --root "$ROOT" link links parcel7
 ```
 
 The arguments after `attach` are parent ID, port, trigger identity, parent journal revision and compiled child plan. Choose a stable trigger such as `reading1`. Registration verifies and pins the plan and reserves its descendant budget. Expect an attached link owned by the host at epoch 1 and no child launch.
@@ -76,17 +80,17 @@ The **revision** protects the parent decision you inspected. The **epoch** ident
 Choose one path from the attached state. To start under host authority:
 
 ```sh
-seatd workflow --root "$ROOT" trigger parcel7 weight reading1 1
+seatd --root "$ROOT" link trigger parcel7 weight reading1 1
 ```
 
 Alternatively, if `dispatcher` was declared as successor and provisioned as a role, use this sequence **instead**:
 
 ```sh
-seatd workflow --root "$ROOT" prepare parcel7 weight reading1 1
-seatd workflow --root "$ROOT" ready parcel7 weight reading1 1 --role dispatcher
-seatd workflow --root "$ROOT" barrier parcel7 weight reading1 1
-seatd workflow --root "$ROOT" activate parcel7 weight reading1 2 --role dispatcher
-seatd workflow --root "$ROOT" trigger parcel7 weight reading1 2 --role dispatcher
+seatd --root "$ROOT" link prepare parcel7 weight reading1 1
+seatd --root "$ROOT" link ready parcel7 weight reading1 1 --role dispatcher
+seatd --root "$ROOT" link barrier parcel7 weight reading1 1
+seatd --root "$ROOT" link activate parcel7 weight reading1 2 --role dispatcher
+seatd --root "$ROOT" link trigger parcel7 weight reading1 2 --role dispatcher
 ```
 
 | After | Who can trigger? |
@@ -106,7 +110,7 @@ After verified child settlement, the coordinator delivers the application refere
 For a nested registration, take the child ID from `links` and use it as the next parent ID. To withdraw the entire tree, cancel the root:
 
 ```sh
-seatd workflow --root "$ROOT" cancel parcel7
+seatd --root "$ROOT" cancel parcel7
 ```
 
 Cancellation or expiry prevents further descendant starts and retires owned endpoints. If admission says the parent is no longer waiting, inspect its current evidence and deadline before spending another proposal. For an exhausted budget or an incompatible child, change the design for a new run rather than trying to enlarge an accepted grant.

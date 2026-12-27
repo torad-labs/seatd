@@ -57,7 +57,27 @@ function admittedMoves(options: DecideOptions): readonly string[] {
 function decide(admission: Admission, cut: Cut & { values: Fields }, options: DecideOptions): Decision {
   const { rule, seq, contextKeys } = options;
   const menuOptions = admittedMoves(options);
-  const { policy } = admission.plan.objective;
+  const { policy: declared, mode } = admission.plan.objective;
+  const choices = cut.choices ?? 0;
+  const override = declared?.overrides?.findLast(({ fromChoice }) => fromChoice <= choices + 1);
+  const policy = declared && { ...declared, ...override };
+  const manual = mode === "attended" && options.options !== undefined && options.defaultOption === undefined;
+  if (manual && policy?.rule !== rule.id) {
+    const { selection: _selection, actor: _actor, ...base } = cut;
+    const context = options.view ?? Object.fromEntries(
+      Object.entries(cut.values).filter(([key]) => contextKeys?.includes(key)),
+    );
+    const choice: Menu = {
+      run: admission.run ?? admission.binding.realm.run,
+      decision: rule.id,
+      revision: seq,
+      checkpoint: "attended",
+      role: "host",
+      options: menuOptions,
+      context,
+    };
+    return { cut: { ...base, phase: "choosing", choice } };
+  }
   const fallbackOption = selectFallback(cut.values, options, menuOptions);
 
   if (policy?.rule !== rule.id) {
@@ -67,9 +87,8 @@ function decide(admission: Admission, cut: Cut & { values: Fields }, options: De
   if (cut.remaining <= (admission.plan.objective.duties?.length ?? 0)) {
     return { cut: { ...retired, phase: "closed", disposition: "exhausted", owner: admission.principal } };
   }
-  const choices = cut.choices ?? 0;
   if (choices >= policy.limit) {
-    if (policy.mode === "shadow" || policy.mode === "rule") {
+    if (!manual && (policy.mode === "shadow" || policy.mode === "rule")) {
       return { cut: retired, option: fallbackOption };
     }
     return { cut: { ...retired, phase: "closed", disposition: "exhausted", owner: admission.principal } };
@@ -87,10 +106,17 @@ function decide(admission: Admission, cut: Cut & { values: Fields }, options: De
   const visible = new Set(visibleKeys);
   const context =
     options.view ?? Object.fromEntries(Object.entries(cut.values).filter(([key]) => visible.has(key)));
-  const choice: Menu = { ...address, role: policy.role, options: menuOptions, context };
+  const choice: Menu = {
+    ...address,
+    role: policy.role,
+    policyMode: policy.mode,
+    ...(policy.learning !== undefined && { learning: policy.learning }),
+    options: menuOptions,
+    context,
+  };
   const { selection: _prior, actor: _actor, ...base } = cut;
   const next = { ...base, choices: choices + 1, choice };
-  if (isInteractiveMode(policy.mode)) {
+  if (manual || isInteractiveMode(policy.mode)) {
     return { cut: { ...next, phase: "choosing" } };
   }
   return { cut: { ...next, selection: { ...address, option: fallbackOption } }, option: fallbackOption };
@@ -135,4 +161,4 @@ function resolveChoice(
   return { ...cut, values, selection: input.selection, actor: input.actor };
 }
 
-export { decide, isInteractiveMode, matches, resolveChoice };
+export { decide, matches, resolveChoice };

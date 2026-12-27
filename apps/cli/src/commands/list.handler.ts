@@ -83,7 +83,7 @@ async function programsOf(context: CommandContext): Promise<string[]> {
     return [];
   }
   const identity = await client.whoami();
-  if (!identity.ok || identity.value.kind !== "host") {
+  if (!identity.ok) {
     return [];
   }
   const programs = await client.listPrograms();

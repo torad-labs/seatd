@@ -1,46 +1,13 @@
 import { takeGlobalOptions } from "./global-options.policy.ts";
 
-const PLAN = /\.(?:ts|json|plan)$/u;
-const ID_LENGTH = 12;
-const OPTIONS = new Set(["--root", "--json", "--id"]);
+const DOCUMENT = /\.(?:ts|json|plan)$/u;
 const aliases = new Map([
   ["ps", "list"],
   ["send", "send-message"],
 ]);
 
-function launchValue(args: string[]): string | undefined {
-  const value = args.shift();
-  if (value === undefined || value === "" || value.startsWith("--")) {
-    return;
-  }
-  return value;
-}
-
-function takeLaunch(args: string[]): { flags: string[]; id: string } | undefined {
-  const flags: string[] = [];
-  let id: string | undefined;
-  while (OPTIONS.has(args[0] ?? "")) {
-    const key = args.shift();
-    if (key === "--json") {
-      flags.push(key);
-    } else if (key === "--id") {
-      const name = launchValue(args);
-      if (id !== undefined || name === undefined) {
-        return;
-      }
-      id = name;
-    } else {
-      const root = launchValue(args);
-      if (root === undefined) {
-        return;
-      }
-      flags.push("--root", root);
-    }
-  }
-  return { flags, id: id ?? `run-${crypto.randomUUID().slice(0, ID_LENGTH)}` };
-}
-
-/** Only options before the executable belong to seatd. The rest is literal argv. */
+/** Explicit selectors take precedence. An executable, including one ending in .ts,
+ * is a command. Preserve implicit source and plan operands for existing callers. */
 export function programArguments(argv: readonly string[], cwd: string): readonly string[] {
   const prefix = takeGlobalOptions(argv, () => undefined, { isAtArgvEnd: false, shouldStopAtCommand: true });
   const [verb, ...args] = prefix.rest;
@@ -55,28 +22,26 @@ export function programArguments(argv: readonly string[], cwd: string): readonly
   if (verb !== "run") {
     return argv;
   }
-  const launch = takeLaunch(args);
-  if (!launch) {
+  const options: string[] = [];
+  while (args.length > 0) {
+    const key = args[0];
+    if (key === "--id" || key === "--root") {
+      options.push(...args.splice(0, 2));
+    } else if (key === "--json" || key?.startsWith("--id=") || key?.startsWith("--root=")) {
+      options.push(...args.splice(0, 1));
+    } else {
+      break;
+    }
+  }
+  const [target, ...rest] = args;
+  if (target === "--program") {
+    return [...globals, verb, ...options, ...rest];
+  }
+  if (target === "--command" || target === "--") {
+    return [...globals, verb, ...options, "--", ...rest];
+  }
+  if (!target || target.startsWith("-") || (DOCUMENT.test(target) && !Bun.which(target, { cwd }))) {
     return argv;
   }
-  const isLiteral = args[0] === "--";
-  if (isLiteral) {
-    args.shift();
-  }
-  const executable = args.shift();
-  if (executable === undefined || (!isLiteral && (executable.startsWith("-") || PLAN.test(executable)))) {
-    return argv;
-  }
-  return [
-    ...globals,
-    ...launch.flags,
-    "start",
-    launch.id,
-    "--provider",
-    executable,
-    "--work-dir",
-    cwd,
-    "--",
-    ...args,
-  ];
+  return [...globals, verb, ...options, "--", ...args];
 }

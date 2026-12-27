@@ -6,6 +6,7 @@ import { sqliteLaunchers } from "#adapters/sqlite/launcher.sqlite.ts";
 import { openSeatdDatabase } from "#adapters/sqlite/seatd-database.ts";
 import type { LaunchLineage } from "#kernel/launcher.repository.ts";
 import { createCleanups } from "./_cleanups.ts";
+import type { BootedDaemon } from "./_harness.ts";
 import { type Controller, controllers } from "./_launcher-channel.ts";
 import { memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
 import { frameObject } from "./_raw-frames.ts";
@@ -118,6 +119,38 @@ test("a new legacy launch can report after a protected plan of the same name fai
   expect(reported.ok).toBe(true);
 });
 
+interface ReconnectingChild {
+  readonly pid: number;
+  reconnect(daemon: BootedDaemon, adoption: JsonObject): Promise<void>;
+  finish(): Promise<void>;
+}
+
+function reconnectingChild(): ReconnectingChild {
+  const child = Bun.spawn([process.execPath, `${import.meta.dir}/_reconnecting-child.ts`], {
+    stdin: "pipe",
+    stdout: "pipe",
+  });
+  const reader = child.stdout.getReader();
+  cleanups.add(async () => {
+    child.kill();
+    await child.exited;
+  });
+  return {
+    pid: child.pid,
+    async finish(): Promise<void> {
+      await child.stdin.end();
+      expect(await child.exited).toBe(0);
+    },
+    async reconnect(daemon: BootedDaemon, adoption: JsonObject): Promise<void> {
+      const request = { socketPath: daemon.root.config.socketPath, token: daemon.hostToken, adoption };
+      child.stdin.write(`${JSON.stringify(request)}\n`);
+      await child.stdin.flush();
+      const result = new TextDecoder().decode((await reader.read()).value);
+      expect(result.trim()).toBe("PRINCIPAL_DENIED PRINCIPAL_DENIED");
+    },
+  };
+}
+
 function readLineage(root: string): LaunchLineage {
   using opened = openSeatdDatabase({ path: `${root}/seatd.db` });
   const launches = sqliteLaunchers(opened.database);
@@ -134,7 +167,7 @@ function readLineage(root: string): LaunchLineage {
   return nested;
 }
 
-test("a nested launch rejoins from SQLite with its own proof, not the parent's credential", async () => {
+test("a nested child reconnecting first cannot claim its run or a reused name", async () => {
   const rig = memoryHolderRig(cleanups);
   const home = await rig.freshHome();
   const holder = memoryHolder();
@@ -143,11 +176,10 @@ test("a nested launch rejoins from SQLite with its own proof, not the parent's c
   const args = { seat: "outer", provider: "/bin/cat", workDir: home.dir, extraArgs: [] };
   const outer = (await parent.request("pipeSpawn", args)).result;
   const leader = Bun.spawn(["/bin/cat"], { stdin: "pipe", stdout: "ignore" });
-  const worker = Bun.spawn(["/bin/cat"], { stdin: "pipe", stdout: "ignore" });
+  const worker = reconnectingChild();
   cleanups.add(async () => {
     await leader.stdin.end();
-    await worker.stdin.end();
-    await Promise.all([leader.exited, worker.exited]);
+    await leader.exited;
   });
   if (typeof outer.token !== "string") {
     throw new Error("missing parent credential");
@@ -163,15 +195,42 @@ test("a nested launch rejoins from SQLite with its own proof, not the parent's c
   }
   await inner.request("pipeReport", { ...started, seat: nested.seat, pid: worker.pid, token: plan.token });
   const prior = readLineage(home.rootDir);
+  const adoption = { ...nested, adopt: { token: plan.token, pid: worker.pid } };
+  await worker.reconnect(first, adoption);
   await first.stop();
   const second = await rig.bootOver(home, holder);
-  const adoption = { ...nested, adopt: { token: plan.token, pid: worker.pid } };
+  // This is the actual registered child, before either launcher has rejoined.
+  await worker.reconnect(second, adoption);
   const wrong = await controller(second.root.config.socketPath, second.hostToken, privateKeyText());
   await expect(wrong.request("pipeSpawn", adoption)).rejects.toThrow("launcher not verified");
   const restored = await controller(second.root.config.socketPath, second.hostToken, secret);
   expect((await restored.request("pipeSpawn", adoption)).result.token).toBe(plan.token);
+  await worker.reconnect(second, adoption);
   expect(readLineage(home.rootDir)).toEqual(prior);
+  await worker.finish();
   await restored.request("pipeReport", { seat: nested.seat, token: plan.token, event: "exited", code: 0 });
+
+  const nextSecret = privateKeyText();
+  const next = await controller(second.root.config.socketPath, second.hostToken, nextSecret);
+  const fresh = (await next.request("pipeSpawn", nested)).result;
+  if (typeof fresh.token !== "string") {
+    throw new Error("missing replacement credential");
+  }
+  expect(fresh.token).not.toBe(plan.token);
+  const replacement = reconnectingChild();
+  const report = { seat: nested.seat, token: fresh.token, pid: replacement.pid };
+  await next.request("pipeReport", { ...report, event: "started" });
+  const current = { ...nested, adopt: { token: fresh.token, pid: replacement.pid } };
+  await second.stop();
+  const third = await rig.bootOver(home, holder);
+  await replacement.reconnect(third, current);
+  const stale = await controller(third.root.config.socketPath, third.hostToken, secret);
+  await expect(stale.request("pipeSpawn", adoption)).rejects.toThrow("launcher not verified");
+  await expect(stale.request("pipeSpawn", current)).rejects.toThrow("launcher not verified");
+  const resumed = await controller(third.root.config.socketPath, third.hostToken, nextSecret);
+  expect((await resumed.request("pipeSpawn", current)).result.token).toBe(fresh.token);
+  await replacement.finish();
+  await resumed.request("pipeReport", { seat: nested.seat, token: fresh.token, event: "exited", code: 0 });
 });
 
 async function beginSwap(owner: Controller, name: string, token: string): Promise<void> {

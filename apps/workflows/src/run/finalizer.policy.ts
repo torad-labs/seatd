@@ -116,11 +116,39 @@ function pushFinalizers(
   return { ...cut, finalizers: [...prior, ...added] };
 }
 
+// Ordinary admission is closed, but the endpoint still owns its resources.
+function beginCleanup(cut: Cut): Cut {
+  if (cut.phase !== "closed") {
+    return cut;
+  }
+  const finalizers = drainFinalizers(cut.finalizers);
+  const pending = { ...cut, ...(finalizers && { finalizers }), cleanup: "pending" as const };
+  const { disposition } = cut;
+  if (disposition === "success" || disposition === "graduated") {
+    return { ...pending, disposition: "settling", pendingDisposition: disposition };
+  }
+  return pending;
+}
+
+function finishCleanup(before: Cut, result: "proven" | "failed"): Cut {
+  if (before.phase !== "closed" || before.cleanup !== "pending") {
+    throw new Error("No pending endpoint cleanup");
+  }
+  if (result === "proven" && before.finalizers?.some((entry) => entry.status !== "drained")) {
+    throw new Error("Missing finalizer evidence");
+  }
+  const { pendingDisposition, ...cut } = before;
+  if (!pendingDisposition) {
+    return { ...cut, cleanup: result };
+  }
+  return { ...cut, cleanup: result, disposition: result === "proven" ? pendingDisposition : "failure" };
+}
+
 function handleDrainFinalizer(before: Cut, id: string): Cut {
   const list = before.finalizers ?? [];
   const draining = list.filter((entry) => entry.status === "draining");
   const top = draining.at(-1);
-  if (!top || top.id !== id) {
+  if (before.cleanup === "failed" || !top || top.id !== id) {
     throw new Error(`Finalizer ${id} is not the next LIFO finalizer to drain`);
   }
   return {
@@ -136,9 +164,11 @@ function handleDrainFinalizer(before: Cut, id: string): Cut {
 
 export {
   activeScopeOf,
+  beginCleanup,
   cancelAllAwakeables,
   cancelScopeAwakeables,
   drainFinalizers,
+  finishCleanup,
   handleDrainFinalizer,
   pushFinalizers,
 };

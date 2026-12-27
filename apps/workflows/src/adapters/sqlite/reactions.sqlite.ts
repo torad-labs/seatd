@@ -143,7 +143,7 @@ class ReactionStore {
     if (input.kind === "observe" && duplicate(before.frontier, input.fact)) {
       return before;
     }
-    if (input.kind === "receipt" && this.accepted(run, input.receipt)) {
+    if ((input.kind === "receipt" || input.kind === "lateReceipt") && this.accepted(run, input.receipt)) {
       return before;
     }
     const { db } = this;
@@ -171,10 +171,28 @@ class ReactionStore {
       .immediate();
   }
 
+  priorWake(run: string, token: string, payload: Fields): Cut | undefined {
+    const row = this.db.query<{entry:string},[string,string]>(
+      "SELECT entry FROM reaction_entries WHERE run=? AND json_extract(entry, '$.input.kind')='awake' AND json_extract(entry,'$.input.token')=? LIMIT 1",
+    ).get(run,token);
+    if (!row) {
+      return;
+    }
+    const {input,cut}:Entry=JSON.parse(row.entry);
+    if (input.kind !== "awake" || !Bun.deepEquals(input.payload, payload)) {
+      throw new Error("Conflicting callback payload");
+    }
+    return cut;
+  }
+
   resolveAwakeable(token: string, payload: Fields, options: { readonly at: number }): Cut | undefined {
     return this.db
       .transaction(() => {
         const run = findAwakeableRun(this.db, token);
+        const prior = this.priorWake(run, token, payload);
+        if (prior) {
+          return prior;
+        }
         const { revision } = this.current(run);
         return this.commit(run, revision, { input: { kind: "awake", token, payload }, at: options.at });
       })

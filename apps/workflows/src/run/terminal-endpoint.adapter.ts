@@ -13,6 +13,7 @@ import { stopTerminal } from "./terminal-stop.adapter.ts";
 import { digest } from "./values.policy.ts";
 
 interface TerminalSpec {
+  readonly seat?: string;
   readonly run: string;
   readonly capId: string;
   readonly key: string;
@@ -78,7 +79,7 @@ async function openTerminalEndpoint(
   options: { readonly signal: AbortSignal; readonly existing?: TerminalLive },
 ): Promise<TerminalLive> {
   const limit: Limit = { deadline: spec.deadline, signal: options.signal };
-  const seat = options.existing?.seat ?? seatNameOf(spec.key, spec.capId);
+  const seat = options.existing?.seat ?? spec.seat ?? seatNameOf(spec.key, spec.capId);
   const { template } = spec.endpoint;
 
   return await withRetryDaemon(

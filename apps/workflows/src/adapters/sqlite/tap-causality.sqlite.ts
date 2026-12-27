@@ -6,6 +6,7 @@ import type { WorkflowStore } from "./workflows.sqlite.ts";
 interface Projection {
   fields: ReturnType<typeof project>;
   causality?: (Decision & { path: "subject" | "contributor" })[];
+  restriction?: "restricted-effect" | "restricted-decision" | "restricted-report";
 }
 
 function textField(value: unknown): string | undefined {
@@ -32,21 +33,25 @@ function projection(db: WorkflowStore["db"], run: string, grant: TapProfile): (e
       return { fields: select(grant, { "input.kind": input.kind }) };
     }
     const { fields, request, outcome } = input.receipt;
-    const split = fields?.split;
-    if (!fields || (split !== "train" && split !== "training") || cut.event !== outcome) {
-      return { fields: select(grant, { "input.kind": "restricted" }) };
+    const redacted = select(grant, { "input.kind": "restricted" });
+    if (!fields || cut.event !== outcome) {
+      return { fields: redacted };
     }
     const owner = issuer(admission, request.action);
-    if (grant.channels && !grant.channels.some(
+    const channels = grant.channels?.filter(
       (item) => item.issuer === owner && item.event === outcome && item.suite === fields.suite,
-    )) {
-      return { fields: select(grant, { "input.kind": "restricted" }) };
+    );
+    if (channels?.length === 0) {
+      return { fields: redacted };
     }
     const path = resolvePath(db, run, entry);
-    const { subject, suite, code } = fields;
+    if (path && "restriction" in path) {
+      return { fields: redacted, restriction: path.restriction };
+    }
+    const { subject, suite, code, split } = fields;
     return {
       fields: select(grant, {
-        ...project(grant, entry),
+        ...project(grant, entry, channels?.some((item) => item.transfer)),
         operation: path?.operation ?? request.operation,
         issuer: owner,
         version: request.inputVersion,

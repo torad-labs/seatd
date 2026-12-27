@@ -9,6 +9,7 @@ import {
   retireEndpoint,
   type Spec,
 } from "../run/endpoint.adapter.ts";
+import { bareActionName } from "../run/endpoint-evidence.policy.ts";
 import { drainFinalizerStack } from "../run/finalizer-drain.service.ts";
 import { isolateChecker, revokeIsolateScope } from "../run/isolate-endpoint.adapter.ts";
 import { assertEnvironmentAvailable } from "../run/lease-reset.adapter.ts";
@@ -74,16 +75,16 @@ async function drainSingleFinalizers(
   row: Lifetime,
   options: { readonly live: Live; readonly signal: AbortSignal },
 ): Promise<void> {
-  const { plan } = row;
-  if (!plan.endpoint) {
+  const { endpoint } = row.plan;
+  if (!endpoint || !ctx.journal.read(row.run).cut.finalizers?.some((entry) => entry.status === "draining")) {
     return;
   }
   const { live, signal } = options;
   const cleanupSpec: Spec = {
     run: row.run,
     key: row.key,
-    endpoint: plan.endpoint,
-    deadline: Date.now() + plan.endpoint.cleanupMs,
+    endpoint,
+    deadline: Date.now() + endpoint.cleanupMs,
   };
   const journal = guardedJournal(ctx.journal, signal);
   const checker = await checkerForSingle(ctx, cleanupSpec, live, signal);
@@ -92,7 +93,10 @@ async function drainSingleFinalizers(
     subject: row.subject,
     journal,
     binding: live.binding,
-    resolveAction: (entry: FinalizerRecord): string => entry.action,
+    resolveAction({ action }: FinalizerRecord) {
+      const mapping = endpoint.outcomes?.[action] ?? endpoint.outcomes?.[bareActionName(action)];
+      return { action, success: mapping?.success };
+    },
     send: (request: Request): Promise<Receipt | undefined> => checker.send(request),
   });
 }
@@ -110,7 +114,7 @@ async function syncSingleEpochAndFinalizers(
       ctx.rows.save({ ...existingRow, activeEpoch: fenced.epoch });
     }
   }
-  if ((cut.finalizers ?? []).some((entry) => entry.status === "draining")) {
+  if (cut.phase !== "closed" && (cut.finalizers ?? []).some((entry) => entry.status === "draining")) {
     const row = ctx.rows.read(run);
     if (row !== undefined) {
       await drainSingleFinalizers(ctx, row, options);
@@ -248,6 +252,7 @@ async function settleSingle(
       finalizerError = error;
     }
   }
+  options.signal.throwIfAborted();
   if (plan.endpoint.confinement) {
     revokeIsolateScope(key, ctx.rows.broker);
     ctx.rows.broker.revoke(key);
@@ -275,18 +280,12 @@ async function settleSingle(
 }
 
 function isReadyToRetire(journal: Journal, deadline: number, row: Lifetime): boolean {
-  if (row.cancelled) {
+  if (row.cancelled || row.fault !== undefined) {
     return true;
   }
   if (row.live) {
     const { cut } = journal.read(row.run);
-    if (cut.phase === "closed") {
-      return true;
-    }
-    if (row.fault !== undefined && (cut.finalizers ?? []).some((entry) => entry.status === "draining")) {
-      return true;
-    }
-    return false;
+    return cut.phase === "closed";
   }
   return Date.now() >= deadline;
 }

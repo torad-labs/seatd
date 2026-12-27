@@ -55,7 +55,7 @@ const closedShape: Shape = { evidence: "string", observationVersion: "string", e
 const observationShape: Shape = { epoch: "string", observationVersion: "string" };
 
 function wrap(instance: string, source: Source): Source {
-  return compose(instance, [fragment(instance, source)]);
+  return compose(instance, [fragment(instance, source)], {terminals:[instance]});
 }
 
 function project(recipe: Recipe, source: Source, request: { action: string; contract: Contract }): Project {
@@ -271,3 +271,5 @@ export {
   view,
   wrap,
 };
+
+export { trialCounts, type TrialCounts } from "./trial-counts.ts";

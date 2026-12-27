@@ -18,7 +18,10 @@ const FINALIZER_SUCCESS_SUFFIXES = [
   ".drained",
 ];
 
-function isFinalizerSuccessOutcome(outcome: string): boolean {
+function isFinalizerSuccessOutcome(outcome: string, declaredSuccess?: string): boolean {
+  if (declaredSuccess !== undefined) {
+    return outcome === declaredSuccess;
+  }
   if (FINALIZER_SUCCESS_OUTCOMES.has(outcome)) {
     return true;
   }
@@ -31,7 +34,7 @@ async function drainFinalizerStack(options: {
   readonly subject: string;
   readonly journal: Journal;
   readonly binding: Live["binding"];
-  resolveAction(entry: FinalizerRecord): string;
+  resolveAction(entry: FinalizerRecord): { action: string; success: string | undefined };
   send(request: Request): Promise<Receipt | undefined>;
 }): Promise<void> {
   const { run, subject, journal, binding, resolveAction, send } = options;
@@ -43,7 +46,7 @@ async function drainFinalizerStack(options: {
     if (top === undefined) {
       return;
     }
-    const actionName = resolveAction(top);
+    const { action: actionName, success } = resolveAction(top);
     const payload = JSON.stringify({
       subject,
       ...(top.arguments !== undefined && { arguments: top.arguments }),
@@ -58,11 +61,17 @@ async function drainFinalizerStack(options: {
       inputVersion: 1,
       family: top.action,
     });
-    if (receipt === undefined || !isFinalizerSuccessOutcome(receipt.outcome)) {
+    if (receipt === undefined || !isFinalizerSuccessOutcome(receipt.outcome, success)) {
       const got = receipt?.outcome ?? "none";
       throw new Error(`Finalizer ${top.id} (${actionName}) did not succeed (outcome: ${got})`);
     }
-    journal.commit(run, revision, { input: { kind: "drainFinalizer", id: top.id }, at: Date.now() });
+    const drained = journal.commit(run, revision, {
+      input: { kind: "drainFinalizer", id: top.id },
+      at: Date.now(),
+    });
+    if (!drained) {
+      throw new Error(`Lost finalizer revision for ${top.id}`);
+    }
     return await drainTop();
   }
 

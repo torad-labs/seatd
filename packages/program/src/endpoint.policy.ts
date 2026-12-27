@@ -1,8 +1,10 @@
 import { isControlKind } from "@seatd/protocol/pipe-actions";
+import { checkProgramEnv } from "@seatd/protocol/program-stdio";
 import type { CheckObjective, ConfinementSpec, Endpoint, EndpointTemplate } from "./program.types.ts";
 import { named } from "./requirements.policy.ts";
 import { isRecord, text } from "./schema.policy.ts";
 import { bindingRules, checkObservations } from "./signal-profile.policy.ts";
+import { checkStdio, pinStdio } from "./stdio.policy.ts";
 
 const confined = "seatd:confined";
 const moduleHex = /^(?:[0-9a-f]{2})+$/u;
@@ -160,6 +162,12 @@ function pinLaunch(value: Endpoint, timeoutMs: number): Endpoint {
   const { catalog, actions, cleanupMs } = value;
   const template = launch(value.template);
   checkCatalog(template, catalog);
+  const { stdio } = pinStdio(value);
+  for (const mapping of Object.values(stdio ?? {})) {
+    for (const key of Object.keys(mapping.env ?? {})) {
+      checkProgramEnv(key, []);
+    }
+  }
   const { adapter, revision } = catalog;
   if (!Number.isSafeInteger(cleanupMs) || cleanupMs < 1 || !Number.isSafeInteger(timeoutMs + cleanupMs)) {
     throw new Error(`${template.id}: expected bounded endpoint cleanup`);
@@ -179,6 +187,7 @@ function pinLaunch(value: Endpoint, timeoutMs: number): Endpoint {
     template,
     catalog: { adapter, revision },
     actions: actions.toSorted(),
+    ...(stdio && { stdio }),
     cleanupMs,
     ...(value.outcomes && { outcomes: value.outcomes }),
     ...(value.signals !== undefined && { signals: bindingRules(template.id, value.signals) }),
@@ -195,6 +204,9 @@ function pin(value: Endpoint, timeoutMs: number): Endpoint {
   }
   if (value.signals !== undefined) {
     keys.push("signals");
+  }
+  if (value.stdio !== undefined) {
+    keys.push("stdio");
   }
   fields(value, keys);
   const base = pinLaunch(value, timeoutMs);
@@ -245,6 +257,7 @@ function endpointFor(
   declared?: Endpoint,
 ): Endpoint | undefined {
   checkObservations(objective);
+  checkStdio(objective);
   if (objective.endpoint === undefined) {
     if (declared !== undefined) {
       throw new Error("Supply the endpoint in the independent objective");

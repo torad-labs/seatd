@@ -1,5 +1,6 @@
 import { resolveCapabilityAction } from "../../run/cluster-order.policy.ts";
 import type { Admission, Cut, Entry } from "../../run/reactions.types.ts";
+import { training } from "./tap-fields.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 type Database = WorkflowStore["db"];
@@ -8,6 +9,7 @@ interface Decision {
   actor: string;
   role: string;
   checkpoint: string;
+  mode?: string | undefined;
 }
 
 const causalSchema = `
@@ -16,6 +18,10 @@ const causalSchema = `
     operation TEXT NOT NULL, seq INTEGER NOT NULL, id TEXT NOT NULL,
     actor TEXT NOT NULL, role TEXT NOT NULL, checkpoint TEXT NOT NULL,
     PRIMARY KEY(run,operation));
+  CREATE TABLE IF NOT EXISTS reaction_origin_policies(
+    run TEXT NOT NULL, operation TEXT NOT NULL, mode TEXT NOT NULL, learning INTEGER NOT NULL,
+    PRIMARY KEY(run,operation),
+    FOREIGN KEY(run,operation) REFERENCES reaction_origins(run,operation) ON DELETE CASCADE);
   CREATE INDEX IF NOT EXISTS reaction_subjects ON reaction_entries(
     run,json_extract(entry,'$.input.receipt.fields.subject'),
     json_extract(entry,'$.input.receipt.request.inputVersion'),seq)
@@ -43,7 +49,15 @@ function recordOrigin(db: Database, run: string, before: Cut, entry: Entry): voi
     `${menu.decision}:${menu.revision}`,
     actor,
     menu.role,
-    menu.checkpoint,
+    input.kind === "select" && actor === menu.role && menu.policyMode === "model"
+      ? (input.servedCheckpoint ?? menu.checkpoint)
+      : menu.checkpoint,
+  ]);
+  db.run("INSERT INTO reaction_origin_policies VALUES (?,?,?,?)", [
+    run,
+    cut.request.operation,
+    menu.policyMode ?? "human",
+    Number(menu.learning !== false),
   ]);
 }
 
@@ -57,62 +71,96 @@ interface Path {
   decisions: Decision[];
 }
 
+interface Blocked {
+  restriction: "restricted-effect" | "restricted-decision" | "restricted-report";
+}
+
+interface Origin extends Decision {
+  operation: string;
+  learning: number | null;
+}
+
+function decision({ id, actor, role, checkpoint, mode }: Origin): Decision {
+  return { id, actor, role, checkpoint, mode };
+}
+
 // A checker can attest an earlier subject only when the dispatched request named
 // that same immutable subject. Never join by event proximity or current state.
-function resolvePath(db: Database, run: string, entry: Entry): Path | undefined {
+function resolvePath(db: Database, run: string, entry: Entry): Path | Blocked | undefined {
   if (entry.input.kind !== "receipt") {
     return;
   }
   const { request, fields } = entry.input.receipt;
+  if (entry.input.receipt.assisted || !fields || !training(fields)) {
+    return { restriction: "restricted-report" };
+  }
   const { operation, inputVersion } = request;
   const direct = db
-    .query<Decision, [string, string]>(
-      "SELECT id,actor,role,checkpoint FROM reaction_origins WHERE run=? AND operation=?",
+    .query<Origin, [string, string]>(
+      `SELECT o.*,p.mode,p.learning FROM reaction_origins o
+       LEFT JOIN reaction_origin_policies p USING(run,operation)
+       WHERE o.run=? AND o.operation=?`,
     )
     .get(run, operation);
-  if (direct) {
-    return { operation, decisions: [direct] };
+  if (direct && direct.learning !== 1) {
+    return { restriction: "restricted-decision" };
   }
-  const subject = fields?.subject;
+  if (direct && fields.contributor === undefined) {
+    return { operation, decisions: [decision(direct)] };
+  }
+  const { subject, contributor } = fields;
   if (typeof subject !== "string" || subject.length === 0) {
     return;
   }
   const body: { arguments?: Record<string, unknown> } = JSON.parse(request.payload);
-  if (body.arguments?.subject !== subject) {
+  if (!direct && body.arguments?.subject !== subject) {
     return;
   }
-  const refs = [subject];
-  if (fields?.contributor !== undefined) {
-    if (typeof fields.contributor !== "string" || body.arguments.contributor !== fields.contributor) {
+  const refs = new Set<string>();
+  if (!direct) {
+    refs.add(subject);
+  }
+  if (contributor !== undefined) {
+    if (typeof contributor !== "string" || body.arguments?.contributor !== contributor) {
       return;
     }
-    refs.push(fields.contributor);
+    if (contributor !== subject) {
+      refs.add(contributor);
+    }
   }
-  const lookup = db.query<Decision & { operation: string }, [string, string, number, number]>(
-    `SELECT o.id,o.actor,o.role,o.checkpoint,o.operation FROM reaction_entries e
+  // Inspect all matches before treating a missing or ambiguous link as unresolved.
+  // A denied second contributor must not disappear behind a permitted first one.
+  const lookup = db.query<Origin & { fields: string; assisted: number | null }, [string, string, number, number]>(
+    `SELECT o.*,p.mode,p.learning,json_extract(e.entry,'$.input.receipt.fields') AS fields, json_extract(e.entry,'$.input.receipt.assisted') AS assisted
+      FROM reaction_entries e
       JOIN reaction_origins o ON o.run=e.run AND o.operation=json_extract(e.entry,'$.input.receipt.request.operation')
+      LEFT JOIN reaction_origin_policies p ON p.run=o.run AND p.operation=o.operation
       WHERE e.run=? AND json_extract(e.entry,'$.input.kind')='receipt'
       AND json_extract(e.entry,'$.input.receipt.fields.subject')=?
       AND json_extract(e.entry,'$.input.receipt.request.inputVersion')=? AND e.seq<?
-      AND json_extract(e.entry,'$.input.receipt.fields.split') IN ('train','training')
-      AND json_extract(e.entry,'$.cut.event')=json_extract(e.entry,'$.input.receipt.outcome')
-      LIMIT 2`,
+      AND json_extract(e.entry,'$.cut.event')=json_extract(e.entry,'$.input.receipt.outcome')`,
   );
-  const decisions: Decision[] = [];
+  const decisions = direct ? [decision(direct)] : [];
   let origin = operation;
-  for (const ref of new Set(refs)) {
+  for (const ref of refs) {
     const rows = lookup.all(run, ref, inputVersion, entry.seq);
+    if (rows.some((row) => row.assisted || !training(JSON.parse(row.fields)))) {
+      return { restriction: "restricted-effect" };
+    }
+    if (rows.some((row) => row.learning !== 1)) {
+      return { restriction: "restricted-decision" };
+    }
     const [row] = rows;
-    if (!row || rows.length !== 1) {
-      return;
+    if (row && rows.length === 1) {
+      if (ref === subject) {
+        origin = row.operation;
+      }
+      decisions.push(decision(row));
     }
-    if (ref === subject) {
-      origin = row.operation;
-    }
-    const { id, actor, role, checkpoint } = row;
-    decisions.push({ id, actor, role, checkpoint });
   }
-  return { operation: origin, decisions };
+  if (decisions.length === refs.size + Number(direct !== null)) {
+    return { operation: origin, decisions };
+  }
 }
 
 export { causalSchema, type Decision, issuer, recordOrigin, resolvePath };

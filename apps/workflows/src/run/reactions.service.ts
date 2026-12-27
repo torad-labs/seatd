@@ -4,6 +4,7 @@ import type { Binding, Cut, Journal, Receipt, Request } from "./reactions.policy
 interface Checker {
   /** Supplied by the trusted binding, never by the rule. Undefined after revocation. */
   current(): Binding | undefined;
+  beforeClaim?(request: Request): Promise<void>;
   send(request: Request): Promise<Receipt | undefined>;
   lookup(request: Request): Promise<Receipt | undefined>;
 }
@@ -19,6 +20,19 @@ function waitForInput(
     journal.commit(run, revision, { input: { kind: "reduce" }, at: time });
   }
 }
+/** Compare-and-swap still fences the old send. A concurrent event cannot erase its evidence. */
+function accept(journal: Journal, run: string, revision: number, receipt: Receipt, at: number): void {
+  if (journal.commit(run, revision, { input: { kind: "receipt", receipt }, at })) {
+    return;
+  }
+  const current = journal.read(run);
+  if (current.cut.phase === "sent" && current.cut.request?.operation === receipt.request.operation) {
+    journal.commit(run,current.revision,{input:{kind:"receipt",receipt},at});
+  } else if (current.cut.phase !== "closed" && current.cut.keyedScopes) {
+    journal.commit(run,current.revision,{input:{kind:"lateReceipt",receipt,dispatch:revision},at});
+  }
+}
+
 /** A transport error leaves a durable claim. Even a crash just before send requires reconciliation. */
 async function progress(
   journal: Journal,
@@ -61,19 +75,28 @@ async function progress(
   if (cut.phase === "sent") {
     const receipt = await checker.lookup(request);
     if (receipt) {
-      journal.commit(run, revision, { input: { kind: "receipt", receipt }, at: now() });
+      accept(journal,run,revision,receipt,now());
     } else {
       journal.commit(run, revision, { input: { kind: "unknown" }, at: now() });
     }
     return;
   }
-  const claimed = journal.commit(run, revision, { input: { kind: "dispatch", binding }, at });
+  let claimTime = at;
+  if (checker.beforeClaim) {
+    await checker.beforeClaim(request);
+    claimTime = now();
+    if (claimTime >= cut.deadline) {
+      journal.commit(run, revision, { input: { kind: "expire" }, at: claimTime });
+      return;
+    }
+  }
+  const claimed = journal.commit(run, revision, { input: { kind: "dispatch", binding }, at: claimTime });
   if (!claimed) {
     return;
   }
   const receipt = await checker.send(request);
   if (receipt) {
-    journal.commit(run, revision + 1, { input: { kind: "receipt", receipt }, at: now() });
+    accept(journal,run,revision+1,receipt,now());
   }
 }
 

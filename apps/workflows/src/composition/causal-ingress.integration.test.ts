@@ -1,11 +1,59 @@
 import { expect, test } from "bun:test";
+import { MemorySignalStore } from "@seatd/signals/memory";
+import { parseSignalSubscription } from "@seatd/signals/rules";
+import { SignalSubscriber } from "@seatd/signals/subscriber";
+import type { TapDeltaSource } from "@seatd/signals/types";
 import { compileReactions, type EvidencePort } from "@seatd/workflow/reactions";
 import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { Taps } from "../adapters/sqlite/taps.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import type { Observation } from "../run/evidence.policy.ts";
 import { type Admission, replay } from "../run/reactions.policy.ts";
-import { admission, objective, rules, run } from "./_inspection.ts";
+import { admission, binding, objective, rules, run } from "./_inspection.ts";
+
+const version = 13;
+const answeredAt = 4;
+const currentHead = { id: "head", producer: "branch", generation: 1, after: [] };
+const suite = { id: "suite", producer: "runner", generation: 1, after: [currentHead.id] };
+const profile = {
+  id: "results",
+  reader: "analyst",
+  revision: 1,
+  retention: 32,
+  fields: ["input.kind", "action", "operation.digest", "receipt.version", "receipt.application", "receipt.outcome"],
+};
+
+function results(db: WorkflowStore): SignalSubscriber {
+  const taps = new Taps(db);
+  const source: TapDeltaSource = {
+    deltas({ run: id, ...options }) {
+      const page = taps.submit({ action: "deltas", id, ...options }, profile.reader);
+      return Promise.resolve(JSON.parse(JSON.stringify(page)));
+    },
+    ack({ run: id, ...options }) {
+      const reply = taps.submit({ action: "ack", id, ...options }, profile.reader);
+      return Promise.resolve(JSON.parse(JSON.stringify(reply)));
+    },
+  };
+  const reader = new SignalSubscriber(source, new MemorySignalStore(), { pageLimit: 2 });
+  reader.register(parseSignalSubscription({
+    run,
+    subscriber: profile.id,
+    revision: profile.revision,
+    fields: profile.fields,
+    retention: profile.retention,
+    signals: [{
+      id: "suite",
+      source: "receipt",
+      action: objective.action,
+      field: "receipt.outcome",
+      units: "checks",
+      values: [{ when: "check.passed", label: "passed" }],
+    }],
+  }));
+  return reader;
+}
 
 const gate = { id: "unlock", producer: "control", generation: 1, after: [] };
 const first: EvidencePort = { id: "head", producer: "sensor", generation: 1, after: [gate.id] };
@@ -21,10 +69,84 @@ function record(
   { id, producer, generation }: EvidencePort,
   sequence: number,
   reference = "sample",
+  inputVersion = 1,
 ): { at: number; input: { kind: "observe"; fact: Observation } } {
-  const fact = { id, producer, generation, sequence, version: 1, subject: "sample", reference };
+  const fact = { id, producer, generation, sequence, version: inputVersion, subject: "sample", reference };
   return { at: 2, input: { kind: "observe", fact: { ...fact, isPositive: true } } };
 }
+
+const changed = record(currentHead, 1, "head:13", version);
+const checked = record(suite, 1, "suite:13", version);
+const address = { run, subscriber: profile.id, revision: profile.revision };
+const query = { ...address, after: 0, limit: profile.retention };
+
+test("either arrival order survives restart after head 13 with one accepted suite and one label", async () => {
+  for (const arrivals of [[changed, checked], [checked, changed]]) {
+    using dir = replayDirectory();
+    const path = `${dir.path}/heads.sqlite`;
+    {
+      using db = new WorkflowStore(path);
+      const journal = reactions(db);
+      journal.admit({ ...program([currentHead, suite]), version }, 1);
+      new Taps(db).submit({ action: "subscribe", id: run, profile }, "host");
+      for (const entry of arrivals) {
+        journal.capture(run, entry);
+      }
+      expect(journal.read(run).cut.frontier?.mailbox.map(({ fact }) => fact)).toEqual(
+        arrivals.map(({ input }) => input.fact),
+      );
+      expect(journal.commit(run, 2, reduce)?.frontier?.consumed).toMatchObject([{ fact: changed.input.fact }]);
+    }
+    using db = new WorkflowStore(path);
+    const journal = reactions(db);
+    const reader = results(db);
+    await reader.catchUp(address);
+    expect(reader.allocations(query).changes).toHaveLength(0);
+    journal.capture(run, changed);
+    journal.capture(run, checked);
+    const pending = journal.commit(run, journal.read(run).revision, reduce);
+    expect(pending?.frontier?.consumed.map(({ fact }) => fact)).toEqual([changed.input.fact, checked.input.fact]);
+    journal.commit(run, journal.read(run).revision, reduce);
+    const dispatch = { at: answeredAt, input: { kind: "dispatch", binding } } as const;
+    const request = journal.commit(run, journal.read(run).revision, dispatch)?.request;
+    if (!request) {
+      throw new Error("Missing suite acceptance");
+    }
+    expect(request.inputVersion).toBe(version);
+    const receipt = { request, application: checked.input.fact.reference, outcome: "check.passed" };
+    const answer = { at: answeredAt, input: { kind: "receipt", receipt } } as const;
+    journal.commit(run, journal.read(run).revision, answer);
+    journal.commit(run, journal.read(run).revision, answer);
+    journal.commit(run, journal.read(run).revision, { ...reduce, at: answeredAt });
+    const final = replay(journal.history(run));
+    expect(final.disposition).toBe("success");
+    expect(final.proofs).toHaveLength(1);
+    expect(final.proofs).toMatchObject([{ receipt }]);
+    await reader.catchUp(address);
+    await reader.catchUp(address);
+    const page = reader.allocations(query);
+    expect(page.changes).toHaveLength(1);
+    expect(page.changes).toMatchObject([{ kind: "label", sign: 1, label: "passed", version }]);
+  }
+});
+
+test("a suite without head 13 expires at the evidence deadline and earns no label", async () => {
+  using db = new WorkflowStore(":memory:");
+  const journal = reactions(db);
+  journal.admit({ ...program([currentHead, suite]), version }, 1);
+  new Taps(db).submit({ action: "subscribe", id: run, profile }, "host");
+  journal.capture(run, checked);
+  expect(() => journal.commit(run, 1, reduce)).toThrow("No ready evidence");
+  const { deadline } = journal.read(run).cut;
+  journal.commit(run, 1, { at: deadline, input: { kind: "expire" } });
+  journal.commit(run, 2, { ...reduce, at: deadline });
+  const final = replay(journal.history(run));
+  expect(final.disposition).toBe("expired");
+  expect(final.request).toBeUndefined();
+  const reader = results(db);
+  await reader.catchUp(address);
+  expect(reader.allocations(query).changes).toHaveLength(0);
+});
 
 const head = record(first, 1);
 const tail = record(second, 2);

@@ -21,7 +21,7 @@ function matchesReceipt(request: Cut["request"], receipt: unknown): boolean {
     receipt.outcome === "" ||
     (!request?.attachment && "attachment" in receipt) ||
     Object.keys(receipt).some(
-      (key) => !["application", "outcome", "request", "fields", "findings", "served", "attachment"].includes(key),
+      (key) => !["application", "outcome", "request", "fields", "findings", "served", "attachment", "assisted"].includes(key),
     ) ||
     JSON.stringify(request) !== JSON.stringify(receipt.request)
   ) {

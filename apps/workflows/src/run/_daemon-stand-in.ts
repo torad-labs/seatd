@@ -27,6 +27,7 @@ function send(socket: Bun.Socket<undefined>, payload: JsonValue): void {
 
 interface StandInOptions {
   readonly program?: Respond;
+  readonly socketPath?: string;
   readonly undefined?: OnLaunch;
   readonly launch?: OnLaunch;
   readonly reserve?: OnLaunch;
@@ -38,7 +39,7 @@ interface StandInOptions {
   readonly retire?: OnLaunch;
 }
 
-function responses(overrides: Omit<StandInOptions, "program">): Readonly<Record<string, OnLaunch>> {
+function responses(overrides: Omit<StandInOptions, "program" | "socketPath">): Readonly<Record<string, OnLaunch>> {
   return {
     reserve: ({ bundle = "", ids = [] }: JsonObject) => ({
       ok: true,
@@ -66,7 +67,7 @@ function standIn(
     capabilities.add(MANAGED_CAPABILITY.peerAuthority);
   }
   const asked: JsonObject[] = [];
-  const { program, ...overrides } = options;
+  const { program, socketPath, ...overrides } = options;
   const answers = responses(overrides);
   publish(`${root}/host.token`, HOST_TOKEN);
   const decoders = new WeakMap<Bun.Socket, FrameDecoder>();
@@ -89,7 +90,7 @@ function standIn(
     send(socket, reply);
   }
   const listener = Bun.listen({
-    unix: `${root}/seatd.sock`,
+    unix: socketPath ?? `${root}/seatd.sock`,
     socket: transport.wrap({
       open(socket: Bun.Socket<undefined>): void {
         decoders.set(socket, new FrameDecoder());

@@ -1,56 +1,9 @@
 import { expect, test } from "bun:test";
-import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import {
-  bootPlainDaemon,
-  type PlainDaemon,
-  type PlainPlace,
-  plainPlace,
-  removePlace,
-} from "../../feature-daemon/e2e/_plain-daemon.ts";
-import { identityOf, stopSameProcess } from "../../feature-daemon/e2e/_real-holder.ts";
-import type { Lifetime } from "../src/run/lifetime.types.ts";
-import type { Cut, History } from "../src/run/reactions.policy.ts";
+import type { PlainDaemon } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { pipeline, preview } from "./_program-entry.ts";
+import { cli, isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
 
-const CLI = Bun.fileURLToPath(new URL("../../cli/src/cli/seatd-entry.ts", import.meta.url));
-const SETTINGS: Readonly<Record<string, string>> = {
-  [SEATD_VARIABLE.managedLauncher.current]: Bun.fileURLToPath(
-    new URL("../../pipe/src/main.ts", import.meta.url),
-  ),
-  [SEATD_VARIABLE.allowUncapped.current]: "1",
-  [SEATD_VARIABLE.terminalHolder.current]: "on",
-};
 const EXPECTED_BUILDS = 4;
-const LIMIT_MS = 120_000;
-
-async function cli(place: PlainPlace, ...args: string[]): Promise<unknown> {
-  const child = Bun.spawn([process.execPath, CLI, "--root", place.root, "--json", ...args], {
-    cwd: place.home,
-    env: Object.fromEntries([
-      ["HOME", place.home],
-      ["PATH", Bun.env.PATH],
-    ]),
-    stdin: "ignore",
-    stderr: "pipe",
-    stdout: "pipe",
-  });
-  const [code, out, err] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  if (code !== 0) {
-    throw new Error(`${args[0]}: ${err}${out}`);
-  }
-  return JSON.parse(out);
-}
-
-async function snapshot(
-  daemon: PlainDaemon,
-  id: string,
-): Promise<{ history: History; cut: Cut; endpoint: Lifetime }> {
-  return JSON.parse(JSON.stringify(await daemon.host.programs.show({ id })));
-}
 
 async function change(
   daemon: PlainDaemon,
@@ -68,33 +21,6 @@ async function startPreview(daemon: PlainDaemon, id: string): Promise<unknown> {
   return result;
 }
 
-async function isolated(
-  resources: AsyncDisposableStack,
-): Promise<{ daemon: PlainDaemon; restart(): Promise<PlainDaemon> }> {
-  const place = await plainPlace("private");
-  resources.defer(() => removePlace(place));
-  let daemon = await bootPlainDaemon(place, SETTINGS);
-  const pid = (await daemon.logLines()).find(
-    (line) => line.message === "connected to the terminal holder",
-  )?.pid;
-  const identity = pid && identityOf(pid);
-  if (pid && identity) {
-    resources.defer(() => stopSameProcess(pid, identity));
-  }
-  resources.defer(() => daemon.close());
-  if (!identity) {
-    throw new Error("Missing internal holder identity");
-  }
-  return {
-    daemon,
-    async restart(): Promise<PlainDaemon> {
-      await daemon.kill();
-      daemon = await bootPlainDaemon(place, SETTINGS);
-      return daemon;
-    },
-  };
-}
-
 test(
   "one daemon starts commands and compiled programs; replay does not need a second service",
   async () => {
@@ -105,6 +31,9 @@ test(
     await expect(Bun.file(`${place.root}/workflows.sock`).stat()).rejects.toMatchObject({ code: "ENOENT" });
     await cli(place, "run", "--id", "scratch", "cat");
     expect(await cli(place, "inspect", "scratch")).toMatchObject({ id: "scratch", kind: "terminal" });
+    const terminal = await snapshot(daemon, "scratch");
+    expect(terminal.history.admission.plan.objective.action).toBe("terminal.waitExit");
+    expect(terminal.endpoint.terminalSeat).toBe("scratch");
     await cli(place, "send", "scratch", "literal ; text");
     await cli(place, "stop", "scratch");
     await Bun.write(`${place.home}/lookup.ts`, pipeline(place.home));
@@ -129,7 +58,7 @@ test(
     expect(await cli(place, "replay", "lookup.plan.json", "history.json")).toMatchObject({
       disposition: "success",
     });
-    expect(await cli(place, "ps")).toMatchObject({ result: { programs: ["lookup"] } });
+    expect(await cli(place, "ps")).toMatchObject({ result: { programs: ["scratch", "lookup"] } });
     const reopened = await session.restart();
     expect(await reopened.host.replayProgram({ id: "lookup" })).toMatchObject({ disposition: "success" });
   },
@@ -227,3 +156,25 @@ test(
   },
   LIMIT_MS,
 );
+
+test("literal argv survives command admission, a daemon crash and a repeated launch", async () => {
+  await using resources = new AsyncDisposableStack();
+  const session = await isolated(resources);
+  const { place, host } = session.daemon;
+  const executable = place.home + "/echo.ts";
+  await Bun.write(executable, '#!/bin/sh\nprintf "%s\\n" "$@" >> received\nexec cat\n');
+  expect(await Bun.spawn(["chmod", "700", executable]).exited).toBe(0);
+  const args = ["--root", "other", "--json", "--id", "not-a-run", "one ; two", ""];
+  await cli(place, "run", "--id", "literal", executable, ...args);
+  const before = await host.result({ seat: "literal" });
+  expect(before).toMatchObject({ ok: true, value: { state: "running" } });
+  const again = await session.restart();
+  await again.host.runProgram({ id: "literal", argv: [executable, ...args], cwd: place.home });
+  expect(await again.host.result({ seat: "literal" })).toEqual(before);
+  expect(await Bun.file(place.home + "/received").text()).toBe(args.join("\n") + "\n");
+  expect((await snapshot(again,"literal")).history.entries.filter((entry) => entry.input.kind === "dispatch")).toHaveLength(1);
+  await cli(place,"cancel","literal");
+  expect(await again.host.alive("literal")).toMatchObject({ok:true,value:{isAlive:false}});
+  expect(await again.host.replayProgram({id:"literal"})).toMatchObject({phase:"closed"});
+}, LIMIT_MS);
+

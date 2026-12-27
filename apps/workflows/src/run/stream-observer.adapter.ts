@@ -34,6 +34,7 @@ type StreamObservation =
       readonly capId: string;
       readonly source: string;
       readonly cursor: number;
+      readonly watch?: string;
       readonly eventKind: string;
       readonly payload: JsonObject;
     }
@@ -94,33 +95,34 @@ function makeGap(
 
 function collectProcessObservations(
   capability: StreamCapability,
-  saved: StreamCursorRecord | undefined,
+  options: { readonly saved: StreamCursorRecord | undefined; readonly maxEvents: number },
   reply: { readonly watch: string; readonly next: number; readonly events: readonly ToldProcess[] },
   observations: StreamObservation[],
 ): StreamCursorRecord {
   const { watch, next, events } = reply;
+  const { saved, maxEvents } = options;
+  // A watch cursor counts raw entries, not just those selected by this capability.
+  let cursor = next - events.length;
   if (saved?.watch !== undefined && saved.watch !== watch) {
     observations.push(
-      makeGap(capability, saved.cursor, next, "daemon restarted or process-events watch reset"),
+      makeGap(capability, saved.cursor, cursor, "daemon restarted or process-events watch reset"),
     );
   }
-  let baseCursor = 0;
-  if (saved !== undefined && saved.watch === watch) {
-    baseCursor = saved.cursor;
+  for (const entry of events.slice(0, maxEvents)) {
+    cursor += 1;
+    if (capability.events.includes(entry.kind)) {
+      observations.push({
+        kind: "event",
+        capId: capability.id,
+        source: capability.source,
+        watch,
+        cursor,
+        eventKind: entry.kind,
+        payload: processPayloadOf(entry),
+      });
+    }
   }
-  let offset = 0;
-  for (const entry of events) {
-    offset += 1;
-    observations.push({
-      kind: "event",
-      capId: capability.id,
-      source: capability.source,
-      cursor: baseCursor + offset,
-      eventKind: entry.kind,
-      payload: processPayloadOf(entry),
-    });
-  }
-  return { run: "", capId: capability.id, source: capability.source, watch, cursor: next };
+  return { run: "", capId: capability.id, source: capability.source, watch, cursor };
 }
 
 async function pollProcessEvents(root: string, options: ObserveStreamOptions): Promise<StreamPollBatch> {
@@ -154,7 +156,9 @@ async function pollProcessEvents(root: string, options: ObserveStreamOptions): P
         observations.push(makeGap(capability, cur, cur, `process-events stream error: ${reply.error.kind}`));
         return;
       }
-      cursorUpdate = { ...collectProcessObservations(capability, saved, reply.value, observations), run };
+      checkTime(limit);
+      const page = { saved, maxEvents: options.maxEvents ?? DEFAULT_MAX_EVENTS };
+      cursorUpdate = { ...collectProcessObservations(capability, page, reply.value, observations), run };
       if (shouldAutoSave) {
         store.saveStreamCursor(cursorUpdate);
       }
@@ -176,11 +180,11 @@ async function collectDaemonEvents(options: {
   const { iterator, capability, observations, maxEvents, pollUntil, signal } = options;
 
   async function nextStep(cursor: number): Promise<number> {
-    if (observations.length >= maxEvents || Date.now() >= pollUntil || signal.aborted) {
+    if (cursor - options.startCursor >= maxEvents || Date.now() >= pollUntil || signal.aborted) {
       return cursor;
     }
     let maxWait = pollUntil - Date.now();
-    if (observations.length > 0) {
+    if (cursor > options.startCursor) {
       maxWait = Math.min(maxWait, EVENT_DRAIN_MS);
     }
     const remaining = Math.max(1, maxWait);
@@ -192,6 +196,9 @@ async function collectDaemonEvents(options: {
       return cursor;
     }
     const updated = cursor + 1;
+    if (!capability.events.includes(nextEvent.value.kind)) {
+      return await nextStep(updated);
+    }
     observations.push({
       kind: "event",
       capId: capability.id,
@@ -235,6 +242,7 @@ async function pollDaemonEvents(root: string, options: ObserveStreamOptions): Pr
         signal: limit.signal,
         startCursor: saved?.cursor ?? 0,
       });
+      checkTime(limit);
       cursorUpdate = { run, capId: capability.id, source: capability.source, watch, cursor };
       if (shouldAutoSave) {
         store.saveStreamCursor(cursorUpdate);

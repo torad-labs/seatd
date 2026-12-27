@@ -1,3 +1,4 @@
+import type { ProcessStart } from "@seatd/host/process-start";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type {
   CheckpointOrder,
@@ -117,9 +118,15 @@ function _register(
   prepared: { readonly id: number; readonly exitGate: ExitGate; readonly launched: LaunchedTerminal },
 ): TerminalEntry {
   const { id, exitGate, launched } = prepared;
+  const identity = state.deps.facts?.identity(launched.pid);
+  let start: ProcessStart | undefined;
+  if (identity?.kind === "known") {
+    start = identity.value.start;
+  }
   const entry: TerminalEntry = {
     id,
     pid: launched.pid,
+    start,
     tag: order.tag,
     spawnedAt: state.deps.clock.now(),
     launched,
@@ -261,6 +268,15 @@ export function createTerminalTable(deps: TerminalTableDeps): TerminalTable {
       return entry.replay.checkpoint(order);
     },
     release: (id: number): Result<void, TerminalRefusal> => _release(state, id),
+    liveStarts: (): ReadonlyMap<number, ProcessStart | undefined> => {
+      const starts = new Map<number, ProcessStart | undefined>();
+      for (const entry of state.entries.values()) {
+        if (isRunning(entry)) {
+          starts.set(entry.pid, entry.start);
+        }
+      }
+      return starts;
+    },
     snapshot: (): readonly TerminalSnapshot[] =>
       [...state.entries.values()]
         .filter((entry: TerminalEntry): boolean => !entry.isReleased)

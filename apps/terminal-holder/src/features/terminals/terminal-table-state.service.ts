@@ -1,3 +1,4 @@
+import type { ProcessStart } from "@seatd/host/process-start";
 import type { JsonValue } from "#kernel/json-value.ts";
 import type { GridSize, TerminalObserver, TerminalSignal } from "./terminal.types.ts";
 import type { ExitGate } from "./terminal-exit-gate.service.ts";
@@ -18,6 +19,7 @@ function describeError(error: unknown): string {
 export interface TerminalEntry {
   readonly id: number;
   readonly pid: number;
+  readonly start: ProcessStart | undefined;
   readonly tag: JsonValue;
   readonly spawnedAt: number;
   readonly launched: LaunchedTerminal;

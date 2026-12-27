@@ -57,17 +57,23 @@ async function drainClusterFinalizers(
     subject: row.subject,
     journal,
     binding: primary.binding,
-    resolveAction(entry: FinalizerRecord): string {
+    resolveAction(entry: FinalizerRecord) {
       let actionName = entry.action;
       if (entry.cap !== undefined && !entry.action.startsWith(`${entry.cap}.`)) {
         actionName = `${entry.cap}.${entry.action}`;
       }
-      if (resolveCapabilityAction(row.plan.caps ?? [], actionName) === undefined) {
+      const routed = resolveCapabilityAction(row.plan.caps ?? [], actionName);
+      if (!routed || routed.capability.kind === "daemon-stream") {
         throw new Error(`Finalizer ${entry.id} references unknown capability action ${actionName}`);
       }
-      return actionName;
+      const outcomes = routed.capability.endpoint?.outcomes;
+      const mapping = outcomes?.[routed.action] ?? outcomes?.[actionName];
+      return { action: actionName, success: mapping?.success };
     },
-    send: (request: Request): Promise<Receipt | undefined> => checker.send(request),
+    async send(request: Request): Promise<Receipt | undefined> {
+      await checker.beforeClaim?.(request);
+      return checker.send(request);
+    },
   });
 }
 
@@ -206,7 +212,7 @@ async function retireClusterCapabilities(
       return;
     }
     try {
-      await retireOneCapability(ctx, row, { cap, isClean: options.isClean });
+      await retireOneCapability(ctx, row, { cap, isClean: options.isClean && firstError === undefined });
     } catch (error) {
       firstError ??= error;
     }

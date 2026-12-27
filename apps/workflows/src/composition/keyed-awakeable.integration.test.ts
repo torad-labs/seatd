@@ -153,7 +153,10 @@ test("scope.keyed replace-by-key fences head 13, drains LIFO onExit finalizers, 
   const settled = journal.resolveAwakeable(head14Token, { head: "head-14" }, { at: 40 });
   expect(settled?.phase).toBe("closed");
   expect(settled?.disposition).toBe("success");
-  expect(() => journal.resolveAwakeable(head14Token, { head: "head-14" }, { at: 41 })).toThrow();
+  const previous = journal.read(run).revision;
+  expect(journal.resolveAwakeable(head14Token, { head: "head-14" }, { at: 41 })).toEqual(settled);
+  expect(() => journal.resolveAwakeable(head14Token, { head: "other" }, { at: 41 })).toThrow("Conflicting");
+  expect(journal.read(run).revision).toBe(previous);
   expect(() =>
     journal.commit(run, journal.read(run).revision, {
       input: {

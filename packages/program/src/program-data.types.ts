@@ -73,6 +73,13 @@ interface Extension {
 type PolicyMode = "rule" | "control" | "shadow" | "human" | "model";
 
 interface Policy {
+  readonly learning?: boolean;
+  readonly overrides?: readonly {
+    readonly fromChoice: number;
+    readonly mode: PolicyMode;
+    readonly checkpoint: string;
+    readonly learning?: boolean;
+  }[];
   readonly rule: string;
   readonly role: string;
   readonly checkpoint: string;

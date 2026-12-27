@@ -32,10 +32,10 @@ Both limits are positive safe integers. If admission reports that nine actions a
 Use the authenticated program service. In these commands `ROOT` selects its configured root. The plan and objective must describe a managed endpoint; a local outbox has no endpoint for the scheduler to retire.
 
 ```sh
-seatd workflow --root "$ROOT" batch scan.plan samples.json --objective scan.json --id tiles
-seatd workflow --root "$ROOT" show tiles
-seatd workflow --root "$ROOT" show tiles --slot second
-seatd workflow --root "$ROOT" replay tiles --slot second
+seatd --root "$ROOT" batch scan.plan samples.json --objective scan.json --id tiles
+seatd --root "$ROOT" show tiles
+seatd --root "$ROOT" show tiles --slot second
+seatd --root "$ROOT" replay tiles --slot second
 ```
 
 Use a second terminal for inspection while submission is in progress. With both places occupied, the third item waits without a process. Once either endpoint retires successfully and releases its place, the next eligible item can start. Replay reads the selected history; it does not repeat a scan.
@@ -68,8 +68,8 @@ The service declaration does not start a provider. The adapter forwards the issu
 Choose the scope deliberately. These are alternatives:
 
 ```sh
-seatd workflow --root "$ROOT" withdraw tiles repeat
-seatd workflow --root "$ROOT" cancel tiles
+seatd --root "$ROOT" withdraw tiles repeat
+seatd --root "$ROOT" cancel tiles
 ```
 
 | State when withdrawn | Expected result |
@@ -86,14 +86,14 @@ Withdrawal of `repeat` leaves `first` alone even though they share a subject. Ca
 If retirement was interrupted, keep the original service state and use the original batch ID:
 
 ```sh
-seatd workflow --root "$ROOT" recover tiles
-seatd workflow --root "$ROOT" show tiles
+seatd --root "$ROOT" reconcile tiles
+seatd --root "$ROOT" show tiles
 ```
 
 Recovery can complete cleanup without inventing a new operation. If the endpoint has retired but proof is disputed, a quarantined item still occupies capacity. Inspect the member history. Only if you intend to give up that result, copy the exact member `run` from `show` into `ORIGINAL_RUN` and use:
 
 ```sh
-seatd workflow --root "$ROOT" abandon tiles second "$ORIGINAL_RUN"
+seatd --root "$ROOT" abandon tiles second "$ORIGINAL_RUN"
 ```
 
 Abandonment requires verified retirement. It frees the place without declaring success or issuing a replacement. Do not submit the same subject under a new ID as a recovery mechanism.

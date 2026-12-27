@@ -52,6 +52,7 @@ function socketPathIn(root: string): string {
  */
 async function connectToDaemon(input: {
   readonly launcherKey?: string | undefined;
+  readonly socketPath?: string;
   readonly env: Environment;
   readonly rootFlag: string | undefined;
   /** Optional absolute performance.now() deadline for the command opening this connection. */
@@ -81,7 +82,7 @@ async function connectToDaemon(input: {
     handshakeTimeoutMs = Math.min(handshakeTimeoutMs, Math.max(1, remaining));
   }
   const connected = await createSeatdClient({
-    socketPath: socketPathIn(root),
+    socketPath: input.socketPath ?? socketPathIn(root),
     token,
     handshakeTimeoutMs,
     launcherKey: input.launcherKey,

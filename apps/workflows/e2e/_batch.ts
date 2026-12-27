@@ -15,7 +15,7 @@ import { readFrames } from "../src/adapters/host-files/workflow-files.adapter.ts
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { programHost } from "../src/composition/_interruptible-host.ts";
 import { client } from "../src/control/client.adapter.ts";
-import { exchange } from "../src/control/socket.adapter.ts";
+import { exchangeDedicated as exchange } from "../src/control/socket.adapter.ts";
 import { changed } from "../src/run/endpoint-wait.adapter.ts";
 import { CHECKER, limit } from "./_batch-peer.ts";
 import { PEER } from "./_endpoint-peer.ts";

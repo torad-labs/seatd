@@ -1,7 +1,8 @@
-import { Batches, type BatchRecord } from "../adapters/sqlite/batches.sqlite.ts";
+import { Batches, type BatchRecord, summary } from "../adapters/sqlite/batches.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import type { Cut } from "../run/reactions.types.ts";
 import type { endpoints } from "./endpoints.ts";
 import type { Command } from "./programs.ts";
 
@@ -10,6 +11,45 @@ type Controller = ReturnType<typeof endpoints>;
 const MAX_DELAY = 2_147_483_647;
 function running(slot: Slot): boolean {
   return slot.state === "active" || slot.state === "withdrawing";
+}
+
+// The endpoint's terminal control decision alone is not evidence of a grade.
+// In particular cleanup failure can turn a pending success into "failure".
+function measured(cut: Cut, plan: BatchRecord["plan"]): string {
+  if (cut.phase !== "closed" || cut.cleanup !== "proven") {
+    return "uncertain";
+  }
+  if (cut.invalidated || cut.ruleFailure || cut.forbidden) {
+    return "invalid";
+  }
+  const { disposition, terminalLabel } = cut;
+  if (terminalLabel && ["incomplete", "not-ready", "invalid", "cancelled"].includes(terminalLabel)) {
+    return terminalLabel;
+  }
+  if (disposition === "success" || disposition === "graduated") {
+    return cut.proofs?.[0]?.receipt.application ? disposition : "missing-proof";
+  }
+  if (!disposition || disposition === "uncertain" || disposition === "expired") {
+    return "uncertain";
+  }
+  return negative(cut, plan);
+}
+
+function negative(cut: Cut, plan: BatchRecord["plan"]): string {
+  const { disposition, receipt, terminalLabel } = cut;
+  const { criterion, contract } = plan.objective;
+  if (criterion && disposition === "exhausted" && cut.assessments?.length === criterion.limit) {
+    return disposition;
+  }
+  if (disposition === "failure" && receipt?.application && cut.finish === undefined) {
+    if (!contract && !criterion && receipt.outcome === "check.failed") {
+      return disposition;
+    }
+    if (contract && terminalLabel === "loss" && receipt.outcome === cut.event) {
+      return disposition;
+    }
+  }
+  return "missing-grade";
 }
 
 class Groups {
@@ -76,7 +116,7 @@ class Groups {
     if (state === "withdrawing") {
       request = { action: "cancel", id: run };
     }
-    void this.perform(slot, request).then(
+    void this.perform(group, slot, request).then(
       () => {
         if (this.busy.get(run) === state) {
           this.busy.delete(run);
@@ -109,7 +149,7 @@ class Groups {
     this.parked.set(run, timer);
   }
 
-  private async perform(slot: Slot, request: Command): Promise<void> {
+  private async perform(group: BatchRecord, slot: Slot, request: Command): Promise<void> {
     const { run, state } = slot;
     try {
       await this.controller.submit(request);
@@ -128,13 +168,22 @@ class Groups {
     if (this.signal.aborted || this.busy.get(run) !== state) {
       return;
     }
-    this.finish(slot);
+    this.finish(group, slot);
   }
 
-  private finish({ run, state, disposition: prior }: Slot): void {
+  private finish(group: BatchRecord, { run, state, disposition: prior }: Slot): void {
     const lifetime = this.leases.read(run);
     if (lifetime && !lifetime.settled) {
       this.park(run, lifetime.started + lifetime.plan.objective.timeoutMs);
+      return;
+    }
+    if (group.batch.completion && state === "active" && prior !== "uncertain") {
+      const disposition = this.measure(run, lifetime);
+      this.queue.finish(run, {
+        disposition,
+        isUnissued: disposition === "expired",
+        isQuarantined: disposition === "uncertain",
+      });
       return;
     }
     let disposition = "cancelled";
@@ -149,9 +198,31 @@ class Groups {
     this.queue.finish(run, { disposition, isQuarantined: disposition === "uncertain" });
   }
 
+  private measure(run: string, lifetime: ReturnType<Endpoints["read"]>): string {
+    if (!lifetime?.settled || lifetime.fault !== undefined || lifetime.cancelled) {
+      return "uncertain";
+    }
+    // Only an expiry before any request can enter the replacement branch.
+    if (!lifetime.live) {
+      return "expired";
+    }
+    const { cut } = this.journal.read(run);
+    if (cut.disposition === "expired" && cut.cleanup === "proven" && !cut.request) {
+      const { entries } = this.journal.history(run);
+      if (!entries.some((entry) => entry.cut.request)) {
+        return "expired";
+      }
+    }
+    return measured(cut, lifetime.plan);
+  }
+
   private view(group: BatchRecord): unknown {
     const { id, slots } = group;
-    return { id, slots, events: this.queue.events(id) };
+    const events = this.queue.events(id);
+    if (group.batch.completion) {
+      return { id, slots, events, replacements: group.replacements, ...summary(group) };
+    }
+    return { id, slots, events };
   }
 
   private inspect(group: BatchRecord, command: Command): Promise<unknown> {

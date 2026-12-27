@@ -6,6 +6,11 @@ const schema = `
     run TEXT PRIMARY KEY, client TEXT NOT NULL REFERENCES batches(id), id TEXT NOT NULL,
     subject TEXT NOT NULL, state TEXT NOT NULL, disposition TEXT, withdrawn INTEGER DEFAULT 0,
     UNIQUE(client,id));
+  CREATE TABLE IF NOT EXISTS batch_replacements(
+    run TEXT PRIMARY KEY REFERENCES batch_items(run),
+    supersedes TEXT NOT NULL UNIQUE REFERENCES batch_items(run),
+    client TEXT NOT NULL REFERENCES batches(id), slot TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS batch_links ON batch_replacements(client);
   CREATE INDEX IF NOT EXISTS batch_ready ON batch_items(client,state);
   CREATE TABLE IF NOT EXISTS batch_events(
     seq INTEGER PRIMARY KEY, run TEXT NOT NULL REFERENCES batch_items(run),
@@ -34,13 +39,17 @@ const grant = `
       count(*) FILTER (WHERE state<>'queued') AS held
     FROM batch_items WHERE state NOT IN ('settled','cancelled') GROUP BY client
   ), clients AS (
-    SELECT head,held,capacity,turn,b.rowid AS arrival,provider,slots,
+    SELECT head,held,capacity,turn,b.rowid AS arrival,provider,slots,b.id,
+      json_extract(batch,'$.completion.stopAfterSuccesses') AS target,
       sum(held) OVER (PARTITION BY provider) AS occupied
     FROM demand JOIN batches b ON b.id=client
   )
   UPDATE batch_items SET state='active' WHERE rowid=(
     SELECT head FROM clients WHERE head IS NOT NULL AND held<capacity
       AND (provider IS NULL OR occupied<slots)
+      AND (target IS NULL OR held=0 OR
+        (SELECT count(*) FROM batch_items i WHERE i.client=clients.id
+          AND i.state='settled' AND i.disposition IN ('success','graduated')) < target)
     ORDER BY turn,arrival LIMIT 1
   )`;
 
@@ -49,9 +58,18 @@ const withdraw = `
     WHEN 'queued' THEN 'cancelled' WHEN 'active' THEN 'withdrawing' ELSE state END
   WHERE client=? AND (? IS NULL OR id=?) AND state IN ('queued','active','quarantined')`;
 
+// Archive the old key outside the admitted slot alphabet. Keep the original run and
+// event rows intact; the unique (client,id) now belongs to the successor alone.
+const archive = `
+  UPDATE batch_items SET id=':' || run
+  WHERE run=? AND state='settled' AND disposition='expired' AND id NOT LIKE ':%'`;
+
 const complete = `
   UPDATE batch_items SET disposition=?, state=CASE
     WHEN ? THEN 'quarantined' WHEN withdrawn THEN 'cancelled' ELSE 'settled' END
-  WHERE run=? AND (state IN ('active','withdrawing') OR (state='quarantined' AND NOT ?))`;
+  WHERE run=? AND (state IN ('active','withdrawing') OR (state='quarantined' AND NOT ?))
+    AND (state='active' OR ?='uncertain' OR NOT EXISTS (
+      SELECT 1 FROM batches b WHERE b.id=batch_items.client AND json_type(b.batch,'$.completion')='object'
+    ) OR (state='withdrawing' AND withdrawn=1 AND disposition IS NULL))`;
 
-export { admitClient, complete, grant, schema, withdraw };
+export { admitClient, archive, complete, grant, schema, withdraw };

@@ -101,7 +101,7 @@ function checkMode(source: Source, objective: CheckObjective): void {
     const manual = source.rules.find(
       (rule) => isManual(rule.intent) && (!objective.policy || objective.policy.mode === "human"),
     );
-    if (manual || objective.policy?.mode === "human") {
+    if (manual || objective.policy?.mode === "human" || objective.policy?.overrides?.some((item) => item.mode === "human")) {
       throw new Error(
         `UNBOUNDED_PARK: autonomous → ${manual?.when ?? objective.policy?.rule} → human choice; declare attended mode`,
       );

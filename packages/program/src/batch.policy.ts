@@ -21,7 +21,14 @@ interface Item {
   readonly subject: string;
 }
 
+interface Completion {
+  readonly maxReplacements?: number;
+  readonly minimumSuccesses?: number;
+  readonly stopAfterSuccesses?: number;
+}
+
 interface Batch {
+  readonly completion?: Completion;
   readonly version: 1;
   readonly slots: readonly Item[];
   readonly capacity: number;
@@ -79,14 +86,35 @@ function requests(objective: CheckObjective): number {
   return objective.contract?.limit ?? objective.criterion?.limit ?? 1;
 }
 
+function completionFor(value: unknown, objective: CheckObjective): Completion {
+  fields(value, ["maxReplacements", "minimumSuccesses", "stopAfterSuccesses"]);
+  const { maxReplacements, minimumSuccesses, stopAfterSuccesses } = value;
+  if (maxReplacements !== undefined && !count(maxReplacements, 0)) {
+    throw new Error("Expected a finite replacement allowance");
+  }
+  if (minimumSuccesses !== undefined && !count(minimumSuccesses, 0)) {
+    throw new Error("Expected a finite success minimum");
+  }
+  if (stopAfterSuccesses !== undefined && (!count(stopAfterSuccesses) || objective.contract?.members)) {
+    throw new Error("Early stop requires a positive target and no mandatory member list");
+  }
+  return {
+    ...(maxReplacements !== undefined && { maxReplacements }),
+    ...(minimumSuccesses !== undefined && { minimumSuccesses }),
+    ...(stopAfterSuccesses !== undefined && { stopAfterSuccesses }),
+  };
+}
+
 /** Each slot owns its own counters, including settlement even after an exhausted request budget. */
 function manifest(objective: CheckObjective, value: unknown): Batch {
-  fields(value, ["version", "slots", "capacity", "maxActions", "service"]);
+  fields(value, ["version", "slots", "capacity", "maxActions", "service", "completion"]);
   const { version, capacity, maxActions } = value;
-  if (!(version === 1 && count(capacity) && count(maxActions))) {
+  const completion = Object.hasOwn(value, "completion") ? completionFor(value.completion, objective) : undefined;
+  const empty = completion && Array.isArray(value.slots) && value.slots.length === 0;
+  if (!(version === 1 && count(capacity) && count(maxActions, empty ? 0 : 1))) {
     throw new Error("Expected batch version 1 with finite capacity and action budget");
   }
-  const slots = worklist(value.slots);
+  const slots = empty ? [] : worklist(value.slots);
   const members = objective.contract?.members;
   if (
     members &&
@@ -94,18 +122,20 @@ function manifest(objective: CheckObjective, value: unknown): Batch {
       slots.some((slot, index) => slot.id !== members[index]?.id || slot.subject !== members[index]?.subject))
   )
     throw new Error("Batch membership differs from the admitted objective");
-  const total = slots.length * (requests(objective) + (objective.duties?.length ?? 0));
+  const attempts = slots.length + (completion?.maxReplacements ?? 0);
+  const total = attempts * (requests(objective) + (objective.duties?.length ?? 0));
   if (!Number.isSafeInteger(total) || total > maxActions) {
     throw new Error(`Batch needs ${total} actions including settlement`);
   }
+  const batch: Batch = { version, slots, capacity, maxActions, ...(completion && { completion }) };
   if (!Object.hasOwn(value, "service")) {
-    return { version, slots, capacity, maxActions };
+    return batch;
   }
   const service = serviceFor(value.service);
   if (slots.length - Math.min(capacity, service.capacity) > service.queue) {
     throw new Error(`${service.id}: service queue capacity exceeded`);
   }
-  return { version, slots, capacity, maxActions, service };
+  return { ...batch, service };
 }
 
 interface Demand {

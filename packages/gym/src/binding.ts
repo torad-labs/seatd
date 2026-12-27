@@ -82,20 +82,28 @@ function bindExit(exit: Exit, scope: Scope): Exit {
   const cleanup = cleanups(exit.onExit, scope);
   if (exit.kind === "request") {
     const target = resolve(exit.action, scope);
+    let bound = exit;
+    if (exit.reply) {
+      const wake = bindExit(exit.reply.wake, scope);
+      if (wake.kind !== "awakeable") {
+        throw new Error("Expected a reply wake");
+      }
+      bound = { ...exit, reply: { ...exit.reply, wake } };
+    }
     if (target.action === scope.fence?.action) {
       const { epoch, observationVersion } = scope.fence;
       const reads = Object.fromEntries(
         Object.entries(exit.reads).filter(([key]) => key !== "epoch" && key !== "observationVersion"),
       );
       return {
-        ...exit,
+        ...bound,
         ...target,
         ...cleanup,
         reads,
         payload: { ...exit.payload, epoch, observationVersion },
       };
     }
-    return { ...exit, ...target, ...cleanup };
+    return { ...bound, ...target, ...cleanup };
   }
   if (scope.sealed.has(exit.port)) {
     throw new Error(`Participant cannot produce sealed port: ${exit.port}`);
@@ -148,6 +156,9 @@ function bindRule(rule: Rule, scope: Scope): Rule {
 function requested(intent: ControllerIntent, used: Set<string>): void {
   if (intent.kind === "request") {
     used.add(intent.action);
+    if (intent.reply) {
+      requested(intent.reply.wake.onExpire, used);
+    }
   } else if (intent.kind === "match") {
     for (const branch of intent.branches) {
       requested(branch.intent, used);

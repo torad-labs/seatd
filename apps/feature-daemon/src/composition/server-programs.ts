@@ -6,7 +6,7 @@ import { deferStep, synchronousStep } from "./disposal-steps.ts";
 
 export interface ServerPrograms {
   wrap(wire: Bun.SocketHandler<undefined>): Bun.SocketHandler<undefined>;
-  prepare(): Promise<Disposable & { start(): Disposable }>;
+  prepare(socketPath: string): Promise<Disposable & { start(): Disposable }>;
 }
 
 export function programExtensions(
@@ -36,7 +36,7 @@ export function serverWithPrograms(
       const bound = await server.listen(path);
       if (bound.ok && programs !== undefined) {
         try {
-          prepared = runtime.hold(await programs.prepare());
+          prepared = runtime.hold(await programs.prepare(path));
         } catch (error) {
           await server.close();
           return err({ reason: String(error) });

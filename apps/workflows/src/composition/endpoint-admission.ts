@@ -21,6 +21,7 @@ function admit(ctx: Context, command: Command, existing: Lifetime | undefined): 
   requireBoundServices(plan);
   if (existing) {
     if (
+      existing.terminalSeat !== command.terminalSeat ||
       existing.subject !== subject ||
       JSON.stringify(existing.plan) !== JSON.stringify(plan) ||
       JSON.stringify(existing.ticket) !== JSON.stringify(ticket)
@@ -39,6 +40,7 @@ function admit(ctx: Context, command: Command, existing: Lifetime | undefined): 
     plan,
     subject,
     started: Date.now(),
+    ...(command.terminalSeat && { terminalSeat: command.terminalSeat }),
     ...(ticket && { ticket }),
   };
   ctx.rows.save(row);

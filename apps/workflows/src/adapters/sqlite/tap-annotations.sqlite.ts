@@ -187,7 +187,11 @@ function correct(
       request.inputVersion !== version) {
     return;
   }
-  const origin = resolvePath(db, run, entry)?.operation ?? operation;
+  const resolved = resolvePath(db, run, entry);
+  if (resolved && "restriction" in resolved) {
+    return;
+  }
+  const origin = resolved?.operation ?? operation;
   const owner = issuer(admission, request.action) ?? null;
   const suite = typeof fields.suite === "string" ? fields.suite : null;
   const next = ordinal(db, run, Number.MAX_SAFE_INTEGER, true) + 1;

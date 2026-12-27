@@ -58,6 +58,7 @@ interface LeaseFenceRecord {
 }
 
 interface Lifetime {
+  terminalSeat?: string;
   run: string;
   key: string;
   plan: ReactionPlan;

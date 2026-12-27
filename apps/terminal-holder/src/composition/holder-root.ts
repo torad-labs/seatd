@@ -52,7 +52,7 @@ interface Running {
 }
 
 interface Base {
-  readonly inspect: ReturnType<typeof holderInspector>;
+  readonly peers: ReturnType<typeof holderInspector>;
   /** What this holder can prove about its terminals' input, chosen once for its platform: none on macOS. */
   readonly evidence: TerminalEvidence | undefined;
   /** The service manager that runs the holder, if one does, told it is ready and stopping. */
@@ -100,6 +100,7 @@ async function _started(base: Base, config: HolderConfig): Promise<Result<Runnin
   }
   const { logger, clock } = base;
   const table = createTerminalTable({
+    facts: base.peers.facts,
     launcher: createBunTerminalLauncher({ evidence: base.evidence, clock, logger }),
     clock,
     logger,
@@ -124,7 +125,7 @@ async function _started(base: Base, config: HolderConfig): Promise<Result<Runnin
   });
   const listener = await createUnixSocketListener({
     seal: sealSocketFile,
-    controller: { inspect: base.inspect, token },
+    controller: { ...base.peers, token, liveStarts: table.liveStarts },
   }).listen({
     socketPath: config.socketPath,
     handler: server,
@@ -208,7 +209,7 @@ export async function runHolder(start: HolderStart): Promise<HolderExitCode> {
     return 1;
   }
   const base: Base = {
-    inspect: holderInspector(platform.value),
+    peers: holderInspector(platform.value),
     env: start.env,
     pid: start.pid,
     evidence: start.evidenceFor(platform.value),

@@ -6,7 +6,7 @@ import type { LinkCommand } from "../adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { Taps } from "../adapters/sqlite/taps.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
-import { authenticate, type OwnerMatch } from "../control/authority.adapter.ts";
+import { authenticate, lifecycleCaller, type OwnerMatch } from "../control/authority.adapter.ts";
 import { parse } from "../control/program-request.adapter.ts";
 import type { Respond } from "../control/socket.adapter.ts";
 import { withDaemon } from "../run/daemon-connection.adapter.ts";
@@ -15,7 +15,7 @@ import { Attachments, linkCommand } from "./attachments.ts";
 import { causalInspection } from "./causal-inspection.ts";
 import { endpoints } from "./endpoints.ts";
 import { Groups } from "./groups.ts";
-import { type Command, runOrdinary } from "./programs.ts";
+import { type Command, IDENTIFIER, runOrdinary } from "./programs.ts";
 
 type Journal = ReturnType<typeof reactions>;
 function expand(journal: Journal, payload: JsonObject): JsonObject {
@@ -43,7 +43,7 @@ function expand(journal: Journal, payload: JsonObject): JsonObject {
 const sides = new Set(["subscribe", "annotate", "deltas", "ack", "revoke", "menu", "select", "decisions"]);
 type Authorized =
   | { side: JsonObject; actor: string }
-  | { command: Command }
+  | { command: Command; lifecycleOnly?: true }
   | { link: LinkCommand; actor: string };
 async function principal(
   root: string,
@@ -72,13 +72,18 @@ async function authorized(
     throw new Error("Program command requires host credentials");
   }
   const { token, role } = payload;
+  if (role === undefined && !matches.accepts(token) &&
+    (payload.action === "list" || (payload.action === "cancel" && payload.port === undefined) || (payload.action === "run" && payload.argv !== undefined))) {
+    await lifecycleCaller(root, token);
+    return { command: parse(payload), lifecycleOnly: true };
+  }
   const link = linkCommand(payload);
   const { token: _token, role: _role, ...side } = payload;
   const actor = await principal(root, token, role, matches);
   if (typeof side.action === "string" && sides.has(side.action)) {
     return { side, actor };
   }
-  if (link && (actor === "host" || ["ready", "activate", "trigger"].includes(link.action))) {
+  if (link && (actor === "host" || ["ready", "activate", "trigger", "cancel"].includes(link.action))) {
     return { link, actor };
   }
   if (actor !== "host") {
@@ -90,9 +95,9 @@ async function authorized(
 function auxiliary(
   store: WorkflowStore,
   managed: ReturnType<typeof endpoints>,
+  taps: Taps,
 ): (payload: JsonObject, actor: string) => unknown {
   const choices = new Choices(store);
-  const taps = new Taps(store);
   return function sideCommand(payload: JsonObject, actor: string): unknown {
     if (payload.action === "decisions" && actor === "host" && typeof payload.id === "string") {
       return choices.inspect(payload.id);
@@ -126,10 +131,18 @@ function programHost(
   const journal = reactions(store);
   using resources = new DisposableStack();
   let wakeRun: ((id: string) => void) | undefined;
-  const changed = programWakes(journal, options.failed, {
+  const taps = new Taps(store);
+  for (const id of journal.list()) {
+    taps.activate(id);
+  }
+  const notify = programWakes(journal, options.failed, {
     resources,
     onReady: (run: string): void => wakeRun?.(run),
   });
+  const changed = (id: string): void => {
+    taps.activate(id);
+    notify(id);
+  };
   const lifetime = new AbortController();
   resources.defer(() => lifetime.abort());
   const managed = endpoints(store, root, { signal: lifetime.signal, changed, failed: options.failed });
@@ -151,6 +164,13 @@ function programHost(
         return { ...status.value, id: command.id, kind: "terminal", seatKind: status.value.kind };
       });
     }
+    if (command.awakeable) {
+      const { callbackToken, awakeableId, payload } = command.awakeable;
+      const prior = journal.priorWake(command.id,callbackToken ?? awakeableId,payload);
+      if (prior) {
+        return { cut: prior };
+      }
+    }
     const guarded = children.guard(command);
     if (guarded !== undefined) {
       return await guarded;
@@ -167,7 +187,7 @@ function programHost(
     }
     return (await managed.submit(command)) ?? (await runOrdinary(store, journal, changed, command));
   }
-  const sideCommand = auxiliary(store, managed);
+  const sideCommand = auxiliary(store, managed, taps);
   resources.use(
     options.bind(async (payload, authenticated, matches) => {
       const request = await authorized(root, payload, { journal, matches });
@@ -179,7 +199,17 @@ function programHost(
       if ("link" in request) {
         return children.submit(request.link, request.actor);
       }
-      return dispatch(request.command);
+      if (request.lifecycleOnly && request.command.action === "list") {
+        return journal.list().filter((id) => IDENTIFIER.test(id));
+      }
+      const result = await dispatch(request.command);
+      if (request.lifecycleOnly) {
+        return { id: request.command.id, action: request.command.action };
+      }
+      if (request.command.action === "run") {
+        taps.activate(request.command.id);
+      }
+      return result;
     }),
   );
   return resources.move();

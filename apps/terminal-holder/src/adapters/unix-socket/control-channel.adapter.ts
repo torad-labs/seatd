@@ -1,11 +1,15 @@
 import { encodeRawFrame, type RawFrame } from "@seatd/holder-protocol/holder-frames";
 import { CONTROL_TAG, HOLDER_FRAME_KIND } from "@seatd/holder-protocol/holder-protocol";
 import { CONTROL_TAG_BYTES, sequence } from "@seatd/host/control-channel";
+import type { ProcessFacts, ProcessIdentity } from "@seatd/host/process-facts.port";
+import type { ProcessStart } from "@seatd/host/process-start";
 import type { InspectPeer, SocketPeer } from "@seatd/host/socket-peer.port";
 import type { Transport } from "#server/socket-listener.port.ts";
 
 interface ControllerOptions {
   readonly inspect: InspectPeer;
+  readonly facts: ProcessFacts;
+  liveStarts(): ReadonlyMap<number, ProcessStart | undefined>;
   readonly token: string;
 }
 
@@ -41,10 +45,54 @@ function alive(fd: number, inspect: InspectPeer, original: SocketPeer): boolean 
     now.version === original.version
   );
 }
-function controlChannel(
-  fd: number,
-  { inspect, token }: ControllerOptions,
-): NonNullable<Transport["control"]> {
+function connectorStart(peer: SocketPeer): ProcessStart | undefined {
+  if (peer.kind === "live") {
+    return peer.identity.start;
+  }
+  if (peer.kind === "numeric") {
+    return peer.observedStart;
+  }
+  return undefined;
+}
+
+// Bound the synchronous walk even if the process tree changes under us.
+const MAX_ANCESTORS = 256;
+
+function outsideTerminals(peer: SocketPeer, { facts, liveStarts }: ControllerOptions): boolean {
+  const roots = liveStarts();
+  if (roots.size === 0) {
+    return true;
+  }
+  const start = connectorStart(peer);
+  const chain: ProcessIdentity[] = [];
+  let pid = connectorPid(peer);
+  while (pid !== 0) {
+    const read = facts.identity(pid);
+    if (read.kind !== "known" || chain.length >= MAX_ANCESTORS) {
+      return false;
+    }
+    const identity = read.value;
+    if (chain.length === 0 && identity.start !== start) {
+      return false;
+    }
+    const held = roots.get(pid);
+    if (roots.has(pid) && (held === undefined || held === identity.start)) {
+      return false;
+    }
+    chain.push(identity);
+    pid = identity.parent;
+  }
+  // Check back down to the connector: a replaced parent must not break a held chain.
+  return chain.toReversed().every((identity) => {
+    const now = facts.identity(identity.pid);
+    return (
+      now.kind === "known" && now.value.start === identity.start && now.value.parent === identity.parent
+    );
+  });
+}
+
+function controlChannel(fd: number, options: ControllerOptions): NonNullable<Transport["control"]> {
+  const { inspect, token } = options;
   const original = inspect(fd);
   const nonce = crypto.getRandomValues(new Uint8Array(CONTROL_TAG_BYTES));
   const channel = sequence(token, { challenge: nonce, pid: connectorPid(original) });
@@ -74,6 +122,7 @@ function controlChannel(
         if (
           frame.kind !== CONTROL_TAG ||
           !channel.accepts(greeting, frame.payload) ||
+          !outsideTerminals(original, options) ||
           !alive(fd, inspect, original)
         ) {
           return "invalid";

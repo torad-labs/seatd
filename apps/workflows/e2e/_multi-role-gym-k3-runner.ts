@@ -8,7 +8,7 @@ import type { BrokerGrantStatus } from "../src/adapters/sqlite/broker-grants.sql
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { programHost } from "../src/composition/_interruptible-host.ts";
-import { exchange } from "../src/control/socket.adapter.ts";
+import { exchangeDedicated as exchange } from "../src/control/socket.adapter.ts";
 import type { Cut, History } from "../src/run/reactions.policy.ts";
 import type { Menu, Receipt, Selection } from "../src/run/reactions.types.ts";
 import type { buildGymK3Campaign } from "./_multi-role-gym-k3.ts";

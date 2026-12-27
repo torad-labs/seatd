@@ -10,7 +10,7 @@ import {
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { programHost } from "../src/composition/_interruptible-host.ts";
 import { client } from "../src/control/client.adapter.ts";
-import { exchange } from "../src/control/socket.adapter.ts";
+import { exchangeDedicated as exchange } from "../src/control/socket.adapter.ts";
 import type { History, Request } from "../src/run/reactions.policy.ts";
 
 const CYLINDER_SERIAL = "private-cylinder-serial";

@@ -32,8 +32,11 @@ function buildRunMethods(
   call: CallFn,
 ): Pick<WorkflowProgramClient, "run" | "batch" | "observe" | "answer" | "recover"> {
   return {
-    run: (request: WorkflowRunRequest, options?: WorkflowCallOptions): Promise<WorkflowJsonValue> =>
-      call(
+    run: (request: WorkflowRunRequest, options?: WorkflowCallOptions): Promise<WorkflowJsonValue> => {
+      if (request.argv !== undefined) {
+        return call("run", { id: request.id, argv: [...request.argv], cwd: request.cwd }, options);
+      }
+      return call(
         "run",
         {
           id: request.id,
@@ -42,7 +45,8 @@ function buildRunMethods(
           ...(request.subject !== undefined && { subject: request.subject }),
         },
         options,
-      ),
+      );
+    },
     batch: (request: WorkflowBatchRequest, options?: WorkflowCallOptions): Promise<WorkflowJsonValue> =>
       call(
         "batch",

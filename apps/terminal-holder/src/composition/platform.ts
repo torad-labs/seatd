@@ -8,6 +8,7 @@ import { createAbstractSocketLease } from "@seatd/host/linux/abstract-socket-lea
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
 import { createSdNotifyService } from "@seatd/host/linux/sd-notify.adapter";
 import { linuxPeerInspector } from "@seatd/host/linux/socket-peer.adapter";
+import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { SocketLease } from "@seatd/host/socket-lease.port";
 import type { InspectPeer } from "@seatd/host/socket-peer.port";
 import { createProcfsTerminalEvidence } from "#adapters/procfs-terminal/terminal-evidence.adapter.ts";
@@ -69,9 +70,14 @@ export function holderHost(
   });
 }
 
-export function holderInspector(platform: HostPlatform): InspectPeer {
+export function holderInspector(platform: HostPlatform): {
+  readonly inspect: InspectPeer;
+  readonly facts: ProcessFacts;
+} {
   if (platform === "linux") {
-    return linuxPeerInspector(createLinuxProcessFacts());
+    const facts = createLinuxProcessFacts();
+    return { facts, inspect: linuxPeerInspector(facts) };
   }
-  return darwinPeerInspector(createDarwinProcessFacts());
+  const facts = createDarwinProcessFacts();
+  return { facts, inspect: darwinPeerInspector(facts) };
 }

@@ -1,5 +1,5 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { isInteractiveMode, matches } from "../../run/choice.policy.ts";
+import { matches } from "../../run/choice.policy.ts";
 import type { Menu, Selection } from "../../run/reactions.types.ts";
 import { reactions } from "./reactions.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
@@ -19,7 +19,7 @@ function offer(choice: Menu | undefined, isAvailable: boolean): Omit<Menu, "role
   if (!(choice && isAvailable)) {
     throw new Error(unavailable);
   }
-  const { role: _role, ...menu } = choice;
+  const { role: _role, policyMode: _mode, learning: _learning, ...menu } = choice;
   return menu;
 }
 
@@ -55,18 +55,20 @@ class Choices {
       throw new Error(unavailable);
     }
     const { admission, entries } = this.journal.history(id);
-    const { policy } = admission.objective;
-    if (!policy || (actor !== "host" && actor !== policy.role)) {
+    const { cut, revision } = this.journal.read(id);
+    if (actor !== "host" && actor !== admission.objective.policy?.role) {
       throw new Error(unavailable);
     }
-    const { cut, revision } = this.journal.read(id);
     if (action === "menu") {
+      if (actor !== "host" && actor !== cut.choice?.role) {
+        throw new Error(unavailable);
+      }
       return { reply: offer(cut.choice, cut.phase !== "closed" && Date.now() < cut.deadline) };
     }
     const prior = entries.find(
       ({ seq, cut: step }) => step.choice?.revision === seq && matches(step.choice, selection),
     )?.cut.choice;
-    if (!(prior && matches(prior, selection))) {
+    if (!(prior && (actor === "host" || actor === prior.role) && matches(prior, selection))) {
       throw new Error("Invalid policy selection");
     }
     const answer = encode(actor, selection);
@@ -80,7 +82,7 @@ class Choices {
     }
     this.db
       .transaction(() => {
-        if (isInteractiveMode(policy.mode)) {
+        if (cut.phase === "choosing") {
           const accepted = this.journal.commit(id, revision, {
             input: { kind: "select", selection, actor },
             at,
@@ -97,7 +99,7 @@ class Choices {
         ]);
       })
       .immediate();
-    if (isInteractiveMode(policy.mode) && (admission.plan.endpoint || admission.plan.caps?.length)) {
+    if (cut.phase === "choosing" && (admission.plan.endpoint || admission.plan.caps?.length)) {
       return { reply, resume: id };
     }
     return { reply };

@@ -3,8 +3,9 @@ import { initialMonitors } from "@seatd/program/monitor";
 import { type Controller, verifyReactions } from "@seatd/program/reactions";
 import { validateFindings } from "./assessment.policy.ts";
 import { resolveChoice } from "./choice.policy.ts";
-import { cancelAllAwakeables, drainFinalizers, handleDrainFinalizer } from "./finalizer.policy.ts";
+import { beginCleanup, cancelAllAwakeables, drainFinalizers, finishCleanup, handleDrainFinalizer } from "./finalizer.policy.ts";
 import { expireChoice, handleKeyed, resolveAwakeable, waiting } from "./keyed.policy.ts";
+import { localStep } from "./local-step.policy.ts";
 import { idleWindow, resumeWindow, terminal } from "./program-status.policy.ts";
 import { propose, selected, verifyOutcome } from "./proposal.policy.ts";
 import { checkCriterion, issue, matchesReceipt, settle } from "./proposal-issue.policy.ts";
@@ -239,7 +240,19 @@ function advanceCore(admission: Admission, before: Cut, step: StepOptions): Cut 
 
 /** The committed claim precedes the external send. No transition back to committed exists. */
 function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
-  return idleWindow(transition(admission, resumeWindow(admission, before, step), step));
+  if (step.input.kind === "lateReceipt") {
+    return before;
+  }
+  if (step.input.kind === "settleCleanup") {
+    return finishCleanup(before, step.input.result);
+  }
+  const current = resumeWindow(admission, before, step);
+  const next = idleWindow(localStep(admission, current, step, () => transition(admission, current, step)));
+  if (before.phase !== "closed" && admission.principal === "host" &&
+      (admission.plan.endpoint || admission.plan.caps?.length)) {
+    return beginCleanup(next);
+  }
+  return next;
 }
 
 function transition(admission: Admission, before: Cut, step: StepOptions): Cut {
@@ -270,6 +283,14 @@ function replay(history: History): Cut {
   const { admission, started, entries } = history;
   let cut = initial(admission, started);
   for (const [index, entry] of entries.entries()) {
+    if (entry.input.kind === "lateReceipt") {
+      const prior=entries[entry.input.dispatch-1];
+      if (!prior || prior.seq>=entry.seq || prior.input.kind!=="dispatch" ||
+          !matchesReceipt(prior.cut.request,entry.input.receipt)) {
+        throw new Error("Late receipt has no matching dispatch");
+      }
+      verifyOutcome(admission,prior.cut,entry.input.receipt);
+    }
     const expected = advance(admission, cut, entry);
     if (entry.seq !== index + 1 || JSON.stringify(expected) !== JSON.stringify(entry.cut)) {
       throw new Error(`Diverged after ${index}: ${cut.event} → ${expected.rule}, cause ${cut.cause}`);

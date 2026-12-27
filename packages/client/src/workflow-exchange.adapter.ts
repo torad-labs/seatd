@@ -87,9 +87,9 @@ function socketHandlers(state: ExchangeState): Bun.SocketHandler<undefined> {
   };
 }
 
-function programRequest(path: string, request: WorkflowJsonObject): Uint8Array {
+function programRequest(transport: "mux" | "dedicated", request: WorkflowJsonObject): Uint8Array {
   const frames = encodeWorkflowMessage(request);
-  if (!path.endsWith("/seatd.sock")) {
+  if (transport === "dedicated") {
     return frames;
   }
   const bytes = new Uint8Array(frames.length + 1);
@@ -102,6 +102,7 @@ async function exchangeWorkflowFrame(
   socketPath: string,
   request: WorkflowJsonObject,
   options: WorkflowCallOptions = {},
+  transport: "mux" | "dedicated" = "mux",
 ): Promise<unknown> {
   const { signal, timeoutMs = DEFAULT_TIMEOUT_MS } = options;
   if (signal?.aborted === true) {
@@ -133,7 +134,7 @@ async function exchangeWorkflowFrame(
   }, timeoutMs);
   try {
     const state: ExchangeState = {
-      pending: programRequest(socketPath, request),
+      pending: programRequest(transport, request),
       reader: new WorkflowMessageReader(),
       fail,
       succeed,

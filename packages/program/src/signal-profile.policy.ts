@@ -14,7 +14,7 @@ type BindingRule = {
   readonly credit: {
     readonly via: "operation.decision";
     readonly role: string;
-    readonly policy: "isolated@1" | "shared@1" | "weighted@1";
+    readonly policy: "isolated@1" | "transfer@1" | "shared@1" | "weighted@1";
     readonly weights?: Readonly<Record<string, number>>;
   };
 };
@@ -58,7 +58,7 @@ function attribution(raw: unknown): BindingRule["credit"] {
   if (via !== "operation.decision") {
     throw new Error("Unknown observation path");
   }
-  if (policy === "isolated@1" && !Object.hasOwn(raw, "weights")) {
+  if ((policy === "isolated@1" || policy === "transfer@1") && !Object.hasOwn(raw, "weights")) {
     return { via, role, policy };
   }
   if (policy !== "weighted@1" && policy !== "shared@1") {

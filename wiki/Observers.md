@@ -2,6 +2,10 @@
 
 A dashboard wants to display sample quality. A supervisor wants to decide whether to resample. These are different permissions. An observer can read a filtered history without participating in the program. A policy role can answer a particular menu, but cannot invent an action. If a result is necessary for success, require it in the program's evidence or proof contract.
 
+## Follow a binding
+
+Put signal declarations on the binding. The admitted issuer, event and suite determine what a reader may see. A subscriber follows the run and admitted plan, then consumes the committed decision path. No application-written decision annotations are needed. Separate actor, policy mode and serving checkpoint; denied learning, an assisted turn or a disputed receipt cannot be exported as an autonomous success. Read a corrected allocation as a retraction, not a second sample.
+
 ## Grant a reader only the fields it needs
 
 Suppose `lot42` is an existing run that reports a Boolean `clear` field. Save this profile as `display.json`:
@@ -19,7 +23,7 @@ Suppose `lot42` is an existing run that reports a Boolean `clear` field. Save th
 The host registers this profile on the authenticated program service. The provisioned `viewer` role can then read a first page. `ROOT` selects the service root.
 
 ```sh
-seatd workflow --root "$ROOT" subscribe lot42 display.json
+seatd --root "$ROOT" tap subscribe lot42 display.json
 seatd --root "$ROOT" events lot42 display 1 0 16 --role viewer
 ```
 
@@ -56,7 +60,7 @@ Retention is 1–4096 positions. For example, with retention 128 and head 150, r
 The host can close this grant:
 
 ```sh
-seatd workflow --root "$ROOT" revoke lot42 display 1
+seatd --root "$ROOT" tap revoke lot42 display 1
 ```
 
 If a profile changes, publish a new revision and retire the old grant explicitly. For an unavailable observation, confirm the run, exact revision, reader role and revocation status with the host.
@@ -76,7 +80,7 @@ Suppose a later inspection assigns a grade. The host copies the exact `operation
 ```
 
 ```sh
-seatd workflow --root "$ROOT" annotate lot42 grade.json
+seatd --root "$ROOT" tap annotate lot42 grade.json
 ```
 
 Use a positive version and scalar fields. A pending dispatch is not an accepted receipt. The first annotation adds an observation. Repeating identical data for the same run, key, version, operation and kind does not add another. Conflicting fields for that identity retract the accepted observation once and record a dispute. Apply negative signs as removals rather than counting every delta as a new sample. Use a new version for an intentionally separate assessment.
@@ -131,7 +135,7 @@ Copy the live menu identifiers into `choice.json` and add exactly one offered op
 
 ```sh
 seatd --root "$ROOT" choose lot42 choice.json --role supervisor
-seatd workflow --root "$ROOT" decisions lot42
+seatd --root "$ROOT" decisions lot42
 ```
 
 The host reads `decisions`. The selecting role gets an acknowledgement, not a dispatch. Managed endpoints continue automatically; for a local outbox the host uses `recover lot42` to obtain the pending request. Retry an identical selection after a lost reply. A conflicting answer cannot replace it. For a stale revision, fetch the current menu. Cancellation, expiry or an exhausted allowance closes the choice.
