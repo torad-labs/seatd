@@ -148,6 +148,12 @@ function logRefusal(core: SeatCore, refusal: Refusal): void {
   let launch: string | undefined;
   if (refusal.launch !== undefined) {
     const { reason, isPipe } = refusal.launch;
+    // endedBeforeScope relays this command's output and exit status to the caller. The
+    // launcher is only releasing its reservation, and running the command again is unsafe.
+    if (isPipe && reason === "the program ended before it was seen in its scope") {
+      core.deps.logger.info("pipe program ended before registration", { requester });
+      return;
+    }
     let source = "holder";
     if (isPipe) {
       source = "pipe";

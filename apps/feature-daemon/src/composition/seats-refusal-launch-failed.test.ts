@@ -54,6 +54,24 @@ describe("a program the holder could not start", () => {
 });
 
 describe("a program a pipe launcher could not start", () => {
+  test("a short pipe command releasing its reservation leaves the next real launch failure visible", async () => {
+    const world = createSeatWorld({ isCapping: true });
+    for (const reason of ["the program ended before it was seen in its scope", "scope creation failed"]) {
+      const pipe = await planned(world);
+      const reported = world.seats.pipes.report(pipe.plan.seat, {
+        token: pipe.plan.token,
+        event: { kind: "failed", reason },
+      });
+      expect(reported.ok).toBe(true);
+      expect((await pipe.spawning).ok).toBe(false);
+    }
+    const ended = world.logger
+      .lines()
+      .filter((line) => line.message === "pipe program ended before registration");
+    expect(ended.map((line) => line.fields)).toEqual([{ requester: "gym" }]);
+    expect(fieldsOf(world)).toEqual([{ kind: "launchFailed", launch: "pipe/scope", requester: "gym" }]);
+  });
+
   test("logs a launcher's failed reports once and counts retries without disclosing why", async () => {
     const world = createSeatWorld({ isCapping: true });
     for (let attempt = 0; attempt < RETRIES; attempt += 1) {
