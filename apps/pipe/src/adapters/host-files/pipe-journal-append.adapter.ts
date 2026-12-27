@@ -1,7 +1,7 @@
-import { encodePipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2";
-import type { PipeStreamV2Body, PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
-import { clippedFactBody } from "@seatd/protocol/pipe-stream-v2-facts";
-import type { PipeJournalAppendResult } from "../../stream-v2/pipe-journal.port.ts";
+import { encodePipeStreamV2Frame } from "@seatd/protocol/pipe-stream";
+import type { PipeStreamV2Body, PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
+import { clippedFactBody } from "@seatd/protocol/pipe-stream-facts";
+import type { PipeJournalAppendResult } from "../../stream/pipe-journal.port.ts";
 import {
   applyStoreTransition,
   isAllowedStoreClosedFrame,

@@ -1,8 +1,8 @@
 import type { StdioMapping } from "./capability-data.types.ts";
 import { isToken, MAX_ARRAY, MAX_KEYS } from "./expr.policy.ts";
+import type { Shape } from "./field-schema.policy.ts";
 import type { CheckObjective, Endpoint } from "./program-data.types.ts";
 import { isRecord } from "./schema.policy.ts";
-import type { Shape } from "./schema-v2.policy.ts";
 
 type Operations = Readonly<Record<string, { readonly input: Shape; readonly stdio?: StdioMapping }>>;
 

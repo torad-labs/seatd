@@ -30,17 +30,17 @@ done
 
 ## Managed execution
 
-The [portable end-to-end fixture](../../../apps/workflows/e2e/portable.e2e.test.ts)
+The [portable end-to-end fixture](../../../apps/programs/e2e/portable.e2e.test.ts)
 runs the three hosts and two switch trials using a disposable private daemon. From
 a configured development checkout, include it in the changed-file check:
 
 ```sh
-bun run check:changed apps/workflows/e2e/portable.e2e.test.ts
+bun run check:changed apps/programs/e2e/portable.e2e.test.ts
 ```
 
 `trials.ts` constructs matching one-slot manifests. `interactive.ts` sends a reset
 and two steps; `native.ts` asks for one complete episode. The logical template
-in the recipe is not an installed executable. The [host helper](../../../apps/workflows/e2e/_portable.ts)
+in the recipe is not an installed executable. The [host helper](../../../apps/programs/e2e/_portable.ts)
 places `world.ts` with local absolute paths in the independent
 objective before compilation. It submits the resulting plan and manifest over the
 daemon socket, stops the writer and replays the SQLite history. Both paths must

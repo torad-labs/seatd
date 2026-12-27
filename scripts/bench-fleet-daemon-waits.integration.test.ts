@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { SHUTDOWN_DEADLINE_MS } from "../apps/feature-daemon/src/features/daemon/daemon.types.ts";
+import { SHUTDOWN_DEADLINE_MS } from "../apps/daemon/src/features/daemon/daemon.types.ts";
 import { withDaemon } from "./bench-fleet-daemon.ts";
 import { TEMP_FOLDER } from "./environment.ts";
 

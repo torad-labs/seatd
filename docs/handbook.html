@@ -859,7 +859,7 @@ seatd --root &quot;$ROOT&quot; show tiles
 <pre><code class="language-sh">seatd --root &quot;$ROOT&quot; abandon tiles second &quot;$ORIGINAL_RUN&quot;
 </code></pre>
 <p>Abandonment requires verified retirement. It frees the place without declaring success or issuing a replacement. Do not submit the same subject under a new ID as a recovery mechanism.</p>
-<p>For a generated worklist see the <a href="https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/trials.ts">portable trial recipes</a>. The <a href="https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/batch.e2e.test.ts">batch examples</a> show two places serving twelve items, including one deliberately held open.</p>
+<p>For a generated worklist see the <a href="https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/trials.ts">portable trial recipes</a>. The <a href="https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/batch.e2e.test.ts">batch examples</a> show two places serving twelve items, including one deliberately held open.</p>
 <hr />
 <p><a href="#Managed-Lab">Managed lab</a> · <a href="#Programming">Overview</a> · <a href="#Delegation">Delegation</a></p>
 </article>
@@ -955,7 +955,7 @@ seatd --root &quot;$ROOT&quot; link trigger parcel7 weight reading1 2 --role dis
 <pre><code class="language-sh">seatd --root &quot;$ROOT&quot; cancel parcel7
 </code></pre>
 <p>Cancellation or expiry prevents further descendant starts and retires owned endpoints. If admission says the parent is no longer waiting, inspect its current evidence and deadline before spending another proposal. For an exhausted budget or an incompatible child, change the design for a new run rather than trying to enlarge an accepted grant.</p>
-<p>See the shipped <a href="https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/_attachment.ts">parent and child declarations</a> and <a href="https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/attachment.e2e.test.ts">attachment scenarios</a> for a printing example.</p>
+<p>See the shipped <a href="https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/_attachment.ts">parent and child declarations</a> and <a href="https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/attachment.e2e.test.ts">attachment scenarios</a> for a printing example.</p>
 <hr />
 <p><a href="#Concurrency">Concurrency</a> · <a href="#Programming">Overview</a> · <a href="#Observers">Observers and choices</a></p>
 </article>
@@ -1021,7 +1021,7 @@ seatd --root &quot;$ROOT&quot; events lot42 display 1 7 16 --role viewer
 <pre><code class="language-sh">seatd --root &quot;$ROOT&quot; tap annotate lot42 grade.json
 </code></pre>
 <p>Use a positive version and scalar fields. A pending dispatch is not an accepted receipt. The first annotation adds an observation. Repeating identical data for the same run, key, version, operation and kind does not add another. Conflicting fields for that identity retract the accepted observation once and record a dispute. Apply negative signs as removals rather than counting every delta as a new sample. Use a new version for an intentionally separate assessment.</p>
-<p>Annotations never replace a verdict or satisfy a mandatory check. For downstream consumers that derive labels or credit allocations from tap streams without touching <code>workflows.sqlite</code>, use <code>@seatd/signals</code> (<code>SignalSubscriber</code> over <code>deltas</code>/<code>ack</code>, handling <code>sign: -1</code> contradiction retractions) or <code>@seatd/gym/views</code> (<code>GymViewProjector</code>). See <a href="#Portability">Portable programs</a> and the <a href="https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/observer.e2e.test.ts">observer scenarios</a> for conflicting reports, independent readers and permission boundaries.</p>
+<p>Annotations never replace a verdict or satisfy a mandatory check. For downstream consumers that derive labels or credit allocations from tap streams without touching <code>workflows.sqlite</code>, use <code>@seatd/signals</code> (<code>SignalSubscriber</code> over <code>deltas</code>/<code>ack</code>, handling <code>sign: -1</code> contradiction retractions) or <code>@seatd/gym/views</code> (<code>GymViewProjector</code>). See <a href="#Portability">Portable programs</a> and the <a href="https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/observer.e2e.test.ts">observer scenarios</a> for conflicting reports, independent readers and permission boundaries.</p>
 <h2 id="Observers-5">Offer a bounded choice</h2>
 <p>Unlike a subscription, a policy is part of the independent objective. Build a standalone Program v2 program using either binary <code>choose(field, { yes, no })</code> or multi-option <code>chooseMenu(port, { context, options, defaultOption? })</code>. For example, let a reducer copy <code>clear</code> from <code>sampled</code> into Boolean state initialized to <code>false</code>. Give the controller two verified requests:</p>
 <pre><code class="language-ts">on({ id: &quot;next&quot;, when: &quot;sampled&quot; }, ({ choose, request }) =&gt;
@@ -1060,9 +1060,101 @@ seatd --root &quot;$ROOT&quot; decisions lot42
 </code></pre>
 <p>The host reads <code>decisions</code>. The selecting role gets an acknowledgement, not a dispatch. Managed endpoints continue automatically; for a local outbox the host uses <code>recover lot42</code> to obtain the pending request. Retry an identical selection after a lost reply. A conflicting answer cannot replace it. For a stale revision, fetch the current menu. Cancellation, expiry or an exhausted allowance closes the choice.</p>
 <p>Host routes (<code>forbid</code>, <code>redirect</code>, or <code>intercept</code>) can prohibit an action or reroute an intermediate request to a declared binding with identical inputs and outcomes. A prohibition wins. Redirects and intercepts cannot replace proof or settlement, form cycles or offer multiple destinations for one action. A selection cannot bypass these rules.</p>
-<p>Simulation uses an ordered fixture array such as <code>&quot;selections&quot;: [&quot;yes&quot;]</code> for control choices. Replay consumes recorded decisions without contacting a policy. See the <a href="https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/policy.e2e.test.ts">policy example</a> for selection across restart, stale revisions and prohibited requests.</p>
+<p>Simulation uses an ordered fixture array such as <code>&quot;selections&quot;: [&quot;yes&quot;]</code> for control choices. Replay consumes recorded decisions without contacting a policy. See the <a href="https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/policy.e2e.test.ts">policy example</a> for selection across restart, stale revisions and prohibited requests.</p>
 <hr />
 <p><a href="#Delegation">Delegation</a> · <a href="#Programming">Overview</a> · <a href="#Portability">Portability</a></p>
+</article>
+<article id="Gym-and-Evaluation" data-group="Compose systems" data-title="Gym and evaluation">
+<h1>Gym and evaluation</h1>
+<p><code>@seatd/gym</code> lowers multi-role evaluations and interactive training episodes into ordinary <code>@seatd/program</code> plans and batch manifests. Replay and verification need only the compiled <code>ProgramPlan</code> and its history — never a live environment or grading process.</p>
+<h2 id="Gym-and-Evaluation-1">Core roles</h2>
+<p>An <code>environment</code> separates what the participant can touch from how its work is judged:</p>
+<table>
+<thead>
+<tr><th>Role</th><th>Binding mode</th><th>Responsibility</th></tr>
+</thead>
+<tbody>
+<tr><td><code>world</code></td><td><code>exclusive</code></td><td>Resets state before each trial, serves actions or interactive <code>step</code> transitions and runs optional <code>cleanup</code> duties on exit.</td></tr>
+<tr><td><code>participant</code></td><td>rules or <code>partitioned</code> <code>pipe-agent</code></td><td>Acts on unsealed observations and emits or applies candidate moves without seeing sealed fields or calling sealed examiner actions.</td></tr>
+<tr><td><code>examiner</code></td><td>sealed monitor + capability</td><td>Verifies the world's actual post-action state and emits <code>reward</code>, <code>evidence</code>, <code>end</code> (<code>&quot;terminated&quot;</code> or <code>&quot;truncated&quot;</code>) and <code>cleaned</code>.</td></tr>
+<tr><td><code>services</code></td><td><code>shared-service</code></td><td>Optional shared read/compute pools borrowed across concurrent slots in a batch.</td></tr>
+</tbody>
+</table>
+<h2 id="Gym-and-Evaluation-2">Mount a participant in an exercise</h2>
+<p>Use <code>exercise</code> when you already have a participant program or fragment and want to run it against a fixture world in place of its production capabilities:</p>
+<pre><code class="language-ts">import { emit, on, program, stop } from &quot;@seatd/program&quot;;
+import { exercise } from &quot;@seatd/gym&quot;;
+
+const trial = exercise(&quot;review-sample&quot;, {
+  participant: reviewFragment,
+  input: Candidate,
+  result: Finding,
+  replaces: [Repository, Commenter],
+  world: gitFixture,
+  labels: { examiner, verified: Verified, missing: Missing },
+  limits: { turns: 6, duration: &quot;2m&quot; },
+});
+
+export default program({
+  name: &quot;review-campaign&quot;,
+  ...trial,
+  rules: [
+    on({ when: &quot;program.started&quot;, emits: [trial.open] }, (task) =&gt; emit(trial.open, task)),
+    ...trial.rules,
+    on({ when: trial.graded, stops: [&quot;graded&quot;], successStops: [&quot;graded&quot;] }, (grade) =&gt; stop(&quot;graded&quot;, grade)),
+    on({ when: trial.incomplete, stops: [&quot;incomplete&quot;] }, (gap) =&gt; stop(&quot;incomplete&quot;, gap)),
+  ],
+});
+</code></pre>
+<p>Spreading <code>...trial</code> carries the scoped initial state, capability substitutions, sealed examiner monitor and required receipts into the host program. Production capability bindings never enter the exercise grants.</p>
+<h2 id="Gym-and-Evaluation-3">Lessons: native, interactive and evaluate modes</h2>
+<p><code>lesson(name, { mode, environment, trials, views, capture, labels })</code> builds a complete <code>LessonPlan</code> (<code>source</code>, <code>objective</code> and <code>batch</code> manifest):</p>
+<ul>
+<li><strong><code>&quot;native&quot;</code></strong> — Dispatches one <code>episode</code> request per trial slot and settles on the verified <code>closed</code> outcome.</li>
+<li><strong><code>&quot;interactive&quot;</code></strong> — Drives a multi-step <code>reset</code> → <code>ready</code> → <code>step</code> → <code>advanced</code> … → <code>closed</code> loop, pinning every <code>step</code> to the exact <code>epoch</code> and <code>observationVersion</code> returned by the world.</li>
+<li><strong><code>&quot;evaluate&quot;</code></strong> — Uses the same world and sealed examiner for benchmark runs while mechanically rejecting any <code>view</code> with <code>purpose: &quot;training&quot;</code>, preventing evaluation trials from leaking into training stores.</li>
+</ul>
+<h2 id="Gym-and-Evaluation-4">Settling trials and replacements</h2>
+<p><code>trials</code> expands cases and seeds into repeatable batch slots. In a batch, a completed exercise with reward <code>0</code> is a verified <strong>loss</strong>, not an interruption or a retryable fault. Only unissued or quarantined attempts with a clean baseline can be superseded within <code>maxReplacements</code>; <code>settleTrials</code> and <code>trialCounts</code> compute the canonical denominator, wins, losses and unresolved slots. See <a href="#Concurrency">Concurrency</a> and <a href="#Signals-and-Credit">Signals and credit</a>.</p>
+</article>
+<article id="Signals-and-Credit" data-group="Compose systems" data-title="Signals and credit">
+<h1>Signals and credit</h1>
+<p><code>@seatd/signals</code> turns authorized tap streams from running or completed programs into signed labels, causal model-credit allocations and idempotent training deliveries — without reading or mutating <code>workflows.sqlite</code>.</p>
+<h2 id="Signals-and-Credit-1">Observe a run through an authorized tap</h2>
+<p>Attach signal rules to the trusted capability binding that issues the verified outcome, then follow the admitted run from a separate <code>SqliteSignalStore</code>:</p>
+<pre><code class="language-ts">import { connectPrograms } from &quot;@seatd/client/program-client&quot;;
+import { SqliteSignalStore } from &quot;@seatd/signals/sqlite&quot;;
+import { observeProgram } from &quot;@seatd/signals/subscriber&quot;;
+
+using store = new SqliteSignalStore(&quot;signals.sqlite&quot;);
+const programs = connectPrograms(socketPath, { token: hostToken });
+const { reader, subscriptions, refresh } = await observeProgram(programs, runId, store);
+
+for (const sub of subscriptions) {
+  const page = reader.allocations({ ...sub, after: 0, limit: 64 });
+  // Process signed (+1 award / -1 retraction) changes in cursor order.
+}
+</code></pre>
+<p><code>observeProgram</code> reads only the signal grants pinned in the run's admitted plan. If a later host annotation or contradictory checker report invalidates an earlier verdict, the ledger emits a matching <code>sign: -1</code> withdrawal and marks downstream deliveries withdrawn.</p>
+<h2 id="Signals-and-Credit-2">Model decision authentication and credit policies</h2>
+<p>An outcome earns model credit only when the decision that caused it was genuinely served by an admitted model checkpoint and applied without human intervention:</p>
+<ol>
+<li><strong>Authenticated role selection (<code>servedCheckpoint</code>)</strong> — On its role-scoped connection (<code>connectPrograms(socketPath, { token, role })</code>), the model runner reads <code>menu({ id })</code> and submits <code>select({ id, selection, servedCheckpoint })</code> where <code>servedCheckpoint</code> matches <code>menu.checkpoint</code>. Selections made by <code>host</code>, fixed rules or mismatched checkpoints still advance the program operationally, but produce an exclusion (<code>not-model-owned</code>) instead of training credit.</li>
+<li><strong>Clean causal attestation</strong> — Trainable receipts (<code>split: &quot;train&quot;</code>) must attest <code>unassisted: true</code>, <code>baselineClean: true</code>, <code>completeContributors: true</code> and equal non-empty <code>proposed</code> and <code>applied</code> digests.</li>
+<li><strong>Credit policies</strong>:
+<ul>
+<li><code>isolated@1</code> — Allocates full credit when exactly one model decision caused the graded <code>subject</code>.</li>
+<li><code>shared@1</code> / <code>weighted@1</code> — Splits credit across cooperating decisions (for example <code>{ &quot;$subject&quot;: 1, &quot;$contributor&quot;: 2 }</code>) when a delayed examiner names both <code>subject</code> and <code>contributor</code> in its request arguments and receipt fields, joining each reference to its committed decision in the same input version.</li>
+<li><code>transfer@1</code> — Credits a recipe or curriculum author from a multi-seed matched before/after learner comparison.</li>
+</ul>
+</li>
+</ol>
+<h2 id="Signals-and-Credit-3">Separate export publication from optimizer consumption</h2>
+<p><code>@seatd/signals</code> separates <strong>delivery</strong> (<code>store.exports</code>) from <strong>optimizer use</strong> (<code>store.consumption</code>) so retries and crashes never double-train on the same episode:</p>
+<ol>
+<li><strong>Publish (<code>store.exports.publish</code>)</strong> — Verifies that the allocation is still active and gap-free. <code>&quot;outcome&quot;</code> exports carry the scalar award; <code>&quot;demonstration&quot;</code> additionally requires a positive award and an exact <code>NativeSpan</code> (<code>prompt</code>, <code>generated</code>, <code>mask</code>); <code>&quot;on-policy&quot;</code> also requires aligned <code>behavior.sampled</code> token IDs and finite <code>behavior.logProbabilities</code> from the same <code>checkpoint</code> and <code>behaviorRevision</code>.</li>
+<li><strong>Schedule, claim and confirm (<code>store.consumption</code>)</strong> — <code>consumption.plan</code> registers the allowed use IDs for a native turn or sibling group (<code>NativeSample</code>). Only the first <code>consumption.claim(operation, delivery)</code> returns <code>status: &quot;dispatch&quot;</code>; a retry after a lost reply returns <code>&quot;reconcile&quot;</code> so the trainer checks its durable operation log and records completion once via <code>consumption.confirm({ operation, receipt })</code>. See <a href="#Observers">Observers and choices</a> and <a href="#Gym-and-Evaluation">Gym and evaluation</a>.</li>
+</ol>
 </article>
 <article id="Portability" data-group="Compose systems" data-title="Portable programs">
 <h1>Portable programs and confined transforms</h1>
@@ -1168,7 +1260,7 @@ const objective = {
 </tbody>
 </table>
 <p>If linking fails, inspect generated imports and exports, including compiler-added memory exports or runtime initialization. If output fails, check the returned byte count and UTF-8 encoding. A changed binary needs a newly pinned objective and plan.</p>
-<p>Use authenticated <code>show</code> for the artifact ID, content and digest, or <code>links</code> on the parent after a child returns. Cancellation fences writes before retirement. Recovery can recover a committed artifact after a lost reply; an interrupted claim without a committed artifact is quarantined rather than transformed a second time. See the <a href="https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/confined.e2e.test.ts">confined module examples</a> and <a href="https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/confined-return.e2e.test.ts">child artifact return</a>.</p>
+<p>Use authenticated <code>show</code> for the artifact ID, content and digest, or <code>links</code> on the parent after a child returns. Cancellation fences writes before retirement. Recovery can recover a committed artifact after a lost reply; an interrupted claim without a committed artifact is quarantined rather than transformed a second time. See the <a href="https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/confined.e2e.test.ts">confined module examples</a> and <a href="https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/confined-return.e2e.test.ts">child artifact return</a>.</p>
 <hr />
 <p><a href="#Observers">Observers and choices</a> · <a href="#Programming">Overview</a> · <a href="#Operations">Operations</a></p>
 </article>

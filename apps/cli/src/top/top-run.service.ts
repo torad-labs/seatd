@@ -1,6 +1,6 @@
 import type { ClientFailure } from "@seatd/client/client-failure";
-import type { FolderPlace } from "@seatd/client/folder-place";
 import type { SeatdClient } from "@seatd/client/seatd-client";
+import type { WorkingFolder } from "@seatd/client/working-folder";
 import type { TtyPort } from "../adapters/tty/tty.adapter.ts";
 import type { CliEnvironment, Output } from "../cli/cli-environment.types.ts";
 import { isClosedIoError } from "../cli/closed-io.policy.ts";
@@ -46,7 +46,7 @@ interface TopRun {
 interface Live {
   view: TopView;
   client: SeatdClient | undefined;
-  places: Map<string, FolderPlace>;
+  places: Map<string, WorkingFolder>;
   lost: string | undefined;
   said: string | undefined;
   timer: ReturnType<typeof setTimeout> | undefined;

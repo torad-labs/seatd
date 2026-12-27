@@ -1,13 +1,13 @@
-import { applyIdentityPatch, createIdentityMapping } from "../../stream-v2/pipe-identity.policy.ts";
-import { INITIAL_JOURNAL_STATE } from "../../stream-v2/pipe-journal.machine.ts";
-import type { PipeJournalReadOnly } from "../../stream-v2/pipe-journal.port.ts";
+import { applyIdentityPatch, createIdentityMapping } from "../../stream/pipe-identity.policy.ts";
+import { INITIAL_JOURNAL_STATE } from "../../stream/pipe-journal.machine.ts";
+import type { PipeJournalReadOnly } from "../../stream/pipe-journal.port.ts";
 import type {
   PipeConsumerWatermark,
   PipeIdentityMapping,
   PipeJournalState,
   PipeStreamSnapshot,
-} from "../../stream-v2/pipe-journal.types.ts";
-import { projectPipeSnapshot, snapshotOfState } from "../../stream-v2/pipe-snapshot.policy.ts";
+} from "../../stream/pipe-journal.types.ts";
+import { projectPipeSnapshot, snapshotOfState } from "../../stream/pipe-snapshot.policy.ts";
 import {
   createPrivateJournalDir,
   type JournalPaths,

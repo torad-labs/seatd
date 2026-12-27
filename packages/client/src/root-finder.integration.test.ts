@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Environment } from "@seatd/protocol/variable-names";
-import { findRoot, placeRoot } from "./root-finder.ts";
+import { findRoot, resolveRuntimeRoot } from "./root-finder.ts";
 
 /**
  * The root finder against a real home folder. The client may not reach node:fs, so folders, links and
@@ -131,11 +131,14 @@ describe("the installed client's root", () => {
       const root = "/var/state/installed-seatd";
       await Bun.write(`${config}/seatd/client.json`, JSON.stringify({ root }));
       const env = envOf(["XDG_CONFIG_HOME", config]);
-      expect(await placeRoot({ rootFlag: undefined, env })).toEqual({ ok: true, value: root });
+      expect(await resolveRuntimeRoot({ rootFlag: undefined, env })).toEqual({ ok: true, value: root });
       const relativeHome = envOf(["XDG_CONFIG_HOME", config], ["HOME", "relative"]);
-      expect(await placeRoot({ rootFlag: undefined, env: relativeHome })).toEqual({ ok: true, value: root });
+      expect(await resolveRuntimeRoot({ rootFlag: undefined, env: relativeHome })).toEqual({
+        ok: true,
+        value: root,
+      });
       const explicit = envOf(["XDG_CONFIG_HOME", config], ["SEATD_ROOT", "/srv/seatd"]);
-      expect(await placeRoot({ rootFlag: undefined, env: explicit })).toEqual({
+      expect(await resolveRuntimeRoot({ rootFlag: undefined, env: explicit })).toEqual({
         ok: true,
         value: "/srv/seatd",
       });
@@ -144,11 +147,11 @@ describe("the installed client's root", () => {
         ["SEATD_ROOT", "/srv/seatd"],
         ["TORAD_FLEET_ROOT", "/srv/fleet"],
       );
-      expect(await placeRoot({ rootFlag: undefined, env: conflict })).toEqual({
+      expect(await resolveRuntimeRoot({ rootFlag: undefined, env: conflict })).toEqual({
         ok: false,
         error: { kind: "conflict", conflict: { names: ["SEATD_ROOT", "TORAD_FLEET_ROOT"] } },
       });
-      expect(await placeRoot({ rootFlag: "/srv/flag", env: conflict })).toEqual({
+      expect(await resolveRuntimeRoot({ rootFlag: "/srv/flag", env: conflict })).toEqual({
         ok: true,
         value: "/srv/flag",
       });
@@ -163,8 +166,10 @@ describe("the installed client's root", () => {
       // Reach the fixture from cwd without changing cwd for concurrent tests.
       const relative = `${"../".repeat(process.cwd().split("/").length)}${config.slice(1)}`;
       const env = envOf(["HOME", home], ["XDG_CONFIG_HOME", relative]);
-      expect(await placeRoot({ rootFlag: undefined, env })).toEqual({ ok: true, value: root });
-      expect(await placeRoot({ rootFlag: undefined, env: envOf(["XDG_CONFIG_HOME", relative]) })).toEqual({
+      expect(await resolveRuntimeRoot({ rootFlag: undefined, env })).toEqual({ ok: true, value: root });
+      expect(
+        await resolveRuntimeRoot({ rootFlag: undefined, env: envOf(["XDG_CONFIG_HOME", relative]) }),
+      ).toEqual({
         ok: false,
         error: { kind: "noHome" },
       });

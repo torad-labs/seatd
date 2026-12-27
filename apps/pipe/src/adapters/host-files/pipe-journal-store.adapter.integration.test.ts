@@ -11,7 +11,7 @@ import {
 import {
   type JournalContractOpenOptions,
   runPipeJournalContract,
-} from "../../stream-v2/pipe-journal.contract.ts";
+} from "../../stream/pipe-journal.contract.ts";
 import { PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } from "./pipe-journal-dir.adapter.ts";
 import { openPipeJournalReader } from "./pipe-journal-reader.adapter.ts";
 import { openPipeJournalFiles } from "./pipe-journal-store.adapter.ts";

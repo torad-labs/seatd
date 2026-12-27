@@ -1,12 +1,12 @@
 import { type Fields, MAX_ARRAY, MAX_DEPTH } from "./expr.policy.ts";
-import { isRecord, json } from "./schema.policy.ts";
 import {
   type FieldSchema,
   normalizeFieldSchema,
   type ObjectSchema,
   type SchemaRegistry,
   type Shape,
-} from "./schema-v2.policy.ts";
+} from "./field-schema.policy.ts";
+import { isRecord, json } from "./schema.policy.ts";
 
 function matchesObject(
   schema: ObjectSchema,

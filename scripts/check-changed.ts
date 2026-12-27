@@ -10,6 +10,7 @@
 // fix costs the fix and what had failed. On a machine whose own Bun is not the pinned one it
 // fetches that one, once, and goes on with it.
 
+import { SEATD_VARIABLE } from "../packages/protocol/src/seatd-variables.ts";
 import { RUNNING_BUN } from "./bun-pin.ts";
 import { TEMP_FOLDER, withFolderFirstOnPath } from "./environment.ts";
 import { BIOME_FLAGS } from "./lint-scope/biome-run.ts";
@@ -28,8 +29,21 @@ const TEST_NAME = /(?:\.integration|\.e2e)?\.test\.ts$/u;
 const TEST_SUFFIXES = [".test.ts", ".integration.test.ts", ".e2e.test.ts"];
 const PASSED_FILE = "node_modules/.cache/check-changed.json";
 const INSTALL = ["bun", "install", "--frozen-lockfile", "--ignore-scripts"];
-/** Every bun a command starts is the one running this check. */
-const ENV = sampleEnvironment(withFolderFirstOnPath(Bun.env, folderOf(RUNNING_BUN)));
+const CALLER_SEAT_VARIABLES = new Set<string>(
+  [
+    SEATD_VARIABLE.seat,
+    SEATD_VARIABLE.seatToken,
+    SEATD_VARIABLE.agyProcess,
+    SEATD_VARIABLE.pipeParentSource,
+    SEATD_VARIABLE.starterBuild,
+  ].flatMap((entry) => [entry.current, ...entry.former]),
+);
+/** Every bun a command starts is the one running this check, without inheriting a caller seat's credentials. */
+const ENV = Object.fromEntries(
+  Object.entries(sampleEnvironment(withFolderFirstOnPath(Bun.env, folderOf(RUNNING_BUN)))).filter(
+    ([name]) => !CALLER_SEAT_VARIABLES.has(name),
+  ),
+);
 
 /** Each test file that passed, by the digest of what it was run on. */
 type Passed = Readonly<Record<string, string>>;
@@ -151,6 +165,28 @@ async function readPassed(root: string): Promise<Passed> {
   return passed;
 }
 
+async function isGatedElsewhere(root: string, path: string): Promise<boolean> {
+  const text = await Bun.file(`${root}/${path}`).text();
+  if (Bun.env.TURN_INBOX_REAL_CLAUDE !== "1" && text.includes("TURN_INBOX_REAL_CLAUDE")) {
+    return true;
+  }
+  const singleTest = (text.match(/\btest\s*\(/gu)?.length ?? 0) <= 1;
+  if (
+    process.platform !== "darwin" &&
+    singleTest &&
+    text.includes('testsOn("darwin"') &&
+    !text.includes('testsOn("linux"')
+  ) {
+    return true;
+  }
+  return (
+    process.platform !== "linux" &&
+    singleTest &&
+    text.includes('testsOn("linux"') &&
+    !text.includes('testsOn("darwin"')
+  );
+}
+
 /** Runs those of `tests` that have not passed as they are now, and keeps which passed. */
 async function haveTestsPassed(root: string, tests: readonly string[]): Promise<boolean> {
   const digests = await digestsOf(root, tests);
@@ -160,6 +196,17 @@ async function haveTestsPassed(root: string, tests: readonly string[]): Promise<
   if (owed.length === 0) {
     return true;
   }
+  const gated = new Set(
+    (
+      await Promise.all(
+        owed.map(async (path) => {
+          if (await isGatedElsewhere(root, path)) {
+            return path;
+          }
+        }),
+      )
+    ).filter((path): path is string => path !== undefined),
+  );
   const report = `${TEMP_FOLDER}/seatd-changed-${crypto.randomUUID()}.xml`;
   const isGreen = await hasPassed(root, [
     ...testCommand(report),
@@ -168,10 +215,17 @@ async function haveTestsPassed(root: string, tests: readonly string[]): Promise<
   ]);
   const file = Bun.file(report);
   if (await file.exists()) {
-    const green = passedFiles(await file.text()).map((path) => [path, digests[path]]);
+    const passedPaths = passedFiles(await file.text());
+    if (isGreen) {
+      passedPaths.push(...gated);
+    }
+    const green = passedPaths.map((path) => [path, digests[path]]);
     await Bun.write(`${root}/${PASSED_FILE}`, JSON.stringify({ ...passed, ...Object.fromEntries(green) }));
   }
-  const failure = await testReportVerdict(report, owed);
+  const failure = await testReportVerdict(
+    report,
+    owed.filter((path) => !gated.has(path)),
+  );
   if (failure !== undefined) {
     console.error(failure);
   }

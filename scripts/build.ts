@@ -8,8 +8,8 @@
 // See CONTRIBUTING.md.
 import cliManifest from "../apps/cli/package.json" with { type: "json" };
 import pipeManifest from "../apps/pipe/package.json" with { type: "json" };
+import workflowsManifest from "../apps/programs/package.json" with { type: "json" };
 import webManifest from "../apps/web/package.json" with { type: "json" };
-import workflowsManifest from "../apps/workflows/package.json" with { type: "json" };
 import { SEATD_BUILD_DEFINE } from "../packages/protocol/src/seatd-variables.ts";
 import { DEFAULT_LIBRARY_PATH, LIBRARY_FILE_NAME } from "../packages/screen-engine/src/rio-screen-library.ts";
 import { buildArchive } from "./build-archive.ts";
@@ -27,10 +27,10 @@ const DEFAULT_OUT = `${ROOT}dist`;
 
 /** The daemon has no bin of its own: it is started by the unit, not found on a PATH. */
 const DAEMON_NAME = "seatd-daemon";
-const DAEMON_ENTRY = "apps/feature-daemon/src/main.ts";
+const DAEMON_ENTRY = "apps/daemon/src/main.ts";
 /** The terminal holder is started by its own unit, seatd-holder.service, and has no bin either. */
 const HOLDER_NAME = "seatd-holder";
-const HOLDER_ENTRY = "apps/terminal-holder/src/main.ts";
+const HOLDER_ENTRY = "apps/holder/src/main.ts";
 const NO_SCREEN_LIBRARY = new Set(["seatd-pipe", "seatd-workflows"]);
 const MULTICALL_NAME = "seatd";
 const MULTICALL_ENTRY = "scripts/seatd-multicall.ts";
@@ -79,7 +79,7 @@ const executables = (): readonly Executable[] => [
   ...manifestBins("apps/cli/", cliManifest.bin),
   ...manifestBins("apps/pipe/", pipeManifest.bin),
   ...manifestBins(WEB_APP_DIR, webManifest.bin),
-  ...manifestBins("apps/workflows/", workflowsManifest.bin),
+  ...manifestBins("apps/programs/", workflowsManifest.bin),
 ];
 
 const newestSourceTimeOf = async (pattern: string): Promise<number> => {

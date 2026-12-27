@@ -1,6 +1,6 @@
+import { compareKey } from "./field-schema.policy.ts";
 import { possibleFromIntent } from "./program-checks.policy.ts";
 import type { Exit, Source } from "./program-data.types.ts";
-import { compareKey } from "./schema-v2.policy.ts";
 
 function exitsByEvent(source: Source): Map<string, readonly Exit[]> {
   const patches = new Map(source.reducers.map((reducer) => [reducer.when, reducer]));

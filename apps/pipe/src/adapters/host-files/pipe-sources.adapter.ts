@@ -1,7 +1,7 @@
 import { chmodSync, lstatSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
 import type { Environment } from "@seatd/protocol/variable-names";
-import type { Registration } from "../../actions-v2/managed-launch.service.ts";
-import type { PipeIdentityMapping } from "../../stream-v2/pipe-journal.types.ts";
+import type { Registration } from "../../actions/managed-launch.service.ts";
+import type { PipeIdentityMapping } from "../../stream/pipe-journal.types.ts";
 import { launchJournal } from "./pipe-action-ledger.adapter.ts";
 import {
   PRIVATE_DIR_MODE,

@@ -3,8 +3,8 @@ import { controlLine, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { wireObject } from "../acp/acp-json.policy.ts";
-import { claudeStreamAdapter } from "../adapters-v2/claude-stream-adapter.service.ts";
-import { observe } from "../adapters-v2/pipe-adapter.contract.ts";
+import { claudeStreamAdapter } from "../drivers/claude-stream-adapter.service.ts";
+import { observe } from "../drivers/pipe-adapter.contract.ts";
 import {
   type CodexEventsWorld,
   notifyFrom,

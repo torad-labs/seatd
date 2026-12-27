@@ -18,7 +18,7 @@ export interface SpawnResult {
   /**
    * The fields a running extension appended to the reply after the core's, as key and value as sent,
    * in the reply's order, and nothing when no extension is on. The core reads none of them, so a
-   * value it does not expect is the extension's client's to refuse (17-evaluation-layer.md section
+   * value it does not expect is the extension's client's to refuse (docs/architecture.md section
    * 6.4).
    */
   readonly extensionFields: readonly ExtensionField[];
@@ -40,7 +40,7 @@ export function launchedEpisodeOf(result: JsonObject): string | undefined {
  * The fields a running extension appended to a spawn or start reply, in the reply's order: every key
  * the core does not send, with its value as sent. The core judges none of them, so a newer daemon's
  * field never fails this reader, and the extension's client refuses a value it cannot read
- * (17-evaluation-layer.md section 6.4).
+ * (docs/architecture.md section 6.4).
  */
 export function extensionFieldsOf(
   result: JsonObject,

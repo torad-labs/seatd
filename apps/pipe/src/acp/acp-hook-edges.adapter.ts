@@ -1,6 +1,6 @@
 import type { AgyState } from "../adapters/agy-state/agy-state.adapter.ts";
 import { writePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
-import { createAgyConnection } from "../adapters-v2/agy/agy-connection.adapter.ts";
+import { createAgyConnection } from "../drivers/agy/agy-connection.adapter.ts";
 import type { AcpSessionDeps } from "./acp.types.ts";
 import { processAgyChildren } from "./acp-agy-children.adapter.ts";
 import { ASIDE_WORKSPACE_MARK, ASIDE_WORKSPACE_MARK_TEXT } from "./acp-aside.policy.ts";

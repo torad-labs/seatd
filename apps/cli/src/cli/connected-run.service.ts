@@ -1,4 +1,4 @@
-import { placeRoot } from "@seatd/client/root-finder";
+import { resolveRuntimeRoot } from "@seatd/client/root-finder";
 import { runAttach } from "../commands/attach.handler.ts";
 import { attemptLeasesCommand } from "../commands/attempt-leases.handler.ts";
 import { daemonLostAtStart } from "../commands/capacity-wait.handler.ts";
@@ -256,7 +256,7 @@ async function runOnConnection(input: {
   const wait = timedSeatWait(command);
   const deadlineMs = wait?.deadlineMs;
   // Pin the initial root so a following watch reconnects to the same fleet.
-  const root = await placeRoot({ env: environment.env, rootFlag: options.root });
+  const root = await resolveRuntimeRoot({ env: environment.env, rootFlag: options.root });
   if (!root.ok) {
     return reportFailure(report, { failure: rootFailureOf(root.error) });
   }

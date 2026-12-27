@@ -11,7 +11,7 @@ import type { VerbSpec } from "./verb-spec.ts";
 import { type NoArguments, parseNothing } from "./verbs-seat-or-nothing.ts";
 
 /**
- * `harnessProfilesCheck` (16-provider-profiles.md section 3): the running daemon reads its profiles file again,
+ * `harnessProfilesCheck` (docs/harness-profiles.md section 3): the running daemon reads its profiles file again,
  * exactly as a reload would, with its own environment and environment denylist, and says whether a reload would take
  * it, without taking it. `seatd doctor` asks it, so what the doctor says of the profiles is what the daemon would do.
  */

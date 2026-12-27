@@ -462,7 +462,7 @@ declare the seats they start.
   entry. To run another program that speaks ACP by itself, use `seatd-pipe --adapter acp -- PROGRAM`, with
   `--translator acp` where the caller speaks ACP. The closest to what `--acp` did is `--translator desktop`, where the
   caller speaks Claude Desktop's stream; it does not take Claude Code's arguments or pass on its MCP servers
-  ([pipe-adapters-v2.md](pipe-adapters-v2.md)).
+  ([pipe-drivers.md](pipe-drivers.md)).
 - **Quit and reopen Claude Desktop after the upgrade**, once the new daemon runs, as a launcher takes its plan from it.
   A session already open keeps the plan its 0.2.0 launcher read, which starts Gemini with `--acp`. Switching it to a
   Gemini model, or typing `/clear` in one already on Gemini, fails and can end the session, on Linux and macOS alike.
@@ -478,7 +478,7 @@ declare the seats they start.
 - **`seatd-pipe` keeps a private journal of what passes through each program it runs**, in `.seatd-pipes` under
   `$XDG_STATE_HOME`, else under your home folder, or in `/tmp/seatd-pipes-<uid>` where that folder cannot be used. All
   of them together may use a tenth of the disk space they could have, or `SEATD_PIPE_JOURNAL_BYTES`
-  ([pipe-stream-v2.md](pipe-stream-v2.md)).
+  ([pipe-stream.md](pipe-stream.md)).
 - **The daemon now deletes its own event records, and finished messages sent without an idempotency key, after 30
   days.** Agent conversations are not touched. Your backup still has what was there.
 - **`seatd.service` changed** (Linux). `seatd upgrade` does not install unit files, so take it from the 0.3.0 archive,

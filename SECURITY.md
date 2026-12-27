@@ -137,7 +137,7 @@ seat token its process already holds.
 a seat name or knowledge of a journal path. The host or role that controls a launch
 holds its action authority. A reader is not a sender. Keep the entire pipe state
 directory private, including the owner token, action ledger and any backup. The
-[default v2 journal](docs/pipe-stream-v2.md) can contain full command output, input
+[default pipe stream journal](docs/pipe-stream.md) can contain full command output, input
 and answers even without `--record`. Inspect and redact any recording before sharing it.
 
 The [program host](docs/architecture.md#program-runtime) runs inside the daemon. Its control surface uses the same

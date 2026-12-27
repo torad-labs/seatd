@@ -16,7 +16,7 @@ import { SEATD_VARIABLE } from "../packages/protocol/src/seatd-variables.ts";
 import { withDaemon } from "./bench-fleet-daemon.ts";
 import { runCommand } from "./systemd-acceptance/systemd-scope-rig.ts";
 
-const DAEMON = Bun.fileURLToPath(new URL("../apps/feature-daemon/src/main.ts", import.meta.url));
+const DAEMON = Bun.fileURLToPath(new URL("../apps/daemon/src/main.ts", import.meta.url));
 const SEAT_READER_FLAG = "--seat-reader";
 
 const MS_PER_SECOND = 1000;

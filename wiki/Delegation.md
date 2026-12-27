@@ -115,7 +115,7 @@ seatd --root "$ROOT" cancel parcel7
 
 Cancellation or expiry prevents further descendant starts and retires owned endpoints. If admission says the parent is no longer waiting, inspect its current evidence and deadline before spending another proposal. For an exhausted budget or an incompatible child, change the design for a new run rather than trying to enlarge an accepted grant.
 
-See the shipped [parent and child declarations](https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/_attachment.ts) and [attachment scenarios](https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/attachment.e2e.test.ts) for a printing example.
+See the shipped [parent and child declarations](https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/_attachment.ts) and [attachment scenarios](https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/attachment.e2e.test.ts) for a printing example.
 
 ---
 

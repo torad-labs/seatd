@@ -3,7 +3,7 @@ import { ownBuildIdentity, versionText } from "@seatd/protocol/build-identity";
 import { PIPE_PEER_SOCKET_CAPABILITY } from "@seatd/protocol/verb-pipe-seat";
 import { modelSwitchesOf, type PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import manifest from "../../package.json" with { type: "json" };
-import { launchRecorded } from "../stream-v2/pipe-stream-launch.service.ts";
+import { launchRecorded } from "../stream/pipe-stream-launch.service.ts";
 import { type AdmitInput, type Admitted, admitWithin, endedByStop, isCleared } from "./pipe-admit.service.ts";
 import type { ChildSeatNews } from "./pipe-child-seats.types.ts";
 import type { PipeControlRunner } from "./pipe-control.service.ts";
@@ -32,13 +32,13 @@ import { carryTurns, startRelay } from "./pipe-turns.service.ts";
 import { type BegunMessages, watchBegun } from "./pipe-turns-begun.service.ts";
 
 /*
- * `seatd-pipe`: runs a program as a pipe seat (32-pipe-seats.md). The stream forwards ordinary output unchanged.
+ * `seatd-pipe`: runs a program as a pipe seat (docs/architecture.md). The stream forwards ordinary output unchanged.
  * Desktop relays stdout at line boundaries so child seats can appear in its task panes.
  */
 
 const NOT_FOUND_EXIT = 127;
 const USAGE_EXIT = 2;
-/** One-shot bypass flag appended to argv when the plan carries `firstLaunchBypass` (32-pipe-seats.md s3). */
+/** One-shot bypass flag appended to argv when the plan carries `firstLaunchBypass` (docs/architecture.md s3). */
 const FIRST_LAUNCH_BYPASS_ARGV = ["--permission-mode", "bypassPermissions"] as const;
 
 /** What seatd made of the launcher's report that the program started: not answered yet, taken, or refused. */

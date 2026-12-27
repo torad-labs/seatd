@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { createAgyConnection } from "../adapters-v2/agy/agy-connection.adapter.ts";
+import { createAgyConnection } from "../drivers/agy/agy-connection.adapter.ts";
 import { backgroundedCall, TASK } from "./_acp-carried-rows-scene.ts";
 import { foldersUnder } from "./_acp-carried-scene.ts";
 import { taskRowId } from "./_acp-fake.ts";

@@ -1,9 +1,9 @@
 import type { ProcessEvents } from "@seatd/host/process-events.port";
 import type { ProcessFacts, ProcessUse } from "@seatd/host/process-facts.port";
-import type { PipeProcessFrameBody } from "@seatd/protocol/pipe-stream-v2.types";
+import type { PipeProcessFrameBody } from "@seatd/protocol/pipe-stream.types";
 import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
-import type { PipeJournal } from "../stream-v2/pipe-journal.port.ts";
-import { sampleProcesses } from "../stream-v2/pipe-process-samples.service.ts";
+import type { PipeJournal } from "../stream/pipe-journal.port.ts";
+import { sampleProcesses } from "../stream/pipe-process-samples.service.ts";
 import { ProcessRecorder } from "./process-recorder.service.ts";
 
 type Opening = Promise<ProcessEvents | undefined> | undefined;

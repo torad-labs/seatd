@@ -2,7 +2,7 @@ import type { JsonObject } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 
 /*
- * Claude Desktop's id for one of its Code sessions (32-pipe-seats.md section 2): `local_` and a lowercase uuid, the
+ * Claude Desktop's id for one of its Code sessions (docs/architecture.md section 2): `local_` and a lowercase uuid, the
  * name of Desktop's record of the session and the id its own session tools take. Desktop sets it in every process it
  * starts for the session as `CLAUDE_CODE_HOST_SESSION_ID`; a pipe seat's launcher names it to the daemon as
  * `pipeSpawn`'s `hostSession`, and a verb may name it in place of the seat that session started.

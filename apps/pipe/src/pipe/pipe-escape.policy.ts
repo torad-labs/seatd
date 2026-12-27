@@ -1,7 +1,7 @@
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 
 /*
- * The pure half of the Linux no-new-privileges escape but the hand-off (37-splice-bundled-seatd.md section 6.2):
+ * The pure half of the Linux no-new-privileges escape but the hand-off (CONTRIBUTING.md section 6.2):
  * after Claude Desktop's in-app restart, a launch can carry `NoNewPrivs: 1`, which no process can clear for
  * itself, while a transient service started by the user's manager does not inherit it. So the launcher runs
  * itself again through `systemd-run --user`.

@@ -21,7 +21,7 @@ import { noteWritten } from "./replace-file.adapter.ts";
  * it is a regular file, for the caller to judge whether it is an original; nothing is judged here. A save stopped
  * part way leaves its own name behind, holding part of an original; each save of the same original removes those
  * first, and only those: the dotted name, then a random UUID, then `.tmp` (or nothing, as saves before it left
- * them). Bun's file API takes no creation mode and cannot refuse an existing file. `11-bun-native-policy.md` lists
+ * them). Bun's file API takes no creation mode and cannot refuse an existing file. `CONTRIBUTING.md` lists
  * the exception.
  */
 

@@ -32,11 +32,11 @@ const VERSION_PLACES: readonly VersionPlace[] = [
   { path: "apps/cli/package.json", pattern: MANIFEST_VERSION },
   { path: "apps/pipe/package.json", pattern: MANIFEST_VERSION },
   { path: "apps/web/package.json", pattern: MANIFEST_VERSION },
-  { path: "apps/workflows/package.json", pattern: MANIFEST_VERSION },
+  { path: "apps/programs/package.json", pattern: MANIFEST_VERSION },
   lockedWorkspace("apps/cli"),
   lockedWorkspace("apps/pipe"),
   lockedWorkspace("apps/web"),
-  lockedWorkspace("apps/workflows"),
+  lockedWorkspace("apps/programs"),
   {
     path: "packages/screen-engine/native/Cargo.toml",
     pattern: /(?<=^\[package\]\nname = "seatd_screen"\nversion = ")(?<version>[^"]+)(?="$)/mu,

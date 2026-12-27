@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import daemonProfiles from "../../../apps/feature-daemon/src/features/harnesses/default-profiles.json" with {
+import daemonProfiles from "../../../apps/daemon/src/features/harnesses/default-profiles.json" with {
   type: "json",
 };
 import localDefaults from "./pipe-local-defaults.json" with { type: "json" };

@@ -3,7 +3,7 @@ import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { type InboxExchangeFailure, type InboxIo, runInboxExchange } from "./inbox-exchange.service.ts";
 
 /*
- * High-level client for seatd's Turn Inbox (`<root>/inbox/<seat>.sock`, 34-seat-inbox.md): sends a turn,
+ * High-level client for seatd's Turn Inbox (`<root>/inbox/<seat>.sock`, docs/harness-profiles.md): sends a turn,
  * inspects pending messages, or issues cancel/now/stop actions.
  */
 

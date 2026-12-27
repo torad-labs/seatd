@@ -85,7 +85,7 @@ esac
 [ -n "${TURN_INBOX_TRUSTED_DIR:-}" ] || refuse "TURN_INBOX_TRUSTED_DIR names no folder Claude Code already trusts"
 [ -d "$TURN_INBOX_TRUSTED_DIR" ] || refuse "TURN_INBOX_TRUSTED_DIR=$TURN_INBOX_TRUSTED_DIR is not a folder here"
 command -v claude > /dev/null || refuse "no claude on this machine's PATH"
-[ -f "$tree/apps/feature-daemon/e2e/turn-inbox-claude.e2e.test.ts" ] || refuse "run it from seatd's root"
+[ -f "$tree/apps/daemon/e2e/turn-inbox-claude.e2e.test.ts" ] || refuse "run it from seatd's root"
 
 # The pinned Bun runs the seats (13: 1.4.3's refused exit watch hung a terminal child's reaping; the pin is 1.4.5).
 # A machine whose bun is older is re-run under the pin through mise when it has it; the guard variable stops the loop.
@@ -107,7 +107,7 @@ fi
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 set +e
-TURN_INBOX_REAL_CLAUDE=1 bun test ./apps/feature-daemon/e2e/turn-inbox-claude.e2e.test.ts 2>&1 | tee "$log"
+TURN_INBOX_REAL_CLAUDE=1 bun test ./apps/daemon/e2e/turn-inbox-claude.e2e.test.ts 2>&1 | tee "$log"
 status=${PIPESTATUS[0]}
 set -e
 code=0

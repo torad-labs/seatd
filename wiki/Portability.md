@@ -132,7 +132,7 @@ The host writes the UTF-8 subject at offset zero. The guest returns the number o
 
 If linking fails, inspect generated imports and exports, including compiler-added memory exports or runtime initialization. If output fails, check the returned byte count and UTF-8 encoding. A changed binary needs a newly pinned objective and plan.
 
-Use authenticated `show` for the artifact ID, content and digest, or `links` on the parent after a child returns. Cancellation fences writes before retirement. Recovery can recover a committed artifact after a lost reply; an interrupted claim without a committed artifact is quarantined rather than transformed a second time. See the [confined module examples](https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/confined.e2e.test.ts) and [child artifact return](https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/confined-return.e2e.test.ts).
+Use authenticated `show` for the artifact ID, content and digest, or `links` on the parent after a child returns. Cancellation fences writes before retirement. Recovery can recover a committed artifact after a lost reply; an interrupted claim without a committed artifact is quarantined rather than transformed a second time. See the [confined module examples](https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/confined.e2e.test.ts) and [child artifact return](https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/confined-return.e2e.test.ts).
 
 ---
 

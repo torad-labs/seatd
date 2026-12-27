@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { launch, message, registration, request } from "../../actions-v2/_actions.ts";
-import { ledgerContract } from "../../actions-v2/action-ledger.contract.ts";
-import type { ActionLedger } from "../../actions-v2/action-ledger.port.ts";
-import { ActionServer } from "../../actions-v2/action-server.service.ts";
-import { managedLaunch, reportLaunch, type Supervisor } from "../../actions-v2/managed-launch.service.ts";
+import { launch, message, registration, request } from "../../actions/_actions.ts";
+import { ledgerContract } from "../../actions/action-ledger.contract.ts";
+import type { ActionLedger } from "../../actions/action-ledger.port.ts";
+import { ActionServer } from "../../actions/action-server.service.ts";
+import { managedLaunch, reportLaunch, type Supervisor } from "../../actions/managed-launch.service.ts";
 import { actionJournal, launchJournal } from "./pipe-action-ledger.adapter.ts";
 
 function fixture(): Disposable & { directory: string; open(): ActionLedger } {
@@ -87,8 +87,8 @@ const CRASH = 73;
 // Kill the process that owns the journal. A pipe write has a visible witness
 // on stdout, independent of the persisted outcome.
 const CHILD = `
-import {ActionServer} from "./actions-v2/action-server.service.ts";
-import {message,launch} from "./actions-v2/_actions.ts";
+import {ActionServer} from "./actions/action-server.service.ts";
+import {message,launch} from "./actions/_actions.ts";
 import {actionJournal} from "./adapters/host-files/pipe-action-ledger.adapter.ts";
 const [folder,point]=process.argv.slice(1);
 function boundary(name){if(point===name)process.exit(73)}

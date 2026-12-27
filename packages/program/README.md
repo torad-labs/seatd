@@ -1,7 +1,9 @@
-# Program authoring
+# `@seatd/program` — Reactive program authoring & verification
+
+`@seatd/program` is Seatd's declarative control language: you declare typed ports (`port`), capabilities (`cap`, `cluster`, `scope`), state reducers (`reduce`), reaction rules (`on`) and runtime safety/liveness monitors (`monitor` / `spec`), and lower them once into pure `ProgramPlan` data.
 
 Build a trusted TypeScript declaration once with `buildProgram(path)` from
-`@seatd/program/compiler`. Execution and replay consume only ProgramPlan v2 data.
+`@seatd/program/compiler`. Execution and replay consume only `ProgramPlan` data.
 The compiler parses handler arrows before bundling; top-level declarations and
 imported declaration modules run at **build time**, so never build untrusted code
 in an owner environment. For a submitted child, verify its data with
@@ -63,7 +65,7 @@ They are not owned processes. A stream is an observation capability, not an
 action grant.
 
 Standalone compilation derives the objective from declarations. Pass a separate
-objective to `buildProgram(path, objective)` or `verifyReactions(plan, objective)`
+objective to `buildProgram(path, objective)` or `verifyProgramPlan(plan, objective)`
 when the caller sets the contract. Never derive the authority for submitted data
 from that same data. Autonomous programs cannot park indefinitely for a human;
 declare attended mode for manual choices. A held capacity-one resource is

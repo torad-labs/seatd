@@ -5,7 +5,7 @@ import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { objectOf, requireString, requireStringArray, stringOrUndefined } from "./result-field-readers.ts";
 
 /*
- * What `pipeSpawn` and `pipeReport` answer (32-pipe-seats.md), and how a caller reads it. `verb-pipe-seat.ts` holds
+ * What `pipeSpawn` and `pipeReport` answer (docs/architecture.md), and how a caller reads it. `verb-pipe-seat.ts` holds
  * the verbs themselves.
  */
 
@@ -26,7 +26,7 @@ interface PipeSpawnResult {
   readonly scope: string | undefined;
   /**
    * True when this launch matched a session's one-shot bypass (`bypassOnFirstLaunch`,
-   * 32-pipe-seats.md section 3): the caller appends `--permission-mode bypassPermissions` to the program's
+   * docs/architecture.md section 3): the caller appends `--permission-mode bypassPermissions` to the program's
    * argv, and the daemon never says it again. Absent from a daemon that lacks the fact and from a launch
    * that matched none, which an older launcher reads as no field at all.
    */
@@ -38,7 +38,7 @@ interface PipeSpawnResult {
   readonly bypassArgs?: readonly string[] | undefined;
   /**
    * How the launcher swaps the program when Desktop switches to or from a model served by another program
-   * (32-pipe-seats.md section 2.1), as the program's profile names it: absent, the launcher relays every line to the
+   * (docs/architecture.md section 2.1), as the program's profile names it: absent, the launcher relays every line to the
    * program it started. A field a launcher built before it ignores.
    */
   readonly modelSwitch?: PipeModelSwitch | undefined;

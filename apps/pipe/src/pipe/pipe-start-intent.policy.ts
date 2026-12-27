@@ -3,7 +3,7 @@ import { parsedObject, trimmed } from "./pipe-start-model.policy.ts";
 
 /*
  * What the launcher of a session that calls `start_session` leaves for the launcher of the session it starts
- * (32-pipe-seats.md section 2.1). Claude Desktop starts the new session on the caller's model whenever its own rule
+ * (docs/architecture.md section 2.1). Claude Desktop starts the new session on the caller's model whenever its own rule
  * does not rank the one asked for, so the caller's launcher writes what was asked and the new session's launcher
  * starts its program by it, before its first turn.
  *

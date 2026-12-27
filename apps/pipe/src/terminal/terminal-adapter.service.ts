@@ -1,9 +1,9 @@
 import type { AdapterCatalog, AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
-import type { PipeAdapter } from "../adapters-v2/pipe-adapter.port.ts";
-import { accepted, lineAdapter, type Protocol, refused } from "../adapters-v2/pipe-adapter.service.ts";
-import type { DriverAction, DriverResult } from "../adapters-v2/pipe-adapter.types.ts";
-import type { Evidence } from "../adapters-v2/pipe-evidence.service.ts";
-import { framed, recordOf } from "../adapters-v2/pipe-lines.policy.ts";
+import type { PipeAdapter } from "../drivers/pipe-adapter.port.ts";
+import { accepted, lineAdapter, type Protocol, refused } from "../drivers/pipe-adapter.service.ts";
+import type { DriverAction, DriverResult } from "../drivers/pipe-adapter.types.ts";
+import type { Evidence } from "../drivers/pipe-evidence.service.ts";
+import { framed, recordOf } from "../drivers/pipe-lines.policy.ts";
 
 /*
  * The facts of a session that runs in a terminal, from what its bridge says. `read` is the evidence that the program's

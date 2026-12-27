@@ -30,8 +30,8 @@ ignores:
   - "apps/cli/src/adapters/host-files/release-unpack.adapter.ts"
   # The appenders.
   - "apps/cli/src/adapters/host-files/fleet-changes.adapter.ts"
-  - "apps/feature-daemon/src/adapters/host-files/output-log.adapter.ts"
-  - "apps/feature-daemon/src/adapters/transcripts/session-name-lines.adapter.ts"
+  - "apps/daemon/src/adapters/host-files/output-log.adapter.ts"
+  - "apps/daemon/src/adapters/transcripts/session-name-lines.adapter.ts"
   - "apps/pipe/src/adapters/host-files/append-file.adapter.ts"
   - "apps/pipe/src/adapters/host-files/private-record.adapter.ts"
   # Durable Pipe Stream v2 append-only journal (`O_APPEND` + `fsyncSync`, plus `ftruncateSync` for torn-tail recovery;
@@ -107,10 +107,10 @@ ignores:
   # Reads.
   - "apps/cli/src/adapters/host-files/durable-files.adapter.ts"
   - "apps/cli/src/adapters/host-files/install-folder.adapter.ts"
-  - "apps/feature-daemon/src/adapters/host-files/bounded-record.ts"
-  - "apps/feature-daemon/src/adapters/host-files/harness-map-files.adapter.ts"
-  - "apps/feature-daemon/src/adapters/transcripts/transcript-bytes.adapter.ts"
-  - "apps/feature-daemon/src/adapters/transcripts/transcript-files.ts"
+  - "apps/daemon/src/adapters/host-files/bounded-record.ts"
+  - "apps/daemon/src/adapters/host-files/harness-map-files.adapter.ts"
+  - "apps/daemon/src/adapters/transcripts/transcript-bytes.adapter.ts"
+  - "apps/daemon/src/adapters/transcripts/transcript-files.ts"
   - "apps/pipe/src/adapters/host-files/first-original-file.adapter.ts"
   - "apps/pipe/src/adapters/host-files/mcp-launch-files.adapter.ts"
   - "apps/pipe/src/adapters/host-files/peer-files.adapter.ts"
@@ -119,16 +119,16 @@ ignores:
   - "apps/pipe/src/adapters/host-files/pipe-start-records.adapter.ts"
   # Observation must validate the open descriptor before reading another owner's journal.
   # workflow-observation-read-only below pins its only open to O_RDONLY without following links.
-  - "apps/workflows/src/adapters/host-files/observation.adapter.ts"
+  - "apps/programs/src/adapters/host-files/observation.adapter.ts"
   - "packages/host/src/linux/environment.ts"
   - "packages/host/src/linux/proc-root.ts"
   # Exclusive creates: an empty database file, the hook's environment file, a lock file.
-  - "apps/feature-daemon/src/adapters/host-files/database-files.adapter.ts"
+  - "apps/daemon/src/adapters/host-files/database-files.adapter.ts"
   - "apps/pipe/src/adapters/host-files/hook-env-file.adapter.ts"
   - "packages/host/src/darwin/exlock-file.ts"
   # Appends.
-  - "apps/feature-daemon/src/adapters/host-files/output-log.adapter.ts"
-  - "apps/feature-daemon/src/adapters/transcripts/session-name-lines.adapter.ts"
+  - "apps/daemon/src/adapters/host-files/output-log.adapter.ts"
+  - "apps/daemon/src/adapters/transcripts/session-name-lines.adapter.ts"
   - "apps/pipe/src/adapters/host-files/append-file.adapter.ts"
   - "apps/pipe/src/adapters/host-files/private-record.adapter.ts"
   # Durable Pipe Stream v2 journal: opens with O_RDWR|O_NOFOLLOW solely for torn-tail ftruncateSync recovery.
@@ -147,7 +147,7 @@ id: workflow-observation-read-only
 language: TypeScript
 severity: error
 message: The workflow observer may only open existing journals read-only, without following links or blocking on a FIFO.
-files: ["apps/workflows/src/adapters/host-files/observation.adapter.ts"]
+files: ["apps/programs/src/adapters/host-files/observation.adapter.ts"]
 rule:
   kind: identifier
   regex: ^openSync$
@@ -206,8 +206,8 @@ ignores:
   - "apps/cli/src/adapters/host-files/release-unpack.adapter.ts"
   # The appenders.
   - "apps/cli/src/adapters/host-files/fleet-changes.adapter.ts"
-  - "apps/feature-daemon/src/adapters/host-files/output-log.adapter.ts"
-  - "apps/feature-daemon/src/adapters/transcripts/session-name-lines.adapter.ts"
+  - "apps/daemon/src/adapters/host-files/output-log.adapter.ts"
+  - "apps/daemon/src/adapters/transcripts/session-name-lines.adapter.ts"
   - "apps/pipe/src/adapters/host-files/append-file.adapter.ts"
   - "apps/pipe/src/adapters/host-files/private-record.adapter.ts"
   # Durable Pipe Stream v2 append-only journal (`O_APPEND` + `fsyncSync`, plus `ftruncateSync` for torn-tail recovery;

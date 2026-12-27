@@ -10,7 +10,7 @@ import type { StandIn } from "./_pipe-stand-in.ts";
 
 /*
  * A Desktop session, on plain Claude unless the test says otherwise, whose model the person switches
- * (32-pipe-seats.md section 2.1), driven through the whole launcher with the production `agy` translator for every
+ * (docs/architecture.md section 2.1), driven through the whole launcher with the production `agy` translator for every
  * `agy` model and only `agy` scripted. `agy` takes one of its models and refuses the other, as an account without it
  * does, and answers which model it opens on only once the test lets it. Plain Claude is the test's hand: it says what
  * the test has it say.

@@ -1,4 +1,4 @@
-/** The signals that would end the launcher, which the program is sent in its place (32-pipe-seats.md). */
+/** The signals that would end the launcher, which the program is sent in its place (docs/architecture.md). */
 const FORWARDED_SIGNALS = ["SIGTERM", "SIGINT", "SIGHUP", "SIGQUIT"] as const;
 
 const SIGKILL_NUMBER = 9;

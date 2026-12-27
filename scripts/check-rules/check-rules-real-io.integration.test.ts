@@ -21,7 +21,7 @@ setDefaultTimeout(TEST_TIMEOUT_MS);
 const TRUE_COMMAND = '["true"]';
 const UNIT = `${FEATURE}/widget.service.test.ts`;
 const INTEGRATION = `${FEATURE}/widget.adapter.integration.test.ts`;
-const END_TO_END = "apps/feature-daemon/e2e/widget.e2e.test.ts";
+const END_TO_END = "apps/daemon/e2e/widget.e2e.test.ts";
 
 /** Calls to Bun's I/O, and a fake kept for a test: the first five are reported. */
 const CALLS: readonly SourceLine[] = [

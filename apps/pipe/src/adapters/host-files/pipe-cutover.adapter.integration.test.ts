@@ -6,14 +6,14 @@ import { createAbstractPathLease } from "@seatd/host/linux/abstract-path-lease.a
 import type { PathLease } from "@seatd/host/path-lease.port";
 import { signalNumbersOf } from "@seatd/host/signal-numbers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { CATALOG } from "../../adapters-v2/claude-catalog.policy.ts";
+import { CATALOG } from "../../drivers/claude-catalog.policy.ts";
 import { createRelay, type Insertion } from "../../pipe/pipe-relay.service.ts";
 import type { PipeChild } from "../../pipe/pipe-run.types.ts";
 import { SYSTEM_TIMER } from "../../pipe/pipe-timer.service.ts";
-import { submitSocketAction } from "../../stream-v2/_stream-v2-input.ts";
-import { catalogBody } from "../../stream-v2/pipe-launch-profile.adapter.ts";
-import { nativeSession } from "../../stream-v2/pipe-native-session.service.ts";
-import { openPipeStreamV2 } from "../../stream-v2/pipe-stream-v2.service.ts";
+import { submitSocketAction } from "../../stream/_stream-input.ts";
+import { catalogBody } from "../../stream/pipe-launch-profile.adapter.ts";
+import { nativeSession } from "../../stream/pipe-native-session.service.ts";
+import { openPipeStreamV2 } from "../../stream/pipe-stream.service.ts";
 import { launchJournal } from "./pipe-action-ledger.adapter.ts";
 import { boundIdentity } from "./pipe-sources.adapter.ts";
 

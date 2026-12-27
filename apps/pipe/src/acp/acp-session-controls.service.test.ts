@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
+import { runAgyDesktop } from "../stream/pipe-agy-desktop.service.ts";
 import { loseAgy } from "./_acp-adopt-helpers.ts";
 import { scriptedAgy, startingInTurn, turnResults, userLine } from "./_acp-config-scene.ts";
 import {

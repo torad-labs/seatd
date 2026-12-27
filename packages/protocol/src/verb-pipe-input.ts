@@ -14,7 +14,7 @@ import { objectOf, requireString } from "./result-field-readers.ts";
 import type { VerbSpec } from "./verb-spec.ts";
 
 /**
- * `pipeInput` (32-pipe-seats.md): a pipe seat's launcher, which carries its caller's input to the program, asks for
+ * `pipeInput` (docs/architecture.md): a pipe seat's launcher, which carries its caller's input to the program, asks for
  * the next line the daemon has for the program to read, and says which line it wrote last. The daemon answers with a
  * line once one is there, or with none after a while, so the call is made again; it never answers twice with a line
  * the launcher said it wrote. Claude Desktop's sessions take a person's own turn this way, as one line between the

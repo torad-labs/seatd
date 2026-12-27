@@ -4,7 +4,7 @@ import { numberOrUndefined, stringOrUndefined } from "./result-field-readers.ts"
 
 /*
  * A seat's `launch` section, which `seatInfo` and `status` append after every field a client built before it reads
- * (19-contracts.md section 3.1): what the seat runs, in which folder, who asked for it, and since when. A seat whose
+ * (docs/agent-integration.md section 3.1): what the seat runs, in which folder, who asked for it, and since when. A seat whose
  * program draws nothing, such as a headless `claude --print`, can still be told apart by it. The argv is held to a
  * budget, since an argument can be a whole prompt: the arguments are kept whole while they fit, the one that does not
  * is cut, the rest are left out, and `isArgvCut` says so.
@@ -100,7 +100,7 @@ export function writeSeatLaunchSection(facts: SeatLaunchFacts | undefined): Json
 /**
  * The `launch` section of a reply: undefined from a daemon that predates it, for a seat it has no launch for, and for
  * a section this build cannot read, which is never taken for a malformed reply, as an appended field is read
- * (19-contracts.md section 3.3).
+ * (docs/agent-integration.md section 3.3).
  */
 export function readSeatLaunchSection(result: JsonObject): SeatLaunchSection | undefined {
   const section = result.launch;

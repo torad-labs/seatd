@@ -6,13 +6,13 @@ import {
   nextSegment,
   segmentAt,
 } from "@seatd/protocol/pipe-journal-segments";
-import { followsSequence } from "@seatd/protocol/pipe-stream-v2";
-import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
+import { followsSequence } from "@seatd/protocol/pipe-stream";
+import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
 import {
   applyFrameToSnapshot,
   emptySnapshotState,
   type SnapshotAccumulator,
-} from "../../stream-v2/pipe-snapshot.policy.ts";
+} from "../../stream/pipe-snapshot.policy.ts";
 import { createOwnedSync, openOwnedSync } from "./append-file.adapter.ts";
 import { framesOfFile, hasLineAfter } from "./pipe-journal-lines.adapter.ts";
 import { openPrivateReadSync } from "./private-record.adapter.ts";

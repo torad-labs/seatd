@@ -1,11 +1,11 @@
-import { SHUTDOWN_DEADLINE_MS } from "../apps/feature-daemon/src/features/daemon/daemon.types.ts";
+import { SHUTDOWN_DEADLINE_MS } from "../apps/daemon/src/features/daemon/daemon.types.ts";
 import { describeFailure } from "../packages/client/src/client-failure.ts";
 import { createSeatdClient, type SeatdClient } from "../packages/client/src/seatd-client.ts";
 import { SEATD_VARIABLE } from "../packages/protocol/src/seatd-variables.ts";
 import { TEMP_FOLDER } from "./environment.ts";
 import { runCommand } from "./systemd-acceptance/systemd-scope-rig.ts";
 
-const DAEMON = Bun.fileURLToPath(new URL("../apps/feature-daemon/src/main.ts", import.meta.url));
+const DAEMON = Bun.fileURLToPath(new URL("../apps/daemon/src/main.ts", import.meta.url));
 // A daemon that has not published its token this long after it started is not going to.
 const STARTUP_MS = 45_000;
 // The daemon ends itself within SHUTDOWN_DEADLINE_MS of a stop signal; the run waits that and this margin more.

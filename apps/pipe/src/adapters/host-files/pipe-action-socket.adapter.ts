@@ -4,7 +4,7 @@ import type { HeldPathLease, PathLease } from "@seatd/host/path-lease.port";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { AUTH_DEADLINE_MS, MAX_UNAUTHENTICATED_CONNECTIONS } from "@seatd/protocol/limits";
-import type { ActionReply } from "../../actions-v2/action-server.port.ts";
+import type { ActionReply } from "../../actions/action-server.port.ts";
 import { privateFolderRefusalSync } from "./private-record.adapter.ts";
 
 interface Peer {

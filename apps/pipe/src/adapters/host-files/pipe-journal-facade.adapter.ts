@@ -1,6 +1,6 @@
-import type { PipeStreamV2Body } from "@seatd/protocol/pipe-stream-v2.types";
-import { advanceConsumerWatermark, applyIdentityPatch } from "../../stream-v2/pipe-identity.policy.ts";
-import { canAdmitPipeInput, transitionPipeJournal } from "../../stream-v2/pipe-journal.machine.ts";
+import type { PipeStreamV2Body } from "@seatd/protocol/pipe-stream.types";
+import { advanceConsumerWatermark, applyIdentityPatch } from "../../stream/pipe-identity.policy.ts";
+import { canAdmitPipeInput, transitionPipeJournal } from "../../stream/pipe-journal.machine.ts";
 import type {
   PipeJournal,
   PipeJournalAppendResult,
@@ -8,15 +8,15 @@ import type {
   PipeJournalReadRequest,
   PipeJournalRecovery,
   PipeJournalSubscription,
-} from "../../stream-v2/pipe-journal.port.ts";
+} from "../../stream/pipe-journal.port.ts";
 import type {
   PipeConsumerWatermark,
   PipeIdentityMapping,
   PipeIdentityPatch,
   PipeJournalState,
   PipeStreamSnapshot,
-} from "../../stream-v2/pipe-journal.types.ts";
-import type { JournalBroker } from "../../stream-v2/pipe-journal-broker.memory.ts";
+} from "../../stream/pipe-journal.types.ts";
+import type { JournalBroker } from "../../stream/pipe-journal-broker.memory.ts";
 import {
   type JournalPaths,
   type RecordWriting,

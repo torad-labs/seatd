@@ -5,7 +5,7 @@ import { isPlainRecord, stringProperty } from "./pipe-child-seats.policy.ts";
  * argv and from Desktop's `set_permission_mode` after that, and changes it itself as well: entering or leaving plan
  * mode, or a permission answer that carries a mode. A replacement is started from the first launch's argv, so
  * without this it would start in the mode the session began in (or in the one-time bypass of its first launch,
- * 32-pipe-seats.md section 3) and silently undo a stricter mode the session is in since.
+ * docs/architecture.md section 3) and silently undo a stricter mode the session is in since.
  */
 
 const PERMISSION_MODE_FLAG = "--permission-mode";

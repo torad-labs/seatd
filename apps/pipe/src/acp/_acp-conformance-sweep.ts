@@ -1,5 +1,5 @@
 import { hostProcesses } from "../composition/platform.ts";
-import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
+import { runAgyDesktop } from "../stream/pipe-agy-desktop.service.ts";
 import { OWN_SERVER, requestBodyForSubtype } from "./_acp-conformance-helpers.ts";
 import {
   controlLine,

@@ -5,7 +5,7 @@ import { isPlainRecord } from "./pipe-child-seats.policy.ts";
 
 /*
  * The plan and host wiring of a pipe seat whose model can switch between plain Claude and a translator
- * (32-pipe-seats.md section 2.1), shared by the model-switch integration tests.
+ * (docs/architecture.md section 2.1), shared by the model-switch integration tests.
  */
 
 const TRANSLATOR = "/home/user/.local/bin/seatd-pipe";

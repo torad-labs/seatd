@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
+import { runAgyDesktop } from "../stream/pipe-agy-desktop.service.ts";
 import {
   controlLine,
   createLineStream,

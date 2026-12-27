@@ -2,7 +2,7 @@ import type { ProtocolDirection } from "@seatd/protocol/pipe-recording";
 
 /*
  * Pure protocol line framing and NDJSON record serialization for `seatd-pipe --record <dir>`
- * (32-pipe-seats.md). Tees raw stdin (`app->cli`) and stdout (`cli->app`) chunks into newline-delimited
+ * (docs/architecture.md). Tees raw stdin (`app->cli`) and stdout (`cli->app`) chunks into newline-delimited
  * JSON records carrying timestamp, direction, seat name, Desktop host session id, and CLI session id
  * without ever mutating or blocking the relayed byte streams.
  */

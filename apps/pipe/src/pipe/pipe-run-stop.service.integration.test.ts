@@ -12,7 +12,7 @@ import { type Script, type StandIn, standIn } from "./_pipe-stand-in.ts";
  */
 
 const STOPPED_LAUNCHER = Bun.fileURLToPath(
-  new URL("../stream-v2/_stopped-launcher.adapter.ts", import.meta.url),
+  new URL("../stream/_stopped-launcher.adapter.ts", import.meta.url),
 );
 const HARNESS_MAP = Bun.fileURLToPath(
   new URL("../../../../fixtures/splice-harness-map/desktop-harnesses.v1.json", import.meta.url),

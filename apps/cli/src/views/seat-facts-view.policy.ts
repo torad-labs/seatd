@@ -89,7 +89,7 @@ export function seatInfoBlock(result: SeatInfoResult, now?: number): Block {
     { label: "output log", value: [orNone(result.outputLog)] },
   ];
   if (result.hostSession !== undefined) {
-    // The Claude Desktop session that started a pipe seat, whose id reaches it as its name does (32-pipe-seats.md).
+    // The Claude Desktop session that started a pipe seat, whose id reaches it as its name does (docs/architecture.md).
     fields.push({ label: "desktop", value: [result.hostSession] });
   }
   fields.push(...classificationFields(result));

@@ -31,7 +31,7 @@ export interface OkResponseFrame {
 
 /**
  * A refusal. Both fields are always present (`server/SocketServer.kt:445-448`). A client reads a code it does
- * not know as `"unknown"`, with the reason untouched, so a newer daemon may add a code (19-contracts.md section 3.3).
+ * not know as `"unknown"`, with the reason untouched, so a newer daemon may add a code (docs/agent-integration.md section 3.3).
  * A refusal of a seat that has ended may carry, beside its reason, optional fields that say how (`SeatEnd`).
  */
 export interface ErrorResponseFrame {

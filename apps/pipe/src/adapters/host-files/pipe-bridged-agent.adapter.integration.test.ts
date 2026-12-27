@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { PipeAction } from "@seatd/protocol/pipe-actions.types";
-import { fingerprint } from "../../actions-v2/action-fingerprint.service.ts";
+import { fingerprint } from "../../actions/action-fingerprint.service.ts";
 import {
   brief,
   framesOf,

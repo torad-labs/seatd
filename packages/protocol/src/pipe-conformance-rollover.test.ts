@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { verifyInterfaceConformance } from "./pipe-conformance.ts";
 import type { AdapterFact, Fields } from "./pipe-interfaces.types.ts";
 
-import { encodePipeStreamV2Frame, parsePipeStreamV2Line } from "./pipe-stream-v2.ts";
-import { adapterFactFromFrame, factBodyFromAdapterFact } from "./pipe-stream-v2-facts.ts";
+import { encodePipeStreamV2Frame, parsePipeStreamV2Line } from "./pipe-stream.ts";
+import { adapterFactFromFrame, factBodyFromAdapterFact } from "./pipe-stream-facts.ts";
 
 type EventOf = (id: string, name: string, payload: Fields, ...parents: string[]) => AdapterFact;
 function generationOf(generation: number): EventOf {

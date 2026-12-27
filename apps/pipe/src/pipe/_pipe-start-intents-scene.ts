@@ -6,7 +6,7 @@ import { createMemoryStartRecords } from "./pipe-start-records.memory.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
 
 /*
- * What the tests of the start records share (32-pipe-seats.md section 2.1): a writer over in-memory records that
+ * What the tests of the start records share (docs/architecture.md section 2.1): a writer over in-memory records that
  * says the errors it is given, and an intent as a call would leave it.
  */
 

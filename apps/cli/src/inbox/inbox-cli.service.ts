@@ -5,7 +5,7 @@ import {
   runInboxAction,
   sendInboxTurn,
 } from "@seatd/client/inbox";
-import { placeRoot } from "@seatd/client/root-finder";
+import { resolveRuntimeRoot } from "@seatd/client/root-finder";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { CliEnvironment, Output } from "../cli/cli-environment.types.ts";
 import { EXIT_CODE, rootFailureOf } from "../cli/exit-codes.policy.ts";
@@ -234,7 +234,7 @@ async function executeControl(input: InboxControlInput): Promise<number> {
 async function runParsedInbox(command: InboxCommand, environment: CliEnvironment): Promise<number> {
   const looks = looksFor(environment, command);
   const output = styledOutput(terminalSafeOutput(environment.output), looks);
-  const placed = await placeRoot({ rootFlag: command.root, env: environment.env });
+  const placed = await resolveRuntimeRoot({ rootFlag: command.root, env: environment.env });
   if (!placed.ok) {
     return reportInboxError({ command, failure: rootFailureOf(placed.error), output, look: looks.err });
   }

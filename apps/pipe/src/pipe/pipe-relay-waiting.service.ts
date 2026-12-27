@@ -2,7 +2,7 @@ import type { Admitter, Insertion, RelayOptions, RelaySink } from "./pipe-relay.
 import { describeError, joined, lineTextOf } from "./pipe-relay-framing.policy.ts";
 
 /*
- * The lines `pipe-relay.service.ts` holds for the program apart from its caller's stream (32-pipe-seats.md): seatd's,
+ * The lines `pipe-relay.service.ts` holds for the program apart from its caller's stream (docs/architecture.md): seatd's,
  * put in at line boundaries in the order they came, and the caller's lines that must wait for something first, such
  * as those behind a clear not yet run, which go back in line, in the order they came, once it is over, unless a line
  * after them answered them first (a Stop for messages held while a model switch waits for its answer). The relay's

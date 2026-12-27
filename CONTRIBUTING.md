@@ -19,21 +19,23 @@ Layout at a glance:
 
 ```
 apps/
-  feature-daemon/    the daemon: the seat socket, lifecycle and supervision
+  daemon/            seatd-daemon: the seat socket, lifecycle and supervision
   cli/               seat, seatd, seatd-attach and seatd-send
-  pipe/              seatd-pipe: program streams, adapters and managed actions
-  workflows/         workflow client, coordinator, journals and execution
-  terminal-holder/   keeps seats' terminals alive across daemon restarts
-  web/               the optional browser gateway and frontend
+  pipe/              seatd-pipe: program streams, drivers, translators and actions
+  programs/          program host, CLI client, journals and confined execution
+  holder/            seatd-holder: keeps PTYs alive across daemon restarts
+  web/               seatd-web: the optional browser gateway and frontend
 packages/
   protocol/          wire protocol 1: framing, frames, verbs, error codes
-  client/            the TypeScript client of wire protocol 1
+  client/            the TypeScript client for seats and programs
   screen-engine/     rio-vt behind a C ABI, loaded through bun:ffi
-  host/              host platform contracts (Linux and macOS)
+  host/              host platform contracts and OS confinement (Linux and macOS)
   holder-protocol/   the daemon-to-holder protocol
-  pipe-adapter/      the types, runner and build of a TypeScript pipe adapter
+  pipe-adapter/      the types, runner and build of a TypeScript pipe driver
   pipe-plan/         the pure pipe model-switch plan
-  workflow/          the workflow SDK, its compiler and the plan verifier
+  program/           the program authoring SDK, compiler and plan verifier
+  gym/               evaluation exercises, multi-turn episodes and trial manifests
+  signals/           read-only post-commit tap subscribers, credit and export leases
 scripts/             the check, the builds, the parity corpus, the hooks
 fixtures/            the frozen tmux parity screens and screen recordings
 ```

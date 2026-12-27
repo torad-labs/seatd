@@ -40,7 +40,7 @@ type PrivateCoordinator = {
 
 export async function withPrivateCoordinator(source: string, use: (ctx: PrivateCoordinator) => Promise<void>) {
   const load = (path: string) => import(join(source, path));
-  const { bootPlainDaemon, plainPlace, removePlace } = await load("apps/feature-daemon/e2e/_plain-daemon.ts");
+  const { bootPlainDaemon, plainPlace, removePlace } = await load("apps/daemon/e2e/_plain-daemon.ts");
   const place = await plainPlace("private");
   try {
     const daemon = await bootPlainDaemon(place);

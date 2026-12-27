@@ -18,10 +18,10 @@ import { runOnConnection } from "./connected-run.service.ts";
 import { helpForUsageLine, printHelp } from "./help-run.service.ts";
 import { legacyTmuxCommand } from "./legacy-tmux.adapter.ts";
 import { programArguments } from "./program-arguments.policy.ts";
+import { executableAt, runProgramCli } from "./program-cli.adapter.ts";
 import { runRemoteIfRequested } from "./remote-ssh.adapter.ts";
 import type { ReportContext } from "./report.service.ts";
 import { reportUsage } from "./usage-report.service.ts";
-import { executableAt, runWorkflowCli } from "./workflow-cli.adapter.ts";
 
 /** What the command acts on, as its line named it: the seat, the group or the message, when it names one. */
 function subjectOf(command: ParsedCommand): string | undefined {
@@ -96,7 +96,7 @@ async function runParsed(input: {
 
 /** The command families read their own lines; undefined when the line names none of them. */
 async function runFamily(argv: readonly string[], environment: CliEnvironment): Promise<number | undefined> {
-  const workflow = await runWorkflowCli(argv, environment);
+  const workflow = await runProgramCli(argv, environment);
   if (workflow !== undefined) {
     return workflow;
   }

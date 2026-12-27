@@ -28,7 +28,7 @@ export function isErrorCode(value: unknown): value is ErrorCode {
  * The refusal reasons a client acts on, since their codes are shared with refusals that mean something else.
  * `quiesced` is every verb a quiesced daemon refuses (`server/Dispatch.kt:60`), and `invalidToken` a token no
  * running daemon has issued (`server/SocketServer.kt:1518`), which a stale host token is while the next daemon
- * starts. Both pass once the next daemon serves, so a stop waits them out (15-fleet-commands.md section 7).
+ * starts. Both pass once the next daemon serves, so a stop waits them out (docs/cli-reference.md section 7).
  * `spawnAdmissionClosed` is a launch a stopping daemon refuses, which passes the same way. `idleTimeout` is what the
  * daemon says before it closes a connection nothing came over for too long; a verb sent just then hears it as its
  * answer, was never run, and may be asked again on a new connection. `seatKilled` is in the reason a pipe seat's

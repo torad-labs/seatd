@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { closeSync, existsSync, mkdtempSync, openSync, realpathSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
-import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
+import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import { PEER_PATH } from "../../adapters-v2/_stdio-peer.adapter.ts";
+import { PEER_PATH } from "../../drivers/_stdio-peer.adapter.ts";
 import { openPipeJournalReader } from "./pipe-journal-reader.adapter.ts";
 
 const ENTRY = Bun.fileURLToPath(new URL("../../main.ts", import.meta.url));

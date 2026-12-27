@@ -1,5 +1,5 @@
+import { compareKey } from "./field-schema.policy.ts";
 import type { Capability, ClusterSpec, Contract, ProgramPlan } from "./program-data.types.ts";
-import { compareKey } from "./schema-v2.policy.ts";
 
 const maximumActions = 64;
 const defaultTimeoutMs = 60_000;

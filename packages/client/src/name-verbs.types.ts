@@ -2,7 +2,7 @@ import type { Result } from "@seatd/protocol/protocol-result";
 import type { SeatRenameResult } from "@seatd/protocol/verb-seat-rename";
 import type { ClientFailure } from "./client-failure.ts";
 
-/** `seatRename`, behind `seat-rename` (33-session-names.md section 5). */
+/** `seatRename`, behind `seat-rename` (docs/architecture.md section 5). */
 export interface NameClientVerbs {
   /**
    * Calls the seat `seat`, by any name it answers to, `to` from now on. A running seat keeps answering to the name

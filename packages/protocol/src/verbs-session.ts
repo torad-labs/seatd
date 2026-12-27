@@ -9,7 +9,7 @@ import type { VerbSpec } from "./verb-spec.ts";
  *  the verb maps can key on it without a snake_case member name. */
 export const ATTACH_TOKEN_MINT = "attach_token_mint" as const;
 
-/** The token `identify` asks about (17-evaluation-layer.md section 3). */
+/** The token `identify` asks about (docs/architecture.md section 3). */
 export interface IdentifyArguments {
   readonly token: string;
 }

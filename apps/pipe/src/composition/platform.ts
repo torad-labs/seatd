@@ -34,7 +34,7 @@ function membershipOn(platform: HostPlatform): ContainmentMembership {
 }
 
 /**
- * The Linux no-new-privileges escape for this launch (37-splice-bundled-seatd.md section 6.2): the platform is
+ * The Linux no-new-privileges escape for this launch (CONTRIBUTING.md section 6.2): the platform is
  * read here, once, and handed on as a fact with the host's signal exits, so the escape exists on Linux alone and
  * the darwin path never reads `/proc` or looks for a user bus. Where the platform is neither seatd runs on,
  * Linux's numbers stand in, as in `pipeHost`, and the escape never uses them.

@@ -19,7 +19,7 @@ import { controlFieldsFor, launchControlCommand } from "./pipe-turns-control.ser
 import { hearNewsOn } from "./pipe-turns-news.service.ts";
 
 /*
- * A relayed pipe seat's lines from seatd (32-pipe-seats.md): while the program runs, the launcher asks seatd for the
+ * A relayed pipe seat's lines from seatd (docs/architecture.md): while the program runs, the launcher asks seatd for the
  * next line, puts it in between its caller's lines, and says it wrote it on its next ask; a line that cannot go now is
  * handed back on the next ask with why, and the launcher goes on asking. A connection that ends, as at a restart of
  * seatd, is made again, and any pending written/unwritten ack is carried over so seatd hears of it. Permanent refusals

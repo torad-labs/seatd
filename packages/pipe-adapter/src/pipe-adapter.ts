@@ -2,7 +2,7 @@ import { AdapterPeer } from "./adapter-peer.service.ts";
 import type { AdapterDefinition } from "./pipe-adapter.types.ts";
 
 /*
- * What a TypeScript adapter is written with (docs/pipe-adapters-v2.md): its catalog, a reader for each run of the
+ * What a TypeScript adapter is written with (docs/pipe-drivers.md): its catalog, a reader for each run of the
  * program, and `runAdapter`, which speaks to `seatd-pipe` over standard input and output until it hangs up. What is
  * written to standard output is the protocol's alone, so an adapter says anything else on standard error.
  */

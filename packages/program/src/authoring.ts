@@ -2,9 +2,9 @@ import { type Action, type Binding, type EventRef, eventName, type Port } from "
 import type { Capability, ClusterSpec, MonitorStateSpec, SpecMonitor } from "./capabilities.types.ts";
 import { agreement, declarations, dictionary, union } from "./declarations.policy.ts";
 import type { Expr, Fields } from "./expr.policy.ts";
+import { compareKey, type Shape } from "./field-schema.policy.ts";
 import type { Effect, Source } from "./program-data.types.ts";
 import type { Controller, ControllerIntent, Exit, Reducer } from "./program-intents.types.ts";
-import { compareKey, type Shape } from "./schema-v2.policy.ts";
 
 interface Signature<T> {
   readonly id?: string;

@@ -3,7 +3,7 @@ import { TRANSLATOR } from "./_pipe-switch-scene.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
 
 /*
- * What the `start_session` model tests share (32-pipe-seats.md section 2.1): two Desktop sessions, the one that asks
+ * What the `start_session` model tests share (docs/architecture.md section 2.1): two Desktop sessions, the one that asks
  * and the one it starts, the launch Desktop gives each, the picker's list, and an intent as the asking session's
  * launcher leaves it.
  */

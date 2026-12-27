@@ -1,8 +1,6 @@
 import { expect, test } from "bun:test";
-import { parseConfiguredProfiles } from "../../../feature-daemon/src/features/harnesses/configured-profile.policy.ts";
-import shipped from "../../../feature-daemon/src/features/harnesses/default-profiles.json" with {
-  type: "json",
-};
+import { parseConfiguredProfiles } from "../../../daemon/src/features/harnesses/configured-profile.policy.ts";
+import shipped from "../../../daemon/src/features/harnesses/default-profiles.json" with { type: "json" };
 import { readAgentChecks } from "../../../pipe/src/check/check-data.policy.ts";
 import type { AgentCheck } from "../../../pipe/src/check/check-data.types.ts";
 import builtIn from "../../../pipe/src/check/check-defaults.json" with { type: "json" };

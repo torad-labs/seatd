@@ -1,4 +1,6 @@
-# Signals
+# `@seatd/signals` — Tap observation, causal model credit & training exports
+
+`@seatd/signals` projects authorized program tap streams into a separate `SqliteSignalStore`, computing signed (`+1` / `-1`) labels, checkpoint-authenticated causal model credit (`isolated@1`, `shared@1`, `weighted@1`, `transfer@1`), token/behavior-aligned publications (`store.exports`) and idempotent optimizer schedules (`store.consumption`).
 
 Use a profile in a trusted deployment, not in the program being observed.
 The tap owner controls field access and authenticates evidence. The external

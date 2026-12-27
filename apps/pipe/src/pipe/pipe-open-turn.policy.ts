@@ -3,7 +3,7 @@ import { topLevelStringOf } from "./pipe-json-field.policy.ts";
 import type { InputKey, SeatFrame, SeatLine } from "./pipe-open-turn.types.ts";
 
 /*
- * What one stream-json line says about what a pipe seat's program has open with Desktop (32-pipe-seats.md section
+ * What one stream-json line says about what a pipe seat's program has open with Desktop (docs/architecture.md section
  * 2.1): a line of a turn (a user message it runs, its echo, a stream event or an assistant message), the `result` that
  * ends a turn, or a control request or answer with its id. A program replaced under the seat answers none of what it
  * left open, so the launcher keeps this ledger of it. A subagent's line (one with a `parent_tool_use_id`) is part of

@@ -16,7 +16,7 @@
     "./authority": "./src/authority.policy.ts",
     "./monitor": "./src/monitor-runtime.policy.ts",
     "./schema": "./src/schema.policy.ts",
-    "./schema-v2": "./src/schema-v2.policy.ts",
+    "./field-schema": "./src/field-schema.policy.ts",
     "./schema-match": "./src/schema-match.policy.ts",
     "./expr": "./src/expr.policy.ts",
     "./expr-eval": "./src/expr-eval.policy.ts",

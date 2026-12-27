@@ -10,8 +10,8 @@ import {
   createLaunchWitnessDirSync,
 } from "../adapters/host-files/launch-witness-folder.adapter.ts";
 import { ownSurvivingSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
-import { ASKED_MARK, hooksFileOf } from "../adapters-v2/agy/agy-hooks-file.policy.ts";
 import { hostBootId, hostPidDomain } from "../composition/platform.ts";
+import { ASKED_MARK, hooksFileOf } from "../drivers/agy/agy-hooks-file.policy.ts";
 import { ACP_LAUNCH_HOOK_FLAG, ACP_LAUNCH_START_FLAG } from "../pipe/pipe-model-launch.policy.ts";
 import { writeStdoutWithBackpressure } from "../pipe/pipe-output-writer.adapter.ts";
 import { type FolderOrigin, generationOf } from "./acp-carried-records.policy.ts";

@@ -1,4 +1,4 @@
-import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
+import { runAgyDesktop } from "../stream/pipe-agy-desktop.service.ts";
 import { createLineStream, createSessionHarness } from "./_acp-fake.ts";
 import { agysIn, type FakeAgy, messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
 import { createFakeAgy } from "./_acp-fake-connection.ts";

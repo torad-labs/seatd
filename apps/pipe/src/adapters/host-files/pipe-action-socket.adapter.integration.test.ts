@@ -7,14 +7,10 @@ import type { PathLease } from "@seatd/host/path-lease.port";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { ActionReceipt, PipeAction } from "@seatd/protocol/pipe-actions.types";
-import { answer, message, permission, registration, request } from "../../actions-v2/_actions.ts";
-import type { ActionDriver } from "../../actions-v2/action-server.port.ts";
-import { connectManagedActions } from "../../actions-v2/managed-actions.service.ts";
-import {
-  type LaunchRequest,
-  managedLaunch,
-  type Supervisor,
-} from "../../actions-v2/managed-launch.service.ts";
+import { answer, message, permission, registration, request } from "../../actions/_actions.ts";
+import type { ActionDriver } from "../../actions/action-server.port.ts";
+import { connectManagedActions } from "../../actions/managed-actions.service.ts";
+import { type LaunchRequest, managedLaunch, type Supervisor } from "../../actions/managed-launch.service.ts";
 import { launchJournal } from "./pipe-action-ledger.adapter.ts";
 
 function folderLease(): PathLease {
@@ -249,9 +245,9 @@ test("the single socket writer survives a competing open and rollover fences lat
 // Bind a real holder, then exit synchronously at durable admission. The
 // original connection cannot get a reply and the socket name remains.
 const DROP = `
-import {connectManagedActions} from "./actions-v2/managed-actions.service.ts";
+import {connectManagedActions} from "./actions/managed-actions.service.ts";
 import {hostFolderLease} from "./composition/platform.ts";
-import {message} from "./actions-v2/_actions.ts";
+import {message} from "./actions/_actions.ts";
 import {encodeFrame} from "@seatd/protocol/frame-codec";
 const session=connectManagedActions(process.argv[1],{
  lease:hostFolderLease(),

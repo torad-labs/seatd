@@ -10,7 +10,7 @@ import type {
 import { isFields } from "./pipe-profile-fields.policy.ts";
 
 /*
- * Splice's `desktop-harnesses.json` as seatd reads it (16-provider-profiles.md, "Desktop model switches from Splice's
+ * Splice's `desktop-harnesses.json` as seatd reads it (docs/harness-profiles.md, "Desktop model switches from Splice's
  * harness map"): its `version`, 1 as a number or the string "1", and its `families` rows, each a `family`, a
  * `harness` and whether it is `enabled`. The file is Splice's and grows, so every other key, at either level, is
  * passed over without a word. A file of any other version, or whose `families` is no list, is not used at all.
@@ -82,7 +82,7 @@ function readDesktopHarnessMap(text: string): Exclude<DesktopHarnessMapRead, { r
 }
 
 /*
- * A program's model switches as its three sources give them (16-provider-profiles.md, "Desktop model switches from
+ * A program's model switches as its three sources give them (docs/harness-profiles.md, "Desktop model switches from
  * Splice's harness map"): per prefix, Splice's map over seatd's defaults, and the profiles file's own
  * `pipeModelSwitches` over both. With no map seatd can use, the switches are the profile's, exactly as before the map.
  */

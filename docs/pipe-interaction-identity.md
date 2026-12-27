@@ -1,8 +1,8 @@
 # Interaction identity on the agy bridge
 
-[Pipes and programs](pipes-and-workflows.md): the `agy` bridge (`seatd-pipe --agy`, Claude
+[Pipes and programs](pipes-and-programs.md): the `agy` bridge (`seatd-pipe --agy`, Claude
 Desktop to `agy`'s own pipe) tells, as it runs, which input entered which turn, on which `agy` connection, which permission
-was asked in it, how it ended and what its reply was. The `agy` [adapter](pipe-adapters-v2.md#running-a-driver)
+was asked in it, how it ended and what its reply was. The `agy` [adapter](pipe-drivers.md#running-a-driver)
 reads these records in the session process for Desktop, or over `--agy-wire=record` for a separate consumer.
 The Desktop translator uses `inputShown` for echo order and `messageBoundary` for the transcript's message
 id and last line UUID. Neither record is evidence of entry or permission.

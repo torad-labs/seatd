@@ -16,7 +16,7 @@ const CAPABILITY_PLACE = 36;
 /**
  * The verbs whose target names a declaration, or a seat to make from one. A seat renamed while it runs answers to its
  * new name through them only while its process runs; once it ended, its declaration is under the new name, and the
- * verb takes the name as it is (33-session-names.md section 5).
+ * verb takes the name as it is (docs/architecture.md section 5).
  */
 const DECLARED_TARGET_VERBS: ReadonlySet<string> = new Set([
   "declare",
@@ -36,7 +36,7 @@ const PIPE_SEAT_RENAME_CAPABILITY = "pipe-seat-rename";
 
 /**
  * `seatRename`, a running seat called by a new name while its process runs, as `tmux rename-window` renames a window
- * (33-session-names.md section 5). The seat is named by any name it answers to; a declared seat that is not running
+ * (docs/architecture.md section 5). The seat is named by any name it answers to; a declared seat that is not running
  * is renamed in its declaration.
  */
 interface SeatRenameArguments {
@@ -50,7 +50,7 @@ interface SeatRenameResult {
   readonly from: string;
   /** The name the seat's process carries in `SEATD_SEAT`, which reaches the seat for the process's life. */
   readonly launchedAs: string;
-  /** Whether the seat's harness session was given the new name too (33-session-names.md section 3). */
+  /** Whether the seat's harness session was given the new name too (docs/architecture.md section 3). */
   readonly isSessionNamed: boolean;
 }
 

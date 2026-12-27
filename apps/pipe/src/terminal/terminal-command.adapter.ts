@@ -1,5 +1,5 @@
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import { framed, Lines, recordOf } from "../adapters-v2/pipe-lines.policy.ts";
+import { framed, Lines, recordOf } from "../drivers/pipe-lines.policy.ts";
 import { SYSTEM_TIMER } from "../pipe/pipe-timer.service.ts";
 import { TerminalBridge } from "./terminal-bridge.service.ts";
 import type { TerminalEvent, TerminalInput } from "./terminal-bridge.types.ts";

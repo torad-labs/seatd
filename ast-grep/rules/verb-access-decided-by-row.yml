@@ -27,7 +27,7 @@ note: >-
   In the files that decide who may call a verb, a verb's name is only looked up in the table (`isVerbName`,
   `verbSpecOf`), passed on in a request or to a helper, or written into a reason.
 files:
-  - "apps/feature-daemon/src/features/access/**/*.ts"
+  - "apps/daemon/src/features/access/**/*.ts"
   - "apps/web/src/server/watch-access.policy.ts"
 ignores: ["**/*.test.ts"]
 utils:
