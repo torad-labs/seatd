@@ -68,7 +68,20 @@ test("the folder brief includes Desktop's whole prompt and instructions but defe
 
   expect(brief).toContain(SESSION_INSTRUCTIONS);
   expect(brief).toContain(START_DESCRIPTION);
-  expect(brief).toContain(JSON.stringify(START_SCHEMA));
+  const encoded = brief.split("\x60\x60\x60json\n")[1]?.split("\n\x60\x60\x60")[0] ?? "null";
+  expect(JSON.parse(encoded)).toEqual(START_SCHEMA);
+  const servers = input()
+    .servers.toReversed()
+    .map((server) => ({
+      ...server,
+      tools: server.tools?.toReversed().map((tool) => {
+        if (tool.name !== "start_session") {
+          return tool;
+        }
+        return { ...tool, inputSchema: Object.fromEntries(Object.entries(START_SCHEMA).reverse()) };
+      }),
+    }));
+  expect(sessionBriefOf(input({ servers }))).toBe(brief);
   expect(brief).toContain(
     "`ccd_session` tool `start_session` (Claude Desktop's `mcp__ccd_session__start_session`)",
   );
@@ -135,6 +148,10 @@ test("Desktop's systemPrompt and appendSystemPrompt are both taken as sent, in t
       appendSystemPrompt: ["First note.", "  ", "Second."],
     }),
   ).toBe("Replacement prompt.  \n\nFirst note.\n\nSecond.");
+  const header = "x-anthropic-billing-header: cc_version=2.1.284.abc; cc_entrypoint=sdk-cli;";
+  expect(desktopPromptOf({ systemPrompt: [header, "Keep this."] })).toBe("Keep this.");
+  expect(desktopPromptOf({ systemPrompt: `${header}\nKeep this.` })).toBe("Keep this.");
+  expect(desktopPromptOf({ systemPrompt: `Example ${header}` })).toBe(`Example ${header}`);
   expect(desktopPromptOf({ appendSystemPrompt: "  " })).toBeUndefined();
   expect(desktopPromptOf({ systemPrompt: { type: "preset", preset: "claude_code" } })).toBeUndefined();
 });

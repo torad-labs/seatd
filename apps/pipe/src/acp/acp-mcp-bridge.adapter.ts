@@ -274,6 +274,7 @@ function startSdkMcpBridge(bridge: SdkBridgeOptions): Promise<SdkBridgeHandle> {
     },
     retainExternalHttp: state.external.retain,
     readExternalResource: state.external.readResource,
+    externalDescriptionOf: state.external.descriptionOf,
     listedExternalToolsOf: state.external.listedToolsOf,
     initializedExternalOf: state.external.initializedOf,
     close: (): void => {

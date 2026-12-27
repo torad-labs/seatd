@@ -4,7 +4,7 @@ import { describeError } from "./acp-error.policy.ts";
 import { STOP_SETTLE_MS } from "./acp-session-stop.policy.ts";
 import { launchOf } from "./acp-task-launch.service.ts";
 import { isOwnRow, lifecycleOfName, logLifecycle, siblingRowOf } from "./acp-task-lifecycle.service.ts";
-import type { TurnEnding } from "./acp-task-lifecycle.types.ts";
+import type { TaskLifecycle, TurnEnding } from "./acp-task-lifecycle.types.ts";
 import { keepUnfinishedCommand } from "./acp-task-release.service.ts";
 import { endCallReportedLate, keepUnreportedEnd, owedUsesOf } from "./acp-task-unreported.service.ts";
 import { sleepOnTimer, timerOf } from "./acp-timer.service.ts";
@@ -187,6 +187,19 @@ function usesShownOf(state: DrawerState, callId: string): number {
   ).length;
 }
 
+/** A later launch can reuse the raw id without a second row reaching Desktop. An unqualified
+ * terminal word then cannot identify the background command. Its named report and Stop still work. */
+function isOtherLaunchPossible(state: DrawerState, record: TaskLifecycle): boolean {
+  if (!record.isTurnOver || record.owner !== "launch" || record.alias === undefined) {
+    return false;
+  }
+  const binding = state.deps.launchBindings?.callBindingOf?.(record.callId);
+  if (binding === "ambiguous" || binding === "unreadable") {
+    return true;
+  }
+  return binding !== undefined && record.launch !== undefined && binding.token !== record.launch;
+}
+
 /**
  * `agy`'s word on a call whose row has already ended: the command's own outcome, and its end, whatever its status.
  * Where a row of the call's invocation ended here with its outcome unreported, as an interrupted command's does, it
@@ -223,6 +236,9 @@ function endCallLate(
     endCallReportedLate(state, owing, end);
   }
   if ((owing !== undefined && owing !== record) || usesShownOf(state, record.callId) > 1) {
+    return;
+  }
+  if (isOtherLaunchPossible(state, record)) {
     return;
   }
   const task = record.alias;

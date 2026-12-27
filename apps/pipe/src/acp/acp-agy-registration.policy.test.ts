@@ -36,10 +36,10 @@ test("the config preserves HTTP headers and commands under Desktop's callable se
     ]),
   });
   expect(Object.keys(recordField(config, "mcpServers") ?? {})).toEqual([
+    "Claude_Browser",
+    "ast-grep",
     "ccd_session",
     "open",
-    "ast-grep",
-    "Claude_Browser",
     "plugin_figma_figma",
   ]);
 });

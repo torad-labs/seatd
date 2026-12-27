@@ -1,5 +1,5 @@
-import type { JsonRecord, RemoteMcpServer, SdkBridgeOptions } from "./acp.types.ts";
-import { catalogOf } from "./acp-external-mcp-catalog.adapter.ts";
+import type { JsonRecord, RemoteMcpServer, SdkBridgeOptions, SdkMcpManifest } from "./acp.types.ts";
+import { catalogOf, ExternalSessions } from "./acp-external-mcp-catalog.adapter.ts";
 import {
   type ExternalSession,
   errorFor,
@@ -128,8 +128,6 @@ interface ExternalRoute {
   readonly target: RemoteMcpServer;
 }
 
-type ExternalSessions = Map<RemoteMcpServer, ExternalSession>;
-
 async function existingResponse(
   session: ExternalSession,
   request: Request,
@@ -155,17 +153,15 @@ async function serveExisting(
   rpc: JsonRecord | undefined,
   sessions: ExternalSessions,
 ): Promise<Response> {
-  const { request, target } = route;
+  const { request } = route;
   const isDelete = request.method === "DELETE";
   let { signal } = request;
   if (!isDelete) {
     signal = AbortSignal.any([signal, session.controller.signal]);
   }
   const response = await existingResponse(session, request, { rpc, signal });
-  if ((response.status === HTTP_NOT_FOUND || (isDelete && response.ok)) && sessions.get(target) === session) {
-    sessions.delete(target);
-    session.controller.abort();
-  }
+  const method = stringField(rpc, "method") ?? request.method;
+  sessions.observe(session, method, response);
   return response;
 }
 
@@ -193,7 +189,9 @@ async function serveExternal(
     sessions.set(target, session);
     const signal = AbortSignal.any([request.signal, session.controller.signal]);
     try {
-      return await initializeExternal(session, rpc, signal);
+      const response = await initializeExternal(session, rpc, signal);
+      sessions.observe(session, method, response);
+      return response;
     } finally {
       if (!session.isReady) {
         if (sessions.get(target) === session) {
@@ -215,13 +213,15 @@ function createExternalMcpProxy(
 ): {
   serve(route: ExternalRoute): Promise<Response>;
   readResource(target: RemoteMcpServer, rpc: JsonRecord): Promise<JsonRecord | undefined>;
+  descriptionOf(target: RemoteMcpServer): SdkMcpManifest | undefined;
   listedToolsOf(target: RemoteMcpServer): JsonRecord | undefined;
   /** What the server's `initialize` answered on this route, its `instructions` among it. */
   initializedOf(target: RemoteMcpServer): JsonRecord | undefined;
   clear(): void;
   retain(targets: ReadonlySet<RemoteMcpServer>): void;
 } {
-  const sessions: ExternalSessions = new Map();
+  const sessions = new ExternalSessions();
+  const { descriptions } = sessions;
   return {
     readResource: async (target: RemoteMcpServer, rpc: JsonRecord): Promise<JsonRecord | undefined> => {
       const session = sessions.get(target);
@@ -231,6 +231,7 @@ function createExternalMcpProxy(
       const signal = AbortSignal.any([session.controller.signal, AbortSignal.timeout(PAGE_TIMEOUT_MS)]);
       try {
         const response = await sendUpstream(session, "POST", signal, { rpc });
+        sessions.observe(session, "resources/read", response);
         if (!response.ok) {
           await response.body?.cancel();
           return undefined;
@@ -241,6 +242,7 @@ function createExternalMcpProxy(
         return undefined;
       }
     },
+    descriptionOf: (target: RemoteMcpServer) => descriptions.get(target),
     listedToolsOf: (target: RemoteMcpServer) => sessions.get(target)?.listedTools,
     initializedOf: (target: RemoteMcpServer) => sessions.get(target)?.initializeResult,
     serve: async (route: ExternalRoute): Promise<Response> => {
@@ -266,6 +268,11 @@ function createExternalMcpProxy(
       }
     },
     retain: (targets: ReadonlySet<RemoteMcpServer>): void => {
+      for (const target of descriptions.keys()) {
+        if (!targets.has(target)) {
+          descriptions.delete(target);
+        }
+      }
       for (const [target, session] of sessions) {
         if (!targets.has(target)) {
           sessions.delete(target);
@@ -277,6 +284,7 @@ function createExternalMcpProxy(
       for (const session of sessions.values()) {
         closeSession(session, log);
       }
+      descriptions.clear();
       sessions.clear();
     },
   };

@@ -1,4 +1,4 @@
-import type { JsonRecord, JsonValue } from "./acp.types.ts";
+import type { JsonRecord, JsonValue, RemoteMcpServer, SdkMcpManifest } from "./acp.types.ts";
 import { type ExternalSession, sendUpstream } from "./acp-external-mcp-http.adapter.ts";
 import { readMcpRpc } from "./acp-external-mcp-response.adapter.ts";
 import { arrayField, recordField, stringField } from "./acp-json.policy.ts";
@@ -24,7 +24,7 @@ async function collectPage(
     return response;
   }
   const result = recordField(await readMcpRpc(response, rpc.id), "result");
-  if (result === undefined) {
+  if (!Array.isArray(result?.tools)) {
     throw new Error("MCP upstream did not list its tools");
   }
   for (const tool of arrayField(result, "tools")) {
@@ -49,4 +49,37 @@ function catalogOf(session: ExternalSession, signal: AbortSignal): Promise<JsonR
   return collectPage(session, signal, { bytes: 0, tools: [], seenCursors: new Set() });
 }
 
-export { catalogOf };
+const HTTP_UNAUTHORIZED = 401;
+const HTTP_FORBIDDEN = 403;
+const HTTP_NOT_FOUND = 404;
+
+/** Only a live session authorizes calls and resources. Its complete description can survive expiry
+ * on the same route. A denied handshake, an explicit close or a changed route removes that description. */
+class ExternalSessions extends Map<RemoteMcpServer, ExternalSession> {
+  readonly descriptions = new Map<RemoteMcpServer, SdkMcpManifest>();
+
+  observe(session: ExternalSession, method: string, response: Response): void {
+    const { target } = session;
+    if (this.get(target) !== session) {
+      return;
+    }
+    const denied = response.status === HTTP_UNAUTHORIZED || response.status === HTTP_FORBIDDEN;
+    const removed = method === "DELETE" && response.ok;
+    if (denied || removed) {
+      this.descriptions.delete(target);
+    }
+    if (denied || removed || response.status === HTTP_NOT_FOUND) {
+      this.delete(target);
+      session.controller.abort();
+      return;
+    }
+    if (session.isReady && response.ok && (method === "initialize" || method === "tools/list")) {
+      this.descriptions.set(target, {
+        initializeResult: session.initializeResult,
+        toolsListResult: session.tools,
+      });
+    }
+  }
+}
+
+export { catalogOf, ExternalSessions };
