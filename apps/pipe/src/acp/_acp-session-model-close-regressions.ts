@@ -131,6 +131,7 @@ const CLOSE_REGRESSIONS: readonly Regression[] = [
     flags: { model: NEON, effort: undefined },
   },
   {
+    promoted: "user-5",
     name: "a Send now in place of the close, then the card, leaves every message to run",
     ops: [...upTo(TO_UNOFFERED), { kind: "send_now", pick: 0 }, END_TURN, END_TURN, ASK],
     flags: { model: NEON, effort: undefined },

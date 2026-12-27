@@ -9,6 +9,7 @@ import type { ModelOp } from "./_acp-session-model-ops.ts";
 interface Regression {
   /** The issue, and what a person saw. */
   readonly name: string;
+  readonly promoted?: string;
   readonly ops: readonly ModelOp[];
   /** What Desktop launched the sequence with, when not the default. */
   readonly flags?: LaunchFlags;
@@ -233,6 +234,7 @@ const REGRESSIONS: readonly Regression[] = [
     ],
   },
   {
+    promoted: "user-4",
     name: "seed -561410953: add_directory waiting in the queue is a Send now barrier like other settings changes",
     ops: [
       { kind: "slow_open", isSlow: true },
