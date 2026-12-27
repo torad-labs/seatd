@@ -28,7 +28,7 @@ test("stopping a turn leaves the owner ready to take a new instruction", async (
 
 test("a stop leaves a background command running", async () => {
   const { agy, turn } = await goingOnBesideCommand();
-  const waiting = await agy.hook("PreToolUse", { call: { ...COMMAND, id: "call-2" }, step: 6 });
+  const waiting = await agy.hook("PreToolUse", { call: { ...COMMAND, id: "call-2" }, step: 6, from: 0 });
   await agy.pipe.stop();
   expect((await turn).kind).toBe("stopped");
   expect(agy.programs[0]?.isInterrupted).toBe(false);

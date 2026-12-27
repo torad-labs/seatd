@@ -5,8 +5,7 @@ import { awaited, turnsOver } from "./_acp-ownership-waits.ts";
 
 /*
  * The end of a turn in a run of the ownership model (`_acp-ownership-model.ts`), over whatever call `agy` still has
- * open. Desktop interrupts the turn, which ends the process `agy` runs in, as a Stop does while `agy` has left nothing
- * running in the background (`AgyPipe.stop`); or `agy` ends it by itself. Either way the call is over for `agy` from
+ * open. Desktop interrupts the turn and the same owner reaches its terminal hook, or `agy` ends it by itself. Either way the call is over for `agy` from
  * then on, which may use the call's id again: what its hook is then asked about is the next use, never the one the
  * turn ended over.
  */
@@ -32,7 +31,10 @@ async function endTurn(run: Run, by: TurnEnd): Promise<void> {
     return;
   }
   connection.isTurnOpen = false;
-  connection.hasAgy = by === "itself";
+  if (by === "cancel") {
+    await run.stage.endTurn();
+  }
+  connection.hasAgy = true;
   for (const use of run.uses) {
     if (use.connection === connection && !use.isAnswered) {
       use.isCutOff = true;

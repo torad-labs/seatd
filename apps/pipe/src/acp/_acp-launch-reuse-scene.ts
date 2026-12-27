@@ -61,6 +61,8 @@ async function turnEnded(scene: ReconnectScene, stopReason: "cancelled" | "end_t
   }
   await scene.control(`interrupt-${crypto.randomUUID()}`, { subtype: "interrupt" });
   await waitUntil(() => scene.emitted.some((line) => line.type === "result"), "the turn's end");
+  // The owner survives cancellation. Let its model reach the terminal hook.
+  await (await scene.agy()).cue({ cue: "endTurn" });
 }
 
 const turnCancelled = (scene: ReconnectScene): Promise<void> => turnEnded(scene, "cancelled");

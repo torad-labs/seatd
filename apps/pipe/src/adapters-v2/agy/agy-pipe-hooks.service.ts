@@ -58,7 +58,7 @@ class AgyPipeHooks {
       return;
     }
     if (run.call !== undefined && run.step !== undefined) {
-      output.call(run.call, run.step);
+      output.call(run.call, run.step, run.process);
       handOver.current.subagents.called(run.call, run.step);
     }
     asks.ask(run, undefined);

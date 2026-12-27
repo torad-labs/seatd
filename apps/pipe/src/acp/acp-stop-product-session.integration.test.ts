@@ -8,7 +8,6 @@ import {
   answer,
   closeSession,
   control,
-  endsTurn,
   held,
   heldPromptsOf,
   inSession,
@@ -160,11 +159,13 @@ test("after a Stop that did not end its command, permissions, a failure's and an
     await answer(session, "The tree is clean.");
 
     // A command that fails by itself is told as failed, and one that ends well as completed, each once.
+    const owner = (await world.agy()).pid;
     await endsByItself(session, failing);
-    await endsTurn(session, "The build failed.");
+
     await endsByItself(session, ending);
-    await endsTurn(session, "The other one is done.");
+
     await turn(session, "What is left?");
+    expect((await world.agy()).pid).toBe(owner);
     expect([toldOf(session, failing.row), toldOf(session, ending.row)]).toEqual([["failed"], ["completed"]]);
 
     // And the next Stop ends its own command.

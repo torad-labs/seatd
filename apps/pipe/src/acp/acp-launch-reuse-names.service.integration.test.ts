@@ -141,7 +141,9 @@ test(
         const witness = witnessOf(scene);
         const shell = await firstUseLaunched(witness, started);
         await turnCancelled(scene);
+        const owner = (await scene.agy()).pid;
         await scene.begin("second");
+        expect((await scene.agy()).pid).toBe(owner);
         scene.agySays(commandRun(OPEN_CALL, COMMAND));
         await waitUntil(() => rowsShownFor(scene, SECOND_USE).length === 1, "the second use's row");
         const second = taskRowId(scene.emitted, SECOND_USE);

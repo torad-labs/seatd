@@ -123,7 +123,7 @@ class AgyPipe {
     } else {
       this.hooks.isStopping = true;
       this.asks.denyAll(STOPPED);
-      this.deps.stopCommands(this.output.openCalls());
+      this.deps.stopCommands(this.output.openCalls(this.runner.program?.id));
       this.turn.finish({ kind: "stopped" });
     }
     return Promise.resolve();

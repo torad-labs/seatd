@@ -52,6 +52,7 @@ test("a message is streamed, answered and followed by another, and Desktop's Sto
     expect(streamed(session)).toBe("On it.");
     expect(results(session)).toMatchObject([{ subtype: "success", result: "On it." }]);
 
+    const owner = (await session.world.agy()).pid;
     await say(session, "Keep going.");
     await (await session.world.agy()).cue({ cue: "say", text: "Still at it" });
     await session.world.until({
@@ -66,8 +67,7 @@ test("a message is streamed, answered and followed by another, and Desktop's Sto
       subtype: "error_during_execution",
       errors: ["[ede_diagnostic] interrupted"],
     });
-    // Nothing ran in the background, so the message ended with the `agy` it was given to.
-    expect(await agysIn(session.world.root)).toEqual([]);
+    expect((await agysIn(session.world.root)).map(({ pid }) => pid)).toEqual([owner]);
     expect(await closeSession(session)).toBe(0);
   }, TRANSLATED);
 });
