@@ -173,6 +173,12 @@ class AgyPipe {
 
   /** A line of a process that ended before its turn came says nothing of the next one. */
   said(program: AgyProgram, line: AgyLine): void {
+    if (line.kind === "gave_up") {
+      if (program === this.runner.program) {
+        this.runner.gaveUp(line.canRetry);
+      }
+      return;
+    }
     this.take(async () => {
       if (program === this.runner.program) {
         await this.line(line);
@@ -213,13 +219,36 @@ class AgyPipe {
     } else if (line.kind === "ended") {
       this.background.over(line.step);
     } else if (line.kind === "gave_up") {
-      this.runner.canRetry = line.canRetry;
+      this.runner.gaveUp(line.canRetry);
     } else if (line.kind === "broken") {
       this.output.isGapped = true;
       this.runner.broken(line);
     } else {
       this.output.line(line);
     }
+  }
+
+  /**
+   * `agy` 1.6.4 stays open on `stream-json` once a turn has written a step, and exits when it has written none.
+   * Either way the failed turn ends here unless the process is already ending, when `exited` settles it.
+   */
+  async gaveUp(refusal: string): Promise<void> {
+    const { program } = this.runner;
+    if (program === undefined) {
+      return;
+    }
+    await this.runner.waitGiveUp(program);
+    if (!(await this.readOn()) || program.isOver()) {
+      return;
+    }
+    const { canRetry, conversation } = this.runner;
+    const { isStopping } = this.hooks;
+    this.hooks.isStopping = false;
+    if (conversation !== undefined) {
+      this.asks.refuseOf(conversation, refusal);
+    }
+    this.output.owners.clear();
+    this.turn.gaveUp(refusal, { canRetry, isStopping });
   }
 
   async ended(result: Extract<AgyLine, { readonly kind: "result" }>): Promise<void> {
@@ -229,8 +258,13 @@ class AgyPipe {
     if (!result.isInterrupted) {
       this.runner.refusal = result.error;
     }
-    // `agy` ends with a turn it gives up: its exit follows.
-    if (this.runner.refusal !== undefined || !(await this.readOn())) {
+    if (this.runner.refusal !== undefined) {
+      if (this.runner.starting === undefined) {
+        await this.gaveUp(this.runner.refusal);
+      }
+      return;
+    }
+    if (!(await this.readOn())) {
       return;
     }
     this.hooks.isStopping = false;
@@ -249,11 +283,11 @@ class AgyPipe {
    */
   async exited(program: AgyProgram): Promise<void> {
     const { refusal, canRetry } = this.runner;
+    const hasEndedTurn = this.runner.hasEndedTurn(this.turn.current !== undefined);
     if (!this.runner.exited(program)) {
       return;
     }
-    const isOver =
-      refusal !== undefined && this.turn.current !== undefined && !this.background.isAnythingLeft();
+    const isOver = hasEndedTurn && !this.background.isAnythingLeft();
     await this.deps.readTranscript();
     this.processOver();
     if (refusal === undefined) {

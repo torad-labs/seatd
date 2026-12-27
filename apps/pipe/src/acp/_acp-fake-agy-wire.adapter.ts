@@ -81,8 +81,13 @@ type FakeAgyCue =
   | { readonly cue: "subagentStep"; readonly conversation: string }
   /** `agy`'s own tool killed the subagent: it takes no step again, and runs no hook of its end. */
   | { readonly cue: "subagentKilled"; readonly conversation: string }
-  /** Its backend drops the call it makes, so that it gives the turn up and ends. */
-  | { readonly cue: "giveUp"; readonly message: string; readonly canRetry: boolean }
+  /** Its backend drops the call it makes, so that it gives the turn up; `isKeptRunning` when `stream-json` stays open. */
+  | {
+      readonly cue: "giveUp";
+      readonly message: string;
+      readonly canRetry: boolean;
+      readonly isKeptRunning?: boolean;
+    }
   | { readonly cue: "exit"; readonly code: number };
 
 /** One message `agy` read: a person's, with what it was told beside it before the model saw it. */
@@ -229,11 +234,16 @@ function exitSoon(code: number): void {
   setTimeout(() => process.exit(code), 0);
 }
 
-/** Gives the turn up in its own words and ends, as when its backend stays unreachable (agy 1.6.3). */
-function giveUp(message: string, canRetry: boolean): void {
+/** Gives the turn up in its own words; ends unless `isKeptRunning` keeps `stream-json` open (agy 1.6.4). */
+function giveUp(
+  message: string,
+  options: { readonly canRetry: boolean; readonly isKeptRunning?: boolean },
+): void {
+  process.stderr.write(`AGY_ERROR: ${written({ shortError: message, retryable: options.canRetry })}\n`);
   print({ event: "result", result: { status: "ERROR", error: message, finishedReason: "error" } });
-  process.stderr.write(`AGY_ERROR: ${written({ shortError: message, retryable: canRetry })}\n`);
-  exitSoon(GAVE_UP);
+  if (options.isKeptRunning !== true) {
+    exitSoon(GAVE_UP);
+  }
 }
 
 export type {

@@ -187,7 +187,7 @@ async function takeMessage(world: World, text: string): Promise<void> {
   if (failure !== undefined || isStuck === true) {
     note(world, { event: "left unread", text });
     if (failure !== undefined) {
-      giveUp(failure, false);
+      giveUp(failure, { canRetry: false });
     }
     return;
   }

@@ -84,6 +84,21 @@ async function runSubagentCue(world: World, cue: JsonObject): Promise<JsonObject
   return undefined;
 }
 
+async function runGiveUpCue(world: World, cue: JsonObject): Promise<JsonObject> {
+  await world.turn;
+  const isKeptRunning = cue.isKeptRunning === true;
+  if (isKeptRunning) {
+    for (const message of world.messages) {
+      message.isOpen = false;
+    }
+    world.isWorking = false;
+    world.awaited.clear();
+    world.reply = undefined;
+  }
+  giveUp(textOf(cue, "message") ?? "", { canRetry: cue.canRetry === true, isKeptRunning });
+  return {};
+}
+
 /** One cue from the test (`FakeAgyCue`), read field by field as it arrived, and its answer. */
 async function runCue(world: World, cue: JsonObject): Promise<JsonObject> {
   const kind = textOf(cue, "cue");
@@ -103,8 +118,7 @@ async function runCue(world: World, cue: JsonObject): Promise<JsonObject> {
     });
   }
   if (kind === "giveUp") {
-    giveUp(textOf(cue, "message") ?? "", cue.canRetry === true);
-    return {};
+    return await runGiveUpCue(world, cue);
   }
   if (kind === "exit") {
     exitSoon(numberOf(cue, "code") ?? 0);

@@ -86,9 +86,10 @@ of provider carries the conversation across that boundary.
 ## Recovering an interrupted agy turn
 
 When its backend drops a call, `agy` tries again by itself for some minutes. It then gives the
-turn up: it writes an error result on its pipe, says in an `AGY_ERROR:` line on stderr whether the same
-may work later, and its process exits (agy 1.6.3). The conversation outlives the process, and the next
-message starts another `agy` on it.
+turn up: it writes an error result on its pipe and says in an `AGY_ERROR:` line on stderr whether the
+same may work later. When the turn had written no step yet, `agy` exits and the next message starts
+another `agy` on the same conversation; once the turn has written a step, `agy` stays open on
+`stream-json` for the next message (agy 1.6.4).
 
 The translator asks for the turn to go on when `agy` says that it may work later, or when its words are
 one of the missing-entity 404, backend 500 and 503, deadline and stream-reset forms in
@@ -97,8 +98,9 @@ Validation, authentication, permission, quota and cancellation failures never tr
 says of them, nor does a reply the safety filters blocked.
 
 The translator waits 2, 4, 8, 16, 32 and 64 seconds before successive attempts. Each attempt gives a short
-continuation to a new `agy` on the same conversation, and is made only with every tool call and permission
-request settled: one still open once the wait is over ends the turn. The wait comes first because what the
+continuation on the same conversation, reusing the running `agy` when it stayed open or starting a new
+one when it exited, and is made only with every tool call and permission request settled: one still open
+once the wait is over ends the turn. The wait comes first because what the
 transcript said as `agy` exited, as that a command went to the background, can reach the turn after the
 failure did. The original input, tool results and Desktop turn stay in place. Text `agy` streamed before
 the failure stays a message of its own, and the turn's reply is what it says after going on. A message

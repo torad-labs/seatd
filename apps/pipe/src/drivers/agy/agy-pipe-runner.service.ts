@@ -10,6 +10,9 @@ import { startSignedIn } from "./agy-sign-in.service.ts";
  * and an interrupt ends it. The conversation goes on in the next process where it was.
  */
 
+/** How long `result` waits for a simultaneous `AGY_ERROR:` line on stderr when stdout arrives first. */
+const GIVE_UP_STDERR_MS = 20;
+
 type RunnerDeps = Pick<AgyPipeDeps, "start" | "retryPasswordStore" | "onEffortRefused" | "log"> & {
   onLine(program: AgyProgram, line: AgyLine): void;
   onExit(program: AgyProgram): void;
@@ -29,16 +32,24 @@ class AgyRunner {
   reopening: Promise<number> | undefined;
   generation = 0;
   ending: Promise<void> = Promise.resolve();
-  /** Why the process ends, in `agy`'s own words. */
+  /** Why the process or turn failed, in `agy`'s own words. */
   refusal: string | undefined;
-  /** Whether `agy` says that what it ends for may work later. */
-  canRetry = false;
+  /** Whether `agy` says that what failed may work later. */
+  canRetry: boolean;
+  /** Whether `agy` wrote its `AGY_ERROR:` record for the current failure. */
+  hasGaveUp: boolean;
+  /** Whether the running process already settled a person's failed turn without exiting. */
+  hasGaveUpTurn: boolean;
+  #giveUpWait: PromiseWithResolvers<void> | undefined;
   isClosed: boolean;
 
   constructor(deps: RunnerDeps, settings: AgySettings) {
     this.deps = deps;
     this.settings = settings;
     this.started = settings;
+    this.canRetry = false;
+    this.hasGaveUp = false;
+    this.hasGaveUpTurn = false;
     this.isClosed = false;
   }
 
@@ -71,6 +82,9 @@ class AgyRunner {
     this.starting = starting;
     this.refusal = undefined;
     this.canRetry = false;
+    this.hasGaveUp = false;
+    this.hasGaveUpTurn = false;
+    this.#giveUpWait = undefined;
     this.started = this.settings;
     const program = this.deps.start({
       conversation: this.conversation,
@@ -94,6 +108,34 @@ class AgyRunner {
     this.starting = undefined;
   }
 
+  gaveUp(canRetry: boolean): void {
+    this.canRetry = canRetry;
+    this.hasGaveUp = true;
+    this.#giveUpWait?.resolve();
+    this.#giveUpWait = undefined;
+  }
+
+  async waitGiveUp(program: AgyProgram): Promise<void> {
+    if (this.hasGaveUp || program !== this.program || program.isOver()) {
+      return;
+    }
+    this.#giveUpWait ??= Promise.withResolvers<void>();
+    await Promise.race([this.#giveUpWait.promise, program.exited, Bun.sleep(GIVE_UP_STDERR_MS)]);
+  }
+
+  clearRefusal(hasTurn: boolean): void {
+    this.refusal = undefined;
+    this.canRetry = false;
+    this.hasGaveUp = false;
+    this.#giveUpWait = undefined;
+    this.hasGaveUpTurn = hasTurn;
+  }
+
+  /** Whether an exiting process already ended a person's turn cleanly, as opposed to dropping out unannounced. */
+  hasEndedTurn(hasCurrentTurn: boolean): boolean {
+    return (this.refusal !== undefined && hasCurrentTurn) || (this.hasGaveUpTurn && !hasCurrentTurn);
+  }
+
   /**
    * Reports the line. What it said of a reply, the transcript has too, and the end of a step is read from what is left
    * of it (`agyLinesOf`). A start or an end it was to tell is told nowhere else: `agy` is ended, and what waits on it
@@ -113,6 +155,9 @@ class AgyRunner {
       return false;
     }
     this.program = undefined;
+    this.hasGaveUpTurn = false;
+    this.#giveUpWait?.resolve();
+    this.#giveUpWait = undefined;
     const { starting } = this;
     this.starting = undefined;
     if (this.refusal === undefined) {

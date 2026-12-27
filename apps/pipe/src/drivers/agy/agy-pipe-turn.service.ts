@@ -123,6 +123,7 @@ class AgyTurn {
     }
     this.phase = "busy";
     if (this.runner.program?.say(messageLineOf(message)) === true) {
+      this.runner.hasGaveUpTurn = false;
       this.intake.tellWith(message);
       this.intake.given.add(message);
     } else {
@@ -138,6 +139,27 @@ class AgyTurn {
     const next = this.intake.messages.shift();
     if (next !== undefined) {
       await this.say(next);
+    }
+  }
+
+  /** Settles a turn `agy` gave up while keeping its pipe open (`stream-json`, agy 1.6.4). */
+  gaveUp(refusal: string, options: { readonly canRetry: boolean; readonly isStopping: boolean }): void {
+    const hasTurn = this.current !== undefined;
+    this.runner.clearRefusal(hasTurn || options.isStopping);
+    if (options.isStopping) {
+      if (this.intake.messages.length > 0) {
+        this.follow(this.sayNext());
+      } else {
+        this.phase = "idle";
+      }
+      return;
+    }
+    this.phase = "idle";
+    if (hasTurn) {
+      this.finish({ kind: "failed", message: refusal, canRetry: options.canRetry });
+    } else {
+      // It gave up what it began itself: nobody waits for an answer that says why.
+      this.edges.tell({ kind: "text", text: refusal });
     }
   }
 }
