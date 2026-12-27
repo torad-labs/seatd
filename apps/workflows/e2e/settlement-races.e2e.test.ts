@@ -3,7 +3,7 @@ import type { Cut, History } from "../src/run/reactions.policy.ts";
 import { isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
 import { applications, applied, launch, observation, observed, setup, subject } from "./_settlement.ts";
 
-function evidence(cut: Cut, history: History, gate: string): { actual: unknown; expected: unknown } {
+function evidence(cut: Cut, history: History, gate: string): { actual: unknown; expected: object } {
   if (gate === "release") {
     return {
       actual: cut.finalizers?.map((entry) => entry.receipt?.outcome),
@@ -70,7 +70,7 @@ for (const change of changes) {
         expect(await recovered.host.programs.observe({ id, observation: newer })).toMatchObject({
           proofRevision: { state: "invalidated", ordinal: 1, input: { reason: change.reason } },
         });
-        expect(await recovered.host.replayProgram({ id })).toEqual(cut);
+        expect(await recovered.host.replayProgram({ id })).toEqual(JSON.parse(JSON.stringify(cut)));
         expect(await applications(home, gate)).toHaveLength(1);
       },
       LIMIT_MS,

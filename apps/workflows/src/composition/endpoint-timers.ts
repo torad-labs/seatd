@@ -1,11 +1,20 @@
+import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
+import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { cleanupBudgetFor } from "../run/cluster-lifecycle.service.ts";
 import { LEASE_RENEW_INTERVAL_MS, verifyAndRenewLease } from "../run/lease-fence.adapter.ts";
-import type { SettlementContext } from "./endpoint-settlement.ts";
+
+interface TimerContext {
+  readonly journal: ReturnType<typeof reactions>;
+  readonly rows: Endpoints;
+  readonly timers: Map<string, ReturnType<typeof setTimeout>>;
+  readonly host: { readonly signal: AbortSignal };
+  readonly root: string;
+}
 
 const MAX_DELAY = 2_147_483_647;
 const MIN_LEASE_TTL_MS = 1000;
 
-function earliestRunDeadline(ctx: SettlementContext, run: string, fallbackDeadline: number): number {
+function earliestRunDeadline(ctx: TimerContext, run: string, fallbackDeadline: number): number {
   let due = fallbackDeadline;
   if (ctx.journal.list().includes(run)) {
     const { cut } = ctx.journal.read(run);
@@ -22,7 +31,7 @@ function earliestRunDeadline(ctx: SettlementContext, run: string, fallbackDeadli
 }
 
 function scheduleDeadline(
-  ctx: SettlementContext,
+  ctx: TimerContext,
   run: string,
   deadline: number,
   onWake: (id: string) => void,
@@ -51,7 +60,7 @@ function scheduleDeadline(
 }
 
 function startLeaseRenewals(
-  ctx: SettlementContext,
+  ctx: TimerContext,
   runId: string,
   signal: AbortSignal,
   onFault: () => void,
@@ -88,7 +97,7 @@ function startLeaseRenewals(
 }
 
 function startRenewal(
-  ctx: SettlementContext & {
+  ctx: TimerContext & {
     active: ReadonlyMap<string, { stop: AbortController }>;
     renewals: Map<string, ReturnType<typeof setInterval>>;
     wake(id: string): void;

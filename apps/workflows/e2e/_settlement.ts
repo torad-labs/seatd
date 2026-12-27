@@ -132,7 +132,16 @@ function setup(home: string, gate: string, port?: string, child?: ReactionPlan):
   );
 }
 
-function observation(id: string): Record<string, string | number | boolean> {
+function observation(id: string): {
+  id: string;
+  producer: string;
+  generation: number;
+  subject: string;
+  reference: string;
+  version: number;
+  isPositive: boolean;
+  sequence: number;
+} {
   return {
     id,
     producer: id,

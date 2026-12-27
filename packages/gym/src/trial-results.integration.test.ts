@@ -68,7 +68,7 @@ test("fresh logical slots restart per group and collect all losses in manifest o
   const resumed = rows.slice(0, REPEATS + 1);
   expect(settleTrials(work, admitted, resumed)).toEqual({
     status: "interrupted",
-    missing: admitted.slice(resumed.length).map((item) => item.id),
+    missing: admitted.slice(resumed.length).map((trial) => trial.id),
     physical: TOTAL,
   });
   expect(() => reduceTrials(work, resumed)).toThrow("one receipt per trial");

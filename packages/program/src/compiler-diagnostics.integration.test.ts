@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { buildProgram, buildSource } from "./compiler.adapter.ts";
 import { evalExpr } from "./expr-eval.policy.ts";
 import { advanceMonitors, initialMonitors } from "./monitor-runtime.policy.ts";
-import type { CheckObjective, ProgramPlan, Source } from "./program.types.ts";
+import type { CheckObjective, Expr, ProgramPlan, Source } from "./program.types.ts";
 import { compileProgram, verifyLink, verifyReactions } from "./reactions.policy.ts";
 
 const sourceLocation = /example\.ts:\d+:\d+:/u;
@@ -260,6 +260,13 @@ test("closed helper collections cannot conceal host calls, recursion, a captured
   }
 });
 
+function computed(expression: Expr | undefined): Expr {
+  if (expression === undefined) {
+    throw new Error("Missing computed value");
+  }
+  return expression;
+}
+
 test("non-Boolean predicates coerce at guard boundaries while logical expressions keep operand values", async () => {
   const source = declaration
     .replace("initial:{remaining:2}", "initial:{remaining:2,answer:null,active:false,full:false}")
@@ -277,8 +284,8 @@ test("non-Boolean predicates coerce at guard boundaries while logical expression
   }
   for (const answer of [null, false, true, 0, 2, "", "value", [], { value: "present" }]) {
     const scope = { event: {}, state: { answer } };
-    expect(evalExpr(patch.answer, scope)).toEqual(answer || "empty");
-    expect(evalExpr(patch.active, scope)).toBe(Boolean(answer));
-    expect(evalExpr(patch.full, scope)).toBe(Boolean(answer));
+    expect(evalExpr(computed(patch.answer), scope)).toEqual(answer || "empty");
+    expect(evalExpr(computed(patch.active), scope)).toBe(Boolean(answer));
+    expect(evalExpr(computed(patch.full), scope)).toBe(Boolean(answer));
   }
 });

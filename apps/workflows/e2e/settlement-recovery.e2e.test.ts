@@ -77,7 +77,7 @@ test(
     expect(after.cut.disposition).toBe("success");
     expect(await applications(home, "release")).toHaveLength(1);
     expect(await applications(home, "archiveProof")).toHaveLength(1);
-    expect(await reopened.host.replayProgram({ id })).toEqual(after.cut);
+    expect(await reopened.host.replayProgram({ id })).toEqual(JSON.parse(JSON.stringify(after.cut)));
   },
   LIMIT_MS,
 );
