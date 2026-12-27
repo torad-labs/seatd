@@ -25,7 +25,7 @@ interface StartCommands {
 
 const LINUX: StartCommands = {
   holder: "systemctl --user enable --now seatd-holder",
-  both: "systemctl --user enable --now seatd-holder seatd",
+  both: "systemctl --user enable --now seatd",
   reload: "systemctl --user kill -s HUP seatd",
   restart: "systemctl --user restart seatd",
   log: "journalctl --user -u seatd",

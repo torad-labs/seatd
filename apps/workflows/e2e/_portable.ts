@@ -101,11 +101,11 @@ function place(
   objective: CheckObjective,
   workspace: "shared" | "isolated" = "shared",
 ): Endpoint {
-  const adapter = JSON.stringify({ kind: "executable", argv: [process.execPath, `${EXAMPLES}adapter.ts`] });
+  const adapter = "jsonl";
   const argv = [process.execPath, `${EXAMPLES}world.ts`];
   return {
-    template: { id: "bench", workspace, cwd, argv, adapter },
-    catalog: { adapter: "lamp", revision: "1" },
+    template: { id: "bench", workspace, cwd, argv, adapter, io: "jsonl" },
+    catalog: { adapter: "seatd:jsonl", revision: "1" },
     actions: objective.endpoint?.actions ?? [objective.action],
     cleanupMs: CLEANUP_MS,
   };

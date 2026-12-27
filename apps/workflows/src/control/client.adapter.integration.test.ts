@@ -5,13 +5,12 @@ import { type CheckObjective, compileProgram } from "@seatd/workflow/reactions";
 import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
 import { HOST_TOKEN, standIn } from "../run/_daemon-stand-in.ts";
 import { client } from "./client.adapter.ts";
-import { exchange, serve } from "./socket.adapter.ts";
+import { exchange } from "./socket.adapter.ts";
 import { MAX_PLAN_BYTES } from "./workflow-frames.policy.ts";
 
 test("attaching sends the child as a plan, separate from starting it or inspecting its own links", async () => {
   using dir = replayDirectory();
-  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {});
-  using _service = serve(`${dir.path}/workflows.sock`, (request) => Promise.resolve(request));
+  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {}, (request) => Promise.resolve(request));
   const root = ["--root", dir.path];
   const file = `${dir.path}/child.json`;
   const child = { version: 3, objective: { name: "lint" } };
@@ -33,8 +32,7 @@ test("attaching sends the child as a plan, separate from starting it or inspecti
 
 test("handoff uses the successor credential only for readiness, activation and later triggers", async () => {
   using dir = replayDirectory();
-  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {});
-  using _service = serve(`${dir.path}/workflows.sock`, (request) => Promise.resolve(request));
+  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {}, (request) => Promise.resolve(request));
   const role = "builder";
   const token = "b".repeat(HOST_TOKEN.length);
   await Bun.write(`${dir.path}/${role}.token`, token);
@@ -121,8 +119,7 @@ test("a plan no run would take does not pass a check, which says how large it is
 
 test("the program socket receives the selected slot and the exact abandoned run", async () => {
   using dir = replayDirectory();
-  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {});
-  using _service = serve(`${dir.path}/workflows.sock`, (request) => Promise.resolve(request));
+  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {}, (request) => Promise.resolve(request));
   const root = ["--root", dir.path];
   const selected = [...root, "--slot", "0"];
   const slot = { id: "lot", slotId: "0" };
@@ -157,8 +154,7 @@ test("the program socket receives the selected slot and the exact abandoned run"
 
 test("the host grants a reader on one run, annotates an operation and revokes that revision", async () => {
   using dir = replayDirectory();
-  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {});
-  using _service = serve(`${dir.path}/workflows.sock`, (request) => Promise.resolve(request));
+  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {}, (request) => Promise.resolve(request));
   const root = ["--root", dir.path];
   const id = "release";
   const host = { id, token: HOST_TOKEN };
@@ -184,8 +180,7 @@ test("the host grants a reader on one run, annotates an operation and revokes th
 
 test("reading, acknowledging and choosing use the caller's credential outside the selection", async () => {
   using dir = replayDirectory();
-  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {});
-  using _service = serve(`${dir.path}/workflows.sock`, (request) => Promise.resolve(request));
+  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {}, (request) => Promise.resolve(request));
   const root = ["--root", dir.path];
   const role = "audit";
   const token = "a".repeat(HOST_TOKEN.length);

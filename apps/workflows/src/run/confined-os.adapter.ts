@@ -203,6 +203,49 @@ async function serveBrokerChannel(
   }
 }
 
+/** For an unmodified binary only the host can complete the claim. Stdout is data,
+ * not a broker proposal: an executable cannot choose its verdict or operation. */
+function plainSession(
+  proc: Awaited<ReturnType<ConfinementBackend["spawn"]>>,
+  broker: Broker,
+  binding: BrokerBinding,
+): ConfinedOsSession {
+  const stop = new AbortController();
+  const revoke = (): void => broker.revokeGrant(binding.launchKey);
+  const detach = broker.onRevoke(binding.launchKey, () => {
+    stop.abort();
+    proc.kill();
+  });
+  const done = async (): Promise<ConfinedOsRunResult> => {
+    try {
+      const streams = Promise.all([
+        readBoundedStream(proc.stdout, stop.signal),
+        readBoundedStream(proc.stderr, stop.signal),
+      ]);
+      const exitCode = await proc.exited;
+      const timer = setTimeout(() => stop.abort(), STREAM_DRAIN_AFTER_EXIT_MS);
+      try {
+        const [stdout, stderr] = await streams;
+        stop.signal.throwIfAborted();
+        const artifact = broker.completeBound(binding, {
+          kind: "json",
+          content: JSON.stringify({
+            outcome: exitCode === 0 ? "process.ok" : "process.failed",
+            fields: { stdout, exitCode, outputDigest: Bun.CryptoHasher.hash("sha256", stdout, "hex") },
+          }),
+        });
+        return { backend: proc.backend, exitCode, stdout, stderr, artifact };
+      } finally {
+        clearTimeout(timer);
+      }
+    } finally {
+      detach();
+      revoke();
+    }
+  };
+  return { pid: proc.pid, backend: proc.backend, launchKey: binding.launchKey, done: done(), revoke };
+}
+
 function attachBrokerSession(
   proc: Awaited<ReturnType<ConfinementBackend["spawn"]>>,
   broker: Broker,
@@ -289,8 +332,18 @@ async function startConfinedOs(broker: Broker, spec: ConfinedOsRunSpec): Promise
   }
   broker.registerGrant(spec.binding);
   const timeoutMs = Math.min(spec.launch.timeoutMs ?? remainingMs, remainingMs);
-  const proc = await backend.spawn({ ...spec.launch, timeoutMs, shouldAttachBroker: true });
-  return attachBrokerSession(proc, broker, { binding: spec.binding, timeoutMs });
+  const plain = spec.launch.stdin !== undefined;
+  try {
+    if (plain && broker.claimBound(spec.binding) !== undefined) {
+      throw new Error("Operation already completed; recover its bound artifact");
+    }
+    const proc = await backend.spawn({ ...spec.launch, timeoutMs, shouldAttachBroker: !plain });
+    return plain ? plainSession(proc, broker, spec.binding)
+      : attachBrokerSession(proc, broker, { binding: spec.binding, timeoutMs });
+  } catch (error) {
+    broker.revokeGrant(spec.binding.launchKey);
+    throw error;
+  }
 }
 
 /** Runs a K3 OS-confined workload to completion and returns its exit code, streams, and committed artifact. */

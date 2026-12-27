@@ -57,12 +57,24 @@ function topicLines(input: {
  * once under a heading for its task, the sibling binaries, and where to read more.
  */
 function summaryBlock(look: Look): Block {
+  const primary = new Set(["start", "stop", "attach", "list", "status", "result", "top", "inbox", "sendMessage", "sendKey", "type", "interrupt", "workspace", "doctor", "version", "upgrade"]);
   const groups = HELP_GROUPS.flatMap(([heading, topics]): Block => {
     const nameCells = Math.max(...topics.map((topic) => Bun.stringWidth(canonicalNameOf(topic))));
-    return [headingLine(heading), ...topics.flatMap((topic) => topicLines({ topic, nameCells, look }))];
+    return [headingLine(heading), ...topics.filter((topic) => primary.has(topic)).flatMap((topic) => topicLines({ topic, nameCells, look }))];
   });
   return [
     ...usageLines({ name: "", args: `<command> [arguments]  -  ${PROGRAM_TAGLINE}`, look }),
+    headingLine("Programs"),
+    [INDENT, "run       start a command, program.ts or plan.json"],
+    [INDENT, "build     compile a program and write its plan and route map"],
+    [INDENT, "check     verify a source or plan against an optional objective"],
+    [INDENT, "test      simulate with recorded fixtures"],
+    [INDENT, "replay    reconstruct a run without dispatch"],
+    [INDENT, "ps        list seats and programs"],
+    [INDENT, "inspect   explain waits, ownership and missing evidence"],
+    [INDENT, "send      message a seat"],
+    [INDENT, "choose    view a menu or submit a selection"],
+    [INDENT, "events    read or acknowledge changes"],
     headingLine("First seat"),
     ...quickStartExamples().map((example): Line => [INDENT, example.text]),
     ...groups,

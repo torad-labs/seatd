@@ -158,6 +158,7 @@ async function buildRoot(
       groups: buildGroups({ config, seats: seatsGraph.seats, containment: containment.groups }),
       usage: buildUsage({ seats: seatsGraph.seats, scopes: containment.usage }),
       daemon,
+      programs: parts.programs?.(config.rootDir),
       extensionVerbs: extensions.verbs,
       config,
       harnessProfiles: profilesCheckWithSwitches(harnesses, switches),
@@ -207,6 +208,10 @@ interface DaemonRoot extends AsyncDisposable {
 }
 
 interface DaemonRootParts extends ContainmentParts {
+  programs?(root: string): {
+    wrap(wire: Bun.SocketHandler<undefined>): Bun.SocketHandler<undefined>;
+    prepare(): Promise<Disposable & { start(): Disposable }>;
+  };
   readonly host: RootHost;
   readonly processObserver?: ProcessObserver | undefined;
   readonly bootId?: string;

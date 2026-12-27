@@ -15,6 +15,7 @@ import {
   parseCommandLine,
 } from "./command-line.policy.ts";
 import { runOnConnection } from "./connected-run.service.ts";
+import { takeGlobalOptions } from "./global-options.policy.ts";
 import { helpForUsageLine, printHelp } from "./help-run.service.ts";
 import { legacyTmuxCommand } from "./legacy-tmux.adapter.ts";
 import { runRemoteIfRequested } from "./remote-ssh.adapter.ts";
@@ -145,6 +146,50 @@ export async function runSeatd(input: {
   return await runSeatdHere(input);
 }
 
+/** Only options before the executable belong to seatd. The rest is literal argv. */
+function programArguments(argv: readonly string[], cwd: string): readonly string[] {
+  const prefix = takeGlobalOptions(argv, () => undefined, { isAtArgvEnd: false, shouldStopAtCommand: true });
+  const [verb, ...args] = prefix.rest;
+  if (prefix.failure || prefix.isHelp) {
+    return argv;
+  }
+  const globals = argv.slice(0, argv.length - prefix.rest.length);
+  if (verb === "ps" || verb === "send") {
+    return [...globals, verb === "ps" ? "list" : "send-message", ...args];
+  }
+  if (verb !== "run") {
+    return argv;
+  }
+  const flags: string[] = [];
+  let id: string | undefined;
+  while (args[0] === "--id" || args[0] === "--root" || args[0] === "--objective" || args[0] === "--json") {
+    const key = args.shift();
+    if (key === "--json") {
+      flags.push(key);
+      continue;
+    }
+    const value = args.shift();
+    if (!key || !value || value.startsWith("--")) {
+      return argv;
+    }
+    if (key === "--id") {
+      id = value;
+    } else {
+      flags.push(key, value);
+    }
+  }
+  const literal = args[0] === "--";
+  if (literal) {
+    args.shift();
+  }
+  const executable = args.shift();
+  if (!executable || (!literal && (executable.startsWith("-") || /\.(?:ts|json|plan)$/u.test(executable)))) {
+    return argv;
+  }
+  return [...globals, ...flags, "start", id ?? `run-${crypto.randomUUID().slice(0, 12)}`,
+    "--provider", executable, "--work-dir", cwd, "--", ...args];
+}
+
 /**
  * Runs the line on this machine, never over SSH: for a line another command wrote, whose words (a seat's name, a
  * program's arguments) are values and must not be read as a choice of machine.
@@ -153,7 +198,7 @@ export async function runSeatdHere(input: {
   readonly argv: readonly string[];
   readonly environment: CliEnvironment;
 }): Promise<number> {
-  const { argv } = input;
+  const argv = programArguments(input.argv, input.environment.cwd);
   const family = await runFamily(argv, input.environment);
   if (family !== undefined) {
     return family;

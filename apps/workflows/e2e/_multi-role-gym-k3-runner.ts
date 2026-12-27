@@ -7,7 +7,7 @@ import { Broker } from "../src/adapters/sqlite/broker.sqlite.ts";
 import type { BrokerGrantStatus } from "../src/adapters/sqlite/broker-grants.sqlite.ts";
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
-import { programHost } from "../src/composition/program-host.ts";
+import { programHost } from "../src/composition/_interruptible-host.ts";
 import { exchange } from "../src/control/socket.adapter.ts";
 import type { Cut, History } from "../src/run/reactions.policy.ts";
 import type { Menu, Receipt, Selection } from "../src/run/reactions.types.ts";

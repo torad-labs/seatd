@@ -160,7 +160,7 @@ function buildWireRequest(
 }
 
 /**
- * Creates a typed client for `workflows.sock` covering all program, choice, tap-delta,
+ * Creates a typed client for the program channel on `seatd.sock` covering all program, choice, tap-delta,
  * and awakeable operations with clean timeout and abort handling.
  */
 function connectWorkflows(

@@ -6,6 +6,7 @@ import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import type { Observation } from "../run/evidence.policy.ts";
+import { programStatus } from "../run/program-status.policy.ts";
 import { drive, launch } from "../run/program.service.ts";
 import { type History, type Receipt, replay } from "../run/reactions.policy.ts";
 import { copyForDrain } from "./drain.ts";
@@ -133,7 +134,8 @@ async function execute(store: WorkflowStore, command: Command): Promise<unknown>
   }
   const history = journal.history(id);
   if (action === "show") {
-    return { history, ...journal.read(id) };
+    const state = journal.read(id);
+    return { history, ...state, ...(history.admission.objective.mode && programStatus(state.cut)) };
   }
   if (action === "replay") {
     return replay(history);
@@ -246,7 +248,6 @@ async function runOrdinary(
   command: Command,
 ): Promise<unknown> {
   if (command.action === "show" || command.action === "replay") {
-    changed(command.id);
     return await execute(store, command);
   }
   const result = await execute(store, command);

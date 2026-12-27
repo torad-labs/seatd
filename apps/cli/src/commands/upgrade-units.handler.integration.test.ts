@@ -46,7 +46,6 @@ describe("a host systemd booted whose systemctl is not found", () => {
           { unit: "seatd.service", outcome: "unreachable" },
           { unit: "seatd-agy-mirror.service", outcome: "notAsked" },
           { unit: "seatd-web.service", outcome: "notAsked" },
-          { unit: "seatd-workflows.service", outcome: "notAsked" },
         ],
       },
     });
@@ -80,7 +79,6 @@ describe("a daemon restart that fails", () => {
           { unit: "seatd.service", outcome: "failed", reason: "Job for seatd.service failed." },
           { unit: "seatd-agy-mirror.service", outcome: "notAsked", reason: "seatd.service did not restart" },
           { unit: "seatd-web.service", outcome: "notAsked", reason: "seatd.service did not restart" },
-          { unit: "seatd-workflows.service", outcome: "notAsked", reason: "seatd.service did not restart" },
         ],
       },
     });
@@ -119,7 +117,6 @@ describe("a user manager that cannot be asked", () => {
           },
           { unit: "seatd-agy-mirror.service", outcome: "notAsked" },
           { unit: "seatd-web.service", outcome: "notAsked" },
-          { unit: "seatd-workflows.service", outcome: "notAsked" },
         ],
       },
     });

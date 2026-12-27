@@ -24,6 +24,8 @@ export interface ConfinementLaunchSpec {
   readonly env?: Readonly<Record<string, string>>;
   /** Wall-clock timeout in milliseconds; the confined child is terminated on expiry. */
   readonly timeoutMs?: number;
+  /** One bounded input record for a plain executable. No broker fd is inherited in this mode. */
+  readonly stdin?: string;
   /** When true, attach a pre-connected AF_UNIX socketpair passed as SEATD_BROKER_FD. */
   readonly shouldAttachBroker?: boolean;
 }

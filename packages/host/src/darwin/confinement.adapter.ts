@@ -180,9 +180,20 @@ function spawnSandbox(
     readonly workspace: string;
     readonly env: Readonly<Record<string, string>>;
     readonly timeoutMs: number | undefined;
+    readonly input: string | undefined;
     readonly brokerPair: DarwinBrokerPair | undefined;
   },
-): Bun.Subprocess<"ignore", "pipe", "pipe"> {
+) {
+  if (options.input !== undefined) {
+    return Bun.spawn([...cmd], {
+      cwd: options.workspace,
+      env: options.env,
+      stdin: new Blob([options.input]),
+      stdout: "pipe",
+      stderr: "pipe",
+      ...(options.timeoutMs !== undefined && { timeout: options.timeoutMs, killSignal: "SIGKILL" as const }),
+    });
+  }
   let stdio: ["ignore", "pipe", "pipe"] | ["ignore", "pipe", "pipe", number] = ["ignore", "pipe", "pipe"];
   if (options.brokerPair !== undefined) {
     stdio = ["ignore", "pipe", "pipe", options.brokerPair.childFd];
@@ -203,6 +214,9 @@ function launchDarwinConfined(binary: string, spec: ConfinementLaunchSpec): Conf
   const { workspace, scratchDir, hasOwnedScratch, denied } = resolveDarwinPaths(spec);
   const profile = buildSeatbeltProfile({ writableDirs: [workspace, scratchDir], deniedPaths: denied });
   const shouldAttachBroker = spec.shouldAttachBroker === true;
+  if (shouldAttachBroker && spec.stdin !== undefined) {
+    throw new Error("Choose either broker messaging or plain input");
+  }
   const env = buildSafeEnv(spec, { workspace, scratchDir, shouldAttachBroker });
   let brokerPair: DarwinBrokerPair | undefined;
   if (shouldAttachBroker) {
@@ -214,12 +228,13 @@ function launchDarwinConfined(binary: string, spec: ConfinementLaunchSpec): Conf
     innerCmd = [DARWIN_PERL, "-e", SETPGID_EXEC, "--", ...spec.argv];
   }
   const launchCmd = [binary, "-p", profile, ...innerCmd];
-  let child: Bun.Subprocess<"ignore", "pipe", "pipe">;
+  let child: ReturnType<typeof spawnSandbox>;
   try {
     child = spawnSandbox(launchCmd, {
       workspace,
       env,
       timeoutMs: spec.timeoutMs,
+      input: spec.stdin,
       brokerPair,
     });
   } catch (error) {

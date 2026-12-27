@@ -1,13 +1,11 @@
 import { expect, test } from "bun:test";
-import { isMissingFile } from "@seatd/client/root-finder";
 import { on, program, reduce } from "@seatd/workflow/program";
 import { type CheckObjective, compileProgram } from "@seatd/workflow/reactions";
 import { bootPlainDaemon, plainPlace, removePlace } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { admission } from "../src/composition/_inspection.ts";
-import { watchEndpoint } from "../src/composition/platform.ts";
-import { programHost } from "../src/composition/program-host.ts";
+import { programHost } from "../src/composition/_interruptible-host.ts";
 import { client } from "../src/control/client.adapter.ts";
 import { exchange } from "../src/control/socket.adapter.ts";
 import type { Request } from "../src/run/reactions.policy.ts";
@@ -66,20 +64,17 @@ test(
   "the authenticated program host recovers across restart without a second dispatch",
   async () => {
     const place = await plainPlace("private");
-    const daemon = await bootPlainDaemon(place);
+    let daemon = await bootPlainDaemon(place);
     const { root } = place;
     const file = `${root}/plan.json`;
     const spec = `${root}/objective.json`;
-    const socket = `${root}/workflows.sock`;
+    const socket = `${root}/seatd.sock`;
     try {
-      await client(["init", "--program-root", root]);
       await Bun.write(file, JSON.stringify(plan));
       await Bun.write(spec, JSON.stringify(objective));
       const start = ["run", file, "P42", "--spec", spec, "--id", "parcel"];
       let request: Request;
       {
-        using store = new WorkflowStore(`${root}/workflows.sqlite`);
-        using _host = programHost(store, root, { failed });
         expect(await exchange(socket, { action: "list", token: daemon.token, role: "guest" })).toMatchObject({
           ok: false,
         });
@@ -98,8 +93,8 @@ test(
         request = reply.dispatch;
         expect(request.action).toBe("weigh");
       }
-      using store = new WorkflowStore(`${root}/workflows.sqlite`);
-      using _host = programHost(store, root, { failed });
+      await daemon.kill();
+      daemon = await bootPlainDaemon(place);
       expect(await invoke(root, ...start)).not.toHaveProperty("dispatch");
       const proof = `${root}/proof.json`;
       await Bun.write(
@@ -141,52 +136,6 @@ test("a restarted host expires a stranded claim without waiting for another clie
 
 const entryFile = Bun.fileURLToPath(new URL("../src/main.ts", import.meta.url));
 
-async function session(root: string, action: () => Promise<void>): Promise<void> {
-  // The root is stable throughout startup. Subscribe once before spawning: re-subscribing on
-  // every write can pick up a transient SQLite WAL just as the service removes it.
-  using resources = new DisposableStack();
-  const ready = Promise.withResolvers<void>();
-  function onChange(error?: unknown): void {
-    if (error !== undefined) {
-      ready.reject(error);
-      return;
-    }
-    void Bun.file(`${root}/workflows.sock`)
-      .stat()
-      .then(
-        (entry) => {
-          if (entry.isSocket()) {
-            ready.resolve();
-          }
-        },
-        (fault: unknown) => {
-          if (!isMissingFile(fault)) {
-            ready.reject(fault);
-          }
-        },
-      );
-  }
-  resources.defer(watchEndpoint(root, onChange));
-  const child = Bun.spawn([process.execPath, entryFile], {
-    env: Object.fromEntries([["SEATD_ROOT", root]]),
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr: "inherit",
-  });
-  try {
-    const timer = setTimeout(() => ready.reject(new Error("Program socket deadline elapsed")), LIMIT_MS);
-    resources.defer(() => clearTimeout(timer));
-    void child.exited.then(() => ready.reject(new Error("Program writer exited")), ready.reject);
-    onChange();
-    await ready.promise;
-    resources.dispose();
-    await action();
-  } finally {
-    child.kill();
-    await child.exited;
-  }
-}
-
 async function nestedCaller(root: string, token: string): Promise<void> {
   for (const name of ["SEATD_SEAT", "SEATD_ATTACH_TOKEN", "TORAD_SEAT_TOKEN"]) {
     const nested = Bun.spawn([process.execPath, entryFile, "client", "list"], {
@@ -213,7 +162,7 @@ test(
   "a fresh program service discovers the daemon, keeps its history and never promotes a nested caller",
   async () => {
     const place = await plainPlace("private");
-    const daemon = await bootPlainDaemon(place);
+    let daemon = await bootPlainDaemon(place);
     const { root } = place;
     try {
       const file = `${root}/plan.json`;
@@ -221,14 +170,12 @@ test(
       await Bun.write(file, JSON.stringify(plan));
       await Bun.write(spec, JSON.stringify(objective));
       const args = ["run", file, "P42", "--spec", spec, "--id", "parcel"];
-      await session(root, async () => {
-        expect(await invoke(root, ...args)).toHaveProperty("dispatch");
-        await nestedCaller(root, daemon.token);
-      });
-      await session(root, async () => {
-        expect(await invoke(root, "list")).toEqual(["parcel"]);
-        expect(await invoke(root, ...args)).not.toHaveProperty("dispatch");
-      });
+      expect(await invoke(root, ...args)).toHaveProperty("dispatch");
+      await nestedCaller(root, daemon.token);
+      await daemon.close();
+      daemon = await bootPlainDaemon(place);
+      expect(await daemon.host.listPrograms()).toEqual(["parcel"]);
+      expect(await invoke(root, ...args)).not.toHaveProperty("dispatch");
     } finally {
       await daemon.close();
       await removePlace(place);
@@ -238,7 +185,7 @@ test(
 );
 
 async function largeReceipt(root: string, token: string): Promise<void> {
-  const path = `${root}/workflows.sock`;
+  const path = `${root}/seatd.sock`;
   const size = 700_000;
   const reply: { reply: { dispatch: Request } } = JSON.parse(
     JSON.stringify(

@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { type CheckObjective, compileReactions } from "@seatd/workflow/reactions";
-import { bootPlainDaemon, plainPlace, removePlace } from "../../feature-daemon/e2e/_plain-daemon.ts";
+import { bootTransportDaemon, plainPlace, removePlace } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { isAlive } from "../../feature-daemon/e2e/_real-daemon.ts";
 import { Batches } from "../src/adapters/sqlite/batches.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { watchEndpoint } from "../src/composition/platform.ts";
-import { programHost } from "../src/composition/program-host.ts";
+import { programHost } from "../src/composition/_interruptible-host.ts";
 import { client } from "../src/control/client.adapter.ts";
 import { exchange } from "../src/control/socket.adapter.ts";
 import { PEER } from "./_endpoint-peer.ts";
@@ -127,7 +127,7 @@ function failed(error: unknown): never {
 async function setup(resources: AsyncDisposableStack): Promise<Host> {
   const place = await plainPlace("private");
   resources.defer(() => removePlace(place));
-  const daemon = await bootPlainDaemon(place, {
+  const daemon = await bootTransportDaemon(place, {
     [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
     [SEATD_VARIABLE.allowUncapped.current]: "1",
   });

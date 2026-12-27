@@ -13,6 +13,8 @@ export interface ListenFailure {
 export interface DaemonServer {
   /** Binds the socket path and starts accepting connections. Runs only while the lease is held. */
   listen(socketPath: AbsolutePath): Promise<Result<void, ListenFailure>>;
+  /** The current host token is published and the seat inventory has been recovered. */
+  startPrograms?(): void;
   /** Every verb but `quiesce` now answers `BACKEND_DENIED` (`server/Dispatch.kt:1652-1660`). */
   refuseVerbs(): void;
   /** Resolves once no verb but the quiesce that asked is in flight (`server/Dispatch.kt:1355-1374`). */

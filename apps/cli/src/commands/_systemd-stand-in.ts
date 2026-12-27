@@ -7,7 +7,6 @@
 const RUNNING_UNITS: readonly string[] = [
   "seatd.service",
   "seatd-web.service",
-  "seatd-workflows.service",
   "seatd-holder.service",
 ];
 

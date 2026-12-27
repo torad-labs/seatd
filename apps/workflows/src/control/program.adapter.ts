@@ -1,8 +1,9 @@
-import { type CheckObjective, type ReactionPlan, verifyReactions } from "@seatd/workflow/reactions";
-import { validOutput } from "@seatd/workflow/schema";
+import { type CheckObjective, type ReactionPlan, verifyReactions } from "@seatd/program/reactions";
+import { validOutput } from "@seatd/program/schema";
 
 import { type Command, programs, simulateProgram } from "../composition/programs.ts";
 import { type History, type Receipt, replay } from "../run/reactions.policy.ts";
+import { compile } from "./author.adapter.ts";
 import { MAX_PLAN_BYTES, requireFit } from "./workflow-frames.policy.ts";
 
 interface Options {
@@ -35,8 +36,15 @@ async function submit(options: Options, request: Command): Promise<unknown> {
 
 async function local(words: string[], options: Options): Promise<unknown> {
   const [action, file, fixture] = words;
-  const objective = await json<CheckObjective>(options.spec);
-  const plan = verifyReactions(await json(file), objective);
+  if ((action === "check" && words.length !== 2) ||
+    (action !== "check" && action !== "run" && words.length !== 3)) {
+    throw new Error("Expected a program and the matching fixture or history");
+  }
+  const supplied = options.spec === undefined ? undefined : await json<CheckObjective>(options.spec);
+  const source = required(file);
+  const raw = source.endsWith(".ts") ? await compile(source, supplied) : await json<ReactionPlan>(source);
+  const objective = supplied ?? raw.objective;
+  const plan = verifyReactions(raw, objective);
   requireFit(plan);
   if (action === "check") {
     return { ok: true, subscriptions: plan.subscriptions, objective: plan.objective };
@@ -47,9 +55,9 @@ async function local(words: string[], options: Options): Promise<unknown> {
   if (action === "run") {
     return await submit(options, {
       action,
-      id: required(options.id),
+      id: options.id ?? crypto.randomUUID(),
       plan,
-      subject: required(fixture),
+      subject: words.slice(2).join(" "),
     });
   }
   if (action === "test") {
@@ -118,7 +126,7 @@ async function programClient(words: string[], options: Options): Promise<unknown
     action === "check" ||
     action === "test" ||
     action === "run" ||
-    (action === "replay" && options.spec !== undefined)
+    (action === "replay" && (options.spec !== undefined || words.length === 3))
   ) {
     return await local(words, options);
   }

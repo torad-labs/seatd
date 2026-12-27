@@ -2,6 +2,7 @@ import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { MANAGED_CAPABILITY, MANAGED_UNKNOWN_LAUNCH } from "@seatd/protocol/managed-pipes";
+import { programTransport, type Respond } from "../control/socket.adapter.ts";
 import { publish } from "../adapters/host-files/workflow-files.adapter.ts";
 
 const TOKEN_LENGTH = 64;
@@ -16,7 +17,7 @@ function record(asked: JsonObject[], args: JsonObject): void {
     asked.push(args);
   }
 }
-function send(socket: Bun.Socket<FrameDecoder>, payload: JsonValue): void {
+function send(socket: Bun.Socket<undefined>, payload: JsonValue): void {
   const frame = encodeFrame(payload);
   if (!frame.ok || socket.write(frame.value) !== frame.value.length) {
     throw new Error("the stand-in could not answer");
@@ -28,6 +29,7 @@ function standIn(
   root: string,
   advertised: readonly string[],
   respond: OnLaunch | Readonly<Record<string, OnLaunch>>,
+  program?: Respond,
 ): Disposable & { readonly asked: JsonObject[] } {
   // An empty hello explicitly models a daemon without peer checks.
   const capabilities = new Set(advertised);
@@ -55,14 +57,21 @@ function standIn(
     ...overrides,
   };
   publish(`${root}/host.token`, HOST_TOKEN);
-  const listener = Bun.listen<FrameDecoder>({
+  const decoders = new WeakMap<Bun.Socket, FrameDecoder>();
+  const transport = programTransport(root);
+  const control = program && transport.bind(program);
+  const listener = Bun.listen({
     unix: `${root}/seatd.sock`,
-    socket: {
-      open(socket: Bun.Socket<FrameDecoder>): void {
-        socket.data = new FrameDecoder();
+    socket: transport.wrap({
+      open(socket: Bun.Socket<undefined>): void {
+        decoders.set(socket, new FrameDecoder());
       },
-      data(socket: Bun.Socket<FrameDecoder>, bytes: Uint8Array): void {
-        for (const frame of socket.data.push(bytes).frames) {
+      data(socket: Bun.Socket<undefined>, bytes: Uint8Array): void {
+        const decoder = decoders.get(socket);
+        if (!decoder) {
+          throw new Error("missing peer");
+        }
+        for (const frame of decoder.push(bytes).frames) {
           if (frame.kind !== "payload" || !isJsonObjectValue(frame.payload)) {
             throw new Error("the coordinator sent no request");
           }
@@ -81,11 +90,12 @@ function standIn(
           }
         }
       },
-    },
+    }),
   });
   return {
     asked,
     [Symbol.dispose](): void {
+      control?.[Symbol.dispose]();
       listener.stop(true);
     },
   };

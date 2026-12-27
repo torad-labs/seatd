@@ -73,6 +73,7 @@ function writeHostToken(context: EffectContext): void {
   if (!written.ok) {
     throw new Error(`client token not written: ${written.error.reason}`);
   }
+  context.deps.server.startPrograms?.();
   context.core.dispatch({ kind: "hostTokenWritten" });
 }
 

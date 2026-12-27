@@ -8,9 +8,11 @@ import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { Taps } from "../adapters/sqlite/taps.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { authenticate, type OwnerMatch } from "../control/authority.adapter.ts";
-import { serve } from "../control/socket.adapter.ts";
+import type { Respond } from "../control/socket.adapter.ts";
 import { requireBoundServices, requireFit } from "../control/workflow-frames.policy.ts";
+import { withDaemon } from "../run/daemon-connection.adapter.ts";
 import { programWakes } from "../run/program-wakes.service.ts";
+import { causalInspection } from "./causal-inspection.ts";
 import { Attachments, linkCommand } from "./attachments.ts";
 import { endpoints } from "./endpoints.ts";
 import { Groups } from "./groups.ts";
@@ -64,13 +66,16 @@ function selected(payload: JsonObject, id: string): Command {
   return follow(id, payload);
 }
 function admission(id: string, payload: JsonObject): Command {
-  if (!isJsonObjectValue(payload.objective) || typeof payload.subject !== "string") {
+  const objective = payload.objective === undefined && isJsonObjectValue(payload.plan)
+    ? payload.plan.objective : payload.objective;
+  const subject = payload.subject === undefined ? "" : payload.subject;
+  if (!isJsonObjectValue(objective) || typeof subject !== "string") {
     throw new Error("Expected a program, launch objective and subject");
   }
-  const plan = verifyReactions(payload.plan, JSON.parse(JSON.stringify(payload.objective)));
+  const plan = verifyReactions(payload.plan, JSON.parse(JSON.stringify(objective)));
   requireFit(plan);
   requireBoundServices(plan);
-  return { action: "run", id, plan, subject: payload.subject };
+  return { action: "run", id, plan, subject };
 }
 function parseAwakeableOrKeyed(id: string, payload: JsonObject): Command | undefined {
   const { action } = payload;
@@ -127,6 +132,7 @@ function follow(id: string, payload: JsonObject): Command {
   if (
     action === "withdraw" ||
     action === "show" ||
+    action === "inspect" ||
     action === "cancel" ||
     action === "archive" ||
     action === "replay"
@@ -239,7 +245,7 @@ function ensureFencedHost(store: WorkflowStore): void {
 function programHost(
   store: WorkflowStore,
   root: string,
-  options: { failed(error: unknown): void },
+  options: { failed(error: unknown): void; bind(respond: Respond): Disposable },
 ): Disposable {
   ensureFencedHost(store);
   const journal = reactions(store);
@@ -256,6 +262,19 @@ function programHost(
   children.restore();
   const groups = new Groups(store, managed, lifetime.signal);
   async function dispatch(command: Command): Promise<unknown> {
+    if (command.action === "inspect") {
+      const inspection = causalInspection(store, command.id);
+      if (inspection !== null) {
+        return inspection;
+      }
+      return withDaemon(root, async (client) => {
+        const status = await client.status(command.id);
+        if (!status.ok) {
+          throw new Error(status.error.reason);
+        }
+        return { id: command.id, kind: "terminal", ...status.value };
+      });
+    }
     const guarded = children.guard(command);
     if (guarded !== undefined) {
       return await guarded;
@@ -274,7 +293,7 @@ function programHost(
   }
   const sideCommand = auxiliary(store, managed);
   resources.use(
-    serve(`${root}/workflows.sock`, async (payload, authenticated, matches) => {
+    options.bind(async (payload, authenticated, matches) => {
       const request = await authorized(root, payload, { journal, matches });
       lifetime.signal.throwIfAborted();
       authenticated().throwIfAborted();

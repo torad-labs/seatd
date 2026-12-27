@@ -25,6 +25,7 @@ interface PlainPlace {
 
 /** One line of a daemon's log, with the fields the tests here read. */
 interface LogLine {
+  readonly pid?: number;
   readonly level?: string;
   readonly message?: string;
   readonly lateMs?: number;
@@ -120,6 +121,7 @@ async function connect(place: PlainPlace, logPath: string): Promise<{ host: Seat
 async function bootPlainDaemon(
   place: PlainPlace,
   settings: Readonly<Record<string, string>> = {},
+  entry = "src/main.ts",
 ): Promise<PlainDaemon> {
   const named: [string, string][] = [];
   if (place.isRootNamed) {
@@ -135,7 +137,7 @@ async function bootPlainDaemon(
     ...Object.entries(settings),
   ]);
   const logPath = `${place.dir}/daemon-${crypto.randomUUID()}.log`;
-  const child = Bun.spawn([process.execPath, `${ROOT}/apps/feature-daemon/src/main.ts`], {
+  const child = Bun.spawn([process.execPath, `${ROOT}/apps/feature-daemon/${entry}`], {
     cwd: ROOT,
     env,
     stdin: "ignore",
@@ -171,6 +173,11 @@ async function bootPlainDaemon(
     await end("SIGKILL");
     throw error;
   }
+}
+
+/** Failure-injection fixtures drop only the writer while the PTY transport stays alive. */
+export function bootTransportDaemon(place: PlainPlace, settings: Readonly<Record<string, string>>): Promise<PlainDaemon> {
+  return bootPlainDaemon(place, settings, "e2e/_transport-only.ts");
 }
 
 export type { LogLine, PlainDaemon, PlainPlace };

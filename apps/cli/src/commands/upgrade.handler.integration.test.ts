@@ -50,7 +50,6 @@ const UNIT_OUTCOMES = [
   { unit: "seatd.service", outcome: "restarted", reason: null },
   { unit: "seatd-agy-mirror.service", outcome: "notActive", reason: null },
   { unit: "seatd-web.service", outcome: "restarted", reason: null },
-  { unit: "seatd-workflows.service", outcome: "restarted", reason: null },
 ];
 
 describe("upgrading to the latest release", () => {
@@ -85,7 +84,7 @@ describe("upgrading to the latest release", () => {
     expect(buildPicture(installed)).toEqual({ ...installedBuild(NEWER), ...keptAs(before) });
     // Database discovery also queries the manager. Only restarts change a unit.
     const asked = (await systemctlCalls(systemd.log)).filter((call) => call.startsWith("--user restart "));
-    const running = ["seatd", "seatd-web", "seatd-workflows"];
+    const running = ["seatd", "seatd-web"];
     expect(asked).toEqual(running.map((unit) => `--user restart ${unit}.service`));
   });
 

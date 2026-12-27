@@ -8,7 +8,7 @@ import { LINK_ARITY, linkRequest, programClient, TAP_ARITY, tapRequest } from ".
 import { exchange } from "./socket.adapter.ts";
 
 const USAGE =
-  "seatd workflow build FILE --spec FILE [-o PLAN] [--modules FILE] [--map PATH] | check PLAN --spec FILE | test PLAN FIXTURE --spec FILE | replay PLAN TRACE --spec FILE | run PLAN SUBJECT --spec FILE --id ID [--root DIR] | batch PLAN WORK --spec FILE --id ID [--root DIR] | list | show ID [--slot SLOT] | cancel ID | answer ID RECEIPT | recover ID [RECEIPT] | observe ID FACT [--slot SLOT] | replay ID [--slot SLOT] | withdraw ID SLOT | abandon ID SLOT RUN | cursors ID [--slot SLOT] | project ID FILE [--slot SLOT] | inventory | archive ID | attach ID PORT TRIGGER REVISION PLAN | links ID | trigger ID PORT TRIGGER 1 | prepare ID PORT TRIGGER 1 | ready ID PORT TRIGGER 1 --role ROLE | barrier ID PORT TRIGGER 1 | activate ID PORT TRIGGER 2 --role ROLE | trigger ID PORT TRIGGER 2 --role ROLE | [--root DIR] subscribe ID PROFILE / annotate ID RECORD / revoke ID SUBSCRIBER REVISION / deltas ID SUBSCRIBER REVISION AFTER LIMIT [--role ROLE] / ack ID SUBSCRIBER REVISION THROUGH [--role ROLE] / menu ID [--role ROLE] / select ID SELECTION [--role ROLE] / decisions ID | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
+  "seatd build FILE [--objective FILE] [-o PLAN] [--modules FILE] [--map PATH] | check PROGRAM [--objective FILE] | test PROGRAM FIXTURE | replay PLAN TRACE | run PROGRAM [SUBJECT] [--objective FILE] [--id ID] [--root DIR] | batch PLAN WORK --spec FILE --id ID [--root DIR] | list | show ID [--slot SLOT] | cancel ID | answer ID RECEIPT | recover ID [RECEIPT] | observe ID FACT [--slot SLOT] | replay ID [--slot SLOT] | withdraw ID SLOT | abandon ID SLOT RUN | cursors ID [--slot SLOT] | project ID FILE [--slot SLOT] | inventory | archive ID | attach ID PORT TRIGGER REVISION PLAN | links ID | trigger ID PORT TRIGGER 1 | prepare ID PORT TRIGGER 1 | ready ID PORT TRIGGER 1 --role ROLE | barrier ID PORT TRIGGER 1 | activate ID PORT TRIGGER 2 --role ROLE | trigger ID PORT TRIGGER 2 --role ROLE | [--root DIR] subscribe ID PROFILE / annotate ID RECORD / revoke ID SUBSCRIBER REVISION / deltas ID SUBSCRIBER REVISION AFTER LIMIT [--role ROLE] / ack ID SUBSCRIBER REVISION THROUGH [--role ROLE] / menu ID [--role ROLE] / select ID SELECTION [--role ROLE] / decisions ID | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
 
 function flag(args: string[], key: string): string | undefined {
   const matches = (word: string): boolean => word === key || word.startsWith(`${key}=`);
@@ -50,6 +50,7 @@ function validateCommand(words: string[], action: string, options: RemoteOptions
     ...TAP_ARITY,
     list: 1,
     show: 2,
+    inspect: 2,
     cancel: 2,
   };
   if (arity[action] !== words.length || output !== undefined || id !== undefined) {
@@ -65,7 +66,7 @@ async function sendProgram(path: string | undefined, command: Command): Promise<
   if (command.receipt) {
     const { request, ...receipt } = command.receipt;
     const requestDigest = Bun.CryptoHasher.hash("sha256", JSON.stringify(request), "hex");
-    response = await exchange(`${root}/workflows.sock`, {
+    response = await exchange(`${root}/seatd.sock`, {
       ...command,
       ...proof,
       receipt,
@@ -73,7 +74,7 @@ async function sendProgram(path: string | undefined, command: Command): Promise<
       operation: request.operation,
     });
   } else {
-    response = await exchange(`${root}/workflows.sock`, { ...command, ...proof, objective });
+    response = await exchange(`${root}/seatd.sock`, { ...command, ...proof, objective });
   }
   if (!isJsonObjectValue(response) || response.ok !== true) {
     if (isJsonObjectValue(response) && typeof response.message === "string") {
@@ -81,13 +82,16 @@ async function sendProgram(path: string | undefined, command: Command): Promise<
     }
     throw new Error("Invalid program response");
   }
+  if (command.action === "run" && isJsonObjectValue(response.reply)) {
+    return { ...response.reply, id: command.id };
+  }
   return response.reply;
 }
 
-function served(words: string[], spec: string | undefined): boolean {
+function served(words: string[]): boolean {
   const [action = ""] = words;
   return (
-    (action === "run" && spec !== undefined) ||
+    action === "run" ||
     ["batch", "withdraw", "abandon", "cursors", "project"].includes(action) ||
     ["answer", "recover", "observe", "archive", "inventory"].includes(action) ||
     (action === "replay" && words.length === 2)
@@ -109,7 +113,12 @@ async function client(argv: readonly string[]): Promise<unknown> {
   const id = flag(args, "--id");
   const output = flag(args, "-o");
   const programRoot = flag(args, "--program-root");
-  const spec = flag(args, "--spec");
+  const legacy = flag(args, "--spec");
+  const independent = flag(args, "--objective");
+  if (legacy !== undefined && independent !== undefined) {
+    throw new Error("Supply only one launch objective");
+  }
+  const spec = independent ?? legacy;
   const slotId = flag(args, "--slot");
   const modules = flag(args, "--modules");
   const map = flag(args, "--map");
@@ -133,7 +142,8 @@ async function client(argv: readonly string[]): Promise<unknown> {
   if (slotId !== undefined) {
     selectSlot(words, spec);
   }
-  if (slotId !== undefined || programRoot !== undefined || spec !== undefined || served(words, spec)) {
+  if (slotId !== undefined || programRoot !== undefined || spec !== undefined || served(words) ||
+    action === "check" || action === "test" || action === "replay") {
     return await routeProgram(words, { role, path, programRoot, spec, id, output, slotId });
   }
   return await remote(words, { id, output, path, role });
@@ -155,7 +165,7 @@ async function routeProgram(words: string[], options: Route): Promise<unknown> {
   if (slotId !== undefined && root !== undefined) {
     throw new Error("Use --root for batch slots");
   }
-  if (root === undefined && (slotId !== undefined || served(words, spec))) {
+  if (root === undefined && (slotId !== undefined || served(words))) {
     return await programClient(words, {
       root,
       spec,
@@ -185,7 +195,7 @@ async function remote(words: string[], options: RemoteOptions): Promise<unknown>
     request = await tapRequest(words, role);
   }
   const proof = await credential(root, role);
-  const response = await exchange(`${root}/workflows.sock`, { action, ...proof, ...request });
+  const response = await exchange(`${root}/seatd.sock`, { action, ...proof, ...request });
   if (!isJsonObjectValue(response) || response.ok !== true) {
     if (isJsonObjectValue(response) && typeof response.message === "string") {
       throw new Error(response.message);

@@ -6,14 +6,14 @@ import {
   type ReactionPlan,
 } from "@seatd/workflow/reactions";
 import {
-  bootPlainDaemon,
+  bootTransportDaemon,
   type PlainDaemon,
   plainPlace,
   removePlace,
 } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { readFrames } from "../src/adapters/host-files/workflow-files.adapter.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
-import { programHost } from "../src/composition/program-host.ts";
+import { programHost } from "../src/composition/_interruptible-host.ts";
 import { client } from "../src/control/client.adapter.ts";
 import { exchange } from "../src/control/socket.adapter.ts";
 import { changed } from "../src/run/endpoint-wait.adapter.ts";
@@ -89,7 +89,7 @@ function submission(home: string, mode: Mode, slots: readonly Item[]): Submissio
 async function fixture(resources: AsyncDisposableStack): Promise<PlainDaemon> {
   const place = await plainPlace("private");
   resources.defer(() => removePlace(place));
-  const daemon = await bootPlainDaemon(place, {
+  const daemon = await bootTransportDaemon(place, {
     [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
     [SEATD_VARIABLE.allowUncapped.current]: "1",
   });

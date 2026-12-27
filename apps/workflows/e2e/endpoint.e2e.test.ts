@@ -3,9 +3,6 @@ import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { on, program, reduce } from "@seatd/workflow/program";
 import { type CheckObjective, compileProgram } from "@seatd/workflow/reactions";
 import { bootPlainDaemon, plainPlace, removePlace } from "../../feature-daemon/e2e/_plain-daemon.ts";
-import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
-import { programHost } from "../src/composition/program-host.ts";
-import { client } from "../src/control/client.adapter.ts";
 import { exchange } from "../src/control/socket.adapter.ts";
 import type { Receipt } from "../src/run/reactions.policy.ts";
 import { PEER } from "./_endpoint-peer.ts";
@@ -54,33 +51,26 @@ const edition = program({
   ],
 });
 
-function failed(error: unknown): never {
-  throw error;
-}
-
 test(
   "a managed program publishes its native draft once, including after restart and replay",
   async () => {
     const place = await plainPlace("private");
-    const daemon = await bootPlainDaemon(place, {
+    const settings = {
       [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
       [SEATD_VARIABLE.allowUncapped.current]: "1",
-    });
+    };
+    let daemon = await bootPlainDaemon(place, settings);
     const { root, home } = place;
     const ledger = `${home}/publications`;
-    const socket = `${root}/workflows.sock`;
-    const database = `${root}/workflows.sqlite`;
+    const socket = `${root}/seatd.sock`;
     try {
       await Bun.write(ledger, "");
-      await client(["init", "--program-root", root]);
       const objective = publication(home, ledger);
       const plan = compileProgram(edition, objective);
       const credentials = { id: "morning", token: daemon.token };
       const start = { ...credentials, action: "run", plan, objective, subject: "Local news" };
       let original: Awaited<ReturnType<typeof exchange>>;
       {
-        using store = new WorkflowStore(database);
-        using _host = programHost(store, root, { failed });
         original = await exchange(socket, start);
         expect(original).toMatchObject({
           ok: true,
@@ -111,8 +101,10 @@ test(
           { id: "release", receipt: publicationReceipt },
         ],
       };
-      using store = new WorkflowStore(database);
-      using _host = programHost(store, root, { failed });
+      await daemon.close();
+      daemon = await bootPlainDaemon(place, settings);
+      credentials.token = daemon.token;
+      start.token = daemon.token;
       const replay = await exchange(socket, { ...credentials, action: "replay" });
       expect(replay).toMatchObject({ ok: true, reply: cut });
       expect(await exchange(socket, start)).toEqual(original);

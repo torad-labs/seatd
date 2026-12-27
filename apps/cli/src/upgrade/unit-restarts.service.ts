@@ -27,7 +27,6 @@ const RESTARTED_UNITS: readonly string[] = [
   "seatd.service",
   "seatd-agy-mirror.service",
   "seatd-web.service",
-  "seatd-workflows.service",
 ];
 
 /** What became of one unit. */

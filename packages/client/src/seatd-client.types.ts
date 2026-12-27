@@ -1,3 +1,4 @@
+import type { WorkflowProgramClient } from "./workflow-client.types.ts";
 import type { WriteEncoding } from "@seatd/protocol/capabilities";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { AttachAck, HelloMessage, SeatEventMessage, SubscribeAck } from "@seatd/protocol/messages.types";
@@ -240,7 +241,8 @@ export interface SendMessageRequest {
  * and `hasCapability` says up front whether it will.
  */
 export interface SeatdClient
-  extends SessionIdentityClientVerbs,
+  extends ProgramVerbs,
+    SessionIdentityClientVerbs,
     GroupClientVerbs,
     NameClientVerbs,
     InboxStoreClientVerbs,
@@ -388,4 +390,17 @@ export interface SubscribeOptions {
    */
   readonly silentForMs?: number;
   readonly shouldWatchActivity?: boolean;
+}
+
+interface ProgramVerbs {
+  readonly runProgram: WorkflowProgramClient["run"];
+  readonly listPrograms: WorkflowProgramClient["list"];
+  readonly inspectProgram: WorkflowProgramClient["show"];
+  readonly stopProgram: WorkflowProgramClient["cancel"];
+  readonly replayProgram: WorkflowProgramClient["replay"];
+  readonly programMenu: WorkflowProgramClient["menu"];
+  readonly chooseProgram: WorkflowProgramClient["select"];
+  readonly programEvents: WorkflowProgramClient["deltas"];
+  readonly ackProgramEvents: WorkflowProgramClient["ack"];
+  readonly programs: WorkflowProgramClient;
 }

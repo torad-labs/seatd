@@ -116,7 +116,7 @@ class WorkflowRealmError extends Error {
 export type { Credential, OwnerMatch, Principal };
 export { authenticate, credential, requireOwnerEnvironment, WorkflowRealmError };
 
-/** A coordinator credential authenticates the lookup, not the caller on workflows.sock. */
+/** A coordinator credential authenticates the lookup, not the caller on seatd.sock. */
 export async function requireWorkflowPeer(root: string, peer: ControlPeer): Promise<OwnerMatch> {
   const token = (await Bun.file(`${root}/host.token`).text()).trim();
   const live = await createSeatdClient({ socketPath: socketPathIn(root), token });
@@ -129,8 +129,8 @@ export async function requireWorkflowPeer(root: string, peer: ControlPeer): Prom
       let refusal: RealmRefusal = {
         heldRealm: `scoped:pid:${peer.pid}`,
         requiredMode: "host",
-        target: "workflows.sock",
-        howToGrant: "Connect to workflows.sock from the owner's Root Realm outside the scoped child.",
+        target: "seatd.sock",
+        howToGrant: "Connect to seatd.sock from the owner's Root Realm outside the scoped child.",
       };
       if (decision.ok && decision.value.realmRefusal !== undefined) {
         refusal = decision.value.realmRefusal;

@@ -14,11 +14,11 @@ import { WAIT_NOTE } from "./wait-help.policy.ts";
  */
 
 /** What `seatd` does, alongside the top-level synopsis. */
-const PROGRAM_TAGLINE = "run programs in named terminals";
+const PROGRAM_TAGLINE = "run and supervise programs";
 
 /** The sibling binaries and the holder then daemon start order, on one line of the top-level page. */
 const SIBLINGS_LINE =
-  "Binaries: seatd-holder, then seatd-daemon; seat, seatd-attach, seatd-send, seatd-pipe, seatd-workflows.";
+  "Binaries: seatd, seat, seatd-attach, seatd-send, seatd-pipe.";
 
 /** The last line of the top-level page. */
 const HELP_FOOTER = "Run 'seatd help <command>' for flags and examples. See docs/architecture.md";
@@ -29,9 +29,7 @@ const SIBLING_BINARIES: readonly (readonly [name: string, role: string])[] = [
   ["seatd-attach", "attach-only client for one seat"],
   ["seatd-send", "send text to a seat"],
   ["seatd-pipe", "run a program as a pipe seat"],
-  ["seatd-workflows", "coordinate workflow runs beside the daemon"],
   ["seatd-daemon", "the daemon that runs the seats"],
-  ["seatd-holder", "holds the seats' terminals across daemon restarts; start it before the daemon"],
 ];
 
 /** One short line per topic for the top-level page: what it does, with no syntax in it. */

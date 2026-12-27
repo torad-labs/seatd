@@ -95,6 +95,7 @@
       "dependencies": {
         "@seatd/client": "workspace:*",
         "@seatd/host": "workspace:*",
+        "@seatd/program": "workspace:*",
         "@seatd/protocol": "workspace:*",
         "@seatd/workflow": "workspace:*",
       },
@@ -111,7 +112,8 @@
     "packages/gym": {
       "name": "@seatd/gym",
       "dependencies": {
-        "@seatd/workflow": "workspace:*",
+        "@seatd/program": "workspace:*",
+        "@seatd/signals": "workspace:*",
       },
     },
     "packages/holder-protocol": {
@@ -131,6 +133,12 @@
     },
     "packages/pipe-plan": {
       "name": "@seatd/pipe-plan",
+    },
+    "packages/program": {
+      "name": "@seatd/program",
+      "dependencies": {
+        "@seatd/protocol": "workspace:*",
+      },
     },
     "packages/protocol": {
       "name": "@seatd/protocol",
@@ -153,7 +161,7 @@
     "packages/workflow": {
       "name": "@seatd/workflow",
       "dependencies": {
-        "@seatd/protocol": "workspace:*",
+        "@seatd/program": "workspace:*",
       },
     },
   },
@@ -295,6 +303,8 @@
     "@seatd/pipe-adapter": ["@seatd/pipe-adapter@workspace:packages/pipe-adapter"],
 
     "@seatd/pipe-plan": ["@seatd/pipe-plan@workspace:packages/pipe-plan"],
+
+    "@seatd/program": ["@seatd/program@workspace:packages/program"],
 
     "@seatd/protocol": ["@seatd/protocol@workspace:packages/protocol"],
 

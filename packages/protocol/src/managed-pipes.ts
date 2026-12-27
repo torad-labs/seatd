@@ -18,7 +18,7 @@ import type { ActionReceipt, PipeAction } from "./pipe-actions.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { isTerminalTurn, type TerminalTurnReading } from "./terminal-turn.ts";
 import { isPositiveSafePid, isProcStart } from "./verb-seat-process-check.ts";
-import { type RealmRefusal, readRealmRefusal } from "./verb-spec.ts";
+import { type BindingMode, type RealmRefusal, readRealmRefusal } from "./verb-spec.ts";
 
 /** The adapter a template asks for to get the one its program's harness profile names (`pipeAdapter`). */
 const PROFILE_ADAPTER = "profile";
@@ -48,7 +48,15 @@ type Launch = Key & {
    * `managed-launch-restore-v1`. Part of the frozen request, as the group is.
    */
   readonly restore?: true;
-  /** A managed endpoint with no delegated daemon access. */
+  /** A managed endpoint starts with no ambient daemon access. */
+  readonly realmPolicy?: {
+    readonly grants: readonly {
+      readonly target: string;
+      readonly mode: BindingMode;
+      readonly partition?: string;
+      readonly relation?: "granted";
+    }[];
+  };
   readonly scoped?: true;
   readonly template: ManagedTemplate;
 };
