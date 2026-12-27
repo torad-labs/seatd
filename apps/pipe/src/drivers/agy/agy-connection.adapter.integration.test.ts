@@ -122,3 +122,22 @@ test("an agy killed as it lists its models is said to have been killed", async (
   // Not through `.rejects`, which can hang the cases that run beside it (oven-sh/bun#45365); remove when Bun > 1.4.5.
   expect(await read().then(() => "it listed its models", describeError)).toContain(KILLED);
 });
+
+test("an agy that reports a post-step quota error without exiting fails the turn at once and serves the next prompt", async () => {
+  const quota = "Individual quota reached. Resets in 55m9s.";
+  const stepDone = `echo '{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool"}}'`;
+  const agyError = `echo 'AGY_ERROR: {"short_error":"quota","retryable":false}' >&2`;
+  const turnError = `echo '{"event":"result","result":{"status":"ERROR","error":"${quota}","finished_reason":"error"}}'`;
+  const connection = await connectedTo(
+    `${READY}; read -r first; echo "$$" >> "$0.pids"; ${stepDone}; ${agyError}; ${turnError}; read -r second; echo "$$" >> "$0.pids"; ${TURN_DONE}; read -r third`,
+  );
+  expect((await connection.open(NEW_CONVERSATION)).kind).toBe("opened");
+  expect(await connection.prompt(PROMPT)).toEqual({
+    kind: "refused",
+    message: quota,
+    canRetry: false,
+  });
+  expect(
+    await connection.prompt({ blocks: [{ type: "text", text: "after reset" }], context: [], isPlan: false }),
+  ).toMatchObject({ kind: "result" });
+});

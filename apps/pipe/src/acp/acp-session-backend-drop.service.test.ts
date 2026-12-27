@@ -98,7 +98,7 @@ test("Stop ends the wait at once, and its timer cannot prompt into the next turn
   expect(promptsOf(agy)).toHaveLength(2);
 });
 
-test("a spent quota ends the turn with agy's words at once, though agy says that it may work later", async () => {
+test("a spent quota ends the turn with agy's words at once, including right after a completed tool result", async () => {
   const quota = "Individual quota reached. Resets in 38m51s.";
   const scene = await startSession();
   await scene.finish(gaveUp(quota));
@@ -107,6 +107,39 @@ test("a spent quota ends the turn with agy's words at once, though agy says that
   expect(scene.results()).toHaveLength(1);
   expect(scene.results()[0]?.is_error).toBe(true);
   expect(scene.results()[0]?.result).toContain(quota);
+
+  const afterToolQuota = "Individual quota reached. Resets in 55m9s.";
+  const postTool = await startSession();
+  postTool.agy.emit(
+    updateOf({
+      sessionUpdate: "tool_call",
+      toolCallId: "mcp-send",
+      title: "mcp__ccd_session_mgmt__send_message",
+      kind: "other",
+    }),
+  );
+  postTool.agy.emit(
+    updateOf({ sessionUpdate: "tool_call_update", toolCallId: "mcp-send", status: "completed" }),
+  );
+  await waitUntil(() => JSON.stringify(postTool.harness.emitted).includes("tool_result"));
+  await postTool.finish(gaveUp(afterToolQuota));
+  expect(postTool.clock.pending()).toBe(0);
+  expect(postTool.results()).toHaveLength(1);
+  expect(postTool.results()[0]?.user_message_uuid).toBe("first");
+  expect(postTool.results()[0]?.is_error).toBe(true);
+  expect(postTool.results()[0]?.result).toContain(afterToolQuota);
+  expect(postTool.harness.records.at(-1)?.isBusy).toBe(false);
+  postTool.stdin.push({
+    type: "user",
+    uuid: "after-reset",
+    message: { role: "user", content: "Resume work" },
+  });
+  await waitUntil(() => postTool.turns.length === MULTIPLIER);
+  expect(promptTextOf(postTool.agy, MULTIPLIER)).toContain("Resume work");
+  await postTool.finish(DONE);
+  await postTool.close();
+  expect(postTool.results()[1]?.user_message_uuid).toBe("after-reset");
+  expect(postTool.results()[1]?.is_error).toBe(false);
 });
 
 /** `agy` calls a command, and its backend drops the call that would have gone on from it. */
