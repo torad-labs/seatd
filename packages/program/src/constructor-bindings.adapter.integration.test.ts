@@ -39,6 +39,8 @@ test("constructor captures cannot change through properties, aliases or shadowin
     "box.win=Math.random()>0.5;",
     'box["win"] = false;',
     "const alias=box; alias.win=false;",
+    "function change(x){x.win=false;} change(box);",
+    "const change = (x) => { x.win = false; }; function forward(_, y) { change(y); } forward(0, box);",
     "Object.assign(box,{win:false});",
   ]) {
     await expect(build(box + write + end)).rejects.toThrow("impure");
@@ -54,6 +56,9 @@ test("constructor captures cannot change through properties, aliases or shadowin
   await expect(
     build(`import {box} from "./constants.ts";${end}`, "export const box={win:Math.random()};"),
   ).rejects.toThrow("impure");
+  expect(await build(`${box}function read(x){return x.win;} read(box);${end}`)).toMatchObject({
+    intent: { disposition: "success" },
+  });
   expect(await build(`${box}function other(box){box.win=false;}${end}`)).toMatchObject({
     intent: { disposition: "success" },
   });

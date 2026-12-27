@@ -237,13 +237,14 @@ function matchEndpoint(endpoint: Endpoint, declared: Endpoint, objective: CheckO
 }
 
 function requireActions(endpoint: Endpoint, objective: CheckObjective, requests: ReadonlySet<string>): void {
-  const required = new Set(requests);
+  const managed = (action: string): boolean => objective.contract?.effects[action]?.caller !== true;
+  const required = new Set([...requests].filter(managed));
   for (const duty of objective.duties ?? []) {
     required.add(duty.action);
   }
   for (const route of objective.routes ?? []) {
     const target = route.redirect ?? route.intercept;
-    if (target !== undefined) {
+    if (target !== undefined && managed(target)) {
       required.add(target);
     }
   }

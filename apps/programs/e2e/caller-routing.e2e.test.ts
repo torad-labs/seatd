@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { buildProgram } from "@seatd/program/compiler";
+import { compileProgram, type Endpoint, type ProgramPlan } from "@seatd/program/reactions";
 import type { Request } from "../src/run/reactions.policy.ts";
 import { isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
 import { applications, launch } from "./_settlement.ts";
@@ -31,6 +32,84 @@ function dispatch(reply: unknown): Request {
   }
   return parsed.dispatch;
 }
+
+function singleEndpoint(endpoint: Endpoint, shouldRedirect = false): ProgramPlan {
+  const reviewed = "Reviewed";
+  const review = { caller: true, input: {}, outcomes: { [reviewed]: {} } } as const;
+  return compileProgram(
+    {
+      name: "single",
+      initial: {},
+      reducers: [],
+      rules: [
+        {
+          id: "begin",
+          when: "program.started",
+          intent: { kind: "request", action: "review", caller: true, reads: {} },
+        },
+        { id: "measure", when: "Reviewed", intent: { kind: "request", action: "measure", reads: {} } },
+        { id: "done", when: "measure.ok", intent: { kind: "stop", disposition: "success" } },
+      ],
+    },
+    {
+      action: "review",
+      timeoutMs: 60_000,
+      endpoint,
+      ...(shouldRedirect && { routes: [{ action: "review", redirect: "delegate" }] }),
+      contract: {
+        scope: "single",
+        proof: "measure.ok",
+        limit: 2,
+        effects: {
+          review,
+          ...(shouldRedirect && { delegate: review }),
+          measure: { input: {}, outcomes: { "measure.ok": {} } },
+        },
+      },
+    },
+  );
+}
+
+test(
+  "a single endpoint handles measure after caller review without owning review or its redirect",
+  async () => {
+    await using resources = new AsyncDisposableStack();
+    const { daemon } = await isolated(resources);
+    const { home } = daemon.place;
+    const endpoint: Endpoint = {
+      template: {
+        id: "tool",
+        workspace: "isolated",
+        cwd: home,
+        argv: [process.execPath, peer, home, "none"],
+        adapter: "jsonl",
+        io: "jsonl",
+      },
+      actions: ["measure"],
+      catalog: { adapter: "seatd:jsonl", revision: "1" },
+      cleanupMs: 5000,
+    };
+    expect(() => singleEndpoint({ ...endpoint, actions: ["measure", "review"] })).toThrow();
+    expect(singleEndpoint(endpoint, true).endpoint?.actions).toEqual(["measure"]);
+    const id = "single";
+    const { programs } = daemon.host;
+    const review = dispatch(await programs.run(launch(id, singleEndpoint(endpoint))));
+    expect(review.action).toBe("review");
+    expect(await applications(home, "measure")).toHaveLength(0);
+    const receipt = {
+      request: JSON.parse(JSON.stringify(review)),
+      application: "reviewed",
+      outcome: "Reviewed",
+      fields: {},
+    };
+    await programs.answer({ id, receipt });
+    expect((await snapshot(daemon, id)).cut).toMatchObject({ disposition: "success", cleanup: "proven" });
+    await programs.answer({ id, receipt });
+    expect(await applications(home, "measure")).toHaveLength(1);
+    expect(await applications(home, "review")).toHaveLength(0);
+  },
+  LIMIT_MS,
+);
 
 async function forgeReceipt(daemon: Parameters<typeof snapshot>[0], id: string): Promise<unknown> {
   const { history } = await snapshot(daemon, id);

@@ -246,7 +246,12 @@ function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
     world: config.world,
     ...(refusals.size > 0 && { live: new Set(bound.map((rule) => rule.when)) }),
   });
-  const bounds = config.limits && budget(config.limits, config, rules, config.mode === "interactive");
+  const bounds =
+    config.limits &&
+    budget(config.limits, config, rules, {
+      isInteractive: config.mode === "interactive",
+      participantWithGrade: metadata.limit,
+    });
   if (
     config.mode === "interactive" &&
     bounds &&

@@ -111,7 +111,7 @@ function namespaceValue(node: ts.Identifier, scope: ConstructorScope): ts.Expres
       if (!(target && ts.isVariableDeclaration(target))) {
         return fail(node);
       }
-      immutable(parent.name, scope.references);
+      immutable(parent.name, scope);
       return initializer(target, node);
     }
   }
@@ -133,7 +133,7 @@ function capture(node: ts.Identifier, scope: ConstructorScope): ts.Expression | 
   if (!declaration) {
     return fail(node);
   }
-  immutable(node, scope.references);
+  immutable(node, scope);
   if (ts.isParameter(declaration) && literalArguments(declaration, scope.references)) {
     return;
   }

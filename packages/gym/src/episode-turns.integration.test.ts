@@ -114,3 +114,27 @@ test("two auxiliary requests per turn leave room for the independent grade", () 
   );
   expect(() => turnsTrial({ ...options, limit: requests - 2 })).toThrow("limit");
 });
+
+test("a one-turn replan keeps the participant request allowance and reserves the host grade", () => {
+  const options = { turns: 1, shouldReplan: true };
+  expect(() => turnsTrial(options)).toThrow("participant limit");
+  const participantRequests = 4;
+  const trial = turnsTrial({ ...options, limit: participantRequests });
+  const plan = compileProgram(hosted(trial));
+  const restored = verifyReactions(JSON.parse(JSON.stringify(plan)), plan.objective);
+  const reset = transition(trial, trial.initial, "play.Candidate", { subject: "sample" });
+  const start = transition(trial, reset.state, "ready", ready);
+  const again = transition(trial, start.state, "planned", {});
+  const move = transition(trial, again.state, "planned", {});
+  const end = transition(trial, move.state, "step", last);
+  const grade = transition(trial, end.state, "play.Finding", { answer: true });
+  expect([reset.intent, start.intent, again.intent, move.intent, end.intent, grade.intent]).toMatchObject([
+    { action: "fixture.reset" },
+    { action: "support.plan" },
+    { action: "support.plan" },
+    { action: "fixture.apply" },
+    { kind: "emit", port: "play.Finding" },
+    { action: "judge.grade" },
+  ]);
+  expect(restored.objective.contract?.limit).toBe(participantRequests + 1);
+});

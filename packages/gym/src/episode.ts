@@ -116,7 +116,7 @@ function episode(name: string, config: EpisodeConfig): Exercise & Budget {
   return {
     ...trial,
     caps: activeBindings(trial.caps, combined),
-    ...budget(config.limits, config, combined, mode === "interactive"),
+    ...budget(config.limits, config, combined, { isInteractive: mode === "interactive" }),
     initial: { ...config.initial, ...initial },
     rules: combined,
   };

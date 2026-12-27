@@ -68,18 +68,47 @@ interface Options {
   limit?: number;
   turns?: number;
   hasTwoServices?: boolean;
+  shouldReplan?: boolean;
 }
 
 function turnsTrial(options: Options = {}): ReturnType<typeof episode> {
-  const { mode, limit, hasState = false, turns = 2 } = options;
   const reducers: Reducer[] = [];
+  const workRules = workFor(options, reducers);
+  return participantTrial(options, workRules, reducers);
+}
+function workFor(options: Options, reducers: Reducer[]): Rule[] {
   let workRules = rules;
-  if (options.hasTwoServices === true) {
+  let planning: Rule[] = [
+    request("refine", "planned", "support.refine"),
+    request("perform", "refined", "live.apply"),
+  ];
+  if (options.shouldReplan === true) {
+    reducers.push({
+      id: "countPlans",
+      when: "planned",
+      patch: {},
+      compute: { plans: expr.add(expr.state("plans"), expr.lit(1)) },
+    });
+    planning = [
+      {
+        id: "decide",
+        when: "planned",
+        requests: ["support.plan", "live.apply"],
+        intent: {
+          kind: "match",
+          branches: [
+            { guard: expr.eq(expr.state("plans"), expr.lit(1)), intent: plan.intent },
+            { intent: request("perform", "planned", "live.apply").intent },
+          ],
+        },
+      },
+    ];
+  }
+  if (options.hasTwoServices === true || options.shouldReplan === true) {
     workRules = [
       start,
       plan,
-      request("refine", "planned", "support.refine"),
-      request("perform", "refined", "live.apply"),
+      ...planning,
       {
         ...request("repeat", "step", "support.plan"),
         emits: [result.name],
@@ -97,10 +126,23 @@ function turnsTrial(options: Options = {}): ReturnType<typeof episode> {
       },
     ];
   }
+  return workRules;
+}
+function participantTrial(
+  options: Options,
+  workRules: Rule[],
+  reducers: Reducer[],
+): ReturnType<typeof episode> {
+  const { mode, limit, hasState, turns = 2 } = options;
   const participant = {
     name: "player",
     rules: workRules,
-    initial: { epoch: "participant", turns: 10, valid: false },
+    initial: {
+      epoch: "participant",
+      turns: 10,
+      valid: false,
+      ...(options.shouldReplan === true && { plans: 0 }),
+    },
     reducers,
     ...(limit !== undefined && { limit }),
   };
@@ -108,7 +150,7 @@ function turnsTrial(options: Options = {}): ReturnType<typeof episode> {
     reducers.push(...playerReducers);
   }
   let work: typeof participant | typeof workRules = workRules;
-  if (hasState === true || limit !== undefined) {
+  if (hasState === true || options.shouldReplan === true || limit !== undefined) {
     work = participant;
   }
   return authored(options.kind ?? "episode", "play", {

@@ -1,4 +1,5 @@
 import ts from "typescript";
+import type { ConstructorScope } from "./constructor-scope.adapter.ts";
 import { fail, unwrap } from "./lower-expression.adapter.ts";
 
 function factoryName(fn: ts.SignatureDeclaration): ts.Identifier | undefined {
@@ -126,10 +127,10 @@ function mutatingCall(call: ts.CallExpression, value: ts.Node): boolean {
 }
 
 /** A const binding alone says nothing about writes through an alias or a property. */
-function immutable(name: ts.Identifier, references: (name: ts.Identifier) => readonly ts.Identifier[]): void {
+function immutable(name: ts.Identifier, scope: ConstructorScope): void {
   const aliases = new Set([name]);
   for (const alias of aliases) {
-    for (const use of references(alias)) {
+    for (const use of scope.references(alias)) {
       const value = access(use);
       if (writes(value)) {
         fail(use, "impure constructor capture: mutated value");
@@ -138,11 +139,39 @@ function immutable(name: ts.Identifier, references: (name: ts.Identifier) => rea
       if (ts.isVariableDeclaration(parent) && parent.initializer === value && ts.isIdentifier(parent.name)) {
         aliases.add(parent.name);
       }
-      if (ts.isCallExpression(parent) && mutatingCall(parent, value)) {
-        fail(use, "impure constructor capture: mutated value");
+      const parameter = helperParameter(parent, value, scope);
+      if (parameter) {
+        aliases.add(parameter);
       }
     }
   }
+}
+
+// Follow the bound parameter, not its spelling. The alias set also terminates
+// forwarding cycles between helpers.
+function helperParameter(call: ts.Node, value: ts.Node, scope: ConstructorScope): ts.Identifier | undefined {
+  if (!ts.isCallExpression(call)) {
+    return;
+  }
+  if (mutatingCall(call, value)) {
+    fail(value, "impure constructor capture: mutated value");
+  }
+  if (call.expression === value || !ts.isExpression(value)) {
+    return;
+  }
+  const target = scope.helper(call);
+  if (!target) {
+    return;
+  }
+  const index = call.arguments.indexOf(value);
+  const parameter = target.parameters[index] ?? target.parameters.find((entry) => entry.dotDotDotToken);
+  if (
+    !(parameter && ts.isIdentifier(parameter.name)) ||
+    call.arguments.slice(0, index).some(ts.isSpreadElement)
+  ) {
+    return fail(value, "impure constructor capture: unresolved helper argument");
+  }
+  return parameter.name;
 }
 
 export { immutable, literalArguments };
