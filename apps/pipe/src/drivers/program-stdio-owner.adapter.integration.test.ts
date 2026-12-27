@@ -27,7 +27,8 @@ test("cancel after shell exit stops its remaining stdout writer before the next 
     }
     await child.stdin.flush();
     const started = JSON.parse(decoder.decode((await reader.read()).value));
-    expect(started).toMatchObject({ id: "old", event: "started", pid: expect.any(Number) });
+    expect(started).toMatchObject({ id: "old", event: "started" });
+    expect(started.pid).toBeNumber();
     const ready = await child.stderr.getReader().read();
     expect(decoder.decode(ready.value)).toContain("ready");
     const table = Bun.spawnSync(["ps", "-A", "-o", "pid="]);
