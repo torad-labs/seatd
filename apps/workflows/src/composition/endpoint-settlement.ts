@@ -10,7 +10,7 @@ import {
 } from "../run/cluster-lifecycle.service.ts";
 import { clusterChecker } from "../run/cluster-runtime.service.ts";
 import type { ClusterRuntimeContext } from "../run/cluster-service.service.ts";
-import type { Observation } from "../run/evidence.policy.ts";
+import { exitedTerminals } from "../run/finalizer-terminal.service.ts";
 import { recoverLeases } from "../run/lease-recovery.adapter.ts";
 import type { Checker } from "../run/reactions.service.ts";
 import type { Cut } from "../run/reactions.types.ts";
@@ -76,7 +76,12 @@ async function recoverDrainingLeases(
     const limit = { signal, deadline: Date.now() + cleanupBudgetFor(row) };
     // Release follows the last receipt, even when the stack started empty.
     const isRetiring = !cut.finalizers?.some((entry) => entry.status === "draining");
-    const recovered = await recoverLeases(row, { root: ctx.root, limit, isRetiring });
+    const recovered = await recoverLeases(row, {
+      root: ctx.root,
+      limit,
+      isRetiring,
+      exited: exitedTerminals(cut),
+    });
     signal.throwIfAborted();
     ctx.rows.save({ ...currentRow(ctx, row.run), leaseBindings: recovered.leaseBindings ?? {} });
   }
@@ -101,7 +106,13 @@ async function retireRun(ctx: SettlementContext, row: Lifetime, deadline: number
     }
   }
   signal.throwIfAborted();
-  await retireClusterCapabilities(clusterCtx, row, { isClean: isClean && finalizerError === undefined });
+  let exited: ReadonlySet<string> = new Set<string>();
+  if (row.live) {
+    exited = exitedTerminals(ctx.journal.read(row.run).cut);
+  }
+  await retireClusterCapabilities({ ...clusterCtx, exited }, row, {
+    isClean: isClean && finalizerError === undefined,
+  });
   return finalizerError;
 }
 
@@ -214,16 +225,6 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
   }
 }
 
-type Observing = SettlementContext & { active: ReadonlyMap<string, { stop: AbortController }> };
-// A replacement must win the journal fence before interrupting its own outstanding delivery.
-// The batch client owns the run, not its provider or any other ticket.
-function captureObservation(ctx: Observing, id: string, fact: Observation): void {
-  ctx.journal.capture(id, { input: { kind: "observe", fact }, at: Date.now() });
-  if (ctx.journal.read(id).cut.invalidated !== undefined) {
-    ctx.active.get(id)?.stop.abort();
-  }
-}
-
 function applyRunInput(ctx: SettlementContext, row: Lifetime, command: Command): Lifetime {
   const { id, action } = command;
   if (action === "awakeable" && command.awakeable !== undefined) {
@@ -286,7 +287,6 @@ async function waitClusterFrontier(
 export type { SettlementContext };
 export {
   applyRunInput,
-  captureObservation,
   clusterContext,
   currentRow,
   isMultiCap,

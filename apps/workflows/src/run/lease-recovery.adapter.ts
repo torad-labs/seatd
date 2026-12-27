@@ -12,6 +12,7 @@ interface Recovery {
   readonly root: string;
   readonly lease: LeaseFenceRecord;
   readonly isRetiring: boolean;
+  readonly hasExitProof: boolean;
   readonly runId: string;
   readonly episodeId: string;
   readonly limit: Limit;
@@ -49,7 +50,11 @@ function recoveryState(
     if (row.state === "leased") {
       return "leased";
     }
-    if (row.state === "quarantined" && isRetiring && row.endReason === "released") {
+    if (
+      row.state === "quarantined" &&
+      isRetiring &&
+      (row.endReason === "released" || (options.hasExitProof && row.endReason === "interrupted"))
+    ) {
       return "released";
     }
     if (
@@ -167,7 +172,12 @@ async function reacquire(
 
 async function recoverLeases(
   row: Lifetime,
-  { root, limit, isRetiring = false }: { root: string; limit: Limit; isRetiring?: boolean },
+  {
+    root,
+    limit,
+    isRetiring = false,
+    exited,
+  }: { root: string; limit: Limit; isRetiring?: boolean; exited?: ReadonlySet<string> },
 ): Promise<Lifetime> {
   const bindings: Record<string, LeaseFenceRecord> = {};
   await Promise.all(
@@ -177,6 +187,7 @@ async function recoverLeases(
         lease,
         limit,
         isRetiring,
+        hasExitProof: exited?.has(id) === true,
         runId: deterministicUuidV4(["run", row.run]),
         episodeId: deterministicUuidV4(["episode", row.run, id]),
       });

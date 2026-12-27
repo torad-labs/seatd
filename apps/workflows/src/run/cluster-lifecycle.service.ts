@@ -130,6 +130,8 @@ async function retireManagedEndpoint(
   await retireEndpoint(ctx.root, endpointSpecFor(row, cap), ctx.signal);
 }
 
+type RetirementContext = ClusterRuntimeContext & { exited: ReadonlySet<string> };
+
 function requireCleanRelease(id: string, status: string, isClean: boolean): void {
   if (isClean && status === "quarantined") {
     throw new Error(`Lease for ${id} remains quarantined`);
@@ -137,12 +139,13 @@ function requireCleanRelease(id: string, status: string, isClean: boolean): void
 }
 
 async function retireLeasedEndpoint(
-  ctx: ClusterRuntimeContext,
+  ctx: RetirementContext,
   row: Lifetime,
   options: { readonly cap: EndpointCapability; readonly isClean: boolean },
 ): Promise<void> {
   const { cap, isClean } = options;
   const lease = row.leaseBindings?.[cap.id];
+  const hasExitProof = cap.kind === "terminal" && ctx.exited.has(cap.id);
   const leaseLimit = { deadline: Date.now() + cap.endpoint.cleanupMs, signal: ctx.signal };
   let retireFailure: unknown;
   if (lease !== undefined) {
@@ -150,6 +153,7 @@ async function retireLeasedEndpoint(
       const status = await releaseExclusiveLease(ctx.root, lease, {
         shouldReset: false,
         isClean,
+        hasExitProof,
         limit: leaseLimit,
       });
       requireCleanRelease(cap.id, status, isClean);
@@ -167,6 +171,7 @@ async function retireLeasedEndpoint(
       const status = await releaseExclusiveLease(ctx.root, lease, {
         shouldReset: true,
         isClean: true,
+        hasExitProof,
         limit: leaseLimit,
       });
       requireCleanRelease(cap.id, status, isClean);
@@ -184,7 +189,7 @@ async function retireLeasedEndpoint(
 }
 
 async function retireOneCapability(
-  ctx: ClusterRuntimeContext,
+  ctx: RetirementContext,
   row: Lifetime,
   options: { readonly cap: Capability; readonly isClean: boolean },
 ): Promise<void> {
@@ -214,7 +219,7 @@ async function retireOneCapability(
 
 /** Retires all capabilities in reverse-dependency `drainOrder` (dependents before providers). */
 async function retireClusterCapabilities(
-  ctx: ClusterRuntimeContext,
+  ctx: RetirementContext,
   row: Lifetime,
   options: { readonly isClean: boolean },
 ): Promise<readonly string[]> {

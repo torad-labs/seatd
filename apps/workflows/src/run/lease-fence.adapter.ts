@@ -26,6 +26,7 @@ interface AcquireLeaseOptions {
 
 interface ReleaseLeaseOptions {
   readonly shouldReset: boolean;
+  readonly hasExitProof?: boolean;
   readonly isClean: boolean;
   readonly limit?: Limit;
 }
@@ -134,6 +135,24 @@ async function acquireExclusiveLease(
 }
 
 /** Releases or resets an exclusive lease; revokes/quarantines when `isClean` is false or reset fails. */
+// A successful waitExit can observe a normal process exit before the daemon
+// receives release. Only the exact interrupted fence can then proceed to reset.
+function interruptedOwner({ environments }: JsonObject, lease: LeaseFenceRecord): boolean {
+  return (
+    Array.isArray(environments) &&
+    environments.some(
+      (entry) =>
+        isJsonObjectValue(entry) &&
+        entry.state === "quarantined" &&
+        entry.endReason === "interrupted" &&
+        entry.environmentId === lease.environmentId &&
+        entry.leaseId === lease.leaseId &&
+        entry.fence === lease.fence &&
+        entry.generation === lease.generation,
+    )
+  );
+}
+
 async function releaseExclusiveLease(
   root: string,
   lease: LeaseFenceRecord,
@@ -165,7 +184,15 @@ async function releaseExclusiveLease(
         args: { action: "release", ...bindingArgs },
         read: readAttemptLeaseReply,
       });
-      if (!releaseReply.ok) {
+      let hasExited = false;
+      if (!releaseReply.ok && options.hasExitProof === true) {
+        const inventory = await client.call(ATTEMPT_LEASES_VERB, {
+          args: { action: "inspect", environmentId: lease.environmentId },
+          read: readAttemptLeaseReply,
+        });
+        hasExited = inventory.ok && interruptedOwner(inventory.value, lease);
+      }
+      if (!(releaseReply.ok || hasExited)) {
         await client.call(ATTEMPT_LEASES_VERB, {
           args: { action: "revoke", ...bindingArgs },
           read: readAttemptLeaseReply,

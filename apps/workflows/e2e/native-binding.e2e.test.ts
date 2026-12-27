@@ -145,7 +145,12 @@ test(
         cut: {
           phase: "closed",
           disposition: "success",
-          finalizers: [{ status: "drained" }, { status: "drained" }, { status: "drained" }],
+          cleanup: "proven",
+          finalizers: [
+            { status: "drained", receipt: { fields: { exitCode: 0 } } },
+            { status: "drained" },
+            { status: "drained" },
+          ],
         },
       });
       release();

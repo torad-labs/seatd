@@ -2,7 +2,7 @@ import { resolveCapabilityAction } from "./cluster-order.policy.ts";
 import { bareActionName } from "./endpoint-evidence.policy.ts";
 import { releaseExclusiveLease } from "./lease-fence.adapter.ts";
 import type { Lifetime } from "./lifetime.types.ts";
-import type { Receipt, Request } from "./reactions.policy.ts";
+import type { Cut, Receipt, Request } from "./reactions.policy.ts";
 import type { Checker } from "./reactions.service.ts";
 
 function terminatingChecker(
@@ -38,4 +38,19 @@ function terminatingChecker(
   };
 }
 
-export { terminatingChecker };
+function exitedTerminals(cut: Cut): ReadonlySet<string> {
+  const exited = new Set<string>();
+  for (const entry of cut.finalizers ?? []) {
+    if (
+      entry.status === "drained" &&
+      entry.cap !== undefined &&
+      bareActionName(entry.action) === "waitExit" &&
+      entry.receipt?.fields?.exitCode === 0
+    ) {
+      exited.add(entry.cap);
+    }
+  }
+  return exited;
+}
+
+export { exitedTerminals, terminatingChecker };

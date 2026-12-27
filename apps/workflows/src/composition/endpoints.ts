@@ -12,7 +12,6 @@ import { admit } from "./endpoint-admission.ts";
 import type { ContinueRun, Controller, Host } from "./endpoint-host.types.ts";
 import {
   applyRunInput,
-  captureObservation,
   currentRow,
   isMultiCap,
   recoverDrainingLeases,
@@ -189,6 +188,15 @@ async function cancel(ctx: Context, row: Lifetime): Promise<unknown> {
     return resume(ctx, latest);
   }
   return result;
+}
+
+// A replacement must win the journal fence before interrupting its own outstanding delivery.
+// The batch client owns the run, not its provider or any other ticket.
+function captureObservation(ctx: Context, id: string, fact: Observation): void {
+  ctx.journal.capture(id, { input: { kind: "observe", fact }, at: Date.now() });
+  if (ctx.journal.read(id).cut.invalidated !== undefined) {
+    ctx.active.get(id)?.stop.abort();
+  }
 }
 
 function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
