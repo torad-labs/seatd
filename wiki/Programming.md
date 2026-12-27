@@ -1,8 +1,8 @@
 # Orchestrating programs with Seatd
 
-[Handbook home](Home.md) · [Run two executables](Dispatch.md) · [System design recipes](Patterns.md)
+[Handbook home](Home.md) · [Run two executables](Dispatch.md) · [System design recipes](Patterns.md) · [Extending Seatd](Extending-Seatd.md)
 
-A label arrives. A scanner checks it. Should the shipment proceed? Write the decision in TypeScript, declare what counts as evidence, and let a worker do the scanning. The journal can explain the decision later without asking the worker to repeat it.
+A label arrives. A scanner checks it. Should the shipment proceed? Write the decision in TypeScript, declare what counts as evidence, and let a worker do the scanning. The journal can explain the decision later without asking the worker to repeat it. The exact same reactive kernel scales from two CLI tools to long-lived GPU services, multi-role `@seatd/gym` evaluations, causal `@seatd/signals` training pipelines and trees of delegated child programs.
 
 [Start with a local check](First-Run.md) or [run the managed route lab](Managed-Lab.md).
 
@@ -31,6 +31,9 @@ The caller owns the goal and the subject. Seatd records **what should happen**, 
 - [Delegation](Delegation.md) — pin a child objective and hand over a trigger.
 - [Observers and policy choices](Observers.md) — grant limited visibility or delegate a bounded choice.
 - [Portability](Portability.md) — compose declarations or confine a transform.
+- [Gym and evaluation](Gym-and-Evaluation.md) — run sealed multi-role benchmarks and interactive training episodes.
+- [Signals and credit](Signals-and-Credit.md) — project causal model credit, exports and idempotent optimizer consumption.
+- [Extending Seatd](Extending-Seatd.md) — combine continuous warmup, services, custom adapters and new Layer-2 schemas in one platform.
 - [Operations](Operations.md) — locate the root, inspect a run, troubleshoot and recover.
 
 ## Three things you can ship separately

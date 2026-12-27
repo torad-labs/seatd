@@ -1,6 +1,8 @@
-# `@seatd/program` — Reactive program authoring & verification
+# `@seatd/program` — Layer-1 universal reactive program kernel
 
-`@seatd/program` is Seatd's declarative control language: you declare typed ports (`port`), capabilities (`cap`, `cluster`, `scope`), state reducers (`reduce`), reaction rules (`on`) and runtime safety/liveness monitors (`monitor` / `spec`), and lower them once into pure `ProgramPlan` data.
+`@seatd/program` is Seatd's domain-agnostic declarative control language (Layer 1): you declare typed ports (`port`), capabilities (`cap.program`, `cap.endpoint`, `cap.service`, `cap.stream`, `callerAction`, `programAction`), clusters (`cluster`), keyed scopes (`scope.keyed`), state reducers (`reduce`), reaction rules (`on`) and runtime safety/liveness monitors (`monitor` / `spec`), and lower them once at build time into pure `ProgramPlan` JSON data.
+
+Because Layer 1 hardcodes zero domain nouns (`workflows.sqlite` has no hardcoded tables for tokens, rewards, episodes or repositories), `@seatd/program` can represent **any** reactive multi-stage program — CLI toolchains, resident GPU training/inference services, agent fleets, human approval gates, OS-confined verifiers, and higher-level Layer-2 libraries (`@seatd/gym`, `@seatd/signals`, or your own domain DSLs). See [`docs/development.md`](../../docs/development.md) and [`docs/program-sdk.md`](../../docs/program-sdk.md) for end-to-end recipes and extension patterns.
 
 Build a trusted TypeScript declaration once with `buildProgram(path)` from
 `@seatd/program/compiler`. Execution and replay consume only `ProgramPlan` data.

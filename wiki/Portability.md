@@ -69,11 +69,11 @@ Use `cluster(name, {seats, clients, wires, budget, rules})` for a bounded group.
 
 ## Layer-2 packages: `@seatd/signals` and `@seatd/gym`
 
-`@seatd/gym` exposes `episode`, `exercise`, `wrap`, `native`, `interactive`, `prepare` and `trials`. Reuse the participant’s rules; substitute only the authorized environment bindings. A separate examiner certifies the outcome after cleanup. A valid zero is a result; an interrupted attempt is not. `trialCounts` retains the operational denominator and exclusions.
+`@seatd/gym` exposes `environment`, `lesson`, `episode`, `exercise`, `wrap`, `native`, `interactive`, `prepare`, `trials` and `view`. Reuse the participant’s rules; substitute only the authorized environment bindings. A separate examiner certifies the outcome after cleanup. A valid zero is a result; an interrupted attempt is not. `trialCounts` retains the operational denominator and exclusions.
 
-`@seatd/signals/subscriber` reads grants derived from the admitted binding. Call `reader.follow(run, plan)` before catching up. A delayed check refers to the exact applied subject. Changing a rule creates a new view, never a new execution. The replay core needs neither optional library.
+`@seatd/signals/subscriber` reads grants derived from the admitted binding. Call `reader.follow(run, plan)` (or `observeProgram`) before catching up. A delayed check refers to the exact applied subject. Changing a rule creates a new view, never a new execution. Because both packages are pure Layer-2 libraries over `@seatd/program` and read-only taps, the replay core needs neither optional library, and new domain libraries or modality schemas can be added alongside them without changing the daemon.
 
-See [portable recipes](https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/README.md).
+See [Extending Seatd](Extending-Seatd.md) and [portable recipes](https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/README.md).
 
 ## OS confinement (`isolate`) and `SEATD_BROKER_FD`
 

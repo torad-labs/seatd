@@ -1,6 +1,6 @@
 # Agent integration
 
-Choose the boundary by the result you need. Use the interfaces below for direct control, such as starting a shell or sending a prompt. To make a typed result drive another operation, use the [Program SDK](program-sdk.md). To integrate a tool that already speaks a protocol, see [pipe adapters](pipe-drivers.md). A successful message delivery is not an application receipt.
+Choose the boundary by the result you need. Seatd spans three open layers: **Layer 0** process, terminal, pipe and sandbox supervision (covered below), **Layer 1** universal reactive programs ([Program SDK](program-sdk.md)), and **Layer 2** open domain libraries for environments, evaluation and causal training credit (`@seatd/gym`, `@seatd/signals`; see [Developing on and extending Seatd](development.md)). Use the interfaces below for direct process/terminal control, such as starting a shell or sending a prompt. To coordinate multi-stage work, shared services or evaluations from verified outcomes, use the [Program SDK](program-sdk.md). To integrate a tool that speaks a custom wire protocol, see [pipe adapters](pipe-drivers.md). A successful message delivery is not an application receipt.
 
 seatd is built to be driven by programs: AI coding agents that start and supervise other agents, orchestrators that
 run fleets of seats, and scripts that need a terminal they can read. This guide covers the three ways in, from the

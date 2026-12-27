@@ -5,10 +5,13 @@ checkout, running the checks, and the conventions a pull request is held to.
 
 ## What seatd is
 
-Seatd is a runtime for supervising and orchestrating programs. Terminal and pipe seats
-give processes an identity. Workflow programs turn observations into decisions,
-requests and recorded outcomes. Start with [two ordinary executables](wiki/Dispatch.md)
-or the [technical index](docs/README.md) to find the right boundary.
+Seatd is a general, expandable program runtime and process supervisor — a program for any program — organized into three cooperating layers:
+
+- **Layer 0 — Process, terminal, stream & sandbox supervision (`apps/daemon`, `apps/holder`, `apps/pipe`, `apps/web`, `@seatd/host`, `@seatd/screen-engine`, `@seatd/pipe-adapter`):** Gives PTY and pipe processes a durable identity, native `rio-vt` terminal screens across daemon restarts, lossless Pipe Stream v2 journals, `systemd` resource slices, and `bwrap` / Seatbelt OS confinement (`isolate` + single-turn `SEATD_BROKER_FD` grants).
+- **Layer 1 — Universal reactive program kernel (`@seatd/program`, `apps/programs`, `@seatd/client`):** Compiles declarative TypeScript specifications into pure `ProgramPlan` JSON data, driving commands, persistent services, conversational agents, human policy choices, batches, and child Seatd programs through a domain-agnostic SQLite journal (`workflows.sqlite`) with verified receipts, read-only `tap` projections, and zero-dispatch replay.
+- **Layer 2 — Open domain libraries (`@seatd/gym`, `@seatd/signals`, and domain extensions):** Compiles multi-role environments, sealed `examiner` evaluations, interactive and native lessons, and repeatable `trials` down to Layer-1 plans and batches, and projects `tap` deltas into a separate `SqliteSignalStore` (`signals.sqlite`) for causal model credit, exports, and idempotent optimizer consumption.
+
+Start with [`docs/development.md`](docs/development.md) for how to build on and extend every layer of Seatd, [two ordinary executables](wiki/Dispatch.md) for a quick rehearsal, or the [technical index](docs/README.md) to find a specific contract.
 
 seatd is written in TypeScript on [Bun](https://bun.sh). The terminal screen
 is parsed natively by [rio-vt](https://crates.io/crates/rio-vt) through a
@@ -40,8 +43,8 @@ scripts/             the check, the builds, the parity corpus, the hooks
 fixtures/            the frozen tmux parity screens and screen recordings
 ```
 
-The architecture is documented in [`docs/architecture.md`](docs/architecture.md);
-read it before building anything non-trivial. The PTY server security contract is
+The full developer and extension manual is in [`docs/development.md`](docs/development.md), and the runtime architecture is documented in [`docs/architecture.md`](docs/architecture.md);
+read both before building anything non-trivial. The PTY server security contract is
 in [`SECURITY.md`](SECURITY.md), the client, CLI and wire-protocol contracts are
 in [`docs/agent-integration.md`](docs/agent-integration.md) and
 [`docs/cli-reference.md`](docs/cli-reference.md), and the root configs govern how

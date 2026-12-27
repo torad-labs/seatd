@@ -9,7 +9,7 @@
 | Pipe application | Launcher with its child; daemon for seat registration | Stream journal where enabled and the process owner |
 | Served program | Daemon; matching scoped launcher for managed work | Program store, endpoint journals and application records |
 
-A surviving process, an accepted operation and a completed business outcome are different recovery questions. For a new program deployment, start with the [private lab](../wiki/Managed-Lab.md) and [run recovery](../wiki/Operations.md).
+A surviving process, an accepted operation and a completed business outcome are different recovery questions. For a new program deployment, start with the [private lab](../wiki/Managed-Lab.md), [run recovery](../wiki/Operations.md) and [Developing on and extending Seatd](development.md).
 
 This guide covers running seatd as a long-lived service: the systemd user units on Linux, the launchd agents on
 macOS, what survives a restart, a crash or a reboot, resource limits, where state lives, every setting, and the

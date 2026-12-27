@@ -1,6 +1,8 @@
 # Gym and evaluation
 
-`@seatd/gym` lowers multi-role evaluations and interactive training episodes into ordinary `@seatd/program` plans and batch manifests. Replay and verification need only the compiled `ProgramPlan` and its history — never a live environment or grading process.
+`@seatd/gym` is an open Layer-2 library that lowers multi-role evaluations and interactive training episodes into ordinary Layer-1 `@seatd/program` plans and batch manifests. Replay and verification need only the compiled `ProgramPlan` and its history — never a live environment or grading process — and `workflows.sqlite` contains zero hardcoded gym tables.
+
+Because `@seatd/gym` compiles to standard `@seatd/program` primitives, multi-stage curricula — such as dense continuous latent/frame warmup on a shared GPU `cap.service`, pre-gym sealed benchmark gates (`mode: "evaluate"`), reactive interactive rollout waves (`mode: "interactive"`), and checkpoint graduation — compose directly inside one Seatd program or parent-child `attach` tree rather than an external wrapper script. See [Extending Seatd](Extending-Seatd.md).
 
 ## Core roles
 
@@ -64,4 +66,4 @@ In non-native lessons and `interactive(recipe)`, `ready` must report the same el
 
 ## Settling trials and replacements
 
-`trials` expands cases and seeds into repeatable batch slots. In a batch, a completed exercise with reward `0` is a verified **loss**, not an interruption or a retryable fault. Only unissued or quarantined attempts with a clean baseline can be superseded within `maxReplacements`; `settleTrials` and `trialCounts` compute the canonical denominator, wins, losses and unresolved slots. See [Concurrency](Concurrency.md) and [Signals and credit](Signals-and-Credit.md).
+`trials` expands cases and seeds into repeatable batch slots. In a batch, a completed exercise with reward `0` is a verified **loss**, not an interruption or a retryable fault. Only unissued or quarantined attempts with a clean baseline can be superseded within `maxReplacements`; `settleTrials` and `trialCounts` compute the canonical denominator, wins, losses and unresolved slots. See [Concurrency](Concurrency.md), [Signals and credit](Signals-and-Credit.md) and [Extending Seatd](Extending-Seatd.md).

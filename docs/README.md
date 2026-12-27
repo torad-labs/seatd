@@ -1,12 +1,15 @@
 # Seatd technical reference
 
-For a guided introduction, start in the [repository wiki](../wiki/Home.md) or scan the [glossary](glossary.md). To see two real commands exchange a result, [run Dispatch](../wiki/Dispatch.md). For a single offline file, download [the handbook](handbook.html) and open it locally.
+Seatd is a three-layer program platform — **Layer 0** process, terminal, stream and sandbox supervision (`seatd-daemon`, `seatd-holder`, `seatd-pipe`, `@seatd/host`, `@seatd/screen-engine`), **Layer 1** domain-agnostic reactive program coordination (`@seatd/program`, `apps/programs`, `@seatd/client`), and **Layer 2** open domain libraries (`@seatd/gym`, `@seatd/signals`, `@seatd/pipe-adapter`, and domain extensions).
+
+For a complete architectural and contributor manual on building multi-stage systems and extending Seatd, start with [**Developing on and extending Seatd**](development.md). For a guided walkthrough, open the [repository wiki](../wiki/Home.md), scan the [glossary](glossary.md), [run Dispatch](../wiki/Dispatch.md), or open the offline [handbook](handbook.html) locally.
 
 ## Choose a starting point
 
 | Starting point | Needs | Read next |
 | --- | --- | --- |
-| Compile and rehearse | Matching CLI, trusted source, optional independent objective | [Language](../wiki/Language.md), [Program SDK](program-sdk.md), [examples](../examples/workflows/portable/README.md) |
+| Build multi-stage pipelines or extend Layer 0 / Layer 1 / Layer 2 | Seatd workspace or SDK packages | [Developing on and extending Seatd](development.md), [Extending Seatd](../wiki/Extending-Seatd.md), [Architecture](architecture.md) |
+| Compile and rehearse a reactive program | Matching CLI, trusted source, optional independent objective | [Language](../wiki/Language.md), [Program SDK](program-sdk.md), [examples](../examples/workflows/portable/README.md) |
 | Compose capabilities, confinement and Layer-2 packages | `caps`/`cluster`, `isolate` (`bwrap`/`sandbox-exec`), `@seatd/signals`, `@seatd/gym` | [Gym and evaluation](../wiki/Gym-and-Evaluation.md), [Signals and credit](../wiki/Signals-and-Credit.md), [Portable programs](../wiki/Portability.md), [Security policy](../SECURITY.md) |
 | Replay offline | Matching compiled plan and history | [First run](../wiki/First-Run.md), [recovery](../wiki/Operations.md) |
 | Serve programs | Daemon, private root, current credentials | [Program runtime](deployment.md#program-runtime), [managed lab](../wiki/Managed-Lab.md) |
@@ -23,9 +26,9 @@ For a guided introduction, start in the [repository wiki](../wiki/Home.md) or sc
 
 ## Operate and extend
 
+- [Developing on and extending Seatd](development.md) · [Glossary](glossary.md) · [Architecture](architecture.md) · [Contributing](../CONTRIBUTING.md)
 - [CLI reference](cli-reference.md) · [Fleet assignments](cli-reference.md#fleet) · [Fleet reliability measurements](fleet-reliability.md)
-- [Program operations](../wiki/Operations.md) · [Troubleshooting](../wiki/Troubleshooting.md) · [Restart and reboot](deployment.md#restart-crash-and-reboot-behavior)
-- [Glossary](glossary.md) · [Architecture](architecture.md) · [Security policy](../SECURITY.md) · [Contributing](../CONTRIBUTING.md)
+- [Program operations](../wiki/Operations.md) · [Troubleshooting](../wiki/Troubleshooting.md) · [Restart and reboot](deployment.md#restart-crash-and-reboot-behavior) · [Security policy](../SECURITY.md)
 
 ## Maintain the handbook
 

@@ -45,4 +45,12 @@ Keep a tool that needs a terminal in a seat. Give it a named assignment, send th
 
 For example, ask an agent to prepare a change and a separate checker to assess the resulting artifact. Record the artifact identity and checker's verdict together. Let the controller decide whether to request a revision within budget. Give a status monitor only the fields it needs. If the checker cannot identify the artifact, stop and reconcile rather than attributing a later result to the earlier request.
 
-[Drive terminal workers](Agent-Fleet-Recipes.md) · [Understand pipe seats](Desktop-Pipe-Seats.md) · [Inspect a run](Operations.md) · [Home](Home.md)
+## Recipe: coordinate a multi-stage training and evaluation curriculum
+
+Suppose a model recipe needs a continuous latent warmup on a GPU service, a sealed baseline benchmark, an interactive closed-loop training wave, and a final graduation gate. Do not split the warmup into an untracked outer script and only invoke Seatd for the interactive wave:
+
+1. Declare the resident GPU engine as a shared `cap.service` (pinning `revision`, `capacity` and `queue`) so warmup steps, policy sampling and checkpoint updates share explicit tickets and recovery records.
+2. Express the phase transitions (`warmup` → `pre-benchmark` → `interactive wave` → `post-benchmark` → `graduated`) in one coordinating `cluster` or parent-child `attach` tree guarded by a `spec` monitor.
+3. Run sealed benchmarks with `@seatd/gym` `lesson(..., { mode: "evaluate" })` (which blocks training views mechanically) and interactive waves with `lesson(..., { mode: "interactive" })`, projecting causal credit and optimizer leases into `@seatd/signals` (`"outcome"` exports + receipt digests for continuous artifacts, `NativeSpan` for token rollouts, or extended Layer-2 span schemas).
+
+[Extend Seatd](Extending-Seatd.md) · [Gym and evaluation](Gym-and-Evaluation.md) · [Signals and credit](Signals-and-Credit.md) · [Drive terminal workers](Agent-Fleet-Recipes.md) · [Understand pipe seats](Desktop-Pipe-Seats.md) · [Inspect a run](Operations.md) · [Home](Home.md)

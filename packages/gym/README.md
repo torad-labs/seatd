@@ -1,6 +1,8 @@
-# `@seatd/gym` — Multi-role environments, exercises & trial settlement
+# `@seatd/gym` — Layer-2 multi-role environments, exercises & trial settlement
 
-`@seatd/gym` compiles reproducible evaluations and interactive training episodes (`environment`, `lesson`, `exercise`, `episode`, `trials`, `view`) directly into `@seatd/program` plans and batch manifests. Neither a daemon import nor a live scoring process is needed to replay the resulting plan. The host chooses how to settle a grade; a verified loss is a grade, not an interruption.
+`@seatd/gym` is an open Layer-2 library that compiles reproducible evaluations, interactive training episodes and multi-repeat manifests (`environment`, `lesson`, `exercise`, `episode`, `trials`, `view`) directly into standard Layer-1 `@seatd/program` plans and batch manifests. Neither a daemon import nor a live scoring process is needed to replay the resulting plan, and `workflows.sqlite` remains completely domain-agnostic. The host chooses how to settle a grade; a verified loss is a grade, not an interruption.
+
+Because `@seatd/gym` compiles down to ordinary `@seatd/program` primitives (`cluster`, `cap.service`, `spec`, `attach`), multi-stage training and evaluation curricula — such as dense continuous latent/frame warmup on a resident GPU service, pre-gym sealed benchmark gates (`mode: "evaluate"`), closed-loop interactive rollout waves (`mode: "interactive"`), and checkpoint graduation — belong inside one Seatd program or parent-child tree rather than an external glue script. See [`docs/development.md`](../../docs/development.md) for multi-stage curriculum recipes and how to extend `@seatd/gym`.
 
 ## Mount an existing participant
 

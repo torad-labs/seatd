@@ -18,6 +18,7 @@
 - [Gym and evaluation](Gym-and-Evaluation.md)
 - [Signals and credit](Signals-and-Credit.md)
 - [Portable programs](Portability.md)
+- [Extending Seatd](Extending-Seatd.md)
 
 **Operate and debug**
 - [Operations](Operations.md)
