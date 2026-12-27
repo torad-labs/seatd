@@ -140,6 +140,15 @@ function priorCallback(journal: Journal, command: Command): unknown {
   }
   return null;
 }
+function observationResult(journal: Journal, command: Command, result: unknown): unknown {
+  if (command.observation) {
+    const { proofRevision } = journal.cursors(command.id);
+    if (proofRevision) {
+      return { ...journal.read(command.id), proofRevision };
+    }
+  }
+  return result;
+}
 function dispatcher(
   store: WorkflowStore,
   root: string,
@@ -175,7 +184,8 @@ function dispatcher(
     if (command.action === "cursors") {
       return journal.cursors(command.id);
     }
-    return (await managed.submit(command)) ?? (await runOrdinary(store, journal, changed, command));
+    const result = (await managed.submit(command)) ?? (await runOrdinary(store, journal, changed, command));
+    return observationResult(journal, command, result);
   }
   return dispatch;
 }

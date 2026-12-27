@@ -1,5 +1,5 @@
 import type { Fields } from "@seatd/program/reactions";
-import { duplicate, sources } from "../../run/evidence.policy.ts";
+import { duplicate } from "../../run/evidence.policy.ts";
 import {
   type Admission,
   advance,
@@ -13,6 +13,7 @@ import {
 import type { AwakeableRecord, FinalizerRecord } from "../../run/reactions.types.ts";
 import { Broker } from "./broker.sqlite.ts";
 import { recordOrigin } from "./causal.sqlite.ts";
+import { type Capture, captureProof, proofPositions } from "./proof-revisions.sqlite.ts";
 import {
   findAwakeableRun,
   readAwakeables,
@@ -23,11 +24,10 @@ import {
 import { initializeJournal } from "./schema.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
-interface Cursors {
+type Cursors = ReturnType<typeof proofPositions> & {
   revision: number;
-  sources: ReturnType<typeof sources>;
   projections: { consumer: string; through: number; lag: number }[];
-}
+};
 
 const maxConsumers = 64;
 const consumerName = /^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$/u;
@@ -197,16 +197,13 @@ class ReactionStore {
   }
 
   /** Serialize capture with the terminal compare-and-swap, not the observer's last read. */
-  capture(
-    run: string,
-    options: Pick<CommitOptions, "at"> & {
-      input: Extract<CommitOptions["input"], { kind: "invalidate" | "observe" }>;
-    },
-  ): void {
+  capture(run: string, options: { input: Capture; at: number }): void {
     this.db
       .transaction(() => {
-        const { revision } = this.current(run);
-        this.commit(run, revision, options);
+        const row = this.current(run);
+        captureProof(this.db, { run, row }, options, (input) => {
+          this.commit(run, row.revision, { input, at: options.at });
+        });
       })
       .immediate();
   }
@@ -219,7 +216,7 @@ class ReactionStore {
       )
       .all(run)
       .map((row) => ({ ...row, lag: revision - row.through }));
-    return { revision, sources: sources(cut.frontier), projections };
+    return { revision, projections, ...proofPositions(this.db, run, cut) };
   }
 
   cursors(run: string): Cursors {

@@ -16,6 +16,12 @@ const SCHEMA = `
     run TEXT NOT NULL REFERENCES reaction_runs(run), seq INTEGER NOT NULL,
     entry TEXT NOT NULL, PRIMARY KEY(run,seq));
   CREATE INDEX IF NOT EXISTS reaction_receipts ON reaction_entries(run,json_extract(entry, '$.input.receipt.request.operation'));
+  CREATE TABLE IF NOT EXISTS proof_revisions(
+    run TEXT NOT NULL REFERENCES reaction_runs(run) ON DELETE CASCADE,
+    ordinal INTEGER NOT NULL, position TEXT NOT NULL, port TEXT, source TEXT, entry TEXT NOT NULL,
+    PRIMARY KEY(run,ordinal), UNIQUE(run,position));
+  CREATE INDEX IF NOT EXISTS proof_port ON proof_revisions(run,port,ordinal);
+  CREATE INDEX IF NOT EXISTS proof_source ON proof_revisions(run,source,ordinal);
   ${causalSchema}
   ${SIDE_SCHEMA}`;
 

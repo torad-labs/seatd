@@ -3,6 +3,7 @@ import type { Controller } from "@seatd/program/reactions";
 import { validateFindings } from "./assessment.policy.ts";
 import { resolveChoice } from "./choice.policy.ts";
 import { verifyOutcome } from "./contract-evidence.policy.ts";
+import { changeOf, receivedThrough } from "./evidence.policy.ts";
 import { beginCleanup, cancelAllAwakeables, drainFinalizers, finishCleanup } from "./finalizer.policy.ts";
 import { advanceFinalizer } from "./finalizer-claim.policy.ts";
 import { initial as initialCut, positive } from "./initial.policy.ts";
@@ -99,10 +100,26 @@ function invalidate(admission: Admission, before: Cut, input: Extract<Input, { k
   if (input.reason === "superseded") {
     expected += 1;
   }
-  if (before.phase === "closed" || input.version < expected || !positive(input.version)) {
+  const { fact } = input;
+  if (fact) {
+    const { frontier } = before;
+    const prior = frontier?.mailbox.find((row) => row.fact.id === fact.id);
+    if (
+      !(frontier && prior) ||
+      input.version !== fact.version ||
+      changeOf(prior.fact, fact, receivedThrough(frontier, fact)) !== input.reason
+    ) {
+      throw new Error("Invalid evidence revision");
+    }
+  }
+  if (
+    (before.phase === "closed" && before.cleanup !== "pending") ||
+    input.version < expected ||
+    !positive(input.version)
+  ) {
     throw new Error("Invalidation outside the active cut");
   }
-  const { choice: _menu, ...cut } = before;
+  const { choice: _menu, pendingDisposition: _pending, ...cut } = before;
   const finalizers = drainFinalizers(cut.finalizers);
   const awakeables = cancelAllAwakeables(cut.awakeables);
   return {

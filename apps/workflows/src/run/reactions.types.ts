@@ -140,7 +140,8 @@ type Input =
   | { readonly kind: "observe"; readonly fact: Observation }
   | {
       readonly kind: "invalidate";
-      readonly reason: "withdrawn" | "superseded" | "cancelled";
+      readonly reason: "withdrawn" | "superseded" | "corrected" | "cancelled";
+      readonly fact?: Observation;
       readonly version: number;
     }
   | { readonly kind: "settleCleanup"; readonly result: "proven" | "failed" }

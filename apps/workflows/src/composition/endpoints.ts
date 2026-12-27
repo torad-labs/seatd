@@ -234,7 +234,11 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
   if (action === "cancel" && !row.settled) {
     return cancel(ctx, row);
   }
-  return resume(ctx, applyRunInput(ctx, row, command));
+  const updated = applyRunInput(ctx, row, command);
+  if (command.observation && !row.settled && ctx.journal.read(id).cut.invalidated !== undefined) {
+    ctx.active.get(id)?.stop.abort();
+  }
+  return resume(ctx, updated);
 }
 
 function endpoints(store: WorkflowStore, root: string, host: Host): Controller {
