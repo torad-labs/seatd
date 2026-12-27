@@ -149,7 +149,9 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
   releaseDaemonStreams(ctx.rows, run);
   clearTimeout(ctx.timers.get(run));
   ctx.timers.delete(run);
-  ctx.host.changed(run);
+  if (latest.live) {
+    ctx.host.changed(run);
+  }
   // An attachment reports its durable failed cleanup to its own continuation.
   if (cleanupError !== undefined && !run.startsWith("child:") && !run.startsWith("batch:")) {
     throw cleanupError;
@@ -216,17 +218,6 @@ async function waitClusterFrontier(
   return false;
 }
 
-export type { SettlementContext };
-export {
-  applyRunInput,
-  clusterContext,
-  currentRow,
-  isMultiCap,
-  recoverDrainingLeases,
-  settleRun,
-  waitClusterFrontier,
-};
-
 function persistSettlement(
   ctx: SettlementContext,
   run: string,
@@ -258,3 +249,14 @@ function persistSettlement(
     })
     .immediate();
 }
+
+export type { SettlementContext };
+export {
+  applyRunInput,
+  clusterContext,
+  currentRow,
+  isMultiCap,
+  recoverDrainingLeases,
+  settleRun,
+  waitClusterFrontier,
+};

@@ -73,7 +73,9 @@ function fieldsOf(fields: object): ProgramJsonObject {
 }
 
 async function announceRun(id: string): Promise<void> {
-  if (!IDENTIFIER.test(id)) throw new Error("invalid run id");
+  if (!IDENTIFIER.test(id)) {
+    throw new Error("invalid run id");
+  }
   await Bun.stderr.write(
     `Run ID: ${id}. If disconnected, use seatd inspect ${id} or seatd reconcile ${id} before retrying.\n`,
   );

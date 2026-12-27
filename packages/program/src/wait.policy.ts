@@ -122,7 +122,7 @@ function includeDependencies(
 ): void {
   for (const id of ids) {
     const wait = byId.get(id);
-    if (wait !== undefined && !done?.has(id)) {
+    if (wait !== undefined && done?.has(id) !== true) {
       for (const predecessor of wait.after) {
         ids.add(predecessor);
       }

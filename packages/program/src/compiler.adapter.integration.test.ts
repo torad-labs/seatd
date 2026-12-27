@@ -245,6 +245,21 @@ test("supplied modules can construct rules through a re-exported SDK alias", asy
   });
 });
 
+test("bundled constructor guards can use a renamed SDK expression import", async () => {
+  const library = {
+    ...LIBRARY,
+    source: `import { on } from "@seatd/program/program";
+      import { expr as expr4 } from "@seatd/program/expr";
+      export const rule = on({ id: "finish", when: "closed" }, ({ match, stop }) => match([
+        { guard: expr4.state("validObservation"), intent: stop("success") },
+        { intent: stop("failure") }
+      ]));`,
+  };
+  const entry = 'import { rule } from "@local/tiles"; export default rule.intent.branches[0].guard;';
+  const guard = await withTree({ "flow.ts": entry }, (tree) => buildSource(`${tree}/flow.ts`, [library]));
+  expect(guard).toEqual({ op: "state", path: ["validObservation"] });
+});
+
 test("module names, ABI and transitive imports are checked before construction", async () => {
   const entry = 'import "@local/tiles"; export default true;';
   await withTree({ "flow.ts": entry, "other.ts": "export default true;" }, async (tree) => {
@@ -335,7 +350,7 @@ test("local constant signatures are lowered, and constructor callbacks are inspe
   );
   expect(plan.bank.reported?.intent).toMatchObject({ kind: "match" });
   for (const body of [
-    '({ stop }) => Math.random() > 0.5 ? stop("success") : stop("failure")',
+    "({ stop }) => Math.random() > 0.5 ? " + 'stop("success") : stop("failure")',
     '({ stop }) => stop(Date.now() ? "success" : "failure")',
     '({stop})=>{ globalThis.sideEffect=1;return stop("success") }',
     "row=>globalThis.fetch(row.now)",

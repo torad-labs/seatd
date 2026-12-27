@@ -266,11 +266,8 @@ function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
     }
   }
   const target = port(`${name}.${result.name}`, result.schema);
-  const { gradingRules, allowed, sealed, routes, ...trial } = expansion(name, config, {
-    input,
-    result: target,
-    production,
-  });
+  const options = { input, result: target, production };
+  const { gradingRules, allowed, sealed, routes, ...trial } = expansion(name, config, options);
   const launch = launchRule(name, config.world, input, trial.open);
   const scope = { locals, allowed, sealed, routes, participantRoutes: participant.routes ?? [] };
   const bound = scopedRules(scoped, scope);

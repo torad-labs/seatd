@@ -63,8 +63,17 @@ for (const winner of ["primary", "first", "second"]) {
       [winner, "gate", "finish"].sort(),
     );
     step(db, { kind: "reduce" });
-    const dispatched = reactions(db).read(run).cut;
-    expect(dispatched.request?.action).toBe("inspect");
-    expect(await replayProgram(reactions(db).history(run))).toEqual(dispatched);
+    const journal = reactions(db);
+    expect(journal.read(run).cut.request?.action).toBe("inspect");
+    step(db, { kind: "dispatch", binding: admission.binding });
+    const { request } = journal.read(run).cut;
+    if (!request) {
+      throw new Error("Missing inspection request");
+    }
+    step(db, { kind: "receipt", receipt: { request, application: winner, outcome: "check.passed" } });
+    step(db, { kind: "reduce" });
+    const closed = journal.read(run).cut;
+    expect(closed.disposition).toBe("success");
+    expect(await replayProgram(journal.history(run))).toEqual(closed);
   });
 }

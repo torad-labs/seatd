@@ -1,7 +1,6 @@
 import type { Fields } from "@seatd/program/reactions";
 import { resumeBudget } from "../../run/cluster-budget.policy.ts";
 import { duplicate } from "../../run/evidence.policy.ts";
-import { duplicateTurn } from "../../run/keyed.policy.ts";
 import {
   type Admission,
   advance,
@@ -22,6 +21,7 @@ import {
   readAwakeables,
   readFinalizers,
   receiptBytes,
+  repeatedTurn,
   syncSideTables,
   verifiedInput,
 } from "./reactions-side.sqlite.ts";
@@ -108,36 +108,6 @@ class ReactionStore {
 
   // An explicit source identity survives key replacement, archiving and restart.
   // Unidentified historical inputs keep their original name-based contract.
-  private repeatedTurn(run: string, cut: Cut, input: Extract<Entry["input"], { kind: "keyed" }>): boolean {
-    if (input.eventId !== undefined) {
-      const prior = this.db
-        .query<{ entry: string }, [string, string, string, string]>(
-          `SELECT entry FROM reaction_entries WHERE run=? AND json_extract(entry,'$.input.kind')='keyed'
-           AND json_extract(entry,'$.input.scope')=? AND json_extract(entry,'$.input.key')=?
-           AND json_extract(entry,'$.input.eventId')=? ORDER BY seq LIMIT 1`,
-        )
-        .get(run, input.scope, input.key, input.eventId);
-      if (!prior) {
-        return duplicateTurn(cut, input);
-      }
-      return duplicateTurn(cut, input, JSON.parse(prior.entry));
-    }
-    if (cut.keyedScopes?.[input.scope]?.activeKey !== input.key) {
-      return duplicateTurn(cut, input);
-    }
-    const prior = this.db
-      .query<{ entry: string }, [string, string, string, string]>(
-        `SELECT entry FROM reaction_entries WHERE run=? AND json_extract(entry,'$.input.kind')='keyed'
-         AND json_extract(entry,'$.input.scope')=? AND json_extract(entry,'$.input.key')=?
-         AND json_extract(entry,'$.input.event')=? AND json_extract(entry,'$.input.eventId') IS NULL ORDER BY seq LIMIT 1`,
-      )
-      .get(run, input.scope, input.key, input.event);
-    if (!prior) {
-      return false;
-    }
-    return duplicateTurn(cut, input, JSON.parse(prior.entry));
-  }
-
   /** The row revision fences every input of this single-scope proposal, including its outbox. */
   commit(run: string, revision: number, { input, at }: CommitOptions): Cut | undefined {
     const row = this.current(run);
@@ -145,7 +115,7 @@ class ReactionStore {
       return;
     }
     let before: Cut = JSON.parse(row.snapshot);
-    if (input.kind === "keyed" && this.repeatedTurn(run, before, input)) {
+    if (input.kind === "keyed" && repeatedTurn(this.db, run, { cut: before, input })) {
       return before;
     }
     if (input.kind === "observe" && duplicate(before.frontier, input.fact)) {

@@ -209,7 +209,7 @@ test("a lesson accepts only new observations from its own unsolved reset, includ
   expect(uncertifiedMonitors(monitors, reported)).toEqual([]);
   for (const state of [waiting, reported]) {
     const denied = advanceMonitors(monitors, state, { event: failed.port, payload: {} });
-    expect(denied.examiner?.kind).toBe("cold");
+    expect(denied.examiner).toMatchObject({ kind: "cold" });
     expect(uncertifiedMonitors(monitors, denied)).not.toEqual([]);
   }
   for (const change of [{ epoch: "" }, { observationVersion: "" }, { goalAlreadyMet: true }]) {

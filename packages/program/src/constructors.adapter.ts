@@ -17,7 +17,11 @@ function forbidden(node: ts.Node): boolean {
   );
 }
 // Constructor callbacks are declaration code, not an escape hatch for side effects.
-function constructors(fn: ts.ArrowFunction, pattern: ts.ObjectBindingPattern): void {
+function constructors(
+  fn: ts.ArrowFunction,
+  pattern: ts.ObjectBindingPattern,
+  sdkAliases?: ReadonlyMap<string, string>,
+): void {
   const names = new Set<string>();
   for (const entry of pattern.elements) {
     if (!(ts.isIdentifier(entry.name) && !entry.initializer && !entry.dotDotDotToken)) {
@@ -34,7 +38,10 @@ function constructors(fn: ts.ArrowFunction, pattern: ts.ObjectBindingPattern): v
   function inspect(node: ts.Node): void {
     if (ts.isCallExpression(node)) {
       const callee = reference(node.expression);
-      if (!(names.has(callee) || callee.startsWith("expr."))) {
+      const dot = callee.indexOf(".");
+      const isExpr =
+        callee.startsWith("expr.") || (dot > 0 && sdkAliases?.get(callee.slice(0, dot)) === "expr");
+      if (!(names.has(callee) || isExpr)) {
         fail(node);
       }
     } else if (

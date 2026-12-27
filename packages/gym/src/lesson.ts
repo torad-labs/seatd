@@ -43,16 +43,14 @@ const finish = on({ id: "complete", when: "closed" }, ({ stop }) => stop("succes
 const refused = "lesson.observationRejected";
 
 function stepController(when: "ready" | "advanced" | "closed"): Controller {
+  const guard = expr.state("validObservation");
   return on({ id: `act.${when}`, when, emits: [refused] }, ({ emit, match, request, stop }) => {
     if (when === "closed") {
-      return match([
-        { guard: expr.state("validObservation"), intent: stop("success") },
-        { intent: emit(refused) },
-      ]);
+      return match([{ guard, intent: stop("success") }, { intent: emit(refused) }]);
     }
     return match([
       {
-        guard: expr.state("validObservation"),
+        guard,
         intent: request("step", {
           subject: "subject",
           epoch: "epoch",

@@ -157,14 +157,14 @@ const approved = {
   completeContributors: true,
 };
 
-function cancelBeforeReceipt(step: Step, fields: Fields): void {
+function cancelBeforeReceipt(step: Step, fields: Fields): { closed: Cut; late: Cut } {
   const { request } = step({ kind: "dispatch", binding });
   if (!request) {
     throw new Error("Missing dispatch");
   }
   const closed = step({ kind: "invalidate", reason: "cancelled", version: 1 });
   const receipt = { request, application: request.operation, outcome: "checked", fields };
-  expect(step({ kind: "receipt", receipt })).toEqual(closed);
+  return { closed, late: step({ kind: "receipt", receipt }) };
 }
 
 function ingest(taps: Taps, store: SqliteSignalStore): TapDeltaPage {
@@ -178,18 +178,11 @@ function ingest(taps: Taps, store: SqliteSignalStore): TapDeltaPage {
   return page;
 }
 
-type Changes = ReturnType<SqliteSignalStore["page"]>["changes"];
-
-function expectPrivateExam(page: TapDeltaPage, changes: Changes): void {
-  expect(changes.filter(({ sign }) => sign < 0)).toEqual([]);
-  expect(JSON.stringify(page)).not.toContain("bad");
-  expect(JSON.stringify(page)).not.toContain("affectedLabels");
-}
-
-function expectDispute(changes: Changes): void {
-  const withdrawals = changes.filter(({ sign }) => sign < 0);
-  expect(withdrawals).toMatchObject([{ kind: "allocation" }, { kind: "label" }]);
-  expect(changes.at(-1)).toMatchObject({ kind: "exclusion", reason: "disputed" });
+function firstPage(taps: Taps, path: string): ReturnType<SqliteSignalStore["page"]> {
+  using store = new SqliteSignalStore(path);
+  store.register(subscription);
+  ingest(taps, store);
+  return store.page({ ...subscription, after: 0, limit: 64 });
 }
 
 for (const mode of ["denied", "late", "later", "exam"] as const) {
@@ -204,24 +197,18 @@ for (const mode of ["denied", "late", "later", "exam"] as const) {
     accept(step, "edited", { subject: "edition", split: "train" });
     step({ kind: "reduce" });
     accept(step, "checked", approved);
-    let after = 0;
-    {
-      using store = new SqliteSignalStore(path);
-      store.register(subscription);
-      ingest(taps, store);
-      const initial = store.page({ ...subscription, after, limit: 64 });
-      expect(initial.changes).toMatchObject([
-        { kind: "label", label: "pass" },
-        { kind: "allocation", sign: 1 },
-      ]);
-      after = initial.through;
-    }
+    const initial = firstPage(taps, path);
+    expect(initial.changes).toMatchObject([
+      { kind: "label", label: "pass" },
+      { kind: "allocation", sign: 1 },
+    ]);
     decide(step, "no");
     const contrary = { ...approved, code: "bad" };
     if (mode === "late") {
       accept(step, "checked", { ...approved, code: "equal" });
       step({ kind: "reduce" });
-      cancelBeforeReceipt(step, contrary);
+      const { closed, late } = cancelBeforeReceipt(step, contrary);
+      expect(late).toEqual(closed);
     } else if (mode === "later") {
       accept(step, "checked", { ...approved, code: "equal" });
       step({ kind: "reduce" });
@@ -234,12 +221,16 @@ for (const mode of ["denied", "late", "later", "exam"] as const) {
     using reopened = new SqliteSignalStore(path);
     const page = ingest(taps, reopened);
     reopened.ingestPage(subscription, page);
-    const { changes } = reopened.page({ ...subscription, after, limit: 64 });
+    const { changes } = reopened.page({ ...subscription, after: initial.through, limit: 64 });
     expect(JSON.stringify(page)).not.toContain("withheld");
     if (mode === "exam") {
-      expectPrivateExam(page, changes);
+      expect(changes.filter(({ sign }) => sign < 0)).toEqual([]);
+      expect(JSON.stringify(page)).not.toContain("bad");
+      expect(JSON.stringify(page)).not.toContain("affectedLabels");
     } else {
-      expectDispute(changes);
+      const withdrawals = changes.filter(({ sign }) => sign < 0);
+      expect(withdrawals).toMatchObject([{ kind: "allocation" }, { kind: "label" }]);
+      expect(changes.at(-1)).toMatchObject({ kind: "exclusion", reason: "disputed" });
     }
   });
 }

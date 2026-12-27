@@ -5,7 +5,10 @@ import { checkTime } from "./endpoint-wait.adapter.ts";
 import type { ObserveStreamOptions, StreamObservation, StreamPollBatch } from "./stream-observer.types.ts";
 
 const DEFAULT_MAX_EVENTS = 16;
-type GapDetail = { reason: string; eventKind: string };
+interface GapDetail {
+  readonly reason: string;
+  readonly eventKind: string;
+}
 
 function makeGap(
   capability: StreamCapability,

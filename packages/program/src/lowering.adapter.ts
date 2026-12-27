@@ -122,7 +122,7 @@ function controller(node: ts.CallExpression, ctx: Context): void {
   }
   const [parameter] = fn.parameters;
   if (parameter && ts.isObjectBindingPattern(parameter.name) && signature.has("id")) {
-    constructors(fn, parameter.name);
+    constructors(fn, parameter.name, ctx.isModule ? ctx.aliases : undefined);
     if (ctx.marker !== undefined) {
       replace(ctx, fn, `Object.assign((${fn.getText()}),{${JSON.stringify(ctx.marker)}:true})`);
     }

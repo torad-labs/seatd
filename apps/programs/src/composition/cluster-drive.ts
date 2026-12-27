@@ -94,8 +94,6 @@ async function driveCluster(ctx: Context, row: Lifetime, signal: AbortSignal): P
   return advanceCluster(ctx, updated, bound.primary, signal);
 }
 
-export { driveCluster };
-
 function consumeReady(ctx: Context, run: string, signal: AbortSignal): boolean {
   signal.throwIfAborted();
   const { cut, revision } = ctx.journal.read(run);
@@ -113,3 +111,5 @@ function consumeReady(ctx: Context, run: string, signal: AbortSignal): boolean {
   }
   return false;
 }
+
+export { driveCluster };

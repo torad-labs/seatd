@@ -109,7 +109,7 @@ async function nextEvent(feed: Subscription, until: number, limit: Limit): Promi
   }
 }
 
-async function collect(feed: Subscription, options: ObserveStreamOptions): Promise<boolean> {
+function collect(feed: Subscription, options: ObserveStreamOptions): Promise<boolean> {
   const { capability, limit, maxEvents = DEFAULT_MAX_EVENTS } = options;
   const until = Math.min(limit.deadline, Date.now() + POLL_MS);
   const end = feed.cursor + maxEvents;

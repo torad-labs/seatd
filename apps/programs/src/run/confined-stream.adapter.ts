@@ -91,5 +91,37 @@ function chunksOf(channel: BrokerChannel): AsyncIterable<Uint8Array> {
   };
 }
 
+const encoder = new TextEncoder();
+function byteLength(value: string): number {
+  return encoder.encode(value).byteLength;
+}
+function encodeOutput(
+  stdout: Capture,
+  { exitCode, outcome, limit }: { exitCode: number; outcome: string; limit: number },
+): string {
+  const { text, outputDigest, outputBytes, isTruncated } = stdout;
+
+  const encode = (prefix: string, isClipped: boolean): string =>
+    JSON.stringify({
+      outcome,
+      fields: { stdout: prefix, exitCode, outputDigest, outputBytes, truncated: isClipped },
+    });
+  let content = encode(text, isTruncated);
+  // JSON escaping can expand even a short, complete capture beyond the grant.
+  if (byteLength(content) > limit) {
+    let available = limit - byteLength(encode("", true));
+    let end = 0;
+    for (const character of text) {
+      available -= byteLength(JSON.stringify(character)) - 2;
+      if (available < 0) {
+        break;
+      }
+      end += character.length;
+    }
+    content = encode(text.slice(0, end), true);
+  }
+  return content;
+}
+
 export type { Capture };
-export { chunksOf, readBoundedStream };
+export { chunksOf, encodeOutput, readBoundedStream };

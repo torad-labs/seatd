@@ -22,12 +22,12 @@ const combined = cap.stream("combined", { source: "channels", events: ["ready", 
 
 function streamInputs(
   tool: EndpointCapability,
-  mixed: boolean,
+  isMixed: boolean,
 ): {
   caps: (EndpointCapability | StreamCapability)[];
   requires: EvidencePort[];
 } {
-  if (mixed) {
+  if (isMixed) {
     return {
       caps: [tool, combined],
       requires: [
@@ -47,7 +47,7 @@ function streamInputs(
   };
 }
 
-function admit(store: WorkflowStore, mixed = false): void {
+function admit(store: WorkflowStore, isMixed = false): void {
   const tool = cap.endpoint("checker", {
     kind: "pipe-tool",
     mode: "exclusive",
@@ -65,7 +65,7 @@ function admit(store: WorkflowStore, mixed = false): void {
       catalog: { adapter: "seatd:jsonl", revision: "1" },
     },
   });
-  const { caps, requires } = streamInputs(tool, mixed);
+  const { caps, requires } = streamInputs(tool, isMixed);
   const plan = compileProgram(
     program({
       name: run,

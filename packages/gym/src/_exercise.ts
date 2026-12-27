@@ -120,7 +120,7 @@ function transition(
 function authored<T>(
   kind: "episode" | "exercise" | "lesson" | "prepare" | "view",
   name: string,
-  config: unknown,
+  options: unknown,
 ): T {
   const author = Bun.spawnSync({
     cmd: [
@@ -136,7 +136,7 @@ function authored<T>(
       console.log(JSON.stringify(create(name, config)));`,
     ],
     cwd: import.meta.dir,
-    stdin: new TextEncoder().encode(JSON.stringify({ kind, name, config })),
+    stdin: new TextEncoder().encode(JSON.stringify({ kind, name, config: options })),
   });
   if (!author.success) {
     throw new Error(author.stderr.toString());

@@ -76,7 +76,8 @@ test(
     await session.restart();
     expect(await pending).toMatchObject([{ status: "rejected" }]);
     expect(await queued(place, "second")).toEqual(wait);
-    await invoke(place, role, ["stop", "second"]);
+    const fresh = (await Bun.file(`${place.root}/operator.token`).text()).trim();
+    await invoke(place, { [SEATD_VARIABLE.seatToken.current]: fresh }, ["stop", "second"]);
     expect(await cli(place, "inspect", "second")).toMatchObject({
       status: "closed",
       disposition: "cancelled",

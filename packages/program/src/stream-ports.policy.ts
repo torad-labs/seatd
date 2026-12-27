@@ -13,7 +13,7 @@ function checkPort(streams: readonly StreamCapability[], port: EvidencePort): vo
     }
     return;
   }
-  let event = port.event;
+  let { event } = port;
   if (event === undefined) {
     event = port.id;
     if (stream.events.length === 1) {

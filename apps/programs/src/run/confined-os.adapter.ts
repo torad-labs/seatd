@@ -10,7 +10,7 @@ import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
 import type { BrokerArtifact, BrokerBinding } from "../adapters/sqlite/broker-grants.sqlite.ts";
 import { confinementBackend } from "../composition/platform.ts";
 import { parseRequest } from "./broker-request.policy.ts";
-import { type Capture, chunksOf, readBoundedStream } from "./confined-stream.adapter.ts";
+import { type Capture, chunksOf, encodeOutput, readBoundedStream } from "./confined-stream.adapter.ts";
 
 const FRAME_OVERHEAD_BYTES = 16_384;
 const DEFAULT_MAX_ARTIFACT_BYTES = 262_144;
@@ -129,27 +129,11 @@ function processArtifact(
   if (exitCode === 0) {
     outcome = "process.ok";
   }
-  const { text, outputDigest, outputBytes, isTruncated } = stdout;
-  const limit = binding.maxArtifactBytes ?? DEFAULT_MAX_ARTIFACT_BYTES;
-  const encode = (prefix: string, isClipped: boolean): string =>
-    JSON.stringify({
-      outcome,
-      fields: { stdout: prefix, exitCode, outputDigest, outputBytes, truncated: isClipped },
-    });
-  let content = encode(text, isTruncated);
-  // JSON escaping can expand even a short, complete capture beyond the grant.
-  if (byteLength(content) > limit) {
-    let available = limit - byteLength(encode("", true));
-    let end = 0;
-    for (const character of text) {
-      available -= byteLength(JSON.stringify(character)) - 2;
-      if (available < 0) {
-        break;
-      }
-      end += character.length;
-    }
-    content = encode(text.slice(0, end), true);
-  }
+  const content = encodeOutput(stdout, {
+    exitCode,
+    outcome,
+    limit: binding.maxArtifactBytes ?? DEFAULT_MAX_ARTIFACT_BYTES,
+  });
   return broker.completeBound(binding, { kind: "json", content });
 }
 
@@ -303,7 +287,3 @@ async function runConfinedOs(broker: Broker, spec: ConfinedOsRunSpec): Promise<C
 
 export type { ConfinedOsRunResult, ConfinedOsRunSpec, ConfinedOsSession };
 export { runConfinedOs, startConfinedOs };
-
-function byteLength(value: string): number {
-  return new TextEncoder().encode(value).byteLength;
-}

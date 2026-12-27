@@ -78,7 +78,8 @@ function recordTransition(
   { state, target }: { state: string; target: string },
 ): readonly string[] {
   const reached = JSON.stringify([node.event, state, target]);
-  link(graph, JSON.stringify([node.event, state]), reached);
+  const origin = JSON.stringify([node.event, state]);
+  link(graph, origin, reached);
   if (monitor.states[target]?.kind === "cold") {
     graph.cold.add(reached);
   }
@@ -94,18 +95,19 @@ function recordTransition(
     graph.hotTerminals.push(node.path.join(" → "));
   }
   const isUnpaid = !node.hasCost && monitor.states[state]?.kind === "hot";
-  recordSuccessors(graph, node, { target, reached, isHot, isUnpaid });
+  recordSuccessors(graph, node, { origin, target, reached, isHot, isUnpaid });
   return path;
 }
 function recordSuccessors(
   graph: Reachability,
   node: Step,
   {
+    origin,
     target,
     reached,
     isHot,
     isUnpaid,
-  }: { target: string; reached: string; isHot: boolean; isUnpaid: boolean },
+  }: { origin: string; target: string; reached: string; isHot: boolean; isUnpaid: boolean },
 ): void {
   for (const event of node.successors) {
     const next = JSON.stringify([event, target]);
@@ -113,10 +115,9 @@ function recordSuccessors(
     if (isHot) {
       graph.hotSteps.set(next, [...node.path, event]);
       if (isUnpaid) {
-        const key = JSON.stringify([node.event, state]);
-        const successors = graph.unpaid.get(key) ?? new Set<string>();
+        const successors = graph.unpaid.get(origin) ?? new Set<string>();
         successors.add(next);
-        graph.unpaid.set(key, successors);
+        graph.unpaid.set(origin, successors);
       }
     }
   }

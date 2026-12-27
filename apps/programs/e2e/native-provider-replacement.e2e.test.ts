@@ -56,6 +56,7 @@ test(
       throw new Error("No original provider");
     }
     await expect(execute("conflict", "second")).rejects.toThrow(conflict);
+    expect(rows.read("conflict")?.fault).toMatch(conflict);
     expect(rows.readServiceEndpoint("pool")?.key).toBe(first.key);
     const original = await ready.promise;
     ready = Promise.withResolvers<Bun.Socket<undefined>>();

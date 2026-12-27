@@ -77,7 +77,10 @@ export default program({name:"timeline",caps:[feed,tail],requires:[
     expect((await daemon.host.kill("producer")).ok).toBe(true);
     const result = await becomes("program consumption of both events", async () => {
       const state = await snapshot(daemon, id);
-      if (state.cut.phase === "closed" || state.endpoint.fault !== undefined) {
+      if (
+        (state.cut.phase === "closed" && state.cut.cleanup !== "pending") ||
+        state.endpoint.fault !== undefined
+      ) {
         return state;
       }
     });

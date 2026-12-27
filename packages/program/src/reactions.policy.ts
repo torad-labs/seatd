@@ -44,6 +44,8 @@ import { isRecord, json } from "./schema.policy.ts";
 import { checkStreamPorts } from "./stream-ports.policy.ts";
 import { checkWorkspaceWaits as workspaceWaits } from "./wait.policy.ts";
 
+type Purpose = "admission" | "historical-prefix";
+
 function confinedEndpoint(input: ConfinedInput): Endpoint {
   return pinConfined(input);
 }

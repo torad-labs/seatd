@@ -24,22 +24,25 @@ test("retiring a provider fences active work but preserves FIFO and drops only t
   const stop = new AbortController();
   const leaving = Bun.spawn([process.execPath, "-e", "await Bun.stdin.text()"], {
     stdin: "pipe",
-    onExit(): void {
-      stop.abort(new Error("withdrew"));
-    },
   });
   const queued = pool.acquire(String(leaving.pid), service, { deadline, signal: stop.signal });
   const next = pool.acquire("next", service, options);
   expect(rows.listServiceTickets(service.id).map((row) => row.state)).toEqual(["active", "queued", "queued"]);
-  await Promise.all([expect(queued).rejects.toThrow("withdrew"), leaving.stdin.end()]);
+  await leaving.stdin.end();
   expect(await leaving.exited).toBe(0);
+  stop.abort(new Error("withdrew"));
+  await expect(queued).rejects.toThrow("withdrew");
   expect(pool.isTicketActive(service.id, "original", active.ticketId)).toBe(true);
+  const last = pool.acquire("last", service, options);
   pool.retireGeneration(service.id, capacity);
   const current = await next;
   expect(pool.isTicketActive(service.id, "original", active.ticketId)).toBe(false);
   expect(rows.listServiceTickets(service.id)).toMatchObject([
     { run: "next", state: "active", ticketId: current.ticketId },
+    { run: "last", state: "queued" },
   ]);
   pool.release(service.id, "next");
+  expect(pool.isTicketActive(service.id, "last", (await last).ticketId)).toBe(true);
+  pool.release(service.id, "last");
   expect(rows.listServiceTickets(service.id)).toEqual([]);
 });

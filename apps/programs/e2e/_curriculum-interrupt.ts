@@ -37,6 +37,14 @@ class Interruption {
     return response;
   }
 
+  private exactSequence(applied: Frame): boolean {
+    return (
+      this.operations
+        .filter((frame) => frame.arguments.unit === applied.arguments.unit)
+        .map((frame) => frame.name)
+        .join(",") === "reset,apply,recheck"
+    );
+  }
   async interrupt(
     store: WorkflowStore,
     id: string,
@@ -95,10 +103,7 @@ class Interruption {
         after.live?.source !== live.source ||
         returns.length !== 1 ||
         this.operations.filter((frame) => frame.id === applied.id).length !== 1 ||
-        this.operations
-          .filter((frame) => frame.arguments.unit === applied.arguments.unit)
-          .map((frame) => frame.name)
-          .join(",") !== "reset,apply,recheck"
+        !this.exactSequence(applied)
       ) {
         throw new Error("Interrupted child was replaced, repeated or not returned exactly once");
       }
@@ -108,17 +113,17 @@ class Interruption {
   }
 }
 
-export { Interruption };
-
 async function rejectRetrigger(daemon: PlainDaemon, original: Link): Promise<void> {
   const { id, port, trigger, epoch } = original;
   try {
     await daemon.host.programs.trigger({ id, port, trigger, epoch });
   } catch (error) {
-    if (error instanceof Error && error.message.includes("continuation")) {
+    if (error instanceof Error && error.message.includes("existing attachment")) {
       return;
     }
     throw error;
   }
   throw new Error("An external trigger reopened the recovered continuation");
 }
+
+export { Interruption };

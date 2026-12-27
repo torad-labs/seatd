@@ -144,6 +144,10 @@ async function observeDaemonStream(
   return batch.observations;
 }
 
+function releaseDaemonStreams(store: StreamCursorStore, run?: string): void {
+  closeSubscriptions(store, run);
+}
+
 export type {
   ChannelRead,
   StreamCursorRecord,
@@ -151,9 +155,5 @@ export type {
   StreamObservation,
   StreamPollBatch,
 } from "./stream-observer.types.ts";
-
-function releaseDaemonStreams(store: StreamCursorStore, run?: string): void {
-  closeSubscriptions(store, run);
-}
 
 export { observeDaemonStream, pollDaemonStreamBatch, releaseDaemonStreams };

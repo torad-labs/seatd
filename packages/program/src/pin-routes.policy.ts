@@ -33,6 +33,4 @@ function pinRoutes(source: Source, objective: CheckObjective, contract: Contract
   return pinned;
 }
 
-type Purpose = "admission" | "historical-prefix";
-
 export { pinRoutes };
