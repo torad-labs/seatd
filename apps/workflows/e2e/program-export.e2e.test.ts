@@ -76,3 +76,30 @@ test(
   },
   TIMEOUT_MS,
 );
+
+test("offline service reports must answer the admitted client revision", async () => {
+  const place = await plainPlace("private");
+  try {
+    const service = Bun.fileURLToPath(new URL("../../../examples/programs/service.ts", import.meta.url));
+    const fixture = `${place.home}/simulation.json`;
+    for (const served of ["1", "wrong"]) {
+      await Bun.write(
+        fixture,
+        JSON.stringify({
+          subject: "missing",
+          reports: [{ application: "lookup", served, outcome: "Missing", fields: {} }],
+        }),
+      );
+      const result = Bun.spawnSync([process.execPath, cli, "--root", place.root, "test", service, fixture], {
+        cwd: place.home,
+        env: Object.fromEntries([
+          ["HOME", place.home],
+          ["PATH", Bun.env.PATH],
+        ]),
+      });
+      expect(result.success).toBe(served === "1");
+    }
+  } finally {
+    await removePlace(place);
+  }
+});
