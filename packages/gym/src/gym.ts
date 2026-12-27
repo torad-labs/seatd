@@ -10,6 +10,7 @@ import {
   type CleanupIntent,
   type Contract,
   type Controller,
+  callerAction,
   on,
   program,
   reduce,
@@ -47,7 +48,7 @@ import type {
   TrialsPlan,
   ViewSpec,
 } from "./gym.types.ts";
-import { lesson as createLesson, interactiveBody, refused } from "./lesson.ts";
+import { lesson as createLesson, interactiveBody, refused, startWithCleanup as start } from "./lesson.ts";
 import { environment as createEnvironment, isPositive, slotsFor } from "./roles.ts";
 import { trialCounts as countTrials } from "./trial-counts.ts";
 import {
@@ -82,15 +83,6 @@ function project(recipe: Recipe, source: Source, request: { action: string; cont
   };
 }
 
-function start(action: string, cleanup?: CleanupIntent): Controller {
-  return on({ id: "begin", when: "program.started" }, ({ request }) => {
-    if (cleanup !== undefined) {
-      return request(action, { subject: "subject" }, { onExit: [cleanup] });
-    }
-    return request(action, { subject: "subject" });
-  });
-}
-
 function failed(when: string): Controller {
   return on({ id: `fail.${when}`, when }, ({ stop }) => stop("failure"));
 }
@@ -123,9 +115,12 @@ function reset(action = "reset", cleanup?: CleanupIntent): Controller {
 
 /** Both fresh and subsequent observations pin the exact epoch and revision consumed by the step. */
 function step(when: "ready" | "advanced", action = "step"): Controller {
-  return on({ id: `act.${when}`, when }, ({ request }) =>
-    request(action, { subject: "subject", epoch: "epoch", observationVersion: "observationVersion" }),
-  );
+  const turn = callerAction(action, { subject: "string", epoch: "string", observationVersion: "string" });
+  return {
+    id: `act.${when}`,
+    when,
+    intent: turn.from({ subject: "subject", epoch: "epoch", observationVersion: "observationVersion" }),
+  };
 }
 
 function interactive(recipe: Recipe): Project {

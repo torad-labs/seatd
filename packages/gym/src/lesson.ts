@@ -3,6 +3,7 @@ import {
   type CheckObjective,
   type CleanupIntent,
   type Controller,
+  callerAction,
   type Effect,
   type Exit,
   type Fields,
@@ -26,12 +27,12 @@ const closedShape: Shape = { evidence: "string", observationVersion: "string", e
 const observationShape: Shape = { epoch: "string", observationVersion: "string" };
 
 function startWithCleanup(action: string, cleanup?: CleanupIntent): Controller {
-  return on({ id: "begin", when: "program.started" }, ({ request }) => {
-    if (cleanup !== undefined) {
-      return request(action, { subject: "subject" }, { onExit: [cleanup] });
-    }
-    return request(action, { subject: "subject" });
-  });
+  const begin = callerAction(action, { subject: "string" }).from({ subject: "subject" });
+  return {
+    id: "begin",
+    when: "program.started",
+    intent: { ...begin, ...(cleanup !== undefined && { onExit: [cleanup] }) },
+  };
 }
 
 function failOn(when: string): Controller {
@@ -293,4 +294,4 @@ function lesson(name: string, config: LessonConfig): LessonPlan {
   };
 }
 
-export { interactiveBody, lesson, refused };
+export { interactiveBody, lesson, refused, startWithCleanup };
