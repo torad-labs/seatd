@@ -84,6 +84,33 @@ async function writesEach(session: Session, from: number): Promise<void> {
   }
 }
 
+// A background command can finish a turn while the prompt still has text
+// in flight. Take the frame boundary only after Desktop saw this reply and
+// a result following its final delta, not just any intervening result.
+async function visibleReply(session: Session, from: number, text: string): Promise<void> {
+  await session.world.until({
+    what: "the reply and its following result in Desktop",
+    settled: () => {
+      const frames = session.world.frames.slice(from);
+      const last = frames.findLastIndex(
+        (frame) => stringField(recordField(recordField(frame, "event"), "delta"), "text") !== undefined,
+      );
+      return (
+        last >= 0 &&
+        shown(session, from) === text &&
+        frames.slice(last + 1).some((frame) => frame.type === "result")
+      );
+    },
+  });
+}
+
+async function runningReply(session: Session): Promise<number> {
+  const start = session.world.frames.length;
+  await answer(session, "It is running.");
+  await visibleReply(session, start, "It is running.");
+  return session.world.frames.length;
+}
+
 async function bufferedReply(session: Session): Promise<void> {
   const agy = await session.world.agy();
   for (const text of PIECES) {
@@ -123,14 +150,14 @@ for (const route of [{ isTranslated: false }, { isTranslated: true }]) {
     test("a buffered reply arrives once while the same owner runs the command", async () => {
       await inSession(async (session) => {
         const { job } = await startJob(session, { name: "server", command: plainCommand(session.world) });
-        await answer(session, "It is running.");
-        const from = session.world.frames.length;
+        const from = await runningReply(session);
         const owners = session.world.agyCount();
         await say(session, "Tell me a story.");
         await bufferedReply(session);
         expect(session.world.agyCount()).toBe(owners);
         expect(isRunning(job)).toBe(true);
         await answer(session, "The end.");
+        await visibleReply(session, from, `${PIECES.join("")}The end.`);
         expect(shown(session, from)).toBe(`${PIECES.join("")}The end.`);
         expect(isRunning(job)).toBe(true);
         expect(await closeSession(session)).toBe(0);
