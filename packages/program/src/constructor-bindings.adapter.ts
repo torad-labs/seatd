@@ -1,4 +1,5 @@
 import ts from "typescript";
+import type { PermittedArgument } from "./constructor-arguments.adapter.ts";
 import { expr } from "./expr.policy.ts";
 import { fail } from "./lower-expression.adapter.ts";
 
@@ -123,7 +124,7 @@ function expressionCall(node: ts.Expression): boolean {
   return expressionImport(base, false);
 }
 
-function capture(node: ts.Identifier): ts.Expression | undefined {
+function capture(node: ts.Identifier, permitted?: PermittedArgument): ts.Expression | undefined {
   const { parent } = node;
   if (
     node.text === "undefined" ||
@@ -134,6 +135,9 @@ function capture(node: ts.Identifier): ts.Expression | undefined {
   const value = binding(node);
   // A default is not proof of the value supplied by a caller.
   if (ts.isParameter(value)) {
+    if (permitted?.(value) === true) {
+      return;
+    }
     return fail(node);
   }
   if (ts.isImportSpecifier(value) || ts.isNamespaceImport(value)) {

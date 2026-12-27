@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { literalArguments } from "./constructor-arguments.adapter.ts";
 import { authorSources } from "./embed.adapter.ts" with { type: "macro" };
 import { type HelperScope, helperScope } from "./helper-scope.adapter.ts";
 import { lowerSource } from "./lowering.adapter.ts";
@@ -125,10 +126,20 @@ async function projectOf(
   const locations = new Map<string, string>([["@tag", `__source_${crypto.randomUUID()}`]]);
   const library = sourceLibrary({ dir, files, paths, sources });
   const project: Project = { dir, file, files, paths, helpers, library, locations, sources };
-  for (const [target, text] of sources) {
-    files[target] = lowerSource(target, { text, helpers, library, locations, isModule: true });
-  }
   await loadSource(project, file);
+  for (const { name, source: text } of modules) {
+    const target = paths.get(name);
+    if (target !== undefined) {
+      files[target] = lowerSource(target, {
+        text,
+        helpers,
+        library,
+        locations,
+        isModule: true,
+        permitted: literalArguments(name, sources),
+      });
+    }
+  }
   return project;
 }
 

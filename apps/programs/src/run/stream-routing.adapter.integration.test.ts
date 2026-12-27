@@ -175,10 +175,12 @@ test("two channels on one binding fill only matching ports and repeated kinds do
 test("a ready alternate in the accepted prefix survives a gap on the other channel", async () => {
   using root = replayDirectory();
   using _edge = standIn(root.path, [WAIT_FOR_CAPABILITY], {
-    undefined: ({ channel }: JsonObject) => ({
-      ok: true,
-      result: { channel, signaled: channel === "ready" },
-    }),
+    undefined: ({ channel }: JsonObject) => {
+      if (typeof channel !== "string") {
+        throw new Error("Expected a channel");
+      }
+      return { ok: true, result: { channel, signaled: channel === "ready" } };
+    },
   });
   using db = new WorkflowStore(":memory:");
   admit(db, true, true);

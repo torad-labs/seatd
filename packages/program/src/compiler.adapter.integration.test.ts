@@ -218,6 +218,10 @@ test("supplied modules can construct rules through a re-exported SDK alias", asy
   };
   const entry = 'import { finish } from "@local/tiles"; export default finish("success");';
   const result = await withTree({ "flow.ts": entry }, (tree) => buildSource(`${tree}/flow.ts`, [library]));
+  const impure = entry.replace('finish("success")', "finish(Math.random())");
+  await withTree({ "flow.ts": impure }, async (tree) => {
+    await expect(buildSource(`${tree}/flow.ts`, [library])).rejects.toThrow("impure");
+  });
   expect(result).toEqual({
     id: "finish",
     when: "closed",

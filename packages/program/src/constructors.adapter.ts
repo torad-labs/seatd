@@ -1,4 +1,5 @@
 import ts from "typescript";
+import type { PermittedArgument } from "./constructor-arguments.adapter.ts";
 import { capture, expressionCall } from "./constructor-bindings.adapter.ts";
 import { fail } from "./lower-expression.adapter.ts";
 
@@ -18,7 +19,11 @@ function forbidden(node: ts.Node): boolean {
   );
 }
 // Constructor callbacks are declaration code, not an escape hatch for side effects.
-function constructors(fn: ts.ArrowFunction, pattern: ts.ObjectBindingPattern): void {
+function constructors(
+  fn: ts.ArrowFunction,
+  pattern: ts.ObjectBindingPattern,
+  permitted?: PermittedArgument,
+): void {
   const names = new Set<string>();
   for (const entry of pattern.elements) {
     if (!(ts.isIdentifier(entry.name) && !entry.initializer && !entry.dotDotDotToken)) {
@@ -32,14 +37,14 @@ function constructors(fn: ts.ArrowFunction, pattern: ts.ObjectBindingPattern): v
   if ((fn.modifiers?.length ?? 0) > 0 || fn.parameters.length !== 1 || fn.parameters[0]?.initializer) {
     fail(fn);
   }
-  inspectBody(fn.body, names);
+  inspectBody(fn.body, names, permitted);
 }
 
-function inspectBody(body: ts.ConciseBody, names: ReadonlySet<string>): void {
+function inspectBody(body: ts.ConciseBody, names: ReadonlySet<string>, permitted?: PermittedArgument): void {
   const active = new Set<ts.Expression>();
   const checked = new Set<ts.Expression>();
   function inspectCapture(node: ts.Identifier): void {
-    const value = capture(node);
+    const value = capture(node, permitted);
     if (!value || checked.has(value)) {
       return;
     }

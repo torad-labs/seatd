@@ -114,6 +114,12 @@ function interruptOwner(owner: Bun.Subprocess): void {
     throw new Error(`Could not interrupt owned command: ${delivery}`);
   }
 }
+function cancellation(invocation: Invocation): { cancelled?: true } {
+  if (invocation.isCancelled) {
+    return { cancelled: true };
+  }
+  return {};
+}
 async function runOperation(argv: readonly string[], line: string, invocation: Invocation): Promise<void> {
   const input = recordOf(line);
   if (!(input && isName(input.id) && isObject(input.arguments))) {
@@ -164,7 +170,7 @@ async function runOperation(argv: readonly string[], line: string, invocation: I
       exitCode,
       outputDigest,
       served,
-      ...(invocation.isCancelled && { cancelled: true }),
+      ...cancellation(invocation),
       fields: { ...fields, exitCode, outputDigest, outputBytes: size, pid: status.pid },
     }),
   );
