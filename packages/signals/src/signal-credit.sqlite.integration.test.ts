@@ -109,3 +109,49 @@ test("a duplicated path earns one share and both recipients retract exactly once
     Bun.spawnSync(["rm", "-rf", "--", directory]);
   }
 });
+
+test("an automatic report can precede its applied edges across restart without a second label", () => {
+  const directory = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-origins.XXXXXX"]).stdout.toString().trim();
+  if (directory.length === 0) {
+    throw new Error("Missing temporary directory");
+  }
+  const path = `${directory}/views.sqlite`;
+  try {
+    let after = 0;
+    {
+      using first = new SqliteSignalStore(path);
+      first.register(subscription);
+      ingest(first, { ...delta, causality: [] });
+      const pending = first.page({ ...address, after, limit: 32 });
+      expect(pending.changes).toMatchObject([
+        { kind: "label", label: "pass" },
+        { kind: "exclusion", reason: "missing-decision" },
+      ]);
+      after = pending.through;
+    }
+    using reopened = new SqliteSignalStore(path);
+    reopened.register(subscription);
+    ingest(reopened, { ...delta, cursor: 2 });
+    ingest(reopened, { ...delta, cursor: 3 });
+    const resolved = reopened.page({ ...address, after, limit: 32 });
+    expect(resolved.changes).toMatchObject([
+      { kind: "exclusion", sign: -1 },
+      { kind: "allocation", sign: 1, recipient: left },
+      { kind: "allocation", sign: 1, recipient: right },
+    ]);
+    const another = { ...subscription, run: "next" };
+    reopened.register(another);
+    const switched = {
+      ...delta, fields: { ...delta.fields, "receipt.fields.servedCheckpoint": "later" },
+      causality: [left, right].map((item) => ({ ...item, checkpoint: "later" })),
+    };
+    reopened.ingestPage(another, { through: 1, head: 1, acknowledged: 0, deltas: [switched] });
+    const next = reopened.page({ ...another, after: 0, limit: 32 });
+    expect(next.changes[1]).toMatchObject({ kind: "allocation", recipient: { id: left.id, checkpoint: "later" } });
+    expect(next.changes[1]?.id).not.toBe(resolved.changes[1]?.id);
+    const replay = reopened.page({ ...address, after: 0, limit: 32 });
+    expect(replay.changes.at(-1)).toMatchObject({ recipient: { checkpoint: left.checkpoint } });
+  } finally {
+    Bun.spawnSync(["rm", "-rf", "--", directory]);
+  }
+});

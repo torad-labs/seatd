@@ -31,7 +31,7 @@ function checks(issuer: string): readonly Rule[] {
   }];
 }
 
-async function reviewPrograms(home: string): Promise<{ production: ProgramPlan; wrapped: ProgramPlan }> {
+async function reviewPrograms(home: string): Promise<{ production: ProgramPlan; wrapped: ProgramPlan; parent: ProgramPlan }> {
   const launch = (role: string): string =>
     JSON.stringify({
       cmd: [process.execPath, PEER, role, home],
@@ -128,7 +128,34 @@ export default program({
 `,
   );
   const wrapped = await buildProgram(campaign, undefined, { modules: [await gymModule()] });
-  return { production, wrapped };
+  const outer = `${home}/delivery.ts`;
+  await Bun.write(outer, `
+import { cap, emit, on, port, program, stop } from "@seatd/program";
+import { author, writer, policy, Edited, Candidate, Finding, review, CI } from "./review.ts";
+
+const Released = port("Released", {subject:"string"});
+const Superseded = port("Superseded", {subject:"string",current:"string"});
+const Queued = port("Queued", {subject:"string"});
+const Publisher = cap.program("publisher", { ...${launch("publisher")}, actions: {
+  promote: { input:Finding.schema, outcomes:{Released:Released.schema,Superseded:Superseded.schema} },
+  queue: { input:Finding.schema, outcomes:{Queued:Queued.schema} },
+}});
+export default program({
+  name:"delivery", caps:[writer,CI,Publisher], policy, limit:4,
+  rules:[
+    ...author,
+    on({when:Edited,emits:[Candidate]},edit=>emit(Candidate,{subject:edit.subject})),
+    ...review,
+    on({when:Finding,requests:[Publisher.actions.promote,Publisher.actions.queue]},finding=>
+      finding.kind==="green" ? Publisher.actions.promote(finding) : Publisher.actions.queue(finding)),
+    on({when:Released,stops:["success"]},receipt=>stop("success",receipt)),
+    on({when:Queued,stops:["success"]},receipt=>stop("success",receipt)),
+    on({when:Superseded,stops:["failure"]},receipt=>stop("failure",receipt)),
+  ],
+});
+`);
+  const parent = await buildProgram(outer);
+  return { production, wrapped, parent };
 }
 
 export { reviewPrograms };

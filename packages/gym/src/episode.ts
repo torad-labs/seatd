@@ -109,7 +109,11 @@ function guardedActions(
       throw new Error("Reset must open a fresh episode");
     }
     if (rule.when === ready.name) {
-      return guard(rule, fresh, incomplete, "Unverified reset");
+      const reset = guard(rule, fresh, incomplete, "Unverified reset");
+      if (ready.schema.goalAlreadyMet !== undefined) {
+        return guard(reset, expr.eq(expr.event("goalAlreadyMet"), expr.lit(false)), incomplete, "Ineligible baseline");
+      }
+      return reset;
     }
     if (rule.when === advanced.name) {
       const within = expr.or(

@@ -1,3 +1,4 @@
+import { authorize, deliver, initializeTarget } from "./_review-promotion.ts";
 import { git, head, independentlyValid, inspect, prepare, type Report, update } from "./_review-repository.ts";
 
 interface Message {
@@ -43,13 +44,17 @@ async function grade(home: string, trial: string, subject: string, kind: string 
 
 async function handle(home: string, message: Message): Promise<Reply> {
   const { name, subject: scenario, arguments: input } = message;
-  if (!/^(?:production|trial)-[a-z-]+$/u.test(scenario)) {
+  if (!/^(?:production|trial|parent)-[a-z-]+$/u.test(scenario)) {
     throw new Error("Unknown review case");
   }
   const repo = `${home}/${scenario}`;
   const trial = `${repo}.trial`;
   if (role === "writer" && name === "prepare") {
-    return { outcome: "Ready", fields: { base: await prepare(home, repo) } };
+    const base = await prepare(home, repo);
+    if (scenario.startsWith("parent-")) {
+      initializeTarget(repo);
+    }
+    return { outcome: "Ready", fields: { base } };
   }
   if (role === "writer" && name === "update" && input.base && input.destination) {
     const subject = await update(repo, input.base, input.destination);
@@ -60,7 +65,11 @@ async function handle(home: string, message: Message): Promise<Reply> {
     throw new Error("Foreign candidate");
   }
   if (name === "inspect" && role === "production") {
-    return { outcome: "Report", fields: { ...await inspect(repo, subject, scenario) } };
+    const report = await inspect(repo, subject, scenario);
+    if (scenario.startsWith("parent-")) {
+      await authorize(repo, report);
+    }
+    return { outcome: "Report", fields: { ...report } };
   }
   if (name === "inspect" && role === "fixture") {
     git(home, "clone", "--no-local", "--quiet", "--", repo, trial);
@@ -69,6 +78,9 @@ async function handle(home: string, message: Message): Promise<Reply> {
     const report = await inspect(trial, subject, scenario);
     await Bun.write(`${trial}/.git/report.json`, JSON.stringify(report));
     return { outcome: "Report", fields: { ...report } };
+  }
+  if (role === "publisher" && scenario.startsWith("parent-")) {
+    return await deliver(repo, { name, subject, kind: input.kind, race: scenario === "parent-race" });
   }
   if (name === "grade" && role === "examiner") {
     return await grade(home, trial, subject, input.kind);

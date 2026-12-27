@@ -7,6 +7,8 @@ import type { Cut, History, Receipt } from "../src/run/reactions.policy.ts";
 import type { Menu } from "../src/run/reactions.types.ts";
 import { chooseAsEditor, readerFor } from "./_automatic-credit-projection.ts";
 import { reviewPrograms } from "./_review-campaign.ts";
+import { missingTool, restoredReview } from "./_review-portability.ts";
+import { TARGET } from "./_review-promotion.ts";
 import { git, head } from "./_review-repository.ts";
 
 const PIPE = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
@@ -132,6 +134,30 @@ function expectedCredit(sample: Scenario, run: Submission): object[] {
   ];
 }
 
+async function parentReview(daemon: PlainDaemon, parent: ProgramPlan): Promise<void> {
+  const { home } = daemon.place;
+  const loss = await submit(daemon, parent, "parent-incorrect", "redirect");
+  expect(loss.cut).toMatchObject({ disposition: "success", event: "Queued" });
+  expect(await Bun.file(`${home}/parent-incorrect/.git/repair`).text()).toBe(loss.subject);
+  expect(git(`${home}/parent-incorrect`, "rev-parse", TARGET)).toBe(git(`${home}/parent-incorrect`, "rev-parse", "HEAD^"));
+  const release = await submit(daemon, parent, "parent-correct", "migrate");
+  expect(release.cut).toMatchObject({ disposition: "success", event: "Released" });
+  const repo = `${home}/parent-correct`;
+  expect(git(repo, "rev-parse", TARGET)).toBe(git(repo, "rev-parse", "HEAD"));
+  const raced = await submit(daemon, parent, "parent-race", "migrate");
+  const concurrent = `${home}/parent-race`;
+  const current = git(concurrent, "rev-parse", TARGET);
+  expect(raced.cut).toMatchObject({
+    disposition: "failure", event: "Superseded", eventPayload: { subject: raced.subject, current },
+  });
+  expect(current).not.toBe(git(concurrent, "rev-parse", "HEAD"));
+  expect(current).not.toBe(git(concurrent, "rev-parse", "HEAD^"));
+  expect(raced.receipts.map((row) => row.request.action)).toEqual([
+    "writer.prepare", "writer.update", "ci.inspect", "publisher.promote",
+  ]);
+  expect(raced.replay).toEqual(raced.cut);
+}
+
 const dispositions = { green: "success", red: "failure", unknown: "failure" } as const;
 
 test(
@@ -141,13 +167,15 @@ test(
     const place = await plainPlace("private");
     resources.defer(() => removePlace(place));
     const { home } = place;
-    const { production, wrapped } = await reviewPrograms(home);
-    const daemon = await bootPlainDaemon(place, {
+    const { production, wrapped, parent } = await reviewPrograms(home);
+    const settings = {
       [SEATD_VARIABLE.managedLauncher.current]: PIPE,
       [SEATD_VARIABLE.allowUncapped.current]: "1",
       [SEATD_VARIABLE.roles.current]: "editor",
-    });
-    resources.defer(() => daemon.close());
+    };
+    const daemon = await bootPlainDaemon(place, settings);
+    let current = daemon;
+    resources.defer(() => current.close());
     expect(await hostOverride(daemon, production)).toMatchObject([
       { kind: "label", label: "pass" },
       { kind: "exclusion", reason: "not-model-owned" },
@@ -180,6 +208,15 @@ test(
       expect(trial.cut.eventPayload).toEqual(eventPayload);
       expect(trial.changes).toMatchObject(expectedCredit(sample, trial));
     }
+    await parentReview(daemon, parent);
+    const id = "trial-restart";
+    await daemon.host.runProgram({ id, subject: id, plan: JSON.parse(JSON.stringify(wrapped)) });
+    const completed = await chooseAsEditor(daemon, id, "migrate");
+    expect(completed).toMatchObject({ cut: { phase: "closed", disposition: "success" } });
+    await daemon.close();
+    current = await bootPlainDaemon(place, settings);
+    await restoredReview(current, id);
+    await missingTool(current, wrapped);
   },
   LIMIT_MS,
 );

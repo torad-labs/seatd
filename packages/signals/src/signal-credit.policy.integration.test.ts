@@ -261,3 +261,30 @@ test("late evidence of assistance retracts the share without withdrawing the art
     { kind: "exclusion", reason: "intervention", sign: 1 },
   ]);
 });
+
+test("untrusted reports and terminal claims cannot create either a positive or negative label", () => {
+  const invalid: readonly ScalarMap[] = [
+    { "input.kind": "terminal" }, { issuer: "anonymous" }, { suite: "other" }, { code: "" },
+  ];
+  for (const fields of invalid) {
+    const store = new MemorySignalStore();
+    store.register(subscription);
+    ingest(store, receipt(1, fields));
+    expect(read(store).changes.every((item) => item.kind === "exclusion")).toBe(true);
+  }
+});
+
+test("a restricted link reports only the blocker, not an exam identity or a contradiction", () => {
+  for (const restriction of ["restricted-report", "restricted-effect", "restricted-decision"] as const) {
+    const store = new MemorySignalStore();
+    store.register(subscription);
+    ingest(store, receipt(1, {}));
+    const original = read(store);
+    ingest(store, { ...receipt(2, { event: rule.on, code: "bad", subject: "private" }), restriction });
+    const changes = read(store, original.through).changes;
+    expect(changes).toMatchObject([
+      { kind: "exclusion", reason: restriction, operation: "", subject: "", sign: 1 },
+    ]);
+    expect(JSON.stringify(changes)).not.toContain("private");
+  }
+});
