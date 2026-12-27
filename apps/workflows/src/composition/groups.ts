@@ -3,6 +3,7 @@ import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import { requireExecutables } from "../control/native-preflight.adapter.ts";
 import { measured } from "./batch-grade.ts";
 import type { endpoints } from "./endpoints.ts";
 import type { Command } from "./programs.ts";
@@ -139,6 +140,10 @@ class Groups {
       this.park(run, lifetime.started + lifetime.plan.objective.timeoutMs);
       return;
     }
+    if (lifetime?.settled && lifetime.isRetired === false) {
+      this.queue.finish(run, { disposition: "uncertain", isQuarantined: true });
+      return;
+    }
     if (group.batch.completion && state === "active" && prior !== "uncertain") {
       const disposition = this.measure(run, lifetime);
       this.queue.finish(run, {
@@ -232,6 +237,9 @@ class Groups {
     ) {
       throw new Error("Batch ID already in use");
     }
+    if (!this.queue.read(id)) {
+      requireExecutables(plan.objective);
+    }
     this.queue.admit(id, plan, batch);
   }
 
@@ -240,7 +248,7 @@ class Groups {
     if (
       slot?.state !== "quarantined" ||
       slot.run !== command.originalRun ||
-      !this.leases.read(slot.run)?.settled
+      this.leases.read(slot.run)?.isRetired !== true
     ) {
       throw new Error("Expected the original quarantined run and verified endpoint retirement");
     }

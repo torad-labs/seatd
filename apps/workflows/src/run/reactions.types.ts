@@ -17,6 +17,7 @@ interface Binding {
 }
 
 interface Admission {
+  readonly isLegacyReduction?: true;
   readonly serviceTickets?: Readonly<Record<string, Ticket>>;
   readonly ticket?: Ticket;
   readonly run?: string;
@@ -89,6 +90,8 @@ interface FinalizerRecord {
   readonly scopeKey?: string;
   readonly epoch: number;
   readonly arguments?: Fields;
+  readonly request?: Request;
+  readonly receipt?: Receipt;
   readonly status: "armed" | "draining" | "drained";
 }
 
@@ -153,7 +156,8 @@ type Input =
       readonly event: string;
       readonly payload: Fields;
     }
-  | { readonly kind: "drainFinalizer"; readonly id: string }
+  | { readonly kind: "claimFinalizer"; readonly id: string; readonly binding: Binding }
+  | { readonly kind: "drainFinalizer"; readonly id: string; readonly receipt?: Receipt }
   | { readonly kind: "unknown" }
   | { readonly kind: "expire" };
 

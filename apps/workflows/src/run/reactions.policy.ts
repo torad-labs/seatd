@@ -3,13 +3,8 @@ import type { Controller } from "@seatd/program/reactions";
 import { validateFindings } from "./assessment.policy.ts";
 import { resolveChoice } from "./choice.policy.ts";
 import { verifyOutcome } from "./contract-evidence.policy.ts";
-import {
-  beginCleanup,
-  cancelAllAwakeables,
-  drainFinalizers,
-  finishCleanup,
-  handleDrainFinalizer,
-} from "./finalizer.policy.ts";
+import { beginCleanup, cancelAllAwakeables, drainFinalizers, finishCleanup } from "./finalizer.policy.ts";
+import { advanceFinalizer } from "./finalizer-claim.policy.ts";
 import { initial as initialCut, positive } from "./initial.policy.ts";
 import { expireChoice, handleKeyed, resolveAwakeable, waiting } from "./keyed.policy.ts";
 import { localStep } from "./local-step.policy.ts";
@@ -147,8 +142,8 @@ function advanceSpecial(admission: Admission, before: Cut, step: StepOptions): C
   if (input.kind === "invalidate") {
     return invalidate(admission, before, input);
   }
-  if (input.kind === "drainFinalizer") {
-    return handleDrainFinalizer(before, input.id);
+  if (input.kind === "claimFinalizer" || input.kind === "drainFinalizer") {
+    return advanceFinalizer(admission, before, input);
   }
   if (input.kind === "keyed") {
     return handleKeyed(admission, before, { input, seq, at, reduce });
@@ -192,13 +187,18 @@ function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
     return before;
   }
   if (step.input.kind === "settleCleanup") {
-    return finishCleanup(before, step.input.result);
+    let pending = before;
+    if (before.phase === "closed" && before.cleanup === undefined) {
+      pending = beginCleanup(before);
+    }
+    return finishCleanup(pending, step.input.result);
   }
   const current = resumeWindow(admission, before, step);
   const next = idleWindow(
     localStep(admission, current, { step, apply: () => transition(admission, current, step) }),
   );
   if (
+    !admission.isLegacyReduction &&
     before.phase !== "closed" &&
     admission.principal === "host" &&
     (admission.plan.endpoint || admission.plan.caps?.length)
@@ -226,6 +226,7 @@ function transition(admission: Admission, before: Cut, step: StepOptions): Cut {
 }
 
 interface History {
+  readonly legacyThrough?: number;
   readonly admission: Admission;
   readonly started: number;
   readonly entries: readonly Entry[];
@@ -248,7 +249,11 @@ function replay(history: History): Cut {
       }
       verifyOutcome(admission, prior.cut, entry.input.receipt);
     }
-    const expected = advance(admission, cut, entry);
+    let reducer = admission;
+    if (index < (history.legacyThrough ?? 0)) {
+      reducer = { ...admission, isLegacyReduction: true };
+    }
+    const expected = advance(reducer, cut, entry);
     if (entry.seq !== index + 1 || JSON.stringify(expected) !== JSON.stringify(entry.cut)) {
       throw new Error(`Diverged after ${index}: ${cut.event} → ${expected.rule}, cause ${cut.cause}`);
     }

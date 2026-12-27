@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import { causalSchema } from "./causal.sqlite.ts";
 import { SIDE_SCHEMA } from "./reactions-side.sqlite.ts";
 
@@ -18,4 +19,12 @@ const SCHEMA = `
   ${causalSchema}
   ${SIDE_SCHEMA}`;
 
-export { SCHEMA };
+export function initializeJournal(db: Database): void {
+  db.transaction(() => {
+    db.run(SCHEMA);
+    if (!db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reaction_legacy_prefix'").get()) {
+      db.run(`CREATE TABLE reaction_legacy_prefix(run TEXT PRIMARY KEY, through INTEGER NOT NULL);
+          INSERT INTO reaction_legacy_prefix SELECT run,revision FROM reaction_runs WHERE revision>0;`);
+    }
+  }).immediate();
+}

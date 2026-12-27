@@ -128,6 +128,14 @@ test("only settlement of the exact quarantined run permits abandonment and reuse
 
   await managed.submit({ action: "cancel", id: originalRun });
   expect(new Endpoints(db).read(originalRun)?.settled).toBe(true);
+  const endpointsForRun = new Endpoints(db);
+  const retired = endpointsForRun.read(originalRun);
+  if (retired?.isRetired !== true) {
+    throw new Error("Missing retirement evidence");
+  }
+  endpointsForRun.save({ ...retired, isRetired: false });
+  await expect(submit(groups, abandon)).rejects.toThrow("verified endpoint retirement");
+  endpointsForRun.save(retired);
   const stale = "batch:stale";
   new Endpoints(db).save({ run: stale, key: "old", plan, subject, started: 1, settled: true });
   await expect(submit(groups, { ...abandon, originalRun: stale })).rejects.toThrow();

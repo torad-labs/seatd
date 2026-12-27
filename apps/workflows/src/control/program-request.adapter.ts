@@ -1,10 +1,8 @@
-import { checkWorkspaceWaits, verifyBatch, verifyReactions } from "@seatd/program/reactions";
+import { verifyBatch, verifyReactions } from "@seatd/program/reactions";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { canonicalWorkspacePath } from "../adapters/host-files/confined-path.adapter.ts";
 import { type Command, IDENTIFIER } from "../composition/programs.ts";
 import { commandProgram } from "./command-program.policy.ts";
-import { requireExecutables } from "./native-preflight.adapter.ts";
 import { requireBoundServices, requireFit } from "./workflow-frames.policy.ts";
 
 function parse(payload: JsonObject): Command {
@@ -18,12 +16,7 @@ function parse(payload: JsonObject): Command {
   if (typeof id !== "string" || !IDENTIFIER.test(id)) {
     throw new Error("invalid run id");
   }
-  const command = selected(payload, id);
-  if (command.plan) {
-    checkWorkspaceWaits(command.plan.objective, canonicalWorkspacePath);
-    requireExecutables(command.plan.objective);
-  }
-  return command;
+  return selected(payload, id);
 }
 function selected(payload: JsonObject, id: string): Command {
   const { action } = payload;

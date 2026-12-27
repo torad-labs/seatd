@@ -20,7 +20,7 @@ import {
   receiptBytes,
   syncSideTables,
 } from "./reactions-side.sqlite.ts";
-import { SCHEMA } from "./schema.sqlite.ts";
+import { initializeJournal } from "./schema.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 interface Cursors {
@@ -44,7 +44,7 @@ class ReactionStore {
   private readonly db: WorkflowStore["db"];
   constructor(store: WorkflowStore) {
     this.db = store.db;
-    this.db.transaction(() => this.db.run(SCHEMA)).immediate();
+    initializeJournal(store.db);
   }
   private current(run: string): Row {
     const row = this.db.query<Row, [string]>("SELECT * FROM reaction_runs WHERE run=?").get(run);
@@ -262,6 +262,11 @@ class ReactionStore {
         throw new Error(`Missing reaction entries for ${run}`);
       }
       return {
+        ...this.db
+          .query<{ legacyThrough: number }, [string]>(
+            "SELECT through AS legacyThrough FROM reaction_legacy_prefix WHERE run=?",
+          )
+          .get(run),
         admission: JSON.parse(admission),
         started,
         entries: rows.map((row): Entry => JSON.parse(row.entry)),

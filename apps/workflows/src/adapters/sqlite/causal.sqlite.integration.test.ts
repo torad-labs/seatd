@@ -10,8 +10,31 @@ import { Taps } from "./taps.sqlite.ts";
 import { WorkflowStore } from "./workflows.sqlite.ts";
 
 const run = "paired";
+const reportAndClose = 2;
 const binding: Binding = { launch: run, realm: { run, id: run, revision: 1 }, child: run, generation: 1 };
-const effect = { subject: "string", split: "string", learning: "boolean" } as const;
+const effect = {
+  subject: "string",
+  split: "string",
+  learning: "boolean",
+  suite: "string",
+  code: "string",
+  servedCheckpoint: "string",
+} as const;
+const endpoint = {
+  template: { id: "writer", argv: ["writer"], cwd: "/tmp", workspace: "shared", adapter: "test" },
+  actions: ["prepare", "finish", "inspect"],
+  catalog: { adapter: "test", revision: "1" },
+  cleanupMs: 1,
+  signals: ["ready", "finished", "verified"].map((onEvent: string) => ({
+    on: onEvent,
+    issuer: "writer",
+    suite: "pair",
+    label: onEvent,
+    translate: { ok: "pass" },
+    values: { pass: 1 },
+    credit: { via: "operation.decision", policy: "isolated@1", role: "author" } as const,
+  })),
+} as const;
 const pair = { subject: "string", contributor: "string" } as const;
 const contract = {
   scope: "pair",
@@ -20,7 +43,7 @@ const contract = {
   effects: {
     prepare: { input: {}, outcomes: { ready: { ...effect, done: "boolean" } } },
     finish: { input: {}, outcomes: { finished: effect } },
-    inspect: { input: pair, outcomes: { verified: { ...effect, ...pair, code: "string" } } },
+    inspect: { input: pair, outcomes: { verified: { ...effect, ...pair } } },
   },
 } as const;
 const source = program({
@@ -46,6 +69,8 @@ interface Permissions {
   split?: string;
   canReport?: boolean;
   actor?: string;
+  suite?: string;
+  served?: string;
 }
 
 function admitPair(store: WorkflowStore, permissions: Permissions): void {
@@ -54,6 +79,7 @@ function admitPair(store: WorkflowStore, permissions: Permissions): void {
     mode: "attended",
     timeoutMs: 100,
     contract,
+    endpoint,
     policy: {
       rule: "edit",
       role: "author",
@@ -99,17 +125,23 @@ function advancePair(store: WorkflowStore): (input: Input) => Cut {
   };
 }
 
-function commitPair(store: WorkflowStore, permissions: Permissions): string[] {
-  admitPair(store, permissions);
-  const step = advancePair(store);
-  const checkpoints: string[] = [];
-  function report(outcome: string, fields: Fields): void {
+function reporter(step: (input: Input) => Cut): (outcome: string, fields: Fields) => void {
+  return (outcome: string, fields: Fields): void => {
     const { request } = step({ kind: "dispatch", binding });
     if (!request) {
       throw new Error("Missing paired request");
     }
-    step({ kind: "receipt", receipt: { request, application: request.operation, outcome, fields } });
-  }
+    const evidence = { code: "ok", suite: "pair", servedCheckpoint: "later", ...fields };
+    const receipt = { request, application: request.operation, outcome, fields: evidence };
+    step({ kind: "receipt", receipt });
+  };
+}
+
+function commitPair(store: WorkflowStore, permissions: Permissions): string[] {
+  admitPair(store, permissions);
+  const step = advancePair(store);
+  const report = reporter(step);
+  const checkpoints: string[] = [];
   function answer(checkpoint: string, option: string, actor: string): void {
     const { choice } = step({ kind: "reduce" });
     if (!choice) {
@@ -120,13 +152,20 @@ function commitPair(store: WorkflowStore, permissions: Permissions): string[] {
       kind: "select",
       actor,
       selection: { run, decision: "edit", revision: choice.revision, checkpoint, option },
-      servedCheckpoint: "served",
+      servedCheckpoint: "forged",
     });
   }
   step({ kind: "reduce" });
   report("ready", { done: false, subject: "seed", split: "train", learning: true });
   answer("original", "no", permissions.actor ?? "author");
-  report("ready", { done: true, subject: "primary", split: "training", learning: true });
+  report("ready", {
+    done: true,
+    subject: "primary",
+    split: "training",
+    learning: true,
+    suite: permissions.suite ?? "pair",
+    servedCheckpoint: permissions.served ?? "served",
+  });
   answer("replacement", "yes", "author");
   report("finished", {
     subject: "secondary",
@@ -145,21 +184,25 @@ function commitPair(store: WorkflowStore, permissions: Permissions): string[] {
   return checkpoints;
 }
 
-function lastReport(store: WorkflowStore): { page: unknown; repeated: unknown; cut: Cut; replayed: Cut } {
+interface Reports {
+  earlier: unknown;
+  page: unknown;
+  repeated: unknown;
+  cut: Cut;
+  replayed: Cut;
+}
+
+function lastReport(store: WorkflowStore): Reports {
   const journal = reactions(store);
   const replayed = replay(journal.history(run));
   const taps = new Taps(store);
-  const profile = {
-    id: "reports",
-    revision: 1,
-    reader: "observer",
-    retention: 2,
-    fields: ["input.kind", "operation.decision", "subject", "code", "receipt.fields.contributor"],
-  };
-  taps.submit({ action: "subscribe", id: run, profile }, "host");
-  const query = { action: "deltas", id: run, subscriber: profile.id, revision: 1, after: 0, limit: 1 };
-  const page = taps.submit(query, "observer");
-  return { page, repeated: taps.submit(query, "observer"), cut: journal.read(run).cut, replayed };
+  taps.activate(run);
+  const { cut, revision } = journal.read(run);
+  const after = revision - reportAndClose;
+  const query = { action: "deltas", id: run, subscriber: "binding-writer", revision: 1, after, limit: 1 };
+  const earlier = taps.submit({ ...query, after: 0, limit: after }, "host");
+  const page = taps.submit(query, "host");
+  return { earlier, page, repeated: taps.submit(query, "host"), cut, replayed };
 }
 
 test("a late report after a policy change and restart retains both original choices", () => {
@@ -169,9 +212,16 @@ test("a late report after a policy change and restart retains both original choi
       expect(commitPair(store, {})).toEqual(["original", "replacement"]);
     }
     using store = new WorkflowStore(path);
-    const { page, repeated, cut, replayed } = lastReport(store);
+    const { earlier, page, repeated, cut, replayed } = lastReport(store);
     expect(repeated).toEqual(page);
     expect(replayed).toEqual(cut);
+    expect(earlier).toMatchObject({
+      deltas: expect.arrayContaining([
+        expect.objectContaining({
+          causality: [expect.objectContaining({ actor: "author", mode: "model", checkpoint: "served" })],
+        }),
+      ]),
+    });
     expect(page).toMatchObject({
       deltas: [
         {
@@ -200,10 +250,28 @@ test("an override by the host is not promoted to the serving role", () => {
     expect(repeated).toEqual(page);
     expect(replayed).toEqual(cut);
     expect(page).toMatchObject({
-      deltas: [{ causality: [{ actor: "host", checkpoint: "original" }, { actor: "author" }] }],
+      deltas: [{ causality: [{ actor: "host", mode: "unverified", checkpoint: "" }, { actor: "author" }] }],
     });
   });
 });
+
+for (const permissions of [{ suite: "unbound" }, { served: "" }]) {
+  test(`a later verdict cannot certify an applied choice with ${JSON.stringify(permissions)}`, () => {
+    using store = new WorkflowStore(":memory:");
+    expect(commitPair(store, permissions)).toEqual(["original", "replacement"]);
+    const { page, repeated } = lastReport(store);
+    expect(repeated).toEqual(page);
+    expect(page).toMatchObject({
+      deltas: [
+        {
+          fields: { "receipt.fields.servedCheckpoint": "later" },
+          causality: [{ mode: "unverified", checkpoint: "" }, { mode: "human" }],
+        },
+      ],
+    });
+    expect(JSON.stringify(page)).not.toContain("forged");
+  });
+}
 
 const restricted = /causality|primary|secondary|exam|served|replacement|code/u;
 for (const [restriction, permissions] of [

@@ -118,7 +118,11 @@ function decide(admission: Admission, cut: Cut & { values: Fields }, options: De
   const choices = cut.choices ?? 0;
   const override = declared?.overrides?.findLast(({ fromChoice }) => fromChoice <= choices + 1);
   const policy = declared && { ...declared, ...override };
-  const manual = mode === "attended" && options.options !== undefined && options.defaultOption === undefined;
+  const manual =
+    !admission.isLegacyReduction &&
+    mode === "attended" &&
+    options.options !== undefined &&
+    options.defaultOption === undefined;
   if (manual && policy?.rule !== rule.id) {
     return attendedChoice(admission, cut, options, menuOptions);
   }
@@ -141,7 +145,7 @@ function decide(admission: Admission, cut: Cut & { values: Fields }, options: De
   const choice: Menu = {
     ...address,
     role: policy.role,
-    policyMode: policy.mode,
+    ...(!admission.isLegacyReduction && { policyMode: policy.mode }),
     ...(policy.learning !== undefined && { isLearningAllowed: policy.learning }),
     options: menuOptions,
     context,

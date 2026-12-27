@@ -7,7 +7,17 @@ import {
 } from "./signal-export.policy.ts";
 import type { SubscriptionAddress } from "./signals.types.ts";
 
+const activeDelivery = `EXISTS (
+  SELECT 1 FROM active_signal_allocations a
+  WHERE a.view=export_deliveries.view AND a.allocation=export_deliveries.allocation)`;
+
 const schema = `
+  CREATE INDEX IF NOT EXISTS signal_allocation_lookup
+    ON signal_members(view,json_extract(record,'$.id')) WHERE json_extract(record,'$.kind')='allocation';
+  CREATE VIEW IF NOT EXISTS active_signal_allocations AS
+    SELECT view,record,json_extract(record,'$.id') AS allocation
+    FROM signal_members JOIN signal_awards USING(id)
+    WHERE active=1 AND json_extract(record,'$.kind')='allocation';
   CREATE TABLE IF NOT EXISTS export_deliveries(
     delivery TEXT PRIMARY KEY, view INTEGER NOT NULL REFERENCES signal_subscriptions(view),
     allocation TEXT NOT NULL, consumer TEXT NOT NULL, purpose TEXT NOT NULL,
@@ -19,7 +29,8 @@ const schema = `
   BEGIN
     UPDATE export_deliveries SET withdrawn=1 WHERE view=OLD.view
       AND allocation=json_extract(OLD.record,'$.id');
-  END;`;
+  END;
+  UPDATE export_deliveries SET withdrawn=1 WHERE withdrawn=0 AND NOT ${activeDelivery};`;
 
 type Publication =
   | { readonly status: "excluded"; readonly reason: string }
@@ -89,9 +100,8 @@ class SignalExports {
             [string, string, number, string, string, string, string, string, number]
           >(
             `SELECT view, json_extract(record,'$.label') AS label, json_extract(record,'$.value') AS value
-         FROM signal_subscriptions JOIN signal_members USING(view)
-         WHERE run=? AND subscriber=? AND revision=? AND json_extract(record,'$.id')=?
-           AND json_extract(record,'$.kind')='allocation'
+         FROM signal_subscriptions JOIN active_signal_allocations USING(view)
+         WHERE run=? AND subscriber=? AND revision=? AND allocation=?
            AND json_extract(record,'$.recipient.mode')='model'
            AND json_extract(record,'$.recipient.id')=? AND json_extract(record,'$.recipient.checkpoint')=?
            AND json_extract(record,'$.operation')=? AND json_extract(record,'$.subject')=?
@@ -141,7 +151,7 @@ class SignalExports {
     requireName(receipt);
     const result = this.db.run(
       `UPDATE export_deliveries SET receipt=? WHERE consumer=? AND delivery=?
-       AND withdrawn=0 AND (receipt IS NULL OR receipt=?)`,
+       AND withdrawn=0 AND (receipt IS NULL OR receipt=?) AND ${activeDelivery}`,
       [receipt, consumer, delivery, receipt],
     );
     if (result.changes !== 1) {
@@ -183,7 +193,8 @@ class SignalExports {
     requireName(rule);
     const row = this.db
       .query<{ label: string }, [string, string]>(
-        "SELECT label FROM export_deliveries WHERE consumer=? AND delivery=? AND withdrawn=0 AND receipt IS NOT NULL",
+        `SELECT label FROM export_deliveries WHERE consumer=? AND delivery=?
+         AND withdrawn=0 AND receipt IS NOT NULL AND ${activeDelivery}`,
       )
       .get(consumer, source);
     if (!(row && Object.hasOwn(values, row.label))) {

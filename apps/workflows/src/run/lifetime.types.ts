@@ -71,6 +71,7 @@ interface Lifetime {
   activeEpoch?: number;
   cancelled?: true;
   settled?: true;
+  isRetired?: boolean;
   fault?: string;
 }
 

@@ -186,10 +186,13 @@ function wake(ctx: Context, id: string): void {
 }
 
 async function cancel(ctx: Context, row: Lifetime): Promise<unknown> {
-  if (row.cancelled || (row.live && ctx.journal.read(row.run).cut.phase === "closed")) {
+  if (!row.cancelled && row.live && ctx.journal.read(row.run).cut.phase === "closed") {
     return resume(ctx, row);
   }
-  const cancelled = ctx.rows.cancel(row, ctx.journal);
+  let cancelled = row;
+  if (!row.cancelled) {
+    cancelled = ctx.rows.cancel(row, ctx.journal);
+  }
   ctx.active.get(row.run)?.stop.abort();
   const result = await resume(ctx, cancelled);
   const latest = currentRow(ctx, row.run);

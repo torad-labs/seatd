@@ -1,11 +1,14 @@
-import type { CheckObjective } from "@seatd/program/reactions";
+import { type CheckObjective, checkWorkspaceWaits } from "@seatd/program/reactions";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { readVariable } from "@seatd/protocol/variable-names";
+
+import { canonicalWorkspacePath } from "../adapters/host-files/confined-path.adapter.ts";
 
 const PATH_KEY = "PATH";
 
 /** Preflight a complete verified capability set before any member acquires its workspace. */
 export function requireExecutables(objective: CheckObjective): void {
+  checkWorkspaceWaits(objective, canonicalWorkspacePath);
   const targetPath = readVariable(Bun.env, SEATD_VARIABLE.seatPath);
   if (!targetPath.ok) {
     throw new Error("Conflicting terminal search paths");

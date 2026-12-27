@@ -147,16 +147,24 @@ function finishCleanup(before: Cut, result: "proven" | "failed"): Cut {
   return { ...cut, cleanup: result, disposition: pendingDisposition };
 }
 
-function handleDrainFinalizer(before: Cut, id: string): Cut {
+function nextFinalizer(before: Cut, id: string): FinalizerRecord {
   const list = before.finalizers ?? [];
   const draining = list.filter((entry) => entry.status === "draining");
   const top = draining.at(-1);
   if (before.cleanup === "failed" || !top || top.id !== id) {
     throw new Error(`Finalizer ${id} is not the next LIFO finalizer to drain`);
   }
+  return top;
+}
+
+function handleDrainFinalizer(before: Cut, id: string): Cut {
+  const top = nextFinalizer(before, id);
+  if (top.request) {
+    throw new Error("Claimed finalizer requires an application receipt");
+  }
   return {
     ...before,
-    finalizers: list.map((entry) => {
+    finalizers: (before.finalizers ?? []).map((entry) => {
       if (entry.id === id) {
         return { ...entry, status: "drained" as const };
       }
@@ -173,5 +181,6 @@ export {
   drainFinalizers,
   finishCleanup,
   handleDrainFinalizer,
+  nextFinalizer,
   pushFinalizers,
 };

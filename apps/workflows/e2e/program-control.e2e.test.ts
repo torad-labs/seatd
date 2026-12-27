@@ -68,3 +68,24 @@ test(
   },
   LIMIT_MS,
 );
+
+test(
+  "a bound terminal retry needs neither a new executable nor another launch",
+  async () => {
+    await using resources = new AsyncDisposableStack();
+    const { daemon } = await isolated(resources);
+    const { host, place } = daemon;
+    const path = `${place.home}/launch`;
+    await Bun.write(path, "#!/bin/sh\nexec cat\n");
+    expect(await Bun.spawn(["chmod", "700", path]).exited).toBe(0);
+    const request = { id: "bound", cwd: place.home, argv: [path] };
+    await host.runProgram(request);
+    const original = await host.result({ seat: request.id });
+    await Bun.file(path).unlink();
+    await host.runProgram(request);
+    expect(await host.result({ seat: request.id })).toEqual(original);
+    await expect(host.runProgram({ ...request, id: "new" })).rejects.toThrow("Missing executable");
+    await host.stopProgram({ id: request.id });
+  },
+  LIMIT_MS,
+);

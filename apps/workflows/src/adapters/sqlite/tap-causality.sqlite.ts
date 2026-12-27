@@ -1,3 +1,4 @@
+import type { Fields } from "@seatd/program/reactions";
 import type { Admission, Entry } from "../../run/reactions.types.ts";
 import { type Decision, issuer, resolvePath } from "./causal.sqlite.ts";
 import { project, select, type TapProfile } from "./tap-fields.sqlite.ts";
@@ -23,10 +24,7 @@ function withPath(choice: Decision, index: number): Decision & { path: "subject"
   return { ...choice, path: "contributor" };
 }
 
-function projection(db: WorkflowStore["db"], run: string, grant: TapProfile): (entry: Entry) => Projection {
-  if (!grant.fields.includes("operation.decision")) {
-    return (entry: Entry): Projection => ({ fields: project(grant, entry) });
-  }
+function admissionFor(db: WorkflowStore["db"], run: string): Admission {
   const row = db
     .query<{ admission: string }, [string]>("SELECT admission FROM reaction_runs WHERE run=?")
     .get(run);
@@ -34,6 +32,38 @@ function projection(db: WorkflowStore["db"], run: string, grant: TapProfile): (e
     throw new Error("Missing observation admission");
   }
   const admission: Admission = JSON.parse(row.admission);
+  return admission;
+}
+
+function channelsFor(
+  grant: TapProfile,
+  owner: string | undefined,
+  event: string,
+  fields: Fields,
+): TapProfile["channels"] {
+  return grant.channels?.filter(
+    (channel) => channel.issuer === owner && channel.event === event && channel.suite === fields.suite,
+  );
+}
+
+function attestation(
+  admission: Admission,
+  grant: TapProfile,
+): (action: string, event: string, fields: Fields) => string | undefined {
+  return (action: string, event: string, fields: Fields): string | undefined => {
+    if (channelsFor(grant, issuer(admission, action), event, fields)?.length) {
+      return textField(fields.servedCheckpoint);
+    }
+    return undefined;
+  };
+}
+
+function projection(db: WorkflowStore["db"], run: string, grant: TapProfile): (entry: Entry) => Projection {
+  if (!grant.fields.includes("operation.decision")) {
+    return (entry: Entry): Projection => ({ fields: project(grant, entry) });
+  }
+  const admission = admissionFor(db, run);
+  const attest = attestation(admission, grant);
   return (entry: Entry): Projection => {
     const { input, cut } = entry;
     if (input.kind !== "receipt") {
@@ -45,13 +75,11 @@ function projection(db: WorkflowStore["db"], run: string, grant: TapProfile): (e
       return { fields: redacted };
     }
     const owner = issuer(admission, request.action);
-    const channels = grant.channels?.filter(
-      (channel) => channel.issuer === owner && channel.event === outcome && channel.suite === fields.suite,
-    );
+    const channels = channelsFor(grant, owner, outcome, fields);
     if (channels?.length === 0) {
       return { fields: redacted };
     }
-    const path = resolvePath(db, run, entry);
+    const path = resolvePath(db, run, entry, attest);
     if (path && "restriction" in path) {
       return { fields: redacted, restriction: path.restriction };
     }

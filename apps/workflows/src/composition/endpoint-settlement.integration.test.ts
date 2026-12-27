@@ -183,3 +183,33 @@ test("a live fault retires even with no draining finalizer and an unbounded dead
   expect(ctx.rows.resetWorkspaceLock(canonicalEnvironmentId(dir.path))).toBe(true);
   expect(replay(ctx.journal.history(run))).toMatchObject({ phase: "closed", disposition: "invalidated" });
 });
+
+test("an old closed cut replays before and after completing its interrupted retirement", async () => {
+  using dir = replayDirectory();
+  using _daemon = standIn(dir.path, Object.values(MANAGED_CAPABILITY), {});
+  const path = `${dir.path}/upgrade.sqlite`;
+  {
+    using store = new WorkflowStore(path);
+    const { ctx } = bind(store, dir.path);
+    passInspection(ctx);
+    const { cut, revision } = ctx.journal.read(run);
+    const { pendingDisposition, cleanup: _cleanup, ...snapshot } = cut;
+    const legacy = JSON.stringify({ ...snapshot, disposition: pendingDisposition });
+    store.db.run("UPDATE reaction_runs SET snapshot=? WHERE run=?", [legacy, run]);
+    store.db.run("UPDATE reaction_entries SET entry=json_set(entry,'$.cut',json(?)) WHERE run=? AND seq=?", [
+      legacy,
+      run,
+      revision,
+    ]);
+    store.db.run("DROP TABLE reaction_legacy_prefix");
+  }
+  using reopened = new WorkflowStore(path);
+  const ctx = context(reopened, dir.path);
+  const row = ctx.rows.read(run);
+  if (!row) {
+    throw new Error("Missing interrupted run");
+  }
+  expect(replay(ctx.journal.history(run))).toMatchObject({ phase: "closed", disposition: "success" });
+  await settleRun(ctx, row, Date.now());
+  expect(replay(ctx.journal.history(run))).toMatchObject({ cleanup: "proven", disposition: "success" });
+});

@@ -136,8 +136,10 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
     });
   }
   let cleanupError: unknown;
+  let isRetired = false;
   try {
     cleanupError = await retireRun(ctx, latest, deadline);
+    isRetired = true;
   } catch (error) {
     cleanupError = error;
   }
@@ -165,7 +167,7 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
           throw new Error("Endpoint changed during cleanup");
         }
       }
-      ctx.rows.save({ ...finalRow, ...(fault !== undefined && { fault }), settled: true });
+      ctx.rows.save({ ...finalRow, ...(fault !== undefined && { fault }), isRetired, settled: true });
     })
     .immediate();
   clearTimeout(ctx.timers.get(run));

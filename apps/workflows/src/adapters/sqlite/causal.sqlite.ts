@@ -1,3 +1,4 @@
+import type { Fields } from "@seatd/program/reactions";
 import { resolveCapabilityAction } from "../../run/cluster-order.policy.ts";
 import type { Admission, Cut, Entry } from "../../run/reactions.types.ts";
 import { training } from "./tap-fields.sqlite.ts";
@@ -42,9 +43,10 @@ function recordOrigin(db: Database, run: string, before: Cut, entry: Entry): voi
   if (!menu || (input.kind !== "select" && (menu.revision !== seq || !cut.selection))) {
     return;
   }
+  // A selection identifies the requested policy, never the serving model.
   let { checkpoint } = menu;
-  if (input.kind === "select" && actor === menu.role && menu.policyMode === "model") {
-    checkpoint = input.servedCheckpoint ?? checkpoint;
+  if (menu.policyMode === "model") {
+    checkpoint = "";
   }
   db.run("INSERT INTO reaction_origins VALUES (?,?,?,?,?,?,?)", [
     run,
@@ -82,13 +84,23 @@ interface Origin extends Decision {
   learning: number | null;
 }
 
-function decision({ id, actor, role, checkpoint, mode }: Origin): Decision {
-  return { id, actor, role, checkpoint, mode };
+type Attest = (action: string, event: string, fields: Fields) => string | undefined;
+
+function decision({ id, actor, role, checkpoint, mode }: Origin, served: string | undefined): Decision {
+  if (mode !== "model") {
+    return { id, actor, role, checkpoint, mode };
+  }
+  // Reconstruct even old origins from their own applied receipt, not a later verdict.
+  if (actor === role && actor !== "host" && actor !== "rule" && served?.trim()) {
+    return { id, actor, role, checkpoint: served, mode };
+  }
+  return { id, actor, role, checkpoint: "", mode: "unverified" };
 }
 
 interface Search {
   refs: Set<string>;
-  direct: Origin | null;
+  direct: Decision | null;
+  attest: Attest | undefined;
   operation: string;
   inputVersion: number;
   subject: string;
@@ -119,15 +131,19 @@ function references(
   return refs;
 }
 
-function collect(db: Database, run: string, search: Search): Path | Blocked | undefined {
-  const { refs, direct, operation, inputVersion, subject, seq } = search;
-  // Inspect all matches before treating a missing or ambiguous link as unresolved.
-  // A denied second contributor must not disappear behind a permitted first one.
-  const lookup = db.query<
-    Origin & { fields: string; assisted: number | null },
-    [string, string, number, number]
-  >(
-    `SELECT o.*,p.mode,p.learning,json_extract(e.entry,'$.input.receipt.fields') AS fields, json_extract(e.entry,'$.input.receipt.assisted') AS assisted
+interface Applied extends Origin {
+  fields: string;
+  assisted: number | null;
+  action: string;
+  event: string;
+}
+
+function applications(db: Database, run: string, search: Search): (ref: string) => Applied[] {
+  const lookup = db.query<Applied, [string, string, number, number]>(
+    `SELECT o.*,p.mode,p.learning,json_extract(e.entry,'$.input.receipt.fields') AS fields,
+      json_extract(e.entry,'$.input.receipt.assisted') AS assisted,
+      json_extract(e.entry,'$.input.receipt.request.action') AS action,
+      json_extract(e.entry,'$.input.receipt.outcome') AS event
       FROM reaction_entries e
       JOIN reaction_origins o ON o.run=e.run AND o.operation=json_extract(e.entry,'$.input.receipt.request.operation')
       LEFT JOIN reaction_origin_policies p ON p.run=o.run AND p.operation=o.operation
@@ -136,13 +152,21 @@ function collect(db: Database, run: string, search: Search): Path | Blocked | un
       AND json_extract(e.entry,'$.input.receipt.request.inputVersion')=? AND e.seq<?
       AND json_extract(e.entry,'$.cut.event')=json_extract(e.entry,'$.input.receipt.outcome')`,
   );
+  return (ref: string): Applied[] => lookup.all(run, ref, search.inputVersion, search.seq);
+}
+
+function collect(db: Database, run: string, search: Search): Path | Blocked | undefined {
+  const { refs, direct, operation, subject, attest } = search;
+  // Inspect all matches before treating a missing or ambiguous link as unresolved.
+  // A denied second contributor must not disappear behind a permitted first one.
+  const lookup = applications(db, run, search);
   const decisions: Decision[] = [];
   if (direct) {
-    decisions.push(decision(direct));
+    decisions.push(direct);
   }
   let origin = operation;
   for (const ref of refs) {
-    const rows = lookup.all(run, ref, inputVersion, seq);
+    const rows = lookup(ref);
     if (rows.some((match) => Boolean(match.assisted) || !training(JSON.parse(match.fields)))) {
       return { restriction: "restricted-effect" };
     }
@@ -154,7 +178,7 @@ function collect(db: Database, run: string, search: Search): Path | Blocked | un
       if (ref === subject) {
         origin = row.operation;
       }
-      decisions.push(decision(row));
+      decisions.push(decision(row, attest?.(row.action, row.event, JSON.parse(row.fields))));
     }
   }
   if (decisions.length === refs.size + Number(direct !== null)) {
@@ -162,29 +186,37 @@ function collect(db: Database, run: string, search: Search): Path | Blocked | un
   }
 }
 
-// A checker can attest an earlier subject only when the dispatched request named
-// that same immutable subject. Never join by event proximity or current state.
-function resolvePath(db: Database, run: string, entry: Entry): Path | Blocked | undefined {
-  if (entry.input.kind !== "receipt") {
-    return;
-  }
-  const { request, fields } = entry.input.receipt;
-  if (entry.input.receipt.assisted || !fields || !training(fields)) {
-    return { restriction: "restricted-report" };
-  }
-  const { operation, inputVersion } = request;
-  const direct = db
+function originFor(db: Database, run: string, operation: string): Origin | null {
+  return db
     .query<Origin, [string, string]>(
       `SELECT o.*,p.mode,p.learning FROM reaction_origins o
        LEFT JOIN reaction_origin_policies p USING(run,operation)
        WHERE o.run=? AND o.operation=?`,
     )
     .get(run, operation);
+}
+
+// A checker can attest an earlier subject only when the dispatched request named
+// that same immutable subject. Never join by event proximity or current state.
+function resolvePath(db: Database, run: string, entry: Entry, attest?: Attest): Path | Blocked | undefined {
+  if (entry.input.kind !== "receipt") {
+    return;
+  }
+  const { request, fields, outcome } = entry.input.receipt;
+  if (entry.input.receipt.assisted || !fields || !training(fields)) {
+    return { restriction: "restricted-report" };
+  }
+  const { operation, inputVersion } = request;
+  const direct = originFor(db, run, operation);
   if (direct && direct.learning !== 1) {
     return { restriction: "restricted-decision" };
   }
-  if (direct && fields.contributor === undefined) {
-    return { operation, decisions: [decision(direct)] };
+  let applied: Decision | null = null;
+  if (direct) {
+    applied = decision(direct, attest?.(request.action, outcome, fields));
+    if (fields.contributor === undefined) {
+      return { operation, decisions: [applied] };
+    }
   }
   const { subject, contributor } = fields;
   if (typeof subject !== "string" || subject.length === 0) {
@@ -192,7 +224,8 @@ function resolvePath(db: Database, run: string, entry: Entry): Path | Blocked | 
   }
   const refs = references(request.payload, { subject, contributor, direct });
   if (refs) {
-    return collect(db, run, { refs, direct, operation, inputVersion, subject, seq: entry.seq });
+    const search = { refs, direct: applied, operation, inputVersion, subject, seq: entry.seq, attest };
+    return collect(db, run, search);
   }
 }
 

@@ -6,7 +6,7 @@ import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import { type Catalog, isAgentTurnCatalog } from "./endpoint-catalog.policy.ts";
 import { matchesReceipt } from "./proposal-issue.policy.ts";
-import type { Receipt, Request } from "./reactions.policy.ts";
+import type { Receipt, Request } from "./reactions.types.ts";
 import { digest, isSafeFieldKey, isStateFieldValue } from "./values.policy.ts";
 
 interface AgentTurnObservation {

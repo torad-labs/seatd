@@ -9,13 +9,11 @@ import {
   retireEndpoint,
   type Spec,
 } from "../run/endpoint.adapter.ts";
-import { bareActionName } from "../run/endpoint-evidence.policy.ts";
 import { drainFinalizerStack } from "../run/finalizer-drain.service.ts";
 import { isolateChecker, revokeIsolateScope } from "../run/isolate-endpoint.adapter.ts";
 import { assertEnvironmentAvailable } from "../run/lease-reset.adapter.ts";
-import type { Cut, Journal, Receipt, Request } from "../run/reactions.policy.ts";
+import type { Binding, Cut, Journal } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
-import type { FinalizerRecord } from "../run/reactions.types.ts";
 import { canonicalEnvironmentId, canonicalWorkspace } from "../run/workspace-target.service.ts";
 import type { ContinueRun } from "./endpoint-host.types.ts";
 
@@ -90,14 +88,9 @@ async function drainSingleFinalizers(
   const checker = await checkerForSingle(ctx, cleanupSpec, live, signal);
   await drainFinalizerStack({
     run: row.run,
-    subject: row.subject,
     journal,
-    binding: live.binding,
-    resolveAction({ action }: FinalizerRecord): { action: string; success: string | undefined } {
-      const mapping = endpoint.outcomes?.[action] ?? endpoint.outcomes?.[bareActionName(action)];
-      return { action, success: mapping?.success };
-    },
-    send: (request: Request): Promise<Receipt | undefined> => checker.send(request),
+    checker,
+    bindingFor: (): Binding => live.binding,
   });
 }
 
