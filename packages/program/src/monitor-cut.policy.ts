@@ -36,8 +36,15 @@ function nextEventsFromExit(
   switch (exit.kind) {
     case "emit":
       return [exit.port];
-    case "request":
-      return outcomesByAction.get(exit.action) ?? [];
+    case "request": {
+      const outcomes = outcomesByAction.get(exit.action) ?? [];
+      if (!exit.reply) return outcomes;
+      const { accepted, wake } = exit.reply;
+      return [
+        ...outcomes.filter((event) => event !== accepted),
+        ...nextEventsFromExit(wake, outcomesByAction),
+      ];
+    }
     case "awakeable":
       return [exit.port, ...nextEventsFromExit(exit.onExpire, outcomesByAction)];
     case "attach":

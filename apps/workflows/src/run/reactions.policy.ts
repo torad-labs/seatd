@@ -10,6 +10,7 @@ import { propose, selected, verifyOutcome } from "./proposal.policy.ts";
 import { checkCriterion, issue, matchesReceipt, settle } from "./proposal-issue.policy.ts";
 import type { Admission, Cut, Entry, Input, KeyedScopeState, Receipt } from "./reactions.types.ts";
 
+import { acknowledge } from "./reply-handle.policy.ts";
 import { verifyServices, verifyTicket } from "./service-ticket.policy.ts";
 
 function positive(value: number): boolean {
@@ -225,13 +226,13 @@ function advanceCore(admission: Admission, before: Cut, step: StepOptions): Cut 
   if (input.kind === "receipt" && before.phase === "sent") {
     verifyOutcome(admission, before, input.receipt);
     validateFindings(admission, before, input.receipt);
-    return answer(before, input.receipt, { seq, at });
+    return acknowledge(answer(before, input.receipt, { seq, at }));
   }
   if (input.kind === "unknown" && before.phase === "sent") {
-    return { ...before, phase: "answered", cause: seq, event: "check.unknown" };
+    return acknowledge({ ...before, phase: "answered", cause: seq, event: "check.unknown" });
   }
   if (input.kind === "expire" && before.phase === "committed" && at >= before.deadline) {
-    return { ...before, phase: "answered", cause: seq, event: "check.expired" };
+    return acknowledge({ ...before, phase: "answered", cause: seq, event: "check.expired" });
   }
   throw new Error(`Cannot ${input.kind} at ${before.phase} for ${admission.binding.realm.run}`);
 }

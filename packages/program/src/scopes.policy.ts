@@ -157,6 +157,7 @@ function collectActions(exits: readonly Exit[], actions: Set<string>): void {
     }
     if (exit.kind === "request") {
       actions.add(exit.action);
+      if (exit.reply) collectActions([exit.reply.wake], actions);
     } else if (exit.kind === "awakeable") {
       collectActions([exit.onExpire], actions);
     }

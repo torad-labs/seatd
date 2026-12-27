@@ -45,9 +45,9 @@ function on(
   signature: Omit<Controller, "intent">,
   handler: (constructors: Handles) => ControllerIntent,
 ): Controller;
-function on<T = Fields>(
+function on<T = Fields, S extends Fields = Fields>(
   signature: Signature<T>,
-  handler: (event: T, ctx: Context) => ControllerIntent,
+  handler: (event: T, ctx: Context<S>) => ControllerIntent,
 ): AuthoredRule;
 function on(
   ...args: [

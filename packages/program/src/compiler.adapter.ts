@@ -1,4 +1,6 @@
 import { authorSources } from "./embed.adapter.ts" with { type: "macro" };
+import ts from "typescript";
+import { helperScope, type HelperScope } from "./helper-scope.adapter.ts";
 import { lowerSource } from "./lowering.adapter.ts";
 import { type CheckObjective, compileProgram, type ProgramPlan, type Source } from "./reactions.policy.ts";
 import { isRecord } from "./schema.policy.ts";
@@ -17,6 +19,9 @@ interface AuthorModule {
 }
 
 interface Project {
+  readonly sources: Map<string, string>;
+  readonly locations: Map<string, string>;
+  readonly library: HelperScope;
   readonly helpers: Readonly<Record<string, string>>;
   readonly dir: string;
   readonly file: string;
@@ -76,14 +81,47 @@ async function projectOf(
     }
     const destination = `${home}modules/${name}.ts`;
     paths.set(name, destination);
-    // ABI modules are already authored libraries. Only lower local declaration sources.
     files[destination] = source;
   }
   const embedded = await authorSources();
   for (const [name, source] of Object.entries(embedded)) {
     files[`${home}${name}`] = source;
   }
-  return { dir, file, files, paths, helpers };
+  const locations = new Map<string, string>();
+  const sources = new Map<string, string>();
+  for (const target of paths.values())
+    if (target.startsWith(home + "modules/")) sources.set(target, files[target] ?? "");
+  const library = helperScope((importer, specifier) => {
+    const target =
+      paths.get(specifier) ??
+      (specifier.startsWith(".") ? localPath(project, importer, specifier) : undefined);
+    if (!target) return;
+    const text = sources.get(target);
+    if (text !== undefined) return { file: target, text };
+  });
+  const project: Project = { dir, file, files, paths, helpers, library, locations, sources };
+  for (const [target, text] of sources)
+    files[target] = lowerSource(target, { text, helpers, library, locations });
+  async function load(path: string): Promise<void> {
+    if (sources.has(path)) return;
+    const text = await Bun.file(path).text();
+    sources.set(path, text);
+    const ast = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    for (const statement of ast.statements) {
+      if (
+        !ts.isImportDeclaration(statement) ||
+        statement.importClause?.isTypeOnly ||
+        !ts.isStringLiteral(statement.moduleSpecifier)
+      )
+        continue;
+      const specifier = statement.moduleSpecifier.text;
+      if (!specifier.startsWith(".")) continue;
+      const target = localPath(project, path, specifier);
+      if (TYPESCRIPT.test(target)) await load(target);
+    }
+  }
+  await load(file);
+  return project;
 }
 
 function localPath(project: Project, importer: string, path: string): string {
@@ -122,7 +160,12 @@ function resolver(project: Project, script: string): Bun.BunPlugin {
         }
         return {
           loader: "ts",
-          contents: lowerSource(path, { text: await Bun.file(path).text(), helpers: project.helpers }),
+          contents: lowerSource(path, {
+            text: project.sources.get(path) ?? (await Bun.file(path).text()),
+            helpers: project.helpers,
+            library: project.library,
+            locations: project.locations,
+          }),
         };
       });
       builder.onResolve({ filter: ALL_IMPORTS }, ({ importer, path, kind }) => {
@@ -208,7 +251,18 @@ export async function buildProgram(
   objective?: CheckObjective,
   options?: BuildProgramOptions,
 ): Promise<ProgramPlan> {
-  const raw = await constructSource(await projectOf(path, options?.modules ?? [], options?.helpers));
+  const project = await projectOf(path, options?.modules ?? [], options?.helpers);
+  const raw = await constructSource(project);
   const source: Source = JSON.parse(JSON.stringify(raw));
-  return compileProgram(source, objective);
+  try {
+    return compileProgram(source, objective);
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    const tokens = error.message.split(/[^\w.-]+/u);
+    const location =
+      tokens.map((key) => key && project.locations.get(key)).find(Boolean) ??
+      project.locations.get("") ??
+      path + ":1:1";
+    throw new Error(location + ": " + error.message, { cause: error });
+  }
 }

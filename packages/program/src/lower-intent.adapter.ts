@@ -56,6 +56,45 @@ function cleanup(entry: ts.Expression, env: Environment): string {
   const body = payload(entry.arguments[0], env, `${action}.input`);
   return `{action:${action}.key,cap:${action}.owner,payload:${body}}`;
 }
+function replyExpression(raw: ts.Expression, env: Environment): string | undefined {
+  const value = unwrap(raw);
+  if (ts.isIdentifier(value)) return env.replies.get(value.text);
+  if (
+    ts.isCallExpression(value) &&
+    ts.isPropertyAccessExpression(value.expression) &&
+    value.expression.expression.getText() === env.state &&
+    value.expression.name.text === "awakeable"
+  ) {
+    return intent(value, env);
+  }
+}
+function requestFields(arg: ts.Expression, env: Environment, callee: string): string {
+  const node = unwrap(arg);
+  if (!ts.isObjectLiteralExpression(node)) return "payload:" + payload(arg, env, callee + ".input");
+  const fields: Record<string, ReturnType<typeof expression>> = {};
+  let reply = "";
+  for (const [key, value] of properties(node)) {
+    const wake = replyExpression(value, env);
+    if (!wake) {
+      fields[key] = expression(value, env);
+      continue;
+    }
+    if (reply) return fail(value, "a submission has one return port");
+    const [owner, action] = callee.split(".actions.");
+    const op = owner + ".operations[" + JSON.stringify(action) + "]";
+    reply =
+      ",reply:{field:" +
+      JSON.stringify(key) +
+      ",wake:" +
+      wake +
+      ",accepted:" +
+      op +
+      ".success??Object.keys(" +
+      op +
+      ".outcomes)[0]}";
+  }
+  return "payload:" + JSON.stringify(fields) + reply;
+}
 function request({ node, env, arg, second, callee }: Call): string {
   declared(env, "requests", node.expression);
   let suffix = "";
@@ -73,8 +112,8 @@ function request({ node, env, arg, second, callee }: Call): string {
       suffix = `,onExit:[${duties.join(",")}]`;
     }
   }
-  const body = payload(arg, env, `${callee}.input`);
-  return `{kind:'request',action:${callee}.key,cap:${callee}.owner,reads:{},payload:${body}${suffix}}`;
+  const body = requestFields(arg, env, callee);
+  return `{kind:'request',action:${callee}.key,cap:${callee}.owner,reads:{},${body}${suffix}}`;
 }
 function dispositionFor(label: string, call: Call): string {
   if (["incomplete", "failed", "not-ready"].includes(label)) {
@@ -151,15 +190,47 @@ function menu({ node, env, arg }: Call, options: ts.Expression): string {
   }
   return `{kind:'choose',port:${portName(arg)},context:${JSON.stringify(names)},options:{${entries.join(",")}}${suffix}}`;
 }
+const duration = /^([1-9]\d*)(ms|s|m|h)$/u;
+const units = new Map([
+  ["ms", 1],
+  ["s", 1000],
+  ["m", 60_000],
+  ["h", 3_600_000],
+]);
+function deadline(node: ts.Expression): number {
+  if (ts.isNumericLiteral(node)) return Number(node.text);
+  const match = duration.exec(literal(node, node));
+  const factor = units.get(match?.[2] ?? "");
+  if (!factor || !match) return fail(node, "expected positive duration (ms, s, m or h)");
+  return Number(match[1]) * factor;
+}
 function waitFor({ node, env, arg }: Call, config: ts.Expression): string {
   declared(env, "wakes", arg);
   const options = properties(config);
-  const timeout = options.get("deadlineMs");
+  const timeout = options.get("deadlineMs") ?? options.get("deadline");
   const expire = options.get("onExpire");
-  if (!(timeout && ts.isNumericLiteral(timeout) && expire)) {
+  if (!(timeout && expire && options.size === 2)) {
     return fail(node);
   }
-  return `{kind:'awakeable',port:${portName(arg)},deadlineMs:${Number(timeout.text)},onExpire:${intent(expire, env)}}`;
+
+  const ms = deadline(timeout);
+  if (!Number.isSafeInteger(ms) || ms <= 0) return fail(timeout, "expected finite positive deadline");
+  let route: string;
+  if (ts.isStringLiteralLike(expire)) {
+    const requests = env.signature.get("requests");
+    const action =
+      requests && ts.isArrayLiteralExpression(requests)
+        ? requests.elements.find((item) => item.getText().endsWith(".actions." + expire.text))
+        : undefined;
+    if (action) {
+      const ref = reference(action);
+      route = "{kind:'request',action:" + ref + ".key,cap:" + ref + ".owner,reads:{}}";
+    } else {
+      declared(env, "emits", expire);
+      route = "{kind:'emit',port:" + JSON.stringify(expire.text) + "}";
+    }
+  } else route = intent(expire, env);
+  return "{kind:'awakeable',port:" + portName(arg) + ",deadlineMs:" + ms + ",onExpire:" + route + "}";
 }
 function intent(raw: ts.Expression, env: Environment): string {
   const node = unwrap(raw);
@@ -190,4 +261,4 @@ function intent(raw: ts.Expression, env: Environment): string {
   return fail(node);
 }
 
-export { intent };
+export { intent, replyExpression };

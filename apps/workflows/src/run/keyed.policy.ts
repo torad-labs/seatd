@@ -52,6 +52,15 @@ function resolveAwakeable(
   if (record?.status !== "pending") {
     throw new Error(`Invalid or already-settled awakeable token: ${token}`);
   }
+  if (
+    record.submission &&
+    (before.phase !== "waiting" ||
+      before.receipt?.request.operation !== record.submission.operation ||
+      before.receipt.request.action !== record.submission.action ||
+      before.receipt.outcome !== record.submission.accepted)
+  ) {
+    throw new Error("Reply before acknowledgement or wrong submission");
+  }
   if (options.at >= record.deadline || options.at >= before.deadline) {
     throw new Error(`Expired awakeable token: ${token}`);
   }

@@ -32,6 +32,7 @@ function objectiveContract(source: Source): { action: string; contract: Contract
   if (start?.kind === "request") {
     ({ action } = start);
   }
+  if (start?.kind === "attach") action = start.port;
   const proof = source.rules.find((rule) =>
     possibleFromIntent(
       rule.intent,

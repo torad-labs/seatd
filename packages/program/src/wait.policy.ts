@@ -70,6 +70,7 @@ function checkWaits(parent: CheckObjective, ports: readonly ExtensionPort[]): vo
     }
   }
   const witnesses: string[][] = [];
+  for (const [port, path] of blocked) if (!waits.some((wait) => wait.id === port)) witnesses.push(path);
   for (const wait of waits) {
     const path = blocked.get(wait.id);
     if (path && !wait.anyOf?.some((id) => done.has(id))) {
