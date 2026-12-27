@@ -132,8 +132,9 @@ function capture(node: ts.Identifier): ts.Expression | undefined {
     return;
   }
   const value = binding(node);
+  // A default is not proof of the value supplied by a caller.
   if (ts.isParameter(value)) {
-    return value.initializer;
+    return fail(node);
   }
   if (ts.isImportSpecifier(value) || ts.isNamespaceImport(value)) {
     return fail(node);

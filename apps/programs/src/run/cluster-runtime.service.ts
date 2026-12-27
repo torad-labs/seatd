@@ -255,8 +255,8 @@ function clusterChecker(
       }
       return primary.binding;
     },
-    async beforeClaim(request: Request): Promise<void> {
-      const { capability } = await resolveDriver(request, true);
+    async beforeClaim(request: Request): Promise<Binding | undefined> {
+      const { capability, binding } = await resolveDriver(request, true);
       const lease = row.leaseBindings?.[capability.id];
       // A successful close can end the leased process before its exit receipt is read.
       // The read is fenced by the original episode; it cannot address a replacement.
@@ -266,6 +266,9 @@ function clusterChecker(
           ttlMs: Math.max(MIN_LEASE_TTL_MS, effectiveDeadline - Date.now()),
           limit: { deadline: effectiveDeadline, signal: ctx.signal },
         });
+      }
+      if (capability.kind === "service") {
+        return binding;
       }
     },
     async send(request: Request): Promise<Receipt | undefined> {

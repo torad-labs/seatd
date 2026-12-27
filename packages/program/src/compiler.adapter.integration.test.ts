@@ -397,6 +397,8 @@ test("constructor captures must be pure and expression builders must be SDK impo
   }
   const expression = `on(${signature}, ({ stop }) => stop("success", expr.lit(true)))`;
   for (const code of [
+    `function make(choice){return ${finish.slice("export default ".length)}} export default make(Math.random()>0.5);`,
+    `function make(choice=true){return ${finish.slice("export default ".length)}} export default make(Date.now());`,
     `const expr={lit:()=>Math.random()}; export default ${expression};`,
     `import {expr} from "@seatd/program/expr"; function make(expr){return ${expression}} export default make({lit:()=>Date.now()});`,
   ]) {

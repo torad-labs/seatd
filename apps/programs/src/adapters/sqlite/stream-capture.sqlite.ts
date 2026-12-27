@@ -1,4 +1,4 @@
-import type { Frontier, Observation } from "../../run/evidence.policy.ts";
+import { type Frontier, nextEvidence, type Observation } from "../../run/evidence.policy.ts";
 import { missingPorts } from "../../run/keyed-coverage.policy.ts";
 import type { Admission } from "../../run/reactions.types.ts";
 import type {
@@ -42,11 +42,25 @@ function append(journal: ReturnType<typeof reactions>, run: string, fact: Observ
 
 type StreamPort = Frontier["ports"][number];
 
+// Predict only the reductions already enabled by durable mailbox entries.
+// Nothing is consumed here; the reducer still records each actual winner.
+function pendingAfterDelivery(frontier: Frontier | undefined): ReadonlySet<string> {
+  if (!frontier) {
+    throw new Error("Missing stream frontier");
+  }
+  const consumed = [...frontier.consumed];
+  const projected = { ...frontier, consumed };
+  for (let next = nextEvidence(projected); next !== undefined; next = nextEvidence(projected)) {
+    consumed.push(next);
+  }
+  return new Set(missingPorts(projected).map((port) => port.id));
+}
+
 function streamMatcher(
   plan: Admission["plan"],
   ports: readonly StreamPort[],
   capturedPorts: ReadonlySet<string>,
-  required: ReadonlySet<string>,
+  required: () => ReadonlySet<string>,
 ): (obs: StreamObservation) => StreamPort | "gap" | undefined {
   const streams = plan.caps?.filter((cap) => cap.kind === "daemon-stream") ?? [];
   return (obs: StreamObservation): StreamPort | "gap" | undefined => {
@@ -68,15 +82,12 @@ function streamMatcher(
     const targets = ports.filter(
       ({ producer }) => producer === obs.capId || (unambiguous && producer === obs.source),
     );
-    if (
-      obs.kind === "gap" &&
-      affectedByGap(
-        stream,
-        targets.filter((port) => required.has(port.id) && !capturedPorts.has(port.id)),
-        obs,
-      )
-    ) {
-      return "gap";
+    if (obs.kind === "gap") {
+      const missing = required();
+      const affected = targets.filter((port) => missing.has(port.id) && !capturedPorts.has(port.id));
+      if (affectedByGap(stream, affected, obs)) {
+        return "gap";
+      }
     }
     return routeStream(stream, targets, { observation: obs, captured: capturedPorts });
   };
@@ -102,7 +113,7 @@ function captureStreamObservations(
   const { version, plan } = journal.admission(run);
 
   const capturedPorts = new Set(mailbox.map(({ fact }) => fact.id));
-  const required = new Set(missingPorts(cut.frontier).map((port) => port.id));
+  const required = (): ReadonlySet<string> => pendingAfterDelivery(journal.read(run).cut.frontier);
   const matchPort = streamMatcher(plan, ports, capturedPorts, required);
   const references = new Set(mailbox.map(({ fact }) => fact.reference));
   const received = new Map<string, number>();

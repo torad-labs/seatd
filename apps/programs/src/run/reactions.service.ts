@@ -4,7 +4,8 @@ import type { Binding, Cut, Journal, Receipt, Request } from "./reactions.policy
 interface Checker {
   /** Supplied by the trusted binding, never by the rule. Undefined after revocation. */
   current(): Binding | undefined;
-  beforeClaim?(request: Request): Promise<void>;
+  /** Only shared services need a physical launch pinned alongside the logical claim. */
+  beforeClaim?(request: Request): Promise<Binding | undefined>;
   send(request: Request): Promise<Receipt | undefined>;
   lookup(request: Request, mode?: "recorded"): Promise<Receipt | undefined>;
 }
@@ -112,15 +113,20 @@ async function send(
   },
 ): Promise<void> {
   let claimTime = at;
+  let serviceLaunch: Binding | undefined;
   if (checker.beforeClaim) {
-    await checker.beforeClaim(request);
+    serviceLaunch = await checker.beforeClaim(request);
     claimTime = now();
     if (claimTime >= journal.read(run).cut.deadline) {
       journal.commit(run, revision, { input: { kind: "expire" }, at: claimTime });
       return;
     }
   }
-  const claimed = journal.commit(run, revision, { input: { kind: "dispatch", binding }, at: claimTime });
+  const claimed = journal.commit(run, revision, {
+    input: { kind: "dispatch", binding },
+    at: claimTime,
+    serviceLaunch,
+  });
   if (!claimed) {
     return;
   }

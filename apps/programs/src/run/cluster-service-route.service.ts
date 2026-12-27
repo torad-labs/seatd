@@ -24,7 +24,6 @@ async function resolveService(
       deadline: effectiveDeadline,
       resume: capLive.ticketId,
     }));
-    ctx.rows.pinServiceLaunch(row.run, request.operation, JSON.stringify(live.binding));
   } else {
     const expected = ctx.rows.serviceLaunch(row.run, request.operation) ?? JSON.stringify(capLive.binding);
     const saved = ctx.rows.readServiceEndpoint(capLive.serviceId);

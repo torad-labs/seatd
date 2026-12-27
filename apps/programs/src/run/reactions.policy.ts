@@ -13,7 +13,7 @@ import { localStep } from "./local-step.policy.ts";
 import { idleWindow, resumeWindow, terminal } from "./program-status.policy.ts";
 import { propose, selected } from "./proposal.policy.ts";
 import { checkCriterion, issue, matchesReceipt, settle } from "./proposal-issue.policy.ts";
-import type { Admission, Cut, Entry, Input, Receipt } from "./reactions.types.ts";
+import type { Admission, Binding, Cut, Entry, Input, Receipt } from "./reactions.types.ts";
 import { acknowledge } from "./reply-handle.policy.ts";
 
 const initial: typeof initialCut = initialCut;
@@ -127,6 +127,7 @@ function invalidate(admission: Admission, before: Cut, input: Extract<Input, { k
 
 type StepOptions = Omit<Entry, "cut">;
 interface CommitOptions {
+  serviceLaunch?: Binding | undefined;
   input: Input;
   at: number;
 }

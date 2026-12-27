@@ -35,6 +35,19 @@ interface Row {
   snapshot: string;
 }
 
+function claimedOperation(input: Entry["input"], cut: Cut): string {
+  if (input.kind === "dispatch" && cut.phase === "sent" && cut.request) {
+    return cut.request.operation;
+  }
+  if (input.kind === "claimFinalizer") {
+    const entry = cut.finalizers?.find((duty) => duty.id === input.id);
+    if (entry?.request) {
+      return entry.request.operation;
+    }
+  }
+  throw new Error("Service launch requires a send claim");
+}
+
 /** Installed only when the coordinator opens the subscription surface. */
 class ReactionStore {
   private readonly db: WorkflowStore["db"];
@@ -109,7 +122,7 @@ class ReactionStore {
   // An explicit source identity survives key replacement, archiving and restart.
   // Unidentified historical inputs keep their original name-based contract.
   /** The row revision fences every input of this single-scope proposal, including its outbox. */
-  commit(run: string, revision: number, { input, at }: CommitOptions): Cut | undefined {
+  commit(run: string, revision: number, { input, at, serviceLaunch }: CommitOptions): Cut | undefined {
     const row = this.current(run);
     if (row.revision !== revision) {
       return;
@@ -140,6 +153,14 @@ class ReactionStore {
         );
         if (!changed.changes) {
           return;
+        }
+        if (serviceLaunch) {
+          // Only a winning first claim can replace a pre-upgrade, preflight-only pin.
+          db.run(
+            `INSERT INTO service_dispatches(run, operation, launch) VALUES(?,?,?)
+             ON CONFLICT(run, operation) DO UPDATE SET launch=excluded.launch`,
+            [run, claimedOperation(step.input, cut), JSON.stringify(serviceLaunch)],
+          );
         }
         db.run("INSERT INTO reaction_entries VALUES (?,?,?)", [
           run,
