@@ -1,6 +1,12 @@
-# `@seatd/signals` — Tap observation, causal model credit & training exports
+# `@seatd/signals` — Layer-2 tap observation, causal model credit & training exports
 
-`@seatd/signals` projects authorized program tap streams into a separate `SqliteSignalStore`, computing signed (`+1` / `-1`) labels, checkpoint-authenticated causal model credit (`isolated@1`, `shared@1`, `weighted@1`, `transfer@1`), token/behavior-aligned publications (`store.exports`) and idempotent optimizer schedules (`store.consumption`).
+`@seatd/signals` is an open Layer-2 library that projects authorized program `tap` streams into a separate `SqliteSignalStore` (`signals.sqlite`), computing signed (`+1` / `-1`) labels, checkpoint-authenticated causal model credit (`isolated@1`, `shared@1`, `weighted@1`, `transfer@1`), training publications (`store.exports`) and idempotent optimizer schedules (`store.consumption`) — without mutating or coupling to Layer-1 `workflows.sqlite`.
+
+`@seatd/signals` is **not** limited to discrete token RL rollouts. It supports three composable tiers of training consumption, and as a pure Layer-2 package can be extended directly whenever a new modality needs database-enforced span checks (see [`docs/development.md`](../../docs/development.md)):
+
+1. **Modality-agnostic outcome credit & artifact pointers (`purpose: "outcome"`):** Carries checkpoint-authenticated scalar credit and contradiction withdrawals with **no token arrays required** — pair directly with typed receipt fields (such as continuous 50 Hz audio/video latent shard digests, SDFT teacher-student vector references, or checkpoint hashes) for dense or multimodal updates.
+2. **Discrete token SFT and on-policy RL (`purpose: "demonstration"` and `purpose: "on-policy"`):** Validates exact `NativeSpan` token spans (`prompt`, `generated`, `mask`) and aligned `behavior.sampled` token IDs / `behavior.logProbabilities`.
+3. **Custom Layer-2 export schemas:** Add new span variants alongside `NativeSpan` in `packages/signals/src/` whenever a continuous, audio, vision or preference trainer benefits from schema-checked span invariants in `signals.sqlite` — zero daemon or Layer-1 changes needed.
 
 Use a profile in a trusted deployment, not in the program being observed.
 The tap owner controls field access and authenticates evidence. The external

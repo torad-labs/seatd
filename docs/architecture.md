@@ -1,6 +1,12 @@
 # seatd architecture
 
-Seatd has two related responsibilities: supervise processes and coordinate decisions about their work. A run can wait without a process, and a process can serve many requests. Keeping these identities separate is what makes recovery possible.
+Seatd is a three-layer program platform — a program for any program — separating **process supervision**, **reactive decision coordination**, and **domain semantics** so each layer stays small, verifiable, and openly extensible:
+
+1. **Layer 0 — Process, terminal, stream & sandbox supervision (`apps/daemon`, `apps/holder`, `apps/pipe`, `apps/web`, `@seatd/host`, `@seatd/screen-engine`, `@seatd/pipe-adapter`):** Supervises PTY seats across daemon restarts, records lossless Pipe Stream v2 journals, enforces Linux `systemd` scopes/slices, and runs untrusted work inside `bwrap` / Seatbelt OS sandboxes (`isolate` + single-turn `SEATD_BROKER_FD` grants).
+2. **Layer 1 — Universal reactive program kernel (`@seatd/program`, `apps/programs`, `@seatd/client`):** Lowers declarative TypeScript programs into pure `ProgramPlan` JSON data and drives commands, persistent services, conversational agents, human policy choices, batches, and child Seatd programs through a domain-agnostic SQLite journal (`workflows.sqlite`). A run can wait without a process, and a shared service process can serve many runs; keeping process identity separate from run identity is what makes deterministic recovery and zero-dispatch replay possible.
+3. **Layer 2 — Open domain libraries (`@seatd/gym`, `@seatd/signals`, and domain extensions):** Compiles multi-role environments, sealed `examiner` evaluations, `native` / `interactive` / `evaluate` lessons, and repeatable `trials` directly into Layer-1 plans and batches, and projects read-only `tap` deltas into a separate `SqliteSignalStore` (`signals.sqlite`) for causal model credit, exports, and idempotent optimizer consumption. Because Layer 1 hardcodes zero domain nouns and Layer 2 has no private daemon runtime, new modalities (such as continuous latent/audio distillation alongside discrete `NativeSpan` token rollouts) and multi-stage pipelines compose and extend cleanly without outer glue scripts.
+
+See [Developing on and extending Seatd](development.md) for extension recipes, module maps, and contributor playbooks.
 
 ## From an event to an effect
 

@@ -1,6 +1,6 @@
 # Getting started
 
-Choose the smallest setup for your goal. **To orchestrate two commands**, use the [Dispatch lab](../wiki/Dispatch.md) with the current package, Bash, Bun, tr and grep. No service is needed. **To supervise a managed application**, use [the isolated service lab](../wiki/Managed-Lab.md). **To run a persistent terminal**, follow this page.
+Choose the smallest setup for your goal. Seatd is a general program platform — **Layer 0** persistent terminal/pipe seats and sandboxes, **Layer 1** reactive multi-stage programs (`@seatd/program`), and **Layer 2** evaluation and causal training libraries (`@seatd/gym`, `@seatd/signals`). **To build or extend multi-stage systems**, see the [developer guide](development.md) and [Program SDK](program-sdk.md). **To orchestrate two commands offline**, run the [Dispatch lab](../wiki/Dispatch.md) with Bash, Bun, `tr` and `grep` (no running service needed). **To supervise a managed application or shared service**, use [the isolated service lab](../wiki/Managed-Lab.md). **To install and run persistent terminal seats**, follow this page.
 
 Install only into a fresh destination. For a machine already running Seatd, read [deployment and upgrades](deployment.md) first. See also [program recovery](../wiki/Operations.md).
 

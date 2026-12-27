@@ -1,142 +1,77 @@
 ---
 name: seatd
-description: "Manage terminal seats, session lifecycles, activity, events and resource limits."
+description: "Author and run Seatd reactive programs (@seatd/program, @seatd/gym, @seatd/signals), orchestrate multi-stage services and evaluations, and manage terminal or pipe seats."
 ---
 
 # seatd
 
-Every long-lived terminal program on this machine runs as a seat of seatd: its own pseudo-terminal, its own systemd
-scope, a screen seatd keeps a model of, and one socket every tool speaks to. Seats survive a daemon restart. Use
-`--json` on any command when a program reads the answer: one line, `{ok, command, result}` or
-`{ok:false, command, error, reason}`.
+Seatd is a **general, expandable reactive program platform and process supervisor** — a program for any program:
 
-## See what is running
+1. **Layer 0 — Process, terminal, stream & sandbox supervision:** Runs any executable as a durable PTY seat (held by `seatd-holder` across daemon restarts, with a live `rio-vt` screen model and systemd resource scope) or a structured pipe seat (`seatd-pipe` Pipe Stream v2 journal, protocol drivers, and `bwrap`/Seatbelt `isolate` OS confinement with single-turn `SEATD_BROKER_FD` grants).
+2. **Layer 1 — Universal reactive program kernel (`@seatd/program`, `apps/programs`):** Lowers declarative TypeScript (`program`, `cluster`, `cap.program`, `cap.service`, `cap.stream`, `callerAction`, `programAction`, `reduce`, `on`, `spec`, `scope.keyed`, `awakeable`, `attach`, `fragments`) into pure `ProgramPlan` JSON data. Coordinates CLI tools, long-lived GPU/RPC services, interactive agents, human policy choices, batches, and child Seatd programs through a journal (`workflows.sqlite`) with verified receipts, read-only `tap` streams, and zero-dispatch offline replay.
+3. **Layer 2 — Open, extensible domain libraries (`@seatd/gym`, `@seatd/signals`, `@seatd/pipe-adapter`):** Compiles multi-role `environment`, `exercise`, `episode`, `lesson` (`native`, `interactive`, `collect`, `evaluate`), and `trials` down to Layer-1 plans and batches, and projects `tap` deltas into a separate `SqliteSignalStore` (`signals.sqlite`) for causal model credit (`isolated@1`, `shared@1`, `weighted@1`, `transfer@1`), exports (`store.exports`), and idempotent optimizer consumption (`store.consumption`).
 
-- `seatd list`: the live seats.
-- `seatd status <seat>`: what the daemon sees, each part naming its source. `activity.state` is working, idle,
-  waiting or dead, and `activity.evidence` says why (CPU work, a terminal read, the program's own transcript). Silence
-  alone never means idle.
-- `seatd readScreen <seat>`: the screen now. `seatd capture <seat> --lines 500`: plain text of the scrollback.
-- `seatd seatInfo <seat>`: its process, the foreground program and who is watching.
-- `seatd attach <seat> --read-only`: watch it live. Ctrl-A then d detaches. Without `--read-only` you are typing
-  into it.
-- `seatd subscribe <seat> --json`: one line per event (output, screen-hash-change, exit) for a program that follows
-  a seat instead of polling it. It runs until you stop it.
+**Platform rule:** Never relegate stages of a pipeline (such as continuous latent/frame warmup, teacher caching, checkpoint gating, or curriculum transitions) to an untracked outer script just because one built-in Layer-2 helper (like `NativeSpan` discrete token spans) targets a specific modality. Model the whole multi-stage lifecycle in Seatd (`cap.service`, `cluster`, `spec`, `lesson`, `attach`), use `"outcome"` exports + receipt digests for non-token artifacts immediately, or extend Layer-2 schemas directly. See `docs/development.md` and `docs/program-sdk.md` in the `seatd` repository.
 
-## Follow an existing worker
+Use `--json` on seat commands when a program reads the answer (`{ok, command, result}` or `{ok:false, command, error, reason}`); program commands (`seatd run|build|check|test|replay|inspect|show|batch|link|tap|events|choose`) already emit JSON.
 
-After messaging a working managed seat, use `seatd resolve --desktop <local_id> --json` (or `--session <id>`)
-to identify the live seat and run. Start one owned background `seatd wait <seat> --until idle,waiting,dead --json`.
-Prefer the job's own completion event when tracking a build or test. A wait can match an earlier idle state;
-check the run and the intended dispatch on return or reconnect. Activity is not completion. Don't poll a
-transcript, resend the task or start a replacement because of silence.
+## Author, verify and run reactive programs
 
-## Find your own assignment
+- **Compile, check and rehearse offline (no daemon needed):**
+  - `seatd build PROGRAM.ts -o PLAN.json [--map MAP.json] [--modules MODULES.json]`
+  - `seatd check PROGRAM.ts|PLAN.json [--objective OBJECTIVE.json]`
+  - `seatd test PROGRAM.ts|PLAN.json FIXTURES.json > HISTORY.json`
+  - `seatd replay PLAN.json HISTORY.json`
+- **Run, inspect and replay on a daemon (`--root DIR` isolates private/high-rate training stores from the desktop daemon):**
+  - `seatd run PROGRAM.ts|PLAN.json [SUBJECT] --id ID [--objective OBJECTIVE.json]`
+  - `seatd run --id ID [--command | --] COMMAND [ARG ...]` (wraps an executable directly as a checked PTY program)
+  - `seatd batch PLAN.json WORK.json --id ID [--objective OBJECTIVE.json]` (bounded concurrency, service queues, `withdraw`, `abandon`, `reconcile`)
+  - `seatd inspect ID` · `seatd show ID [--slot SLOT]` · `seatd replay ID` · `seatd cancel ID`
+  - `seatd choose ID [SELECTION.json] [--role ROLE]` · `seatd decisions ID`
+  - `seatd link attach|links|prepare|ready|barrier|activate|trigger|cancel ...` (verified child program delegation & epoch handover)
+  - `seatd tap subscribe|read|ack|annotate|revoke ...` · `seatd events ID ...` (read-only field-scoped delta streams)
+- **Programmatic client (`@seatd/client`):** Use `client.programs` on `SeatdClient`, or `connectPrograms(socketPath, { token, role })` from `@seatd/client/program-client` (discover custom roots via `resolveDaemonSocket` from `@seatd/client/daemon-address`). For model-credited choices in `@seatd/signals`, call `programs.call("select", { id, selection, servedCheckpoint })` on the authenticated role connection.
 
-If a manager gave this seat a fleet task, `seatd fleet current --json` reads it back: the goal and criteria labels, the
-state (`pending`, `assigned`, `working` or `blocked`), unverified prerequisites (`pendingCount`), the failed or cancelled
-subset (`failedCount`) and whether the token budget is used up (`budgetExhausted`), with the `id` and `attempt` that
-`seatd fleet work|block|report|fail ID ATTEMPT`
-take. Run it from inside the seat, for example after your conversation was compacted or when you are unsure what you
-were asked to do. It reads only; it sends nothing, and nothing wakes you when the assignment changes, so run it again
-when you need it. `BACKEND_DENIED` ("no active fleet assignment") means this run has none, whatever another seat or an
-older run of this name had. Only the seat itself can ask: a manager's shell, with no `$SEATD_SEAT_TOKEN`, is refused.
-Treat the two labels as short notes, not a full brief or authorization. Compare `revision`, not `updatedAt`, within
-the same task, attempt and seat generation. On refusal, don't try another identity.
-In a session its launcher manages (`managedPipe`), the launcher reports the work: `work`, `block`, `report` and `fail`
-from the seat are refused with `PRINCIPAL_DENIED`. Do the work and leave the reporting to it.
+## See what is running (seats)
 
-## Check what was accomplished
+- `seatd list` (or `seatd list --by work`): live seats grouped by repository and work label.
+- `seatd status <seat>`: `activity.state` (`working`, `idle`, `waiting`, `dead`) and `activity.evidence` (CPU work, terminal read, transcript). Silence alone never means idle.
+- `seatd readScreen <seat>`: the parsed screen now. `seatd capture <seat> --lines 500`: plain-text scrollback.
+- `seatd seatInfo <seat>`: process tree, foreground program and viewers.
+- `seatd attach <seat> --read-only`: watch live (`Ctrl-A` then `d` detaches; omit `--read-only` to type).
+- `seatd subscribe <seat> --json`: streaming events (`output`, `screen-hash-change`, `exit`) without polling.
 
-- For explicit Fleet assignments, a manager uses `seatd fleet attention` or `seatd fleet watch`. Assignment reserves
-  a seat; only `fleet dispatch` sends the brief. A worker's `fleet report` names an artifact, not a verified outcome.
-  The manager inspects it with `seatd fleet review ID ATTEMPT --repo PATH`. Only add `--check PROGRAM` for an
-  explicitly trusted check. It proves that check on that commit, not deployment. Manual `fleet verify` is an attestation.
-- `seatd task-signals` is opt-in, host-only observation for one run. A completion or verifier event is a reported
-  assertion, not Fleet verification. It neither releases a prerequisite nor survives a daemon restart.
+## Follow an existing worker or fleet assignment
 
-## Start a seat
+- After messaging a managed seat, use `seatd resolve --desktop <local_id> --json` (or `--session <id>`) to identify the live seat and run, then start one background `seatd wait <seat> --until idle,waiting,dead --json`. Check the run and dispatch on return; activity is not completion. Never poll transcripts or resend because of silence.
+- Inside an assigned seat, `seatd fleet current --json` reads your own fleet task (`id`, `attempt`, `state`, `pendingCount`, `failedCount`, `budgetExhausted`); compare `revision`, not `updatedAt`. In a launcher-managed session (`managedPipe`), leave `work|block|report|fail` reporting to the launcher.
+- Managers inspect outcomes with `seatd fleet attention|watch` and `seatd fleet review ID ATTEMPT --repo PATH [--check PROGRAM]`. `seatd task-signals` is opt-in host observation only, not Fleet verification.
 
-- Any command, now: `seat --name <name> --detach <command> [args...]`, for example
-  `seat --name shop-main-server --detach bun run dev`. Without `--detach` it attaches, and without `--name` it is
-  named as the next section says.
-- An agent session that should come back after a restart or reboot is declared, then started:
+## Start, name and stop seats
+
+- **Quick launch:** `seat --name <name> --detach <command> [args...]` (attaches without `--detach`; auto-names `<repo>-<branch>-<program>` without `--name`).
+- **Durable declaration:**
   ```sh
-  seatd declare <name> --provider claude --work-dir "$PWD" --model opus --env "PATH=$PATH"
-  seatd start <name>
+  seatd declare <name> --if-absent --provider claude --work-dir "$PWD" --model opus --env "PATH=$PATH"
+  seatd start <name> --env "PATH=$PATH"
   ```
-  `--provider` is `claude`, `codex`, `bash`, or any program. For a Splice head, name the head (`claudex`) and keep its
-  home with `--env CLAUDE_CONFIG_DIR=$HOME/.claude-claudex`. Pass `--env` on every later `start` too: without it the
-  caller's exports overwrite what was stored. `seatd declare <name> --if-absent ...` never touches a seat that exists.
-  A Claude seat is started with `--effort high` unless you give declare or start another `--effort`; a program whose
-  profile takes no effort is not passed one.
-- A program that starts seats itself sends JSON to `seatd spawn --json`:
-  `{"seat":"x","argv":["claude","--model","opus","the first message"],"workDir":"/path","env":{...},"remainOnExit":true}`.
-  The argv runs as given, with no shell, so a message in it is data.
-- `seatd resume <seat>` brings back an agent session in its own conversation. It refuses when that conversation is
-  live in another process.
-- Seats that share a budget go in a group: `--group <name>` on declare or start, `seatd groupSet <name> --memory-max
-  12G --cpu-quota 400%`, `seatd groupStatus <name>`.
-
-## Name and organize seats
-
-Seats are read as a list, so a name has to say at a glance where a seat works and what it is for; a list of names
-full of codes is unreadable.
-
-- Name a seat `<project>-<worktree>-<session>`: the repository's name, the branch or worktree it works in, and what
-  the session does. For example `seatd-dev-lead`, `webapp-login-form-build`, `webapp-login-form-code-review`,
-  `api-main-pr42-review`, `docs-dev-main-server`. Use lower-case letters, digits and dashes.
-- Put no codes in a name: no random hex, hashes, timestamps or session ids. When the name is taken, add a count:
-  `seatd-dev-lead-2`.
-- `seat` without `--name` names the seat this way itself, with the program as the session: `seatd-dev-claude`, then
-  `seatd-dev-claude-2`.
-- `seatd list` shows seats under their repository, then their work: the `--work <label>` they were started with, or
-  else their branch. Give seats that do one piece of work together the same `--work` label on declare or start, and
-  `seatd list --by work` shows them side by side. `--group` is for a shared memory and CPU budget, not for reading.
-- A seat that has finished its work is stopped (`seatd stop <seat>`), and undeclared when it won't come back
-  (`seatd undeclare <seat>`), so the list holds only work in progress.
+  Pass `--env` on every later `start` too so caller exports do not overwrite stored variables. `seatd resume <seat>` resumes a conversation (refusing if another live process holds that session ID).
+- **Programmatic literal launch (argv, never shell):** send `{"seat":"x","argv":["cmd","arg"],"workDir":"/path","remainOnExit":true}` on stdin to `seatd --json spawn`.
+- **Resource caps:** `--group <name>` on declare/start, `seatd groupSet <name> --memory-max 12G --cpu-quota 400%`, `seatd groupStatus <name>`.
+- **Naming:** `<project>-<worktree>-<session>` in lowercase letters, digits and dashes (e.g. `seatd-dev-lead`, `api-main-pr42-review-2`), with `--work <label>` for related seats. Put no hashes, hex codes or timestamps in seat names.
+- **Retire finished seats:** `seatd stop <seat>` ends the process (keeping the declaration); `seatd undeclare <seat>` removes the declaration.
 
 ## Talk to a seat
 
-Use one existing route. Keep linked sessions on Desktop SendMessage and peers on their peer transport. Never
-turn peer work into a user turn, type around a refusal or send a second copy over another route.
+Keep linked sessions on Desktop `SendMessage` and peers on their peer transport; never duplicate across routes.
 
-- For an authorized human or app turn on a supported seat, `seatd inbox send <seat> --id <key> --wait -` reads
-  stdin. The turn inbox can hold a prompt behind a draft or dialog. Check `seatd inbox pending <seat>` for receipts.
-  `accepted` is queued; `entered` is input, not an answer. Reconcile an uncertain receipt rather than resending.
-- `seatd sendMessage <seat> "text"`: for a seat using the daemon's outbox. The answer `queued` means seatd
-  accepted it, not that the seat got it, and it can
-  still fail at the seat: send with `--wait` (exit 0 only once the seat's transcript shows it) or read
-  `seatd deliveryStatus <id>` before you count on it. `confirmed` proves delivery, not execution.
-- A message is typed only into an input seatd read as empty. While the input holds text, nothing is typed, that text
-  is left as it is and the message waits until the input is free; `deliveryStatus` says what it waits for (`waitsFor`).
-  Do not send it again; `seatd withdraw-message <id>` takes back your own message while nothing of it was sent.
-  The text may be someone's unfinished turn or an earlier message the program moved back, so read it before you decide whether it should go: `seatd submit-draft <seat>` shows it and presses nothing where the program draws an
-  input box (Claude Code), and `seatd readScreen <seat>` shows it elsewhere (Codex).
-- `seatd type <seat> --paste --enter -` with the text on stdin: type text into the terminal as it is, keeping its
-  lines (a long brief or a multi-line prompt). No queue and no delivery verdict.
-- `seatd sendKeys <seat> Down Enter`, `seatd sendKey <seat> y`, `seatd interrupt <seat>` (Ctrl-C).
-- Text already waiting in a seat's input box may be someone's unfinished turn, so look first and submit only once you
-  have decided that exact text should go. `seatd submit-draft <seat>` presses nothing and prints the text, its id and
-  the command that submits it; `seatd submit-draft <seat> --draft <id>` presses Enter once, and only on that same
-  text (`DRAFT_CHANGED` if it changed, with the new text to read). Exit 0 means the box emptied. Each press with a
-  matching id is one more Enter, so after `NOT_CLEARED` look again rather than repeat it. If the look's
-  `rows read` says only the rows shown were read, the box is scrolled past the draft's start and you have read only
-  its last rows; the id covers only those, and the screen cannot show you the rest either, so press only if text you
-  have not read may go. Even otherwise seatd reads only the rows shown: a box may hide rows below them. A draft starting with `/` is the program's own command, and
-  an open completion menu would run whatever it highlights.
-- `seatd resize <seat> 200x60`: set the seat's terminal size, which every viewer sees and the program redraws for (a menu taller than the screen is cropped); put it back to its old size when done.
-- Don't type into a seat another tool is running (a campaign seat, a seat someone is attached to) unless you own it.
+- **Turn inbox:** `seatd inbox send <seat> --id <key> --wait -` (reads stdin), `seatd inbox pending <seat>`. Reconcile an `uncertain` receipt rather than resending.
+- **Daemon outbox:** `seatd sendMessage <seat> --wait "text"` or check `seatd deliveryStatus <id>`; `seatd withdraw-message <id>` withdraws an unsent queued message. Messages wait while an input box holds text (`waitsFor`).
+- **Inspect drafts before pressing Enter:** `seatd submit-draft <seat>` prints the draft and its ID without pressing anything; `seatd submit-draft <seat> --draft <id>` submits only that exact text (`DRAFT_CHANGED` if modified).
+- **Raw terminal input:** `seatd type <seat> --paste --enter -`, `seatd sendKeys <seat> Down Enter`, `seatd sendKey <seat> y`, `seatd interrupt <seat>`, `seatd resize <seat> 200x60`.
 
-## Stop a seat
+## Diagnostics
 
-- `seatd stop <seat>` ends it. Its declaration stays, so `seatd start <seat>` brings it back.
-  `seatd undeclare <seat>` forgets it.
-
-## When something is wrong
-
-- `seatd doctor` checks the root, the token, the socket and the daemon, and names the one that failed.
-- `journalctl --user -u seatd` is the daemon's log. `systemctl --user restart seatd` ends no seat.
-- Exit codes: 2 bad invocation, 3 unknown seat, 4 refused or daemon unreachable, 5 a message that did not settle.
-
-`seatd help` lists every command, and `seatd help <command>` explains one.
+- `seatd doctor` checks root, token, socket, holder and launcher capabilities.
+- `journalctl --user -u seatd` reads daemon logs; restarting `seatd` ends no holder-backed PTY seat.
+- Exit codes: `0` ok, `2` usage error, `3` unknown seat/id, `4` refused/unreachable, `5` wait timeout or unsettled delivery.

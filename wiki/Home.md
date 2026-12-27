@@ -1,8 +1,8 @@
-# Orchestrate programs with Seatd
+# Orchestrate any program with Seatd
 
-Seatd runs programs, observes their results and coordinates what runs next. Connect two command-line tools, keep an interactive worker alive or give a whole team of programs a shared objective. Each decision can depend on evidence from the last one.
+Seatd is a general, expandable program runtime — **a program for any program**. It supervises processes, terminals, structured pipes and OS sandboxes (**Layer 0**), coordinates multi-stage work across CLIs, persistent GPU/RPC services, conversational agents and child Seatd programs through a domain-agnostic reactive kernel (**Layer 1**: `@seatd/program`), and ships open domain libraries for environments, sealed evaluation and causal training signals (**Layer 2**: `@seatd/gym`, `@seatd/signals`).
 
-[Run the dispatch example](Dispatch.md) · [Set up Seatd](Quickstart.md) · [Recover interrupted work](Operations.md)
+[Run the dispatch example](Dispatch.md) · [Extend Seatd](Extending-Seatd.md) · [Developer guide](https://github.com/torad-labs/seatd/blob/main/docs/development.md) · [Set up Seatd](Quickstart.md) · [Recover interrupted work](Operations.md)
 
 ## One missing digit
 
@@ -26,25 +26,26 @@ No running service required. The [full example](Dispatch.md) includes the rehear
 
 | You need to… | Use | What to inspect |
 | --- | --- | --- |
-| Keep a process available | A named terminal or pipe seat | Process state, screen or stream |
-| Describe the decision | A program, optionally checked against a caller's objective | Verified rules, action budget and proof |
-| Connect an existing executable | A command and its standard I/O contract | Operation identity, typed result and application receipt |
-| Coordinate the work | A run in a private store | Journal, current state, pending obligations and disposition |
-| Split a job safely | Bounded items or child programs | Capacity, authority, deadlines and retirement |
+| Keep a process available | A named terminal or pipe seat (`seatd-daemon`, `seatd-holder`, `seatd-pipe`) | Process state, `rio-vt` screen or Pipe Stream v2 journal |
+| Describe a reactive decision or multi-stage pipeline | `@seatd/program` (`program`, `cluster`, `spec`, `scope.keyed`), checked against an optional caller `--objective` | Verified rules, action/time budget, safety monitors and proof |
+| Connect executables, shared GPU/RPC pools or custom protocols | `cap.program` (`stdio`, `jsonl`, `pty`, `agent`), `cap.service` or `@seatd/pipe-adapter` | Operation identity, served ticket revision, typed outcome and application receipt |
+| Run sealed evaluations, interactive episodes or causal model credit | `@seatd/gym` (`environment`, `lesson`, `exercise`, `episode`, `trials`) and `@seatd/signals` (`observeProgram`, `SqliteSignalStore`) | Sealed examiner grade, signed (`+1`/`-1`) allocations, exports and consumption leases |
+| Coordinate or delegate work at scale | A run, `seatd batch` worklist or attached child program (`seatd link`) in a private store | Journal, capacity, epoch handover, quarantine and zero-dispatch replay |
 
-A seat is not a run. A single run can coordinate several programs, and an offline run may use no seats at all. A running process is not evidence that its assignment succeeded.
+A seat is not a run. A single run can coordinate several programs and shared services, and an offline run may use no seats at all. A running process is not evidence that its assignment succeeded.
 
 ## Learn by building
 
 1. [Connect ordinary executables](Dispatch.md). Follow the normalized value into a second request.
 2. [Write the rules](Programming.md). Learn [state and choices](Language.md), then [combine evidence](Evidence.md) from several sources.
-3. [Move execution to a managed worker](Managed-Lab.md). Follow two correlated receipts and verify cleanup.
+3. [Move execution to a managed worker or shared service](Managed-Lab.md). Follow correlated receipts and verify cleanup.
 4. [Share capacity](Concurrency.md) or [delegate a subtree](Delegation.md). Stop one item without treating the provider as disposable.
 5. [Grant observation or a choice](Observers.md). Compare a policy answer without silently giving it control.
-6. [Compose reusable code](Portability.md). Decide when a native executable is appropriate and when a confined transform fits.
+6. [Evaluate and train in closed loops](Gym-and-Evaluation.md), attribute [causal model credit](Signals-and-Credit.md), [compose portable fragments and sandboxes](Portability.md), and [extend Seatd across modalities](Extending-Seatd.md).
 
 ## Choose your operating path
 
+- **I build multi-stage systems, training pipelines or extensions.** Start with [Extending Seatd](Extending-Seatd.md) and the [developer guide](https://github.com/torad-labs/seatd/blob/main/docs/development.md).
 - **I run services.** Start with [setup](Quickstart.md), then [identify the writer](Operations.md) and [diagnose failures](Troubleshooting.md). A graph root stays a graph root.
 - **I drive interactive tools.** Use the [CLI cheat sheet](CLI-Cheat-Sheet.md), [terminal migration guide](Migration-from-tmux.md), [agent fleet recipes](Agent-Fleet-Recipes.md) or [desktop pipe integration](Desktop-Pipe-Seats.md).
 - **I design systems.** Read the [composition recipes](Patterns.md), [FAQ](FAQ.md) and [technical index](https://github.com/torad-labs/seatd/blob/main/docs/README.md).

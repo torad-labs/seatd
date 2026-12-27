@@ -1,8 +1,8 @@
 # Program SDK
 
-[Language](../wiki/Language.md) · [Offline handbook](handbook.html) · [CLI](cli-reference.md#programs) · [Examples](../examples/programs/)
+[Developer guide](development.md) · [Language](../wiki/Language.md) · [Extending Seatd](../wiki/Extending-Seatd.md) · [Offline handbook](handbook.html) · [CLI](cli-reference.md#programs) · [Examples](../examples/programs/)
 
-Seatd runs ordinary executables and programs that coordinate them. A workflow is a program that moves work toward a result. A service can keep handling requests. An attended program can wait for someone to decide. All three use the same events, authority checks and journal.
+Seatd runs ordinary executables and programs that coordinate them — a program for any program. A workflow is a program that moves work toward a result. A shared service (such as a resident GPU trainer or catalog) can keep handling requests across runs. An attended program can wait for someone or a model policy to decide. Multi-stage curricula, evaluations (`@seatd/gym`) and causal credit pipelines (`@seatd/signals`) all compile down to the same events, authority checks and journal.
 
 ## Start with one command
 
@@ -340,3 +340,9 @@ A `SignalSubscriber` from `@seatd/signals/subscriber` follows the run with `awai
 A policy can pin ordered `overrides` by one-based `fromChoice`, with a mode, checkpoint and optional boolean `learning`. Each decision keeps the identity in force when it was offered. A host answer is an intervention, not a model action. Only an authenticated model choice with matching application and checkpoint evidence is eligible for isolated model credit. A weighted rule can name `$subject` and `$contributor`; a transfer rule instead requires matched comparison evidence. Keep held-out reports private.
 
 See the [Git exercise](../apps/programs/e2e/review-campaign.e2e.test.ts) and [delayed credit](../apps/programs/e2e/automatic-credit.e2e.test.ts) for complete examples.
+
+### Model the whole pipeline and extend Layer 2 when needed
+
+`@seatd/program` is domain-agnostic Layer-1 infrastructure, while `@seatd/gym` and `@seatd/signals` are open Layer-2 libraries built on top of it (`workflows.sqlite` contains zero hardcoded gym, token or reward tables). Keep multi-phase workloads — such as dataset or teacher preparation, dense continuous latent/frame warmup on a resident `cap.service`, pre-curriculum sealed benchmarks (`lesson(..., { mode: "evaluate" })`), reactive interactive waves (`lesson(..., { mode: "interactive" })`), and checkpoint graduation — inside one Seatd program or parent-child `attach` tree instead of wrapping Seatd in an ad-hoc outer script.
+
+Likewise, `NativeSpan` (`prompt`, `generated`, `mask`, `behavior.sampled`) is one built-in Layer-2 export shape for discrete token sampling, not a ceiling of Seatd: `"outcome"` publications (`exports.publish(..., { purpose: "outcome" })`) and `consumption.plan` / `claim` / `confirm` work for any continuous or multimodal pipeline immediately alongside typed receipt artifact digests, and new Layer-2 export schemas can be added directly to `@seatd/signals` without touching the daemon. See [Developing on and extending Seatd](development.md) for complete recipes.

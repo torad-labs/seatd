@@ -14,6 +14,10 @@ No. Build, check, simulate and replay files locally. An offline caller can run a
 
 A managed parent can accept a verified child plan on an extension port. That child can have ports of its own within the declared bounds. A reusable fragment instead becomes part of one plan. Neither arrangement schedules machines automatically. See [design recipes](Patterns.md).
 
+### Is Seatd limited to CLI tools or discrete-token RL rollouts?
+
+No. Seatd's Layer-1 kernel (`@seatd/program`) is completely domain-agnostic, and `@seatd/gym` and `@seatd/signals` are open Layer-2 libraries built on top of it. A Seatd program can drive resident GPU trainers (`cap.service`), continuous 50 Hz audio/video/latent distillation stages, sealed benchmark evaluations, conversational agents, custom `@seatd/pipe-adapter` protocols and OS-confined sandboxes in one unified lifecycle. When a stage uses continuous latents or external artifacts rather than discrete `NativeSpan` tokens, keep the whole multi-stage pipeline inside Seatd: use `"outcome"` exports plus typed receipt artifact digests immediately, or extend Layer-2 export schemas directly in `@seatd/signals` rather than wrapping Seatd in an outer Python glue loop. See [Extending Seatd](Extending-Seatd.md) and the [developer guide](https://github.com/torad-labs/seatd/blob/main/docs/development.md).
+
 ### Does replay run my commands a second time?
 
 No. Replay recomputes decisions from recorded inputs. It does not reconstruct a missing external receipt. [Investigate a lost reply](First-Run.md).

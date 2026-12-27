@@ -1,10 +1,12 @@
 # seatd
 
-seatd is a PTY session daemon: it runs many long-lived terminal sessions ("seats") at once, in place of tmux, so that
-programs and agents can drive them. It is written in Bun, with the screen parsed natively by rio-vt through a small Rust
-library. Wire protocol 1 stays byte-compatible with the earlier Kotlin daemon, so existing clients need no change. Use
-`docs/architecture.md` for the boundaries you change. Read the submission, security and verification requirements in
-`CONTRIBUTING.md` before work; its setup steps are for a new environment.
+seatd is a general, expandable reactive program platform and process supervisor — a program for any program — arranged in three cooperating layers:
+
+- **Layer 0 — Process, terminal, stream & sandbox supervision (`apps/daemon`, `apps/holder`, `apps/pipe`, `apps/web`, `@seatd/host`, `@seatd/screen-engine`, `@seatd/pipe-adapter`):** Runs many long-lived terminal sessions ("seats", with PTYs held by `seatd-holder` across daemon restarts and screens parsed natively by `rio-vt` in Rust via `bun:ffi`) and structured pipe sessions (`seatd-pipe` Pipe Stream v2 journals, drivers, translators, and `bwrap`/Seatbelt OS confinement with single-turn `SEATD_BROKER_FD` grants). Wire protocol 1 stays byte-compatible with the earlier Kotlin daemon, so existing clients need no change.
+- **Layer 1 — Universal reactive program kernel (`@seatd/program`, `apps/programs`, `@seatd/client`):** Compiles declarative TypeScript programs (`program`, `cluster`, `cap.program`, `cap.service`, `cap.stream`, `callerAction`, `programAction`, `reduce`, `on`, `spec`, `scope.keyed`, `awakeable`, `attach`, `fragments`) into pure `ProgramPlan` JSON data. Coordinates commands, persistent services, GPU workers, conversational agents, human policy menus, batches, and child Seatd programs through an append-only SQLite journal (`workflows.sqlite`) with verified receipts, read-only `tap` projections, and zero-dispatch offline replay. Layer 1 contains zero hardcoded domain nouns.
+- **Layer 2 — Open, extensible domain libraries (`@seatd/gym`, `@seatd/signals`, and domain extensions):** Compiles multi-role environments, sealed `examiner` evaluations, `native` / `interactive` / `evaluate` lessons, and repeatable `trials` down to standard Layer-1 plans and batches, and projects authorized `tap` streams into an external `SqliteSignalStore` (`signals.sqlite`) for causal model credit (`isolated@1`, `shared@1`, `weighted@1`, `transfer@1`), exports, and idempotent optimizer consumption. Layer-2 types (such as `NativeSpan`) are extensible building blocks, never platform limits: express multi-stage pipelines (continuous warmup, services, benchmarks, interactive loops, graduation) directly in Seatd and extend Layer 2 when a new modality needs new schemas rather than wrapping Seatd in an outer glue loop.
+
+Use `docs/development.md` for how to build on and extend every layer of seatd, and `docs/architecture.md` for the module boundaries you change. Read the submission, security and verification requirements in `CONTRIBUTING.md` before work; its setup steps are for a new environment.
 
 `AGENTS.md` is a symlink to this file.
 

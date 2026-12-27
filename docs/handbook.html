@@ -87,9 +87,9 @@ article{padding:2rem 0}
 <main>
 <!-- chapters -->
 <article id="Home" data-group="Start here" data-title="Home">
-<h1>Orchestrate programs with Seatd</h1>
-<p>Seatd runs programs, observes their results and coordinates what runs next. Connect two command-line tools, keep an interactive worker alive or give a whole team of programs a shared objective. Each decision can depend on evidence from the last one.</p>
-<p><a href="#Dispatch">Run the dispatch example</a> · <a href="#Quickstart">Set up Seatd</a> · <a href="#Operations">Recover interrupted work</a></p>
+<h1>Orchestrate any program with Seatd</h1>
+<p>Seatd is a general, expandable program runtime — <strong>a program for any program</strong>. It supervises processes, terminals, structured pipes and OS sandboxes (<strong>Layer 0</strong>), coordinates multi-stage work across CLIs, persistent GPU/RPC services, conversational agents and child Seatd programs through a domain-agnostic reactive kernel (<strong>Layer 1</strong>: <code>@seatd/program</code>), and ships open domain libraries for environments, sealed evaluation and causal training signals (<strong>Layer 2</strong>: <code>@seatd/gym</code>, <code>@seatd/signals</code>).</p>
+<p><a href="#Dispatch">Run the dispatch example</a> · <a href="#Extending-Seatd">Extend Seatd</a> · <a href="https://github.com/torad-labs/seatd/blob/main/docs/development.md">Developer guide</a> · <a href="#Quickstart">Set up Seatd</a> · <a href="#Operations">Recover interrupted work</a></p>
 <h2 id="Home-1">One missing digit</h2>
 <p>A shipping desk gets two labels. The same pair of tools processes both. Only one passes.</p>
 <pre><code class="language-text">             normalize       validate       decision
@@ -106,25 +106,26 @@ ab-12    ──► AB-12       ──► no match   ──► reject
 <tr><th>You need to…</th><th>Use</th><th>What to inspect</th></tr>
 </thead>
 <tbody>
-<tr><td>Keep a process available</td><td>A named terminal or pipe seat</td><td>Process state, screen or stream</td></tr>
-<tr><td>Describe the decision</td><td>A program, optionally checked against a caller's objective</td><td>Verified rules, action budget and proof</td></tr>
-<tr><td>Connect an existing executable</td><td>A command and its standard I/O contract</td><td>Operation identity, typed result and application receipt</td></tr>
-<tr><td>Coordinate the work</td><td>A run in a private store</td><td>Journal, current state, pending obligations and disposition</td></tr>
-<tr><td>Split a job safely</td><td>Bounded items or child programs</td><td>Capacity, authority, deadlines and retirement</td></tr>
+<tr><td>Keep a process available</td><td>A named terminal or pipe seat (<code>seatd-daemon</code>, <code>seatd-holder</code>, <code>seatd-pipe</code>)</td><td>Process state, <code>rio-vt</code> screen or Pipe Stream v2 journal</td></tr>
+<tr><td>Describe a reactive decision or multi-stage pipeline</td><td><code>@seatd/program</code> (<code>program</code>, <code>cluster</code>, <code>spec</code>, <code>scope.keyed</code>), checked against an optional caller <code>--objective</code></td><td>Verified rules, action/time budget, safety monitors and proof</td></tr>
+<tr><td>Connect executables, shared GPU/RPC pools or custom protocols</td><td><code>cap.program</code> (<code>stdio</code>, <code>jsonl</code>, <code>pty</code>, <code>agent</code>), <code>cap.service</code> or <code>@seatd/pipe-adapter</code></td><td>Operation identity, served ticket revision, typed outcome and application receipt</td></tr>
+<tr><td>Run sealed evaluations, interactive episodes or causal model credit</td><td><code>@seatd/gym</code> (<code>environment</code>, <code>lesson</code>, <code>exercise</code>, <code>episode</code>, <code>trials</code>) and <code>@seatd/signals</code> (<code>observeProgram</code>, <code>SqliteSignalStore</code>)</td><td>Sealed examiner grade, signed (<code>+1</code>/<code>-1</code>) allocations, exports and consumption leases</td></tr>
+<tr><td>Coordinate or delegate work at scale</td><td>A run, <code>seatd batch</code> worklist or attached child program (<code>seatd link</code>) in a private store</td><td>Journal, capacity, epoch handover, quarantine and zero-dispatch replay</td></tr>
 </tbody>
 </table>
-<p>A seat is not a run. A single run can coordinate several programs, and an offline run may use no seats at all. A running process is not evidence that its assignment succeeded.</p>
+<p>A seat is not a run. A single run can coordinate several programs and shared services, and an offline run may use no seats at all. A running process is not evidence that its assignment succeeded.</p>
 <h2 id="Home-3">Learn by building</h2>
 <ol>
 <li><a href="#Dispatch">Connect ordinary executables</a>. Follow the normalized value into a second request.</li>
 <li><a href="#Programming">Write the rules</a>. Learn <a href="#Language">state and choices</a>, then <a href="#Evidence">combine evidence</a> from several sources.</li>
-<li><a href="#Managed-Lab">Move execution to a managed worker</a>. Follow two correlated receipts and verify cleanup.</li>
+<li><a href="#Managed-Lab">Move execution to a managed worker or shared service</a>. Follow correlated receipts and verify cleanup.</li>
 <li><a href="#Concurrency">Share capacity</a> or <a href="#Delegation">delegate a subtree</a>. Stop one item without treating the provider as disposable.</li>
 <li><a href="#Observers">Grant observation or a choice</a>. Compare a policy answer without silently giving it control.</li>
-<li><a href="#Portability">Compose reusable code</a>. Decide when a native executable is appropriate and when a confined transform fits.</li>
+<li><a href="#Gym-and-Evaluation">Evaluate and train in closed loops</a>, attribute <a href="#Signals-and-Credit">causal model credit</a>, <a href="#Portability">compose portable fragments and sandboxes</a>, and <a href="#Extending-Seatd">extend Seatd across modalities</a>.</li>
 </ol>
 <h2 id="Home-4">Choose your operating path</h2>
 <ul>
+<li><strong>I build multi-stage systems, training pipelines or extensions.</strong> Start with <a href="#Extending-Seatd">Extending Seatd</a> and the <a href="https://github.com/torad-labs/seatd/blob/main/docs/development.md">developer guide</a>.</li>
 <li><strong>I run services.</strong> Start with <a href="#Quickstart">setup</a>, then <a href="#Operations">identify the writer</a> and <a href="#Troubleshooting">diagnose failures</a>. A graph root stays a graph root.</li>
 <li><strong>I drive interactive tools.</strong> Use the <a href="#CLI-Cheat-Sheet">CLI cheat sheet</a>, <a href="#Migration-from-tmux">terminal migration guide</a>, <a href="#Agent-Fleet-Recipes">agent fleet recipes</a> or <a href="#Desktop-Pipe-Seats">desktop pipe integration</a>.</li>
 <li><strong>I design systems.</strong> Read the <a href="#Patterns">composition recipes</a>, <a href="#FAQ">FAQ</a> and <a href="https://github.com/torad-labs/seatd/blob/main/docs/README.md">technical index</a>.</li>
@@ -360,8 +361,8 @@ seatd undeclare api-server   # optional: remove the saved declaration
 </article>
 <article id="Programming" data-group="Write programs" data-title="Programming model">
 <h1>Orchestrating programs with Seatd</h1>
-<p><a href="#Home">Handbook home</a> · <a href="#Dispatch">Run two executables</a> · <a href="#Patterns">System design recipes</a></p>
-<p>A label arrives. A scanner checks it. Should the shipment proceed? Write the decision in TypeScript, declare what counts as evidence, and let a worker do the scanning. The journal can explain the decision later without asking the worker to repeat it.</p>
+<p><a href="#Home">Handbook home</a> · <a href="#Dispatch">Run two executables</a> · <a href="#Patterns">System design recipes</a> · <a href="#Extending-Seatd">Extending Seatd</a></p>
+<p>A label arrives. A scanner checks it. Should the shipment proceed? Write the decision in TypeScript, declare what counts as evidence, and let a worker do the scanning. The journal can explain the decision later without asking the worker to repeat it. The exact same reactive kernel scales from two CLI tools to long-lived GPU services, multi-role <code>@seatd/gym</code> evaluations, causal <code>@seatd/signals</code> training pipelines and trees of delegated child programs.</p>
 <p><a href="#First-Run">Start with a local check</a> or <a href="#Managed-Lab">run the managed route lab</a>.</p>
 <h2 id="Programming-1">Follow one label</h2>
 <pre><code class="language-text">Caller            Seatd journal and rules            Scanner
@@ -384,6 +385,9 @@ seatd undeclare api-server   # optional: remove the saved declaration
 <li><a href="#Delegation">Delegation</a> — pin a child objective and hand over a trigger.</li>
 <li><a href="#Observers">Observers and policy choices</a> — grant limited visibility or delegate a bounded choice.</li>
 <li><a href="#Portability">Portability</a> — compose declarations or confine a transform.</li>
+<li><a href="#Gym-and-Evaluation">Gym and evaluation</a> — run sealed multi-role benchmarks and interactive training episodes.</li>
+<li><a href="#Signals-and-Credit">Signals and credit</a> — project causal model credit, exports and idempotent optimizer consumption.</li>
+<li><a href="#Extending-Seatd">Extending Seatd</a> — combine continuous warmup, services, custom adapters and new Layer-2 schemas in one platform.</li>
 <li><a href="#Operations">Operations</a> — locate the root, inspect a run, troubleshoot and recover.</li>
 </ul>
 <h2 id="Programming-3">Three things you can ship separately</h2>
@@ -799,7 +803,14 @@ seatd --root &quot;$ROOT&quot; inspect proof1
 <h2 id="Patterns-4">Recipe: put an interactive worker in the loop</h2>
 <p>Keep a tool that needs a terminal in a seat. Give it a named assignment, send the request and observe its progress. For a tool with a protocol, prefer a pipe adapter that can correlate the response to that request. A quiet screen, an idle prompt and a successful message delivery are three observations, none a proof of task completion.</p>
 <p>For example, ask an agent to prepare a change and a separate checker to assess the resulting artifact. Record the artifact identity and checker's verdict together. Let the controller decide whether to request a revision within budget. Give a status monitor only the fields it needs. If the checker cannot identify the artifact, stop and reconcile rather than attributing a later result to the earlier request.</p>
-<p><a href="#Agent-Fleet-Recipes">Drive terminal workers</a> · <a href="#Desktop-Pipe-Seats">Understand pipe seats</a> · <a href="#Operations">Inspect a run</a> · <a href="#Home">Home</a></p>
+<h2 id="Patterns-5">Recipe: coordinate a multi-stage training and evaluation curriculum</h2>
+<p>Suppose a model recipe needs a continuous latent warmup on a GPU service, a sealed baseline benchmark, an interactive closed-loop training wave, and a final graduation gate. Do not split the warmup into an untracked outer script and only invoke Seatd for the interactive wave:</p>
+<ol>
+<li>Declare the resident GPU engine as a shared <code>cap.service</code> (pinning <code>revision</code>, <code>capacity</code> and <code>queue</code>) so warmup steps, policy sampling and checkpoint updates share explicit tickets and recovery records.</li>
+<li>Express the phase transitions (<code>warmup</code> → <code>pre-benchmark</code> → <code>interactive wave</code> → <code>post-benchmark</code> → <code>graduated</code>) in one coordinating <code>cluster</code> or parent-child <code>attach</code> tree guarded by a <code>spec</code> monitor.</li>
+<li>Run sealed benchmarks with <code>@seatd/gym</code> <code>lesson(..., { mode: &quot;evaluate&quot; })</code> (which blocks training views mechanically) and interactive waves with <code>lesson(..., { mode: &quot;interactive&quot; })</code>, projecting causal credit and optimizer leases into <code>@seatd/signals</code> (<code>&quot;outcome&quot;</code> exports + receipt digests for continuous artifacts, <code>NativeSpan</code> for token rollouts, or extended Layer-2 span schemas).</li>
+</ol>
+<p><a href="#Extending-Seatd">Extend Seatd</a> · <a href="#Gym-and-Evaluation">Gym and evaluation</a> · <a href="#Signals-and-Credit">Signals and credit</a> · <a href="#Agent-Fleet-Recipes">Drive terminal workers</a> · <a href="#Desktop-Pipe-Seats">Understand pipe seats</a> · <a href="#Operations">Inspect a run</a> · <a href="#Home">Home</a></p>
 </article>
 <article id="Concurrency" data-group="Compose systems" data-title="Concurrency">
 <h1>Concurrency</h1>
@@ -1090,7 +1101,8 @@ seatd --root &quot;$ROOT&quot; decisions lot42
 </article>
 <article id="Gym-and-Evaluation" data-group="Compose systems" data-title="Gym and evaluation">
 <h1>Gym and evaluation</h1>
-<p><code>@seatd/gym</code> lowers multi-role evaluations and interactive training episodes into ordinary <code>@seatd/program</code> plans and batch manifests. Replay and verification need only the compiled <code>ProgramPlan</code> and its history — never a live environment or grading process.</p>
+<p><code>@seatd/gym</code> is an open Layer-2 library that lowers multi-role evaluations and interactive training episodes into ordinary Layer-1 <code>@seatd/program</code> plans and batch manifests. Replay and verification need only the compiled <code>ProgramPlan</code> and its history — never a live environment or grading process — and <code>workflows.sqlite</code> contains zero hardcoded gym tables.</p>
+<p>Because <code>@seatd/gym</code> compiles to standard <code>@seatd/program</code> primitives, multi-stage curricula — such as dense continuous latent/frame warmup on a shared GPU <code>cap.service</code>, pre-gym sealed benchmark gates (<code>mode: &quot;evaluate&quot;</code>), reactive interactive rollout waves (<code>mode: &quot;interactive&quot;</code>), and checkpoint graduation — compose directly inside one Seatd program or parent-child <code>attach</code> tree rather than an external wrapper script. See <a href="#Extending-Seatd">Extending Seatd</a>.</p>
 <h2 id="Gym-and-Evaluation-1">Core roles</h2>
 <p>An <code>environment</code> separates what the participant can touch from how its work is judged:</p>
 <table>
@@ -1144,11 +1156,12 @@ export default program({
 </ul>
 <p>In non-native lessons and <code>interactive(recipe)</code>, <code>ready</code> must report the same eligible reset baseline. Each <code>step</code> uses the latest pair. Both <code>advanced</code> and <code>closed</code> must return the reset epoch and a new, nonempty <code>observationVersion</code>. Reusing an earlier version or changing epochs invalidates the observation.</p>
 <h2 id="Gym-and-Evaluation-4">Settling trials and replacements</h2>
-<p><code>trials</code> expands cases and seeds into repeatable batch slots. In a batch, a completed exercise with reward <code>0</code> is a verified <strong>loss</strong>, not an interruption or a retryable fault. Only unissued or quarantined attempts with a clean baseline can be superseded within <code>maxReplacements</code>; <code>settleTrials</code> and <code>trialCounts</code> compute the canonical denominator, wins, losses and unresolved slots. See <a href="#Concurrency">Concurrency</a> and <a href="#Signals-and-Credit">Signals and credit</a>.</p>
+<p><code>trials</code> expands cases and seeds into repeatable batch slots. In a batch, a completed exercise with reward <code>0</code> is a verified <strong>loss</strong>, not an interruption or a retryable fault. Only unissued or quarantined attempts with a clean baseline can be superseded within <code>maxReplacements</code>; <code>settleTrials</code> and <code>trialCounts</code> compute the canonical denominator, wins, losses and unresolved slots. See <a href="#Concurrency">Concurrency</a>, <a href="#Signals-and-Credit">Signals and credit</a> and <a href="#Extending-Seatd">Extending Seatd</a>.</p>
 </article>
 <article id="Signals-and-Credit" data-group="Compose systems" data-title="Signals and credit">
 <h1>Signals and credit</h1>
-<p><code>@seatd/signals</code> turns authorized tap streams from running or completed programs into signed labels, causal model-credit allocations and idempotent training deliveries — without reading or mutating <code>workflows.sqlite</code>.</p>
+<p><code>@seatd/signals</code> is an open Layer-2 library that turns authorized <code>tap</code> streams from running or completed programs into signed labels, causal model-credit allocations and idempotent training deliveries in its own <code>SqliteSignalStore</code> — without reading or mutating <code>workflows.sqlite</code>.</p>
+<p><code>@seatd/signals</code> works across both <strong>continuous/multimodal pipelines</strong> and <strong>discrete-token rollouts</strong>: <code>&quot;outcome&quot;</code> publications and <code>consumption</code> leases require no token arrays and pair directly with receipt artifact/latent digests today, <code>NativeSpan</code> validates discrete token SFT and on-policy logprob spans, and new Layer-2 export schemas can be added directly to <code>@seatd/signals</code> whenever a new modality needs database-enforced span checks. See <a href="#Extending-Seatd">Extending Seatd</a>.</p>
 <h2 id="Signals-and-Credit-1">Observe a run through an authorized tap</h2>
 <p>Attach signal rules to the trusted capability binding that issues the verified outcome, then follow the admitted run from a separate <code>SqliteSignalStore</code>:</p>
 <pre><code class="language-ts">import { connectPrograms } from &quot;@seatd/client/program-client&quot;;
@@ -1181,8 +1194,8 @@ for (const sub of subscriptions) {
 <h2 id="Signals-and-Credit-3">Separate export publication from optimizer consumption</h2>
 <p><code>@seatd/signals</code> separates <strong>delivery</strong> (<code>store.exports</code>) from <strong>optimizer use</strong> (<code>store.consumption</code>) so retries and crashes never double-train on the same episode:</p>
 <ol>
-<li><strong>Publish (<code>store.exports.publish</code>)</strong> — Verifies that the allocation is still active and gap-free. <code>&quot;outcome&quot;</code> exports carry the scalar award; <code>&quot;demonstration&quot;</code> additionally requires a positive award and an exact <code>NativeSpan</code> (<code>prompt</code>, <code>generated</code>, <code>mask</code>); <code>&quot;on-policy&quot;</code> also requires aligned <code>behavior.sampled</code> token IDs and finite <code>behavior.logProbabilities</code> from the same <code>checkpoint</code> and <code>behaviorRevision</code>.</li>
-<li><strong>Schedule, claim and confirm (<code>store.consumption</code>)</strong> — <code>consumption.plan</code> registers the allowed use IDs for a native turn or sibling group (<code>NativeSample</code>). Only the first <code>consumption.claim(operation, delivery)</code> returns <code>status: &quot;dispatch&quot;</code>; a retry after a lost reply returns <code>&quot;reconcile&quot;</code> so the trainer looks up the original operation in its durable log. Pass the resulting proof (<code>{ operation, receipt }</code>) to <code>consumption.confirm(operation, proof)</code>. See <a href="#Observers">Observers and choices</a> and <a href="#Gym-and-Evaluation">Gym and evaluation</a>.</li>
+<li><strong>Publish (<code>store.exports.publish</code>)</strong> — Verifies that the allocation is still active and gap-free. <code>&quot;outcome&quot;</code> exports carry the checkpoint-authenticated scalar award with <strong>no token span required</strong> (ideal when continuous latent shards, audio/video frames or SDFT teacher-student activation digests are referenced by verified receipt fields); <code>&quot;demonstration&quot;</code> additionally requires a positive award and an exact <code>NativeSpan</code> (<code>prompt</code>, <code>generated</code>, <code>mask</code>); <code>&quot;on-policy&quot;</code> also requires aligned <code>behavior.sampled</code> token IDs and finite <code>behavior.logProbabilities</code> from the same <code>checkpoint</code> and <code>behaviorRevision</code>. <code>NativeSpan</code> is one Layer-2 schema, not a boundary of Seatd — add peer span types in <code>@seatd/signals</code> when a new modality benefits from database-enforced span alignment.</li>
+<li><strong>Schedule, claim and confirm (<code>store.consumption</code>)</strong> — <code>consumption.plan</code> registers the allowed use IDs for a turn, outcome or sibling group. Only the first <code>consumption.claim(operation, delivery)</code> returns <code>status: &quot;dispatch&quot;</code>; a retry after a lost reply returns <code>&quot;reconcile&quot;</code> so the trainer looks up the original operation in its durable log. Pass the resulting proof (<code>{ operation, receipt }</code>) to <code>consumption.confirm(operation, proof)</code>. See <a href="#Observers">Observers and choices</a>, <a href="#Gym-and-Evaluation">Gym and evaluation</a> and <a href="#Extending-Seatd">Extending Seatd</a>.</li>
 </ol>
 </article>
 <article id="Portability" data-group="Compose systems" data-title="Portable programs">
@@ -1238,9 +1251,9 @@ seatd replay shipping.plan shipping.history --objective labels.json
 </table>
 <p>Use <code>cluster(name, {seats, clients, wires, budget, rules})</code> for a bounded group. Dependencies drain in reverse order. Admission checks the whole declared native tool set and rejects a missing executable before the first effect. A fragment may stop its enclosing program only when the host names its instance in <code>compose(name, parts, {terminals})</code>.</p>
 <h2 id="Portability-5">Layer-2 packages: <code>@seatd/signals</code> and <code>@seatd/gym</code></h2>
-<p><code>@seatd/gym</code> exposes <code>episode</code>, <code>exercise</code>, <code>wrap</code>, <code>native</code>, <code>interactive</code>, <code>prepare</code> and <code>trials</code>. Reuse the participant’s rules; substitute only the authorized environment bindings. A separate examiner certifies the outcome after cleanup. A valid zero is a result; an interrupted attempt is not. <code>trialCounts</code> retains the operational denominator and exclusions.</p>
-<p><code>@seatd/signals/subscriber</code> reads grants derived from the admitted binding. Call <code>reader.follow(run, plan)</code> before catching up. A delayed check refers to the exact applied subject. Changing a rule creates a new view, never a new execution. The replay core needs neither optional library.</p>
-<p>See <a href="https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/README.md">portable recipes</a>.</p>
+<p><code>@seatd/gym</code> exposes <code>environment</code>, <code>lesson</code>, <code>episode</code>, <code>exercise</code>, <code>wrap</code>, <code>native</code>, <code>interactive</code>, <code>prepare</code>, <code>trials</code> and <code>view</code>. Reuse the participant’s rules; substitute only the authorized environment bindings. A separate examiner certifies the outcome after cleanup. A valid zero is a result; an interrupted attempt is not. <code>trialCounts</code> retains the operational denominator and exclusions.</p>
+<p><code>@seatd/signals/subscriber</code> reads grants derived from the admitted binding. Call <code>reader.follow(run, plan)</code> (or <code>observeProgram</code>) before catching up. A delayed check refers to the exact applied subject. Changing a rule creates a new view, never a new execution. Because both packages are pure Layer-2 libraries over <code>@seatd/program</code> and read-only taps, the replay core needs neither optional library, and new domain libraries or modality schemas can be added alongside them without changing the daemon.</p>
+<p>See <a href="#Extending-Seatd">Extending Seatd</a> and <a href="https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/README.md">portable recipes</a>.</p>
 <h2 id="Portability-6">OS confinement (<code>isolate</code>) and <code>SEATD_BROKER_FD</code></h2>
 <p>When a capability must run untrusted native code rather than a Core WebAssembly module, pin an OS confinement specification on its endpoint:</p>
 <pre><code class="language-json">{
@@ -1292,6 +1305,50 @@ const objective = {
 <p>Use authenticated <code>show</code> for the artifact ID, content and digest, or <code>links</code> on the parent after a child returns. Cancellation fences writes before retirement. Recovery can recover a committed artifact after a lost reply; an interrupted claim without a committed artifact is quarantined rather than transformed a second time. See the <a href="https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/confined.e2e.test.ts">confined module examples</a> and <a href="https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/confined-return.e2e.test.ts">child artifact return</a>.</p>
 <hr />
 <p><a href="#Observers">Observers and choices</a> · <a href="#Programming">Overview</a> · <a href="#Operations">Operations</a></p>
+</article>
+<article id="Extending-Seatd" data-group="Compose systems" data-title="Extending Seatd">
+<h1>Extending Seatd: a program for any program</h1>
+<p>Seatd is not limited to terminal shells, fixed Unix pipelines, or discrete-token reinforcement learning. It is an expandable, three-layer program platform where <strong>any computation that takes inputs and produces verifiable evidence</strong> — from two CLI commands to a multi-day GPU training and evaluation curriculum — runs under one durable, replayable control model.</p>
+<p>For full contributor internals, workspace maps, static-analysis rules and adapter playbooks, see the <a href="https://github.com/torad-labs/seatd/blob/main/docs/development.md">developer guide</a>.</p>
+<h2 id="Extending-Seatd-1">Three layers, open by design</h2>
+<table>
+<thead>
+<tr><th>Layer</th><th>Packages &amp; binaries</th><th>What it owns</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Layer 0 — Process, terminal, stream &amp; sandbox supervision</strong></td><td><code>seatd-daemon</code>, <code>seatd-holder</code>, <code>seatd-pipe</code>, <code>seatd-web</code>, <code>@seatd/host</code>, <code>@seatd/screen-engine</code>, <code>@seatd/pipe-adapter</code></td><td>Persistent PTY seats, structured v2 pipe streams, <code>systemd</code> cgroup limits, <code>bwrap</code> and Seatbelt OS confinement (<code>isolate</code>), single-turn <code>SEATD_BROKER_FD</code> grants, and protocol drivers (<code>stdio</code>, <code>jsonl</code>, <code>acp</code>, <code>agy</code>, <code>codex</code>, or custom executables).</td></tr>
+<tr><td><strong>Layer 1 — Universal reactive program kernel</strong></td><td><code>@seatd/program</code>, <code>apps/programs</code>, <code>@seatd/client</code></td><td>Domain-agnostic state, reducers, reaction rules (<code>on</code>), capabilities (<code>cap.program</code>, <code>cap.service</code>, <code>cap.stream</code>), clusters, <code>hot</code>/<code>cold</code> monitors (<code>spec</code>), keyed scopes (<code>replace-by-key</code>), dynamic child attachments (<code>link</code>), batches, and read-only <code>tap</code> projections in <code>workflows.sqlite</code>.</td></tr>
+<tr><td><strong>Layer 2 — Composable domain libraries</strong></td><td><code>@seatd/gym</code>, <code>@seatd/signals</code>, and your own domain packages</td><td>Multi-role environments, sealed <code>examiner</code> grading, <code>native</code> / <code>interactive</code> / <code>evaluate</code> lessons, repeatable <code>trials</code>, signed causal credit (<code>isolated@1</code>, <code>shared@1</code>, <code>weighted@1</code>, <code>transfer@1</code>), and training export/consumption ledgers in a separate <code>signals.sqlite</code>.</td></tr>
+</tbody>
+</table>
+<p>Layer 1 knows zero domain nouns: <code>workflows.sqlite</code> has no hardcoded tables for tokens, rewards, episodes, or repositories. Layer 2 has no private backdoor into the daemon: <code>@seatd/gym</code> compiles directly into ordinary <code>@seatd/program</code> plans and batch manifests, and <code>@seatd/signals</code> consumes standard read-only <code>tap</code> deltas.</p>
+<h2 id="Extending-Seatd-2">Avoid the outer-loop trap</h2>
+<p>When building a multi-stage system — for example, dense continuous 50 Hz audio or latent distillation on a GPU worker followed by sealed benchmark checks and closed-loop interactive episodes — do <strong>not</strong> relegate early stages to an ad-hoc outer Python script just because one existing Layer-2 helper (such as <code>NativeSpan</code> token arrays in <code>@seatd/signals</code>) targets discrete token sampling.</p>
+<p>Keeping stages outside Seatd splits recovery, breaks service ticket accounting, and severs causal lineage between warmup checkpoints, benchmark gates, and interactive rollouts. Instead:</p>
+<ol>
+<li><strong>Model the whole pipeline as a Seatd program or parent-child tree.</strong> Bind resident GPU trainers, inference servers, dataset builders, and evaluators as <code>cap.service</code> (shared capacity, queue bounds, and <code>served</code> revision tickets) or <code>cap.program</code> (<code>io: &quot;jsonl&quot;</code> / <code>&quot;stdio&quot;</code> / <code>&quot;pty&quot;</code> / <code>&quot;agent&quot;</code>). Gate stage transitions (<code>warmup</code> → <code>pre-benchmark</code> → <code>interactive wave</code> → <code>post-benchmark</code> → <code>graduated</code>) with a <code>spec</code> monitor and typed receipts.</li>
+<li><strong>Use modality-agnostic outcomes today, or extend Layer 2 cleanly.</strong>
+<ul>
+<li><code>store.exports.publish(..., { purpose: &quot;outcome&quot; })</code> and <code>store.consumption</code> (<code>plan</code> → <code>claim</code> → <code>confirm</code>) carry checkpoint-authenticated causal credit and crash-safe optimizer leases <strong>without requiring <code>NativeSpan</code> tokens</strong>. Continuous activation shards, latent digests, or teacher-student vector references travel on verified receipt fields and <code>GymViewProjector</code> / <code>tap</code> views.</li>
+<li>When a new modality benefits from first-class span validation in <code>signals.sqlite</code> (for example, checking frame counts, sample rates, and teacher/student latent digests before <code>claim</code>), add a new typed export variant alongside <code>NativeSpan</code> in <code>@seatd/signals</code>. Zero daemon or <code>workflows.sqlite</code> changes are required.</li>
+</ul>
+</li>
+</ol>
+<h2 id="Extending-Seatd-3">Extend execution with custom pipe adapters</h2>
+<p>Any executable can participate in a Seatd program without modifying Seatd:</p>
+<ul>
+<li><strong>One-shot processes (<code>io: &quot;stdio&quot;</code>):</strong> Read mapped stdin/argv/env, exit with a declared code map, and return bounded UTF-8 stdout (parsed as typed JSON fields when complete) plus <code>outputBytes</code> and <code>outputDigest</code>.</li>
+<li><strong>Persistent JSONL workers &amp; shared services (<code>io: &quot;jsonl&quot;</code>, <code>cap.service</code>):</strong> Exchange newline-delimited <code>{ id, name, arguments, subject }</code> requests and <code>{ id, outcome, fields }</code> (plus <code>served</code> for ticketed services) over a long-lived process shared safely across runs and batches.</li>
+<li><strong>Custom protocol &amp; interruptible turn adapters (<code>@seatd/pipe-adapter</code>, <code>seatd/agent-turn@1</code>):</strong> Wrap custom servers or agents with an executable adapter emitting Pipe Stream v2 frames. Any capability whose verified catalog advertises <code>&quot;seatd/agent-turn@1&quot;</code> with <code>prompt</code>, <code>cancelTurn</code>, <code>turn.started</code>, <code>turn.completed</code>, and <code>application</code> — whether declared as <code>io: &quot;agent&quot;</code> or a custom <code>pipe-tool</code> — automatically gains targeted per-turn <code>replace-by-key</code> cancellation and <code>turnProof</code>-verified replay without killing the underlying process.</li>
+</ul>
+<h2 id="Extending-Seatd-4">Compose reusable libraries and independent objectives</h2>
+<ul>
+<li><strong>Fragments (<code>@seatd/program/fragments</code>):</strong> Package reusable state machines and rule banks with <code>fragment</code> and <code>compose</code>. Private state and rule IDs are prefixed automatically while public ports and capability bindings compose cleanly.</li>
+<li><strong>Static constructor factories:</strong> Build parameterized rule helpers (<code>const makeGate = (service, config) =&gt; on(...)</code>) using immutable configuration objects, ports, SDK capability handles (including actions named <code>push</code> or <code>set</code>), and <code>programAction</code> / <code>callerAction</code> <code>.from(reads)</code> intents. The compiler verifies purity and alias immutability across modules at build time and lowers everything to pure data.</li>
+<li><strong>Caller-owned contracts (<code>--objective</code>):</strong> Keep execution placement, policy overrides, action redirects/prohibitions, and OS/WASM confinement in an independent caller objective so the same verified participant logic runs unmodified in production, in a fixture <code>exercise</code>, and in offline <code>seatd test</code> / <code>seatd replay</code>.</li>
+</ul>
+<hr />
+<p><a href="#Gym-and-Evaluation">Gym and evaluation</a> · <a href="#Signals-and-Credit">Signals and credit</a> · <a href="#Portability">Portable programs</a> · <a href="https://github.com/torad-labs/seatd/blob/main/docs/development.md">Developer guide</a></p>
 </article>
 <article id="Operations" data-group="Operate and debug" data-title="Operations">
 <h1>Operate a program</h1>
@@ -1791,89 +1848,91 @@ literally named <code>make test</code>. Write <code>seat make test</code>, or <c
 <p>No. Build, check, simulate and replay files locally. An offline caller can run a checker directly. A managed endpoint uses the daemon and a registered execution path. A terminal or pipe seat is a way to supervise a process, not a requirement for every decision.</p>
 <h3 id="FAQ-4">Can a program start other Seatd programs?</h3>
 <p>A managed parent can accept a verified child plan on an extension port. That child can have ports of its own within the declared bounds. A reusable fragment instead becomes part of one plan. Neither arrangement schedules machines automatically. See <a href="#Patterns">design recipes</a>.</p>
-<h3 id="FAQ-5">Does replay run my commands a second time?</h3>
+<h3 id="FAQ-5">Is Seatd limited to CLI tools or discrete-token RL rollouts?</h3>
+<p>No. Seatd's Layer-1 kernel (<code>@seatd/program</code>) is completely domain-agnostic, and <code>@seatd/gym</code> and <code>@seatd/signals</code> are open Layer-2 libraries built on top of it. A Seatd program can drive resident GPU trainers (<code>cap.service</code>), continuous 50 Hz audio/video/latent distillation stages, sealed benchmark evaluations, conversational agents, custom <code>@seatd/pipe-adapter</code> protocols and OS-confined sandboxes in one unified lifecycle. When a stage uses continuous latents or external artifacts rather than discrete <code>NativeSpan</code> tokens, keep the whole multi-stage pipeline inside Seatd: use <code>&quot;outcome&quot;</code> exports plus typed receipt artifact digests immediately, or extend Layer-2 export schemas directly in <code>@seatd/signals</code> rather than wrapping Seatd in an outer Python glue loop. See <a href="#Extending-Seatd">Extending Seatd</a> and the <a href="https://github.com/torad-labs/seatd/blob/main/docs/development.md">developer guide</a>.</p>
+<h3 id="FAQ-6">Does replay run my commands a second time?</h3>
 <p>No. Replay recomputes decisions from recorded inputs. It does not reconstruct a missing external receipt. <a href="#First-Run">Investigate a lost reply</a>.</p>
-<h3 id="FAQ-6">Is a verified plan safe to run from anyone?</h3>
+<h3 id="FAQ-7">Is a verified plan safe to run from anyone?</h3>
 <p>Verification checks declarations against an objective. Build-time code and native executables still require trust. An ephemeral home is not confinement. See the <a href="#Portability">Wasm boundary</a>.</p>
-<h2 id="FAQ-7">General</h2>
-<h3 id="FAQ-8">What is a &quot;seat&quot;?</h3>
+<h2 id="FAQ-8">General</h2>
+<h3 id="FAQ-9">What is a &quot;seat&quot;?</h3>
 <p>One long-lived program running in its own PTY, managed by seatd: an agent CLI, a dev server, a shell, anything.
 seatd keeps a live model of its screen, its process facts, and (for declared seats) a durable record of how to start
 it again. A <em>pipe seat</em> is the exception: it keeps its caller's stdin/stdout and has no screen (see <a href="#Desktop-Pipe-Seats">Desktop Pipe
 Seats</a>).</p>
-<h3 id="FAQ-9">Is seatd a tmux replacement?</h3>
+<h3 id="FAQ-10">Is seatd a tmux replacement?</h3>
 <p>For running long-lived programs, yes: detach/attach, send keys, capture the screen, layouts of several seats
 (workspaces). It doesn't try to be a full terminal multiplexer with status lines, hooks and per-pane key bindings. See
 <a href="#Migration-from-tmux">Migration from tmux</a>.</p>
-<h3 id="FAQ-10">Do I need Bun or Rust to run it?</h3>
+<h3 id="FAQ-11">Do I need Bun or Rust to run it?</h3>
 <p>No. They're needed only to build. The programs are single compiled files that carry their own runtime, plus one
 native screen library (<code>libseatd_screen.so</code> / <code>.dylib</code>) that sits beside <code>seatd-daemon</code>.</p>
-<h3 id="FAQ-11">Which platforms are supported?</h3>
+<h3 id="FAQ-12">Which platforms are supported?</h3>
 <p>Linux x86_64 and aarch64 with systemd user sessions (release builds need glibc 2.39+ on x86_64, 2.41+ on aarch64),
 and macOS 13+ with launchd. A release also carries an Intel Mac archive, cross-built on Apple silicon and only run
 under Rosetta 2 before release, so that one is built but unproven on real hardware. Windows is not supported.</p>
-<h3 id="FAQ-12">Does it only work with Claude Code?</h3>
+<h3 id="FAQ-13">Does it only work with Claude Code?</h3>
 <p>No. Any program runs. seatd ships profiles for <code>claude</code>, <code>codex</code> and <code>openclaw</code> that add program-specific knowledge
 (busy detection, dialogs, resuming sessions, where transcripts are). You can add or override profiles in
 <code>&lt;root&gt;/harness-profiles.json</code> without a new release; see <a href="https://github.com/torad-labs/seatd/blob/main/docs/harness-profiles.md">Harness
 profiles</a>. Unknown programs get a plain
 terminal and still have process and output-based activity.</p>
-<h3 id="FAQ-13">How many seats can it run?</h3>
+<h3 id="FAQ-14">How many seats can it run?</h3>
 <p>64 at once by default; <code>SEATD_MAX_SEATS</code> raises it up to 256. In practice the limit is your machine's memory and CPU,
 which is why each seat is capped.</p>
-<h2 id="FAQ-14">Restarts, upgrades and reboots</h2>
-<h3 id="FAQ-15">What happens to my seats when the daemon restarts or crashes?</h3>
+<h2 id="FAQ-15">Restarts, upgrades and reboots</h2>
+<h3 id="FAQ-16">What happens to my seats when the daemon restarts or crashes?</h3>
 <p>With the default separate holder running, nothing: the terminal holder (<code>seatd-holder</code>) owns the PTYs, the daemon
 hands seats over on a stop, and the next daemon takes them back. Programs never notice. With the holder disabled
 (<code>SEATD_TERMINAL_HOLDER=off</code>), a daemon stop ends its directly owned PTYs. Pipe seats have no PTY: their launchers
 keep the processes running and can re-register them if the daemon admits them. See &quot;Why seats survive&quot; in <a href="#Migration-from-tmux">Migration from tmux</a>.</p>
-<h3 id="FAQ-16">And when the holder restarts?</h3>
+<h3 id="FAQ-17">And when the holder restarts?</h3>
 <p>The PTYs it owns end. That's why the holder is tiny and rarely changes. After a graceful holder restart: Eligible plain programs restart fresh. Automatic recovery of resumable or wake-enabled declarations is off by default. With it on, a resumable seat needs a stored or declared session ID; a wake-only seat starts fresh. To bring one seat back manually, use <code>seatd resume NAME</code> for a resumable conversation or <code>seatd start NAME</code> for a fresh launch. <code>seatd recover</code> attempts fresh starts of all non-live declarations.
 After a holder <em>crash</em>, nothing restarts on its own.</p>
-<h3 id="FAQ-17">How do I upgrade?</h3>
+<h3 id="FAQ-18">How do I upgrade?</h3>
 <p><code>seatd upgrade</code> installs the latest published release into the folder <code>seatd</code> runs from, checking its checksum and
 that it runs before anything is replaced, keeps the old build for <code>seatd upgrade --rollback</code>, and restarts the daemon
 if systemd runs it. <code>seatd upgrade --check</code> only says whether a newer release exists. On a build from source, rebuild,
 reinstall the programs into <code>~/.local/lib/seatd</code>, then restart only the daemon: <code>systemctl --user restart seatd</code> or
 <code>launchctl kickstart -k gui/$(id -u)/ai.torad.seatd</code>. Either way, with the holder running, no seat ends. A new holder
 takes effect the next time you choose to restart the holder; <code>seatd upgrade</code> never restarts it.</p>
-<h3 id="FAQ-18">Why didn't my Claude seat come back after a reboot?</h3>
+<h3 id="FAQ-19">Why didn't my Claude seat come back after a reboot?</h3>
 <p>By default (<code>SEATD_RESUME_AFTER_DRAIN=off</code>) seats with a conversation stay stopped after a graceful stop or reboot,
 because resuming a conversation spends model quota nobody asked for. Eligible plain programs and shells do come
 back. Run <code>seatd resume NAME</code> for that seat; turning the setting on afterwards doesn't revive it. Set
 <code>SEATD_RESUME_AFTER_DRAIN=on</code> on the daemon before future recoveries if they should resume conversations
 automatically.</p>
-<h3 id="FAQ-19">Why did <code>seatd resume</code> refuse with <code>SPAWN_FAILED</code>?</h3>
+<h3 id="FAQ-20">Why did <code>seatd resume</code> refuse with <code>SPAWN_FAILED</code>?</h3>
 <p>Read the reason: other launch failures report <code>SPAWN_FAILED</code> too. When <code>resume</code> knows a concrete session ID and the
 provider's configured session registry identifies a matching live process (for example a Claude Code you opened by
 hand in another terminal), it refuses with <code>session ID is already held by live process PID</code>. Close that process, or
 resume a different session with <code>--session</code>. This is a point-in-time check, not a lock, and <code>restart</code> does not make
 it.</p>
-<h3 id="FAQ-20">Do seats keep running after I log out?</h3>
+<h3 id="FAQ-21">Do seats keep running after I log out?</h3>
 <p>On Linux, only with lingering: <code>loginctl enable-linger &quot;$USER&quot;</code>. On macOS, no: launchd agents live in the login
 session, so seats run while you're logged in at the Mac.</p>
-<h2 id="FAQ-21">Using it</h2>
-<h3 id="FAQ-22">How do I detach? Ctrl-C doesn't work.</h3>
+<h2 id="FAQ-22">Using it</h2>
+<h3 id="FAQ-23">How do I detach? Ctrl-C doesn't work.</h3>
 <p><strong>Ctrl-A, then d.</strong> Ctrl-C goes to the program, as it would in a plain terminal. Change the prefix with
 <code>SEATD_ATTACH_PREFIX=C-b</code> if you prefer tmux's.</p>
-<h3 id="FAQ-23">How do I copy text from a seat?</h3>
+<h3 id="FAQ-24">How do I copy text from a seat?</h3>
 <p>While attached: <strong>Ctrl-A [</strong> freezes your view and gives the mouse to your terminal; select, copy with your terminal
 (usually Ctrl-Shift-C); <strong>Ctrl-A ]</strong> returns to live. Or read it without attaching: <code>seatd capture NAME --lines 500</code>.</p>
-<h3 id="FAQ-24">What's the difference between <code>seat</code> and <code>seatd start</code>?</h3>
+<h3 id="FAQ-25">What's the difference between <code>seat</code> and <code>seatd start</code>?</h3>
 <p><code>seat</code> is the convenience launcher: it picks a name and folder, declares the seat, starts it, and attaches when run
 on a terminal. <code>seatd declare</code> + <code>seatd start</code> do the same steps explicitly, with full control. <code>seatd spawn</code> is a
 one-off launch from JSON that leaves no declaration.</p>
-<h3 id="FAQ-25">What's the difference between <code>stop</code> and <code>undeclare</code>?</h3>
+<h3 id="FAQ-26">What's the difference between <code>stop</code> and <code>undeclare</code>?</h3>
 <p><code>stop</code> ends the process and keeps the declaration, so <code>seatd start NAME</code> brings it back. <code>undeclare</code> forgets the
 declaration.</p>
-<h3 id="FAQ-26">Why does <code>seat &quot;make test&quot;</code> fail?</h3>
+<h3 id="FAQ-27">Why does <code>seat &quot;make test&quot;</code> fail?</h3>
 <p>seatd never runs a shell for you. Arguments are argv, so that asks for a program literally named <code>make test</code>. Write
 <code>seat make test</code>, or <code>seat sh -c 'make test &amp;&amp; make lint'</code> when you want a shell.</p>
-<h3 id="FAQ-27">Which messaging command should I use?</h3>
+<h3 id="FAQ-28">Which messaging command should I use?</h3>
 <p><code>type</code>/<code>sendKeys</code> type immediately. <code>sendMessage</code> queues a tracked message that the daemon delivers through the
 terminal or the program's native messaging channel; <code>--wait</code> waits for confirmation. <code>inbox send</code> queues a whole turn
 until the agent finishes its current one. See <a href="#Agent-Fleet-Recipes">Agent Fleet Recipes</a>.</p>
-<h3 id="FAQ-28">How do I know when an agent is done?</h3>
+<h3 id="FAQ-29">How do I know when an agent is done?</h3>
 <p><code>seatd --json wait NAME --until idle --timeout 30m</code> blocks until the seat is idle and returns its status, including
 the last reply when the profile knows where transcripts live. It observes seat state, not completion of a particular
 message: a seat that is already idle returns at once, even before it picks up a message you just queued. For a
@@ -1881,46 +1940,46 @@ specific task, ask the agent to signal a channel unique to that task (<code>seat
 <code>seatd --json waitFor CHANNEL</code>. Proceed only when <code>.ok</code> and <code>.result.signaled</code> are both true; timeout returns exit 0
 with <code>signaled:false</code>.
 <code>seatd subscribe NAME</code> streams change events.</p>
-<h3 id="FAQ-29">Can I use seatd from a program instead of the CLI?</h3>
+<h3 id="FAQ-30">Can I use seatd from a program instead of the CLI?</h3>
 <p>Yes: put <code>--json</code> before the command for JSON envelopes (<code>seatd --json status NAME</code>), the TypeScript client <code>@seatd/client</code>, or the socket protocol directly (length-prefixed
 JSON over a Unix socket). See <a href="https://github.com/torad-labs/seatd/blob/main/docs/agent-integration.md">Agent integration</a>.</p>
-<h3 id="FAQ-30">Can I watch a seat from my phone or another machine?</h3>
+<h3 id="FAQ-31">Can I watch a seat from my phone or another machine?</h3>
 <p>Over SSH: <code>seatd --remote user@host attach NAME --read-only</code>. In a browser: run the optional <code>seatd-web</code> gateway on
 loopback behind a private HTTPS reverse proxy, then <code>seatd-web link</code> prints a one-use, 60-second watch link
 (<code>--control</code> allows typing). Browser sessions last at most 8 hours. Don't expose the gateway to the public internet.</p>
-<h3 id="FAQ-31">Can I have tmux-style splits?</h3>
+<h3 id="FAQ-32">Can I have tmux-style splits?</h3>
 <p>Yes, with workspaces: <code>seatd workspace create</code>, <code>pane-split</code>, <code>attach</code>. See <a href="#Migration-from-tmux">Migration from
 tmux</a>.</p>
-<h2 id="FAQ-32">Security and resources</h2>
-<h3 id="FAQ-33">Who can control seatd?</h3>
+<h2 id="FAQ-33">Security and resources</h2>
+<h3 id="FAQ-34">Who can control seatd?</h3>
 <p>The owner-only root (mode 0700) restricts who can reach the socket. Control requires a valid token: host, role, and
 seat tokens can drive any seat (every seat gets its own, as a tmux pane can drive another pane). An attach token is
 scoped to one seat, not read-only; it can write and resize. For browser viewers who must not type, use a watch-only
 invitation (<code>seatd-web link</code> without <code>--control</code>). Remote access is through SSH or the authenticated web gateway.</p>
-<h3 id="FAQ-34">Can a program in a seat escape to become the host?</h3>
+<h3 id="FAQ-35">Can a program in a seat escape to become the host?</h3>
 <p>seatd keeps its own configuration and authority paths (<code>SEATD_*</code> variables, the root) out of seats so it doesn't
 happen by accident. But seats run as your Unix user, so seatd doesn't promise isolation from a determined program.
 For untrusted code, use a separate user, container or VM.</p>
-<h3 id="FAQ-35">Can I restrict which programs seatd runs?</h3>
+<h3 id="FAQ-36">Can I restrict which programs seatd runs?</h3>
 <p>Yes: set <code>SEATD_EXEC_POLICY=profiles</code> on the daemon. Then you launch an allowlisted bare executable name (a
 profile's executable name) installed in a trusted directory, never found through the caller's <code>PATH</code>. A terminal
 alias or arbitrary program path is not enough. Trusted system shell paths and the configured local harness are
 separate exceptions. The default (<code>any</code>) runs whatever an authorized caller names.</p>
-<h3 id="FAQ-36">Why are <code>LD_PRELOAD</code> and similar missing in my seat?</h3>
+<h3 id="FAQ-37">Why are <code>LD_PRELOAD</code> and similar missing in my seat?</h3>
 <p>For daemon-launched PTY seats, the default environment denylist strips <code>LD_*</code>, <code>DYLD_*</code> and <code>BASH_FUNC_*</code>. Change
 it with <code>SEATD_ENV_DENYLIST</code> (a JSON array that replaces the default). The denylist does not apply to pipe wrappers
 (<code>seatd-pipe</code>), which remove only seatd's own authority and identity variables. See <a href="#Troubleshooting">Troubleshooting</a>.</p>
-<h3 id="FAQ-37">How are seats resource-limited?</h3>
+<h3 id="FAQ-38">How are seats resource-limited?</h3>
 <p>On Linux each seat normally runs in a systemd user scope with default caps (memory high 4G, max 6G, swap 1G, CPU 800%, 4096
 tasks), all configurable, and seats can share capped groups with <code>seatd groupSet</code>. On macOS usage is measured but
 not capped. See <a href="https://github.com/torad-labs/seatd/blob/main/docs/deployment.md">Deployment</a>.</p>
-<h3 id="FAQ-38">Where is seatd's state?</h3>
+<h3 id="FAQ-39">Where is seatd's state?</h3>
 <p>In one root folder, <code>~/.local/state/seatd</code> by default: the socket, <code>host.token</code> (rewritten at every daemon start; a
 surviving seat keeps its own seat token through takeover), the SQLite
 database of declarations and messages, the per-seat inbox sockets and your <code>harness-profiles.json</code>. If an older
 install left <code>~/.torad/host.token</code>, that folder is used instead. The packaged macOS agents write logs under the job's
 explicit <code>SEATD_ROOT</code>, or <code>~/.local/state/seatd</code> if unset; this can differ from the socket root.</p>
-<h3 id="FAQ-39">What are the <code>TORAD_*</code> variables I see mentioned?</h3>
+<h3 id="FAQ-40">What are the <code>TORAD_*</code> variables I see mentioned?</h3>
 <p>Legacy names. Some settings are also read under an older name, such as <code>TORAD_FLEET_ROOT</code> for <code>SEATD_ROOT</code>; not
 every setting has one, and the suffixes don't always match. Use the <code>SEATD_*</code> names. If both names of a supported
 alias are set differently, the daemon refuses to start; remove the conflict.</p>
