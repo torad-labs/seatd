@@ -118,10 +118,11 @@ class AgyTurn {
 
   /** Gives `agy` the first message no hook took, or leaves it idle. */
   async sayNext(): Promise<void> {
+    // The old turn has ended even if a message arrived after its last hook.
+    // Publish settings and drop the old grants before runner.current() can replace the owner.
+    this.phase = "idle";
     const next = this.intake.messages.shift();
-    if (next === undefined) {
-      this.phase = "idle";
-    } else {
+    if (next !== undefined) {
       await this.say(next);
     }
   }

@@ -92,7 +92,7 @@ const DECISION_ROWS = decisionRows([
   ["mcp_reconnect", served("with-agy", KEEPS_ORDER)],
   ["mcp_toggle", served("with-agy", KEEPS_ORDER)],
   ["add_directory", served("with-agy", KEEPS_ORDER)],
-  ["set_cwd", served("in-queue", KEEPS_ORDER)],
+  ["set_cwd", served("with-agy", KEEPS_ORDER)],
   ["get_settings", served("with-agy", ANY_ORDER)],
   ["list_permission_rules", served("with-agy", ANY_ORDER)],
   ["set_permission_mode", served("at-once", KEEPS_ORDER)],
@@ -289,6 +289,7 @@ const SETTINGS_CHANGES: ReadonlySet<string> = new Set([
   "set_model",
   "apply_flag_settings",
   "add_directory",
+  "set_cwd",
   "mcp_toggle",
 ]);
 

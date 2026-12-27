@@ -47,6 +47,7 @@ async function askModel(state: AcpSessionState, live: LiveSession, model: string
   if (asked === undefined) {
     // The next `agy` starts on its own default.
     live.connection.configure({ model: undefined });
+    live.pendingModel = model;
     return TAKEN;
   }
   const upstreamIn = (roster: AgyRoster): string => upstreamModelOf(asked, roster, state.deps.prefix);
@@ -57,13 +58,14 @@ async function askModel(state: AcpSessionState, live: LiveSession, model: string
     return { kind: "refused", message: `agy does not offer the model ${upstreamIn(live.roster)}` };
   }
   live.connection.configure({ model: upstreamIn(live.roster) });
+  live.pendingModel = model;
   return TAKEN;
 }
 
 /** A level the model is not listed with is refused now; `agy` would say so only as it starts for the next message. */
 async function askEffort(state: AcpSessionState, live: LiveSession, effort: string): Promise<AgentAnswer> {
   const modelIn = (roster: AgyRoster): string =>
-    upstreamModelOf(state.currentModel, roster, state.deps.prefix);
+    upstreamModelOf(live.pendingModel ?? state.currentModel, roster, state.deps.prefix);
   const effortsIn = (roster: AgyRoster): readonly string[] | undefined =>
     roster.models.find((entry) => entry.id === modelIn(roster))?.efforts;
   const isOffered = await isInRoster(state, live, (roster) => effortsIn(roster)?.includes(effort) !== false);
@@ -104,7 +106,6 @@ async function makeChange(state: AcpSessionState, reply: ChangeAnswer, change: C
     await makeChange(state, reply, change);
     return;
   }
-  releaseServedChange(state, reply.requestId);
   if (answer.kind === "result") {
     const publish = (): void => {
       if (!state.isClosed && state.live === live) {
@@ -117,9 +118,11 @@ async function makeChange(state: AcpSessionState, reply: ChangeAnswer, change: C
     } else {
       live.connection.atIdle(publish);
     }
+    releaseServedChange(state, reply.requestId);
     reply.taken();
     return;
   }
+  releaseServedChange(state, reply.requestId);
   reply.refused(unusableReasonOf(answer, live.connection.lastWords()));
 }
 
@@ -153,6 +156,9 @@ async function changeModel(state: AcpSessionState, reply: ChangeAnswer, model: s
     ask: (live: LiveSession): Promise<AgentAnswer> => askModel(state, live, model),
     take: (live: LiveSession): void => {
       state.currentModel = model;
+      if (live.pendingModel === model) {
+        live.pendingModel = undefined;
+      }
       live.drawer.setModel(model);
       // An approval the earlier model was given funds no launch the next one asks for.
       state.desktopGrants.drop();

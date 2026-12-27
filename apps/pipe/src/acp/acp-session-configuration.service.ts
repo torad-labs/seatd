@@ -5,6 +5,7 @@ import { settingsAnswerOf } from "./acp-flag-settings.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { permissionListingOf } from "./acp-permission-listing.policy.ts";
 import { changeModel, requestedModelOf } from "./acp-session-change.service.ts";
+import { addDirectory, moveSession } from "./acp-session-folders.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { givenFoldersOf } from "./acp-session-places.service.ts";
 import { answerOf } from "./acp-session-staged-change.service.ts";
@@ -36,6 +37,10 @@ async function apply(state: AcpSessionState, requestId: string, request: JsonRec
   const subtype = stringField(request, "subtype");
   if (subtype === "set_model") {
     await handleSetModelControl(state, requestId, request);
+  } else if (subtype === "add_directory") {
+    await addDirectory(state, { requestId, request });
+  } else if (subtype === "set_cwd") {
+    await moveSession(state, { requestId, request });
   } else if (subtype === "apply_flag_settings") {
     await handleApplyFlagSettings(state, requestId, request);
   } else if (subtype === "list_permission_rules") {

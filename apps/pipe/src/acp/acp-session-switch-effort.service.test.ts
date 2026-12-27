@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { ARGON, loseAgy, NEON } from "./_acp-adopt-helpers.ts";
 import { askedOf, scriptedAgy, startingInTurn, turnResults, userLine } from "./_acp-config-scene.ts";
 import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { ROSTER } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
@@ -42,8 +43,17 @@ function outcomesOf(emitted: readonly JsonRecord[]): (string | undefined)[] {
 
 test("a session at an effort the chosen model does not offer opens, takes the switch, runs, and is not asked for that effort again", async () => {
   const first = scriptedAgy({ refuseEffort: refusingMax });
-  const second = scriptedAgy({ refuseEffort: refusingMax });
-  const harness = createSessionHarness({ argv: [`--model=${ARGON}`, "--effort=max"], agy: first });
+  const second = scriptedAgy();
+  const roster = {
+    ...ROSTER,
+    models: ROSTER.models.map((model) => {
+      if (model.id === "gemini-4-neon") {
+        return { ...model, efforts: [...model.efforts, "max"] };
+      }
+      return model;
+    }),
+  };
+  const harness = createSessionHarness({ argv: [`--model=${ARGON}`, "--effort=max"], agy: first, roster });
   const stdin = createLineStream();
   const running = runAcpSession(startingInTurn(harness, [first, second]), stdin.iterable);
 
@@ -56,6 +66,20 @@ test("a session at an effort the chosen model does not offer opens, takes the sw
   await loseAgy(harness, first);
   stdin.push(userLine("u-2"));
   await waitUntil(() => turnResults(harness.emitted).length === 2);
+  expect(askedOf(second, "effort")).toEqual([]);
+  // Only Neon offers max. Choose both while Argon is still finishing work.
+  const pending: (() => void)[] = [];
+  second.connection.atIdle = (apply: () => void): void => {
+    pending.push(apply);
+  };
+  stdin.push(controlLine("model", { subtype: "set_model", model: NEON }));
+  stdin.push(controlLine("effort", EFFORT_MAX));
+  await waitUntil(() => findControlReply(harness.emitted, "effort") !== undefined);
+  expect(findControlReply(harness.emitted, "effort")).toMatchObject(SUCCESS);
+  expect(pending).toHaveLength(2);
+  for (const apply of pending) {
+    apply();
+  }
   stdin.end();
   await running;
 
@@ -70,7 +94,7 @@ test("a session at an effort the chosen model does not offer opens, takes the sw
   expect(recordField(settings, "applied")).toMatchObject({ ultracode: false, ultracodeAvailable: false });
   expect(outcomesOf(harness.emitted)).toEqual(["success", "success"]);
   expect(askedOf(first, "effort")).toEqual(["max"]);
-  expect(askedOf(second, "effort")).toEqual([]);
+  expect(askedOf(second, "effort")).toEqual(["max"]);
 });
 
 test("a model and an effort chosen after an open failed start agy with them, and are accepted", async () => {

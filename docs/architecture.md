@@ -422,7 +422,11 @@ as one `agy` does not offer, `agy` is asked again what it serves (`acp-session-c
 `errors` when the last one could not be started.
 
 The person can give a running session one more folder (`add_directory`) or move it to another
-(`set_cwd`, `acp-session-folders.service.ts`). A move waits for the turn to end. It is answered as Claude
+(`set_cwd`, `acp-session-folders.service.ts`). Both requests let messages through once validated. The folder,
+permissions and transcript change together when the owner reaches idle. An effort picked while a
+model change is pending uses the incoming model's roster. Before the next queued message starts
+another process, the session publishes its settings and drops the outgoing model's grants.
+A move is answered as Claude
 Code answers it: moved, `rejected` with why, or `needs_trust` for a folder the person has not trusted in
 Claude Code, which Desktop asks them about before it asks for the move again. The transcript, the skills
 and Claude's memory of the project move with the session, and a transcript that cannot be moved leaves it
