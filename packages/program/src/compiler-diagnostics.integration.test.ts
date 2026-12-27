@@ -126,8 +126,9 @@ test("hot trap and unsealed success cut have separate witnesses", async () => {
 });
 
 test("deleting a negative outcome and its resolution cannot weaken the original objective", async () => {
-  const original = await build(declaration);
-  const reduced = declaration.replace(",Rejected:{}", "").replace(rejectedRule, "");
+  const full = declaration.replace('cmd:["inspect"]', 'cmd:["inspect"],io:"jsonl"');
+  const original = await build(full);
+  const reduced = full.replace(",Rejected:{}", "").replace(rejectedRule, "");
   const weaker = await build(reduced);
   expect(weaker.bank.Rejected).toBeUndefined();
   expect(() => verifyReactions(weaker, original.objective)).toThrow(changedOutcome);
@@ -213,7 +214,7 @@ import {cap,choose,movePort,on,port,program,stop} from "@seatd/program";
 const Ready = port("Ready",{moves:{kind:"array",element:"string",maxLength:2}});
 const Accepted = port("Accepted",{move:"string"});
 const NextMove = movePort("next",Accepted,["read","skip"]);
-const world = cap.program("world",{cmd:["cat"],actions:{open:{input:{},outcomes:{Ready:Ready.schema}}}});
+const world = cap.program("world",{cmd:["cat"],io:"jsonl",actions:{open:{input:{},outcomes:{Ready:Ready.schema}}}});
 export default program({name:"browse",mode:"attended",caps:[world],
   policy:{rule:"pick",role:"patch.author",limit:1,visible:[],checkpoint:"baseline",mode:"control"},
   rules:[
@@ -289,4 +290,38 @@ test("non-Boolean predicates coerce at guard boundaries while logical expression
     expect(evalExpr(computed(patch.active), scope)).toBe(Boolean(answer));
     expect(evalExpr(computed(patch.full), scope)).toBe(Boolean(answer));
   }
+});
+
+test("scalar operators use string ordering, concatenation and numeric sums in the same reducer", async () => {
+  const source = `import {on,reduce,program,stop} from "@seatd/program";
+export default program({name:"fresh",initial:{message:"",total:0,valid:false},effects:{
+  inspect:{input:{},outcomes:{reported:{start:"string",finish:"string",count:"number"}}}
+},rules:[
+  on({id:"open",when:"program.started"},({request})=>request("inspect",{})),
+  reduce("reported",(s,e)=>({message:e.start+":"+e.count,total:e.count+1,valid:e.start<=e.finish&&e.finish>=e.start})),
+  on({when:"reported",stops:["success","failure"]},r=>r.start<r.finish&&r.finish>r.start?stop("success"):stop("failure"))
+]});`;
+  const plan = await build(source);
+  const compute = plan.reducers?.reported?.compute;
+  const intent = plan.bank.reported?.intent;
+  if (
+    !compute?.message ||
+    !compute.total ||
+    !compute.valid ||
+    typeof intent === "string" ||
+    intent?.kind !== "match" ||
+    !intent.branches[0]?.guard
+  )
+    throw new Error("Missing scalar operators");
+  const start = "2026-04-17T09:00:00Z";
+  const finish = "2026-04-18T09:00:00Z";
+  const scope = { state: {}, event: { start, finish, count: 2 } };
+  expect(evalExpr(compute.message, scope)).toBe(start + ":2");
+  expect(evalExpr(compute.total, scope)).toBe(3);
+  expect(evalExpr(compute.valid, scope)).toBe(true);
+  expect(evalExpr(intent.branches[0].guard, scope)).toBe(true);
+  expect(evalExpr(intent.branches[0].guard, { ...scope, event: { start: finish, finish: start } })).toBe(
+    false,
+  );
+  expect(evalExpr(compute.valid, { ...scope, event: { start, finish: start } })).toBe(true);
 });

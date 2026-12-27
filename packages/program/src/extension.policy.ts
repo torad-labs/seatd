@@ -38,7 +38,7 @@ function declaration(objective: CheckObjective): void {
     fields(duty, ["id", "action", "after"]);
   }
   for (const port of objective.requires ?? []) {
-    fields(port, ["id", "producer", "generation", "after", "anyOf"]);
+    fields(port, ["id", "producer", "generation", "after", "anyOf", "event"]);
   }
   if (objective.criterion !== undefined) {
     fields(objective.criterion, ["fields", "limit"]);

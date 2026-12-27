@@ -93,7 +93,7 @@ function qualifyExpr(expression: Expr, local: (key: string) => string): Expr {
     case "lte":
     case "concat":
       return {
-        op: expression.op,
+        ...expression,
         left: qualifyExpr(expression.left, local),
         right: qualifyExpr(expression.right, local),
       };

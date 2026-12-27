@@ -48,6 +48,7 @@ interface Duty {
 }
 
 interface EvidencePort {
+  readonly event?: string;
   readonly id: string;
   readonly producer: string;
   readonly generation: number;

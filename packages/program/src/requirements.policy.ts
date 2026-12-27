@@ -48,16 +48,25 @@ function evidence(ports: readonly EvidencePort[]): EvidencePort[] {
   if (known.size !== ports.length) {
     throw new Error("Repeated evidence port");
   }
-  const result: EvidencePort[] = ports.map(({ id, producer, generation, after, anyOf }): EvidencePort => {
-    if (!(named(id) && named(producer) && Number.isSafeInteger(generation) && generation > 0)) {
-      throw new Error("Expected a named evidence port, producer and generation");
-    }
-    const port = { id, producer, generation, after: dependencies(after, known) };
-    if (anyOf === undefined) {
-      return port;
-    }
-    return { ...port, anyOf: dependencies(anyOf, known) };
-  });
+  const result: EvidencePort[] = ports.map(
+    ({ id, producer, generation, after, anyOf, event }): EvidencePort => {
+      if (!(named(id) && named(producer) && Number.isSafeInteger(generation) && generation > 0)) {
+        throw new Error("Expected a named evidence port, producer and generation");
+      }
+      if (event !== undefined && !named(event)) throw new Error(id + ": expected a named stream event");
+      const port = {
+        id,
+        producer,
+        generation,
+        after: dependencies(after, known),
+        ...(event !== undefined && { event }),
+      };
+      if (anyOf === undefined) {
+        return port;
+      }
+      return { ...port, anyOf: dependencies(anyOf, known) };
+    },
+  );
   const done = new Set<string>();
   while (done.size < result.length) {
     const next = result.find((p) => !done.has(p.id) && eligible(p, done));

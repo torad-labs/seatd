@@ -124,7 +124,7 @@ const routed: CheckObjective & { routes: readonly [Route, Route] } = {
   endpoint: { ...endpoint, actions: [...endpoint.actions, "preview"] },
   routes: [
     { action: "fold", redirect: "preview" },
-    { action: "print", forbid: true },
+    { action: "bind", forbid: true },
   ] as const,
 };
 
@@ -133,15 +133,15 @@ test("a host binding can substitute a compatible intermediate action but never a
   expect(plan.version).toBe(version);
   expect(verifyReactions(plan, routed)).toEqual(plan);
   expect(routeAction(plan.objective, "fold")).toBe("preview");
-  expect(routeAction(plan.objective, "print")).toBeUndefined();
-  expect(routeAction(plan.objective, "bind")).toBe("bind");
+  expect(routeAction(plan.objective, "bind")).toBeUndefined();
+  expect(routeAction(plan.objective, "print")).toBe("print");
   expect(() => compileProgram(source, { ...routed, endpoint })).toThrow("preview");
   expect(() => verifyReactions(plan, { ...routed, routes: [routed.routes[0]] })).toThrow("objective");
 });
 
 test("a prohibition wins at either end of the redirect regardless of order", () => {
   for (const action of ["fold", "preview"]) {
-    const routes = [...routed.routes, { action, forbid: true as const }];
+    const routes = [routed.routes[0], { action, forbid: true as const }];
     const plan = compileProgram(source, { ...routed, routes });
     expect(routeAction(plan.objective, "fold")).toBeUndefined();
     expect(compileProgram(source, { ...routed, routes: routes.toReversed() })).toEqual(plan);
@@ -157,4 +157,22 @@ test("reject cycles, proof swaps, unmatched contracts and undeclared destination
   expect(() => compileProgram(source, { ...routed, routes })).toThrow("proof");
   const duty: CheckObjective = { ...routed, duties: [{ id: "record", action: "preview", after: [] }] };
   expect(() => compileProgram(source, duty)).toThrow("proof");
+});
+
+test("a caller cannot omit or retarget a declared redirect, even when both destinations are compatible", () => {
+  const [redirect] = routed.routes;
+  const declared = { ...source, routes: [redirect] };
+  const missing = { ...routed, routes: [] };
+  expect(() => compileProgram(declared, missing)).toThrow("omits declared redirect");
+  expect(() =>
+    compileProgram(declared, { ...routed, routes: [{ action: "fold", intercept: "other" }] }),
+  ).toThrow("omits declared redirect");
+  const matching = compileProgram(declared, {
+    ...routed,
+    routes: [{ action: "fold", intercept: "preview" }],
+  });
+  expect(routeAction(matching.objective, "fold")).toBe("preview");
+  expect(() =>
+    compileProgram({ ...source, routes: [{ action: "fold", intercept: "preview" }] }, missing),
+  ).toThrow("omits declared redirect");
 });

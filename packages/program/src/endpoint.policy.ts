@@ -170,6 +170,7 @@ function validateOutcomes(value: Endpoint): void {
   for (const [key, pair] of Object.entries(value.outcomes ?? {})) {
     if (
       !(actions.includes(key) && named(pair.success) && named(pair.failure)) ||
+      (pair.exitCodes !== undefined && value.template.io !== "stdio") ||
       pair.success === pair.failure
     ) {
       throw new Error("Invalid endpoint outcomes");

@@ -212,11 +212,31 @@ function evalLogic(
   }
 }
 
+function scalarOperation(
+  op: "add" | "lt" | "lte" | "gt" | "gte",
+  left: StateValue,
+  right: StateValue,
+): StateValue {
+  if ((left !== null && typeof left === "object") || (right !== null && typeof right === "object"))
+    throw new Error("Expected scalar operands for " + op);
+  if (op === "add") {
+    if (typeof left === "string" || typeof right === "string") return String(left) + String(right);
+    return Number(left) + Number(right);
+  }
+  if (typeof left === "string" && typeof right === "string") {
+    if (op === "lt") return left < right;
+    if (op === "lte") return left <= right;
+    if (op === "gt") return left > right;
+    return left >= right;
+  }
+  return evalNumericCmp(op, Number(left), Number(right));
+}
+
 function evalBinary(
   expression: Extract<Expr, { op: "add" | "sub" | "mul" | "eq" | "neq" | "gt" | "gte" | "lt" | "lte" }>,
   scope: EvalScope,
   next: number,
-): boolean | number {
+): StateValue {
   const left = evalExpr(expression.left, scope, next);
   const right = evalExpr(expression.right, scope, next);
   if (expression.op === "eq") {
@@ -225,6 +245,8 @@ function evalBinary(
   if (expression.op === "neq") {
     return !deepEqual(left, right);
   }
+  if (expression.scalar && expression.op !== "sub" && expression.op !== "mul")
+    return scalarOperation(expression.op, left, right);
   if (expression.op === "add" || expression.op === "sub" || expression.op === "mul") {
     return evalBinaryMath(expression.op, left, right);
   }

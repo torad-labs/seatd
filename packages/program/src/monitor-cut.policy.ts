@@ -58,9 +58,12 @@ interface Reachability {
   readonly entries: Map<string, readonly string[]>;
   readonly cold: Set<string>;
   readonly predecessors: Map<string, Set<string>>;
+  readonly unpaid: Map<string, Set<string>>;
+  readonly hotTerminals: string[];
+  readonly hotSteps: Map<string, readonly string[]>;
 }
 const maxPositions = 16_384;
-type Step = Position & { successors: readonly string[] };
+type Step = Position & { successors: readonly string[]; spends: boolean };
 
 function link(graph: Reachability, from: string, to: string): void {
   const prior = graph.predecessors.get(to) ?? new Set<string>();
@@ -86,8 +89,21 @@ function recordTransition(
   if ((state !== target || node.event === "program.started") && !graph.entries.has(reached)) {
     graph.entries.set(reached, path);
   }
+  if (!node.successors.length && monitor.states[target]?.kind === "hot") {
+    graph.hotTerminals.push(node.path.join(" → "));
+  }
   for (const event of node.successors) {
-    link(graph, reached, JSON.stringify([event, target]));
+    const next = JSON.stringify([event, target]);
+    link(graph, reached, next);
+    if (monitor.states[target]?.kind === "hot") {
+      graph.hotSteps.set(next, [...node.path, event]);
+      if (!node.spends && monitor.states[state]?.kind === "hot") {
+        const key = JSON.stringify([node.event, state]);
+        const successors = graph.unpaid.get(key) ?? new Set<string>();
+        successors.add(next);
+        graph.unpaid.set(key, successors);
+      }
+    }
   }
   return path;
 }
@@ -130,6 +146,30 @@ function hotTrap(monitor: SpecMonitor, graph: Reachability): void {
   }
 }
 
+/** Check every successor, not just the first arm that can reach a cold state.
+ * Only requests and attachments spend a non-renewable execution allowance. */
+function checkHotPaths(monitor: SpecMonitor, reach: Reachability): void {
+  const [terminal] = reach.hotTerminals;
+  if (terminal !== undefined)
+    throw new Error("HOT_TRAP: " + monitor.name + ": " + terminal + " → unresolved hot branch");
+  const remaining = new Set(reach.hotSteps.keys());
+  for (const [node, trace] of reach.hotSteps) {
+    if (!reach.cold.has(node))
+      throw new Error("HOT_TRAP: " + monitor.name + ": " + trace.join(" → ") + " → unresolved hot branch");
+  }
+  for (let before = -1; before !== remaining.size; ) {
+    before = remaining.size;
+    for (const key of remaining) {
+      const outgoing = reach.unpaid.get(key);
+      if (!outgoing || ![...outgoing].some((next) => remaining.has(next))) remaining.delete(key);
+    }
+  }
+  for (const node of remaining)
+    throw new Error(
+      "HOT_TRAP: " + monitor.name + ": " + reach.hotSteps.get(node)?.join(" → ") + " → unbounded hot cycle",
+    );
+}
+
 function expand(
   monitor: SpecMonitor,
   graph: Graph,
@@ -146,7 +186,12 @@ function expand(
     if (node.event === "program.started" && exit.kind !== "stop") {
       events.push(...graph.roots.slice(1));
     }
-    const after = follow(monitor, { ...node, successors: events }, facts, reach);
+    const after = follow(
+      monitor,
+      { ...node, successors: events, spends: exit.kind === "request" || exit.kind === "attach" },
+      facts,
+      reach,
+    );
     if (exit.kind === "stop" && (exit.disposition === "success" || exit.disposition === "graduated")) {
       const issue = unsafeSuccess(monitor, after.states);
       if (issue !== undefined) {
@@ -164,7 +209,14 @@ function expand(
 function checkMonitor(monitor: SpecMonitor, graph: Graph): void {
   const { initial } = monitor;
   const history = new Map([[initial, [initial]]]);
-  const reach: Reachability = { entries: new Map(), predecessors: new Map(), cold: new Set() };
+  const reach: Reachability = {
+    entries: new Map(),
+    predecessors: new Map(),
+    cold: new Set(),
+    hotTerminals: [],
+    hotSteps: new Map(),
+    unpaid: new Map(),
+  };
   const queue: Position[] = [
     {
       event: "program.started",
@@ -190,6 +242,7 @@ function checkMonitor(monitor: SpecMonitor, graph: Graph): void {
   if (failure !== undefined) {
     throw new Error(failure);
   }
+  checkHotPaths(monitor, reach);
 }
 
 function checkUnsealedCut(monitors: readonly SpecMonitor[], graph: Graph): void {

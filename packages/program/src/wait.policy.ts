@@ -1,7 +1,7 @@
 import { compareKey } from "./field-schema.policy.ts";
 import type { CheckObjective, ExtensionPort } from "./program-data.types.ts";
 import { type Pools, poolDemand } from "./provider-contract.policy.ts";
-import { eligible, named } from "./requirements.policy.ts";
+import { named } from "./requirements.policy.ts";
 
 type Canonicalize = (absolute: string) => string;
 interface Locks {
@@ -104,13 +104,38 @@ function unresolved(goal: CheckObjective, blocked: ReadonlyMap<string, string[]>
   for (let size = -1; size !== done.size; ) {
     ({ size } = done);
     for (const wait of waits) {
-      if (eligible(wait, done) && (!blocked.has(wait.id) || wait.anyOf?.some((id) => done.has(id)))) {
+      if (
+        wait.after.every((id) => done.has(id)) &&
+        (!blocked.has(wait.id) || wait.anyOf?.some((id) => done.has(id)))
+      ) {
         done.add(wait.id);
       }
     }
   }
   // A port outside requires is a dynamic join. It has no pre-start alternative.
-  return [...blocked].filter(([port]) => !done.has(port)).map(([, path]) => path);
+  const referenced = new Set(waits.flatMap((wait) => [...wait.after, ...(wait.anyOf ?? [])]));
+  const required = new Set(waits.filter((wait) => !referenced.has(wait.id)).map((wait) => wait.id));
+  const byId = new Map(waits.map((wait) => [wait.id, wait]));
+  // A closed component without a root cannot discharge its own blocked waits.
+  const connected = new Set(required);
+  for (const id of connected) {
+    const wait = byId.get(id);
+    if (wait) {
+      for (const predecessor of wait.after) connected.add(predecessor);
+      for (const alternate of wait.anyOf ?? []) connected.add(alternate);
+    }
+  }
+  for (const wait of waits) if (!connected.has(wait.id)) required.add(wait.id);
+  for (const id of required) {
+    const wait = byId.get(id);
+    if (wait && !done.has(id)) {
+      for (const predecessor of wait.after) required.add(predecessor);
+      for (const alternate of wait.anyOf ?? []) required.add(alternate);
+    }
+  }
+  return [...blocked]
+    .filter(([id]) => !done.has(id) && (!byId.has(id) || required.has(id)))
+    .map(([, path]) => path);
 }
 
 interface Search {

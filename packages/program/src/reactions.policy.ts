@@ -13,6 +13,7 @@ import { controlFields } from "./control-fields.policy.ts";
 import { completion } from "./declarations.policy.ts";
 import { type ConfinedInput, endpointFor, pinConfined } from "./endpoint.policy.ts";
 import { cost } from "./extension.policy.ts";
+import { checkNativeOutcomes } from "./native-outcomes.policy.ts";
 import {
   checkAttachmentPorts,
   checkMode,
@@ -40,6 +41,7 @@ import {
 } from "./reactions-serialize.policy.ts";
 import { certify, evidence, named, ordered } from "./requirements.policy.ts";
 import { isRecord, json } from "./schema.policy.ts";
+import { checkStreamPorts } from "./stream-ports.policy.ts";
 import { checkWorkspaceWaits as workspaceWaits } from "./wait.policy.ts";
 
 function confinedEndpoint(input: ConfinedInput): Endpoint {
@@ -71,6 +73,7 @@ function compileReactions(
   }
   const endpoint = endpointFor(objective, new Set([action]));
   const caps = capsFor(objective, new Set([action]));
+  checkStreamPorts(objective);
   return serialize(
     { name, subscriptions, bank, objective: pinned },
     { ...(endpoint !== undefined && { endpoint }), ...(caps !== undefined && { caps }) },
@@ -87,6 +90,16 @@ function pinRoutes(source: Source, objective: CheckObjective, contract: Contract
   if (objective.routes !== undefined || source.routes !== undefined) {
     const routes = objective.routes ?? [];
     for (const route of source.routes ?? []) {
+      const target = route.redirect ?? route.intercept;
+      if (
+        target !== undefined &&
+        !routes.some(
+          (candidate) =>
+            candidate.action === route.action && (candidate.redirect ?? candidate.intercept) === target,
+        )
+      ) {
+        throw new Error(route.action + ": caller objective omits declared redirect to " + target);
+      }
       if (
         route.forbid &&
         !routes.some(
@@ -140,6 +153,10 @@ function buildProgramPlan(source: Source, objective: CheckObjective, purpose: Pu
     pinned = { ...pinned, policy: policyFor(source, objective.policy) };
   }
   const extras = buildPlanExtras(source, objective, { actions, specs });
+  if (purpose === "admission") {
+    checkNativeOutcomes({ ...pinned, ...extras });
+    checkStreamPorts({ ...objective, ...extras });
+  }
   let finalObjective = pinned;
   if (objective.requires) {
     finalObjective = { ...pinned, requires: evidence(objective.requires) };

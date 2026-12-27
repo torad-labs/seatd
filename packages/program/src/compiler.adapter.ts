@@ -195,6 +195,7 @@ async function bundle(project: Project, entry: string): Promise<string> {
     entrypoints: [script],
     files: { ...project.files, [script]: entry },
     target: "browser",
+    define: { SEATD_CHECKED_HANDLER: JSON.stringify(project.locations.get("@tag")) },
     metafile: true,
     format: "esm",
     minify: { whitespace: true },

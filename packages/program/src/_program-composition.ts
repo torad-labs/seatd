@@ -66,7 +66,7 @@ function buildUnifiedCluster(): ReturnType<typeof cluster> {
 
 function buildUnifiedSource(built: ReturnType<typeof cluster>, schemas: SchemaRegistry): Source {
   const examinerMonitor = spec("examiner", {
-    observes: ["program.started", "verified"],
+    observes: ["program.started", "verified", "seeded"],
     state: { isChecked: false },
     initial: "idle",
     successStates: ["passed"],
@@ -76,6 +76,7 @@ function buildUnifiedSource(built: ReturnType<typeof cluster>, schemas: SchemaRe
       checking: {
         kind: "hot",
         on: {
+          seeded: "failed",
           verified: [
             {
               to: "passed",
