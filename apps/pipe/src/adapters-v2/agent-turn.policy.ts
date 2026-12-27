@@ -101,6 +101,7 @@ const AGENT_TURN_FACT_SCHEMAS: Readonly<Record<string, PayloadSchema>> = {
       model: STRING_FIELD,
       checkpoint: STRING_FIELD,
       session: STRING_FIELD,
+      lastSteer: OBJECT_FIELD,
       result: OBJECT_FIELD,
       summary: STRING_FIELD,
       detail: STRING_FIELD,

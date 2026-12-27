@@ -72,3 +72,10 @@ With `stdin: "none"` the child receives immediate EOF. With `stdin: "json"`
 or no stdin mapping, the entire argument object is sent, including fields
 also mapped to argv or env. Arguments and resulting evidence may be
 recorded; do not pass credentials through action fields.
+
+An accepted in-turn steer is recorded on that turn's completion and
+application, with the most recent steering action ID and sender. Programs
+can project `assisted`, `steerAction` and `steerActor` from the receipt.
+The reply remains a real application, not evidence of unaided work. These
+fields, model identity and checkpoint come from the driver, never from
+the agent's structured answer. A refused steer does not mark the turn.

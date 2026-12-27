@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ManagedLaunch } from "@seatd/protocol/managed-pipes";
-import type { Endpoint } from "@seatd/workflow/reactions";
+import type { Endpoint } from "@seatd/program/reactions";
 import { catalogOf, payloadOf } from "./endpoint-evidence.policy.ts";
 import { Recording } from "./endpoint-recording.adapter.ts";
 
@@ -151,4 +151,69 @@ test("the pre-write fence is not an application or a final refusal", () => {
   expect(journal.evidence.confirmed(transport)).toBeUndefined();
   journal.observe({ ...applied, seq: 5 });
   expect(journal.evidence.confirmed(transport)).toEqual(receipt);
+});
+
+function promptRecording(): Recording {
+  const prompt = { ...request, action: "agent.prompt", payload: '{"arguments":{"brief":"review"}}' };
+  const agent = {
+    ...catalog,
+    interfaces: ["seatd/agent-turn@1"],
+    actions: { prompt: { type: "object", required: ["brief"], properties: { brief: { type: "string" } } } },
+    facts: {
+      ...catalog.facts,
+      "turn.started": { type: "object" },
+      "turn.completed": { type: "object" },
+    },
+  } as const;
+  const frame = catalogOf({ ...endpoint, actions: ["prompt"] }, agent);
+  const journal = new Recording(launch, { frame, offset: 0 }, prompt);
+  journal.observe({ ...action, action: "prompt", args: { brief: "review" } });
+  journal.observe({
+    ...fact,
+    seq: 3,
+    fact: "turn.started",
+    factId: "started",
+    payload: { id: args.id, turnId: "original", generation: 1 },
+  });
+  return journal;
+}
+
+const turn = {
+  application: "reply",
+  turnId: "original",
+  generation: 1,
+  outcome: "completed",
+  result: { answer: "accepted", assisted: false, steerActor: "model", checkpoint: "not-proven" },
+};
+
+test("steering keeps the native reply but participant fields cannot invent or erase provenance", () => {
+  const journal = promptRecording();
+  const steered = { ...turn, lastSteer: { action: "guide", actor: "operator" } };
+  journal.observe({ ...fact, payload: { id: args.id, receipt: steered } });
+  const result = journal.evidence.confirmed(transport);
+  expect(result?.outcome).toBe("turn.completed");
+  expect(result?.fields).toEqual({
+    answer: "accepted",
+    turnId: "original",
+    turnOutcome: "completed",
+    assisted: true,
+    steerActor: "operator",
+    steerAction: "guide",
+  });
+});
+
+test("an unrelated turn, generation or generic receipt cannot become a conversational verdict", () => {
+  const forged = { ...receipt, request: payloadOf(promptRecording().evidence.request).request };
+  for (const invalid of [{ ...turn, generation: 2 }, { ...turn, turnId: "foreign" }, forged]) {
+    const journal = promptRecording();
+    expect(() => journal.observe({ ...fact, payload: { id: args.id, receipt: invalid } })).toThrow("Conflicting");
+    expect(journal.evidence.confirmed(transport)).toBeUndefined();
+  }
+});
+
+test("closed transport without the matching application is unresolved, even with a later operation's proof", () => {
+  const journal = recording();
+  journal.observe({ ...fact, payload: { ...fact.payload, id: "other" } });
+  journal.observe({ ...envelope, seq: 5, kind: "closed", code: 0, isSealed: true });
+  expect(journal.evidence.confirmed(transport)).toBeUndefined();
 });

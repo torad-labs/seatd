@@ -137,6 +137,7 @@ class AgentTurnBridge implements PipeDriver, PipeObserver {
     if (result.outcome === "refused") {
       return result;
     }
+    activeTurn.lastSteer = { action: action.id, actor: action.deliveredBy ?? action.actor };
     return this.translateResult(result);
   }
 

@@ -95,7 +95,7 @@ async function openEndpoint(root: string, spec: Spec, signal: AbortSignal): Prom
       }
     }
   }
-  const reservation = await command(root, { op: "reserve", bundle, ids: [id] });
+  const reservation = await command(root, { op: "reserve", bundle, ids: [id] }, limit);
   if (reservation.released) {
     throw new Error("Endpoint capacity already released");
   }
@@ -108,13 +108,13 @@ async function openEndpoint(root: string, spec: Spec, signal: AbortSignal): Prom
     template: managedTemplate(spec.endpoint, template),
     ...(realmPolicy && { realmPolicy }),
     scoped: true,
-  });
+  }, limit);
   owned(spec, launch);
   if (launch.status === "failed") {
     throw new Error(launch.reason ?? "Endpoint launch failed");
   }
   const row = await changed(launch.directory, limit, async () => {
-    const inspected = await command(root, { op: "inspect", launchKey });
+    const inspected = await command(root, { op: "inspect", launchKey }, limit);
     if (inspected.status === "reserved" || inspected.status === "registered") {
       return;
     }
@@ -131,13 +131,13 @@ async function openEndpoint(root: string, spec: Spec, signal: AbortSignal): Prom
     id,
     goal: template.id,
     criteria: "application",
-  });
+  }, limit);
   active(task, row, id);
   return { ...current, attempt: task.attempt };
 }
 
-async function inspect(root: string, spec: Spec, live: Live): Promise<ManagedLaunch> {
-  const row = await command(root, { op: "inspect", launchKey: spec.key });
+async function inspect(root: string, spec: Spec, live: Live, limit?: Limit): Promise<ManagedLaunch> {
+  const row = await command(root, { op: "inspect", launchKey: spec.key }, limit);
   owned(spec, row);
   if (
     row.assignment?.attempt !== live.attempt ||
@@ -150,7 +150,7 @@ async function inspect(root: string, spec: Spec, live: Live): Promise<ManagedLau
     throw new Error("Endpoint changed since admission");
   }
   if (row.episode !== live.episode) {
-    const lineage = await command(root, { op: "lineage", episode: live.episode });
+    const lineage = await command(root, { op: "lineage", episode: live.episode }, limit);
     if (lineage.launchKey !== spec.key || lineage.episode !== row.episode || lineage.origin !== row.origin) {
       throw new Error("Unproven endpoint adoption");
     }
@@ -170,7 +170,7 @@ async function send(root: string, recording: Recording, limit: Limit): Promise<v
   ) {
     throw new Error("Missing endpoint work fence");
   }
-  await verifyAssignment(root, launch, assignment.id, assignment.attempt);
+  await verifyAssignment(root, launch, assignment, limit);
   checkTime(limit);
   const envelope = payloadOf(evidence.request);
   const actionKind = bareActionName(evidence.request.action);
@@ -194,7 +194,7 @@ async function send(root: string, recording: Recording, limit: Limit): Promise<v
       kind: actionKind,
       payload: actionPayload,
     },
-  });
+  }, limit);
   if (receipt === null) {
     throw new Error("Missing endpoint transport receipt");
   }
@@ -204,10 +204,10 @@ async function send(root: string, recording: Recording, limit: Limit): Promise<v
 async function endpointChecker(root: string, spec: Spec, live: Live, signal: AbortSignal): Promise<Checker> {
   const limit = { deadline: spec.deadline, signal };
   checkTime(limit);
-  const row = await inspect(root, spec, live);
+  const row = await inspect(root, spec, live, limit);
   const first = await catalog(spec.endpoint, row);
   if (row.status === "ready") {
-    await verifyAssignment(root, row, identities(spec).id, live.attempt);
+    await verifyAssignment(root, row, { id: identities(spec).id, attempt: live.attempt }, limit);
   }
 
   function recording(request: Request, launch: ManagedLaunch): Recording {
@@ -236,12 +236,12 @@ async function endpointChecker(root: string, spec: Spec, live: Live, signal: Abo
       return live.binding;
     },
     async send(request: Request): Promise<Receipt | undefined> {
-      const current = await inspect(root, spec, live);
+      const current = await inspect(root, spec, live, limit);
       ready(spec, current);
       const journal = recording(request, current);
       await journal.read(limit);
       if (!(journal.evidence.admitted || journal.closed)) {
-        const prior = await command(root, { op: "lookup", launchKey: spec.key, id: journal.evidence.id });
+        const prior = await command(root, { op: "lookup", launchKey: spec.key, id: journal.evidence.id }, limit);
         if (prior.receipt === null) {
           await send(root, journal, limit);
         }
