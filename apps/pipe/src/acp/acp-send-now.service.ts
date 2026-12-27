@@ -79,7 +79,12 @@ function enqueuePriorityNow(
     queued = { ...entry, stopsFor: { work: taken, isAtStart: true } };
   }
   admitToQueue(state, queued, { at });
-  if (stop === "now" && isTurnInProgress(state)) {
+  if (
+    stop === "now" &&
+    isTurnInProgress(state) &&
+    state.promptStop?.isStopped !== true &&
+    state.steer.cancellingPrompt === undefined
+  ) {
     interruptAgyTurn(state);
   }
 }
