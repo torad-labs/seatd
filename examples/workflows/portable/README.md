@@ -15,16 +15,16 @@ Build evaluates trusted TypeScript; only the plans and objective are needed to r
 ```sh
 src=examples/workflows/portable
 out=$(mktemp -d)
-bun -e 'const source = await Bun.file("packages/gym/src/gym.ts").text(); console.log(JSON.stringify([{name:"@seatd/gym",source,abi:1}]))' > "$out/modules.json"
-seatd workflow build "$src/direct.ts" --spec "$src/inspection.json" -o "$out/direct.plan"
+bun -e 'const result = await Bun.build({ entrypoints: ["packages/gym/src/gym.ts"], target: "browser", external: ["@seatd/program", "@seatd/program/*"] }); if (!result.success) throw new AggregateError(result.logs); console.log(JSON.stringify([{ name: "@seatd/gym", source: await result.outputs[0].text(), abi: 1 }]))' > "$out/modules.json"
+seatd build "$src/direct.ts" --objective "$src/inspection.json" -o "$out/direct.plan"
 for host in wrapped nested; do
-  seatd workflow build "$src/$host.ts" --spec "$src/inspection.json" \
+  seatd build "$src/$host.ts" --objective "$src/inspection.json" \
     --modules "$out/modules.json" --map "$out/$host.map" -o "$out/$host.plan"
 done
 echo '{"subject":"desk","reports":[{"application":"sample","outcome":"measured","fields":{"lit":false}}]}' > "$out/dark.json"
 for host in direct wrapped nested; do
-  seatd workflow test "$out/$host.plan" "$out/dark.json" --spec "$src/inspection.json" > "$out/$host.history"
-  seatd workflow replay "$out/$host.plan" "$out/$host.history" --spec "$src/inspection.json"
+  seatd test "$out/$host.plan" "$out/dark.json" > "$out/$host.history"
+  seatd replay "$out/$host.plan" "$out/$host.history"
 done
 ```
 
@@ -41,8 +41,7 @@ bun run check:changed apps/workflows/e2e/portable.e2e.test.ts
 `trials.ts` constructs matching one-slot manifests. `interactive.ts` sends a reset
 and two steps; `native.ts` asks for one complete episode. The logical template
 in the recipe is not an installed executable. The [host helper](../../../apps/workflows/e2e/_portable.ts)
-places `world.ts` and `adapter.ts` with local absolute paths in the independent
+places `world.ts` with local absolute paths in the independent
 objective before compilation. It submits the resulting plan and manifest over the
-program socket, stops the writer and replays the SQLite history. Both paths must
-finish with observation version 2 and the same dark lamp. The adapter only frames
-requests and replies; the world owns the switch, epoch and readings.
+daemon socket, stops the writer and replays the SQLite history. Both paths must
+finish with observation version 2 and the same dark lamp. The built-in JSON lines driver handles framing; the world owns the switch, epoch and readings.

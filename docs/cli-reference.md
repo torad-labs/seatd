@@ -8,6 +8,7 @@ This reference covers Seatd’s command-line programs. For a guided first run, s
 
 ## Contents
 
+- [Executables](#executables)
 - [Programs](#programs)
 - [Conventions](#conventions)
   - [Global options](#global-options)
@@ -50,13 +51,12 @@ This reference covers Seatd’s command-line programs. For a guided first run, s
 - [Pipe seats: seatd-pipe](#pipe-seats-seatd-pipe)
   - [set-model, set-effort and answer](#set-model-set-effort-and-answer)
   - [Agent checks: seatd-pipe --check](#agent-checks-seatd-pipe---check)
-- [Workflows](#workflows)
 - [Maintenance](#maintenance)
   - [doctor](#doctor) · [version](#version) · [upgrade](#upgrade) · [logOutput](#logoutput) · [legacy](#legacy)
   - [seatd-daemon and seatd-holder](#seatd-daemon-and-seatd-holder)
 - [Environment variables read by the CLI](#environment-variables-read-by-the-cli)
 
-## Programs
+## Executables
 
 | Program | Purpose |
 |---|---|
@@ -66,13 +66,12 @@ This reference covers Seatd’s command-line programs. For a guided first run, s
 | `seatd-send` | Type a line into a seat, or post it to the seat's turn inbox. |
 | `seatd-pipe` | Run a program as a *pipe seat*: on the roster, but with its caller's stdin/stdout instead of a PTY. |
 | `seatd-web` | Optional loopback browser gateway. |
-| `seatd-workflows` | Optional workflow coordinator and the client behind `seatd workflow`. |
 | `seatd-daemon` | The daemon (a service, configured by environment). |
 | `seatd-holder` | The terminal holder that keeps PTYs alive across daemon restarts (a service). |
 
-In a compiled multi-call build, `seat`, `seatd-attach`, `seatd-send`, `seatd-pipe`, `seatd-web`, `seatd-workflows`,
+In a compiled multi-call build, `seat`, `seatd-attach`, `seatd-send`, `seatd-pipe`, `seatd-web`,
 `seatd-daemon` and `seatd-holder` are symlinks to `seatd`. The subcommands `seatd daemon`, `seatd holder`,
-`seatd pipe`, `seatd web` and `seatd workflows` run the corresponding programs directly. Installation and services
+`seatd pipe` and `seatd web` run the corresponding programs directly. Installation and services
 are covered in [deployment.md](deployment.md).
 
 ## Conventions
@@ -141,7 +140,7 @@ see which socket was chosen.
 | `255` / other | With `--remote`: SSH could not be started (255, with no JSON envelope), otherwise the remote command's exit status as SSH reports it. |
 
 Some programs keep their own conventions; they are listed in their sections (`seatd-attach`, `seatd-send`,
-`seatd-pipe`, `seatd-web`, `seatd-workflows`).
+`seatd-pipe`, `seatd-web`).
 
 ### JSON output
 
@@ -1269,7 +1268,7 @@ caller hears `PRINCIPAL_DENIED` before its arguments are read.
 Neither SSH forwarding nor browser control is supported. No label, setting, request tag, credential from a
 seat or other service enables signals. There is no retroactive capture.
 
-By default, `enable` emits strict `task-signals-v1` records compatible with qgre-shape v1 and older CLIs:
+By default, `enable` emits strict `task-signals-v1` records compatible with older clients:
 `seat_live`, `seat_exited` and the report kinds above. Use `--extended` **only on enable** to opt this run
 into additional observations and verifier check metadata. Choose it only if every reader supports them.
 
@@ -2002,14 +2001,14 @@ stays pending, unless it fails with `"status":"uncertain"` and `"error":"UNCERTA
 may still land, so a caller does not answer again blindly.
 
 ```json
-{"ok":true,"command":"setModel","seat":"eli","model":"claude-opus-4-6","via":"desktop","persistedInDesktop":true,"note":"…","result":{…}}
-{"ok":true,"command":"setModel","seat":"eli","model":"claude-opus-4-6","via":"pipe","persistedInDesktop":false,"note":"…","mayStillLand":true,"result":{…}}
-{"ok":false,"command":"setModel","status":"uncertain","seat":"eli","error":"UNCERTAIN","reason":"…","result":{…}}
-{"ok":true,"command":"setEffort","seat":"eli","effort":"high","via":"desktop","persistedInDesktop":true,"note":"…","result":{…}}
-{"ok":false,"command":"setEffort","status":"unsupported","seat":"eli","error":"UNSUPPORTED","reason":"…","result":{…}}
-{"ok":true,"command":"answer","status":"answered","seat":"eli","requestId":"…","toolUseId":"toolu_…","behavior":"allow","result":{…}}
-{"ok":false,"command":"answer","status":"not-pending","seat":"eli","error":"NOT_PENDING","reason":"no pending AskUserQuestion on seat","result":{…}}
-{"ok":false,"command":"answer","status":"uncertain","seat":"eli","error":"UNCERTAIN","reason":"…","result":{…}}
+{"ok":true,"command":"setModel","seat":"worker","model":"claude-opus-4-6","via":"desktop","persistedInDesktop":true,"note":"…","result":{…}}
+{"ok":true,"command":"setModel","seat":"worker","model":"claude-opus-4-6","via":"pipe","persistedInDesktop":false,"note":"…","mayStillLand":true,"result":{…}}
+{"ok":false,"command":"setModel","status":"uncertain","seat":"worker","error":"UNCERTAIN","reason":"…","result":{…}}
+{"ok":true,"command":"setEffort","seat":"worker","effort":"high","via":"desktop","persistedInDesktop":true,"note":"…","result":{…}}
+{"ok":false,"command":"setEffort","status":"unsupported","seat":"worker","error":"UNSUPPORTED","reason":"…","result":{…}}
+{"ok":true,"command":"answer","status":"answered","seat":"worker","requestId":"…","toolUseId":"toolu_…","behavior":"allow","result":{…}}
+{"ok":false,"command":"answer","status":"not-pending","seat":"worker","error":"NOT_PENDING","reason":"no pending AskUserQuestion on seat","result":{…}}
+{"ok":false,"command":"answer","status":"uncertain","seat":"worker","error":"UNCERTAIN","reason":"…","result":{…}}
 ```
 
 A failure carries `status`: `unsupported` (the daemon, seat or launcher cannot do it), `uncertain` (sent, not
@@ -2253,57 +2252,42 @@ A run can also be started by something other than a person, for as long as its s
 | 3 | The agent could not be run, another run holds the lock, or a process outlived the run |
 | 130 | A stop signal ended the run; its record was written and its lock given back, and no further check is run |
 
-## Workflows
+## Programs
 
-### Subscription programs
-
-Build and verify with `--spec FILE`. A local run takes `PLAN SUBJECT --id ID --spec FILE --program-root DIR` after `seatd workflow run`. For served execution replace `--program-root` with `--root` and use a coordinator in program mode. See [command forms](../wiki/Operations.md) and [the SDK](workflow-sdk.md) for receipts, batches, attachments, readers and policy choices.
-
-### Program commands
-
-```
-seatd workflow build FILE --spec SPEC [-o PLAN]
-seatd workflow check PLAN --spec SPEC
-seatd workflow run PLAN SUBJECT --id ID --spec SPEC [--root DIR | --program-root DIR]
-seatd workflow show ID [--root DIR | --program-root DIR]
-seatd workflow list [--root DIR | --program-root DIR]
-seatd workflow replay ID [--root DIR | --program-root DIR]
-seatd workflow cancel ID [--root DIR | --program-root DIR]
-seatd workflow inventory [--root DIR | --program-root DIR]
-seatd workflow drain-copy SOURCE --program-root DIR
-```
-
-Start with `seatd help workflow` or `seatd workflow --help`. The singular `workflow` runs the **client**.
-The plural `seatd workflows` in a multi-call build runs the **program host**, as does `seatd-workflows`
-without arguments. The multi-call client embeds the workflow applet; a standalone client uses the sibling `seatd-workflows client` from the same install. It inherits
-standard input, output and error, and `seatd` returns its exit status. Put `--remote DEST` **before**
-`workflow` to run on another machine; file names then refer to files on that machine.
-
-**Without a daemon.** Build a trusted workflow source file into a portable `version: 2` plan with the bundled
-`@seatd/workflow` SDK. Build prints the plan on stdout unless `-o` names a file. Check verifies the plan
-against its independent objective (`--spec`) without running project code. Replay verifies recorded decisions
-without re-running external endpoints. Build, replay and live runs may execute project code as your user; use
-only trusted sources and plans.
+A program can be an ordinary executable or a set of rules that reacts to events. A workflow is one use of a program. Start the daemon once. Use the same root for processes, runs and operator decisions.
 
 ```sh
-seatd workflow build workflow.ts --spec spec.json -o plan.json
-seatd workflow check plan.json --spec spec.json
+seatd run --id console bash
+seatd ps
+seatd attach console
+seatd stop console
+
+seatd run PROGRAM.ts SUBJECT --id ID
+seatd run PLAN.json SUBJECT --id ID --objective OBJECTIVE.json
+seatd inspect ID
+seatd replay ID
+seatd choose ID --role ROLE
+seatd choose ID SELECTION.json --role ROLE
+seatd events ID SUBSCRIBER REVISION AFTER LIMIT --role ROLE
+seatd events ID ack SUBSCRIBER REVISION THROUGH --role ROLE
+seatd stop ID
 ```
 
-**Live runs.** Start `seatd workflows --root DIR` beside the daemon first. It stores runs in `workflows.sqlite`
-and listens on `workflows.sock` in the same root. Use `WorkflowProgramClient` (`@seatd/client/workflow-client`)
-or the CLI to admit runs, deliver `awakeable` callbacks, drive `keyed` scopes, answer `menu`/`select` policy
-choices, stream `deltas`/`ack` taps, reset quarantined exclusive workspaces (`resetWorkspace`), or cancel a run.
-Large requests and responses are split into ordered, bounded frames and put together again at the other end. A plan
-may be at most 1 MiB of JSON.
+Capitalized words stand for your values. Put `--root DIR` before the command. For an ordinary executable, put Seatd options before the executable; following words are its arguments. Use `seatd run -- ./tool.ts` to launch an executable whose name looks like a declaration. Use `seatd list` or `seatd ps` for the roster. Use `seatd send NAME TEXT` for a message, not a policy selection.
 
-Use `--root DIR` for an explicit root and `--role ROLE` to act with a role's credential. Only the host
-may admit, awake, drive keyed scopes, reset workspaces, or cancel runs. Configured roles may answer
-policy choices (`menu`/`select`) and read authorized tap deltas (`deltas`/`ack`) subject to their granted role.
-Live commands print the result as JSON, not the general CLI envelope. The workflow client exits 1 on errors.
+### Work with files offline
 
-See [Operations](../wiki/Operations.md) and [Workflow SDK](workflow-sdk.md) for the unified Program v2 model,
-multi-capability clusters, receipts and replay.
+```sh
+seatd build PROGRAM.ts -o PLAN.json --map MAP.json
+seatd check PROGRAM.ts
+seatd check PLAN.json --objective OBJECTIVE.json
+seatd test PLAN.json FIXTURES.json >history.json
+seatd replay PLAN.json history.json
+```
+
+Build writes the plan to stdout when you omit `-o`. Source inputs evaluate trusted TypeScript. Check and test can take a source file or compiled plan. Use the original plan for replay. A matching launch can use its embedded objective; an independently supplied objective takes precedence. Never use a proposed child's own objective as its parent's grant.
+
+See [Dispatch](../wiki/Dispatch.md) for fixture input and [the Program SDK](workflow-sdk.md) for subscriptions, budgets and evidence.
 
 ## Maintenance
 
@@ -2504,7 +2488,7 @@ In order:
    build becomes `<folder>/.seatd-previous`, which `--rollback` puts back the same way (a second `--rollback` undoes
    the first), and the journal is removed.
 6. Under `systemctl --user`, `seatd.service` is restarted if it is active and its `ExecStart` runs a program from this
-   folder, then `seatd-agy-mirror.service`, `seatd-web.service` and `seatd-workflows.service` likewise.
+   folder, then `seatd-agy-mirror.service` and `seatd-web.service` likewise.
    **`seatd-holder.service` is never restarted**: it holds every seat's terminal, so restarting it ends every seat. It keeps running the build it started
    with until you choose to restart it (see
    [deployment.md](deployment.md#upgrading-or-restarting-the-daemon-without-losing-seats)). Once a unit's restart fails,
@@ -2531,7 +2515,7 @@ Already on the latest release, or newer than it, prints so and changes nothing, 
   a program from another folder, which is named, and was not restarted). The full result rides along.
 
 ```json
-{"ok":true,"command":"upgrade","result":{"changed":true,"action":"upgraded","from":"0.1.0","to":"0.2.0","folder":"/home/me/.local/lib/seatd","previous":"/home/me/.local/lib/seatd/.seatd-previous","replaced":[{"name":"seatd","was":"file","target":null},"..."],"units":[{"unit":"seatd.service","outcome":"restarted","reason":null,"program":null},{"unit":"seatd-agy-mirror.service","outcome":"notActive","reason":null,"program":null},{"unit":"seatd-web.service","outcome":"notActive","reason":null,"program":null},{"unit":"seatd-workflows.service","outcome":"notActive","reason":null,"program":null}],"holder":"not restarted","notice":null,"doctor":{"checks":["..."],"startOrder":["seatd-holder","seatd-daemon"]}}}
+{"ok":true,"command":"upgrade","result":{"changed":true,"action":"upgraded","from":"0.1.0","to":"0.2.0","folder":"/home/me/.local/lib/seatd","previous":"/home/me/.local/lib/seatd/.seatd-previous","replaced":[{"name":"seatd","was":"file","target":null},"..."],"units":[{"unit":"seatd.service","outcome":"restarted","reason":null,"program":null},{"unit":"seatd-agy-mirror.service","outcome":"notActive","reason":null,"program":null},{"unit":"seatd-web.service","outcome":"notActive","reason":null,"program":null}],"holder":"not restarted","notice":null,"doctor":{"checks":["..."],"startOrder":["seatd-holder","seatd-daemon"]}}}
 ```
 
 A unit's `outcome` is `restarted`, `notActive`, `failed`, `unreachable`, `elsewhere` (with the `program` it runs) or

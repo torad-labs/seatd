@@ -77,7 +77,7 @@ try {
   for (const dir of [root, repo, bin]) mkdirSync(dir, { mode: 0o700 });
   for (const path of ["scripts", ".seatd"]) cpSync(source + "/" + path, repo + "/" + path, { recursive: true });
   writeFileSync(place + "/.cutover-test", "");
-  for (const applet of ["seatd", "seatd-pipe", "seatd-daemon", "seatd-workflows"]) {
+  for (const applet of ["seatd", "seatd-pipe", "seatd-daemon"]) {
     assert.ok(existsSync(seatd + "/" + applet), "missing test applet: " + applet);
   }
   const planSource = repo + "/.seatd/workflows/research.ts";
@@ -122,8 +122,6 @@ try {
   }
   start("daemon");
   await when("seatd socket", () => existsSync(root + "/seatd.sock") ? true : undefined);
-  start("workflows");
-  await when("workflow socket", () => existsSync(root + "/workflows.sock") ? true : undefined);
 
   const first = await tool("start", { protocol_path });
   assert.equal(first.status, "running");

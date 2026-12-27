@@ -20,15 +20,15 @@ With the current package, Bash, Bun 1.4.5, `tr` and `grep`, run this from the re
 bash examples/workflows/dispatch.sh
 ```
 
-No running service required. The [full example](Dispatch.md) includes the script for offline readers. The worker reports a rejection explicitly. If it vanishes before reporting, the right question is different: **did the operation happen?** [Rehearse recovery](First-Run.md) without repeating the work.
+No running service required. The [full example](Dispatch.md) includes the rehearsal script. The worker reports a rejection explicitly. If it vanishes before reporting, the right question is different: **did the operation happen?** [Rehearse recovery](First-Run.md) without repeating the work.
 
 ## How the pieces fit
 
 | You need to… | Use | What to inspect |
 | --- | --- | --- |
 | Keep a process available | A named terminal or pipe seat | Process state, screen or stream |
-| Describe the decision | A program plus a caller-owned objective | Verified rules, action budget and proof |
-| Connect an existing executable | An adapter that translates requests and reports | Operation identity, typed result and application receipt |
+| Describe the decision | A program, optionally checked against a caller's objective | Verified rules, action budget and proof |
+| Connect an existing executable | A command and its standard I/O contract | Operation identity, typed result and application receipt |
 | Coordinate the work | A run in a private store | Journal, current state, pending obligations and disposition |
 | Split a job safely | Bounded items or child programs | Capacity, authority, deadlines and retirement |
 

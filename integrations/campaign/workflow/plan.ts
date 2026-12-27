@@ -1,6 +1,7 @@
-// seatd ProgramPlan v2. Each stage is an application effect owned by the host
-// adapter. There are deliberately no session templates or escalation pools:
-// the dispatcher's already supervised seats and Git are the only actuators.
+import { on, program, reduce } from "@seatd/program";
+import { compileProgram } from "@seatd/program/reactions";
+
+// The host owns Git and the checked tree. Only requests and receipts cross this boundary.
 export type Stage = "build" | "review" | "publish" | "check" | "land";
 export type Fact = { node: Stage; output: Record<string, unknown> };
 
@@ -33,137 +34,53 @@ export function campaignPlan(mode: "branch" | "pr") {
       input: { ...checked },
       outcomes: { "stage.land": { ...checked, delivery: "string" } },
     },
-  };
+  } as const;
 
-  const rawReducers: Record<string, { id: string; when: string; patch: Record<string, string> }> = {
-    "program.started": { id: "load-subject", when: "program.started", patch: { subject: "subject" } },
-    "stage.build": {
-      id: "save-build",
-      when: "stage.build",
-      patch: { ...checkedReads, builder: "builder", card: "card" },
-    },
-    "stage.review": {
-      id: "save-review",
-      when: "stage.review",
-      patch: { approved: "approved", reviewer: "reviewer", treeSha: "treeSha" },
-    },
-    ...(pr && {
-      "stage.publish": {
-        id: "save-publish",
-        when: "stage.publish",
-        patch: { pr: "pr", branch: "branch", headSha: "headSha" },
-      },
-    }),
-    "stage.check": {
-      id: "save-check",
-      when: "stage.check",
-      patch: { ...checkedReads, passed: "passed" },
-    },
-    "stage.land": {
-      id: "save-land",
-      when: "stage.land",
-      patch: { ...checkedReads, delivery: "delivery" },
-    },
-  };
-
-  const rawBank: Record<string, unknown> = {
-    "program.started": {
-      id: "start-build",
-      when: "program.started",
-      intent: { kind: "request", action: "build", reads: { subject: "subject" } },
-    },
-    "stage.build": {
-      id: "start-review",
-      when: "stage.build",
-      intent: {
-        kind: "request",
-        action: "review",
-        reads: { ...checkedReads, builder: "builder", card: "card" },
-      },
-    },
-    "stage.review": {
-      id: "after-review",
-      when: "stage.review",
-      intent: {
-        kind: "choose",
-        field: "approved",
-        yes: pr
-          ? {
-              kind: "request",
-              action: "publish",
-              reads: { commitSha: "commitSha", treeSha: "treeSha", reviewer: "reviewer" },
-            }
-          : { kind: "request", action: "check", reads: { ...checkedReads } },
-        no: { kind: "stop", disposition: "failure" },
-      },
-    },
-    ...(pr && {
-      "stage.publish": {
-        id: "start-check",
-        when: "stage.publish",
-        intent: { kind: "request", action: "check", reads: { ...checkedReads } },
-      },
-    }),
-    "stage.check": {
-      id: "after-check",
-      when: "stage.check",
-      intent: {
-        kind: "choose",
-        field: "passed",
-        yes: { kind: "request", action: "land", reads: { ...checkedReads } },
-        no: { kind: "stop", disposition: "failure" },
-      },
-    },
-    "stage.land": {
-      id: "finish",
-      when: "stage.land",
-      intent: { kind: "stop", disposition: "success" },
-    },
-  };
-
-  const events = Object.keys(rawBank).toSorted();
-  const subscriptions: Record<string, string> = {};
-  const bank: Record<string, unknown> = {};
-  const reducers: Record<string, unknown> = {};
-  for (const event of events) {
-    subscriptions[event] = "campaign";
-    bank[event] = rawBank[event];
-    reducers[event] = rawReducers[event];
-  }
-
-  const objective = {
-    action: "build",
-    timeoutMs: DAY_MS,
-    contract: {
-      scope: "campaign",
-      limit: pr ? 5 : 4,
-      proof: "stage.land",
-      effects,
-    },
-  };
-
-  return {
-    version: 2 as const,
+  const source = program({
     name: "campaign-" + mode,
     initial: {
-      subject: "",
-      commitSha: "",
-      baseSha: "",
-      treeSha: "",
-      checkId: "",
-      builder: "",
-      card: "",
-      approved: false,
-      reviewer: "",
+      subject: "", commitSha: "", baseSha: "", treeSha: "", checkId: "",
+      builder: "", card: "", approved: false, reviewer: "",
       ...(pr && { pr: "", branch: "", headSha: "" }),
-      passed: false,
-      delivery: "",
+      passed: false, delivery: "",
     },
-    subscriptions,
-    bank,
-    reducers,
-    objective,
-  };
+    reducers: [
+      reduce({ id: "load-subject", when: "program.started" }, { subject: "subject" }),
+      reduce({ id: "save-build", when: "stage.build" }, { ...checkedReads, builder: "builder", card: "card" }),
+      reduce({ id: "save-review", when: "stage.review" }, { approved: "approved", reviewer: "reviewer", treeSha: "treeSha" }),
+      ...(pr ? [reduce({ id: "save-publish", when: "stage.publish" }, { pr: "pr", branch: "branch", headSha: "headSha" })] : []),
+      reduce({ id: "save-check", when: "stage.check" }, { ...checkedReads, passed: "passed" }),
+      reduce({ id: "save-land", when: "stage.land" }, { ...checkedReads, delivery: "delivery" }),
+    ],
+    rules: [
+      on({ id: "start-build", when: "program.started" }, ({ request }) =>
+        request("build", { subject: "subject" }),
+      ),
+      on({ id: "start-review", when: "stage.build" }, ({ request }) =>
+        request("review", { ...checkedReads, builder: "builder", card: "card" }),
+      ),
+      on({ id: "after-review", when: "stage.review" }, ({ choose, request, stop }) =>
+        choose("approved", {
+          yes: pr
+            ? request("publish", { commitSha: "commitSha", treeSha: "treeSha", reviewer: "reviewer" })
+            : request("check", checkedReads),
+          no: stop("failure"),
+        }),
+      ),
+      ...(pr ? [on({ id: "start-check", when: "stage.publish" }, ({ request }) =>
+        request("check", checkedReads),
+      )] : []),
+      on({ id: "after-check", when: "stage.check" }, ({ choose, request, stop }) =>
+        choose("passed", { yes: request("land", checkedReads), no: stop("failure") }),
+      ),
+      on({ id: "finish", when: "stage.land" }, ({ stop }) => stop("success")),
+    ],
+  });
+  return compileProgram(source, {
+    action: "build",
+    timeoutMs: DAY_MS,
+    contract: { scope: "campaign", limit: pr ? 5 : 4, proof: "stage.land", effects },
+  });
 }
 
 export type CampaignPlan = ReturnType<typeof campaignPlan>;

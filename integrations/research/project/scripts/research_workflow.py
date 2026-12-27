@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Project client for seatd workflow (unified ProgramPlan v2). No polling or local run database."""
+"""Project client for Seatd programs. No polling or local run database."""
 from __future__ import annotations
 
 import fcntl
@@ -144,14 +144,14 @@ def reader_digest(root: Path) -> str:
 
 def cli(root: Path, *args: str, protocol: str = ""):
     proc = subprocess.run(
-        ["seatd", "workflow", *args],
+        ["seatd", *([] if args[0] in {"build", "run", "test", "check", "replay"} else ["workflow"]), *args],
         cwd=root,
         capture_output=True,
         env={**os.environ, "RESEARCH_PROTOCOL": protocol},
     )
     if proc.returncode:
         raise ValueError(
-            f"seatd workflow {args[0]}: " + proc.stderr.decode(errors="replace").strip()[:1000]
+            f"seatd {args[0]}: " + proc.stderr.decode(errors="replace").strip()[:1000]
         )
     return json.loads(proc.stdout)
 
@@ -164,7 +164,7 @@ def spec_file(folder: Path) -> Path:
 
 
 def verify(root: Path, plan: Path, spec: Path, run_cases: bool = False) -> dict:
-    report = cli(root, "check", str(plan), "--spec", str(spec))
+    report = cli(root, "check", str(plan), "--objective", str(spec))
     if not report.get("ok"):
         raise ValueError("workflow did not pass check")
     if not run_cases:
@@ -174,10 +174,10 @@ def verify(root: Path, plan: Path, spec: Path, run_cases: bool = False) -> dict:
         for name, fixture in SAMPLE_CASES.items():
             fixture_path = Path(tmp) / f"{name}.json"
             fixture_path.write_text(json.dumps(fixture))
-            history = cli(root, "test", str(plan), str(fixture_path), "--spec", str(spec))
+            history = cli(root, "test", str(plan), str(fixture_path), "--objective", str(spec))
             trace_path = Path(tmp) / f"{name}-trace.json"
             trace_path.write_text(json.dumps(history))
-            replayed = cli(root, "replay", str(plan), str(trace_path), "--spec", str(spec))
+            replayed = cli(root, "replay", str(plan), str(trace_path), "--objective", str(spec))
             simulations.append(replayed["disposition"])
     return dict(check=report, simulations=simulations)
 
@@ -219,7 +219,7 @@ def build(root: Path, folder: Path, protocol: str, run_cases: bool = False) -> t
     spec = spec_file(folder)
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         path = Path(tmp) / "plan.json"
-        cli(root, "build", SOURCE, "--spec", str(spec), "-o", str(path), protocol=protocol)
+        cli(root, "build", SOURCE, "--objective", str(spec), "-o", str(path), protocol=protocol)
         report = verify(root, path, spec, run_cases=run_cases)
         final = folder / f"{digest(path)}.json"
         if not final.exists():
@@ -414,7 +414,7 @@ def client(root: Path, tool: str, args: dict) -> dict:
                 "prior_confirm": {},
             }
             write_meta(folder, meta)
-            cli(root, "run", str(plan), protocol, "--spec", str(spec), "--id", run_id)
+            cli(root, "run", str(plan), protocol, "--objective", str(spec), "--id", run_id)
             shown = advance_host_steps(root, folder, run_id, cli(root, "show", run_id), meta)
             return summary(run_id, shown, meta)
 
@@ -439,10 +439,10 @@ def client(root: Path, tool: str, args: dict) -> dict:
             with tempfile.TemporaryDirectory(dir=folder) as tmp:
                 fixture_path = Path(tmp) / f"{name}.json"
                 fixture_path.write_text(json.dumps(SAMPLE_CASES[name]))
-                trace = cli(root, "test", str(current), str(fixture_path), "--spec", str(spec))
+                trace = cli(root, "test", str(current), str(fixture_path), "--objective", str(spec))
                 trace_path = Path(tmp) / "trace.json"
                 trace_path.write_text(json.dumps(trace))
-                return cli(root, "replay", str(current), str(trace_path), "--spec", str(spec))
+                return cli(root, "replay", str(current), str(trace_path), "--objective", str(spec))
         check_reader(root, meta["reader"])
         if action == "rollback":
             if len(meta.get("history", [])) < 2:

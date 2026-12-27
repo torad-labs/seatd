@@ -7,7 +7,7 @@ A packing program needs a weight reading before it can check a parcel. It knows 
 In this host-side TypeScript example, `packingEndpoint` and `scaleEndpoint` are already configured managed endpoint declarations. The first supports `pack` and the second supports `weigh`. The child has a single request, no settlement duties and no children.
 
 ```ts
-import type { CheckObjective } from "@seatd/workflow/reactions";
+import type { CheckObjective } from "@seatd/program/reactions";
 
 const weighing: CheckObjective = {
   action: "weigh",

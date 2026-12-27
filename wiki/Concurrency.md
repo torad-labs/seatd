@@ -32,7 +32,7 @@ Both limits are positive safe integers. If admission reports that nine actions a
 Use the authenticated program service. In these commands `ROOT` selects its configured root. The plan and objective must describe a managed endpoint; a local outbox has no endpoint for the scheduler to retire.
 
 ```sh
-seatd workflow --root "$ROOT" batch scan.plan samples.json --spec scan.json --id tiles
+seatd workflow --root "$ROOT" batch scan.plan samples.json --objective scan.json --id tiles
 seatd workflow --root "$ROOT" show tiles
 seatd workflow --root "$ROOT" show tiles --slot second
 seatd workflow --root "$ROOT" replay tiles --slot second

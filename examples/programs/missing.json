@@ -1,0 +1,4 @@
+{
+  "subject": "ZZ-999",
+  "reports": [{ "application": "lookup-1", "outcome": "Missing", "fields": {} }]
+}

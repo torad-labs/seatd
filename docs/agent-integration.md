@@ -1,6 +1,6 @@
 # Agent integration
 
-Choose the boundary by the result you need. Use the interfaces below for direct control, such as starting a shell or sending a prompt. To make a typed result drive another operation, use the [workflow SDK](workflow-sdk.md). To integrate a tool that already speaks a protocol, see [pipe adapters](pipe-adapters-v2.md). A successful message delivery is not an application receipt.
+Choose the boundary by the result you need. Use the interfaces below for direct control, such as starting a shell or sending a prompt. To make a typed result drive another operation, use the [Program SDK](workflow-sdk.md). To integrate a tool that already speaks a protocol, see [pipe adapters](pipe-adapters-v2.md). A successful message delivery is not an application receipt.
 
 seatd is built to be driven by programs: AI coding agents that start and supervise other agents, orchestrators that
 run fleets of seats, and scripts that need a terminal they can read. This guide covers the three ways in, from the
@@ -387,7 +387,7 @@ Supply `seat` and `action` and exactly the fields for that action:
 
 The capability advertises support, not consent. There is no subscription or history on the general event stream.
 The CLI form is `seatd task-signals SEAT enable EPISODE_ID ROLE [PARENT_TASK_ID] [--extended]`.
-Omit `extended` for strict `task-signals-v1` output compatible with qgre-shape v1 and older CLIs. Only
+Omit `extended` for strict `task-signals-v1` output compatible with older clients. Only
 `enable` accepts `extended: true` (`--extended`); `false` and non-booleans are malformed. This choice
 applies to the entire run, not just one reader.
 

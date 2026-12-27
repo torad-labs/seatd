@@ -1,7 +1,7 @@
-# Research loop: one seatd workflow per run
+# Research loop: one program per run
 
 [research.ts](research.ts) is trusted project code. It needs a seatd build with
-`workflow`, its coordinator, the managed pipe launcher and a Codex app-server.
+the program runtime, the managed pipe launcher and a Codex app-server.
 Use the research MCP from a trusted host session. The worker is **not** the
 calling Desktop session. Each turn goes to a managed seat in the named
 checkout; the coordinator owns admission, dispatch, evidence, timeouts and
@@ -30,7 +30,7 @@ cleanup. No watcher process, inbox sender or scheduler is installed here.
    Set `execute:true` to start. Reuse the same label on a lost reply, even
    after completion. The client scopes it to the checkout and trusted caller.
    `status` lists that caller's runs or shows one; `history` includes recent
-   acceptances and evidence. Use the returned full id with `seatd workflow show`
+   acceptances and evidence. Use the returned full id with `seatd inspect`
    for the complete record. `stop` with `execute:true` cancels, not rewinds.
 
 A turn returns `done`, `next_step`, `evidence` and one supervisor `channel`
@@ -44,7 +44,7 @@ subscribing. It never takes a channel signal away from a caller. A missing
 receipt times out into a seatd intervention, **not** a second launch.
 Use the handoff rather than the former engine's manual wait/unwait and handoff
 commands. Three unchanged wakes open a pause; `resume` with `execute:true`
-continues only that decision. The graph also bounds returns and rechecks.
+continues only that decision. The program also bounds returns and rechecks.
 Inspect an exhausted or uncertain run before starting any successor.
 
 ## Authority and rollback
@@ -77,7 +77,7 @@ to the former owner. Never replay an uncertain action to see what happens.
 
 ## Rehearse on an owned worker
 
-Use a temporary build of seatd with its four applets and screen library, and
+Use a temporary build of seatd with its CLI, daemon, pipe launcher and screen library, and
 a disposable archive of the **unmerged** legacy baseline. The baseline is
 only for the Linux comparison; it is not a dependency of a new run.
 

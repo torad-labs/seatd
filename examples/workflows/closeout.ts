@@ -1,17 +1,7 @@
-import { on, program, reduce, spec } from "@seatd/workflow";
-import { cluster } from "@seatd/workflow/cluster";
-import { expr } from "@seatd/workflow/expr";
-import { receiptChecker } from "./checks.ts";
-import { brainstormer, researcher } from "./sessions.ts";
-
-const desk = cluster("closeout-desk", {
-  caps: [researcher, brainstormer, receiptChecker],
-  wires: [
-    { from: "researcher", to: "receipt-checker", port: "measure.done" },
-    { from: "brainstormer", to: "researcher", port: "brainstorm.done" },
-  ],
-  budget: { maxActions: 12, timeoutMs: 21_600_000 },
-});
+import { on, program, reduce, stop, spec } from "@seatd/program";
+import { expr } from "@seatd/program/expr";
+import { receipt } from "./checks.ts";
+import { closeout } from "./sessions.ts";
 
 const receiptGate = spec("receipt-gate", {
   observes: ["program.started", "receipt.checked"],
@@ -41,16 +31,17 @@ const receiptGate = spec("receipt-gate", {
 
 export default program({
   name: "closeout",
-  caps: desk.caps,
-  clusters: [desk.spec],
+  effects: { ...closeout, receipt },
+  limit: 12,
+  timeoutMs: 21_600_000,
   specs: [receiptGate],
   initial: { study: "", channel: "", hasQuestions: false, ideas: "", answers: "" },
   reducers: [
-    reduce({ id: "load-study", when: "program.started" }, { study: "subject" }),
-    reduce({ id: "save-channel", when: "measure.done" }, { channel: "channel" }),
-    reduce({ id: "save-wrapup", when: "wrapup.done" }, { hasQuestions: "hasQuestions" }),
-    reduce({ id: "save-ideas", when: "brainstorm.done" }, { ideas: "ideas" }),
-    reduce({ id: "save-answers", when: "answer.done" }, { answers: "answers" }),
+    reduce("program.started", (_, event) => ({ study: event.subject })),
+    reduce("measure.done", (_, event) => ({ channel: event.channel })),
+    reduce("wrapup.done", (_, event) => ({ hasQuestions: event.hasQuestions })),
+    reduce("brainstorm.done", (_, event) => ({ ideas: event.ideas })),
+    reduce("answer.done", (_, event) => ({ answers: event.answers })),
   ],
   rules: [
     on({ id: "measure", when: "program.started" }, ({ request }) =>
@@ -83,6 +74,6 @@ export default program({
     on({ id: "after-answer", when: "answer.done" }, ({ request }) =>
       request("draft", { ideas: "ideas", answers: "answers" }),
     ),
-    on({ id: "finish", when: "draft.done" }, ({ stop }) => stop("success")),
+    on({ when: "draft.done", stops: ["success"] }, () => stop("success")),
   ],
 });

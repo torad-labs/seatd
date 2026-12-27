@@ -1,129 +1,75 @@
-# Language
+# Write a program
 
-A `ProgramPlan` v2 program answers one question per event: **what should happen next?** A controller can request an effect, emit a synchronous internal event, pause on an awakeable deadline, attach a child program, evaluate guarded `match` branches, open a binary or multi-option policy choice, attach `onExit` cleanup finalizers, or stop with a typed disposition. An independent objective tells the verifier which actions, capabilities, monitors and scopes exist, what they can report, and what counts as proof. The program cannot grant itself success by inventing an event.
-
-Use a **custom program** for named outcomes, typed structured state, pure `expr` computations and branching. Use **fixed checks** when one action returns pass or fail, possibly with several Boolean findings. Both can wait for evidence before starting and require settlement duties before closing.
+Start with an event. Which operation may it request? What can come back? Which result justifies stopping? For a command without decisions, use `seatd run` directly.
 
 ## Source and objective
 
-Suppose a shipment must have a readable label. A reader may report a measurement, ask for another reading, or report that the label is missing. The caller supplies this objective as data:
-
-```json
-{
-  "action": "readLabel",
-  "timeoutMs": 30000,
-  "contract": {
-    "scope": "shipping",
-    "limit": 3,
-    "effects": {
-      "readLabel": {
-        "input": { "parcel": "string", "minimum": "number" },
-        "outcomes": {
-          "label.measured": { "legible": "boolean", "score": "number" },
-          "label.retry": {},
-          "label.missing": {}
-        }
-      }
-    },
-    "proof": "label.measured"
-  }
-}
-```
-
-The program receives a subject such as `"box-17"`. Reducers can copy event fields directly or compute derived state with the pure `expr` AST from `@seatd/workflow/expr`, and controllers can branch on expressions with `match` or on a patched Boolean with `choose`:
+Save this as `read.ts`. The built-in stdio driver sends one JSON line to `cat`. Its exit status selects a declared outcome. The reducer saves the returned text; only the successful outcome permits success.
 
 ```ts
-import { expr } from "@seatd/workflow/expr";
-import { on, program, reduce } from "@seatd/workflow/program";
+import { cap, on, program, reduce, stop } from "@seatd/program";
+
+const reader = cap.program("reader", {
+  cmd: ["cat"],
+  io: "stdio",
+  actions: {
+    read: {
+      input: { code: "string" },
+      outcomes: { Read: { stdout: "string" }, Failed: {} },
+    },
+  },
+});
 
 export default program({
-  name: "labelQuality",
-  initial: { box: "", threshold: 85, readable: false, lastScore: 0, passedThreshold: false },
-  reducers: [
-    reduce({ id: "remember", when: "program.started" }, { box: "subject" }),
-    reduce(
-      { id: "measure", when: "label.measured" },
-      { readable: "legible", lastScore: "score" },
-      {
-        compute: {
-          passedThreshold: expr.and(
-            expr.event("legible"),
-            expr.gte(expr.event("score"), expr.state("threshold")),
-          ),
-        },
-      },
-    ),
-  ],
+  name: "reading",
+  caps: [reader],
+  initial: { last: "" },
+  limit: 1,
+  timeoutMs: 30_000,
   rules: [
-    on({ id: "first", when: "program.started" }, ({ request }) =>
-      request("readLabel", { parcel: "box", minimum: "threshold" }),
+    on({ when: "program.started", requests: [reader.actions.read] }, start =>
+      reader.actions.read({ code: start.subject }),
     ),
-    on({ id: "again", when: "label.retry" }, ({ request }) =>
-      request("readLabel", { parcel: "box", minimum: "threshold" }),
-    ),
-    on({ id: "judge", when: "label.measured" }, ({ match, stop }) =>
-      match([
-        { guard: expr.state("passedThreshold"), intent: stop("success") },
-        { intent: stop("failure") },
-      ]),
-    ),
-    on({ id: "missing", when: "label.missing" }, ({ stop }) =>
-      stop("failure"),
-    ),
+    reduce("Read", (_, result) => ({ last: result.stdout })),
+    on({ when: "Read", stops: ["success"] }, () => stop("success")),
+    on({ when: "Failed", stops: ["failure"] }, () => stop("failure")),
   ],
 });
 ```
 
-The first request has arguments `{ "parcel": "box-17", "minimum": 85 }`. One `label.retry` spends a second request, with the same arguments but a different operation identity. A measurement of `{ "legible": false, "score": 63 }` then ends in failure. The proof event **permits** success; it does not force the program to take it.
+```sh
+seatd check read.ts
+seatd run read.ts P42 --id shelf1
+seatd inspect shelf1
+seatd replay shelf1
+```
+
+For an offline rehearsal, save `{"subject":"P42","reports":[{"application":"r1","outcome":"Read","fields":{"stdout":"sample"}}]}` as `case.json`.
+
+```sh
+seatd build read.ts -o read.plan --map read.map.json
+seatd test read.plan case.json >history.json
+seatd replay read.plan history.json
+```
+
+Build, check and test accept trusted source; use a compiled plan to work with data alone. The compiler lowers the arrows into a version 2 plan. A handler returns a proposal, not a promise or a process. It may read its event and declared state, not the clock, network or filesystem. Keep those operations inside executables.
+
+## Who decides what counts?
+
+For a trusted launch the compiler can derive the objective. An independent caller can instead supply `seatd check read.ts --objective caller.json` and `seatd run read.ts P42 --objective caller.json`. That file pins allowed actions, outcomes, budget, capabilities and proof. A child's declaration does not grant it access to the parent's resources. Retain the original plan and objective for replay.
+
+Use `buildProgram(path, objective?)` from `@seatd/program/compiler` for TypeScript. The data APIs `compileProgram(source, objective?)` and `verifyReactions(plan, objective)` live in `@seatd/program/reactions`. Never dynamically import a handler module to execute a reaction yourself.
 
 ## SDK entry points
 
-Import the core constructors and authoring types from `@seatd/workflow/program`, expression builders from `@seatd/workflow/expr`, capability and scope builders from `@seatd/workflow/capabilities`, and cluster composition from `@seatd/workflow/cluster`. The records and arrays are read-only inputs.
+Import `program`, `on`, `reduce`, `port`, `stop`, `emit`, `cap`, `cluster` and `spec` from `@seatd/program`. Use `port<T>(name, schema)` for typed event data. An action's qualified name joins its capability and operation, for example `reader.read`.
 
-| Expression | Module / Source | Meaning |
-| --- | --- | --- |
-| `program(source: Source)` | `@seatd/workflow/program` | Declare the program, usually the default export. |
-| `spec(contract: Contract)` | `@seatd/workflow/program` | Type a contract literal (not a whole objective). |
-| `spec(name, definition)` | `@seatd/workflow/program` | Declare a stateful `hot`/`cold` `SpecMonitor`. |
-| `reduce({ id, when }, patch, { compute? })` | `@seatd/workflow/program` | Copy event fields into state and optionally evaluate pure `expr` computations. |
-| `on({ id, when }, handler)` | `@seatd/workflow/program` | Build a controller intent for an event. |
-| `expr.*` | `@seatd/workflow/expr` | Pure AST builders (`lit`, `state`, `event`, `var`, `get`, `len`, `add`/`sub`/`mul`, `eq`/`neq`/`gt`/`gte`/`lt`/`lte`, `and`/`or`/`not`, `if`, `concat`, `append`, `includes`, `every`/`some`, `object`, `array`). |
-| `cap.endpoint` / `cap.service` / `cap.stream` | `@seatd/workflow/capabilities` | Declare managed endpoint, concurrent service, or daemon stream capabilities. |
-| `scope.keyed(id, config)` | `@seatd/workflow/capabilities` | Declare a keyed scope (`replace-by-key` or `reject-duplicate`). |
-| `cluster(name, options)` | `@seatd/workflow/cluster` | Compose capabilities, wires, budget, fragments and reverse-dependency drain order. |
+- `reduce(event, (state, data) => patch)` computes the next state before the controller reads it.
+- `on({ when, reads, requests, stops }, (data, ctx) => intent)` declares the state keys and exits a handler can use. Access a declared key as `ctx.state.key`. Return an action, an event or a terminal decision. Declare emitted ports in `emits`.
+- Use `cluster` to combine owned seats, borrowed clients and typed wires under one action and wall-time budget. The [dispatch program](https://github.com/torad-labs/seatd/blob/main/examples/programs/dispatch.ts) passes a printer result to a scanner.
+- An autonomous program needs a bounded way forward. For human input, use an attended program with a named policy and [menu](Observers.md). For a shared provider, see the [service lab](Managed-Lab.md).
 
-### Handler constructors
-
-The `on` handler runs at build time. It receives a `Handles` object of data constructors, not a live state object, event, clock or dispatcher. Every branch is constructed and verified at build time; only the selected intent takes effect at runtime.
-
-| Constructor | Result | Meaning |
-| --- | --- | --- |
-| `request(action, reads, options?)` | `RequestIntent` | Bind action inputs from state keys and optional `payload` expressions, `cap`, and `onExit` finalizers. |
-| `emit(port, options?)` | `EmitIntent` | Emit an internal synchronous event declared in `contract.emits` (acyclic, verified at build time). |
-| `stop(disposition, evidence?)` | `StopIntent` | Close with `"success"`, `"failure"`, `"exhausted"`, or `"graduated"`, plus optional `evidence` expression. |
-| `awakeable(port, { deadlineMs, onExpire, onExit? })` | `AwakeableIntent` | Pause until an external wake arrives on `contract.awakeables[port]` or `deadlineMs` elapses. |
-| `attach(port, reads?, options?)` | `AttachIntent` | Trigger a child program at a declared extension port. |
-| `choose(field, { yes, no })` | `BinaryChoice` | Select one of two `Exit` values using a Boolean field (or delegate it via `policy`). |
-| `chooseMenu(port, { context, options, defaultOption? })` | `MenuChoice` | Open a named multi-option menu for a policy role with explicit visible `context` keys. |
-| `match(branches)` | `MatchIntent` | Evaluate ordered `{ guard?, intent }` branches using pure `expr` predicates. |
-| `onExit(action, { cap?, reads?, payload? })` | `CleanupIntent` | Build a cleanup finalizer passed in `options.onExit` on non-stop exits. |
-
-For library use, pass the source and the separately supplied objective to `@seatd/workflow/reactions`:
-
-```ts
-import type { CheckObjective, ProgramPlan, Source } from "@seatd/workflow/program";
-import { compileProgram, verifyReactions } from "@seatd/workflow/reactions";
-
-function prepare(source: Source, objective: CheckObjective): ProgramPlan {
-  return compileProgram(source, objective);
-}
-
-function admitData(candidate: unknown, objective: CheckObjective): ProgramPlan {
-  return verifyReactions(candidate, objective);
-}
-```
-
-`program` and `spec` preserve their arguments. Compilation checks the declarations and produces a unified `version: 2` `ProgramPlan` (`ReactionPlan` is a type alias for `ProgramPlan`). Verification rebuilds the plan using the caller's objective and compares the serialized result. Keep the original plan intact; editing an index or reordering serialized properties can invalidate it. Do not use an untrusted plan's own objective as the authority for admitting it.
+The following tables describe the data that the compiler produces, not another language to learn.
 
 ## Data types and structured schemas
 
@@ -152,6 +98,7 @@ Dots in field names are literal, not property traversal; use `expr.state("a", "b
 
 | Field | Type | Constraint |
 | --- | --- | --- |
+| `mode` | `autonomous`, `attended` or `service` | Defaults to autonomous. |
 | `action` | `string` | Required. The start rule must request this exact action (or reach it directly). |
 | `timeoutMs` | `number` | Required positive safe integer. The absolute deadline must also be a safe integer. |
 | `contract` | `Contract` | Required by `compileProgram`, absent for `compileReactions`. |
@@ -178,7 +125,7 @@ Declare each state key once in `initial`; its value fixes its type. A binary `ch
 
 ## Coverage and bounds
 
-- `scope` identifies the subscription group. `proof` names an actual effect outcome, never `program.started`. Custom outcomes cannot start with `check.` or duplicate any other outcome, even on a different action.
+- `scope` identifies the subscription group. `proof` names an actual effect outcome, never `program.started`. Custom outcomes cannot start with `check.`. Non-proof outcomes can be shared across actions only with the same schema.
 - Each effect needs at least one outcome. Provide one controller and at most one reducer per event, including start. Controller and reducer IDs share a uniqueness constraint; duty IDs must not collide with them.
 - Each program record (including state, shape, effects, outcomes, patch and reads) has at most 64 keys. Expressions are bounded to depth 32, nested values to depth 8, and arrays to 256 elements.
 - Synchronous `emit` graphs are checked for acyclicity at build time (`EMIT_CYCLE` is rejected).
@@ -190,8 +137,8 @@ Declare each state key once in `initial`; its value fixes its type. A binary `ch
 If the caller needs a check rather than custom events, omit `contract`. Supply plain `Subscription` objects with exactly `id`, `when` and `intent`. Notice the wrapper `{ objective }` in this compiler's third argument.
 
 ```ts
-import type { CheckObjective, Subscription } from "@seatd/workflow/program";
-import { compileReactions } from "@seatd/workflow/reactions";
+import type { CheckObjective, Subscription } from "@seatd/program";
+import { compileReactions } from "@seatd/program/reactions";
 
 const objective: CheckObjective = { action: "inspect", timeoutMs: 30000 };
 const rules: Subscription[] = [

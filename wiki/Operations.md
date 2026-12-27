@@ -1,84 +1,26 @@
-# Operations and recovery
+# Operate a program
 
-## Identify the writer
+One daemon supervises seats and owns program runs under its root. Use `seatd doctor` to confirm which daemon and identity you are using. Use `seatd ps` for the inventory and `seatd inspect ID` for an explanation. A terminal process can stay alive after a single request finishes; a run can be waiting with no process at all.
 
-Run `seatd workflow --help`. This identifies the client, not the running service. Use a matching package set. Never select a production root just to see what happens.
+## Read one wait
 
-| Task | Selection | What runs automatically |
-| --- | --- | --- |
-| Author, verify, simulate, replay files | Plan operations with `--spec FILE` | Build evaluates source. Other file commands consume data. No worker starts. |
-| Offline, one writer | `--program-root DIR` | The first local run creates a missing private store. Each call holds the lease while it works. No process drives deadlines between calls. |
-| Served, caller handles effects | `--root DIR` or service discovery if omitted | The coordinator resumes pending reductions and schedules deadlines. The caller still handles a new dispatch. |
-| Served, endpoint handles effects | Same service, objective pins an endpoint | The host arranges launch, checks registration, routes actions, collects evidence and retires the assignment. Supply the adapter and worker. |
+Suppose the printer has finished but shipment7 has not. Start with the current obligation, not the entire log.
 
-With a daemon on a **fresh private** root, start `seatd workflows --root "$root"` from the owner's login. Use `seatd workflow inventory --root "$root"` in another shell. A program inventory reports `plans`, `archived` and `blockers`. If it fails, check credentials, socket and logs before inferring mode. The service checks current credentials on `workflows.sock`. A role name does not create a credential. Never put tokens in a plan.
+| Question | What to follow |
+| --- | --- |
+| What is waiting? | The scope, rule and outstanding request |
+| Which fact is needed? | Scanner outcome for this label version, not an earlier scan |
+| Who owns it? | The endpoint, client ticket or person holding this decision |
+| Can it repeat? | The original operation and the owner's replay or reconciliation guarantees |
+| What evidence is missing? | Application receipt, independent verdict or cleanup confirmation |
 
-When `workflows.sqlite` does not exist yet, `seatd workflows` initializes a fenced Program v2 store automatically. A drained pre-cutover database is fenced and accepted in place; an un-drained database with active legacy runs fails closed until drained or copied with `drain-copy` (`archive` and `inventory` stay available for inspection). Never combine the two root flags or run an offline writer beside the service.
+Use `seatd replay shipment7` to reconstruct decisions. A stale version, duplicate receipt or lost reply is not a new business request. Look up the original operation in the owner's records. Never issue a fresh write to discover whether the first write happened.
 
-## Read the plan version
+## Choose the right intervention
 
-Every built program uses the single unified `version: 2` `ProgramPlan` schema. Capabilities (`caps` / `cluster`), `specs` (`hot`/`cold` monitors), `scope.keyed`, `onExit` finalizers, `awakeable` callbacks, `chooseMenu` policies, `forbid`/`intercept` routes, child `attach` ports, and OS confinement (`isolate`) all compose freely inside one `version: 2` plan. Rebuild with the independent objective rather than editing the JSON by hand.
+- For a terminal, use `seatd attach NAME`. A pipe has no terminal screen.
+- For a decision, use `seatd choose ID` and submit only a current selection. For a reader, use [events and acknowledgements](Observers.md).
+- To end owned work, use `seatd stop ID`. Check retirement separately. Do not kill a provider used by other clients.
+- If a root is busy, identify its owner. Never delete a lock or start another writer. Preserve active work with its original runtime before changing versions. Rehearse upgrades on a new private root.
 
-## Command desk
-
-These forms follow `seatd workflow`. Uppercase words are placeholders, brackets optional groups. Supply JSON as files.
-
-```text
-build SOURCE --spec OBJECTIVE -o PLAN [--modules MODULES] [--map MAP]
-check PLAN --spec OBJECTIVE
-test PLAN CASE --spec OBJECTIVE
-replay PLAN HISTORY --spec OBJECTIVE
-```
-
-Keep test output intact for file replay. For a recorded run, select one writer and use:
-
-```text
-run PLAN SUBJECT --id ID --spec OBJECTIVE
-list
-show ID
-replay ID
-answer ID RECEIPT
-recover ID [RECEIPT]
-observe ID FACT
-cancel ID
-inventory
-archive ID
-```
-
-Use `init` with `--program-root` to create a missing store explicitly. Managed endpoints handle their own reports. `observe` supplies operational evidence, not a reader annotation. `cancel` withdraws intent; it cannot undo an external write. Inspect retirement separately.
-
-## Resolve a lost reply
-
-1. Read `show ID` on the original root. Inspect history, current `cut` (reduced state), outstanding operation, binding and proofs. Compare `replay ID`. Replay computes a decision; it cannot prove a worker told the truth.
-2. If admission was interrupted, reconcile the same ID with the original inputs. Only a fresh `dispatch` authorizes action. A historical request is not a new command.
-3. For an existing local claim, query the destination ledger by run and operation. Match payload and original request. With corroboration submit `recover ID RECEIPT`. Never invent an application ID from a transport acknowledgement.
-4. Without corroboration use `recover ID` for a claimed local effect to record uncertainty. Distinguish an unsent expired request from work that might already have happened. Investigate before authorizing any replacement.
-5. For managed work keep the daemon and original store together. Recover by lookup, not duplicate launch. Inspect settlement and quarantined capacity.
-
-## Symptoms and remedies
-
-| Symptom | Inspect | Next action |
-| --- | --- | --- |
-| Plan rejected | Objective, action names, outcome shapes, version | Rebuild with the caller's spec. Give each outcome one producer and one controller. |
-| No dispatch | Earlier claim, evidence dependencies, deadline, policy menu | Supply missing inputs or reconcile the prior claim. |
-| Accepted action, no proof | Adapter facts and correlation | Emit a protocol application fact with the original request and typed result. Keep diagnostics off stdout. |
-| Busy root or missing socket | Writer, selected root and user | Use the served client for a running host. Never remove locks or databases to force progress. |
-| Launch fails | Absolute cwd, argv, scope support, catalog revision, OS confinement preflight | Check launcher stderr, expected registration, and `bwrap` (Linux) / `sandbox-exec` (macOS) availability when using `isolate`. |
-| Queue stalls despite closure | Retirement, attempt leases and quarantine | Recover cleanup and lease reset first. A closed decision is not a free slot. |
-| Delta gap | Reader revision, cursor and retention | Rebuild from authorized data. Missing evidence is not a negative result. |
-
-## Rehearse a graph drain
-
-Keep existing graph runs with their original writer. Set `snapshot` to a consistent disposable copy of a stopped graph store, never the live directory. Use an empty private destination. Do not initialize it first.
-
-```sh
-dest=$(mktemp -d)
-seatd workflow drain-copy "$snapshot" --program-root "$dest"
-seatd workflow inventory --program-root "$dest"
-```
-
-Read historical records with `archive ID --program-root "$dest"`. Resolve blockers on the original graph system, then take a new snapshot and use another empty destination. No pending run is silently converted. An empty blocker list does not switch services. Keep rehearsal roots separate from live services.
-
----
-
-[Portability](Portability.md) · [Overview](Programming.md)
+Build, check, fixture simulation and replay from files need no daemon. A run ID, unlike a history file, belongs to the daemon that admitted it. See [the command reference](CLI-Cheat-Sheet.md).
