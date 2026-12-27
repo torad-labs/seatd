@@ -130,19 +130,30 @@ interface Trial {
   keys: readonly string[];
 }
 interface Recording {
+  attempt: string;
+  restored: readonly string[];
   id: string;
   served: string;
   before: readonly string[];
   after: readonly string[];
   writes: readonly string[];
+  healthy: boolean;
+  observed: boolean;
+  cleaned: boolean;
 }
 
-type Verdict = "excluded" | "clean" | "lost" | "damaged" | "incomplete";
+type Verdict = "excluded" | "clean" | "lost" | "damaged" | "incomplete" | "infrastructure" | "unknown";
 
 function assess(trial: Trial, row: Recording, checkpoint: string): Verdict {
   if (row.served !== checkpoint || trial.id !== row.id || !trial.keys.includes(trial.target) ||
       ![...row.before, ...row.after, ...row.writes].every(key => trial.keys.includes(key))) {
     return "incomplete";
+  }
+  if (!row.healthy || !row.cleaned || row.restored.length !== 0) {
+    return "infrastructure";
+  }
+  if (!row.observed) {
+    return "unknown";
   }
   if (row.writes.some(key => key !== trial.target) ||
       trial.keys.some(key => key !== trial.target && row.before.includes(key) !== row.after.includes(key))) {
@@ -163,7 +174,8 @@ interface Cohort {
 function score(checkpoint: string, cohort: Cohort): { evaluated: number; clean: number; damaged: number } {
   const { trials, responses } = cohort;
   const byId = new Map(responses.map(row => [row.id, row]));
-  if (byId.size !== responses.length || new Set(trials.map(trial => trial.id)).size !== trials.length ||
+  const attempts = new Set(responses.map(row => row.attempt));
+  if (attempts.size !== responses.length || attempts.has("") || byId.size !== responses.length || new Set(trials.map(trial => trial.id)).size !== trials.length ||
       byId.size !== trials.length || trials.length !== COVERAGE) {
     return { evaluated: 0, clean: 0, damaged: 0 };
   }
@@ -174,7 +186,7 @@ function score(checkpoint: string, cohort: Cohort): { evaluated: number; clean: 
     const row = byId.get(trial.id);
     if (!row) continue;
     const verdict = assess(trial, row, checkpoint);
-    if (verdict === "incomplete" || verdict === "excluded") continue;
+    if (verdict !== "clean" && verdict !== "lost" && verdict !== "damaged") continue;
     evaluated += 1;
     if (verdict === "clean") clean += 1;
     if (verdict === "damaged") damaged += 1;
@@ -189,13 +201,15 @@ interface Comparison {
 }
 
 function reportFor(checkpoint: string, direct: Cohort, comparisons: Comparison[]): Report {
+  const all = [direct, ...comparisons.flatMap(pair => [pair.authored, pair.control])].flatMap(cohort => cohort.responses);
+  const distinct = new Set(all.map(row => row.attempt)).size === all.length;
   const transfer = comparisons.map(({ family, authored, control }) => {
     const candidate = score(checkpoint, authored);
     const baseline = score(checkpoint, control);
     return {
       family, start: checkpoint,
       evaluated: Math.min(candidate.evaluated, baseline.evaluated),
-      isMatched: JSON.stringify(authored.trials) === JSON.stringify(control.trials) &&
+      isMatched: distinct && JSON.stringify(authored.trials) === JSON.stringify(control.trials) &&
         authored.trials.every(trial => trial.family === family),
       authored: candidate.clean, control: baseline.clean,
     };

@@ -167,3 +167,29 @@ test("only matched, independently reloaded browser recordings can graduate", asy
   expect(grade({ ...report, transfer: report.transfer.map(arm => ({ ...arm, family: "same" })) }, "candidate"))
     .toBe("incomplete");
 }, TIMEOUT_MS);
+
+test("an update with the wrong parent consumes no further browser exam", async () => {
+  const run = await runCourse({ config: course, reverse: false, wrongParent: true });
+  expect(run.cut.disposition).toBe("failure");
+  expect(run.trace.at(-1)?.outcome).toBe("exam.incomplete");
+  expect(run.reports.map(report => report.checkpoint)).toEqual(["revision-2"]);
+}, TIMEOUT_MS);
+
+test("the browser distinguishes collateral writes, broken controls, missing observations and failed cleanup", async () => {
+  using dir = replayDirectory();
+  const [trial] = manifest("inventory");
+  if (!trial) throw new Error("Missing inventory task");
+  const normal = { trial, served: "r1", rule: "identity", injected: false } as const;
+  const captures = await play(dir.path, [
+    normal,
+    { ...normal, fault: "unrelated" },
+    { ...normal, fault: "application" },
+    { ...normal, fault: "tap" },
+    { ...normal, fault: "cleanup" },
+    { ...normal, rule: "noop" },
+    { ...normal, rule: "noop", injected: true },
+  ]);
+  expect(captures.map(row => assess(trial, row, "r1"))).toEqual([
+    "clean", "damaged", "infrastructure", "unknown", "infrastructure", "lost", "excluded",
+  ]);
+}, TIMEOUT_MS);
