@@ -136,7 +136,10 @@ async function retireLeasedEndpoint(
   let retireFailure: unknown;
   if (lease !== undefined) {
     try {
-      await releaseExclusiveLease(ctx.root, lease, { shouldReset: false, isClean, limit: leaseLimit });
+      const status = await releaseExclusiveLease(ctx.root, lease, { shouldReset: false, isClean, limit: leaseLimit });
+      if (isClean && status === "quarantined") {
+        throw new Error(`Lease for ${cap.id} remains quarantined`);
+      }
     } catch (error) {
       retireFailure = error;
     }
@@ -148,7 +151,10 @@ async function retireLeasedEndpoint(
   }
   if (lease !== undefined && isClean && retireFailure === undefined) {
     try {
-      await releaseExclusiveLease(ctx.root, lease, { shouldReset: true, isClean: true, limit: leaseLimit });
+      const status = await releaseExclusiveLease(ctx.root, lease, { shouldReset: true, isClean: true, limit: leaseLimit });
+      if (isClean && status === "quarantined") {
+        throw new Error(`Lease for ${cap.id} remains quarantined`);
+      }
     } catch (error) {
       retireFailure = error;
     }
@@ -266,4 +272,4 @@ function fenceSupersededEpoch(
   return { epoch: nextEpoch, capLives: updatedLives };
 }
 
-export { drainClusterFinalizers, fenceSupersededEpoch, pollClusterStreams, retireClusterCapabilities };
+export { cleanupBudgetFor, drainClusterFinalizers, fenceSupersededEpoch, pollClusterStreams, retireClusterCapabilities };

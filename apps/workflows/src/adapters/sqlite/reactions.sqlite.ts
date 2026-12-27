@@ -9,6 +9,7 @@ import {
   type History,
   initial,
   type Receipt,
+  verifyLateReceipt,
 } from "../../run/reactions.policy.ts";
 import type { AwakeableRecord, FinalizerRecord } from "../../run/reactions.types.ts";
 import { Broker } from "./broker.sqlite.ts";
@@ -85,6 +86,10 @@ class ReactionStore {
     }).immediate();
   }
 
+  admission(run: string): Admission {
+    return JSON.parse(this.current(run).admission);
+  }
+
   private accepted(run: string, incoming: Receipt): boolean {
     const prior = this.db
       .query<{ proof: string }, [string, string]>(
@@ -116,11 +121,27 @@ class ReactionStore {
     if (input.kind === "observe" && duplicate(before.frontier, input.fact)) {
       return before;
     }
+    const admission: Admission = JSON.parse(row.admission);
+    if (before.phase === "closed" && input.kind === "receipt") {
+      const sent = this.db.query<{ seq: number }, [string, string]>(
+        `SELECT seq FROM reaction_entries WHERE run=? AND json_extract(entry,'$.input.kind')='dispatch'
+         AND json_extract(entry,'$.cut.request.operation')=?`,
+      ).get(run, input.receipt.request.operation);
+      if (!sent) {
+        throw new Error("Late receipt has no matching dispatch");
+      }
+      input = { kind: "lateReceipt", receipt: input.receipt, dispatch: sent.seq };
+    }
+    if (input.kind === "lateReceipt") {
+      const dispatch = this.db.query<{ entry: string }, [string, number]>(
+        "SELECT entry FROM reaction_entries WHERE run=? AND seq=?",
+      ).get(run, input.dispatch);
+      verifyLateReceipt(admission, dispatch ? JSON.parse(dispatch.entry) : undefined, input.receipt);
+    }
     if ((input.kind === "receipt" || input.kind === "lateReceipt") && this.accepted(run, input.receipt)) {
       return before;
     }
     const { db } = this;
-    const admission: Admission = JSON.parse(row.admission);
     return db
       .transaction(() => {
         const step = { seq: revision + 1, at, input: this.reconcile(input, admission, before) };

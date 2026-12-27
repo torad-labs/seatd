@@ -132,6 +132,7 @@ interface CommitOptions {
   at: number;
 }
 interface Journal {
+  admission(run: string): Admission;
   read(run: string): { revision: number; cut: Cut };
   commit(run: string, revision: number, options: CommitOptions): Cut | undefined;
 }
@@ -242,6 +243,14 @@ interface History {
   readonly entries: readonly Entry[];
 }
 
+function verifyLateReceipt(admission: Admission, prior: Entry | undefined, receipt: Receipt): void {
+  if (!prior || prior.input.kind !== "dispatch" || !matchesReceipt(prior.cut.request, receipt)) {
+    throw new Error("Late receipt has no matching dispatch");
+  }
+  verifyOutcome(admission, prior.cut, receipt);
+  validateFindings(admission, prior.cut, receipt);
+}
+
 /** Data only. Never accept a dispatcher, database connection or executable plan. */
 function replay(history: History): Cut {
   const { admission, started, entries } = history;
@@ -249,15 +258,10 @@ function replay(history: History): Cut {
   for (const [index, entry] of entries.entries()) {
     if (entry.input.kind === "lateReceipt") {
       const prior = entries[entry.input.dispatch - 1];
-      if (
-        !prior ||
-        prior.seq >= entry.seq ||
-        prior.input.kind !== "dispatch" ||
-        !matchesReceipt(prior.cut.request, entry.input.receipt)
-      ) {
+      if (entry.input.dispatch >= entry.seq) {
         throw new Error("Late receipt has no matching dispatch");
       }
-      verifyOutcome(admission, prior.cut, entry.input.receipt);
+      verifyLateReceipt(admission, prior, entry.input.receipt);
     }
     let reducer = admission;
     if (index < (history.legacyThrough ?? 0)) {
@@ -277,4 +281,4 @@ function replay(history: History): Cut {
 
 export type { Admission, Binding, Cut, Entry, Receipt, Request } from "./reactions.types.ts";
 export type { CommitOptions, History, Journal };
-export { advance, initial, replay };
+export { advance, initial, replay, verifyLateReceipt };

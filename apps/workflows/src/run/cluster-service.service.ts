@@ -224,7 +224,8 @@ async function acquireLeaseIfExclusive(
   const idle = row.plan.objective.mode === "service" || row.plan.objective.mode === "attended";
   let ttlMs = LEASE_RENEW_INTERVAL_MS * IDLE_LEASE_INTERVALS;
   if (!idle) {
-    ttlMs = Math.max(MIN_LEASE_TTL_MS, options.deadline - Date.now());
+    // The business deadline stops new work, not the already-reserved cleanup.
+    ttlMs = Math.max(MIN_LEASE_TTL_MS, options.deadline - Date.now() + options.cap.endpoint.cleanupMs);
   }
   if (existing !== undefined) {
     await verifyAndRenewLease(ctx.root, existing, {

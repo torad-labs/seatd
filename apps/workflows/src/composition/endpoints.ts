@@ -1,6 +1,7 @@
 import { Endpoints, type Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import { cleanupBudgetFor } from "../run/cluster-lifecycle.service.ts";
 import { recoverLeases } from "../run/lease-recovery.adapter.ts";
 import { replay } from "../run/reactions.policy.ts";
 import { ServicePool } from "../run/service-pool.service.ts";
@@ -23,6 +24,7 @@ import type { Command } from "./programs.ts";
 import { resetWorkspace } from "./workspace-reset.ts";
 
 interface Context extends SettlementContext {
+  recovering: Set<string>;
   wake(id: string): void;
   continuation: Promise<ContinueRun>;
   openings: Map<string, PromiseWithResolvers<void>>;
@@ -132,10 +134,18 @@ async function processLifetime(
     },
   };
   try {
-    if (row.fault !== undefined || (row.live && ctx.journal.read(id).cut.phase === "closed")) {
-      // The finally block owns retirement even after a restart.
+    const restoring = ctx.recovering.delete(id);
+    const cut = row.live && ctx.journal.read(id).cut;
+    if (row.fault !== undefined || cut?.phase === "closed") {
+      if (restoring && row.leaseBindings && !row.cancelled && row.fault === undefined &&
+          cut?.cleanup === "pending" && cut.finalizers?.some((entry) => entry.status === "draining")) {
+        const limit = { signal, deadline: Date.now() + cleanupBudgetFor(row) };
+        const recovered = await recoverLeases(row, { root: ctx.root, limit });
+        signal.throwIfAborted();
+        ctx.rows.save({ ...currentRow(ctx, id), leaseBindings: recovered.leaseBindings ?? {} });
+      }
     } else if (isMultiCap(row)) {
-      await resumeCluster(ctx, row, { isBackground, signal, deadline });
+      await resumeCluster(ctx, row, { isBackground: isBackground || restoring, signal, deadline });
     } else if (plan.endpoint) {
       await driveSingle(singleCtx, { run: id, key, endpoint: plan.endpoint, deadline }, { row, signal });
     } else {
@@ -245,7 +255,9 @@ function endpoints(store: WorkflowStore, root: string, host: Host): Controller {
   host.signal.throwIfAborted();
   const rows = new Endpoints(store);
   const binding = Promise.withResolvers<ContinueRun>();
+  const pending = rows.pending();
   const ctx: Context = {
+    recovering: new Set(pending.map((row) => row.run)),
     wake: (id: string) => wake(ctx, id),
     continuation: binding.promise,
     openings: new Map(),
@@ -270,7 +282,7 @@ function endpoints(store: WorkflowStore, root: string, host: Host): Controller {
     ctx.renewals.clear();
   });
   const restoring = new Map<string, Promise<unknown>>();
-  for (const row of ctx.rows.pending()) {
+  for (const row of pending) {
     wake(ctx, row.run);
     const starting = ctx.active.get(row.run);
     if (starting && row.leaseBindings && row.live && isRecoverablePause(ctx, row.run)) {

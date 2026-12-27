@@ -237,3 +237,31 @@ test("a correction between grading and retirement defeats the pending success", 
     frontier: { revised: [second] },
   });
 });
+
+test("a publication result after invalidation is retained only against its own dispatch", () => {
+  using dir = replayDirectory();
+  const path = dir.path + "/late-publication.sqlite";
+  const change = changes[1];
+  {
+    using store = new WorkflowStore(path);
+    const journal = begin(store);
+    step(journal, { kind: "reduce" });
+    step(journal, { kind: "dispatch", binding });
+    accept(journal);
+    step(journal, { kind: "reduce" });
+    step(journal, { kind: "dispatch", binding });
+    const { revision: dispatch, cut: { request } } = journal.read(run);
+    if (!request || request.action !== "publish") throw new Error("Publication was not sent");
+    observe(journal, replace(change));
+    const closed = journal.read(run);
+    const receipt = { request, application: "external-publication", outcome: "check.passed" };
+    expect(() => step(journal, { kind: "lateReceipt", dispatch: dispatch - 1, receipt })).toThrow("matching dispatch");
+    step(journal, { kind: "receipt", receipt });
+    step(journal, { kind: "receipt", receipt });
+    expect(journal.read(run)).toEqual({ revision: closed.revision + 1, cut: closed.cut });
+    expect(journal.history(run).entries.at(-1)?.input).toEqual({ kind: "lateReceipt", dispatch, receipt });
+    expect(() => step(journal, { kind: "receipt", receipt: { ...receipt, application: "other" } })).toThrow("Conflicting");
+  }
+  using reopened = new WorkflowStore(path);
+  expect(replay(reactions(reopened).history(run))).toMatchObject({ disposition: "invalidated", invalidated: "withdrawn" });
+});

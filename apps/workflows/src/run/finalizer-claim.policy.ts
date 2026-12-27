@@ -110,4 +110,4 @@ function advanceFinalizer(admission: Admission, before: Cut, input: FinalizerInp
   return { ...before, finalizers };
 }
 
-export { advanceFinalizer, finalizerAction, isAcceptedOutcome };
+export { advanceFinalizer, claim, finalizerAction, isAcceptedOutcome };
