@@ -1,7 +1,7 @@
 import ts from "typescript";
 import type { ConstructorScope } from "./constructor-scope.adapter.ts";
 import { actionBuilder, sdkName } from "./constructor-sdk.adapter.ts";
-import { fail, unwrap } from "./lower-expression.adapter.ts";
+import { fail, properties, unwrap } from "./lower-expression.adapter.ts";
 
 function factoryName(fn: ts.SignatureDeclaration): ts.Identifier | undefined {
   if (ts.isFunctionDeclaration(fn)) {
@@ -65,6 +65,47 @@ function access(node: ts.Node): ts.Node {
   }
 }
 
+// Climb patterns only when deciding whether a reference is an assignment
+// target. A literal containing the same reference is not itself an alias.
+function assignmentTarget(node: ts.Node): ts.Node {
+  const { parent } = node;
+  if (
+    ts.isObjectLiteralExpression(parent) ||
+    ts.isArrayLiteralExpression(parent) ||
+    ts.isShorthandPropertyAssignment(parent) ||
+    ts.isSpreadAssignment(parent) ||
+    ts.isSpreadElement(parent) ||
+    (ts.isPropertyAssignment(parent) && parent.initializer === node)
+  ) {
+    return assignmentTarget(parent);
+  }
+  return node;
+}
+
+const reflectionWrites = new Set([
+  "Reflect.set",
+  "Reflect.deleteProperty",
+  "Reflect.defineProperty",
+  "Reflect.setPrototypeOf",
+]);
+function reflectiveWrite(value: ts.Node, scope: ConstructorScope): boolean {
+  const call = value.parent;
+  if (!ts.isCallExpression(call) || call.arguments[0] !== value) {
+    return false;
+  }
+  let target = call.expression;
+  const seen = new Set<ts.Node>();
+  while (ts.isIdentifier(target) && !seen.has(target)) {
+    seen.add(target);
+    const declaration = scope.declaration(target);
+    if (!(declaration && ts.isVariableDeclaration(declaration) && declaration.initializer)) {
+      break;
+    }
+    target = unwrap(declaration.initializer);
+  }
+  return reflectionWrites.has(target.getText());
+}
+
 function writes(node: ts.Node): boolean {
   const { parent } = node;
   if (ts.isBinaryExpression(parent)) {
@@ -115,6 +156,62 @@ function builtBy(
   );
 }
 
+function projected(root: ts.Expression, path: readonly string[]): ts.Expression | undefined {
+  const [key] = path;
+  if (key === undefined) {
+    return root;
+  }
+  if (ts.isObjectLiteralExpression(root)) {
+    return properties(root).get(key);
+  }
+  if (ts.isArrayLiteralExpression(root)) {
+    return root.elements[Number(key)];
+  }
+}
+
+/** Resolve projections only from literal data, never a declared TypeScript type. */
+function origin(
+  input: ts.Expression,
+  scope: ConstructorScope,
+  kind: Receiver,
+  state: { seen: ReadonlySet<ts.Node>; path: readonly string[] },
+): boolean {
+  const root = unwrap(input);
+  const { seen, path } = state;
+  if (ts.isPropertyAccessExpression(root)) {
+    return origin(root.expression, scope, kind, { seen, path: [root.name.text, ...path] });
+  }
+  if (
+    ts.isElementAccessExpression(root) &&
+    (ts.isStringLiteralLike(root.argumentExpression) || ts.isNumericLiteral(root.argumentExpression))
+  ) {
+    return origin(root.expression, scope, kind, { seen, path: [root.argumentExpression.text, ...path] });
+  }
+  if (!ts.isIdentifier(root)) {
+    const member = projected(root, path);
+    if (!member) {
+      return false;
+    }
+    if (member === root) {
+      return ts.isCallExpression(root) && builtBy(root, scope, kind, seen);
+    }
+    return origin(member, scope, kind, { seen, path: path.slice(1) });
+  }
+  const owner = scope.declaration(root);
+  if (!owner || seen.has(owner)) {
+    return false;
+  }
+  const next = { seen: new Set(seen).add(owner), path };
+  if (ts.isParameter(owner)) {
+    return factoryArguments(owner, scope.references).every((value) => origin(value, scope, kind, next));
+  }
+  return (
+    ts.isVariableDeclaration(owner) &&
+    owner.initializer !== undefined &&
+    origin(owner.initializer, scope, kind, next)
+  );
+}
+
 /** Every possible factory input must have the same SDK provenance. */
 function receiver(
   input: ts.Expression,
@@ -122,26 +219,7 @@ function receiver(
   kind: Receiver,
   seen: ReadonlySet<ts.Node> = new Set(),
 ): boolean {
-  const root = unwrap(input);
-  if (ts.isCallExpression(root)) {
-    return builtBy(root, scope, kind, seen);
-  }
-  if (!ts.isIdentifier(root)) {
-    return false;
-  }
-  const owner = scope.declaration(root);
-  if (!owner || seen.has(owner)) {
-    return false;
-  }
-  const visited = new Set(seen).add(owner);
-  if (ts.isParameter(owner)) {
-    return factoryArguments(owner, scope.references).every((value) => receiver(value, scope, kind, visited));
-  }
-  return (
-    ts.isVariableDeclaration(owner) &&
-    owner.initializer !== undefined &&
-    receiver(owner.initializer, scope, kind, visited)
-  );
+  return origin(input, scope, kind, { seen, path: [] });
 }
 
 function actionReceiver(value: ts.Node): ts.Expression | undefined {
@@ -169,7 +247,7 @@ function actionReceiver(value: ts.Node): ts.Expression | undefined {
 function immutable(name: ts.Identifier, scope: ConstructorScope): void {
   for (const use of scope.references(name)) {
     const value = access(use);
-    if (writes(value)) {
+    if (writes(assignmentTarget(value)) || reflectiveWrite(value, scope)) {
       fail(use, "impure constructor capture: mutated value");
     }
     const root = actionReceiver(value);

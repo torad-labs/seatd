@@ -206,3 +206,32 @@ test("an imported nested capture is protected before its declaring module runs",
     await expect(buildSource(`${dir}/entry.ts`)).rejects.toThrow("impure");
   });
 });
+
+test("destructuring cannot rebind a captured parameter and reflective writes cannot fail silently", async () => {
+  for (const assignment of ["[flag] = [Date.now()];", "({value:flag} = {value:Date.now()});"]) {
+    await expect(
+      build(`function finish(flag){${assignment}
+      return on({id:"finish",when:"Ready"},({stop})=>stop(flag?"success":"failure"));
+    } export default finish(false);`),
+    ).rejects.toThrow("impure");
+  }
+  await expect(
+    build(`const box={win:true};
+    Reflect.set(box,"win",false);
+    export default on({id:"finish",when:"Ready"},({stop})=>stop(box.win?"success":"failure"));`),
+  ).rejects.toThrow("impure");
+});
+
+test("a client projected from a literal retains its SDK identity", async () => {
+  const result = await build(
+    service +
+      `
+    const clients={desk:cache.client("desk",{use:["get","set"]})};
+    const desk=clients.desk;
+    export default [
+      on({id:"begin",when:"program.started"},({request})=>request(desk.actions.get.key,{})),
+      on({when:"Found",requests:[desk.actions.set]},()=>desk.actions.set({}))
+    ];`,
+  );
+  expect(result).toMatchObject([{ intent: { action: "desk.get" } }, { intent: { action: "desk.set" } }]);
+});
