@@ -218,6 +218,14 @@ function evaluateProfile(
     return undefined;
   }
   const redacted = { rule: rule.id, operation: "", subject: "", version: 0, units: rule.units };
+  if (delta.source === "reaction" && delta.restriction) {
+    // A permission failure carries no trainable identity, even if a malformed
+    // upstream delta also contained private fields.
+    if (delta.fields.event !== undefined && delta.fields.event !== profile.on) {
+      return undefined;
+    }
+    return { address: redacted, records: [exclusion(delta.restriction)] };
+  }
   if (!matches(profile, delta)) {
     return undefined;
   }

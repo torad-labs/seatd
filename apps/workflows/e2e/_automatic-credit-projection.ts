@@ -6,6 +6,7 @@ import { MemorySignalStore } from "@seatd/signals/memory";
 import { SignalSubscriber } from "@seatd/signals/subscriber";
 import type {
   AllocationPage,
+  SignalStore,
   SignalSubscription,
   TapAckRequest,
   TapDeltaPage,
@@ -48,7 +49,7 @@ async function chooseAsEditor(daemon: PlainDaemon, id: string, option: string): 
   return await daemon.host.programs.recover({ id }, { timeoutMs: 60_000 });
 }
 
-function readerFor(host: SeatdClient): SignalSubscriber {
+function readerFor(host: SeatdClient, store: SignalStore = new MemorySignalStore()): SignalSubscriber {
   const source: TapDeltaSource = {
     async deltas({ run: id, subscriber, revision, after, limit }: TapDeltaRequest): Promise<TapDeltaPage> {
       const page = await host.programs.call("deltas", { id, subscriber, revision, after, limit });
@@ -59,15 +60,16 @@ function readerFor(host: SeatdClient): SignalSubscriber {
       return JSON.parse(JSON.stringify(ack));
     },
   };
-  return new SignalSubscriber(source, new MemorySignalStore(), { pageLimit: 2 });
+  return new SignalSubscriber(source, store, { pageLimit: 2 });
 }
 
 async function project(
   host: SeatdClient,
   history: History,
+  store: SignalStore,
 ): Promise<{ page: AllocationPage; repeated: AllocationPage; reader: SignalSubscriber; subscription: SignalSubscription }> {
   const { run: id } = address;
-  const reader = readerFor(host);
+  const reader = readerFor(host, store);
   const [subscription] = await reader.follow(id, history.admission.plan);
   if (!subscription) {
     throw new Error("Missing binding subscription");
@@ -138,7 +140,7 @@ async function stripped(home: string, history: History): Promise<void> {
     throw new Error("Expected a self-contained replay module");
   }
   const file = home + "/replay.mjs";
-  await Bun.write(file, entry);
+  await Bun.write(file, entry, { createPath: true });
   const processRun = Bun.spawn([process.execPath, "--no-install", file], {
     cwd: home, env: {}, stdin: Response.json(history), stdout: "pipe", stderr: "pipe",
   });

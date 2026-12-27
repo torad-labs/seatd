@@ -100,3 +100,19 @@ revision never creates a new scheduled use. Only a `dispatch` response from
 `claim` authorizes that operation. A lost confirmation requires `reconcile`
 against the trainer's durable operation lookup, not another update. Record
 a matching trainer receipt with `confirm`. No store method starts a trainer.
+
+### Publication and correction
+
+`store.exports.publish` checks the current grant against a still-active
+allocation. An outcome-only delivery references that allocation and carries
+no tokens. A demonstration instead requires a positive result and an exact
+native token span; an on-policy request additionally needs aligned sampled
+IDs and current behavior log probabilities. Missing evidence is not inferred
+from terminal output. A revoked grant or a delivery gap blocks publication.
+
+A receiver deduplicates by delivery ID. After the receiver commits, record
+its receipt with `acknowledge`. An interrupted delivery keeps its original ID.
+Read `withdrawals(consumer)` for corrections and record each removal with
+`acknowledgeWithdrawal`. This outbox never rolls back a trainer update.
+`offline` can reinterpret an acknowledged label with a different versioned
+mapping; its result is neither an allocation nor a new consumption right.

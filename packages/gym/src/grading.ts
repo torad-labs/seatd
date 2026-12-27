@@ -22,7 +22,7 @@ function project(shape: Shape): Record<string, Expr> {
   return Object.fromEntries(Object.keys(shape).map((field) => [field, expr.event(field)]));
 }
 
-const usable = expr.and(
+const settled = expr.and(
   expr.eq(expr.event("cleaned"), expr.lit(true)),
   expr.gt(expr.len(expr.event("evidence")), expr.lit(0)),
   expr.or(
@@ -48,11 +48,15 @@ function checkSuite(result: Port, suite: GradingSuite): void {
   const outcomes: Partial<typeof grade.outcomes> = grade.outcomes;
   const good = outcomes[verified.name];
   const bad = outcomes[missing.name];
+  const baseline = verified.schema.goalAlreadyMet;
+  const verifiedShape = baseline === undefined
+    ? { ...gradeShape, cleaned: "boolean" as const }
+    : { ...gradeShape, cleaned: "boolean" as const, goalAlreadyMet: "boolean" as const };
   if (
     good === undefined ||
     bad === undefined ||
     !sameShape(grade.input, result.schema) ||
-    !sameShape(good, { ...gradeShape, cleaned: "boolean" }) ||
+    !sameShape(good, verifiedShape) ||
     !sameShape(bad, failureShape)
   ) {
     throw new Error(
@@ -64,6 +68,9 @@ function checkSuite(result: Port, suite: GradingSuite): void {
 function grading(name: string, open: Port, result: Port, suite: GradingSuite): Assessment {
   checkSuite(result, suite);
   const { examiner, verified, missing } = suite;
+  const usable = verified.schema.goalAlreadyMet === undefined
+    ? settled
+    : expr.and(settled, expr.eq(expr.event("goalAlreadyMet"), expr.lit(false)));
   const graded = port<Grade>(`${name}.graded`, gradeShape);
   const incomplete = port<{ reason: string }>(`${name}.incomplete`, failureShape);
   const action = `${examiner.id}.grade`;
@@ -101,7 +108,7 @@ function grading(name: string, open: Port, result: Port, suite: GradingSuite): A
       intent: { kind: "emit", port: incomplete.name, payload: project(failureShape) },
     },
   ];
-  const monitor = gradeMonitor(name, open, result, { verified, missing, incomplete });
+  const monitor = gradeMonitor(name, open, result, { verified, missing, incomplete, usable });
   return { rules, monitor, graded, incomplete };
 }
 
@@ -109,9 +116,9 @@ function gradeMonitor(
   name: string,
   open: Port,
   result: Port,
-  ports: { verified: Port; missing: Port; incomplete: Port },
+  ports: { verified: Port; missing: Port; incomplete: Port; usable: Expr },
 ): SpecMonitor {
-  const { verified, missing, incomplete } = ports;
+  const { verified, missing, incomplete, usable } = ports;
   return spec(`${name}.examiner`, {
     observes: [open.name, result.name, verified.name, missing.name, incomplete.name],
     initial: "idle",

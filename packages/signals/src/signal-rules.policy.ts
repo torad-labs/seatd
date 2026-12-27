@@ -267,3 +267,5 @@ export {
   readIntegerIn,
   readSignalIdentifier,
 };
+export type { ExportEligibility, ExportGrant, NativeSpan, OutcomeGrant } from "./signal-export.policy.ts";
+export { exportEligibility } from "./signal-export.policy.ts";

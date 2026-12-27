@@ -42,11 +42,11 @@ function patchChecks(): readonly Rule[] {
 
 const peer = Bun.fileURLToPath(new URL("./_automatic-credit-peer.ts", import.meta.url));
 
-async function repair(home: string): Promise<ProgramPlan> {
+async function repair(home: string, enabled = true): Promise<ProgramPlan> {
   const path = `${home}/repair.ts`;
   const config = JSON.stringify({
     cmd: [process.execPath, peer, home],
-    signals: patchChecks(),
+    ...(enabled && { signals: patchChecks() }),
     io: "jsonl",
     workspace: "shared",
     cwd: home,
