@@ -26,6 +26,7 @@ interface EmitIntent {
 
 interface StopIntent {
   readonly kind: "stop";
+  readonly label?: string;
   readonly disposition: "success" | "failure" | "exhausted" | "graduated";
   readonly evidence?: Expr;
 }

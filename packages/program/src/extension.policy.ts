@@ -1,4 +1,8 @@
 import { isControlKind } from "@seatd/protocol/pipe-actions";
+import { capsFor } from "./capabilities.policy.ts";
+import { checkDelegation, requireSubset } from "./objective.policy.ts";
+import { validateClusters } from "./scopes.policy.ts";
+import { checkWaits } from "./wait.policy.ts";
 import { requests } from "./batch.policy.ts";
 import { endpointFor } from "./endpoint.policy.ts";
 import { vocabulary } from "./program.policy.ts";
@@ -26,6 +30,9 @@ function declaration(objective: CheckObjective): void {
   fields(objective, [
     "action",
     "timeoutMs",
+    "mode",
+    "realmPolicy",
+    "resources",
     "endpoint",
     "caps",
     "clusters",
@@ -108,15 +115,39 @@ function pinChild(goal: CheckObjective, port: ExtensionPort, deadline: number): 
   const actions = new Set(Object.keys(goal.contract?.effects ?? {}));
   actions.add(goal.action);
   const endpoint = endpointFor(goal, actions);
-  if (!endpoint || endpoint.actions.some((action) => !port.actions.includes(action))) {
+  const caps = capsFor(goal, actions);
+  validateClusters(goal.clusters, caps);
+  requireSubset(goal.realmPolicy, port.realmPolicy, port.id);
+  checkDelegation(goal);
+  const widened = caps?.some((cap) => {
+    if (cap.kind === "daemon-stream") return false;
+    const operations = cap.kind === "service" ? cap.actions : cap.endpoint.actions;
+    return operations.some(
+      (action) => !port.actions.includes(cap.id + "." + action) && !port.actions.includes(action),
+    );
+  });
+  if (
+    (!endpoint && !caps?.length) ||
+    widened ||
+    endpoint?.actions.some((action) => !port.actions.includes(action))
+  ) {
     throw new Error(`${port.id}: child needs a managed endpoint within its action grant`);
   }
-  if (goal.timeoutMs + endpoint.cleanupMs + port.reserveMs > deadline) {
+  const cleanup =
+    (endpoint?.cleanupMs ?? 0) +
+    (caps ?? []).reduce(
+      (sum, cap) =>
+        sum + (cap.kind === "service" || cap.kind === "daemon-stream" ? 0 : cap.endpoint.cleanupMs),
+      0,
+    );
+  if (goal.timeoutMs + cleanup + port.reserveMs > deadline) {
     throw new Error(`${port.id}: child exceeds parent deadline including cleanup and reserve`);
   }
   let child: CheckObjective = {
     ...pinned,
-    endpoint,
+    ...(endpoint && { endpoint }),
+    ...(caps && { caps }),
+    ...(goal.clusters && { clusters: goal.clusters }),
     ...(goal.policy !== undefined && { policy: goal.policy }),
     ...(goal.routes !== undefined && { routes: goal.routes }),
     ...(goal.specs !== undefined && { specs: goal.specs }),
@@ -135,7 +166,7 @@ function pinChild(goal: CheckObjective, port: ExtensionPort, deadline: number): 
 }
 
 function grant(port: ExtensionPort, inherited?: readonly string[]): ExtensionPort {
-  fields(port, ["id", "child", "actions", "reserveMs", "successor"]);
+  fields(port, ["id", "child", "actions", "reserveMs", "successor", "realmPolicy"]);
   const { id, successor, actions, reserveMs } = port;
   if (!(named(id) && positive(reserveMs))) {
     throw new Error("Expected a named attachment port and positive reserve");
@@ -160,6 +191,7 @@ function grant(port: ExtensionPort, inherited?: readonly string[]): ExtensionPor
   return {
     id,
     child: port.child,
+    ...(port.realmPolicy && { realmPolicy: port.realmPolicy }),
     actions: actions.toSorted(),
     reserveMs,
     ...(successor !== undefined && { successor }),
@@ -187,8 +219,17 @@ function portsFor(parent: CheckObjective, limits: Extension, inherited?: readonl
       throw new Error(`${id}: missing or mismatched attachment producer`);
     }
     const port = grant(original, inherited);
+    requireSubset(port.realmPolicy, parent.realmPolicy, port.id);
+    if ((parent.mode ?? "autonomous") === "autonomous" && port.child.mode && port.child.mode !== "autonomous")
+      throw new Error(port.id + ": UNBOUNDED_PARK: cannot await " + port.child.mode + " termination");
+    for (const cap of port.child.caps ?? []) {
+      const ancestor = parent.caps?.find((candidate) => candidate.id === cap.id);
+      if (ancestor && (ancestor.kind !== cap.kind || ancestor.mode !== cap.mode))
+        throw new Error(port.id + ": widened capability " + cap.id);
+    }
     return { ...port, child: pinChild(port.child, port, parent.timeoutMs) };
   });
+  checkWaits(parent, pinned);
   budget(limits, pinned);
   return { maxProposals, maxActions, maxChildren, maxDepth, ports: pinned };
 }
@@ -217,7 +258,7 @@ function exitFields(exit: Exit): void {
       fields(exit, ["kind", "port", "reads", "payload", "onExit"]);
       return;
     case "stop":
-      fields(exit, ["kind", "disposition", "evidence"]);
+      fields(exit, ["kind", "disposition", "label", "evidence"]);
       return;
     default:
       throw new Error("Unknown exit kind");

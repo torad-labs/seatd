@@ -1,3 +1,4 @@
+import { checkDelegation } from "./objective.policy.ts";
 import { extensionFor } from "./extension.policy.ts";
 import {
   type Capability,
@@ -37,6 +38,7 @@ function serialize(details: ProgramData, extras: PlanExtras, original: CheckObje
     ...(extras.specs !== undefined && extras.specs.length > 0 && { specs: extras.specs }),
     ...(extras.scopes !== undefined && extras.scopes.length > 0 && { scopes: extras.scopes }),
   };
+  checkDelegation(objective);
   if (original.extension !== undefined) {
     if (!(extras.endpoint || extras.caps?.length)) {
       throw new Error("Attachments require a managed endpoint or capability");

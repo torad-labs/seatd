@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@seatd/protocol": "workspace:*"
+    "@seatd/program": "workspace:*"
   },
   "exports": {
     ".": "./src/program.types.ts",

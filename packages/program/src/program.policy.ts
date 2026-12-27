@@ -1,3 +1,4 @@
+import { sameShape } from "./schema-match.policy.ts";
 import { isStateValue } from "./expr.policy.ts";
 import { validateMonitors } from "./monitor.policy.ts";
 import type {
@@ -66,7 +67,11 @@ function vocabulary(spec: Contract, extraSchemas?: SchemaRegistry): Map<string, 
       throw new Error(`${action}: no outcomes`);
     }
     for (const [event, shape] of Object.entries(effect.outcomes)) {
-      if (events.has(event) || event.startsWith("check.")) {
+      const previous = events.get(event);
+      if (
+        (previous && (event === "program.started" || event === proof || !sameShape(previous, shape))) ||
+        event.startsWith("check.")
+      ) {
         throw new Error(`${action}: ambiguous or reserved outcome ${event}`);
       }
       validateShape(shape, registry);
@@ -220,6 +225,10 @@ function buildTables(
     const fields = events.get(event);
     if (!(rule && fields)) {
       throw new Error(`${source.name} → ${event}: missing resolution`);
+    }
+    for (const key of rule.reads ?? []) {
+      if (!Object.hasOwn(source.initial, key))
+        throw new Error(rule.id + ": undeclared or sealed state read " + key);
     }
     const reducer = patches.get(event);
     validatePatch(reducer, source.initial, { fields, id: rule.id });

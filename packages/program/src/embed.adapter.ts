@@ -2,6 +2,8 @@
 export async function authorSources(): Promise<Record<string, string>> {
   const names = [
     "program.types.ts",
+    "bindings.ts",
+    "authoring.ts",
     "program-builders.ts",
     "program-intents.types.ts",
     "capabilities.types.ts",

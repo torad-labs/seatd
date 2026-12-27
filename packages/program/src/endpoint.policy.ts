@@ -46,7 +46,18 @@ function fields(value: unknown, keys: readonly string[]): void {
 }
 
 function launch(template: EndpointTemplate): EndpointTemplate {
-  fields(template, ["id", "cwd", "workspace", "argv", "adapter"]);
+  const { io, realmPolicy } = template;
+  if (io !== undefined && !["stdio", "jsonl", "pty", "agent"].includes(io))
+    throw new Error("Invalid endpoint io");
+  fields(template, [
+    "id",
+    "cwd",
+    "workspace",
+    "argv",
+    "adapter",
+    ...(io ? ["io"] : []),
+    ...(realmPolicy ? ["realmPolicy"] : []),
+  ]);
   const { id, cwd, workspace, argv, adapter } = template;
   if (
     !(
@@ -68,7 +79,15 @@ function launch(template: EndpointTemplate): EndpointTemplate {
   ) {
     throw new Error(`${id}: expected endpoint argv`);
   }
-  return { id, cwd, workspace, argv: [...argv], adapter };
+  return {
+    id,
+    cwd,
+    workspace,
+    argv: [...argv],
+    adapter,
+    ...(io && { io }),
+    ...(realmPolicy && { realmPolicy }),
+  };
 }
 
 function pinDeniedPaths(paths: readonly string[] | undefined): readonly string[] | undefined {
@@ -123,7 +142,16 @@ function pinLaunch(value: Endpoint, timeoutMs: number): Endpoint {
   const { adapter, revision } = catalog;
   if (
     !text(adapter) ||
-    (adapter !== template.adapter && !template.adapter.startsWith("{") && template.adapter !== "profile") ||
+    (adapter !== template.adapter &&
+      !(
+        template.io === "agent" &&
+        template.adapter === "pipe-agent:acp" &&
+        adapter === "agent-turn:acp" &&
+        revision === "3"
+      ) &&
+      !(template.io && adapter === "seatd:" + template.io && template.adapter === template.io) &&
+      !template.adapter.startsWith("{") &&
+      template.adapter !== "profile") ||
     !text(revision)
   ) {
     throw new Error(`${template.id}: expected matching endpoint catalog and revision`);
@@ -134,7 +162,23 @@ function pinLaunch(value: Endpoint, timeoutMs: number): Endpoint {
   if (!(Array.isArray(actions) && actions.every(named)) || new Set(actions).size !== actions.length) {
     throw new Error(`${template.id}: expected distinct endpoint actions`);
   }
-  return { template, catalog: { adapter, revision }, actions: actions.toSorted(), cleanupMs };
+  for (const [key, pair] of Object.entries(value.outcomes ?? {})) {
+    if (
+      !actions.includes(key) ||
+      !named(pair.success) ||
+      !named(pair.failure) ||
+      pair.success === pair.failure
+    )
+      throw new Error("Invalid endpoint outcomes");
+  }
+  return {
+    template,
+    catalog: { adapter, revision },
+    actions: actions.toSorted(),
+    cleanupMs,
+    ...(value.outcomes && { outcomes: value.outcomes }),
+    ...(value.signals && { signals: value.signals }),
+  };
 }
 
 function pin(value: Endpoint, timeoutMs: number): Endpoint {
@@ -142,6 +186,8 @@ function pin(value: Endpoint, timeoutMs: number): Endpoint {
   if (value.confinement !== undefined) {
     keys.push("confinement");
   }
+  if (value.outcomes !== undefined) keys.push("outcomes");
+  if (value.signals !== undefined) keys.push("signals");
   fields(value, keys);
   const base = pinLaunch(value, timeoutMs);
   if (value.confinement !== undefined) {
