@@ -92,7 +92,15 @@ test(
       () => screen.frame().trimEnd().split("\n").at(-1)?.includes("Prefix d") === true,
       "smaller local crop receipt",
     );
-    const resizes = recording.resizesOf("left").length;
+    // The local crop is drawn before the viewport RPC has reached the old PTY. Observe
+    // both resizes there so the post-restart assertion measures only the new episode.
+    const expected = [
+      { cols: 160, rows: 24 },
+      { cols: 80, rows: 24 },
+    ];
+    await until(() => recording.resizesOf("left").at(-1)?.cols === SMALL.cols, "old PTY resize");
+    expect(recording.resizesOf("left")).toEqual(expected);
+    expect(await canonicalGrid(daemon, "left")).toEqual({ cols: 80, rows: 24 });
     await drive(daemon.root, daemon.host.restart("left"));
     await until(
       () => screen.frame().includes("waiting for restart") || screen.frame().includes("reconnecting"),
@@ -107,7 +115,7 @@ test(
       "current rectangle reattachment",
     );
     expect(await canonicalGrid(daemon, "left")).toEqual({ cols: 80, rows: 24 });
-    expect(recording.resizesOf("left")).toHaveLength(resizes);
+    expect(recording.resizesOf("left")).toEqual(expected);
     tty.type("fresh-after-restart");
     await until(
       () => recording.typedInto("left").join("").includes("fresh-after-restart"),

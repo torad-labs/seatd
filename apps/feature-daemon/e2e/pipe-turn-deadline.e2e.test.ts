@@ -70,6 +70,7 @@ test(
       state: "queued",
       attempts: 0,
     });
+    expect(held.waitsFor).toBe("launcher-not-asking");
     process.kill(desk.process.pid, "SIGCONT");
     const delivered = await awaitDelivery(daemon, sent.messageId, { states: ["actuated", "confirmed"] });
     expect(delivered.text).toBe("held turn");

@@ -49,12 +49,38 @@ function waitFor(
   return 0;
 }
 
+/** Status can arrive before the first delivery cycle, or while a seat input lock is held.
+ * Inspect a silent launcher without advancing any timers or changing who may receive the row. */
+function pendingLauncher(state: MessagingState, row: StoredDelivery): WaitReason | undefined {
+  const { submit, repository } = state;
+  if (row.state !== "queued" || row.delivery === "channel" || row.recipientSession === undefined) {
+    return undefined;
+  }
+  if (submit.isPipeSeat?.(row.recipient) !== true || !isCurrentRecipient(submit, row)) {
+    return undefined;
+  }
+  if (submit.sessionOf?.(row.recipient, row.recipientEpisode) !== row.recipientSession) {
+    return undefined;
+  }
+  const reason = submit.launcherWait?.(row.recipient, row.recipientSession)?.wait;
+  if (reason === undefined) {
+    return undefined;
+  }
+  const sameLane = (other: StoredDelivery): boolean =>
+    other.recipient === row.recipient && other.delivery !== "channel";
+  const first = repository.listByState("queued").find(sameLane);
+  if (first?.messageId !== row.messageId || repository.listByState("actuating").some(sameLane)) {
+    return undefined;
+  }
+  return reason;
+}
+
 /** What a row that was not sent yet waits for; undefined for one that waits its turn, was sent or is settled. */
-function waitReasonOf(state: Pick<MessagingState, "waits">, row: StoredDelivery): WaitReason | undefined {
+function waitReasonOf(state: MessagingState, row: StoredDelivery): WaitReason | undefined {
   if (row.state !== "queued" && row.state !== "actuating") {
     return undefined;
   }
-  return state.waits.get(row.messageId)?.reason ?? row.holdReason;
+  return state.waits.get(row.messageId)?.reason ?? row.holdReason ?? pendingLauncher(state, row);
 }
 
 /** The text of one transcript the claim cache answers for: the file and the normalized message in it. */
